@@ -1350,17 +1350,28 @@ func FuzzReplaceQuery(f *testing.F) {
 			}
 		}
 		// The decoded query is the decoded input with the placeholder
-		// replaced.
-		want, err := url.ParseQuery(raw)
-		if err != nil {
+		// replaced. The test reads the parts in order, because two keys
+		// can be the same after the replacement, and their values must
+		// then stay in the order of the query.
+		if _, err := url.ParseQuery(raw); err != nil {
 			return
 		}
-		for k, vs := range want {
-			delete(want, k)
-			nk := strings.ReplaceAll(k, ph, real)
-			for _, v := range vs {
-				want[nk] = append(want[nk], strings.ReplaceAll(v, ph, real))
+		want := map[string][]string{}
+		for _, part := range strings.Split(raw, "&") {
+			if part == "" {
+				continue
 			}
+			k, v, _ := strings.Cut(part, "=")
+			dk, err := url.QueryUnescape(k)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dv, err := url.QueryUnescape(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			nk := strings.ReplaceAll(dk, ph, real)
+			want[nk] = append(want[nk], strings.ReplaceAll(dv, ph, real))
 		}
 		have, err := url.ParseQuery(out)
 		if err != nil {
