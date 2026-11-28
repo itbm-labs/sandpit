@@ -180,7 +180,7 @@ func TestRunscArgs(t *testing.T) {
 	got := runscArgs(c)
 	want := []string{
 		"--root=" + c.RuntimeDir + "/runsc", "--platform=systrap", "--network=sandbox", "--host-uds=create",
-		"--overlay2=none", "--ignore-cgroups", "--net-raw", "--allow-packet-socket-write", "--debug",
+		"--overlay2=none", "--allow-suid", "--ignore-cgroups", "--net-raw", "--allow-packet-socket-write", "--debug",
 		"run", "--bundle", c.RuntimeDir + "/bundle", "0123456789ab",
 	}
 	if !reflect.DeepEqual(got, want) {

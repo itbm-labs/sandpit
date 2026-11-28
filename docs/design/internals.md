@@ -140,9 +140,9 @@ way.
    2. Mounts overlayfs at `rootfs/` with `nodev` and `nosuid`: lower is the
       template rootfs, upper and work are the sandbox disk. Rootless adds the
       `userxattr` option. The guest does not need devices or setuid bits
-      there: gVisor implements its devices itself, refuses device nodes on
-      this mount, and ignores setuid bits (runsc runs with no
-      `--allow-suid`).
+      there: gVisor implements its devices itself and refuses device nodes on
+      this mount, and with `--allow-suid` it applies setuid bits in the guest
+      itself (for `sudo`).
    3. Writes `bundle/config.json` (see "OCI spec") with the network namespace
       path `/proc/<helper pid>/ns/net`. runsc makes a new network namespace if
       the spec has none, so the path is necessary.
@@ -187,7 +187,7 @@ way.
   - The workspace and the extra mounts, at their destinations (`rbind`).
   - The shadow folders, after the workspace.
   - `/var/lib/docker` from `docker/`, when Docker is on.
-- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
+- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none --allow-suid`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
 - Resources: `linux.resources` has the memory limit, the CPU quota
   (`cpus * 100000` over a period of 100000) and a PID limit of 4096
   (`vmmconf.PidsLimit`). With root, runsc applies them in the cgroup

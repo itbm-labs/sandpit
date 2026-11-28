@@ -160,6 +160,10 @@ func runscArgs(c *vmmconf.Config) []string {
 		"--network=sandbox",
 		"--host-uds=create",
 		"--overlay2=none",
+		// The agent user has sudo (see the base template), so setuid
+		// programs must work in the guest. gVisor applies the setuid bit
+		// itself, so it changes IDs only in the guest, not on the host.
+		"--allow-suid",
 	}
 	if c.Plan.Rootless || c.NoCgroups {
 		args = append(args, "--ignore-cgroups")

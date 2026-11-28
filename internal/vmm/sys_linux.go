@@ -100,8 +100,8 @@ func makeMountsPrivate() error {
 // device nodes and no setuid programs on the host side (nodev, nosuid), so
 // that the host never uses a device node or a setuid bit that the guest
 // made there. The guest does not need them: gVisor implements its devices
-// itself, refuses device nodes on this mount, and ignores setuid bits
-// (runsc has no --allow-suid).
+// itself and refuses device nodes on this mount, and with --allow-suid it
+// applies setuid bits in the guest itself.
 func mountOverlay(lower, upper, work, target string, userxattr bool) error {
 	for _, p := range []string{lower, upper, work} {
 		if strings.ContainsAny(p, ",:\\") {
