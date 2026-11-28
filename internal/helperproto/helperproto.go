@@ -55,7 +55,9 @@ type Hello struct {
 	SandboxID string `json:"sandbox_id"`
 	HelperPID int    `json:"helper_pid"`
 	GuestPID  int    `json:"guest_pid,omitempty"`
-	// Features are the features of the helper. Server sets them.
+	// Features are the features of the helper. Server adds the features
+	// of the protocol to the features that the caller gives, for example
+	// FeatureVM.
 	Features []string `json:"features,omitempty"`
 	// Backend is the kind of helper: "gvisor", "libkrun" or "vz". An
 	// older gVisor helper sends no Backend. The daemon refuses a helper

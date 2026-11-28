@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
 	"time"
 
 	"github.com/hashicorp/yamux"
@@ -127,7 +128,9 @@ func client(conn net.Conn) (*Session, Hello, error) {
 func server(conn net.Conn, hello Hello) (*Session, error) {
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	hello.Version = Version
-	hello.Features = features
+	hello.Features = slices.Concat(features, slices.DeleteFunc(slices.Clone(hello.Features), func(f string) bool {
+		return slices.Contains(features, f)
+	}))
 	if err := writeJSON(conn, hello); err != nil {
 		return nil, err
 	}

@@ -1029,3 +1029,20 @@ func runStage0Child(spec string) {
 	fmt.Println("STAGE0-CHILD-OK")
 	os.Exit(0)
 }
+
+func TestPowerOffCmd(t *testing.T) {
+	for _, tt := range []struct {
+		goarch string
+		acpi   bool
+		want   int
+	}{
+		{"amd64", false, unix.LINUX_REBOOT_CMD_RESTART},
+		{"amd64", true, unix.LINUX_REBOOT_CMD_POWER_OFF},
+		{"arm64", false, unix.LINUX_REBOOT_CMD_POWER_OFF},
+		{"arm64", true, unix.LINUX_REBOOT_CMD_POWER_OFF},
+	} {
+		if got := powerOffCmd(tt.goarch, tt.acpi); got != tt.want {
+			t.Errorf("powerOffCmd(%s, %v) = %#x, want %#x", tt.goarch, tt.acpi, got, tt.want)
+		}
+	}
+}

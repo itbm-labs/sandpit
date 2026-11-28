@@ -5,6 +5,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 )
 
@@ -101,4 +102,29 @@ func FuzzReadJSON(f *testing.F) {
 		var h StreamHeader
 		_ = ReadJSON(bytes.NewReader(b), &h)
 	})
+}
+
+// TestHelloFeatures checks that Server sends the features of the caller
+// with the features of the protocol, each one time.
+func TestHelloFeatures(t *testing.T) {
+	a, b := net.Pipe()
+	errc := make(chan error, 1)
+	go func() {
+		s, err := Server(b, Hello{SandboxID: "abc", Backend: "libkrun", Features: []string{FeatureVM, FeatureHalfClose}})
+		if s != nil {
+			defer s.Close()
+		}
+		errc <- err
+	}()
+	c, h, err := Client(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	if err := <-errc; err != nil {
+		t.Fatal(err)
+	}
+	if h.Backend != "libkrun" || !slices.Equal(h.Features, []string{FeatureHalfClose, FeatureVM}) {
+		t.Errorf("hello %+v", h)
+	}
 }

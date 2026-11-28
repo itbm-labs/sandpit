@@ -57,6 +57,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -191,12 +192,32 @@ func replaceEnv(env []string) {
 func powerOff(log *logger) {
 	unix.Sync()
 	log.printf("powering the VM off")
-	if err := unix.Reboot(unix.LINUX_REBOOT_CMD_POWER_OFF); err != nil {
+	if err := unix.Reboot(powerOffCmd(runtime.GOARCH, hasACPI())); err != nil {
 		log.printf("power off: %v", err)
 	}
 	for {
 		time.Sleep(time.Hour)
 	}
+}
+
+// powerOffCmd returns the reboot command that ends the VM. An x86-64
+// guest with no ACPI cannot power off: the kernel halts the CPUs, and the
+// VMM does not stop. libkrun gives an x86-64 guest no ACPI. There, the
+// guest restarts through the keyboard controller (reboot=k on the kernel
+// command line of libkrun), and libkrun then ends the VMM process. An
+// Arm64 guest powers off through PSCI.
+func powerOffCmd(goarch string, acpi bool) int {
+	if goarch == "amd64" && !acpi {
+		return unix.LINUX_REBOOT_CMD_RESTART
+	}
+	return unix.LINUX_REBOOT_CMD_POWER_OFF
+}
+
+// hasACPI tells if the kernel uses ACPI: only then does it make
+// /sys/firmware/acpi.
+func hasACPI() bool {
+	_, err := os.Stat("/sys/firmware/acpi")
+	return err == nil
 }
 
 // vmSys are the system calls of stage 0. Tests replace them.

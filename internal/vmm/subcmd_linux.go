@@ -250,12 +250,19 @@ func runProbe(args []string) int {
 	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
 	dir := fs.String("dir", "", "an empty folder on the file system of the sandbox disks")
 	rootless := fs.Bool("rootless", false, "mount the overlay with userxattr")
+	krunMode := fs.Bool("krun", false, "check the libkrun helper instead (see runProbeKrun)")
+	libkrun := fs.String("libkrun", "", "the libkrun.so.1 file, with --krun")
+	libkrunfw := fs.String("libkrunfw", "", "the libkrunfw.so.5 file, with --krun")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *dir == "" {
-		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm probe --dir <dir> [--rootless]")
+	if *dir == "" || *krunMode && (*libkrun == "" || *libkrunfw == "") {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm probe --dir <dir> [--rootless]\n"+
+			"       sandpit-vmm probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>")
 		return 2
+	}
+	if *krunMode {
+		return runProbeKrun(*dir, *libkrun, *libkrunfw)
 	}
 	if err := enterNamespace(); err != nil {
 		return fail(err)

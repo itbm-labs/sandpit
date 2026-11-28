@@ -15,20 +15,35 @@
 # tar archive, which keeps the file modes. Other workflows can call this
 # workflow (workflow_call) and download the artefact.
 #
+# The kvm-smoke job boots the amd64 guest kernel in the libkrun helper of
+# sandpit-vmm, with a test init that answers hello over vsock (TestKVMSmoke
+# in internal/vmm). The init also writes a file in a virtio-fs share. The
+# job checks that the helper process ends when the guest powers off, and
+# it shows the system calls and paths that the jail of the helper refuses.
+# The Arm64 runners have no KVM.
+#
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 
 name: Guest artefacts
 
+# A change of the libkrun helper or of the guest agent also runs the
+# workflow, for the kvm-smoke job. The build jobs then use the cache.
 on:
   push:
     branches: [main]
     paths:
       - "packaging/guest/**"
       - ".github/workflows/guest.yml"
+      - "internal/vmm/**"
+      - "internal/guestproto/**"
+      - "internal/guest/agent/**"
   pull_request:
     paths:
       - "packaging/guest/**"
       - ".github/workflows/guest.yml"
+      - "internal/vmm/**"
+      - "internal/guestproto/**"
+      - "internal/guest/agent/**"
   workflow_dispatch:
   workflow_call:
 
@@ -149,3 +164,91 @@ jobs:
           path: ${{ runner.temp }}/sandpit-guest-linux-${{ matrix.arch }}.tar.gz
           if-no-files-found: error
           retention-days: 30
+
+  kvm-smoke:
+    name: KVM smoke test (amd64)
+    needs: build
+    # The job needs only the amd64 artefacts, so a failed Arm64 build does
+    # not stop it. When the amd64 build fails, the cache restore fails.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: auto
+      CGO_ENABLED: "1"
+      SANDPIT_TEST_KVM_SMOKE: "1"
+      SANDPIT_TEST_LIBKRUN: ${{ github.workspace }}/guest-out/amd64/libkrun.so.1
+      SANDPIT_TEST_LIBKRUNFW: ${{ github.workspace }}/guest-out/amd64/libkrunfw.so.5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # The build job saved the artefacts in the cache, or found them
+      # there. The key must be the key of the amd64 build job.
+      - name: Restore the guest artefacts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: guest-out/amd64
+          key: guest-${{ env.GUEST_CACHE_VERSION }}-ubuntu-26.04-amd64-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', '.github/workflows/guest.yml') }}
+          fail-on-cache-miss: true
+
+      - name: Check the artefacts
+        run: |
+          cd guest-out/amd64
+          sha256sum -c SHA256SUMS
+
+      # The runner user is not in the kvm group. A udev rule gives all users
+      # read and write access to /dev/kvm.
+      - name: Give the runner user access to /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-sandpit-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Permit unprivileged user namespaces
+        # The helper of a daemon that does not run as root starts in new
+        # user and network namespaces. Ubuntu restricts unprivileged user
+        # namespaces with AppArmor, and the test binary is in a temporary
+        # folder, so CI turns the restriction off.
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # The kernel writes the seccomp and Landlock audit records of the
+      # jail to its log (see the last step). Without the rate limit, the
+      # log gets all records.
+      - name: Keep all kernel audit records
+        run: sudo sysctl -w kernel.printk_ratelimit=0
+
+      - name: Boot a microVM
+        id: smoke
+        run: |
+          go test -count=1 -v -timeout 15m \
+            -run '^(TestKVMSmoke|TestKrunHelperReal.*|TestKrunProbeReal)$' ./internal/vmm
+
+      # In the log mode (vm.seccomp_log), the seccomp filter of the helper
+      # allows each system call that it would refuse, and the kernel logs
+      # the call. The last step shows these calls. This step only collects
+      # data, so its result does not change the result of the job.
+      - name: Boot a microVM with the seccomp log mode
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        continue-on-error: true
+        env:
+          SANDPIT_TEST_KVM_SECCOMP_LOG: "1"
+        run: go test -count=1 -v -timeout 15m -run '^TestKVMSmoke$' ./internal/vmm
+
+      # type=1326 is a seccomp record. type=1423 and type=1424 are Landlock
+      # records (Linux 6.15 and later).
+      - name: Show the seccomp and Landlock records of the jail
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        run: |
+          sudo dmesg | grep -E 'type=(1326|1423|1424) ' ||
+            echo "The kernel log has no seccomp or Landlock records."

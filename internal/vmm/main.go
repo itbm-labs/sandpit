@@ -11,12 +11,16 @@ The Sandpit daemon starts this program. Do not run it by hand.
 
 Commands:
   gvisor --config <vmm.json>          run the helper of one gVisor sandbox
+  krun --config <vmm.json>            run the helper of one libkrun microVM
   unpack --dst <dir> --plan <json> -- <layer>...
                                       unpack image layers with guest owners
   rm -- <dir>...                      remove sandbox folders
   du -- <dir>                         print the bytes that a folder uses on
                                       the disk
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
+  probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>
+                                      check KVM, libkrun and the jail of the
+                                      libkrun helper
   connect --path <socket>             connect to a Unix socket and send the
                                       connection on file descriptor 4
 `
@@ -29,6 +33,8 @@ func main(args []string) int {
 	switch args[0] {
 	case "gvisor":
 		return runGVisor(args[1:])
+	case "krun":
+		return runKrun(args[1:])
 	case "unpack":
 		return runUnpack(args[1:])
 	case "rm":
