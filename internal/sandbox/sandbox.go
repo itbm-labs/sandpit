@@ -253,7 +253,9 @@ func (m *Manager) Start(ctx context.Context, key string) (*Operation, error) {
 	return m.impl.start(ctx, key)
 }
 
-// Stop stops a sandbox. The disk stays.
+// Stop stops a sandbox. The disk stays. The guest gets timeout to stop its
+// processes; then the backend kills it. A timeout of 0 kills the guest at
+// once.
 func (m *Manager) Stop(ctx context.Context, key string, timeout time.Duration) (*Operation, error) {
 	return m.impl.stop(ctx, key, timeout)
 }
@@ -264,8 +266,14 @@ func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operatio
 	return m.impl.remove(ctx, key, force)
 }
 
-// Get returns a copy of a sandbox.
+// Get returns a copy of a sandbox. It fills DiskUsage, Services and
+// AgentSession, so it can measure the disk and call the guest.
 func (m *Manager) Get(ctx context.Context, key string) (*Sandbox, error) { return m.impl.get(ctx, key) }
+
+// Lookup returns a copy of a sandbox by ID or name, from the memory of the
+// manager. It does not measure the disk and does not call the guest, so it
+// is fast. The copy has no DiskUsage, Services or AgentSession.
+func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCopy(key) }
 
 // List returns copies of the sandboxes, sorted by name.
 func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.impl.list(ctx, f) }

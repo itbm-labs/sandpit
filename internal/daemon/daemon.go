@@ -12,6 +12,10 @@
 //  4. Reloads the policy and the settings on SIGHUP, and stops on SIGTERM or
 //     SIGINT. Sandboxes keep running when the daemon stops.
 //
+// A reload does not change decision_hooks and network.upstream_ca_file.
+// The daemon reads these settings only at start. When a reload finds a
+// change of them, the log tells you to restart the daemon.
+//
 // The daemon runs as the user, not as root. It sends no telemetry.
 package daemon
 

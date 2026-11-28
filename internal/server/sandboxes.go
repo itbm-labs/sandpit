@@ -1,0 +1,404 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// Limits of sandbox requests.
+const (
+	// maxStopTimeout is the longest stop timeout.
+	maxStopTimeout = 24 * time.Hour
+	// maxTarBody is the largest tar stream for PUT files. The guest disk
+	// limit normally stops a copy first.
+	maxTarBody = 1 << 40
+	// maxTermSize is the largest terminal width or height.
+	maxTermSize = 1 << 16
+)
+
+// background returns a context for the start of a long operation. The
+// operation runs after the response, so it must not end with the request.
+func background(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
+
+// writeOperation writes 202 and the operation.
+func (s *server) writeOperation(w http.ResponseWriter, op *sandbox.Operation) {
+	w.Header().Set("Location", "/v1/operations/"+url.PathEscape(op.ID))
+	writeJSON(w, http.StatusAccepted, s.apiOperation(op))
+}
+
+func (s *server) ListSandboxes(w http.ResponseWriter, r *http.Request, params api.ListSandboxesParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	f := sandbox.ListFilter{Workspace: deref(params.Workspace), Agent: deref(params.Agent)}
+	if f.Workspace != "" {
+		if !filepath.IsAbs(f.Workspace) {
+			s.writeError(w, r, invalid("the workspace filter must be an absolute path"))
+			return
+		}
+		f.Workspace = filepath.Clean(f.Workspace)
+	}
+	list := m.List(r.Context(), f)
+	out := make([]api.Sandbox, 0, len(list))
+	for _, sb := range list {
+		if sb != nil {
+			out = append(out, apiSandbox(sb))
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	var body api.SandboxCreate
+	if err := decodeJSON(w, r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	req, err := createRequest(body)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	op, err := m.Create(background(r), req)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeOperation(w, op)
+}
+
+// createRequest checks a create body and converts it. The manager checks
+// the rest, for example the agent name and the mounts.
+func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
+	req := sandbox.CreateRequest{
+		Agent:     strings.TrimSpace(b.Agent),
+		Name:      deref(b.Name),
+		Workspace: deref(b.Workspace),
+		Mode:      sandbox.Mode(deref(b.Mode)),
+		Template:  deref(b.Template),
+		Backend:   deref(b.Backend),
+		Shadows:   deref(b.Shadows),
+		Worktree:  deref(b.Worktree),
+		Env:       deref(b.Env),
+		AgentArgs: deref(b.AgentArgs),
+		Start:     true,
+	}
+	if b.Start != nil {
+		req.Start = *b.Start
+	}
+	if req.Agent == "" {
+		return req, invalid("agent is required").withHint(`Give an agent, for example {"agent": "claude"}.`)
+	}
+	switch req.Mode {
+	case "", sandbox.ModeDirect, sandbox.ModeMountless:
+	case sandbox.ModeClone:
+		return req, phaseError("Clone mode", 2)
+	case sandbox.ModeReview:
+		return req, phaseError("Review mode", 3)
+	default:
+		return req, invalid("mode must be direct or mountless, not %q", req.Mode)
+	}
+	if req.Workspace != "" {
+		if !filepath.IsAbs(req.Workspace) {
+			return req, invalid("workspace must be an absolute host path")
+		}
+		req.Workspace = filepath.Clean(req.Workspace)
+	}
+	if res := b.Resources; res != nil {
+		req.Resources = backend.Resources{
+			CPUs:        deref(res.Cpus),
+			MemoryBytes: deref(res.MemoryBytes),
+			DiskBytes:   deref(res.DiskBytes),
+		}
+		if req.Resources.CPUs < 0 || req.Resources.MemoryBytes < 0 || req.Resources.DiskBytes < 0 {
+			return req, invalid("resources must not be negative")
+		}
+	}
+	for i, mt := range deref(b.Mounts) {
+		if !filepath.IsAbs(mt.Source) {
+			return req, invalid("mounts[%d].source must be an absolute host path", i)
+		}
+		if !path.IsAbs(mt.Destination) {
+			return req, invalid("mounts[%d].destination must be an absolute guest path", i)
+		}
+		req.Mounts = append(req.Mounts, backend.Mount{Source: mt.Source, Destination: mt.Destination, ReadOnly: deref(mt.ReadOnly)})
+	}
+	if err := checkEnv(req.Env); err != nil {
+		return req, err
+	}
+	return req, nil
+}
+
+// checkEnv checks environment variable names.
+func checkEnv(env map[string]string) error {
+	for k, v := range env {
+		if k == "" || strings.ContainsAny(k, "=\x00") {
+			return invalid("environment variable name %q is not valid", k)
+		}
+		if strings.ContainsRune(v, 0) {
+			return invalid("the value of environment variable %s has a NUL byte", k)
+		}
+	}
+	return nil
+}
+
+func (s *server) GetSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	sb, err := m.Get(r.Context(), id)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apiSandbox(sb))
+}
+
+func (s *server) DeleteSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.DeleteSandboxParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	op, err := m.Remove(background(r), id, deref(params.Force))
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeOperation(w, op)
+}
+
+func (s *server) StartSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.StartSandboxParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	op, err := m.Start(background(r), id)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeOperation(w, op)
+}
+
+func (s *server) StopSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.StopSandboxParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	timeout := 10 * time.Second
+	if params.Timeout != nil {
+		if *params.Timeout < 0 {
+			s.writeError(w, r, invalid("timeout must not be negative"))
+			return
+		}
+		// Compare before the multiplication, which can overflow.
+		if int64(*params.Timeout) > int64(maxStopTimeout/time.Second) {
+			timeout = maxStopTimeout
+		} else {
+			timeout = time.Duration(*params.Timeout) * time.Second
+		}
+	}
+	op, err := m.Stop(background(r), id, timeout)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeOperation(w, op)
+}
+
+func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	op, err := m.Operation(id)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if op == nil {
+		s.writeError(w, r, notFound("operation %s not found", id))
+		return
+	}
+	writeJSON(w, http.StatusOK, s.apiOperation(op))
+}
+
+func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.CreateExecParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	var body api.ExecCreate
+	if err := decodeJSON(w, r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	req := sandbox.ExecRequest{
+		Agent:   deref(body.Agent),
+		Cmd:     deref(body.Cmd),
+		Env:     deref(body.Env),
+		Workdir: deref(body.Workdir),
+		User:    deref(body.User),
+		TTY:     deref(body.Tty),
+		Stdin:   deref(body.Stdin),
+		Rows:    deref(body.Rows),
+		Cols:    deref(body.Cols),
+		Detach:  deref(body.Detach),
+	}
+	switch {
+	case !req.Agent && len(req.Cmd) == 0:
+		s.writeError(w, r, invalid("cmd is required unless agent is true").withHint(`For example {"cmd": ["bash"], "tty": true, "stdin": true}.`))
+		return
+	case !req.Agent && req.Cmd[0] == "":
+		s.writeError(w, r, invalid("the command name is empty"))
+		return
+	case req.Rows < 0 || req.Cols < 0 || req.Rows >= maxTermSize || req.Cols >= maxTermSize:
+		s.writeError(w, r, invalid("rows and cols must be from 0 to %d", maxTermSize-1))
+		return
+	case req.Workdir != "" && !path.IsAbs(req.Workdir):
+		s.writeError(w, r, invalid("workdir must be an absolute guest path"))
+		return
+	}
+	if err := checkEnv(req.Env); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	x, err := m.Exec(r.Context(), id, req)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, apiExec(x))
+}
+
+func (s *server) GetExec(w http.ResponseWriter, r *http.Request, id string) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	x, err := m.GetExec(r.Context(), id)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, apiExec(x))
+}
+
+// guestPath checks an absolute path in the sandbox.
+func guestPath(p string) error {
+	switch {
+	case p == "":
+		return invalid("path is required")
+	case !path.IsAbs(p):
+		return invalid("path must be an absolute path in the sandbox, not %q", p)
+	case strings.ContainsRune(p, 0):
+		return invalid("path has a NUL byte")
+	case len(p) > 4096:
+		return invalid("path is longer than 4096 bytes")
+	}
+	return nil
+}
+
+func (s *server) GetFiles(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.GetFilesParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	if err := guestPath(params.Path); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	rc, err := m.CopyFrom(r.Context(), id, params.Path, deref(params.FollowLinks))
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	defer rc.Close()
+	h := w.Header()
+	h.Set("Content-Type", "application/x-tar")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.Copy(w, rc); err != nil {
+		if r.Context().Err() == nil {
+			s.log.Warn("copy from a sandbox stopped", "sandbox", id, "error", err)
+		}
+		// The status is sent. Break the connection, so that the client
+		// does not take a cut stream for a complete one.
+		panic(http.ErrAbortHandler)
+	}
+}
+
+func (s *server) PutFiles(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.PutFilesParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	if err := guestPath(params.Path); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	if ct := r.Header.Get("Content-Type"); ct != "" {
+		mt, _, err := mime.ParseMediaType(ct)
+		if err != nil || (mt != "application/x-tar" && mt != "application/octet-stream") {
+			s.writeError(w, r, newError(http.StatusUnsupportedMediaType, sandbox.CodeInvalid,
+				"the request body must be a tar stream (Content-Type: application/x-tar)"))
+			return
+		}
+	}
+	body := http.MaxBytesReader(w, r.Body, maxTarBody)
+	if err := m.CopyTo(r.Context(), id, params.Path, body); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			s.writeError(w, r, newError(http.StatusRequestEntityTooLarge, sandbox.CodeInvalid, "the tar stream is too large"))
+			return
+		}
+		s.writeError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Port publishing comes in phase 2.
+
+const portsHint = "Port publishing comes in phase 2."
+
+func portsError() *apiError { return phaseError("Port publishing", 2).withHint(portsHint) }
+
+func (s *server) ListPorts(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	if _, err := m.Get(r.Context(), id); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, []api.Port{})
+}
+
+func (s *server) PublishPort(w http.ResponseWriter, r *http.Request, _ api.SandboxID) {
+	s.writeError(w, r, portsError())
+}
+
+func (s *server) UnpublishPort(w http.ResponseWriter, r *http.Request, _ api.SandboxID, _ api.UnpublishPortParams) {
+	s.writeError(w, r, portsError())
+}

@@ -1,0 +1,530 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/templates"
+)
+
+// Guest values.
+const (
+	agentUser = "agent"
+	agentHome = "/home/agent"
+)
+
+func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
+	e, xerr := m.lookup(key)
+	if xerr != nil {
+		return nil, xerr
+	}
+	sb, _ := m.snapshot(e)
+	if sb.State == StateRemoving {
+		return nil, newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
+	}
+	return m.runOp(OpStart, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		if err := lockEntry(ctx, e); err != nil {
+			return nil, nil, err
+		}
+		defer unlockEntry(e)
+		if xerr := m.checkGone(e); xerr != nil {
+			return nil, nil, xerr
+		}
+		err := m.doStart(ctx, e, opID)
+		sb, _ := m.snapshot(e)
+		return sb, nil, err
+	})
+}
+
+// doStart starts a sandbox. The caller holds the operation lock.
+func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
+	sb, ag := m.snapshot(e)
+	switch sb.State {
+	case StateRemoving:
+		return newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
+	case StateCreating:
+		return newError(CodeConflict, "Wait for the create, then try again.", "sandbox %s is not created yet", sb.Name)
+	}
+	m.mu.Lock()
+	rt := e.rt
+	m.mu.Unlock()
+	if sb.State == StateRunning && rt != nil {
+		return nil
+	}
+	drv := m.drivers[sb.Backend]
+	if drv == nil {
+		return newError(CodeUnavailable, "Run: sandpit doctor", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
+	}
+	if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
+		// The helper runs already: connect to it. The Git guard first
+		// restores the state of its baseline.
+		m.dropDeadRuntime(e)
+		guard := m.reconnectGuard(sb)
+		m.update(e, func(s *Sandbox) {
+			s.State, s.Error = StateRunning, ""
+			if s.StartedAt.IsZero() {
+				s.StartedAt = st.StartedAt.UTC()
+			}
+			if s.StartedAt.IsZero() {
+				s.StartedAt = time.Now().UTC()
+			}
+		})
+		m.startRuntime(e, guard)
+		return nil
+	}
+	if xerr := m.checkDisk(ctx, e, drv, sb); xerr != nil {
+		return xerr
+	}
+	if xerr := m.checkSources(sb); xerr != nil {
+		return xerr
+	}
+	m.setState(e, StateStarting, "")
+	progress := m.progress(opID, sb.Name)
+	fail := func(err error) error {
+		xerr := asError(err, CodeInternal)
+		m.setState(e, StateError, xerr.Message)
+		return xerr
+	}
+	tpl, err := m.templateForStart(ctx, e, sb, progress)
+	if err != nil {
+		return fail(err)
+	}
+	spec := m.buildSpec(ctx, sb, ag, tpl)
+	if err := drv.Prepare(ctx, spec); err != nil {
+		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
+	}
+	// The Git guard takes its snapshot before the guest can change files,
+	// and keeps it as the baseline for a reconnect.
+	guard := m.startGuard(sb)
+	progress("starting the sandbox")
+	sctx, cancel := context.WithTimeout(ctx, m.startTimeout)
+	err = drv.Start(sctx, spec)
+	cancel()
+	if err != nil {
+		if guard != nil {
+			guard.discard()
+		}
+		cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		if serr := drv.Stop(cctx, sb.ID, 2*time.Second); serr != nil {
+			m.log.Warn("cannot clean up after a failed start", "sandbox", sb.Name, "err", serr)
+		}
+		ccancel()
+		return fail(m.startError(sb, err, ctx))
+	}
+	m.update(e, func(s *Sandbox) {
+		s.State, s.Error = StateRunning, ""
+		s.StartedAt = time.Now().UTC()
+	})
+	m.startRuntime(e, guard)
+	m.runHooks(hookStart, e)
+	return nil
+}
+
+// startError maps an error of Driver.Start.
+func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error {
+	if ctx.Err() != nil {
+		return asError(ctx.Err(), CodeUnavailable)
+	}
+	hint := "See the helper log: " + filepath.Join(m.paths.SandboxRuntimeDir(sb.ID), "vmm.log")
+	if errors.Is(err, context.DeadlineExceeded) {
+		return newError(CodeUnavailable, hint, "sandbox %s did not start in %s", sb.Name, m.startTimeout)
+	}
+	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, cleanText(err.Error(), maxErrText))
+}
+
+// checkDisk refuses a start when the disk of the sandbox uses more than its
+// limit.
+func (m *manager) checkDisk(ctx context.Context, e *entry, drv backend.Driver, sb *Sandbox) *Error {
+	limit := sb.Resources.DiskBytes
+	if limit <= 0 {
+		return nil
+	}
+	n := m.measure(ctx, e, drv, sb.ID)
+	if n > limit {
+		return newError(CodeConflict, "Remove the sandbox with: sandpit rm "+sb.Name,
+			"the disk of sandbox %s uses %d bytes, more than its limit of %d bytes", sb.Name, n, limit)
+	}
+	return nil
+}
+
+// templateForStart finds the template of a sandbox by its digest. When the
+// store does not have it, it pulls the reference again, which must give
+// the same digest.
+func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, progress func(string)) (*templates.Template, error) {
+	if m.tpl == nil {
+		return nil, newError(CodeUnavailable, "", "the template store is not available")
+	}
+	if sb.Template.Digest != "" {
+		if t, err := m.tpl.Get(sb.Template.Digest); err == nil {
+			return t, nil
+		}
+	}
+	progress("pulling the template " + sb.Template.Ref)
+	t, err := m.pull(ctx, e, sb.Template.Ref, progress)
+	if err != nil {
+		return nil, err
+	}
+	if sb.Template.Digest != "" && t.Digest != sb.Template.Digest {
+		return nil, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again.",
+			"the template %s of sandbox %s is not on the host, and the reference now names another image", sb.Template.Ref, sb.Name)
+	}
+	return t, nil
+}
+
+// checkSources checks the mount sources again before a start. The manager
+// resolved each source to a real path at create time. A guest with a
+// writable mount that holds a source can change the source into a symbolic
+// link, and the bind mount of the next start follows it. The start is
+// refused when a source is not the same real path, or when it is now in a
+// Sandpit folder.
+func (m *manager) checkSources(sb *Sandbox) *Error {
+	hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
+	for _, mt := range sb.Mounts {
+		real, err := filepath.EvalSymlinks(mt.Source)
+		if err != nil {
+			return newError(CodeConflict, hint, "the mount source %s of sandbox %s does not exist any more", mt.Source, sb.Name)
+		}
+		if real != mt.Source {
+			m.log.Warn("a mount source changed into a symbolic link; the start is refused", "sandbox", sb.Name, "source", mt.Source, "real", real)
+			return newError(CodeForbidden, hint, "the mount source %s of sandbox %s is now a symbolic link to %s", mt.Source, sb.Name, real)
+		}
+		if xerr := m.checkProtected(real); xerr != nil {
+			xerr.Hint = hint
+			return xerr
+		}
+	}
+	return nil
+}
+
+// buildSpec makes the backend spec of a sandbox.
+func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl *templates.Template) *backend.Spec {
+	data := m.paths.SandboxDataDir(sb.ID)
+	shadows := make([]backend.Shadow, 0, len(sb.Shadows))
+	for i, p := range sb.Shadows {
+		shadows = append(shadows, backend.Shadow{GuestPath: p, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
+	}
+	docker := m.settings().DockerEnabled()
+	gitName, gitEmail := "", ""
+	if m.gitIdentity != nil {
+		gitName, gitEmail = m.gitIdentity(ctx)
+	}
+	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
+	return &backend.Spec{
+		ID:   sb.ID,
+		Name: sb.Name,
+		Image: backend.Image{
+			Ref:       sb.Template.Ref,
+			Digest:    tpl.Digest,
+			RootfsDir: tpl.RootfsDir,
+			Env:       slices.Clone(tpl.Config.Env),
+		},
+		Mounts:    slices.Clone(sb.Mounts),
+		Shadows:   shadows,
+		Resources: sb.Resources,
+		Guest: guestproto.Config{
+			SandboxID:      sb.ID,
+			Name:           sb.Name,
+			Hostname:       sb.Name,
+			AgentUser:      agentUser,
+			AgentUID:       m.uid,
+			AgentGID:       m.gid,
+			AgentHome:      agentHome,
+			Workdir:        sb.Workdir,
+			AgentCommand:   cmd,
+			AgentAutostart: true,
+			Env:            guestEnv(sb, ag, m.sec),
+			GitName:        gitName,
+			GitEmail:       gitEmail,
+			Docker:         docker,
+			Sudo:           true,
+		},
+		CACertPEM:  slices.Clone(m.caPEM),
+		DataDir:    data,
+		RuntimeDir: m.paths.SandboxRuntimeDir(sb.ID),
+		Docker:     docker,
+	}
+}
+
+// guestEnv builds guestproto.Config.Env, in this order: the proxy
+// variables, the credential placeholders, the adapter environment, the
+// user environment, then SANDPIT and SANDPIT_SANDBOX. A later value wins.
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store) map[string]string {
+	env := map[string]string{}
+	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		env[k] = netconf.ProxyURL
+	}
+	env["NO_PROXY"] = netconf.NoProxy
+	env["no_proxy"] = netconf.NoProxy
+	if sb.Creds != nil {
+		maps.Copy(env, sb.Creds.Env(store))
+	}
+	maps.Copy(env, ag.Env)
+	maps.Copy(env, sb.Env)
+	env["SANDPIT"] = "1"
+	env["SANDPIT_SANDBOX"] = sb.Name
+	return env
+}
+
+func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (*Operation, error) {
+	e, xerr := m.lookup(key)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if timeout < 0 {
+		return nil, errInvalid("Give a timeout of 0 or more seconds.", "the stop timeout must not be negative")
+	}
+	sb, _ := m.snapshot(e)
+	return m.runOp(OpStop, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		if err := lockEntry(ctx, e); err != nil {
+			return nil, nil, err
+		}
+		defer unlockEntry(e)
+		if xerr := m.checkGone(e); xerr != nil {
+			return nil, nil, xerr
+		}
+		err := m.doStop(ctx, e, timeout)
+		sb, _ := m.snapshot(e)
+		return sb, nil, err
+	})
+}
+
+// doStop stops a sandbox. The caller holds the operation lock.
+func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) error {
+	sb, _ := m.snapshot(e)
+	m.mu.Lock()
+	rt := e.rt
+	m.mu.Unlock()
+	drv := m.drivers[sb.Backend]
+	running := rt != nil
+	if drv != nil {
+		if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
+			running = true
+		}
+	}
+	if !running {
+		if sb.State != StateStopped || !sb.StartedAt.IsZero() {
+			m.update(e, func(s *Sandbox) {
+				s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+			})
+		}
+		return nil
+	}
+	if drv == nil {
+		return newError(CodeUnavailable, "", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
+	}
+	m.setState(e, StateStopping, "")
+	if rt != nil {
+		if timeout > 0 {
+			rt.shutdownGuest(ctx, timeout)
+		}
+		rt.stopSessions()
+	}
+	err := drv.Stop(ctx, sb.ID, timeout)
+	if rt != nil {
+		rt.stop(guardGrace)
+	}
+	m.mu.Lock()
+	if e.rt == rt {
+		e.rt = nil
+	}
+	clear(e.execs)
+	m.mu.Unlock()
+	if err != nil {
+		xerr := newError(CodeInternal, "Try again, or remove the sandbox with force: sandpit rm -f "+sb.Name,
+			"cannot stop sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+		if st, serr := drv.Status(context.WithoutCancel(ctx), sb.ID); serr == nil && st.State == backend.StateRunning {
+			// It still runs: connect to it again.
+			m.setState(e, StateRunning, "")
+			m.startRuntime(e, nil)
+			return xerr
+		}
+		m.update(e, func(s *Sandbox) {
+			s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{}
+		})
+		return xerr
+	}
+	m.update(e, func(s *Sandbox) {
+		s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+	})
+	m.runHooks(hookStop, e)
+	return nil
+}
+
+func (m *manager) remove(ctx context.Context, key string, force bool) (*Operation, error) {
+	e, xerr := m.lookup(key)
+	if xerr != nil {
+		return nil, xerr
+	}
+	sb, _ := m.snapshot(e)
+	if !force && (sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping) {
+		return nil, newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
+			"sandbox %s is running", sb.Name)
+	}
+	if force {
+		// A pull can wait a long time for a registry while its operation
+		// holds the operation lock. A forced remove does not wait for it.
+		m.mu.Lock()
+		e.removeWanted = true
+		if e.cancelPull != nil {
+			e.cancelPull(errPullRemoved)
+		}
+		m.mu.Unlock()
+	}
+	op, err := m.startRemove(e, force)
+	if err != nil && force {
+		m.mu.Lock()
+		e.removeWanted = false
+		m.mu.Unlock()
+	}
+	return op, err
+}
+
+// startRemove starts a remove operation.
+func (m *manager) startRemove(e *entry, force bool) (*Operation, error) {
+	m.mu.Lock()
+	id, name := e.sb.ID, e.sb.Name
+	m.mu.Unlock()
+	return m.runOp(OpRemove, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		if force {
+			defer func() {
+				m.mu.Lock()
+				e.removeWanted = false
+				m.mu.Unlock()
+			}()
+		}
+		if err := lockEntry(ctx, e); err != nil {
+			return nil, nil, err
+		}
+		defer unlockEntry(e)
+		m.mu.Lock()
+		gone := e.gone
+		m.mu.Unlock()
+		if gone {
+			return nil, nil, nil
+		}
+		if err := m.doRemove(ctx, e, force); err != nil {
+			sb, _ := m.snapshot(e)
+			return sb, nil, err
+		}
+		return nil, nil, nil
+	})
+}
+
+// doRemove removes a sandbox. The caller holds the operation lock.
+func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
+	sb, _ := m.snapshot(e)
+	m.mu.Lock()
+	rt := e.rt
+	m.mu.Unlock()
+	drv := m.drivers[sb.Backend]
+	running := rt != nil
+	if drv != nil {
+		if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
+			running = true
+		}
+	}
+	if running && !force {
+		return newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
+			"sandbox %s is running", sb.Name)
+	}
+	m.setState(e, StateRemoving, "")
+	fail := func(format string, args ...any) error {
+		xerr := newError(CodeInternal, "Try again: sandpit rm -f "+sb.Name, format, args...)
+		m.setState(e, StateError, xerr.Message)
+		return xerr
+	}
+	if running {
+		if rt != nil {
+			rt.stopSessions()
+		}
+		var serr error
+		if drv != nil {
+			serr = drv.Stop(ctx, sb.ID, removeStopTimeout)
+		}
+		if rt != nil {
+			rt.stop(guardGrace)
+		}
+		m.mu.Lock()
+		if e.rt == rt {
+			e.rt = nil
+		}
+		clear(e.execs)
+		m.mu.Unlock()
+		if serr != nil {
+			xerr := fail("cannot stop sandbox %s: %s", sb.Name, cleanText(serr.Error(), maxErrText))
+			if st, err := drv.Status(context.WithoutCancel(ctx), sb.ID); err == nil && st.State == backend.StateRunning {
+				// It still runs: connect to it again.
+				m.setState(e, StateRunning, "")
+				m.startRuntime(e, nil)
+			}
+			return xerr
+		}
+		m.runHooks(hookStop, e)
+	}
+	// The rules and the secrets of the scope go first, so that a new
+	// sandbox with the same name never gets them.
+	if m.pol != nil {
+		if err := m.pol.RemoveScope(sb.Name); err != nil {
+			return fail("cannot remove the policy rules of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+		}
+		if err := m.pol.ForgetSandbox(sb.Name); err != nil {
+			return fail("cannot remove the policy rules of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+		}
+		_ = m.setTemplateRules(sb.Name, nil)
+	}
+	if err := m.removeSecrets(sb.Name); err != nil {
+		return fail("cannot remove the secrets of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+	}
+	if drv != nil {
+		if err := drv.Remove(ctx, sb.ID); err != nil {
+			return fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+		}
+	}
+	for _, d := range []string{m.paths.SandboxDataDir(sb.ID), m.paths.SandboxRuntimeDir(sb.ID)} {
+		if err := os.RemoveAll(d); err != nil {
+			return fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))
+		}
+	}
+	m.gw.Forget(sb.ID)
+	m.mu.Lock()
+	e.gone = true
+	delete(m.byID, sb.ID)
+	if m.byName[sb.Name] == e {
+		delete(m.byName, sb.Name)
+	}
+	m.mu.Unlock()
+	m.publishState(sb.ID, sb.Name, stateRemoved, "")
+	return nil
+}
+
+// removeSecrets deletes the secrets of the scope of a sandbox.
+func (m *manager) removeSecrets(scope string) error {
+	if m.sec == nil {
+		return nil
+	}
+	list, err := m.sec.List()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, en := range list {
+		if en.Scope != scope {
+			continue
+		}
+		if err := m.sec.Delete(en.Scope, en.Name); err != nil && !errors.Is(err, secrets.ErrNotFound) {
+			errs = append(errs, fmt.Errorf("secret %s: %w", en.Name, err))
+		}
+	}
+	return errors.Join(errs...)
+}

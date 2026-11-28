@@ -1,0 +1,801 @@
+package sandbox
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	goruntime "runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
+	"github.com/google/go-containerregistry/pkg/v1/tarball"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/templates"
+)
+
+// fakeDriver is an in-memory backend.Driver. Start serves a fake helper
+// session and a fake guest agent over net.Pipe.
+type fakeDriver struct {
+	name string
+
+	mu         sync.Mutex
+	boxes      map[string]*fakeBox
+	check      backend.Check
+	startErr   error
+	startDelay time.Duration
+	usage      map[string]int64
+	prepares   map[string]int
+	starts     map[string]int
+	stops      []string
+	removes    []string
+	checks     atomic.Int32
+	// specs are the specs of the last Start for each sandbox.
+	specs map[string]backend.Spec
+	// stopErrs is the number of Stop calls that fail and leave the sandbox
+	// running.
+	stopErrs int
+	// stopTimeouts are the timeouts of the Stop calls.
+	stopTimeouts []time.Duration
+	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
+	diskDelay time.Duration
+	diskCalls atomic.Int32
+	// helperDials and guestDials count the dials.
+	helperDials, guestDials atomic.Int32
+}
+
+type fakeBox struct {
+	running   bool
+	startedAt time.Time
+	guest     *fakeGuest
+	sessions  []*helperproto.Session
+	nSessions int
+	conns     []net.Conn
+}
+
+func newFakeDriver() *fakeDriver {
+	return &fakeDriver{
+		name:     "gvisor",
+		boxes:    map[string]*fakeBox{},
+		check:    backend.Check{Name: "gvisor", Available: true, Limited: []string{"docker"}},
+		usage:    map[string]int64{},
+		prepares: map[string]int{},
+		starts:   map[string]int{},
+		specs:    map[string]backend.Spec{},
+	}
+}
+
+func (d *fakeDriver) Name() string { return d.name }
+
+func (d *fakeDriver) Check(context.Context) backend.Check {
+	d.checks.Add(1)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.check
+}
+
+func (d *fakeDriver) box(id string) *fakeBox {
+	b := d.boxes[id]
+	if b == nil {
+		b = &fakeBox{guest: newFakeGuest()}
+		d.boxes[id] = b
+	}
+	return b
+}
+
+func (d *fakeDriver) Prepare(_ context.Context, spec *backend.Spec) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.prepares[spec.ID]++
+	for _, s := range spec.Shadows {
+		if err := os.MkdirAll(s.HostDir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.MkdirAll(spec.DataDir, 0o700)
+}
+
+func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
+	d.mu.Lock()
+	delay, err := d.startDelay, d.startErr
+	d.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if err != nil {
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b := d.box(spec.ID)
+	if b.running {
+		return fmt.Errorf("sandbox %s already runs", spec.ID)
+	}
+	b.running = true
+	b.startedAt = time.Now()
+	b.guest.reset()
+	d.starts[spec.ID]++
+	d.specs[spec.ID] = *spec
+	return nil
+}
+
+func (d *fakeDriver) Stop(_ context.Context, id string, timeout time.Duration) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.stops = append(d.stops, id)
+	d.stopTimeouts = append(d.stopTimeouts, timeout)
+	if d.stopErrs > 0 {
+		d.stopErrs--
+		return errors.New("runsc kill failed")
+	}
+	b := d.boxes[id]
+	if b == nil || !b.running {
+		return nil
+	}
+	d.crashLocked(b)
+	return nil
+}
+
+// dropConns closes the helper sessions and the guest connections of a
+// sandbox that keeps running.
+func (d *fakeDriver) dropConns(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b := d.boxes[id]
+	if b == nil {
+		return
+	}
+	for _, s := range b.sessions {
+		s.Close()
+	}
+	b.sessions = nil
+	for _, c := range b.conns {
+		c.Close()
+	}
+	b.conns = nil
+}
+
+// crash stops a sandbox as if its helper died.
+func (d *fakeDriver) crash(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if b := d.boxes[id]; b != nil {
+		d.crashLocked(b)
+	}
+}
+
+func (d *fakeDriver) crashLocked(b *fakeBox) {
+	b.running = false
+	for _, s := range b.sessions {
+		s.Close()
+	}
+	b.sessions = nil
+	for _, c := range b.conns {
+		c.Close()
+	}
+	b.conns = nil
+}
+
+func (d *fakeDriver) Remove(_ context.Context, id string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if b := d.boxes[id]; b != nil && b.running {
+		return errors.New("still runs")
+	}
+	d.removes = append(d.removes, id)
+	delete(d.boxes, id)
+	return nil
+}
+
+func (d *fakeDriver) Status(_ context.Context, id string) (backend.Status, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b := d.boxes[id]
+	if b == nil || !b.running {
+		return backend.Status{State: backend.StateStopped}, nil
+	}
+	return backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt}, nil
+}
+
+func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) {
+	d.helperDials.Add(1)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b := d.boxes[id]
+	if b == nil || !b.running {
+		return nil, backend.ErrNotRunning
+	}
+	c1, c2 := net.Pipe()
+	b.conns = append(b.conns, c2)
+	go func() {
+		sess, err := helperproto.Server(c2, helperproto.Hello{SandboxID: id, HelperPID: 4242})
+		if err != nil {
+			c2.Close()
+			return
+		}
+		d.mu.Lock()
+		// A new session replaces the old one, as in the real helper.
+		for _, s := range b.sessions {
+			s.Close()
+		}
+		b.sessions = []*helperproto.Session{sess}
+		b.nSessions++
+		running := b.running
+		d.mu.Unlock()
+		if !running {
+			sess.Close()
+		}
+	}()
+	return c1, nil
+}
+
+func (d *fakeDriver) DialGuest(_ context.Context, id string) (net.Conn, error) {
+	d.guestDials.Add(1)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b := d.boxes[id]
+	if b == nil || !b.running {
+		return nil, backend.ErrNotRunning
+	}
+	c1, c2 := net.Pipe()
+	b.conns = append(b.conns, c2)
+	g := b.guest
+	go func() {
+		_ = guestproto.Serve(c2, g)
+		c2.Close()
+	}()
+	return c1, nil
+}
+
+func (d *fakeDriver) DiskUsage(ctx context.Context, id string) (int64, error) {
+	d.diskCalls.Add(1)
+	d.mu.Lock()
+	delay := d.diskDelay
+	d.mu.Unlock()
+	if delay > 0 {
+		select {
+		case <-time.After(delay):
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.usage[id], nil
+}
+
+func (d *fakeDriver) UnpackLayers(_ context.Context, _ []string, dst string) error {
+	return os.MkdirAll(filepath.Join(dst, "etc"), 0o755)
+}
+
+func (d *fakeDriver) sessions(id string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if b := d.boxes[id]; b != nil {
+		return b.nSessions
+	}
+	return 0
+}
+
+func (d *fakeDriver) guest(id string) *fakeGuest {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.box(id).guest
+}
+
+func (d *fakeDriver) spec(id string) backend.Spec {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.specs[id]
+}
+
+func (d *fakeDriver) setUsage(id string, n int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.usage[id] = n
+}
+
+// fakeGuest is a fake sandpit-init.
+type fakeGuest struct {
+	mu        sync.Mutex
+	execs     map[string]*guestproto.Request
+	exited    map[string]int
+	reqs      []guestproto.Request
+	put       []string
+	shutdowns int
+}
+
+func newFakeGuest() *fakeGuest {
+	g := &fakeGuest{}
+	g.reset()
+	return g
+}
+
+func (g *fakeGuest) reset() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.execs = map[string]*guestproto.Request{}
+	g.exited = map[string]int{}
+}
+
+func (g *fakeGuest) ops(op string) []guestproto.Request {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var out []guestproto.Request
+	for _, r := range g.reqs {
+		if r.Op == op {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
+	defer st.Close()
+	g.mu.Lock()
+	g.reqs = append(g.reqs, req)
+	g.mu.Unlock()
+	ok := guestproto.Response{OK: true}
+	fail := func(f string, a ...any) {
+		_ = guestproto.WriteJSON(st, guestproto.Response{Error: fmt.Sprintf(f, a...)})
+	}
+	switch req.Op {
+	case guestproto.OpHello, guestproto.OpHealth:
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake"})
+	case guestproto.OpExecStart:
+		g.mu.Lock()
+		r := req
+		g.execs[req.ExecID] = &r
+		delete(g.exited, req.ExecID)
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: 100})
+	case guestproto.OpExecStatus:
+		g.mu.Lock()
+		_, found := g.execs[req.ExecID]
+		code, exited := g.exited[req.ExecID]
+		g.mu.Unlock()
+		switch {
+		case !found && req.ExecID == guestproto.AgentExecID:
+			_ = guestproto.WriteJSON(st, ok)
+		case !found:
+			fail("no exec %s", req.ExecID)
+		case exited:
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, ExitCode: &code})
+		default:
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: 100})
+		}
+	case guestproto.OpExecAttach:
+		g.mu.Lock()
+		_, found := g.execs[req.ExecID]
+		g.mu.Unlock()
+		if !found {
+			fail("no exec %s", req.ExecID)
+			return
+		}
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true})
+		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, []byte("hello from "+req.ExecID))
+		// Like sandpit-init, record the exit before the exit frame.
+		g.mu.Lock()
+		g.exited[req.ExecID] = 3
+		g.mu.Unlock()
+		b, _ := json.Marshal(guestproto.Exit{ExitCode: 3})
+		_ = guestproto.WriteTyped(st, guestproto.FrameExit, b)
+	case guestproto.OpFilesGet:
+		if req.Path == "/missing" {
+			fail("%s: no such file or folder", req.Path)
+			return
+		}
+		_ = guestproto.WriteJSON(st, ok)
+		tw := tar.NewWriter(st)
+		body := []byte("data of " + req.Path)
+		_ = tw.WriteHeader(&tar.Header{Name: filepath.Base(req.Path), Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write(body)
+		_ = tw.Close()
+	case guestproto.OpFilesPut:
+		if req.Path == "/missing" {
+			fail("%s: no such file or folder", req.Path)
+			return
+		}
+		_ = guestproto.WriteJSON(st, ok)
+		tr := tar.NewReader(st)
+		var names []string
+		for {
+			h, err := tr.Next()
+			if err != nil {
+				break
+			}
+			names = append(names, h.Name)
+		}
+		_, _ = io.Copy(io.Discard, st)
+		g.mu.Lock()
+		g.put = append(g.put, names...)
+		g.mu.Unlock()
+		if slices.Contains(names, "bad") {
+			fail("cannot extract bad\x1b[2J")
+			return
+		}
+		_ = guestproto.WriteJSON(st, ok)
+	case guestproto.OpProcessLookup:
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
+	case guestproto.OpShutdown:
+		g.mu.Lock()
+		g.shutdowns++
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, ok)
+	default:
+		fail("unknown operation %q", req.Op)
+	}
+}
+
+// fakeGateway records the helper sessions that the manager serves.
+type fakeGateway struct {
+	mu      sync.Mutex
+	serves  map[string]int
+	forgets []string
+	sbs     map[string]*gateway.Sandbox
+}
+
+func newFakeGateway() *fakeGateway {
+	return &fakeGateway{serves: map[string]int{}, sbs: map[string]*gateway.Sandbox{}}
+}
+
+func (g *fakeGateway) Serve(ctx context.Context, sb *gateway.Sandbox, sess *helperproto.Session) error {
+	g.mu.Lock()
+	g.serves[sb.ID]++
+	g.sbs[sb.ID] = sb
+	g.mu.Unlock()
+	select {
+	case <-ctx.Done():
+	case <-sess.Done():
+	}
+	return nil
+}
+
+func (g *fakeGateway) Forget(id string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.forgets = append(g.forgets, id)
+}
+
+func (g *fakeGateway) served(id string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.serves[id]
+}
+
+func (g *fakeGateway) sandbox(id string) *gateway.Sandbox {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.sbs[id]
+}
+
+// testEnv is a manager with fakes.
+type testEnv struct {
+	t      *testing.T
+	m      *Manager
+	mi     *manager
+	drv    *fakeDriver
+	gw     *fakeGateway
+	bus    *events.Bus
+	pol    *policy.Engine
+	sec    secrets.Store
+	tpl    *templates.Store
+	paths  paths.Paths
+	layout string
+
+	smu      sync.Mutex
+	settings config.Settings
+}
+
+// testImage makes an OCI image with one small layer.
+func testImage(t testing.TB, labels map[string]string, workdir string) v1.Image {
+	t.Helper()
+	img := mutate.MediaType(empty.Image, types.OCIManifestSchema1)
+	img = mutate.ConfigMediaType(img, types.OCIConfigJSON)
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg = cfg.DeepCopy()
+	cfg.OS = "linux"
+	cfg.Architecture = goruntime.GOARCH
+	cfg.Config.WorkingDir = workdir
+	cfg.Config.Env = []string{"PATH=/usr/bin:/bin", "IMAGE_VAR=1"}
+	cfg.Config.Labels = labels
+	img, err = mutate.ConfigFile(img, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	body := []byte("hello")
+	_ = tw.WriteHeader(&tar.Header{Name: "etc/hello", Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+	_, _ = tw.Write(body)
+	_ = tw.Close()
+	data := buf.Bytes()
+	l, err := tarball.LayerFromOpener(func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err = mutate.AppendLayers(img, l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return img
+}
+
+// writeTestLayout writes an OCI layout with the images "claude", "shell"
+// and "codex", and returns its folder.
+func writeTestLayout(t testing.TB) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "layout")
+	lp, err := layout.Write(dir, empty.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgs := map[string]v1.Image{
+		"claude": testImage(t, map[string]string{
+			templates.LabelAgentName:  "claude",
+			templates.LabelAgentEnv:   `{"FROM_LABEL":"label","DISABLE_AUTOUPDATER":"1"}`,
+			templates.LabelAgentRules: `["api.anthropic.com:443","statsig.anthropic.com:443"]`,
+		}, "/home/agent/project"),
+		"shell": testImage(t, map[string]string{templates.LabelAgentName: "shell"}, ""),
+		"codex": testImage(t, map[string]string{
+			templates.LabelAgentName:     "codex",
+			templates.LabelAgentServices: `["openai","aws","github"]`,
+		}, "/"),
+	}
+	for _, tag := range []string{"claude", "shell", "codex"} {
+		if err := lp.AppendImage(imgs[tag], layout.WithAnnotations(map[string]string{"org.opencontainers.image.ref.name": tag})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+type envOpt func(*testEnv, *Options)
+
+func newTestEnv(t *testing.T, opts ...envOpt) *testEnv {
+	t.Helper()
+	t.Setenv("DOCKER_CONFIG", t.TempDir())
+	root := t.TempDir()
+	te := &testEnv{
+		t:   t,
+		drv: newFakeDriver(),
+		gw:  newFakeGateway(),
+		bus: events.NewBus(4096),
+		sec: secrets.NewMemory(),
+		paths: paths.Paths{
+			ConfigDir:  filepath.Join(root, "c"),
+			DataDir:    filepath.Join(root, "d"),
+			StateDir:   filepath.Join(root, "s"),
+			RuntimeDir: filepath.Join(root, "r"),
+		},
+	}
+	if err := te.paths.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	te.layout = writeTestLayout(t)
+	s := config.Defaults()
+	s.Agents = map[string]string{
+		"claude": "oci-layout:" + te.layout + ":claude",
+		"shell":  "oci-layout:" + te.layout + ":shell",
+		"codex":  "oci-layout:" + te.layout + ":codex",
+		"gemini": "oci-layout:" + te.layout + ":shell",
+	}
+	s.Resources = config.Resources{CPUs: 1, Memory: 512 << 20, Disk: 1 << 30}
+	te.settings = s
+	var err error
+	te.pol, err = policy.NewEngine(policy.Options{Path: te.paths.PolicyFile()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	te.tpl, err = templates.Open(te.paths.TemplatesDir(), te.drv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := te.options()
+	for _, f := range opts {
+		f(te, &o)
+	}
+	te.open(o)
+	return te
+}
+
+func (te *testEnv) options() Options {
+	return Options{
+		Paths:     te.paths,
+		Settings:  te.getSettings,
+		Drivers:   map[string]backend.Driver{"gvisor": te.drv},
+		Templates: te.tpl,
+		Policy:    te.pol,
+		Secrets:   te.sec,
+		Bus:       te.bus,
+		CACertPEM: []byte("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n"),
+	}
+}
+
+// open makes a manager with o. The fake gateway replaces the real one.
+func (te *testEnv) open(o Options) {
+	te.t.Helper()
+	m, err := newManagerWith(context.Background(), o, func(mi *manager) {
+		mi.gw = te.gw
+		mi.diskInterval = 20 * time.Millisecond
+		mi.backoffMin = 10 * time.Millisecond
+		mi.backoffMax = 50 * time.Millisecond
+		mi.startTimeout = 5 * time.Second
+		mi.gitIdentity = func(context.Context) (string, string) { return "Test User", "test@example.com" }
+	})
+	if err != nil {
+		te.t.Fatal(err)
+	}
+	te.m, te.mi = m, m.impl
+	te.t.Cleanup(func() { m.Close() })
+}
+
+// reopen closes the manager and opens a new one on the same folders and
+// the same driver.
+func (te *testEnv) reopen() {
+	te.t.Helper()
+	if err := te.m.Close(); err != nil {
+		te.t.Fatal(err)
+	}
+	te.open(te.options())
+}
+
+func (te *testEnv) getSettings() config.Settings {
+	te.smu.Lock()
+	defer te.smu.Unlock()
+	return te.settings
+}
+
+func (te *testEnv) setSettings(f func(*config.Settings)) {
+	te.smu.Lock()
+	defer te.smu.Unlock()
+	f(&te.settings)
+}
+
+// wait waits for an operation to finish.
+func (te *testEnv) wait(op *Operation) *Operation {
+	te.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		o, err := te.m.Operation(op.ID)
+		if err != nil {
+			te.t.Fatal(err)
+		}
+		if o.State == OpSucceeded || o.State == OpFailed {
+			return o
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	te.t.Fatalf("operation %s did not finish", op.ID)
+	return nil
+}
+
+// mustOp waits for an operation and fails the test when it failed.
+func (te *testEnv) mustOp(op *Operation, err error) *Operation {
+	te.t.Helper()
+	if err != nil {
+		te.t.Fatalf("operation: %v", err)
+	}
+	o := te.wait(op)
+	if o.State != OpSucceeded {
+		te.t.Fatalf("operation %s %s failed: %+v", o.Kind, o.Target, o.Err)
+	}
+	return o
+}
+
+// create makes a sandbox and waits for it.
+func (te *testEnv) create(req CreateRequest) *Sandbox {
+	te.t.Helper()
+	o := te.mustOp(te.m.Create(context.Background(), req))
+	if o.Sandbox == nil {
+		te.t.Fatal("the create operation has no sandbox")
+	}
+	sb, err := te.m.Get(context.Background(), o.Sandbox.ID)
+	if err != nil {
+		te.t.Fatal(err)
+	}
+	return sb
+}
+
+func (te *testEnv) get(key string) *Sandbox {
+	te.t.Helper()
+	sb, err := te.m.Get(context.Background(), key)
+	if err != nil {
+		te.t.Fatal(err)
+	}
+	return sb
+}
+
+// eventually waits until f is true.
+func eventually(t *testing.T, what string, f func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if f() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("timeout: %s", what)
+}
+
+// wantCode checks that err is an *Error with code.
+func wantCode(t *testing.T, err error, code string) *Error {
+	t.Helper()
+	var e *Error
+	if !errors.As(err, &e) {
+		t.Fatalf("error %v (%T), want *Error with code %s", err, err, code)
+	}
+	if e.Code != code {
+		t.Fatalf("error code %s (%s), want %s", e.Code, e.Message, code)
+	}
+	return e
+}
+
+// workspaceDir makes a workspace folder with the base name.
+func workspaceDir(t *testing.T, base string) string {
+	t.Helper()
+	d := filepath.Join(t.TempDir(), base)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// forgot tells if the gateway forgot the sandbox id.
+func (g *fakeGateway) forgot(id string) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Contains(g.forgets, id)
+}
+
+// removed tells if the driver removed the sandbox id.
+func (d *fakeDriver) removed(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Contains(d.removes, id)
+}
+
+// startCount returns the number of starts of the sandbox id.
+func (d *fakeDriver) startCount(id string) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.starts[id]
+}
+
+// putNames returns the names of the files that the guest received.
+func (g *fakeGuest) putNames() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.put)
+}
