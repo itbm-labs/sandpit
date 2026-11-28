@@ -135,6 +135,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Credentials](docs/credentials.md) | Built-in services, placeholders and the secret store. |
 | [Workspaces](docs/workspaces.md) | Workspace modes, mounts, Git protection and worktrees. |
 | [Templates](docs/templates.md) | Official and custom templates, and their labels. |
+| [CLI reference](docs/cli.md) | All the commands and options of the `sandpit` CLI. |
 | [Configuration](docs/configuration.md) | `settings.yaml` and the file locations. |
 | [API](docs/api.md) | The local REST API and the Go SDK. |
 | [Security](docs/security.md) | The threat model and the limits of phase 1. |

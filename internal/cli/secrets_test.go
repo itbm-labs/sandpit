@@ -1,0 +1,196 @@
+package cli
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// noValue fails the test when the secret value is in the output or in a
+// request other than the PUT of the secret.
+func noValue(t *testing.T, h *harness, value string) {
+	t.Helper()
+	if strings.Contains(h.out(), value) || strings.Contains(h.errs(), value) {
+		t.Errorf("the secret value is in the output: stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	for _, r := range h.srv.Requests {
+		if r.Method == "PUT" && strings.HasPrefix(r.Path, "/v1/secrets/") {
+			continue
+		}
+		if strings.Contains(r.Path, value) || strings.Contains(r.Query, value) || strings.Contains(string(r.Body), value) {
+			t.Errorf("the secret value is in the request %s %s", r.Method, r.Path)
+		}
+		for k, vs := range r.Header {
+			for _, v := range vs {
+				if strings.Contains(v, value) {
+					t.Errorf("the secret value is in the header %s of %s %s", k, r.Method, r.Path)
+				}
+			}
+		}
+	}
+}
+
+func secretValue(h *harness, key string) string {
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	return h.srv.SecretValues[key]
+}
+
+func TestSecretSetFromStdin(t *testing.T) {
+	const value = "sk-ant-test-0123456789"
+	h := newHarness(t)
+	// stdin is not a terminal, so set reads stdin. One new line at the end
+	// goes; other white space stays.
+	h.stdin = strings.NewReader(value + "\n")
+	h.mustRun(0, "secret", "set", "anthropic")
+	if got := secretValue(h, "global/anthropic"); got != value {
+		t.Fatalf("stored %q", got)
+	}
+	if h.out() != "Secret anthropic is set for global in the file store.\n" {
+		t.Errorf("output = %q", h.out())
+	}
+	var body api.SecretValue
+	h.body("PUT", "/v1/secrets/global/anthropic", &body)
+	if body.Value != value {
+		t.Errorf("body value = %q", body.Value)
+	}
+	noValue(t, h, value)
+
+	h.stdin = strings.NewReader("  spaced\r\n")
+	h.mustRun(0, "secret", "set", "openai", "--sandbox", "box", "--value-stdin")
+	if got := secretValue(h, "box/openai"); got != "  spaced" {
+		t.Errorf("stored %q", got)
+	}
+	if !strings.Contains(h.errs(), "Restart it if the service is new") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+
+	h.stdin = strings.NewReader("\n")
+	if code := h.run("secret", "set", "anthropic"); code != 1 || !strings.Contains(h.errs(), "the secret is empty") {
+		t.Errorf("empty: exit %d, %q", code, h.errs())
+	}
+	h.stdin = strings.NewReader(strings.Repeat("x", maxSecret+1))
+	if code := h.run("secret", "set", "anthropic"); code != 1 || !strings.Contains(h.errs(), "longer than") {
+		t.Errorf("too long: exit %d, %q", code, h.errs())
+	}
+	h.stdin = strings.NewReader(value)
+	if code := h.run("secret", "set", "nosuch"); code != 125 || !strings.Contains(h.errs(), `unknown service "nosuch"`) || !strings.Contains(h.errs(), "Hint: sandpit services") {
+		t.Errorf("unknown service: exit %d, %q", code, h.errs())
+	}
+	noValue(t, h, value)
+}
+
+func TestSecretSetPrompt(t *testing.T) {
+	const value = "ghp_promptvalue42"
+	h := newHarness(t)
+	h.term.isTerm = true
+	h.term.password = "  " + value + " \n"
+	h.mustRun(0, "secret", "set", "github")
+	if got := secretValue(h, "global/github"); got != value {
+		t.Fatalf("stored %q", got)
+	}
+	if !strings.HasPrefix(h.errs(), "Value for github (no echo): \n") {
+		t.Errorf("prompt = %q", h.errs())
+	}
+	noValue(t, h, value)
+
+	// --no-input in a terminal: no prompt, and a hint with --value-stdin.
+	if code := h.run("--no-input", "secret", "set", "github"); code != 1 || !strings.Contains(h.errs(), "Hint: Give the value on stdin: sandpit secret set github --value-stdin < FILE") {
+		t.Errorf("--no-input: exit %d, %q", code, h.errs())
+	}
+}
+
+func TestSecretSetNeverTakesTheValueAsAnArgument(t *testing.T) {
+	const value = "sk-live-in-argv-0000"
+	h := newHarness(t)
+	for _, args := range [][]string{
+		{"secret", "set", "anthropic", value},
+		{"secret", "set", "anthropic", "--sandbox", "box", value},
+		{"secret", "set", "anthropic", "--value", value},
+		{"secret", "set", "anthropic", "--value=" + value},
+	} {
+		code := h.run(args...)
+		if code != 125 {
+			t.Errorf("%v: exit %d", args[:3], code)
+		}
+		noValue(t, h, value)
+	}
+	if n := len(h.srv.RequestsTo("PUT", "/v1/secrets/global/anthropic")); n != 0 {
+		t.Errorf("%d PUT requests", n)
+	}
+	h.mustRun(125, "secret", "set")
+}
+
+func TestSecretImportEnv(t *testing.T) {
+	const value = "sk-from-env-777"
+	h := newHarness(t)
+	h.env["ANTHROPIC_API_KEY"] = value
+	h.env["MY_TOKEN"] = "tok-123456"
+	h.mustRun(0, "secret", "import-env", "ANTHROPIC_API_KEY")
+	if got := secretValue(h, "global/anthropic"); got != value {
+		t.Fatalf("stored %q", got)
+	}
+	noValue(t, h, value)
+	h.mustRun(0, "secret", "import-env", "MY_TOKEN", "--service", "github", "--sandbox", "box")
+	if got := secretValue(h, "box/github"); got != "tok-123456" {
+		t.Errorf("stored %q", got)
+	}
+	noValue(t, h, "tok-123456")
+
+	if code := h.run("secret", "import-env", "UNSET_VAR"); code != 1 || !strings.Contains(h.errs(), "UNSET_VAR is not set") {
+		t.Errorf("unset: exit %d, %q", code, h.errs())
+	}
+	h.env["OTHER"] = "x"
+	if code := h.run("secret", "import-env", "OTHER"); code != 1 || !strings.Contains(h.errs(), "no built-in service uses OTHER") || !strings.Contains(h.errs(), "--service SERVICE") {
+		t.Errorf("no service: exit %d, %q", code, h.errs())
+	}
+	if code := h.run("secret", "import-env", "ANTHROPIC_API_KEY=sk-x"); code != 125 || strings.Contains(h.errs(), "sk-x") {
+		t.Errorf("a value as the name: exit %d, %q", code, h.errs())
+	}
+}
+
+func TestSecretLsRmServices(t *testing.T) {
+	const value = "sk-list-test-31337"
+	h := newHarness(t)
+	h.stdin = strings.NewReader(value)
+	h.mustRun(0, "secret", "set", "anthropic")
+	h.stdin = strings.NewReader(value)
+	h.mustRun(0, "secret", "set", "openai", "--sandbox", "box")
+
+	h.mustRun(0, "secret", "ls")
+	if !strings.Contains(h.out(), "NAME") || !strings.Contains(h.out(), "api.anthropic.com") || !strings.Contains(h.out(), "box") {
+		t.Errorf("ls = %q", h.out())
+	}
+	noValue(t, h, value)
+	h.mustRun(0, "secret", "ls", "-q")
+	if h.out() != "openai\nanthropic\n" {
+		t.Errorf("ls -q = %q", h.out())
+	}
+	h.mustRun(0, "--format", "json", "secret", "ls")
+	var list []api.Secret
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 2 {
+		t.Errorf("json = %q (%v)", h.out(), err)
+	}
+	noValue(t, h, value)
+
+	h.mustRun(0, "secret", "rm", "openai", "--sandbox", "box")
+	if h.out() != "openai\n" || secretValue(h, "box/openai") != "" {
+		t.Errorf("rm: %q", h.out())
+	}
+	if code := h.run("secret", "rm", "openai"); code != 125 {
+		t.Errorf("rm of a missing secret: exit %d", code)
+	}
+
+	h.mustRun(0, "services")
+	if !strings.Contains(h.out(), "GH_TOKEN,GITHUB_TOKEN") {
+		t.Errorf("services = %q", h.out())
+	}
+	h.mustRun(0, "secret", "services", "-q")
+	if h.out() != "anthropic\nopenai\ngithub\n" {
+		t.Errorf("services -q = %q", h.out())
+	}
+}

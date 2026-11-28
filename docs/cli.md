@@ -1,0 +1,966 @@
+# CLI reference
+
+This page lists all the commands of the `sandpit` CLI. The CLI is a thin
+client of the daemon API. Each command sends API calls to `sandpitd`. The CLI
+adds only the output format and the terminal attach.
+
+Do not edit this page. The command `make docs` writes it from the code.
+
+## Global rules
+
+- `--format json` gives stable output for scripts. The default is a table.
+- `-q` gives only the names or the IDs, for list commands.
+- `--no-input` never asks a question. A command that needs an answer stops,
+  and it prints the command to run.
+- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Phase 1
+  supports only the local daemon (`unix:///path`). Remote daemons (`ssh://` and
+  `tcp://`) come in phase 4.
+- A command for a feature of a later phase stops with exit code 125 and the
+  message "<feature> comes in phase N of the Sandpit roadmap."
+
+## Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The command was successful. |
+| 1 | The command failed on the host, or you did not confirm a question. |
+| 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature of a later phase. |
+| 126 | The command in the sandbox cannot run. |
+| 127 | The command in the sandbox was not found. |
+| Other | `run`, `attach` and `exec` give the exit code of the agent or the command. |
+
+## Keys in an attached terminal
+
+To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
+
+## Global options
+
+| Option | Description |
+| --- | --- |
+| `--format STRING` | Output format: table or json. The default is `table`. |
+| `--host STRING` | Daemon to connect to: unix:///path (the default is the local daemon; also SANDPIT_HOST). |
+| `--no-input` | Never ask a question; stop and print the command to run. |
+| `-q, --quiet` | Print only names or IDs (list commands). |
+
+## Sandboxes
+
+### sandpit attach
+
+Attach to the agent session of a sandbox.
+
+```text
+sandpit attach NAME
+```
+
+Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach.
+
+### sandpit create
+
+Create a sandbox and do not attach.
+
+```text
+sandpit create AGENT [PATH...] [-- AGENT_ARGS...] [flags]
+```
+
+Create makes a sandbox for a folder (default: the current folder) and an
+agent, and starts it. If the sandbox exists, create returns it.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--backend STRING` | Backend (default from the settings). |
+| `--cpus N` | Number of CPUs (default from the settings). |
+| `--disk STRING` | Disk limit, for example 64GiB. |
+| `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--memory STRING` | Memory limit, for example 4GiB. |
+| `--mode STRING` | Workspace mode: direct or mountless (clone and review come later). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--name STRING` | Sandbox name (default <agent>-<folder name>). |
+| `--no-start` | Create the sandbox but do not start it. |
+| `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--template STRING` | Template image (default from the agent). |
+| `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
+
+### sandpit inspect
+
+Show the details of sandboxes.
+
+```text
+sandpit inspect NAME...
+```
+
+### sandpit ls
+
+List sandboxes.
+
+```text
+sandpit ls [flags]
+```
+
+Aliases: `list`.
+
+List shows the sandboxes that are not stopped. Use -a to show all sandboxes.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-a, --all` | Show all sandboxes, also the stopped ones. |
+
+### sandpit prune
+
+Remove all stopped sandboxes.
+
+```text
+sandpit prune [flags]
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --force` | Do not ask for a confirmation. |
+
+### sandpit rm
+
+Remove sandboxes and their disks.
+
+```text
+sandpit rm NAME... [flags]
+```
+
+Aliases: `remove`.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --force` | Stop a running sandbox first. |
+
+### sandpit run
+
+Start an agent in a sandbox and attach to it.
+
+```text
+sandpit run [AGENT] [PATH...] [-- AGENT_ARGS...] [flags]
+```
+
+Run starts an agent in a sandbox for a folder and attaches the terminal to
+the agent session.
+
+A sandbox is keyed by its workspace path and its agent. If a sandbox exists
+for PATH (default: the current folder) and AGENT, run uses it and starts it
+if it is stopped. Else run creates it. With no AGENT, run uses the one
+sandbox of the folder. More PATHs are mounted at the same path.
+
+Press Ctrl-P Ctrl-Q to detach. The agent keeps running. Run returns the exit
+code of the agent.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--backend STRING` | Backend (default from the settings). |
+| `--cpus N` | Number of CPUs (default from the settings). |
+| `-d, --detach` | Start the sandbox and the agent, but do not attach. |
+| `--disk STRING` | Disk limit, for example 64GiB. |
+| `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--memory STRING` | Memory limit, for example 4GiB. |
+| `--mode STRING` | Workspace mode: direct or mountless (clone and review come later). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--name STRING` | Sandbox name (default <agent>-<folder name>). |
+| `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--template STRING` | Template image (default from the agent). |
+| `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
+
+Examples:
+
+```console
+$ sandpit run claude
+$ sandpit run codex ~/src/api ~/src/shared
+$ sandpit run claude --mode mountless --name scratch
+$ sandpit run claude --worktree feature-x -- --model opus
+```
+
+### sandpit stop
+
+Stop sandboxes (the disk stays).
+
+```text
+sandpit stop NAME... [flags]
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-t, --timeout N` | Seconds to wait before the daemon kills the guest. The default is `10`. |
+
+## Commands and files
+
+### sandpit apply
+
+Copy the changes of a review-mode sandbox to the host (phase 3).
+
+```text
+sandpit apply NAME [PATH...]
+```
+
+### sandpit cp
+
+Copy files between a sandbox and the host.
+
+```text
+sandpit cp [-L] SRC DST [flags]
+```
+
+Cp copies files and folders between a sandbox and the host, as docker cp
+does. One side is NAME:PATH. A relative PATH in the sandbox starts at the
+workdir of the sandbox.
+
+  - SRC is a folder and DST is a folder that exists: cp copies SRC into DST.
+  - SRC ends with "/.": cp copies the contents of SRC.
+  - DST does not exist: cp makes DST with the contents of SRC.
+  - "-" as SRC reads a tar stream from stdin. "-" as DST writes a tar
+    stream to stdout.
+
+A tar stream from a sandbox is untrusted. Cp refuses entries that go out of
+the target folder, links that point out of it, device files and setuid
+bits.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-L, --follow-link` | Follow a symbolic link at SRC. |
+
+Examples:
+
+```console
+$ sandpit cp claude-my-app:/home/agent/workspace/out ./out
+$ sandpit cp ./fixtures claude-my-app:/tmp/
+$ sandpit cp claude-my-app:/var/log - > logs.tar
+```
+
+### sandpit diff
+
+Show the changes of a review-mode sandbox (phase 3).
+
+```text
+sandpit diff NAME
+```
+
+### sandpit exec
+
+Run a command in a sandbox.
+
+```text
+sandpit exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...] [flags]
+```
+
+Exec runs a command in a running sandbox and returns its exit code. Put the
+options before NAME.
+
+With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. Without
+-t, the CLI sends signals (for example Ctrl-C) to the command.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-d, --detach` | Start the command and do not attach; print the exec ID. |
+| `-e, --env STRING` | Environment variable K=V (repeatable). |
+| `-i, --interactive` | Send stdin to the command. |
+| `-t, --tty` | Give the command a terminal. |
+| `-u, --user STRING` | User name or UID in the sandbox (default: the agent user). |
+| `-w, --workdir STRING` | Working folder in the sandbox. |
+
+Examples:
+
+```console
+$ sandpit exec -it claude-my-app -- bash
+$ sandpit exec claude-my-app -- git status
+$ echo data | sandpit exec -i claude-my-app -- wc -c
+```
+
+## Network
+
+### sandpit approvals
+
+List the connections that wait for approval.
+
+```text
+sandpit approvals [flags]
+```
+
+Approvals lists the connections that the proxy holds because no rule
+matches and approvals are on. Answer them with "sandpit approve ID" or
+"sandpit deny ID". With --follow, approvals shows new requests as they come.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --follow` | Show new approval requests as they come. |
+
+### sandpit approve
+
+Allow a connection that waits for approval.
+
+```text
+sandpit approve ID [--scope once|sandbox|always] [flags]
+```
+
+The scope "once" answers this connection only. "sandbox" also adds a rule
+for the sandbox, and "always" adds a global rule.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--scope STRING` | Once, sandbox or always. The default is `once`. |
+
+### sandpit deny
+
+Deny a connection that waits for approval.
+
+```text
+sandpit deny ID [--scope once|sandbox|always] [flags]
+```
+
+The scope "once" answers this connection only. "sandbox" also adds a rule
+for the sandbox, and "always" adds a global rule.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--scope STRING` | Once, sandbox or always. The default is `once`. |
+
+### sandpit policy
+
+Manage the network policy.
+
+```text
+sandpit policy
+```
+
+Policy manages the network policy of the sandboxes. The preset gives the
+default. Rules allow or deny hosts, ports, IP ranges, HTTP methods and paths.
+A deny rule always wins. Rules are global unless --sandbox sets a scope.
+
+Host patterns: example.com, example.com:443, *.example.com (one level),
+**.example.com (any depth), 10.1.2.3:22, 192.168.50.0/24:5432,
+host.sandpit.internal:8080.
+
+### sandpit policy allow
+
+Allow hosts with a policy rule.
+
+```text
+sandpit policy allow network|http HOST... [flags]
+```
+
+Adds a rule. A network rule matches hosts and ports. An http rule matches
+HTTP methods and paths of the hosts; an http allow rule narrows a network
+allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
+with spaces or commas.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--method STRING` | HTTP method, for http rules (repeatable). |
+| `--path STRING` | HTTP path pattern, for http rules; * is one segment, ** is any depth (repeatable). |
+| `--sandbox STRING` | Scope of the rule: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit policy allow network api.stripe.com --sandbox claude-my-app
+$ sandpit policy allow network 10.1.2.3:22,192.168.50.0/24:5432
+$ sandpit policy allow http api.github.com --method GET --path '/repos/**'
+```
+
+### sandpit policy check
+
+Show the decision for a destination and the rule that makes it.
+
+```text
+sandpit policy check URL|HOST[:PORT] [flags]
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--method STRING` | HTTP method. |
+| `--path STRING` | HTTP path. |
+| `--sandbox STRING` | Check for this sandbox (default: global rules only). |
+
+Examples:
+
+```console
+$ sandpit policy check https://api.github.com/user --method POST
+$ sandpit policy check registry.npmjs.org:443 --sandbox claude-my-app
+```
+
+### sandpit policy deny
+
+Deny hosts with a policy rule.
+
+```text
+sandpit policy deny network|http HOST... [flags]
+```
+
+Adds a rule. A network rule matches hosts and ports. An http rule matches
+HTTP methods and paths of the hosts; an http allow rule narrows a network
+allow rule, and the proxy decrypts TLS for these hosts. Separate the hosts
+with spaces or commas.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--method STRING` | HTTP method, for http rules (repeatable). |
+| `--path STRING` | HTTP path pattern, for http rules; * is one segment, ** is any depth (repeatable). |
+| `--sandbox STRING` | Scope of the rule: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit policy deny network api.stripe.com --sandbox claude-my-app
+$ sandpit policy deny network 10.1.2.3:22,192.168.50.0/24:5432
+$ sandpit policy deny http api.github.com --method GET --path '/repos/**'
+```
+
+### sandpit policy init
+
+Set the policy preset.
+
+```text
+sandpit policy init [--preset allow-all|balanced|deny-all] [flags]
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--preset STRING` | Preset: allow-all, balanced or deny-all. |
+
+### sandpit policy log
+
+Show network decisions.
+
+```text
+sandpit policy log [flags]
+```
+
+Log shows the network decision records, newest last. With --follow, it
+waits for new records. With --format json, each record is one JSON object;
+--follow writes one object on each line.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--decision STRING` | Show only allow or deny records. |
+| `-f, --follow` | Wait for new records. |
+| `--limit N` | The most records of the history to show. The default is `100`. |
+| `--sandbox STRING` | Show only the records of this sandbox. |
+| `--since STRING` | Show records after this time (2026-11-28T10:00:00Z) or duration (10m). |
+
+### sandpit policy ls
+
+List the policy rules.
+
+```text
+sandpit policy ls [flags]
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--preset-rules` | Also show the rules of the preset. |
+| `--sandbox STRING` | Show the rules that apply to this sandbox. |
+
+### sandpit policy reset
+
+Remove all user rules and set the balanced preset.
+
+```text
+sandpit policy reset [flags]
+```
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --force` | Do not ask for a confirmation. |
+
+### sandpit policy rm
+
+Remove policy rules.
+
+```text
+sandpit policy rm ID... | rm --sandbox NAME [flags]
+```
+
+Rm removes rules by ID. With --sandbox and no ID, it removes all user rules of that sandbox.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --force` | Do not ask for a confirmation. |
+| `--sandbox STRING` | Scope: one sandbox. |
+
+### sandpit port
+
+Publish sandbox ports on the host (phase 2).
+
+```text
+sandpit port
+```
+
+### sandpit port ls
+
+List the published ports (phase 2).
+
+```text
+sandpit port ls NAME
+```
+
+### sandpit port publish
+
+Publish a guest port on the host (phase 2).
+
+```text
+sandpit port publish NAME HOST_PORT:GUEST_PORT
+```
+
+### sandpit port rm
+
+Remove a published port (phase 2).
+
+```text
+sandpit port rm NAME HOST_PORT
+```
+
+## Credentials
+
+### sandpit secret
+
+Manage credentials.
+
+```text
+sandpit secret
+```
+
+Secret manages the credentials of the sandboxes. The daemon keeps each
+secret in the OS keychain (or in an encrypted file on a headless host). The
+proxy writes the secret into the requests to the bound hosts. A sandbox sees
+only a placeholder. No command shows a secret value.
+
+### sandpit secret import-env
+
+Copy an environment variable of this shell into the secret store.
+
+```text
+sandpit secret import-env VAR [--service SERVICE] [--sandbox NAME] [flags]
+```
+
+Import-env reads the variable VAR from the environment of this command, one
+time, and stores it as the secret of a service. The daemon never reads the
+shell environment by itself. The default service is the service that uses
+VAR, for example anthropic for ANTHROPIC_API_KEY.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--service STRING` | The service of the secret (default: the service that uses VAR). |
+
+Examples:
+
+```console
+$ sandpit secret import-env ANTHROPIC_API_KEY
+$ sandpit secret import-env MY_TOKEN --service github
+```
+
+### sandpit secret login
+
+Log in with OAuth on the host (phase 3).
+
+```text
+sandpit secret login SERVICE
+```
+
+### sandpit secret ls
+
+List secret names and scopes (never values).
+
+```text
+sandpit secret ls
+```
+
+Aliases: `list`.
+
+### sandpit secret rm
+
+Remove secrets.
+
+```text
+sandpit secret rm SERVICE... [--sandbox NAME] [flags]
+```
+
+Aliases: `remove`.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+### sandpit secret services
+
+List the built-in credential services.
+
+```text
+sandpit secret services
+```
+
+### sandpit secret set
+
+Set the secret of a service.
+
+```text
+sandpit secret set SERVICE [--sandbox NAME] [--value-stdin] [flags]
+```
+
+Set stores the secret of a built-in service, for example anthropic, in the
+keychain. In a terminal, set asks for the value with no echo. Else it reads
+the value from stdin. The command line never holds the value, so the value
+is not in the shell history or the process list.
+
+The scope is global, or one sandbox with --sandbox. A sandbox secret wins
+over a global secret. List the services with "sandpit services".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--value-stdin` | Read the value from stdin. |
+
+Examples:
+
+```console
+$ sandpit secret set anthropic
+$ sandpit secret set github --sandbox claude-my-app
+$ pass show openai | sandpit secret set openai --value-stdin
+```
+
+### sandpit secret set-custom
+
+Set a custom secret for one host (phase 2).
+
+```text
+sandpit secret set-custom NAME --host HOST
+```
+
+### sandpit services
+
+List the built-in credential services.
+
+```text
+sandpit services
+```
+
+## Templates and kits
+
+### sandpit kit
+
+Manage kits (phase 4).
+
+```text
+sandpit kit
+```
+
+### sandpit template
+
+Manage templates.
+
+```text
+sandpit template
+```
+
+Aliases: `templates`.
+
+A template is an OCI image with an agent and tools. The daemon pulls
+templates on the host. Start a Dockerfile with FROM ghcr.io/sandpit/base:1.
+
+### sandpit template build
+
+Build a template in a builder sandbox.
+
+```text
+sandpit template build [-t TAG] [-f Dockerfile] CONTEXT [flags]
+```
+
+Build builds a template image from a Dockerfile, so that the host needs no
+Docker. It makes a builder sandbox (mountless, from the base template, with
+Docker), copies CONTEXT into it, runs docker build there, copies the image
+out and imports it as a template. At the end it removes the builder
+sandbox. The builder sandbox uses the network policy of the host, so the
+policy must allow the registries of the FROM images.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--base STRING` | Template of the builder sandbox; it must have Docker. The default is `ghcr.io/sandpit/base:1`. |
+| `--build-arg STRING` | Build argument K=V (repeatable). |
+| `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
+| `--keep` | Keep the builder sandbox after the build, to look for errors. |
+| `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
+
+Examples:
+
+```console
+$ sandpit template build -t my-template:1 .
+$ sandpit template build -t my-tools -f docker/Dockerfile.agent .
+```
+
+### sandpit template ls
+
+List the templates on the host.
+
+```text
+sandpit template ls
+```
+
+Aliases: `list`.
+
+### sandpit template pull
+
+Pull a template image.
+
+```text
+sandpit template pull REF
+```
+
+Pull pulls a template image on the host. REF is an image reference, an OCI
+layout (oci-layout:/path[:tag]) or a docker save archive
+(docker-archive:/path.tar).
+
+### sandpit template rm
+
+Remove templates that no sandbox uses.
+
+```text
+sandpit template rm REF|ID...
+```
+
+Aliases: `remove`.
+
+### sandpit template save
+
+Save a sandbox as a template (phase 3).
+
+```text
+sandpit template save NAME TEMPLATE
+```
+
+## Projects and integrations
+
+### sandpit env
+
+Start and stop the sandboxes of a sandpit.yaml file (phase 3).
+
+```text
+sandpit env
+```
+
+### sandpit env down
+
+Stop the sandboxes of sandpit.yaml (phase 3).
+
+```text
+sandpit env down
+```
+
+### sandpit env up
+
+Start the sandboxes of sandpit.yaml (phase 3).
+
+```text
+sandpit env up
+```
+
+### sandpit mcp
+
+MCP server for orchestrator agents (phase 4).
+
+```text
+sandpit mcp
+```
+
+### sandpit mcp serve
+
+Serve sandbox tools over MCP (phase 4).
+
+```text
+sandpit mcp serve
+```
+
+### sandpit move
+
+Move a sandbox to another host (phase 4).
+
+```text
+sandpit move NAME HOST
+```
+
+### sandpit tui
+
+Open the terminal dashboard (phase 4).
+
+```text
+sandpit tui
+```
+
+## System
+
+### sandpit daemon
+
+Start, stop and check the daemon.
+
+```text
+sandpit daemon
+```
+
+### sandpit daemon logs
+
+Show the daemon log.
+
+```text
+sandpit daemon logs [--follow] [--tail N] [flags]
+```
+
+Logs shows the log file of the daemon (JSON lines). With systemd, also see: journalctl --user -u sandpitd.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --follow` | Wait for new lines. |
+| `-n, --tail N` | Show only the last N lines (0 shows all). |
+
+### sandpit daemon start
+
+Start the daemon.
+
+```text
+sandpit daemon start [flags]
+```
+
+Start starts sandpitd. If the systemd user unit sandpitd.service exists,
+start uses "systemctl --user start sandpitd". Else it starts sandpitd in the
+background, with its output in the daemon log. Start waits until the daemon
+answers.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--timeout DURATION` | How long to wait for the daemon. The default is `30s`. |
+
+### sandpit daemon status
+
+Show if the daemon runs.
+
+```text
+sandpit daemon status
+```
+
+### sandpit daemon stop
+
+Stop the daemon (the sandboxes keep running).
+
+```text
+sandpit daemon stop
+```
+
+### sandpit df
+
+Show the disk usage of templates and sandboxes.
+
+```text
+sandpit df
+```
+
+### sandpit doctor
+
+Check the host for Sandpit.
+
+```text
+sandpit doctor
+```
+
+Doctor checks that the host can run sandboxes: gVisor (runsc), the
+newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
+Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends and the
+secret store. Each check shows ok, warn, fail or info, and a hint. Doctor
+returns exit code 1 when a check fails.
+
+### sandpit reset
+
+Remove all sandboxes and reset the policy.
+
+```text
+sandpit reset [flags]
+```
+
+Reset removes all sandboxes and their disks, removes all user rules and sets the balanced preset. Secrets and templates stay.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --force` | Do not ask for a confirmation. |
+
+### sandpit system
+
+Show daemon and host information.
+
+```text
+sandpit system
+```
+
+### sandpit system dial-stdio
+
+Connect stdin and stdout to the daemon, for remote hosts (phase 4).
+
+```text
+sandpit system dial-stdio
+```
+
+### sandpit system info
+
+Show daemon and host information.
+
+```text
+sandpit system info
+```
+
+### sandpit version
+
+Show the versions of the CLI and the daemon.
+
+```text
+sandpit version
+```

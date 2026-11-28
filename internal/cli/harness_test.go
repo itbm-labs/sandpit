@@ -1,0 +1,228 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm/sandpit/pkg/client/clienttest"
+)
+
+// fakeTerm is a terminal for tests.
+type fakeTerm struct {
+	mu       sync.Mutex
+	isTerm   bool
+	password string
+	raw      int
+	restored int
+	cols     int
+	rows     int
+}
+
+func (f *fakeTerm) StdinIsTerminal() bool  { return f.isTerm }
+func (f *fakeTerm) StdoutIsTerminal() bool { return f.isTerm }
+
+func (f *fakeTerm) MakeRaw() (func() error, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.raw++
+	return func() error {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.restored++
+		return nil
+	}, nil
+}
+
+func (f *fakeTerm) Size() (int, int, error) {
+	if f.cols == 0 {
+		return 0, 0, errNoTerminal
+	}
+	return f.cols, f.rows, nil
+}
+
+func (f *fakeTerm) ReadPassword() ([]byte, error) { return []byte(f.password), nil }
+
+// lockedBuffer is a bytes.Buffer that is safe for concurrent use.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *lockedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.buf.Bytes()...)
+}
+
+type harness struct {
+	t      *testing.T
+	srv    *clienttest.Server
+	stdin  io.Reader
+	stdout *lockedBuffer
+	stderr *lockedBuffer
+	env    map[string]string
+	term   *fakeTerm
+	wd     string
+	paths  paths.Paths
+	probes *probes
+
+	mu    sync.Mutex
+	notif map[chan<- os.Signal][]os.Signal
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	srv := clienttest.New(t)
+	base := t.TempDir()
+	h := &harness{
+		t:      t,
+		srv:    srv,
+		stdin:  strings.NewReader(""),
+		stdout: &lockedBuffer{},
+		stderr: &lockedBuffer{},
+		env:    map[string]string{"SANDPIT_HOST": srv.Host(), "HOME": base},
+		term:   &fakeTerm{},
+		wd:     base,
+		paths: paths.Paths{
+			ConfigDir:  filepath.Join(base, "config"),
+			DataDir:    filepath.Join(base, "data"),
+			StateDir:   filepath.Join(base, "state"),
+			RuntimeDir: filepath.Join(base, "run"),
+		},
+		notif: map[chan<- os.Signal][]os.Signal{},
+	}
+	return h
+}
+
+func (h *harness) deps() Deps {
+	return Deps{
+		Stdin:  h.stdin,
+		Stdout: h.stdout,
+		Stderr: h.stderr,
+		Getenv: func(k string) string { return h.env[k] },
+		Getwd:  func() (string, error) { return h.wd, nil },
+		NewClient: func(host string) (*client.Client, error) {
+			return client.New(host, client.WithPollInterval(2*time.Millisecond, 10*time.Millisecond))
+		},
+		Terminal: h.term,
+		Notify: func(c chan<- os.Signal, sig ...os.Signal) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			h.notif[c] = append(h.notif[c], sig...)
+		},
+		StopNotify: func(c chan<- os.Signal) {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			delete(h.notif, c)
+		},
+		Paths: func() (paths.Paths, error) { return h.paths, nil },
+	}
+}
+
+// run runs the CLI and returns the exit code.
+func (h *harness) run(args ...string) int {
+	h.t.Helper()
+	h.stdout.mu.Lock()
+	h.stdout.buf.Reset()
+	h.stdout.mu.Unlock()
+	h.stderr.mu.Lock()
+	h.stderr.buf.Reset()
+	h.stderr.mu.Unlock()
+	a := newApp(h.deps())
+	if h.probes != nil {
+		a.probes = h.probes
+	}
+	root := a.rootCmd()
+	root.SetArgs(args)
+	return a.report(root.Execute())
+}
+
+// signal sends a signal to each channel that subscribed to it. It returns
+// false when no channel did.
+func (h *harness) signal(sig os.Signal) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	sent := false
+	for c, sigs := range h.notif {
+		for _, s := range sigs {
+			if s == sig {
+				select {
+				case c <- sig:
+				default:
+				}
+				sent = true
+			}
+		}
+	}
+	return sent
+}
+
+func (h *harness) out() string  { return h.stdout.String() }
+func (h *harness) errs() string { return h.stderr.String() }
+
+// mustRun runs the CLI and fails the test for an exit code that is not
+// want.
+func (h *harness) mustRun(want int, args ...string) {
+	h.t.Helper()
+	if got := h.run(args...); got != want {
+		h.t.Fatalf("sandpit %s: exit %d, want %d\nstdout: %s\nstderr: %s", strings.Join(args, " "), got, want, h.out(), h.errs())
+	}
+}
+
+// body decodes the JSON body of the last request to method and path.
+func (h *harness) body(method, path string, v any) {
+	h.t.Helper()
+	reqs := h.srv.RequestsTo(method, path)
+	if len(reqs) == 0 {
+		h.t.Fatalf("no request %s %s", method, path)
+	}
+	if err := json.Unmarshal(reqs[len(reqs)-1].Body, v); err != nil {
+		h.t.Fatalf("decode body of %s %s: %v (%s)", method, path, err, reqs[len(reqs)-1].Body)
+	}
+}
+
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timeout: %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// workspace makes a folder for a sandbox and returns its real path.
+func (h *harness) workspace(name string) string {
+	h.t.Helper()
+	d := filepath.Join(h.wd, name)
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	r, err := filepath.EvalSymlinks(d)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return r
+}

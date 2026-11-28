@@ -7,6 +7,7 @@
 #   make fuzz        run each fuzz target for FUZZTIME
 #   make e2e         run the end-to-end tests (needs runsc)
 #   make generate    generate pkg/api from api/openapi.yaml
+#   make docs        write docs/cli.md from the CLI code
 #   make lint        check gofmt and go vet
 #   make install     install the binaries (PREFIX, DESTDIR)
 #   make clean       remove the build output
@@ -50,7 +51,7 @@ DESTDIR ?=
 FUZZTIME ?= 10s
 E2E_FLAGS ?= -v -count=1 -timeout 30m
 
-.PHONY: all build check-static test test-short fuzz e2e generate lint fmt \
+.PHONY: all build check-static test test-short fuzz e2e generate docs lint fmt \
 	vet install uninstall completions clean help
 
 all: lint build test
@@ -92,6 +93,10 @@ e2e: build
 ## generate: generate the Go server stubs and client from api/openapi.yaml.
 generate:
 	$(GO) generate ./api/...
+
+## docs: write the CLI reference (docs/cli.md) from the command tree.
+docs:
+	SANDPIT_UPDATE_DOCS=1 $(GO) test ./internal/cli -run '^TestReference$$' -count=1
 
 ## lint: check the format and run go vet.
 lint: fmt vet

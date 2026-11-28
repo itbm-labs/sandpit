@@ -1,0 +1,382 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"reflect"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client/clienttest"
+)
+
+func TestRunCreateBody(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("my-app")
+	extra := h.workspace("shared")
+	ref := h.workspace("ref")
+	h.mustRun(0, "run", "claude", ws, extra, "--name", "box", "--mode", "direct",
+		"--mount", ref+":/ref:ro", "--shadow", "node_modules", "--shadow", "dist",
+		"--template", "ghcr.io/sandpit/claude-code:1", "--backend", "gvisor",
+		"--cpus", "2", "--memory", "4GiB", "--disk", "10g", "--env", "A=1", "-e", "B=x=y",
+		"--worktree", "feature-x", "--detach", "--", "--model", "opus")
+	var got map[string]any
+	h.body("POST", "/v1/sandboxes", &got)
+	want := map[string]any{
+		"agent":      "claude",
+		"name":       "box",
+		"workspace":  ws,
+		"mode":       "direct",
+		"template":   "ghcr.io/sandpit/claude-code:1",
+		"backend":    "gvisor",
+		"worktree":   "feature-x",
+		"shadows":    []any{"node_modules", "dist"},
+		"env":        map[string]any{"A": "1", "B": "x=y"},
+		"agent_args": []any{"--model", "opus"},
+		"start":      true,
+		"mounts": []any{
+			map[string]any{"source": extra, "destination": extra},
+			map[string]any{"source": ref, "destination": "/ref", "read_only": true},
+		},
+		"resources": map[string]any{"cpus": float64(2), "memory_bytes": float64(4 << 30), "disk_bytes": float64(10 << 30)},
+	}
+	if !reflect.DeepEqual(got, want) {
+		gb, _ := json.MarshalIndent(got, "", " ")
+		t.Fatalf("create body:\n%s", gb)
+	}
+	if h.out() != "Sandbox box runs (running).\n" {
+		t.Errorf("stdout = %q", h.out())
+	}
+	// The Idempotency-Key header is on the create request.
+	if k := h.srv.RequestsTo("POST", "/v1/sandboxes")[0].Header.Get("Idempotency-Key"); k == "" {
+		t.Error("no Idempotency-Key")
+	}
+}
+
+func TestRunDefaultsAndMountless(t *testing.T) {
+	h := newHarness(t)
+	h.wd = h.workspace("proj")
+	h.mustRun(0, "run", "codex", "-d", "-q")
+	var got api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &got)
+	if got.Agent != "codex" || got.Workspace == nil || *got.Workspace != h.wd || got.Mode != nil || got.Mounts != nil || got.Resources != nil {
+		t.Fatalf("body = %+v", got)
+	}
+	if h.out() != "codex-proj\n" {
+		t.Errorf("-q output = %q", h.out())
+	}
+	h.mustRun(0, "run", "claude", "--mode", "mountless", "-d")
+	got = api.SandboxCreate{}
+	h.body("POST", "/v1/sandboxes", &got)
+	if got.Workspace != nil || got.Mode == nil || *got.Mode != api.Mountless {
+		t.Fatalf("mountless body = %+v", got)
+	}
+	if code := h.run("run", "claude", "--mode", "mountless", "/tmp"); code != 125 {
+		t.Fatalf("mountless with a path: exit %d", code)
+	}
+	if code := h.run("run", "claude", "./nope"); code != 1 || !strings.Contains(h.errs(), "workspace") {
+		t.Fatalf("missing workspace: exit %d, %s", code, h.errs())
+	}
+	if code := h.run("run", "claude", "--memory", "lots"); code != 125 {
+		t.Fatalf("bad memory: exit %d", code)
+	}
+	if code := h.run("run", "claude", "--mount", "src:relative"); code != 125 {
+		t.Fatalf("bad mount: exit %d", code)
+	}
+	if code := h.run("run", "claude", "--env", "NOVALUE"); code != 125 {
+		t.Fatalf("bad env: exit %d", code)
+	}
+}
+
+func TestRunReusesSandbox(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("app")
+	h.srv.AddSandbox(api.Sandbox{Name: "claude-app", Agent: "claude", Workspace: &ws, State: api.SandboxStateStopped})
+	h.mustRun(0, "run", "claude", ws, "-d", "--cpus", "4")
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+		t.Fatalf("run made a new sandbox (%d creates)", n)
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/claude-app/start")); n != 1 {
+		t.Fatalf("start requests = %d", n)
+	}
+	if !strings.Contains(h.errs(), "Warning: sandbox claude-app exists") {
+		t.Errorf("no warning about the flags: %q", h.errs())
+	}
+	// With no agent, run uses the only sandbox of the folder.
+	h.wd = ws
+	h.mustRun(0, "run", "-d")
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+		t.Fatalf("run with no agent made a sandbox")
+	}
+	h.wd = h.workspace("empty")
+	if code := h.run("run"); code != 1 || !strings.Contains(h.errs(), "sandpit run claude") {
+		t.Fatalf("run with no agent and no sandbox: exit %d, %s", code, h.errs())
+	}
+}
+
+func TestRunAttachExitCode(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("app")
+	h.srv.Lock()
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+		buf := make([]byte, 5)
+		n, _ := x.Stdin.Read(buf)
+		x.Stdout.Write([]byte("agent got " + string(buf[:n])))
+		return 3
+	}
+	h.srv.Unlock()
+	h.term.isTerm, h.term.cols, h.term.rows = true, 120, 40
+	h.stdin = strings.NewReader("hello")
+	h.mustRun(3, "run", "claude", ws)
+	if h.out() != "agent got hello" {
+		t.Errorf("stdout = %q", h.out())
+	}
+	var x api.ExecCreate
+	h.body("POST", "/v1/sandboxes/claude-app/exec", &x)
+	if x.Agent == nil || !*x.Agent || x.Tty == nil || !*x.Tty || x.Cols == nil || *x.Cols != 120 || *x.Rows != 40 {
+		t.Fatalf("exec body = %+v", x)
+	}
+	if h.term.raw != 1 || h.term.restored != 1 {
+		t.Fatalf("raw %d restored %d", h.term.raw, h.term.restored)
+	}
+	// A failed create gives exit 125 and the hint.
+	hint := "sandpit template pull ghcr.io/sandpit/codex:1"
+	h.srv.Lock()
+	h.srv.FailCreate = &api.Error{Code: "unavailable", Message: "cannot pull the template", Hint: &hint}
+	h.srv.Unlock()
+	h.mustRun(125, "run", "codex", ws)
+	if !strings.Contains(h.errs(), "Error: cannot pull the template\nHint: "+hint) {
+		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+func TestAttachDetach(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("ls\x10\x11")
+	h.mustRun(0, "attach", "box")
+	if !strings.Contains(h.errs(), "Detached from box") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if h.term.raw != 1 || h.term.restored != 1 {
+		t.Fatalf("raw %d restored %d", h.term.raw, h.term.restored)
+	}
+	if code := h.run("attach", "missing"); code != 125 {
+		t.Fatalf("attach missing: exit %d", code)
+	}
+}
+
+func TestCreateWarnings(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("warn-me")
+	h.mustRun(0, "create", "claude", ws, "--no-start")
+	var got api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &got)
+	if got.Start == nil || *got.Start {
+		t.Fatalf("start = %v", got.Start)
+	}
+	if !strings.Contains(h.errs(), "Warning: the workspace has a file with more than one hard link") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if code := h.run("create"); code != 125 {
+		t.Fatalf("create with no agent: exit %d", code)
+	}
+}
+
+func TestLsFormats(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "a-run", Agent: "claude"})
+	h.srv.AddSandbox(api.Sandbox{Name: "b-stopped", Agent: "codex", State: api.SandboxStateStopped})
+	h.mustRun(0, "ls", "-q")
+	if h.out() != "a-run\n" {
+		t.Errorf("ls -q = %q", h.out())
+	}
+	h.mustRun(0, "list", "-a", "-q")
+	if h.out() != "a-run\nb-stopped\n" {
+		t.Errorf("ls -a -q = %q", h.out())
+	}
+	h.mustRun(0, "ls", "-a", "--format", "json")
+	var list []api.Sandbox
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 2 {
+		t.Fatalf("json: %v %q", err, h.out())
+	}
+	h.mustRun(0, "ls")
+	if !strings.HasPrefix(h.out(), "NAME") || !strings.Contains(h.out(), "a-run") || strings.Contains(h.out(), "b-stopped") {
+		t.Errorf("table = %q", h.out())
+	}
+	h.mustRun(0, "inspect", "a-run", "--format", "json")
+	if err := json.Unmarshal([]byte(h.out()), &list); err != nil || len(list) != 1 || list[0].Name != "a-run" {
+		t.Fatalf("inspect json: %v %q", err, h.out())
+	}
+	h.mustRun(0, "inspect", "a-run")
+	if !strings.Contains(h.out(), "Agent:") {
+		t.Errorf("inspect = %q", h.out())
+	}
+	h.mustRun(125, "inspect", "a-run", "nope")
+	if !strings.Contains(h.errs(), "Error: nope:") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if code := h.run("ls", "--format", "yaml"); code != 125 {
+		t.Fatalf("bad format: exit %d", code)
+	}
+}
+
+func TestStopRmPrune(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "a", Agent: "claude"})
+	h.srv.AddSandbox(api.Sandbox{Name: "b", Agent: "claude", State: api.SandboxStateStopped})
+	h.srv.AddSandbox(api.Sandbox{Name: "c", Agent: "claude", State: api.SandboxStateStopped})
+	h.mustRun(0, "stop", "a", "--timeout", "3")
+	if q := h.srv.RequestsTo("POST", "/v1/sandboxes/a/stop")[0].Query; q != "timeout=3" {
+		t.Errorf("stop query = %q", q)
+	}
+	h.mustRun(125, "rm", "nope")
+	h.mustRun(0, "rm", "a")
+	if h.out() != "a\n" {
+		t.Errorf("rm output = %q", h.out())
+	}
+	// prune asks. With --no-input, or with no terminal, it stops and prints
+	// the command.
+	h.mustRun(1, "prune", "--no-input")
+	if !strings.Contains(h.errs(), "Hint: Run: sandpit prune -f") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(1, "prune")
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("n\n")
+	h.mustRun(1, "prune")
+	if !strings.Contains(h.errs(), "cancelled") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.stdin = strings.NewReader("yes\n")
+	h.mustRun(0, "prune")
+	if h.out() != "b\nc\n" {
+		t.Errorf("prune output = %q", h.out())
+	}
+	h.mustRun(0, "prune", "-f")
+	if !strings.Contains(h.errs(), "No stopped sandboxes") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+func TestPhaseErrors(t *testing.T) {
+	h := newHarness(t)
+	tests := []struct {
+		args []string
+		msg  string
+	}{
+		{[]string{"run", "claude", "--mode", "clone"}, "Clone mode comes in phase 2 of the Sandpit roadmap."},
+		{[]string{"create", "claude", "--mode", "review"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
+		{[]string{"port", "publish", "box", "8080:3000"}, "Port publishing comes in phase 2 of the Sandpit roadmap."},
+		{[]string{"port", "ls", "box"}, "Port publishing comes in phase 2"},
+		{[]string{"port", "rm", "box", "8080"}, "Port publishing comes in phase 2"},
+		{[]string{"diff", "box"}, "Review mode comes in phase 3"},
+		{[]string{"apply", "box"}, "Review mode comes in phase 3"},
+		{[]string{"secret", "set-custom", "x", "--host", "a.com"}, "Custom secrets for one host comes in phase 2"},
+		{[]string{"secret", "login", "openai"}, "OAuth login comes in phase 3"},
+		{[]string{"template", "save", "box", "t"}, "Saving a sandbox as a template comes in phase 3"},
+		{[]string{"kit", "add", "x"}, "Kit support comes in phase 4"},
+		{[]string{"env", "up"}, "Environment files (sandpit.yaml) support comes in phase 3"},
+		{[]string{"env", "down"}, "Environment files (sandpit.yaml) support comes in phase 3"},
+		{[]string{"mcp", "serve"}, "The MCP server comes in phase 4"},
+		{[]string{"tui"}, "The TUI dashboard comes in phase 4"},
+		{[]string{"move", "box", "server"}, "Moving a sandbox between hosts comes in phase 4"},
+		{[]string{"system", "dial-stdio"}, "Remote host access (ssh:// and tcp://) comes in phase 4"},
+		{[]string{"--host", "ssh://me@server", "ls"}, "Remote host access (ssh:// and tcp://) comes in phase 4"},
+		{[]string{"--host", "tcp://server:2376", "ls"}, "Remote host access (ssh:// and tcp://) comes in phase 4"},
+	}
+	for _, tt := range tests {
+		code := h.run(tt.args...)
+		if code != 125 || !strings.Contains(h.errs(), "Error: "+tt.msg) {
+			t.Errorf("%v: exit %d, stderr %q", tt.args, code, h.errs())
+		}
+	}
+	h.env["SANDPIT_HOST"] = "ssh://me@server"
+	if code := h.run("ls"); code != 125 || !strings.Contains(h.errs(), "phase 4") {
+		t.Errorf("SANDPIT_HOST=ssh: exit %d %q", code, h.errs())
+	}
+}
+
+func TestUnreachableAndUsage(t *testing.T) {
+	h := newHarness(t)
+	h.env["SANDPIT_HOST"] = "unix://" + h.wd + "/none.sock"
+	h.mustRun(125, "ls")
+	if !strings.Contains(h.errs(), "Error: cannot connect to the Sandpit daemon") || !strings.Contains(h.errs(), "Hint: Start the daemon with: sandpit daemon start") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(0, "version")
+	if !strings.Contains(h.out(), "Daemon: not reachable") {
+		t.Errorf("version = %q", h.out())
+	}
+	h.mustRun(125, "nosuchcommand")
+	h.mustRun(125, "policy", "nosuch")
+	h.mustRun(125, "ls", "--nosuchflag")
+	h.mustRun(125, "stop")
+	h.mustRun(0, "policy")
+	h.mustRun(0, "completion", "bash")
+	if !strings.Contains(h.out(), "bash completion") {
+		t.Errorf("completion output does not look right")
+	}
+}
+
+func TestExec(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})
+	h.mustRun(7, "exec", "box", "--", "exit", "7")
+	h.mustRun(0, "exec", "box", "echo", "a", "-n")
+	if h.out() != "a -n\n" {
+		t.Errorf("stdout = %q", h.out())
+	}
+	h.stdin = strings.NewReader("piped")
+	h.mustRun(0, "exec", "-i", "-e", "K=V", "-w", "/src", "-u", "1000", "box", "--", "cat")
+	if h.out() != "piped" {
+		t.Errorf("stdout = %q", h.out())
+	}
+	var x api.ExecCreate
+	h.body("POST", "/v1/sandboxes/box/exec", &x)
+	if *x.Stdin != true || (*x.Env)["K"] != "V" || *x.Workdir != "/src" || *x.User != "1000" || x.Tty != nil || (*x.Cmd)[0] != "cat" {
+		t.Fatalf("exec body = %+v", x)
+	}
+	h.mustRun(1, "exec", "box", "stderr", "bad thing")
+	if h.errs() != "bad thing\n" {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(0, "exec", "-d", "box", "--", "sleep", "100")
+	if !strings.Contains(h.out(), "abc000.") {
+		t.Errorf("exec -d output = %q", h.out())
+	}
+	h.mustRun(125, "exec", "-it", "box", "--", "bash")
+	h.mustRun(125, "exec", "nope", "--", "true")
+	h.mustRun(125, "exec", "box")
+	h.mustRun(125, "exec", "box", "--")
+}
+
+func TestExecSignal(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})
+	done := make(chan int)
+	go func() { done <- h.run("exec", "box", "--", "wait-signal") }()
+	waitUntil(t, "exec waits for signals", func() bool { return h.signal(syscall.SIGINT) })
+	if code := <-done; code != 130 {
+		t.Fatalf("exit %d, stderr %s", code, h.errs())
+	}
+	if h.out() != "got SIGINT\n" {
+		t.Errorf("stdout = %q", h.out())
+	}
+}
+
+func TestCompletionOfNames(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})
+	h.mustRun(0, "__complete", "stop", "")
+	if !strings.Contains(h.out(), "box") {
+		t.Errorf("completion = %q", h.out())
+	}
+}
+
+func TestMain(m *testing.M) {
+	os.Exit(m.Run())
+}

@@ -1,0 +1,364 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/user"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+)
+
+// probes are the host checks of doctor and daemon start. Tests replace
+// them.
+type probes struct {
+	lookPath   func(string) (string, error)
+	readFile   func(string) ([]byte, error)
+	stat       func(string) (fs.FileInfo, error)
+	executable func() (string, error)
+	// run runs a command and returns its combined output.
+	run func(name string, args ...string) (string, error)
+	// start starts a command and does not wait.
+	start func(*exec.Cmd) error
+	uid   func() int
+	// username returns the name of the current user.
+	username func() string
+	// hasFileCaps tells if a file has file capabilities.
+	hasFileCaps func(path string) bool
+	// openRW tells if the user can open a file for reading and writing.
+	openRW func(path string) error
+}
+
+func defaultProbes() *probes {
+	return &probes{
+		lookPath:   exec.LookPath,
+		readFile:   os.ReadFile,
+		stat:       os.Stat,
+		executable: os.Executable,
+		run: func(name string, args ...string) (string, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+			return string(out), err
+		},
+		start: func(c *exec.Cmd) error { return c.Start() },
+		uid:   os.Getuid,
+		username: func() string {
+			if u, err := user.Current(); err == nil {
+				return u.Username
+			}
+			return os.Getenv("USER")
+		},
+		hasFileCaps: hasFileCaps,
+		openRW: func(p string) error {
+			f, err := os.OpenFile(p, os.O_RDWR, 0)
+			if err != nil {
+				return err
+			}
+			return f.Close()
+		},
+	}
+}
+
+// Check statuses.
+const (
+	checkOK   = "ok"
+	checkWarn = "warn"
+	checkFail = "fail"
+	checkInfo = "info"
+)
+
+// check is the result of one doctor check.
+type check struct {
+	Name    string `json:"name"`
+	Status  string `json:"status"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+func (a *app) doctorCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "doctor",
+		Short: "Check the host for Sandpit",
+		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
+newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
+Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends and the
+secret store. Each check shows ok, warn, fail or info, and a hint. Doctor
+returns exit code 1 when a check fails.`,
+		Args: noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			checks := a.runChecks(cmd.Context())
+			failed := 0
+			for _, c := range checks {
+				if c.Status == checkFail {
+					failed++
+				}
+			}
+			if a.jsonOut() {
+				if err := a.printJSON(checks); err != nil {
+					return err
+				}
+			} else {
+				width := 0
+				for _, c := range checks {
+					width = max(width, len(c.Name))
+				}
+				for _, c := range checks {
+					fmt.Fprintf(a.out, "%-4s  %-*s  %s\n", c.Status, width, c.Name, oneLine(c.Message))
+					if c.Hint != "" && c.Status != checkOK {
+						fmt.Fprintf(a.out, "      %-*s  Hint: %s\n", width, "", oneLine(c.Hint))
+					}
+				}
+			}
+			if failed > 0 {
+				if a.jsonOut() {
+					return &exitError{code: exitFailed}
+				}
+				return &cmdError{msg: fmt.Sprintf("%d %s failed", failed, map[bool]string{true: "check", false: "checks"}[failed == 1])}
+			}
+			return nil
+		},
+	}
+}
+
+func (a *app) runChecks(ctx context.Context) []check {
+	p := a.probes
+	var out []check
+	root := p.uid() == 0
+	out = append(out, a.checkRunsc())
+	for _, h := range []string{"newuidmap", "newgidmap"} {
+		out = append(out, a.checkIDMap(h, root))
+	}
+	for _, f := range []string{"/etc/subuid", "/etc/subgid"} {
+		out = append(out, a.checkSubIDs(f, root))
+	}
+	out = append(out, a.checkUserns(root))
+	if c, ok := a.checkAppArmor(root); ok {
+		out = append(out, c)
+	}
+	out = append(out, a.checkKVM())
+	out = append(out, a.checkDaemon(ctx)...)
+	return out
+}
+
+func (a *app) checkRunsc() check {
+	c := check{Name: "runsc"}
+	path, err := a.probes.lookPath("runsc")
+	if err != nil {
+		for _, p := range []string{"/usr/lib/sandpit/runsc", "/usr/local/bin/runsc", "/usr/bin/runsc"} {
+			if fi, serr := a.probes.stat(p); serr == nil && fi.Mode().IsRegular() {
+				path, err = p, nil
+				break
+			}
+		}
+	}
+	if err != nil {
+		c.Status, c.Message = checkFail, "gVisor (runsc) is not in PATH"
+		c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml."
+		return c
+	}
+	c.Status, c.Message = checkOK, path
+	if v, err := a.probes.run(path, "--version"); err == nil {
+		if l := firstLine(v); l != "" {
+			c.Message += " (" + l + ")"
+		}
+	}
+	return c
+}
+
+func (a *app) checkIDMap(name string, root bool) check {
+	c := check{Name: name}
+	path, err := a.probes.lookPath(name)
+	if err != nil {
+		for _, p := range []string{"/usr/bin/" + name, "/usr/sbin/" + name, "/bin/" + name} {
+			if _, serr := a.probes.stat(p); serr == nil {
+				path, err = p, nil
+				break
+			}
+		}
+	}
+	if err != nil {
+		if root {
+			c.Status, c.Message = checkInfo, "not found; not needed when the daemon runs as root"
+			return c
+		}
+		c.Status, c.Message = checkFail, name+" is not found; rootless gVisor needs it"
+		c.Hint = "Install the uidmap package, for example: sudo apt install uidmap"
+		return c
+	}
+	fi, err := a.probes.stat(path)
+	switch {
+	case err != nil:
+		c.Status, c.Message = checkWarn, path+": "+err.Error()
+	case fi.Mode()&fs.ModeSetuid != 0 && ownedByRoot(fi):
+		c.Status, c.Message = checkOK, path+" (setuid root)"
+	case a.probes.hasFileCaps(path):
+		c.Status, c.Message = checkOK, path+" (file capabilities)"
+	case root:
+		c.Status, c.Message = checkOK, path+" (the daemon runs as root)"
+	default:
+		c.Status, c.Message = checkFail, path+" has no setuid bit and no file capabilities"
+		c.Hint = "Run: sudo chmod u+s " + path + " (or sudo setcap cap_setuid+ep " + path + ")"
+	}
+	return c
+}
+
+func (a *app) checkSubIDs(file string, root bool) check {
+	c := check{Name: strings.TrimPrefix(file, "/etc/")}
+	if root {
+		c.Status, c.Message = checkOK, "not needed when the daemon runs as root"
+		return c
+	}
+	name := a.probes.username()
+	uid := strconv.Itoa(a.probes.uid())
+	hint := fmt.Sprintf("Run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 %s", name)
+	data, err := a.probes.readFile(file)
+	if err != nil {
+		c.Status, c.Message, c.Hint = checkFail, "cannot read "+file+": "+err.Error(), hint
+		return c
+	}
+	var total int64
+	sc := bufio.NewScanner(strings.NewReader(string(data)))
+	for sc.Scan() {
+		f := strings.Split(strings.TrimSpace(sc.Text()), ":")
+		if len(f) != 3 || (f[0] != name && f[0] != uid) {
+			continue
+		}
+		if n, err := strconv.ParseInt(f[2], 10, 64); err == nil && n > 0 {
+			total += n
+		}
+	}
+	switch {
+	case total == 0:
+		c.Status, c.Message, c.Hint = checkFail, fmt.Sprintf("no entry for %s in %s", name, file), hint
+	case total < 65536:
+		c.Status, c.Message, c.Hint = checkWarn, fmt.Sprintf("%d IDs for %s; some images need 65536", total, name), hint
+	default:
+		c.Status, c.Message = checkOK, fmt.Sprintf("%d IDs for %s", total, name)
+	}
+	return c
+}
+
+func (a *app) readSysctl(path string) (string, bool) {
+	b, err := a.probes.readFile(path)
+	if err != nil {
+		return "", false
+	}
+	return strings.TrimSpace(string(b)), true
+}
+
+func (a *app) checkUserns(root bool) check {
+	c := check{Name: "user namespaces"}
+	if v, ok := a.readSysctl("/proc/sys/user/max_user_namespaces"); ok && v == "0" {
+		c.Status, c.Message = checkFail, "user.max_user_namespaces is 0"
+		c.Hint = "Run: sudo sysctl -w user.max_user_namespaces=15000"
+		if root {
+			c.Status = checkWarn
+		}
+		return c
+	}
+	if v, ok := a.readSysctl("/proc/sys/kernel/unprivileged_userns_clone"); ok && v == "0" && !root {
+		c.Status, c.Message = checkFail, "kernel.unprivileged_userns_clone is 0, so users cannot make user namespaces"
+		c.Hint = "Run: sudo sysctl -w kernel.unprivileged_userns_clone=1"
+		return c
+	}
+	c.Status, c.Message = checkOK, "unprivileged user namespaces are allowed"
+	if root {
+		c.Message = "the daemon runs as root"
+	}
+	return c
+}
+
+func (a *app) checkAppArmor(root bool) (check, bool) {
+	v, ok := a.readSysctl("/proc/sys/kernel/apparmor_restrict_unprivileged_userns")
+	if !ok {
+		return check{}, false
+	}
+	c := check{Name: "apparmor userns"}
+	if v != "1" {
+		c.Status, c.Message = checkOK, "AppArmor does not restrict unprivileged user namespaces"
+		return c, true
+	}
+	if root {
+		c.Status, c.Message = checkOK, "restricted, but the daemon runs as root"
+		return c, true
+	}
+	hint := "Install the Sandpit AppArmor profile for sandpit-vmm (packaging/apparmor), or run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"
+	if prof, err := a.probes.readFile("/sys/kernel/security/apparmor/profiles"); err == nil {
+		if strings.Contains(string(prof), "sandpit") {
+			c.Status, c.Message = checkOK, "restricted, and the Sandpit AppArmor profile is loaded"
+			return c, true
+		}
+		c.Status, c.Message, c.Hint = checkFail, "kernel.apparmor_restrict_unprivileged_userns is 1 and no Sandpit profile is loaded", hint
+		return c, true
+	}
+	c.Status, c.Message, c.Hint = checkWarn, "kernel.apparmor_restrict_unprivileged_userns is 1; doctor cannot see if the Sandpit profile is loaded", hint
+	return c, true
+}
+
+func (a *app) checkKVM() check {
+	c := check{Name: "/dev/kvm", Status: checkInfo}
+	if _, err := a.probes.stat("/dev/kvm"); err != nil {
+		c.Message = "not present. The gVisor backend does not need it; the microVM backend of phase 2 does."
+		return c
+	}
+	if err := a.probes.openRW("/dev/kvm"); err != nil {
+		c.Message = "present, but this user cannot open it. The microVM backend of phase 2 needs it."
+		c.Hint = "Add the user to the kvm group: sudo usermod -aG kvm " + a.probes.username()
+		return c
+	}
+	c.Message = "present and usable. The microVM backend of phase 2 uses it."
+	return c
+}
+
+func (a *app) checkDaemon(ctx context.Context) []check {
+	d := check{Name: "daemon"}
+	cl, err := a.client()
+	if err != nil {
+		d.Status, d.Message = checkFail, err.Error()
+		return []check{d}
+	}
+	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	info, err := cl.SystemInfo(cctx)
+	if err != nil {
+		d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
+		return []check{d}
+	}
+	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, cl.Socket())
+	out := []check{d}
+	for _, b := range info.Backends {
+		bc := check{Name: "backend " + b.Name}
+		switch {
+		case b.Available:
+			bc.Status, bc.Message = checkOK, "available"
+			if l := strs(b.Limited); len(l) > 0 {
+				bc.Status, bc.Message = checkWarn, "available; these features work only partly: "+strings.Join(l, ", ")
+			}
+		case b.Name == info.DefaultBackend:
+			bc.Status, bc.Message = checkFail, "not available: "+str(b.Reason)
+		default:
+			bc.Status, bc.Message = checkInfo, "not available: "+str(b.Reason)
+		}
+		out = append(out, bc)
+	}
+	sc := check{Name: "secret store"}
+	switch info.SecretStore {
+	case "keychain":
+		sc.Status, sc.Message = checkOK, "the OS keychain"
+	case "file+systemd-creds":
+		sc.Status, sc.Message = checkOK, "a file encrypted with systemd-creds"
+	case "file":
+		sc.Status, sc.Message = checkWarn, "a mode-0600 file that is not encrypted"
+		sc.Hint = "Run a Secret Service (for example gnome-keyring) to use the keychain, or install systemd 250 or later for systemd-creds."
+	default:
+		sc.Status, sc.Message = checkInfo, info.SecretStore
+	}
+	return append(out, sc)
+}

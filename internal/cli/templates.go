@@ -1,0 +1,405 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
+)
+
+// defaultBaseTemplate is the template of the builder sandbox of template
+// build. It has Docker Engine with Buildx.
+const defaultBaseTemplate = "ghcr.io/sandpit/base:1"
+
+func (a *app) templateCmd() *cobra.Command {
+	cmd := groupCmd("template", "Manage templates")
+	cmd.Aliases = []string{"templates"}
+	cmd.Long = `A template is an OCI image with an agent and tools. The daemon pulls
+templates on the host. Start a Dockerfile with FROM ghcr.io/sandpit/base:1.`
+	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd())
+	return cmd
+}
+
+func (a *app) templateLsCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "ls",
+		Aliases: []string{"list"},
+		Short:   "List the templates on the host",
+		Args:    noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			list, err := c.ListTemplates(cmd.Context())
+			if err != nil {
+				return err
+			}
+			switch {
+			case a.jsonOut():
+				return a.printJSON(list)
+			case a.quiet:
+				for _, t := range list {
+					fmt.Fprintln(a.out, clean(t.Ref))
+				}
+				return nil
+			}
+			t := newTable(a.out, "ID", "REFERENCE", "AGENT", "SIZE", "PULLED", "IN USE")
+			for _, tp := range list {
+				use := "no"
+				if tp.InUse {
+					use = "yes"
+				}
+				t.row(tp.Id, tp.Ref, str(tp.Agent), humanSize(tp.SizeBytes), ago(tp.PulledAt), use)
+			}
+			return t.flush()
+		},
+	}
+}
+
+func (a *app) pullTemplate(ctx context.Context, c *client.Client, ref string) (*api.Operation, error) {
+	op, err := c.PullTemplate(ctx, ref)
+	if err != nil {
+		return nil, err
+	}
+	return a.waitOp(ctx, c, op.Id, "pull")
+}
+
+func (a *app) templatePullCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "pull REF",
+		Short: "Pull a template image",
+		Long: `Pull pulls a template image on the host. REF is an image reference, an OCI
+layout (oci-layout:/path[:tag]) or a docker save archive
+(docker-archive:/path.tar).`,
+		Args: exactArgs(1, "one image reference"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			a.infof("Pulling %s...", clean(args[0]))
+			op, err := a.pullTemplate(cmd.Context(), c, args[0])
+			if err != nil {
+				return err
+			}
+			return a.printPulled(op, args[0])
+		},
+	}
+}
+
+func (a *app) printPulled(op *api.Operation, ref string) error {
+	switch {
+	case a.jsonOut():
+		if op.Template != nil {
+			return a.printJSON(op.Template)
+		}
+		return a.printJSON(op)
+	case a.quiet:
+		if op.Template != nil {
+			ref = op.Template.Ref
+		}
+		_, err := fmt.Fprintln(a.out, clean(ref))
+		return err
+	}
+	if t := op.Template; t != nil {
+		_, err := fmt.Fprintf(a.out, "Pulled %s (%s, %s).\n", clean(t.Ref), clean(t.Digest), humanSize(t.SizeBytes))
+		return err
+	}
+	_, err := fmt.Fprintf(a.out, "Pulled %s.\n", clean(ref))
+	return err
+}
+
+func (a *app) templateRmCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:     "rm REF|ID...",
+		Aliases: []string{"remove"},
+		Short:   "Remove templates that no sandbox uses",
+		Args:    minArgs(1, "one or more template references or IDs"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			return a.each(args, func(ref string) error {
+				if err := c.DeleteTemplate(cmd.Context(), ref); err != nil {
+					return err
+				}
+				_, err := fmt.Fprintln(a.out, clean(ref))
+				return err
+			})
+		},
+	}
+}
+
+func (a *app) templateSaveCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                "save NAME TEMPLATE",
+		Short:              "Save a sandbox as a template (phase 3)",
+		DisableFlagParsing: true,
+		RunE: func(*cobra.Command, []string) error {
+			return phase("Saving a sandbox as a template", 3)
+		},
+	}
+}
+
+func (a *app) kitCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:                "kit",
+		Short:              "Manage kits (phase 4)",
+		DisableFlagParsing: true,
+		RunE:               func(*cobra.Command, []string) error { return phase("Kit support", 4) },
+	}
+}
+
+// buildOpts are the options of template build.
+type buildOpts struct {
+	tag        string
+	dockerfile string
+	base       string
+	buildArgs  []string
+	keep       bool
+}
+
+func (a *app) templateBuildCmd() *cobra.Command {
+	var o buildOpts
+	cmd := &cobra.Command{
+		Use:   "build [-t TAG] [-f Dockerfile] CONTEXT",
+		Short: "Build a template in a builder sandbox",
+		Long: `Build builds a template image from a Dockerfile, so that the host needs no
+Docker. It makes a builder sandbox (mountless, from the base template, with
+Docker), copies CONTEXT into it, runs docker build there, copies the image
+out and imports it as a template. At the end it removes the builder
+sandbox. The builder sandbox uses the network policy of the host, so the
+policy must allow the registries of the FROM images.`,
+		Example: `  sandpit template build -t my-template:1 .
+  sandpit template build -t my-tools -f docker/Dockerfile.agent .`,
+		Args: exactArgs(1, "one build CONTEXT folder"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.buildTemplate(cmd, args[0], o)
+		},
+	}
+	fs := cmd.Flags()
+	fs.StringVarP(&o.tag, "tag", "t", "", "name and tag of the image, for example my-template:1")
+	fs.StringVarP(&o.dockerfile, "file", "f", "", "path of the Dockerfile (default CONTEXT/Dockerfile)")
+	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker")
+	fs.StringArrayVar(&o.buildArgs, "build-arg", nil, "build argument K=V (repeatable)")
+	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
+	return cmd
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// buildTemplate composes API calls: a builder sandbox, file copy, exec, file
+// copy back and a template import.
+func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) error {
+	ctxDir, err := a.hostPath(contextDir)
+	if err != nil {
+		return err
+	}
+	if fi, err := os.Stat(ctxDir); err != nil || !fi.IsDir() {
+		return &cmdError{msg: fmt.Sprintf("build context %s is not a folder", ctxDir)}
+	}
+	dockerfile := filepath.Join(ctxDir, "Dockerfile")
+	if o.dockerfile != "" {
+		if dockerfile, err = a.hostPath(o.dockerfile); err != nil {
+			return err
+		}
+	}
+	if fi, err := os.Stat(dockerfile); err != nil || !fi.Mode().IsRegular() {
+		return &cmdError{msg: fmt.Sprintf("Dockerfile %s does not exist", dockerfile)}
+	}
+	for _, kv := range o.buildArgs {
+		if k, _, ok := strings.Cut(kv, "="); !ok || k == "" {
+			return usagef(cmd, "bad --build-arg %q: use K=V", kv)
+		}
+	}
+	tag := o.tag
+	if tag == "" {
+		tag = "sandpit-build:latest"
+	}
+	if strings.ContainsAny(tag, " \t\n'\"$`\\;&|") {
+		return usagef(cmd, "bad --tag %q", tag)
+	}
+
+	c, err := a.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := a.signalContext(cmd.Context())
+	defer cancel()
+
+	// 1. The builder sandbox.
+	name := "sandpit-build-" + randomHex(3)
+	mode := api.Mountless
+	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &o.base, Start: ptr(true)}
+	a.infof("Making the builder sandbox %s from %s...", name, clean(o.base))
+	op, err := c.CreateSandbox(ctx, req)
+	if err != nil {
+		return err
+	}
+	cleanup := func() {
+		if o.keep {
+			a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", name, name)
+			return
+		}
+		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer ccancel()
+		rop, err := c.RemoveSandbox(cctx, name, true)
+		if err == nil {
+			_, err = c.Wait(cctx, rop.Id)
+		}
+		if err != nil && !client.IsNotFound(err) {
+			a.warnf("cannot remove the builder sandbox %s: %s. Remove it with: sandpit rm -f %s", name, apiMessage(err), name)
+		}
+	}
+	defer cleanup()
+	op, err = a.waitOp(ctx, c, op.Id, "builder")
+	if err != nil {
+		return err
+	}
+	if op.Sandbox != nil && op.Sandbox.Name != "" {
+		name = op.Sandbox.Name
+	}
+
+	// 2. The build context, into /work.
+	if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work", "/tmp/sandpit-build"}, false); err != nil {
+		return fmt.Errorf("prepare the builder: %w", err)
+	}
+	a.infof("Copying the build context %s...", ctxDir)
+	if err := a.sendTar(ctx, c, name, ctxDir, ".", "/work"); err != nil {
+		return fmt.Errorf("copy the build context: %w", err)
+	}
+	guestDockerfile := ""
+	if rel, err := filepath.Rel(ctxDir, dockerfile); err == nil && filepath.IsLocal(rel) {
+		guestDockerfile = path.Join("/work", filepath.ToSlash(rel))
+	} else {
+		if err := a.sendTar(ctx, c, name, dockerfile, "Dockerfile", "/tmp/sandpit-build"); err != nil {
+			return fmt.Errorf("copy the Dockerfile: %w", err)
+		}
+		guestDockerfile = "/tmp/sandpit-build/Dockerfile"
+	}
+
+	// 3. docker build and docker save. The values go as arguments of sh,
+	// not into the script, so that no value can change the script.
+	script := `set -e
+tag="$1"; file="$2"; shift 2
+docker build -t "$tag" -f "$file" "$@" /work
+docker save "$tag" -o /tmp/image.tar`
+	shArgs := []string{"sh", "-c", script, "sh", tag, guestDockerfile}
+	for _, kv := range o.buildArgs {
+		shArgs = append(shArgs, "--build-arg", kv)
+	}
+	a.infof("Building %s...", tag)
+	if err := a.runBuilder(ctx, c, name, shArgs, true); err != nil {
+		var ex *exitError
+		if errors.As(err, &ex) {
+			return &cmdError{msg: fmt.Sprintf("docker build failed with exit code %d", ex.code), hint: "Look at the build output above. Use --keep to keep the builder sandbox."}
+		}
+		return err
+	}
+
+	// 4. The image, out to a temporary folder on the host.
+	tmp, err := os.MkdirTemp("", "sandpit-build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	rc, err := c.CopyFrom(ctx, name, "/tmp/image.tar", false)
+	if err != nil {
+		return fmt.Errorf("copy the image out: %w", err)
+	}
+	err = client.ExtractTar(rc, tmp, client.ExtractOptions{Rename: "image.tar"})
+	rc.Close()
+	if err != nil {
+		return fmt.Errorf("copy the image out: %w", err)
+	}
+	archive := filepath.Join(tmp, "image.tar")
+	if fi, err := os.Lstat(archive); err != nil || !fi.Mode().IsRegular() {
+		return &sandpitError{msg: "the builder did not make an image archive"}
+	}
+
+	// 5. Import. The CLI and the daemon are on the same host in phase 1.
+	a.infof("Importing %s...", tag)
+	op, err = a.pullTemplate(ctx, c, "docker-archive:"+archive)
+	if err != nil {
+		return err
+	}
+	return a.printBuilt(op, tag)
+}
+
+// printBuilt shows the result of template build. The reference of the
+// import names the temporary archive, so the output names the tag.
+func (a *app) printBuilt(op *api.Operation, tag string) error {
+	t := op.Template
+	switch {
+	case a.jsonOut() && t != nil:
+		return a.printJSON(t)
+	case a.jsonOut():
+		return a.printJSON(op)
+	case a.quiet:
+		_, err := fmt.Fprintln(a.out, clean(tag))
+		return err
+	}
+	if t == nil {
+		_, err := fmt.Fprintf(a.out, "Built %s.\n", clean(tag))
+		return err
+	}
+	_, err := fmt.Fprintf(a.out, "Built %s (template %s, %s, %s).\n", clean(tag), clean(t.Id), clean(t.Digest), humanSize(t.SizeBytes))
+	return err
+}
+
+// runBuilder runs a command in the builder sandbox. With show, the output
+// goes to stderr.
+func (a *app) runBuilder(ctx context.Context, c *client.Client, name string, cmdline []string, show bool) error {
+	x, err := c.CreateExec(ctx, name, api.ExecCreate{Cmd: &cmdline, User: ptr("root")})
+	if err != nil {
+		return err
+	}
+	out := io.Discard
+	if show {
+		out = a.errOut
+	}
+	s, err := c.Attach(ctx, x.Id, client.AttachOptions{Stdout: out, Stderr: a.errOut})
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	// Ctrl-C ends ctx (see signalContext), and the build then removes the
+	// builder sandbox, which stops the command.
+	code, err := s.Wait()
+	if err != nil {
+		return err
+	}
+	return exitFor(code)
+}
+
+// sendTar copies the host path src into the folder dir of the sandbox, with
+// the top entry name.
+func (a *app) sendTar(ctx context.Context, c *client.Client, sandbox, src, name, dir string) error {
+	pr, pw := io.Pipe()
+	go func() {
+		pw.CloseWithError(client.WriteTar(pw, src, client.TarOptions{Name: name, OnSkip: func(p, reason string) {
+			a.warnf("skipped %s: %s", p, reason)
+		}}))
+	}()
+	err := c.CopyTo(ctx, sandbox, dir, pr)
+	pr.CloseWithError(errors.New("upload ended"))
+	return err
+}
