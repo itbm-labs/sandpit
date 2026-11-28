@@ -1,0 +1,55 @@
+# Pinned sources of the Sandpit guest artefacts.
+#
+# The build scripts in this folder read this file. Each line is KEY=VALUE.
+# Lines that start with "#" are comments. Do not use quotes or spaces.
+#
+# Each *_SHA256 value is the SHA-256 of the source archive. For a GitHub
+# project, the archive is the tag archive that GitHub makes:
+#   https://github.com/<REPO>/archive/refs/tags/<TAG>.tar.gz
+# The scripts also check that the tag points to the pinned *_COMMIT.
+#
+# To change a version:
+#   1. Change the version, the tag and the commit.
+#   2. Download the new archive and calculate its SHA-256 with sha256sum.
+#   3. Run the build scripts. The CI cache key changes with this file.
+
+# libkrun: the virtual machine monitor library (Apache-2.0). Use the stable
+# 1.x branch. libkrun 2.0 changes the API.
+LIBKRUN_VERSION=1.19.8
+LIBKRUN_REPO=libkrun/libkrun
+LIBKRUN_TAG=v1.19.8
+LIBKRUN_COMMIT=c4d283c233bc0ae1993c289ec2a1b4da2242f1f8
+LIBKRUN_SHA256=8896c71117462f868f41d26efd157c3270091814eaab3af27ca70c6857a85eb2
+
+# libkrunfw: the guest kernel in a shared library (kernel GPL-2.0, library
+# code LGPL-2.1). ABI 5 gives libkrunfw.so.5, which libkrun 1.x loads.
+LIBKRUNFW_VERSION=5.6.4
+LIBKRUNFW_REPO=libkrun/libkrunfw
+LIBKRUNFW_TAG=v5.6.4
+LIBKRUNFW_COMMIT=b31ee3033103aaabdfef63e3d12a6ada873ace92
+LIBKRUNFW_SHA256=5b92b6f2a5ee6a16583bd37014a37794451a00d120fceee104f84404118757d0
+
+# The Linux kernel source of libkrunfw: upstream Linux 6.12.115 with the
+# libkrunfw patches applied (GPL-2.0). The libkrunfw Makefile names this
+# tag. build-kernel.sh checks that the two agree.
+KERNEL_VERSION=6.12.115
+KERNEL_REPO=libkrun/linux
+KERNEL_TAG=v5.6.4-6.12.115
+KERNEL_COMMIT=cb18e1849e6f8d8866f5e6f65fd428f1846726d4
+KERNEL_SHA256=050fcea96b607e49f135f270472bc95346c172c9d6df5f9256aeb6f7972675d5
+
+# e2fsprogs: the static mke2fs of the guest tools (GPL-2.0). The SHA-256 is
+# also in the signed sha256sums.asc file of the release folder.
+E2FSPROGS_VERSION=1.47.4
+E2FSPROGS_URL=https://cdn.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/e2fsprogs-1.47.4.tar.xz
+E2FSPROGS_SHA256=fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b
+
+# contrib/check-config.sh of the Moby project (Apache-2.0). It checks that
+# the guest kernel has the options that Docker Engine needs.
+MOBY_TAG=docker-v29.10.1
+MOBY_COMMIT=54cd494d0b39abfc7a958fcc876f706271f8b909
+CHECK_CONFIG_URL=https://raw.githubusercontent.com/moby/moby/54cd494d0b39abfc7a958fcc876f706271f8b909/contrib/check-config.sh
+CHECK_CONFIG_SHA256=07dd6666c6f1edb3c8f6e534aeb0926683967e4dca358c4e7df53582713f7f4d
+
+# The Rust toolchain that CI uses to build libkrun.
+RUST_VERSION=1.97.0

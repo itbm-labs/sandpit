@@ -1,0 +1,148 @@
+# Builds the guest artefacts of the microVM backends for linux/amd64 and
+# linux/arm64:
+#   - libkrun.so.1 and libkrun.h (the virtual machine monitor library),
+#   - libkrunfw.so.5 with the Sandpit guest kernel,
+#   - the uncompressed kernel for Virtualization.framework (Image, arm64),
+#   - kernel.config and the report of the Moby check-config.sh,
+#   - a static mke2fs for the guest tools.
+#
+# packaging/guest/VERSIONS pins the sources with SHA-256 values. The build
+# scripts are in packaging/guest. The cache key is a hash of these inputs,
+# so a run without changes uses the artefacts of an earlier run. A kernel
+# build takes 15 to 25 minutes.
+#
+# Each job uploads one artefact, sandpit-guest-linux-<arch>. It holds one
+# tar archive, which keeps the file modes. Other workflows can call this
+# workflow (workflow_call) and download the artefact.
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: Guest artefacts
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "packaging/guest/**"
+      - ".github/workflows/guest.yml"
+  pull_request:
+    paths:
+      - "packaging/guest/**"
+      - ".github/workflows/guest.yml"
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+# In a run through workflow_call, github.workflow is the name of the
+# caller. Thus a called run and a direct run of this workflow are in
+# different groups, and one does not cancel the other.
+concurrency:
+  group: guest-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Change this value to discard all cached artefacts.
+  GUEST_CACHE_VERSION: "1"
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+    env:
+      # Do not call this variable ARCH. The kernel and libkrunfw Makefiles
+      # read ARCH from the environment.
+      GUEST_ARCH: ${{ matrix.arch }}
+      OUT: ${{ github.workspace }}/guest-out/${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Restore cached artefacts
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: guest-out/${{ matrix.arch }}
+          key: guest-${{ env.GUEST_CACHE_VERSION }}-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', '.github/workflows/guest.yml') }}
+
+      - name: Install the build tools
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison build-essential clang curl flex libclang-dev libelf-dev \
+            libssl-dev musl-tools python3 python3-pyelftools xz-utils
+
+      - name: Install the pinned Rust toolchain
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          rust_version="$(sed -n 's/^RUST_VERSION=//p' packaging/guest/VERSIONS)"
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl -fsSL --proto '=https' --tlsv1.2 https://sh.rustup.rs |
+              sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install "$rust_version" --profile minimal
+          rustup default "$rust_version"
+          cargo --version
+
+      # build-kernel.sh runs the Moby contrib/check-config.sh on the merged
+      # configuration before the long build, and stops when a necessary
+      # option is missing.
+      - name: Build the kernel and libkrunfw
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: packaging/guest/build-kernel.sh -w "$RUNNER_TEMP/guest" "$OUT"
+
+      - name: Build libkrun
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: packaging/guest/build-libkrun.sh -w "$RUNNER_TEMP/guest" "$OUT"
+
+      - name: Build mke2fs
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: packaging/guest/build-e2fsprogs.sh -w "$RUNNER_TEMP/guest" "$OUT"
+
+      - name: Moby check-config.sh report
+        if: always()
+        run: |
+          if [ -f "$OUT/check-config.txt" ]; then
+            cat "$OUT/check-config.txt"
+          else
+            echo "No report. The kernel configuration step did not run."
+          fi
+
+      - name: Check the artefacts
+        run: |
+          cd "$OUT"
+          sha256sum -c SHA256SUMS
+          for f in libkrun.so.1 libkrun.h libkrunfw.so.5 kernel.config check-config.txt mke2fs; do
+            test -s "$f" || { echo "missing artefact: $f"; exit 1; }
+          done
+          case "$GUEST_ARCH" in
+            arm64) test -s Image ;;
+            amd64) test -s vmlinux ;;
+          esac
+          ls -l
+
+      - name: Make the archive
+        run: |
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 \
+            -C "$OUT" -czf "$RUNNER_TEMP/sandpit-guest-linux-$GUEST_ARCH.tar.gz" .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-guest-linux-${{ matrix.arch }}
+          path: ${{ runner.temp }}/sandpit-guest-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 30
