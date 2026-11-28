@@ -4,7 +4,9 @@
 // go-containerregistry and the host Docker credential helpers. The store
 // keeps the image layers in an OCI layout and an unpacked root file system
 // for each image digest. All sandboxes of a template share the unpacked root
-// file system read-only. GC removes the templates that no sandbox uses.
+// file system read-only. GC removes the templates that no sandbox uses, and
+// PruneDangling removes the templates that lost their last reference and
+// that no sandbox uses.
 //
 // OCI labels of a template give the agent start command, the services whose
 // placeholders the agent needs, and the default network rules:
@@ -69,7 +71,8 @@ type Template struct {
 }
 
 // Unpacker unpacks layer blobs into a folder. backend.Driver satisfies it.
-// The store calls it once for each layer, in order, with the same dst.
+// The store calls it once for each root file system, with all layers in
+// order, so that the limits of one call apply to the whole image.
 type Unpacker interface {
 	UnpackLayers(ctx context.Context, layers []string, dst string) error
 }
@@ -94,9 +97,9 @@ func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
 
 // SetInUse sets the function that tells if a sandbox uses a digest. Pull
 // uses it when a reference moves to a new digest: Pull removes the old
-// template if it has no other reference and no sandbox uses it. With no
-// function, the old template stays, with no reference, until GC. inUse must
-// not call the Store.
+// template if it has no other reference and no sandbox uses it. Else the
+// old template stays, with no reference, until GC or PruneDangling. inUse
+// must not call the Store.
 func (s *Store) SetInUse(inUse func(digest string) bool) { s.impl.setInUse(inUse) }
 
 // NormaliseRef returns the normalised form of a template reference, for
@@ -129,6 +132,17 @@ func (s *Store) Pull(ctx context.Context, ref string, progress func(string)) (*T
 // reference. A reference with a digest finds the template of that digest.
 func (s *Store) Get(key string) (*Template, error) { return s.impl.get(key) }
 
+// Acquire finds a template as Get does and holds it until release runs:
+// Remove, GC, PruneDangling and a pull that moves its reference keep it,
+// also when inUse does not report it. A create holds it from the time that
+// it picks the template until its sandbox records the digest, because
+// inUse does not know the sandbox before. Acquire waits while a removal
+// checks or deletes the template, and then finds it again. release can
+// run more than once.
+func (s *Store) Acquire(ctx context.Context, key string) (t *Template, release func(), err error) {
+	return s.impl.acquire(ctx, key)
+}
+
 // List returns all templates, newest first.
 func (s *Store) List() []*Template { return s.impl.list() }
 
@@ -137,7 +151,8 @@ func (s *Store) List() []*Template { return s.impl.list() }
 //
 // When key is one of several references of a template, Remove removes only
 // that reference. Otherwise it removes the template, its root file system
-// and the blobs that no other template uses, or returns ErrInUse.
+// and the blobs that no other template uses, or returns ErrInUse when inUse
+// reports the digest or a create holds it (Acquire).
 func (s *Store) Remove(key string, inUse func(digest string) bool) error {
 	return s.impl.remove(key, inUse)
 }
@@ -146,6 +161,18 @@ func (s *Store) Remove(key string, inUse func(digest string) bool) error {
 // template uses. It returns the freed bytes. A nil inUse means that no
 // sandbox uses a template. GC also removes unfinished root file systems.
 func (s *Store) GC(inUse func(digest string) bool) (int64, error) { return s.impl.gc(inUse) }
+
+// PruneDangling removes the templates that have no reference and whose
+// digest no sandbox uses, and the blobs that no template uses. It returns
+// the freed bytes. A nil inUse means that no sandbox uses a template.
+//
+// A template loses its last reference when its tag moves to a new digest
+// while a sandbox uses the old one. Unlike GC, PruneDangling keeps the
+// templates that have a reference, also when no sandbox uses them. inUse
+// must not call the Store.
+func (s *Store) PruneDangling(inUse func(digest string) bool) (int64, error) {
+	return s.impl.pruneDangling(inUse)
+}
 
 // Usage returns the bytes that the store uses: the layout blobs and the
 // root file systems.

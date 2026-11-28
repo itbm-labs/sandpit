@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +15,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
+
+	"github.com/itbm/sandpit/internal/templates/imageref"
 )
 
 const (
@@ -59,12 +60,12 @@ func (src source) names() []string {
 // archiveTags reads the RepoTags of the image in a Docker archive and
 // normalises them. It ignores tags that do not parse.
 func archiveTags(p string) []string {
-	m, err := tarball.LoadManifest(func() (io.ReadCloser, error) { return os.Open(p) })
+	m, err := imageref.ArchiveTags(p)
 	if err != nil || len(m) != 1 {
 		return nil
 	}
 	var out []string
-	for _, t := range m[0].RepoTags {
+	for _, t := range m[0] {
 		ref, err := name.ParseReference(t)
 		if err != nil {
 			continue
@@ -126,17 +127,7 @@ func normaliseSource(ref string) (string, error) {
 	return src.norm, nil
 }
 
-func normaliseRef(ref name.Reference) string {
-	reg := ref.Context().RegistryStr()
-	if reg == name.DefaultRegistry {
-		reg = "docker.io"
-	}
-	repo := reg + "/" + ref.Context().RepositoryStr()
-	if d, ok := ref.(name.Digest); ok {
-		return repo + "@" + d.DigestStr()
-	}
-	return repo + ":" + ref.Identifier()
-}
+func normaliseRef(ref name.Reference) string { return imageref.FromName(ref) }
 
 // splitLayoutTag splits "/path:tag". A colon in the last path element
 // starts the tag, unless the whole string names a folder.

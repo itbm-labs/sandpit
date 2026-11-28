@@ -31,10 +31,12 @@ import (
 	"github.com/itbm/sandpit/internal/templates/unpack"
 )
 
-// testUnpacker unpacks with package unpack and counts the calls.
+// testUnpacker unpacks with package unpack and counts the unpacked layers.
 type testUnpacker struct {
 	calls atomic.Int64
 	delay time.Duration
+	// maxBytes is the size limit of one call; zero is the default.
+	maxBytes int64
 }
 
 func (u *testUnpacker) UnpackLayers(ctx context.Context, layers []string, dst string) error {
@@ -42,7 +44,7 @@ func (u *testUnpacker) UnpackLayers(ctx context.Context, layers []string, dst st
 	if u.delay > 0 {
 		time.Sleep(u.delay)
 	}
-	return unpack.Layers(ctx, layers, dst, unpack.Options{SkipDevices: true})
+	return unpack.Layers(ctx, layers, dst, unpack.Options{SkipDevices: true, MaxBytes: u.maxBytes})
 }
 
 func tarLayer(t *testing.T, files map[string]string) v1.Layer {
@@ -224,7 +226,7 @@ func TestPullLayout(t *testing.T) {
 		t.Errorf("size %d usage %d", tmpl.SizeBytes, s.Usage())
 	}
 	joined := strings.Join(lines, "\n")
-	for _, want := range []string{"pulling oci-layout:", "copying layer 1/2", "unpacking layer 1/2", "unpacking layer 2/2", "pulled "} {
+	for _, want := range []string{"pulling oci-layout:", "copying layer 1/2", "unpacking 2 layers", "pulled "} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("progress has no %q:\n%s", want, joined)
 		}
@@ -558,6 +560,189 @@ func waitFor(t *testing.T, cond func() bool) {
 			t.Fatal("timeout")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestPruneDangling checks that PruneDangling removes a template that lost
+// its last reference while a sandbox used it, once no sandbox uses it, and
+// keeps the templates that have a reference.
+func TestPruneDangling(t *testing.T) {
+	s, _, dir := openStore(t)
+	ctx := context.Background()
+	src := filepath.Join(t.TempDir(), "layout")
+	img1 := testImage(t, runtime.GOARCH, nil, map[string]string{"v": "1"})
+	img2 := testImage(t, runtime.GOARCH, nil, map[string]string{"v": strings.Repeat("2", 1000)})
+	other := testImage(t, runtime.GOARCH, nil, map[string]string{"o": "1"})
+	writeLayout(t, src, map[string]v1.Image{"cur": img1, "other": other})
+	t1, err := s.Pull(ctx, "oci-layout:"+src+":cur", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tOther, err := s.Pull(ctx, "oci-layout:"+src+":other", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A sandbox uses img1 when the tag moves, so img1 stays with no
+	// reference.
+	var mu sync.Mutex
+	used := map[string]bool{t1.Digest: true}
+	inUse := func(d string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return used[d]
+	}
+	s.SetInUse(inUse)
+	writeLayout(t, src, map[string]v1.Image{"cur": img2, "other": other})
+	t2, err := s.Pull(ctx, "oci-layout:"+src+":cur", nil)
+	if err != nil || t2.Digest == t1.Digest {
+		t.Fatalf("pull of the moved tag = %+v, %v", t2, err)
+	}
+	if old, err := s.Get(t1.ID); err != nil || len(old.Refs) != 0 {
+		t.Fatalf("old template = %+v, %v", old, err)
+	}
+	if _, err := s.PruneDangling(inUse); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(t1.ID); err != nil {
+		t.Fatalf("PruneDangling removed a used template: %v", err)
+	}
+
+	// The sandbox goes. tOther stays: it has a reference, although no
+	// sandbox uses it.
+	mu.Lock()
+	delete(used, t1.Digest)
+	mu.Unlock()
+	freed, err := s.PruneDangling(inUse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed <= 0 {
+		t.Errorf("freed = %d", freed)
+	}
+	if _, err := s.Get(t1.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the dangling template stays: %v", err)
+	}
+	if _, err := os.Stat(t1.RootfsDir); !os.IsNotExist(err) {
+		t.Errorf("the root file system of the dangling template stays: %v", err)
+	}
+	mf, _ := img1.Manifest()
+	if _, err := os.Stat(filepath.Join(dir, "layout", "blobs", "sha256", mf.Layers[0].Digest.Hex)); !os.IsNotExist(err) {
+		t.Errorf("the layer blob of the dangling template stays: %v", err)
+	}
+	for _, tp := range []*Template{t2, tOther} {
+		if _, err := s.Get(tp.ID); err != nil {
+			t.Errorf("template %s: %v", tp.Ref, err)
+		}
+		if _, err := os.Stat(tp.RootfsDir); err != nil {
+			t.Errorf("root file system of %s: %v", tp.Ref, err)
+		}
+	}
+}
+
+// TestAcquire checks that a template that a create holds stays, also when
+// inUse does not report it yet, and that Acquire waits for a removal that
+// checks the template.
+func TestAcquire(t *testing.T) {
+	s, _, _ := openStore(t)
+	ctx := context.Background()
+	src := filepath.Join(t.TempDir(), "layout")
+	img1 := testImage(t, runtime.GOARCH, nil, map[string]string{"v": "1"})
+	img2 := testImage(t, runtime.GOARCH, nil, map[string]string{"v": "2"})
+	writeLayout(t, src, map[string]v1.Image{"cur": img1})
+	t1, err := s.Pull(ctx, "oci-layout:"+src+":cur", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	none := func(string) bool { return false }
+	s.SetInUse(none)
+
+	held, release, err := s.Acquire(ctx, "oci-layout:"+src+":cur")
+	if err != nil || held.Digest != t1.Digest {
+		t.Fatalf("Acquire = %+v, %v", held, err)
+	}
+	if err := s.Remove(t1.ID, none); !errors.Is(err, ErrInUse) {
+		t.Fatalf("Remove of a held template: %v", err)
+	}
+	if _, err := s.GC(none); err != nil {
+		t.Fatal(err)
+	}
+	// The tag moves: the held template has no reference, and stays.
+	writeLayout(t, src, map[string]v1.Image{"cur": img2})
+	if _, err := s.Pull(ctx, "oci-layout:"+src+":cur", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PruneDangling(none); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(t1.ID); err != nil {
+		t.Fatalf("a held template was removed: %v", err)
+	}
+	if _, err := os.Stat(t1.RootfsDir); err != nil {
+		t.Fatalf("the root file system of a held template: %v", err)
+	}
+	release()
+	release()
+	if _, err := s.PruneDangling(none); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(t1.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("after the release: %v", err)
+	}
+
+	// A removal claims the template before it asks inUse: an Acquire in
+	// that time waits, and then does not find the removed template.
+	cur, err := s.Get("oci-layout:" + src + ":cur")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(chan error, 1)
+	checking := func(d string) bool {
+		go func() {
+			_, rel, err := s.Acquire(ctx, d)
+			if rel != nil {
+				rel()
+			}
+			got <- err
+		}()
+		select {
+		case err := <-got:
+			t.Errorf("Acquire did not wait for the removal: %v", err)
+		case <-time.After(100 * time.Millisecond):
+		}
+		return false
+	}
+	if err := s.Remove(cur.ID, checking); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-got:
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("Acquire after the removal: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Acquire still waits")
+	}
+}
+
+// TestUnpackLimitPerImage checks that the size limit of the unpacker is
+// for the whole image: two layers that each fit the limit do not.
+func TestUnpackLimitPerImage(t *testing.T) {
+	s, u, _ := openStore(t)
+	u.maxBytes = 1500
+	src := filepath.Join(t.TempDir(), "layout")
+	img := testImage(t, runtime.GOARCH, nil,
+		map[string]string{"a": strings.Repeat("a", 1000)},
+		map[string]string{"b": strings.Repeat("b", 1000)})
+	writeLayout(t, src, map[string]v1.Image{"big": img})
+	if _, err := s.Pull(context.Background(), "oci-layout:"+src+":big", nil); err == nil || !strings.Contains(err.Error(), "size limit") {
+		t.Fatalf("pull of an image above the limit: %v", err)
+	}
+	if len(s.List()) != 0 {
+		t.Errorf("templates after a failed pull: %+v", s.List())
+	}
+	u.maxBytes = 2500
+	if _, err := s.Pull(context.Background(), "oci-layout:"+src+":big", nil); err != nil {
+		t.Fatalf("pull of an image below the limit: %v", err)
 	}
 }
 

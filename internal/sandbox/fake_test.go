@@ -423,6 +423,14 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			fail("%s: no such file or folder", req.Path)
 			return
 		}
+		if req.Path == "/early" {
+			// A guest that reads nothing, and answers when the daemon
+			// waits to write.
+			_ = guestproto.WriteJSON(st, ok)
+			time.Sleep(300 * time.Millisecond)
+			_ = guestproto.WriteJSON(st, ok)
+			return
+		}
 		_ = guestproto.WriteJSON(st, ok)
 		tr := tar.NewReader(st)
 		var names []string

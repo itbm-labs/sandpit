@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"net"
-	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -80,21 +79,20 @@ func (m *manager) guardAlert(name string) func(workspace.Alert) {
 		}
 		m.log.Warn("git guard alert", "sandbox", name, "kind", kind, "message", a.Message)
 		m.alert(name, kind, a.Message, details)
+		if a.Details["action"] == "failed" {
+			m.markGuardFailed(name, a.Details["git_dir"])
+		}
 	}
 }
 
-// newGuardFor makes the Git guard of a sandbox for the Git directories
-// dirs, or returns nil when there are none. The guard takes its snapshot
-// now.
-func (m *manager) newGuardFor(sb *Sandbox, dirs []string) *guardRun {
-	if len(dirs) == 0 {
+// newGuardFor makes the Git guard of a sandbox for the Git directories of
+// gs, or returns nil when there is nothing to guard. The Git directories
+// in fresh are not trusted. The guard takes its snapshot now.
+func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, fresh []string) *guardRun {
+	if gs.empty() {
 		return nil
 	}
-	g, err := workspace.NewGitGuard(slices.Clone(dirs), m.guardAlert(sb.Name))
-	if err != nil {
-		m.log.Warn("cannot watch the Git directories of a sandbox", "sandbox", sb.Name, "err", err)
-		return nil
-	}
+	g := workspace.NewGuard(gs.config(fresh, m.guardAlert(sb.Name)))
 	ctx, cancel := context.WithCancel(m.ctx)
 	return &guardRun{g: g, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 }
@@ -333,6 +331,7 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 	m.update(e, func(s *Sandbox) {
 		s.State, s.Error, s.StartedAt = StateStopped, msg, time.Time{}
 	})
+	m.consumeBaseline(rt.id, rt)
 	m.runHooks(hookStop, e)
 }
 
@@ -471,35 +470,96 @@ func (rt *runtime) processLookup(ctx context.Context, port uint16) *approvals.Pr
 	}
 }
 
-// diskLoop checks the disk usage every interval. It sends a disk-limit
-// alert once when the usage reaches the limit.
+// diskLoop checks the disk usage of a running sandbox. It checks every
+// diskInterval, and more often when the disk nears its limit
+// (nextDiskCheck). When the disk uses more than its limit, it sends a
+// disk-limit alert and stops the sandbox, so that the guest cannot fill
+// the host file system. A start above the limit fails (checkDisk).
 func (rt *runtime) diskLoop(limit int64) {
 	m := rt.m
-	t := time.NewTicker(m.diskInterval)
-	defer t.Stop()
-	alerted := false
+	floor := min(m.diskInterval, diskMinInterval)
+	m.mu.Lock()
+	prev, prevAt := rt.e.usage, rt.e.usageAt
+	m.mu.Unlock()
+	wait := m.diskInterval
 	for {
 		select {
 		case <-rt.ctx.Done():
 			return
-		case <-t.C:
+		case <-time.After(wait):
 		}
 		n := m.measure(rt.ctx, rt.e, rt.drv, rt.id)
+		if rt.ctx.Err() != nil {
+			return
+		}
+		now := time.Now()
 		if limit <= 0 {
+			wait = m.diskInterval
 			continue
 		}
-		switch {
-		case n >= limit && !alerted:
-			alerted = true
-			msg := fmt.Sprintf("The disk of sandbox %s reached its limit: %d of %d bytes.", rt.name, n, limit)
-			m.log.Warn("sandbox disk limit", "sandbox", rt.name, "bytes", n, "limit", limit)
-			m.alert(rt.name, events.AlertDiskLimit, msg, map[string]string{
+		if n > limit {
+			use := fmt.Sprintf("uses %d bytes, more than its limit of %d bytes", n, limit)
+			m.log.Warn("sandbox disk limit: stopping the sandbox", "sandbox", rt.name, "bytes", n, "limit", limit)
+			m.alert(rt.name, events.AlertDiskLimit, "The disk of sandbox "+rt.name+" "+use+". The daemon stops the sandbox.", map[string]string{
 				"sandbox": rt.name, "bytes": strconv.FormatInt(n, 10), "limit": strconv.FormatInt(limit, 10),
 			})
-		case n < limit-limit/20:
-			alerted = false
+			msg := "the daemon stopped the sandbox because its disk " + use + "; remove it with sandpit rm " + rt.name + " and make a new one with a larger --disk"
+			m.goBackground(func() { m.stopForDisk(rt.e, rt, msg) })
+			return
+		}
+		var rate float64
+		if !prevAt.IsZero() && now.After(prevAt) && n > prev {
+			rate = float64(n-prev) / now.Sub(prevAt).Seconds()
+		}
+		prev, prevAt = n, now
+		wait = nextDiskCheck(m.diskInterval, floor, limit, n, rate)
+	}
+}
+
+// nextDiskCheck returns the wait before the next disk check of a running
+// sandbox whose disk uses n of limit bytes and grew by rate bytes a second
+// since the last check. It is interval, and less near the limit: at most
+// half the time that the disk needs to reach the limit at that rate, and at
+// most a quarter of interval in the last tenth of the limit. It is never
+// less than floor.
+func nextDiskCheck(interval, floor time.Duration, limit, n int64, rate float64) time.Duration {
+	wait := interval
+	if rate > 0 {
+		left := float64(limit-n) / rate / 2
+		if left < wait.Seconds() {
+			wait = time.Duration(left * float64(time.Second))
 		}
 	}
+	if n >= limit-limit/10 {
+		wait = min(wait, interval/4)
+	}
+	return max(wait, floor)
+}
+
+// stopForDisk stops a running sandbox whose disk uses more than its limit.
+// The sandbox keeps msg as its error, so that inspect shows why it
+// stopped.
+func (m *manager) stopForDisk(e *entry, rt *runtime, msg string) {
+	if err := lockEntry(m.ctx, e); err != nil {
+		return
+	}
+	defer unlockEntry(e)
+	m.mu.Lock()
+	current := e.rt == rt && !e.gone
+	m.mu.Unlock()
+	if !current {
+		// An operation stopped or removed the sandbox first.
+		return
+	}
+	if err := m.doStop(m.ctx, e, diskStopTimeout); err != nil {
+		m.log.Warn("cannot stop a sandbox above its disk limit", "sandbox", rt.name, "err", err)
+		return
+	}
+	m.update(e, func(s *Sandbox) {
+		if s.State == StateStopped {
+			s.Error = msg
+		}
+	})
 }
 
 // guestRuntime returns the runtime of a running sandbox.

@@ -316,6 +316,75 @@ func TestCreateWorktree(t *testing.T) {
 	}
 }
 
+// An agent can add a filter driver to the repository configuration after
+// the manager checked it. Making a worktree runs no filter driver of the
+// repository, keeps the line ending settings, and leaves a clean index.
+func TestCreateWorktreeRunsNoFilter(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	repo := newRepo(t)
+	ctx := context.Background()
+	os.WriteFile(filepath.Join(repo, ".gitattributes"), []byte("* filter=evil\n"), 0o644)
+	os.WriteFile(filepath.Join(repo, "text.txt"), []byte("a\nb\n"), 0o644)
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "attributes")
+	dir := t.TempDir()
+	smudge, process := filepath.Join(dir, "smudge-ran"), filepath.Join(dir, "process-ran")
+	git(t, repo, "config", "filter.evil.smudge", "sh -c 'touch "+smudge+"; cat'")
+	os.MkdirAll(filepath.Join(repo, ".git", "info"), 0o755)
+	os.WriteFile(filepath.Join(repo, ".git", "info", "attributes"), []byte("README filter=evil2\n"), 0o644)
+	git(t, repo, "config", "filter.evil2.process", "sh -c 'touch "+process+"'")
+	git(t, repo, "config", "core.autocrlf", "true")
+
+	p, err := CreateWorktree(ctx, repo, "filtered")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{smudge, process} {
+		if _, err := os.Stat(m); err == nil {
+			t.Errorf("a filter driver ran: %s", m)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(p, "text.txt")); err != nil || string(b) != "a\r\nb\r\n" {
+		t.Errorf("text.txt = %q, %v", b, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(p, "sub", "deep", "f")); err != nil || string(b) != "f\r\n" {
+		t.Errorf("sub/deep/f = %q, %v", b, err)
+	}
+	git(t, repo, "config", "--unset", "filter.evil.smudge")
+	git(t, repo, "config", "--unset", "filter.evil2.process")
+	if got := git(t, p, "rev-parse", "--abbrev-ref", "HEAD"); got != "filtered" {
+		t.Errorf("branch = %s", got)
+	}
+	if got := git(t, p, "status", "--porcelain"); got != "" {
+		t.Errorf("status = %q", got)
+	}
+	git(t, p, "diff", "--cached", "--quiet")
+}
+
+// A checkout that fails leaves no worktree and no new branch.
+func TestCreateWorktreeUndo(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	repo := newRepo(t)
+	blob := git(t, repo, "rev-parse", "HEAD:README")
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", blob[:2], blob[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateWorktree(context.Background(), repo, "broken"); err == nil {
+		t.Fatal("no error for a missing object")
+	}
+	if _, err := os.Lstat(repo + ".worktrees/broken"); !os.IsNotExist(err) {
+		t.Errorf("worktree folder: %v", err)
+	}
+	if got := git(t, repo, "branch", "--list", "broken"); got != "" {
+		t.Errorf("branch stays: %q", got)
+	}
+	if got := git(t, repo, "worktree", "list", "--porcelain"); strings.Count(got, "worktree ") != 1 {
+		t.Errorf("worktrees:\n%s", got)
+	}
+}
+
 func TestGitIdentity(t *testing.T) {
 	needGit(t)
 	home := isolateGit(t)

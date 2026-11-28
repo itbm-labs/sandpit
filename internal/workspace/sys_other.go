@@ -2,7 +2,12 @@
 
 package workspace
 
-import "io/fs"
+import (
+	"io/fs"
+	"os"
+)
+
+func openNoBlock(name string) (*os.File, error) { return os.Open(name) }
 
 func linkCount(fs.FileInfo) uint64           { return 1 }
 func deviceOf(string) (uint64, bool)         { return 0, false }

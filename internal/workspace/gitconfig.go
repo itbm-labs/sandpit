@@ -269,7 +269,8 @@ func splitKey(key string) (section, sub, name string, ok bool) {
 	return section, sub, name, true
 }
 
-// isDangerous tells if a config variable can make Git run a command.
+// isDangerous tells if a config variable can make Git run a command, or
+// make Git write files outside the work tree (core.worktree).
 func isDangerous(e cfgEntry) bool {
 	section, sub, name, ok := splitKey(e.key)
 	if !ok {
@@ -287,6 +288,11 @@ func isDangerous(e cfgEntry) bool {
 			// a command.
 			return e.hasValue && !isBool(val)
 		case "hookspath", "sshcommand", "pager", "editor", "askpass", "gitproxy", "alternaterefscommand":
+			return true
+		case "worktree":
+			// Any value: a relative path is relative to the Git directory,
+			// so "../.." leaves the work tree too. Git then reads and writes
+			// files in that folder.
 			return true
 		}
 	case "credential":
@@ -369,7 +375,8 @@ func isBool(v string) bool {
 	return true
 }
 
-// dangerousEntries returns the variables that can run commands.
+// dangerousEntries returns the variables that can run commands or move
+// the work tree.
 func dangerousEntries(config []byte) []cfgEntry {
 	var out []cfgEntry
 	for _, e := range parseGitConfig(config) {

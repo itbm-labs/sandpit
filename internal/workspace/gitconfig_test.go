@@ -25,6 +25,8 @@ func TestDangerousKeys(t *testing.T) {
 		{"many core keys", "[core]\npager=less\neditor=vim\naskPass=x\ngitProxy=x\nalternateRefsCommand=x\n",
 			[]string{"core.alternaterefscommand", "core.askpass", "core.editor", "core.gitproxy", "core.pager"}},
 		{"same line", "[core] fsmonitor = evil", []string{"core.fsmonitor"}},
+		{"worktree", "[core]\n\tworktree = /home/user\n", []string{"core.worktree"}},
+		{"relative worktree", "[core]\n\tWorkTree = ../..\n", []string{"core.worktree"}},
 		{"no space", "[core]fsmonitor=evil", []string{"core.fsmonitor"}},
 		{"subsection case", "[filter \"LFS\"]\n\tclean = git-lfs clean\n\tsmudge = x\n\tprocess = y\n\trequired = true\n",
 			[]string{"filter.LFS.clean", "filter.LFS.process", "filter.LFS.smudge"}},

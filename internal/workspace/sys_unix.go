@@ -4,8 +4,15 @@ package workspace
 
 import (
 	"io/fs"
+	"os"
 	"syscall"
 )
+
+// openNoBlock opens a file to read, and does not wait when the file is a
+// FIFO.
+func openNoBlock(name string) (*os.File, error) {
+	return os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+}
 
 // linkCount returns the number of hard links of a file.
 func linkCount(fi fs.FileInfo) uint64 {

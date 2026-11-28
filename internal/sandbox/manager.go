@@ -32,7 +32,14 @@ const (
 	defaultStartTimeout = 60 * time.Second
 	defaultStopTimeout  = 10 * time.Second
 	defaultDiskInterval = 30 * time.Second
-	defaultHookTimeout  = 30 * time.Second
+	// diskMinInterval is the shortest wait between two disk checks of a
+	// running sandbox. The checks come this often when the disk grows fast
+	// near its limit.
+	diskMinInterval = 2 * time.Second
+	// diskStopTimeout is the stop timeout when a running sandbox uses
+	// more disk than its limit.
+	diskStopTimeout    = time.Second
+	defaultHookTimeout = 30 * time.Second
 	// removeStopTimeout is the stop timeout of a forced remove.
 	removeStopTimeout = 3 * time.Second
 	// closeWait is the time that Close waits for running operations.
@@ -221,6 +228,9 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		m.cancel()
 		return nil, err
 	}
+	// Templates that lost their last reference while a sandbox of an
+	// earlier daemon used them.
+	m.goBackground(m.pruneTemplates)
 	// Warm the cache of the backend checks, so that the first create does
 	// not wait for a slow check.
 	for _, d := range m.drivers {
@@ -274,9 +284,21 @@ func (m *manager) load(ctx context.Context) error {
 		if sb.Mounts == nil {
 			sb.Mounts = []backend.Mount{}
 		}
+		migrate := false
+		if sb.Docker == nil {
+			// A state file of an older daemon: the sandbox keeps the
+			// Docker setting that its last start used.
+			docker := m.settings().DockerEnabled()
+			sb.Docker, migrate = &docker, true
+		}
 		e := newEntry(sb, ag)
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
+		if migrate {
+			if err := m.save(e); err != nil {
+				m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
+			}
+		}
 	}
 	// Take the entries before the first recover, because a recover can start
 	// a remove that changes the maps.
@@ -323,7 +345,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		return
 	}
 	state, msg, startedAt := sb.State, sb.Error, sb.StartedAt
-	reconnect := false
+	reconnect, unguarded := false, false
 	switch {
 	case sb.State == StateCreating:
 		state, msg = m.finishCreate(ctx, sb, ag, drv)
@@ -339,7 +361,10 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 		reconnect = true
 	case sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping:
+		// The sandbox stopped while no daemon watched its Git
+		// directories.
 		state, startedAt = StateStopped, time.Time{}
+		unguarded = true
 	}
 	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) {
 		m.log.Info("sandbox state fixed after a restart", "sandbox", sb.Name, "old", sb.State, "state", state)
@@ -349,6 +374,12 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		if err := m.save(e); err != nil {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
 		}
+	}
+	if unguarded {
+		// Restore the Git directories now, before the user runs Git on
+		// the host, and not only at the next start.
+		sb, _ := m.snapshot(e)
+		m.restoreAfterOutage(sb)
 	}
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
@@ -577,6 +608,32 @@ func (m *manager) digestInUse(digest string) bool {
 		}
 	}
 	return false
+}
+
+// pruneTemplates removes the templates that lost their last reference and
+// that no sandbox uses (templates.Store.PruneDangling). The tag of such a
+// template moved to a new digest while a sandbox used the old one. It does
+// nothing while a sandbox is being made, because a create can choose a
+// template by its ID before the sandbox records its digest.
+func (m *manager) pruneTemplates() {
+	if m.tpl == nil {
+		return
+	}
+	m.mu.Lock()
+	for _, e := range m.byID {
+		if !e.gone && e.sb.State == StateCreating {
+			m.mu.Unlock()
+			return
+		}
+	}
+	m.mu.Unlock()
+	freed, err := m.tpl.PruneDangling(m.digestInUse)
+	if err != nil {
+		m.log.Warn("cannot remove the templates that no sandbox uses", "err", err)
+	}
+	if freed > 0 {
+		m.log.Info("removed the templates that no sandbox uses", "bytes", freed)
+	}
 }
 
 // setTemplateRules sets the template rules of a sandbox: one network allow

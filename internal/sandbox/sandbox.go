@@ -103,6 +103,11 @@ type Sandbox struct {
 	Creds     *credentials.Sandbox `json:"creds,omitempty"`
 	// GitDirs are the Git directories that the GitGuard watches.
 	GitDirs []string `json:"git_dirs,omitempty"`
+	// Docker tells if the sandbox has the Docker Engine. The docker
+	// setting gives it at create; a later change of the setting is for new
+	// sandboxes only. A state file of an older daemon has no value: the
+	// manager sets it from the setting when it loads the file.
+	Docker *bool `json:"docker,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.

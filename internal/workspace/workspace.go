@@ -7,8 +7,10 @@
 //     also mounts the main Git directory at its own path, so that Git works
 //     in the sandbox.
 //   - Protected Git paths: in direct-mount mode, a GitGuard on the host
-//     watches .git/hooks and .git/config. It restores each hook that the
-//     agent adds or changes, and sends an alert for .git/config keys that run
+//     watches the hooks and config of each Git directory that the sandbox
+//     can write: the repository, its submodules and linked worktrees, and
+//     each other repository in the workspace. It restores each hook that
+//     the agent adds or changes, and sends an alert for config keys that run
 //     commands, such as core.fsmonitor, core.hooksPath and core.sshCommand.
 //   - Hard links: a warning when a workspace file has more than one link.
 //   - Network folders: a warning when the workspace is on network or
@@ -77,7 +79,11 @@ func Check(ctx context.Context, path string, shadows []string, limit int) []Warn
 // worktree for the branch exists, CreateWorktree returns its path. The
 // branch of the main work tree gives an error. git check-ref-format checks
 // the branch name. The git commands run with hooks and core.fsmonitor off,
-// because an agent can change the repository configuration.
+// because an agent can change the repository configuration. For the same
+// reason, the checkout uses a private Git directory whose configuration
+// has no filter driver: Git LFS files stay pointer files. When the
+// checkout fails, CreateWorktree removes the worktree, and the branch
+// when it made the branch.
 func CreateWorktree(ctx context.Context, repo, branch string) (string, error) {
 	return createWorktree(ctx, repo, branch)
 }
@@ -99,16 +105,71 @@ type Alert struct {
 // GitGuard watches the hooks and config of Git directories.
 type GitGuard struct{ impl *guard }
 
+// GuardConfig configures a GitGuard.
+type GuardConfig struct {
+	// Dirs are the Git directories of the sandbox. The guard trusts their
+	// state now: the snapshot keeps their hooks and config values. When
+	// the path of one of them names another folder, the guard sends an
+	// alert.
+	Dirs []string
+	// Found are more Git directories whose state the guard trusts, for
+	// example the ones that FindGitDirs found before the sandbox started.
+	// When one of them is gone, the guard drops it with no alert.
+	Found []string
+	// New are Git directories that the guard does not trust, for example
+	// ones that appeared while no guard ran. Their snapshot keeps only the
+	// hooks folder and its *.sample files, which Git never runs, so the
+	// first check removes each other hook. Each dangerous config value
+	// in them sends an alert. A Git directory in New must be in Roots.
+	New []string
+	// Roots are the folders that the sandbox can write. The guard looks in
+	// them for Git directories that are not in the lists above (see
+	// FindGitDirs) and guards them as New. It opens each Git directory in
+	// a root through the root, so that a symbolic link cannot lead out of
+	// it.
+	Roots []string
+	// Skip are folders in Roots that the guard does not search, for
+	// example shadow folders, which the sandbox cannot see.
+	Skip []string
+	// Alert is called for each alert.
+	Alert func(Alert)
+}
+
 // NewGitGuard takes a snapshot of the hooks folder and the config file of
-// each Git directory. alert is called for each alert.
+// each Git directory. alert is called for each alert. It is NewGuard with
+// only Dirs, and an error for a path that is not a folder.
+func NewGitGuard(gitDirs []string, alert func(Alert)) (*GitGuard, error) {
+	return newGitGuard(gitDirs, alert)
+}
+
+// NewGuard takes a snapshot of the hooks folder and the config files of
+// each Git directory of cfg.
 //
 // The snapshot has each file and folder under hooks/ (content, mode and
 // owner) and the dangerous keys of "config" and "config.worktree". The guard
 // opens each Git directory once. All restores go through that folder, so
 // that a symbolic link can never send a write out of it.
-func NewGitGuard(gitDirs []string, alert func(Alert)) (*GitGuard, error) {
-	return newGitGuard(gitDirs, alert)
-}
+//
+// When the guard cannot read a hooks folder (rootless, guest root can make
+// a folder that the user can search but not read), it moves the folder to
+// "sandpit-quarantine-hooks-<time>" in the Git directory, where Git does
+// not use it, and sends an alert. When it can neither read nor move the
+// folder, or cannot open a Git directory, it sends an alert with the
+// action "failed": the user must not run Git there. A missing Git
+// directory is left out. The config checks of a Git directory do not
+// depend on its hooks folder.
+func NewGuard(cfg GuardConfig) *GitGuard { return newGuard(cfg) }
+
+// CheckOnce runs one check, as Run does at its start: it looks for new Git
+// directories, checks each one and restores its hooks. Then it releases
+// the guard, which cannot Run any more. It tells if it verified each Git
+// directory (no "failed" alert).
+func (g *GitGuard) CheckOnce() bool { return g.impl.checkOnce() }
+
+// Verified tells if the last check of each Git directory verified its
+// hooks: no Git directory has an open "failed" alert. Call it after Run
+// returned.
+func (g *GitGuard) Verified() bool { return g.impl.verified() }
 
 // Run watches until ctx ends. It also checks again every 10 seconds, in case
 // the watcher misses an event.
@@ -121,17 +182,28 @@ func NewGitGuard(gitDirs []string, alert func(Alert)) (*GitGuard, error) {
 //   - It writes again each changed or removed file of the snapshot, with its
 //     mode.
 //   - It replaces a hooks folder that became a symbolic link or a file.
+//     When it cannot read the folder, or cannot remove or write a file in
+//     it, it removes the folder or moves it away, and makes it again from
+//     the snapshot.
 //   - It sends an AlertGitConfig alert for each dangerous key that has a new
-//     value. It does not change the config file. The alert never has the
-//     value, because a value can hold a secret.
+//     value, also for a value that comes back after it was removed. It does
+//     not change the config file. The alert never has the value, because a
+//     value can hold a secret.
 //   - It sends one AlertGitConfig alert when the Git directory path names
 //     another folder than at the snapshot.
+//
+// At the start, every 10 seconds and when modules/ or worktrees/ appears,
+// the guard looks for new submodule and worktree Git directories under the
+// Git directories. At the start, every 30 seconds and at the end, it also
+// walks the roots for new Git directories. It guards each new one as New.
+// When ctx ends, Run checks a last time.
 //
 // Run returns nil when ctx ends. A guard runs only once.
 func (g *GitGuard) Run(ctx context.Context) error { return g.impl.run(ctx) }
 
 // DangerousKeys returns the keys in a Git config file that can run commands
-// on the host, for example core.fsmonitor, core.hooksPath, core.sshCommand,
+// on the host, or make Git write files outside the work tree
+// (core.worktree), for example core.fsmonitor, core.hooksPath, core.sshCommand,
 // core.pager, core.editor, core.askPass, credential.helper, diff.external,
 // diff.*.textconv, filter.*.clean, filter.*.smudge, filter.*.process,
 // merge.*.driver, sequence.editor, gpg.program, gpg.*.program,

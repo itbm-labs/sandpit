@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -831,29 +832,99 @@ func TestDiskLimit(t *testing.T) {
 	if n := te.drv.startCount(sb.ID); n != 0 {
 		t.Fatalf("%d driver starts", n)
 	}
-	// While it runs, the disk check sends one alert when it crosses the
-	// limit.
+	// While it runs, a disk that is full to its limit is not above it.
 	te.drv.setUsage(sb.ID, 10<<20)
 	te.mustOp(te.m.Start(bg, sb.Name))
 	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
 	defer cancel()
 	te.drv.setUsage(sb.ID, 100<<20)
+	before := te.drv.diskCalls.Load()
+	eventually(t, "two disk checks", func() bool { return te.drv.diskCalls.Load()-before >= 2 })
 	select {
 	case ev := <-ch:
-		if a := ev.Data.(events.Alert); a.Kind != events.AlertDiskLimit || ev.Sandbox != sb.Name {
+		t.Fatalf("an alert at the limit %+v", ev)
+	default:
+	}
+	if got := te.get(sb.ID); got.State != StateRunning {
+		t.Fatalf("the state at the limit is %s, want running", got.State)
+	}
+	usage, list := te.m.DiskUsage(bg)
+	if usage <= 0 || len(list) != 1 || list[0].Bytes != 100<<20 || list[0].Name != sb.Name {
+		t.Fatalf("disk usage %d %+v", usage, list)
+	}
+	// Above the limit, the disk check sends one alert and stops the
+	// sandbox, so that the guest cannot fill the host file system.
+	te.drv.setUsage(sb.ID, 100<<20+1)
+	select {
+	case ev := <-ch:
+		if a := ev.Data.(events.Alert); a.Kind != events.AlertDiskLimit || ev.Sandbox != sb.Name || a.Details["bytes"] != strconv.Itoa(100<<20+1) {
 			t.Fatalf("alert %+v", ev)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no disk-limit alert")
+	}
+	eventually(t, "the sandbox stops at its disk limit", func() bool {
+		got := te.get(sb.ID)
+		return got.State == StateStopped && strings.Contains(got.Error, "more than its limit")
+	})
+	if got := te.get(sb.ID); !strings.Contains(got.Error, "sandpit rm "+sb.Name) {
+		t.Fatalf("the error has no hint: %q", got.Error)
 	}
 	select {
 	case ev := <-ch:
 		t.Fatalf("a second alert %+v", ev)
 	case <-time.After(150 * time.Millisecond):
 	}
-	usage, list := te.m.DiskUsage(bg)
-	if usage <= 0 || len(list) != 1 || list[0].Bytes != 100<<20 || list[0].Name != sb.Name {
-		t.Fatalf("disk usage %d %+v", usage, list)
+	// The next start fails.
+	o = te.wait(mustOpStart(t, te, sb.Name))
+	if o.State != OpFailed || o.Err.Code != CodeConflict || !strings.Contains(o.Err.Message, "more than its limit") {
+		t.Fatalf("start above the limit: %+v", o.Err)
+	}
+	if n := te.drv.startCount(sb.ID); n != 1 {
+		t.Fatalf("%d driver starts", n)
+	}
+}
+
+// A user stop that comes first wins over the stop at the disk limit, and
+// the sandbox gets no disk error.
+func TestDiskLimitAfterUserStop(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "d"), Resources: backend.Resources{DiskBytes: 100 << 20}})
+	te.mustOp(te.m.Start(bg, sb.Name))
+	e, _ := te.mi.lookup(sb.Name)
+	te.mi.mu.Lock()
+	rt := e.rt
+	te.mi.mu.Unlock()
+	te.mustOp(te.m.Stop(bg, sb.Name, 0))
+	te.mi.stopForDisk(e, rt, "disk error")
+	if got := te.get(sb.ID); got.State != StateStopped || got.Error != "" {
+		t.Fatalf("after a user stop: %s %q", got.State, got.Error)
+	}
+}
+
+func TestNextDiskCheck(t *testing.T) {
+	const (
+		interval = 30 * time.Second
+		floor    = 2 * time.Second
+		limit    = 1000 << 20
+	)
+	for _, c := range []struct {
+		name string
+		n    int64
+		rate float64
+		want time.Duration
+	}{
+		{"idle", 100 << 20, 0, interval},
+		{"slow growth", 100 << 20, 1 << 20, interval},
+		// 400 MiB left at 10 MiB/s: the limit is 40 s away.
+		{"fast growth", 600 << 20, 10 << 20, 20 * time.Second},
+		{"very fast growth", 600 << 20, 1 << 30, floor},
+		{"last tenth", 950 << 20, 0, interval / 4},
+		{"at the limit", limit, 0, interval / 4},
+	} {
+		if got := nextDiskCheck(interval, floor, limit, c.n, c.rate); got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
 	}
 }
 

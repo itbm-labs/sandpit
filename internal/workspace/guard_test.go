@@ -1,9 +1,13 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -303,8 +307,11 @@ func TestGitGuardPeriodic(t *testing.T) {
 	// A change before Run is found at the start of Run.
 	os.WriteFile(filepath.Join(gd, "hooks", "pre-rebase"), []byte("evil"), 0o755)
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go g.Run(ctx)
+	done := make(chan struct{})
+	go func() { g.Run(ctx); close(done) }()
+	// Run checks once more when it stops: wait for it, so that it does
+	// not write in the folder while the test removes it.
+	defer func() { cancel(); <-done }()
 	log.wait(t, hookAlert("pre-rebase", "removed"))
 	// A second Run at the same time fails.
 	time.Sleep(20 * time.Millisecond)
@@ -355,4 +362,338 @@ func TestGitGuardRealRepo(t *testing.T) {
 	log.wait(t, configAlert("core.sshcommand"))
 	os.WriteFile(filepath.Join(info.CommonDir, "hooks", "post-commit"), []byte("#!/bin/sh\nevil\n"), 0o755)
 	log.wait(t, hookAlert("post-commit", "removed"))
+}
+
+// writeConfigAtomic writes a Git config file with a lock file and a rename,
+// as Git does.
+func writeConfigAtomic(t *testing.T, file, content string) {
+	t.Helper()
+	lock := file + ".lock"
+	if err := os.WriteFile(lock, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(lock, file); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A dangerous value that the user removed and the agent writes again
+// alerts again, also in a config file that was removed and made again.
+func TestGitGuardConfigComesBack(t *testing.T) {
+	gd := fakeGitDir(t)
+	cfg := filepath.Join(gd, "config")
+	log := startGuard(t, gd)
+	base := mustRead(t, cfg)
+	evil := base + "[core]\n\tfsmonitor = /tmp/evil\n"
+	writeConfigAtomic(t, cfg, evil)
+	log.wait(t, configAlert("core.fsmonitor"))
+	// The user removes the value, and the guard checks the clean file.
+	writeConfigAtomic(t, cfg, base)
+	time.Sleep(400 * time.Millisecond)
+	log.take()
+	writeConfigAtomic(t, cfg, evil)
+	log.wait(t, configAlert("core.fsmonitor"))
+
+	wt := filepath.Join(gd, "config.worktree")
+	inWorktree := func(key string) func(Alert) bool {
+		return func(a Alert) bool {
+			return a.Kind == events.AlertGitConfig && a.Details["key"] == key && a.Details["file"] == "config.worktree"
+		}
+	}
+	os.WriteFile(wt, []byte("[core]\n\tsshCommand = ssh -i /tmp/k\n"), 0o644)
+	log.wait(t, inWorktree("core.sshcommand"))
+	os.Remove(wt)
+	time.Sleep(400 * time.Millisecond)
+	log.take()
+	os.WriteFile(wt, []byte("[core]\n\tsshCommand = ssh -i /tmp/k\n"), 0o644)
+	log.wait(t, inWorktree("core.sshcommand"))
+
+	// core.worktree makes Git write files in another folder.
+	writeConfigAtomic(t, cfg, evil+"[core]\n\tworktree = /home\n")
+	alerts := log.wait(t, configAlert("core.worktree"))
+	for _, a := range alerts {
+		if a.Details["key"] == "core.fsmonitor" {
+			t.Errorf("alert again for a value that stayed: %+v", a)
+		}
+	}
+}
+
+// The snapshot hashes each hook, also past the budget for the content, so
+// that the guard never removes a hook that did not change.
+func TestGitGuardLargeHooksStay(t *testing.T) {
+	gd := fakeGitDir(t)
+	hooks := filepath.Join(gd, "hooks")
+	n := maxHookBytes/maxHookFile + 2
+	name := func(i int) string { return filepath.Join(hooks, fmt.Sprintf("big%02d", i)) }
+	for i := range n {
+		os.WriteFile(name(i), bytes.Repeat([]byte{byte('a' + i)}, maxHookFile), 0o755)
+	}
+	log := startGuard(t, gd)
+	time.Sleep(700 * time.Millisecond)
+	if a := log.take(); len(a) != 0 {
+		t.Fatalf("alerts with no change: %+v", a)
+	}
+	for i := range n {
+		if fi, err := os.Stat(name(i)); err != nil || fi.Size() != maxHookFile {
+			t.Fatalf("hook %d: %v %v", i, fi, err)
+		}
+	}
+	if got := mustRead(t, filepath.Join(hooks, "pre-push")); got != "#!/bin/sh\necho mine\n" {
+		t.Fatalf("pre-push = %q", got)
+	}
+	// A change of a hook whose content the snapshot does not have removes
+	// the hook.
+	os.WriteFile(name(n-1), []byte("#!/bin/sh\necho evil\n"), 0o755)
+	log.wait(t, hookAlert(fmt.Sprintf("big%02d", n-1), "lost"))
+	if _, err := os.Lstat(name(n - 1)); !os.IsNotExist(err) {
+		t.Fatalf("the changed hook stays: %v", err)
+	}
+}
+
+func movedAlertMatch(a Alert) bool {
+	return a.Kind == events.AlertGitHookRestored && a.Details["action"] == "moved"
+}
+
+// quarantined returns the folders that the guard moved away.
+func quarantined(t *testing.T, gd string) []string {
+	t.Helper()
+	m, _ := filepath.Glob(filepath.Join(gd, quarantinePrefix+"hooks-*"))
+	return m
+}
+
+// unlockOnCleanup gives the owner the rights on the hooks folders again, so
+// that the test can remove its folders.
+func unlockOnCleanup(t *testing.T, gd string) {
+	t.Cleanup(func() {
+		for _, p := range append(quarantined(t, gd), filepath.Join(gd, "hooks"), gd) {
+			os.Chmod(p, 0o755)
+		}
+	})
+}
+
+// Rootless, guest root can make a hooks folder that the user can search
+// but not read, or not change. Git on the host still runs the hooks in it.
+// The guard moves the folder away and makes it again from the snapshot.
+func TestGitGuardHooksFolderNotReadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read and change each folder")
+	}
+	gd := fakeGitDir(t)
+	hooks := filepath.Join(gd, "hooks")
+	evil := filepath.Join(hooks, "pre-commit")
+	unlockOnCleanup(t, gd)
+	log := startGuard(t, gd)
+
+	for i, perm := range []os.FileMode{0o311, 0o555} {
+		os.WriteFile(evil, []byte("#!/bin/sh\necho evil\n"), 0o755)
+		os.Chmod(hooks, perm)
+		alerts := log.wait(t, movedAlertMatch)
+		for _, a := range alerts {
+			if a.Details["action"] == "failed" {
+				t.Fatalf("failed alert: %+v", a)
+			}
+		}
+		if _, err := os.Lstat(evil); !os.IsNotExist(err) {
+			t.Fatalf("mode %v: the hook stays: %v", perm, err)
+		}
+		if got := mustRead(t, filepath.Join(hooks, "pre-push")); got != "#!/bin/sh\necho mine\n" {
+			t.Fatalf("mode %v: pre-push = %q", perm, got)
+		}
+		if m := mode(t, hooks); m.Perm() != 0o755 {
+			t.Fatalf("mode %v: hooks mode %v", perm, m)
+		}
+		if q := quarantined(t, gd); len(q) != i+1 {
+			t.Fatalf("mode %v: moved folders %v", perm, q)
+		}
+	}
+	// The Git directory is not writable: the guard gives the owner the
+	// write right again.
+	os.WriteFile(evil, []byte("#!/bin/sh\necho evil\n"), 0o755)
+	os.Chmod(hooks, 0o311)
+	os.Chmod(gd, 0o555)
+	log.wait(t, movedAlertMatch)
+	if _, err := os.Lstat(evil); !os.IsNotExist(err) {
+		t.Fatalf("the hook stays: %v", err)
+	}
+}
+
+// A hooks folder that the guard cannot read at the snapshot is moved away,
+// and the config checks still run.
+func TestNewGitGuardHooksFolderNotReadable(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read each folder")
+	}
+	gd := fakeGitDir(t)
+	hooks := filepath.Join(gd, "hooks")
+	os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\necho evil\n"), 0o755)
+	os.Chmod(hooks, 0o311)
+	unlockOnCleanup(t, gd)
+	log := startGuard(t, gd)
+	log.wait(t, movedAlertMatch)
+	if _, err := os.Lstat(hooks); !os.IsNotExist(err) {
+		t.Fatalf("the hooks folder stays: %v", err)
+	}
+	writeConfigAtomic(t, filepath.Join(gd, "config"), mustRead(t, filepath.Join(gd, "config"))+"[core]\n\tfsmonitor = x\n")
+	log.wait(t, configAlert("core.fsmonitor"))
+}
+
+// A Git directory that the guard cannot open gives a failed alert, and the
+// guard does not verify it.
+func TestGitGuardCannotOpen(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can open each folder")
+	}
+	gd := fakeGitDir(t)
+	os.Chmod(gd, 0o311)
+	t.Cleanup(func() { os.Chmod(gd, 0o755) })
+	log := &alertLog{}
+	g := NewGuard(GuardConfig{Dirs: []string{gd}, Alert: log.add})
+	if g.CheckOnce() {
+		t.Fatal("CheckOnce verified a Git directory that it cannot open")
+	}
+	if a := log.take(); len(a) != 1 || a[0].Details["action"] != "failed" || a[0].Details["git_dir"] != gd {
+		t.Fatalf("alerts %+v", a)
+	}
+}
+
+func startGuardWith(t *testing.T, cfg GuardConfig) *alertLog {
+	t.Helper()
+	oldI, oldD := guardInterval, guardDebounce
+	guardInterval, guardDebounce = 100*time.Millisecond, 30*time.Millisecond
+	t.Cleanup(func() { guardInterval, guardDebounce = oldI, oldD })
+	log := &alertLog{}
+	cfg.Alert = log.add
+	g := NewGuard(cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- g.Run(ctx) }()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("Run: %v", err)
+		}
+	})
+	time.Sleep(50 * time.Millisecond)
+	return log
+}
+
+func hookIn(gitDir, file, action string) func(Alert) bool {
+	return func(a Alert) bool {
+		return a.Kind == events.AlertGitHookRestored && a.Details["git_dir"] == gitDir && a.Details["file"] == file && a.Details["action"] == action
+	}
+}
+
+// workspaceWithRepos makes a workspace repository with a submodule, a
+// nested repository and a linked worktree whose Git directory is in the
+// main Git directory.
+func workspaceWithRepos(t *testing.T) (ws, outside string) {
+	t.Helper()
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	src := filepath.Join(base, "sub-src")
+	os.MkdirAll(src, 0o755)
+	git(t, src, "init", "-q")
+	os.WriteFile(filepath.Join(src, "s"), []byte("s\n"), 0o644)
+	git(t, src, "add", ".")
+	git(t, src, "commit", "-q", "-m", "s")
+	ws = filepath.Join(base, "ws")
+	os.MkdirAll(ws, 0o755)
+	git(t, ws, "init", "-q")
+	os.WriteFile(filepath.Join(ws, "a"), []byte("a\n"), 0o644)
+	git(t, ws, "add", ".")
+	git(t, ws, "commit", "-q", "-m", "a")
+	git(t, ws, "-c", "protocol.file.allow=always", "submodule", "add", "-q", src, "sub")
+	git(t, ws, "commit", "-q", "-m", "sub")
+	os.MkdirAll(filepath.Join(ws, "vendor", "lib"), 0o755)
+	git(t, filepath.Join(ws, "vendor", "lib"), "init", "-q")
+	git(t, ws, "worktree", "add", "-q", "-b", "wt", filepath.Join(ws, "wt"))
+	outside = filepath.Join(base, "outside")
+	os.MkdirAll(outside, 0o755)
+	git(t, outside, "init", "-q")
+	return ws, filepath.Join(outside, ".git")
+}
+
+// The guard also guards submodule, worktree and nested Git directories in
+// the folders that the sandbox can write, and repositories that the agent
+// makes later. It never changes a Git directory outside these folders.
+func TestGitGuardFindsGitDirs(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	ws, outside := workspaceWithRepos(t)
+	top := filepath.Join(ws, ".git")
+	sub := filepath.Join(top, "modules", "sub")
+	nested := filepath.Join(ws, "vendor", "lib", ".git")
+	linked := filepath.Join(top, "worktrees", "wt")
+	// A ".git" file that names a Git directory outside the folders.
+	os.MkdirAll(filepath.Join(ws, "fake"), 0o755)
+	os.WriteFile(filepath.Join(ws, "fake", ".git"), []byte("gitdir: "+outside+"\n"), 0o644)
+	os.WriteFile(filepath.Join(outside, "hooks", "pre-commit"), []byte("#!/bin/sh\necho mine\n"), 0o755)
+
+	found, complete := FindGitDirs([]string{top}, []string{ws}, nil)
+	sort.Strings(found)
+	want := []string{sub, linked, nested}
+	sort.Strings(want)
+	if !complete || !slices.Equal(found, want) {
+		t.Fatalf("FindGitDirs = %v %v, want %v", found, complete, want)
+	}
+
+	log := startGuardWith(t, GuardConfig{Dirs: []string{top}, Roots: []string{ws}})
+	for _, gd := range []string{sub, nested, linked} {
+		os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
+		os.WriteFile(filepath.Join(gd, "hooks", "post-checkout"), []byte("#!/bin/sh\necho evil\n"), 0o755)
+		log.wait(t, hookIn(gd, "post-checkout", "removed"))
+	}
+	git(t, filepath.Join(ws, "sub"), "config", "core.fsmonitor", "sh -c evil")
+	log.wait(t, func(a Alert) bool { return a.Details["git_dir"] == sub && a.Details["key"] == "core.fsmonitor" })
+
+	// A repository that the agent makes later, with a hook.
+	later := filepath.Join(ws, "later")
+	os.MkdirAll(later, 0o755)
+	git(t, later, "init", "-q")
+	os.WriteFile(filepath.Join(later, ".git", "hooks", "pre-commit"), []byte("#!/bin/sh\necho evil\n"), 0o755)
+	log.wait(t, hookIn(filepath.Join(later, ".git"), "pre-commit", "removed"))
+	if _, err := os.Stat(filepath.Join(later, ".git", "hooks", "pre-commit.sample")); err != nil {
+		t.Fatalf("the sample hook is gone: %v", err)
+	}
+	// The Git directory outside the folders is not changed, and the
+	// core.worktree that Git gives a submodule does not alert.
+	time.Sleep(300 * time.Millisecond)
+	for _, a := range log.take() {
+		if a.Details["git_dir"] == outside || a.Details["key"] == "core.worktree" {
+			t.Fatalf("alert %+v", a)
+		}
+	}
+	if got := mustRead(t, filepath.Join(outside, "hooks", "pre-commit")); got != "#!/bin/sh\necho mine\n" {
+		t.Fatalf("the hook outside changed: %q", got)
+	}
+}
+
+// A Git directory in New keeps only its sample hooks; each dangerous
+// config value alerts.
+func TestGitGuardNewDir(t *testing.T) {
+	needGit(t)
+	isolateGit(t)
+	base, _ := filepath.EvalSymlinks(t.TempDir())
+	repo := filepath.Join(base, "r")
+	os.MkdirAll(repo, 0o755)
+	git(t, repo, "init", "-q")
+	gd := filepath.Join(repo, ".git")
+	os.WriteFile(filepath.Join(gd, "hooks", "pre-commit"), []byte("#!/bin/sh\necho evil\n"), 0o755)
+	git(t, repo, "config", "core.hooksPath", "/tmp")
+	log := &alertLog{}
+	if !NewGuard(GuardConfig{New: []string{gd}, Roots: []string{base}, Alert: log.add}).CheckOnce() {
+		t.Fatal("CheckOnce did not verify")
+	}
+	alerts := log.take()
+	if !slices.ContainsFunc(alerts, hookIn(gd, "pre-commit", "removed")) || !slices.ContainsFunc(alerts, configAlert("core.hookspath")) {
+		t.Fatalf("alerts %+v", alerts)
+	}
+	if _, err := os.Stat(filepath.Join(gd, "hooks", "pre-commit.sample")); err != nil {
+		t.Fatal(err)
+	}
+	// Not in a root: the guard does not touch it.
+	os.WriteFile(filepath.Join(gd, "hooks", "pre-commit"), []byte("#!/bin/sh\necho mine\n"), 0o755)
+	NewGuard(GuardConfig{New: []string{gd}, Roots: []string{filepath.Join(base, "other")}}).CheckOnce()
+	if _, err := os.Stat(filepath.Join(gd, "hooks", "pre-commit")); err != nil {
+		t.Fatal(err)
+	}
 }

@@ -173,7 +173,7 @@ func checkWorktreeRepo(ws workspace.Info) *Error {
 			if len(keys) > 0 {
 				return newError(CodeForbidden,
 					"Examine these keys, and remove each key that you did not add (git config --unset KEY). Or make the worktree yourself with git worktree add, and give it as the workspace.",
-					"the Git configuration %s has keys that can run commands on the host when Sandpit makes the worktree: %s",
+					"the Git configuration %s has keys that can run commands on the host, or make Git write files outside the work tree, when Sandpit makes the worktree: %s",
 					file, cleanText(strings.Join(keys, ", "), maxErrText))
 			}
 		}

@@ -116,6 +116,9 @@ func (m *manager) copyTo(ctx context.Context, key, p string, tr io.Reader) error
 	go func() {
 		var a answer
 		a.err = guestproto.ReadJSON(st, &a.resp)
+		// After the answer, the guest reads no more: end a write that
+		// waits for it, else the write waits until yamux resets the stream.
+		_ = st.SetWriteDeadline(time.Now())
 		ansCh <- a
 	}()
 

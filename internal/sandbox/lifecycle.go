@@ -123,9 +123,11 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		ccancel()
 		return fail(m.startError(sb, err, ctx))
 	}
+	st, _ := drv.Status(ctx, sb.ID)
 	m.update(e, func(s *Sandbox) {
 		s.State, s.Error = StateRunning, ""
 		s.StartedAt = time.Now().UTC()
+		s.Limited = runLimited(s.Limited, st)
 	})
 	m.startRuntime(e, guard)
 	m.runHooks(hookStart, e)
@@ -215,7 +217,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	for i, p := range sb.Shadows {
 		shadows = append(shadows, backend.Shadow{GuestPath: p, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
 	}
-	docker := m.settings().DockerEnabled()
+	docker := sb.Docker == nil || *sb.Docker
 	gitName, gitEmail := "", ""
 	if m.gitIdentity != nil {
 		gitName, gitEmail = m.gitIdentity(ctx)
@@ -381,8 +383,11 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 		return xerr
 	}
 	m.update(e, func(s *Sandbox) {
-		s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+		// A Git directory that the guard could not verify stays in the
+		// error of the stopped sandbox.
+		s.State, s.Error, s.StartedAt = StateStopped, guardFailure(s), time.Time{}
 	})
+	m.consumeBaseline(sb.ID, rt)
 	m.runHooks(hookStop, e)
 	return nil
 }
@@ -544,6 +549,8 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 	}
 	m.mu.Unlock()
 	m.publishState(sb.ID, sb.Name, stateRemoved, "")
+	// The sandbox can be the last user of a template that lost its tag.
+	m.goBackground(m.pruneTemplates)
 	return nil
 }
 

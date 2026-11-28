@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -63,6 +65,11 @@ func (e *gitError) Unwrap() error { return e.err }
 // runGit runs the host git binary with explicit arguments, never a shell.
 // dir is the working folder; empty means "/".
 func runGit(ctx context.Context, timeout time.Duration, dir string, args ...string) (string, error) {
+	return runGitEnv(ctx, timeout, dir, gitEnv(), args...)
+}
+
+// runGitEnv is runGit with the environment env.
+func runGitEnv(ctx context.Context, timeout time.Duration, dir string, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if dir == "" {
@@ -70,7 +77,7 @@ func runGit(ctx context.Context, timeout time.Duration, dir string, args ...stri
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	cmd.Env = gitEnv()
+	cmd.Env = env
 	cmd.Stdin = nil
 	var stdout, stderr cappedBuffer
 	cmd.Stdout = &stdout
@@ -182,16 +189,159 @@ func createWorktree(ctx context.Context, repo, branch string) (string, error) {
 	if err != nil && !(errors.As(err, &ge) && ge.code == 1) {
 		return "", err
 	}
+	// The worktree is made with --no-checkout: a checkout by git
+	// worktree add would use the repository configuration, which an
+	// agent can change after the manager checked it, and a filter driver
+	// there runs a command on the host. checkoutPlain fills it.
 	args := append([]string{}, safeGitArgs...)
 	if exists {
-		args = append(args, "worktree", "add", target, branch)
+		args = append(args, "worktree", "add", "--no-checkout", target, branch)
 	} else {
-		args = append(args, "worktree", "add", "-b", branch, target)
+		args = append(args, "worktree", "add", "--no-checkout", "-b", branch, target)
 	}
 	if _, err := runGit(ctx, gitTimeout, top, args...); err != nil {
 		return "", fmt.Errorf("make worktree for branch %q: %w", branch, err)
 	}
+	if err := checkoutPlain(ctx, top, target, branch); err != nil {
+		undoWorktree(ctx, top, target, branch, !exists)
+		return "", fmt.Errorf("check out branch %q: %w", branch, err)
+	}
 	return target, nil
+}
+
+// plainConfigKeys are the keys of the repository configuration that
+// checkoutPlain keeps. They change how Git writes the files of the work
+// tree, and none runs a command. Each function returns the value to keep,
+// or "" for a value that it does not accept.
+var plainConfigKeys = map[string]func(e cfgEntry) string{
+	"core.autocrlf": func(e cfgEntry) string {
+		if strings.EqualFold(e.value, "input") {
+			return "input"
+		}
+		return gitBool(e)
+	},
+	"core.eol":                func(e cfgEntry) string { return oneOf(e, "lf", "crlf", "native") },
+	"core.symlinks":           gitBool,
+	"extensions.objectformat": func(e cfgEntry) string { return oneOf(e, "sha1", "sha256") },
+}
+
+// gitBool returns "true" or "false" for a variable that Git reads as a
+// boolean, else "".
+func gitBool(e cfgEntry) string {
+	if !e.hasValue {
+		return "true"
+	}
+	switch strings.ToLower(e.value) {
+	case "true", "yes", "on", "1":
+		return "true"
+	case "false", "no", "off", "0", "":
+		return "false"
+	}
+	return ""
+}
+
+func oneOf(e cfgEntry, values ...string) string {
+	if v := strings.ToLower(e.value); e.hasValue && slices.Contains(values, v) {
+		return v
+	}
+	return ""
+}
+
+// checkoutPlain checks out branch in the new worktree target, which git
+// worktree add made with --no-checkout, and writes the index of the
+// worktree. git read-tree checks it out with a private Git directory: its
+// configuration has no filter driver, and only the keys of
+// plainConfigKeys from the repository configuration. The objects come
+// from the repository. Git LFS keeps its pointer files, because a fetch
+// would use the remote of the repository configuration.
+func checkoutPlain(ctx context.Context, top, target, branch string) error {
+	out, err := runGit(ctx, gitTimeout, target, append(slices.Clone(safeGitArgs), "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")...)
+	if err != nil {
+		return err
+	}
+	dirs := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	if len(dirs) != 2 || !filepath.IsAbs(dirs[0]) || !filepath.IsAbs(dirs[1]) {
+		return errors.New("cannot find the Git directory of the worktree")
+	}
+	gitDir, common := filepath.Clean(dirs[0]), filepath.Clean(dirs[1])
+	out, err = runGit(ctx, gitTimeout, top, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch+"^{commit}")
+	if err != nil {
+		return err
+	}
+	commit := strings.TrimSpace(out)
+	if commit == "" || strings.Trim(commit, "0123456789abcdef") != "" {
+		return fmt.Errorf("cannot read the commit of branch %q", branch)
+	}
+	priv, err := os.MkdirTemp("", "sandpit-checkout-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(priv)
+	if err := os.Mkdir(filepath.Join(priv, "refs"), 0o700); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(priv, "HEAD"), []byte(commit+"\n"), 0o600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(priv, "config"), plainConfig(filepath.Join(common, "config")), 0o600); err != nil {
+		return err
+	}
+	env := append(gitEnv(),
+		"GIT_DIR="+priv,
+		"GIT_WORK_TREE="+target,
+		"GIT_INDEX_FILE="+filepath.Join(gitDir, "index"),
+		"GIT_OBJECT_DIRECTORY="+filepath.Join(common, "objects"),
+		"GIT_LFS_SKIP_SMUDGE=1",
+	)
+	args := append(slices.Clone(safeGitArgs), "-c", "submodule.recurse=false", "read-tree", "--reset", "-u", "--no-recurse-submodules", commit)
+	_, err = runGitEnv(ctx, gitTimeout, target, env, args...)
+	return err
+}
+
+// plainConfig returns the configuration of the private Git directory of
+// checkoutPlain: the keys of plainConfigKeys that the config file of the
+// repository sets to a value that the map accepts. The file is untrusted.
+func plainConfig(file string) []byte {
+	var data []byte
+	if f, err := openNoBlock(file); err == nil {
+		if fi, err := f.Stat(); err == nil && fi.Mode().IsRegular() {
+			data, _ = io.ReadAll(io.LimitReader(f, maxConfigFile))
+		}
+		f.Close()
+	}
+	set := map[string]string{}
+	for _, e := range parseGitConfig(data) {
+		if f := plainConfigKeys[e.key]; f != nil {
+			// The last value wins, as in Git.
+			set[e.key] = f(e)
+		}
+	}
+	var b strings.Builder
+	version := "0"
+	if set["extensions.objectformat"] != "" {
+		version = "1"
+	}
+	fmt.Fprintf(&b, "[core]\n\trepositoryformatversion = %s\n\tbare = false\n", version)
+	for _, k := range []string{"core.autocrlf", "core.eol", "core.symlinks"} {
+		if v := set[k]; v != "" {
+			fmt.Fprintf(&b, "\t%s = %s\n", strings.TrimPrefix(k, "core."), v)
+		}
+	}
+	if v := set["extensions.objectformat"]; v != "" {
+		fmt.Fprintf(&b, "[extensions]\n\tobjectformat = %s\n", v)
+	}
+	return []byte(b.String())
+}
+
+// undoWorktree removes a worktree that createWorktree made, and the
+// branch when it made the branch. It runs no command that reads the files
+// of the worktree.
+func undoWorktree(ctx context.Context, top, target, branch string, newBranch bool) {
+	_ = os.RemoveAll(target)
+	_, _ = runGit(ctx, gitTimeout, top, append(slices.Clone(safeGitArgs), "worktree", "prune")...)
+	if newBranch {
+		_, _ = runGit(ctx, gitTimeout, top, append(slices.Clone(safeGitArgs), "branch", "-D", "--", branch)...)
+	}
 }
 
 // checkBranchName refuses branch names that git could read as an option

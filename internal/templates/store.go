@@ -70,6 +70,12 @@ type store struct {
 	inflight map[string]*call   // by normalised reference
 	dlocks   map[string]chan struct{}
 	inUse    func(string) bool
+	// leases counts the holds of Acquire, by digest. A template with a
+	// lease is never removed.
+	leases map[string]int
+	// claims are the digests that a removal checks or deletes. Acquire
+	// waits until the claim ends.
+	claims map[string]chan struct{}
 }
 
 func open(dir string, u Unpacker) (*Store, error) {
@@ -91,6 +97,8 @@ func open(dir string, u Unpacker) (*Store, error) {
 		recs:       map[string]*record{},
 		inflight:   map[string]*call{},
 		dlocks:     map[string]chan struct{}{},
+		leases:     map[string]int{},
+		claims:     map[string]chan struct{}{},
 	}
 	for _, d := range []string{dir, filepath.Join(s.layoutPath, "blobs", "sha256"), s.rootfsPath} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -235,6 +243,43 @@ func (s *store) get(key string) (*Template, error) {
 	return r.clone(), nil
 }
 
+// acquire finds a template as get does and holds a lease on it until the
+// release function runs. It waits while a removal checks or deletes the
+// template.
+func (s *store) acquire(ctx context.Context, key string) (*Template, func(), error) {
+	for {
+		s.mu.Lock()
+		r, _, err := s.findLocked(key)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, nil, err
+		}
+		if ch := s.claims[r.Digest]; ch != nil {
+			s.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
+		}
+		d := r.Digest
+		s.leases[d]++
+		t := r.clone()
+		s.mu.Unlock()
+		var once sync.Once
+		return t, func() {
+			once.Do(func() {
+				s.mu.Lock()
+				if s.leases[d]--; s.leases[d] <= 0 {
+					delete(s.leases, d)
+				}
+				s.mu.Unlock()
+			})
+		}, nil
+	}
+}
+
 // findLocked finds a record by ID, digest or reference. byRef is the
 // normalised reference when the key matched a reference.
 func (s *store) findLocked(key string) (r *record, byRef string, err error) {
@@ -341,10 +386,10 @@ func (s *store) remove(key string, inUse func(string) bool) error {
 	digest, ref := r.Digest, r.Ref
 	s.mu.Unlock()
 
-	if inUse != nil && inUse(digest) {
+	_, kept, err := s.deleteUnused(context.Background(), []string{digest}, inUse, nil)
+	if len(kept) > 0 {
 		return fmt.Errorf("%w: %s (%s)", ErrInUse, ref, shortID(digest))
 	}
-	_, err = s.deleteLocked(context.Background(), []string{digest}, nil)
 	return err
 }
 
@@ -360,16 +405,84 @@ func (s *store) gc(inUse func(string) bool) (int64, error) {
 	s.mu.Unlock()
 	sort.Strings(digests)
 
+	freed, _, err := s.deleteUnused(context.Background(), digests, inUse, nil)
+	freed += s.removeUnreferencedBlobs()
+	freed += s.removeStaleTrees(context.Background())
+	return freed, err
+}
+
+func (s *store) pruneDangling(inUse func(string) bool) (int64, error) {
+	s.mu.Lock()
+	var dangling []string
+	for d, r := range s.recs {
+		if len(r.Refs) == 0 {
+			dangling = append(dangling, d)
+		}
+	}
+	s.mu.Unlock()
+	sort.Strings(dangling)
+	// inUse runs with no lock of the store, as in dropDangling.
 	var unused []string
-	for _, d := range digests {
+	for _, d := range dangling {
 		if inUse == nil || !inUse(d) {
 			unused = append(unused, d)
 		}
 	}
-	freed, err := s.deleteLocked(context.Background(), unused, nil)
+	if len(unused) == 0 {
+		// The usual case: no lock, so that no pull waits.
+		return 0, nil
+	}
+
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+	// A pull can give a template a reference again before the lock.
+	freed, _, err := s.deleteUnused(context.Background(), unused, inUse, func(r *record) bool { return len(r.Refs) > 0 })
 	freed += s.removeUnreferencedBlobs()
 	freed += s.removeStaleTrees(context.Background())
 	return freed, err
+}
+
+// deleteUnused removes the templates with the given digests that have no
+// lease of Acquire and that inUse does not report, as deleteLocked does
+// with keep. It returns the digests that stay because of a lease or of
+// inUse. s.blobMu must be held for writing.
+//
+// It claims each digest before it calls inUse, so that Acquire waits: a
+// create that holds a lease until its sandbox records the digest then
+// never loses its template. inUse runs with no lock of the store.
+func (s *store) deleteUnused(ctx context.Context, digests []string, inUse func(string) bool, keep func(*record) bool) (int64, []string, error) {
+	var claimed, kept []string
+	ch := make(chan struct{})
+	s.mu.Lock()
+	for _, d := range digests {
+		switch {
+		case s.recs[d] == nil:
+		case s.leases[d] > 0 || s.claims[d] != nil:
+			kept = append(kept, d)
+		default:
+			s.claims[d] = ch
+			claimed = append(claimed, d)
+		}
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		for _, d := range claimed {
+			delete(s.claims, d)
+		}
+		s.mu.Unlock()
+		close(ch)
+	}()
+	var del []string
+	for _, d := range claimed {
+		if inUse != nil && inUse(d) {
+			kept = append(kept, d)
+		} else {
+			del = append(del, d)
+		}
+	}
+	freed, err := s.deleteLocked(ctx, del, keep)
+	return freed, kept, err
 }
 
 // deleteLocked removes the records with the given digests, their root

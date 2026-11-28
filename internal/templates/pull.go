@@ -330,7 +330,7 @@ func (s *store) dropDangling(digests []string) {
 	s.blobMu.Lock()
 	defer s.blobMu.Unlock()
 	// A new pull can give the template a reference again.
-	_, _ = s.deleteLocked(context.Background(), unused, func(r *record) bool { return len(r.Refs) > 0 })
+	_, _, _ = s.deleteUnused(context.Background(), unused, inUse, func(r *record) bool { return len(r.Refs) > 0 })
 }
 
 func checkPlatform(cfg *v1.ConfigFile) error {
@@ -488,18 +488,24 @@ func (s *store) unpack(ctx context.Context, layers []v1.Descriptor, rootfs strin
 			_ = s.removeTree(context.WithoutCancel(ctx), tmp)
 		}
 	}()
-	for i, l := range layers {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	paths := make([]string, 0, len(layers))
+	for _, l := range layers {
 		p, err := s.blobPath(l.Digest)
 		if err != nil {
 			return err
 		}
-		emit(fmt.Sprintf("unpacking layer %d/%d", i+1, len(layers)))
-		if err := s.u.UnpackLayers(ctx, []string{p}, tmp); err != nil {
-			return fmt.Errorf("unpack layer %d/%d: %w", i+1, len(layers), err)
-		}
+		paths = append(paths, p)
+	}
+	// One call for all layers: the limits of the unpacker (size and
+	// number of entries) are for one call, so they apply to the image,
+	// not to each layer.
+	if len(layers) == 1 {
+		emit("unpacking 1 layer")
+	} else {
+		emit(fmt.Sprintf("unpacking %d layers", len(layers)))
+	}
+	if err := s.u.UnpackLayers(ctx, paths, tmp); err != nil {
+		return fmt.Errorf("unpack: %w", err)
 	}
 	if err := os.Rename(tmp, rootfs); err != nil {
 		return err

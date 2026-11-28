@@ -147,8 +147,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if xerr != nil {
 		return nil, xerr
 	}
+	docker := s.DockerEnabled()
 	limited := slices.Clone(chk.Limited)
-	if !s.DockerEnabled() {
+	if !docker {
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
@@ -205,6 +206,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		Env:       env,
 		AgentArgs: args,
 		GitDirs:   gitDirs,
+		Docker:    &docker,
 	}
 	if mode == ModeDirect {
 		sb.Workdir = ws.Path
@@ -267,10 +269,13 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	m.publishState(id, name, string(StateCreating), "")
 	progress := m.progress(opID, name)
 
-	tpl, err := m.resolveTemplate(ctx, e, p.tplRef, progress)
+	tpl, release, err := m.resolveTemplate(ctx, e, p.tplRef, progress)
 	if err != nil {
 		return fail(err)
 	}
+	// The lease keeps the template until the sandbox records its digest:
+	// from then on, digestInUse reports it.
+	defer release()
 	ag := p.agent.WithLabels(tpl.Config.Labels)
 	services, skipped := phaseOneServices(ag.Services)
 	creds, err := credentials.NewSandbox(name, services)
@@ -307,6 +312,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	e.sb.Warnings = append(e.sb.Warnings, warnings...)
 	e.ag = agentState{Command: slices.Clone(ag.Command), Env: maps.Clone(ag.Env), Rules: slices.Clone(rules), Services: services}
 	m.mu.Unlock()
+	release()
 	if err := m.save(e); err != nil {
 		return fail(newError(CodeInternal, "", "cannot write the state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
@@ -416,16 +422,27 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 var errPullRemoved = errors.New("the sandbox is being removed")
 
 // resolveTemplate finds a template in the store, or pulls it for the
-// sandbox e.
-func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, progress func(string)) (*templates.Template, error) {
+// sandbox e. It holds the template (templates.Store.Acquire) until release
+// runs, so that no removal deletes it before the sandbox records its
+// digest.
+func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, progress func(string)) (t *templates.Template, release func(), err error) {
 	if m.tpl == nil {
-		return nil, newError(CodeUnavailable, "", "the template store is not available")
+		return nil, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
-	if t, err := m.tpl.Get(ref); err == nil {
-		return t, nil
+	if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
+		return t, release, nil
 	}
 	progress("pulling the template " + ref)
-	return m.pull(ctx, e, ref, progress)
+	pulled, err := m.pull(ctx, e, ref, progress)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A removal can delete the template between the pull and Acquire.
+	t, release, err = m.tpl.Acquire(ctx, pulled.Digest)
+	if err != nil {
+		return nil, nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(ref, 256))
+	}
+	return t, release, nil
 }
 
 // pull pulls a template. It stops after pullTimeout, because a registry
