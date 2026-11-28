@@ -1,14 +1,371 @@
 package agent
 
 import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
 	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"syscall"
+	"time"
 
 	"github.com/itbm/sandpit/internal/guestproto"
 )
 
-// fsEvents handles guestproto.OpFSEvents. This guest agent does not
-// support file event replay yet, so it refuses the call. The file of the
-// feature replaces this function and registers guestproto.FeatureFSEvents.
+// File event replay
+//
+// gVisor and virtio-fs give no inotify events in the guest for changes
+// that the host makes. The daemon watches the host folders and sends the
+// host events on an OpFSEvents stream. The guest agent then does an
+// operation on each path that makes inotify events in the guest. The
+// operation does not change the content or the modification time:
+//
+//	Host event                     Guest operation                   Guest events
+//	create, write, rename (file)   open O_WRONLY, fchmod, close      OPEN, ATTRIB, CLOSE_WRITE
+//	attrib (file)                  open O_RDONLY, fchmod, close      OPEN, ATTRIB, CLOSE_NOWRITE
+//	create, rename (folder)        fchmod the folder and its parent  ATTRIB on both
+//	write, attrib (folder)         fchmod the folder                 ATTRIB
+//	remove, rename (path is gone)  fchmod the parent folder          ATTRIB on the parent
+//	overflow                       fchmod each root                  ATTRIB on each root
+//
+// Each fchmod sets the mode that the file has, so the mode does not
+// change. A folder also gives OPEN and CLOSE_NOWRITE, because the replay
+// opens it, and os.Root opens each folder on the way to a path. When the
+// open with O_WRONLY fails with EACCES, the replay opens the file with
+// O_RDONLY. For example, a virtio-fs server that runs as the host user
+// cannot open a file of mode 0444 for writing. The guest then gets OPEN,
+// ATTRIB and CLOSE_NOWRITE.
+//
+// The replay cannot make IN_MODIFY, IN_CREATE, IN_DELETE or IN_MOVED_*
+// without a change of the data or the names on the host. fallocate gives
+// IN_MODIFY, but it also changes the host file, and the host watcher then
+// sees the change again.
+//
+// The replay skips symbolic links, paths that are not local to the root,
+// files that are not regular files or folders, and paths that are gone.
+// It also skips files on a read-only mount (EROFS) and programs that run
+// (ETXTBSY). The FSAck counts the skipped events.
+//
+// Known limit: the replay undoes a host chmod that comes between its
+// fstat and its fchmod.
+
+func init() { registerFeature(guestproto.FeatureFSEvents) }
+
+// fsReplayLogEvery is the shortest time between two log lines about
+// replays that failed.
+const fsReplayLogEvery = time.Minute
+
+// Errors of the events that the replay skips.
+var (
+	errReplayRoot = errors.New("the root is not known or cannot be opened")
+	errReplayPath = errors.New("the path is not local to the root")
+	errReplayKind = errors.New("the kind is not known")
+	errReplayLink = errors.New("the path is a symbolic link")
+	errReplayType = errors.New("the path is not a regular file or a folder")
+	errReplayMove = errors.New("the path changed during the replay")
+)
+
+// fsEvents handles guestproto.OpFSEvents. It opens the roots and answers
+// OK. Then it replays each batch and answers it with an FSAck. It returns
+// when the daemon closes the stream.
 func (a *agent) fsEvents(req guestproto.Request, st net.Conn) {
-	_ = guestproto.WriteJSON(st, notSupported(guestproto.OpFSEvents))
+	r, err := openFSReplay(a.sys, req.Roots, a.log)
+	if err != nil {
+		_ = guestproto.WriteJSON(st, errResp("%v", err))
+		return
+	}
+	defer r.close()
+	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
+		r.end(err)
+		return
+	}
+	for {
+		batch, err := guestproto.ReadFSBatch(st)
+		if err != nil {
+			r.end(err)
+			return
+		}
+		if err := guestproto.WriteJSON(st, r.replay(batch.Events)); err != nil {
+			r.end(err)
+			return
+		}
+	}
+}
+
+// fsReplay replays host file events in the roots of one OpFSEvents stream.
+// It is not safe for concurrent use.
+type fsReplay struct {
+	// roots has one os.Root for each Request.Roots item. An item is nil
+	// when its root cannot be opened.
+	roots []*os.Root
+	log   *logger
+	now   func() time.Time
+
+	// events and skipped count all the events and the skipped events.
+	events, skipped int64
+
+	// failed counts the unexpected failures since the last log line.
+	failed  int
+	lastErr error
+	lastLog time.Time
+}
+
+// openFSReplay opens the roots. The roots are guest paths, and sys maps
+// them to real paths. It refuses a request with no roots, with more than
+// guestproto.MaxFSRoots roots, or with a root that is not an absolute
+// path. A root that cannot be opened is not an error: the replay skips
+// its events.
+func openFSReplay(sys sysRoot, roots []string, log *logger) (*fsReplay, error) {
+	if len(roots) == 0 {
+		return nil, errors.New("the file event request has no roots")
+	}
+	if len(roots) > guestproto.MaxFSRoots {
+		return nil, fmt.Errorf("the file event request has %d roots, more than %d", len(roots), guestproto.MaxFSRoots)
+	}
+	for i, p := range roots {
+		if len(p) > guestproto.MaxFSPath || !filepath.IsAbs(p) {
+			return nil, fmt.Errorf("root %d of the file event request is not an absolute path", i)
+		}
+	}
+	r := &fsReplay{roots: make([]*os.Root, len(roots)), log: log, now: time.Now}
+	for i, p := range roots {
+		root, err := os.OpenRoot(sys.path(filepath.Clean(p)))
+		if err != nil {
+			log.printf("file event replay: cannot open root %d: %s", i, replayErrText(err))
+			continue
+		}
+		r.roots[i] = root
+	}
+	log.printf("file event replay started for %d folders", len(roots))
+	return r, nil
+}
+
+// close closes the roots.
+func (r *fsReplay) close() {
+	for _, root := range r.roots {
+		if root != nil {
+			_ = root.Close()
+		}
+	}
+}
+
+// end writes the last log line of the stream. err is the error that ended
+// the stream.
+func (r *fsReplay) end(err error) {
+	msg := fmt.Sprintf("file event replay ended after %d events (%d skipped)", r.events, r.skipped)
+	if r.failed > 0 {
+		msg += fmt.Sprintf("; %d more events failed, the last with: %s", r.failed, replayErrText(r.lastErr))
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		msg += "; the stream ended with: " + err.Error()
+	}
+	r.log.printf("%s", msg)
+}
+
+// replayDirKey names a folder that the replay of a batch touched.
+type replayDirKey struct {
+	root uint16
+	path string
+}
+
+// replay replays a batch and returns its FSAck. All the events count as
+// handled. An event that the replay cannot do counts as skipped.
+func (r *fsReplay) replay(events []guestproto.FSEvent) guestproto.FSAck {
+	ack := guestproto.FSAck{N: len(events)}
+	// touched keeps the result for each folder. Thus the replay of a batch
+	// touches a folder only one time.
+	touched := make(map[replayDirKey]error)
+	for _, ev := range events {
+		if err := r.event(ev, touched); err != nil {
+			ack.Skipped++
+			if !expectedReplaySkip(err) {
+				r.fail(err)
+			}
+		}
+	}
+	r.events += int64(ack.N)
+	r.skipped += int64(ack.Skipped)
+	return ack
+}
+
+// fail counts an unexpected failure. It writes at most one log line in
+// each fsReplayLogEvery.
+func (r *fsReplay) fail(err error) {
+	r.failed++
+	r.lastErr = err
+	if now := r.now(); r.lastLog.IsZero() || now.Sub(r.lastLog) >= fsReplayLogEvery {
+		r.log.printf("file event replay: %d events failed, the last with: %s", r.failed, replayErrText(err))
+		r.failed, r.lastLog = 0, now
+	}
+}
+
+// expectedReplaySkip tells if err is a normal reason to skip an event. Such an
+// event makes no log line.
+func expectedReplaySkip(err error) bool {
+	for _, e := range []error{errReplayRoot, errReplayPath, errReplayKind, errReplayLink, errReplayType, errReplayMove,
+		syscall.ENOENT, syscall.ENOTDIR, syscall.ELOOP, syscall.EROFS, syscall.ETXTBSY} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
+}
+
+// replayErrText is the text of err with no path, for a log line.
+func replayErrText(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Op + ": " + pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// event replays one event. It returns an error when it skips the event.
+func (r *fsReplay) event(ev guestproto.FSEvent, touched map[replayDirKey]error) error {
+	if ev.Kind == guestproto.FSOverflow {
+		return r.overflow(touched)
+	}
+	if int(ev.Root) >= len(r.roots) || r.roots[ev.Root] == nil {
+		return errReplayRoot
+	}
+	p := ev.Path
+	if p == "" {
+		p = "." // the root folder
+	}
+	if !filepath.IsLocal(p) {
+		return errReplayPath
+	}
+	p = path.Clean(p)
+	root := r.roots[ev.Root]
+	switch ev.Kind {
+	case guestproto.FSCreate, guestproto.FSWrite, guestproto.FSRename, guestproto.FSAttrib:
+		fi, err := root.Lstat(p)
+		if err != nil {
+			if ev.Kind == guestproto.FSRename && errors.Is(err, fs.ErrNotExist) {
+				// p is the old name of a rename.
+				return r.touchDir(ev.Root, path.Dir(p), touched)
+			}
+			return err
+		}
+		switch {
+		case fi.Mode()&fs.ModeSymlink != 0:
+			return errReplayLink
+		case fi.Mode().IsRegular():
+			flag := os.O_WRONLY
+			if ev.Kind == guestproto.FSAttrib {
+				flag = os.O_RDONLY
+			}
+			return replayTouchFile(root, p, fi, flag)
+		case fi.IsDir():
+			err := r.touchDir(ev.Root, p, touched)
+			if ev.Kind == guestproto.FSCreate || ev.Kind == guestproto.FSRename {
+				// The parent has a new name in it.
+				_ = r.touchDir(ev.Root, path.Dir(p), touched)
+			}
+			return err
+		default:
+			return errReplayType
+		}
+	case guestproto.FSRemove:
+		return r.touchDir(ev.Root, path.Dir(p), touched)
+	default:
+		return errReplayKind
+	}
+}
+
+// overflow touches each root, because the host lost events. The watchers
+// in the guest then look at their files again. It returns nil when it
+// touched at least one root.
+func (r *fsReplay) overflow(touched map[replayDirKey]error) error {
+	var first error
+	ok := false
+	for i, root := range r.roots {
+		if root == nil {
+			continue
+		}
+		if err := r.touchDir(uint16(i), ".", touched); err == nil {
+			ok = true
+		} else if first == nil {
+			first = err
+		}
+	}
+	switch {
+	case ok:
+		return nil
+	case first == nil:
+		return errReplayRoot
+	default:
+		return first
+	}
+}
+
+// replayTouchFile replays an event on the regular file p. It opens the file
+// with flag, sets the mode that the file has, and closes the file. fi is
+// the Lstat result of p. The open does not truncate the file and the
+// replay writes no data, so the content and the modification time do not
+// change. When the open with O_WRONLY fails with EACCES, it opens the file
+// with O_RDONLY.
+func replayTouchFile(root *os.Root, p string, fi fs.FileInfo, flag int) error {
+	// os.Root follows a symbolic link that stays in the root, also with
+	// O_NOFOLLOW. The Lstat before the open and the check after it find a
+	// link that comes between them.
+	const extra = syscall.O_NONBLOCK | syscall.O_NOCTTY | syscall.O_NOFOLLOW
+	f, err := root.OpenFile(p, flag|extra, 0)
+	if err != nil && flag == os.O_WRONLY && errors.Is(err, syscall.EACCES) {
+		f, err = root.OpenFile(p, os.O_RDONLY|extra, 0)
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	got, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !got.Mode().IsRegular() || !os.SameFile(got, fi) {
+		return errReplayMove
+	}
+	return f.Chmod(got.Mode())
+}
+
+// touchDir sets the mode that the folder p has. It touches each folder
+// only one time in a batch, and gives the first result again.
+func (r *fsReplay) touchDir(rootIndex uint16, p string, touched map[replayDirKey]error) error {
+	key := replayDirKey{rootIndex, p}
+	if err, ok := touched[key]; ok {
+		return err
+	}
+	err := replayTouchDir(r.roots[rootIndex], p)
+	touched[key] = err
+	return err
+}
+
+// replayTouchDir sets the mode that the folder p has.
+func replayTouchDir(root *os.Root, p string) error {
+	fi, err := root.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		return errReplayLink
+	}
+	if !fi.IsDir() {
+		return errReplayType
+	}
+	f, err := root.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	got, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !got.IsDir() || !os.SameFile(got, fi) {
+		return errReplayMove
+	}
+	return f.Chmod(got.Mode())
 }

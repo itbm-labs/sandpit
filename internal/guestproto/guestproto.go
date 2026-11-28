@@ -27,6 +27,7 @@
 //     guest never opens a stream.
 //   - OpFSEvents: Request.Roots gives the guest folders. The daemon writes
 //     FSBatch frames, and the guest answers each batch with an FSAck frame.
+//     WriteFSBatch, ReadFSBatch and ReadFSAck apply the limits.
 //   - OpDiskBuild: Request.Layers gives the layers. The daemon writes the
 //     bytes of each layer in that sequence, and closes its write side. The
 //     guest writes a second Response frame when the disk is ready.
@@ -343,8 +344,9 @@ type FSEvent struct {
 	// Root is an index in Request.Roots.
 	Root uint16 `json:"root"`
 	// Path is relative to the root, with "/" between the names, for
-	// example "src/main.go". It has at most MaxFSPath bytes. An FSOverflow
-	// event has no path.
+	// example "src/main.go". It has at most MaxFSPath bytes. The path "."
+	// or an empty path names the root folder. An FSOverflow event has no
+	// path.
 	Path string `json:"path"`
 	// Kind is FSCreate, FSWrite, FSRemove, FSRename, FSAttrib or
 	// FSOverflow.
