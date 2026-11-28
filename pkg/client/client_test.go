@@ -4,9 +4,11 @@ import (
 	"archive/tar"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -464,6 +466,127 @@ func TestSecretValueNotInErrors(t *testing.T) {
 	defer srv.Unlock()
 	if srv.SecretValues["global/anthropic"] != value {
 		t.Fatal("value not stored")
+	}
+}
+
+// TestUnpublishPortAddr checks the host_ip query parameter. The fake
+// answers not_implemented, as the daemon does until ports work.
+func TestUnpublishPortAddr(t *testing.T) {
+	c, srv := newTestClient(t)
+	ctx := context.Background()
+	tests := []struct {
+		name     string
+		call     func() error
+		wantIP   string
+		wantNoIP bool
+	}{
+		{name: "IPv6 address", call: func() error { return c.UnpublishPortAddr(ctx, "box", "::1", 8080) }, wantIP: "::1"},
+		{name: "IPv4 address", call: func() error { return c.UnpublishPortAddr(ctx, "box", "127.0.0.1", 8080) }, wantIP: "127.0.0.1"},
+		{name: "no address", call: func() error { return c.UnpublishPortAddr(ctx, "box", "", 8080) }, wantNoIP: true},
+		{name: "UnpublishPort", call: func() error { return c.UnpublishPort(ctx, "box", 8080) }, wantNoIP: true},
+	}
+	for i, tt := range tests {
+		if err := tt.call(); !IsNotImplemented(err) {
+			t.Fatalf("%s: err = %v, want not_implemented", tt.name, err)
+		}
+		reqs := srv.RequestsTo("DELETE", "/v1/sandboxes/box/ports")
+		if len(reqs) != i+1 {
+			t.Fatalf("%s: %d requests, want %d", tt.name, len(reqs), i+1)
+		}
+		q, err := url.ParseQuery(reqs[i].Query)
+		if err != nil {
+			t.Fatalf("%s: query %q: %v", tt.name, reqs[i].Query, err)
+		}
+		if got := q.Get("host_port"); got != "8080" {
+			t.Errorf("%s: host_port = %q, want 8080", tt.name, got)
+		}
+		_, has := q["host_ip"]
+		switch {
+		case tt.wantNoIP && has:
+			t.Errorf("%s: query %q has host_ip", tt.name, reqs[i].Query)
+		case !tt.wantNoIP && q.Get("host_ip") != tt.wantIP:
+			t.Errorf("%s: host_ip = %q, want %q", tt.name, q.Get("host_ip"), tt.wantIP)
+		}
+	}
+}
+
+// TestPortWireFormat checks that a publish sends no read-only field.
+func TestPortWireFormat(t *testing.T) {
+	c, srv := newTestClient(t)
+	if _, err := c.PublishPort(context.Background(), "box", api.Port{HostPort: 8080, GuestPort: 3000}); !IsNotImplemented(err) {
+		t.Fatalf("publish port: %v", err)
+	}
+	reqs := srv.RequestsTo("POST", "/v1/sandboxes/box/ports")
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests, want 1", len(reqs))
+	}
+	var body map[string]any
+	if err := json.Unmarshal(reqs[0].Body, &body); err != nil {
+		t.Fatalf("body %q: %v", reqs[0].Body, err)
+	}
+	if len(body) != 2 || body["host_port"] != float64(8080) || body["guest_port"] != float64(3000) {
+		t.Errorf("body = %s, want only host_port and guest_port", reqs[0].Body)
+	}
+}
+
+// TestPutCustomSecret checks the custom body. The fake answers
+// not_implemented, as the daemon does until custom secrets work.
+func TestPutCustomSecret(t *testing.T) {
+	c, srv := newTestClient(t)
+	ctx := context.Background()
+	const value = "sk_test_custom-secret-value-456"
+	spec := api.CustomSecretSpec{
+		Host:   "api.stripe.com",
+		Env:    &[]string{"STRIPE_API_KEY", "STRIPE_KEY"},
+		Prefix: ptr("sk_test_"),
+	}
+	_, err := c.PutCustomSecret(ctx, "box", "stripe", value, spec)
+	if !IsNotImplemented(err) {
+		t.Fatalf("err = %v, want not_implemented", err)
+	}
+	if strings.Contains(err.Error(), value) {
+		t.Errorf("the error has the value: %v", err)
+	}
+	reqs := srv.RequestsTo("PUT", "/v1/secrets/box/stripe")
+	if len(reqs) != 1 {
+		t.Fatalf("%d requests, want 1", len(reqs))
+	}
+	if ct := reqs[0].Header.Get("Content-Type"); ct != "application/json" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	var got api.SecretValue
+	if err := json.Unmarshal(reqs[0].Body, &got); err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	if got.Value != value || got.Custom == nil {
+		t.Fatalf("body has no value or no custom object")
+	}
+	if got.Custom.Host != spec.Host || got.Custom.Env == nil || strings.Join(*got.Custom.Env, ",") != "STRIPE_API_KEY,STRIPE_KEY" ||
+		got.Custom.Prefix == nil || *got.Custom.Prefix != "sk_test_" {
+		t.Errorf("custom = %+v", *got.Custom)
+	}
+
+	// Only host is required, so a minimal definition sends no env or prefix.
+	if _, err := c.PutCustomSecret(ctx, "global", "internal", value, api.CustomSecretSpec{Host: "api.example.com"}); !IsNotImplemented(err) {
+		t.Fatalf("minimal definition: err = %v", err)
+	}
+	reqs = srv.RequestsTo("PUT", "/v1/secrets/global/internal")
+	var raw map[string]json.RawMessage
+	if len(reqs) != 1 || json.Unmarshal(reqs[0].Body, &raw) != nil {
+		t.Fatalf("minimal definition: %d requests", len(reqs))
+	}
+	var custom map[string]any
+	if err := json.Unmarshal(raw["custom"], &custom); err != nil || len(custom) != 1 || custom["host"] != "api.example.com" {
+		t.Errorf("minimal custom = %v (%v), want only host", custom, err)
+	}
+
+	// PutSecret sends no custom object.
+	if _, err := c.PutSecret(ctx, "global", "anthropic", value); err != nil {
+		t.Fatal(err)
+	}
+	reqs = srv.RequestsTo("PUT", "/v1/secrets/global/anthropic")
+	if len(reqs) != 1 || bytes.Contains(reqs[0].Body, []byte(`"custom"`)) {
+		t.Errorf("PutSecret body has a custom object")
 	}
 }
 

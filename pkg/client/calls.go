@@ -131,7 +131,8 @@ func (c *Client) GetExec(ctx context.Context, id string) (*api.Exec, error) {
 	return resp.JSON200, nil
 }
 
-// ListPorts lists the published ports of a sandbox (phase 2).
+// ListPorts lists the published ports of a sandbox. The read-only fields of
+// each port give its live state.
 func (c *Client) ListPorts(ctx context.Context, sandbox string) ([]api.Port, error) {
 	resp, err := c.api.ListPortsWithResponse(ctx, sandbox)
 	if err != nil {
@@ -143,7 +144,9 @@ func (c *Client) ListPorts(ctx context.Context, sandbox string) ([]api.Port, err
 	return *resp.JSON200, nil
 }
 
-// PublishPort publishes a guest port on the host (phase 2).
+// PublishPort publishes a guest port on the host. The default host address
+// is 127.0.0.1. A publish that is identical to a record returns the record
+// again. The daemon ignores the read-only fields of p.
 func (c *Client) PublishPort(ctx context.Context, sandbox string, p api.Port) (*api.Port, error) {
 	resp, err := c.api.PublishPortWithResponse(ctx, sandbox, p)
 	if err != nil {
@@ -155,9 +158,23 @@ func (c *Client) PublishPort(ctx context.Context, sandbox string, p api.Port) (*
 	return resp.JSON201, nil
 }
 
-// UnpublishPort removes a published port (phase 2).
+// UnpublishPort removes all published ports of a sandbox with this host
+// port, on all host addresses. To remove one host address, use
+// UnpublishPortAddr.
 func (c *Client) UnpublishPort(ctx context.Context, sandbox string, hostPort int) error {
-	resp, err := c.api.UnpublishPortWithResponse(ctx, sandbox, &api.UnpublishPortParams{HostPort: hostPort})
+	return c.UnpublishPortAddr(ctx, sandbox, "", hostPort)
+}
+
+// UnpublishPortAddr removes the published port of a sandbox with this host
+// address and host port. hostIP is an IP address, for example "127.0.0.1"
+// or "::1". An empty hostIP removes the records on all host addresses, as
+// UnpublishPort does.
+func (c *Client) UnpublishPortAddr(ctx context.Context, sandbox, hostIP string, hostPort int) error {
+	params := &api.UnpublishPortParams{HostPort: hostPort}
+	if hostIP != "" {
+		params.HostIp = &hostIP
+	}
+	resp, err := c.api.UnpublishPortWithResponse(ctx, sandbox, params)
 	if err != nil {
 		return c.transportErr(err)
 	}
@@ -261,11 +278,28 @@ func (c *Client) ListSecrets(ctx context.Context) ([]api.Secret, error) {
 	return *resp.JSON200, nil
 }
 
-// PutSecret sets a secret. scope is "global" or a sandbox name. The daemon
-// keeps the value in the keychain. The value is not in any error that this
-// call returns.
+// PutSecret sets a secret. scope is "global" or a sandbox name. name is a
+// built-in service, or a custom secret with a definition. For a custom
+// secret, the call changes only the value. The daemon keeps the value in the
+// keychain. The value is not in any error that this call returns.
 func (c *Client) PutSecret(ctx context.Context, scope, name, value string) (*api.Secret, error) {
 	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, api.SecretValue{Value: value})
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// PutCustomSecret sets a custom secret. scope is "global" or a sandbox
+// name. spec gives the one host that gets the value and the guest variables
+// that get the placeholder. The call makes the definition or replaces it.
+// To change only the value of a definition that exists, use PutSecret. The
+// value is not in any error that this call returns.
+func (c *Client) PutCustomSecret(ctx context.Context, scope, name, value string, spec api.CustomSecretSpec) (*api.Secret, error) {
+	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, api.SecretValue{Value: value, Custom: &spec})
 	if err != nil {
 		return nil, c.transportErr(err)
 	}

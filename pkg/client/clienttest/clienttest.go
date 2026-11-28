@@ -558,7 +558,8 @@ func (s *Server) PublishPort(w http.ResponseWriter, _ *http.Request, _ string) {
 	writeError(w, http.StatusNotImplemented, "not_implemented", "Port publishing comes in phase 2 of the Sandpit roadmap.", "")
 }
 
-// UnpublishPort implements api.ServerInterface.
+// UnpublishPort implements api.ServerInterface. It answers not_implemented,
+// with and without the host_ip parameter.
 func (s *Server) UnpublishPort(w http.ResponseWriter, _ *http.Request, _ string, _ api.UnpublishPortParams) {
 	writeError(w, http.StatusNotImplemented, "not_implemented", "Port publishing comes in phase 2 of the Sandpit roadmap.", "")
 }
@@ -788,11 +789,16 @@ func (s *Server) ListSecrets(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// PutSecret implements api.ServerInterface.
+// PutSecret implements api.ServerInterface. A body with a custom definition
+// gets not_implemented.
 func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name string) {
 	var v api.SecretValue
 	if err := json.NewDecoder(r.Body).Decode(&v); err != nil || v.Value == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "a value is required", "")
+		return
+	}
+	if v.Custom != nil {
+		writeError(w, http.StatusNotImplemented, "not_implemented", "Custom secrets for one host comes in phase 2 of the Sandpit roadmap.", "")
 		return
 	}
 	s.mu.Lock()
