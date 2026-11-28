@@ -7,6 +7,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client/clienttest"
@@ -382,6 +383,14 @@ func TestCompletionOfNames(t *testing.T) {
 	}
 }
 
+// fakeDaemonEnv makes the test binary a fake sandpitd that waits for a
+// signal (TestDaemonStopPIDFile).
+const fakeDaemonEnv = "SANDPIT_CLI_TEST_FAKE_DAEMON"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeDaemonEnv) == "1" {
+		time.Sleep(time.Minute)
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }

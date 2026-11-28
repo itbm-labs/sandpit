@@ -465,20 +465,20 @@ func TestDaemonStopPIDFile(t *testing.T) {
 		t.Errorf("unknown process: exit %d, %q", code, h.errs())
 	}
 
-	// A process with the name sandpitd stops at SIGTERM.
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip("no sleep binary")
-	}
-	data, err := os.ReadFile(sleep)
+	// A process with the name sandpitd stops at SIGTERM. The fake daemon is
+	// this test binary, started through a link named sandpitd (see
+	// TestMain). A copy of the sleep binary does not work everywhere: a
+	// multi-call coreutils binary selects the tool by its name.
+	self, err := os.Executable()
 	if err != nil {
 		t.Skip(err)
 	}
 	fake := filepath.Join(t.TempDir(), "sandpitd")
-	if err := os.WriteFile(fake, data, 0o755); err != nil {
+	if err := os.Symlink(self, fake); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(fake, "30")
+	cmd := exec.Command(fake)
+	cmd.Env = append(os.Environ(), fakeDaemonEnv+"=1")
 	if err := cmd.Start(); err != nil {
 		t.Skip(err)
 	}
