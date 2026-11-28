@@ -9,7 +9,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/coder/websocket"
 
@@ -20,8 +19,6 @@ import (
 const (
 	// maxSignalName is the longest signal name in a signal frame.
 	maxSignalName = 32
-	// wsWriteTimeout drops an attach client that does not read.
-	wsWriteTimeout = 30 * time.Second
 )
 
 // isWebSocketUpgrade tells if r asks for a WebSocket.
@@ -91,6 +88,13 @@ const (
 // Guest to client: stdout, stderr and exit frames. After the exit frame, the
 // bridge closes the WebSocket normally. When the client goes away, the
 // bridge closes the guest stream, which is a detach for the guest.
+//
+// A client that reads slowly, for example a pager, slows the output down:
+// a write to the WebSocket waits for the client with no time limit, and the
+// bridge reads the next frame from the guest only after it. The flow
+// control of the guest stream bounds what waits in the daemon. The guest
+// agent drops a client that makes no progress for a long time, and then
+// the bridge closes the WebSocket with no exit frame.
 func bridgeAttach(ctx context.Context, ws *websocket.Conn, guest net.Conn, log *slog.Logger) string {
 	// The reads and writes use their own context: a cancelled context
 	// makes the WebSocket library drop the connection with no close frame.
@@ -188,13 +192,14 @@ func parseExit(data []byte) ([]byte, error) {
 	return json.Marshal(guestproto.Exit{ExitCode: *ex.ExitCode})
 }
 
+// wsWrite writes one frame to the client. It waits as long as the client
+// does not read: it ends only when the frame is written, when the client
+// goes away, or when ctx ends.
 func wsWrite(ctx context.Context, ws *websocket.Conn, typ byte, data []byte) error {
 	msg := make([]byte, 1+len(data))
 	msg[0] = typ
 	copy(msg[1:], data)
-	wctx, cancel := context.WithTimeout(ctx, wsWriteTimeout)
-	defer cancel()
-	return ws.Write(wctx, websocket.MessageBinary, msg)
+	return ws.Write(ctx, websocket.MessageBinary, msg)
 }
 
 // clientToGuest copies input frames from the client to the guest until the

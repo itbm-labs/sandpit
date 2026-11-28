@@ -72,19 +72,21 @@ func (s *server) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, invalid("approvals.timeout_seconds must be from 1 to %d", maxApprovalTimeout))
 		return
 	}
-	if body.Default != nil && policy.Preset(*body.Default) != s.opts.Policy.Preset() {
-		if err := s.opts.Policy.SetPreset(policy.Preset(*body.Default)); err != nil {
-			s.writeError(w, r, err)
-			return
-		}
-		s.log.Info("policy preset changed", "preset", string(*body.Default))
-	}
+	// The approvals first: SetApprovals refuses a settings file with an
+	// error, and then the preset stays as it was.
 	if a := body.Approvals; a != nil {
 		if err := s.opts.Settings.SetApprovals(a.Enabled, time.Duration(a.TimeoutSeconds)*time.Second); err != nil {
 			s.writeError(w, r, err)
 			return
 		}
 		s.log.Info("approval settings changed", "enabled", a.Enabled, "timeout_seconds", a.TimeoutSeconds)
+	}
+	if body.Default != nil && policy.Preset(*body.Default) != s.opts.Policy.Preset() {
+		if err := s.opts.Policy.SetPreset(policy.Preset(*body.Default)); err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		s.log.Info("policy preset changed", "preset", string(*body.Default))
 	}
 	writeJSON(w, http.StatusOK, s.policyInfo())
 }

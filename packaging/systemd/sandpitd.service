@@ -11,12 +11,17 @@ Description=Sandpit daemon (sandboxes for coding agents)
 Documentation=https://github.com/itbm/sandpit/blob/main/docs/install.md
 
 [Service]
-# sandpitd does not send sd_notify messages, so the type is "simple".
-Type=simple
+# sandpitd sends READY=1 when its API listens. Until then, systemd counts
+# the start as not done, and it does not send the SIGHUP of a reload, which
+# would stop a daemon that does not handle the signal yet.
+Type=notify
 ExecStart=/usr/bin/sandpitd
 # SIGHUP makes the daemon read policy.yaml and settings.yaml again.
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
+# A SIGHUP that comes before the daemon handles it stops the daemon. For
+# on-failure, systemd counts that as a clean stop. Start it again.
+RestartForceExitStatus=SIGHUP
 RestartSec=2s
 
 # Each sandbox has a helper process (sandpit-vmm) and a guest (runsc). They

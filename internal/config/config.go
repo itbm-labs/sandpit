@@ -20,11 +20,13 @@
 //	  - exec: /home/me/bin/opa-check
 //	network:
 //	  upstream_ca_file: /etc/ssl/corp-ca.pem
+//	  upstream_proxy: http://proxy.example.com:3128   # http:// or https://
 package config
 
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"runtime"
 	"strconv"
@@ -107,8 +109,9 @@ type Network struct {
 	// example for a company TLS proxy.
 	UpstreamCAFile string `yaml:"upstream_ca_file,omitempty" json:"upstream_ca_file,omitempty"`
 	// UpstreamProxy is the proxy for outbound connections, for example
-	// "http://proxy.example.com:3128". Empty means the system proxy from
-	// HTTPS_PROXY, HTTP_PROXY and NO_PROXY of the daemon.
+	// "http://proxy.example.com:3128". The scheme is http or https. Empty
+	// means the system proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY of
+	// the daemon.
 	UpstreamProxy string `yaml:"upstream_proxy,omitempty" json:"upstream_proxy,omitempty"`
 }
 
@@ -141,8 +144,20 @@ func Defaults() Settings {
 	}
 }
 
+// FileError is an error in the content of the settings file.
+type FileError struct {
+	Path string
+	Err  error
+}
+
+func (e *FileError) Error() string { return "read " + e.Path + ": " + e.Err.Error() }
+
+// Unwrap returns the error of the content.
+func (e *FileError) Unwrap() error { return e.Err }
+
 // Load reads the settings file. A missing file gives the defaults. Fields
-// that the file does not set keep their default values.
+// that the file does not set keep their default values. An error in the
+// file is a *FileError.
 func Load(path string) (Settings, error) {
 	s := Defaults()
 	data, err := os.ReadFile(path)
@@ -153,10 +168,10 @@ func Load(path string) (Settings, error) {
 		return s, err
 	}
 	if err := yaml.Unmarshal(data, &s); err != nil {
-		return Defaults(), fmt.Errorf("read %s: %w", path, err)
+		return Defaults(), &FileError{Path: path, Err: err}
 	}
 	if err := s.Validate(); err != nil {
-		return Defaults(), fmt.Errorf("read %s: %w", path, err)
+		return Defaults(), &FileError{Path: path, Err: err}
 	}
 	return s, nil
 }
@@ -181,7 +196,29 @@ func (s Settings) Validate() error {
 			return fmt.Errorf("decision_hooks[%d]: set exec or url", i)
 		}
 	}
+	if s.Network.UpstreamProxy != "" {
+		if _, err := ParseUpstreamProxy(s.Network.UpstreamProxy); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// ParseUpstreamProxy checks network.upstream_proxy and returns its URL. The
+// gateway connects through an HTTP or an HTTPS proxy, so the scheme must be
+// http or https. The error does not hold the value, because the value can
+// hold a password.
+func ParseUpstreamProxy(s string) (*url.URL, error) {
+	u, err := url.Parse(s)
+	if err != nil || u.Host == "" || u.Hostname() == "" {
+		return nil, errors.New("network.upstream_proxy is not a valid URL; use for example http://proxy.example.com:3128")
+	}
+	switch u.Scheme {
+	case "http", "https":
+	default:
+		return nil, fmt.Errorf("network.upstream_proxy must start with http:// or https://, not %s://; the gateway supports only HTTP and HTTPS proxies", u.Scheme)
+	}
+	return u, nil
 }
 
 // Duration is a time.Duration that YAML reads from text such as "30s".

@@ -14,6 +14,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/secrets"
@@ -95,6 +96,10 @@ func toAPIError(err error) *apiError {
 	var ae *apiError
 	if errors.As(err, &ae) {
 		return ae
+	}
+	var fe *config.FileError
+	if errors.As(err, &fe) {
+		return conflict("%s", err.Error()).withHint("Fix the error in the settings file, then try again.")
 	}
 	var se *sandbox.Error
 	if errors.As(err, &se) {

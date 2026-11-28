@@ -1,0 +1,201 @@
+//go:build unix
+
+package paths
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// otherUID is a user that is not the test user, for the tests as root.
+const otherUID = 30033
+
+func wantUnsafe(t *testing.T, err error, reason string) {
+	t.Helper()
+	var ue *UnsafeDirError
+	if !errors.As(err, &ue) || !strings.Contains(ue.Reason, reason) {
+		t.Fatalf("error %v, want an UnsafeDirError that %s", err, reason)
+	}
+	if ue.Hint() == "" {
+		t.Error("no hint")
+	}
+}
+
+func TestCheckRuntimeDir(t *testing.T) {
+	base := t.TempDir()
+	// A folder that does not exist passes: no daemon listens in it.
+	if err := CheckRuntimeDir(filepath.Join(base, "none")); err != nil {
+		t.Errorf("missing folder: %v", err)
+	}
+	mine := filepath.Join(base, "mine")
+	if err := os.Mkdir(mine, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRuntimeDir(mine); err != nil {
+		t.Errorf("own folder: %v", err)
+	}
+	if err := CheckRuntimeDir(mine + "/"); err != nil {
+		t.Errorf("own folder with a slash: %v", err)
+	}
+	// Read access for others is no risk; write access is.
+	if err := os.Chmod(mine, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRuntimeDir(mine); err != nil {
+		t.Errorf("mode 0755: %v", err)
+	}
+	if err := os.Chmod(mine, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	wantUnsafe(t, CheckRuntimeDir(mine), "can be changed by other users")
+	if err := os.Chmod(mine, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// A link, also a link to an own folder, can change later.
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(mine, link); err != nil {
+		t.Fatal(err)
+	}
+	wantUnsafe(t, CheckRuntimeDir(link), "symbolic link")
+	wantUnsafe(t, CheckRuntimeDir(link+"/"), "symbolic link")
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wantUnsafe(t, CheckRuntimeDir(file), "not a folder")
+}
+
+// A runtime folder that another user made first, for example
+// /tmp/sandpit-<uid>, is refused by the SDK check and by the daemon.
+func TestRuntimeDirOfAnotherUser(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root to make a folder of another user")
+	}
+	dir := filepath.Join(t.TempDir(), "sandpit-1000")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, otherUID, otherUID); err != nil {
+		t.Fatal(err)
+	}
+	wantUnsafe(t, CheckRuntimeDir(dir), "belongs to another user (uid "+strconv.Itoa(otherUID)+")")
+	p := testPaths(t, dir)
+	err := p.Ensure()
+	wantUnsafe(t, err, "belongs to another user")
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o755 || fi.Sys().(*syscall.Stat_t).Uid != otherUID {
+		t.Errorf("Ensure changed the folder of the other user: %v %v", fi, err)
+	}
+}
+
+func testPaths(t *testing.T, runtime string) Paths {
+	base := t.TempDir()
+	return Paths{
+		ConfigDir:  filepath.Join(base, "config"),
+		DataDir:    filepath.Join(base, "data"),
+		StateDir:   filepath.Join(base, "state"),
+		RuntimeDir: runtime,
+	}
+}
+
+func TestEnsureRuntimeDir(t *testing.T) {
+	base := t.TempDir()
+	// A new folder gets mode 0700, also in a new parent folder.
+	p := testPaths(t, filepath.Join(base, "a", "run"))
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(p.RuntimeDir); err != nil || !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("runtime folder %v, %v", fi, err)
+	}
+	// An own folder that others can read gets mode 0700.
+	if err := os.Chmod(p.RuntimeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Lstat(p.RuntimeDir); fi.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v", fi.Mode())
+	}
+	// A symbolic link to an own folder is refused: in /tmp, its owner can
+	// point it to another folder later.
+	target := filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	wantUnsafe(t, testPaths(t, link).Ensure(), "symbolic link")
+	// A link to nowhere is refused, and Ensure makes no folder through it.
+	dangling := filepath.Join(base, "dangling")
+	if err := os.Symlink(filepath.Join(base, "nowhere"), dangling); err != nil {
+		t.Fatal(err)
+	}
+	wantUnsafe(t, testPaths(t, dangling).Ensure(), "symbolic link")
+	if _, err := os.Lstat(filepath.Join(base, "nowhere")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Ensure made the target of the link: %v", err)
+	}
+	// A folder that others can write to is refused.
+	open := filepath.Join(base, "open")
+	if err := os.Mkdir(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	wantUnsafe(t, testPaths(t, open).Ensure(), "can be changed by other users")
+}
+
+// With no XDG_RUNTIME_DIR, the runtime folder is in /run/user/<uid> when
+// that folder is safe, else in the temp folder.
+func TestDefaultRuntimeFallback(t *testing.T) {
+	t.Setenv("SANDPIT_RUNTIME_DIR", "")
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("HOME", t.TempDir())
+	old := userRuntimeBase
+	userRuntimeBase = t.TempDir()
+	defer func() { userRuntimeBase = old }()
+	tmp := filepath.Join(os.TempDir(), "sandpit-"+strconv.Itoa(os.Getuid()))
+
+	p, err := Default()
+	if err != nil || p.RuntimeDir != tmp {
+		t.Fatalf("no /run/user folder: %q, %v; want %q", p.RuntimeDir, err, tmp)
+	}
+	login := filepath.Join(userRuntimeBase, strconv.Itoa(os.Getuid()))
+	if err := os.Mkdir(login, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Default(); p.RuntimeDir != filepath.Join(login, "sandpit") {
+		t.Errorf("runtime folder %q, want %q", p.RuntimeDir, filepath.Join(login, "sandpit"))
+	}
+	if err := os.Chmod(login, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := Default(); p.RuntimeDir != tmp {
+		t.Errorf("open /run/user folder: %q, want %q", p.RuntimeDir, tmp)
+	}
+	// XDG_RUNTIME_DIR and SANDPIT_RUNTIME_DIR win.
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/x")
+	if p, _ := Default(); p.RuntimeDir != "/run/user/x/sandpit" {
+		t.Errorf("XDG_RUNTIME_DIR: %q", p.RuntimeDir)
+	}
+	t.Setenv("SANDPIT_RUNTIME_DIR", "/r")
+	if p, _ := Default(); p.RuntimeDir != "/r" {
+		t.Errorf("SANDPIT_RUNTIME_DIR: %q", p.RuntimeDir)
+	}
+}
+
+func TestLockFiles(t *testing.T) {
+	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/c", RuntimeDir: "/r"}
+	got := p.LockFiles()
+	if len(got) != 2 || got[0] != "/d/sandpitd.lock" || got[1] != "/c/sandpitd.lock" {
+		t.Errorf("lock files %q", got)
+	}
+}

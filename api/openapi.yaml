@@ -139,7 +139,10 @@ paths:
         - $ref: "#/components/parameters/IdempotencyKey"
         - name: timeout
           in: query
-          description: Seconds to wait before the daemon kills the guest.
+          description: >-
+            Seconds to wait before the daemon kills the guest. All processes of
+            the guest get SIGTERM at the start of the wait. A value above 86400
+            (24 hours) counts as 86400.
           schema: {type: integer, minimum: 0, default: 10}
       responses:
         "202":
@@ -250,6 +253,11 @@ paths:
       tags: [files]
       operationId: putFiles
       summary: Copy a tar stream into a folder in a sandbox.
+      description: |
+        The guest refuses entries that go out of the folder, never writes
+        through a symbolic link, drops set-user-ID and set-group-ID bits, and
+        skips devices and FIFOs. It keeps symbolic links as they are, also
+        links that point out of the folder, as tar does.
       requestBody:
         required: true
         content:
@@ -396,7 +404,9 @@ paths:
       operationId: deletePolicyRules
       summary: Remove policy rules.
       description: |
-        With `id`, removes one rule. Without `id`, removes all user rules in
+        With `id`, removes one user or approval rule. A preset rule or an
+        agent (template) rule cannot be removed (`invalid_argument`): add a
+        deny rule to block its hosts. Without `id`, removes all user rules in
         the scope: all global rules, or the rules of `sandbox`.
       parameters:
         - name: id
@@ -1045,7 +1055,7 @@ components:
           type: string
           enum: [once, sandbox, always]
           default: once
-          description: "`once` allows this connection only. `sandbox` adds a rule for the sandbox. `always` adds a global rule."
+          description: "The scope of an allow. `once` allows this connection only. `sandbox` also adds an allow rule for the sandbox. `always` also adds a global allow rule. A deny blocks this connection only and adds no rule, so its scope must be `once`; another scope gives `invalid_argument`."
     Template:
       type: object
       required: [id, ref, digest, size_bytes, pulled_at, in_use]

@@ -65,6 +65,15 @@ var (
 )
 
 func run(ctx context.Context, opts Options) (err error) {
+	// Take the signals first. Until signal.Notify runs, a SIGHUP (a reload)
+	// ends the process.
+	sigs := opts.Signals
+	if sigs == nil {
+		ch := make(chan os.Signal, 8)
+		signal.Notify(ch, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+		defer signal.Stop(ch)
+		sigs = ch
+	}
 	p := opts.Paths
 	if p.ConfigDir == "" || p.DataDir == "" || p.StateDir == "" || p.RuntimeDir == "" {
 		return errors.New("the daemon folders are not set")
@@ -88,7 +97,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	logHandler := slog.NewJSONHandler(out, &slog.HandlerOptions{Level: level})
 	log := slog.New(logHandler)
 
-	// One daemon for each runtime folder.
+	// One daemon for each user: the runtime folder and the other folders.
 	inst, err := acquireInstance(p, log)
 	if err != nil {
 		return err
@@ -108,17 +117,12 @@ func run(ctx context.Context, opts Options) (err error) {
 		}
 	}()
 
-	// Take the signals before the slow start, so that a SIGHUP does not
-	// stop the daemon.
-	sigs := make(chan os.Signal, 4)
-	signal.Notify(sigs, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
-	defer signal.Stop(sigs)
-
 	d, err := assemble(ctx, p, log)
 	if err != nil {
 		return err
 	}
 	defer d.close()
+	d.notifySocket = opts.NotifySocket
 
 	return d.serve(ctx, inst, logHandler, sigs)
 }
@@ -168,6 +172,8 @@ type daemon struct {
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
+	// notifySocket is NOTIFY_SOCKET of systemd, or "".
+	notifySocket string
 }
 
 // assemble opens and connects all parts of the daemon.
@@ -398,13 +404,17 @@ func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
 // upstreamProxy returns the proxy function of the gateway: the proxy of the
 // settings when it is set, else the proxy of the daemon environment
 // (HTTPS_PROXY, HTTP_PROXY and NO_PROXY). It reads the settings at each
-// call, so a reload changes the proxy.
+// call, so a reload changes the proxy. The gateway connects through HTTP
+// and HTTPS proxies only: upstreamProxy refuses another proxy of the
+// settings, and of the environment when the settings have no proxy.
 func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, error), error) {
 	env := httpproxy.FromEnvironment().ProxyFunc()
 	if s := settings().Network.UpstreamProxy; s != "" {
 		if _, err := parseProxyURL(s); err != nil {
 			return nil, err
 		}
+	} else if err := checkEnvProxy(env); err != nil {
+		return nil, err
 	}
 	var (
 		mu     sync.Mutex
@@ -427,18 +437,35 @@ func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, e
 	}, nil
 }
 
-// parseProxyURL checks network.upstream_proxy of the settings.
-func parseProxyURL(s string) (*url.URL, error) {
-	u, err := url.Parse(s)
-	if err != nil || u.Host == "" {
-		return nil, errors.New("network.upstream_proxy of the settings is not a valid URL, for example http://proxy.example.com:3128")
+// parseProxyURL checks network.upstream_proxy of the settings. The settings
+// file has the same check (config.Settings.Validate), so a reload keeps the
+// old settings when the proxy is not valid.
+func parseProxyURL(s string) (*url.URL, error) { return config.ParseUpstreamProxy(s) }
+
+// envProxyProbes are the URLs that checkEnvProxy gives to the proxy function
+// of the environment: one for HTTPS_PROXY and one for HTTP_PROXY.
+var envProxyProbes = []string{"https://sandpit-proxy-check.invalid/", "http://sandpit-proxy-check.invalid/"}
+
+// checkEnvProxy checks the proxy of the daemon environment. The error names
+// only the scheme, because the variable can hold a password.
+func checkEnvProxy(env func(*url.URL) (*url.URL, error)) error {
+	for _, raw := range envProxyProbes {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return err
+		}
+		pu, err := env(u)
+		if err != nil {
+			return errors.New("the proxy of the daemon environment (HTTPS_PROXY or HTTP_PROXY) is not a valid URL; use for example http://proxy.example.com:3128")
+		}
+		if pu == nil {
+			continue
+		}
+		if pu.Scheme != "http" && pu.Scheme != "https" {
+			return fmt.Errorf("the proxy of the daemon environment (HTTPS_PROXY or HTTP_PROXY) uses the scheme %s://; the gateway supports only http:// and https:// proxies", pu.Scheme)
+		}
 	}
-	switch u.Scheme {
-	case "http", "https", "socks5", "socks5h":
-	default:
-		return nil, fmt.Errorf("network.upstream_proxy of the settings must start with http://, https:// or socks5://, not %s://", u.Scheme)
-	}
-	return u, nil
+	return nil
 }
 
 // defaultBackend returns the backend of a new sandbox.
@@ -500,6 +527,9 @@ func (d *daemon) serve(ctx context.Context, inst *instance, logHandler slog.Hand
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(pl) }()
 	d.log.Info("the API listens", "socket", d.paths.Socket())
+	// With Type=notify, systemd waits for READY=1 before it sends a reload
+	// (SIGHUP) or counts the start as done.
+	d.notify("READY=1")
 
 	var result error
 loop:
@@ -523,6 +553,7 @@ loop:
 		}
 	}
 
+	d.notify("STOPPING=1")
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil {
@@ -562,12 +593,23 @@ func (d *daemon) reload() {
 	d.log.Info("reload requested")
 	if err := d.live.Reload(); err != nil {
 		d.log.Error("reload the settings: the old settings stay", "error", err)
-	} else if keys := changedRestartKeys(d.started, d.live.Get()); len(keys) > 0 {
-		d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
-			" apply only after a restart of the daemon (systemctl --user restart sandpitd); until then the old values stay in use",
-			"restart_keys", keys)
 	} else {
-		d.log.Info("settings reloaded")
+		s := d.live.Get()
+		if keys := changedRestartKeys(d.started, s); len(keys) > 0 {
+			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
+				" apply only after a restart of the daemon (systemctl --user restart sandpitd); until then the old values stay in use",
+				"restart_keys", keys)
+		} else {
+			d.log.Info("settings reloaded")
+		}
+		if s.Network.UpstreamProxy == "" {
+			// With no proxy in the settings, the gateway uses the proxy of
+			// the environment. The start checked it only when the
+			// settings had no proxy.
+			if err := checkEnvProxy(httpproxy.FromEnvironment().ProxyFunc()); err != nil {
+				d.log.Error("the settings have no network.upstream_proxy, and the gateway cannot use the proxy of the daemon environment; each connection through it fails until you set network.upstream_proxy", "error", err)
+			}
+		}
 	}
 	if err := d.policy.Reload(); err != nil {
 		d.log.Error("reload the policy: the old policy stays", "error", err)

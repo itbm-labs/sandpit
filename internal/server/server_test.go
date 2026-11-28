@@ -352,6 +352,16 @@ func TestApprovals(t *testing.T) {
 	h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/approvals/"+p.Id, map[string]any{"decision": "maybe"})
 	h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/approvals/"+p.Id, map[string]any{"decision": "allow", "scope": "forever"})
 	h.expectError(http.StatusNotFound, "not_found", "POST", "/v1/approvals/nope", map[string]any{"decision": "deny"})
+	// A deny adds no rule, so it takes no lasting scope.
+	for _, sc := range []string{"sandbox", "always"} {
+		e := h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/approvals/"+p.Id, map[string]any{"decision": "deny", "scope": sc})
+		if !strings.Contains(e.Message, "its scope must be once") || e.Hint == nil || !strings.Contains(*e.Hint, "sandpit policy deny") {
+			t.Errorf("deny %s: %+v", sc, e)
+		}
+	}
+	if n := len(waitPending(1)); n != 1 {
+		t.Fatalf("%d approvals wait after the refused deny", n)
+	}
 	var ans api.Approval
 	h.expect(http.StatusOK, "POST", "/v1/approvals/"+p.Id, map[string]any{"decision": "allow", "scope": "sandbox"}, &ans)
 	if ans.State != "allowed" {

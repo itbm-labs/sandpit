@@ -56,6 +56,13 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 		s.writeError(w, r, invalid("scope must be once, sandbox or always, not %q", a.Scope))
 		return
 	}
+	if a.Decision == policy.Deny && a.Scope != approvals.ScopeOnce {
+		// A deny adds no rule, so a lasting scope would promise a block
+		// that does not exist.
+		s.writeError(w, r, invalid("a deny answers this connection only, so its scope must be once, not %q", a.Scope).
+			withHint("To block the host for longer, add a rule: sandpit policy deny network HOST"))
+		return
+	}
 	if a.Decision == policy.Allow && a.Scope != approvals.ScopeOnce {
 		// One snapshot of the list: approvals come and go while the guest
 		// opens connections.
