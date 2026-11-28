@@ -48,6 +48,7 @@ version, run `make build VERSION=1.2.3`.
 | `make test-short` | Runs the unit tests in short mode. Tests that need the network do not run. |
 | `make fuzz` | Runs each fuzz target (`FuzzXxx`) for 10 seconds. Set `FUZZTIME=1m` for a longer run. |
 | `make e2e` | Runs the end-to-end tests in `test/e2e` (build tag `e2e`). |
+| `make bench` | Runs the benchmarks in `test/e2e` (build tags `e2e` and `bench`). See [Benchmarks](#benchmarks). |
 | `make lint` | Checks the format with `gofmt` and runs `go vet`. |
 
 The host can have few CPUs. To test one package, run Go directly:
@@ -59,8 +60,8 @@ $ go test -run '^$' -fuzz '^FuzzParsePattern$' -fuzztime 30s ./internal/policy
 
 ### End-to-end tests
 
-The end-to-end tests start real sandboxes with gVisor. They need network
-access.
+The end-to-end tests start real sandboxes. They use the gVisor backend
+unless you set `SANDPIT_E2E_BACKEND`. They need network access.
 
 1. Download the pinned gVisor release:
 
@@ -85,25 +86,47 @@ daemon, or uses a daemon that the tests share. Each daemon has its own
 folders, so the tests do not touch your sandboxes. When a test fails, the
 test log shows the daemon log.
 
-The network, credential and approval tests do not send requests to public
-servers or to a real API. `test/e2e/fakenet_test.go` starts local servers for
-the hosts that they need (`example.com`, `api.anthropic.com`,
-`api.github.com` and others), with a test CA, and a local proxy that the test
-daemon gets as `network.upstream_proxy`. The servers send back the request
-that they got, so that a test can see the headers that the gateway sent. The
-host must still resolve these names, because the gateway checks the address
-of each name before it sends the name to the proxy.
+The network, credential, agent and approval tests do not send requests to
+public servers or to a real API. `test/e2e/fakenet_test.go` starts local
+servers for the hosts that they need (`example.com`, `api.anthropic.com`,
+`api.github.com`, `bedrock-runtime.us-east-1.amazonaws.com` and others), with
+a test CA, and a local proxy that the test daemon gets as
+`network.upstream_proxy`. The servers send back the request that they got,
+so that a test can see the headers that the gateway sent. The servers also
+record each request: the headers, the query, the size and SHA-256 of the
+body, and its first 64 KiB. The host must still resolve these names, because
+the gateway checks the address of each name before it sends the name to the
+proxy.
+
+Some tests check one backend only, for example the jail of the gVisor
+helper. These tests skip when the run uses another backend.
 
 These variables change the end-to-end tests:
 
 | Variable | Use |
 | --- | --- |
-| `SANDPIT_E2E_RUNSC` | The `runsc` binary. The default is `runsc` in `PATH`. The `gvisor-bin` folder must be next to it. A path that is not an executable file counts as no `runsc`. |
-| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing `runsc` a failure. Without it, the tests skip when they find no `runsc`. CI sets it. |
+| `SANDPIT_E2E_BACKEND` | The backend of the test sandboxes: `gvisor` (the default), `libkrun` or `vz`. The value `microvm` selects `libkrun` on Linux and `vz` on macOS. The tests write the backend to the `backend` setting of each test daemon. The `libkrun` backend needs `/dev/kvm`, and `vz` needs macOS. |
+| `SANDPIT_E2E_RUNSC` | The `runsc` binary. The default is `runsc` in `PATH`. The `gvisor-bin` folder must be next to it. A path that is not an executable file counts as no `runsc`. The `gvisor` backend needs it. |
+| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing backend a failure: no `runsc` for `gvisor`, or no `/dev/kvm` for `libkrun`. Without it, the tests skip when the backend is missing. CI sets it. |
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file with the CA certificates of a TLS proxy between your host and the internet. The tests write it to `network.upstream_ca_file`. |
 | `SANDPIT_E2E_TEMPLATE` | The template of the test sandboxes. The default is `alpine:3.22`. The tests pull it one time for each run. |
 | `SANDPIT_E2E_BIN` | The folder with `sandpit`, `sandpitd`, `sandpit-vmm` and `sandpit-init`. The default is the `bin` folder of the repository. |
-| `SANDPIT_E2E_EUID` | A built copy of the program in `test/e2e/testdata/euid`. When it is not set, `TestSetuidInGuest` builds the program with `go`, and skips when there is no `go` command. |
+| `SANDPIT_E2E_<NAME>` | A built copy of a test program in `test/e2e/testdata/<name>`. The variable has the name in upper case, with `_` for `-`. See the table of test programs below. |
+| `SANDPIT_E2E_DOCKER_TEMPLATE` | The template of the Docker Engine tests. The default is `docker:29.10.1-dind`, pinned by digest. |
+| `SANDPIT_E2E_GIT_TEMPLATE` | The template of the clone mode tests. It must have Git. The default is `alpine/git:v2.54.1`, pinned by digest. |
+| `SANDPIT_E2E_AGENT_TEMPLATES` | The templates of the agent smoke tests, as `AGENT=REF` items with commas between them. For example: `copilot=docker-archive:/tmp/copilot.tar,kiro=docker-archive:/tmp/kiro.tar`. The smoke test of an agent that is not in the list skips. |
+| `SANDPIT_TEST_REQUIRE_IPV6` | Set it to make a host with no IPv6 a failure in the IPv6 tests. Any value that is not empty, for example `1`, sets it. Without it, these tests skip. The unit tests also read it. CI sets it. |
+
+Some tests copy a small static program into a sandbox. When the variable of
+the program is not set, the test builds the program with `go`, one time for
+each run. When there is no `go` command, the test skips.
+
+| Program | Variable | Tests |
+| --- | --- | --- |
+| `test/e2e/testdata/euid` | `SANDPIT_E2E_EUID` | `TestSetuidInGuest` |
+| `test/e2e/testdata/portsrv` | `SANDPIT_E2E_PORTSRV` | The port publishing tests |
+| `test/e2e/testdata/sshagent` | `SANDPIT_E2E_SSHAGENT` | The SSH agent tests |
+| `test/e2e/testdata/fsbench` | `SANDPIT_E2E_FSBENCH` | The benchmarks |
 
 The tests pass as root and as a normal user. CI runs them as a normal user
 (rootless). To run them as another user, compile the tests, then run the
@@ -128,20 +151,44 @@ test binary as that user:
 the test user. The user must have subordinate IDs. The script builds the
 binaries, copies them and the file of `SANDPIT_E2E_UPSTREAM_CA` to
 `/tmp/sandpit-e2e-rootless` (change it with `-d DIR`), compiles the tests,
-and runs them as the user. `-r REGEX` selects the tests:
+and runs them as the user. It also builds each test program, and gives it to
+the tests in its `SANDPIT_E2E_<NAME>` variable. `-r REGEX` selects the
+tests:
 
 ```console
 $ sudo -E GO="$(command -v go)" scripts/e2e-rootless.sh -r 'TestLifecycle|TestWorkspace' sandtest
 ```
 
-`sudo -E` keeps the `SANDPIT_E2E_*` and proxy variables. `GO` gives the go
-command, because sudo can change `PATH`.
+`sudo -E` keeps the `SANDPIT_E2E_*`, `SANDPIT_TEST_REQUIRE_IPV6` and proxy
+variables. `GO` gives the go command, because sudo can change `PATH`.
 
 The exit code is the exit code of the tests. The script also fails when
 processes of the tests stay after the run.
 
 On Ubuntu 23.10 and later, AppArmor can block user namespaces for the test
 binaries. See [docs/troubleshooting.md](docs/troubleshooting.md).
+
+### Benchmarks
+
+The benchmarks measure the start of a sandbox, exec, file operations and
+memory on one backend. They use the end-to-end harness, so they need the
+same tools and variables as the end-to-end tests.
+
+1. Set the variables of the end-to-end tests, for example
+   `SANDPIT_E2E_RUNSC`.
+2. Run the benchmarks:
+
+   ```console
+   $ make bench BENCH_BACKEND=gvisor BENCH_COUNT=10
+   ```
+
+`BENCH_BACKEND` selects the backend. It sets `SANDPIT_E2E_BACKEND`, and the
+default is `gvisor`. `BENCH_COUNT` is the number of runs of each benchmark.
+The default is 10. The results go to `bench/<backend>-<host>.txt`, where
+`<host>` is the name of the host. Git ignores the `bench` folder.
+
+To compare two result files, give both files to `benchstat` (from
+`golang.org/x/perf`).
 
 ### Generated code
 

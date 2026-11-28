@@ -14,8 +14,10 @@ import (
 )
 
 // TestHelperJailed checks the jail of a running helper: it has no
-// capabilities but CAP_KILL, and seccomp and no_new_privs are on.
+// capabilities but CAP_KILL, and seccomp and no_new_privs are on. The jail
+// of a microVM helper is different, so the test is for gVisor only.
 func TestHelperJailed(t *testing.T) {
+	requireBackend(t, backendGVisor)
 	d := Shared(t)
 	sb := d.CreateShell(t, "")
 	data, err := os.ReadFile(filepath.Join(d.Paths.SandboxRuntimeDir(sb.Id), "helper.pid"))
@@ -49,8 +51,9 @@ func TestHelperJailed(t *testing.T) {
 
 // TestRootModeLimits checks, as root, that the sandbox shows file-ownership
 // as a limited feature, and that the removal of a sandbox whose helper was
-// killed leaves no cgroup of runsc.
+// killed leaves no cgroup of runsc. It is for gVisor only.
 func TestRootModeLimits(t *testing.T) {
+	requireBackend(t, backendGVisor)
 	if !IsRoot() {
 		t.Skip("needs a daemon that runs as root")
 	}

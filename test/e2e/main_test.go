@@ -1,20 +1,27 @@
 //go:build e2e
 
 // Package e2e has the end-to-end tests of Sandpit. The tests start real
-// sandpitd daemons and real gVisor sandboxes, and use the sandpit CLI and
-// the Go SDK as a user does.
+// sandpitd daemons and real sandboxes, and use the sandpit CLI and the Go
+// SDK as a user does.
 //
 // Run the tests with "make e2e", or with:
 //
 //	go test -tags e2e -v -count=1 -timeout 30m ./test/e2e/...
 //
+// The benchmarks have the build tags e2e and bench. Run them with
+// "make bench".
+//
 // The tests read these environment variables:
 //
+//   - SANDPIT_E2E_BACKEND: the backend of the test sandboxes: gvisor (the
+//     default), libkrun or vz. The value microvm selects libkrun on Linux
+//     and vz on macOS. The harness writes it to the backend setting. A test
+//     for one backend only calls requireBackend.
 //   - SANDPIT_E2E_RUNSC: the runsc binary. The default is runsc in PATH.
-//     With no runsc, each test skips. A value that is not an executable
-//     file counts as no runsc.
-//   - SANDPIT_E2E_REQUIRE: when it is 1, a missing runsc is a failure and
-//     not a skip. CI sets it.
+//     With no runsc, each test of the gvisor backend skips. A value that is
+//     not an executable file counts as no runsc.
+//   - SANDPIT_E2E_REQUIRE: when it is 1, a missing backend (runsc for
+//     gvisor, /dev/kvm for libkrun) is a failure and not a skip. CI sets it.
 //   - SANDPIT_E2E_UPSTREAM_CA: a PEM file with the CA certificates of a TLS
 //     proxy between the host and the internet. The harness writes it to
 //     network.upstream_ca_file.
@@ -22,8 +29,19 @@
 //     is alpine:3.22.
 //   - SANDPIT_E2E_BIN: the folder with sandpit, sandpitd, sandpit-vmm and
 //     sandpit-init. The default is the bin folder of the repository.
-//   - SANDPIT_E2E_EUID: a built copy of the program in testdata/euid. When
-//     it is not set, TestSetuidInGuest builds the program with go.
+//   - SANDPIT_E2E_<NAME>: a built copy of the program in testdata/<name>,
+//     for example SANDPIT_E2E_EUID, SANDPIT_E2E_PORTSRV,
+//     SANDPIT_E2E_SSHAGENT and SANDPIT_E2E_FSBENCH. When it is not set,
+//     staticProgram builds the program with go.
+//   - SANDPIT_E2E_DOCKER_TEMPLATE: the template of the Docker Engine tests.
+//     The default is defaultDockerTemplate.
+//   - SANDPIT_E2E_GIT_TEMPLATE: the template of the clone mode tests. The
+//     default is defaultGitTemplate.
+//   - SANDPIT_E2E_AGENT_TEMPLATES: the templates of the agent smoke tests,
+//     as AGENT=REF items with commas between them. A smoke test skips
+//     when its agent is not in the list.
+//   - SANDPIT_TEST_REQUIRE_IPV6: when it is set (to a value that is not
+//     empty), a host with no IPv6 makes a test of IPv6 fail and not skip.
 //
 // Each daemon has its own folders (SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR,
 // SANDPIT_STATE_DIR and SANDPIT_RUNTIME_DIR). Most tests share one daemon
@@ -54,7 +72,10 @@ var binaries = []string{"sandpit", "sandpitd", "sandpit-vmm", "sandpit-init"}
 var suite struct {
 	// binDir is the folder with the binaries.
 	binDir string
-	// runsc is the runsc binary.
+	// backend is the backend of the test sandboxes (SANDPIT_E2E_BACKEND).
+	backend string
+	// runsc is the runsc binary, or empty when the backend is not gvisor
+	// and the host has no runsc.
 	runsc string
 	// upstreamCA is the PEM file for network.upstream_ca_file, or empty.
 	upstreamCA string
@@ -94,9 +115,21 @@ func setup() error {
 		suite.template = defaultTemplate
 	}
 
+	var err error
+	if suite.backend, err = parseBackend(os.Getenv("SANDPIT_E2E_BACKEND")); err != nil {
+		return err
+	}
 	runsc, why := findRunsc()
-	if runsc == "" {
-		msg := "gVisor runsc is not available: " + why
+	msg := ""
+	switch {
+	case suite.backend == backendGVisor && runsc == "":
+		msg = "gVisor runsc is not available: " + why
+	case suite.backend != backendGVisor:
+		if reason := backendMissing(suite.backend); reason != "" {
+			msg = "the " + suite.backend + " backend is not available: " + reason
+		}
+	}
+	if msg != "" {
 		if os.Getenv("SANDPIT_E2E_REQUIRE") == "1" {
 			return errors.New(msg + " (SANDPIT_E2E_REQUIRE=1 makes this a failure)")
 		}
@@ -106,7 +139,6 @@ func setup() error {
 	}
 	suite.runsc = runsc
 
-	var err error
 	if suite.binDir, err = findBinDir(); err != nil {
 		return err
 	}
@@ -194,7 +226,7 @@ func findBinDir() (string, error) {
 	return abs, nil
 }
 
-// requireSuite skips the test when the run has no gVisor.
+// requireSuite skips the test when the run has no backend.
 func requireSuite(t testing.TB) {
 	t.Helper()
 	if suite.skip != "" {

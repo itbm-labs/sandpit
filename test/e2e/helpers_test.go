@@ -6,13 +6,22 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -201,6 +210,258 @@ func Template() string { return suite.template }
 // memory or PID limits on this host, so do not test limits when it is
 // false.
 func IsRoot() bool { return suite.root }
+
+// The backends of SANDPIT_E2E_BACKEND. They are the names of the drivers
+// of the daemon.
+const (
+	backendGVisor  = "gvisor"
+	backendLibkrun = "libkrun"
+	backendVZ      = "vz"
+)
+
+// parseBackend returns the backend for the value of SANDPIT_E2E_BACKEND.
+// An empty value gives gvisor. The value microvm gives the microVM backend
+// of the host: vz on macOS, libkrun on other hosts.
+func parseBackend(v string) (string, error) {
+	switch v = strings.TrimSpace(v); v {
+	case "":
+		return backendGVisor, nil
+	case backendGVisor, backendLibkrun, backendVZ:
+		return v, nil
+	case "microvm":
+		if runtime.GOOS == "darwin" {
+			return backendVZ, nil
+		}
+		return backendLibkrun, nil
+	}
+	return "", fmt.Errorf("SANDPIT_E2E_BACKEND is %q: use gvisor, libkrun, vz or microvm", v)
+}
+
+// backendMissing returns why the host cannot run sandboxes of a microVM
+// backend, or "" when it can. It does a short check only. The daemon does
+// the full check at its start.
+func backendMissing(backend string) string {
+	switch backend {
+	case backendLibkrun:
+		if runtime.GOOS != "linux" {
+			return "the e2e tests run libkrun only on Linux"
+		}
+		f, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0)
+		if err != nil {
+			return err.Error()
+		}
+		f.Close()
+	case backendVZ:
+		if runtime.GOOS != "darwin" {
+			return "vz needs a macOS host"
+		}
+	}
+	return ""
+}
+
+// Backend returns the backend of the test sandboxes (SANDPIT_E2E_BACKEND).
+// The harness writes it to the backend setting of each daemon.
+func Backend() string { return suite.backend }
+
+// requireBackend skips the test when the run does not use one of backends
+// (SANDPIT_E2E_BACKEND). Call it at the start of a test that checks the
+// behaviour of some backends only, for example backendGVisor.
+func requireBackend(t testing.TB, backends ...string) {
+	t.Helper()
+	requireSuite(t)
+	if !slices.Contains(backends, suite.backend) {
+		t.Skipf("the test is only for the backends %s, and this run uses %s (SANDPIT_E2E_BACKEND)",
+			strings.Join(backends, ", "), suite.backend)
+	}
+}
+
+// requireIPv6 skips the test when the host has no IPv6 loopback address.
+// When SANDPIT_TEST_REQUIRE_IPV6 is set (to a value that is not empty), it
+// fails the test instead. CI sets the variable to 1.
+func requireIPv6(t testing.TB) {
+	t.Helper()
+	ln, err := net.Listen("tcp6", "[::1]:0")
+	if err == nil {
+		ln.Close()
+		return
+	}
+	msg := fmt.Sprintf("the host has no IPv6 loopback address (%v)", err)
+	if os.Getenv("SANDPIT_TEST_REQUIRE_IPV6") != "" {
+		t.Fatalf("%s; SANDPIT_TEST_REQUIRE_IPV6 is set, so this is a failure", msg)
+	}
+	t.Skipf("%s; set SANDPIT_TEST_REQUIRE_IPV6=1 to make this a failure", msg)
+}
+
+// simpleName is the form of a program name for staticProgram and of an
+// agent name in SANDPIT_E2E_AGENT_TEMPLATES.
+var simpleName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+
+// The programs that staticProgram built in this run.
+var programs struct {
+	mu sync.Mutex
+	// built has the path of each program, by name.
+	built map[string]string
+}
+
+// programEnv returns the variable that overrides the program name:
+// SANDPIT_E2E_ and the name in upper case, with "_" for "-".
+func programEnv(name string) string {
+	return "SANDPIT_E2E_" + strings.ToUpper(strings.ReplaceAll(name, "-", "_"))
+}
+
+// staticProgram returns the path of a static Linux build of the program in
+// testdata/NAME, for a test that copies it into a sandbox with sandpit cp.
+// When the variable of programEnv is set, for example SANDPIT_E2E_EUID, it
+// returns that file. Else it builds the program with the go command, one
+// time for each run. It skips the test when there is no go command.
+func staticProgram(t testing.TB, name string) string {
+	t.Helper()
+	requireSuite(t)
+	if !simpleName.MatchString(name) {
+		t.Fatalf("staticProgram: %q is not a program name", name)
+	}
+	env := programEnv(name)
+	if bin := os.Getenv(env); bin != "" {
+		abs, err := filepath.Abs(bin)
+		if err != nil {
+			t.Fatalf("%s (%s): %v", env, bin, err)
+		}
+		if fi, err := os.Stat(abs); err != nil || !fi.Mode().IsRegular() {
+			t.Fatalf("%s (%s) is not a file", env, bin)
+		}
+		return abs
+	}
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skipf("the test builds the program testdata/%s and needs the go command (or set %s)", name, env)
+	}
+	programs.mu.Lock()
+	defer programs.mu.Unlock()
+	if bin, ok := programs.built[name]; ok {
+		return bin
+	}
+	src := filepath.Join(packageDir(), "testdata", name)
+	if fi, err := os.Stat(src); err != nil || !fi.IsDir() {
+		t.Fatalf("there is no program testdata/%s (%s)", name, src)
+	}
+	dir := filepath.Join(suite.tmp, "programs")
+	mkdir(t, dir)
+	bin := filepath.Join(dir, name)
+	build := exec.Command(goTool, "build", "-trimpath", "-o", bin, ".")
+	build.Dir = src
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the test program testdata/%s: %v\n%s", name, err, out)
+	}
+	if programs.built == nil {
+		programs.built = map[string]string{}
+	}
+	programs.built[name] = bin
+	return bin
+}
+
+// packageDir returns the folder of the source files of this package. The
+// go command runs the tests in that folder. A test binary that runs in
+// another folder finds it from the path of this file.
+func packageDir() string {
+	if _, file, _, ok := runtime.Caller(0); ok && filepath.IsAbs(file) {
+		return filepath.Dir(file)
+	}
+	return "."
+}
+
+// The templates of the tests that need more than the test template. Each
+// one is pinned by digest, so that a run does not depend on a tag.
+const (
+	// defaultDockerTemplate has the Docker Engine, BuildKit and Compose.
+	defaultDockerTemplate = "docker:29.10.1-dind@sha256:fbbc96e0af32cdc190aff92ba97a1281a115351a723afe21af78879cc55126b0"
+	// defaultGitTemplate is Alpine Linux with Git, OpenSSH and BusyBox.
+	defaultGitTemplate = "alpine/git:v2.54.1@sha256:29cff25811f790b9f72fc266bf8009a5a911714c0e03c31c47339c50909d9aef"
+)
+
+// DockerTemplate returns the template of the Docker Engine tests:
+// SANDPIT_E2E_DOCKER_TEMPLATE, else defaultDockerTemplate.
+func DockerTemplate() string { return envOr("SANDPIT_E2E_DOCKER_TEMPLATE", defaultDockerTemplate) }
+
+// GitTemplate returns the template of the clone mode tests:
+// SANDPIT_E2E_GIT_TEMPLATE, else defaultGitTemplate.
+func GitTemplate() string { return envOr("SANDPIT_E2E_GIT_TEMPLATE", defaultGitTemplate) }
+
+// envOr returns the value of the variable key with no spaces at its ends,
+// or def when that is empty.
+func envOr(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+// AgentTemplate returns the template of the smoke test of an agent, from
+// SANDPIT_E2E_AGENT_TEMPLATES. It skips the test when the variable does not
+// name the agent. It fails the test when the variable is not valid.
+func AgentTemplate(t testing.TB, agent string) string {
+	t.Helper()
+	m, err := parseAgentTemplates(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
+	if err != nil {
+		t.Fatalf("SANDPIT_E2E_AGENT_TEMPLATES: %v", err)
+	}
+	ref, ok := m[agent]
+	if !ok {
+		t.Skipf("the smoke test of %s needs the template of the agent: set SANDPIT_E2E_AGENT_TEMPLATES=%s=REF", agent, agent)
+	}
+	return ref
+}
+
+// parseAgentTemplates parses the value of SANDPIT_E2E_AGENT_TEMPLATES:
+// AGENT=REF items with commas between them, for example
+// "copilot=docker-archive:/tmp/copilot.tar,kiro=ghcr.io/sandpit/kiro:1".
+// It returns the template reference of each agent.
+func parseAgentTemplates(v string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, item := range strings.Split(v, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		agent, ref, ok := strings.Cut(item, "=")
+		agent, ref = strings.TrimSpace(agent), strings.TrimSpace(ref)
+		switch {
+		case !ok || ref == "":
+			return nil, fmt.Errorf("the item %q is not AGENT=REF", item)
+		case !simpleName.MatchString(agent):
+			return nil, fmt.Errorf("%q is not an agent name", agent)
+		case out[agent] != "":
+			return nil, fmt.Errorf("the agent %s has two templates", agent)
+		}
+		out[agent] = ref
+	}
+	return out, nil
+}
+
+// PullTemplateRef makes sure that the daemon has the template ref, and
+// returns the template. Use it for a template that is not the test
+// template, for example DockerTemplate. It tries a pull from a registry
+// three times.
+func (d *Daemon) PullTemplateRef(t testing.TB, ref string) api.Template {
+	t.Helper()
+	local := strings.HasPrefix(ref, "oci-layout:") || strings.HasPrefix(ref, "docker-archive:")
+	var r Result
+	for attempt := 1; attempt <= 3; attempt++ {
+		r = d.run(RunOptions{Timeout: 10 * time.Minute}, "--format", "json", "template", "pull", ref)
+		if r.Code == 0 || local {
+			break
+		}
+		time.Sleep(time.Duration(attempt) * 3 * time.Second)
+	}
+	if r.Code != 0 {
+		t.Fatalf("pull the template %s: %s", ref, r)
+	}
+	var tpl api.Template
+	if err := json.Unmarshal([]byte(r.Stdout), &tpl); err != nil {
+		t.Fatalf("read the output of template pull: %v\n%s", err, r)
+	}
+	return tpl
+}
 
 // Poll calls check until it returns nil, or fails the test with the last
 // error when the timeout passes. The wait between two calls grows from
@@ -616,4 +877,131 @@ func mustNotExist(path string) error {
 		return err
 	}
 	return nil
+}
+
+// TestHarness checks the parsers of the harness variables and the request
+// records of FakeNet. It needs no backend, so it runs also when the other
+// tests skip.
+func TestHarness(t *testing.T) {
+	t.Run("backend", func(t *testing.T) {
+		microVM := backendLibkrun
+		if runtime.GOOS == "darwin" {
+			microVM = backendVZ
+		}
+		for in, want := range map[string]string{
+			"": backendGVisor, " gvisor ": backendGVisor, "libkrun": backendLibkrun,
+			"vz": backendVZ, "microvm": microVM,
+		} {
+			if got, err := parseBackend(in); err != nil || got != want {
+				t.Errorf("parseBackend(%q) = %q, %v; want %q", in, got, err, want)
+			}
+		}
+		for _, in := range []string{"auto", "openvmm", "GVISOR", "kvm"} {
+			if got, err := parseBackend(in); err == nil {
+				t.Errorf("parseBackend(%q) = %q, want an error", in, got)
+			}
+		}
+	})
+	t.Run("agent templates", func(t *testing.T) {
+		got, err := parseAgentTemplates(" copilot=docker-archive:/tmp/a=b.tar, kiro = ghcr.io/sandpit/kiro:1 ,")
+		want := map[string]string{"copilot": "docker-archive:/tmp/a=b.tar", "kiro": "ghcr.io/sandpit/kiro:1"}
+		if err != nil || !maps.Equal(got, want) {
+			t.Errorf("parseAgentTemplates = %v, %v; want %v", got, err, want)
+		}
+		if got, err := parseAgentTemplates(""); err != nil || len(got) != 0 {
+			t.Errorf("parseAgentTemplates of an empty value = %v, %v", got, err)
+		}
+		for _, in := range []string{"copilot", "copilot=", "=ref", "Copilot=ref", "a=x,a=y"} {
+			if got, err := parseAgentTemplates(in); err == nil {
+				t.Errorf("parseAgentTemplates(%q) = %v, want an error", in, got)
+			}
+		}
+	})
+	t.Run("program variable", func(t *testing.T) {
+		for in, want := range map[string]string{"euid": "SANDPIT_E2E_EUID", "port-srv": "SANDPIT_E2E_PORT_SRV"} {
+			if got := programEnv(in); got != want {
+				t.Errorf("programEnv(%q) = %q, want %q", in, got, want)
+			}
+		}
+	})
+	t.Run("fakenet records", testFakeNetRecords)
+}
+
+// testFakeNetRecords sends requests straight to the proxy of a FakeNet, and
+// checks the records and the answers.
+func testFakeNetRecords(t *testing.T) {
+	f := NewFakeNet(t)
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM([]byte(readFile(t, f.CAFile))) {
+		t.Fatal("the CA file of the FakeNet has no certificate")
+	}
+	proxy, err := url.Parse(f.ProxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &http.Transport{Proxy: http.ProxyURL(proxy), TLSClientConfig: &tls.Config{RootCAs: pool}}
+	t.Cleanup(tr.CloseIdleConnections)
+	c := &http.Client{Transport: tr, Timeout: 30 * time.Second}
+	do := func(req *http.Request) string {
+		t.Helper()
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", req.Method, req.URL, err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s %s: %s, %v", req.Method, req.URL, resp.Status, err)
+		}
+		return string(b)
+	}
+
+	// Each trusted name has a certificate of the test CA.
+	for _, n := range fakeNames {
+		if n == untrustedName {
+			continue
+		}
+		req, _ := http.NewRequest(http.MethodGet, "https://"+n+"/name", nil)
+		if _, err := f.ParseEcho(do(req)); err != nil {
+			t.Errorf("https://%s: %v", n, err)
+		}
+	}
+
+	// A body larger than the record keeps. It is hex, so that the JSON
+	// answer has the same bytes.
+	raw := make([]byte, (maxSeenBody+maxSeenBody/2)/2)
+	_, _ = rand.Read(raw)
+	body := []byte(hex.EncodeToString(raw))
+	req, _ := http.NewRequest(http.MethodPost, "https://example.com/rec?q=a%20b&x=1&x=2", bytes.NewReader(body))
+	req.Header.Set("X-E2e-Test", "header value")
+	e, err := f.ParseEcho(do(req))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Body != string(body) {
+		t.Errorf("the answer has %d bytes of the body, want all %d", len(e.Body), len(body))
+	}
+	r := f.LastRequestTo(t, "Example.COM")
+	switch {
+	case r.Method != http.MethodPost || r.Path != "/rec?q=a%20b&x=1&x=2" || !r.TLS || r.Proto == "":
+		t.Errorf("record: method %s, path %s, TLS %v, protocol %q", r.Method, r.Path, r.TLS, r.Proto)
+	case r.Query.Get("q") != "a b" || !slices.Equal(r.Query["x"], []string{"1", "2"}):
+		t.Errorf("record: query %v", r.Query)
+	case r.Header.Get("X-E2e-Test") != "header value":
+		t.Errorf("record: no X-E2e-Test header")
+	case r.BodySize != int64(len(body)) || r.BodySHA256 != sha256Hex(body):
+		t.Errorf("record: body size %d, SHA-256 %s; want %d, %s", r.BodySize, r.BodySHA256, len(body), sha256Hex(body))
+	case r.Body != string(body[:maxSeenBody]):
+		t.Errorf("record: %d bytes of the body, want the first %d", len(r.Body), maxSeenBody)
+	}
+
+	// An absolute http URL goes to the HTTP server of the proxy itself.
+	req, _ = http.NewRequest(http.MethodGet, "http://example.net/plain", nil)
+	if _, err := f.ParseEcho(do(req)); err != nil {
+		t.Fatal(err)
+	}
+	reqs := f.WaitRequestsTo(t, "example.net", 2, 5*time.Second)
+	if r := reqs[len(reqs)-1]; r.TLS || r.Path != "/plain" || r.BodySize != 0 || r.BodySHA256 != sha256Hex(nil) {
+		t.Errorf("record of the plain request: TLS %v, path %s, body size %d, SHA-256 %s", r.TLS, r.Path, r.BodySize, r.BodySHA256)
+	}
 }

@@ -16,17 +16,21 @@
 #   3. It copies bin/ to DIR/bin, and the file of SANDPIT_E2E_UPSTREAM_CA to
 #      DIR/upstream-ca.pem. When USER cannot run SANDPIT_E2E_RUNSC, it copies
 #      runsc and its gvisor-bin folder to DIR/gvisor.
-#   4. It compiles the tests as root into DIR/e2e.test, and the test
-#      program test/e2e/testdata/euid into DIR/euid.
+#   4. It compiles the tests as root into DIR/e2e.test, and each test
+#      program test/e2e/testdata/NAME into DIR/programs/NAME. The tests get
+#      each program as SANDPIT_E2E_<NAME>, for example SANDPIT_E2E_EUID.
 #   5. It runs DIR/e2e.test as USER, with HOME=DIR/home and a clean
 #      environment. REGEX goes to -test.run. Each TESTFLAG goes to the test
 #      binary, for example -test.failfast.
 #
 # GO is the go command (default go). The run keeps these variables when they
 # are set: SANDPIT_E2E_RUNSC, SANDPIT_E2E_REQUIRE, SANDPIT_E2E_UPSTREAM_CA,
-# SANDPIT_E2E_TEMPLATE, and the proxy variables (HTTPS_PROXY, HTTP_PROXY,
-# NO_PROXY and their lower-case forms). The exit code is the exit code of the
-# test binary, or 1 when processes of the tests stay after the run.
+# SANDPIT_E2E_TEMPLATE, SANDPIT_E2E_BACKEND, SANDPIT_E2E_DOCKER_TEMPLATE,
+# SANDPIT_E2E_GIT_TEMPLATE, SANDPIT_E2E_AGENT_TEMPLATES,
+# SANDPIT_TEST_REQUIRE_IPV6, and the proxy variables (HTTPS_PROXY,
+# HTTP_PROXY, NO_PROXY and their lower-case forms). The exit code is the exit
+# code of the test binary, or 1 when processes of the tests stay after the
+# run.
 #
 # Example (sudo -E keeps the environment, and GO gives the go command,
 # because sudo can change PATH):
@@ -126,17 +130,40 @@ fi
 
 echo "e2e-rootless: compile the tests into $DIR/e2e.test"
 (cd "$REPO" && "$GO" test -c -tags e2e -o "$DIR/e2e.test" ./test/e2e)
-(cd "$REPO" && CGO_ENABLED=0 "$GO" build -o "$DIR/euid" ./test/e2e/testdata/euid)
-chown "$TUID:$TGID" "$DIR/e2e.test" "$DIR/euid"
-chmod 0755 "$DIR/e2e.test" "$DIR/euid"
+chown "$TUID:$TGID" "$DIR/e2e.test"
+chmod 0755 "$DIR/e2e.test"
+
+# The test programs: each folder of test/e2e/testdata with a main.go.
+PROGS=""
+for src in "$REPO"/test/e2e/testdata/*/main.go; do
+	[ -f "$src" ] || continue
+	prog=$(basename "$(dirname "$src")")
+	case "$prog" in
+	[a-z]*[!a-z0-9-]* | [!a-z]*) die "test/e2e/testdata/$prog: a program name has only a-z, 0-9 and -" ;;
+	esac
+	PROGS="$PROGS $prog"
+done
+mkdir -p "$DIR/programs"
+chown "$TUID:$TGID" "$DIR/programs"
+chmod 0755 "$DIR/programs"
+for prog in $PROGS; do
+	(cd "$REPO" && CGO_ENABLED=0 "$GO" build -o "$DIR/programs/$prog" "./test/e2e/testdata/$prog")
+	chown "$TUID:$TGID" "$DIR/programs/$prog"
+	chmod 0755 "$DIR/programs/$prog"
+done
 
 # The environment of the run. Each value is one argument of env, so spaces
 # in a value are safe.
 set -- -test.v -test.count=1 -test.timeout 30m ${RUN:+-test.run} ${RUN:+"$RUN"} "$@"
-set -- "SANDPIT_E2E_BIN=$DIR/bin" "SANDPIT_E2E_EUID=$DIR/euid" "$DIR/e2e.test" "$@"
+set -- "SANDPIT_E2E_BIN=$DIR/bin" "$DIR/e2e.test" "$@"
+for prog in $PROGS; do
+	set -- "SANDPIT_E2E_$(printf '%s' "$prog" | tr 'a-z-' 'A-Z_')=$DIR/programs/$prog" "$@"
+done
 [ -z "$CA" ] || set -- "SANDPIT_E2E_UPSTREAM_CA=$CA" "$@"
 [ -z "$RUNSC" ] || set -- "SANDPIT_E2E_RUNSC=$RUNSC" "$@"
-for v in SANDPIT_E2E_REQUIRE SANDPIT_E2E_TEMPLATE HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy; do
+for v in SANDPIT_E2E_REQUIRE SANDPIT_E2E_TEMPLATE SANDPIT_E2E_BACKEND SANDPIT_E2E_DOCKER_TEMPLATE \
+	SANDPIT_E2E_GIT_TEMPLATE SANDPIT_E2E_AGENT_TEMPLATES SANDPIT_TEST_REQUIRE_IPV6 \
+	HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy; do
 	val=$(eval "printf '%s' \"\${$v:-}\"")
 	[ -z "$val" ] || set -- "$v=$val" "$@"
 done
