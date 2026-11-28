@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -226,10 +227,14 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		return nil, fmt.Errorf("open the template store: %w", err)
 	}
 
-	roots, err := upstreamRoots(settings.Network.UpstreamCAFile)
+	roots, upstreamPEM, err := upstreamRoots(settings.Network.UpstreamCAFile)
 	if err != nil {
 		return nil, err
 	}
+	// Each guest trusts the Sandpit CA. It also trusts the upstream CA of
+	// the settings: a TLS-inspecting company proxy signs the connections
+	// that the gateway does not intercept, and the guest sees them.
+	guestCAs := append(slices.Clone(authority.CertPEM()), upstreamPEM...)
 	proxy, err := upstreamProxy(d.live.Get)
 	if err != nil {
 		return nil, err
@@ -261,7 +266,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Secrets:   d.store,
 		Bus:       d.bus,
 		Gateway:   gw,
-		CACertPEM: authority.CertPEM(),
+		CACertPEM: guestCAs,
 		Logger:    log.With("part", "manager"),
 	})
 	if err != nil {
@@ -345,31 +350,49 @@ func redactURL(s string) string {
 }
 
 // upstreamRoots returns the system roots and the certificates of the
-// upstream CA file of the settings.
-func upstreamRoots(caFile string) (*x509.CertPool, error) {
+// upstream CA file of the settings. It also returns the certificates of the
+// file as PEM, with nothing else, for the guests.
+func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
 	pool, err := x509.SystemCertPool()
 	if err != nil || pool == nil {
 		pool = x509.NewCertPool()
 	}
 	if caFile == "" {
-		return pool, nil
+		return pool, nil, nil
 	}
 	f, err := os.Open(caFile)
 	if err != nil {
-		return nil, fmt.Errorf("read network.upstream_ca_file of the settings: %w", err)
+		return nil, nil, fmt.Errorf("read network.upstream_ca_file of the settings: %w", err)
 	}
 	defer f.Close()
-	pem, err := io.ReadAll(io.LimitReader(f, maxUpstreamCAFile+1))
+	data, err := io.ReadAll(io.LimitReader(f, maxUpstreamCAFile+1))
 	if err != nil {
-		return nil, fmt.Errorf("read network.upstream_ca_file of the settings: %w", err)
+		return nil, nil, fmt.Errorf("read network.upstream_ca_file of the settings: %w", err)
 	}
-	if len(pem) > maxUpstreamCAFile {
-		return nil, fmt.Errorf("network.upstream_ca_file %s is larger than %d bytes", caFile, maxUpstreamCAFile)
+	if len(data) > maxUpstreamCAFile {
+		return nil, nil, fmt.Errorf("network.upstream_ca_file %s is larger than %d bytes", caFile, maxUpstreamCAFile)
 	}
-	if !pool.AppendCertsFromPEM(pem) {
-		return nil, fmt.Errorf("network.upstream_ca_file %s has no PEM certificate", caFile)
+	var out []byte
+	for rest := data; ; {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(b.Bytes)
+		if err != nil {
+			continue
+		}
+		pool.AddCert(cert)
+		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b.Bytes})...)
 	}
-	return pool, nil
+	if len(out) == 0 {
+		return nil, nil, fmt.Errorf("network.upstream_ca_file %s has no PEM certificate", caFile)
+	}
+	return pool, out, nil
 }
 
 // upstreamProxy returns the proxy function of the gateway: the proxy of the

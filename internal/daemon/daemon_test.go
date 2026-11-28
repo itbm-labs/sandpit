@@ -3,11 +3,18 @@ package daemon
 import (
 	"bufio"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -395,17 +402,55 @@ func TestHelpers(t *testing.T) {
 	}
 
 	// Upstream CA file.
-	if _, err := upstreamRoots(filepath.Join(t.TempDir(), "missing.pem")); err == nil {
+	if _, _, err := upstreamRoots(filepath.Join(t.TempDir(), "missing.pem")); err == nil {
 		t.Error("no error for a missing CA file")
 	}
 	bad := filepath.Join(t.TempDir(), "bad.pem")
 	if err := os.WriteFile(bad, []byte("not PEM"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := upstreamRoots(bad); err == nil {
+	if _, _, err := upstreamRoots(bad); err == nil {
 		t.Error("no error for a CA file with no certificate")
 	}
-	if pool, err := upstreamRoots(""); err != nil || pool == nil {
-		t.Errorf("system roots %v, %v", pool, err)
+	if pool, guest, err := upstreamRoots(""); err != nil || pool == nil || guest != nil {
+		t.Errorf("system roots %v, %q, %v", pool, guest, err)
 	}
+
+	// A good file: the guests get only the certificate blocks.
+	certPEM := testCertPEM(t)
+	mixed := filepath.Join(t.TempDir(), "corp.pem")
+	data := append([]byte("comment\n-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n"), certPEM...)
+	if err := os.WriteFile(mixed, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pool, guest, err := upstreamRoots(mixed)
+	if err != nil || pool == nil {
+		t.Fatalf("good CA file: %v", err)
+	}
+	if string(guest) != string(certPEM) {
+		t.Errorf("guest PEM %q, want only the certificate %q", guest, certPEM)
+	}
+}
+
+// testCertPEM returns a self-signed CA certificate as PEM.
+func testCertPEM(t *testing.T) []byte {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "corp test CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }

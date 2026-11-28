@@ -572,8 +572,14 @@ func (p *httpProxy) target(r *http.Request) (*upstream, int, string) {
 		if !r.URL.IsAbs() || r.URL.Host == "" {
 			return u, http.StatusBadRequest, "Sandpit gateway: this is an HTTP proxy. Send CONNECT or an absolute URL, or use the proxy settings (HTTP_PROXY and HTTPS_PROXY).\n"
 		}
-		if !strings.EqualFold(r.URL.Scheme, "http") {
-			return u, http.StatusBadRequest, "Sandpit gateway: the proxy accepts absolute URLs only with http. Use CONNECT for https.\n"
+		// Some clients (for example BusyBox wget) send an absolute https
+		// URL to the proxy and no CONNECT. The gateway then makes the TLS
+		// connection to the server itself, as common proxies do. Only the
+		// sandbox network carries the plain request, and it holds only
+		// placeholders.
+		scheme := strings.ToLower(r.URL.Scheme)
+		if scheme != "http" && scheme != "https" {
+			return u, http.StatusBadRequest, "Sandpit gateway: the proxy accepts absolute URLs only with http or https.\n"
 		}
 		host, port, ok := splitHost(r.URL.Host)
 		if !ok || host == "" {
@@ -581,8 +587,12 @@ func (p *httpProxy) target(r *http.Request) (*upstream, int, string) {
 		}
 		if port == 0 {
 			port = 80
+			if scheme == "https" {
+				port = 443
+			}
 		}
 		u.host, u.ip, u.port = host, literal(host), port
+		u.tls = scheme == "https"
 		if u.ip.IsValid() {
 			u.host = ""
 		}
@@ -667,7 +677,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ri.hostHdr = ri.urlHost
 	}
 	ri.credHost = net.JoinHostPort(u.label(), strconv.Itoa(int(u.port)))
-	if p.ic != nil {
+	if p.ic != nil || u.tls {
 		ri.scheme, ri.tls = "https", true
 		inj := f.g.opts.Injector
 		ri.strip = inj != nil && f.sb.Creds != nil && inj.Bound(f.sb.Creds, ri.credHost)

@@ -183,7 +183,7 @@ func TestForwardHTTP(t *testing.T) {
 		t.Fatalf("%d %s", resp.StatusCode, body)
 	}
 
-	// The proxy refuses origin-form requests and https URLs.
+	// The proxy refuses origin-form requests and other schemes.
 	conn := h.open("192.168.127.1:3128")
 	br := bufio.NewReader(conn)
 	resp, _ = rawRequest(t, conn, br, "GET / HTTP/1.1\r\nHost: gateway.sandpit.internal:3128\r\n\r\n")
@@ -192,9 +192,9 @@ func TestForwardHTTP(t *testing.T) {
 	}
 	conn = h.open("192.168.127.1:3128")
 	br = bufio.NewReader(conn)
-	resp, _ = rawRequest(t, conn, br, "GET https://plain.example/ HTTP/1.1\r\nHost: plain.example\r\n\r\n")
+	resp, _ = rawRequest(t, conn, br, "GET ftp://plain.example/ HTTP/1.1\r\nHost: plain.example\r\n\r\n")
 	if resp.StatusCode != 400 {
-		t.Fatalf("https URL: %d", resp.StatusCode)
+		t.Fatalf("ftp URL: %d", resp.StatusCode)
 	}
 
 	// A placeholder over plain HTTP is misuse, also for its own host.
@@ -213,6 +213,43 @@ func TestForwardHTTP(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no misuse alert")
+	}
+}
+
+// TestForwardHTTPS checks an absolute https URL on the proxy port, as
+// BusyBox wget sends it. The gateway makes the TLS connection itself,
+// injects the credential and scrubs the answer.
+func TestForwardHTTPS(t *testing.T) {
+	h := newHarness(t, testPolicy)
+	var key atomic.Value
+	h.upstreamTLS(ipAnthropic, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		key.Store(r.Header.Get("X-Api-Key"))
+		fmt.Fprintf(w, "path=%s key=%s", r.URL.Path, r.Header.Get("X-Api-Key"))
+	}), "api.anthropic.com")
+	ph := placeholder(h.sb, "anthropic")
+
+	conn := h.open("192.168.127.1:3128")
+	br := bufio.NewReader(conn)
+	resp, body := rawRequest(t, conn, br, "GET https://api.anthropic.com/v1/models HTTP/1.1\r\nHost: api.anthropic.com\r\nX-Api-Key: "+ph+"\r\n\r\n")
+	if resp.StatusCode != 200 || body != "path=/v1/models key="+ph {
+		t.Fatalf("%d %q", resp.StatusCode, body)
+	}
+	if v, _ := key.Load().(string); v != realAnthropic {
+		t.Fatalf("upstream key %q", v)
+	}
+	r := h.waitRecord("forward https", func(r audit.Record) bool {
+		return r.PathType == audit.PathForward && r.Host == "api.anthropic.com" && r.Method == "GET"
+	})
+	if r.Path != "/v1/models" || r.Status != 200 || r.Port != 443 {
+		t.Fatalf("record %+v", r)
+	}
+
+	// A denied host gets the blocked page, with no TLS connection.
+	conn = h.open("192.168.127.1:3128")
+	br = bufio.NewReader(conn)
+	resp, body = rawRequest(t, conn, br, "GET https://denied.example/ HTTP/1.1\r\nHost: denied.example\r\n\r\n")
+	if resp.StatusCode != 403 || !strings.HasPrefix(body, "Blocked by Sandpit policy") {
+		t.Fatalf("denied: %d %q", resp.StatusCode, body)
 	}
 }
 

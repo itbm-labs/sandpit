@@ -264,7 +264,9 @@ Some programs use their own trust store or pin their certificates:
   see the Sandpit CA. Do not change these variables in your scripts.
 
 If the upstream server uses a company CA, for example behind a TLS proxy,
-set `network.upstream_ca_file` in `settings.yaml`.
+set `network.upstream_ca_file` in `settings.yaml`. Then restart the daemon
+and restart the sandbox. The gateway and the guests trust the certificates
+of this file.
 
 ## The agent says that its API key is not valid
 

@@ -79,7 +79,7 @@ agents:
 | `hooks.start` | empty | Executables that run when a sandbox starts. |
 | `hooks.stop` | empty | Executables that run when a sandbox stops. |
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` or `url`, and an optional `timeout` (default 2 seconds). See [Decision hooks](network-policy.md#decision-hooks). |
-| `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. |
+| `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
 | `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
 
