@@ -61,7 +61,7 @@ func TestBuiltin(t *testing.T) {
 		t.Errorf("gemini = %+v", gemini)
 	}
 	shell, _ := Lookup("shell")
-	if shell.Template != "ghcr.io/sandpit/base:1" || !reflect.DeepEqual(shell.Command, []string{"bash", "-l"}) ||
+	if shell.Template != "ghcr.io/sandpit/base:1" || !reflect.DeepEqual(shell.Command, ShellCommand()) ||
 		!reflect.DeepEqual(shell.Services, []string{"github"}) || len(shell.Rules) != 0 {
 		t.Errorf("shell = %+v", shell)
 	}

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm/sandpit/internal/agents"
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/events"
@@ -653,7 +654,7 @@ func TestExecIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ax.ID != sb.ID+".agent" || !ax.TTY || !ax.Running || !slices.Equal(ax.Cmd, []string{"bash", "-l"}) {
+	if ax.ID != sb.ID+".agent" || !ax.TTY || !ax.Running || !slices.Equal(ax.Cmd, agents.ShellCommand()) {
 		t.Fatalf("agent exec %+v", ax)
 	}
 	if st := g.ops(guestproto.OpExecStart); len(st) != 1 || st[0].ExecID != "agent" || !st[0].TTY || !st[0].Stdin || st[0].Rows != 40 {

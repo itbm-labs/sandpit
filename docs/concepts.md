@@ -108,7 +108,7 @@ for each agent. The adapter gives:
 | `claude` | Claude Code | `ghcr.io/sandpit/claude-code:1` | Phase 1 |
 | `codex` | OpenAI Codex CLI | `ghcr.io/sandpit/codex:1` | Phase 1 |
 | `gemini` | Gemini CLI | `ghcr.io/sandpit/gemini:1` | Phase 1 |
-| `shell` | A Bash login shell with no agent | `ghcr.io/sandpit/base:1` | Phase 1 |
+| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/sandpit/base:1` | Phase 1 |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | | Phase 2 |
 
 The labels of a template can change the values of the adapter. See

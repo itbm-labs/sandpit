@@ -24,6 +24,12 @@ const (
 	maxItems = 256
 )
 
+// ShellCommand returns the command of the shell agent. A template with no
+// Bash, for example Alpine, gets sh.
+func ShellCommand() []string {
+	return []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
+}
+
 var builtins = []Agent{
 	{
 		Name:        "claude",
@@ -60,9 +66,9 @@ var builtins = []Agent{
 	},
 	{
 		Name:        "shell",
-		Description: "A Bash login shell in the base template, with no agent",
+		Description: "A login shell with no agent: Bash, or sh when the template has no Bash",
 		Template:    "ghcr.io/sandpit/base:1",
-		Command:     []string{"bash", "-l"},
+		Command:     ShellCommand(),
 		Services:    []string{"github"},
 		Rules:       []string{},
 		Phase:       1,
