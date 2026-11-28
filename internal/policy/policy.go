@@ -111,7 +111,9 @@ type Rule struct {
 
 // File is the policy file. Its YAML form is the format in the package
 // documentation: each rule has "allow: <kind>" or "deny: <kind>", and an
-// optional "id". The engine writes only user rules to the file.
+// optional "id". The engine writes only user rules and approval rules to the
+// file. An approval rule has the key "source: approval"; a rule with no
+// source key is a user rule.
 type File struct {
 	Default Preset `yaml:"default"`
 	Rules   []Rule `yaml:"rules"`
@@ -166,6 +168,11 @@ type Decision struct {
 	// HTTPRules is true when HTTP rules apply to this host and sandbox. The
 	// proxy must then decrypt TLS and decide again for each request.
 	HTTPRules bool
+	// ByAddress is true for an allow that an IP or CIDR pattern made for the
+	// destination address, when no pattern of that rule matched the host
+	// name. The proxy must then dial that address, and not the addresses of
+	// the host name.
+	ByAddress bool
 }
 
 // DecisionHook is called when no explicit rule matches, before approvals
@@ -254,6 +261,7 @@ func (e *Engine) Reload() error { return e.impl.reload() }
 // and RFC 4193), link-local, carrier-grade NAT, unspecified, multicast,
 // broadcast, documentation and benchmark ranges, IPv4-mapped forms of these,
 // and cloud metadata addresses such as 169.254.169.254 and fd00:ec2::254.
+// An invalid address counts as private, so that a check fails closed.
 func IsPrivate(ip netip.Addr) bool { return isPrivate(ip) }
 
 // HookInput is the JSON that a decision hook receives.

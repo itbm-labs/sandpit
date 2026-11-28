@@ -1,0 +1,327 @@
+package credentials
+
+import (
+	"bytes"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/itbm/sandpit/internal/secrets"
+)
+
+// builtin are the built-in services, sorted by name. The table follows the
+// specification, "Built-in services in phase 1".
+var builtin = []Service{
+	{
+		Name:              "anthropic",
+		EnvVars:           []string{"ANTHROPIC_API_KEY"},
+		Hosts:             []string{"api.anthropic.com"},
+		Inject:            []InjectRule{{Kind: InjectAnthropic}},
+		OwnedHeaders:      []string{"x-api-key", "authorization"},
+		PlaceholderFormat: "sk-ant-sandpit-%s",
+		Phase:             1,
+	},
+	{
+		Name:    "aws",
+		EnvVars: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"},
+		Hosts:   []string{"bedrock-runtime.*.amazonaws.com", "bedrock.*.amazonaws.com"},
+		Inject:  []InjectRule{{Kind: InjectSigV4}},
+		OwnedHeaders: []string{
+			"authorization", "x-amz-date", "x-amz-security-token", "x-amz-content-sha256",
+		},
+		PlaceholderFormat: "AKIASANDPIT%s",
+		Phase:             2,
+	},
+	{
+		Name:    "github",
+		EnvVars: []string{"GH_TOKEN", "GITHUB_TOKEN"},
+		Hosts:   []string{"api.github.com", "github.com"},
+		Inject: []InjectRule{
+			{Hosts: []string{"api.github.com"}, Kind: InjectBearer},
+			// Git over HTTPS.
+			{Hosts: []string{"github.com"}, Kind: InjectBasicPassword, BasicUser: "x-access-token"},
+		},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "ghp_sandpit%s",
+		Phase:             1,
+	},
+	{
+		Name:              "google",
+		EnvVars:           []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
+		Hosts:             []string{"generativelanguage.googleapis.com"},
+		Inject:            []InjectRule{{Kind: InjectHeader, Header: "x-goog-api-key", QueryParam: "key"}},
+		OwnedHeaders:      []string{"x-goog-api-key"},
+		PlaceholderFormat: "AIzaSandpit%s",
+		Phase:             1,
+	},
+	{
+		Name:              "groq",
+		EnvVars:           []string{"GROQ_API_KEY"},
+		Hosts:             []string{"api.groq.com"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "gsk_sandpit%s",
+		Phase:             1,
+	},
+	{
+		Name:              "mistral",
+		EnvVars:           []string{"MISTRAL_API_KEY"},
+		Hosts:             []string{"api.mistral.ai"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "sk-sandpit-%s",
+		Phase:             1,
+	},
+	{
+		Name:              "openai",
+		EnvVars:           []string{"OPENAI_API_KEY"},
+		Hosts:             []string{"api.openai.com"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "sk-sandpit-%s",
+		Phase:             1,
+	},
+	{
+		Name:              "openrouter",
+		EnvVars:           []string{"OPENROUTER_API_KEY"},
+		Hosts:             []string{"openrouter.ai"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "sk-or-v1-sandpit%s",
+		Phase:             1,
+	},
+	{
+		Name:              "xai",
+		EnvVars:           []string{"XAI_API_KEY"},
+		Hosts:             []string{"api.x.ai"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "xai-sandpit%s",
+		Phase:             1,
+	},
+}
+
+// compiledService is a service with parsed host patterns.
+type compiledService struct {
+	svc   Service
+	hosts []hostPattern
+	rules [][]hostPattern // per rule; nil means all hosts of the service
+}
+
+var compiled = compileServices(builtin)
+
+func compileServices(list []Service) map[string]*compiledService {
+	out := make(map[string]*compiledService, len(list))
+	for _, s := range list {
+		cs := &compiledService{svc: s}
+		for _, h := range s.Hosts {
+			p, err := parseHostPattern(h)
+			if err != nil {
+				panic(fmt.Sprintf("credentials: built-in service %s: %v", s.Name, err))
+			}
+			cs.hosts = append(cs.hosts, p)
+		}
+		for _, r := range s.Inject {
+			var ps []hostPattern
+			for _, h := range r.Hosts {
+				p, err := parseHostPattern(h)
+				if err != nil {
+					panic(fmt.Sprintf("credentials: built-in service %s: %v", s.Name, err))
+				}
+				ps = append(ps, p)
+			}
+			cs.rules = append(cs.rules, ps)
+		}
+		out[s.Name] = cs
+	}
+	return out
+}
+
+// matchHost tells if the service binds host.
+func (cs *compiledService) matchHost(host string, port uint16) bool {
+	for _, p := range cs.hosts {
+		if p.match(host, port) {
+			return true
+		}
+	}
+	return false
+}
+
+// rule returns the first injection rule that matches host.
+func (cs *compiledService) rule(host string, port uint16) (InjectRule, bool) {
+	for i, r := range cs.svc.Inject {
+		ps := cs.rules[i]
+		if len(ps) == 0 {
+			return r, true
+		}
+		for _, p := range ps {
+			if p.match(host, port) {
+				return r, true
+			}
+		}
+	}
+	return InjectRule{}, false
+}
+
+func cloneService(s Service) Service {
+	s.EnvVars = slices.Clone(s.EnvVars)
+	s.Hosts = slices.Clone(s.Hosts)
+	s.OwnedHeaders = slices.Clone(s.OwnedHeaders)
+	s.Inject = slices.Clone(s.Inject)
+	for i := range s.Inject {
+		s.Inject[i].Hosts = slices.Clone(s.Inject[i].Hosts)
+	}
+	return s
+}
+
+func services() []Service {
+	out := make([]Service, len(builtin))
+	for i, s := range builtin {
+		out[i] = cloneService(s)
+	}
+	return out
+}
+
+func lookupService(name string) (Service, bool) {
+	cs, ok := compiled[name]
+	if !ok {
+		return Service{}, false
+	}
+	return cloneService(cs.svc), true
+}
+
+// placeholderAlphabet has 62 characters.
+const placeholderAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+
+// placeholderRandomLen is the number of random characters.
+const placeholderRandomLen = 32
+
+func randomString(n int) string {
+	out := make([]byte, 0, n)
+	var buf [64]byte
+	for len(out) < n {
+		_, _ = rand.Read(buf[:]) // crypto/rand.Read never fails.
+		for _, b := range buf {
+			// 248 is the largest multiple of 62 that fits in a byte, so
+			// that each character has the same chance.
+			if b >= 248 {
+				continue
+			}
+			out = append(out, placeholderAlphabet[b%62])
+			if len(out) == n {
+				break
+			}
+		}
+	}
+	return string(out)
+}
+
+func newPlaceholder(format string) string {
+	r := randomString(placeholderRandomLen)
+	if strings.Count(format, "%s") == 1 && strings.Count(format, "%") == 1 {
+		return strings.Replace(format, "%s", r, 1)
+	}
+	if strings.Count(format, "%s") == 1 {
+		return fmt.Sprintf(format, r)
+	}
+	// A format with no %s gets the random part at the end.
+	return format + r
+}
+
+// validSandboxScope tells if name can be the secret scope of a sandbox.
+func validSandboxScope(name string) bool {
+	return secrets.ValidName(name) && name != secrets.ScopeGlobal && name != secrets.ScopeSystem
+}
+
+func newSandbox(name string, svcs []string) (*Sandbox, error) {
+	if !validSandboxScope(name) {
+		return nil, fmt.Errorf("invalid sandbox name %q for credentials", name)
+	}
+	sb := &Sandbox{Name: name, Bindings: []Binding{}}
+	seen := make(map[string]bool, len(svcs))
+	for _, n := range svcs {
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		cs, ok := compiled[n]
+		if !ok {
+			return nil, fmt.Errorf("unknown credential service %q", n)
+		}
+		if cs.svc.Phase > 1 {
+			return nil, fmt.Errorf("credential service %s comes in phase %d of the Sandpit roadmap", n, cs.svc.Phase)
+		}
+		sb.Bindings = append(sb.Bindings, Binding{Service: n, Placeholder: newPlaceholder(cs.svc.PlaceholderFormat)})
+	}
+	return sb, nil
+}
+
+// lookupSecret reads the secret of a service: the sandbox scope first, then
+// the global scope. It trims white space, because a value from a file or
+// from "echo" often ends with a new line. A missing or empty value gives
+// secrets.ErrNotFound.
+func lookupSecret(store secrets.Store, sandbox, service string) ([]byte, error) {
+	if store == nil {
+		return nil, secrets.ErrNotFound
+	}
+	scopes := []string{secrets.ScopeGlobal}
+	if validSandboxScope(sandbox) {
+		scopes = []string{sandbox, secrets.ScopeGlobal}
+	}
+	for _, scope := range scopes {
+		v, err := store.Get(scope, service)
+		if errors.Is(err, secrets.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read the secret of service %s: %w", service, err)
+		}
+		v = bytes.TrimSpace(v)
+		if len(v) == 0 {
+			continue
+		}
+		return v, nil
+	}
+	return nil, secrets.ErrNotFound
+}
+
+// activeBindings returns the phase 1 bindings whose secret exists.
+func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
+	if s == nil {
+		return nil
+	}
+	var out []Binding
+	for _, b := range s.Bindings {
+		cs, ok := compiled[b.Service]
+		if !ok || cs.svc.Phase > 1 || b.Placeholder == "" {
+			continue
+		}
+		if _, err := lookupSecret(store, s.Name, b.Service); err != nil {
+			continue
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+func (s *Sandbox) env(store secrets.Store) map[string]string {
+	out := make(map[string]string)
+	for _, b := range s.activeBindings(store) {
+		for _, v := range compiled[b.Service].svc.EnvVars {
+			out[v] = b.Placeholder
+		}
+	}
+	return out
+}
+
+func (s *Sandbox) servicesWithSecret(store secrets.Store) []string {
+	var out []string
+	for _, b := range s.activeBindings(store) {
+		out = append(out, b.Service)
+	}
+	sort.Strings(out)
+	return slices.Compact(out)
+}
