@@ -13,10 +13,22 @@ Follow [SECURITY.md](SECURITY.md).
 
 ## Requirements
 
-- Linux on x86-64 or Arm64. Phase 1 supports only Linux hosts.
+- Linux on x86-64 or Arm64. The macOS backend (vz) needs a Mac to build
+  and to test it.
 - Go. The `go` and `toolchain` lines of `go.mod` give the version. With
   `GOTOOLCHAIN=auto` (the default), Go downloads the correct toolchain.
 - GNU make and Git.
+- A C compiler and the headers of the C library, because `sandpit-vmm` is a
+  cgo build. The race detector of `make test` also needs cgo. Install
+  `build-essential` on Debian and Ubuntu, or `gcc` and `glibc-devel` on
+  Fedora.
+- `readelf` (GNU binutils) for `make check-static` and `make check-glibc`.
+- For an Arm64 build on an x86-64 host: the C cross compiler
+  `aarch64-linux-gnu-gcc` (packages `gcc-aarch64-linux-gnu` and
+  `libc6-dev-arm64-cross` on Debian and Ubuntu).
+- For the guest artefacts of the microVM backends (libkrun, the guest
+  kernel and `mke2fs`): Rust, Clang and the kernel build tools. See
+  [packaging/guest/README.md](packaging/guest/README.md).
 - For the end-to-end tests: gVisor `runsc`, the `newuidmap` and `newgidmap`
   helpers (package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora),
   and subordinate IDs for your user in `/etc/subuid` and `/etc/subgid`. See
@@ -27,18 +39,33 @@ Follow [SECURITY.md](SECURITY.md).
 1. Clone the repository.
 2. Run `make build`.
 
-The command builds four static binaries into `bin/`:
+The command builds four binaries and the link `git-remote-sandpit` into
+`bin/`:
 
-| Binary | Job |
-| --- | --- |
-| `sandpit` | The command-line tool. |
-| `sandpitd` | The daemon. |
-| `sandpit-vmm` | The helper process of each sandbox. |
-| `sandpit-init` | The guest agent, PID 1 in each sandbox. It must be static. |
+| Binary | Job | Build |
+| --- | --- | --- |
+| `sandpit` | The command-line tool. Git runs it as `git-remote-sandpit`, the remote helper of clone mode. | Static (`CGO_ENABLED=0`). |
+| `sandpitd` | The daemon. | Static (`CGO_ENABLED=0`). |
+| `sandpit-vmm` | The helper process of each sandbox. It loads libkrun for the libkrun backend. | cgo (`CGO_ENABLED=1`). It may need only the C library. |
+| `sandpit-init` | The guest agent, PID 1 in each sandbox. | Static (`CGO_ENABLED=0`). It must be static. |
 
-The build uses `-trimpath` and `CGO_ENABLED=0`. It sets the version from the
-latest Git tag with `-ldflags -X` into `internal/version`. To set another
-version, run `make build VERSION=1.2.3`.
+The build uses `-trimpath`. It sets the version from the latest Git tag with
+`-ldflags -X` into `internal/version`. To set another version, run
+`make build VERSION=1.2.3`. At the end, `make check-static` makes sure that
+three binaries are static, and that `sandpit-vmm` needs only the C library.
+
+To build for Arm64 on an x86-64 host, give the cross compiler:
+
+```console
+$ make build GOARCH=arm64 CC=aarch64-linux-gnu-gcc
+```
+
+`sandpit-vmm` needs the glibc version of the build host, or a later version,
+at run time. `make check-glibc` shows the glibc version that
+`bin/sandpit-vmm` needs. It fails when this version is newer than
+`GLIBC_MAX`. The default is 2.34, the glibc of RHEL 9. The release builds
+`sandpit-vmm` in an Ubuntu 22.04 container, so that it runs on glibc 2.34
+and later.
 
 ## Test
 
@@ -56,6 +83,30 @@ The host can have few CPUs. To test one package, run Go directly:
 ```console
 $ go test ./internal/policy/...
 $ go test -run '^$' -fuzz '^FuzzParsePattern$' -fuzztime 30s ./internal/policy
+```
+
+### Unit tests with the real libkrun
+
+The unit tests of `internal/vmm` and `internal/vmm/krun` use a fake libkrun
+that they build with the C compiler. Some tests also use the real libraries
+when you give them. Build the libraries with the scripts in
+[packaging/guest](packaging/guest/README.md). These variables turn on the
+tests:
+
+| Variable | Use |
+| --- | --- |
+| `SANDPIT_TEST_LIBKRUN` | The path of a real `libkrun.so.1`. Set it together with `SANDPIT_TEST_LIBKRUNFW`. The tests load the libraries and configure a VM. On a host with no `/dev/kvm`, they also check that the helper stops with a clear error. |
+| `SANDPIT_TEST_LIBKRUNFW` | The path of a real `libkrunfw.so.5`, the guest kernel. Set it together with `SANDPIT_TEST_LIBKRUN`. |
+| `SANDPIT_TEST_KVM_SMOKE` | Set it to `1` to run `TestKVMSmoke`. The test boots the guest kernel in the libkrun helper with a test init. It needs `/dev/kvm` and the two variables above. The `kvm-smoke` job of `.github/workflows/guest.yml` runs it. |
+| `SANDPIT_TEST_KVM_SECCOMP_LOG` | Set it to `1` to run `TestKVMSmoke` with the seccomp log mode of the helper. The kernel then logs each system call that the filter would refuse, and the call does not fail. |
+| `SANDPIT_TEST_MKE2FS` | A static `mke2fs` for the stage 0 test of the guest agent (`internal/guest/agent`). The default is `/usr/lib/sandpit/guest/<arch>/mke2fs`, then the `mke2fs` of the host. |
+
+For example, with the artefacts of `packaging/guest` in `out/amd64`:
+
+```console
+$ export SANDPIT_TEST_LIBKRUN=$PWD/out/amd64/libkrun.so.1
+$ export SANDPIT_TEST_LIBKRUNFW=$PWD/out/amd64/libkrunfw.so.5
+$ SANDPIT_TEST_KVM_SMOKE=1 go test -count=1 -run '^TestKVMSmoke$' ./internal/vmm
 ```
 
 ### End-to-end tests
@@ -182,10 +233,20 @@ same tools and variables as the end-to-end tests.
    $ make bench BENCH_BACKEND=gvisor BENCH_COUNT=10
    ```
 
-`BENCH_BACKEND` selects the backend. It sets `SANDPIT_E2E_BACKEND`, and the
-default is `gvisor`. `BENCH_COUNT` is the number of runs of each benchmark.
-The default is 10. The results go to `bench/<backend>-<host>.txt`, where
-`<host>` is the name of the host. Git ignores the `bench` folder.
+These make variables change the benchmarks:
+
+| Variable | Use |
+| --- | --- |
+| `BENCH_BACKEND` | The backend. It sets `SANDPIT_E2E_BACKEND`. The default is `gvisor`. |
+| `BENCH_COUNT` | The number of runs of each benchmark. The default is 10. |
+| `BENCH_PATTERN` | The benchmarks to run, as a `go test -bench` pattern. The default is `.` (all benchmarks). |
+| `BENCH_FLAGS` | Other `go test` flags. The default is `-timeout 3h`. |
+| `BENCH_HOST` | The name of the host in the result file. The default is the short host name (`uname -n` up to the first dot). |
+
+The results go to `bench/<backend>-<host>.txt`. Git ignores the `bench`
+folder. The output goes to a `.part` file first. Only a run that passes and
+gives at least one benchmark result replaces the result file. A run in
+which all benchmarks skip, for example with no `runsc`, fails.
 
 To compare two result files, give both files to `benchstat` (from
 `golang.org/x/perf`).

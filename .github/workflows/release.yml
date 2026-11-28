@@ -1,9 +1,32 @@
-# Release of Sandpit. A tag v* starts GoReleaser. GoReleaser builds the
-# tarballs and the .deb and .rpm packages, writes checksums.txt and the
-# SBOMs, signs checksums.txt with cosign (keyless, Sigstore), and publishes
-# a GitHub release.
+# Release of Sandpit. A tag v* starts this workflow. It has three jobs:
+#
+#   1. guest: .github/workflows/guest.yml builds the guest artefacts of
+#      the microVM backends for amd64 and arm64, or gets them from its
+#      cache. It also boots the amd64 guest kernel in its KVM smoke test.
+#   2. darwin: the macOS tarball. This job is off. The maintainers publish
+#      no macOS files until the end-to-end tests of the vz backend
+#      (e2e-vz.yml) pass. Then they set the repository variable
+#      SANDPIT_RELEASE_DARWIN to "true". The job signs with the Developer
+#      ID only when the Apple signing secrets exist, and it notarises only
+#      when the Apple notary secrets also exist. Without them, it signs ad
+#      hoc.
+#   3. release: GoReleaser builds the tarballs and the .deb and .rpm
+#      packages with the guest artefacts, writes checksums.txt and the
+#      SBOMs, signs checksums.txt with cosign (keyless, Sigstore), and
+#      publishes a GitHub release. The release also has the GPL source
+#      archive of the guest artefacts (packaging/guest/build-source.sh),
+#      and the macOS tarball when the darwin job ran.
+#
+# The release job runs in an Ubuntu 22.04 container, pinned by digest.
+# sandpit-vmm is a cgo build, and it needs the glibc version of the build
+# host or later at run time. With glibc 2.35 of Ubuntu 22.04, the helper
+# needs only glibc 2.34: it runs on RHEL 9, Ubuntu 22.04, Debian 12 and
+# later. A GoReleaser hook ("make check-glibc") stops the release when
+# sandpit-vmm or libkrun needs a newer glibc. Change the tag and the digest
+# of the image together.
 #
 # The actions are pinned to full commit SHAs. Dependabot updates them.
+# GoReleaser is pinned to the version that checked .goreleaser.yaml.
 
 name: Release
 
@@ -15,19 +38,189 @@ permissions:
   contents: read
 
 jobs:
+  guest:
+    name: Guest artefacts
+    uses: ./.github/workflows/guest.yml
+    permissions:
+      contents: read
+
+  darwin:
+    name: macOS tarball
+    needs: guest
+    # Off until the vz end-to-end tests pass (see the top of this file).
+    if: vars.SANDPIT_RELEASE_DARWIN == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      # A step cannot use secrets in "if", so these variables tell the
+      # steps which secrets exist.
+      HAVE_DEVELOPER_ID: ${{ secrets.APPLE_DEVELOPER_ID_P12 != '' && secrets.APPLE_DEVELOPER_ID_PASSWORD != '' && secrets.APPLE_DEVELOPER_ID_NAME != '' }}
+      HAVE_NOTARY: ${{ secrets.APPLE_NOTARY_KEY != '' && secrets.APPLE_NOTARY_KEY_ID != '' && secrets.APPLE_NOTARY_ISSUER != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The vz backend boots the arm64 guest kernel (Image). The guest
+      # tools (mke2fs) and the guest agent are Linux arm64 programs.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-guest-linux-arm64
+          path: ${{ runner.temp }}/guest-download
+
+      - name: Build the macOS files
+        run: |
+          set -euo pipefail
+          test -f packaging/macos/vz.entitlements ||
+            { echo "::error::packaging/macos/vz.entitlements does not exist"; exit 1; }
+          version="${GITHUB_REF_NAME#v}"
+          commit="$(git rev-parse HEAD | cut -c1-12)"
+          name="sandpit_${version}_darwin_arm64"
+          out="$RUNNER_TEMP/$name"
+          echo "DARWIN_NAME=$name" >> "$GITHUB_ENV"
+          echo "DARWIN_OUT=$out" >> "$GITHUB_ENV"
+          ldflags="-s -w -buildid= -X github.com/itbm/sandpit/internal/version.Version=$version -X github.com/itbm/sandpit/internal/version.Commit=$commit"
+          mkdir -p "$out/lib/sandpit/guest/arm64" "$RUNNER_TEMP/guest"
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit ./cmd/sandpitd
+          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit-vmm
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit-init
+          ln -sf sandpit "$out/git-remote-sandpit"
+          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-arm64.tar.gz" -C "$RUNNER_TEMP/guest"
+          (cd "$RUNNER_TEMP/guest" && shasum -a 256 -c SHA256SUMS)
+          install -m 0644 "$RUNNER_TEMP/guest/Image" "$out/lib/sandpit/Image"
+          install -m 0755 "$RUNNER_TEMP/guest/mke2fs" "$out/lib/sandpit/guest/arm64/mke2fs"
+          cp LICENSE NOTICE README.md "$out/"
+
+      - name: Sign with the Developer ID
+        if: env.HAVE_DEVELOPER_ID == 'true'
+        env:
+          P12: ${{ secrets.APPLE_DEVELOPER_ID_P12 }}
+          P12_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_PASSWORD }}
+          IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_NAME }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/sandpit-signing.keychain-db"
+          kc_pass="$(openssl rand -hex 24)"
+          security create-keychain -p "$kc_pass" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$kc_pass" "$kc"
+          printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$kc" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$kc" > /dev/null
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          codesign --force --timestamp --options runtime --keychain "$kc" --sign "$IDENTITY" \
+            "$DARWIN_OUT/sandpit" "$DARWIN_OUT/sandpitd"
+          codesign --force --timestamp --options runtime --keychain "$kc" --sign "$IDENTITY" \
+            --entitlements packaging/macos/vz.entitlements "$DARWIN_OUT/sandpit-vmm"
+
+      - name: Sign ad hoc
+        if: env.HAVE_DEVELOPER_ID != 'true'
+        run: |
+          set -euo pipefail
+          echo "::warning::No Developer ID secrets: the macOS files get an ad hoc signature and no notarisation."
+          codesign --force --sign - "$DARWIN_OUT/sandpit" "$DARWIN_OUT/sandpitd"
+          codesign --force --sign - --entitlements packaging/macos/vz.entitlements "$DARWIN_OUT/sandpit-vmm"
+
+      - name: Check the signatures and the entitlement
+        run: |
+          set -euo pipefail
+          codesign --verify --strict --verbose=2 "$DARWIN_OUT/sandpit" "$DARWIN_OUT/sandpitd" "$DARWIN_OUT/sandpit-vmm"
+          # Keep the output in a variable. With pipefail, "grep -q" in a pipe
+          # can stop codesign with SIGPIPE, and the check then fails.
+          entitlements="$(codesign -d --entitlements - "$DARWIN_OUT/sandpit-vmm" 2>/dev/null)"
+          grep -q com.apple.security.virtualization <<< "$entitlements" ||
+            { echo "::error::sandpit-vmm does not have the virtualisation entitlement"; exit 1; }
+
+      # The notary service checks the Mach-O programs only. A command line
+      # program cannot have a stapled ticket, so macOS gets the ticket from
+      # Apple when the program starts for the first time.
+      - name: Notarise
+        if: env.HAVE_DEVELOPER_ID == 'true' && env.HAVE_NOTARY == 'true'
+        env:
+          NOTARY_KEY: ${{ secrets.APPLE_NOTARY_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.APPLE_NOTARY_ISSUER }}
+        run: |
+          set -euo pipefail
+          key="$RUNNER_TEMP/notary-key.p8"
+          printf '%s' "$NOTARY_KEY" | base64 --decode > "$key"
+          zipdir="$RUNNER_TEMP/notarise/$DARWIN_NAME"
+          mkdir -p "$zipdir"
+          cp "$DARWIN_OUT/sandpit" "$DARWIN_OUT/sandpitd" "$DARWIN_OUT/sandpit-vmm" "$zipdir/"
+          ditto -c -k --keepParent "$zipdir" "$RUNNER_TEMP/notarise.zip"
+          status=0
+          xcrun notarytool submit "$RUNNER_TEMP/notarise.zip" \
+            --key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER" \
+            --wait --timeout 30m --output-format json > "$RUNNER_TEMP/notary.json" || status=$?
+          rm -f "$key"
+          # Show only the submission ID and the status, not the full
+          # answer of the notary service. "xcrun notarytool log ID" shows
+          # the details.
+          result="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("status", ""))' "$RUNNER_TEMP/notary.json" || true)"
+          submission="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("id", ""))' "$RUNNER_TEMP/notary.json" || true)"
+          echo "Notary submission ${submission:-unknown}: ${result:-no status}"
+          if [ "$status" != 0 ] || [ "$result" != Accepted ]; then
+            echo "::error::The notarisation failed: ${result:-no status}"
+            exit 1
+          fi
+
+      - name: Make the tarball
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/darwin"
+          tar -C "$RUNNER_TEMP" --uid 0 --gid 0 --uname root --gname wheel \
+            -czf "$RUNNER_TEMP/darwin/$DARWIN_NAME.tar.gz" "$DARWIN_NAME"
+          ls -l "$RUNNER_TEMP/darwin"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-darwin-arm64
+          path: ${{ runner.temp }}/darwin/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: GoReleaser
+    needs: [guest, darwin]
+    # Run when the guest artefacts are ready, and the darwin job passed or
+    # did not run.
+    if: ${{ !cancelled() && needs.guest.result == 'success' && (needs.darwin.result == 'success' || needs.darwin.result == 'skipped') }}
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: ubuntu:jammy-20261114.1@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
     permissions:
       # Create the GitHub release and upload the files.
       contents: write
       # Get the OIDC token for the keyless cosign signature.
       id-token: write
     steps:
+      # The image has no Git, and actions/checkout needs Git for a clone
+      # with the tags. gcc and the arm64 cross compiler build sandpit-vmm
+      # against glibc 2.35. apt installs the C library of the target
+      # (libc6-dev-arm64-cross) only as a recommended package, so the step
+      # names it. The GoReleaser hooks use make and readelf (binutils).
+      # scripts/fetch-runsc.sh uses zstd.
+      - name: Install the build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            binutils ca-certificates curl gcc gcc-aarch64-linux-gnu git gzip libc6-dev \
+            libc6-dev-arm64-cross make tar xz-utils zstd
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The container runs as root, but the runner user owns the checkout.
+      # Git refuses a repository of another user without this setting.
+      - name: Trust the checkout
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -37,17 +230,52 @@ jobs:
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.2
-      - name: Install zstd and the C cross compiler for arm64
-        # sandpit-vmm is a cgo build (see .goreleaser.yaml). apt installs
-        # the C library of the target (libc6-dev-arm64-cross) only as a
-        # recommended package, so the step names it.
+
+      # The downloads go to the home folder, not to the checkout: GoReleaser
+      # refuses a checkout with files that Git does not know.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sandpit-guest-linux-*
+          path: ~/sandpit-guest-download
+      - name: Unpack the guest artefacts
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zstd gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+          set -eu
+          guest="$RUNNER_TEMP/guest"
+          echo "SANDPIT_GUEST_DIR=$guest" >> "$GITHUB_ENV"
+          for arch in amd64 arm64; do
+            mkdir -p "$guest/$arch"
+            tar -xzf "$HOME/sandpit-guest-download/sandpit-guest-linux-$arch/sandpit-guest-linux-$arch.tar.gz" \
+              -C "$guest/$arch" --no-same-owner
+            (cd "$guest/$arch" && sha256sum -c SHA256SUMS)
+          done
+
+      # The source of the guest kernel, libkrunfw and mke2fs, with the
+      # final kernel configurations. The GPL asks for it with the binaries.
+      - name: Make the GPL source archive
+        run: |
+          set -eu
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" packaging/guest/build-source.sh \
+            -d "$RUNNER_TEMP/guest-source-download" \
+            -c "amd64=$SANDPIT_GUEST_DIR/amd64/kernel.config" \
+            -c "arm64=$SANDPIT_GUEST_DIR/arm64/kernel.config" \
+            "$SANDPIT_GUEST_DIR/sandpit-guest-src.tar"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.darwin.result == 'success'
+        with:
+          name: sandpit-darwin-arm64
+          path: ~/sandpit-darwin-download
+      - name: Add the macOS tarball
+        if: needs.darwin.result == 'success'
+        run: |
+          set -eu
+          mkdir -p "$SANDPIT_GUEST_DIR/darwin"
+          cp "$HOME"/sandpit-darwin-download/sandpit_*_darwin_arm64.tar.gz "$SANDPIT_GUEST_DIR/darwin/"
+
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: v2.20.3
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

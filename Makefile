@@ -7,10 +7,11 @@
 #   make fuzz        run each fuzz target for FUZZTIME
 #   make e2e         run the end-to-end tests (needs runsc)
 #   make bench       run the end-to-end benchmarks into bench/
+#   make check-glibc check the newest glibc version that sandpit-vmm needs
 #   make generate    generate pkg/api from api/openapi.yaml
 #   make docs        write docs/cli.md from the CLI code
 #   make lint        check gofmt and go vet
-#   make install     install the binaries (PREFIX, DESTDIR)
+#   make install     install the binaries (PREFIX, DESTDIR, GUEST_DIR)
 #   make clean       remove the build output
 
 SHELL := /bin/sh
@@ -68,6 +69,38 @@ LIBDIR ?= /usr/lib/sandpit
 SYSTEMD_USER_DIR ?= $(PREFIX)/lib/systemd/user
 DESTDIR ?=
 
+# The guest artefacts of the microVM backends: libkrun.so.1, libkrunfw.so.5
+# (the guest kernel) and the static mke2fs of the guest tools.
+# packaging/guest/README.md tells how to build them. GUEST_DIR is a folder
+# with one subfolder for each architecture, for example out/amd64. When
+# GUEST_DIR is set, make install also installs the files of GUEST_ARCH:
+# the libraries in LIBDIR, and mke2fs in LIBDIR/guest/<arch>. The libkrun
+# backend looks for these files in /usr/lib/sandpit, so keep the default
+# LIBDIR. make guest-tree copies the files of each release architecture
+# into bin/guest for the release (.goreleaser.yaml). GUEST_ARCH is
+# GOARCH, else the GOARCH of go. When go is not in PATH, for example in
+# "sudo make install", GUEST_ARCH is the architecture of the host.
+GUEST_DIR ?=
+GUEST_ARCH ?= $(or $(GOARCH),$(shell $(GO) env GOARCH 2>/dev/null || uname -m | sed -e 's/^x86_64$$/amd64/' -e 's/^aarch64$$/arm64/'))
+GUEST_LIBS := libkrun.so.1 libkrunfw.so.5
+GUEST_TOOLS := mke2fs
+RELEASE_ARCHES := amd64 arm64
+
+# The newest glibc symbol version that the released sandpit-vmm and
+# libkrun files may need (make check-glibc). glibc 2.34 is the C library of
+# RHEL 9. Ubuntu 22.04 has 2.35 and Debian 12 has 2.36. The value "off"
+# turns the check off, for example for a local snapshot release on a new
+# distribution. GLIBC_CHECK_FILES are the files that the check reads.
+GLIBC_MAX ?= 2.34
+GLIBC_CHECK_FILES ?= $(BIN_DIR)/$(VMM_BIN)
+
+# install_file installs the file $(2) as $(3) with the mode $(1). It writes
+# a temporary file in the folder of $(3), then renames it to $(3). A
+# running sandbox maps sandpit-init and the libkrun libraries into memory.
+# A write into the old file would stop such a sandbox with SIGBUS. A
+# rename keeps the old file for the running sandbox.
+install_file = install -m $(1) $(2) $(dir $(3)).$(notdir $(3)).new && mv -f $(dir $(3)).$(notdir $(3)).new $(3)
+
 FUZZTIME ?= 10s
 E2E_FLAGS ?= -v -count=1 -timeout 30m
 
@@ -84,8 +117,8 @@ BENCH_DIR := bench
 BENCH_HOST ?= $(shell uname -n 2>/dev/null | cut -d. -f1)
 BENCH_OUT = $(BENCH_DIR)/$(BENCH_BACKEND)-$(or $(BENCH_HOST),host).txt
 
-.PHONY: all build check-static test test-short fuzz e2e bench generate docs lint \
-	fmt vet install uninstall completions clean help
+.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
+	generate docs lint fmt vet install uninstall completions clean help
 
 all: lint build test
 
@@ -130,6 +163,49 @@ check-static:
 	/*/ld-linux-*.so.* | /*/ld-musl-*.so.1) ;; \
 	*) echo "error: $(BIN_DIR)/$(VMM_BIN) asks for the dynamic loader '$$interp'; it may use only the loader of the C library" >&2; exit 1;; \
 	esac
+
+## check-glibc: make sure that GLIBC_CHECK_FILES need no glibc version newer than GLIBC_MAX.
+# readelf lists the symbol versions that a file needs. GLIBC_ABI_DT_RELR
+# (packed relocations) needs glibc 2.36. The release runs this check on
+# each sandpit-vmm build and on the libkrun files (.goreleaser.yaml).
+check-glibc:
+	@if [ "$(GLIBC_MAX)" = off ]; then \
+		echo "warning: GLIBC_MAX=off, so check-glibc did not check $(GLIBC_CHECK_FILES)" >&2; exit 0; fi; \
+	command -v readelf >/dev/null 2>&1 || { echo "error: check-glibc needs readelf (GNU binutils)" >&2; exit 1; }; \
+	for f in $(GLIBC_CHECK_FILES); do \
+		vers="$$(readelf -VW "$$f")" || { echo "error: readelf cannot read $$f" >&2; exit 1; }; \
+		need="$$(printf '%s\n' "$$vers" | sed -n -e 's/.*Name: GLIBC_\([0-9][0-9.]*\).*/\1/p' \
+			-e 's/.*Name: GLIBC_ABI_DT_RELR.*/2.36/p' | sort -V | tail -n 1)"; \
+		if [ -z "$$need" ]; then echo "$$f: needs no versioned glibc symbol"; continue; fi; \
+		newest="$$(printf '%s\n%s\n' "$$need" "$(GLIBC_MAX)" | sort -V | tail -n 1)"; \
+		if [ "$$newest" != "$(GLIBC_MAX)" ]; then \
+			echo "error: $$f needs glibc $$need; the limit is $(GLIBC_MAX) (GLIBC_MAX)" >&2; exit 1; fi; \
+		echo "$$f: needs glibc $$need or later; the limit is $(GLIBC_MAX)"; \
+	done
+
+## guest-tree: copy the guest artefacts of GUEST_DIR into bin/guest/<arch>/lib/sandpit for the release.
+# GUEST_DIR must have the files of each architecture in RELEASE_ARCHES. A
+# SHA256SUMS file in an architecture folder must agree with the files. The
+# target first removes the old files of bin/guest/<arch>. It also runs
+# check-glibc on the libraries.
+guest-tree:
+	@[ -n "$(GUEST_DIR)" ] || { echo "error: set GUEST_DIR to the folder of the guest artefacts" >&2; exit 1; }
+	@for a in $(RELEASE_ARCHES); do \
+		src="$(GUEST_DIR)/$$a"; \
+		for f in $(GUEST_LIBS) $(GUEST_TOOLS); do \
+			[ -s "$$src/$$f" ] || { echo "error: $$src/$$f does not exist or is empty; see packaging/guest/README.md" >&2; exit 1; }; \
+		done; \
+		if [ -f "$$src/SHA256SUMS" ]; then \
+			(cd "$$src" && sha256sum --quiet -c SHA256SUMS) || \
+				{ echo "error: the files in $$src do not agree with $$src/SHA256SUMS" >&2; exit 1; }; \
+		fi; \
+		dst="$(BIN_DIR)/guest/$$a/lib/sandpit"; \
+		rm -rf "$(BIN_DIR)/guest/$$a" && install -d "$$dst/guest/$$a" || exit 1; \
+		for f in $(GUEST_LIBS); do install -m 0644 "$$src/$$f" "$$dst/$$f" || exit 1; done; \
+		for f in $(GUEST_TOOLS); do install -m 0755 "$$src/$$f" "$$dst/guest/$$a/$$f" || exit 1; done; \
+	done
+	@$(MAKE) --no-print-directory check-glibc \
+		GLIBC_CHECK_FILES="$(foreach a,$(RELEASE_ARCHES),$(addprefix $(BIN_DIR)/guest/$(a)/lib/sandpit/,$(GUEST_LIBS)))"
 
 ## test: run all unit tests with the race detector.
 # The race detector needs cgo.
@@ -193,15 +269,28 @@ vet:
 completions:
 	sh scripts/completions.sh $(BIN_DIR)/completions
 
-## install: install the binaries, the git-remote-sandpit link and the systemd user unit.
+## install: install the binaries, the git-remote-sandpit link, the systemd user unit and the guest artefacts of GUEST_DIR.
+# Each file in LIBDIR replaces the old file by rename (see install_file).
 install:
 	@for b in $(BINS); do \
 		[ -x $(BIN_DIR)/$$b ] || { echo "error: $(BIN_DIR)/$$b is missing; run 'make build' first" >&2; exit 1; }; \
 	done
+	@if [ -n "$(GUEST_DIR)" ]; then \
+		for f in $(GUEST_LIBS) $(GUEST_TOOLS); do \
+			[ -s "$(GUEST_DIR)/$(GUEST_ARCH)/$$f" ] || \
+				{ echo "error: $(GUEST_DIR)/$(GUEST_ARCH)/$$f does not exist or is empty" >&2; exit 1; }; \
+		done; \
+	fi
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(SYSTEMD_USER_DIR)
 	install -m 0755 $(BIN_DIR)/sandpit $(BIN_DIR)/sandpitd $(DESTDIR)$(BINDIR)/
 	ln -sf sandpit $(DESTDIR)$(BINDIR)/$(GIT_REMOTE_LINK)
-	install -m 0755 $(BIN_DIR)/sandpit-vmm $(BIN_DIR)/sandpit-init $(DESTDIR)$(LIBDIR)/
+	$(call install_file,0755,$(BIN_DIR)/sandpit-vmm,$(DESTDIR)$(LIBDIR)/sandpit-vmm)
+	$(call install_file,0755,$(BIN_DIR)/sandpit-init,$(DESTDIR)$(LIBDIR)/sandpit-init)
+ifneq ($(strip $(GUEST_DIR)),)
+	install -d $(DESTDIR)$(LIBDIR)/guest/$(GUEST_ARCH)
+	$(foreach f,$(GUEST_LIBS),$(call install_file,0644,$(GUEST_DIR)/$(GUEST_ARCH)/$(f),$(DESTDIR)$(LIBDIR)/$(f)) && ) true
+	$(foreach f,$(GUEST_TOOLS),$(call install_file,0755,$(GUEST_DIR)/$(GUEST_ARCH)/$(f),$(DESTDIR)$(LIBDIR)/guest/$(GUEST_ARCH)/$(f)) && ) true
+endif
 	sed 's|/usr/bin/sandpitd|$(BINDIR)/sandpitd|' packaging/systemd/sandpitd.service \
 		> $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
 	chmod 0644 $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
@@ -211,7 +300,11 @@ install:
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/sandpit $(DESTDIR)$(BINDIR)/sandpitd $(DESTDIR)$(BINDIR)/$(GIT_REMOTE_LINK)
 	rm -f $(DESTDIR)$(LIBDIR)/sandpit-vmm $(DESTDIR)$(LIBDIR)/sandpit-init
+	rm -f $(addprefix $(DESTDIR)$(LIBDIR)/,$(GUEST_LIBS))
+	rm -f $(foreach a,$(RELEASE_ARCHES),$(addprefix $(DESTDIR)$(LIBDIR)/guest/$(a)/,$(GUEST_TOOLS)))
 	rm -f $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
+	@for a in $(RELEASE_ARCHES); do rmdir "$(DESTDIR)$(LIBDIR)/guest/$$a" 2>/dev/null || :; done
+	-rmdir $(DESTDIR)$(LIBDIR)/guest 2>/dev/null
 	-rmdir $(DESTDIR)$(LIBDIR) 2>/dev/null
 
 ## clean: remove the build output.

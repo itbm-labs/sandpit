@@ -23,9 +23,31 @@ On Ubuntu 23.10 and later, AppArmor restricts unprivileged user namespaces.
 Sandpit needs an AppArmor profile there. The packages install it. See
 [AppArmor on Ubuntu](#apparmor-on-ubuntu).
 
+## Supported distributions
+
+The release files are for Linux on x86-64 and Arm64 with glibc 2.34 or
+later. These distributions have a glibc that is new enough:
+
+| Distribution | Versions | File |
+| --- | --- | --- |
+| Debian | 12 (bookworm) and later | `.deb` package or tarball |
+| Ubuntu | 22.04 and later | `.deb` package or tarball |
+| RHEL, AlmaLinux, Rocky Linux | 9 and later | `.rpm` package or tarball |
+| Fedora | The supported versions | `.rpm` package or tarball |
+
+The release does not run on distributions with an older glibc, for
+example Debian 11, Ubuntu 20.04 or RHEL 8. It also does not run on
+distributions with the musl C library, for example Alpine Linux. On these
+hosts, build Sandpit from source. See [Install from source](#install-from-source).
+
+## macOS
+
+The releases have no files for macOS yet. They come when the end-to-end
+tests of the vz backend pass on a Mac.
+
 ## Install from a package
 
-Phase 1 has no apt or dnf repository. The packages are files on the
+Sandpit has no apt or dnf repository yet. The packages are files on the
 GitHub releases page, and you install each new version yourself. The
 packages have no package signature: verify the signed `checksums.txt`
 before you install a package. The signed apt and dnf repositories come in
@@ -60,17 +82,26 @@ The package installs these files:
 | `/usr/lib/sandpit/sandpit-vmm` | The helper process of each sandbox. |
 | `/usr/lib/sandpit/sandpit-init` | The guest agent. It is PID 1 in each sandbox. |
 | `/usr/lib/sandpit/runsc` and `/usr/lib/sandpit/gvisor-bin/` | gVisor `runsc` and its helper binaries. |
+| `/usr/lib/sandpit/libkrun.so.1` | libkrun, the virtual machine monitor of the libkrun backend. |
+| `/usr/lib/sandpit/libkrunfw.so.5` | The guest kernel of the microVM backends, in a library for libkrun. |
+| `/usr/lib/sandpit/guest/<arch>/mke2fs` | A static `mke2fs` for the guest. The microVM guest uses it to make the file system of its disk. `<arch>` is `amd64` or `arm64`. |
 | `/usr/lib/systemd/user/sandpitd.service` | The systemd user unit. |
 | `/usr/share/sandpit/apparmor/sandpit` | The AppArmor profiles. The package copies them to `/etc/apparmor.d/sandpit` when the host has AppArmor 4.0 or later. |
 | `/usr/share/doc/sandpit/` | This documentation and the licence. |
 
 The package also installs shell completion for Bash, Zsh and fish.
 
+The `.deb` package needs `libc6` 2.34 or later and `libgcc-s1`. The `.rpm`
+package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
+`libgcc_s.so.1`.
+
 ## Install from the tarball
 
 The tarball has the four binaries in one folder. The daemon finds
-`sandpit-vmm` and `sandpit-init` next to its own binary. The tarball does
-not contain `runsc`.
+`sandpit-vmm` and `sandpit-init` next to its own binary. The files of the
+libkrun backend are in the `lib/sandpit` folder of the tarball. The
+libkrun backend looks for them in `/usr/lib/sandpit`. The tarball does not
+contain `runsc`.
 
 1. Download `sandpit_0.1.0_linux_amd64.tar.gz` (or `_arm64`) and verify it.
    See [Verify a release](#verify-a-release).
@@ -87,7 +118,25 @@ not contain `runsc`.
    ```
 
 4. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
-5. Install the systemd user unit. Change the path of `ExecStart` to the path
+5. Optional: for the libkrun backend, install the two libraries in
+   `/usr/lib/sandpit`:
+
+   ```console
+   $ sudo install -D -m 0644 sandpit_0.1.0_linux_amd64/lib/sandpit/libkrun.so.1 \
+       /usr/lib/sandpit/libkrun.so.1
+   $ sudo install -D -m 0644 sandpit_0.1.0_linux_amd64/lib/sandpit/libkrunfw.so.5 \
+       /usr/lib/sandpit/libkrunfw.so.5
+   ```
+
+6. Optional: for the libkrun backend, install `mke2fs`. On Arm64, use
+   `arm64` in place of `amd64`:
+
+   ```console
+   $ sudo install -D -m 0755 sandpit_0.1.0_linux_amd64/lib/sandpit/guest/amd64/mke2fs \
+       /usr/lib/sandpit/guest/amd64/mke2fs
+   ```
+
+7. Install the systemd user unit. Change the path of `ExecStart` to the path
    of `sandpitd`:
 
    ```console
@@ -97,11 +146,19 @@ not contain `runsc`.
        > ~/.config/systemd/user/sandpitd.service
    ```
 
-6. Start the daemon. See [Start the daemon](#start-the-daemon).
+8. Start the daemon. See [Start the daemon](#start-the-daemon).
+
+Use `install` and not `cp` for the files of a new version. `install`
+replaces each file with a new file. `cp` writes into the old file. A
+running sandbox uses `sandpit-init` and the libkrun files, so it can stop
+when `cp` changes them.
 
 ## Install from source
 
-1. Install Go (the version in `go.mod`), GNU make and Git.
+1. Install Go (the version in `go.mod`), GNU make, Git and a C compiler
+   with the glibc headers. `sandpit-vmm` uses cgo. On Debian and Ubuntu,
+   install `build-essential`. On Fedora and RHEL, install `gcc` and
+   `glibc-devel`.
 2. Get the source code:
 
    ```console
@@ -125,8 +182,26 @@ not contain `runsc`.
    `sandpit-vmm` and `sandpit-init` in `/usr/lib/sandpit`, and the user unit
    in `/usr/local/lib/systemd/user`.
 
-5. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
-6. Start the daemon. See [Start the daemon](#start-the-daemon).
+5. Optional: for the libkrun backend, build the guest artefacts. See
+   [packaging/guest/README.md](../packaging/guest/README.md). Then install
+   them with the binaries. `GUEST_DIR` is the output folder of the build
+   scripts. It has one subfolder for each architecture, for example
+   `out/amd64`:
+
+   ```console
+   $ sudo make install GUEST_DIR=out
+   ```
+
+   This command also installs `libkrun.so.1` and `libkrunfw.so.5` in
+   `/usr/lib/sandpit`, and `mke2fs` in `/usr/lib/sandpit/guest/<arch>`.
+   Keep the default `LIBDIR`. The libkrun backend looks for these files
+   only in `/usr/lib/sandpit`.
+
+6. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
+7. Start the daemon. See [Start the daemon](#start-the-daemon).
+
+`make install` replaces each file in `LIBDIR` by rename. A running sandbox
+keeps the old file.
 
 To install in your home folder with no `sudo`, put all binaries in one
 folder:
@@ -329,10 +404,16 @@ the signature. You need [cosign](https://docs.sigstore.dev/cosign/system_config/
 Each release also has an SBOM (`.sbom.json`, SPDX format) for each archive
 and package.
 
+Each release also has `sandpit-guest-src_<version>.tar`. It has the
+complete source code of the Linux kernel, libkrunfw and e2fsprogs, the
+kernel configuration of each architecture and the build scripts. The
+files of the guest are under the GNU GPL and LGPL. See the `NOTICE` file
+and the `README` file in the archive.
+
 ## Update Sandpit
 
-Phase 1 has no package repository, so `apt upgrade` and `dnf upgrade` do
-not find new versions. Watch the
+Sandpit has no package repository yet, so `apt upgrade` and `dnf upgrade`
+do not find new versions. Watch the
 [releases page](https://github.com/itbm/sandpit/releases). Only the latest
 release gets security fixes.
 
@@ -344,8 +425,13 @@ release gets security fixes.
    $ systemctl --user restart sandpitd
    ```
 
-The sandboxes keep running during the update. A sandbox that you start
-after the update uses the new helper and guest agent.
+The sandboxes keep running during the update. The package manager
+replaces each file by rename, so a running sandbox keeps the old files. A
+sandbox that you start after the update uses the new helper, guest agent
+and libkrun files.
+
+For a tarball install, install the new files with `install`, as in
+[Install from the tarball](#install-from-the-tarball). Do not use `cp`.
 
 ## Remove Sandpit
 
