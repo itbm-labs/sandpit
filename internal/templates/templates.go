@@ -114,7 +114,9 @@ func NormaliseRef(ref string) (string, error) { return normaliseSource(ref) }
 // A registry pull uses the host Docker credential helpers. A path must be
 // absolute. In an OCI layout, the tag selects the index entry with that
 // org.opencontainers.image.ref.name annotation; with no tag, the layout
-// must have one entry. The store checks the size and the digest of each
+// must have one entry. A Docker archive must hold one image; when the
+// image has RepoTags, the store records the tags as the references, not the
+// archive path. The store checks the size and the digest of each
 // blob, unpacks into a temporary folder and renames it when it is complete.
 // Concurrent pulls of one reference share one pull; the pull stops when the
 // contexts of all callers end. When the reference pointed to another

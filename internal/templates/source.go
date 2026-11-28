@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -41,6 +42,39 @@ type source struct {
 	digest string
 	path   string
 	tag    string
+	// tags are the normalised RepoTags of a Docker archive. When an archive
+	// has tags, the store records them and not the archive path, because
+	// the archive is often a temporary file (sandpit template build).
+	tags []string
+}
+
+// names returns the references that the store records for the source.
+func (src source) names() []string {
+	if len(src.tags) > 0 {
+		return src.tags
+	}
+	return []string{src.norm}
+}
+
+// archiveTags reads the RepoTags of the image in a Docker archive and
+// normalises them. It ignores tags that do not parse.
+func archiveTags(p string) []string {
+	m, err := tarball.LoadManifest(func() (io.ReadCloser, error) { return os.Open(p) })
+	if err != nil || len(m) != 1 {
+		return nil
+	}
+	var out []string
+	for _, t := range m[0].RepoTags {
+		ref, err := name.ParseReference(t)
+		if err != nil {
+			continue
+		}
+		n := normaliseRef(ref)
+		if indexOf(out, n) < 0 {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // platform is the platform that Pull selects.

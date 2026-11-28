@@ -345,8 +345,20 @@ func TestPullDockerArchive(t *testing.T) {
 	if got := readFile(t, filepath.Join(tmpl.RootfsDir, "hello")); got != "world" {
 		t.Errorf("hello = %q", got)
 	}
-	if tmpl.Ref != "docker-archive:"+p {
-		t.Errorf("ref = %q", tmpl.Ref)
+	// The store records the RepoTags of the archive, not its path, so that
+	// "sandpit template build -t TAG" can use a temporary archive.
+	if tmpl.Ref != "example.com/test:1" {
+		t.Errorf("ref = %q, want the archive tag", tmpl.Ref)
+	}
+	got, err := s.Get("example.com/test:1")
+	if err != nil || got.Digest != tmpl.Digest {
+		t.Errorf("Get by tag = %v, %v", got, err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get("example.com/test:1"); err != nil {
+		t.Errorf("Get after the archive is gone: %v", err)
 	}
 }
 

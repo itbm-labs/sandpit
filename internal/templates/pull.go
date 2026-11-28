@@ -145,6 +145,9 @@ func (s *store) doPull(ctx context.Context, src source, emit func(string)) (*Tem
 		return nil, fmt.Errorf("pull %s: the manifest has digest %s", src.norm, h)
 	}
 	emit("resolved " + src.norm + " to " + h.String())
+	if src.kind == kindArchive {
+		src.tags = archiveTags(src.path)
+	}
 
 	unlock, err := s.lockDigest(ctx, h.String())
 	if err != nil {
@@ -194,7 +197,10 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	digest := h.String()
 	s.mu.Lock()
 	if r := s.recs[digest]; r != nil && isDir(r.RootfsDir) {
-		dangling := s.addRefLocked(r, src.norm)
+		var dangling []string
+		for _, n := range src.names() {
+			dangling = append(dangling, s.addRefLocked(r, n)...)
+		}
 		r.PulledAt = time.Now().UTC()
 		err := s.saveLocked()
 		t := r.clone()
@@ -290,7 +296,10 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	}
 	s.mu.Lock()
 	s.recs[digest] = r
-	dangling := s.addRefLocked(r, src.norm)
+	var dangling []string
+	for _, n := range src.names() {
+		dangling = append(dangling, s.addRefLocked(r, n)...)
+	}
 	err = s.saveLocked()
 	t := r.clone()
 	s.mu.Unlock()
