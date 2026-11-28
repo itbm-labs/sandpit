@@ -539,34 +539,99 @@ Options:
 
 ### sandpit port
 
-Publish sandbox ports on the host (phase 2).
+Publish sandbox ports on the host.
 
 ```text
 sandpit port
 ```
 
+Port publishes TCP ports of a sandbox on the host. A program on the host
+connects to the host port. The daemon forwards the connection to the guest
+port on the loopback address of the guest.
+
+A published port listens on 127.0.0.1, unless you give another host address.
+The daemon keeps the published ports of a sandbox. When the sandbox stops,
+the daemon closes the host ports. When the sandbox starts, the daemon opens
+them again.
+
 ### sandpit port ls
 
-List the published ports (phase 2).
+List the published ports.
 
 ```text
-sandpit port ls NAME
+sandpit port ls [NAME]
+```
+
+Aliases: `list`.
+
+Ls shows the published ports of the sandbox NAME. With no NAME, ls shows the
+published ports of all sandboxes.
+
+The state is listening when the host port is open, and stopped when the
+sandbox does not run. The state is failed when the daemon cannot open the
+host port. The error column then tells why. Use -q to show only the host
+addresses.
+
+Examples:
+
+```console
+$ sandpit port ls claude-my-app
+$ sandpit port ls --format json
 ```
 
 ### sandpit port publish
 
-Publish a guest port on the host (phase 2).
+Publish guest ports on the host.
 
 ```text
-sandpit port publish NAME HOST_PORT:GUEST_PORT
+sandpit port publish NAME [HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]...
+```
+
+Publish forwards a host port to a guest port of the sandbox NAME. The default
+HOST_IP is 127.0.0.1, so only programs on this host can connect. Put an IPv6
+address in brackets, for example [::1]:8080:3000. HOST_IP must be an IP
+address. A host name such as localhost is not correct.
+
+An address that is not a loopback address, for example 0.0.0.0, lets other
+computers connect to the port. Publish then shows a warning.
+
+When the sandbox runs, the daemon opens the host port at once. When the
+sandbox is stopped, the daemon opens the host port at the next start. A host
+port belongs to one sandbox only. Sandpit publishes TCP ports only.
+
+Publish shows each port as HOST_IP:HOST_PORT -> GUEST_PORT/tcp. Use -q to
+show only the host addresses.
+
+Examples:
+
+```console
+$ sandpit port publish claude-my-app 8080:3000
+$ sandpit port publish claude-my-app 5173:5173 [::1]:5173:5173
+$ sandpit port publish claude-my-app 0.0.0.0:8080:3000
 ```
 
 ### sandpit port rm
 
-Remove a published port (phase 2).
+Remove published ports.
 
 ```text
-sandpit port rm NAME HOST_PORT
+sandpit port rm NAME [HOST_IP:]HOST_PORT...
+```
+
+Aliases: `remove`.
+
+Rm removes published ports of the sandbox NAME. The daemon closes the host
+ports and their open connections. With only HOST_PORT, rm removes the port
+on all host addresses. Give HOST_IP to remove the port on one host address,
+for example 127.0.0.1:8080 or [::1]:8080.
+
+Rm shows each port that it removed. Use -q to show only the host addresses.
+
+Examples:
+
+```console
+$ sandpit port rm claude-my-app 8080
+$ sandpit port rm claude-my-app [::1]:5173
 ```
 
 ## Credentials

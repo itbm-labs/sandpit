@@ -276,9 +276,6 @@ func TestPhaseErrors(t *testing.T) {
 	}{
 		{[]string{"run", "claude", "--mode", "clone"}, "Clone mode comes in phase 2 of the Sandpit roadmap."},
 		{[]string{"create", "claude", "--mode", "review"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		{[]string{"port", "publish", "box", "8080:3000"}, "Port publishing comes in phase 2 of the Sandpit roadmap."},
-		{[]string{"port", "ls", "box"}, "Port publishing comes in phase 2"},
-		{[]string{"port", "rm", "box", "8080"}, "Port publishing comes in phase 2"},
 		{[]string{"diff", "box"}, "Review mode comes in phase 3"},
 		{[]string{"apply", "box"}, "Review mode comes in phase 3"},
 		{[]string{"secret", "login", "openai"}, "OAuth login comes in phase 3"},

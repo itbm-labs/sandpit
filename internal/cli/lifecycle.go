@@ -381,6 +381,7 @@ func (a *app) showWarnings(sb *api.Sandbox) {
 }
 
 // ensureRunning starts a sandbox that does not run.
+// It warns about each published port that the daemon cannot open.
 func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
 	var err error
 	if sb.State == api.SandboxStateCreating || sb.State == api.SandboxStateStarting || sb.State == api.SandboxStateStopping {
@@ -390,6 +391,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 	}
 	switch sb.State {
 	case api.SandboxStateRunning:
+		a.warnFailedPorts(sb)
 		return sb, nil
 	case api.SandboxStateStopped, api.SandboxStateError:
 		a.infof("Starting sandbox %s...", clean(sb.Name))
@@ -405,6 +407,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		} else if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
 			return nil, err
 		}
+		a.warnFailedPorts(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
 		msg := fmt.Sprintf("sandbox %s is %s", sb.Name, sb.State)
@@ -723,6 +726,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	for _, s := range strs(sb.Shadows) {
 		t.row("Shadow:", s)
 	}
+	portRows(t, sb)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))
 	t.row("Limited:", strings.Join(strs(sb.Limited), ", "))
 	for _, w := range strs(sb.Warnings) {
@@ -793,6 +797,7 @@ sandpit attach NAME to connect to it.`,
 				if !a.jsonOut() {
 					fmt.Fprintln(a.out, clean(name))
 				}
+				a.warnFailedPorts(op.Sandbox)
 				return nil
 			})
 			if a.jsonOut() {
