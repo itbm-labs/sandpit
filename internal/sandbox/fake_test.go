@@ -330,6 +330,8 @@ type fakeGuest struct {
 	reqs      []guestproto.Request
 	put       []string
 	shutdowns int
+	// limited is the Limited of the hello and health answers.
+	limited []string
 }
 
 func newFakeGuest() *fakeGuest {
@@ -368,7 +370,10 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	}
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
-		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake"})
+		g.mu.Lock()
+		limited := slices.Clone(g.limited)
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited})
 	case guestproto.OpExecStart:
 		g.mu.Lock()
 		r := req

@@ -375,6 +375,27 @@ func TestPrepareAndGuestFiles(t *testing.T) {
 	if g.SandboxID != testID || g.Name != "box" || g.Hostname != "box" || !g.Docker || g.AgentUID != 1000 {
 		t.Errorf("guest config = %+v", g)
 	}
+	// The driver sets the Docker flags of gVisor. The spec keeps its own.
+	if want := []string{"--iptables=false", "--ip6tables=false", "--mtu=1500"}; !slices.Equal(g.DockerArgs, want) ||
+		!g.DockerSNAT || !g.DockerLegacyIPTables {
+		t.Errorf("Docker config = %q, SNAT %v, legacy iptables %v", g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables)
+	}
+	if spec.Guest.DockerArgs != nil || spec.Guest.DockerSNAT {
+		t.Errorf("writeGuestFiles changed the spec: %+v", spec.Guest)
+	}
+	noDocker := *spec
+	noDocker.Docker = false
+	if err := writeGuestFiles(gf, &noDocker); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(filepath.Join(gf, vmmconf.GuestConfigFile))
+	g = guestproto.Config{}
+	if err := json.Unmarshal(raw, &g); err != nil || g.Docker || g.DockerArgs != nil || g.DockerSNAT || g.DockerLegacyIPTables {
+		t.Errorf("guest config with no Docker = %+v (%v)", g, err)
+	}
+	if err := writeGuestFiles(gf, spec); err != nil {
+		t.Fatal(err)
+	}
 	if b, _ := os.ReadFile(filepath.Join(gf, vmmconf.ResolvConfFile)); string(b) != "nameserver 192.168.127.1\n" {
 		t.Errorf("resolv.conf = %q", b)
 	}

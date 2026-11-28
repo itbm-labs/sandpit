@@ -169,7 +169,12 @@ func runscArgs(c *vmmconf.Config) []string {
 		args = append(args, "--ignore-cgroups")
 	}
 	if c.Docker {
-		args = append(args, "--net-raw", "--allow-packet-socket-write")
+		// dockerd needs raw and packet sockets for its bridge networks.
+		// With a cgroup v2 file system in the guest, dockerd and
+		// containerd do not use the deprecated cgroup v1 code, and the
+		// OOM monitor of containerd works. The flag changes only the
+		// guest view: runsc still uses the cgroups of the host, or none.
+		args = append(args, "--net-raw", "--allow-packet-socket-write", "--in-sandbox-cgroup=v2")
 	}
 	args = append(args, c.Runsc.ExtraFlags...)
 	return append(args, "run", "--bundle", c.Path(vmmconf.BundleDir), c.SandboxID)

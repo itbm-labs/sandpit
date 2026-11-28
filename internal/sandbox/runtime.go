@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -30,6 +31,12 @@ const (
 	lookupTimeout = 2 * time.Second
 	// statusTimeout limits the agent status call of Get.
 	statusTimeout = 2 * time.Second
+	// guestLimitedTimeout limits the health call that reads the limited
+	// features of the guest after a start.
+	guestLimitedTimeout = 30 * time.Second
+	// guestLimitedWait limits the time that startRuntime waits for that
+	// call. The call continues after it, but the start does not wait.
+	guestLimitedWait = 2 * time.Second
 )
 
 // runtime holds the sessions of a running sandbox: the helper session loop
@@ -108,7 +115,10 @@ func (gr *guardRun) discard() {
 
 // startRuntime starts the sessions of a running sandbox. guard can be nil;
 // then the runtime makes a new guard from the baseline of the sandbox
-// (reconnectGuard). A runtime whose sessions stopped is replaced.
+// (reconnectGuard). A runtime whose sessions stopped is replaced. It also
+// reads the limited features of the guest agent (readGuestLimited), and
+// waits up to guestLimitedWait for them, so that the answer of a start
+// has them.
 func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	m.dropDeadRuntime(e)
 	m.mu.Lock()
@@ -148,7 +158,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	}
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup}
 	e.rt = rt
-	n := 2
+	n := 3
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -167,6 +177,45 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 			}
 		})
 	}
+	limitedDone := make(chan struct{})
+	rt.goRun(func() {
+		defer close(limitedDone)
+		rt.readGuestLimited()
+	})
+	select {
+	case <-limitedDone:
+	case <-time.After(guestLimitedWait):
+	}
+}
+
+// readGuestLimited reads the limited features that the guest agent reports
+// in a health answer, and puts them in the limited features of the sandbox
+// (guestLimited). sandpit-init makes the checks of these features before
+// it listens, so its first answer has them all. When the call fails, the
+// sandbox keeps the features of the last answer.
+func (rt *runtime) readGuestLimited() {
+	m := rt.m
+	ctx, cancel := context.WithTimeout(rt.ctx, guestLimitedTimeout)
+	defer cancel()
+	resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpHealth})
+	if err != nil {
+		// The error can have the error text of the guest answer.
+		m.log.Debug("cannot read the limited features of the guest", "sandbox", rt.name, "err", cleanText(err.Error(), maxErrText))
+		return
+	}
+	m.mu.Lock()
+	current := rt.e.rt == rt && !rt.e.gone
+	same := slices.Equal(rt.e.sb.Limited, guestLimited(rt.e.sb.Limited, resp.Limited))
+	m.mu.Unlock()
+	if !current || same {
+		return
+	}
+	m.update(rt.e, func(s *Sandbox) {
+		if rt.e.rt == rt {
+			s.Limited = guestLimited(s.Limited, resp.Limited)
+		}
+	})
+	m.log.Info("the limited features of the guest changed", "sandbox", rt.name, "guest_limited", guestLimited(nil, resp.Limited))
 }
 
 // dropDeadRuntime stops and removes the runtime of e when its sessions

@@ -374,7 +374,11 @@ func packageDir() string {
 // one is pinned by digest, so that a run does not depend on a tag.
 const (
 	// defaultDockerTemplate has the Docker Engine, BuildKit and Compose.
-	defaultDockerTemplate = "docker:29.10.1-dind@sha256:fbbc96e0af32cdc190aff92ba97a1281a115351a723afe21af78879cc55126b0"
+	// The digest is the one of the linux/amd64 image manifest, not of the
+	// image index: a template pull compares the digest of a reference
+	// with the digest of the image manifest. On another platform, set
+	// SANDPIT_E2E_DOCKER_TEMPLATE.
+	defaultDockerTemplate = "docker:29.10.1-dind@sha256:d367ae4192b30dd0559d1d21cfe7a9465c5b03344960eb51cdfcb5479e765d79"
 	// defaultGitTemplate is Alpine Linux with Git, OpenSSH and BusyBox.
 	defaultGitTemplate = "alpine/git:v2.54.1@sha256:29cff25811f790b9f72fc266bf8009a5a911714c0e03c31c47339c50909d9aef"
 )

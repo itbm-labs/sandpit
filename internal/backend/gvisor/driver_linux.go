@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -205,8 +206,20 @@ func prepareData(data string, spec *backend.Spec) error {
 	return nil
 }
 
+// dockerArgs returns the dockerd arguments of this backend. The netstack of
+// gVisor has no full netfilter, so dockerd must not change the iptables
+// rules. The guest agent adds one source NAT rule for the Docker networks
+// instead (Config.DockerSNAT). The MTU of the Docker networks is the MTU of
+// the guest link.
+func dockerArgs() []string {
+	return []string{"--iptables=false", "--ip6tables=false", "--mtu=" + strconv.Itoa(netconf.MTU)}
+}
+
 // writeGuestFiles writes the guest-files folder: the guest config, the CA
 // certificate, resolv.conf, hosts and the mount point of sandpit-init.
+// With Docker, the config also has the dockerd arguments of this backend,
+// the source NAT rule and the legacy iptables programs: the guest agent
+// sets no Docker flags of its own.
 func writeGuestFiles(dir string, spec *backend.Spec) error {
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 		return err
@@ -223,6 +236,11 @@ func writeGuestFiles(dir string, spec *backend.Spec) error {
 	}
 	if g.Docker != spec.Docker {
 		g.Docker = spec.Docker
+	}
+	if g.Docker {
+		g.DockerArgs = append(dockerArgs(), g.DockerArgs...)
+		g.DockerSNAT = true
+		g.DockerLegacyIPTables = true
 	}
 	cfg, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {

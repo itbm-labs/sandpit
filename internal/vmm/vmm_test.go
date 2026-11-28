@@ -180,7 +180,8 @@ func TestRunscArgs(t *testing.T) {
 	got := runscArgs(c)
 	want := []string{
 		"--root=" + c.RuntimeDir + "/runsc", "--platform=systrap", "--network=sandbox", "--host-uds=create",
-		"--overlay2=none", "--allow-suid", "--ignore-cgroups", "--net-raw", "--allow-packet-socket-write", "--debug",
+		"--overlay2=none", "--allow-suid", "--ignore-cgroups", "--net-raw", "--allow-packet-socket-write",
+		"--in-sandbox-cgroup=v2", "--debug",
 		"run", "--bundle", c.RuntimeDir + "/bundle", "0123456789ab",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -189,9 +190,21 @@ func TestRunscArgs(t *testing.T) {
 	c = testConfig(false)
 	c.Runsc.ExtraFlags = nil
 	got = runscArgs(c)
-	if slices.Contains(got, "--ignore-cgroups") || slices.Contains(got, "--net-raw") {
+	if slices.Contains(got, "--ignore-cgroups") || slices.Contains(got, "--net-raw") ||
+		slices.Contains(got, "--in-sandbox-cgroup=v2") {
 		t.Fatalf("root args %v", got)
 	}
+	// Root with Docker: the guest gets cgroup v2, and runsc keeps the
+	// cgroups of the host.
+	c.Docker = true
+	got = runscArgs(c)
+	if !slices.Contains(got, "--in-sandbox-cgroup=v2") || slices.Contains(got, "--ignore-cgroups") {
+		t.Fatalf("root args with Docker %v", got)
+	}
+	if i := slices.Index(got, "--in-sandbox-cgroup=v2"); i > slices.Index(got, "run") {
+		t.Fatalf("the cgroup flag comes after run: %v", got)
+	}
+	c.Docker = false
 	// Root with no usable cgroups: no cgroup and no limits.
 	c.NoCgroups = true
 	if got = runscArgs(c); !slices.Contains(got, "--ignore-cgroups") {

@@ -274,7 +274,7 @@ while :; do sleep 0.1; done
 	}
 	f := strings.Fields(fake)
 	if len(f) < 4 || strings.TrimPrefix(f[0], "pid=") != strings.TrimPrefix(f[1], "listen_pid=") || f[2] != "fds=1" ||
-		!strings.HasPrefix(f[3], "fd3=socket:[") || !strings.HasSuffix(strings.TrimSpace(fake), "args=-H fd:// --iptables=false --ip6tables=false --fake-arg") {
+		!strings.HasPrefix(f[3], "fd3=socket:[") || !strings.HasSuffix(strings.TrimSpace(fake), "args=-H fd:// --fake-arg") {
 		t.Fatalf("bad socket activation: %q", fake)
 	}
 

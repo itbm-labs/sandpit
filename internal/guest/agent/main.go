@@ -149,6 +149,9 @@ func run(o options) int {
 	if o.pid1 {
 		a.setHostname()
 	}
+	// The Docker step runs before the agent listens, so that the first
+	// hello answer has its limits.
+	a.step("prepare Docker", a.setupDocker)
 
 	ln, err := a.listen()
 	if err != nil {
@@ -277,7 +280,6 @@ func (a *agent) boot() {
 	a.step("write the Git identity", a.bootGit)
 	a.step("prepare the SSH agent socket", a.bootSSHAgent)
 	close(a.ready)
-	a.step("prepare Docker", a.setupDocker)
 	if a.cfg.AgentAutostart {
 		a.step("start the agent session", func() {
 			resp := a.execs.start(guestproto.Request{ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
