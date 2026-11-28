@@ -27,7 +27,8 @@ $ sandpit run codex
   `GITHUB_TOKEN` when you have set these secrets. The real values stay on
   the host.
 - The sandbox allows `api.openai.com:443` in all policy presets.
-- ChatGPT sign-in (OAuth) comes in phase 3. Phase 1 uses an API key.
+- ChatGPT sign-in (OAuth) comes in phase 3. Until then, the template uses
+  an API key.
 
 ## Build
 

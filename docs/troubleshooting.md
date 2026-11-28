@@ -279,6 +279,56 @@ log then has a warning, and `sandpit inspect` shows `resource-limits` in
    The daemon refuses a name that the host cannot resolve, because it must
    check the addresses of the name first.
 
+## The first run of an agent builds its template
+
+The first `sandpit run AGENT` or `sandpit create AGENT` builds the official
+template of the agent on your computer. The command shows "Building the
+NAME template. This happens once for each Sandpit version and can take some
+minutes." This is correct. Sandpit does not publish the agent templates.
+See [Agent templates on first use](templates.md#agent-templates-on-first-use).
+
+- The build takes some minutes. The first build also downloads the base
+  template `ghcr.io/sandpit/base:1`: 1.47 GB for x86-64.
+- The builder sandbox needs about 9 GB of free disk until the build ends.
+- When a second command needs the same template, it waits for the first
+  build.
+
+If the build fails because the network policy does not allow a host, the
+error names the hosts, for example "the network policy does not allow
+registry.npmjs.org:443, which the build of the codex template needs". The
+CLI does not change the policy.
+
+1. Allow the hosts that the error names, for example:
+
+   ```console
+   $ sandpit policy allow network registry.npmjs.org:443
+   ```
+
+2. Run the command again.
+
+The `kiro` template needs `prod.download.cli.kiro.dev:443`, which the
+`balanced` preset does not allow. See
+[Network hosts of the build](templates.md#network-hosts-of-the-build).
+
+To build a template again, for example after an update of the base
+template:
+
+1. Pull the new base template:
+
+   ```console
+   $ sandpit template pull ghcr.io/sandpit/base:1
+   ```
+
+2. Build the agent template again:
+
+   ```console
+   $ sandpit template build --official claude-code
+   ```
+
+A client of the API gets `not_found` for an official agent template that
+the host does not have. The hint tells you to build it once with the CLI.
+The daemon does not build templates.
+
 ## A connection is blocked in the sandbox
 
 1. Find the decision in the policy log:
@@ -305,10 +355,15 @@ Other reasons:
 | --- | --- | --- |
 | `Could not resolve host` | The DNS filter answers `NXDOMAIN` for names that no allow rule can match. | Add an allow rule for the name. |
 | IPv6 does not work | The sandbox has no IPv6 route. DNS gives only IPv4 addresses. | Use IPv4. |
-| `ping` does not work | The gateway blocks ICMP. | Use a TCP check, for example `curl`. |
+| `ping` does not work | The gateway blocks ICMP. This also applies to containers in the sandbox. | Use a TCP check, for example `curl`. |
 | A UDP protocol does not work | The gateway blocks UDP other than DNS. QUIC clients use TCP. | Use a TCP protocol. |
 | `localhost` of the host does not work | The sandbox has its own loopback interface. | Use `host.sandpit.internal:PORT` and a rule. See [Host services](network-policy.md#host-services). |
 | A private address does not work | The gateway blocks private ranges. A host name rule cannot open them. | Add an IP or CIDR rule. |
+| The rule ID is `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can open it, because there is no route between sandboxes. | In the sandbox that publishes the port, connect to the guest port on `127.0.0.1`. See [Published ports of other sandboxes](network-policy.md#published-ports-of-other-sandboxes). |
+
+`sandpit policy check` uses the rules only. It does not know the published
+ports. It can show `allow` for a destination that the gateway refuses with
+`builtin:published-port`.
 
 ## TLS errors on intercepted hosts
 
@@ -331,6 +386,10 @@ Some programs use their own trust store or pin their certificates:
   host. A host with a credential binding is always intercepted.
 - A program that replaces `SSL_CERT_FILE` or the other variables does not
   see the Sandpit CA. Do not change these variables in your scripts.
+- Containers that the agent starts in the sandbox do not trust the Sandpit
+  CA. HTTPS from a container to an intercepted host fails. To use such a
+  host from a container, add the Sandpit CA (`/.sandpit/ca.pem` in the
+  sandbox) to the trust store of the container image.
 
 If the upstream server uses a company CA, for example behind a TLS proxy,
 set `network.upstream_ca_file` in `settings.yaml`. Then restart the daemon
@@ -358,11 +417,49 @@ of this file.
 4. Look for `credential-misuse` records in the policy log. The gateway
    blocks a request that sends the placeholder to a host outside its
    service, for example to a custom base URL. Use the default API host of
-   the service.
+   the service. For a host that has no built-in service, make a custom
+   secret. See [Custom secrets](credentials.md#custom-secrets).
+5. For `copilot`, set the `copilot` secret. The `copilot` service never
+   uses the `github` secret. See
+   [GitHub Copilot CLI](credentials.md#github-copilot-cli).
 
 The key in the sandbox is always a placeholder, for example
 `sk-ant-sandpit-...`. This is correct. The gateway writes the real key into
 each request to the host of the service.
+
+## A custom secret does not reach the server
+
+The server gets the placeholder, for example `sandpit-cs-...`, and not the
+value.
+
+1. Check the definition. `sandpit secret ls` shows the host and the guest
+   variables of each custom secret:
+
+   ```console
+   $ sandpit secret ls
+   ```
+
+2. Make sure that the program sends the request over HTTPS to exactly that
+   host. The gateway replaces the placeholder only there. A placeholder in
+   a plain HTTP request, or in a request to another host, is misuse, and
+   the gateway blocks the request.
+3. Make sure that the placeholder is in a header value, in the query or in
+   the body. The gateway does not change the URL path, the header names or
+   a compressed body.
+4. Restart the sandbox after a new custom secret, new variables or a new
+   prefix. A sandbox gets the variables and the placeholder at start:
+
+   ```console
+   $ sandpit stop NAME
+   $ sandpit start NAME
+   ```
+
+5. Make sure that the network policy allows the host.
+   `sandpit secret set-custom` warns when it does not.
+
+A blocked request gives a `credential-misuse` record in the policy log, with
+the name of the custom secret, for example "custom secret stripe". The
+record never contains the value.
 
 ## Files in the workspace belong to another user
 
@@ -399,7 +496,53 @@ list of limited features.
   output of the Docker command.
 - Build images on the host, then pull them into the sandbox from a
   registry.
-- The microVM backends of phase 2 run the full Docker Engine.
+- The microVM backends, which come later in phase 2, run the full Docker
+  Engine.
+
+### Containers on a bridge network cannot connect out
+
+If `sandpit inspect` shows `docker-network` in the list of limited
+features, containers on a Docker bridge network cannot connect out of the
+sandbox, and Compose service names do not resolve. Containers with
+`--network=host` still work. On gVisor, `sandpit-init` needs the
+`iptables-legacy` programs of the template for the bridge networks. The
+base template has them.
+
+1. Install `iptables-legacy` in the sandbox. The package stays on the
+   sandbox disk. On Debian and Ubuntu, install the `iptables` package. Most
+   images have no package lists, so get them first:
+
+   ```console
+   $ sandpit exec -u root NAME -- apt-get update
+   $ sandpit exec -u root NAME -- apt-get install -y iptables
+   ```
+
+   On Alpine, install the `iptables-legacy` package:
+
+   ```console
+   $ sandpit exec -u root NAME -- apk add iptables-legacy
+   ```
+
+2. Restart the sandbox:
+
+   ```console
+   $ sandpit stop NAME
+   $ sandpit start NAME
+   ```
+
+For new sandboxes, add the package to your template.
+
+### Other Docker problems
+
+- `ping` from a container does not work. The gateway blocks ICMP, and the
+  source NAT rule of the guest changes only TCP and UDP.
+- HTTPS from a container to an intercepted host fails, because the
+  container does not trust the Sandpit CA. See
+  [TLS errors on intercepted hosts](#tls-errors-on-intercepted-hosts).
+- On gVisor, a container start can fail, rarely, with the error
+  "bind-mount /proc/PID/ns/net -> /var/run/docker/netns/ID: no such file or
+  directory". Start the container again. `docker compose up` starts only
+  the services that do not run.
 
 ## A sandbox uses more CPU or memory than its limits
 
@@ -421,7 +564,8 @@ limits do not apply:
 - `sandpit create` and `sandpit run` show a warning, and `sandpit inspect`
   shows `resource-limits` in the list of limited features.
 
-The microVM backends of phase 2 apply the limits in the VM.
+The microVM backends, which come later in phase 2, apply the limits in the
+VM.
 
 ## The kernel has no Landlock
 
@@ -445,11 +589,95 @@ To turn on Landlock, add `landlock` to the `lsm=` boot option of the kernel,
 for example `lsm=landlock,lockdown,yama,apparmor,bpf`. Keep the other
 modules of the current list. Then restart the host.
 
+## SSH agent forwarding does not work
+
+1. Check the SSH agent of the host:
+
+   ```console
+   $ sandpit doctor
+   ```
+
+   The `ssh agent` check shows the socket that the daemon uses, and a
+   `Key:` line for each key. Follow its hint:
+
+   | The check says | What to do |
+   | --- | --- |
+   | "found no SSH agent socket" | Start an SSH agent, or set `ssh_agent.socket` in `settings.yaml`. |
+   | "The SSH agent has no keys" | Add a key to the agent with `ssh-add`. |
+   | "This shell uses another SSH agent" | The daemon does not read `SSH_AUTH_SOCK`. Set `ssh_agent.socket` to the socket of the agent of your shell. |
+   | "found no usable SSH agent socket" | A socket fails the checks of the daemon: its owner, the owner of its folder, or the user of the agent process. Correct the socket, or use another agent. |
+
+   See [The SSH agent socket of the host](credentials.md#the-ssh-agent-socket-of-the-host).
+
+2. Check the settings of the sandbox. `sandpit inspect NAME` shows the
+   `SSH agent:` row. With `off`, the sandbox has no `SSH_AUTH_SOCK`. The
+   settings are fixed when you make the sandbox. To change them, remove the
+   sandbox and make it again with `--ssh-agent` and `--ssh-key`.
+3. In the sandbox, list the keys that the guest sees:
+
+   ```console
+   $ sandpit exec NAME -- ssh-add -l
+   ```
+
+   If a key is missing, compare its fingerprint and comment with the `Key:`
+   lines of `sandpit doctor`. A `--ssh-key` value that matches no key is not
+   an error.
+4. If `ssh` says "agent refused operation", the signature was denied. With
+   the approvals on, answer each signature in time. The default timeout is
+   30 seconds. Watch for requests in a second terminal:
+
+   ```console
+   $ sandpit approvals --follow
+   ```
+
+5. Allow SSH to the server, for example
+   `sandpit policy allow network github.com:22 --sandbox NAME`.
+
+If the daemon log says that the guest agent does not support SSH agent
+forwarding, restart the sandbox. A sandbox that started before an update of
+Sandpit has the old guest agent.
+
+## A file watcher misses changes on the host
+
+The daemon replays host file events in sandboxes in direct mode. See
+[File watchers](workspaces.md#file-watchers).
+
+- The replay gives `IN_ATTRIB` and `IN_CLOSE_WRITE` events, not
+  `IN_MODIFY`. Some tools ignore these events. Use the polling mode of the
+  watcher, for example `CHOKIDAR_USEPOLLING=1`.
+- If `sandpit inspect NAME` shows `file-events` in the limited features,
+  the sandbox has more folders than the watch limit. See
+  [Large workspaces](workspaces.md#large-workspaces).
+- If the daemon log says "restart the sandbox to use file events", the
+  sandbox has an old guest agent. Restart the sandbox.
+- Check that `file_events.enabled` is not `false` in `settings.yaml`. A
+  change applies at the next start of a sandbox.
+- The replay works only in direct mode.
+
+## A fetch from a sandbox in clone mode fails
+
+| Error | What to do |
+| --- | --- |
+| `git: 'remote-sandpit' is not a git command` | Put `git-remote-sandpit` in the `PATH` of your shell. It is a link to `sandpit`. `sandpit doctor` checks it. See [Install](install.md). |
+| "sandbox NAME is not running" | Start the sandbox with `sandpit start NAME`, then fetch again. |
+| "the clone of sandbox NAME is not ready" | The sandbox makes its clone at the first start. Wait for the start to end. If the clone failed, `sandpit inspect NAME` shows the error. |
+| "pushing to a sandbox is not supported" | This is correct. Fetch the commits of the agent with `git fetch sandpit-NAME`. |
+| The sandbox does not exist | Remove the old remote with `git remote remove sandpit-NAME`. |
+
+A create in clone mode fails when the host repository has a remote
+`sandpit-NAME` with another URL. Give the sandbox another name with
+`--name`, or remove the remote. See [Clone mode](workspaces.md#clone-mode).
+
+## A published port does not work
+
+See [Problems and fixes](ports.md#problems-and-fixes) in the page about
+published ports.
+
 ## A command says "comes in phase N"
 
-The feature is not in phase 1. The CLI stops with exit code 125, and the
-API returns `not_implemented` (HTTP 501). See the roadmap in the
-[README](../README.md#status).
+The feature is not available in this release. The CLI stops with exit code
+125, and the API returns `not_implemented` (HTTP 501). See the roadmap in
+the [README](../README.md#status).
 
 ## Exit codes of the CLI
 

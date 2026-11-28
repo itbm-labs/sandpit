@@ -26,7 +26,7 @@ func blockedPage(host, ruleID, reason string) (int, http.Header, []byte) {
 		b.WriteString("Reason: " + reason + "\n")
 	}
 	b.WriteString("\n")
-	b.WriteString(allowHint(host, ruleID))
+	b.WriteString(allowHint(host, ruleID, reason))
 	h := http.Header{}
 	h.Set("Content-Type", "text/plain; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
@@ -34,11 +34,39 @@ func blockedPage(host, ruleID, reason string) (int, http.Header, []byte) {
 	return http.StatusForbidden, h, []byte(b.String())
 }
 
-// allowHint tells the user how to allow the request.
-func allowHint(host, ruleID string) string {
+// customMisusePrefixes start the reason of a misuse block for a custom
+// secret (see credentials.Misuse.Error). The gateway makes this text, so
+// the guest cannot select the hint with it.
+var customMisusePrefixes = []string{
+	"credential misuse: a placeholder of custom secret ",
+	"credential misuse: the real value of custom secret ",
+}
+
+// customMisuse tells if reason is the reason of a misuse block for a custom
+// secret.
+func customMisuse(reason string) bool {
+	for _, p := range customMisusePrefixes {
+		if strings.HasPrefix(reason, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// allowHint tells the user how to allow the request. reason is the cleaned
+// reason of the block.
+func allowHint(host, ruleID, reason string) string {
 	switch {
 	case ruleID == policy.RuleGateway:
 		return "No rule can allow an address of the sandbox network.\n"
+	case ruleID == policy.RulePublishedPort:
+		return "No rule can allow the host address of a published port. In the sandbox that\n" +
+			"publishes the port, connect to the guest port on 127.0.0.1.\n"
+	case ruleID == ruleCredentialMisuse && customMisuse(reason):
+		return "The request sent a custom secret to a host other than the host of the secret,\n" +
+			"or in a plain HTTP request. The gateway writes the value only into HTTPS requests\n" +
+			"to that one host. \"sandpit secret ls\" shows the host. See the credential-misuse\n" +
+			"records in \"sandpit policy log\".\n"
 	case ruleID == ruleCredentialMisuse:
 		return "The request sent a credential to a host outside the binding of its service.\n" +
 			"Use the default API host of the service. See the credential-misuse records in\n" +

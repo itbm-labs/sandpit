@@ -11,8 +11,8 @@ and it sends no telemetry.
 
 ## How Sandpit keeps the host safe
 
-- **Isolation.** Each sandbox has its own kernel boundary. Phase 1 uses
-  gVisor, a user-space kernel. MicroVMs come in phase 2.
+- **Isolation.** Each sandbox has its own kernel boundary. Sandpit uses
+  gVisor, a user-space kernel. MicroVMs come later in phase 2.
 - **Only the workspace.** The sandbox sees your project folder and the
   folders that you add. It does not see the other files of the host.
 - **One network path.** The only network card of a sandbox connects to a
@@ -22,32 +22,58 @@ and it sends no telemetry.
   registries and OS package mirrors.
 - **No real credentials in the sandbox.** Your API keys stay in the host
   keychain. The agent sees only a placeholder. The gateway writes the real
-  key into requests to the correct host only.
+  key into requests to the correct host only. This also applies to the
+  custom secrets that you make for one host.
+- **SSH keys stay on the host.** SSH agent forwarding is off by default.
+  When you turn it on, the sandbox sees only the keys that you select, and
+  each signature waits for your approval.
 - **A record of each connection.** The daemon records each network decision.
   `sandpit policy log` shows them.
 
-Read [docs/security.md](docs/security.md) for the threat model and for the
-limits of phase 1.
+Read [docs/security.md](docs/security.md) for the threat model and for its
+limits.
 
 ## Status
 
-Sandpit is in **phase 1**. Phase 1 is a Linux release for x86-64 and Arm64
-with:
+Sandpit is in **phase 2**. The current release is for Linux on x86-64 and
+Arm64. It has:
 
 - the gVisor backend,
 - the egress gateway with presets, host, CIDR, HTTP method and path rules,
   DNS filtering, approvals and a policy log,
 - credential injection for the built-in services (Anthropic, OpenAI, Google,
-  GitHub, Mistral, Groq, xAI and OpenRouter),
-- direct-mount and mountless workspaces,
-- the agents Claude Code, Codex and Gemini CLI, and a plain shell,
+  GitHub, GitHub Copilot, Kiro, Mistral, Groq, xAI, OpenRouter, and Amazon
+  Bedrock with AWS SigV4), and custom secrets for one host,
+- SSH agent forwarding, with a key filter and an approval for each
+  signature,
+- direct-mount, mountless and clone workspaces, and the replay of host file
+  events in direct mode,
+- published ports,
+- the agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode and
+  Kiro CLI, and a plain shell,
+- Docker Engine in each sandbox, with bridge networks and Compose service
+  names on gVisor,
 - the `sandpit` CLI, the local REST API over a Unix socket, an OpenAPI file
   and a Go SDK.
 
-Later phases add microVMs on Linux and macOS (phase 2), Windows (phase 3),
-clone and review workspace modes (phases 2 and 3), port publishing
-(phase 2), OAuth logins (phase 3), a desktop app (phase 3), kits (phase 4)
-and remote daemons (phase 4).
+The rows of phase 2 in the roadmap:
+
+| Feature | Status |
+| --- | --- |
+| HTTP method and path rules | Done. They came early, in phase 1. |
+| Custom secrets for one host | Done. See [Custom secrets](docs/credentials.md#custom-secrets). |
+| SSH agent forwarding | Done. See [SSH agent forwarding](docs/credentials.md#ssh-agent-forwarding). |
+| More agents: Copilot CLI, OpenCode and Kiro CLI | Done. Other agents run with the `shell` agent and a template of your own. See [Other agents](docs/templates.md#other-agents). |
+| Port publishing | Done. See [Published ports](docs/ports.md). |
+| Clone mode | Done. See [Clone mode](docs/workspaces.md#clone-mode). |
+| Amazon Bedrock with AWS SigV4 | Done. See [Amazon Bedrock](docs/credentials.md#amazon-bedrock). |
+| Replay of host file events | Done on Linux, for direct mode. See [File watchers](docs/workspaces.md#file-watchers). |
+| MicroVMs: libkrun on Linux, Virtualization.framework on macOS | Later in phase 2. The Linux packages already contain the libkrun files. |
+| Private Docker Engine | On gVisor, Docker works with limits. The full Docker Engine comes with the microVM backends. |
+
+Later phases add Windows (phase 3), review mode (phase 3), OAuth logins
+(phase 3), a desktop app (phase 3), kits (phase 4) and remote daemons
+(phase 4).
 
 ## Install
 
@@ -81,7 +107,9 @@ The packages contain gVisor `runsc`.
 
 ### From source
 
-1. Install Go (see `go.mod` for the version), GNU make and Git.
+1. Install Go (see `go.mod` for the version), GNU make, Git and a C
+   compiler, for example the `build-essential` package on Debian and
+   Ubuntu.
 2. Install gVisor `runsc` and the `uidmap` package. See
    [docs/install.md](docs/install.md).
 3. Build and install Sandpit:
@@ -118,7 +146,8 @@ $ sandpit stop claude-my-app
    `~/src/my-app` at the same path. The first run builds the Claude Code
    template on your computer, which can take some minutes. The agent
    templates are not published: Sandpit builds each one once for each
-   version, from the base template `ghcr.io/sandpit/base:1`. See
+   version, from the published base template `ghcr.io/sandpit/base:1`. The
+   first run also downloads the base template: 1.47 GB for x86-64. See
    [docs/templates.md](docs/templates.md#agent-templates-on-first-use).
 3. `sandpit policy log --follow` shows each connection that the sandbox
    opens, and the decision.
@@ -136,13 +165,14 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
 | [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, the daemon and the helper. |
 | [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, approvals and the policy log. |
-| [Credentials](docs/credentials.md) | Built-in services, placeholders and the secret store. |
-| [Workspaces](docs/workspaces.md) | Workspace modes, mounts, Git protection and worktrees. |
-| [Templates](docs/templates.md) | Official and custom templates, and their labels. |
+| [Credentials](docs/credentials.md) | Built-in services, custom secrets, placeholders, the secret store and SSH agent forwarding. |
+| [Workspaces](docs/workspaces.md) | Workspace modes, clone mode, mounts, Git protection, worktrees and file watchers. |
+| [Published ports](docs/ports.md) | Make a server in a sandbox available on the host. |
+| [Templates](docs/templates.md) | The base template, the agent templates, custom templates and their labels. |
 | [CLI reference](docs/cli.md) | All the commands and options of the `sandpit` CLI. |
 | [Configuration](docs/configuration.md) | `settings.yaml` and the file locations. |
 | [API](docs/api.md) | The local REST API and the Go SDK. |
-| [Security](docs/security.md) | The threat model and the limits of phase 1. |
+| [Security](docs/security.md) | The threat model and its limits. |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and their solutions. |
 
 ## Contributing

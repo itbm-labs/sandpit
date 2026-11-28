@@ -12,8 +12,8 @@ Do not edit this page. The command `make docs` writes it from the code.
 - `-q` gives only the names or the IDs, for list commands.
 - `--no-input` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
-- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Phase 1
-  supports only the local daemon (`unix:///path`). Remote daemons (`ssh://` and
+- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Only
+  the local daemon (`unix:///path`) is supported. Remote daemons (`ssh://` and
   `tcp://`) come in phase 4.
 - A command for a feature of a later phase stops with exit code 125 and the
   message "<feature> comes in phase N of the Sandpit roadmap."

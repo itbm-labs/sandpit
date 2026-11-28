@@ -2,7 +2,7 @@
 
 This page explains the parts of Sandpit and how they work together: the
 sandbox, the agent, the template, the workspace, the daemon, the helper,
-the guest and the gateway.
+the guest, the gateway and the published ports.
 
 ## Overview
 
@@ -29,7 +29,9 @@ the guest and the gateway.
 
 Control goes down from the clients to the guest. The only network path out
 of a sandbox goes from the guest, through the helper, to the egress proxy in
-the daemon. The proxy applies the policy and adds the credentials.
+the daemon. The proxy applies the policy and adds the credentials. A
+[published port](#published-ports) goes the other way: from the host into
+the sandbox, over the guest agent channel that `sandpit exec` also uses.
 
 ## Sandbox
 
@@ -100,7 +102,12 @@ gVisor gives a weaker boundary than a virtual machine. See
 [Security](security.md).
 
 `--backend` selects the backend of a new sandbox. The `backend` setting
-gives the default. In phase 1, `auto` and `gvisor` both select gVisor.
+gives the default. The values are `auto`, `gvisor`, `libkrun`, `vz` and
+`microvm`. `microvm` is the microVM backend of the host: `libkrun` on Linux
+and `vz` on macOS. The microVM backends come later in phase 2. Until then,
+`auto` and `gvisor` both select gVisor, and a create with `libkrun`, `vz` or
+`microvm` fails with the message "... comes in phase 2 of the Sandpit
+roadmap".
 
 ## Agent
 
@@ -123,7 +130,8 @@ for each agent. The adapter gives:
 
 The official agent templates are not published. The CLI builds the
 template of an agent on your computer the first time that you use the
-agent. See [Agent templates on first use](templates.md#agent-templates-on-first-use).
+agent, from the published base template. See
+[Agent templates on first use](templates.md#agent-templates-on-first-use).
 The labels of a template can change the values of the adapter. See
 [Templates](templates.md#labels).
 
@@ -153,8 +161,22 @@ build it with any OCI tool, for example Docker Buildx, Podman or Buildah.
    share the unpacked files, read-only.
 3. Each sandbox writes its changes to its own disk, over the template files.
 
-`sandpit template ls`, `pull` and `rm` manage the templates on the host.
-See [Templates](templates.md).
+The base template `ghcr.io/sandpit/base:1` is published and signed. It has
+Docker Engine with Buildx and Compose, Git, GitHub CLI, Node.js, Python
+with uv, Go, PHP, Ruby, Java, Rust, the database servers PostgreSQL,
+MariaDB and Valkey (the BSD-licensed fork of Redis), SQLite, and Playwright
+with Chromium. The Redis names `redis-server` and `redis-cli` start Valkey.
+For `linux/amd64`, it is 1.47 GB compressed (the download) and 5.72 GB
+unpacked. See [Contents of the base template](templates.md#contents-of-the-base-template).
+
+The official agent templates, for example `claude-code`, are Dockerfiles in
+the Sandpit binaries. Each one starts from the base template. The CLI builds
+an agent template on your computer the first time that you use the agent,
+once for each Sandpit version. The daemon never pulls or builds an official
+agent template.
+
+`sandpit template ls`, `pull`, `build` and `rm` manage the templates on the
+host. See [Templates](templates.md).
 
 ## Workspace
 
@@ -164,10 +186,15 @@ The workspace is the host folder that the agent works in.
 | --- | --- | --- |
 | `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. This is the default. | Phase 1 |
 | `mountless` | No host files. The agent works in the template working folder, `/home/agent/workspace`. | Phase 1 |
-| `clone` | A read-only source and a private clone, with a `sandpit-<name>` Git remote on the host. | Phase 2 |
+| `clone` | The repository is read-only in the sandbox, at `/run/sandbox/source`. The agent works in a private clone on the sandbox disk. You get its commits with `git fetch sandpit-<name>` on the host. | Phase 2 |
 | `review` | Writes go to an overlay. `sandpit diff` shows them, and `sandpit apply` copies them to the host. | Phase 3 |
 
-The mode is fixed when you make the sandbox. See [Workspaces](workspaces.md).
+The mode is fixed when you make the sandbox. See [Workspaces](workspaces.md)
+and [Clone mode](workspaces.md#clone-mode).
+
+In direct mode, the daemon watches the host folders of the sandbox. The
+guest agent replays each host change in the sandbox, so that file watchers
+in the sandbox see your changes. See [File watchers](workspaces.md#file-watchers).
 
 ## Daemon
 
@@ -179,6 +206,9 @@ root.
   this API.
 - It owns the policy engine, the secret store, the egress proxy and the
   sandbox manager.
+- It opens the host ports of [published ports](#published-ports).
+- It runs the SSH agent filter of the sandboxes with SSH agent forwarding.
+  See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
 - It writes the audit log of network decisions.
 - It reads `policy.yaml` and `settings.yaml` again on `SIGHUP`.
 - It sends no telemetry.
@@ -221,8 +251,10 @@ PID 1 of the guest, a static Go binary. At start, it:
 - starts the agent in a terminal session,
 - starts `dockerd` on the first use of the Docker socket.
 
-It also runs the commands of `sandpit exec` and copies files for
-`sandpit cp`.
+It also runs the commands of `sandpit exec`, copies files for
+`sandpit cp`, forwards the connections of published ports to the guest
+ports, serves the SSH agent socket of the guest and replays host file
+events.
 
 The guest gets these environment variables:
 
@@ -235,6 +267,8 @@ The guest gets these environment variables:
 | `NODE_EXTRA_CA_CERTS` | `/.sandpit/ca.pem` |
 | `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` | The system CA bundle, with the Sandpit CA added. |
 | Credential variables, for example `ANTHROPIC_API_KEY` | A placeholder. See [Credentials](credentials.md). |
+| The variables of your custom secrets | A placeholder, when the secret has a value. See [Custom secrets](credentials.md#custom-secrets). |
+| `SSH_AUTH_SOCK` | `/run/sandpit-ssh/agent.sock`. Only a sandbox with SSH agent forwarding gets it. |
 
 ## Gateway
 
@@ -248,8 +282,29 @@ proxy in the daemon. It is the only network path out of a sandbox.
   sandbox, use the transparent path. The gateway reads the host name from
   the TLS SNI or the HTTP `Host` header.
 - Each sandbox has its own gateway. There is no route between sandboxes.
+  The gateway also refuses the host addresses of published ports. See
+  [Published ports of other sandboxes](network-policy.md#published-ports-of-other-sandboxes).
 
 See [Network policy](network-policy.md).
+
+## Published ports
+
+A published port makes a TCP server in a sandbox available on the host:
+
+```console
+$ sandpit port publish claude-my-app 8080:3000
+127.0.0.1:8080 -> 3000/tcp
+```
+
+- The daemon listens on the host port, by default on `127.0.0.1`.
+- For each connection, the daemon opens a stream to the guest agent. The
+  guest agent connects to the guest port on `127.0.0.1`, or on `::1`.
+- The connections do not go through the gateway, so they need no network
+  rule.
+- The daemon keeps the published ports with the sandbox. It closes the host
+  ports when the sandbox stops, and opens them again when it starts.
+
+See [Published ports](ports.md).
 
 ## Docker in the sandbox
 
@@ -262,6 +317,20 @@ builds fail. Sandpit marks this feature as limited: `sandpit inspect` shows
 `docker` in the list of limited features. The `docker` setting turns Docker
 off for new sandboxes. A sandbox keeps the value of the setting at its
 create.
+
+On gVisor, containers on a Docker bridge network can connect out of the
+sandbox, and Compose service names resolve. `sandpit-init` uses the
+`iptables-legacy` programs of the template for this. The base template has
+them. With a template that does not have them, the sandbox gets the limited
+feature `docker-network`: containers on a bridge network cannot connect
+out, and containers with `--network=host` still work. See
+[Docker in the sandbox fails](troubleshooting.md#docker-in-the-sandbox-fails).
+
+The containers use the same network path as the sandbox. The policy log
+shows their connections as connections of the sandbox. The containers do
+not trust the Sandpit CA, so HTTPS from a container to a host that the
+gateway decrypts fails. See
+[TLS errors on intercepted hosts](troubleshooting.md#tls-errors-on-intercepted-hosts).
 
 ## Long operations
 

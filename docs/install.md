@@ -1,7 +1,8 @@
 # Install Sandpit
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
-backend, and start the daemon. Phase 1 supports only Linux hosts.
+backend, and start the daemon. Sandpit runs on Linux hosts. The release
+files for macOS come later (see [macOS](#macos)).
 
 ## Requirements
 
@@ -9,7 +10,7 @@ backend, and start the daemon. Phase 1 supports only Linux hosts.
 | --- | --- |
 | Operating system | Linux on x86-64 (amd64) or Arm64 (aarch64). |
 | Landlock | Recommended: Linux 5.13 or later with `landlock` in the list of security modules. Without it, `sandpit doctor` shows `helper-jail` as a limited feature. |
-| Virtualisation | Not necessary. Phase 1 uses gVisor with the systrap platform, which needs no KVM. |
+| Virtualisation | Not necessary for the gVisor backend. It uses the systrap platform, which needs no KVM. The microVM backends, which come later, need `/dev/kvm`. |
 | gVisor | `runsc`. The `.deb` and `.rpm` packages contain it. |
 | User namespaces | The `newuidmap` and `newgidmap` helpers: package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora and RHEL. |
 | Subordinate IDs | A range of at least 65536 IDs for your user in `/etc/subuid` and `/etc/subgid`. |
@@ -404,9 +405,31 @@ The command checks these items:
 - `git` and the Git remote helper `git-remote-sandpit`, for clone mode.
   A missing item gives a warning, not a failure,
 - the daemon, its backends and their resource limits,
-- the secret store (the keychain, or the file fallback).
+- the secret store (the keychain, or the file fallback),
+- the SSH agent of the host: the socket that the daemon forwards to
+  sandboxes, where the daemon found it, and the public keys of the agent.
+  See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
 
 For each problem, it shows a hint.
+
+## The first run of an agent
+
+The base template `ghcr.io/sandpit/base:1` is published and signed. The
+agent templates are not published. The first `sandpit run AGENT` builds
+the template of the agent on your computer, from the base template. This
+happens once for each Sandpit version.
+
+- The first build downloads the base template: 1.47 GB for `linux/amd64`,
+  and 5.72 GB on the disk when it is unpacked.
+- A build takes some minutes. The builder sandbox needs about 9 GB of free
+  disk until the build ends.
+- The network policy must allow the hosts of the build: Docker Hub, and
+  `registry.npmjs.org` or `prod.download.cli.kiro.dev`. The `balanced`
+  preset does not allow `prod.download.cli.kiro.dev`. See
+  [Network hosts of the build](templates.md#network-hosts-of-the-build).
+
+To change an agent template, see
+[Customise an agent template](templates.md#customise-an-agent-template).
 
 ## Verify a release
 
@@ -502,6 +525,10 @@ the new template once. Existing sandboxes keep their template. See
    $ sudo apt remove sandpit
    ```
 
+   On Fedora or RHEL, use `sudo dnf remove sandpit`. For a tarball
+   install or a source install, see
+   [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
+
 6. Optional: remove your settings, your policy and the logs:
 
    ```console
@@ -512,3 +539,48 @@ Use `sandpit rm` and `sandpit template rm` before you remove the folders.
 Files that the guest makes as root belong to your subordinate IDs on the
 host, so your user cannot remove them with `rm`. If `rm` shows
 "Permission denied", use `sudo rm -rf` for that folder.
+
+### Remove the files of a tarball or a source install
+
+There is no package to remove. Remove the files yourself.
+
+For a source install, run this command in the source folder. Give the
+same `PREFIX`, `LIBDIR` and `SYSTEMD_USER_DIR` as for `make install`:
+
+```console
+$ sudo make uninstall
+```
+
+`make uninstall` does not remove `runsc` and `gvisor-bin`. Remove them as
+in step 3 below. Also do step 4 if you installed the AppArmor profile.
+
+For a tarball install, remove the files that you copied:
+
+1. Remove the binaries and the Git remote helper:
+
+   ```console
+   $ rm -f ~/.local/bin/sandpit ~/.local/bin/sandpitd ~/.local/bin/sandpit-vmm \
+       ~/.local/bin/sandpit-init ~/.local/bin/git-remote-sandpit
+   ```
+
+2. Remove the systemd user unit:
+
+   ```console
+   $ rm -f ~/.config/systemd/user/sandpitd.service
+   $ systemctl --user daemon-reload
+   ```
+
+3. Remove the files in `/usr/lib/sandpit`: `runsc`, `gvisor-bin` and the
+   files of the libkrun backend. Do this step only when no package of
+   Sandpit is installed, because the package owns this folder:
+
+   ```console
+   $ sudo rm -rf /usr/lib/sandpit
+   ```
+
+4. If you installed the AppArmor profile yourself, remove it:
+
+   ```console
+   $ sudo apparmor_parser -R /etc/apparmor.d/sandpit
+   $ sudo rm -f /etc/apparmor.d/sandpit
+   ```
