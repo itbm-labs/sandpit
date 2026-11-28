@@ -7,7 +7,8 @@
 // with the same protocol.
 //
 // The daemon runs a yamux client on the connection, and opens one stream for
-// each call. A stream starts with a Request frame from the daemon and a
+// each call. The guest never opens a stream: the daemon ends the session
+// when it does. A stream starts with a Request frame from the daemon and a
 // Response frame from the guest. Some calls then carry more data:
 //
 //   - OpExecAttach: frames in both directions (see Frame types).

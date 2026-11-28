@@ -47,8 +47,8 @@ func (a *agent) setupDocker() {
 		return
 	}
 	pathEnv := envValue(a.imageEnv, "PATH")
-	if _, err := lookPath("dockerd", pathEnv); err != nil {
-		if _, err := lookPath("dockerd", defaultPath); err != nil {
+	if _, err := lookPath("dockerd", pathEnv, "/"); err != nil {
+		if _, err := lookPath("dockerd", defaultPath, "/"); err != nil {
 			a.log.printf("Docker is on, but the template has no dockerd")
 			return
 		}

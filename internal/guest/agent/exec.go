@@ -33,6 +33,10 @@ const (
 	drainTimeout = 2 * time.Second
 	// attachWriteTimeout disconnects an attach client that reads nothing.
 	attachWriteTimeout = 2 * time.Minute
+	// maxStdinPending is the input that can wait for a command that does
+	// not read it. When more waits, the attach clients wait too, so that a
+	// fast sender slows down to the speed of the command, as with a pipe.
+	maxStdinPending = 1 << 20
 )
 
 var execIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -194,10 +198,11 @@ func (m *execManager) attach(id string, st net.Conn) {
 	}
 	sub := s.subscribe()
 	inDone := make(chan struct{})
+	inStop := make(chan struct{})
 	go func() {
 		defer close(inDone)
 		defer recoverLog(m.a.log, "attach input")
-		s.readInput(st, sub)
+		s.readInput(st, sub, inStop)
 	}()
 	err := writeOutput(st, sub)
 	s.unsubscribe(sub)
@@ -207,15 +212,18 @@ func (m *execManager) attach(id string, st net.Conn) {
 		m.a.log.printf("exec %s: attach: %v", id, err)
 	}
 	// Close the write side: the client reads the exit frame and EOF. Then
-	// stop the input reader.
+	// stop the input reader, also when it waits for room in the input
+	// queue.
 	_ = st.Close()
+	close(inStop)
 	_ = st.SetReadDeadline(time.Now())
 	<-inDone
 }
 
-// terminate sends SIGTERM to each running exec and stops new execs. It
-// returns a channel for each exec that is closed when it exits.
-func (m *execManager) terminate() []<-chan struct{} {
+// terminate sends SIGTERM to the process group of each running exec and
+// stops new execs. It returns a channel for each exec that is closed when
+// it exits, and the process groups that got the signal.
+func (m *execManager) terminate() ([]<-chan struct{}, map[int]bool) {
 	m.mu.Lock()
 	m.closing = true
 	list := make([]*session, 0, len(m.execs))
@@ -224,13 +232,17 @@ func (m *execManager) terminate() []<-chan struct{} {
 	}
 	m.mu.Unlock()
 	var out []<-chan struct{}
+	groups := make(map[int]bool)
 	for _, s := range list {
-		if _, running := s.runState(); running {
-			_ = s.signal(syscall.SIGTERM)
+		if pid, running := s.runState(); running {
+			if s.signal(syscall.SIGTERM) == nil {
+				// Each exec leads a new session, so its group ID is its PID.
+				groups[pid] = true
+			}
 			out = append(out, s.exited)
 		}
 	}
-	return out
+	return out, groups
 }
 
 // kill sends SIGKILL to each exec that still runs.
@@ -290,11 +302,13 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		Request: req.Env,
 		TTY:     tty,
 	})
-	path, err := lookPath(argv[0], envValue(env, "PATH"))
+	// The working folder comes first: a relative command, such as
+	// ./gradlew, starts there, not in the folder of sandpit-init.
+	dir, err := a.workdir(req.Cwd, u)
 	if err != nil {
 		return execSpec{}, err
 	}
-	dir, err := a.workdir(req.Cwd, u)
+	path, err := lookPath(argv[0], envValue(env, "PATH"), dir)
 	if err != nil {
 		return execSpec{}, err
 	}
@@ -394,9 +408,9 @@ type session struct {
 
 	readers sync.WaitGroup
 
-	ptmx        *os.File // TTY: the PTY master
-	stdin       *os.File // no TTY: the write end of the stdin pipe, or nil
-	inMu        sync.Mutex
+	ptmx        *os.File    // TTY: the PTY master
+	stdin       *os.File    // no TTY: the write end of the stdin pipe, or nil
+	input       *stdinQueue // the input for the PTY or the pipe, or nil
 	stdinClosed atomic.Bool
 }
 
@@ -514,6 +528,14 @@ func (s *session) spawn(spec execSpec) (err error) {
 	for _, p := range pumps {
 		go s.pump(p.f, p.typ)
 	}
+	in := s.stdin
+	if spec.tty {
+		in = s.ptmx
+	}
+	if in != nil {
+		s.input = newStdinQueue()
+		go s.writeInput(in)
+	}
 	return nil
 }
 
@@ -597,10 +619,7 @@ func (s *session) onExit(ws syscall.WaitStatus) {
 	case <-drained:
 	case <-time.After(drainTimeout):
 	}
-	if s.stdin != nil {
-		s.stdinClosed.Store(true)
-		_ = s.stdin.Close()
-	}
+	s.closeStdinPipe()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.finished = true
@@ -630,34 +649,157 @@ func (s *session) unsubscribe(sub *subscriber) {
 	delete(s.subs, sub)
 }
 
-func (s *session) writeStdin(p []byte) {
-	if len(p) == 0 {
+// writeStdin queues input for the command. It waits while the input queue
+// is full, until stop is closed.
+func (s *session) writeStdin(p []byte, stop <-chan struct{}) {
+	if len(p) == 0 || s.input == nil {
 		return
 	}
-	var f *os.File
-	if s.tty {
-		f = s.ptmx
-	} else {
-		if s.stdin == nil || s.stdinClosed.Load() {
-			return
-		}
-		f = s.stdin
-	}
-	s.inMu.Lock()
-	defer s.inMu.Unlock()
-	_, _ = f.Write(p)
+	s.input.push(p, stop)
 }
 
-func (s *session) closeStdin() {
+// closeStdin ends the input after the queued input.
+func (s *session) closeStdin(stop <-chan struct{}) {
 	if s.tty {
 		// A PTY has no write side to close: send EOT, as a terminal does
 		// for Ctrl-D.
-		s.writeStdin([]byte{0x04})
+		s.writeStdin([]byte{0x04}, stop)
 		return
 	}
+	if s.input != nil {
+		s.input.end()
+	}
+}
+
+func (s *session) closeStdinPipe() {
 	if s.stdin != nil && !s.stdinClosed.Swap(true) {
 		_ = s.stdin.Close()
 	}
+}
+
+// writeInput writes the queued input to f, the PTY master or the stdin
+// pipe. A write waits while the command does not read, but the attach
+// clients go on: their signal, resize and close-stdin frames act at once.
+// writeInput ends at the end of the input, when a write fails, or when the
+// process exits.
+func (s *session) writeInput(f *os.File) {
+	defer recoverLog(s.log, "exec input")
+	defer s.input.stop()
+	for {
+		p, ok := s.input.next(s.exited)
+		if !ok {
+			return
+		}
+		if p == nil {
+			s.closeStdinPipe() // the end of the input
+			return
+		}
+		_, err := f.Write(p)
+		s.input.release(len(p))
+		if err != nil {
+			return
+		}
+	}
+}
+
+// stdinQueue is the input of a session that waits for the command.
+type stdinQueue struct {
+	mu     sync.Mutex
+	chunks [][]byte
+	size   int
+	eof    bool          // end the input after the queued chunks
+	closed bool          // the writer stopped: new input is dropped
+	wake   chan struct{} // wakes the writer
+	space  chan struct{} // closed when the queue gets smaller
+}
+
+func newStdinQueue() *stdinQueue {
+	return &stdinQueue{wake: make(chan struct{}, 1), space: make(chan struct{})}
+}
+
+// push adds p to the queue. While the queue is full, it waits for room or
+// for stop. It drops p after the end of the input.
+func (q *stdinQueue) push(p []byte, stop <-chan struct{}) {
+	for {
+		q.mu.Lock()
+		if q.closed || q.eof {
+			q.mu.Unlock()
+			return
+		}
+		if q.size < maxStdinPending {
+			q.chunks = append(q.chunks, p)
+			q.size += len(p)
+			q.mu.Unlock()
+			q.notify()
+			return
+		}
+		space := q.space
+		q.mu.Unlock()
+		select {
+		case <-space:
+		case <-stop:
+			return
+		}
+	}
+}
+
+// end ends the input after the queued chunks.
+func (q *stdinQueue) end() {
+	q.mu.Lock()
+	q.eof = true
+	q.mu.Unlock()
+	q.notify()
+}
+
+func (q *stdinQueue) notify() {
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
+// next waits for the next chunk. It returns nil at the end of the input,
+// and ok false when exited is closed.
+func (q *stdinQueue) next(exited <-chan struct{}) (p []byte, ok bool) {
+	for {
+		q.mu.Lock()
+		if len(q.chunks) > 0 {
+			p = q.chunks[0]
+			q.chunks[0] = nil
+			q.chunks = q.chunks[1:]
+			q.mu.Unlock()
+			return p, true
+		}
+		eof := q.eof
+		q.mu.Unlock()
+		if eof {
+			return nil, true
+		}
+		select {
+		case <-q.wake:
+		case <-exited:
+			return nil, false
+		}
+	}
+}
+
+// release frees the room of a chunk that the writer took.
+func (q *stdinQueue) release(n int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.size -= n
+	close(q.space)
+	q.space = make(chan struct{})
+}
+
+// stop drops the queued input and the new input, and wakes the senders.
+func (q *stdinQueue) stop() {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.closed = true
+	q.chunks, q.size = nil, 0
+	close(q.space)
+	q.space = make(chan struct{})
 }
 
 func (s *session) resize(rows, cols int) error {
@@ -679,8 +821,8 @@ func (s *session) signal(sig syscall.Signal) error {
 }
 
 // readInput reads the attach frames of a client until the client closes
-// the stream. Then it disconnects the client.
-func (s *session) readInput(st net.Conn, sub *subscriber) {
+// the stream or stop is closed. Then it disconnects the client.
+func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) {
 	defer sub.close()
 	for {
 		typ, data, err := guestproto.ReadTyped(st)
@@ -689,9 +831,9 @@ func (s *session) readInput(st net.Conn, sub *subscriber) {
 		}
 		switch typ {
 		case guestproto.FrameStdin:
-			s.writeStdin(data)
+			s.writeStdin(data, stop)
 		case guestproto.FrameCloseStdin:
-			s.closeStdin()
+			s.closeStdin(stop)
 		case guestproto.FrameResize:
 			var r guestproto.Resize
 			if json.Unmarshal(data, &r) == nil {

@@ -104,6 +104,7 @@ func newClient(conn net.Conn) (*Client, Response, error) {
 		conn.Close()
 		return nil, Response{}, err
 	}
+	go refuseStreams(ys)
 	c := &Client{impl: &client{ys: ys, conn: conn}}
 	resp, err := c.impl.call(Request{Op: OpHello})
 	if err != nil {
@@ -115,6 +116,21 @@ func newClient(conn net.Conn) (*Client, Response, error) {
 		return nil, resp, fmt.Errorf("guest protocol version %d, want %d", resp.Version, Version)
 	}
 	return c, resp, nil
+}
+
+// refuseStreams ends the session when the guest opens a stream. Only the
+// daemon opens streams. Yamux takes a stream that the guest opens, up to
+// the accept backlog, and keeps its data up to the stream window until the
+// session ends, so a guest could make the daemon hold a lot of memory. The
+// next call of the daemon dials the guest again. (A smaller accept backlog
+// would also limit the streams that the daemon opens at the same time.)
+func refuseStreams(ys *yamux.Session) {
+	st, err := ys.AcceptStream()
+	if err != nil {
+		return // the session ended
+	}
+	_ = st.Close()
+	_ = ys.Close()
 }
 
 func (c *client) open(req Request) (net.Conn, Response, error) {

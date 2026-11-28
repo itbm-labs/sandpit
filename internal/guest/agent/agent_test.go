@@ -8,7 +8,10 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -335,6 +338,69 @@ func TestExecErrors(t *testing.T) {
 	}
 }
 
+// A relative command starts in the working folder of the exec, as in a
+// shell: ./gradlew, bin/rails, and a relative folder of PATH.
+func TestExecRelativeCommand(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "run.sh"), "#!/bin/sh\necho run:$(pwd)\n", 0o755)
+	writeTestFile(t, filepath.Join(dir, "bin", "rails"), "#!/bin/sh\necho rails:$1\n", 0o755)
+	writeTestFile(t, filepath.Join(dir, "tools", "tool"), "#!/bin/sh\necho tool\n", 0o755)
+	for _, tt := range []struct {
+		id   string
+		argv []string
+		env  map[string]string
+		want string
+	}{
+		{"dot", []string{"./run.sh"}, nil, "run:" + dir + "\n"},
+		{"sub", []string{"bin/rails", "s"}, nil, "rails:s\n"},
+		{"path", []string{"tool"}, map[string]string{"PATH": "/usr/bin:/bin:tools"}, "tool\n"},
+	} {
+		g.start(guestproto.Request{ExecID: tt.id, Argv: tt.argv, Env: tt.env, Cwd: dir, User: "root"})
+		a := g.attach(tt.id)
+		if code := a.wait(); code != 0 || a.out.String() != tt.want {
+			t.Errorf("%v: exit %d, output %q, want %q", tt.argv, code, a.out.String(), tt.want)
+		}
+	}
+	// A relative command that is not in the working folder is not found.
+	empty := t.TempDir()
+	for _, name := range []string{"./run.sh", "bin/rails"} {
+		_, err := g.client.Call(guestproto.Request{Op: guestproto.OpExecStart, ExecID: "none", Argv: []string{name}, Cwd: empty, User: "root"})
+		if err == nil || !strings.HasPrefix(err.Error(), `exec "`) || !strings.Contains(err.Error(), "no such file or directory") {
+			t.Errorf("%s: got %v, want a not-found error", name, err)
+		}
+	}
+}
+
+func TestLookPathInDir(t *testing.T) {
+	dir := t.TempDir()
+	writeTestFile(t, filepath.Join(dir, "x"), "", 0o755)
+	writeTestFile(t, filepath.Join(dir, "sub", "y"), "", 0o755)
+	writeTestFile(t, filepath.Join(dir, "noexec"), "", 0o644)
+	for _, tt := range []struct {
+		file, pathEnv, want string
+		ok                  bool
+	}{
+		{"./x", "", dir + "/./x", true},
+		{"sub/y", "", dir + "/sub/y", true},
+		{"y", "/nope:sub", dir + "/sub/y", true},
+		{"x", ":/nope", dir + "/x", true},
+		{"x", "/nope", "", false},
+		{"./noexec", "", "", false},
+		{"./sub", "", "", false},
+		{"sh", "/bin", "/bin/sh", true},
+		{dir + "/x", "", dir + "/x", true},
+	} {
+		got, err := lookPath(tt.file, tt.pathEnv, dir)
+		if (err == nil) != tt.ok || got != tt.want {
+			t.Errorf("lookPath(%q, %q) = %q, %v; want %q, ok %v", tt.file, tt.pathEnv, got, err, tt.want, tt.ok)
+		}
+	}
+	if got, err := lookPath("./x", "", dir+"/"); err != nil || got != dir+"/./x" {
+		t.Errorf("a folder with a slash at the end: %q, %v", got, err)
+	}
+}
+
 func TestExecStdin(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	g.start(guestproto.Request{ExecID: "cat", Argv: []string{"cat"}, Stdin: true, User: "root"})
@@ -350,6 +416,127 @@ func TestExecStdin(t *testing.T) {
 	g.start(guestproto.Request{ExecID: "cat2", Argv: []string{"cat"}, User: "root"})
 	if code := g.attach("cat2").wait(); code != 0 {
 		t.Fatalf("exit code %d", code)
+	}
+}
+
+// goroutinesIn counts the goroutines that run fn.
+func goroutinesIn(fn string) int {
+	buf := make([]byte, 4<<20)
+	n := runtime.Stack(buf, true)
+	return strings.Count(string(buf[:n]), fn)
+}
+
+// waitExitFor reads frames until the exit frame, for at most d.
+func (a *attachment) waitExitFor(d time.Duration) (int, bool) {
+	deadline := time.After(d)
+	for {
+		select {
+		case f, ok := <-a.frames:
+			if !ok {
+				return 0, false
+			}
+			a.add(f)
+			if a.exit != nil {
+				return *a.exit, true
+			}
+		case <-deadline:
+			return 0, false
+		}
+	}
+}
+
+// A command that does not read its input does not block the attach
+// frames: a signal frame after more input than a pipe holds acts at once,
+// and a detach ends the attach.
+func TestExecInputDoesNotBlockFrames(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	g.start(guestproto.Request{ExecID: "x", Argv: []string{"sleep", "30"}, Stdin: true, User: "root"})
+	a := g.attach("x")
+	for range 16 {
+		a.send(guestproto.FrameStdin, make([]byte, 32<<10)) // 512 KiB
+	}
+	a.send(guestproto.FrameCloseStdin, nil)
+	a.sendJSON(guestproto.FrameSignal, guestproto.Signal{Signal: "SIGTERM"})
+	if code, ok := a.waitExitFor(5 * time.Second); !ok || code != 143 {
+		t.Fatalf("the signal frame after the input did not act: exit %d, %v", code, ok)
+	}
+
+	// A detach ends the attach, also while the pipe is full.
+	g.start(guestproto.Request{ExecID: "y", Argv: []string{"sleep", "30"}, Stdin: true, User: "root"})
+	b := g.attach("y")
+	for range 16 {
+		b.send(guestproto.FrameStdin, make([]byte, 32<<10))
+	}
+	waitGoroutines(t, "(*session).writeInput", 1)
+	b.st.Close() // detach
+	waitGoroutines(t, "(*session).readInput", 0)
+	if st := g.call(guestproto.Request{Op: guestproto.OpExecStatus, ExecID: "y"}); !st.Running {
+		t.Fatal("the exec stopped at the detach")
+	}
+
+	// More input than the queue holds: the client waits, as with a full
+	// pipe, until the command reads or exits. Another client can still
+	// send a signal.
+	c := g.attach("y")
+	sent := make(chan struct{})
+	go func() {
+		defer close(sent)
+		chunk := make([]byte, 64<<10)
+		for range (4 * maxStdinPending) / len(chunk) {
+			if guestproto.WriteTyped(c.st, guestproto.FrameStdin, chunk) != nil {
+				return
+			}
+		}
+	}()
+	waitGoroutines(t, "(*stdinQueue).push", 1)
+	d := g.attach("y")
+	d.sendJSON(guestproto.FrameSignal, guestproto.Signal{Signal: "SIGKILL"})
+	if code, ok := d.waitExitFor(5 * time.Second); !ok || code != 137 {
+		t.Fatalf("exit %d, %v", code, ok)
+	}
+	if code, ok := c.waitExitFor(5 * time.Second); !ok || code != 137 {
+		t.Fatalf("the waiting client: exit %d, %v", code, ok)
+	}
+	// The guest reads no more after the exit frame. As the daemon does,
+	// close the stream, which ends a write that waits.
+	c.st.Close()
+	<-sent
+	waitGoroutines(t, "(*session).readInput", 0)
+	waitGoroutines(t, "(*session).writeInput", 0)
+}
+
+// waitGoroutines waits until n goroutines run fn.
+func waitGoroutines(t *testing.T, fn string, n int) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for goroutinesIn(fn) != n {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d goroutines run %s, want %d", goroutinesIn(fn), fn, n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Input that is larger than the queue reaches a slow command in full, and
+// the end of the input comes after it.
+func TestExecLargeInputToSlowReader(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	g.start(guestproto.Request{ExecID: "wc", Argv: []string{"/bin/sh", "-c", "sleep 0.5; wc -c"}, Stdin: true, User: "root"})
+	a := g.attach("wc")
+	total := 3*maxStdinPending + 12345
+	go func() {
+		data := bytes.Repeat([]byte("x"), total)
+		for len(data) > 0 {
+			n := min(len(data), 60<<10)
+			if guestproto.WriteTyped(a.st, guestproto.FrameStdin, data[:n]) != nil {
+				return
+			}
+			data = data[n:]
+		}
+		_ = guestproto.WriteTyped(a.st, guestproto.FrameCloseStdin, nil)
+	}()
+	if code := a.wait(); code != 0 || strings.TrimSpace(a.out.String()) != strconv.Itoa(total) {
+		t.Fatalf("exit %d, output %q, want %d", code, a.out.String(), total)
 	}
 }
 
@@ -572,6 +759,122 @@ func TestShutdownStopsExecs(t *testing.T) {
 	}
 }
 
+// runAsPID1 runs the test name again as PID 1 of a new PID namespace, as
+// sandpit-init runs in the guest, so that the test can turn on the work of
+// PID 1 without a risk for the processes of the host.
+func runAsPID1(t *testing.T, name string) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("a PID namespace needs root")
+	}
+	unshare, err := exec.LookPath("unshare")
+	if err != nil {
+		t.Skip("no unshare")
+	}
+	cmd := exec.Command(unshare, "--pid", "--fork", "--mount-proc", "--uts", "--",
+		os.Args[0], "-test.run=^"+name+"$", "-test.count=1", "-test.v")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("the test as PID 1: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "--- PASS: "+name) {
+		t.Fatalf("the test as PID 1 did not pass:\n%s", out)
+	}
+}
+
+// As PID 1, a shutdown gives SIGTERM and the timeout to all processes, not
+// only to the exec leaders: a background process of an exec that exited, a
+// process that called setsid, and a member of an exec group that outlives
+// its leader.
+func TestShutdownStopsAllProcessesAsPID1(t *testing.T) {
+	if os.Getpid() != 1 {
+		runAsPID1(t, "TestShutdownStopsAllProcessesAsPID1")
+		return
+	}
+	g := startGuest(t, guestproto.Config{Hostname: "pid1-test"}, func(o *options) { o.pid1 = true })
+	d := t.TempDir()
+	// slow is a process that needs half a second to stop after SIGTERM,
+	// like a database that saves its data.
+	slow := func(name string) string {
+		m := filepath.Join(d, name)
+		return fmt.Sprintf("trap 'sleep 0.5; echo done > %s; exit 0' TERM; touch %s.up; while :; do sleep 0.05; done", m, m)
+	}
+	waitFile := func(p string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			if _, err := os.Stat(p); err == nil {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("no %s", p)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	// The exec exits at once and leaves a background process.
+	g.start(guestproto.Request{ExecID: "bg", User: "root",
+		Argv: []string{"/bin/sh", "-c", `/bin/sh -c "$1" >/dev/null 2>&1 &`, "sh", slow("orphan")}})
+	if code := g.attach("bg").wait(); code != 0 {
+		t.Fatalf("exit code %d", code)
+	}
+	// A running exec with a child that called setsid.
+	g.start(guestproto.Request{ExecID: "setsid", User: "root",
+		Argv: []string{"/bin/sh", "-c", `setsid /bin/sh -c "$1" >/dev/null 2>&1 & exec sleep 60`, "sh", slow("setsid")}})
+	// A leader that stops at once, and a member of its group that is slow.
+	g.start(guestproto.Request{ExecID: "group", User: "root",
+		Argv: []string{"/bin/sh", "-c", `/bin/sh -c "$1" & wait`, "sh", slow("member")}})
+	for _, n := range []string{"orphan", "setsid", "member"} {
+		waitFile(filepath.Join(d, n+".up"))
+	}
+	begin := time.Now()
+	g.call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: 5000})
+	if took := time.Since(begin); took > 4*time.Second {
+		t.Errorf("the shutdown took %v; it must end when the processes are gone", took)
+	}
+	for _, n := range []string{"orphan", "setsid", "member"} {
+		if b, err := os.ReadFile(filepath.Join(d, n)); err != nil || string(b) != "done\n" {
+			t.Errorf("the %s process did not stop after SIGTERM: %q, %v", n, b, err)
+		}
+	}
+}
+
+// The guest keeps the stop timeout of the daemon, which allows up to 24
+// hours, and does not cut it.
+func TestShutdownKeepsLongTimeout(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	g.call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: int((30 * time.Minute).Milliseconds())})
+	if !strings.Contains(g.log.String(), "(timeout 30m0s)") {
+		t.Fatalf("the shutdown did not use the timeout of 30 minutes:\n%s", g.log.String())
+	}
+}
+
+// A signal that ends a Go program, from another process, does not stop
+// sandpit-init: "sudo kill -HUP 1" must not kill the sandbox.
+func TestStraySignalsKeepTheAgent(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGABRT} {
+		if err := syscall.Kill(os.Getpid(), sig); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(g.log.String(), "sandpit-init keeps running") {
+		if time.Now().After(deadline) {
+			t.Fatal("no log line for the ignored signals")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if h := g.call(guestproto.Request{Op: guestproto.OpHealth}); !h.OK {
+		t.Fatalf("bad health %+v", h)
+	}
+	select {
+	case code := <-g.done:
+		t.Fatalf("the agent exited with code %d", code)
+	default:
+	}
+}
+
 func TestFilesRoundTrip(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	dir := t.TempDir()
@@ -655,6 +958,76 @@ func TestFilesRoundTrip(t *testing.T) {
 		if _, _, err := g.client.Stream(req); err == nil {
 			t.Errorf("%+v: no error", req)
 		}
+	}
+}
+
+// putStream sends data on a files.put stream, as the daemon does, and
+// returns the answer of the guest. It fails when a write blocks: the guest
+// must read the whole stream before it answers.
+func putStream(t *testing.T, g *testGuest, dst string, data []byte) guestproto.Response {
+	t.Helper()
+	st, _, err := g.client.Stream(guestproto.Request{Op: guestproto.OpFilesPut, Path: dst})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	written := make(chan error, 1)
+	go func() {
+		for len(data) > 0 {
+			n := min(len(data), 64<<10)
+			if _, err := st.Write(data[:n]); err != nil {
+				written <- err
+				return
+			}
+			data = data[n:]
+		}
+		written <- st.Close() // the write side
+	}()
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Fatalf("write the tar stream: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the write of the tar stream blocked: the guest stopped to read")
+	}
+	var resp guestproto.Response
+	if err := guestproto.ReadJSON(st, &resp); err != nil {
+		t.Fatalf("read the answer: %v", err)
+	}
+	return resp
+}
+
+// The guest reads a files.put stream to its end, also after the end marker
+// of the tar stream, before it answers.
+func TestFilesPutReadsTheWholeStream(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	dst := t.TempDir()
+	big := strings.Repeat("x", 3<<20)
+	// A large record size pads the stream with zero bytes, more than the
+	// window of the stream.
+	data := append(makeTar(t, []tarEntry{{name: "big", typ: tar.TypeReg, body: big}}), make([]byte, 2<<20)...)
+	if resp := putStream(t, g, dst, data); !resp.OK {
+		t.Fatalf("put: %+v", resp)
+	}
+	if got := readTestFile(t, filepath.Join(dst, "big")); got != big {
+		t.Fatalf("got %d bytes", len(got))
+	}
+	// A second tar stream after the first is ignored, as tar does, and the
+	// log says so.
+	data = append(makeTar(t, []tarEntry{{name: "a.txt", typ: tar.TypeReg, body: "a"}}),
+		makeTar(t, []tarEntry{{name: "b.txt", typ: tar.TypeReg, body: big}})...)
+	if resp := putStream(t, g, dst, data); !resp.OK {
+		t.Fatalf("put: %+v", resp)
+	}
+	if got := readTestFile(t, filepath.Join(dst, "a.txt")); got != "a" {
+		t.Fatalf("got %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dst, "b.txt")); err == nil {
+		t.Error("the second tar stream was extracted")
+	}
+	if !strings.Contains(g.log.String(), "after the end of the tar stream") {
+		t.Errorf("no log line for the ignored data:\n%s", g.log.String())
 	}
 }
 

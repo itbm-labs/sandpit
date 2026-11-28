@@ -128,3 +128,55 @@ func FuzzParseProcNetTCP(f *testing.F) {
 		_ = strconv.Itoa(len(socks))
 	})
 }
+
+func TestParseProcStat(t *testing.T) {
+	for _, tt := range []struct {
+		in    string
+		state byte
+		pgid  int
+		ok    bool
+	}{
+		{"42 (sleep) S 1 42 42 0 -1 4194560 100", 'S', 42, true},
+		{"43 (a b) c) R 42 40 40 0", 'R', 40, true},
+		{"44 (zz) Z 1 44 44", 'Z', 44, true},
+		{"45 (x) S 1", 0, 0, false},
+		{"46 no-paren S 1 2 3", 0, 0, false},
+		{"47 (x) S 1 nan 3", 0, 0, false},
+	} {
+		state, pgid, ok := parseProcStat([]byte(tt.in))
+		if state != tt.state || pgid != tt.pgid || ok != tt.ok {
+			t.Errorf("parseProcStat(%q) = %c, %d, %v", tt.in, state, pgid, ok)
+		}
+	}
+}
+
+func TestListProcsFakeProc(t *testing.T) {
+	root := t.TempDir()
+	for name, stat := range map[string]string{
+		"1":   "1 (sandpit-init) S 0 1 1 0",
+		"42":  "42 (sleep) S 1 42 42 0",
+		"43":  "43 (zombie) Z 1 43 43 0",
+		"44":  "44 (sh) R 42 42 42 0",
+		"45":  "45 (bad",
+		"net": "",
+	} {
+		writeTestFile(t, filepath.Join(root, name, "stat"), stat, 0o644)
+	}
+	writeTestFile(t, filepath.Join(root, "uptime"), "1 1", 0o644)
+	procs, err := listProcs(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[int]int{42: 42, 44: 42}
+	if len(procs) != len(want) {
+		t.Fatalf("got %+v, want %v", procs, want)
+	}
+	for _, p := range procs {
+		if want[p.pid] != p.pgid {
+			t.Errorf("got %+v, want %v", procs, want)
+		}
+	}
+	if _, err := listProcs(filepath.Join(root, "none")); err == nil {
+		t.Error("no error for a missing proc folder")
+	}
+}

@@ -24,8 +24,10 @@ import (
 const (
 	// defaultShutdownTimeout is the time that processes get after SIGTERM.
 	defaultShutdownTimeout = 10 * time.Second
-	// maxShutdownTimeout limits the timeout of a shutdown request.
-	maxShutdownTimeout = 10 * time.Minute
+	// maxShutdownTimeout limits the timeout of a shutdown request. It is
+	// the longest stop timeout of the daemon, which also limits the call,
+	// so that the guest never cuts a timeout that the user asked for.
+	maxShutdownTimeout = 24 * time.Hour
 	// readyTimeout limits how long a request waits for the boot steps.
 	readyTimeout = 5 * time.Minute
 	// defaultAgentID is the agent UID and GID when the config has none.
@@ -124,6 +126,12 @@ func run(o options) int {
 	termCh := make(chan os.Signal, 1)
 	signal.Notify(termCh, syscall.SIGTERM, syscall.SIGINT)
 	defer signal.Stop(termCh)
+	strayCh := make(chan os.Signal, 8)
+	signal.Notify(strayCh, straySignals...)
+	defer signal.Stop(strayCh)
+	strayDone := make(chan struct{})
+	defer close(strayDone)
+	go a.logStraySignals(strayCh, strayDone)
 
 	a.reaper = newReaper(a.log, o.pid1)
 	a.reaper.start()
@@ -162,6 +170,45 @@ func run(o options) int {
 	}
 	a.log.printf("sandpit-init exits")
 	return 0
+}
+
+// straySignals end a Go program, some with a dump, when another process
+// sends them. A real init keeps running on them, for example on the SIGHUP
+// of "sudo kill -HUP 1", so sandpit-init catches them. The Go runtime gives
+// the channel only a signal that another process sends: a fault of
+// sandpit-init itself still crashes it. Notify, not Ignore, keeps the
+// default action in each child process.
+var straySignals = []os.Signal{
+	syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGABRT, syscall.SIGILL,
+	syscall.SIGTRAP, syscall.SIGBUS, syscall.SIGFPE, syscall.SIGSEGV,
+	syscall.SIGSTKFLT, syscall.SIGSYS,
+}
+
+// strayLogInterval limits the log lines for stray signals, so that a loop
+// of kill calls in the guest cannot fill the log.
+const strayLogInterval = 10 * time.Second
+
+func (a *agent) logStraySignals(ch <-chan os.Signal, done <-chan struct{}) {
+	var last time.Time
+	n := 0
+	for {
+		select {
+		case <-done:
+			return
+		case sig := <-ch:
+			n++
+			if time.Since(last) < strayLogInterval {
+				continue
+			}
+			last = time.Now()
+			if n == 1 {
+				a.log.printf("ignored the signal %v: sandpit-init keeps running", sig)
+			} else {
+				a.log.printf("ignored %d signals, the last %v: sandpit-init keeps running", n, sig)
+			}
+			n = 0
+		}
+	}
 }
 
 func readConfig(p string) (guestproto.Config, error) {
@@ -457,19 +504,27 @@ func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
 }
 
 // shutdown stops all processes: SIGTERM to each exec process group and to
-// dockerd, a wait of up to timeout, then SIGKILL to the rest. Then it
+// dockerd, a wait of up to timeout, then SIGKILL to the rest. As PID 1, it
+// also gives SIGTERM and the same wait to all other processes. Then it
 // writes the file system caches to disk. A second call waits for the first.
 func (a *agent) shutdown(timeout time.Duration) {
 	a.shutOnce.Do(func() {
 		a.log.printf("shutdown: stopping all processes (timeout %v)", timeout)
 		deadline := time.Now().Add(timeout)
-		waits := a.execs.terminate()
+		waits, groups := a.execs.terminate()
+		var dockerExited <-chan struct{}
 		if a.docker != nil {
 			if ch := a.docker.terminate(); ch != nil {
 				waits = append(waits, ch)
+				dockerExited = ch
 			}
 		}
-		left := waitAll(waits, deadline)
+		var left int
+		if a.opts.pid1 {
+			left = a.terminateOthers(groups, dockerExited, deadline)
+		} else {
+			left = waitAll(waits, deadline)
+		}
 		if left > 0 {
 			a.log.printf("shutdown: %d processes did not stop in time; sending SIGKILL", left)
 		}
@@ -485,6 +540,46 @@ func (a *agent) shutdown(timeout time.Duration) {
 		unix.Sync()
 		a.log.printf("shutdown: done")
 	})
+}
+
+// terminateOthers is the part of a shutdown that only PID 1 can do. The
+// exec leaders are not the only processes: an exec can leave background
+// processes when it exits, a daemon or a nohup server calls setsid, and an
+// interactive shell puts each job in its own process group. Each process
+// that has no SIGTERM yet gets one, and SIGCONT so that a stopped job can
+// act on it. dockerd stops first, because it stops its containers with
+// their own stop signals. Then terminateOthers waits until no process
+// other than PID 1 runs, or until the deadline. It returns the number of
+// processes that still run.
+func (a *agent) terminateOthers(groups map[int]bool, dockerExited <-chan struct{}, deadline time.Time) int {
+	if dockerExited != nil {
+		select {
+		case <-dockerExited:
+		case <-time.After(time.Until(deadline)):
+		}
+	}
+	procs, err := listProcs(a.opts.procRoot)
+	if err != nil {
+		a.log.printf("shutdown: list the processes: %v", err)
+		return 1
+	}
+	for _, p := range procs {
+		if groups[p.pgid] {
+			continue // the group of a running exec has SIGTERM already
+		}
+		_ = syscall.Kill(p.pid, syscall.SIGTERM)
+		_ = syscall.Kill(p.pid, syscall.SIGCONT)
+	}
+	for {
+		procs, err := listProcs(a.opts.procRoot)
+		if err != nil {
+			return 1
+		}
+		if len(procs) == 0 || !time.Now().Before(deadline) {
+			return len(procs)
+		}
+		time.Sleep(min(50*time.Millisecond, time.Until(deadline)))
+	}
 }
 
 // waitAll waits until each channel is closed or the deadline passes. It

@@ -135,30 +135,48 @@ func writeInPlace(path string, data []byte, mode fs.FileMode) error {
 const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 // lookPath finds an executable file in the folders of pathEnv. A name with
-// a slash is used as it is.
-func lookPath(file, pathEnv string) (string, error) {
+// a slash is used as it is. A relative name, and a relative folder of
+// pathEnv, start at dir: the working folder of the new process, which
+// changes to dir before it runs the file. The returned path is absolute
+// when dir is, so that the check and the start use the same file.
+func lookPath(file, pathEnv, dir string) (string, error) {
 	if file == "" {
 		return "", errors.New("the command is empty")
 	}
 	if strings.Contains(file, "/") {
-		if err := isExecutable(file); err != nil {
+		p := inDir(dir, file)
+		if err := isExecutable(p); err != nil {
 			return "", fmt.Errorf("exec %q: %w", file, err)
 		}
-		return file, nil
+		return p, nil
 	}
 	if pathEnv == "" {
 		pathEnv = defaultPath
 	}
-	for _, dir := range filepath.SplitList(pathEnv) {
-		if dir == "" {
-			dir = "."
+	for _, d := range filepath.SplitList(pathEnv) {
+		if d == "" {
+			d = "."
 		}
-		p := filepath.Join(dir, file)
+		p := inDir(dir, filepath.Join(d, file))
 		if isExecutable(p) == nil {
 			return p, nil
 		}
 	}
 	return "", fmt.Errorf("exec %q: executable file not found in $PATH", file)
+}
+
+// inDir returns the path p as the kernel resolves it in the folder dir: p
+// itself when it is absolute, else dir, a slash and p. It does not clean
+// the path, because ".." after a symbolic link goes to the parent of the
+// link target, not to the folder of the link.
+func inDir(dir, p string) string {
+	if dir == "" || filepath.IsAbs(p) {
+		return p
+	}
+	if strings.HasSuffix(dir, "/") {
+		return dir + p
+	}
+	return dir + "/" + p
 }
 
 func isExecutable(p string) error {

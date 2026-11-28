@@ -217,3 +217,55 @@ func processUID(procRoot string, pid int) (int, bool) {
 	}
 	return 0, false
 }
+
+// procInfo is a process of the proc file system.
+type procInfo struct {
+	pid  int
+	pgid int
+}
+
+// listProcs returns the processes of the proc file system at root, but not
+// PID 1, which is sandpit-init, and not zombies, which have exited.
+func listProcs(root string) ([]procInfo, error) {
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return nil, err
+	}
+	var out []procInfo
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid <= 1 {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(root, e.Name(), "stat"))
+		if err != nil {
+			continue // the process exited
+		}
+		state, pgid, ok := parseProcStat(data)
+		if !ok || state == 'Z' || state == 'X' {
+			continue
+		}
+		out = append(out, procInfo{pid: pid, pgid: pgid})
+	}
+	return out, nil
+}
+
+// parseProcStat reads the state and the process group ID of a
+// /proc/PID/stat file. The command name can hold any byte, also spaces and
+// ')', so the fields start after the last ')'.
+func parseProcStat(data []byte) (state byte, pgid int, ok bool) {
+	i := bytes.LastIndexByte(data, ')')
+	if i < 0 {
+		return 0, 0, false
+	}
+	// state ppid pgrp session ...
+	f := strings.Fields(string(data[i+1:]))
+	if len(f) < 3 || len(f[0]) != 1 {
+		return 0, 0, false
+	}
+	pg, err := strconv.Atoi(f[2])
+	if err != nil {
+		return 0, 0, false
+	}
+	return f[0][0], pg, true
+}

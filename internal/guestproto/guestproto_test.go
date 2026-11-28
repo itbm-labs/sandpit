@@ -5,6 +5,9 @@ import (
 	"io"
 	"net"
 	"testing"
+	"time"
+
+	"github.com/hashicorp/yamux"
 )
 
 type echo struct{}
@@ -43,6 +46,57 @@ func TestClient(t *testing.T) {
 	}
 	if _, err := c.Call(Request{Op: "nope"}); err == nil || err.Error() != "unknown op" {
 		t.Fatalf("want guest error, got %v", err)
+	}
+}
+
+// A stream that the guest opens is a protocol error: the daemon ends the
+// session, so that the guest cannot make it hold the data of the stream.
+func TestClientRefusesGuestStreams(t *testing.T) {
+	a, b := net.Pipe()
+	guest := make(chan *yamux.Session, 1)
+	go func() {
+		ys, err := yamux.Server(b, yamuxConfig())
+		if err != nil {
+			close(guest)
+			return
+		}
+		st, err := ys.AcceptStream()
+		if err != nil {
+			close(guest)
+			return
+		}
+		var req Request
+		_ = ReadJSON(st, &req)
+		_ = WriteJSON(st, Response{OK: true, Version: Version})
+		_ = st.Close()
+		guest <- ys
+	}()
+	c, _, err := NewClient(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	ys := <-guest
+	if ys == nil {
+		t.Fatal("the fake guest failed")
+	}
+	defer ys.Close()
+	go func() {
+		for range 8 {
+			st, err := ys.OpenStream()
+			if err != nil {
+				return
+			}
+			go func() { _, _ = st.Write(make([]byte, 128<<10)) }()
+		}
+	}()
+	select {
+	case <-c.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("the session goes on after the guest opened streams")
+	}
+	if _, err := c.Call(Request{Op: OpHealth}); err == nil {
+		t.Fatal("a call worked on the closed session")
 	}
 }
 

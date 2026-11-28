@@ -237,7 +237,7 @@ func (a *agent) filesPut(req guestproto.Request, st net.Conn) {
 		return
 	}
 	uid, gid := a.agentIDs()
-	x := newExtractor(root, p, uid, gid)
+	x := newExtractor(root, uid, gid)
 	err = x.extract(st)
 	if x.skipped > 0 {
 		a.log.printf("files.put %s: skipped %d device, FIFO or unknown entries", p, x.skipped)
@@ -248,17 +248,33 @@ func (a *agent) filesPut(req guestproto.Request, st net.Conn) {
 		drain(st)
 		return
 	}
+	// The tar stream can go on after its end marker, for example with the
+	// padding of a large record size. As tar does, the guest ignores it,
+	// but it reads it all before the answer: the daemon answers only when
+	// it has written the whole stream, and it would block on a stream that
+	// nobody reads.
+	if n := drain(st); n > 0 {
+		a.log.printf("files.put %s: ignored %d bytes that are not zero after the end of the tar stream", p, n)
+	}
 	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
 }
 
-// drain reads the rest of a stream after an error, so that the sender does
-// not block. It stops when the sender is idle for 30 seconds.
-func drain(st net.Conn) {
+// drain reads the rest of a stream, so that the sender does not block. It
+// stops at the end of the stream, or when the sender is idle for 30
+// seconds. It returns the number of bytes that are not zero.
+func drain(st net.Conn) int64 {
 	buf := make([]byte, 64<<10)
+	var nonZero int64
 	for {
 		_ = st.SetReadDeadline(time.Now().Add(30 * time.Second))
-		if _, err := st.Read(buf); err != nil {
-			return
+		n, err := st.Read(buf)
+		for _, b := range buf[:n] {
+			if b != 0 {
+				nonZero++
+			}
+		}
+		if err != nil {
+			return nonZero
 		}
 	}
 }
@@ -281,8 +297,7 @@ func (a *agent) agentIDs() (int, int) {
 // link is an error, and a link at the place of an entry is removed first.
 type extractor struct {
 	root    *os.Root
-	base    string // the guest path of the folder
-	uid     int    // -1: do not change owners
+	uid     int // -1: do not change owners
 	gid     int
 	total   int64
 	max     int64
@@ -298,8 +313,8 @@ type dirMeta struct {
 	mtime time.Time
 }
 
-func newExtractor(root *os.Root, base string, uid, gid int) *extractor {
-	return &extractor{root: root, base: base, uid: uid, gid: gid, max: maxPutBytes}
+func newExtractor(root *os.Root, uid, gid int) *extractor {
+	return &extractor{root: root, uid: uid, gid: gid, max: maxPutBytes}
 }
 
 func (x *extractor) extract(r io.Reader) error {
@@ -365,37 +380,25 @@ func cleanEntryName(name string) (string, error) {
 	return strings.Join(parts, "/"), nil
 }
 
-// linkTargetInside reports whether the symbolic link name, with the target,
-// stays in the folder base. A relative target can have ".." parts only at
-// its start, and not more of them than the depth of the link. An absolute
-// target must be below base.
-func linkTargetInside(base, name, target string) bool {
-	if target == "" || len(target) > maxNameLen || strings.ContainsRune(target, 0) {
-		return false
+// checkLinkTarget checks the target of a symbolic link entry. The target
+// can point anywhere, also out of the target folder, as with tar and
+// docker cp: the stream comes from the user on the host, and a link in the
+// guest gives the guest nothing that it cannot make itself. The extractor
+// never writes through a link: parents refuses a parent that is a link,
+// checkNoLinkParents does the same for a hard link, replace and O_EXCL
+// take the place of a link at the name, and the os.Root refuses each path
+// out of the folder. (A stream from a sandbox is untrusted: the client
+// refuses links that point out of the target folder.)
+func checkLinkTarget(target string) error {
+	switch {
+	case target == "":
+		return errors.New("the symbolic link target is empty")
+	case len(target) > maxNameLen:
+		return errors.New("the symbolic link target is too long")
+	case strings.ContainsRune(target, 0):
+		return errors.New("the symbolic link target has a NUL byte")
 	}
-	if strings.HasPrefix(target, "/") {
-		b := path.Clean(base)
-		t := path.Clean(target)
-		return b == "/" || t == b || strings.HasPrefix(t, b+"/")
-	}
-	depth := 0
-	if dir := path.Dir(name); dir != "." {
-		depth = strings.Count(dir, "/") + 1
-	}
-	up, down := 0, false
-	for _, p := range strings.Split(target, "/") {
-		switch p {
-		case "", ".":
-		case "..":
-			if down {
-				return false
-			}
-			up++
-		default:
-			down = true
-		}
-	}
-	return up <= depth
+	return nil
 }
 
 func fileMode(hdr *tar.Header) fs.FileMode {
@@ -566,8 +569,8 @@ func (x *extractor) file(name string, hdr *tar.Header, r io.Reader) error {
 }
 
 func (x *extractor) symlink(name string, hdr *tar.Header) error {
-	if !linkTargetInside(x.base, name, hdr.Linkname) {
-		return fmt.Errorf("the symbolic link target %q points out of the target folder", hdr.Linkname)
+	if err := checkLinkTarget(hdr.Linkname); err != nil {
+		return err
 	}
 	if err := x.parents(name); err != nil {
 		return err

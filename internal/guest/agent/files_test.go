@@ -99,7 +99,7 @@ func extractLimit(t testing.TB, target string, data []byte, max int64) error {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	x := newExtractor(root, target, -1, -1)
+	x := newExtractor(root, -1, -1)
 	x.max = max
 	return x.extract(bytes.NewReader(data))
 }
@@ -165,18 +165,34 @@ func TestExtractRefusesEscapes(t *testing.T) {
 		{name: "dot dot", entries: []tarEntry{{name: "../outside/x", typ: tar.TypeReg, body: "x"}}},
 		{name: "dot dot inside", entries: []tarEntry{{name: "a/../../outside/x", typ: tar.TypeReg, body: "x"}}},
 		{name: "absolute", entries: []tarEntry{{name: "/outside/x", typ: tar.TypeReg, body: "x"}}},
-		{name: "symlink up", entries: []tarEntry{{name: "l", typ: tar.TypeSymlink, linkname: "../outside"}}},
-		{name: "symlink up deep", entries: []tarEntry{{name: "a/l", typ: tar.TypeSymlink, linkname: "../../outside"}}},
-		{name: "symlink absolute", entries: []tarEntry{{name: "l", typ: tar.TypeSymlink, linkname: "/etc"}}},
-		{name: "symlink dot dot after name", entries: []tarEntry{
-			{name: "a/b/s", typ: tar.TypeSymlink, linkname: "../c"},
-			{name: "l", typ: tar.TypeSymlink, linkname: "a/b/s/../../.."},
-		}},
 		{name: "file through own symlink", entries: []tarEntry{
 			{name: "sub/", typ: tar.TypeDir},
 			{name: "l", typ: tar.TypeSymlink, linkname: "sub"},
 			{name: "l/x", typ: tar.TypeReg, body: "x"},
 		}},
+		{name: "file through own symlink up", entries: []tarEntry{
+			{name: "l", typ: tar.TypeSymlink, linkname: "../outside"},
+			{name: "l/x", typ: tar.TypeReg, body: "x"},
+		}},
+		{name: "folder through own absolute symlink", entries: []tarEntry{
+			{name: "a/l", typ: tar.TypeSymlink, linkname: "/"},
+			{name: "a/l/tmp/x/", typ: tar.TypeDir},
+		}},
+		{name: "symlink through own symlink", entries: []tarEntry{
+			{name: "l", typ: tar.TypeSymlink, linkname: "../outside"},
+			{name: "l/s", typ: tar.TypeSymlink, linkname: "x"},
+		}},
+		{name: "hard link through own symlink", entries: []tarEntry{
+			{name: "f", typ: tar.TypeReg, body: "x"},
+			{name: "l", typ: tar.TypeSymlink, linkname: "../outside"},
+			{name: "l/h", typ: tar.TypeLink, linkname: "f"},
+		}},
+		{name: "folder entry replaced by a symlink", entries: []tarEntry{
+			{name: "d/", typ: tar.TypeDir},
+			{name: "d", typ: tar.TypeSymlink, linkname: "../outside"},
+			{name: "d/x", typ: tar.TypeReg, body: "x"},
+		}},
+		{name: "symlink with an empty target", entries: []tarEntry{{name: "l", typ: tar.TypeSymlink, linkname: ""}}},
 		{name: "file through existing symlink", entries: []tarEntry{{name: "evil/x", typ: tar.TypeReg, body: "x"}},
 			setup: func(target, parent string) {
 				_ = os.Symlink(filepath.Join(parent, "outside"), filepath.Join(target, "evil"))
@@ -239,7 +255,7 @@ func TestExtractSizeLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	x := newExtractor(root, target, -1, -1)
+	x := newExtractor(root, -1, -1)
 	x.max = 10
 	err = x.extract(bytes.NewReader(makeTar(t, []tarEntry{
 		{name: "a", typ: tar.TypeReg, body: "123456"},
@@ -250,27 +266,49 @@ func TestExtractSizeLimit(t *testing.T) {
 	}
 }
 
-func TestLinkTargetInside(t *testing.T) {
-	tests := []struct {
-		base, name, target string
-		ok                 bool
-	}{
-		{"/w", "a", "b", true},
-		{"/w", "a/b/l", "../../x", true},
-		{"/w", "a/b/l", "../../../x", false},
-		{"/w", "l", "../x", false},
-		{"/w", "a/l", "x/../y", false},
-		{"/w", "l", "/w/x", true},
-		{"/w", "l", "/w", true},
-		{"/w", "l", "/wx", false},
-		{"/w", "l", "/etc/passwd", false},
-		{"/", "l", "/etc/passwd", true},
-		{"/w", "l", "", false},
-		{"/w", "l", "./x/./y", true},
+// A copy into a sandbox keeps each symbolic link as it is, also a link
+// that points out of the target folder, as tar and docker cp do: a Python
+// venv has bin/python -> /usr/bin/python3. The extractor never follows the
+// links.
+func TestExtractKeepsLinkTargets(t *testing.T) {
+	parent, target := newExtractTarget(t)
+	links := map[string]string{
+		"venv/bin/python":       "/usr/bin/python3",
+		"l":                     "../outside",
+		"a/l":                   "../../outside",
+		"a/b/s":                 "../c",
+		"up":                    "a/b/s/../../..",
+		"root":                  "/",
+		"node_modules/.bin/tsc": "../typescript/bin/tsc",
 	}
-	for _, tt := range tests {
-		if got := linkTargetInside(tt.base, tt.name, tt.target); got != tt.ok {
-			t.Errorf("%s %s -> %s: got %v", tt.base, tt.name, tt.target, got)
+	var entries []tarEntry
+	for name, link := range links {
+		entries = append(entries, tarEntry{name: name, typ: tar.TypeSymlink, linkname: link})
+	}
+	entries = append(entries, tarEntry{name: "venv/pyvenv.cfg", typ: tar.TypeReg, body: "home = /usr/bin\n"})
+	if err := extractInto(t, target, makeTar(t, entries)); err != nil {
+		t.Fatal(err)
+	}
+	checkParentUnchanged(t, parent)
+	for name, link := range links {
+		if got, err := os.Readlink(filepath.Join(target, name)); err != nil || got != link {
+			t.Errorf("%s: got %q, %v; want %q", name, got, err, link)
+		}
+	}
+	if got := readTestFile(t, filepath.Join(target, "venv/pyvenv.cfg")); got != "home = /usr/bin\n" {
+		t.Errorf("pyvenv.cfg: %q", got)
+	}
+}
+
+func TestCheckLinkTarget(t *testing.T) {
+	for _, ok := range []string{"b", "../../x", "/etc/passwd", "/", "./x/./y"} {
+		if err := checkLinkTarget(ok); err != nil {
+			t.Errorf("%q: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", "a\x00b", strings.Repeat("a", maxNameLen+1)} {
+		if err := checkLinkTarget(bad); err == nil {
+			t.Errorf("%q: no error", bad)
 		}
 	}
 }
@@ -351,10 +389,14 @@ func TestTarWriter(t *testing.T) {
 		t.Fatalf("got %d entries", len(m))
 	}
 
-	// The extractor refuses the absolute link of this stream.
-	_, target := newExtractTarget(t)
-	if err := extractInto(t, target, buf.Bytes()); err == nil {
-		t.Fatal("the absolute link was accepted")
+	// The extractor keeps the absolute link of this stream as it is.
+	parent, target := newExtractTarget(t)
+	if err := extractInto(t, target, buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	checkParentUnchanged(t, parent)
+	if l, err := os.Readlink(filepath.Join(target, "src/link")); err != nil || l != "/etc/passwd" {
+		t.Fatalf("link %q %v", l, err)
 	}
 }
 
