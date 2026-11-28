@@ -121,14 +121,34 @@ func (d *Daemon) requireGuestIPv6(t testing.TB, sandbox, bin string) {
 // freeHostPort returns a TCP port that is free on the host address ip now.
 // Another program can take it before the test uses it, so publishFree
 // tries again on a conflict.
-func freeHostPort(t testing.TB, ip string) int {
+func freeHostPort(t testing.TB, ip string, alsoFree ...string) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
-	if err != nil {
-		t.Fatalf("find a free port on %s: %v", ip, err)
+	// Other programs on the host, for example other test daemons, can
+	// listen on the same port number on another address. A test that
+	// later expects a refused connection on such an address names it in
+	// alsoFree, and the port must be free there too.
+	for range 20 {
+		ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+		if err != nil {
+			t.Fatalf("find a free port on %s: %v", ip, err)
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		free := true
+		for _, other := range alsoFree {
+			l2, err := net.Listen("tcp", net.JoinHostPort(other, strconv.Itoa(port)))
+			if err != nil {
+				free = false
+				break
+			}
+			l2.Close()
+		}
+		ln.Close()
+		if free {
+			return port
+		}
 	}
-	defer ln.Close()
-	return ln.Addr().(*net.TCPAddr).Port
+	t.Fatalf("find a port that is free on %s and %v", ip, alsoFree)
+	return 0
 }
 
 // publishSpec returns the spec of port publish for the host address ip
@@ -158,7 +178,7 @@ func (d *Daemon) publishPort(t testing.TB, name, spec string) (api.Port, Result)
 // publishFree publishes a free host port on the host address ip ("" for
 // the default) to guestPort. It tries other host ports when another
 // program takes the port first.
-func (d *Daemon) publishFree(t testing.TB, name, ip string, guestPort int) (api.Port, Result) {
+func (d *Daemon) publishFree(t testing.TB, name, ip string, guestPort int, alsoFree ...string) (api.Port, Result) {
 	t.Helper()
 	listenIP := ip
 	if listenIP == "" {
@@ -167,7 +187,7 @@ func (d *Daemon) publishFree(t testing.TB, name, ip string, guestPort int) (api.
 	var r Result
 	for range 5 {
 		var p api.Port
-		p, r = d.publishPort(t, name, publishSpec(ip, freeHostPort(t, listenIP), guestPort))
+		p, r = d.publishPort(t, name, publishSpec(ip, freeHostPort(t, listenIP, alsoFree...), guestPort))
 		if r.Code == 0 {
 			return p, r
 		}
@@ -891,7 +911,7 @@ func TestPortPublishAddress(t *testing.T) {
 			t.Skip("the host has no IPv4 address other than loopback")
 		}
 		ip := hostIPs[0]
-		p, r := d.publishFree(t, sb.Name, ip, guestEcho)
+		p, r := d.publishFree(t, sb.Name, ip, guestEcho, "127.0.0.1")
 		if str(p.HostIp) != ip || !strings.Contains(r.Stderr, "is not a loopback address") {
 			t.Errorf("publish on %s: %+v\n%s", ip, p, r)
 		}
@@ -914,7 +934,7 @@ func TestPortPublishAddress(t *testing.T) {
 
 	t.Run("IPv6Loopback", func(t *testing.T) {
 		requireIPv6(t)
-		p, r := d.publishFree(t, sb.Name, "::1", guestEcho)
+		p, r := d.publishFree(t, sb.Name, "::1", guestEcho, "127.0.0.1")
 		if str(p.HostIp) != "::1" || strings.Contains(r.Stderr, "Warning") {
 			t.Errorf("publish on [::1]: %+v\n%s", p, r)
 		}

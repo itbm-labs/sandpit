@@ -136,7 +136,6 @@ func TestPhaseGating(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"port", "ls", "some-sandbox"}, "Port publishing comes in phase 2 of the Sandpit roadmap."},
 		{[]string{"diff", "some-sandbox"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
 		{[]string{"create", "shell", ws, "--mode", "clone"}, "Clone mode comes in phase 2 of the Sandpit roadmap."},
 		{[]string{"tui"}, "comes in phase 4 of the Sandpit roadmap."},
