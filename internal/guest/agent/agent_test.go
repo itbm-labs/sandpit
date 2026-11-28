@@ -276,6 +276,26 @@ func (a *attachment) wait() int {
 	}
 }
 
+// waitAgentSession waits until the boot starts the agent session. The
+// agent answers requests before its last boot steps, and the boot starts
+// the agent session in the last step. An attach before that step gets "no
+// exec agent". The daemon does not see this, because it always sends a
+// start request for the agent session before it attaches.
+func (g *testGuest) waitAgentSession() guestproto.Response {
+	g.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st := g.call(guestproto.Request{Op: guestproto.OpExecStatus, ExecID: guestproto.AgentExecID})
+		if st.PID > 0 {
+			return st
+		}
+		if time.Now().After(deadline) {
+			g.t.Fatalf("the boot did not start the agent session: %+v", st)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func (g *testGuest) start(req guestproto.Request) guestproto.Response {
 	g.t.Helper()
 	req.Op = guestproto.OpExecStart
@@ -714,6 +734,7 @@ func TestAgentSession(t *testing.T) {
 		AgentCommand:   []string{"/bin/sh", "-c", "echo run >> " + marker + "; echo agent-up; read x; exit 7"},
 	}
 	g := startGuest(t, cfg, nil)
+	g.waitAgentSession()
 	a := g.attach(guestproto.AgentExecID)
 	a.waitFor("agent-up")
 	st := g.call(guestproto.Request{Op: guestproto.OpExecStatus, ExecID: guestproto.AgentExecID})

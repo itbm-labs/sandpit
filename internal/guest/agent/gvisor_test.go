@@ -154,6 +154,7 @@ while :; do sleep 0.1; done
 	g := &testGuest{t: t, client: c}
 
 	// The agent session starts at boot.
+	g.waitAgentSession()
 	ag := g.attach(guestproto.AgentExecID)
 	ag.waitFor("agent-started")
 	ag.send(guestproto.FrameStdin, []byte("id; hostname; echo $SSL_CERT_FILE; cat ~/.gitconfig; exit 5\n"))

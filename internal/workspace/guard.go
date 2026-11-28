@@ -357,8 +357,13 @@ func (g *guard) run(ctx context.Context) error {
 		defer w.Close()
 		evc, errc = w.Events, w.Errors
 	}
-	// Check once at the start, for changes after the snapshot.
+	// Check once at the start, for changes after the snapshot. Add the
+	// watches before the check: a change after a watch gives an event,
+	// and the check sees a change before it. In the other order, a change
+	// between the check and the watch waits for the next interval. The
+	// watch after a check adds the folders that the check restored.
 	g.discover(true)
+	g.watch(w)
 	g.checkAll()
 	g.watch(w)
 
@@ -411,8 +416,12 @@ func (g *guard) run(ctx context.Context) error {
 		case <-timerC:
 			timer, timerC = nil, nil
 			if search {
-				for _, d := range g.discover(false) {
+				added := g.discover(false)
+				for _, d := range added {
 					pending[d] = true
+				}
+				if len(added) > 0 {
+					g.watch(w) // before the first check of the new ones
 				}
 				search = false
 			}
@@ -421,7 +430,9 @@ func (g *guard) run(ctx context.Context) error {
 			g.watch(w)
 		case <-ticker.C:
 			ticks++
-			g.discover(ticks%discoverEvery == 0)
+			if len(g.discover(ticks%discoverEvery == 0)) > 0 {
+				g.watch(w) // before the first check of the new ones
+			}
 			g.checkAll()
 			g.watch(w)
 		}

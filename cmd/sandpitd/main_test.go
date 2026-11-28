@@ -47,6 +47,12 @@ func TestEarlySIGHUP(t *testing.T) {
 	}
 	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	defer ln.Close()
+	checks := make(chan net.Conn, 1)
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			checks <- c
+		}
+	}()
 
 	cmd := exec.Command(os.Args[0])
 	cmd.Env = []string{
@@ -70,7 +76,20 @@ func TestEarlySIGHUP(t *testing.T) {
 		_ = cmd.Process.Kill()
 		<-exited
 	}()
-	time.Sleep(500 * time.Millisecond)
+	// Send the SIGHUP when the health check connects. At that time, main
+	// has called signal.Notify, and the daemon does not listen yet. Do not
+	// use a fixed wait: a race build on a busy host can need more than a
+	// second to get to main, and a SIGHUP before signal.Notify stops the
+	// process.
+	select {
+	case c := <-checks:
+		defer c.Close()
+	case err := <-exited:
+		exited <- err
+		t.Fatalf("the daemon stopped before its health check: %v\n%s", err, out.String())
+	case <-time.After(60 * time.Second):
+		t.Fatalf("no health check on the socket:\n%s", out.String())
+	}
 	if err := cmd.Process.Signal(syscall.SIGHUP); err != nil {
 		t.Fatal(err)
 	}

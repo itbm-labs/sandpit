@@ -489,9 +489,18 @@ func (s *store) deleteUnused(ctx context.Context, digests []string, inUse func(s
 // file systems and the blobs that no other record uses. When keep is set,
 // a record for which keep returns true stays. s.blobMu must be held for
 // writing. It returns the freed bytes.
+//
+// It moves each root file system to the trash before the record leaves
+// index.json. After a crash between the two steps, load drops the record,
+// because its root file system is missing, and cleanStale removes the
+// trash. In the other order, a crash leaves a root file system that no
+// record names, and no clean-up removes it. The record leaves the map in
+// the same lock as the move, so that Get never reports a removed template
+// whose root file system is still at its path.
 func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*record) bool) (int64, error) {
 	s.mu.Lock()
 	var gone []*record
+	var trash []string
 	for _, d := range digests {
 		r := s.recs[d]
 		if r == nil || (keep != nil && keep(r)) {
@@ -499,11 +508,14 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 		}
 		delete(s.recs, d)
 		gone = append(gone, r)
+		trash = append(trash, moveToTrash(r.RootfsDir))
 	}
 	if len(gone) == 0 {
 		s.mu.Unlock()
 		return 0, nil
 	}
+	// The moves must be on the disk before the new index.
+	syncDir(s.rootfsPath)
 	used := s.usedBlobsLocked()
 	err := s.saveLocked()
 	s.mu.Unlock()
@@ -513,8 +525,8 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 	if err != nil {
 		errs = append(errs, err)
 	}
-	for _, r := range gone {
-		size, rerr := s.removeRootfs(ctx, r.RootfsDir)
+	for i, r := range gone {
+		size, rerr := s.removeRootfs(ctx, trash[i])
 		if rerr != nil {
 			errs = append(errs, rerr)
 		} else {
@@ -549,19 +561,30 @@ func (s *store) usedBlobsLocked() map[string]bool {
 	return used
 }
 
-// removeRootfs moves a root file system away and removes it. It returns
-// the bytes that it used.
-func (s *store) removeRootfs(ctx context.Context, dir string) (int64, error) {
+// moveToTrash gives a root file system a trash name in the same folder, so
+// that removeStaleTrees removes it after a crash. It returns the folder to
+// remove: the trash, or dir when the rename fails. It returns "" when dir
+// is not a folder.
+func moveToTrash(dir string) string {
 	if !isDir(dir) {
+		return ""
+	}
+	trash := dir + trashSuffix + randHex(4)
+	if err := os.Rename(dir, trash); err != nil {
+		return dir
+	}
+	return trash
+}
+
+// removeRootfs removes a root file system that moveToTrash moved. It
+// returns the bytes that it used. An empty dir has nothing to remove.
+func (s *store) removeRootfs(ctx context.Context, dir string) (int64, error) {
+	if dir == "" || !isDir(dir) {
 		return 0, nil
 	}
 	size := diskUsage(dir)
-	trash := dir + trashSuffix + randHex(4)
-	if err := os.Rename(dir, trash); err != nil {
-		trash = dir
-	}
-	if err := s.removeTree(ctx, trash); err != nil {
-		return 0, fmt.Errorf("templates: remove %s: %w", trash, err)
+	if err := s.removeTree(ctx, dir); err != nil {
+		return 0, fmt.Errorf("templates: remove %s: %w", dir, err)
 	}
 	return size, nil
 }
