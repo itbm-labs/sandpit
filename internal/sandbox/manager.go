@@ -24,6 +24,7 @@ import (
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
 )
@@ -120,6 +121,8 @@ type manager struct {
 	gw       gatewayAPI
 	caPEM    []byte
 	log      *slog.Logger
+	// signConfirmer is Options.SignConfirmer (sshagent.go).
+	signConfirmer func(sandbox string) sshagent.Confirmer
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -183,6 +186,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		bus:            opts.Bus,
 		caPEM:          slices.Clone(opts.CACertPEM),
 		log:            opts.Logger,
+		signConfirmer:  opts.SignConfirmer,
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},

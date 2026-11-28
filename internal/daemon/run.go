@@ -291,6 +291,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		CustomSecrets: custom,
 		// The same registry as the gateway.
 		PortRegistry: ports,
+		// Each signature with a forwarded SSH key of a sandbox that asks
+		// first is an ssh-sign approval.
+		SignConfirmer: d.appr.SignConfirmer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)

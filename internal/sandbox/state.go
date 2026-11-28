@@ -122,6 +122,16 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 		return nil, agentState{}, err
 	}
 	sb.Ports = ports
+	if sb.SSHAgent != nil {
+		c, err := sb.SSHAgent.Check()
+		if err != nil {
+			return nil, agentState{}, fmt.Errorf("the SSH agent settings are not valid: %s", err.Error())
+		}
+		sb.SSHAgent = nil
+		if c.Enabled {
+			sb.SSHAgent = &c
+		}
+	}
 	return sb, f.Agent, nil
 }
 
@@ -206,6 +216,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Services = slices.Clone(sb.Services)
 	c.Ports = slices.Clone(sb.Ports)
 	c.PortStatus = slices.Clone(sb.PortStatus)
+	c.SSHAgent = cloneSSHAgent(sb.SSHAgent)
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
 		c.Creds = &cr

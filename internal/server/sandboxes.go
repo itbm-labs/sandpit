@@ -145,6 +145,17 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 	if err := checkEnv(req.Env); err != nil {
 		return req, err
 	}
+	if a := b.SshAgent; a != nil {
+		cfg := sandbox.SSHAgentConfig{Enabled: deref(a.Enabled), Keys: deref(a.Keys)}
+		if a.Confirm != nil {
+			cfg.Confirm = ptr(*a.Confirm)
+		}
+		// The error has the code invalid_argument and a hint.
+		if _, err := cfg.Check(); err != nil {
+			return req, err
+		}
+		req.SSHAgent = &cfg
+	}
 	return req, nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -47,6 +48,36 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 			ports = append(ports, apiPort(p))
 		}
 		out.Ports = &ports
+	}
+	out.SshAgent = apiSSHAgent(sb.SSHAgent)
+	return out
+}
+
+// apiSSHAgent converts the SSH agent forwarding of a sandbox to the API
+// model. Forwarding that is off gives only enabled=false.
+func apiSSHAgent(c *sandbox.SSHAgentConfig) *api.SSHAgentConfig {
+	if c == nil || !c.Enabled {
+		return &api.SSHAgentConfig{Enabled: ptr(false)}
+	}
+	keys := append([]string{}, c.Keys...)
+	return &api.SSHAgentConfig{Enabled: ptr(true), Keys: &keys, Confirm: ptr(c.Confirms())}
+}
+
+// apiSSHAgentInfo converts the state of the SSH agent of the host to the
+// API model. It has public data only.
+func apiSSHAgentInfo(info sshagent.Info) *api.SSHAgentInfo {
+	out := &api.SSHAgentInfo{
+		Available: info.Available,
+		Socket:    ptrIf(info.Socket),
+		Source:    ptrIf(info.Source),
+		Error:     ptrIf(info.Error),
+	}
+	if len(info.Keys) > 0 {
+		keys := make([]api.SSHKey, 0, len(info.Keys))
+		for _, k := range info.Keys {
+			keys = append(keys, api.SSHKey{Fingerprint: ptrIf(k.Fingerprint), Type: ptrIf(k.Type), Comment: ptrIf(k.Comment)})
+		}
+		out.Keys = &keys
 	}
 	return out
 }

@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/internal/vmm/vmmconf"
 )
@@ -140,6 +141,21 @@ func TestBuildSpecRootless(t *testing.T) {
 	for _, d := range []string{"/proc", "/dev", "/dev/pts", "/dev/shm", "/sys"} {
 		if _, ok := idx[d]; !ok {
 			t.Errorf("no %s mount", d)
+		}
+	}
+	// The SSH agent socket folder is a small tmpfs of gVisor, so that the
+	// socket is never a socket file on the host. The workspace and the
+	// other mounts come after it and cannot cover it.
+	if i, ok := idx[guestproto.SSHAgentSocketDir]; !ok {
+		t.Errorf("no %s mount", guestproto.SSHAgentSocketDir)
+	} else {
+		m := s.Mounts[i]
+		want := []string{"nosuid", "nodev", "noexec", "mode=700", "size=64k"}
+		if m.Type != "tmpfs" || m.Source != "tmpfs" || !reflect.DeepEqual(m.Options, want) {
+			t.Errorf("mount %s = %+v", guestproto.SSHAgentSocketDir, m)
+		}
+		if i < idx["/run/sandpit"] || i > idx["/home/me/app"] {
+			t.Errorf("the SSH agent folder is mounted at index %d, not between /run/sandpit and the workspace", i)
 		}
 	}
 	if !slices.Contains(s.Process.Capabilities.Bounding, "CAP_SYS_ADMIN") {

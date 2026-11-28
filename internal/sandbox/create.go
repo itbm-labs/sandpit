@@ -21,6 +21,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
@@ -45,7 +46,7 @@ const (
 
 // systemPaths are guest paths that a mount must not cover, because the
 // guest needs them.
-var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", "/etc/resolv.conf", "/etc/hosts"}
+var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", guestproto.SSHAgentSocketDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // createPlan is a checked create request.
 type createPlan struct {
@@ -89,6 +90,10 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		return nil, xerr
 	}
 	args, xerr := checkArgs(req.AgentArgs)
+	if xerr != nil {
+		return nil, xerr
+	}
+	sshCfg, xerr := checkSSHRequest(req.SSHAgent)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -180,6 +185,11 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		reuse = m.findReuseLocked(ag.Name, mode, ws)
 	}
 	if reuse != nil {
+		// The SSH agent settings are fixed at create.
+		if xerr := checkReuseSSH(reuse.sb, req.SSHAgent != nil, sshCfg); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		start := req.Start
@@ -218,6 +228,10 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		AgentArgs: args,
 		GitDirs:   gitDirs,
 		Docker:    &docker,
+		SSHAgent:  sshCfg,
+	}
+	if sshCfg != nil && !sshCfg.Confirms() {
+		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}
 	if mode == ModeDirect {
 		sb.Workdir = ws.Path

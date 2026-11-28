@@ -357,6 +357,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			GitEmail:       gitEmail,
 			Docker:         docker,
 			Sudo:           true,
+			SSHAgent:       sshForwarding(sb),
 		},
 		CACertPEM:  slices.Clone(m.caPEM),
 		DataDir:    data,
@@ -392,7 +393,9 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
 // variables, the credential placeholders (of the services, then of the
 // custom secrets), the adapter environment, the user environment, then
-// SANDPIT and SANDPIT_SANDBOX. A later value wins.
+// SANDPIT and SANDPIT_SANDBOX. A later value wins. With SSH agent
+// forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and the user
+// environment cannot change it.
 func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
@@ -407,6 +410,9 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	maps.Copy(env, sb.Env)
 	env["SANDPIT"] = "1"
 	env["SANDPIT_SANDBOX"] = sb.Name
+	if sshForwarding(sb) {
+		env["SSH_AUTH_SOCK"] = guestproto.SSHAgentSocket
+	}
 	return env
 }
 

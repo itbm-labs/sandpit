@@ -41,8 +41,9 @@ const (
 )
 
 // runtime holds the sessions of a running sandbox: the helper session loop
-// with the gateway, the guest agent client, the Git guard, the disk check
-// and the published ports (ports.go).
+// with the gateway, the guest agent client, the Git guard, the disk check,
+// the published ports (ports.go) and the SSH agent forwarding
+// (sshagent.go).
 type runtime struct {
 	m    *manager
 	e    *entry
@@ -60,6 +61,8 @@ type runtime struct {
 
 	gmu sync.Mutex
 	gc  *guestproto.Client
+	// gfeatures are the features in the hello answer of gc.
+	gfeatures []string
 
 	// fwd forwards the published ports. The end of the sessions closes
 	// it.
@@ -73,6 +76,10 @@ type runtime struct {
 	fmu    sync.Mutex
 	fc     *guestproto.Client
 	fwdErr *Error
+
+	// ssh is the SSH agent forwarding, or nil when the sandbox does not
+	// forward the SSH agent.
+	ssh *sshRun
 
 	sessOnce sync.Once
 	stopOnce sync.Once
@@ -172,10 +179,14 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		creds = cloneSandbox(sb).Creds
 	}
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup}
+	rt.ssh = newSSHRun(sb)
 	e.rt = rt
 	n := 4
 	rt.guard = guard
 	if guard != nil {
+		n++
+	}
+	if rt.ssh != nil {
 		n++
 	}
 	m.rtWG.Add(n)
@@ -191,6 +202,9 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 				m.log.Warn("git guard stopped", "sandbox", sb.Name, "err", err)
 			}
 		})
+	}
+	if rt.ssh != nil {
+		rt.goRun(rt.sshLoop)
 	}
 	limitedDone := make(chan struct{})
 	rt.goRun(func() {
@@ -273,14 +287,18 @@ func (rt *runtime) goRun(f func()) {
 }
 
 // stopSessions ends the helper session loop, the disk check, the guest
-// clients and the published ports. The Git guard keeps running.
+// clients, the published ports and the SSH agent connections. It removes
+// the SSH signature grants. The Git guard keeps running.
 func (rt *runtime) stopSessions() {
 	rt.sessOnce.Do(func() {
 		rt.cancel()
+		if rt.ssh != nil {
+			rt.ssh.grants.Clear()
+		}
 		rt.gmu.Lock()
 		if rt.gc != nil {
 			rt.gc.Close()
-			rt.gc = nil
+			rt.gc, rt.gfeatures = nil, nil
 		}
 		rt.gmu.Unlock()
 		rt.fmu.Lock()
@@ -428,7 +446,7 @@ func (rt *runtime) client(ctx context.Context) (*guestproto.Client, error) {
 		select {
 		case <-rt.gc.Done():
 			rt.gc.Close()
-			rt.gc = nil
+			rt.gc, rt.gfeatures = nil, nil
 		default:
 			return rt.gc, nil
 		}
@@ -440,20 +458,21 @@ func (rt *runtime) client(ctx context.Context) (*guestproto.Client, error) {
 		return nil, err
 	}
 	type result struct {
-		c   *guestproto.Client
-		err error
+		c     *guestproto.Client
+		hello guestproto.Response
+		err   error
 	}
 	ch := make(chan result, 1)
 	go func() {
-		c, _, err := guestproto.NewClient(conn)
-		ch <- result{c, err}
+		c, hello, err := guestproto.NewClient(conn)
+		ch <- result{c, hello, err}
 	}()
 	select {
 	case r := <-ch:
 		if r.err != nil {
 			return nil, r.err
 		}
-		rt.gc = r.c
+		rt.gc, rt.gfeatures = r.c, slices.Clone(r.hello.Features)
 		return r.c, nil
 	case <-dctx.Done():
 		conn.Close()
@@ -462,6 +481,18 @@ func (rt *runtime) client(ctx context.Context) (*guestproto.Client, error) {
 		}
 		return nil, dctx.Err()
 	}
+}
+
+// guestFeatures returns the features in the hello answer of the guest
+// agent (guestproto.Response.Features). It makes the guest agent client
+// when there is none.
+func (rt *runtime) guestFeatures(ctx context.Context) ([]string, error) {
+	if _, err := rt.client(ctx); err != nil {
+		return nil, err
+	}
+	rt.gmu.Lock()
+	defer rt.gmu.Unlock()
+	return slices.Clone(rt.gfeatures), nil
 }
 
 // call sends one guest request. It returns when ctx ends, also when the

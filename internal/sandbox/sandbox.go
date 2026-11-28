@@ -25,6 +25,23 @@
 // (guestproto.OpPortForward), only when the guest agent lists
 // guestproto.FeaturePortForward. No log line, event or error contains
 // data of a connection.
+//
+// # SSH agent forwarding
+//
+// SSH agent forwarding is off by default. A sandbox turns it on at create
+// with SSHAgentConfig, and the settings are fixed from then on. With
+// forwarding on, the guest gets SSH_AUTH_SOCK=guestproto.SSHAgentSocket and
+// guestproto.Config.SSHAgent. The guest agent listens on that socket. The
+// daemon keeps one guestproto.OpSSHAgentAccept call open, and serves at
+// most 8 guest connections at the same time. Each guest connection gets
+// its own connection to the SSH agent of the host and its own
+// sshagent.Filter, so that the guest sees and uses only the selected keys.
+// By default, each signature needs an approval (approvals.KindSSHSign). A
+// "sandbox" answer keeps a grant for the key in memory until the sandbox
+// stops. Each signature request sends an events.TypeSSHSignature event. No
+// log line, event or error contains the data to sign, key material or the
+// path of the host socket. The daemon uses the accept call only when the
+// guest agent lists guestproto.FeatureSSHAgent.
 package sandbox
 
 import (
@@ -44,6 +61,7 @@ import (
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
 )
 
@@ -131,6 +149,10 @@ type Sandbox struct {
 	// portfwd.Mapping.Validate and sorted by host address and port. Use
 	// PublishPort and UnpublishPort to change them.
 	Ports []portfwd.Mapping `json:"ports,omitempty"`
+	// SSHAgent is the SSH agent forwarding of the sandbox, in the normal
+	// form of SSHAgentConfig.Check. It is fixed at create. Nil means that
+	// forwarding is off.
+	SSHAgent *SSHAgentConfig `json:"ssh_agent,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
@@ -163,7 +185,31 @@ type CreateRequest struct {
 	Env       map[string]string
 	AgentArgs []string
 	Start     bool
+	// SSHAgent turns on SSH agent forwarding. Nil means off. The create
+	// checks it with SSHAgentConfig.Check. When a sandbox for the same
+	// workspace and agent exists, an SSHAgent that is not nil must be the
+	// same as the settings of that sandbox.
+	SSHAgent *SSHAgentConfig
 }
+
+// SSHAgentConfig is the SSH agent forwarding of a sandbox. The settings
+// are fixed at create.
+type SSHAgentConfig struct {
+	// Enabled forwards the SSH agent of the host to the guest. The default
+	// is off.
+	Enabled bool `json:"enabled"`
+	// Keys select the keys that the guest can see and use. Each entry is a
+	// SHA256 fingerprint ("SHA256:..."), the exact comment of a key, or
+	// the path of a public key file (see sshagent.Options.Keys). Enabled
+	// needs at least one entry.
+	Keys []string `json:"keys,omitempty"`
+	// Confirm asks for an approval before each signature. Nil means true.
+	Confirm *bool `json:"confirm,omitempty"`
+}
+
+// Confirms tells if each signature needs an approval. It is true when
+// Confirm is nil.
+func (c SSHAgentConfig) Confirms() bool { return c.Confirm == nil || *c.Confirm }
 
 // ListFilter selects sandboxes.
 type ListFilter struct {
@@ -273,6 +319,13 @@ type Options struct {
 	// refuses a guest connection to a published port. Nil means a new
 	// registry (see Manager.PortRegistry).
 	PortRegistry *portfwd.Registry
+	// SignConfirmer returns the Confirmer that asks the user before a
+	// signature with a forwarded SSH key of the sandbox with this name.
+	// The daemon gives approvals.Manager.SignConfirmer. The manager uses
+	// it only for a sandbox that asks before each signature
+	// (SSHAgentConfig.Confirms). With nil, such a sandbox gets no
+	// signature, because nobody can answer.
+	SignConfirmer func(sandbox string) sshagent.Confirmer
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.

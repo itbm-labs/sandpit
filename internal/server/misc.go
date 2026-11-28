@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
@@ -325,8 +326,40 @@ func (s *server) backendChecks(ctx context.Context) []api.BackendInfo {
 	return out
 }
 
+// sshInfoTimeout limits the probe of the SSH agent of the host for the
+// system information. A slow agent must not hold the answer.
+// sshInfoGrace is the extra time for a probe that does not stop at the
+// end of its context. The sum stays below the 3 s time limit of sandpit
+// doctor and sandpit version.
+const (
+	sshInfoTimeout = 2 * time.Second
+	sshInfoGrace   = 500 * time.Millisecond
+)
+
+// sshAgentInfo probes the SSH agent of the host with the ssh_agent.socket
+// setting. It returns in sshInfoTimeout plus sshInfoGrace or less.
+func (s *server) sshAgentInfo(ctx context.Context) sshagent.Info {
+	done := make(chan sshagent.Info, 1)
+	go func() {
+		pctx, cancel := context.WithTimeout(ctx, sshInfoTimeout)
+		defer cancel()
+		done <- sshagent.Probe(pctx, s.opts.Settings.Get().SSHAgent.Socket)
+	}()
+	wait := time.NewTimer(sshInfoTimeout + sshInfoGrace)
+	defer wait.Stop()
+	select {
+	case info := <-done:
+		return info
+	case <-wait.C:
+		return sshagent.Info{Error: "the SSH agent of the host did not answer in time"}
+	}
+}
+
 func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	p := s.opts.Paths
+	// The probe runs while the backends are checked.
+	sshInfo := make(chan sshagent.Info, 1)
+	go func() { sshInfo <- s.sshAgentInfo(r.Context()) }()
 	info := api.SystemInfo{
 		Version:        version.Version,
 		Commit:         ptrIf(version.Commit),
@@ -360,6 +393,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	if s.mgr != nil {
 		info.SandboxesTotal, info.SandboxesRunning = s.mgr.Counts()
 	}
+	info.SshAgent = apiSSHAgentInfo(<-sshInfo)
 	writeJSON(w, http.StatusOK, info)
 }
 
