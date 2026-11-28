@@ -46,6 +46,8 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 		}
 		err := m.doStart(ctx, e, opID)
 		sb, _ := m.snapshot(e)
+		// The answer shows the ports that failed to open.
+		sb.PortStatus = m.portStatus(e)
 		return sb, nil, err
 	})
 }
@@ -427,6 +429,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		}
 		err := m.doStop(ctx, e, timeout)
 		sb, _ := m.snapshot(e)
+		sb.PortStatus = m.portStatus(e)
 		return sb, nil, err
 	})
 }
@@ -652,6 +655,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 		delete(m.byName, sb.Name)
 	}
 	m.mu.Unlock()
+	// The host addresses go after the entry, so that no publish can add a
+	// new one.
+	m.releasePorts(e, sb.ID, sb.Name)
 	m.publishState(sb.ID, sb.Name, stateRemoved, "")
 	// The sandbox can be the last user of a template that lost its tag.
 	m.goBackground(m.pruneTemplates)

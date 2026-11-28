@@ -332,12 +332,45 @@ type fakeGuest struct {
 	shutdowns int
 	// limited is the Limited of the hello and health answers.
 	limited []string
+	// features is the Features of the hello and health answers. An
+	// OpPortForward call needs guestproto.FeaturePortForward, as in an old
+	// guest agent.
+	features []string
+	// forward, when it is not nil, serves the forward stream of an
+	// OpPortForward call. Nil echoes the data (echoForward).
+	forward func(port uint16, fc *guestproto.ForwardConn)
+	// forwardFail, when it is not empty, is the error of each
+	// OpPortForward call. forwardHold, when it is not nil, makes each
+	// OpPortForward call wait for it to close before the answer.
+	forwardFail string
+	forwardHold chan struct{}
+	// forwards counts the OpPortForward streams that are open.
+	forwards atomic.Int32
 }
 
+// refusedGuestPort is a guest port with no listener in the fake guest.
+const refusedGuestPort = 1
+
 func newFakeGuest() *fakeGuest {
-	g := &fakeGuest{}
+	g := &fakeGuest{features: []string{guestproto.FeaturePortForward}}
 	g.reset()
 	return g
+}
+
+// setForward sets the features and the forward function of the guest.
+func (g *fakeGuest) setForward(features []string, f func(port uint16, fc *guestproto.ForwardConn)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.features = features
+	g.forward = f
+}
+
+// echoForward sends back the data of the daemon. It reads until io.EOF
+// while it writes, then closes its write side, as the guest agent does.
+func echoForward(_ uint16, fc *guestproto.ForwardConn) {
+	if _, err := io.Copy(fc, fc); err == nil {
+		_ = fc.CloseWrite()
+	}
 }
 
 func (g *fakeGuest) reset() {
@@ -372,8 +405,39 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	case guestproto.OpHello, guestproto.OpHealth:
 		g.mu.Lock()
 		limited := slices.Clone(g.limited)
+		features := slices.Clone(g.features)
 		g.mu.Unlock()
-		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited})
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features})
+	case guestproto.OpPortForward:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeaturePortForward)
+		fwd, failText, hold := g.forward, g.forwardFail, g.forwardHold
+		g.mu.Unlock()
+		if hold != nil {
+			<-hold
+		}
+		switch {
+		case !supported:
+			fail("unknown operation %q", req.Op)
+			return
+		case failText != "":
+			fail("%s", failText)
+			return
+		case req.GuestPort == refusedGuestPort:
+			fail("connect to port %d in the guest: connection refused\x1b[2J", req.GuestPort)
+			return
+		}
+		if err := guestproto.WriteJSON(st, ok); err != nil {
+			return
+		}
+		g.forwards.Add(1)
+		defer g.forwards.Add(-1)
+		fc := guestproto.NewForwardConn(st)
+		defer fc.Close()
+		if fwd == nil {
+			fwd = echoForward
+		}
+		fwd(req.GuestPort, fc)
 	case guestproto.OpExecStart:
 		g.mu.Lock()
 		r := req

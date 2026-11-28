@@ -117,6 +117,11 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if sb.Resources.CPUs < 0 || sb.Resources.MemoryBytes < 0 || sb.Resources.DiskBytes < 0 {
 		return nil, agentState{}, errors.New("negative resource limits")
 	}
+	ports, err := checkPorts(sb.Ports)
+	if err != nil {
+		return nil, agentState{}, err
+	}
+	sb.Ports = ports
 	return sb, f.Agent, nil
 }
 
@@ -199,6 +204,8 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.AgentArgs = slices.Clone(sb.AgentArgs)
 	c.GitDirs = slices.Clone(sb.GitDirs)
 	c.Services = slices.Clone(sb.Services)
+	c.Ports = slices.Clone(sb.Ports)
+	c.PortStatus = slices.Clone(sb.PortStatus)
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
 		c.Creds = &cr

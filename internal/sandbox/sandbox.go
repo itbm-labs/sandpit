@@ -8,6 +8,23 @@
 //
 // Long operations (create, start, stop, remove, template pull) run in the
 // background. They return an Operation at once.
+//
+// # Published ports
+//
+// PublishPort forwards a host address and port to a TCP port of the guest
+// (portfwd.Mapping). The default host address is 127.0.0.1. The manager
+// keeps the port in the state file. A running sandbox opens the host port
+// at once; a stopped sandbox opens it at the next start. A host address
+// belongs to one sandbox only: a clash gives a conflict with a
+// "sandpit port rm" hint. The same publish again is not an error, and it
+// tries a failed bind again. A bind failure at a start gives the port the
+// state failed, and the start continues. A stop closes the host ports, a
+// daemon restart opens them again, and Remove releases the addresses.
+// Each change of the state of a port sends an events.TypePortState event.
+// The daemon carries each connection over the guest agent channel
+// (guestproto.OpPortForward), only when the guest agent lists
+// guestproto.FeaturePortForward. No log line, event or error contains
+// data of a connection.
 package sandbox
 
 import (
@@ -15,6 +32,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/itbm/sandpit/internal/backend"
@@ -24,6 +42,7 @@ import (
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 )
@@ -108,12 +127,19 @@ type Sandbox struct {
 	// sandboxes only. A state file of an older daemon has no value: the
 	// manager sets it from the setting when it loads the file.
 	Docker *bool `json:"docker,omitempty"`
+	// Ports are the published ports of the sandbox, in the normal form of
+	// portfwd.Mapping.Validate and sorted by host address and port. Use
+	// PublishPort and UnpublishPort to change them.
+	Ports []portfwd.Mapping `json:"ports,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
 	AgentSession *Exec `json:"-"`
+	// PortStatus is filled by Get, List and the start and stop
+	// operations: the live state of each port of Ports, in the same order.
+	PortStatus []PortStatus `json:"-"`
 }
 
 // CreateRequest is the input of Create.
@@ -242,6 +268,11 @@ type Options struct {
 	// the sandbox scope. The gateway and the API must use the same store.
 	// Nil means no custom secrets.
 	CustomSecrets *credentials.CustomStore
+	// PortRegistry records the published host addresses of all
+	// sandboxes. Give the same registry to the gateway, so that it
+	// refuses a guest connection to a published port. Nil means a new
+	// registry (see Manager.PortRegistry).
+	PortRegistry *portfwd.Registry
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
@@ -336,6 +367,45 @@ func (m *Manager) DiskUsage(ctx context.Context) (int64, []Usage) { return m.imp
 
 // Counts returns the number of sandboxes and of running sandboxes.
 func (m *Manager) Counts() (total, running int) { return m.impl.counts() }
+
+// Ports returns the published ports of a sandbox with their live state,
+// sorted by host address and port. key is an ID or a name.
+func (m *Manager) Ports(ctx context.Context, key string) ([]PortStatus, error) {
+	return m.impl.ports(ctx, key)
+}
+
+// PublishPort publishes the guest port of p on the host address and port
+// of p. A zero p.HostIP means 127.0.0.1. The manager sets p.CreatedAt.
+//
+// The manager keeps the port in the state of the sandbox. When the sandbox
+// runs, it opens the host port at once, and a bind error returns. When the
+// sandbox is stopped, it opens the host port at the next start. A publish
+// that is the same as a published port returns that port, and tries the
+// bind again if its state is failed.
+//
+// The error codes: CodeInvalid for a mapping that is not correct or a
+// host address that the host does not have; CodeConflict when another
+// sandbox, another program or another port of this sandbox has the
+// address, when the sandbox has portfwd.MaxMappings ports, and while the
+// sandbox is created or removed; CodeForbidden when the host does not let
+// the daemon listen on the address. When the guest agent of a running
+// sandbox cannot forward ports, the port is kept with the state failed.
+func (m *Manager) PublishPort(ctx context.Context, key string, p portfwd.Mapping) (PortStatus, error) {
+	return m.impl.publishPortMapping(ctx, key, p)
+}
+
+// UnpublishPort removes the published ports of a sandbox on hostPort. When
+// hostIP is not nil, it removes only the port on that host address; else
+// it removes the ports on all host addresses. It closes the host ports and
+// their connections, releases the addresses, and returns the number of
+// ports that it removed. No match gives CodeNotFound.
+func (m *Manager) UnpublishPort(ctx context.Context, key string, hostIP *netip.Addr, hostPort uint16) (int, error) {
+	return m.impl.unpublishPortMapping(ctx, key, hostIP, hostPort)
+}
+
+// PortRegistry returns the registry of the published ports of all
+// sandboxes: Options.PortRegistry, or the registry that the manager made.
+func (m *Manager) PortRegistry() *portfwd.Registry { return m.impl.portReg }
 
 // Close stops the background work. It does not stop the sandboxes.
 func (m *Manager) Close() error { return m.impl.close() }

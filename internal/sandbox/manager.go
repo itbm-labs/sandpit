@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -21,6 +22,7 @@ import (
 	"github.com/itbm/sandpit/internal/helperproto"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
@@ -96,6 +98,9 @@ type entry struct {
 	lock chan struct{}
 	// saveMu serialises the writes of the state file.
 	saveMu sync.Mutex
+	// portsMu serialises the changes of the published ports and of their
+	// listeners (ports.go). Take it before manager.mu.
+	portsMu sync.Mutex
 }
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
@@ -110,6 +115,7 @@ type manager struct {
 	pol      *policy.Engine
 	sec      secrets.Store
 	custom   customStore
+	portReg  *portfwd.Registry
 	bus      *events.Bus
 	gw       gatewayAPI
 	caPEM    []byte
@@ -150,6 +156,9 @@ type manager struct {
 	// opHook, when it is not nil, runs at the start of each operation
 	// goroutine. Tests use it to change the order of goroutines.
 	opHook func(kind, target, opID string)
+	// portListen, when it is not nil, opens the listeners of the
+	// published ports (portfwd.Options.Listen).
+	portListen func(ctx context.Context, network, address string) (net.Listener, error)
 }
 
 func newManager(ctx context.Context, opts Options) (*Manager, error) {
@@ -170,6 +179,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		pol:            opts.Policy,
 		sec:            opts.Secrets,
 		custom:         opts.CustomSecrets,
+		portReg:        opts.PortRegistry,
 		bus:            opts.Bus,
 		caPEM:          slices.Clone(opts.CACertPEM),
 		log:            opts.Logger,
@@ -190,6 +200,9 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	if m.settings == nil {
 		m.settings = config.Defaults
+	}
+	if m.portReg == nil {
+		m.portReg = portfwd.NewRegistry()
 	}
 	if m.log == nil {
 		m.log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -293,6 +306,7 @@ func (m *manager) load(ctx context.Context) error {
 			docker := m.settings().DockerEnabled()
 			sb.Docker, migrate = &docker, true
 		}
+		m.reservePorts(sb)
 		e := newEntry(sb, ag)
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
@@ -674,6 +688,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if sb.State == StateRunning {
 		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
 	}
+	sb.PortStatus = m.portStatus(e)
 	return sb, nil
 }
 
@@ -716,6 +731,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}
+		sb.PortStatus = m.portStatus(e)
 		out = append(out, sb)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })

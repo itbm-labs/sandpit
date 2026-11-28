@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/workspace"
 )
 
@@ -40,8 +41,8 @@ const (
 )
 
 // runtime holds the sessions of a running sandbox: the helper session loop
-// with the gateway, the guest agent client, the Git guard and the disk
-// check.
+// with the gateway, the guest agent client, the Git guard, the disk check
+// and the published ports (ports.go).
 type runtime struct {
 	m    *manager
 	e    *entry
@@ -59,6 +60,19 @@ type runtime struct {
 
 	gmu sync.Mutex
 	gc  *guestproto.Client
+
+	// fwd forwards the published ports. The end of the sessions closes
+	// it.
+	fwd *portfwd.Forwarder
+	// fdial serialises the dials of the forward session. It has a
+	// capacity of one.
+	fdial chan struct{}
+	// fmu guards fc and fwdErr. fc is the client of the forward session,
+	// or nil. fwdErr is not nil when the guest agent cannot forward
+	// ports.
+	fmu    sync.Mutex
+	fc     *guestproto.Client
+	fwdErr *Error
 
 	sessOnce sync.Once
 	stopOnce sync.Once
@@ -116,9 +130,9 @@ func (gr *guardRun) discard() {
 // startRuntime starts the sessions of a running sandbox. guard can be nil;
 // then the runtime makes a new guard from the baseline of the sandbox
 // (reconnectGuard). A runtime whose sessions stopped is replaced. It also
-// reads the limited features of the guest agent (readGuestLimited), and
-// waits up to guestLimitedWait for them, so that the answer of a start
-// has them.
+// reads the limited features of the guest agent (readGuestLimited) and
+// opens the listeners of the published ports (openPorts). It waits up to
+// guestLimitedWait for both, so that the answer of a start has them.
 func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	m.dropDeadRuntime(e)
 	m.mu.Lock()
@@ -150,15 +164,16 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		}
 		return
 	}
-	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv}
+	rt := &runtime{m: m, e: e, id: sb.ID, name: sb.Name, drv: drv, fdial: make(chan struct{}, 1)}
 	rt.ctx, rt.cancel = context.WithCancel(m.ctx)
+	rt.fwd = rt.newForwarder()
 	var creds *credentials.Sandbox
 	if sb.Creds != nil {
 		creds = cloneSandbox(sb).Creds
 	}
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup}
 	e.rt = rt
-	n := 3
+	n := 4
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -182,9 +197,19 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		defer close(limitedDone)
 		rt.readGuestLimited()
 	})
-	select {
-	case <-limitedDone:
-	case <-time.After(guestLimitedWait):
+	portsDone := make(chan struct{})
+	rt.goRun(func() {
+		defer close(portsDone)
+		rt.openPorts()
+	})
+	wait := time.NewTimer(guestLimitedWait)
+	defer wait.Stop()
+	for _, done := range []chan struct{}{limitedDone, portsDone} {
+		select {
+		case <-done:
+		case <-wait.C:
+			return
+		}
 	}
 }
 
@@ -247,8 +272,8 @@ func (rt *runtime) goRun(f func()) {
 	}()
 }
 
-// stopSessions ends the helper session loop, the disk check and the guest
-// client. The Git guard keeps running.
+// stopSessions ends the helper session loop, the disk check, the guest
+// clients and the published ports. The Git guard keeps running.
 func (rt *runtime) stopSessions() {
 	rt.sessOnce.Do(func() {
 		rt.cancel()
@@ -258,6 +283,13 @@ func (rt *runtime) stopSessions() {
 			rt.gc = nil
 		}
 		rt.gmu.Unlock()
+		rt.fmu.Lock()
+		if rt.fc != nil {
+			rt.fc.Close()
+			rt.fc = nil
+		}
+		rt.fmu.Unlock()
+		rt.closePorts()
 	})
 }
 
