@@ -56,8 +56,37 @@ func TestSDKClient(t *testing.T) {
 	if _, err := c.GetSandbox(ctx, "nope"); !client.IsNotFound(err) {
 		t.Errorf("get unknown sandbox: %v", err)
 	}
-	if err := c.UnpublishPort(ctx, "box", 8080); !client.IsNotImplemented(err) {
-		t.Errorf("unpublish: %v", err)
+	if err := c.UnpublishPort(ctx, "box", 8080); !client.IsNotFound(err) {
+		t.Errorf("unpublish with no port: %v", err)
+	}
+
+	// Ports: publish, list, and remove by host address and by host port.
+	if p, err := c.PublishPort(ctx, "box", api.Port{HostPort: 8080, GuestPort: 3000}); err != nil || p.HostIp == nil || *p.HostIp != "127.0.0.1" {
+		t.Fatalf("publish %+v, %v", p, err)
+	}
+	if _, err := c.PublishPort(ctx, "box", api.Port{HostIp: ptr("::1"), HostPort: 8080, GuestPort: 3000}); err != nil {
+		t.Fatalf("publish ::1: %v", err)
+	}
+	if _, err := c.PublishPort(ctx, "box", api.Port{HostPort: 8080, GuestPort: 4000}); !client.IsConflict(err) {
+		t.Errorf("publish conflict: %v", err)
+	}
+	if _, err := c.PublishPort(ctx, "nope", api.Port{HostPort: 8080, GuestPort: 3000}); !client.IsNotFound(err) {
+		t.Errorf("publish to an unknown sandbox: %v", err)
+	}
+	if ports, err := c.ListPorts(ctx, "box"); err != nil || len(ports) != 2 {
+		t.Fatalf("list %+v, %v", ports, err)
+	}
+	if err := c.UnpublishPortAddr(ctx, "box", "::1", 8080); err != nil {
+		t.Fatalf("unpublish ::1: %v", err)
+	}
+	if err := c.UnpublishPortAddr(ctx, "box", "::1", 8080); !client.IsNotFound(err) {
+		t.Errorf("unpublish ::1 again: %v", err)
+	}
+	if err := c.UnpublishPort(ctx, "box", 8080); err != nil {
+		t.Fatalf("unpublish: %v", err)
+	}
+	if ports, err := c.ListPorts(ctx, "box"); err != nil || len(ports) != 0 {
+		t.Fatalf("list after unpublish %+v, %v", ports, err)
 	}
 
 	// Create with the SDK, which sends an Idempotency-Key.

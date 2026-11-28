@@ -6,6 +6,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -377,28 +379,137 @@ func (s *server) PutFiles(w http.ResponseWriter, r *http.Request, id api.Sandbox
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// Port publishing comes in phase 2.
+// Published ports.
 
-const portsHint = "Port publishing comes in phase 2."
+// maxPort is the largest TCP port.
+const maxPort = 65535
 
-func portsError() *apiError { return phaseError("Port publishing", 2).withHint(portsHint) }
+// portExample is the hint for a publish body that is not correct.
+const portExample = `Give the ports, for example {"host_port": 8080, "guest_port": 3000}.`
 
 func (s *server) ListPorts(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
-	if _, err := m.Get(r.Context(), id); err != nil {
+	ports, err := m.Ports(r.Context(), id)
+	if err != nil {
+		s.writeError(w, r, portAPIError(err))
+		return
+	}
+	out := make([]api.Port, 0, len(ports))
+	for _, p := range ports {
+		out = append(out, apiPort(p))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) PublishPort(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	var body api.Port
+	if err := decodeJSON(w, r, &body); err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, []api.Port{})
+	mp, err := portMapping(body)
+	if err != nil {
+		s.writeError(w, r, portAPIError(err))
+		return
+	}
+	st, err := m.PublishPort(r.Context(), id, mp)
+	if err != nil {
+		s.writeError(w, r, portAPIError(err))
+		return
+	}
+	// An identical publish also gives 201 (see api/openapi.yaml).
+	writeJSON(w, http.StatusCreated, apiPort(st))
 }
 
-func (s *server) PublishPort(w http.ResponseWriter, r *http.Request, _ api.SandboxID) {
-	s.writeError(w, r, portsError())
+func (s *server) UnpublishPort(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.UnpublishPortParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	if params.HostPort < 1 || params.HostPort > maxPort {
+		s.writeError(w, r, invalid("host_port must be from 1 to %d, not %d", maxPort, params.HostPort))
+		return
+	}
+	var hostIP *netip.Addr
+	if params.HostIp != nil {
+		if *params.HostIp == "" {
+			s.writeError(w, r, invalid("host_ip is empty").
+				withHint("Give an IP address, for example host_ip=127.0.0.1. To remove the port on all host addresses, leave out host_ip."))
+			return
+		}
+		ip, err := portfwd.ParseHostIP(*params.HostIp)
+		if err != nil {
+			s.writeError(w, r, portAPIError(err))
+			return
+		}
+		hostIP = &ip
+	}
+	if _, err := m.UnpublishPort(r.Context(), id, hostIP, uint16(params.HostPort)); err != nil {
+		s.writeError(w, r, portAPIError(err))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *server) UnpublishPort(w http.ResponseWriter, r *http.Request, _ api.SandboxID, _ api.UnpublishPortParams) {
-	s.writeError(w, r, portsError())
+// portMapping checks the body of a publish and converts it. It ignores the
+// read-only fields. A missing or empty host_ip gives 127.0.0.1. The
+// manager checks the rest, for example the conflicts.
+func portMapping(b api.Port) (portfwd.Mapping, error) {
+	if b.HostPort < 1 || b.HostPort > maxPort {
+		return portfwd.Mapping{}, invalid("host_port must be from 1 to %d, not %d", maxPort, b.HostPort).withHint(portExample)
+	}
+	if b.GuestPort < 1 || b.GuestPort > maxPort {
+		return portfwd.Mapping{}, invalid("guest_port must be from 1 to %d, not %d", maxPort, b.GuestPort).withHint(portExample)
+	}
+	m := portfwd.Mapping{HostPort: uint16(b.HostPort), GuestPort: uint16(b.GuestPort)}
+	if b.Protocol != nil {
+		m.Protocol = string(*b.Protocol)
+	}
+	if b.HostIp != nil {
+		ip, err := portfwd.ParseHostIP(*b.HostIp)
+		if err != nil {
+			return portfwd.Mapping{}, err
+		}
+		m.HostIP = ip
+	}
+	return m.Validate()
+}
+
+// portAPIError maps an error of package portfwd to an API error:
+// ErrInvalid gives 400, ErrForbidden 403 and ErrConflict 409, with the
+// hint of the error. ErrClosed gives 500. Other errors stay as they are,
+// and writeError maps them: a listen error with no kind (an errno that
+// portfwd does not know) gives 500. The manager converts its own errors to
+// *sandbox.Error, which also stay as they are. The messages of portfwd
+// hold addresses and ports only, never data of a connection.
+func portAPIError(err error) error {
+	var se *sandbox.Error
+	var ae *apiError
+	if err == nil || errors.As(err, &se) || errors.As(err, &ae) {
+		return err
+	}
+	hint := ""
+	var pe *portfwd.Error
+	if errors.As(err, &pe) {
+		hint = pe.Hint
+	}
+	switch {
+	case errors.Is(err, portfwd.ErrInvalid):
+		return invalid("%s", err.Error()).withHint(hint)
+	case errors.Is(err, portfwd.ErrForbidden):
+		return forbidden("%s", err.Error()).withHint(hint)
+	case errors.Is(err, portfwd.ErrConflict):
+		return conflict("%s", err.Error()).withHint(hint)
+	case errors.Is(err, portfwd.ErrClosed):
+		return newError(http.StatusInternalServerError, sandbox.CodeInternal, "%s", err.Error()).
+			withHint("The sandbox stops. Try again when it runs or is stopped.")
+	}
+	return err
 }

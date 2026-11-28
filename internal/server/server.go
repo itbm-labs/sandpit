@@ -13,8 +13,13 @@
 //   - GET /v1/events: server-sent events from the event bus, with
 //     Last-Event-ID replay and a comment line every 15 seconds.
 //   - GET and PUT /v1/sandboxes/{id}/files: tar streams.
-//   - Ports: 501 not_implemented with the hint "Port publishing comes in
-//     phase 2." (GET returns an empty list).
+//   - /v1/sandboxes/{id}/ports: the published ports of the sandbox
+//     manager. POST gives 201, also for a publish that is the same as a
+//     published port. DELETE without host_ip removes the ports on the
+//     host port on all host addresses. The errors of package portfwd map
+//     to 400 (portfwd.ErrInvalid), 403 (portfwd.ErrForbidden) and 409
+//     (portfwd.ErrConflict); portfwd.ErrClosed and a listen error of
+//     another kind give 500.
 //
 // No handler ever returns a secret value.
 package server

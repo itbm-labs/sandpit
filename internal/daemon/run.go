@@ -32,6 +32,7 @@ import (
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/server"
@@ -251,6 +252,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, err
 	}
+	// One registry of the published ports for the manager and the
+	// gateway. The manager reserves the host addresses, and the gateway
+	// refuses guest connections to them, so that there is no route
+	// between sandboxes.
+	ports := portfwd.NewRegistry()
 	gw, err := newGateway(gateway.Options{
 		Policy:          d.policy,
 		Approvals:       d.appr,
@@ -260,6 +266,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		CA:              authority,
 		UpstreamProxy:   proxy,
 		UpstreamRootCAs: roots,
+		PublishedPorts:  ports,
 		Logger:          log.With("part", "gateway"),
 	})
 	if err != nil {
@@ -282,6 +289,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Logger:    log.With("part", "manager"),
 		// The same store as the gateway and the API.
 		CustomSecrets: custom,
+		// The same registry as the gateway.
+		PortRegistry: ports,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)

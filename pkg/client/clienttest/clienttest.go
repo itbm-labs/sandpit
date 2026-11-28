@@ -62,6 +62,10 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// FailPublish, if set, makes POST /v1/sandboxes/{id}/ports of a sandbox
+	// that exists fail with this error. The HTTP status comes from the
+	// code, as in the daemon. See ports.go for the port rules.
+	FailPublish *api.Error
 	// Execs by ID.
 	Execs map[string]*Exec
 	// ExecFunc runs a command session. The default is DefaultExec.
@@ -487,7 +491,12 @@ func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string
 		return
 	}
 	sid := sb.Id
-	op := s.newOp(api.OperationKindSandboxRemove, sid, func(*api.Operation) { delete(s.Sandboxes, sid) })
+	op := s.newOp(api.OperationKindSandboxRemove, sid, func(*api.Operation) {
+		if gone := s.Sandboxes[sid]; gone != nil {
+			s.portEventsLocked(gone, portRemoved)
+		}
+		delete(s.Sandboxes, sid)
+	})
 	writeJSON(w, http.StatusAccepted, op)
 }
 
@@ -502,6 +511,7 @@ func (s *Server) StartSandbox(w http.ResponseWriter, _ *http.Request, id string,
 	}
 	op := s.newOp(api.OperationKindSandboxStart, sb.Id, func(op *api.Operation) {
 		sb.State = api.SandboxStateRunning
+		s.setPortStatesLocked(sb)
 		c := *sb
 		op.Sandbox = &c
 	})
@@ -519,6 +529,7 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 	}
 	op := s.newOp(api.OperationKindSandboxStop, sb.Id, func(op *api.Operation) {
 		sb.State = api.SandboxStateStopped
+		s.setPortStatesLocked(sb)
 		c := *sb
 		op.Sandbox = &c
 	})
@@ -550,24 +561,6 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 		}
 	}
 	writeJSON(w, http.StatusOK, op)
-}
-
-// ---- Ports (phase 2) ----
-
-// ListPorts implements api.ServerInterface.
-func (s *Server) ListPorts(w http.ResponseWriter, _ *http.Request, _ string) {
-	writeJSON(w, http.StatusOK, []api.Port{})
-}
-
-// PublishPort implements api.ServerInterface.
-func (s *Server) PublishPort(w http.ResponseWriter, _ *http.Request, _ string) {
-	writeError(w, http.StatusNotImplemented, "not_implemented", "Port publishing comes in phase 2 of the Sandpit roadmap.", "")
-}
-
-// UnpublishPort implements api.ServerInterface. It answers not_implemented,
-// with and without the host_ip parameter.
-func (s *Server) UnpublishPort(w http.ResponseWriter, _ *http.Request, _ string, _ api.UnpublishPortParams) {
-	writeError(w, http.StatusNotImplemented, "not_implemented", "Port publishing comes in phase 2 of the Sandpit roadmap.", "")
 }
 
 // ---- Files ----

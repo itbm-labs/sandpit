@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -39,6 +41,9 @@ type sandboxManager interface {
 	RemoveTemplate(key string) error
 	DiskUsage(ctx context.Context) (int64, []sandbox.Usage)
 	Counts() (total, running int)
+	Ports(ctx context.Context, key string) ([]sandbox.PortStatus, error)
+	PublishPort(ctx context.Context, key string, p portfwd.Mapping) (sandbox.PortStatus, error)
+	UnpublishPort(ctx context.Context, key string, hostIP *netip.Addr, hostPort uint16) (int, error)
 }
 
 var _ sandboxManager = (*sandbox.Manager)(nil)

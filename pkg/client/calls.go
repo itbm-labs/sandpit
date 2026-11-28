@@ -147,6 +147,14 @@ func (c *Client) ListPorts(ctx context.Context, sandbox string) ([]api.Port, err
 // PublishPort publishes a guest port on the host. The default host address
 // is 127.0.0.1. A publish that is identical to a record returns the record
 // again. The daemon ignores the read-only fields of p.
+//
+// When the sandbox runs, the daemon opens the host port at once. When the
+// sandbox is stopped, the answer has the state stopped, and the daemon
+// opens the host port at the next start. The error codes are
+// invalid_argument for a port or a host address that is not correct,
+// forbidden when the daemon cannot listen on the host port (for example a
+// port below 1024), not_found for an unknown sandbox, and conflict when
+// another sandbox or another program has the host address (IsConflict).
 func (c *Client) PublishPort(ctx context.Context, sandbox string, p api.Port) (*api.Port, error) {
 	resp, err := c.api.PublishPortWithResponse(ctx, sandbox, p)
 	if err != nil {
@@ -160,7 +168,8 @@ func (c *Client) PublishPort(ctx context.Context, sandbox string, p api.Port) (*
 
 // UnpublishPort removes all published ports of a sandbox with this host
 // port, on all host addresses. To remove one host address, use
-// UnpublishPortAddr.
+// UnpublishPortAddr. The daemon closes the host ports and their open
+// connections. When no port matches, the error is not_found (IsNotFound).
 func (c *Client) UnpublishPort(ctx context.Context, sandbox string, hostPort int) error {
 	return c.UnpublishPortAddr(ctx, sandbox, "", hostPort)
 }
@@ -168,7 +177,7 @@ func (c *Client) UnpublishPort(ctx context.Context, sandbox string, hostPort int
 // UnpublishPortAddr removes the published port of a sandbox with this host
 // address and host port. hostIP is an IP address, for example "127.0.0.1"
 // or "::1". An empty hostIP removes the records on all host addresses, as
-// UnpublishPort does.
+// UnpublishPort does. When no port matches, the error is not_found.
 func (c *Client) UnpublishPortAddr(ctx context.Context, sandbox, hostIP string, hostPort int) error {
 	params := &api.UnpublishPortParams{HostPort: hostPort}
 	if hostIP != "" {

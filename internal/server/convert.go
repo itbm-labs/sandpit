@@ -2,6 +2,7 @@ package server
 
 import (
 	"maps"
+	"strings"
 
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/audit"
@@ -40,7 +41,40 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if a := sb.AgentSession; a != nil {
 		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
 	}
+	if len(sb.PortStatus) > 0 {
+		ports := make([]api.Port, 0, len(sb.PortStatus))
+		for _, p := range sb.PortStatus {
+			ports = append(ports, apiPort(p))
+		}
+		out.Ports = &ports
+	}
 	return out
+}
+
+// apiPort converts a published port and its live state to the API model.
+// The host address is always set. For the state failed, error tells why,
+// and ends with the hint of the manager when there is one.
+func apiPort(p sandbox.PortStatus) api.Port {
+	proto := api.PortProtocol(p.Protocol)
+	if proto == "" {
+		proto = api.PortProtocolTcp
+	}
+	state := api.PortState(p.State)
+	msg := p.Error
+	if msg != "" && p.Hint != "" {
+		msg = strings.TrimSuffix(msg, ".") + ". " + p.Hint
+	}
+	return api.Port{
+		HostIp:      ptr(p.HostAddr().Addr().String()),
+		HostPort:    int(p.HostPort),
+		GuestPort:   int(p.GuestPort),
+		Protocol:    &proto,
+		Sandbox:     ptrIf(p.Sandbox),
+		State:       ptrIf(state),
+		Error:       ptrIf(msg),
+		CreatedAt:   timePtr(p.CreatedAt),
+		Connections: ptr(max(p.Connections, 0)),
+	}
 }
 
 func apiResources(r backend.Resources) api.Resources {

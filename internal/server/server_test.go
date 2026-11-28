@@ -134,6 +134,8 @@ func TestNoManager(t *testing.T) {
 		{"GET", "/v1/sandboxes/x/files?path=/a"},
 		{"PUT", "/v1/sandboxes/x/files?path=/a"},
 		{"GET", "/v1/sandboxes/x/ports"},
+		{"POST", "/v1/sandboxes/x/ports"},
+		{"DELETE", "/v1/sandboxes/x/ports?host_port=8080"},
 		{"GET", "/v1/operations/x"},
 		{"GET", "/v1/templates"},
 		{"POST", "/v1/templates/pull"},
