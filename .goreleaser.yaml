@@ -1,0 +1,285 @@
+# GoReleaser configuration of Sandpit. See https://goreleaser.com.
+#
+# Phase 1 is a Linux release for x86-64 and Arm64. A release has:
+#   - a tarball for each architecture,
+#   - .deb and .rpm packages,
+#   - checksums.txt and a keyless cosign (Sigstore) signature bundle of it,
+#   - an SBOM (SPDX JSON, made with syft) for each archive and package.
+#
+# The builds are reproducible: -trimpath, CGO_ENABLED=0, no build ID, and
+# file times from the commit time.
+#
+# Local test (no publish, no signature):
+#   goreleaser release --snapshot --clean --skip=sign,sbom
+
+version: 2
+
+project_name: sandpit
+
+before:
+  hooks:
+    - go mod download
+    # gVisor runsc for the Linux packages, pinned and checked with SHA-512.
+    - sh scripts/fetch-runsc.sh -a amd64 -a arm64 bin/runsc
+    # Shell completion files for the Linux packages.
+    - sh scripts/completions.sh bin/completions
+
+env:
+  - CGO_ENABLED=0
+
+builds:
+  - id: sandpit
+    main: ./cmd/sandpit
+    binary: sandpit
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: &build_flags
+      - -trimpath
+    ldflags: &build_ldflags
+      - -s -w -buildid=
+      - -X github.com/itbm/sandpit/internal/version.Version={{ .Version }}
+      - -X github.com/itbm/sandpit/internal/version.Commit={{ slice .FullCommit 0 12 }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  - id: sandpitd
+    main: ./cmd/sandpitd
+    binary: sandpitd
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *build_flags
+    ldflags: *build_ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  # The helper process of each sandbox. The packages install it in
+  # /usr/lib/sandpit.
+  - id: sandpit-vmm
+    main: ./cmd/sandpit-vmm
+    binary: sandpit-vmm
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *build_flags
+    ldflags: *build_ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  # The guest agent, PID 1 in each sandbox. It must be static
+  # (CGO_ENABLED=0). The packages install it in /usr/lib/sandpit.
+  - id: sandpit-init
+    main: ./cmd/sandpit-init
+    binary: sandpit-init
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *build_flags
+    ldflags: *build_ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+archives:
+  - id: tarball
+    ids: [sandpit, sandpitd, sandpit-vmm, sandpit-init]
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    wrap_in_directory: true
+    builds_info:
+      mtime: "{{ .CommitDate }}"
+    files:
+      - src: LICENSE
+        info: &file_info
+          mtime: "{{ .CommitDate }}"
+      - src: NOTICE
+        info: *file_info
+      - src: README.md
+        info: *file_info
+      - src: docs/*.md
+        info: *file_info
+      - src: packaging/systemd/sandpitd.service
+        info: *file_info
+      - src: packaging/apparmor/sandpit
+        info: *file_info
+
+nfpms:
+  - id: packages
+    package_name: sandpit
+    ids: [sandpit, sandpitd]
+    file_name_template: "{{ .ConventionalFileName }}"
+    vendor: The Sandpit Authors
+    homepage: https://github.com/itbm/sandpit
+    maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
+    description: |-
+      Sandboxes for coding agents.
+      Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
+      isolated sandboxes with a deny-by-default network policy. Real
+      credentials stay on the host. This package has the CLI, the daemon,
+      the sandbox helper, the guest agent and gVisor runsc.
+    license: Apache-2.0
+    section: utils
+    priority: optional
+    formats: [deb, rpm]
+    bindir: /usr/bin
+    mtime: "{{ .CommitDate }}"
+    contents:
+      # Helper and guest agent. The daemon looks for them in
+      # /usr/lib/sandpit.
+      - src: "dist/sandpit-vmm_linux_{{ .Arch }}*/sandpit-vmm"
+        dst: /usr/lib/sandpit/
+        file_info:
+          mode: 0755
+          mtime: "{{ .CommitDate }}"
+      - src: "dist/sandpit-init_linux_{{ .Arch }}*/sandpit-init"
+        dst: /usr/lib/sandpit/
+        file_info:
+          mode: 0755
+          mtime: "{{ .CommitDate }}"
+
+      # gVisor runsc and its helper binaries (scripts/fetch-runsc.sh).
+      - src: "bin/runsc/{{ .Arch }}/runsc"
+        dst: /usr/lib/sandpit/runsc
+        file_info:
+          mode: 0755
+          mtime: "{{ .CommitDate }}"
+      - src: "bin/runsc/{{ .Arch }}/gvisor-bin"
+        dst: /usr/lib/sandpit/gvisor-bin
+        type: tree
+        file_info:
+          mode: 0755
+          mtime: "{{ .CommitDate }}"
+
+      # systemd user unit. Each user enables it with
+      # "systemctl --user enable --now sandpitd".
+      - src: packaging/systemd/sandpitd.service
+        dst: /usr/lib/systemd/user/sandpitd.service
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+
+      # AppArmor profiles. The post-install script copies them to
+      # /etc/apparmor.d/sandpit when the host has AppArmor 4.0 or later.
+      - src: packaging/apparmor/sandpit
+        dst: /usr/share/sandpit/apparmor/sandpit
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+
+      # Shell completion.
+      - src: bin/completions/sandpit.bash
+        dst: /usr/share/bash-completion/completions/sandpit
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: bin/completions/_sandpit
+        dst: /usr/share/zsh/vendor-completions/_sandpit
+        packager: deb
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: bin/completions/_sandpit
+        dst: /usr/share/zsh/site-functions/_sandpit
+        packager: rpm
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: bin/completions/sandpit.fish
+        dst: /usr/share/fish/vendor_completions.d/sandpit.fish
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+
+      # Documentation and licence.
+      - src: LICENSE
+        dst: /usr/share/doc/sandpit/copyright
+        packager: deb
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: LICENSE
+        dst: /usr/share/licenses/sandpit/LICENSE
+        packager: rpm
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: NOTICE
+        dst: /usr/share/doc/sandpit/NOTICE
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: README.md
+        dst: /usr/share/doc/sandpit/README.md
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: docs/*.md
+        dst: /usr/share/doc/sandpit/docs/
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+
+    scripts:
+      postinstall: packaging/scripts/postinstall.sh
+      preremove: packaging/scripts/preremove.sh
+      postremove: packaging/scripts/postremove.sh
+
+    overrides:
+      deb:
+        # newuidmap and newgidmap for the rootless gVisor backend.
+        dependencies: [uidmap]
+        suggests: [gnome-keyring]
+      rpm:
+        # newuidmap and newgidmap for the rootless gVisor backend.
+        dependencies: [shadow-utils]
+
+    rpm:
+      summary: Sandboxes for coding agents
+      group: Development/Tools
+
+checksum:
+  name_template: checksums.txt
+  algorithm: sha256
+
+sboms:
+  - id: archives
+    artifacts: archive
+  - id: packages
+    artifacts: package
+
+signs:
+  # Keyless signature of the checksum file with cosign. In GitHub Actions,
+  # cosign uses the OIDC token of the workflow (id-token: write).
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args:
+      - sign-blob
+      - "--bundle=${signature}"
+      - "${artifact}"
+      - "--yes"
+    output: true
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+
+release:
+  github:
+    owner: itbm
+    name: sandpit
+  prerelease: auto
+  footer: |
+    ## Verify this release
+
+    Check the signature of the checksum file, then check the files:
+
+    ```sh
+    cosign verify-blob \
+      --bundle checksums.txt.sigstore.json \
+      --certificate-identity-regexp '^https://github.com/itbm/sandpit/\.github/workflows/release\.yml@refs/tags/v' \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+      checksums.txt
+    sha256sum --ignore-missing -c checksums.txt
+    ```

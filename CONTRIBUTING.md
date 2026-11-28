@@ -1,0 +1,217 @@
+# Contributing to Sandpit
+
+This page tells you how to build and test Sandpit, and which rules apply to
+code, documentation and commits. Read it before you send a pull request.
+
+Sandpit uses the Apache License 2.0. You keep the copyright of your work.
+The project asks for no copyright assignment and no contributor licence
+agreement. Each commit must have a sign-off under the Developer Certificate
+of Origin (see [Sign your commits](#sign-your-commits)).
+
+To report a security vulnerability, do not open an issue or a pull request.
+Follow [SECURITY.md](SECURITY.md).
+
+## Requirements
+
+- Linux on x86-64 or Arm64. Phase 1 supports only Linux hosts.
+- Go. The `go` and `toolchain` lines of `go.mod` give the version. With
+  `GOTOOLCHAIN=auto` (the default), Go downloads the correct toolchain.
+- GNU make and Git.
+- For the end-to-end tests: gVisor `runsc`, the `newuidmap` and `newgidmap`
+  helpers (package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora),
+  and subordinate IDs for your user in `/etc/subuid` and `/etc/subgid`. See
+  [docs/install.md](docs/install.md).
+
+## Build
+
+1. Clone the repository.
+2. Run `make build`.
+
+The command builds four static binaries into `bin/`:
+
+| Binary | Job |
+| --- | --- |
+| `sandpit` | The command-line tool. |
+| `sandpitd` | The daemon. |
+| `sandpit-vmm` | The helper process of each sandbox. |
+| `sandpit-init` | The guest agent, PID 1 in each sandbox. It must be static. |
+
+The build uses `-trimpath` and `CGO_ENABLED=0`. It sets the version from the
+latest Git tag with `-ldflags -X` into `internal/version`. To set another
+version, run `make build VERSION=1.2.3`.
+
+## Test
+
+| Command | What it does |
+| --- | --- |
+| `make test` | Runs all unit tests with the race detector. |
+| `make test-short` | Runs the unit tests in short mode. Tests that need the network do not run. |
+| `make fuzz` | Runs each fuzz target (`FuzzXxx`) for 10 seconds. Set `FUZZTIME=1m` for a longer run. |
+| `make e2e` | Runs the end-to-end tests in `test/e2e` (build tag `e2e`). |
+| `make lint` | Checks the format with `gofmt` and runs `go vet`. |
+
+The host can have few CPUs. To test one package, run Go directly:
+
+```console
+$ go test ./internal/policy/...
+$ go test -run '^$' -fuzz '^FuzzParsePattern$' -fuzztime 30s ./internal/policy
+```
+
+### End-to-end tests
+
+The end-to-end tests start real sandboxes with gVisor. They need network
+access.
+
+1. Download the pinned gVisor release:
+
+   ```console
+   $ scripts/fetch-runsc.sh -a host /tmp/gvisor
+   ```
+
+2. Tell the tests where `runsc` is:
+
+   ```console
+   $ export SANDPIT_E2E_RUNSC=/tmp/gvisor/amd64/runsc
+   ```
+
+3. Run the tests:
+
+   ```console
+   $ make e2e
+   ```
+
+On Ubuntu 23.10 and later, AppArmor can block user namespaces for the test
+binaries. See [docs/troubleshooting.md](docs/troubleshooting.md).
+
+### Generated code
+
+`api/openapi.yaml` defines the daemon API. `pkg/api/api.gen.go` is generated
+from it. Do not edit the generated file.
+
+1. Change `api/openapi.yaml`.
+2. Run `make generate`.
+3. Commit both files.
+
+CI runs `make generate` and fails if the result is not the same as the
+committed files.
+
+## Code rules
+
+- Format all Go code with `gofmt`. Make sure that `go vet` passes.
+- Follow the [Google Go style guide](https://google.github.io/styleguide/go/).
+- Write comments, error messages and log messages in British English and in
+  plain language.
+- Treat all data from a guest as untrusted. This includes network frames,
+  guest agent replies, tar streams, URLs and file paths.
+- Add a fuzz test (`FuzzXxx`) for each parser of guest data.
+- Never put a secret value, a header value or a request body in a log, an
+  error message, an event or an audit record.
+- Keep the exported names and signatures of a package. The doc comments of
+  each package are its contract. `docs/design/internals.md` records the
+  decisions that connect packages.
+- A feature of a later phase gives a clear error: API code
+  `not_implemented` (HTTP 501), CLI exit code 125, and the message
+  "<feature> comes in phase N of the Sandpit roadmap."
+
+## Documentation rules
+
+The user documentation in `docs/` and the package documentation follow
+ASD-STE100 Simplified Technical English:
+
+- Write short sentences: not more than 20 words in a procedure, and not more
+  than 25 words in a description.
+- Use the active voice.
+- Write one instruction in each sentence.
+- Use the approved words of ASD-STE100 where possible.
+- Use one word for one meaning. For example, write "folder" each time, and
+  do not also write "directory" for the same thing.
+- Write procedures as numbered steps. Put the command of a step in a code
+  block.
+- Write headings that tell the reader what the section is about.
+- Start each page with one short paragraph that tells what the page is for.
+
+Other rules:
+
+- Use British English spelling: "licence" (noun), "organisation",
+  "behaviour", "virtualisation".
+- Describe only features that work in the current phase as available. Mark
+  each later feature with its phase, for example "(phase 2)".
+- Use the name Docker only to describe compatibility, for example "Sandpit
+  runs images that you build with Docker". Do not use Docker logos.
+- Do not put real secrets, API keys or tokens in examples.
+
+## Commits and pull requests
+
+- Keep each pull request to one change.
+- Write a commit message with a short summary line, a blank line and a
+  body that tells why you made the change.
+- Run `make lint test` before you push.
+- Update the documentation in the same pull request as the code.
+
+### Sign your commits
+
+Each commit must have a `Signed-off-by` line with your real name and email
+address. The line certifies that you wrote the change, or that you have the
+right to send it under the licence of the project. The full text is below.
+
+To add the line, use `git commit -s`:
+
+```console
+$ git commit -s -m "policy: add CIDR rules for IPv6"
+```
+
+The commit message then ends with this line:
+
+```text
+Signed-off-by: Your Name <you@example.com>
+```
+
+To add a sign-off to the last commit, run `git commit --amend -s`. To add it
+to all commits of a branch, run `git rebase --signoff main`.
+
+```text
+Developer Certificate of Origin
+Version 1.1
+
+Copyright (C) 2004, 2006 The Linux Foundation and its contributors.
+
+Everyone is permitted to copy and distribute verbatim copies of this
+license document, but changing it is not allowed.
+
+
+Developer's Certificate of Origin 1.1
+
+By making a contribution to this project, I certify that:
+
+(a) The contribution was created in whole or in part by me and I
+    have the right to submit it under the open source license
+    indicated in the file; or
+
+(b) The contribution is based upon previous work that, to the best
+    of my knowledge, is covered under an appropriate open source
+    license and I have the right under that license to submit that
+    work with modifications, whether created in whole or in part
+    by me, under the same open source license (unless I am
+    permitted to submit under a different license), as indicated
+    in the file; or
+
+(c) The contribution was provided directly to me by some other
+    person who certified (a), (b) or (c) and I have not modified
+    it.
+
+(d) I understand and agree that this project and the contribution
+    are public and that a record of the contribution (including all
+    personal information I submit with it, including my sign-off) is
+    maintained indefinitely and may be redistributed consistent with
+    this project or the open source license(s) involved.
+```
+
+## Releases
+
+A maintainer pushes a tag `vX.Y.Z`. The release workflow runs GoReleaser
+(`.goreleaser.yaml`). The release has tarballs, `.deb` and `.rpm` packages,
+SBOMs, `checksums.txt` and a keyless cosign signature of `checksums.txt`.
+The builds are reproducible: the same commit gives the same binaries.
+
+The official templates in `templates/` go to `ghcr.io/sandpit`. CI builds
+them again each week and signs them with cosign.

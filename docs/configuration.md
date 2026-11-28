@@ -1,0 +1,194 @@
+# Configuration
+
+This page describes `settings.yaml`, the settings file of the daemon, and
+the files and folders that Sandpit uses on the host. The network policy is
+in a different file; see [Network policy](network-policy.md).
+
+## The settings file
+
+The settings are in `~/.config/sandpit/settings.yaml`.
+
+- If the file does not exist, the daemon uses the defaults.
+- A key that the file does not set keeps its default value.
+- If the file has an error, the daemon log shows the error. On a reload,
+  the daemon keeps the old settings.
+
+After you change the file, tell the daemon to read it again:
+
+```console
+$ systemctl --user reload sandpitd
+```
+
+The resource limits apply to new sandboxes. A sandbox keeps the limits that
+it was made with. The approval settings have an effect at once.
+
+### Example
+
+```yaml
+backend: auto            # auto | gvisor
+resources:
+  cpus: 2
+  memory: 4GiB
+  disk: 64GiB
+approvals:
+  enabled: false
+  timeout: 30s
+docker: true
+runsc:
+  path: /usr/lib/sandpit/runsc
+  platform: systrap
+  extra_flags: []
+hooks:
+  create: []
+  start: ["/home/me/bin/notify-start"]
+  stop: []
+decision_hooks:
+  - exec: /home/me/bin/opa-check
+    timeout: 2s
+network:
+  upstream_ca_file: /etc/ssl/corp-ca.pem
+  upstream_proxy: http://proxy.example.com:3128
+agents:
+  claude: registry.example.com/team/claude-code:1
+```
+
+### Keys
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `backend` | `auto` | The backend of new sandboxes: `auto` or `gvisor`. In phase 1, both select gVisor. The microVM backends (`microvm`, `libkrun`, `vz`, `openvmm`) come in later phases; the daemon refuses them. |
+| `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
+| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. |
+| `resources.disk` | `64GiB` | The disk limit of a new sandbox. |
+| `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). |
+| `approvals.timeout` | `30s` | The time to wait for an answer. With no answer, the decision is deny. |
+| `docker` | `true` | Turn on Docker Engine in new sandboxes. On the gVisor backend, this feature is limited. |
+| `runsc.path` | empty | The `runsc` binary. Empty means `runsc` in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. The `gvisor-bin` folder must be next to `runsc`. |
+| `runsc.platform` | `systrap` | The gVisor platform. |
+| `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
+| `hooks.create` | empty | Executables that run when a sandbox is made. |
+| `hooks.start` | empty | Executables that run when a sandbox starts. |
+| `hooks.stop` | empty | Executables that run when a sandbox stops. |
+| `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` or `url`, and an optional `timeout` (default 2 seconds). See [Decision hooks](network-policy.md#decision-hooks). |
+| `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. |
+| `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
+| `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
+
+### Sizes and durations
+
+- A size is a number of bytes, or a number with a unit: `512k`, `512m`,
+  `4g`, `4GiB`, `4GB` or `1t`. All units are powers of 1024, so `4GB` is
+  the same as `4GiB`.
+- A duration is a number of seconds, or a number with a unit: `30s`, `2m`
+  or `1h`.
+
+### Lifecycle hooks
+
+A lifecycle hook is an executable on the host. The daemon runs it with no
+shell, and sets these variables:
+
+| Variable | Value |
+| --- | --- |
+| `SANDPIT_EVENT` | `create`, `start` or `stop`. |
+| `SANDPIT_SANDBOX_ID` | The sandbox ID. |
+| `SANDPIT_SANDBOX_NAME` | The sandbox name. |
+| `SANDPIT_AGENT` | The agent name. |
+| `SANDPIT_WORKSPACE` | The workspace path. It is empty for a mountless sandbox. |
+
+Only you can add hooks. A template cannot add them. Give the absolute path
+of each executable. You can keep your hook scripts in
+`~/.config/sandpit/hooks/`.
+
+### Settings in the daemon environment
+
+The daemon runs as a systemd user service. To give it environment
+variables, for example `HTTPS_PROXY`, add a drop-in file:
+
+1. Open the editor for a drop-in:
+
+   ```console
+   $ systemctl --user edit sandpitd
+   ```
+
+2. Add the variables:
+
+   ```ini
+   [Service]
+   Environment=HTTPS_PROXY=http://proxy.example.com:3128
+   Environment=NO_PROXY=localhost,127.0.0.1
+   ```
+
+3. Restart the daemon:
+
+   ```console
+   $ systemctl --user restart sandpitd
+   ```
+
+## Files and folders
+
+Sandpit follows the XDG base directory specification.
+
+| Folder | Default | Contents |
+| --- | --- | --- |
+| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `hooks/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/` |
+| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log` |
+| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd.pid`, `sb/` |
+
+The daemon makes the folders with mode 0700. It does not start if another
+user owns the runtime folder.
+
+### Files
+
+| File | Contents |
+| --- | --- |
+| `<config>/settings.yaml` | The settings of the daemon. |
+| `<config>/policy.yaml` | The network policy: the preset and your rules. |
+| `<config>/ca.pem` | The public certificate of the Sandpit CA. The private key stays in the secret store. |
+| `<config>/secrets.json` | The file fallback of the secret store, mode 0600. |
+| `<config>/secrets-index.json` | The names and scopes of the secrets, with no values. |
+| `<config>/hooks/` | A place for your lifecycle hook scripts. |
+| `<data>/templates/` | The pulled templates: an OCI image layout and the unpacked files. |
+| `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. |
+| `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
+| `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |
+| `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
+| `<runtime>/sandpitd.pid` | The process ID of the daemon. |
+| `<runtime>/sb/<id>/` | The sockets, the logs and the runtime files of each running sandbox. |
+
+### Change the folders
+
+These variables change each folder. Sandpit uses the value as the folder,
+and does not add `sandpit` to it:
+
+| Variable | Folder |
+| --- | --- |
+| `SANDPIT_CONFIG_DIR` | Config |
+| `SANDPIT_DATA_DIR` | Data |
+| `SANDPIT_STATE_DIR` | State |
+| `SANDPIT_RUNTIME_DIR` | Runtime |
+
+Set the same values for the daemon and for the CLI. The CLI finds the API
+socket in the runtime folder. For the systemd service, use a drop-in file
+(see [Settings in the daemon environment](#settings-in-the-daemon-environment)).
+
+Keep the runtime folder path short. Unix socket paths must be shorter than
+108 bytes, and the runtime folder holds the sockets of each sandbox.
+
+### Other variables
+
+| Variable | Use |
+| --- | --- |
+| `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. Remote daemons (`ssh://` and `tcp://`) come in phase 4. |
+| `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. For contributors only. |
+
+## Daemon options
+
+`sandpitd` has these command-line options. The systemd unit uses none of
+them.
+
+| Option | Use |
+| --- | --- |
+| `-log-level` | `debug`, `info` (default), `warn` or `error`. |
+| `-log-stderr` | Also write the log to stderr. |
+| `-version` | Show the version and stop. |

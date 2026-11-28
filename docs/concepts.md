@@ -1,0 +1,250 @@
+# Concepts
+
+This page explains the parts of Sandpit and how they work together: the
+sandbox, the agent, the template, the workspace, the daemon, the helper,
+the guest and the gateway.
+
+## Overview
+
+```text
+  sandpit CLI, Go SDK, curl
+           |
+           |  REST API over a Unix socket (same user only)
+           v
++------------------ sandpitd (one for each user) ------------------+
+| API, policy engine, secret store, egress proxy,                  |
+| sandbox manager, audit log                                       |
++------------------------------------------------------------------+
+           |  helper socket               ^  guest TCP and DNS streams
+           v                              |
++--------------- sandpit-vmm (one for each sandbox) ---------------+
+| network namespace, TAP device, user-space network stack,         |
+| overlay root file system. No secrets, no outbound network.       |
+|                                                                  |
+|   +------------------ gVisor runsc ------------------+           |
+|   | sandpit-init (PID 1) -> agent, shells, dockerd   |           |
+|   +--------------------------------------------------+           |
++------------------------------------------------------------------+
+```
+
+Control goes down from the clients to the guest. The only network path out
+of a sandbox goes from the guest, through the helper, to the egress proxy in
+the daemon. The proxy applies the policy and adds the credentials.
+
+## Sandbox
+
+A sandbox is an isolated Linux environment for one agent and one workspace.
+
+- **Key.** Sandpit finds a sandbox by its workspace path and its agent. A
+  second `sandpit run claude` in the same folder uses the same sandbox.
+- **Name.** The default name is `<agent>-<workspace folder name>`, for
+  example `claude-my-app`. A name has 2 to 63 letters, digits, hyphens or
+  periods. If another workspace has the name already, Sandpit adds `-` and
+  4 hex digits. The names `default`, `global` and `system` are reserved.
+- **ID.** Each sandbox also has an ID of 12 hex digits. Commands and API
+  calls accept the name or the ID.
+- **Disk.** A sandbox keeps its disk until you remove it with `sandpit rm`.
+  The disk holds all changes outside the workspace, for example installed
+  packages and Docker images.
+- **Limits.** Each sandbox has CPU, memory and disk limits. The defaults
+  come from [settings.yaml](configuration.md). `sandpit run --cpus
+  --memory --disk` changes them for a new sandbox.
+
+The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
+`stopping`, `removing` and `error`.
+
+### Default limits
+
+| Limit | Default |
+| --- | --- |
+| CPUs | Half of the host CPUs, at least 1. |
+| Memory | Half of the host memory, at least 512 MiB and at most 32 GiB. |
+| Disk | 64 GiB. |
+
+The daemon checks the disk use of each sandbox every 30 seconds. At the
+limit, it sends a `disk-limit` alert. A sandbox above its disk limit cannot
+start.
+
+With the rootless gVisor backend, the memory limit is the total memory of
+the gVisor guest. gVisor does not apply the CPU limit and the process limit
+with no root, because it cannot use cgroups then.
+
+## Backend
+
+The backend gives the isolation boundary.
+
+| Backend | Hosts | Phase |
+| --- | --- | --- |
+| gVisor (`gvisor`) | Linux with or without KVM | Phase 1 |
+| MicroVM with libkrun | Linux with KVM | Phase 2 |
+| MicroVM with Virtualization.framework | macOS | Phase 2 |
+| MicroVM with OpenVMM | Windows | Phase 3 |
+
+gVisor is a user-space kernel. It receives the system calls of the sandbox,
+so the sandbox does not use the host kernel directly. Sandpit uses the
+systrap platform, which needs no virtualisation. The daemon runs gVisor
+with no root: it makes a user namespace and a network namespace for each
+sandbox.
+
+gVisor gives a weaker boundary than a virtual machine. See
+[Security](security.md).
+
+`--backend` selects the backend of a new sandbox. The `backend` setting
+gives the default. In phase 1, `auto` and `gvisor` both select gVisor.
+
+## Agent
+
+An agent is a coding agent that runs in a sandbox. Sandpit has an adapter
+for each agent. The adapter gives:
+
+- the default template,
+- the start command,
+- the credential services whose placeholders the agent gets,
+- the hosts that the sandbox allows by default,
+- extra environment variables.
+
+| Agent | Program | Default template | Phase |
+| --- | --- | --- | --- |
+| `claude` | Claude Code | `ghcr.io/sandpit/claude-code:1` | Phase 1 |
+| `codex` | OpenAI Codex CLI | `ghcr.io/sandpit/codex:1` | Phase 1 |
+| `gemini` | Gemini CLI | `ghcr.io/sandpit/gemini:1` | Phase 1 |
+| `shell` | A Bash login shell with no agent | `ghcr.io/sandpit/base:1` | Phase 1 |
+| `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | | Phase 2 |
+
+The labels of a template can change the values of the adapter. See
+[Templates](templates.md#labels).
+
+### Agent session
+
+The agent runs in a terminal session in the sandbox, as the user `agent`,
+in the workspace folder.
+
+- The agent keeps running when no terminal is attached.
+- The session keeps the last 256 KiB of output. When you attach again, you
+  see this output first.
+- `sandpit attach NAME` attaches your terminal to the agent session. To
+  detach, press Ctrl-P, then Ctrl-Q.
+- `sandpit exec -it NAME -- bash` opens another session in the same
+  sandbox.
+
+## Template
+
+A template is a normal OCI image with the agent and its tools. You can
+build it with any OCI tool, for example Docker Buildx, Podman or Buildah.
+
+1. The daemon pulls the template on the host. It uses the Docker credential
+   helpers of the host for private registries.
+2. The daemon unpacks the image one time. All sandboxes of the template
+   share the unpacked files, read-only.
+3. Each sandbox writes its changes to its own disk, over the template files.
+
+`sandpit template ls`, `pull` and `rm` manage the templates on the host.
+See [Templates](templates.md).
+
+## Workspace
+
+The workspace is the host folder that the agent works in.
+
+| Mode | How it works | Phase |
+| --- | --- | --- |
+| `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. This is the default. | Phase 1 |
+| `mountless` | No host files. The agent works in the template working folder, `/home/agent/workspace`. | Phase 1 |
+| `clone` | A read-only source and a private clone, with a `sandpit-<name>` Git remote on the host. | Phase 2 |
+| `review` | Writes go to an overlay. `sandpit diff` shows them, and `sandpit apply` copies them to the host. | Phase 3 |
+
+The mode is fixed when you make the sandbox. See [Workspaces](workspaces.md).
+
+## Daemon
+
+`sandpitd` is the daemon. Each user runs one daemon, as that user, not as
+root.
+
+- It serves the REST API on the Unix socket
+  `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. The CLI and the SDK use only
+  this API.
+- It owns the policy engine, the secret store, the egress proxy and the
+  sandbox manager.
+- It writes the audit log of network decisions.
+- It reads `policy.yaml` and `settings.yaml` again on `SIGHUP`.
+- It sends no telemetry.
+
+The sandboxes keep running when the daemon stops or restarts. A new daemon
+finds the running sandboxes again and connects to them.
+
+## Helper
+
+`sandpit-vmm` is the helper process. Each sandbox has one helper. The daemon
+starts it; do not run it yourself.
+
+The helper:
+
+1. Makes the network namespace of the sandbox and a TAP device in it.
+2. Mounts the root file system of the sandbox: the template files with the
+   sandbox disk over them.
+3. Starts gVisor `runsc`.
+4. Locks itself down with Landlock and seccomp.
+5. Runs the user-space network stack. The stack ends each guest TCP
+   connection and sends the stream to the daemon.
+
+The helper has no secrets and no outbound network. A crash of one helper
+does not stop the daemon or the other sandboxes.
+
+## Guest
+
+The guest is the Linux environment in the sandbox. `sandpit-init` is
+PID 1 of the guest, a static Go binary. At start, it:
+
+- installs the Sandpit CA certificate, so that the guest trusts the proxy
+  for intercepted hosts,
+- gives the `agent` user the UID of your host user, so that file ownership
+  stays correct in the workspace,
+- writes the Git `user.name` and `user.email` of your host,
+- starts the agent in a terminal session,
+- starts `dockerd` on the first use of the Docker socket.
+
+It also runs the commands of `sandpit exec` and copies files for
+`sandpit cp`.
+
+The guest gets these environment variables:
+
+| Variable | Value |
+| --- | --- |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` | `http://gateway.sandpit.internal:3128` |
+| `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1` |
+| `SANDPIT` | `1` |
+| `SANDPIT_SANDBOX` | The sandbox name. |
+| `NODE_EXTRA_CA_CERTS` | `/.sandpit/ca.pem` |
+| `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO` | The system CA bundle, with the Sandpit CA added. |
+| Credential variables, for example `ANTHROPIC_API_KEY` | A placeholder. See [Credentials](credentials.md). |
+
+## Gateway
+
+The gateway is the network stack in the helper together with the egress
+proxy in the daemon. It is the only network path out of a sandbox.
+
+- The guest has the address `192.168.127.2`. Its default route and its DNS
+  server are the gateway, `192.168.127.1` (`gateway.sandpit.internal`).
+- The forward proxy listens on `gateway.sandpit.internal:3128`.
+- Programs that do not use the proxy settings, and containers in the
+  sandbox, use the transparent path. The gateway reads the host name from
+  the TLS SNI or the HTTP `Host` header.
+- Each sandbox has its own gateway. There is no route between sandboxes.
+
+See [Network policy](network-policy.md).
+
+## Docker in the sandbox
+
+Each sandbox can run its own Docker Engine. `sandpit-init` starts `dockerd`
+on the first use of `/var/run/docker.sock`. Docker data stays on the sandbox
+disk, and sandboxes do not share images.
+
+On the gVisor backend, Docker works with extra `runsc` settings, and some
+builds fail. Sandpit marks this feature as limited: `sandpit inspect` shows
+`docker` in the list of limited features. The `docker` setting turns Docker
+off for new sandboxes.
+
+## Long operations
+
+Create, start, stop, remove and template pull are long operations. The API
+returns an operation object at once, and the work runs in the background.
+The CLI waits for the operation and shows its progress.

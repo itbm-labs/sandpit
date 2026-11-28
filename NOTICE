@@ -1,0 +1,30 @@
+Sandpit
+Copyright 2026 The Sandpit Authors
+
+This product is licensed under the Apache License, Version 2.0. The full
+licence text is in the LICENSE file.
+
+This product includes software developed by third parties. The parts that
+follow are distributed with Sandpit.
+
+-------------------------------------------------------------------------------
+gVisor
+https://gvisor.dev/
+https://github.com/google/gvisor
+Copyright The gVisor Authors
+Licensed under the Apache License, Version 2.0.
+
+The Linux packages (.deb and .rpm) contain the gVisor runsc binary and its
+helper binaries in /usr/lib/sandpit/runsc and /usr/lib/sandpit/gvisor-bin.
+These binaries are the unchanged release files from the official gVisor
+release bucket. The Sandpit binaries also contain gVisor Go packages (the
+user-space network stack, gvisor.dev/gvisor/pkg/tcpip).
+
+-------------------------------------------------------------------------------
+Go modules
+
+The Sandpit binaries are statically linked Go programs. They contain the Go
+standard library (BSD-3-Clause, Copyright The Go Authors) and the Go modules
+that go.mod lists. Each module keeps its own licence. The software bill of
+materials (SBOM) of each release lists all modules, their versions and their
+licences.
