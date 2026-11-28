@@ -6,8 +6,14 @@
 #   - checksums.txt and a keyless cosign (Sigstore) signature bundle of it,
 #   - an SBOM (SPDX JSON, made with syft) for each archive and package.
 #
-# The builds are reproducible: -trimpath, CGO_ENABLED=0, no build ID, and
-# file times from the commit time.
+# The builds are reproducible: -trimpath, no build ID, and file times from
+# the commit time. sandpit, sandpitd and sandpit-init are static
+# (CGO_ENABLED=0). sandpit-vmm is the only cgo build (CGO_ENABLED=1), so
+# its result also depends on the version of the C compiler and of glibc.
+#
+# The cgo build needs gcc for amd64 and aarch64-linux-gnu-gcc for arm64.
+# On Debian and Ubuntu, install the packages gcc, gcc-aarch64-linux-gnu and
+# libc6-dev-arm64-cross.
 #
 # Local test (no publish, no signature):
 #   goreleaser release --snapshot --clean --skip=sign,sbom
@@ -23,6 +29,9 @@ before:
     - sh scripts/fetch-runsc.sh -a amd64 -a arm64 bin/runsc
     # Shell completion files for the Linux packages.
     - sh scripts/completions.sh bin/completions
+    # The git-remote-sandpit link for the tarballs. It points to sandpit in
+    # the same folder.
+    - sh -c "mkdir -p bin && ln -sf sandpit bin/git-remote-sandpit"
 
 env:
   - CGO_ENABLED=0
@@ -51,12 +60,20 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
 
   # The helper process of each sandbox. The packages install it in
-  # /usr/lib/sandpit.
+  # /usr/lib/sandpit. It is the only cgo build, because it calls C
+  # libraries such as libpsx. It may need only the C library (make
+  # check-static checks this). amd64 uses gcc of the host. arm64 uses the
+  # cross compiler aarch64-linux-gnu-gcc.
   - id: sandpit-vmm
     main: ./cmd/sandpit-vmm
     binary: sandpit-vmm
     goos: [linux]
     goarch: [amd64, arm64]
+    env:
+      - CGO_ENABLED=1
+      - >-
+        {{- if eq .Arch "amd64" }}CC=gcc{{- end }}
+        {{- if eq .Arch "arm64" }}CC=aarch64-linux-gnu-gcc{{- end }}
     flags: *build_flags
     ldflags: *build_ldflags
     mod_timestamp: "{{ .CommitTimestamp }}"
@@ -94,6 +111,11 @@ archives:
         info: *file_info
       - src: packaging/apparmor/sandpit
         info: *file_info
+      # The Git remote helper of clone mode: a symbolic link to sandpit.
+      # A hook in "before" makes it.
+      - src: bin/git-remote-sandpit
+        strip_parent: true
+        info: *file_info
 
 nfpms:
   - id: packages
@@ -116,6 +138,14 @@ nfpms:
     bindir: /usr/bin
     mtime: "{{ .CommitDate }}"
     contents:
+      # The Git remote helper of clone mode: a symbolic link to the CLI.
+      # Git runs it for a remote URL that starts with "sandpit::".
+      - src: sandpit
+        dst: /usr/bin/git-remote-sandpit
+        type: symlink
+        file_info:
+          mtime: "{{ .CommitDate }}"
+
       # Helper and guest agent. The daemon looks for them in
       # /usr/lib/sandpit.
       - src: "dist/sandpit-vmm_linux_{{ .Arch }}*/sandpit-vmm"

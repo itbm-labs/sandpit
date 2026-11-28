@@ -15,8 +15,9 @@ import (
 // system call for all threads, and stops the process with SIGKILL when it
 // cannot. dropCapabilities makes such calls after Landlock. go-landlock adds
 // this rule itself only when the kernel has no Landlock TSYNC (ABI 7 and
-// earlier). The release builds have no cgo: there, psx uses
-// syscall.AllThreadsSyscall and needs no rule.
+// earlier). make build and the release builds of sandpit-vmm use cgo, so
+// they use this rule. A build without cgo uses syscall.AllThreadsSyscall
+// and needs no rule.
 func psxRules() []landlock.Rule {
 	return []landlock.Rule{landlock.PathAccess(psxAccess, psxTaskDir())}
 }

@@ -37,10 +37,13 @@ jobs:
       - uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.57.2
-      - name: Install zstd
+      - name: Install zstd and the C cross compiler for arm64
+        # sandpit-vmm is a cgo build (see .goreleaser.yaml). apt installs
+        # the C library of the target (libc6-dev-arm64-cross) only as a
+        # recommended package, so the step names it.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends zstd
+          sudo apt-get install -y --no-install-recommends zstd gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
