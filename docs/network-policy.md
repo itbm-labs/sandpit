@@ -60,7 +60,9 @@ $ systemctl --user reload sandpitd
 ```
 
 If the file has an error, the daemon keeps the old policy. The error message
-gives the line of the problem.
+gives the line of the problem. Until you correct the file, the commands that
+change the rules fail, and so does `sandpit rm`, because it removes the rules
+of the sandbox.
 
 When a command changes the rules, the daemon writes the file again with its
 own comment at the top. It does not keep your comments.

@@ -14,6 +14,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/gateway/netconf"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 )
@@ -464,10 +465,23 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 			"sandbox %s is running", sb.Name)
 	}
 	m.setState(e, StateRemoving, "")
-	fail := func(format string, args ...any) error {
-		xerr := newError(CodeInternal, "Try again: sandpit rm -f "+sb.Name, format, args...)
+	failHint := func(hint, format string, args ...any) error {
+		xerr := newError(CodeInternal, hint, format, args...)
 		m.setState(e, StateError, xerr.Message)
 		return xerr
+	}
+	fail := func(format string, args ...any) error {
+		return failHint("Try again: sandpit rm -f "+sb.Name, format, args...)
+	}
+	// policyFail reports rules that cannot be removed. A policy file with
+	// an error stops each change of the rules until the user corrects the
+	// file, so a new try alone does not help.
+	policyFail := func(err error) error {
+		hint := "Try again: sandpit rm -f " + sb.Name
+		if errors.Is(err, policy.ErrInvalid) {
+			hint = "Correct the policy file " + m.paths.PolicyFile() + ", then run: sandpit rm -f " + sb.Name
+		}
+		return failHint(hint, "cannot remove the policy rules of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
 	if running {
 		if rt != nil {
@@ -501,10 +515,10 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 	// sandbox with the same name never gets them.
 	if m.pol != nil {
 		if err := m.pol.RemoveScope(sb.Name); err != nil {
-			return fail("cannot remove the policy rules of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+			return policyFail(err)
 		}
 		if err := m.pol.ForgetSandbox(sb.Name); err != nil {
-			return fail("cannot remove the policy rules of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+			return policyFail(err)
 		}
 		_ = m.setTemplateRules(sb.Name, nil)
 	}
