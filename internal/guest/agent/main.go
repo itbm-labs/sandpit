@@ -1,0 +1,536 @@
+package agent
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"net"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/version"
+)
+
+const (
+	// defaultShutdownTimeout is the time that processes get after SIGTERM.
+	defaultShutdownTimeout = 10 * time.Second
+	// maxShutdownTimeout limits the timeout of a shutdown request.
+	maxShutdownTimeout = 10 * time.Minute
+	// readyTimeout limits how long a request waits for the boot steps.
+	readyTimeout = 5 * time.Minute
+	// defaultAgentID is the agent UID and GID when the config has none.
+	defaultAgentID = 1000
+)
+
+// options are the settings of one run. Tests change the paths.
+type options struct {
+	configPath string
+	listenPath string
+	// root is the root folder for the boot steps ("/" in the guest).
+	root     sysRoot
+	procRoot string
+	// pid1 turns on the work of an init process: reap all orphans, set the
+	// hostname, and kill all processes at shutdown.
+	pid1       bool
+	dockerSock string
+	dockerLog  string
+	stderr     io.Writer
+	// imageEnv is the image environment. Nil means os.Environ().
+	imageEnv []string
+	// started is called when the agent listens. Tests use it.
+	started func(*agent)
+}
+
+func main(args []string) int {
+	fset := flag.NewFlagSet("sandpit-init", flag.ContinueOnError)
+	fset.SetOutput(os.Stderr)
+	configPath := fset.String("config", guestproto.ConfigPath, "the path of the guest configuration `file`")
+	listenPath := fset.String("listen", guestproto.ListenPath, "the `path` of the agent socket")
+	if err := fset.Parse(args); err != nil {
+		return 2
+	}
+	if fset.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "sandpit-init: unexpected argument %q\n", fset.Arg(0))
+		return 2
+	}
+	return run(options{
+		configPath: *configPath,
+		listenPath: *listenPath,
+		root:       "/",
+		procRoot:   "/proc",
+		pid1:       os.Getpid() == 1,
+		dockerSock: "/var/run/docker.sock",
+		dockerLog:  "/var/log/sandpit-dockerd.log",
+		stderr:     os.Stderr,
+	})
+}
+
+// agent is the state of sandpit-init.
+type agent struct {
+	opts     options
+	log      *logger
+	sys      sysRoot
+	cfg      guestproto.Config
+	reaper   *reaper
+	started  time.Time
+	imageEnv []string
+	caEnv    map[string]string
+	execs    *execManager
+	docker   *dockerd
+
+	ready    chan struct{}
+	quit     chan struct{}
+	quitOnce sync.Once
+	shutOnce sync.Once
+}
+
+func run(o options) int {
+	if o.stderr == nil {
+		o.stderr = os.Stderr
+	}
+	a := &agent{
+		opts:    o,
+		log:     newLogger(o.stderr),
+		sys:     o.root,
+		started: time.Now(),
+		ready:   make(chan struct{}),
+		quit:    make(chan struct{}),
+	}
+	a.imageEnv = o.imageEnv
+	if a.imageEnv == nil {
+		a.imageEnv = os.Environ()
+	}
+	a.execs = newExecManager(a)
+
+	// Catch SIGPIPE instead of ignoring it: an ignored signal stays ignored
+	// in each child process, and a caught signal does not.
+	pipeCh := make(chan os.Signal, 1)
+	signal.Notify(pipeCh, syscall.SIGPIPE)
+	defer signal.Stop(pipeCh)
+	go func() {
+		for range pipeCh {
+		}
+	}()
+	termCh := make(chan os.Signal, 1)
+	signal.Notify(termCh, syscall.SIGTERM, syscall.SIGINT)
+	defer signal.Stop(termCh)
+
+	a.reaper = newReaper(a.log, o.pid1)
+	a.reaper.start()
+	defer a.reaper.close()
+
+	a.log.printf("sandpit-init %s starts (pid %d)", version.String(), os.Getpid())
+	cfg, err := readConfig(o.configPath)
+	if err != nil {
+		a.log.printf("read the config: %v", err)
+		return 1
+	}
+	a.cfg = a.configDefaults(cfg)
+	if o.pid1 {
+		a.setHostname()
+	}
+
+	ln, err := a.listen()
+	if err != nil {
+		a.log.printf("listen on %s: %v", o.listenPath, err)
+		return 1
+	}
+	defer ln.Close()
+	go a.acceptLoop(ln)
+	if o.started != nil {
+		o.started(a)
+	}
+
+	a.boot()
+
+	select {
+	case sig := <-termCh:
+		a.log.printf("received %v", sig)
+		a.shutdown(defaultShutdownTimeout)
+		a.requestQuit()
+	case <-a.quit:
+	}
+	a.log.printf("sandpit-init exits")
+	return 0
+}
+
+func readConfig(p string) (guestproto.Config, error) {
+	var cfg guestproto.Config
+	data, err := readLimited(p, 16<<20)
+	if err != nil {
+		return cfg, err
+	}
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return cfg, fmt.Errorf("parse %s: %w", p, err)
+	}
+	return cfg, nil
+}
+
+// configDefaults fills in the defaults.
+func (a *agent) configDefaults(cfg guestproto.Config) guestproto.Config {
+	if cfg.AgentUser == "" {
+		cfg.AgentUser = "agent"
+	}
+	if cfg.AgentUser != "root" {
+		if cfg.AgentUID <= 0 {
+			if cfg.AgentUID == 0 {
+				a.log.printf("the config has no agent UID or UID 0; the agent user gets UID %d", defaultAgentID)
+			}
+			cfg.AgentUID = defaultAgentID
+		}
+		if cfg.AgentGID <= 0 {
+			cfg.AgentGID = cfg.AgentUID
+		}
+		if cfg.AgentHome == "" {
+			cfg.AgentHome = "/home/" + cfg.AgentUser
+		}
+	} else {
+		cfg.AgentUID, cfg.AgentGID = 0, 0
+		if cfg.AgentHome == "" {
+			cfg.AgentHome = "/root"
+		}
+	}
+	if cfg.Workdir == "" {
+		cfg.Workdir = cfg.AgentHome
+	}
+	return cfg
+}
+
+func (a *agent) setHostname() {
+	h := a.cfg.Hostname
+	if h == "" {
+		h = a.cfg.Name
+	}
+	if h == "" || len(h) > 64 {
+		return
+	}
+	if err := unix.Sethostname([]byte(h)); err != nil {
+		a.log.printf("set the hostname: %v", err)
+	}
+}
+
+// boot runs the boot steps. An error in a step is logged, and the other
+// steps still run, so that the sandbox stays usable.
+func (a *agent) boot() {
+	a.step("install the Sandpit CA", a.bootCA)
+	a.step("prepare the agent user", a.bootUser)
+	a.step("write the Git identity", a.bootGit)
+	close(a.ready)
+	a.step("prepare Docker", a.setupDocker)
+	if a.cfg.AgentAutostart {
+		a.step("start the agent session", func() {
+			resp := a.execs.start(guestproto.Request{ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
+			if !resp.OK {
+				a.log.printf("start the agent session: %s", resp.Error)
+			}
+		})
+	}
+}
+
+// step runs one boot step. A panic in a step must not stop PID 1.
+func (a *agent) step(name string, fn func()) {
+	defer recoverLog(a.log, name)
+	fn()
+}
+
+func (a *agent) bootCA() {
+	if !a.sys.exists(guestproto.CACertPath) {
+		a.log.printf("no CA certificate at %s", guestproto.CACertPath)
+		return
+	}
+	bundle, err := a.installCA()
+	if err != nil {
+		a.log.printf("install the Sandpit CA: %v", err)
+	} else {
+		a.log.printf("the Sandpit CA is in %s", bundle)
+	}
+	a.caEnv = caEnv(bundle)
+}
+
+func (a *agent) bootUser() {
+	if a.cfg.AgentUser == "root" {
+		return
+	}
+	spec := agentUserSpec{
+		Name: a.cfg.AgentUser,
+		UID:  a.cfg.AgentUID,
+		GID:  a.cfg.AgentGID,
+		Home: a.cfg.AgentHome,
+		Sudo: a.cfg.Sudo,
+	}
+	ch, err := a.sys.ensureUser(spec)
+	switch {
+	case err != nil:
+		a.log.printf("make the agent user: %v", err)
+	case ch.Created:
+		a.log.printf("made the agent user %s (%d:%d)", spec.Name, spec.UID, spec.GID)
+	case ch.OldUID != spec.UID || ch.OldGID != spec.GID:
+		a.log.printf("changed the agent user %s from %d:%d to %d:%d", spec.Name, ch.OldUID, ch.OldGID, spec.UID, spec.GID)
+	}
+	if err == nil {
+		if err := a.sys.ensureHome(spec, ch, a.log); err != nil {
+			a.log.printf("prepare the home folder %s: %v", ch.Home, err)
+		}
+	}
+	if changed, err := a.sys.ensureSudo(spec.Name, spec.Sudo); err != nil {
+		a.log.printf("write %s: %v", sudoersFile, err)
+	} else if changed {
+		a.log.printf("updated %s", sudoersFile)
+	}
+}
+
+func (a *agent) bootGit() {
+	u, err := a.sys.lookupUser(a.cfg.AgentUser)
+	if err != nil {
+		return
+	}
+	if changed, err := a.sys.ensureGitIdentity(u.Home, u.UID, u.GID, a.cfg.GitName, a.cfg.GitEmail); err != nil {
+		a.log.printf("write the Git identity: %v", err)
+	} else if changed {
+		a.log.printf("wrote the Git identity to %s", filepath.Join(u.Home, ".gitconfig"))
+	}
+}
+
+func (a *agent) listen() (net.Listener, error) {
+	p := a.opts.listenPath
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return nil, err
+	}
+	if fi, err := os.Lstat(p); err == nil {
+		if fi.IsDir() {
+			return nil, fmt.Errorf("%s is a folder", p)
+		}
+		if err := os.Remove(p); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	ln, err := net.Listen("unix", p)
+	if err != nil {
+		return nil, err
+	}
+	// Only root in the guest can use the agent socket. The host side
+	// connects through the folder of the host.
+	if err := os.Chmod(p, 0o600); err != nil {
+		a.log.printf("set the mode of %s: %v", p, err)
+	}
+	a.log.printf("listening on %s", p)
+	return ln, nil
+}
+
+func (a *agent) acceptLoop(ln net.Listener) {
+	for {
+		c, err := ln.Accept()
+		if err != nil {
+			if errors.Is(err, net.ErrClosed) {
+				return
+			}
+			a.log.printf("accept: %v", err)
+			select {
+			case <-a.quit:
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+			continue
+		}
+		go func() {
+			defer recoverLog(a.log, "connection")
+			defer c.Close()
+			if err := guestproto.Serve(c, a); err != nil {
+				a.log.printf("connection: %v", err)
+			}
+		}()
+	}
+}
+
+func (a *agent) requestQuit() {
+	a.quitOnce.Do(func() { close(a.quit) })
+}
+
+// Serve handles one stream. It implements guestproto.Handler.
+func (a *agent) Serve(req guestproto.Request, st net.Conn) {
+	defer st.Close()
+	defer recoverLog(a.log, "request "+req.Op)
+	switch req.Op {
+	case guestproto.OpHello, guestproto.OpHealth:
+		_ = guestproto.WriteJSON(st, guestproto.Response{
+			OK:      true,
+			Version: guestproto.Version,
+			Uptime:  time.Since(a.started).Milliseconds(),
+			Agent:   version.String(),
+		})
+		return
+	case guestproto.OpShutdown:
+		a.opShutdown(req, st)
+		return
+	}
+	select {
+	case <-a.ready:
+	case <-a.quit:
+		_ = guestproto.WriteJSON(st, errResp("the guest is shutting down"))
+		return
+	case <-time.After(readyTimeout):
+		_ = guestproto.WriteJSON(st, errResp("the guest is not ready"))
+		return
+	}
+	switch req.Op {
+	case guestproto.OpExecStart:
+		_ = guestproto.WriteJSON(st, a.execs.start(req))
+	case guestproto.OpExecAttach:
+		if err := checkExecID(req.ExecID); err != nil {
+			_ = guestproto.WriteJSON(st, errResp("%v", err))
+			return
+		}
+		a.execs.attach(req.ExecID, st)
+	case guestproto.OpExecStatus:
+		_ = guestproto.WriteJSON(st, a.execs.status(req.ExecID))
+	case guestproto.OpExecSignal:
+		_ = guestproto.WriteJSON(st, a.execs.signal(req.ExecID, req.Signal))
+	case guestproto.OpExecResize:
+		_ = guestproto.WriteJSON(st, a.execs.resize(req.ExecID, req.Rows, req.Cols))
+	case guestproto.OpFilesGet:
+		a.filesGet(req, st)
+	case guestproto.OpFilesPut:
+		a.filesPut(req, st)
+	case guestproto.OpProcessLookup:
+		_ = guestproto.WriteJSON(st, a.processLookup(req.SrcPort))
+	default:
+		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
+	}
+}
+
+func (a *agent) processLookup(port uint16) guestproto.Response {
+	if port == 0 {
+		return errResp("the source port is 0")
+	}
+	info, err := lookupPort(a.opts.procRoot, port)
+	if err != nil {
+		return errResp("%v", err)
+	}
+	return guestproto.Response{
+		OK:      true,
+		PID:     info.PID,
+		Command: info.Command,
+		User:    a.sys.userName(info.UID),
+	}
+}
+
+func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
+	timeout := defaultShutdownTimeout
+	if req.TimeoutMS > 0 {
+		timeout = min(time.Duration(req.TimeoutMS)*time.Millisecond, maxShutdownTimeout)
+	}
+	a.shutdown(timeout)
+	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
+	_ = st.Close()
+	a.requestQuit()
+}
+
+// shutdown stops all processes: SIGTERM to each exec process group and to
+// dockerd, a wait of up to timeout, then SIGKILL to the rest. Then it
+// writes the file system caches to disk. A second call waits for the first.
+func (a *agent) shutdown(timeout time.Duration) {
+	a.shutOnce.Do(func() {
+		a.log.printf("shutdown: stopping all processes (timeout %v)", timeout)
+		deadline := time.Now().Add(timeout)
+		waits := a.execs.terminate()
+		if a.docker != nil {
+			if ch := a.docker.terminate(); ch != nil {
+				waits = append(waits, ch)
+			}
+		}
+		left := waitAll(waits, deadline)
+		if left > 0 {
+			a.log.printf("shutdown: %d processes did not stop in time; sending SIGKILL", left)
+		}
+		a.execs.kill()
+		if a.docker != nil {
+			a.docker.kill()
+		}
+		if a.opts.pid1 {
+			// As PID 1, a signal to -1 goes to all other processes.
+			_ = syscall.Kill(-1, syscall.SIGKILL)
+		}
+		waitAll(waits, time.Now().Add(2*time.Second))
+		unix.Sync()
+		a.log.printf("shutdown: done")
+	})
+}
+
+// waitAll waits until each channel is closed or the deadline passes. It
+// returns the number of open channels.
+func waitAll(chs []<-chan struct{}, deadline time.Time) int {
+	left := 0
+	for _, ch := range chs {
+		select {
+		case <-ch:
+		case <-time.After(time.Until(deadline)):
+			left++
+		}
+	}
+	return left
+}
+
+// runCommand runs a tool of the guest, with the output in a pipe. It
+// returns the first 64 KiB of the output and the exit code.
+func (a *agent) runCommand(timeout time.Duration, env []string, path string, args ...string) ([]byte, int, error) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, 0, err
+	}
+	null, err := os.Open(os.DevNull)
+	if err != nil {
+		r.Close()
+		w.Close()
+		return nil, 0, err
+	}
+	exited := make(chan int, 1)
+	attr := &syscall.ProcAttr{
+		Dir:   "/",
+		Env:   env,
+		Files: []uintptr{null.Fd(), w.Fd(), w.Fd()},
+		Sys:   &syscall.SysProcAttr{Setsid: true},
+	}
+	pid, err := a.reaper.forkExec(path, append([]string{path}, args...), attr, func(ws syscall.WaitStatus) {
+		exited <- exitCode(ws)
+	})
+	w.Close()
+	null.Close()
+	if err != nil {
+		r.Close()
+		return nil, 0, err
+	}
+	outCh := make(chan []byte, 1)
+	go func() {
+		out, _ := io.ReadAll(io.LimitReader(r, 64<<10))
+		_, _ = io.Copy(io.Discard, r)
+		outCh <- out
+	}()
+	var code int
+	select {
+	case code = <-exited:
+	case <-time.After(timeout):
+		_ = a.reaper.signalGroup(pid, syscall.SIGKILL)
+		code = <-exited
+		err = fmt.Errorf("%s did not end in %v", filepath.Base(path), timeout)
+	}
+	var out []byte
+	select {
+	case out = <-outCh:
+	case <-time.After(2 * time.Second):
+		// A background process keeps the pipe open.
+	}
+	r.Close()
+	return out, code, err
+}

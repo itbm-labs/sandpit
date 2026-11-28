@@ -1,0 +1,219 @@
+package agent
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode/utf8"
+)
+
+// TCP states of /proc/net/tcp.
+const (
+	tcpEstablished = 0x01
+	tcpSynSent     = 0x02
+	tcpListen      = 0x0a
+)
+
+// maxCommandLen is the longest command text of a process lookup.
+const maxCommandLen = 256
+
+// tcpSocket is one line of /proc/net/tcp or /proc/net/tcp6.
+type tcpSocket struct {
+	localPort uint16
+	state     uint8
+	uid       int
+	inode     uint64
+}
+
+// parseProcNetTCP reads the lines of /proc/net/tcp or /proc/net/tcp6. It
+// skips lines that it cannot read.
+func parseProcNetTCP(data []byte) []tcpSocket {
+	var out []tcpSocket
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 0, 4096), 64<<10)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		// sl local_address rem_address st tx:rx tr:when retrnsmt uid timeout inode
+		if len(f) < 10 || !strings.HasSuffix(f[0], ":") {
+			continue
+		}
+		i := strings.LastIndexByte(f[1], ':')
+		if i < 0 {
+			continue
+		}
+		port, err := strconv.ParseUint(f[1][i+1:], 16, 16)
+		if err != nil {
+			continue
+		}
+		st, err := strconv.ParseUint(f[3], 16, 8)
+		if err != nil {
+			continue
+		}
+		uid, err := strconv.Atoi(f[7])
+		if err != nil || uid < 0 {
+			continue
+		}
+		inode, err := strconv.ParseUint(f[9], 10, 64)
+		if err != nil {
+			continue
+		}
+		out = append(out, tcpSocket{localPort: uint16(port), state: uint8(st), uid: uid, inode: inode})
+	}
+	return out
+}
+
+// pickSocket returns the best socket with the local port: a connection
+// before a listening socket. A socket with inode 0 (for example TIME_WAIT)
+// has no process.
+func pickSocket(socks []tcpSocket, port uint16) (tcpSocket, bool) {
+	best, rank := tcpSocket{}, -1
+	for _, s := range socks {
+		if s.localPort != port || s.inode == 0 {
+			continue
+		}
+		r := 1
+		switch s.state {
+		case tcpEstablished, tcpSynSent:
+			r = 3
+		case tcpListen:
+			r = 0
+		}
+		if r > rank {
+			best, rank = s, r
+		}
+	}
+	return best, rank >= 0
+}
+
+// processInfo is the result of a process lookup.
+type processInfo struct {
+	PID     int
+	Command string
+	UID     int
+}
+
+// lookupPort finds the guest process that owns the TCP socket with the
+// local port.
+func lookupPort(procRoot string, port uint16) (processInfo, error) {
+	var socks []tcpSocket
+	for _, f := range []string{"net/tcp", "net/tcp6"} {
+		data, err := readLimited(filepath.Join(procRoot, f), 64<<20)
+		if err == nil {
+			socks = append(socks, parseProcNetTCP(data)...)
+		}
+	}
+	sock, ok := pickSocket(socks, port)
+	if !ok {
+		return processInfo{}, fmt.Errorf("no TCP socket with local port %d", port)
+	}
+	pid, err := findSocketPID(procRoot, sock.inode)
+	if err != nil {
+		return processInfo{UID: sock.uid}, err
+	}
+	info := processInfo{PID: pid, UID: sock.uid, Command: processCommand(procRoot, pid)}
+	if uid, ok := processUID(procRoot, pid); ok {
+		info.UID = uid
+	}
+	return info, nil
+}
+
+func readLimited(p string, n int64) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, n))
+}
+
+// findSocketPID returns the lowest PID that has a file descriptor for the
+// socket inode.
+func findSocketPID(procRoot string, inode uint64) (int, error) {
+	entries, err := os.ReadDir(procRoot)
+	if err != nil {
+		return 0, err
+	}
+	var pids []int
+	for _, e := range entries {
+		if pid, err := strconv.Atoi(e.Name()); err == nil && pid > 0 {
+			pids = append(pids, pid)
+		}
+	}
+	slices.Sort(pids)
+	want := "socket:[" + strconv.FormatUint(inode, 10) + "]"
+	for _, pid := range pids {
+		fdDir := filepath.Join(procRoot, strconv.Itoa(pid), "fd")
+		fds, err := os.ReadDir(fdDir)
+		if err != nil {
+			continue
+		}
+		for _, fd := range fds {
+			if link, err := os.Readlink(filepath.Join(fdDir, fd.Name())); err == nil && link == want {
+				return pid, nil
+			}
+		}
+	}
+	return 0, errors.New("no process has the socket")
+}
+
+// processCommand returns the command line of pid, with spaces between the
+// arguments, cut to maxCommandLen bytes. Control characters become "?".
+func processCommand(procRoot string, pid int) string {
+	data, err := readLimited(filepath.Join(procRoot, strconv.Itoa(pid), "cmdline"), 8192)
+	if err != nil {
+		return ""
+	}
+	data = bytes.TrimRight(data, "\x00")
+	if len(data) == 0 {
+		comm, err := readLimited(filepath.Join(procRoot, strconv.Itoa(pid), "comm"), 64)
+		if err != nil {
+			return ""
+		}
+		data = []byte("[" + strings.TrimSpace(string(comm)) + "]")
+	}
+	return cleanCommand(string(bytes.ReplaceAll(data, []byte{0}, []byte{' '})))
+}
+
+func cleanCommand(s string) string {
+	s = strings.ToValidUTF8(s, "?")
+	s = strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return '?'
+		}
+		return r
+	}, s)
+	if len(s) > maxCommandLen {
+		cut := maxCommandLen
+		for cut > 0 && !utf8.RuneStart(s[cut]) {
+			cut--
+		}
+		s = s[:cut]
+	}
+	return s
+}
+
+// processUID returns the real UID of pid from /proc/<pid>/status.
+func processUID(procRoot string, pid int) (int, bool) {
+	data, err := readLimited(filepath.Join(procRoot, strconv.Itoa(pid), "status"), 64<<10)
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if rest, ok := strings.CutPrefix(line, "Uid:"); ok {
+			f := strings.Fields(rest)
+			if len(f) > 0 {
+				if uid, err := strconv.Atoi(f[0]); err == nil && uid >= 0 {
+					return uid, true
+				}
+			}
+		}
+	}
+	return 0, false
+}
