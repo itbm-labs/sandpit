@@ -353,7 +353,7 @@ func TestBadSettings(t *testing.T) {
 	if err := p.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.SettingsFile(), []byte("backend: microvm\n"), 0o600); err != nil {
+	if err := os.WriteFile(p.SettingsFile(), []byte("backend: openvmm\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := Run(context.Background(), Options{Paths: p})

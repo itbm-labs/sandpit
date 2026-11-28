@@ -112,7 +112,7 @@ func TestSetApprovalsEmptyFiles(t *testing.T) {
 // SetApprovals does not change a file with an error, and the error is a
 // *FileError (the API answers conflict, not internal).
 func TestSetApprovalsBadFile(t *testing.T) {
-	for _, in := range []string{"- a\n", "just text\n", "backend: microvm\n", "approvals: [\n"} {
+	for _, in := range []string{"- a\n", "just text\n", "backend: openvmm\n", "approvals: [\n"} {
 		p := filepath.Join(t.TempDir(), "settings.yaml")
 		if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
 			t.Fatal(err)

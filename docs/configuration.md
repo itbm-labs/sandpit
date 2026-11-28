@@ -39,7 +39,7 @@ The sandboxes continue to run when the daemon restarts.
 ### Example
 
 ```yaml
-backend: auto            # auto | gvisor
+backend: auto            # auto | gvisor | libkrun | vz | microvm
 resources:
   cpus: 2
   memory: 4GiB
@@ -52,6 +52,9 @@ runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
   extra_flags: []
+microvm:
+  libkrun_path: ""
+  kernel_path: ""
 hooks:
   create: []
   start: ["/home/me/bin/notify-start"]
@@ -64,13 +67,18 @@ network:
   upstream_proxy: http://proxy.example.com:3128
 agents:
   claude: registry.example.com/team/claude-code:1
+ssh_agent:
+  socket: ""
+file_events:
+  enabled: true
+  max_watches: 65536
 ```
 
 ### Keys
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `backend` | `auto` | The backend of new sandboxes: `auto` or `gvisor`. In phase 1, both select gVisor. The microVM backends (`microvm`, `libkrun`, `vz`, `openvmm`) come in later phases; the daemon refuses them. |
+| `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS. `auto` selects gVisor. The microVM backends come in phase 2: this file can name them, but the daemon does not make a sandbox with them yet. The OpenVMM backend (`openvmm`) comes in phase 3; the daemon refuses it. |
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
 | `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. |
 | `resources.disk` | `64GiB` | The disk limit of a new sandbox. |
@@ -80,6 +88,8 @@ agents:
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
+| `microvm.libkrun_path` | empty | The libkrun library, for development builds only. Empty means the library of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
+| `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, or an uncompressed kernel `Image` on macOS. Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
 | `hooks.create` | empty | Executables that run when a sandbox is made. |
 | `hooks.start` | empty | Executables that run when a sandbox starts. |
 | `hooks.stop` | empty | Executables that run when a sandbox stops. |
@@ -87,6 +97,9 @@ agents:
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
 | `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
+| `ssh_agent.socket` | empty | The socket of the SSH agent on the host. Empty means the first socket of a fixed list that answers. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. A change has an effect at once. |
+| `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. A change applies at the next start of a sandbox. |
+| `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. Above this number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. |
 
 ### Sizes and durations
 
@@ -149,7 +162,7 @@ Sandpit follows the XDG base directory specification.
 
 | Folder | Default | Contents |
 | --- | --- | --- |
-| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `hooks/` |
+| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `hooks/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd.pid`, `sb/` |
@@ -179,8 +192,10 @@ Its error names the socket of the running daemon.
 | `<config>/ca.pem` | The public certificate of the Sandpit CA. The private key stays in the secret store. |
 | `<config>/secrets.json` | The file fallback of the secret store, mode 0600. |
 | `<config>/secrets-index.json` | The names and scopes of the secrets, with no values. |
+| `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the host, the variables and the prefix of each one. Mode 0600. |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
 | `<data>/templates/` | The pulled templates: an OCI image layout and the unpacked files. |
+| `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image. All sandboxes of a template share its base disk. |
 | `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. |
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
 | `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |

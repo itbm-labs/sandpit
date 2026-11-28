@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,9 +34,198 @@ func TestLoad(t *testing.T) {
 	if s.Resources.Disk != 64<<30 {
 		t.Fatalf("default disk lost: %d", s.Resources.Disk)
 	}
+	// The microVM backend names load. The daemon gives the phase error
+	// when it makes a sandbox with a backend that it does not have yet.
 	os.WriteFile(p, []byte("backend: libkrun\n"), 0o600)
-	if _, err := Load(p); err == nil {
-		t.Fatal("want error for a later-phase backend")
+	if s, err := Load(p); err != nil || s.Backend != "libkrun" {
+		t.Fatalf("backend libkrun: %q, %v", s.Backend, err)
+	}
+	os.WriteFile(p, []byte("backend: openvmm\n"), 0o600)
+	if _, err := Load(p); err == nil || !strings.Contains(err.Error(), "comes in phase 3 of the Sandpit roadmap") {
+		t.Fatalf("want the phase 3 error for openvmm, got %v", err)
+	}
+}
+
+func TestValidateBackend(t *testing.T) {
+	for _, tc := range []struct {
+		backend string
+		err     string
+	}{
+		{"", ""},
+		{"auto", ""},
+		{"gvisor", ""},
+		{"libkrun", ""},
+		{"vz", ""},
+		{"microvm", ""},
+		{"openvmm", "backend openvmm comes in phase 3 of the Sandpit roadmap; use auto, gvisor, libkrun, vz or microvm"},
+		{"krun", `unknown backend "krun"; use auto, gvisor, libkrun, vz or microvm`},
+		{"GVISOR", `unknown backend "GVISOR"`},
+		{"docker", `unknown backend "docker"`},
+	} {
+		s := Defaults()
+		s.Backend = tc.backend
+		err := s.Validate()
+		switch {
+		case tc.err == "" && err != nil:
+			t.Errorf("%q: %v", tc.backend, err)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%q: error %v, want %q", tc.backend, err, tc.err)
+		}
+	}
+}
+
+// The defaults of the phase 2 keys, when the file does not set them.
+func TestNewKeyDefaults(t *testing.T) {
+	for _, in := range []string{"", "backend: gvisor\n", "microvm:\nssh_agent:\nfile_events:\n", "file_events: {}\n", "file_events:\n  enabled: ~\n  max_watches: ~\n"} {
+		p := filepath.Join(t.TempDir(), "settings.yaml")
+		if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(p)
+		if err != nil {
+			t.Fatalf("%q: %v", in, err)
+		}
+		if s.MicroVM != (MicroVM{}) || s.SSHAgent != (SSHAgent{}) {
+			t.Errorf("%q: microvm %+v, ssh_agent %+v", in, s.MicroVM, s.SSHAgent)
+		}
+		if s.FileEvents.Enabled != nil || !s.FileEventsEnabled() {
+			t.Errorf("%q: file_events.enabled %v", in, s.FileEvents.Enabled)
+		}
+		if s.FileEvents.MaxWatches != 65536 || s.FileEventsMaxWatches() != 65536 {
+			t.Errorf("%q: file_events.max_watches %d", in, s.FileEvents.MaxWatches)
+		}
+	}
+	// A Settings value that Load did not make has the same effective
+	// values.
+	var zero Settings
+	if !zero.FileEventsEnabled() || zero.FileEventsMaxWatches() != DefaultMaxWatches {
+		t.Errorf("zero settings: enabled %v, max watches %d", zero.FileEventsEnabled(), zero.FileEventsMaxWatches())
+	}
+	// Validate needs a value that starts from Defaults.
+	if err := Defaults().Validate(); err != nil {
+		t.Errorf("defaults: %v", err)
+	}
+	if err := zero.Validate(); err == nil || !strings.Contains(err.Error(), "file_events.max_watches") {
+		t.Errorf("zero settings: Validate gives %v, want the max_watches error", err)
+	}
+}
+
+func TestNewKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   string
+		want func(Settings) bool
+		err  string
+	}{
+		{"microvm paths", "microvm:\n  libkrun_path: /opt/krun/libkrun.so.1\n  kernel_path: /opt/krun/libkrunfw.so.5\n",
+			func(s Settings) bool {
+				return s.MicroVM == MicroVM{LibkrunPath: "/opt/krun/libkrun.so.1", KernelPath: "/opt/krun/libkrunfw.so.5"}
+			}, ""},
+		{"ssh socket", "ssh_agent:\n  socket: /run/user/1000/ssh-agent.socket\n",
+			func(s Settings) bool { return s.SSHAgent.Socket == "/run/user/1000/ssh-agent.socket" }, ""},
+		{"file events off", "file_events:\n  enabled: false\n",
+			func(s Settings) bool {
+				return s.FileEvents.Enabled != nil && !*s.FileEvents.Enabled && !s.FileEventsEnabled() && s.FileEventsMaxWatches() == 65536
+			}, ""},
+		{"file events on", "file_events:\n  enabled: true\n",
+			func(s Settings) bool {
+				return s.FileEvents.Enabled != nil && *s.FileEvents.Enabled && s.FileEventsEnabled()
+			}, ""},
+		{"lowest max_watches", "file_events:\n  max_watches: 1\n",
+			func(s Settings) bool { return s.FileEventsMaxWatches() == 1 && s.FileEventsEnabled() }, ""},
+		{"highest max_watches", "file_events:\n  max_watches: 1048576\n",
+			func(s Settings) bool { return s.FileEventsMaxWatches() == 1048576 }, ""},
+		{"zero max_watches", "file_events:\n  max_watches: 0\n", nil, "file_events.max_watches must be from 1 to 1048576, not 0"},
+		{"negative max_watches", "file_events:\n  max_watches: -1\n", nil, "file_events.max_watches must be from 1 to 1048576, not -1"},
+		{"too many watches", "file_events:\n  max_watches: 1048577\n", nil, "file_events.max_watches must be from 1 to 1048576, not 1048577"},
+		{"text max_watches", "file_events:\n  max_watches: many\n", nil, "cannot unmarshal"},
+		{"text enabled", "file_events:\n  enabled: maybe\n", nil, "cannot unmarshal"},
+		{"relative libkrun", "microvm:\n  libkrun_path: lib/libkrun.so.1\n", nil, `microvm.libkrun_path must be an absolute path, not "lib/libkrun.so.1"`},
+		{"relative kernel", "microvm:\n  kernel_path: ./Image\n", nil, `microvm.kernel_path must be an absolute path, not "./Image"`},
+		{"home socket", "ssh_agent:\n  socket: ~/.1password/agent.sock\n", nil, `ssh_agent.socket must be an absolute path, not "~/.1password/agent.sock"; the daemon does not expand ~ or variables`},
+		{"variable socket", "ssh_agent:\n  socket: $SSH_AUTH_SOCK\n", nil, "ssh_agent.socket must be an absolute path"},
+		{"socket list", "ssh_agent:\n  socket: [/a, /b]\n", nil, "cannot unmarshal"},
+	} {
+		p := filepath.Join(t.TempDir(), "settings.yaml")
+		if err := os.WriteFile(p, []byte(tc.in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(p)
+		if tc.err != "" {
+			var fe *FileError
+			if err == nil || !errors.As(err, &fe) || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%s: error %v, want a *FileError with %q", tc.name, err, tc.err)
+			}
+			if s.SSHAgent.Socket != "" || s.FileEventsMaxWatches() != DefaultMaxWatches {
+				t.Errorf("%s: an error gives the defaults, not %+v", tc.name, s)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if !tc.want(s) {
+			t.Errorf("%s: bad settings %+v", tc.name, s)
+		}
+	}
+}
+
+// A reload applies a new ssh_agent.socket at once, and keeps the old
+// settings when the new file has an error.
+func TestReloadNewKeys(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	if err := os.WriteFile(p, []byte("ssh_agent:\n  socket: /run/a.sock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("ssh_agent:\n  socket: /run/b.sock\nfile_events:\n  max_watches: 100\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Get(); got.SSHAgent.Socket != "/run/b.sock" || got.FileEventsMaxWatches() != 100 {
+		t.Fatalf("after reload: socket %q, max watches %d", got.SSHAgent.Socket, got.FileEventsMaxWatches())
+	}
+	if err := os.WriteFile(p, []byte("ssh_agent:\n  socket: c.sock\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reload(); err == nil {
+		t.Fatal("no error for a relative socket")
+	}
+	if got := l.Get(); got.SSHAgent.Socket != "/run/b.sock" || got.FileEventsMaxWatches() != 100 {
+		t.Fatalf("a bad reload changed the settings: socket %q, max watches %d", got.SSHAgent.Socket, got.FileEventsMaxWatches())
+	}
+}
+
+// SetApprovals keeps the phase 2 keys of the file.
+func TestSetApprovalsKeepsNewKeys(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	in := "backend: microvm\nmicrovm:\n  kernel_path: /opt/Image # dev\nssh_agent:\n  socket: /run/a.sock\nfile_events:\n  enabled: false\n  max_watches: 4096\n"
+	if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetApprovals(true, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Backend != "microvm" || s.MicroVM.KernelPath != "/opt/Image" || s.SSHAgent.Socket != "/run/a.sock" ||
+		s.FileEventsEnabled() || s.FileEventsMaxWatches() != 4096 || !s.Approvals.Enabled {
+		t.Fatalf("bad settings after SetApprovals: %+v", s)
+	}
+	if data, _ := os.ReadFile(p); !strings.Contains(string(data), "# dev") {
+		t.Fatalf("comment lost:\n%s", data)
 	}
 }
 
