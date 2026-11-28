@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+
+	"github.com/itbm/sandpit/internal/config"
 )
 
 // probes are the host checks of doctor and daemon start. Tests replace
@@ -149,9 +151,20 @@ func (a *app) runChecks(ctx context.Context) []check {
 
 func (a *app) checkRunsc() check {
 	c := check{Name: "runsc"}
+	// The search order is the same as in the gVisor backend: runsc.path in
+	// the settings (and nothing else when it is set), then PATH, then the
+	// package folder, then /usr/local/bin.
+	if p, ok := a.settingsRunsc(); ok {
+		if fi, err := a.probes.stat(p); err != nil || !fi.Mode().IsRegular() {
+			c.Status, c.Message = checkFail, "runsc.path in settings.yaml ("+p+") is not a file"
+			c.Hint = "Correct runsc.path in settings.yaml, or remove it to use runsc from PATH."
+			return c
+		}
+		return a.runscVersion(c, p)
+	}
 	path, err := a.probes.lookPath("runsc")
 	if err != nil {
-		for _, p := range []string{"/usr/lib/sandpit/runsc", "/usr/local/bin/runsc", "/usr/bin/runsc"} {
+		for _, p := range []string{"/usr/lib/sandpit/runsc", "/usr/local/bin/runsc"} {
 			if fi, serr := a.probes.stat(p); serr == nil && fi.Mode().IsRegular() {
 				path, err = p, nil
 				break
@@ -163,6 +176,23 @@ func (a *app) checkRunsc() check {
 		c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml."
 		return c
 	}
+	return a.runscVersion(c, path)
+}
+
+// settingsRunsc returns runsc.path from settings.yaml, if it is set.
+func (a *app) settingsRunsc() (string, bool) {
+	p, err := a.d.Paths()
+	if err != nil {
+		return "", false
+	}
+	s, err := config.Load(p.SettingsFile())
+	if err != nil || s.Runsc.Path == "" {
+		return "", false
+	}
+	return s.Runsc.Path, true
+}
+
+func (a *app) runscVersion(c check, path string) check {
 	c.Status, c.Message = checkOK, path
 	if v, err := a.probes.run(path, "--version"); err == nil {
 		if l := firstLine(v); l != "" {
