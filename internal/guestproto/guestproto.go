@@ -28,9 +28,13 @@
 //   - OpFSEvents: Request.Roots gives the guest folders. The daemon writes
 //     FSBatch frames, and the guest answers each batch with an FSAck frame.
 //     WriteFSBatch, ReadFSBatch and ReadFSAck apply the limits.
-//   - OpDiskBuild: Request.Layers gives the layers. The daemon writes the
-//     bytes of each layer in that sequence, and closes its write side. The
-//     guest writes a second Response frame when the disk is ready.
+//   - OpDiskBuild: Request.Layers gives the layers. After an OK Response
+//     frame, the daemon writes exactly Layer.Size raw bytes for each layer,
+//     in that sequence, with no frames. Then it closes its write side. The
+//     guest writes a second Response frame when all the layers are on the
+//     disk. It does not wait for the end of the stream. After an error, the
+//     guest writes the second Response frame at once, and then reads and
+//     discards the rest of the stream.
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents and OpDiskBuild are optional.
 // The hello and health answers list the optional operations that the guest
@@ -374,6 +378,8 @@ type BootConfig struct {
 	// DiskSerialBase.
 	BaseSerial string `json:"base_serial"`
 	// RWSerial is the serial of the read-write disk, normally DiskSerialRW.
+	// A builder VM has one disk, the new base disk: RWSerial gives its
+	// serial, and BaseSerial is empty.
 	RWSerial string `json:"rw_serial"`
 	// Shares are the virtio-fs shares that stage 0 mounts.
 	Shares []Share `json:"shares"`
@@ -385,6 +391,10 @@ type BootConfig struct {
 	// DockerDir is the guest folder for the data of dockerd, normally
 	// /var/lib/docker. Stage 0 puts it on the read-write disk.
 	DockerDir string `json:"docker_dir"`
+	// Env is the image environment, as NAME=VALUE items. sandpit-init
+	// gives it to the guest processes, as the process environment of the
+	// OCI spec does in the gVisor backend.
+	Env []string `json:"env,omitempty"`
 }
 
 // Share is one virtio-fs share of a microVM.
