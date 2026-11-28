@@ -2,8 +2,8 @@
 
 This page explains how Sandpit controls the network traffic of a sandbox:
 the presets, the rule syntax, the scopes, the order of the rules, DNS
-filtering, host services, connection limits, approvals, decision hooks and
-the policy log.
+filtering, host services, published ports, connection limits, approvals,
+decision hooks and the policy log.
 
 ## How a connection goes out
 
@@ -358,12 +358,44 @@ host. A rule must allow each port.
 3. In the sandbox, use `http://host.sandpit.internal:8080`.
 
 Only a rule that names `host.sandpit.internal` opens a host service. The
-pattern `**` does not open it.
+pattern `**` does not open it. No rule opens a port that a sandbox
+publishes on the host. See
+[Published ports of other sandboxes](#published-ports-of-other-sandboxes).
 
 ## Other sandboxes
 
 Each sandbox has its own gateway. There is no network route from one
 sandbox to another sandbox.
+
+### Published ports of other sandboxes
+
+A [published port](ports.md) leads into a sandbox. So the gateway refuses
+a connection to the host address of a published port, with the rule ID
+`builtin:published-port`. No allow rule can open it. The check applies to
+these destinations:
+
+- `host.sandpit.internal:PORT`, when a sandbox publishes `PORT` on
+  `127.0.0.1`, `0.0.0.0` or `::`.
+- An IP address or a CIDR range that a rule allows, when the address is
+  the host address of a published port.
+- A host name. The gateway refuses each address of the name that is the
+  host address of a published port. It connects to another address of the
+  name, if the name has one.
+- Names and addresses that go to the upstream proxy
+  (`network.upstream_proxy`).
+
+The check uses the published ports of all sandboxes, also of stopped
+sandboxes and of ports in the state `failed`. The host address stays
+reserved, so a sandbox cannot reach a host program on that address either.
+
+The gateway writes a record to the [policy log](#policy-log), and the
+proxy gives the page of a blocked request. Neither names the sandbox that
+publishes the port. `sandpit policy check` does not do this check. It
+shows the decision of the rules only.
+
+To reach a server of the sandbox from the sandbox itself, connect to the
+guest port on `127.0.0.1`. A connection from one sandbox to a server in
+another sandbox is not possible.
 
 ## Connection limits
 
@@ -539,6 +571,7 @@ Built-in rule IDs:
 | `builtin:private-address` | The address is in a blocked range. |
 | `builtin:gateway` | The destination is an address of the sandbox network. No rule can allow it. |
 | `builtin:host-services` | A host service connection with no rule. |
+| `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can allow it. |
 | `builtin:http-not-allowed` | No `allow: http` rule matches the request. |
 | `builtin:credential-misuse` | The request sent a credential or its placeholder to a host outside its binding. |
 | `builtin:interception-required` | The host needs TLS decryption or HTTP checks that the gateway cannot do on this connection. |
