@@ -14,7 +14,11 @@
 // newgidmap helpers and a subordinate ID range of the user.
 //
 // Docker inside the sandbox works with extra runsc settings, so the backend
-// marks the "docker" feature as limited.
+// marks the "docker" feature as limited. The netstack of gVisor has no full
+// netfilter. Thus the driver gives dockerd the flags --iptables=false,
+// --ip6tables=false and --mtu, and it asks the guest agent for a source NAT
+// rule and the legacy iptables programs (Config.DockerSNAT and
+// Config.DockerLegacyIPTables).
 package gvisor
 
 import (

@@ -15,6 +15,18 @@
 // The proxy reads bindings and secrets at request time, so a new secret value
 // has an effect at once.
 //
+// Each built-in service has an availability flag (Service.Available). An
+// unavailable service gets no binding, no guest variable, no TLS decryption
+// and no injection. Its placeholder still counts as a value that must not
+// leave the sandbox.
+//
+// Two built-in services can bind the same host, for example github and
+// copilot on api.github.com. Then only one binding writes its value: the
+// first binding whose placeholder is in one of its owned headers or in the
+// query parameter of its rule, else the first binding with a secret. A
+// binding that the guest selects with its placeholder never gets the secret
+// of the other binding.
+//
 // The aws service is different. Its value is an AWS key in the
 // credential_process format (see ParseAWSSecret), and the guest gets one
 // placeholder for the access key ID and one for the secret key. The proxy

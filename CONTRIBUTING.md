@@ -13,8 +13,8 @@ Follow [SECURITY.md](SECURITY.md).
 
 ## Requirements
 
-- Linux on x86-64 or Arm64. The macOS backend (vz) needs a Mac to build
-  and to test it.
+- Linux on x86-64 or Arm64. The macOS backend (vz) is not in the code
+  yet. It will need a Mac to build and to test it.
 - Go. The `go` and `toolchain` lines of `go.mod` give the version. With
   `GOTOOLCHAIN=auto` (the default), Go downloads the correct toolchain.
 - GNU make and Git.
@@ -66,6 +66,24 @@ at run time. `make check-glibc` shows the glibc version that
 `GLIBC_MAX`. The default is 2.34, the glibc of RHEL 9. The release builds
 `sandpit-vmm` in an Ubuntu 22.04 container, so that it runs on glibc 2.34
 and later.
+
+### Other make targets
+
+| Command | What it does |
+| --- | --- |
+| `make install` | Installs the binaries, the `git-remote-sandpit` link and the systemd user unit. `PREFIX` (default `/usr/local`), `BINDIR`, `LIBDIR` (default `/usr/lib/sandpit`) and `DESTDIR` change the folders. Run `make build` first. |
+| `make install GUEST_DIR=<dir>` | Also installs the guest artefacts of `GUEST_ARCH` from `<dir>/<arch>`: `libkrun.so.1` and `libkrunfw.so.5` in `LIBDIR`, and `mke2fs` in `LIBDIR/guest/<arch>`. `GUEST_ARCH` is `GOARCH`, else `go env GOARCH`, else the architecture of the host. |
+| `make uninstall` | Removes the installed files. |
+| `make check-static` | Checks the ELF headers of the binaries in `bin/` (see above). `make build` runs it. |
+| `make check-glibc` | Checks the newest glibc version that `GLIBC_CHECK_FILES` (default `bin/sandpit-vmm`) need. `GLIBC_MAX=off` turns the check off. |
+| `make guest-tree GUEST_DIR=<dir>` | Copies the guest artefacts of amd64 and arm64 to `bin/guest/<arch>/lib/sandpit` for GoReleaser. When an architecture folder has a `SHA256SUMS` file, the target checks the files against it. It also runs `make check-glibc` on the libraries. |
+| `make docs` | Writes `docs/cli.md` from the commands of the CLI. Run it after each change of the CLI. `TestReference` in `internal/cli` fails when the file is not current. |
+| `make completions` | Writes the shell completion files to `bin/completions`. |
+| `make clean` | Removes `bin/` and `dist/`. |
+
+`make install` replaces each file in `LIBDIR` by rename. A running
+sandbox maps `sandpit-init` and the libkrun libraries into memory, and a
+write into the old file would stop it with `SIGBUS`.
 
 ## Test
 
@@ -219,6 +237,85 @@ processes of the tests stay after the run.
 On Ubuntu 23.10 and later, AppArmor can block user namespaces for the test
 binaries. See [docs/troubleshooting.md](docs/troubleshooting.md).
 
+### Test the phase 2 features
+
+This table tells which tests cover each feature of phase 2. The unit tests
+run with `make test`. The end-to-end tests use the gVisor backend.
+
+| Feature | Unit tests (packages) | End-to-end tests |
+| --- | --- | --- |
+| Docker Engine on gVisor | `internal/guest/agent`, `internal/backend/gvisor`, `internal/vmm` | `TestDocker` (template `SANDPIT_E2E_DOCKER_TEMPLATE`) |
+| Published ports | `internal/portfwd`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/gateway`, `internal/cli` | `TestPortPublish`, `TestPortsDaemonRestart`, `TestPortPublishAddress` |
+| Bedrock (SigV4) and custom secrets | `internal/credentials`, `internal/server`, `internal/cli` | `TestAWSSigV4`, `TestCustomSecrets` |
+| Copilot CLI, OpenCode and Kiro CLI | `internal/agents`, `internal/credentials`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| SSH agent forwarding | `internal/sshagent`, `internal/approvals`, `internal/guest/agent`, `internal/sandbox`, `internal/cli` | `TestSSHAgent` |
+| File event replay | `internal/fsevents`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox` | `TestFileEvents`, `TestFileEventsSettings` |
+| Clone mode | `internal/workspace`, `internal/cli`, `internal/sandbox` | `TestClone` (needs Git on the host; template `SANDPIT_E2E_GIT_TEMPLATE`) |
+| MicroVM parts | `internal/vmm`, `internal/vmm/krun`, `internal/vmm/vmspec`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/templates`, `internal/guest/agent`, `internal/gateway/netstack` | None yet. See [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun). |
+
+Run each end-to-end test of a feature as root and as a normal user. A
+root daemon and a rootless daemon start the helper of a sandbox in
+different ways, so both runs are necessary.
+
+1. Set the variables of the end-to-end tests, for example
+   `SANDPIT_E2E_RUNSC`.
+
+2. As root, run the tests with a `-run` pattern:
+
+   ```console
+   $ sudo -E env "PATH=$PATH" make e2e E2E_FLAGS='-v -count=1 -timeout 30m -run "TestPortPublish|TestSSHAgent"'
+   ```
+
+3. Run the same tests as a normal user with subordinate IDs, for example
+   `sandtest`:
+
+   ```console
+   $ sudo -E GO="$(command -v go)" scripts/e2e-rootless.sh -r 'TestPortPublish|TestSSHAgent' sandtest
+   ```
+
+Some tests need more than a gVisor host:
+
+- The IPv6 cases of the port tests need a host with IPv6. Set
+  `SANDPIT_TEST_REQUIRE_IPV6=1` to make a missing IPv6 a failure.
+- `TestGVisorReplayProbe` in `internal/guest/agent` runs the file event
+  replay in gVisor. It runs only as root, with the `runsc` of
+  `SANDPIT_GUEST_RUNSC`, else `runsc` in `PATH`, `/usr/lib/sandpit/runsc`
+  or `/usr/local/bin/runsc`. The `gvisor-bin` folder must be next to it.
+- `TestStage0Loop` in `internal/guest/agent` makes an ext4 file system on
+  a loop device and mounts it. It runs only as root, and it needs
+  `unshare` and `losetup`. It uses `SANDPIT_TEST_MKE2FS` (see the table
+  above).
+- The microVM tests that boot a VM need `/dev/kvm`. See
+  [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun).
+
+Each parser of guest data has a fuzz target. To fuzz the targets of some
+packages for a longer time, give the package folders to
+`scripts/fuzz.sh`:
+
+```console
+$ FUZZTIME=1m scripts/fuzz.sh ./internal/guestproto ./internal/sshagent
+```
+
+These are the fuzz targets of phase 2:
+
+| Package | Fuzz targets |
+| --- | --- |
+| `internal/approvals` | `FuzzSignatureText` |
+| `internal/backend/helperproc` | `FuzzParsePID` |
+| `internal/backend/microvm` | `FuzzCleanLogTail`, `FuzzParseProbe` |
+| `internal/cli` | `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzParsePortSpec`, `FuzzStoreManifest` |
+| `internal/credentials` | `FuzzParseAWSSecret`, `FuzzPrepareAWS`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzSigV4Canonical` |
+| `internal/fsevents` | `FuzzParseEvents` |
+| `internal/gateway/netstack` | `FuzzDgramFrame` |
+| `internal/guest/agent` | `FuzzDiskBuildFrames`, `FuzzSSHPeerInfo` |
+| `internal/guestproto` | `FuzzBootConfig`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames` |
+| `internal/portfwd` | `FuzzMappingJSON`, `FuzzParseHostIP` |
+| `internal/sandbox` | `FuzzForwardErrorText`, `FuzzGuestLimited`, `FuzzParseStatePorts`, `FuzzReadExecOutput`, `FuzzSSHAgentConn` |
+| `internal/server` | `FuzzPutCustomSecret` |
+| `internal/sshagent` | `FuzzAgentFrame`, `FuzzParseSignData`, `FuzzSessionBind` |
+| `internal/vmm` | `FuzzLineLog` |
+| `internal/vmm/vmspec` | `FuzzParse` |
+
 ### Benchmarks
 
 The benchmarks measure the start of a sandbox, exec, file operations and
@@ -262,6 +359,30 @@ from it. Do not edit the generated file.
 
 CI runs `make generate` and fails if the result is not the same as the
 committed files.
+
+## Continuous integration
+
+The workflows are in `.github/workflows`. The actions are pinned to full
+commit SHAs.
+
+| Workflow | Job | What it does |
+| --- | --- | --- |
+| `ci.yml` | Format, vet and generated code | `make fmt` and `make vet`, then `make generate` with a check that the committed files did not change. |
+| `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The job installs the OpenSSH client. |
+| `ci.yml` | Fuzz (short) | `make fuzz FUZZTIME=20s`. |
+| `ci.yml` | Build | `make build` for amd64 and arm64 (with the cross compiler). It checks the architecture of each binary and the `git-remote-sandpit` link. |
+| `ci.yml` | End-to-end tests (gVisor) | `make e2e` as a normal user (rootless), with `SANDPIT_E2E_REQUIRE=1` and `SANDPIT_TEST_REQUIRE_IPV6=1`. |
+| `guest.yml` | Build | Builds the guest artefacts for amd64 and arm64 with the scripts in `packaging/guest`, or gets them from the cache. The cache key is a hash of the inputs. |
+| `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). It shows the seccomp and Landlock records of the jail. |
+| `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
+| `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. |
+| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image. It pushes no image. |
+| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` on it. |
+| `release.yml` | Guest artefacts, macOS tarball, GoReleaser | See [Releases](#releases). |
+
+`guest.yml` also runs when `internal/vmm`, `internal/guestproto` or
+`internal/guest/agent` changes, for the KVM smoke test. `templates.yml`
+runs when `templates/` changes. No job boots a sandbox in a microVM yet.
 
 ## Code rules
 
@@ -376,12 +497,44 @@ By making a contribution to this project, I certify that:
 
 ## Releases
 
-A maintainer pushes a tag `vX.Y.Z`. The release workflow runs GoReleaser
-(`.goreleaser.yaml`). The release has tarballs, `.deb` and `.rpm` packages,
-SBOMs, `checksums.txt` and a keyless cosign signature of `checksums.txt`.
-The builds are reproducible: the same commit gives the same binaries.
-Phase 1 publishes the packages only on the GitHub release. The signed apt
-and dnf repositories and their repository key come in a later phase.
+A maintainer pushes a tag `vX.Y.Z`. The release workflow
+(`.github/workflows/release.yml`) has three jobs:
+
+1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
+   arm64, or gets them from its cache. It also runs the KVM smoke test.
+2. macOS tarball: this job is off. The repository variable
+   `SANDPIT_RELEASE_DARWIN=true` turns it on. Keep it off until the
+   end-to-end tests of the vz backend pass. The job signs with a Developer
+   ID only when the secrets `APPLE_DEVELOPER_ID_P12`,
+   `APPLE_DEVELOPER_ID_PASSWORD` and `APPLE_DEVELOPER_ID_NAME` exist. It
+   notarises only when `APPLE_NOTARY_KEY`, `APPLE_NOTARY_KEY_ID` and
+   `APPLE_NOTARY_ISSUER` also exist. Without them, it signs ad hoc.
+3. GoReleaser (`.goreleaser.yaml`) runs in an Ubuntu 22.04 container, so
+   that `sandpit-vmm` needs only glibc 2.34. `make check-glibc` stops the
+   release when `sandpit-vmm` or libkrun needs a newer glibc.
+
+The release is for Linux on x86-64 and Arm64. It has tarballs, `.deb` and
+`.rpm` packages, SBOMs, `checksums.txt` and a keyless cosign signature of
+`checksums.txt`. The packages contain `/usr/lib/sandpit/libkrun.so.1`,
+`/usr/lib/sandpit/libkrunfw.so.5` and `/usr/lib/sandpit/guest/<arch>/mke2fs`
+(in a tarball: `lib/sandpit/...`). The release also has
+`sandpit-guest-src_<version>.tar`, the GPL and LGPL source of the guest
+kernel, libkrunfw and e2fsprogs (see
+[packaging/guest/README.md](packaging/guest/README.md#the-source-archive)).
+The release has no macOS files while the macOS job is off.
+
+The builds are reproducible: the same commit gives the same static
+binaries. `sandpit-vmm` is a cgo build, so its result also depends on the
+versions of the C compiler and of glibc. The project publishes the packages
+only on the GitHub release. The signed apt and dnf repositories and their
+repository key come in a later phase.
+
+To test the release configuration on your computer, put the guest
+artefacts in a folder (see the top of `.goreleaser.yaml`), then run:
+
+```console
+$ SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off goreleaser release --snapshot --clean --skip=publish,sign
+```
 
 The base template in `templates/base` goes to `ghcr.io/sandpit`. CI builds
 it again each week and signs it with cosign. CI builds the agent templates

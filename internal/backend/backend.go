@@ -5,6 +5,16 @@
 // backends (libkrun on KVM and Virtualization.framework on macOS), and
 // phase 3 adds OpenVMM on Windows. Built-in drivers implement Driver; other
 // drivers come as gRPC plug-ins in a later phase.
+//
+// A driver can also implement optional interfaces:
+//
+//   - DiskImager: the guest boots from the read-only base disk of the
+//     template (Image.BaseDisk), not from an unpacked root file system.
+//   - DeviceDiskLimit: the size of the disk device is the disk limit. The
+//     guest gets ENOSPC at the limit, and the sandbox continues to run.
+//
+// The libkrun driver (package backend/microvm) implements both. The daemon
+// does not use that driver yet.
 package backend
 
 import (

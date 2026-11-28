@@ -14,12 +14,14 @@ The workflow `.github/workflows/guest.yml` runs the same scripts in CI.
 | `build-kernel.sh` | Builds the guest kernel and `libkrunfw.so.5` from one kernel source tree. |
 | `build-libkrun.sh` | Builds `libkrun.so.1`. |
 | `build-e2fsprogs.sh` | Builds a static `mke2fs` with musl. |
-| `common.sh` | Shell functions that the three scripts share. |
+| `build-source.sh` | Writes the source archive of the GPL and LGPL parts for a release. See [The source archive](#the-source-archive). |
+| `common.sh` | Shell functions that all the scripts in this folder share. |
 
 ## Outputs
 
-Each script builds for the architecture of the host (amd64 or arm64). The
-scripts can write to the same output folder:
+`build-kernel.sh`, `build-libkrun.sh` and `build-e2fsprogs.sh` build for
+the architecture of the host (amd64 or arm64). These scripts can write to
+the same output folder:
 
 | File | Script | Use |
 | --- | --- | --- |
@@ -31,7 +33,7 @@ scripts can write to the same output folder:
 | `kernel.config` | `build-kernel.sh` | The final kernel configuration. |
 | `check-config.txt` | `build-kernel.sh` | The report of the Moby `contrib/check-config.sh`. |
 | `mke2fs` | `build-e2fsprogs.sh` | The static `mke2fs` for the guest tools. |
-| `SHA256SUMS` | all | The SHA-256 of each file in the folder. |
+| `SHA256SUMS` | all three | The SHA-256 of each file in the folder. |
 
 ## Build the artefacts
 
@@ -129,3 +131,39 @@ libkrun uses the Apache License 2.0. The guest kernel uses GPL-2.0, and
 the libkrunfw library code uses LGPL-2.1. e2fsprogs uses GPL-2.0. A
 release that contains these files must also publish their source: the
 archives in the download folder, `sandpit.config` and `kernel.config`.
+`build-source.sh` writes this archive.
+
+## The source archive
+
+The release workflow (`.github/workflows/release.yml`) runs
+`build-source.sh`, and the release publishes the result as
+`sandpit-guest-src_<version>.tar`. The script needs bash, curl, GNU tar,
+gzip and sha256sum. It also needs Git when a proxy blocks the downloads
+from `github.com`.
+
+1. Build the artefacts of each architecture of the release. Keep the
+   `kernel.config` of each architecture.
+
+2. Write the archive. Give `-c ARCH=FILE` one time for each architecture:
+
+   ```console
+   $ packaging/guest/build-source.sh -c amd64=out/amd64/kernel.config -c arm64=out/arm64/kernel.config out/sandpit-guest-src.tar
+   ```
+
+The archive is a tar file with no compression. It has one folder,
+`sandpit-guest-src`, with these files:
+
+| File | Contents |
+| --- | --- |
+| `linux-<tag>.tar.gz` | The kernel source of libkrunfw: Linux with the libkrunfw patches (GPL-2.0). |
+| `libkrunfw-<version>.tar.gz` | libkrunfw: the library code (LGPL-2.1) and the kernel patches (GPL-2.0). |
+| `e2fsprogs-<version>.tar.xz` | The source of `mke2fs` (GPL-2.0, with libraries under LGPL-2.0, BSD-3-Clause and MIT). |
+| `kernel-<arch>.config` | The final kernel configuration of each architecture. |
+| `packaging/guest/` | `VERSIONS`, `sandpit.config`, this README and the build scripts. |
+| `README` | How to build the files again. |
+| `SHA256SUMS` | The SHA-256 of each file. |
+
+The script uses the download folder of the build scripts. `-d DIR`
+changes it. An archive in that folder with the pinned SHA-256 is used
+again. The same inputs give the same tar file: the file times are
+`SOURCE_DATE_EPOCH`, or 0 when it is not set.

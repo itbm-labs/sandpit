@@ -9,7 +9,9 @@
 // After the connection opens, the helper writes a Hello and the daemon
 // writes a HelloAck, each as a frame. Then both sides run a yamux session on
 // the connection. The daemon is the yamux client and the helper is the yamux
-// server.
+// server. The Hello names the features of the helper. The Hello of a
+// libkrun helper also has the Backend "libkrun" and FeatureVM. The microVM
+// driver refuses a helper with another Backend.
 //
 // Streams:
 //

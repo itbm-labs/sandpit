@@ -17,6 +17,12 @@
 //     cloud-synced storage.
 //   - Parallel agents: CreateWorktree makes a Git worktree and a branch on
 //     the host.
+//   - Clone mode: AddRemote, RemoteURL and RemoveRemote manage the remote
+//     of a sandbox in the host repository. The git commands run with hooks
+//     and core.fsmonitor off. RemoveRemote removes a remote only when its
+//     URL is still the URL of the sandbox. No error of these functions
+//     gives a URL, because a URL can hold a password. The GitGuard
+//     reports remote.<name>.vcs as a config key that runs commands.
 package workspace
 
 import "context"

@@ -5,9 +5,13 @@
 //  1. Makes the folders (paths.Ensure) and refuses to start when another
 //     daemon owns the socket (PID file and a health check), or uses the
 //     config, data or state folder (a lock file in each).
-//  2. Opens the log file, the settings, the secret store, the CA, the audit
-//     log, the event bus, the policy engine, the approvals manager, the
-//     template store, the backends, the gateway and the sandbox manager.
+//  2. Opens the log file, the settings, the secret store, the custom
+//     secret definitions, the CA, the audit log, the event bus, the policy
+//     engine, the approvals manager, the backends, the template store, the
+//     registry of the published ports, the gateway, the host file watcher
+//     and the sandbox manager. The gateway, the sandbox manager and the API
+//     share one store of custom secret definitions. The sandbox manager and
+//     the gateway share one port registry.
 //  3. Listens on the Unix socket with mode 0600 and checks the peer
 //     credentials of each connection.
 //  4. Reloads the policy and the settings on SIGHUP, and stops on SIGTERM or
