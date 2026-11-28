@@ -22,6 +22,15 @@ $ systemctl --user reload sandpitd
 The resource limits apply to new sandboxes. A sandbox keeps the limits that
 it was made with. The approval settings have an effect at once.
 
+A reload does not change `decision_hooks` or `network.upstream_ca_file`. If
+you change one of these keys, restart the daemon:
+
+```console
+$ systemctl --user restart sandpitd
+```
+
+The sandboxes continue to run when the daemon restarts.
+
 ### Example
 
 ```yaml
