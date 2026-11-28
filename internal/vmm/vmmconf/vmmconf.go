@@ -1,0 +1,275 @@
+// Package vmmconf is the configuration file of the gVisor helper
+// (vmm.json). The driver (package backend/gvisor) writes it, and the helper
+// (sandpit-vmm gvisor) reads it.
+//
+// The file names in the runtime folder of a sandbox are also here, so that
+// the driver and the helper use the same names.
+package vmmconf
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/userns"
+)
+
+// Version is the version of the file format.
+const Version = 1
+
+// The environment protocol between the driver and sandpit-vmm. The driver
+// sets EnvSync=1 when it gives the child a sync pipe on fd 3: the child
+// waits for one byte with the value 1 on it before it does any work. The
+// driver writes the byte after it wrote the user namespace maps. A child
+// with no capabilities then executes itself again with EnvStage=2.
+const (
+	EnvSync  = "SANDPIT_VMM_SYNC"
+	EnvStage = "SANDPIT_VMM_STAGE"
+)
+
+// Names in the runtime folder of a sandbox (<runtime>/sb/<id>).
+const (
+	ConfigFile  = "vmm.json"
+	LogFile     = "vmm.log"
+	PIDFile     = "helper.pid"
+	GuestPIDs   = "guest.pid"
+	SocketFile  = "helper.sock"
+	GuestDir    = "guest"
+	AgentSocket = "agent.sock"
+	RunscDir    = "runsc"
+	BundleDir   = "bundle"
+	RootfsDir   = "rootfs"
+)
+
+// Names in the data folder of a sandbox (<data>/sandboxes/<id>).
+const (
+	UpperDir      = "upper"
+	WorkDir       = "work"
+	DockerDir     = "docker"
+	ShadowDir     = "shadow"
+	GuestFilesDir = "guest-files"
+)
+
+// Names in the guest-files folder.
+const (
+	GuestConfigFile = "config.json"
+	CACertFile      = "ca.pem"
+	ResolvConfFile  = "resolv.conf"
+	HostsFile       = "hosts"
+	InitMountPoint  = "bin/sandpit-init"
+)
+
+// ProbeResult is the output of "sandpit-vmm probe", one JSON object.
+type ProbeResult struct {
+	// Caps tells if the process has CAP_SYS_ADMIN in its namespace.
+	Caps bool `json:"caps"`
+	// TAP, Overlay, Mounts and Jail are error texts, or empty.
+	TAP     string `json:"tap,omitempty"`
+	Overlay string `json:"overlay,omitempty"`
+	Mounts  string `json:"mounts,omitempty"`
+	Jail    string `json:"jail,omitempty"`
+}
+
+// OK tells if all checks passed.
+func (r ProbeResult) OK() bool {
+	return r.Caps && r.TAP == "" && r.Overlay == "" && r.Mounts == "" && r.Jail == ""
+}
+
+// Runsc is the runsc part of the configuration.
+type Runsc struct {
+	// Path is the absolute path of the runsc binary.
+	Path string `json:"path"`
+	// Platform is the gVisor platform, for example "systrap".
+	Platform string `json:"platform"`
+	// ExtraFlags are added to the runsc command, before "run".
+	ExtraFlags []string `json:"extra_flags,omitempty"`
+}
+
+// Config is the content of vmm.json.
+type Config struct {
+	Version   int    `json:"version"`
+	SandboxID string `json:"sandbox_id"`
+	// Hostname is the guest host name.
+	Hostname string `json:"hostname"`
+	// RuntimeDir is <runtime>/sb/<id>.
+	RuntimeDir string `json:"runtime_dir"`
+	// DataDir is <data>/sandboxes/<id>.
+	DataDir string `json:"data_dir"`
+	// LowerDir is the template root file system, the lower overlay layer.
+	LowerDir string `json:"lower_dir"`
+	// InitPath is the host sandpit-init binary.
+	InitPath string `json:"init_path"`
+	Runsc    Runsc  `json:"runsc"`
+	// Plan is the user namespace plan. Plan.Rootless tells the mode.
+	Plan userns.Plan `json:"plan"`
+	// Mounts are the workspace and the extra mounts, primary first.
+	Mounts  []backend.Mount  `json:"mounts,omitempty"`
+	Shadows []backend.Shadow `json:"shadows,omitempty"`
+	Docker  bool             `json:"docker"`
+	// Resources are the limits.
+	Resources backend.Resources `json:"resources"`
+	// NoCgroups tells runsc not to use cgroups, so that it applies no
+	// limits. The rootless mode always works so. The driver sets it with
+	// root when the cgroup v2 file system is not writable.
+	NoCgroups bool `json:"no_cgroups,omitempty"`
+	// Env is the image environment, KEY=VALUE.
+	Env []string `json:"env,omitempty"`
+	// AgentUID and AgentGID are the guest IDs of the agent user. The shadow
+	// folders belong to this user.
+	AgentUID int `json:"agent_uid"`
+	AgentGID int `json:"agent_gid"`
+	// MTU is the MTU of the guest link. 0 means netconf.MTU.
+	MTU int `json:"mtu,omitempty"`
+}
+
+// Path returns the name in the runtime folder.
+func (c *Config) Path(name string) string { return filepath.Join(c.RuntimeDir, name) }
+
+// DataPath returns the name in the data folder.
+func (c *Config) DataPath(name string) string { return filepath.Join(c.DataDir, name) }
+
+// ValidID tells if id is a sandbox ID: 12 lower-case hex digits.
+func ValidID(id string) bool {
+	if len(id) != 12 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+func absClean(what, p string) error {
+	if p == "" {
+		return fmt.Errorf("%s is empty", what)
+	}
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p {
+		return fmt.Errorf("%s %q is not an absolute clean path", what, p)
+	}
+	return nil
+}
+
+// Validate checks the configuration.
+func (c *Config) Validate() error {
+	if c.Version != Version {
+		return fmt.Errorf("vmm.json version %d, want %d", c.Version, Version)
+	}
+	if !ValidID(c.SandboxID) {
+		return fmt.Errorf("bad sandbox ID %q", c.SandboxID)
+	}
+	if c.Hostname == "" || len(c.Hostname) > 63 {
+		return fmt.Errorf("bad host name %q", c.Hostname)
+	}
+	for _, p := range []struct{ what, path string }{
+		{"runtime_dir", c.RuntimeDir}, {"data_dir", c.DataDir}, {"lower_dir", c.LowerDir},
+		{"init_path", c.InitPath}, {"runsc.path", c.Runsc.Path},
+	} {
+		if err := absClean(p.what, p.path); err != nil {
+			return err
+		}
+	}
+	// The overlay mount options cannot carry these characters.
+	for _, p := range []string{c.LowerDir, c.DataDir} {
+		if strings.ContainsAny(p, ",:\\") {
+			return fmt.Errorf("the path %q has a comma, a colon or a backslash; overlayfs cannot use it", p)
+		}
+	}
+	if c.Runsc.Platform == "" {
+		return errors.New("runsc.platform is empty")
+	}
+	for i, m := range c.Mounts {
+		if err := absClean(fmt.Sprintf("mounts[%d].source", i), m.Source); err != nil {
+			return err
+		}
+		if err := absClean(fmt.Sprintf("mounts[%d].destination", i), m.Destination); err != nil {
+			return err
+		}
+		if m.Destination == "/" {
+			return fmt.Errorf("mounts[%d]: the destination cannot be /", i)
+		}
+	}
+	for i, s := range c.Shadows {
+		if err := absClean(fmt.Sprintf("shadows[%d].guest_path", i), s.GuestPath); err != nil {
+			return err
+		}
+		if err := absClean(fmt.Sprintf("shadows[%d].host_dir", i), s.HostDir); err != nil {
+			return err
+		}
+		// The helper changes the owner of the shadow folder, so it must
+		// be a folder of the sandbox.
+		if !strings.HasPrefix(s.HostDir, c.DataDir+"/") {
+			return fmt.Errorf("shadows[%d].host_dir %q is not inside the data folder", i, s.HostDir)
+		}
+	}
+	if c.MTU != 0 && (c.MTU < 576 || c.MTU > 65535) {
+		return fmt.Errorf("bad MTU %d", c.MTU)
+	}
+	if c.AgentUID < 0 || c.AgentGID < 0 {
+		return errors.New("negative agent ID")
+	}
+	return nil
+}
+
+// Load reads and checks a configuration file.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var c Config
+	if err := json.Unmarshal(data, &c); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	if err := c.Validate(); err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	return &c, nil
+}
+
+// Write checks c and writes it to path with mode 0600. It replaces the file
+// in one step.
+func (c *Config) Write(path string) error {
+	if err := c.Validate(); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(c, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFileAtomic(path, append(data, '\n'), 0o600)
+}
+
+// WriteFileAtomic writes data to a temporary file in the same folder and
+// renames it to path.
+func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
+}

@@ -1,0 +1,787 @@
+package gvisor
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/userns"
+	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+)
+
+// Timeouts of the driver. Variables, so that tests can change them.
+var (
+	startTimeout       = 60 * time.Second
+	readyPollInterval  = 100 * time.Millisecond
+	helperStopExtra    = 2 * time.Second
+	killTimeout        = 10 * time.Second
+	defaultStopTimeout = 10 * time.Second
+	logTailBytes       = 4 << 10
+)
+
+type driver struct {
+	opts     Options
+	settings func() config.Settings
+
+	mu       sync.Mutex
+	locks    map[string]*sync.Mutex
+	children map[string]*child
+}
+
+// child is a helper that this driver started. The driver reaps it.
+type child struct {
+	pid  int
+	done chan struct{}
+}
+
+func newDriver(opts Options) (backend.Driver, error) {
+	if opts.Paths.DataDir == "" || opts.Paths.RuntimeDir == "" {
+		return nil, errors.New("gvisor: the data and runtime folders are not set")
+	}
+	d := &driver{opts: opts, locks: map[string]*sync.Mutex{}, children: map[string]*child{}}
+	d.settings = opts.Settings
+	if d.settings == nil {
+		d.settings = config.Defaults
+	}
+	return d, nil
+}
+
+func (d *driver) Name() string { return Name }
+
+// lock serializes Start, Stop and Remove of one sandbox.
+func (d *driver) lock(id string) func() {
+	d.mu.Lock()
+	l, ok := d.locks[id]
+	if !ok {
+		l = &sync.Mutex{}
+		d.locks[id] = l
+	}
+	d.mu.Unlock()
+	l.Lock()
+	return l.Unlock
+}
+
+func (d *driver) dirs(id string) (data, run string, err error) {
+	if !vmmconf.ValidID(id) {
+		return "", "", fmt.Errorf("bad sandbox ID %q", id)
+	}
+	return d.opts.Paths.SandboxDataDir(id), d.opts.Paths.SandboxRuntimeDir(id), nil
+}
+
+// checkSpec checks the parts of spec that the driver uses, and returns the
+// data and runtime folders.
+func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
+	if spec == nil {
+		return "", "", errors.New("no sandbox spec")
+	}
+	data, run, err = d.dirs(spec.ID)
+	if err != nil {
+		return "", "", err
+	}
+	if spec.DataDir != "" && filepath.Clean(spec.DataDir) != data {
+		return "", "", fmt.Errorf("the data folder must be %s, not %s", data, spec.DataDir)
+	}
+	if spec.RuntimeDir != "" && filepath.Clean(spec.RuntimeDir) != run {
+		return "", "", fmt.Errorf("the runtime folder must be %s, not %s", run, spec.RuntimeDir)
+	}
+	if !validName(spec.Name) {
+		return "", "", fmt.Errorf("bad sandbox name %q", spec.Name)
+	}
+	for i, m := range spec.Mounts {
+		if !filepath.IsAbs(m.Source) || !filepath.IsAbs(m.Destination) || filepath.Clean(m.Destination) != m.Destination || m.Destination == "/" {
+			return "", "", fmt.Errorf("mount %d (%s to %s) needs absolute paths, and the destination cannot be /", i, m.Source, m.Destination)
+		}
+	}
+	for i, s := range spec.Shadows {
+		if !filepath.IsAbs(s.GuestPath) || filepath.Clean(s.GuestPath) != s.GuestPath || s.GuestPath == "/" {
+			return "", "", fmt.Errorf("shadow folder %d: bad guest path %q", i, s.GuestPath)
+		}
+		if !strings.HasPrefix(filepath.Clean(s.HostDir), data+"/") {
+			return "", "", fmt.Errorf("shadow folder %d: %s is not in the sandbox folder %s", i, s.HostDir, data)
+		}
+	}
+	return data, run, nil
+}
+
+// validName accepts the sandbox names of the manager: 1 to 63 letters,
+// digits, hyphens and periods. The name becomes the guest host name.
+func validName(n string) bool {
+	if n == "" || len(n) > 63 {
+		return false
+	}
+	for _, c := range n {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *driver) Prepare(ctx context.Context, spec *backend.Spec) error {
+	data, _, err := d.checkSpec(spec)
+	if err != nil {
+		return err
+	}
+	return prepareData(data, spec)
+}
+
+// prepareData makes the data folders of a sandbox. The helper sets the
+// owners when it starts.
+func prepareData(data string, spec *backend.Spec) error {
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(data, 0o700); err != nil {
+		return err
+	}
+	dirs := []string{vmmconf.UpperDir, vmmconf.WorkDir, vmmconf.GuestFilesDir}
+	if spec.Docker {
+		dirs = append(dirs, vmmconf.DockerDir)
+	}
+	for _, d := range dirs {
+		if err := os.Mkdir(filepath.Join(data, d), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	for _, s := range spec.Shadows {
+		if err := os.MkdirAll(s.HostDir, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeGuestFiles writes the guest-files folder: the guest config, the CA
+// certificate, resolv.conf, hosts and the mount point of sandpit-init.
+func writeGuestFiles(dir string, spec *backend.Spec) error {
+	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
+		return err
+	}
+	g := spec.Guest
+	if g.SandboxID == "" {
+		g.SandboxID = spec.ID
+	}
+	if g.Name == "" {
+		g.Name = spec.Name
+	}
+	if g.Hostname == "" {
+		g.Hostname = spec.Name
+	}
+	if g.Docker != spec.Docker {
+		g.Docker = spec.Docker
+	}
+	cfg, err := json.MarshalIndent(g, "", "  ")
+	if err != nil {
+		return err
+	}
+	files := []struct {
+		name string
+		data []byte
+	}{
+		{vmmconf.GuestConfigFile, append(cfg, '\n')},
+		{vmmconf.CACertFile, spec.CACertPEM},
+		{vmmconf.ResolvConfFile, []byte("nameserver " + netconf.GatewayIP.String() + "\n")},
+		{vmmconf.HostsFile, []byte(hostsFile(spec.Name, g.Hostname))},
+	}
+	for _, f := range files {
+		if err := vmmconf.WriteFileAtomic(filepath.Join(dir, f.name), f.data, 0o644); err != nil {
+			return err
+		}
+	}
+	// runsc needs a mount point for the sandpit-init file bind mount,
+	// because /.sandpit is read-only in the guest.
+	mp := filepath.Join(dir, vmmconf.InitMountPoint)
+	f, err := os.OpenFile(mp, os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o755)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+func hostsFile(name, hostname string) string {
+	var b strings.Builder
+	b.WriteString("127.0.0.1\tlocalhost\n")
+	b.WriteString("::1\tlocalhost ip6-localhost ip6-loopback\n")
+	b.WriteString(netconf.GatewayIP.String() + "\t" + netconf.GatewayName + "\n")
+	b.WriteString(netconf.HostServicesIP.String() + "\t" + netconf.HostName + "\n")
+	names := name
+	if hostname != "" && hostname != name {
+		names = hostname + " " + name
+	}
+	b.WriteString(netconf.GuestIP.String() + "\t" + names + "\n")
+	return b.String()
+}
+
+// makeShadowMountPoints makes the folder of each shadow folder in the host
+// workspace when it does not exist. Otherwise runsc would make it through
+// the gofer, with a guest owner. The workspace content is untrusted, so
+// os.Root refuses links that lead out of the workspace.
+func makeShadowMountPoints(spec *backend.Spec) error {
+	for _, s := range spec.Shadows {
+		var best *backend.Mount
+		for i := range spec.Mounts {
+			m := &spec.Mounts[i]
+			if strings.HasPrefix(s.GuestPath, m.Destination+"/") && (best == nil || len(m.Destination) > len(best.Destination)) {
+				best = m
+			}
+		}
+		if best == nil {
+			continue // In the root file system: runsc makes it in the overlay.
+		}
+		rel := strings.TrimPrefix(s.GuestPath, best.Destination+"/")
+		if err := mkdirInRoot(best.Source, rel); err != nil {
+			return fmt.Errorf("make the mount point of the shadow folder %s: %w", s.GuestPath, err)
+		}
+	}
+	return nil
+}
+
+func mkdirInRoot(base, rel string) error {
+	fi, err := os.Stat(base)
+	if err != nil {
+		return err
+	}
+	st, _ := fi.Sys().(*syscall.Stat_t)
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	cur := ""
+	for _, part := range strings.Split(rel, "/") {
+		cur = path.Join(cur, part)
+		err := root.Mkdir(cur, 0o755)
+		switch {
+		case err == nil:
+			if os.Geteuid() == 0 && st != nil {
+				// A root daemon gives the folder the owner of the workspace.
+				if err := root.Lchown(cur, int(st.Uid), int(st.Gid)); err != nil {
+					return err
+				}
+			}
+		case errors.Is(err, fs.ErrExist):
+			fi, err := root.Lstat(cur)
+			if err != nil {
+				return err
+			}
+			if !fi.IsDir() {
+				return fmt.Errorf("%s exists and is not a folder", filepath.Join(base, cur))
+			}
+		default:
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
+	data, run, err := d.checkSpec(spec)
+	if err != nil {
+		return err
+	}
+	unlock := d.lock(spec.ID)
+	defer unlock()
+	if st, _ := d.status(spec.ID); st.State == backend.StateRunning {
+		return fmt.Errorf("sandbox %s already runs", spec.ID)
+	}
+	if fi, err := os.Stat(spec.Image.RootfsDir); err != nil || !fi.IsDir() || !filepath.IsAbs(spec.Image.RootfsDir) {
+		return fmt.Errorf("the template root file system %q is not a folder", spec.Image.RootfsDir)
+	}
+	for _, m := range spec.Mounts {
+		if _, err := os.Stat(m.Source); err != nil {
+			return fmt.Errorf("mount source %s: %w", m.Source, err)
+		}
+	}
+	runsc, err := d.findRunsc()
+	if err != nil {
+		return err
+	}
+	vmmPath, err := findBinary("sandpit-vmm", d.opts.VMMPath)
+	if err != nil {
+		return err
+	}
+	initPath, err := findBinary("sandpit-init", d.opts.InitPath)
+	if err != nil {
+		return err
+	}
+	plan, err := userns.NewPlan()
+	if err != nil {
+		return err
+	}
+	settings := d.settings()
+
+	if err := prepareData(data, spec); err != nil {
+		return fmt.Errorf("prepare the sandbox disk: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Join(run, vmmconf.GuestDir), 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(run, 0o700); err != nil {
+		return err
+	}
+	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
+		_ = os.Remove(filepath.Join(run, f))
+	}
+	if err := writeGuestFiles(filepath.Join(data, vmmconf.GuestFilesDir), spec); err != nil {
+		return fmt.Errorf("write the guest files: %w", err)
+	}
+	if err := makeShadowMountPoints(spec); err != nil {
+		return err
+	}
+	hostname := spec.Guest.Hostname
+	if hostname == "" {
+		hostname = spec.Name
+	}
+	cfg := &vmmconf.Config{
+		Version:    vmmconf.Version,
+		SandboxID:  spec.ID,
+		Hostname:   hostname,
+		RuntimeDir: run,
+		DataDir:    data,
+		LowerDir:   filepath.Clean(spec.Image.RootfsDir),
+		InitPath:   initPath,
+		Runsc:      vmmconf.Runsc{Path: runsc, Platform: platform(settings), ExtraFlags: settings.Runsc.ExtraFlags},
+		Plan:       plan,
+		Mounts:     spec.Mounts,
+		Shadows:    spec.Shadows,
+		Docker:     spec.Docker,
+		Resources:  spec.Resources,
+		NoCgroups:  !plan.Rootless && cgroupMode() == "",
+		Env:        spec.Image.Env,
+		AgentUID:   spec.Guest.AgentUID,
+		AgentGID:   spec.Guest.AgentGID,
+	}
+	cfgPath := filepath.Join(run, vmmconf.ConfigFile)
+	if err := cfg.Write(cfgPath); err != nil {
+		return fmt.Errorf("write %s: %w", cfgPath, err)
+	}
+	logPath := filepath.Join(run, vmmconf.LogFile)
+	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	c, err := d.startHelper(vmmPath, cfgPath, plan, logf)
+	logf.Close()
+	if err != nil {
+		return fmt.Errorf("start the helper: %w%s", err, logTail(logPath))
+	}
+	if err := d.waitReady(ctx, spec.ID, c); err != nil {
+		d.kill(c.pid)
+		select {
+		case <-c.done:
+		case <-time.After(killTimeout):
+		}
+		d.cleanupRuntime(run)
+		return fmt.Errorf("start sandbox %s: %w%s", spec.ID, err, logTail(logPath))
+	}
+	return nil
+}
+
+func platform(s config.Settings) string {
+	if s.Runsc.Platform != "" {
+		return s.Runsc.Platform
+	}
+	return "systrap"
+}
+
+// startHelper starts sandpit-vmm gvisor in new namespaces and keeps it as a
+// child, so that the driver reaps it.
+func (d *driver) startHelper(vmmPath, cfgPath string, plan userns.Plan, logf *os.File) (*child, error) {
+	cmd, err := launch(vmmPath, launchOptions{
+		args:   []string{"gvisor", "--config", cfgPath},
+		newNet: true,
+		plan:   plan,
+		stdout: logf,
+		stderr: logf,
+		setsid: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	c := &child{pid: cmd.Process.Pid, done: make(chan struct{})}
+	id := filepath.Base(filepath.Dir(cfgPath))
+	d.mu.Lock()
+	d.children[id] = c
+	d.mu.Unlock()
+	go func() {
+		_ = cmd.Wait()
+		close(c.done)
+		d.mu.Lock()
+		if d.children[id] == c {
+			delete(d.children, id)
+		}
+		d.mu.Unlock()
+	}()
+	return c, nil
+}
+
+// waitReady waits until the helper socket answers Hello and the guest
+// agent answers OpHello.
+func (d *driver) waitReady(ctx context.Context, id string, c *child) error {
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	helperOK := false
+	var lastErr error
+	tick := time.NewTicker(readyPollInterval)
+	defer tick.Stop()
+	for {
+		if !helperOK {
+			if lastErr = d.pingHelper(ctx, id); lastErr == nil {
+				helperOK = true
+			}
+		}
+		if helperOK {
+			if lastErr = d.pingGuest(ctx, id); lastErr == nil {
+				return nil
+			}
+		}
+		select {
+		case <-c.done:
+			return errors.New("the helper stopped")
+		case <-ctx.Done():
+			what := "the helper"
+			if helperOK {
+				what = "the guest agent"
+			}
+			if lastErr != nil {
+				return fmt.Errorf("%s did not answer in time (%v)", what, lastErr)
+			}
+			return fmt.Errorf("%s did not answer in time", what)
+		case <-tick.C:
+		}
+	}
+}
+
+func (d *driver) pingHelper(ctx context.Context, id string) error {
+	conn, err := d.DialHelper(ctx, id)
+	if err != nil {
+		return err
+	}
+	sess, hello, err := helperproto.Client(conn)
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	sess.Close()
+	if hello.SandboxID != id {
+		return fmt.Errorf("the helper is for sandbox %q", hello.SandboxID)
+	}
+	return nil
+}
+
+func (d *driver) pingGuest(ctx context.Context, id string) error {
+	conn, err := d.DialGuest(ctx, id)
+	if err != nil {
+		return err
+	}
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	c, _, err := guestproto.NewClient(conn)
+	if err != nil {
+		return err
+	}
+	return c.Close()
+}
+
+// logTail returns the end of the helper log for an error message.
+func logTail(p string) string {
+	f, err := os.Open(p)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	off := max(fi.Size()-int64(logTailBytes), 0)
+	buf := make([]byte, fi.Size()-off)
+	n, _ := f.ReadAt(buf, off)
+	s := strings.TrimSpace(string(buf[:n]))
+	if off > 0 {
+		if i := strings.IndexByte(s, '\n'); i >= 0 {
+			s = s[i+1:]
+		}
+	}
+	if s == "" {
+		return ""
+	}
+	return "\nthe end of " + p + ":\n" + s
+}
+
+func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) error {
+	_, run, err := d.dirs(id)
+	if err != nil {
+		return err
+	}
+	unlock := d.lock(id)
+	defer unlock()
+	st, err := d.status(id)
+	if err != nil {
+		return err
+	}
+	if st.State != backend.StateRunning {
+		d.cleanupRuntime(run)
+		return nil
+	}
+	if timeout <= 0 {
+		timeout = defaultStopTimeout
+	}
+	pid := st.HelperPID
+
+	// 1. Ask the guest agent to stop.
+	if err := d.shutdownGuest(ctx, id, timeout); err == nil {
+		if d.waitExit(ctx, id, pid, timeout) {
+			d.cleanupRuntime(run)
+			return nil
+		}
+	}
+	// 2. Ask the helper: SIGTERM to the guest init, then a kill of runsc.
+	// The helper goes on with the stop when the session breaks, so the
+	// wait for the exit decides, not the answer.
+	// When the helper socket does not answer, the kill comes at once.
+	extra := helperStopExtra
+	if err := d.shutdownHelper(ctx, id, extra); !errors.Is(err, backend.ErrNotRunning) {
+		if d.waitExit(ctx, id, pid, extra+5*time.Second) {
+			d.cleanupRuntime(run)
+			return nil
+		}
+	}
+	// 3. Kill the helper and all processes of its session.
+	d.kill(pid)
+	if !d.waitExit(context.WithoutCancel(ctx), id, pid, killTimeout) {
+		return fmt.Errorf("the helper of sandbox %s (process %d) did not stop", id, pid)
+	}
+	d.cleanupRuntime(run)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (d *driver) shutdownGuest(ctx context.Context, id string, timeout time.Duration) error {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := d.DialGuest(cctx, id)
+	if err != nil {
+		return err
+	}
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	c, _, err := guestproto.NewClient(conn)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	_ = conn.SetDeadline(time.Time{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: int(timeout / time.Millisecond)})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		// The guest may stop before it answers; that is a success too.
+		if err != nil && !errors.Is(err, net.ErrClosed) && !strings.Contains(err.Error(), "closed") && !strings.Contains(err.Error(), "EOF") {
+			return err
+		}
+		return nil
+	case <-time.After(timeout):
+		return nil // The wait for the exit decides.
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (d *driver) shutdownHelper(ctx context.Context, id string, timeout time.Duration) error {
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	conn, err := d.DialHelper(cctx, id)
+	if err != nil {
+		return err
+	}
+	sess, _, err := helperproto.Client(conn)
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	defer sess.Close()
+	_, err = sess.Control(helperproto.ControlRequest{Op: helperproto.OpShutdown, TimeoutMS: int(timeout / time.Millisecond)})
+	return err
+}
+
+// waitExit waits until the helper process pid has stopped, up to d.
+func (d *driver) waitExit(ctx context.Context, id string, pid int, timeout time.Duration) bool {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if !d.alive(id, pid) {
+			return true
+		}
+		select {
+		case <-deadline.C:
+			return !d.alive(id, pid)
+		case <-ctx.Done():
+			return !d.alive(id, pid)
+		case <-tick.C:
+		}
+	}
+}
+
+// alive tells if the helper pid of sandbox id still runs.
+func (d *driver) alive(id string, pid int) bool {
+	d.mu.Lock()
+	c := d.children[id]
+	d.mu.Unlock()
+	if c != nil && c.pid == pid {
+		select {
+		case <-c.done:
+			return false
+		default:
+			return true
+		}
+	}
+	_, run, err := d.dirs(id)
+	if err != nil {
+		return false
+	}
+	return isHelper(pid, filepath.Join(run, vmmconf.ConfigFile))
+}
+
+// cleanupRuntime removes the files that a stopped or killed helper leaves.
+// The runsc state folder can keep mount points that the helper could not
+// remove while its mounts existed (runsc makes "null-netns" there).
+func (d *driver) cleanupRuntime(run string) {
+	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
+		_ = os.Remove(filepath.Join(run, f))
+	}
+	state := filepath.Join(run, vmmconf.RunscDir)
+	if entries, err := os.ReadDir(state); err == nil {
+		for _, e := range entries {
+			_ = os.RemoveAll(filepath.Join(state, e.Name()))
+		}
+	}
+}
+
+func (d *driver) Remove(ctx context.Context, id string) error {
+	data, run, err := d.dirs(id)
+	if err != nil {
+		return err
+	}
+	unlock := d.lock(id)
+	defer unlock()
+	if st, _ := d.status(id); st.State == backend.StateRunning {
+		return fmt.Errorf("sandbox %s still runs; stop it first", id)
+	}
+	var existing []string
+	for _, p := range []string{data, run} {
+		if _, err := os.Lstat(p); err == nil {
+			existing = append(existing, p)
+		}
+	}
+	if len(existing) == 0 {
+		return nil
+	}
+	if err := d.removeTrees(ctx, existing); err != nil {
+		return fmt.Errorf("remove sandbox %s: %w", id, err)
+	}
+	return nil
+}
+
+func (d *driver) Status(ctx context.Context, id string) (backend.Status, error) {
+	if _, _, err := d.dirs(id); err != nil {
+		return backend.Status{}, err
+	}
+	return d.status(id)
+}
+
+func (d *driver) status(id string) (backend.Status, error) {
+	_, run, err := d.dirs(id)
+	if err != nil {
+		return backend.Status{}, err
+	}
+	pidPath := filepath.Join(run, vmmconf.PIDFile)
+	pid, mtime, err := readPIDFile(pidPath)
+	if err != nil {
+		return backend.Status{State: backend.StateStopped}, nil
+	}
+	if !d.alive(id, pid) {
+		return backend.Status{State: backend.StateStopped, Message: "the helper is not running"}, nil
+	}
+	st := backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime}
+	if gpid, _, err := readPIDFile(filepath.Join(run, vmmconf.GuestPIDs)); err == nil {
+		st.GuestPID = gpid
+	}
+	return st, nil
+}
+
+func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
+	_, run, err := d.dirs(id)
+	if err != nil {
+		return nil, err
+	}
+	conn, err := dialUnixNoFollow(ctx, filepath.Join(run, vmmconf.SocketFile))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
+	}
+	return conn, nil
+}
+
+func (d *driver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
+	_, run, err := d.dirs(id)
+	if err != nil {
+		return nil, err
+	}
+	// The guest controls this folder (it is /run/sandpit in the guest), so
+	// the dial must not follow a link that the guest made.
+	conn, err := d.dialAgent(ctx, filepath.Join(run, vmmconf.GuestDir, vmmconf.AgentSocket))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
+	}
+	return conn, nil
+}
+
+func (d *driver) DiskUsage(ctx context.Context, id string) (int64, error) {
+	data, _, err := d.dirs(id)
+	if err != nil {
+		return 0, err
+	}
+	return diskUsage(ctx, data)
+}
+
+func (d *driver) UnpackLayers(ctx context.Context, layers []string, dst string) error {
+	if len(layers) == 0 {
+		return errors.New("no layers to unpack")
+	}
+	if !filepath.IsAbs(dst) || filepath.Clean(dst) != dst || dst == "/" {
+		return fmt.Errorf("bad target folder %q", dst)
+	}
+	abs := make([]string, len(layers))
+	for i, l := range layers {
+		a, err := filepath.Abs(l)
+		if err != nil {
+			return err
+		}
+		abs[i] = a
+	}
+	plan, err := userns.NewPlan()
+	if err != nil {
+		return err
+	}
+	return d.unpack(ctx, plan, abs, dst)
+}

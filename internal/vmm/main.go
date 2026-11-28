@@ -1,0 +1,51 @@
+package vmm
+
+import (
+	"fmt"
+	"os"
+)
+
+const usage = `usage: sandpit-vmm <command> [arguments]
+
+The Sandpit daemon starts this program. Do not run it by hand.
+
+Commands:
+  gvisor --config <vmm.json>          run the helper of one gVisor sandbox
+  unpack --dst <dir> --plan <json> -- <layer>...
+                                      unpack image layers with guest owners
+  rm -- <dir>...                      remove sandbox folders
+  probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
+  connect --path <socket>             connect to a Unix socket and send the
+                                      connection on file descriptor 4
+`
+
+func main(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprint(os.Stderr, usage)
+		return 2
+	}
+	switch args[0] {
+	case "gvisor":
+		return runGVisor(args[1:])
+	case "unpack":
+		return runUnpack(args[1:])
+	case "rm":
+		return runRemove(args[1:])
+	case "probe":
+		return runProbe(args[1:])
+	case "connect":
+		return runConnect(args[1:])
+	case "help", "-h", "--help":
+		fmt.Print(usage)
+		return 0
+	default:
+		fmt.Fprintf(os.Stderr, "sandpit-vmm: unknown command %q\n\n%s", args[0], usage)
+		return 2
+	}
+}
+
+// fail prints an error and returns exit code 1.
+func fail(err error) int {
+	fmt.Fprintln(os.Stderr, "sandpit-vmm:", err)
+	return 1
+}
