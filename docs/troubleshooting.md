@@ -206,6 +206,9 @@ or a large first pull can need more time. Start the sandbox again.
    [Settings in the daemon environment](configuration.md#settings-in-the-daemon-environment).
    The sandbox traffic also uses this proxy, or the proxy in
    `network.upstream_proxy` of `settings.yaml`.
+4. The host must resolve each name that a sandbox sends to the proxy.
+   The daemon refuses a name that the host cannot resolve, because it must
+   check the addresses of the name first.
 
 ## A connection is blocked in the sandbox
 

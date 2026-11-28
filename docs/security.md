@@ -121,6 +121,15 @@ backends come in phase 2.
   requests to these hosts. It does not log their headers or bodies.
 - **Approvals that you give.** An approval can add a broad rule. Read the
   scope and the warning of each approval.
+- **DNS rebinding through an upstream proxy.** With an upstream proxy, the
+  daemon resolves each host name on the host first. It refuses the name
+  when an address is private and no IP or CIDR rule allows it. Then it
+  sends the name to the proxy, and the proxy resolves the name again. A
+  DNS answer that changes between the two lookups can send the connection
+  to a private address. The rules of your proxy then apply.
+- **WebSocket messages on intercepted hosts.** The daemon removes secret
+  values from HTTP responses, but not from WebSocket messages after the
+  upgrade.
 
 ## Recommendations
 

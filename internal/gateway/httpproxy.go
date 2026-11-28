@@ -1,0 +1,796 @@
+package gateway
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptrace"
+	"net/http/httputil"
+	"net/netip"
+	"net/textproto"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/policy"
+)
+
+// maxHeaderBytes limits the request head from the guest: the request line
+// and the headers.
+const maxHeaderBytes = 64 << 10
+
+// plainTarget tells how a plain HTTP connection finds the destination of
+// each request.
+type plainTarget struct {
+	pathType audit.PathType
+	// proxy is the forward proxy: CONNECT and absolute URLs only.
+	proxy bool
+	// fixed tells that all requests go to host, ip and port (a CONNECT
+	// tunnel or a host service). Else the host comes from the Host header
+	// of each request, and ip and port are the destination of the guest.
+	fixed bool
+	// tunnel tells that the connection is a CONNECT tunnel: each request
+	// must name the CONNECT host, as in an intercepted connection.
+	tunnel bool
+	host   string
+	ip     netip.Addr
+	// mapIP is the address for the DNS map, when ip is not valid because
+	// the guest connected to a placeholder address.
+	mapIP netip.Addr
+	port  uint16
+}
+
+// httpProxy serves HTTP requests of one guest connection and sends them
+// upstream: plain HTTP, or the requests in an intercepted TLS connection.
+type httpProxy struct {
+	f *flow
+	// pt is set for plain HTTP, ic for an intercepted connection.
+	pt *plainTarget
+	ic *upstream
+	tr *http.Transport
+	// h2c is the transport for HTTP/2 requests with prior knowledge on a
+	// plain connection. It speaks HTTP/2 to the upstream with no TLS.
+	h2c    *http.Transport
+	rp     *httputil.ReverseProxy
+	active activeCount
+}
+
+// reqInfo is the state of one proxied request. The request context
+// carries it to the reverse proxy and the transport.
+type reqInfo struct {
+	u        *upstream
+	scheme   string
+	urlHost  string // "host:port" for the URL and the dial
+	hostHdr  string
+	credHost string
+	tls      bool
+	strip    bool // remove Accept-Encoding, so that scrubbing sees plain bytes
+	method   string
+	path     string
+	// h2c tells that the guest sent the request with HTTP/2 on a plain
+	// connection.
+	h2c bool
+	// proxy is the upstream proxy for a plain HTTP request that goes to
+	// the proxy in absolute form, and proxyAddr is its "host:port".
+	proxy     *url.URL
+	proxyAddr string
+
+	mu       sync.Mutex
+	misuseE  *credentials.Misuse
+	denied   *dialDenied
+	remote   netip.Addr
+	upSent   atomic.Int64
+	upRecv   atomic.Int64
+	upgraded atomic.Bool
+}
+
+func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
+	ri.mu.Lock()
+	if ri.misuseE == nil {
+		ri.misuseE = m
+	}
+	ri.mu.Unlock()
+}
+
+func (ri *reqInfo) getMisuse() *credentials.Misuse {
+	ri.mu.Lock()
+	defer ri.mu.Unlock()
+	return ri.misuseE
+}
+
+type reqInfoKey struct{}
+
+func infoFrom(ctx context.Context) *reqInfo {
+	ri, _ := ctx.Value(reqInfoKey{}).(*reqInfo)
+	return ri
+}
+
+// activeCount counts the handlers that run, so that the connection waits
+// for all of them before it ends.
+type activeCount struct {
+	mu   sync.Mutex
+	cond *sync.Cond
+	n    int
+}
+
+func (a *activeCount) add() {
+	a.mu.Lock()
+	a.n++
+	a.mu.Unlock()
+}
+
+func (a *activeCount) done() {
+	a.mu.Lock()
+	a.n--
+	if a.n == 0 && a.cond != nil {
+		a.cond.Broadcast()
+	}
+	a.mu.Unlock()
+}
+
+func (a *activeCount) wait() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cond == nil {
+		a.cond = sync.NewCond(&a.mu)
+	}
+	for a.n > 0 {
+		a.cond.Wait()
+	}
+}
+
+// Limits of the transport of one guest connection. With the upstream
+// connection limit of the sandbox, they stop one guest connection from
+// holding many upstream connections, for example with a new Host header in
+// each request.
+const (
+	maxIdleConns        = 8
+	maxIdleConnsPerHost = 4
+	maxConnsPerHost     = 16
+	idleConnTimeout     = 60 * time.Second
+	// maxGuestStreams limits the HTTP/2 streams of one guest connection.
+	maxGuestStreams = 64
+)
+
+func newHTTPProxy(f *flow, pt *plainTarget, ic *upstream) *httpProxy {
+	p := &httpProxy{f: f, pt: pt, ic: ic}
+	p.tr = p.transport()
+	p.tr.ForceAttemptHTTP2 = true
+	p.tr.Proxy = p.proxy
+	if pt != nil {
+		p.h2c = p.transport()
+		var protos http.Protocols
+		protos.SetUnencryptedHTTP2(true)
+		p.h2c.Protocols = &protos
+	}
+	p.rp = &httputil.ReverseProxy{
+		Rewrite:      p.rewrite,
+		Transport:    roundTripper{p},
+		ErrorHandler: p.proxyError,
+		ErrorLog:     f.g.errLog(),
+	}
+	return p
+}
+
+func (p *httpProxy) transport() *http.Transport {
+	return &http.Transport{
+		DialContext:           p.dial,
+		TLSClientConfig:       &tls.Config{RootCAs: p.f.g.opts.UpstreamRootCAs, MinVersion: tls.VersionTLS12},
+		MaxIdleConns:          maxIdleConns,
+		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
+		MaxConnsPerHost:       maxConnsPerHost,
+		IdleConnTimeout:       idleConnTimeout,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		// Responses of model APIs can take minutes, so there is no
+		// response header timeout.
+		MaxResponseHeaderBytes: 1 << 20,
+	}
+}
+
+func (p *httpProxy) close() {
+	p.tr.CloseIdleConnections()
+	if p.h2c != nil {
+		p.h2c.CloseIdleConnections()
+	}
+}
+
+// proxy is the Proxy function of the transport. A plain HTTP request for a
+// name goes to the upstream proxy in absolute form (see plainProxy). The
+// gateway sends all other requests itself, through dialUpstream.
+func (p *httpProxy) proxy(req *http.Request) (*url.URL, error) {
+	ri := infoFrom(req.Context())
+	if ri == nil || ri.tls || ri.h2c {
+		return nil, nil
+	}
+	proxy, err := p.f.g.plainProxy(req.Context(), p.f.sb, ri.u)
+	if err != nil || proxy == nil {
+		return nil, err
+	}
+	ri.mu.Lock()
+	ri.proxy, ri.proxyAddr = proxy, proxyAddr(proxy)
+	ri.mu.Unlock()
+	return proxy, nil
+}
+
+// dial is the dial function of the transport. The request context names
+// the upstream that the decision allowed, or the upstream proxy that the
+// Proxy function chose.
+func (p *httpProxy) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	ri := infoFrom(ctx)
+	if ri == nil {
+		return nil, &dialDenied{ruleID: policy.RuleInvalidRequest, reason: "The gateway has no decision for this destination."}
+	}
+	ri.mu.Lock()
+	viaProxy := ri.proxy != nil && addr == ri.proxyAddr
+	ri.mu.Unlock()
+	if viaProxy {
+		return p.f.g.dialProxyServer(ctx, p.f.sb, addr)
+	}
+	if ri.urlHost != addr {
+		return nil, &dialDenied{ruleID: policy.RuleInvalidRequest, reason: "The gateway has no decision for this destination."}
+	}
+	u := *ri.u
+	return p.f.g.dialUpstream(ctx, p.f.sb, &u)
+}
+
+func (p *httpProxy) rewrite(pr *httputil.ProxyRequest) {
+	ri := infoFrom(pr.In.Context())
+	pr.Out.URL.Scheme = ri.scheme
+	pr.Out.URL.Host = ri.urlHost
+	pr.Out.Host = ri.hostHdr
+	// The reverse proxy removes the X-Forwarded headers of the guest. The
+	// gateway is transparent, so it keeps them as they are, and adds none.
+	for _, k := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"} {
+		if v, ok := pr.In.Header[k]; ok {
+			pr.Out.Header[k] = v
+		}
+	}
+	if ri.strip {
+		pr.Out.Header.Del("Accept-Encoding")
+	}
+	// A protocol upgrade turns the connection into a stream with no
+	// checks of each request. The gateway allows only WebSocket when HTTP
+	// rules apply, and never h2c: after "Upgrade: h2c", the guest could
+	// send HTTP/2 requests for other hosts. With no Upgrade request, an
+	// upstream 101 answer fails.
+	if up := pr.Out.Header.Get("Upgrade"); up != "" {
+		ws := strings.EqualFold(strings.TrimSpace(up), "websocket")
+		if !ws && (ri.u.dec.HTTPRules || upgradeHasToken(up, "h2c")) {
+			pr.Out.Header.Del("Upgrade")
+			pr.Out.Header.Del("Connection")
+			p.f.log.Debug("gateway: protocol upgrade removed", "host", ri.u.label())
+		}
+	}
+}
+
+// upgradeHasToken tells if an Upgrade header value names the protocol.
+func upgradeHasToken(v, proto string) bool {
+	for _, t := range strings.Split(v, ",") {
+		t = strings.TrimSpace(t)
+		if i := strings.IndexByte(t, '/'); i >= 0 {
+			t = t[:i]
+		}
+		if strings.EqualFold(t, proto) {
+			return true
+		}
+	}
+	return false
+}
+
+// roundTripper injects credentials, blocks misuse and scrubs responses.
+type roundTripper struct{ p *httpProxy }
+
+func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	p := rt.p
+	ri := infoFrom(req.Context())
+	if ri == nil {
+		return nil, errors.New("gateway: request with no state")
+	}
+	inj, creds := p.f.g.opts.Injector, p.f.sb.Creds
+	if inj != nil && creds != nil {
+		before := req.Header.Clone()
+		m, err := inj.Prepare(req, creds, ri.credHost, ri.tls)
+		if err != nil {
+			return nil, fmt.Errorf("credentials: %w", err)
+		}
+		if m != nil {
+			return nil, m
+		}
+		if names := changedHeaders(before, req.Header); len(names) > 0 {
+			p.f.log.Debug("gateway: credentials written", "host", ri.u.label(), "headers", names)
+		}
+		if req.Body != nil && req.Body != http.NoBody {
+			req.Body = &misuseBody{ReadCloser: req.Body, ri: ri}
+		}
+	}
+	// The trace keeps the address of the connection that the request
+	// uses. A connection to the upstream proxy has no IP address (see
+	// proxyConn). It also scrubs the headers of 1xx answers, which the
+	// reverse proxy copies to the guest before the final answer comes.
+	trace := &httptrace.ClientTrace{GotConn: func(ci httptrace.GotConnInfo) {
+		if ip, ok := remoteIP(ci.Conn); ok && !ri.u.isHostService() {
+			ri.mu.Lock()
+			ri.remote = ip
+			ri.mu.Unlock()
+		}
+	}}
+	if inj != nil && creds != nil {
+		trace.Got1xxResponse = func(code int, h textproto.MIMEHeader) error {
+			inj.ScrubResponse(&http.Response{StatusCode: code, Header: http.Header(h)}, creds)
+			return nil
+		}
+	}
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), trace))
+	tr := p.tr
+	if ri.h2c {
+		tr = p.h2c
+	}
+	resp, err := tr.RoundTrip(req)
+	if err != nil {
+		if m := ri.getMisuse(); m != nil {
+			return nil, m
+		}
+		return nil, err
+	}
+	if inj != nil && creds != nil {
+		inj.ScrubResponse(resp, creds)
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
+			// The reverse proxy writes the 101 answer to the hijacked
+			// connection, not through the response writer.
+			ri.upgraded.Store(true)
+			resp.Body = &countRWC{ReadWriteCloser: rwc, ri: ri}
+		}
+	}
+	return resp, nil
+}
+
+// changedHeaders returns the names of the headers that differ. The values
+// are never logged.
+func changedHeaders(a, b http.Header) []string {
+	var names []string
+	for k, v := range b {
+		if !slices.Equal(a[k], v) {
+			names = append(names, k)
+		}
+	}
+	for k := range a {
+		if _, ok := b[k]; !ok {
+			names = append(names, k)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+// misuseBody keeps the misuse that the credential check finds in a
+// request body.
+type misuseBody struct {
+	io.ReadCloser
+	ri *reqInfo
+}
+
+func (b *misuseBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		var m *credentials.Misuse
+		if errors.As(err, &m) {
+			b.ri.setMisuse(m)
+		}
+	}
+	return n, err
+}
+
+// countRWC counts the bytes of an upgraded connection (WebSocket).
+type countRWC struct {
+	io.ReadWriteCloser
+	ri *reqInfo
+}
+
+func (c *countRWC) Read(p []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Read(p)
+	c.ri.upRecv.Add(int64(n))
+	return n, err
+}
+
+func (c *countRWC) Write(p []byte) (int, error) {
+	n, err := c.ReadWriteCloser.Write(p)
+	c.ri.upSent.Add(int64(n))
+	return n, err
+}
+
+// proxyError answers a request that the gateway could not send.
+func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error) {
+	ri := infoFrom(r.Context())
+	var m *credentials.Misuse
+	if errors.As(err, &m) || ri != nil && ri.getMisuse() != nil {
+		if m == nil {
+			m = ri.getMisuse()
+		}
+		if ri != nil {
+			ri.setMisuse(m)
+		}
+		writeBlocked(w, hostLabel(ri), ruleCredentialMisuse, m.Error(), true)
+		return
+	}
+	if dd := asDialDenied(err); dd != nil {
+		if ri != nil {
+			ri.mu.Lock()
+			ri.denied = dd
+			ri.mu.Unlock()
+		}
+		writeBlocked(w, hostLabel(ri), dd.ruleID, dd.reason, false)
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		// The guest went away.
+		w.WriteHeader(http.StatusBadGateway)
+		return
+	}
+	p.f.log.Debug("gateway: upstream request failed", "host", hostLabel(ri), "err", err)
+	msg := "Sandpit gateway: the request to the upstream server failed: " + cleanText(err.Error(), 300) + "\n"
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
+	w.WriteHeader(http.StatusBadGateway)
+	_, _ = io.WriteString(w, msg)
+}
+
+func hostLabel(ri *reqInfo) string {
+	if ri == nil || ri.u == nil {
+		return ""
+	}
+	return ri.u.label()
+}
+
+// countWriter counts the bytes to the guest and keeps the status.
+type countWriter struct {
+	http.ResponseWriter
+	status int
+	n      int64
+}
+
+func (w *countWriter) WriteHeader(code int) {
+	if w.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *countWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	n, err := w.ResponseWriter.Write(b)
+	w.n += int64(n)
+	return n, err
+}
+
+func (w *countWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// countBody counts the bytes of a request body.
+type countBody struct {
+	io.ReadCloser
+	n atomic.Int64
+}
+
+func (b *countBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	b.n.Add(int64(n))
+	return n, err
+}
+
+// requestPath returns the path of a request for the policy, with no query.
+func requestPath(r *http.Request) string {
+	if r.URL == nil {
+		return "/"
+	}
+	if r.URL.Opaque != "" || r.URL.Path == "*" {
+		if r.URL.Path == "*" {
+			return "*"
+		}
+		return r.URL.Opaque
+	}
+	p := r.URL.EscapedPath()
+	if p == "" {
+		p = "/"
+	}
+	return p
+}
+
+// splitHost reads a Host value: "host", "host:port", "[v6]" or
+// "[v6]:port". The host is in lower case with no trailing dot, and an IPv6
+// literal has no brackets. port is 0 when there is none.
+func splitHost(s string) (string, uint16, bool) {
+	if s == "" {
+		return "", 0, true
+	}
+	h, p, err := net.SplitHostPort(s)
+	if err != nil {
+		h, p = s, ""
+		if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
+			h = h[1 : len(h)-1]
+		}
+	}
+	var port uint16
+	if p != "" {
+		n, err := strconv.ParseUint(p, 10, 16)
+		if err != nil || n == 0 {
+			return "", 0, false
+		}
+		port = uint16(n)
+	}
+	if a := literal(h); a.IsValid() {
+		return a.String(), port, true
+	}
+	h = strings.TrimSuffix(strings.ToLower(h), ".")
+	if h == "" || strings.ContainsAny(h, "[]:@/ ") {
+		return "", 0, false
+	}
+	return h, port, true
+}
+
+// target finds the destination of one request. It returns an HTTP status
+// and a message for a request that the gateway refuses at once.
+func (p *httpProxy) target(r *http.Request) (*upstream, int, string) {
+	if p.ic != nil {
+		u := *p.ic
+		host, port, ok := splitHost(r.Host)
+		want := u.host
+		if want == "" {
+			want = addrString(u.ip)
+		}
+		if !ok || host != want || port != 0 && port != u.port {
+			return &u, http.StatusMisdirectedRequest, fmt.Sprintf("Sandpit gateway: this connection is for %s; the request names %s.", want, cleanText(r.Host, 260))
+		}
+		return &u, 0, ""
+	}
+	pt := p.pt
+	u := &upstream{ip: pt.ip, port: pt.port, path: requestPath(r)}
+	switch {
+	case pt.fixed:
+		u.host = pt.host
+		if pt.tunnel && r.Host != "" {
+			host, port, ok := splitHost(r.Host)
+			want := u.label()
+			if !ok || host != want || port != 0 && port != pt.port {
+				return u, http.StatusMisdirectedRequest, fmt.Sprintf("Sandpit gateway: this tunnel is for %s; the request names %s.\n", want, cleanText(r.Host, 260))
+			}
+		}
+	case pt.proxy:
+		if !r.URL.IsAbs() || r.URL.Host == "" {
+			return u, http.StatusBadRequest, "Sandpit gateway: this is an HTTP proxy. Send CONNECT or an absolute URL, or use the proxy settings (HTTP_PROXY and HTTPS_PROXY).\n"
+		}
+		if !strings.EqualFold(r.URL.Scheme, "http") {
+			return u, http.StatusBadRequest, "Sandpit gateway: the proxy accepts absolute URLs only with http. Use CONNECT for https.\n"
+		}
+		host, port, ok := splitHost(r.URL.Host)
+		if !ok || host == "" {
+			return u, http.StatusBadRequest, "Sandpit gateway: the URL has no valid host.\n"
+		}
+		if port == 0 {
+			port = 80
+		}
+		u.host, u.ip, u.port = host, literal(host), port
+		if u.ip.IsValid() {
+			u.host = ""
+		}
+	default:
+		host, _, ok := splitHost(r.Host)
+		if !ok {
+			return u, http.StatusBadRequest, "Sandpit gateway: the Host header is not valid.\n"
+		}
+		u.host = transparentHost(host)
+		if u.host == "" {
+			mapIP := pt.mapIP
+			if !mapIP.IsValid() {
+				mapIP = pt.ip
+			}
+			u.host = p.f.st.dns.lookup(mapIP, time.Now())
+		}
+	}
+	return u, 0, ""
+}
+
+func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	p.active.add()
+	defer p.active.done()
+	f := p.f
+	if p.pt != nil && p.pt.proxy && r.Method == http.MethodConnect {
+		f.handleConnect(w, r)
+		return
+	}
+	start := time.Now()
+	pt := audit.PathIntercepted
+	if p.pt != nil {
+		pt = p.pt.pathType
+	}
+	u, status, msg := p.target(r)
+	path := requestPath(r)
+	rec := f.record(pt, u.label(), u.ip, u.port, policy.Decision{Action: policy.Deny, RuleID: policy.RuleInvalidRequest, Reason: strings.TrimSpace(msg)})
+	rec.Method = cleanText(r.Method, 32)
+	rec.Path = cleanText(path, 2048)
+	if status == 0 && r.Method == http.MethodConnect {
+		status, msg = http.StatusMethodNotAllowed, "Sandpit gateway: CONNECT is not allowed here.\n"
+		rec.Reason = strings.TrimSpace(msg)
+	}
+	if status != 0 {
+		rec.Status = status
+		rec.DurationMS = time.Since(start).Milliseconds()
+		f.audit(rec)
+		w.Header().Set("Connection", "close")
+		http.Error(w, msg, status)
+		return
+	}
+	req := policy.Request{Host: u.host, IP: u.ip, Port: u.port, Method: r.Method, Path: path, Phase: policy.PhaseHTTP}
+	if p.pt != nil && p.pt.proxy {
+		req.IP = netip.Addr{} // The forward proxy has no destination address.
+		if u.host == "" {
+			req.Host = addrString(u.ip)
+		}
+	}
+	d := f.decide(req, pt)
+	rec = f.record(pt, u.label(), u.ip, u.port, d)
+	rec.Method = cleanText(r.Method, 32)
+	rec.Path = cleanText(path, 2048)
+	if d.Action != policy.Allow {
+		writeBlocked(w, u.label(), d.RuleID, d.Reason, false)
+		rec.Status = http.StatusForbidden
+		rec.DurationMS = time.Since(start).Milliseconds()
+		f.audit(rec)
+		return
+	}
+	if p.pt != nil {
+		u.dec = d
+	}
+	ri := &reqInfo{
+		u:       u,
+		scheme:  "http",
+		urlHost: u.hostPort(),
+		hostHdr: r.Host,
+		method:  r.Method,
+		path:    path,
+		h2c:     p.pt != nil && r.ProtoMajor == 2,
+	}
+	if ri.hostHdr == "" {
+		ri.hostHdr = ri.urlHost
+	}
+	ri.credHost = net.JoinHostPort(u.label(), strconv.Itoa(int(u.port)))
+	if p.ic != nil {
+		ri.scheme, ri.tls = "https", true
+		inj := f.g.opts.Injector
+		ri.strip = inj != nil && f.sb.Creds != nil && inj.Bound(f.sb.Creds, ri.credHost)
+	}
+	cw := &countWriter{ResponseWriter: w}
+	var body *countBody
+	if r.Body != nil && r.Body != http.NoBody {
+		body = &countBody{ReadCloser: r.Body}
+		r.Body = body
+	}
+	// The record is written also when the reverse proxy aborts the
+	// handler with a panic.
+	defer func() {
+		ri.mu.Lock()
+		if ri.denied != nil {
+			rec.Decision = string(policy.Deny)
+			rec.RuleID = ri.denied.ruleID
+			rec.Reason = ri.denied.reason
+		}
+		if ri.remote.IsValid() {
+			rec.IP = ri.remote.String()
+		}
+		ri.mu.Unlock()
+		rec.Status = cw.status
+		if rec.Status == 0 && ri.upgraded.Load() {
+			rec.Status = http.StatusSwitchingProtocols
+		}
+		if body != nil {
+			rec.BytesSent = body.n.Load()
+		}
+		rec.BytesSent += ri.upSent.Load()
+		rec.BytesReceived = cw.n + ri.upRecv.Load()
+		rec.DurationMS = time.Since(start).Milliseconds()
+		if m := ri.getMisuse(); m != nil {
+			f.misuse(rec, m)
+			return
+		}
+		f.audit(rec)
+	}()
+	p.rp.ServeHTTP(cw, r.WithContext(context.WithValue(r.Context(), reqInfoKey{}, ri)))
+}
+
+// servePlain serves plain HTTP requests on a guest connection.
+func (f *flow) servePlain(conn net.Conn, pt *plainTarget) {
+	tracked := newTrackedConn(conn)
+	p := newHTTPProxy(f, pt, nil)
+	defer p.close()
+	// HTTP/2 with prior knowledge (h2c) is served too, so that each of its
+	// requests gets a decision.
+	var protos http.Protocols
+	protos.SetHTTP1(true)
+	protos.SetUnencryptedHTTP2(true)
+	f.serveHTTP(tracked, tracked.done, p, protos)
+}
+
+// intercept decrypts TLS from the guest with a leaf of the Sandpit CA, and
+// serves HTTP/1.1 and HTTP/2. Each request gets its own decision.
+func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
+	if f.g.opts.CA == nil {
+		f.denyConn(outer, u.label(), u.ip, u.port, policy.Decision{
+			Action: policy.Deny,
+			RuleID: ruleNoInterception,
+			Reason: "The host needs TLS decryption, but the gateway has no CA.",
+		})
+		return
+	}
+	cfg, err := f.g.opts.CA.ServerConfig(u.label(), true)
+	if err != nil {
+		f.denyConn(outer, u.label(), u.ip, u.port, policy.Decision{
+			Action: policy.Deny,
+			RuleID: ruleNoInterception,
+			Reason: cleanText("The gateway cannot make a certificate for the host: "+err.Error(), 500),
+		})
+		return
+	}
+	cc := &countConn{Conn: guest}
+	tracked := newTrackedConn(cc)
+	tc := tls.Server(tracked, cfg)
+	hctx, cancel := context.WithTimeout(f.ctx, handshakeTimeout)
+	err = tc.HandshakeContext(hctx)
+	cancel()
+	rec := f.record(outer, u.label(), u.ip, u.port, u.dec)
+	if err == nil {
+		if sni := tc.ConnectionState().ServerName; sni != "" && u.host != "" && !strings.EqualFold(strings.TrimSuffix(sni, "."), u.host) {
+			err = errors.New("the server name of the handshake is not the host of the decision")
+		}
+	}
+	if err != nil {
+		_ = tc.Close()
+		rec.Reason = cleanText("The gateway allowed the connection, but the TLS handshake with the guest failed: "+err.Error()+". The guest must trust the Sandpit CA.", 500)
+		rec.DurationMS = time.Since(f.start).Milliseconds()
+		f.audit(rec)
+		f.log.Debug("gateway: TLS handshake with the guest failed", "host", u.label(), "err", err)
+		return
+	}
+	p := newHTTPProxy(f, nil, u)
+	defer p.close()
+	var protos http.Protocols
+	protos.SetHTTP1(true)
+	protos.SetHTTP2(true)
+	f.serveHTTP(tc, tracked.done, p, protos)
+	rec.BytesSent, rec.BytesReceived = cc.read.Load(), cc.written.Load()
+	rec.DurationMS = time.Since(f.start).Milliseconds()
+	f.audit(rec)
+}
+
+// serveHTTP runs an HTTP server on one guest connection until the
+// connection ends, and waits for all handlers.
+func (f *flow) serveHTTP(c net.Conn, done <-chan struct{}, h *httpProxy, protos http.Protocols) {
+	srv := &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: headTimeout,
+		IdleTimeout:       keepAliveIdle,
+		MaxHeaderBytes:    maxHeaderBytes,
+		ErrorLog:          f.g.errLog(),
+		BaseContext:       func(net.Listener) context.Context { return f.ctx },
+	}
+	if protos.HTTP2() || protos.UnencryptedHTTP2() {
+		srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: maxGuestStreams}
+	}
+	srv.Protocols = &protos
+	stop := context.AfterFunc(f.ctx, func() { _ = c.Close() })
+	defer stop()
+	_ = srv.Serve(newOneConnListener(c, done))
+	h.active.wait()
+}

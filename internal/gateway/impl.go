@@ -1,0 +1,371 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"log/slog"
+	"net"
+	"net/netip"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/policy"
+)
+
+// MaxStreams is the largest number of streams that one sandbox can have at
+// a time. The gateway closes extra streams.
+const MaxStreams = 1024
+
+// Rule IDs of the gateway for decisions that the policy engine does not
+// make.
+const (
+	// ruleStreamLimit is the rule ID of a stream that the gateway closes
+	// because the sandbox has MaxStreams streams.
+	ruleStreamLimit = "builtin:stream-limit"
+	// ruleCredentialMisuse is the rule ID of a request that sends a
+	// credential to a host outside its binding.
+	ruleCredentialMisuse = "builtin:credential-misuse"
+	// ruleNoInterception is the rule ID of a connection that needs TLS
+	// interception or HTTP checks that the gateway cannot do.
+	ruleNoInterception = "builtin:interception-required"
+	// ruleDNSApprovals is the rule ID of a DNS answer that the gateway
+	// gives because approvals are on.
+	ruleDNSApprovals = "builtin:dns-approvals"
+)
+
+// streamLimit is MaxStreams. Tests change it.
+var streamLimit int64 = MaxStreams
+
+// upstreamLimit is the largest number of upstream connections that one
+// sandbox can have at a time: spliced streams, connections of the HTTP
+// transports (also idle ones) and connections to the upstream proxy. It
+// stops one sandbox from using all file descriptors of the daemon. Tests
+// change it.
+var upstreamLimit int64 = MaxStreams
+
+// Timeouts. They are variables so that tests can change them.
+var (
+	// sniffTimeout is the time that the client gets to send its first
+	// bytes on the transparent path.
+	sniffTimeout = 3 * time.Second
+	// dialTimeout is the default timeout of an upstream dial.
+	dialTimeout = 15 * time.Second
+	// spliceIdle closes a spliced connection with no data in either
+	// direction for this time.
+	spliceIdle = 30 * time.Minute
+	// headTimeout is the time that the guest gets to send a request head.
+	headTimeout = 30 * time.Second
+	// keepAliveIdle closes a guest HTTP connection with no request for
+	// this time.
+	keepAliveIdle = 2 * time.Minute
+	// handshakeTimeout is the time of a TLS handshake with the guest.
+	handshakeTimeout = 15 * time.Second
+	// dnsTimeout is the time for one DNS query, with the lookup on the host.
+	dnsTimeout = 8 * time.Second
+	// lookupTimeout is the time of a host name lookup on the host.
+	lookupTimeout = 5 * time.Second
+	// drainTimeout is the time that the gateway reads a closed stream until
+	// the helper closes its side.
+	drainTimeout = 2 * time.Second
+	// processLookupTimeout limits Sandbox.ProcessLookup.
+	processLookupTimeout = 2 * time.Second
+)
+
+type gw struct {
+	opts    Options
+	log     *slog.Logger
+	httpLog *log.Logger
+	res     Resolver
+	dialFn  func(ctx context.Context, network, addr string) (net.Conn, error)
+	hostFn  func(ctx context.Context, port uint16) (net.Conn, error)
+	mu      sync.Mutex
+	sandbox map[string]*sbState
+}
+
+// sbState is the state of one sandbox.
+type sbState struct {
+	dns     dnsMap
+	streams atomic.Int64
+	// upstreams counts the open upstream connections.
+	upstreams atomic.Int64
+	// limiter limits the rate of the audit records of the sandbox.
+	limiter auditLimiter
+
+	dropMu    sync.Mutex
+	lastDrop  time.Time
+	dropped   int
+	dropHdr   helperproto.StreamHeader
+	dropTimer *time.Timer
+}
+
+func newGateway(opts Options) (*Gateway, error) {
+	if opts.Policy == nil {
+		return nil, errors.New("gateway: the options have no policy engine")
+	}
+	g := &gw{opts: opts, sandbox: map[string]*sbState{}}
+	g.log = opts.Logger
+	if g.log == nil {
+		g.log = slog.New(slog.DiscardHandler)
+	}
+	g.httpLog = slog.NewLogLogger(g.log.Handler(), slog.LevelDebug)
+	g.res = opts.Resolver
+	if g.res == nil {
+		g.res = net.DefaultResolver
+	}
+	g.dialFn = opts.Dial
+	if g.dialFn == nil {
+		d := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
+		g.dialFn = d.DialContext
+	}
+	g.hostFn = opts.HostServiceDial
+	if g.hostFn == nil {
+		g.hostFn = func(ctx context.Context, port uint16) (net.Conn, error) {
+			d := &net.Dialer{Timeout: dialTimeout}
+			return d.DialContext(ctx, "tcp", netip.AddrPortFrom(netip.AddrFrom4([4]byte{127, 0, 0, 1}), port).String())
+		}
+	}
+	return &Gateway{impl: g}, nil
+}
+
+// state returns the state of a sandbox, and makes it if necessary.
+func (g *gw) state(id string) *sbState {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	st := g.sandbox[id]
+	if st == nil {
+		st = &sbState{}
+		g.sandbox[id] = st
+	}
+	return st
+}
+
+func (g *gw) forget(id string) {
+	g.mu.Lock()
+	delete(g.sandbox, id)
+	g.mu.Unlock()
+}
+
+// streamSet holds the open streams of one session.
+type streamSet struct {
+	mu sync.Mutex
+	m  map[net.Conn]struct{}
+}
+
+func (s *streamSet) add(c net.Conn) {
+	s.mu.Lock()
+	s.m[c] = struct{}{}
+	s.mu.Unlock()
+}
+
+func (s *streamSet) remove(c net.Conn) {
+	s.mu.Lock()
+	delete(s.m, c)
+	s.mu.Unlock()
+}
+
+func (s *streamSet) closeAll() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	for c := range s.m {
+		_ = c.SetDeadline(now)
+		_ = c.Close()
+	}
+}
+
+func (g *gw) serve(ctx context.Context, sb *Sandbox, sess *helperproto.Session) error {
+	if sb == nil || sess == nil {
+		return errors.New("gateway: Serve needs a sandbox and a session")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	st := g.state(sb.ID)
+
+	// Accept blocks until the session ends, so the end of ctx closes the
+	// session.
+	stop := context.AfterFunc(ctx, func() { _ = sess.Close() })
+	defer stop()
+
+	open := &streamSet{m: map[net.Conn]struct{}{}}
+	var wg sync.WaitGroup
+	for {
+		h, conn, err := sess.Accept()
+		if err != nil {
+			break
+		}
+		if st.streams.Add(1) > streamLimit {
+			st.streams.Add(-1)
+			g.dropStream(sb, st, h)
+			_ = conn.Close()
+			continue
+		}
+		open.add(conn)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer st.streams.Add(-1)
+			defer open.remove(conn)
+			g.handleStream(ctx, sb, h, conn)
+		}()
+	}
+	err := ctx.Err()
+	cancel()
+	open.closeAll()
+	wg.Wait()
+	g.flushDrops(sb, st)
+	return err
+}
+
+// dropStream writes the audit record of a stream over the limit. It writes
+// at most one record each second, with the number of dropped streams, so
+// that a flood of connections does not flood the log. A timer writes the
+// count of the streams that the gateway closed after the last record.
+func (g *gw) dropStream(sb *Sandbox, st *sbState, h helperproto.StreamHeader) {
+	st.dropMu.Lock()
+	st.dropped++
+	st.dropHdr = h
+	now := time.Now()
+	if wait := time.Second - now.Sub(st.lastDrop); wait > 0 {
+		if st.dropTimer == nil {
+			st.dropTimer = time.AfterFunc(wait, func() { g.flushDrops(sb, st) })
+		}
+		st.dropMu.Unlock()
+		return
+	}
+	n := st.dropped
+	st.dropped = 0
+	st.lastDrop = now
+	st.dropMu.Unlock()
+	g.writeDrop(sb, h, n)
+}
+
+// flushDrops writes the record of the streams that the gateway closed and
+// that no record counts yet.
+func (g *gw) flushDrops(sb *Sandbox, st *sbState) {
+	st.dropMu.Lock()
+	if st.dropTimer != nil {
+		st.dropTimer.Stop()
+		st.dropTimer = nil
+	}
+	n, h := st.dropped, st.dropHdr
+	st.dropped = 0
+	if n > 0 {
+		st.lastDrop = time.Now()
+	}
+	st.dropMu.Unlock()
+	if n > 0 {
+		g.writeDrop(sb, h, n)
+	}
+}
+
+func (g *gw) writeDrop(sb *Sandbox, h helperproto.StreamHeader, n int) {
+	pt := audit.PathTCP
+	if h.Type == helperproto.TypeDNS {
+		pt = audit.PathDNS
+	}
+	g.audit(audit.Record{
+		Sandbox:  sb.Name,
+		IP:       addrString(h.Dst.Addr()),
+		Port:     h.Dst.Port(),
+		PathType: pt,
+		Decision: string(policy.Deny),
+		RuleID:   ruleStreamLimit,
+		Reason:   fmt.Sprintf("The sandbox has %d open connections, the limit. The gateway closed %d new connections.", streamLimit, n),
+	})
+	g.log.Warn("gateway: stream limit reached", "sandbox", sb.Name, "dropped", n)
+}
+
+func (g *gw) handleStream(ctx context.Context, sb *Sandbox, h helperproto.StreamHeader, conn net.Conn) {
+	if conn == nil {
+		return
+	}
+	defer finish(conn)
+	defer func() {
+		if r := recover(); r != nil {
+			name := ""
+			if sb != nil {
+				name = sb.Name
+			}
+			g.log.Error("gateway: panic in a stream handler", "sandbox", name, "type", h.Type, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+		}
+	}()
+	if sb == nil {
+		return
+	}
+	st := g.state(sb.ID)
+	switch h.Type {
+	case helperproto.TypeDNS:
+		g.handleDNS(ctx, sb, st, h, conn)
+	case helperproto.TypeTCP:
+		f := newFlow(ctx, g, sb, st, h)
+		f.handleTCP(&guestConn{Conn: conn})
+	default:
+		g.log.Debug("gateway: stream of unknown type", "sandbox", sb.Name, "type", h.Type)
+	}
+}
+
+// handleTCP routes a guest TCP connection by its destination.
+func (f *flow) handleTCP(conn net.Conn) {
+	dst := f.hdr.Dst
+	ip := dst.Addr().WithZone("").Unmap()
+	switch {
+	case !dst.IsValid() || !ip.Is4() || dst.Port() == 0:
+		f.denyConn(audit.PathTCP, "", ip, dst.Port(), policy.Decision{
+			Action: policy.Deny,
+			RuleID: policy.RuleInvalidRequest,
+			Reason: "The connection has no valid IPv4 destination.",
+		})
+	case ip == netconf.GatewayIP && dst.Port() == netconf.ProxyPort:
+		f.serveForward(conn)
+	case ip == netconf.HostServicesIP:
+		f.serveHostService(conn, dst.Port())
+	case netconf.GuestPrefix.Contains(ip):
+		f.denyConn(audit.PathTCP, "", ip, dst.Port(), policy.Decision{
+			Action: policy.Deny,
+			RuleID: policy.RuleGateway,
+			Reason: fmt.Sprintf("%s is an address of the sandbox network. It cannot be a destination.", netip.AddrPortFrom(ip, dst.Port())),
+		})
+	default:
+		f.serveTransparent(conn, ip, dst.Port())
+	}
+}
+
+// finish closes a guest stream. A yamux close only ends the write side, so
+// it then reads until the helper closes its side, for a short time.
+func finish(conn net.Conn) {
+	_ = conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(drainTimeout))
+	buf := make([]byte, 4096)
+	for {
+		if _, err := conn.Read(buf); err != nil {
+			return
+		}
+	}
+}
+
+// errLog is the logger of the HTTP servers and proxies. Their messages go
+// to the debug level.
+func (g *gw) errLog() *log.Logger { return g.httpLog }
+
+// audit writes a record if the gateway has an audit log. The audit log
+// also sends the network.decision event.
+func (g *gw) audit(r audit.Record) {
+	if g.opts.Audit == nil {
+		return
+	}
+	g.opts.Audit.Write(r)
+}
+
+func addrString(a netip.Addr) string {
+	if !a.IsValid() {
+		return ""
+	}
+	return a.WithZone("").Unmap().String()
+}

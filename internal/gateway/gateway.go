@@ -10,7 +10,9 @@
 //     it reads the CONNECT line or the absolute URL and Host header (path
 //     type "forward"). On the transparent path it reads the TLS SNI or the
 //     HTTP Host header ("transparent"). If it finds neither, it uses the DNS
-//     map of the sandbox ("tcp").
+//     map of the sandbox ("tcp"). When the first bytes are TLS or HTTP, the
+//     stream never goes out as raw TCP: a ClientHello that is not complete
+//     in time is denied, and an HTTP stream is served as HTTP.
 //  2. Asks the policy engine for a decision. For "ask" it holds the
 //     connection and asks the approvals manager.
 //  3. For an allowed stream, it dials the upstream through the host network,
@@ -18,7 +20,11 @@
 //     known, it resolves the name on the host and dials one of the results,
 //     never the address that the guest chose, and it checks each address
 //     against the private address block (this stops DNS rebinding). With
-//     only an IP address, it dials that address.
+//     only an IP address, it dials that address. With an upstream proxy,
+//     the gateway also resolves and checks the name first, and refuses a
+//     name that does not resolve on the host. It sends CONNECT with the
+//     checked address for TLS and raw TCP, and sends plain HTTP requests in
+//     absolute form.
 //  4. Decrypts TLS only for hosts that have a credential binding or an HTTP
 //     rule ("intercepted"). It then serves HTTP/1.1 and HTTP/2 to the guest,
 //     checks HTTP rules for each request, injects credentials, blocks
@@ -28,15 +34,36 @@
 //
 // DNS: the gateway answers all queries. In balanced and deny-all mode, it
 // resolves only names that an allow rule can match (policy.DNSAllowed), and
-// answers NXDOMAIN for other names. It returns only A records, because the
-// guest has no IPv6 route; an AAAA query gets an empty answer. It records each
-// answer in the DNS map of the sandbox. gateway.sandpit.internal and
-// host.sandpit.internal resolve to netconf.GatewayIP and
-// netconf.HostServicesIP.
+// answers NXDOMAIN for other names. When approvals are on, a name that no
+// allow rule can match gets a placeholder address in 198.18.0.0/15, and the
+// gateway does not send the name to the DNS servers of the host. A
+// connection to a placeholder address uses the name, and the gateway
+// resolves the name only when the connection is allowed. localhost names get
+// NXDOMAIN with policy.RulePrivateAddress. The gateway returns only A
+// records, because the guest has no IPv6 route; an AAAA query for an allowed
+// name gets an empty answer. It records each answer in the DNS map of the
+// sandbox. gateway.sandpit.internal and host.sandpit.internal resolve to
+// netconf.GatewayIP and netconf.HostServicesIP.
 //
 // Host services: a connection to netconf.HostServicesIP:PORT goes to
 // localhost:PORT on the host only when a rule allows
 // host.sandpit.internal:PORT.
+//
+// UDP and ICMP: UDP other than DNS and all ICMP never reach the gateway.
+// The helper drops them and counts them. QUIC clients then use TCP.
+//
+// The sandbox network: a TCP connection to netconf.GatewayIP on a port
+// other than netconf.ProxyPort, or to another address of
+// netconf.GuestPrefix, is denied with the rule ID policy.RuleGateway.
+//
+// Limits: each sandbox can have at most MaxStreams streams and MaxStreams
+// upstream connections at a time. The gateway closes extra streams and
+// refuses extra upstream connections, and writes audit records for them.
+// It limits the rate of the DNS records and of the records of denied
+// connections and requests of each sandbox, and writes a summary record
+// that counts the records that it did not write. All data from the guest is
+// untrusted: the gateway limits the size of request heads, sets read
+// deadlines and never logs a header value or a secret.
 package gateway
 
 import (

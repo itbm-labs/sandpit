@@ -1,0 +1,391 @@
+package gateway
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm/sandpit/internal/gateway/sniff"
+	"github.com/itbm/sandpit/internal/policy"
+)
+
+// serveTransparent handles a connection that the guest made with no proxy
+// settings. It finds the host name in the first bytes: the TLS SNI, the
+// HTTP Host header, or else the DNS map of the sandbox. Data that a TLS or
+// HTTP server can read never takes the raw path, because the gateway would
+// then not check the SNI or the Host header.
+//
+// A placeholder address (see dnsMap.placeholder) is not a destination: the
+// gateway decides on the name and resolves the name for the dial.
+func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
+	br := bufio.NewReaderSize(conn, sniff.MaxPeek)
+	res := sniff.Sniff(br, conn.SetReadDeadline, sniffTimeout)
+	guest := newPeekedConn(conn, br, conn)
+	name, placeholder := f.st.dns.entry(ip, time.Now())
+	dst := ip
+	if placeholder {
+		dst = netip.Addr{}
+	}
+	switch {
+	case res.Protocol == sniff.HTTP:
+		f.servePlain(guest, &plainTarget{pathType: audit.PathTransparent, ip: dst, mapIP: ip, port: port})
+	case res.Protocol == sniff.TLS && res.Partial:
+		f.denyConn(audit.PathTransparent, name, dst, port, incompleteHello())
+	case res.Protocol == sniff.TLS:
+		host := transparentHost(res.Host)
+		if host == "" {
+			host = name
+		}
+		u := &upstream{host: host, ip: dst, port: port, tls: true}
+		u.dec = f.decide(policy.Request{Host: host, IP: dst, Port: port}, audit.PathTransparent)
+		if u.dec.Action != policy.Allow {
+			// No page can be shown without decryption: close.
+			f.denyConn(audit.PathTransparent, host, dst, port, u.dec)
+			return
+		}
+		if f.needsIntercept(host, port, u.dec) {
+			f.intercept(guest, u, audit.PathTransparent)
+			return
+		}
+		f.spliceUpstream(guest, u, audit.PathTransparent)
+	default:
+		u := &upstream{host: name, ip: dst, port: port, tls: true}
+		u.dec = f.decide(policy.Request{Host: name, IP: dst, Port: port}, audit.PathTCP)
+		if u.dec.Action == policy.Allow && u.dec.HTTPRules {
+			u.dec = noInterception(u.label(), port)
+		}
+		if u.dec.Action != policy.Allow {
+			f.denyConn(audit.PathTCP, name, dst, port, u.dec)
+			return
+		}
+		f.spliceUpstream(guardSilent(guest, br), u, audit.PathTCP)
+	}
+}
+
+// errLateProtocol stops a raw stream whose guest sent TLS or HTTP after the
+// sniff time.
+var errLateProtocol = errors.New("the guest sent TLS or HTTP after the sniff time")
+
+// lateGuard is the guest side of a raw stream when the guest sent nothing
+// in the sniff time. The server can speak first (as in SMTP or MySQL), so
+// the stream goes raw. But a guest can also wait, and then send TLS or HTTP
+// that the gateway did not check. When the guest sends its first bytes
+// before the server sent anything, the guard reads them as Sniff does, and
+// stops the stream for TLS or HTTP. A server that speaks first is not a
+// TLS or HTTP server, so its clients are not stopped.
+type lateGuard struct {
+	net.Conn // the guest
+	br       *bufio.Reader
+	// upData tells if the upstream sent data. splice sets it.
+	upData  func() bool
+	checked bool
+	blocked atomic.Bool
+}
+
+// guardSilent returns the guest for the raw path: a lateGuard when the
+// guest sent nothing in the sniff time. br is the reader of the sniff.
+func guardSilent(guest net.Conn, br *bufio.Reader) net.Conn {
+	if br.Buffered() > 0 {
+		return guest
+	}
+	return &lateGuard{Conn: guest, br: br}
+}
+
+func (g *lateGuard) Read(p []byte) (int, error) {
+	if !g.checked {
+		if _, err := g.br.Peek(1); err != nil {
+			return 0, err
+		}
+		g.checked = true
+		if g.upData == nil || !g.upData() {
+			if res := sniff.Sniff(g.br, g.Conn.SetReadDeadline, sniffTimeout); res.Protocol != sniff.Unknown {
+				g.blocked.Store(true)
+				return 0, errLateProtocol
+			}
+		}
+	}
+	return g.Conn.Read(p)
+}
+
+func (g *lateGuard) CloseWrite() error { return closeWrite(g.Conn) }
+
+// incompleteHello is the decision for a connection that starts as TLS, but
+// with no complete and valid ClientHello. The gateway cannot check the
+// server name, and the server can still read the data, so it denies the
+// connection.
+func incompleteHello() policy.Decision {
+	return policy.Decision{
+		Action: policy.Deny,
+		RuleID: policy.RuleInvalidRequest,
+		Reason: fmt.Sprintf("The connection starts as TLS, but the gateway did not get a complete and valid ClientHello in %s and %d KiB, so it cannot check the server name.", sniffTimeout, sniff.MaxPeek>>10),
+	}
+}
+
+// transparentHost returns the host name from an SNI or a Host header on
+// the transparent path. An IP literal is not a name: the gateway then
+// uses the destination address.
+func transparentHost(h string) string {
+	if literal(h).IsValid() {
+		return ""
+	}
+	return h
+}
+
+// noInterception is the decision for a connection to a host with HTTP
+// rules that does not carry TLS or HTTP. The gateway cannot check the
+// rules, so it denies the connection.
+func noInterception(host string, port uint16) policy.Decision {
+	return policy.Decision{
+		Action: policy.Deny,
+		RuleID: ruleNoInterception,
+		Reason: fmt.Sprintf("HTTP rules apply to %s:%d, but the connection does not carry TLS or HTTP, so the gateway cannot check them.", host, port),
+	}
+}
+
+// spliceUpstream dials the upstream and copies bytes both ways. It writes
+// one audit record at the end, with the bytes and the duration.
+func (f *flow) spliceUpstream(guest net.Conn, u *upstream, pt audit.PathType) {
+	up, err := f.g.dialUpstream(f.ctx, f.sb, u)
+	if err != nil {
+		f.dialFailed(pt, u, err)
+		return
+	}
+	f.splice(guest, up, u, pt)
+}
+
+// dialFailed writes the audit record of a failed dial.
+func (f *flow) dialFailed(pt audit.PathType, u *upstream, err error) {
+	if dd := asDialDenied(err); dd != nil {
+		f.denyConn(pt, u.label(), u.ip, u.port, policy.Decision{Action: policy.Deny, RuleID: dd.ruleID, Reason: dd.reason})
+		return
+	}
+	r := f.record(pt, u.label(), u.ip, u.port, u.dec)
+	r.Reason = cleanText("The gateway allowed the connection, but the upstream dial failed: "+err.Error(), 500)
+	r.DurationMS = time.Since(f.start).Milliseconds()
+	f.audit(r)
+	f.log.Debug("gateway: upstream dial failed", "host", r.Host, "port", u.port, "err", err)
+}
+
+// splice copies bytes between the guest and a dialled upstream, and writes
+// the audit record.
+func (f *flow) splice(guest, up net.Conn, u *upstream, pt audit.PathType) {
+	r := f.record(pt, u.label(), u.ip, u.port, u.dec)
+	if ip, ok := remoteIP(up); ok && !u.isHostService() {
+		r.IP = addrString(ip)
+	}
+	lg, _ := guest.(*lateGuard)
+	if lg != nil {
+		cc := &countConn{Conn: up}
+		lg.upData = func() bool { return cc.read.Load() > 0 }
+		up = cc
+	}
+	sent, received := splice(f.ctx, guest, up, spliceIdle)
+	r.BytesSent, r.BytesReceived = sent, received
+	r.DurationMS = time.Since(f.start).Milliseconds()
+	if lg != nil && lg.blocked.Load() {
+		r.Decision = string(policy.Deny)
+		r.RuleID = policy.RuleInvalidRequest
+		r.Reason = fmt.Sprintf("The guest sent nothing for %s, then TLS or HTTP. The gateway checks the server name and the Host header only at the start of a connection, so it closed the connection.", sniffTimeout)
+	}
+	f.audit(r)
+}
+
+// serveHostService handles a connection to host.sandpit.internal. Only a
+// rule for the port opens it.
+func (f *flow) serveHostService(conn net.Conn, port uint16) {
+	ip := netconf.HostServicesIP
+	u := &upstream{host: netconf.HostName, ip: ip, port: port, tls: true}
+	u.dec = f.decide(policy.Request{Host: netconf.HostName, IP: ip, Port: port}, audit.PathTCP)
+	if u.dec.Action != policy.Allow {
+		f.denyConn(audit.PathTCP, netconf.HostName, ip, port, u.dec)
+		return
+	}
+	if !u.dec.HTTPRules {
+		f.spliceUpstream(conn, u, audit.PathTCP)
+		return
+	}
+	// HTTP rules apply: only plain HTTP can be checked.
+	br := bufio.NewReaderSize(conn, sniff.MaxPeek)
+	res := sniff.Sniff(br, conn.SetReadDeadline, sniffTimeout)
+	if res.Protocol != sniff.HTTP {
+		f.denyConn(audit.PathTCP, netconf.HostName, ip, port, noInterception(netconf.HostName, port))
+		return
+	}
+	f.servePlain(newPeekedConn(conn, br, conn), &plainTarget{
+		pathType: audit.PathTransparent, fixed: true, host: netconf.HostName, ip: ip, port: port,
+	})
+}
+
+// serveForward serves the forward proxy (gateway.sandpit.internal:3128):
+// CONNECT and absolute URLs.
+func (f *flow) serveForward(conn net.Conn) {
+	f.servePlain(conn, &plainTarget{pathType: audit.PathForward, proxy: true})
+}
+
+// handleConnect handles one CONNECT request on the forward proxy.
+func (f *flow) handleConnect(w http.ResponseWriter, r *http.Request) {
+	host, port, ok := parseAuthority(r.Host)
+	if !ok {
+		const msg = "Sandpit gateway: CONNECT needs host:port."
+		rec := f.record(audit.PathForward, cleanText(r.Host, 260), netip.Addr{}, 0, policy.Decision{
+			Action: policy.Deny,
+			RuleID: policy.RuleInvalidRequest,
+			Reason: msg,
+		})
+		rec.Method = http.MethodConnect
+		rec.Status = http.StatusBadRequest
+		rec.DurationMS = time.Since(f.start).Milliseconds()
+		f.audit(rec)
+		http.Error(w, msg, http.StatusBadRequest)
+		return
+	}
+	u := &upstream{host: host, ip: literal(host), port: port, tls: true}
+	if u.ip.IsValid() {
+		u.host = ""
+	}
+	u.dec = f.decide(policy.Request{Host: host, Port: port}, audit.PathForward)
+	if u.dec.Action != policy.Allow {
+		f.denyConn(audit.PathForward, u.label(), u.ip, port, u.dec)
+		writeBlocked(w, u.label(), u.dec.RuleID, u.dec.Reason, true)
+		return
+	}
+	intercept := f.needsIntercept(u.host, port, u.dec)
+	var up net.Conn
+	if !intercept {
+		// Dial first, so that a failure gets an HTTP answer.
+		var err error
+		up, err = f.g.dialUpstream(f.ctx, f.sb, u)
+		if err != nil {
+			f.dialFailed(audit.PathForward, u, err)
+			if dd := asDialDenied(err); dd != nil {
+				writeBlocked(w, u.label(), dd.ruleID, dd.reason, true)
+			} else {
+				w.Header().Set("Connection", "close")
+				http.Error(w, "Sandpit gateway: the connection to the upstream server failed.", http.StatusBadGateway)
+			}
+			return
+		}
+	}
+	conn, brw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		if up != nil {
+			up.Close()
+		}
+		http.Error(w, "Sandpit gateway: the connection cannot be tunnelled.", http.StatusInternalServerError)
+		return
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Time{})
+	if _, err := conn.Write([]byte("HTTP/1.1 200 Connection established\r\n\r\n")); err != nil {
+		if up != nil {
+			up.Close()
+		}
+		return
+	}
+	br := bufio.NewReaderSize(brw.Reader, sniff.MaxPeek)
+	guest := newPeekedConn(conn, br, brw.Reader)
+	f.tunnel(guest, br, u, up, intercept)
+}
+
+// tunnel handles the stream in a CONNECT tunnel. up is the dialled
+// upstream, or nil when the gateway intercepts the tunnel.
+func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn, intercept bool) {
+	res := sniff.Sniff(br, guest.SetReadDeadline, sniffTimeout)
+	closeUp := func() {
+		if up != nil {
+			up.Close()
+			up = nil
+		}
+	}
+	switch {
+	case res.Protocol == sniff.TLS && res.Partial:
+		closeUp()
+		f.denyConn(audit.PathForward, u.label(), u.ip, u.port, incompleteHello())
+	case res.Protocol == sniff.TLS:
+		if sni := res.Host; sni != "" && sni != u.host && !literal(sni).IsValid() {
+			// The SNI names another host than CONNECT. That host must
+			// be allowed too, and its rules apply. The guest talks to the
+			// SNI host, so the gateway sends the stream there, and the
+			// SNI host alone tells if TLS must be decrypted.
+			closeUp()
+			d := f.decide(policy.Request{Host: sni, Port: u.port}, audit.PathForward)
+			if d.Action != policy.Allow {
+				f.denyConn(audit.PathForward, sni, netip.Addr{}, u.port, d)
+				return
+			}
+			su := &upstream{host: sni, port: u.port, dec: d, tls: true}
+			if f.needsIntercept(sni, u.port, d) {
+				f.intercept(guest, su, audit.PathForward)
+				return
+			}
+			f.spliceUpstream(guest, su, audit.PathForward)
+			return
+		}
+		if intercept {
+			f.intercept(guest, u, audit.PathForward)
+			return
+		}
+		f.splice(guest, up, u, audit.PathForward)
+	case res.Protocol == sniff.HTTP:
+		// Plain HTTP in a tunnel: check each request. Each request must
+		// name the CONNECT host.
+		closeUp()
+		f.servePlain(guest, &plainTarget{pathType: audit.PathForward, fixed: true, tunnel: true, host: u.host, ip: u.ip, port: u.port})
+	default:
+		if u.dec.HTTPRules {
+			closeUp()
+			f.denyConn(audit.PathForward, u.label(), u.ip, u.port, noInterception(u.label(), u.port))
+			return
+		}
+		guest = guardSilent(guest, br)
+		if up == nil {
+			f.spliceUpstream(guest, u, audit.PathForward)
+			return
+		}
+		f.splice(guest, up, u, audit.PathForward)
+	}
+}
+
+// parseAuthority reads "host:port" of a CONNECT request. The host is in
+// lower case with no trailing dot; an IPv6 literal has no brackets.
+func parseAuthority(s string) (string, uint16, bool) {
+	h, p, err := net.SplitHostPort(s)
+	if err != nil || h == "" {
+		return "", 0, false
+	}
+	n, err := strconv.ParseUint(p, 10, 16)
+	if err != nil || n == 0 {
+		return "", 0, false
+	}
+	if a := literal(h); a.IsValid() {
+		return a.String(), uint16(n), true
+	}
+	h = strings.TrimSuffix(strings.ToLower(h), ".")
+	if h == "" {
+		return "", 0, false
+	}
+	return h, uint16(n), true
+}
+
+// writeBlocked writes the blocked page.
+func writeBlocked(w http.ResponseWriter, host, ruleID, reason string, closeConn bool) {
+	status, h, body := blockedPage(host, ruleID, reason)
+	for k, v := range h {
+		w.Header()[k] = v
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	if closeConn {
+		w.Header().Set("Connection", "close")
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
