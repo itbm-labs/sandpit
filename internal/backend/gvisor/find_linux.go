@@ -1,13 +1,10 @@
 package gvisor
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
-	"strings"
 
 	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
 )
@@ -82,17 +79,4 @@ func exeName() string {
 		return "the daemon"
 	}
 	return exe
-}
-
-// parsePID reads a PID file: a decimal number and an optional new line.
-func parsePID(data []byte) (int, error) {
-	s := strings.TrimSuffix(string(data), "\n")
-	if s == "" || len(s) > 10 || strings.TrimLeft(s, "0123456789") != "" {
-		return 0, errors.New("bad PID file")
-	}
-	pid, err := strconv.Atoi(s)
-	if err != nil || pid <= 1 {
-		return 0, errors.New("bad PID file")
-	}
-	return pid, nil
 }

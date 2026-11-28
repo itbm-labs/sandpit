@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/backend/helperproc"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/gateway/netconf"
 	"github.com/itbm/sandpit/internal/guestproto"
@@ -35,6 +36,10 @@ var (
 	defaultStopTimeout = 10 * time.Second
 	logTailBytes       = 4 << 10
 )
+
+// helperCommand is the subcommand of sandpit-vmm that runs the helper of a
+// gVisor sandbox.
+const helperCommand = "gvisor"
 
 type driver struct {
 	opts     Options
@@ -454,7 +459,7 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	c, err := d.startHelper(vmmPath, cfgPath, plan, logf, place)
 	logf.Close()
 	if err != nil {
-		return fmt.Errorf("start the helper: %w%s", err, logTail(logPath))
+		return fmt.Errorf("start the helper: %w%s", err, helperproc.LogTail(logPath, logTailBytes))
 	}
 	d.mu.Lock()
 	c.limitsApplied = &applied
@@ -466,7 +471,7 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		case <-time.After(killTimeout):
 		}
 		d.cleanupStopped(spec.ID, run)
-		return fmt.Errorf("start sandbox %s: %w%s", spec.ID, err, logTail(logPath))
+		return fmt.Errorf("start sandbox %s: %w%s", spec.ID, err, helperproc.LogTail(logPath, logTailBytes))
 	}
 	return nil
 }
@@ -482,7 +487,7 @@ func platform(s config.Settings) string {
 // child, so that the driver reaps it.
 func (d *driver) startHelper(vmmPath, cfgPath string, plan userns.Plan, logf *os.File, place func(pid int) error) (*child, error) {
 	cmd, err := launch(vmmPath, launchOptions{
-		args:          []string{"gvisor", "--config", cfgPath},
+		args:          []string{helperCommand, "--config", cfgPath},
 		newNet:        true,
 		plan:          plan,
 		stdout:        logf,
@@ -575,33 +580,6 @@ func (d *driver) pingGuest(ctx context.Context, id string) error {
 		return err
 	}
 	return c.Close()
-}
-
-// logTail returns the end of the helper log for an error message. It
-// reads only a regular file, and does not follow a link.
-func logTail(p string) string {
-	f, err := openNoFollow(p)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
-		return ""
-	}
-	off := max(fi.Size()-int64(logTailBytes), 0)
-	buf := make([]byte, fi.Size()-off)
-	n, _ := f.ReadAt(buf, off)
-	s := strings.TrimSpace(string(buf[:n]))
-	if off > 0 {
-		if i := strings.IndexByte(s, '\n'); i >= 0 {
-			s = s[i+1:]
-		}
-	}
-	if s == "" {
-		return ""
-	}
-	return "\nthe end of " + p + ":\n" + s
 }
 
 func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) error {
@@ -741,7 +719,7 @@ func (d *driver) alive(id string, pid int) bool {
 	if err != nil {
 		return false
 	}
-	return isHelper(pid, filepath.Join(run, vmmconf.ConfigFile))
+	return helperproc.IsHelper(pid, helperCommand, filepath.Join(run, vmmconf.ConfigFile))
 }
 
 // cleanupRuntime removes the files that a stopped or killed helper leaves.
@@ -814,7 +792,7 @@ func (d *driver) status(id string) (backend.Status, error) {
 		return backend.Status{}, err
 	}
 	pidPath := filepath.Join(run, vmmconf.PIDFile)
-	pid, mtime, err := readPIDFile(pidPath)
+	pid, mtime, err := helperproc.ReadPIDFile(pidPath)
 	if err != nil {
 		return backend.Status{State: backend.StateStopped}, nil
 	}
@@ -822,7 +800,7 @@ func (d *driver) status(id string) (backend.Status, error) {
 		return backend.Status{State: backend.StateStopped, Message: "the helper is not running"}, nil
 	}
 	st := backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime}
-	if gpid, _, err := readPIDFile(filepath.Join(run, vmmconf.GuestPIDs)); err == nil {
+	if gpid, _, err := helperproc.ReadPIDFile(filepath.Join(run, vmmconf.GuestPIDs)); err == nil {
 		st.GuestPID = gpid
 	}
 	d.mu.Lock()
@@ -839,7 +817,7 @@ func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	conn, err := dialUnixNoFollow(ctx, filepath.Join(run, vmmconf.SocketFile))
+	conn, err := helperproc.DialUnixNoFollow(ctx, filepath.Join(run, vmmconf.SocketFile))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", backend.ErrNotRunning, err)
 	}

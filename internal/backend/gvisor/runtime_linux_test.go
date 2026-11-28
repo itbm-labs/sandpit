@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -109,46 +108,6 @@ func TestStatusFIFO(t *testing.T) {
 			f.Close()
 		}
 		t.Fatal("Status blocked on a FIFO in place of the PID file")
-	}
-}
-
-// TestLogTailNoFollow checks that logTail reads only a regular file.
-func TestLogTailNoFollow(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "secret")
-	if err := os.WriteFile(target, []byte("secret text"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	link := filepath.Join(dir, "link.log")
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-	if got := logTail(link); got != "" {
-		t.Errorf("logTail followed a link: %q", got)
-	}
-	fifo := filepath.Join(dir, "fifo.log")
-	if err := unix.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan string, 1)
-	go func() { done <- logTail(fifo) }()
-	select {
-	case got := <-done:
-		if got != "" {
-			t.Errorf("logTail of a FIFO = %q", got)
-		}
-	case <-time.After(5 * time.Second):
-		if f, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
-			f.Close()
-		}
-		t.Fatal("logTail blocked on a FIFO")
-	}
-	log := filepath.Join(dir, "vmm.log")
-	if err := os.WriteFile(log, []byte("line 1\nline 2\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := logTail(log); !strings.Contains(got, "line 2") {
-		t.Errorf("logTail = %q", got)
 	}
 }
 
