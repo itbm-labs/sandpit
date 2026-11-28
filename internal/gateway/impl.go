@@ -43,6 +43,11 @@ const (
 // streamLimit is MaxStreams. Tests change it.
 var streamLimit int64 = MaxStreams
 
+// closingLimit is the largest number of streams of a session that the
+// gateway closed and that the helper did not end yet (see finish), over
+// streamLimit. Tests change it.
+var closingLimit int64 = MaxStreams
+
 // upstreamLimit is the largest number of upstream connections that one
 // sandbox can have at a time: spliced streams, connections of the HTTP
 // transports (also idle ones) and connections to the upstream proxy. It
@@ -71,11 +76,13 @@ var (
 	dnsTimeout = 8 * time.Second
 	// lookupTimeout is the time of a host name lookup on the host.
 	lookupTimeout = 5 * time.Second
-	// drainTimeout is the time that the gateway reads a closed stream until
-	// the helper closes its side.
-	drainTimeout = 2 * time.Second
 	// processLookupTimeout limits Sandbox.ProcessLookup.
 	processLookupTimeout = 2 * time.Second
+	// guestWriteStall ends an HTTP response, and a spliced connection that
+	// the guest half-closed, when one write to the guest waits for this
+	// time: the guest takes no data. The gateway then frees the upstream
+	// connection and its buffers.
+	guestWriteStall = 5 * time.Minute
 )
 
 type gw struct {
@@ -194,25 +201,43 @@ func (g *gw) serve(ctx context.Context, sb *Sandbox, sess *helperproto.Session) 
 	defer stop()
 
 	open := &streamSet{m: map[net.Conn]struct{}{}}
+	// live has a place for each stream that the helper has not ended yet:
+	// the streams that the gateway handles (at most streamLimit), and the
+	// streams that it closed and drains (see finish). A yamux stream has
+	// no close timer (see helperproto.FeatureHalfClose), so this bounds
+	// the streams of a helper that does not end them: with no free place,
+	// the gateway accepts no stream until one ends, and yamux resets the
+	// new streams over its accept backlog.
+	live := make(chan struct{}, streamLimit+closingLimit)
 	var wg sync.WaitGroup
+accept:
 	for {
+		select {
+		case live <- struct{}{}:
+		case <-sess.Done():
+			break accept
+		}
 		h, conn, err := sess.Accept()
 		if err != nil {
+			<-live
 			break
 		}
-		if st.streams.Add(1) > streamLimit {
+		over := st.streams.Add(1) > streamLimit
+		if over {
 			st.streams.Add(-1)
 			g.dropStream(sb, st, h)
-			_ = conn.Close()
-			continue
 		}
 		open.add(conn)
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			defer st.streams.Add(-1)
+			defer func() { <-live }()
 			defer open.remove(conn)
-			g.handleStream(ctx, sb, h, conn)
+			if !over {
+				g.serveStream(ctx, sb, h, conn)
+				st.streams.Add(-1)
+			}
+			finish(conn)
 		}()
 	}
 	err := ctx.Err()
@@ -287,6 +312,14 @@ func (g *gw) handleStream(ctx context.Context, sb *Sandbox, h helperproto.Stream
 		return
 	}
 	defer finish(conn)
+	g.serveStream(ctx, sb, h, conn)
+}
+
+// serveStream handles one stream, and leaves it to finish.
+func (g *gw) serveStream(ctx context.Context, sb *Sandbox, h helperproto.StreamHeader, conn net.Conn) {
+	if conn == nil {
+		return
+	}
 	defer func() {
 		if r := recover(); r != nil {
 			name := ""
@@ -338,10 +371,17 @@ func (f *flow) handleTCP(conn net.Conn) {
 }
 
 // finish closes a guest stream. A yamux close only ends the write side, so
-// it then reads until the helper closes its side, for a short time.
+// it then reads, and drops, the data of the helper until the helper ends
+// its side. The stream has no close timer (see helperproto.FeatureHalfClose),
+// and a stream that the gateway no longer reads would keep up to one
+// window of data: so it reads until the end. The helper ends its side when
+// the guest closes the connection, or when the guest sends nothing for a
+// time (netstack lingerIdle). A helper with no half-close feature has the
+// close timer of yamux, which ends the stream after 5 minutes. The end of
+// the session, or a deadline of Serve, also ends the read.
 func finish(conn net.Conn) {
 	_ = conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(drainTimeout))
+	_ = conn.SetReadDeadline(time.Time{})
 	buf := make([]byte, 4096)
 	for {
 		if _, err := conn.Read(buf); err != nil {

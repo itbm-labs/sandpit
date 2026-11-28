@@ -174,6 +174,89 @@ func (st *state) findDeny(sandbox string, t *target, req *Request, forms []strin
 	return found
 }
 
+// findDeniedAddr returns the first network deny rule with an IP or CIDR
+// pattern that matches ip on the port, in the scope of findDeny. It runs
+// only the deny step, so a preset default never counts.
+func (st *state) findDeniedAddr(sandbox string, ip netip.Addr, port uint16) *cRule {
+	var found *cRule
+	st.eachRule(sandbox, func(r *cRule) bool {
+		if r.Action != Deny || r.Kind != KindNetwork {
+			return true
+		}
+		if _, ok := r.matchIPOnly(ip, port); !ok {
+			return true
+		}
+		found = r
+		return false
+	})
+	return found
+}
+
+func (e *engine) deniedAddr(sandbox string, ip netip.Addr, port uint16) *Rule {
+	if !ip.IsValid() {
+		return nil
+	}
+	if r := e.snapshot().findDeniedAddr(sandbox, ip.WithZone("").Unmap(), port); r != nil {
+		return ruleCopy(r)
+	}
+	return nil
+}
+
+// decideAddrs applies the deny rules and the HTTP rules of the addresses
+// that the gateway dials for a host name to the decision for the name. See
+// Engine.DecideAddrs.
+func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Decision {
+	if base.Action != Allow || base.ByAddress || len(addrs) == 0 {
+		return base
+	}
+	// The address that the guest chose (req.IP) does not count: the
+	// gateway does not dial it.
+	t, ok := newTarget(req.Host, netip.Addr{}, req.Port)
+	if !ok || t.name == "" || t.hostServices || t.gateway {
+		return base
+	}
+	st := e.snapshot()
+	var forms []string
+	if req.Phase == PhaseHTTP {
+		forms = requestPathForms(req.Path)
+	}
+	out := base
+	// When the name has HTTP allow rules, base already names the rule (or
+	// the approval) that allows the request.
+	nameAllows, _ := st.httpRules(req.Sandbox, &t)
+	for _, a := range addrs {
+		a = a.WithZone("").Unmap()
+		if !a.IsValid() {
+			continue
+		}
+		at := target{name: t.name, ips: []netip.Addr{a}, port: t.port}
+		// 2. Deny rules. A deny rule always wins.
+		if r := st.findDeny(req.Sandbox, &at, &req, forms); r != nil {
+			return Decision{
+				Action:   Deny,
+				RuleID:   r.ID,
+				Rule:     ruleCopy(r),
+				Reason:   fmt.Sprintf("Rule %s denies %s: %s resolves to %s.", r.ID, describe(t.String(), &req), t.name, a),
+				Explicit: r.Source != SourcePreset,
+			}
+		}
+		// 4. The HTTP rules of the name and of the address.
+		d := e.narrow(st, &req, &at, forms, base)
+		if d.Action != Allow {
+			d.Reason += fmt.Sprintf(" %s resolves to %s.", t.name, a)
+			return d
+		}
+		if d.HTTPRules && !out.HTTPRules {
+			out.HTTPRules = true
+		}
+		if len(nameAllows) == 0 && d.RuleID != base.RuleID && out.RuleID == base.RuleID {
+			// The HTTP rule of the address that allows the request.
+			out.RuleID, out.Rule, out.Reason, out.Explicit = d.RuleID, d.Rule, d.Reason, d.Explicit
+		}
+	}
+	return out
+}
+
 func (st *state) findAllow(sandbox string, t *target) *cRule {
 	return st.bestRule(sandbox, func(r *cRule) (int, bool) {
 		if r.Action != Allow || r.Kind != KindNetwork {
@@ -333,7 +416,7 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 		d := allowDecision(r, dest)
 		_, _, byName := r.matchBy(&t)
 		d.ByAddress = !byName
-		return e.narrow(st, &req, &t, forms, d)
+		return e.narrow(st, &req, dialTarget(&t, d), forms, d)
 	}
 
 	// 5. Decision hooks.
@@ -353,18 +436,19 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 		if a == Deny {
 			return d
 		}
-		return e.narrow(st, &req, &t, forms, d)
+		return e.narrow(st, &req, dialTarget(&t, d), forms, d)
 	}
 
 	// 6. The default of the preset.
 	switch {
 	case st.preset == PresetAllowAll:
-		return e.narrow(st, &req, &t, forms, Decision{
+		d := Decision{
 			Action: Allow,
 			RuleID: RulePresetAllowAll,
 			Rule:   ptr(cloneRule(allowAllRule)),
 			Reason: fmt.Sprintf("The allow-all preset allows %s.", dest),
-		})
+		}
+		return e.narrow(st, &req, dialTarget(&t, d), forms, d)
 	case e.approvalsOn():
 		d := Decision{
 			Action: Ask,
@@ -372,7 +456,7 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 			Reason: fmt.Sprintf("No rule allows %s. The user must approve the connection.", dest),
 		}
 		if req.Phase == PhaseConnection {
-			_, d.HTTPRules = st.httpRules(req.Sandbox, &t)
+			_, d.HTTPRules = st.httpRules(req.Sandbox, dialTarget(&t, d))
 		}
 		return d
 	default:
@@ -405,6 +489,22 @@ func allowDecision(r *cRule, dest string) Decision {
 		d.Reason = fmt.Sprintf("Rule %s allows %s.", r.ID, dest)
 	}
 	return d
+}
+
+// dialTarget is the target whose HTTP rules apply to the decision d. The
+// gateway dials a host name by name, unless d is ByAddress (see
+// Decision.ByAddress): the address that the guest chose then does not
+// count, because the gateway does not dial it, and the guest controls it.
+// The gateway applies the rules of the addresses that it resolves for the
+// name with DecideAddrs. The deny rules (step 2) still match the address
+// that the guest chose.
+func dialTarget(t *target, d Decision) *target {
+	if d.ByAddress || t.name == "" || len(t.ips) == 0 {
+		return t
+	}
+	nt := *t
+	nt.ips = nil
+	return &nt
 }
 
 // narrow applies the HTTP rules to a network allow. At PhaseConnection it

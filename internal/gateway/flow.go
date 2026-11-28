@@ -132,11 +132,42 @@ func (f *flow) onceDecision(req policy.Request, ask policy.Decision) policy.Deci
 		Reason:    "The user allowed this connection one time.",
 		HTTPRules: ask.HTTPRules,
 	}
+	if req.Host != "" && !literal(req.Host).IsValid() {
+		// The gateway dials the name: the address that the guest chose does
+		// not count, as in the engine. The rules of the addresses of the
+		// name apply when the gateway resolves it (see decideAddrs).
+		req.IP = netip.Addr{}
+	}
 	return narrowOnce(f.g.opts.Policy.Rules(f.sb.Name, true), req, d)
 }
 
 // audit writes a record of the flow, with the rate limit of the sandbox.
-func (f *flow) audit(r audit.Record) { f.g.auditLimited(f.st, r) }
+// It first removes the secret values of the sandbox from the record (see
+// redact), and it returns the record that it wrote.
+func (f *flow) audit(r audit.Record) audit.Record {
+	r = f.redact(r)
+	f.g.auditLimited(f.st, r)
+	return r
+}
+
+// redact replaces each placeholder and each real value of the credential
+// bindings of the sandbox in the text of a record with "[redacted]". The
+// guest chooses the host, the method and the path, and an agent that can
+// read a real value (for example in a workspace file) can put it there. No
+// record, event or log line has a secret value.
+func (f *flow) redact(r audit.Record) audit.Record {
+	inj, creds := f.g.opts.Injector, f.sb.Creds
+	if inj == nil || creds == nil || len(creds.Bindings) == 0 {
+		return r
+	}
+	// On a store error, vals know no value, and they redact all text.
+	vals, _ := inj.Load(creds)
+	r.Host = vals.Redact(r.Host)
+	r.Method = vals.Redact(r.Method)
+	r.Path = vals.Redact(r.Path)
+	r.Reason = vals.Redact(r.Reason)
+	return r
+}
 
 // record returns an audit record for the flow.
 func (f *flow) record(pt audit.PathType, host string, ip netip.Addr, port uint16, d policy.Decision) audit.Record {
@@ -163,8 +194,45 @@ func (f *flow) denyConn(pt audit.PathType, host string, ip netip.Addr, port uint
 	}
 	r := f.record(pt, host, ip, port, d)
 	r.DurationMS = time.Since(f.start).Milliseconds()
-	f.audit(r)
+	r = f.audit(r)
 	f.log.Debug("gateway: connection denied", "host", r.Host, "ip", r.IP, "port", port, "rule", d.RuleID)
+}
+
+// decideAddrs applies the rules of the addresses that the gateway dials
+// for a host name to the decision for the name (see
+// policy.Engine.DecideAddrs).
+func (f *flow) decideAddrs(req policy.Request, addrs []netip.Addr, d policy.Decision) policy.Decision {
+	req.Sandbox = f.sb.Name
+	return f.g.opts.Policy.DecideAddrs(req, addrs, d)
+}
+
+// pinAddrs is for an allowed connection that the gateway dials by name. It
+// resolves the name on the host, keeps the addresses on u for the dial, and
+// applies the rules of these addresses to u.dec, which can then be a deny
+// or have HTTPRules. IP and CIDR rules then count for the addresses that
+// the gateway dials, and not for the address that the guest chose. It
+// returns the dial error when the gateway cannot dial the name.
+//
+// With canIntercept, a host that the gateway decrypts for its name alone is
+// not resolved here: each request resolves it, after the credential check
+// of the request (httpProxy.checkAddrs), because the name can hold a value
+// and the lookup sends it to the DNS servers of the host. Any other host is
+// resolved now, as the dial would do.
+func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
+	if u.dec.Action != policy.Allow || !u.byName() {
+		return nil
+	}
+	if canIntercept && f.needsIntercept(u.host, u.port, u.dec) {
+		return nil
+	}
+	addrs, err := f.g.checkedAddrs(f.ctx, f.sb, u)
+	if err != nil {
+		return err
+	}
+	u.addrs = addrs
+	host, _, _ := u.target()
+	u.dec = f.decideAddrs(policy.Request{Host: host, Port: u.port}, addrs, u.dec)
+	return nil
 }
 
 // needsIntercept tells if the gateway must decrypt TLS for the host: for a
@@ -184,9 +252,10 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 }
 
 // misuse reports a blocked credential: an audit record of kind
-// credential-misuse and an alert. Neither has a secret value. r is the
-// record of the request, with its method, path, status, bytes and
-// duration.
+// credential-misuse, a log line and an alert. None has a secret value:
+// the value can be in the host or the path, so they use the redacted
+// record. r is the record of the request, with its method, path, status,
+// bytes and duration.
 func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	r.Decision = string(policy.Deny)
 	r.RuleID = ruleCredentialMisuse
@@ -195,12 +264,12 @@ func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	if r.Status == 0 {
 		r.Status = http.StatusForbidden
 	}
-	f.audit(r)
+	r = f.audit(r)
 	f.log.Warn("gateway: credential misuse blocked", "host", r.Host, "service", m.Service, "where", m.Where)
 	if f.g.opts.Bus != nil {
 		f.g.opts.Bus.Alert(f.sb.Name, events.Alert{
 			Kind:    events.AlertCredentialMisuse,
-			Message: "Sandpit blocked a request that sent a credential to a host outside its binding: " + m.Error(),
+			Message: "Sandpit blocked a request that sent a credential to a host outside its binding: " + r.Reason,
 			Details: map[string]string{
 				"sandbox": f.sb.Name,
 				"host":    r.Host,

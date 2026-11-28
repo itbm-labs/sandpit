@@ -55,13 +55,33 @@ type Hello struct {
 	SandboxID string `json:"sandbox_id"`
 	HelperPID int    `json:"helper_pid"`
 	GuestPID  int    `json:"guest_pid,omitempty"`
+	// Features are the features of the helper. Server sets them.
+	Features []string `json:"features,omitempty"`
 }
 
 // HelloAck is the answer of the daemon.
 type HelloAck struct {
 	Version int    `json:"version"`
 	Error   string `json:"error,omitempty"`
+	// Features are the features of the daemon.
+	Features []string `json:"features,omitempty"`
 }
+
+// Features of the protocol. A session uses a feature only when the Hello
+// and the HelloAck both name it, so that a daemon and a helper of other
+// versions still work together.
+const (
+	// FeatureHalfClose: a yamux close of a stream is a half-close with no
+	// time limit. The side that closes first can still read, as long as
+	// the other side sends. Each side ends its streams itself: the daemon
+	// closes a stream when its handler ends, and then reads it until the
+	// helper ends it; the helper ends a guest connection when the guest
+	// closes it, when the daemon no longer reads it, or when the guest is
+	// idle after the daemon closed its side. With no such feature, yamux
+	// resets a stream 5 minutes after the first close (StreamCloseTimeout),
+	// also while data still flows.
+	FeatureHalfClose = "half-close"
+)
 
 // StreamHeader is the first frame of a stream.
 type StreamHeader struct {

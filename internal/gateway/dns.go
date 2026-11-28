@@ -312,7 +312,8 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		return done()
 	}
 	now := time.Now()
-	var blocked netip.Addr
+	var blocked, denied netip.Addr
+	var deniedBy *policy.Rule
 	var rules []policy.Rule
 	for _, a := range addrs {
 		if len(resp.Answer) >= dnsMaxAnswers {
@@ -322,6 +323,12 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 			// The range of the placeholder addresses is never a real
 			// answer.
 			blocked = a
+			continue
+		}
+		if r := g.opts.Policy.DeniedAddr(sb.Name, a, 0); r != nil {
+			// An IP or CIDR deny rule for all ports denies each connection
+			// to the address, so the guest gets the other addresses.
+			denied, deniedBy = a, r
 			continue
 		}
 		if policy.IsPrivate(a) {
@@ -342,6 +349,12 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 	switch {
 	case len(resp.Answer) > 0:
 		rec.Reason = fmt.Sprintf("A query: %d addresses.", len(resp.Answer))
+	case deniedBy != nil:
+		// An empty answer: the name has only denied or blocked addresses.
+		rec.Decision = string(policy.Deny)
+		rec.RuleID = deniedBy.ID
+		rec.IP = denied.String()
+		rec.Reason = fmt.Sprintf("A query: the name resolves to %s, and rule %s denies it.", denied, deniedBy.ID)
 	case blocked.IsValid():
 		// An empty answer: the name has only blocked addresses.
 		rec.Decision = string(policy.Deny)

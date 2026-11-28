@@ -47,6 +47,10 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 		}
 		u := &upstream{host: host, ip: dst, port: port, tls: true}
 		u.dec = f.decide(policy.Request{Host: host, IP: dst, Port: port}, audit.PathTransparent)
+		if err := f.pinAddrs(u, true); err != nil {
+			f.dialFailed(audit.PathTransparent, u, err)
+			return
+		}
 		if u.dec.Action != policy.Allow {
 			// No page can be shown without decryption: close.
 			f.denyConn(audit.PathTransparent, host, dst, port, u.dec)
@@ -60,6 +64,10 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 	default:
 		u := &upstream{host: name, ip: dst, port: port, tls: true}
 		u.dec = f.decide(policy.Request{Host: name, IP: dst, Port: port}, audit.PathTCP)
+		if err := f.pinAddrs(u, false); err != nil {
+			f.dialFailed(audit.PathTCP, u, err)
+			return
+		}
 		if u.dec.Action == policy.Allow && u.dec.HTTPRules {
 			u.dec = noInterception(u.label(), port)
 		}
@@ -171,8 +179,8 @@ func (f *flow) dialFailed(pt audit.PathType, u *upstream, err error) {
 	r := f.record(pt, u.label(), u.ip, u.port, u.dec)
 	r.Reason = cleanText("The gateway allowed the connection, but the upstream dial failed: "+err.Error(), 500)
 	r.DurationMS = time.Since(f.start).Milliseconds()
-	f.audit(r)
-	f.log.Debug("gateway: upstream dial failed", "host", r.Host, "port", u.port, "err", err)
+	r = f.audit(r)
+	f.log.Debug("gateway: upstream dial failed", "host", r.Host, "port", u.port, "err", r.Reason)
 }
 
 // splice copies bytes between the guest and a dialled upstream, and writes
@@ -248,11 +256,31 @@ func (f *flow) handleConnect(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
+	if r.ProtoMajor != 1 {
+		// An HTTP/2 stream cannot be taken over as a connection, so the
+		// gateway refuses it before any decision or dial.
+		const msg = "Sandpit gateway: CONNECT needs HTTP/1.1 on the forward proxy."
+		rec := f.record(audit.PathForward, host, literal(host), port, policy.Decision{
+			Action: policy.Deny,
+			RuleID: policy.RuleInvalidRequest,
+			Reason: "CONNECT needs HTTP/1.1 on the forward proxy. The guest sent it with HTTP/2.",
+		})
+		rec.Method = http.MethodConnect
+		rec.Status = http.StatusNotImplemented
+		rec.DurationMS = time.Since(f.start).Milliseconds()
+		f.audit(rec)
+		http.Error(w, msg, http.StatusNotImplemented)
+		return
+	}
 	u := &upstream{host: host, ip: literal(host), port: port, tls: true}
 	if u.ip.IsValid() {
 		u.host = ""
 	}
 	u.dec = f.decide(policy.Request{Host: host, Port: port}, audit.PathForward)
+	if err := f.pinAddrs(u, true); err != nil {
+		f.connectFailed(w, u, err)
+		return
+	}
 	if u.dec.Action != policy.Allow {
 		f.denyConn(audit.PathForward, u.label(), u.ip, port, u.dec)
 		writeBlocked(w, u.label(), u.dec.RuleID, u.dec.Reason, true)
@@ -265,19 +293,22 @@ func (f *flow) handleConnect(w http.ResponseWriter, r *http.Request) {
 		var err error
 		up, err = f.g.dialUpstream(f.ctx, f.sb, u)
 		if err != nil {
-			f.dialFailed(audit.PathForward, u, err)
-			if dd := asDialDenied(err); dd != nil {
-				writeBlocked(w, u.label(), dd.ruleID, dd.reason, true)
-			} else {
-				w.Header().Set("Connection", "close")
-				http.Error(w, "Sandpit gateway: the connection to the upstream server failed.", http.StatusBadGateway)
-			}
+			f.connectFailed(w, u, err)
 			return
 		}
 	}
 	conn, brw, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		if up != nil {
+			r := f.record(audit.PathForward, u.label(), u.ip, u.port, u.dec)
+			if ip, ok := remoteIP(up); ok {
+				r.IP = addrString(ip)
+			}
+			r.Method = http.MethodConnect
+			r.Status = http.StatusInternalServerError
+			r.Reason = cleanText("The gateway connected to the upstream server, but it cannot take over the guest connection for the tunnel, so it closed both: "+err.Error(), 500)
+			r.DurationMS = time.Since(f.start).Milliseconds()
+			f.audit(r)
 			up.Close()
 		}
 		http.Error(w, "Sandpit gateway: the connection cannot be tunnelled.", http.StatusInternalServerError)
@@ -294,6 +325,18 @@ func (f *flow) handleConnect(w http.ResponseWriter, r *http.Request) {
 	br := bufio.NewReaderSize(brw.Reader, sniff.MaxPeek)
 	guest := newPeekedConn(conn, br, brw.Reader)
 	f.tunnel(guest, br, u, up, intercept)
+}
+
+// connectFailed writes the record and the answer of a CONNECT that the
+// gateway cannot dial.
+func (f *flow) connectFailed(w http.ResponseWriter, u *upstream, err error) {
+	f.dialFailed(audit.PathForward, u, err)
+	if dd := asDialDenied(err); dd != nil {
+		writeBlocked(w, u.label(), dd.ruleID, dd.reason, true)
+		return
+	}
+	w.Header().Set("Connection", "close")
+	http.Error(w, "Sandpit gateway: the connection to the upstream server failed.", http.StatusBadGateway)
 }
 
 // tunnel handles the stream in a CONNECT tunnel. up is the dialled
@@ -316,13 +359,30 @@ func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn
 			// be allowed too, and its rules apply. The guest talks to the
 			// SNI host, so the gateway sends the stream there, and the
 			// SNI host alone tells if TLS must be decrypted.
+			if up != nil {
+				// The gateway dialled the CONNECT host before it saw
+				// the SNI. It closes that connection with no byte sent,
+				// and the record tells so.
+				r := f.record(audit.PathForward, u.label(), u.ip, u.port, u.dec)
+				if ip, ok := remoteIP(up); ok {
+					r.IP = addrString(ip)
+				}
+				r.Reason = fmt.Sprintf("The gateway connected to %s, but the TLS server name of the guest is %s, so it closed this connection with no data. The connection to %s has its own record.", cleanText(u.label(), 260), cleanText(sni, 260), cleanText(sni, 260))
+				r.DurationMS = time.Since(f.start).Milliseconds()
+				f.audit(r)
+			}
 			closeUp()
 			d := f.decide(policy.Request{Host: sni, Port: u.port}, audit.PathForward)
+			su := &upstream{host: sni, port: u.port, dec: d, tls: true}
+			if err := f.pinAddrs(su, true); err != nil {
+				f.dialFailed(audit.PathForward, su, err)
+				return
+			}
+			d = su.dec
 			if d.Action != policy.Allow {
 				f.denyConn(audit.PathForward, sni, netip.Addr{}, u.port, d)
 				return
 			}
-			su := &upstream{host: sni, port: u.port, dec: d, tls: true}
 			if f.needsIntercept(sni, u.port, d) {
 				f.intercept(guest, su, audit.PathForward)
 				return

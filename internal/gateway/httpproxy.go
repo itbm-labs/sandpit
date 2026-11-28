@@ -63,6 +63,8 @@ type httpProxy struct {
 	h2c    *http.Transport
 	rp     *httputil.ReverseProxy
 	active activeCount
+	// pins are the addresses of the hosts that the gateway dials by name.
+	pins pins
 }
 
 // reqInfo is the state of one proxied request. The request context
@@ -84,6 +86,15 @@ type reqInfo struct {
 	// the proxy in absolute form, and proxyAddr is its "host:port".
 	proxy     *url.URL
 	proxyAddr string
+
+	// preq and dec are the policy request and the decision for the
+	// name. pin is the address set of the host when the gateway dials by
+	// name, and addrDec is the decision with its addresses when an HTTP
+	// rule of an address allows the request (see checkAddrs).
+	preq    policy.Request
+	dec     policy.Decision
+	pin     *addrPin
+	addrDec *policy.Decision
 
 	mu       sync.Mutex
 	misuseE  *credentials.Misuse
@@ -160,6 +171,13 @@ const (
 	idleConnTimeout     = 60 * time.Second
 	// maxGuestStreams limits the HTTP/2 streams of one guest connection.
 	maxGuestStreams = 64
+	// upstreamStreamBuffer and upstreamConnBuffer limit the data that an
+	// upstream HTTP/2 connection receives before the guest reads it: the
+	// receive window of each stream and of the connection. The upstream
+	// cannot send more, so a guest that does not read cannot make the
+	// daemon hold more. The stream window is the window of a yamux stream.
+	upstreamStreamBuffer = 1 << 20
+	upstreamConnBuffer   = 2 << 20
 )
 
 func newHTTPProxy(f *flow, pt *plainTarget, ic *upstream) *httpProxy {
@@ -195,6 +213,12 @@ func (p *httpProxy) transport() *http.Transport {
 		// Responses of model APIs can take minutes, so there is no
 		// response header timeout.
 		MaxResponseHeaderBytes: 1 << 20,
+		// The defaults of the HTTP/2 client are a window of 4 MiB for
+		// each stream and 1 GiB for the connection.
+		HTTP2: &http.HTTP2Config{
+			MaxReceiveBufferPerStream:     upstreamStreamBuffer,
+			MaxReceiveBufferPerConnection: upstreamConnBuffer,
+		},
 	}
 }
 
@@ -241,7 +265,22 @@ func (p *httpProxy) dial(ctx context.Context, network, addr string) (net.Conn, e
 		return nil, &dialDenied{ruleID: policy.RuleInvalidRequest, reason: "The gateway has no decision for this destination."}
 	}
 	u := *ri.u
-	return p.f.g.dialUpstream(ctx, p.f.sb, &u)
+	if !u.byName() {
+		return p.f.g.dialUpstream(ctx, p.f.sb, &u)
+	}
+	// The connection goes to an address of the set of the host, which
+	// the decisions of all requests that can use it checked (see pins).
+	pin := p.pins.use(u.hostPort())
+	if pin == nil {
+		return nil, errors.New("the request ended before the gateway connected")
+	}
+	u.addrs = pin.addrs
+	c, err := p.f.g.dialUpstream(ctx, p.f.sb, &u)
+	if err != nil {
+		p.pins.release(pin)
+		return nil, err
+	}
+	return &budgetConn{Conn: c, release: func() { p.pins.release(pin) }}, nil
 }
 
 func (p *httpProxy) rewrite(pr *httputil.ProxyRequest) {
@@ -298,9 +337,17 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, errors.New("gateway: request with no state")
 	}
 	inj, creds := p.f.g.opts.Injector, p.f.sb.Creds
+	// vals are the values that the request gets. The response is scrubbed
+	// of the same values, so that a store failure or a new value in
+	// between cannot let an injected value through.
+	var vals *credentials.Values
 	if inj != nil && creds != nil {
+		var err error
+		if vals, err = inj.Load(creds); err != nil {
+			return nil, fmt.Errorf("credentials: %w", err)
+		}
 		before := req.Header.Clone()
-		m, err := inj.Prepare(req, creds, ri.credHost, ri.tls)
+		m, err := vals.Prepare(req, ri.credHost, ri.tls)
 		if err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
 		}
@@ -314,6 +361,11 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Body = &misuseBody{ReadCloser: req.Body, ri: ri}
 		}
 	}
+	// After the credential check: the name can hold a value, and the
+	// lookup sends it to the DNS servers of the host.
+	if err := p.checkAddrs(req.Context(), ri); err != nil {
+		return nil, err
+	}
 	// The trace keeps the address of the connection that the request
 	// uses. A connection to the upstream proxy has no IP address (see
 	// proxyConn). It also scrubs the headers of 1xx answers, which the
@@ -325,9 +377,9 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			ri.mu.Unlock()
 		}
 	}}
-	if inj != nil && creds != nil {
+	if vals != nil {
 		trace.Got1xxResponse = func(code int, h textproto.MIMEHeader) error {
-			inj.ScrubResponse(&http.Response{StatusCode: code, Header: http.Header(h)}, creds)
+			vals.ScrubResponse(&http.Response{StatusCode: code, Header: http.Header(h)})
 			return nil
 		}
 	}
@@ -343,8 +395,8 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 		return nil, err
 	}
-	if inj != nil && creds != nil {
-		inj.ScrubResponse(resp, creds)
+	if vals != nil {
+		vals.ScrubResponse(resp)
 	}
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
@@ -355,6 +407,39 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return resp, nil
+}
+
+// checkAddrs is for a request that the gateway dials by name. It takes the
+// address set of the host (see pins), and the policy decides with these
+// addresses: their deny rules and HTTP rules apply, and not those of the
+// address that the guest chose. A deny is a dialDenied error, which gives
+// the blocked page and the record.
+func (p *httpProxy) checkAddrs(ctx context.Context, ri *reqInfo) error {
+	if !ri.u.byName() {
+		return nil
+	}
+	ri.mu.Lock()
+	pin := ri.pin
+	ri.mu.Unlock()
+	if pin == nil {
+		var err error
+		if pin, err = p.takePin(ctx, ri.u); err != nil {
+			return err
+		}
+		ri.mu.Lock()
+		ri.pin = pin
+		ri.mu.Unlock()
+	}
+	d := p.f.decideAddrs(ri.preq, pin.addrs, ri.dec)
+	if d.Action != policy.Allow {
+		return &dialDenied{ruleID: d.RuleID, reason: d.Reason}
+	}
+	if d.RuleID != ri.dec.RuleID {
+		ri.mu.Lock()
+		ri.addrDec = &d
+		ri.mu.Unlock()
+	}
+	return nil
 }
 
 // changedHeaders returns the names of the headers that differ. The values
@@ -454,17 +539,28 @@ func hostLabel(ri *reqInfo) string {
 	return ri.u.label()
 }
 
-// countWriter counts the bytes to the guest and keeps the status.
+// countWriter counts the bytes to the guest and keeps the status. It also
+// tells the stall watch (see watch) when a write to the guest waits.
 type countWriter struct {
 	http.ResponseWriter
 	status int
 	n      int64
+	// busy is the time (Unix nanoseconds) when the write or the flush that
+	// runs began, or 0.
+	busy atomic.Int64
+	// stalled tells that the watch ended the response.
+	stalled atomic.Bool
 }
+
+func (w *countWriter) begin() { w.busy.Store(time.Now().UnixNano()) }
+func (w *countWriter) end()   { w.busy.Store(0) }
 
 func (w *countWriter) WriteHeader(code int) {
 	if w.status == 0 && (code >= 200 || code == http.StatusSwitchingProtocols) {
 		w.status = code
 	}
+	w.begin()
+	defer w.end()
 	w.ResponseWriter.WriteHeader(code)
 }
 
@@ -472,12 +568,61 @@ func (w *countWriter) Write(b []byte) (int, error) {
 	if w.status == 0 {
 		w.status = http.StatusOK
 	}
+	w.begin()
 	n, err := w.ResponseWriter.Write(b)
+	w.end()
 	w.n += int64(n)
 	return n, err
 }
 
+// FlushError is the flush of http.ResponseController, which the reverse
+// proxy uses.
+func (w *countWriter) FlushError() error {
+	w.begin()
+	defer w.end()
+	return http.NewResponseController(w.ResponseWriter).Flush()
+}
+
 func (w *countWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// watch ends the response when one write or flush to the guest waits for
+// stall: the guest takes no data. abort then cancels the upstream request,
+// which frees its buffers, and a write deadline in the past ends the
+// write. A guest that reads slowly is not stopped: each write that ends
+// starts the time again. stop ends the watch.
+func (w *countWriter) watch(stall time.Duration, abort func()) (stop func()) {
+	var mu sync.Mutex
+	var t *time.Timer
+	stopped := false
+	var check func()
+	check = func() {
+		next := stall
+		if b := w.busy.Load(); b != 0 {
+			waited := time.Since(time.Unix(0, b))
+			if waited >= stall {
+				w.stalled.Store(true)
+				abort()
+				_ = http.NewResponseController(w.ResponseWriter).SetWriteDeadline(time.Now())
+				return
+			}
+			next = stall - waited
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if !stopped {
+			t.Reset(next)
+		}
+	}
+	mu.Lock()
+	t = time.AfterFunc(stall, check)
+	mu.Unlock()
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		stopped = true
+		t.Stop()
+	}
+}
 
 // countBody counts the bytes of a request body.
 type countBody struct {
@@ -672,6 +817,8 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		method:  r.Method,
 		path:    path,
 		h2c:     p.pt != nil && r.ProtoMajor == 2,
+		preq:    req,
+		dec:     d,
 	}
 	if ri.hostHdr == "" {
 		ri.hostHdr = ri.urlHost
@@ -692,6 +839,11 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// handler with a panic.
 	defer func() {
 		ri.mu.Lock()
+		p.pins.release(ri.pin)
+		if ri.addrDec != nil {
+			rec.RuleID = ri.addrDec.RuleID
+			rec.Reason = ri.addrDec.Reason
+		}
 		if ri.denied != nil {
 			rec.Decision = string(policy.Deny)
 			rec.RuleID = ri.denied.ruleID
@@ -711,6 +863,9 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.BytesSent += ri.upSent.Load()
 		rec.BytesReceived = cw.n + ri.upRecv.Load()
 		rec.DurationMS = time.Since(start).Milliseconds()
+		if cw.stalled.Load() {
+			rec.Reason = cleanText(rec.Reason+fmt.Sprintf(" The guest took no data for %s, so the gateway ended the response.", guestWriteStall), 1000)
+		}
 		if m := ri.getMisuse(); m != nil {
 			f.misuse(rec, m)
 			return
@@ -719,6 +874,8 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	ctx, cancel := f.requestContext(r)
 	defer cancel()
+	stopWatch := cw.watch(guestWriteStall, cancel)
+	defer stopWatch()
 	p.rp.ServeHTTP(cw, r.WithContext(context.WithValue(ctx, reqInfoKey{}, ri)))
 }
 
@@ -800,12 +957,15 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 		_ = tc.Close()
 		rec.Reason = cleanText("The gateway allowed the connection, but the TLS handshake with the guest failed: "+err.Error()+". The guest must trust the Sandpit CA.", 500)
 		rec.DurationMS = time.Since(f.start).Milliseconds()
-		f.audit(rec)
-		f.log.Debug("gateway: TLS handshake with the guest failed", "host", u.label(), "err", err)
+		rec = f.audit(rec)
+		f.log.Debug("gateway: TLS handshake with the guest failed", "host", rec.Host, "err", rec.Reason)
 		return
 	}
 	p := newHTTPProxy(f, nil, u)
 	defer p.close()
+	if u.byName() {
+		p.pins.seed(u.hostPort(), u.addrs)
+	}
 	var protos http.Protocols
 	protos.SetHTTP1(true)
 	protos.SetHTTP2(true)

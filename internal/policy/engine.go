@@ -226,15 +226,12 @@ func (e *engine) removeRule(id string) error {
 			}
 		}
 		for name, list := range st.template {
-			for i, x := range list {
+			for _, x := range list {
 				if x.ID == id {
-					list = slices.Delete(slices.Clone(list), i, i+1)
-					if len(list) == 0 {
-						delete(st.template, name)
-					} else {
-						st.template[name] = list
-					}
-					return false, nil
+					// The sandbox manager sets the template rules again
+					// at each daemon start, so a removal would not last.
+					return false, fmt.Errorf("%w: rule %s comes from the agent or the template of sandbox %s, and it comes back at the next daemon start; add a deny rule to block its hosts",
+						ErrInvalid, id, name)
 				}
 			}
 		}

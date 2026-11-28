@@ -36,6 +36,23 @@ type upstream struct {
 	tls bool
 	// path is the request path for plain HTTP, for the upstream proxy URL.
 	path string
+	// addrs are the addresses of host that the gateway resolved and
+	// checked for the decision (see checkedAddrs), when it dials by name.
+	// The dial uses only these addresses, so that the rules that the
+	// decision applied to them hold for the connection.
+	addrs []netip.Addr
+}
+
+// byName tells if the gateway dials the upstream by its host name: it
+// resolves the name on the host and does not dial the address that the
+// guest chose. It is false for host services, an IP literal, no host
+// name, and a decision by the address.
+func (u *upstream) byName() bool {
+	if u.isHostService() {
+		return false
+	}
+	host, _, err := u.target()
+	return err == nil && host != ""
 }
 
 // hostPort returns "host:port" for the upstream, with the address when
@@ -100,16 +117,19 @@ func errUpstreamLimit() *dialDenied {
 //   - host.sandpit.internal goes to HostServiceDial.
 //   - With ByAddress, or with no host name, it dials the address. A private
 //     address must have an explicit IP or CIDR rule.
-//   - Else it resolves the host name on the host, and never dials the
-//     address that the guest chose. It drops each private address that no
-//     IP or CIDR rule allows. This stops DNS rebinding.
+//   - Else it dials the addresses that the decision checked (upstream.addrs),
+//     or with none, it resolves the host name on the host. It never dials
+//     the address that the guest chose. It drops each address that an IP
+//     or CIDR deny rule matches, and each private address that no IP or
+//     CIDR rule allows. This stops DNS rebinding.
 //   - With an upstream proxy and a host name, it first resolves the name on
-//     the host. Each address must be public or allowed by an IP or CIDR
-//     rule, and a name that the host cannot resolve is refused. Then it
-//     sends CONNECT for the name, because proxies apply their own rules to
-//     names and many refuse CONNECT to an IP address. The proxy resolves
-//     the name again: a DNS answer that changes between the two lookups is
-//     a residual risk. With no host name, it sends CONNECT for the address.
+//     the host. No address may match an IP or CIDR deny rule, each address
+//     must be public or allowed by an IP or CIDR rule, and a name that the
+//     host cannot resolve is refused. Then it sends CONNECT for the name,
+//     because proxies apply their own rules to names and many refuse
+//     CONNECT to an IP address. The proxy resolves the name again: a DNS
+//     answer that changes between the two lookups is a residual risk. With
+//     no host name, it sends CONNECT for the address.
 //
 // Each connection counts against the upstream connection limit of the
 // sandbox until it closes.
@@ -171,7 +191,14 @@ func (g *gw) dialChecked(ctx context.Context, sb *Sandbox, u *upstream) (net.Con
 		}
 		return g.dialProxy(ctx, proxy, net.JoinHostPort(host, strconv.Itoa(int(u.port))), netip.AddrPort{})
 	}
-	keep, err := g.resolveChecked(ctx, sb, host, u.port)
+	var keep []netip.Addr
+	if len(u.addrs) > 0 {
+		// The addresses of the decision, with no second lookup. The
+		// policy can have changed since, so they are checked again.
+		keep, err = g.checkAddrs(ctx, sb, host, u.port, u.addrs)
+	} else {
+		keep, err = g.resolveChecked(ctx, sb, host, u.port)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -223,8 +250,9 @@ func (u *upstream) target() (string, netip.Addr, error) {
 }
 
 // resolveChecked resolves host on the host and returns the addresses that
-// the gateway may dial, IPv4 first. It drops each private address that no
-// IP or CIDR rule allows.
+// the gateway may dial, IPv4 first. It drops each address that an IP or
+// CIDR deny rule matches, and each private address that no IP or CIDR rule
+// allows.
 func (g *gw) resolveChecked(ctx context.Context, sb *Sandbox, host string, port uint16) ([]netip.Addr, error) {
 	lctx, lcancel := context.WithTimeout(ctx, lookupTimeout)
 	addrs, err := g.res.LookupNetIP(lctx, "ip", host)
@@ -232,11 +260,22 @@ func (g *gw) resolveChecked(ctx context.Context, sb *Sandbox, host string, port 
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", host, err)
 	}
+	return g.checkAddrs(ctx, sb, host, port, addrs)
+}
+
+// checkAddrs is resolveChecked for the addresses of host that the gateway
+// already has.
+func (g *gw) checkAddrs(ctx context.Context, sb *Sandbox, host string, port uint16, addrs []netip.Addr) ([]netip.Addr, error) {
 	var keep []netip.Addr
 	var dropped netip.Addr
+	var denied *dialDenied
 	for _, a := range addrs {
 		a = a.WithZone("").Unmap()
 		if !a.IsValid() || slices.Contains(keep, a) {
+			continue
+		}
+		if d := g.addrDenied(sb, host, a, port); d != nil {
+			denied = d
 			continue
 		}
 		if policy.IsPrivate(a) && !g.privateAllowed(ctx, sb, a, port) {
@@ -246,6 +285,9 @@ func (g *gw) resolveChecked(ctx context.Context, sb *Sandbox, host string, port 
 		keep = append(keep, a)
 	}
 	if len(keep) == 0 {
+		if denied != nil {
+			return nil, denied
+		}
 		if dropped.IsValid() {
 			return nil, rebindDenied(host, dropped)
 		}
@@ -291,24 +333,63 @@ func (g *gw) plainProxy(ctx context.Context, sb *Sandbox, u *upstream) (*url.URL
 
 // checkNameForProxy checks a name before the gateway sends it to the
 // upstream proxy, which resolves it again. The name must resolve on the
-// host, and each address must be public or allowed by an IP or CIDR rule.
+// host, no address may match an IP or CIDR deny rule (the proxy chooses
+// the address), and each address must be public or allowed by an IP or
+// CIDR rule.
 func (g *gw) checkNameForProxy(ctx context.Context, sb *Sandbox, host string, port uint16) error {
+	_, err := g.proxyNameAddrs(ctx, sb, host, port)
+	return err
+}
+
+// proxyNameAddrs is checkNameForProxy, and returns all addresses of the
+// name: the upstream proxy can connect to any of them.
+func (g *gw) proxyNameAddrs(ctx context.Context, sb *Sandbox, host string, port uint16) ([]netip.Addr, error) {
 	lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	addrs, err := g.res.LookupNetIP(lctx, "ip", host)
 	if err != nil {
-		return fmt.Errorf("resolve %s: %w. The gateway sends to the upstream proxy only names that it can check", host, err)
+		return nil, fmt.Errorf("resolve %s: %w. The gateway sends to the upstream proxy only names that it can check", host, err)
 	}
+	var all []netip.Addr
 	for _, a := range addrs {
 		a = a.WithZone("").Unmap()
-		if policy.IsPrivate(a) && !g.privateAllowed(ctx, sb, a, port) {
-			return rebindDenied(host, a)
+		if !a.IsValid() || slices.Contains(all, a) {
+			continue
 		}
+		if d := g.addrDenied(sb, host, a, port); d != nil {
+			return nil, d
+		}
+		if policy.IsPrivate(a) && !g.privateAllowed(ctx, sb, a, port) {
+			return nil, rebindDenied(host, a)
+		}
+		all = append(all, a)
 	}
-	if len(addrs) == 0 {
-		return fmt.Errorf("resolve %s: no addresses", host)
+	if len(all) == 0 {
+		return nil, fmt.Errorf("resolve %s: no addresses", host)
 	}
-	return nil
+	return all, nil
+}
+
+// checkedAddrs resolves the host name of an upstream that the gateway
+// dials by name (see upstream.byName), and returns the addresses that it
+// can connect to: those that resolveChecked keeps, or with an upstream
+// proxy, all addresses after the checks of checkNameForProxy. The policy
+// then decides with these addresses (policy.Engine.DecideAddrs). The
+// decision for the name must allow u before: the gateway resolves only
+// names that the policy allows.
+func (g *gw) checkedAddrs(ctx context.Context, sb *Sandbox, u *upstream) ([]netip.Addr, error) {
+	host, _, err := u.target()
+	if err != nil {
+		return nil, err
+	}
+	proxy, err := g.proxyFor(net.JoinHostPort(host, strconv.Itoa(int(u.port))), u)
+	if err != nil {
+		return nil, err
+	}
+	if proxy != nil {
+		return g.proxyNameAddrs(ctx, sb, host, u.port)
+	}
+	return g.resolveChecked(ctx, sb, host, u.port)
 }
 
 // dialProxyServer dials the upstream proxy itself, for a plain HTTP request
@@ -347,6 +428,21 @@ func rebindDenied(host string, a netip.Addr) *dialDenied {
 	return &dialDenied{
 		ruleID: policy.RulePrivateAddress,
 		reason: fmt.Sprintf("%s resolves to %s, a private, loopback, link-local or metadata address. Only an IP or CIDR rule can allow it.", host, a),
+	}
+}
+
+// addrDenied returns the error for an address of host that an IP or CIDR
+// deny rule matches, or nil. A deny rule always wins (step 2), also for the
+// addresses that the gateway resolves on the host, which the decision for
+// the name did not see.
+func (g *gw) addrDenied(sb *Sandbox, host string, a netip.Addr, port uint16) *dialDenied {
+	r := g.opts.Policy.DeniedAddr(sb.Name, a, port)
+	if r == nil {
+		return nil
+	}
+	return &dialDenied{
+		ruleID: r.ID,
+		reason: fmt.Sprintf("%s resolves to %s, which rule %s denies.", host, a, r.ID),
 	}
 }
 

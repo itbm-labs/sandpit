@@ -63,7 +63,25 @@ type session struct {
 	conn net.Conn
 }
 
-func yamuxConfig() *yamux.Config {
+// features are the features of this side, for each session.
+var features = []string{FeatureHalfClose}
+
+// streamCloseTimeout is the close timer of a stream in a session with no
+// FeatureHalfClose: the default of yamux. Tests change it.
+var streamCloseTimeout = 5 * time.Minute
+
+func hasFeature(list []string, f string) bool {
+	for _, x := range list {
+		if x == f {
+			return true
+		}
+	}
+	return false
+}
+
+// yamuxConfig is the yamux configuration of a session. peer are the
+// features of the other side.
+func yamuxConfig(peer []string) *yamux.Config {
 	c := yamux.DefaultConfig()
 	c.LogOutput = io.Discard
 	c.EnableKeepAlive = true
@@ -71,6 +89,15 @@ func yamuxConfig() *yamux.Config {
 	c.ConnectionWriteTimeout = 30 * time.Second
 	c.MaxStreamWindowSize = 1 << 20
 	c.AcceptBacklog = 1024
+	if hasFeature(features, FeatureHalfClose) && hasFeature(peer, FeatureHalfClose) {
+		// Close is the half-close of a stream (see FeatureHalfClose). A
+		// close timer would reset a half-closed stream that still carries
+		// data, and end the download of a guest that sent its request
+		// and then closed its write side.
+		c.StreamCloseTimeout = 0
+	} else {
+		c.StreamCloseTimeout = streamCloseTimeout
+	}
 	return c
 }
 
@@ -86,11 +113,11 @@ func client(conn net.Conn) (*Session, Hello, error) {
 		_ = writeJSON(conn, HelloAck{Version: Version, Error: "unsupported version"})
 		return nil, h, fmt.Errorf("helper protocol version %d, want %d", h.Version, Version)
 	}
-	if err := writeJSON(conn, HelloAck{Version: Version}); err != nil {
+	if err := writeJSON(conn, HelloAck{Version: Version, Features: features}); err != nil {
 		return nil, h, err
 	}
 	_ = conn.SetDeadline(time.Time{})
-	ys, err := yamux.Client(conn, yamuxConfig())
+	ys, err := yamux.Client(conn, yamuxConfig(h.Features))
 	if err != nil {
 		return nil, h, err
 	}
@@ -100,6 +127,7 @@ func client(conn net.Conn) (*Session, Hello, error) {
 func server(conn net.Conn, hello Hello) (*Session, error) {
 	_ = conn.SetDeadline(time.Now().Add(handshakeTimeout))
 	hello.Version = Version
+	hello.Features = features
 	if err := writeJSON(conn, hello); err != nil {
 		return nil, err
 	}
@@ -111,7 +139,7 @@ func server(conn net.Conn, hello Hello) (*Session, error) {
 		return nil, errors.New("daemon refused the session: " + ack.Error)
 	}
 	_ = conn.SetDeadline(time.Time{})
-	ys, err := yamux.Server(conn, yamuxConfig())
+	ys, err := yamux.Server(conn, yamuxConfig(ack.Features))
 	if err != nil {
 		return nil, err
 	}

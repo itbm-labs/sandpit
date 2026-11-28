@@ -51,6 +51,17 @@ var (
 	dnsUDPIdle    = 10 * time.Second
 	dnsTCPIdle    = 30 * time.Second
 	copyBufferLen = 32 << 10
+
+	// lingerStall and lingerIdle end a guest connection after the daemon
+	// closed its side of the stream, when one write to the daemon waits
+	// for lingerStall (the daemon no longer reads), or when the guest
+	// sends nothing for lingerIdle. A yamux stream has no close timer (see
+	// helperproto.FeatureHalfClose), so this ends a stream that the daemon
+	// closed while the guest keeps its side open: the daemon keeps a place
+	// for the stream until it ends. A guest that still sends to a server
+	// that half-closed, and a daemon that reads, are not stopped.
+	lingerStall = time.Minute
+	lingerIdle  = 5 * time.Minute
 )
 
 const nicID tcpip.NICID = 1
@@ -314,7 +325,8 @@ type halfCloser interface {
 
 // splice copies both ways between the guest connection and the daemon
 // stream. An end of data in one direction closes only that direction. An
-// error closes both.
+// error closes both. After the daemon closed its side, the copy from the
+// guest has the limits lingerStall and lingerIdle.
 func splice(guest halfCloser, stream net.Conn) {
 	var once sync.Once
 	abort := func() {
@@ -326,12 +338,12 @@ func splice(guest halfCloser, stream net.Conn) {
 			stream.Close()
 		})
 	}
+	var lingering atomic.Bool
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		buf := make([]byte, copyBufferLen)
-		if _, err := io.CopyBuffer(stream, onlyReader{guest}, buf); err != nil {
+		if err := copyFromGuest(stream, guest, &lingering); err != nil {
 			abort()
 			return
 		}
@@ -348,16 +360,48 @@ func splice(guest halfCloser, stream net.Conn) {
 		}
 		if err := guest.CloseWrite(); err != nil {
 			abort()
+			return
 		}
+		// The daemon closed its side. The guest can still send, within
+		// the linger limits, also for a read or a write that waits now.
+		lingering.Store(true)
+		now := time.Now()
+		_ = guest.SetReadDeadline(now.Add(lingerIdle))
+		_ = stream.SetWriteDeadline(now.Add(lingerStall))
 	}()
 	wg.Wait()
 	guest.Close()
 	stream.Close()
 }
 
-// onlyReader and onlyWriter hide other methods, so that io.CopyBuffer uses
-// the buffer.
-type onlyReader struct{ io.Reader }
+// copyFromGuest copies from the guest to the daemon stream until the guest
+// ends its side. Once lingering is set, each read waits at most lingerIdle
+// and each write at most lingerStall.
+func copyFromGuest(stream, guest net.Conn, lingering *atomic.Bool) error {
+	buf := make([]byte, copyBufferLen)
+	for {
+		if lingering.Load() {
+			_ = guest.SetReadDeadline(time.Now().Add(lingerIdle))
+		}
+		n, err := guest.Read(buf)
+		if n > 0 {
+			if lingering.Load() {
+				_ = stream.SetWriteDeadline(time.Now().Add(lingerStall))
+			}
+			if _, werr := stream.Write(buf[:n]); werr != nil {
+				return werr
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// onlyWriter hides other methods, so that io.CopyBuffer uses the buffer.
 type onlyWriter struct{ io.Writer }
 
 // handleUDP runs in the packet path, so it must not block.

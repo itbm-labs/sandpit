@@ -59,6 +59,13 @@
 // Limits: each sandbox can have at most MaxStreams streams and MaxStreams
 // upstream connections at a time. The gateway closes extra streams and
 // refuses extra upstream connections, and writes audit records for them.
+// A stream that the gateway closed keeps a place until the helper ends it
+// (see helperproto.FeatureHalfClose), and the gateway reads and drops its
+// data until then; at most MaxStreams such streams wait, over the streams
+// that the gateway handles. A response or a half-closed spliced connection
+// ends when one write to the guest waits for 5 minutes. The upstream
+// HTTP/2 transport takes at most 1 MiB for each stream and 2 MiB for each
+// connection that the guest has not read.
 // It limits the rate of the DNS records and of the records of denied
 // connections and requests of each sandbox, and writes a summary record
 // that counts the records that it did not write. All data from the guest is

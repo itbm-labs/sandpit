@@ -23,6 +23,9 @@
 //  3. The private address block, unless an IP or CIDR rule allows the address.
 //  4. Network allow rules. HTTP rules can then narrow an allowed host to some
 //     methods and paths. They cannot open a host that no network rule allows.
+//     For an allow that the gateway dials by name (not ByAddress), only the
+//     HTTP rules of the name apply here: the gateway applies the rules of
+//     the addresses that it dials with DecideAddrs.
 //  5. Decision hooks, when no explicit rule matched.
 //  6. The default of the preset. With approvals on, "ask" replaces the
 //     default deny.
@@ -204,6 +207,35 @@ func NewEngine(opts Options) (*Engine, error) { return newEngine(opts) }
 // Decide evaluates a request. See the package documentation for the order.
 func (e *Engine) Decide(ctx context.Context, req Request) Decision { return e.impl.decide(ctx, req) }
 
+// DeniedAddr runs only the deny step (step 2) for one address: it returns
+// the first network deny rule of the sandbox whose IP or CIDR pattern
+// matches ip on the port, or nil. The gateway calls it for each address
+// that a host name resolves to on the host, because Decide sees only the
+// name, or the address that the guest chose. Unlike Decide, it never
+// returns the default of the preset.
+func (e *Engine) DeniedAddr(sandbox string, ip netip.Addr, port uint16) *Rule {
+	return e.impl.deniedAddr(sandbox, ip, port)
+}
+
+// DecideAddrs applies the rules of the addresses that the gateway dials for
+// a host name. base is the decision of Decide for req: an Allow by the name
+// (not ByAddress). addrs are the addresses of req.Host that the gateway
+// resolved on the host, and the only addresses that it dials for the
+// request. Decide sees only the name and the address that the guest chose,
+// so an IP or CIDR rule for an address of the name does not count there.
+//
+// For each address, with the name, a deny rule that matches denies (step
+// 2), and at PhaseHTTP, when HTTP allow rules apply, one of them must allow
+// the method and the path (step 4). The request is allowed only when each
+// address allows it. HTTPRules of the result is also true when an HTTP rule
+// applies to an address, so that the gateway decrypts TLS. req.IP does not
+// count: the guest chose it, and the gateway does not dial it. DecideAddrs
+// returns base, base with HTTPRules or the HTTP rule that allows the
+// request, or a Deny. It never asks the user.
+func (e *Engine) DecideAddrs(req Request, addrs []netip.Addr, base Decision) Decision {
+	return e.impl.decideAddrs(req, addrs, base)
+}
+
 // DNSAllowed tells if the gateway may resolve name for the sandbox. In
 // balanced and deny-all mode it is true only when an allow rule can match the
 // name (for any port), or when approvals are on. In allow-all mode it is true
@@ -237,7 +269,10 @@ func (e *Engine) Rules(sandbox string, includePreset bool) []Rule {
 // for the same kind, hosts and scope; remove the old rule first.
 func (e *Engine) AddRule(r Rule) (Rule, error) { return e.impl.addRule(r) }
 
-// RemoveRule removes a user, approval or template rule by ID.
+// RemoveRule removes a user or approval rule by ID. It refuses a template
+// rule and a preset rule with ErrInvalid: the sandbox manager sets the
+// template rules again at each daemon start, so a deny rule is the lasting
+// way to block their hosts.
 func (e *Engine) RemoveRule(id string) error { return e.impl.removeRule(id) }
 
 // RemoveScope removes all user and approval rules of a scope. An empty

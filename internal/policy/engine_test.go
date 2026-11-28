@@ -202,24 +202,40 @@ func TestEngineRemove(t *testing.T) {
 	if err := e.RemoveRule("g2"); err != nil {
 		t.Fatal(err)
 	}
+	// A template rule comes back at the next daemon start, so the engine
+	// refuses to remove it (review finding: the removal did not last).
 	tmpl := e.Rules("box", false)[len(e.Rules("box", false))-1].ID
-	if err := e.RemoveRule(tmpl); err != nil {
+	if err := e.RemoveRule(tmpl); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "add a deny rule") {
+		t.Errorf("template rule: %v", err)
+	}
+	if d := e.Decide(context.Background(), conn("box", "t.example", 443)); d.Action != Allow || d.RuleID != tmpl {
+		t.Errorf("the template rule does not apply: %s %s", d.Action, d.RuleID)
+	}
+	if got := ids("box"); got != "g1,s1,s2,"+tmpl {
+		t.Errorf("after removes: %s", got)
+	}
+	// A deny rule for the sandbox blocks the host of the template rule.
+	if _, err := e.AddRule(Rule{Action: Deny, Kind: KindNetwork, Hosts: []string{"t.example"}, Sandbox: "box", ID: "no-t"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := ids("box"); got != "g1,s1,s2" {
-		t.Errorf("after removes: %s", got)
+	if d := e.Decide(context.Background(), conn("box", "t.example", 443)); d.Action != Deny || d.RuleID != "no-t" {
+		t.Errorf("deny for a template host: %s %s", d.Action, d.RuleID)
+	}
+	if err := e.RemoveRule("no-t"); err != nil {
+		t.Fatal(err)
 	}
 
 	if err := e.RemoveScope("box"); err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(""); got != "g1,o1" {
+	// RemoveScope removes only the user and approval rules.
+	if got := ids(""); got != "g1,o1,"+tmpl {
 		t.Errorf("after RemoveScope(box): %s", got)
 	}
 	if err := e.RemoveScope(""); err != nil {
 		t.Fatal(err)
 	}
-	if got := ids(""); got != "o1" {
+	if got := ids(""); got != "o1,"+tmpl {
 		t.Errorf("after RemoveScope(\"\"): %s", got)
 	}
 }

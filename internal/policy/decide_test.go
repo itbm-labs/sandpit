@@ -561,3 +561,85 @@ func BenchmarkDecide(b *testing.B) {
 		e.Decide(context.Background(), req)
 	}
 }
+
+// TestDeniedAddr checks the deny step for the addresses that a name
+// resolves to (review finding: a name bypassed IP and CIDR deny rules,
+// because Decide saw only the name).
+func TestDeniedAddr(t *testing.T) {
+	e := newTestEngine(t, `default: deny-all
+rules:
+  - allow: network
+    hosts: ["**.example.com"]
+    id: wide
+  - deny: network
+    hosts: ["34.100.7.0/24", "[2001:db8:7::/48]:443"]
+    id: deny-range
+  - deny: network
+    hosts: ["34.100.9.9:22"]
+    sandbox: box
+    id: deny-box
+  - deny: network
+    hosts: ["named.example.com"]
+    id: deny-name
+  - deny: http
+    hosts: ["34.100.8.0/24"]
+    methods: [POST]
+    id: deny-http
+  - allow: network
+    hosts: ["10.0.0.0/8"]
+    id: lan
+  - deny: network
+    hosts: ["10.1.2.0/24"]
+    id: deny-sub
+`, Options{})
+	tests := []struct {
+		name    string
+		sandbox string
+		ip      string
+		port    uint16
+		want    string
+	}{
+		{"public CIDR", "s1", "34.100.7.7", 443, "deny-range"},
+		{"public CIDR, other port", "s1", "34.100.7.7", 22, "deny-range"},
+		{"IPv4-mapped form", "s1", "::ffff:34.100.7.7", 443, "deny-range"},
+		{"IPv6 range with a port", "s1", "2001:db8:7::1", 443, "deny-range"},
+		{"IPv6 range, other port", "s1", "2001:db8:7::1", 80, ""},
+		{"outside the range", "s1", "34.100.6.7", 443, ""},
+		{"sandbox rule in its sandbox", "box", "34.100.9.9", 22, "deny-box"},
+		{"sandbox rule, other port", "box", "34.100.9.9", 443, ""},
+		{"sandbox rule in another sandbox", "s1", "34.100.9.9", 22, ""},
+		{"HTTP deny rules do not count", "s1", "34.100.8.1", 443, ""},
+		{"private sub-range", "s1", "10.1.2.3", 22, "deny-sub"},
+		{"private, allowed", "s1", "10.2.0.1", 22, ""},
+		// The preset default never counts: deny-all denies 8.8.8.8 in
+		// Decide, but no deny rule matches it.
+		{"preset default", "s1", "8.8.8.8", 443, ""},
+	}
+	for _, tt := range tests {
+		r := e.DeniedAddr(tt.sandbox, ip(tt.ip), tt.port)
+		got := ""
+		if r != nil {
+			got = r.ID
+			if r.Action != Deny || r.Kind != KindNetwork {
+				t.Errorf("%s: rule %+v", tt.name, r)
+			}
+		}
+		if got != tt.want {
+			t.Errorf("%s: DeniedAddr(%s, %s, %d) = %q, want %q", tt.name, tt.sandbox, tt.ip, tt.port, got, tt.want)
+		}
+	}
+	if r := e.DeniedAddr("s1", netip.Addr{}, 443); r != nil {
+		t.Errorf("invalid address: %+v", r)
+	}
+	// The returned rule is a copy.
+	r := e.DeniedAddr("s1", ip("34.100.7.7"), 443)
+	r.Hosts[0] = "changed.example"
+	if r2 := e.DeniedAddr("s1", ip("34.100.7.7"), 443); r2.Hosts[0] != "34.100.7.0/24" {
+		t.Fatal("a caller changed the rule of the engine")
+	}
+	// By name, Decide allows the host: the gateway must check the
+	// addresses of the name with DeniedAddr.
+	if d := e.Decide(context.Background(), conn("s1", "a.example.com", 443)); d.Action != Allow || d.RuleID != "wide" {
+		t.Fatalf("by name: %s %s", d.Action, d.RuleID)
+	}
+}
