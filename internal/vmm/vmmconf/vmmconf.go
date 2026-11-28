@@ -54,6 +54,10 @@ const (
 	GuestFilesDir = "guest-files"
 )
 
+// PidsLimit is the process limit of a sandbox: the pids limit of runsc with
+// root, and the TasksMax of the systemd scope of a rootless sandbox.
+const PidsLimit = 4096
+
 // Names in the guest-files folder.
 const (
 	GuestConfigFile = "config.json"

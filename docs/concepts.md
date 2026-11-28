@@ -65,9 +65,14 @@ The daemon checks the disk use of each sandbox every 30 seconds. At the
 limit, it sends a `disk-limit` alert. A sandbox above its disk limit cannot
 start.
 
-With the rootless gVisor backend, the memory limit is the total memory of
-the gVisor guest. gVisor does not apply the CPU limit and the process limit
-with no root, because it cannot use cgroups then.
+With no root, runsc cannot use cgroups, so it does not apply the limits.
+The daemon then puts each sandbox in a systemd user scope with the CPU,
+memory and process limits. This needs cgroup v2 and the systemd user
+manager: run the daemon as the systemd user service `sandpitd`. If the host
+does not have these, the sandbox has no CPU, memory or process limits, and
+`sandpit inspect` and `sandpit doctor` show `resource-limits` as a limited
+feature. See
+[A rootless sandbox has no resource limits](troubleshooting.md#a-rootless-sandbox-has-no-resource-limits).
 
 ## Backend
 

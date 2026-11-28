@@ -110,7 +110,8 @@ func TestResourceLimitsReported(t *testing.T) {
 	if !enforced && !strings.HasPrefix(limits, "not enforced") {
 		t.Fatalf("the backend detail resource_limits is %q, want enforced or not enforced", limits)
 	}
-	if !IsRoot() && enforced {
+	// Rootless, only a systemd user scope can apply the limits.
+	if !IsRoot() && enforced && !strings.Contains(limits, "systemd user scope") {
 		t.Errorf("a rootless daemon says that runsc applies the resource limits: %q", limits)
 	}
 	if got := slices.Contains(strList(b.Limited), featureResourceLimits); got == enforced {
@@ -148,11 +149,32 @@ func TestResourceLimitsReported(t *testing.T) {
 	if row.MatchString(out) == enforced {
 		t.Errorf("resource_limits is %q, but the Limited row of inspect does not agree:\n%s", limits, out)
 	}
-	// When the daemon says that the limits apply, the guest has the memory
-	// limit as its total memory.
-	if enforced {
+	// When the daemon says that the limits apply: with root, the guest has
+	// the memory limit as its total memory. Rootless, each process of the
+	// sandbox is in a systemd scope with the limits.
+	switch {
+	case enforced && IsRoot():
 		if mem := d.Sh(t, name, "grep MemTotal /proc/meminfo"); !regexp.MustCompile(`^MemTotal:\s+262144 kB\n$`).MatchString(mem) {
 			t.Errorf("the guest has %q with a memory limit of 256 MiB", mem)
+		}
+	case enforced:
+		procs := processesWith(d.Paths.SandboxRuntimeDir(sb.Id))
+		if len(procs) == 0 {
+			t.Fatal("no process of the sandbox")
+		}
+		for _, p := range procs {
+			data, err := os.ReadFile(fmt.Sprintf("/proc/%d/cgroup", p.pid))
+			if err != nil {
+				continue // The process ended.
+			}
+			cg := strings.TrimSpace(strings.TrimPrefix(string(data), "0::"))
+			if !strings.Contains(cg, "/sandpit-"+sb.Id+"-") {
+				t.Errorf("process %d (%s) is in the cgroup %s, not in the scope of the sandbox", p.pid, p.cmdline, cg)
+				continue
+			}
+			if mem, _ := os.ReadFile(filepath.Join("/sys/fs/cgroup", cg, "memory.max")); strings.TrimSpace(string(mem)) != "268435456" {
+				t.Errorf("the scope %s has memory.max %q, want 268435456", cg, mem)
+			}
 		}
 	}
 }

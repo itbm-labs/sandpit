@@ -37,7 +37,7 @@ their phase.
 | Attack on another sandbox | A separate helper, disk, network namespace and gateway for each sandbox. | None known in the design. |
 | Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. | Other processes of the same host user can use the API, as with the Docker socket. |
 | A malicious template | Signed official templates. Kits with an approval for each capability come in phase 4. | Phase 1 does not check template signatures when it pulls. A template that you choose runs with the rights of a sandbox. |
-| Abuse of resources | A memory and disk limit for each sandbox. | With no root, gVisor does not apply the CPU and process limits. A sandbox can load the shared host network link. |
+| Abuse of resources | A CPU, memory, process and disk limit for each sandbox. With no root, a systemd user scope applies the CPU, memory and process limits. | With no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. A sandbox can load the shared host network link. |
 | Manipulation of the user | Approval prompts show the exact scope, default to "once" and warn about wildcards. The daemon limits the number of prompts. | A user can approve a broad rule. |
 
 ## Rules for the code
@@ -110,8 +110,9 @@ backends come in phase 2.
   you run Git on the host.
 - **A bug in gVisor or in the host kernel.** See
   [gVisor and virtual machines](#gvisor-and-virtual-machines).
-- **CPU and process use.** With no root, gVisor does not apply the CPU and
-  process limits.
+- **CPU, memory and process use with no systemd.** With no root, the
+  limits need cgroup v2 and the systemd user manager. With no such host
+  support, a sandbox has no CPU, memory or process limits.
 - **Other programs of your user.** Each process of your host user can use
   the API socket and read the Sandpit files.
 - **Secrets in the file store.** On a host with no Secret Service and no

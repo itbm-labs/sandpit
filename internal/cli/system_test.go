@@ -137,6 +137,16 @@ func TestDoctor(t *testing.T) {
 		}
 	}
 
+	// Limits that apply give an ok line.
+	h.srv.Lock()
+	h.srv.Info.Backends = []api.BackendInfo{{Name: "gvisor", Available: true,
+		Details: &map[string]string{"resource_limits": "enforced with cgroup v2"}}}
+	h.srv.Unlock()
+	h.mustRun(0, "doctor")
+	if !strings.Contains(h.out(), "ok    resource limits  enforced with cgroup v2") {
+		t.Errorf("doctor output has no enforced limits:\n%s", h.out())
+	}
+
 	host.mu.Lock()
 	host.files["/etc/subuid"] = "other:100000:65536\n"
 	host.files["/proc/sys/user/max_user_namespaces"] = "0\n"
@@ -188,7 +198,7 @@ func TestDoctorResourceLimits(t *testing.T) {
 		t.Errorf("doctor tells about resource limits that apply:\n%s", h.out())
 	}
 
-	for mode, hint := range map[string]string{"rootless": "run the daemon as root", "root": "mount /sys/fs/cgroup read-write"} {
+	for mode, hint := range map[string]string{"rootless": "run the daemon as the systemd user service", "root": "mount /sys/fs/cgroup read-write"} {
 		why := "the daemon has no root, so runsc applies no CPU, memory or process limits"
 		if mode == "root" {
 			why = "runsc cannot write to the cgroup file system at /sys/fs/cgroup"

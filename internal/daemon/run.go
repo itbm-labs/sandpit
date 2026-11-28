@@ -218,7 +218,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Timeout: d.approvalTimeout,
 	})
 
-	d.drivers, err = makeDrivers(p, d.live.Get)
+	d.drivers, err = makeDrivers(p, d.live.Get, log.With("part", "backend"))
 	if err != nil {
 		return nil, err
 	}

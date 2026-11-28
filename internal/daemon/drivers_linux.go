@@ -3,6 +3,7 @@ package daemon
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/backend/gvisor"
@@ -14,8 +15,8 @@ import (
 var errNoBackend = errors.New("no sandbox backend is available on this host")
 
 // makeDrivers returns the backends of this OS: gVisor on Linux.
-func makeDrivers(p paths.Paths, settings func() config.Settings) (map[string]backend.Driver, error) {
-	d, err := gvisor.New(gvisor.Options{Paths: p, Settings: settings})
+func makeDrivers(p paths.Paths, settings func() config.Settings, log *slog.Logger) (map[string]backend.Driver, error) {
+	d, err := gvisor.New(gvisor.Options{Paths: p, Settings: settings, Logger: log})
 	if err != nil {
 		return nil, fmt.Errorf("make the gVisor backend: %w", err)
 	}

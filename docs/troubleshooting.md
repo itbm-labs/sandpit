@@ -194,6 +194,50 @@ The error is often "operation not permitted" when the sandbox starts.
 The daemon waits 60 seconds for the helper and the guest agent. A slow host
 or a large first pull can need more time. Start the sandbox again.
 
+## A rootless sandbox has no resource limits
+
+`sandpit doctor` shows `resource_limits: not enforced`, and `sandpit
+inspect` shows `resource-limits` in `Limited`. With no root, runsc cannot
+apply limits. The daemon uses a systemd user scope for each sandbox. This
+needs:
+
+- cgroup v2. Most distributions since 2021 use it. To check, run this
+  command. The output must be `cgroup2fs`.
+
+  ```console
+  $ stat -fc %T /sys/fs/cgroup
+  ```
+
+- The daemon as the systemd user service:
+
+  ```console
+  $ systemctl --user enable --now sandpitd
+  ```
+
+- The D-Bus user bus. On Debian and Ubuntu, install the `dbus-user-session`
+  package, then log out and log in again.
+- The `cpu`, `memory` and `pids` controllers for the user manager. To check,
+  run this command:
+
+  ```console
+  $ cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers
+  ```
+
+  If a controller is missing, add a drop-in file for `user@.service` as
+  root:
+
+  ```console
+  $ sudo mkdir -p /etc/systemd/system/user@.service.d
+  $ printf '[Service]\nDelegate=cpu memory pids\n' | sudo tee /etc/systemd/system/user@.service.d/delegate.conf
+  $ sudo systemctl daemon-reload
+  ```
+
+  Then log out and log in again.
+
+A sandbox gets its limits when it starts. After you fix the host, restart
+the sandboxes. The daemon log has a warning for each sandbox that starts
+with no limits.
+
 ## The template pull fails
 
 1. Check the network of the host. The daemon pulls on the host, not in the
@@ -327,21 +371,24 @@ list of limited features.
 
 ## A sandbox uses more CPU or memory than its limits
 
-On the gVisor backend, `runsc` applies the CPU, memory and process limits
-of a sandbox with cgroups. It can do this only when the daemon runs as root
-and `runsc` can write to the cgroup file system. A rootless daemon cannot
-apply these limits. Then a sandbox can use all the CPUs and all the memory
-of the host. The disk limit always applies, because the daemon checks it.
+On the gVisor backend, the CPU, memory and process limits of a sandbox need
+cgroups:
 
-Sandpit tells you when the limits do not apply:
+- As root, `runsc` applies the limits. It must be able to write to the
+  cgroup file system. In a container, mount `/sys/fs/cgroup` read-write.
+- Rootless, the daemon puts each sandbox in a systemd user scope with the
+  limits. See
+  [A rootless sandbox has no resource limits](#a-rootless-sandbox-has-no-resource-limits).
+
+When the limits do not apply, a sandbox can use all the CPUs and all the
+memory of the host. The disk limit always applies, because the daemon checks
+it. Sandpit tells you when the limits do not apply:
 
 - `sandpit doctor` shows `warn` for the `resource limits` check.
 - `sandpit create` and `sandpit run` show a warning, and `sandpit inspect`
   shows `resource-limits` in the list of limited features.
 
-To apply the limits, run the daemon as root on a host where `runsc` can
-write to the cgroup file system. In a container, mount `/sys/fs/cgroup`
-read-write. The microVM backends of phase 2 apply the limits in the VM.
+The microVM backends of phase 2 apply the limits in the VM.
 
 ## A command says "comes in phase N"
 

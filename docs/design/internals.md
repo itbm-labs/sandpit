@@ -136,14 +136,23 @@ sandbox is `<runtime>/sb/<id>`.
   - The workspace and the extra mounts, at their destinations (`rbind`).
   - The shadow folders, after the workspace.
   - `/var/lib/docker` from `docker/`, when Docker is on.
-- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write` when Docker is on, and the settings `extra_flags`.
+- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write` when Docker is on, and the settings `extra_flags`. runsc has no flag for the total memory of the guest.
 - Resources: `linux.resources` has the memory limit, the CPU quota
-  (`cpus * 100000` over a period of 100000) and a PID limit of 4096. With
-  `--ignore-cgroups`, runsc does not apply them (runsc has no other flag for
-  a memory limit). Then `Check` adds `resource-limits` to the limited
-  features, and `sandpit doctor` shows a `resource limits` warning. The disk
-  limit is checked by the manager every 30 seconds; at the limit it sends a
-  `disk-limit` alert, and a start above the limit fails.
+  (`cpus * 100000` over a period of 100000) and a PID limit of 4096
+  (`vmmconf.PidsLimit`). With root, runsc applies them in the cgroup
+  `/sandpit/<id>`. With `--ignore-cgroups`, runsc does not apply them.
+  Rootless, the driver asks the systemd user manager for a transient scope
+  `sandpit-<id>-<helper pid>.scope` (busctl `StartTransientUnit` with
+  `PIDs`, `MemoryMax`, `CPUQuotaPerSecUSec`, `TasksMax` and
+  `CollectMode=inactive-or-failed`). It does this after `launch` writes the
+  user namespace maps and before the sync byte, so the helper, runsc and all
+  guest processes start in the scope. Then it reads `memory.max`, `cpu.max`
+  and `pids.max` of the scope to check the limits. A failure is logged, and
+  the sandbox starts with no limits. When the host cannot apply the limits,
+  `Check` adds `resource-limits` to the limited features, and `sandpit
+  doctor` shows a `resource limits` warning. The disk limit is checked by
+  the manager every 30 seconds; at the limit it sends a `disk-limit` alert,
+  and a start above the limit fails.
 
 ## Network addresses
 

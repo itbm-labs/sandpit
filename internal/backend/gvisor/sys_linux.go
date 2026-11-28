@@ -39,6 +39,9 @@ type launchOptions struct {
 	setsid         bool
 	// extraFiles are given to the child from file descriptor 4 on.
 	extraFiles []*os.File
+	// beforeRelease runs after the child started and before it continues
+	// (after the user namespace maps). An error stops the child.
+	beforeRelease func(pid int) error
 }
 
 // launch starts sandpit-vmm with the namespace protocol of package vmmconf:
@@ -78,6 +81,14 @@ func launch(vmmPath string, o launchOptions) (*exec.Cmd, error) {
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
 			return nil, fmt.Errorf("write the user namespace maps: %w", err)
+		}
+	}
+	if o.beforeRelease != nil {
+		if err := o.beforeRelease(cmd.Process.Pid); err != nil {
+			w.Close()
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			return nil, err
 		}
 	}
 	_, werr := w.Write([]byte{1})

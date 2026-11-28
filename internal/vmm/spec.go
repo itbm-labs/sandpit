@@ -16,7 +16,6 @@ const (
 	guestRunDir     = "/run/sandpit"
 	guestDockerDir  = "/var/lib/docker"
 	defaultPath     = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-	pidLimit        = 4096
 	cpuPeriod       = 100000
 	nofileLimit     = 1 << 20
 	defaultShmBytes = "size=268435456" // 256 MiB for /dev/shm
@@ -94,7 +93,7 @@ func hasEnv(env []string, key string) bool {
 }
 
 func buildResources(c *vmmconf.Config) *specs.LinuxResources {
-	r := &specs.LinuxResources{Pids: &specs.LinuxPids{Limit: ptr(int64(pidLimit))}}
+	r := &specs.LinuxResources{Pids: &specs.LinuxPids{Limit: ptr(int64(vmmconf.PidsLimit))}}
 	if c.Resources.MemoryBytes > 0 {
 		r.Memory = &specs.LinuxMemory{Limit: ptr(c.Resources.MemoryBytes)}
 	}

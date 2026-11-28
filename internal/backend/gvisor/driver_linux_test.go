@@ -507,16 +507,18 @@ func TestResourceLimits(t *testing.T) {
 		cgroup   string
 		enforced bool
 		detail   string
+		scopes   bool
 	}{
-		{false, "", false, "the daemon has no root"},
-		{false, "v2", false, "the daemon has no root"},
-		{true, "", false, "cannot write to the cgroup file system"},
-		{true, "v1", true, "enforced with cgroup v1"},
-		{true, "v2", true, "enforced with cgroup v2"},
+		{false, "", false, "busctl is missing", false},
+		{false, "v2", false, "the daemon has no root", false},
+		{false, "", true, "systemd user scope", true},
+		{true, "", false, "cannot write to the cgroup file system", false},
+		{true, "v1", true, "enforced with cgroup v1", false},
+		{true, "v2", true, "enforced with cgroup v2", true},
 	} {
-		detail, enforced := resourceLimits(tc.root, tc.cgroup)
+		detail, enforced := resourceLimits(tc.root, tc.cgroup, tc.scopes, "busctl is missing")
 		if enforced != tc.enforced || !strings.Contains(detail, tc.detail) || strings.HasPrefix(detail, "not ") == enforced {
-			t.Errorf("resourceLimits(%v, %q) = %q, %v", tc.root, tc.cgroup, detail, enforced)
+			t.Errorf("resourceLimits(%v, %q, %v) = %q, %v", tc.root, tc.cgroup, tc.scopes, detail, enforced)
 		}
 	}
 }
@@ -755,7 +757,8 @@ func TestCheckProblems(t *testing.T) {
 	defer func() { tunDevice = old }()
 	c := d.Check(context.Background())
 	want := []string{"docker"}
-	if _, enforced := resourceLimits(os.Geteuid() == 0, cgroupMode()); !enforced {
+	scopesOK, scopesWhy := d.scopes.available()
+	if _, enforced := resourceLimits(os.Geteuid() == 0, cgroupMode(), scopesOK, scopesWhy); !enforced {
 		want = append(want, FeatureResourceLimits)
 	}
 	if c.Available || c.Name != "gvisor" || !slices.Equal(c.Limited, want) {

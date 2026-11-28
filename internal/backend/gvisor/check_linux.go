@@ -96,7 +96,11 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 	if root {
 		cgroup = cgroupMode()
 	}
-	limits, enforced := resourceLimits(root, cgroup)
+	scopesOK, scopesWhy := false, ""
+	if !root {
+		scopesOK, scopesWhy = d.scopes.available()
+	}
+	limits, enforced := resourceLimits(root, cgroup, scopesOK, scopesWhy)
 	k.detail("resource_limits", limits)
 	if !enforced {
 		k.c.Limited = append(k.c.Limited, FeatureResourceLimits)
@@ -153,12 +157,16 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 const FeatureResourceLimits = "resource-limits"
 
 // resourceLimits returns the resource_limits detail of Check, and tells if
-// runsc applies the CPU, memory and process limits. root tells if the
-// daemon runs as root, and cgroup is the result of cgroupMode.
-func resourceLimits(root bool, cgroup string) (detail string, enforced bool) {
+// the CPU, memory and process limits apply. root tells if the daemon runs
+// as root, and cgroup is the result of cgroupMode. With no root, runsc
+// applies no limits, and scopesOK and scopesWhy are the result of
+// userScopes.available.
+func resourceLimits(root bool, cgroup string, scopesOK bool, scopesWhy string) (detail string, enforced bool) {
 	switch {
+	case !root && scopesOK:
+		return "enforced with a systemd user scope for each sandbox (cgroup v2)", true
 	case !root:
-		return "not enforced: the daemon has no root, so runsc applies no CPU, memory or process limits", false
+		return "not enforced: the daemon has no root, so runsc applies no CPU, memory or process limits, and the daemon cannot use systemd user scopes: " + scopesWhy, false
 	case cgroup == "":
 		return "not enforced: runsc cannot write to the cgroup file system at " + cgroupRoot, false
 	default:

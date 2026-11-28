@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"net"
 	"os"
 	"path"
@@ -37,6 +38,8 @@ var (
 type driver struct {
 	opts     Options
 	settings func() config.Settings
+	log      *slog.Logger
+	scopes   *userScopes
 
 	mu       sync.Mutex
 	locks    map[string]*sync.Mutex
@@ -53,12 +56,41 @@ func newDriver(opts Options) (backend.Driver, error) {
 	if opts.Paths.DataDir == "" || opts.Paths.RuntimeDir == "" {
 		return nil, errors.New("gvisor: the data and runtime folders are not set")
 	}
-	d := &driver{opts: opts, locks: map[string]*sync.Mutex{}, children: map[string]*child{}}
+	d := &driver{opts: opts, locks: map[string]*sync.Mutex{}, children: map[string]*child{}, scopes: newUserScopes()}
 	d.settings = opts.Settings
 	if d.settings == nil {
 		d.settings = config.Defaults
 	}
+	d.log = opts.Logger
+	if d.log == nil {
+		d.log = slog.New(slog.DiscardHandler)
+	}
 	return d, nil
+}
+
+// limitsPlacer returns the beforeRelease function of a rootless helper: it
+// moves the helper into a systemd user scope with the limits of spec. The
+// limits are best effort: if the user manager cannot make the scope, the
+// sandbox starts with no limits and the daemon log tells why. Check marks
+// the resource limits as limited when they are not available.
+func (d *driver) limitsPlacer(ctx context.Context, spec *backend.Spec) func(pid int) error {
+	if ok, reason := d.scopes.available(); !ok {
+		d.log.Warn("the sandbox has no CPU, memory or process limits", "sandbox", spec.ID, "reason", reason)
+		return nil
+	}
+	return func(pid int) error {
+		cg, err := d.scopes.place(ctx, spec.ID, pid, spec.Resources)
+		if err != nil {
+			d.log.Warn("the sandbox has no CPU, memory or process limits", "sandbox", spec.ID, "err", err)
+			return nil
+		}
+		if err := d.scopes.verify(cg, spec.Resources); err != nil {
+			d.log.Warn("some limits of the sandbox are not applied", "sandbox", spec.ID, "err", err)
+			return nil
+		}
+		d.log.Debug("the sandbox limits are applied", "sandbox", spec.ID, "cgroup", cg)
+		return nil
+	}
 }
 
 func (d *driver) Name() string { return Name }
@@ -375,7 +407,11 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if err != nil {
 		return err
 	}
-	c, err := d.startHelper(vmmPath, cfgPath, plan, logf)
+	var place func(pid int) error
+	if plan.Rootless {
+		place = d.limitsPlacer(ctx, spec)
+	}
+	c, err := d.startHelper(vmmPath, cfgPath, plan, logf, place)
 	logf.Close()
 	if err != nil {
 		return fmt.Errorf("start the helper: %w%s", err, logTail(logPath))
@@ -401,14 +437,15 @@ func platform(s config.Settings) string {
 
 // startHelper starts sandpit-vmm gvisor in new namespaces and keeps it as a
 // child, so that the driver reaps it.
-func (d *driver) startHelper(vmmPath, cfgPath string, plan userns.Plan, logf *os.File) (*child, error) {
+func (d *driver) startHelper(vmmPath, cfgPath string, plan userns.Plan, logf *os.File, place func(pid int) error) (*child, error) {
 	cmd, err := launch(vmmPath, launchOptions{
-		args:   []string{"gvisor", "--config", cfgPath},
-		newNet: true,
-		plan:   plan,
-		stdout: logf,
-		stderr: logf,
-		setsid: true,
+		args:          []string{"gvisor", "--config", cfgPath},
+		newNet:        true,
+		plan:          plan,
+		stdout:        logf,
+		stderr:        logf,
+		setsid:        true,
+		beforeRelease: place,
 	})
 	if err != nil {
 		return nil, err

@@ -18,6 +18,8 @@
 package gvisor
 
 import (
+	"log/slog"
+
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/paths"
@@ -37,6 +39,8 @@ type Options struct {
 	// InitPath is the static sandpit-init binary for the guest. Empty means
 	// the same search as VMMPath.
 	InitPath string
+	// Logger gets the warnings of the driver. Nil means no log.
+	Logger *slog.Logger
 }
 
 // New returns the gVisor driver.

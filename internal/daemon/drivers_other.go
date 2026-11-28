@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"log/slog"
 	"runtime"
 
 	"github.com/itbm/sandpit/internal/backend"
@@ -19,6 +20,6 @@ var errNoBackend error = sandbox.NoBackendError(runtime.GOOS)
 
 // makeDrivers returns no backend: phase 1 has only the gVisor backend for
 // Linux. A create then fails with a clear error of the manager.
-func makeDrivers(paths.Paths, func() config.Settings) (map[string]backend.Driver, error) {
+func makeDrivers(paths.Paths, func() config.Settings, *slog.Logger) (map[string]backend.Driver, error) {
 	return map[string]backend.Driver{}, nil
 }

@@ -20,8 +20,9 @@ $ systemctl --user reload sandpitd
 ```
 
 The resource limits apply to new sandboxes. A sandbox keeps the limits that
-it was made with. A rootless daemon on the gVisor backend cannot apply the
-CPU, memory and process limits. See
+it was made with. A rootless daemon on the gVisor backend applies the CPU,
+memory and process limits only with cgroup v2 and the systemd user manager.
+See
 [Troubleshooting](troubleshooting.md#a-sandbox-uses-more-cpu-or-memory-than-its-limits).
 The approval settings have an effect at once.
 

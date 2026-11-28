@@ -353,16 +353,19 @@ func (a *app) checkKVM() check {
 // apply the CPU, memory and process limits of a sandbox.
 const featureResourceLimits = "resource-limits"
 
-// checkLimits tells the user that a backend does not apply the CPU, memory
-// and process limits of its sandboxes. It returns false when the backend
-// applies them.
+// checkLimits tells if a backend applies the CPU, memory and process limits
+// of its sandboxes. It returns false when the backend does not tell.
 func checkLimits(b api.BackendInfo) (check, bool) {
-	if !slices.Contains(strs(b.Limited), featureResourceLimits) {
-		return check{}, false
-	}
 	var details map[string]string
 	if b.Details != nil {
 		details = *b.Details
+	}
+	if !slices.Contains(strs(b.Limited), featureResourceLimits) {
+		v, ok := details["resource_limits"]
+		if !ok {
+			return check{}, false
+		}
+		return check{Name: "resource limits", Status: checkOK, Message: clean(v)}, true
 	}
 	msg := "not enforced on the " + b.Name + " backend"
 	if why := strings.TrimPrefix(details["resource_limits"], "not enforced: "); why != "" {
@@ -370,7 +373,7 @@ func checkLimits(b api.BackendInfo) (check, bool) {
 	}
 	hint := "A sandbox can use all the CPUs and all the memory of the host. The disk limit still applies. "
 	if details["mode"] == "rootless" {
-		hint += "To apply the limits, run the daemon as root on a host where runsc can write to the cgroup file system."
+		hint += "To apply the limits, run the daemon as the systemd user service on a host with cgroup v2. See \"A rootless sandbox has no resource limits\" in docs/troubleshooting.md."
 	} else {
 		hint += "To apply the limits, let runsc write to the cgroup file system (in a container, mount /sys/fs/cgroup read-write)."
 	}
