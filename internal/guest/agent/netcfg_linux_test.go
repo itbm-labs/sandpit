@@ -22,15 +22,14 @@ func inNewNetNS(t *testing.T, fn func() error) {
 		t.Skip("a network namespace needs root")
 	}
 	errc := make(chan error, 1)
-	go func() {
-		runtime.LockOSThread()
+	onOtherThread(func() {
 		// No UnlockOSThread: the thread ends with the goroutine.
 		if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
 			errc <- errSkip{fmt.Errorf("no network namespace: %w", err)}
 			return
 		}
 		errc <- fn()
-	}()
+	})
 	err := <-errc
 	var skip errSkip
 	if errors.As(err, &skip) {
@@ -42,6 +41,37 @@ func inNewNetNS(t *testing.T, fn func() error) {
 }
 
 type errSkip struct{ err error }
+
+// onOtherThread runs fn in a new goroutine on a locked thread that is not
+// the main thread, and does not wait for it. fn must not unlock the
+// thread, so that the thread ends with the goroutine.
+//
+// The Go runtime does not end the main thread when a locked goroutine on
+// it ends: it keeps the thread. The main thread is the thread group
+// leader, and /proc/net and /proc/self show its namespaces. A network
+// namespace made on the main thread therefore changes /proc/net/tcp for
+// the other tests of the package, for example TestLookupPortReal.
+func onOtherThread(fn func()) {
+	go func() {
+		runtime.LockOSThread()
+		if unix.Gettid() != unix.Getpid() {
+			fn()
+			return
+		}
+		// This goroutine has the main thread. It keeps the thread locked
+		// while a second goroutine runs fn, so the second goroutine gets
+		// another thread. The main thread does not change, so it can
+		// unlock after that.
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runtime.LockOSThread()
+			fn()
+		}()
+		<-done
+		runtime.UnlockOSThread()
+	}()
+}
 
 func (e errSkip) Error() string { return e.err.Error() }
 
