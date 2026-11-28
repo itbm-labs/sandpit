@@ -92,6 +92,10 @@ func pickSocket(socks []tcpSocket, port uint16) (tcpSocket, bool) {
 	return best, rank >= 0
 }
 
+// lookupPortTries is the number of times that lookupPort reads the socket
+// tables before it reports that no socket has the port.
+const lookupPortTries = 3
+
 // processInfo is the result of a process lookup.
 type processInfo struct {
 	PID     int
@@ -101,15 +105,26 @@ type processInfo struct {
 
 // lookupPort finds the guest process that owns the TCP socket with the
 // local port.
+//
+// The kernel makes the text of /proc/net/tcp in parts, one part for each
+// read. When other sockets open or close between two parts, the text can
+// leave out a socket that exists. Thus lookupPort reads the files again
+// when it finds no socket, at most lookupPortTries times.
 func lookupPort(procRoot string, port uint16) (processInfo, error) {
-	var socks []tcpSocket
-	for _, f := range []string{"net/tcp", "net/tcp6"} {
-		data, err := readLimited(filepath.Join(procRoot, f), 64<<20)
-		if err == nil {
-			socks = append(socks, parseProcNetTCP(data)...)
+	var (
+		sock tcpSocket
+		ok   bool
+	)
+	for try := 0; try < lookupPortTries && !ok; try++ {
+		var socks []tcpSocket
+		for _, f := range []string{"net/tcp", "net/tcp6"} {
+			data, err := readLimited(filepath.Join(procRoot, f), 64<<20)
+			if err == nil {
+				socks = append(socks, parseProcNetTCP(data)...)
+			}
 		}
+		sock, ok = pickSocket(socks, port)
 	}
-	sock, ok := pickSocket(socks, port)
 	if !ok {
 		return processInfo{}, fmt.Errorf("no TCP socket with local port %d", port)
 	}
