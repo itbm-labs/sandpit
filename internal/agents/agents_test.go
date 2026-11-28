@@ -44,7 +44,7 @@ func TestBuiltin(t *testing.T) {
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "github"},
 		Rules:       []string{"api.anthropic.com:443"},
-		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:       1,
 	}
 	if !reflect.DeepEqual(claude, wantClaude) {
@@ -116,7 +116,7 @@ func TestWithLabels(t *testing.T) {
 			if !reflect.DeepEqual(a.Rules, []string{"example.com:443", "*.example.org"}) {
 				t.Errorf("rules = %q", a.Rules)
 			}
-			if !reflect.DeepEqual(a.Env, map[string]string{"FOO": "bar", "DISABLE_AUTOUPDATER": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}) {
+			if !reflect.DeepEqual(a.Env, map[string]string{"FOO": "bar", "DISABLE_AUTOUPDATER": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"}) {
 				t.Errorf("env = %v", a.Env)
 			}
 		}},

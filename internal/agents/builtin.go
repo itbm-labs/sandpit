@@ -33,8 +33,11 @@ var builtins = []Agent{
 		Services:    []string{"anthropic", "github"},
 		Rules:       []string{"api.anthropic.com:443"},
 		// The template turns off the auto-updater and the telemetry, so
-		// that the agent needs only its API host.
-		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+		// that the agent needs only its API host. IS_SANDBOX tells Claude
+		// Code that it runs in a sandbox, so that it accepts
+		// --dangerously-skip-permissions when the agent is root (a root
+		// daemon with a workspace that root owns).
+		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase: 1,
 	},
 	{

@@ -220,6 +220,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 		gitName, gitEmail = m.gitIdentity(ctx)
 	}
 	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
+	user, home, uid, gid := m.agentIdentity(sb)
 	return &backend.Spec{
 		ID:   sb.ID,
 		Name: sb.Name,
@@ -236,10 +237,10 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			SandboxID:      sb.ID,
 			Name:           sb.Name,
 			Hostname:       sb.Name,
-			AgentUser:      agentUser,
-			AgentUID:       m.uid,
-			AgentGID:       m.gid,
-			AgentHome:      agentHome,
+			AgentUser:      user,
+			AgentUID:       uid,
+			AgentGID:       gid,
+			AgentHome:      home,
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
 			AgentAutostart: true,
@@ -254,6 +255,30 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 		RuntimeDir: m.paths.SandboxRuntimeDir(sb.ID),
 		Docker:     docker,
 	}
+}
+
+// agentIdentity returns the user that runs the agent in the guest. The
+// agent has the UID and GID of the host user, so that the owners of
+// workspace files stay correct on the host. A daemon that runs as root uses
+// the owner of the primary workspace. When root owns the workspace too, the
+// agent runs as root in the guest, because only root can write to that
+// workspace. (The agent user has sudo in the guest, so this gives it no new
+// power.) A mountless sandbox of a root daemon gets the default agent user.
+func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
+	if m.uid != 0 {
+		return agentUser, agentHome, m.uid, m.gid
+	}
+	if sb.Mode != ModeDirect || len(sb.Mounts) == 0 {
+		return agentUser, agentHome, 0, 0 // the guest agent picks its default UID
+	}
+	ouid, ogid, ok := fileOwner(sb.Mounts[0].Source)
+	switch {
+	case !ok:
+		return agentUser, agentHome, 0, 0
+	case ouid == 0:
+		return "root", "/root", 0, 0
+	}
+	return agentUser, agentHome, ouid, ogid
 }
 
 // guestEnv builds guestproto.Config.Env, in this order: the proxy

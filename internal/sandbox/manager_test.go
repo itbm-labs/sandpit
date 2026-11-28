@@ -435,6 +435,7 @@ func TestGuestConfig(t *testing.T) {
 		"DISABLE_AUTOUPDATER": "1",
 		// The built-in claude adapter sets this one.
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+		"IS_SANDBOX":      "1",
 		"FROM_LABEL":      "user wins",
 		"USER_VAR":        "u",
 		"SANDPIT":         "1",
@@ -444,8 +445,13 @@ func TestGuestConfig(t *testing.T) {
 		t.Fatalf("guest env:\n got %v\nwant %v", spec.Guest.Env, want)
 	}
 	g := spec.Guest
-	if g.SandboxID != sb.ID || g.Name != sb.Name || g.Hostname != sb.Name || g.AgentUser != "agent" ||
-		g.AgentUID != os.Getuid() || g.AgentGID != os.Getgid() || g.AgentHome != "/home/agent" ||
+	// A root daemon gives the agent the owner of the workspace: root here.
+	wantUser, wantHome, wantUID, wantGID := "agent", "/home/agent", os.Getuid(), os.Getgid()
+	if os.Getuid() == 0 {
+		wantUser, wantHome, wantUID, wantGID = "root", "/root", 0, 0
+	}
+	if g.SandboxID != sb.ID || g.Name != sb.Name || g.Hostname != sb.Name || g.AgentUser != wantUser ||
+		g.AgentUID != wantUID || g.AgentGID != wantGID || g.AgentHome != wantHome ||
 		g.Workdir != ws || !g.AgentAutostart || !g.Sudo || !g.Docker ||
 		g.GitName != "Test User" || g.GitEmail != "test@example.com" {
 		t.Fatalf("guest config %+v", g)
