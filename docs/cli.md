@@ -653,6 +653,11 @@ List the built-in credential services.
 sandpit secret services
 ```
 
+Services lists the built-in credential services of the daemon. The PHASE
+column shows the roadmap phase of each service. The AVAILABLE column shows
+"yes" for a service that you can use now. It shows "later" for a service
+that comes in a later phase. You cannot set a secret for that service yet.
+
 ### sandpit secret set
 
 Set the secret of a service.
@@ -699,6 +704,11 @@ List the built-in credential services.
 ```text
 sandpit services
 ```
+
+Services lists the built-in credential services of the daemon. The PHASE
+column shows the roadmap phase of each service. The AVAILABLE column shows
+"yes" for a service that you can use now. It shows "later" for a service
+that comes in a later phase. You cannot set a secret for that service yet.
 
 ## Templates and kits
 

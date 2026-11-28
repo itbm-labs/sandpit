@@ -311,7 +311,7 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 
 // bound tells if host has a credential binding with a secret. For a
 // sandbox, it uses the bindings of that sandbox. With no sandbox, it uses
-// all phase 1 services with a global secret.
+// all available services with a global secret.
 func (s *server) bound(_ context.Context, sandboxName, host string) bool {
 	if sandboxName != "" && s.mgr != nil {
 		if sb, err := s.mgr.Lookup(sandboxName); err == nil && sb != nil {
@@ -324,7 +324,7 @@ func (s *server) bound(_ context.Context, sandboxName, host string) bool {
 	}
 	all := &credentials.Sandbox{}
 	for _, svc := range credentials.Services() {
-		if svc.Phase <= 1 {
+		if svc.Available() {
 			all.Bindings = append(all.Bindings, credentials.Binding{Service: svc.Name, Placeholder: "check"})
 		}
 	}

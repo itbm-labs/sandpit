@@ -5,6 +5,12 @@
 // ("gemini"), and a plain "shell". Copilot CLI, OpenCode, Kiro and others
 // come in phase 2. A template can override the values with OCI labels (see
 // package templates).
+//
+// Each built-in adapter has a phase and an availability flag. Available
+// tells if this version of Sandpit supports the adapter. Phase is data for
+// the documentation and the API: it tells when an adapter that is not
+// available comes. Use Available, not Phase, to decide if a sandbox can use
+// an adapter.
 package agents
 
 // Agent is an agent adapter.
@@ -25,10 +31,19 @@ type Agent struct {
 	Env map[string]string `json:"env,omitempty"`
 	// Phase is the roadmap phase that supports the agent.
 	Phase int `json:"phase"`
+
+	// available is true when this version of Sandpit supports the agent.
+	// Only the built-in table sets it.
+	available bool
 }
 
+// Available tells if this version of Sandpit supports the agent. A
+// sandbox cannot use an agent that is not available: Phase tells when it
+// comes. An Agent that a caller makes is not available.
+func (a Agent) Available() bool { return a.available }
+
 // Builtin returns all built-in adapters, sorted by name. It includes the
-// phase 2 agents with Phase 2.
+// adapters that are not available yet (see Agent.Available).
 func Builtin() []Agent { return builtin() }
 
 // Lookup returns a built-in adapter.

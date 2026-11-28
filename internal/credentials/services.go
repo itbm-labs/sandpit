@@ -13,7 +13,8 @@ import (
 )
 
 // builtin are the built-in services, sorted by name. The table follows the
-// specification, "Built-in services in phase 1".
+// specification, "Built-in services in phase 1". Set available to true only
+// when this version of Sandpit supports the service.
 var builtin = []Service{
 	{
 		Name:              "anthropic",
@@ -23,6 +24,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"x-api-key", "authorization"},
 		PlaceholderFormat: "sk-ant-sandpit-%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:    "aws",
@@ -34,6 +36,7 @@ var builtin = []Service{
 		},
 		PlaceholderFormat: "AKIASANDPIT%s",
 		Phase:             2,
+		available:         false,
 	},
 	{
 		Name:    "github",
@@ -47,6 +50,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "ghp_sandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "google",
@@ -56,6 +60,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"x-goog-api-key"},
 		PlaceholderFormat: "AIzaSandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "groq",
@@ -65,6 +70,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "gsk_sandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "mistral",
@@ -74,6 +80,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-sandpit-%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "openai",
@@ -83,6 +90,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-sandpit-%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "openrouter",
@@ -92,6 +100,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-or-v1-sandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "xai",
@@ -101,6 +110,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "xai-sandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 }
 
@@ -251,7 +261,7 @@ func newSandbox(name string, svcs []string) (*Sandbox, error) {
 		if !ok {
 			return nil, fmt.Errorf("unknown credential service %q", n)
 		}
-		if cs.svc.Phase > 1 {
+		if !cs.svc.Available() {
 			return nil, fmt.Errorf("credential service %s comes in phase %d of the Sandpit roadmap", n, cs.svc.Phase)
 		}
 		sb.Bindings = append(sb.Bindings, Binding{Service: n, Placeholder: newPlaceholder(cs.svc.PlaceholderFormat)})
@@ -288,7 +298,8 @@ func lookupSecret(store secrets.Store, sandbox, service string) ([]byte, error) 
 	return nil, secrets.ErrNotFound
 }
 
-// activeBindings returns the phase 1 bindings whose secret exists.
+// activeBindings returns the bindings of available services whose secret
+// exists.
 func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 	if s == nil {
 		return nil
@@ -296,7 +307,7 @@ func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 	var out []Binding
 	for _, b := range s.Bindings {
 		cs, ok := compiled[b.Service]
-		if !ok || cs.svc.Phase > 1 || b.Placeholder == "" {
+		if !ok || !cs.svc.Available() || b.Placeholder == "" {
 			continue
 		}
 		if _, err := lookupSecret(store, s.Name, b.Service); err != nil {

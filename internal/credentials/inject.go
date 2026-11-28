@@ -71,7 +71,7 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 	h, port := splitRequestHost(host)
 	for _, b := range sb.Bindings {
 		cs, ok := compiled[b.Service]
-		if !ok || cs.svc.Phase > 1 || !cs.matchHost(h, port) {
+		if !ok || !cs.svc.Available() || !cs.matchHost(h, port) {
 			continue
 		}
 		_, err := lookupSecret(i.store, sb.Name, b.Service)
@@ -121,12 +121,12 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 	}
 	h, port := splitRequestHost(host)
 
-	// A binding owns the request when its service binds the host and the
-	// request is TLS. Plain HTTP requests have no owner.
+	// A binding owns the request when its service is available and binds
+	// the host, and the request is TLS. Plain HTTP requests have no owner.
 	var owners []value
 	var needles []needle
 	for _, v := range vals {
-		owns := tls && v.cs.svc.Phase == 1 && v.cs.matchHost(h, port)
+		owns := tls && v.cs.svc.Available() && v.cs.matchHost(h, port)
 		if owns {
 			owners = append(owners, v)
 			continue

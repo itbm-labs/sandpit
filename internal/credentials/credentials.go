@@ -71,11 +71,22 @@ type Service struct {
 	PlaceholderFormat string `json:"placeholder_format"`
 	// Phase is the roadmap phase that supports the service.
 	Phase int `json:"phase"`
+
+	// available is true when this version of Sandpit supports the service.
+	// Only the built-in table sets it.
+	available bool
 }
+
+// Available tells if this version of Sandpit supports the service. Only an
+// available service gets bindings, guest variables and injection. Phase
+// tells when a service that is not available comes. A Service that a
+// caller makes is not available.
+func (s Service) Available() bool { return s.available }
 
 // Services returns the built-in services, sorted by name. Phase 1 has
 // anthropic, openai, google, github, mistral, groq, xai and openrouter. The
-// aws service is listed with Phase 2.
+// list also has the services that are not available yet, for example aws
+// (phase 2). See Service.Available.
 func Services() []Service { return services() }
 
 // LookupService returns a built-in service.
@@ -103,7 +114,8 @@ type Sandbox struct {
 }
 
 // NewSandbox makes bindings with new placeholders for each service.
-// Unknown service names are an error.
+// Unknown service names are an error. A service that is not available is
+// also an error.
 func NewSandbox(name string, services []string) (*Sandbox, error) { return newSandbox(name, services) }
 
 // Env returns the guest variables for the bindings whose secret exists in

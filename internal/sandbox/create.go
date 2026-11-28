@@ -277,7 +277,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	// from then on, digestInUse reports it.
 	defer release()
 	ag := p.agent.WithLabels(tpl.Config.Labels)
-	services, skipped := phaseOneServices(ag.Services)
+	services, skipped := availableServices(ag.Services)
 	creds, err := credentials.NewSandbox(name, services)
 	if err != nil {
 		return fail(newError(CodeInternal, "", "cannot make the credential placeholders: %s", cleanText(err.Error(), maxErrText)))
@@ -515,16 +515,16 @@ func templateWorkdir(t *templates.Template) string {
 	return defaultAgentWorkdir
 }
 
-// phaseOneServices returns the services that Sandpit supports now, and the
-// other names.
-func phaseOneServices(names []string) (ok, skipped []string) {
+// availableServices returns the services that this version of Sandpit
+// supports, and the other names.
+func availableServices(names []string) (ok, skipped []string) {
 	seen := map[string]bool{}
 	for _, n := range names {
 		if seen[n] {
 			continue
 		}
 		seen[n] = true
-		if s, found := credentials.LookupService(n); found && s.Phase <= 1 {
+		if s, found := credentials.LookupService(n); found && s.Available() {
 			ok = append(ok, n)
 		} else {
 			skipped = append(skipped, cleanText(n, 64))
@@ -533,11 +533,12 @@ func phaseOneServices(names []string) (ok, skipped []string) {
 	return ok, skipped
 }
 
-// phaseOneAgents returns the names of the agents of phase 1.
-func phaseOneAgents() []string {
+// availableAgents returns the names of the agents that this version of
+// Sandpit supports.
+func availableAgents() []string {
 	var out []string
 	for _, a := range agents.Builtin() {
-		if a.Phase <= 1 {
+		if a.Available() {
 			out = append(out, a.Name)
 		}
 	}
@@ -545,7 +546,7 @@ func phaseOneAgents() []string {
 }
 
 func lookupAgent(name string) (agents.Agent, *Error) {
-	hint := "Use one of the agents: " + strings.Join(phaseOneAgents(), ", ") + "."
+	hint := "Use one of the agents: " + strings.Join(availableAgents(), ", ") + "."
 	if name == "" {
 		return agents.Agent{}, errInvalid(hint, "no agent; name the agent of the sandbox")
 	}
@@ -553,7 +554,7 @@ func lookupAgent(name string) (agents.Agent, *Error) {
 	if !ok {
 		return agents.Agent{}, errInvalid(hint, "unknown agent %q", cleanText(name, 64))
 	}
-	if ag.Phase > 1 {
+	if !ag.Available() {
 		return agents.Agent{}, errPhase("The "+ag.Name+" agent", ag.Phase)
 	}
 	return ag, nil

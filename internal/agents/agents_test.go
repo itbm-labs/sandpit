@@ -46,6 +46,7 @@ func TestBuiltin(t *testing.T) {
 		Rules:       []string{"api.anthropic.com:443"},
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:       1,
+		available:   true,
 	}
 	if !reflect.DeepEqual(claude, wantClaude) {
 		t.Errorf("claude = %+v", claude)

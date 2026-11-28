@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
 
@@ -267,11 +268,24 @@ VAR, for example anthropic for ANTHROPIC_API_KEY.`,
 	return cmd
 }
 
+// serviceAvailable tells if the daemon supports the service. A daemon that
+// does not send the available field supports only the phase 1 services.
+func serviceAvailable(s api.Service) bool {
+	if s.Available != nil {
+		return *s.Available
+	}
+	return s.Phase <= 1
+}
+
 func (a *app) servicesCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "services",
 		Short: "List the built-in credential services",
-		Args:  noArgs,
+		Long: `Services lists the built-in credential services of the daemon. The PHASE
+column shows the roadmap phase of each service. The AVAILABLE column shows
+"yes" for a service that you can use now. It shows "later" for a service
+that comes in a later phase. You cannot set a secret for that service yet.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -290,9 +304,13 @@ func (a *app) servicesCmd() *cobra.Command {
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "VARIABLES", "HOSTS", "INJECTION", "PHASE")
+			t := newTable(a.out, "NAME", "VARIABLES", "HOSTS", "INJECTION", "PHASE", "AVAILABLE")
 			for _, s := range list {
-				t.row(s.Name, strings.Join(s.Env, ","), strings.Join(s.Hosts, ","), str(s.Injection), fmt.Sprint(s.Phase))
+				avail := "later"
+				if serviceAvailable(s) {
+					avail = "yes"
+				}
+				t.row(s.Name, strings.Join(s.Env, ","), strings.Join(s.Hosts, ","), str(s.Injection), fmt.Sprint(s.Phase), avail)
 			}
 			return t.flush()
 		},

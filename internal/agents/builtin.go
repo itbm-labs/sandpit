@@ -30,6 +30,8 @@ func ShellCommand() []string {
 	return []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
 }
 
+// builtins is the table of the built-in adapters. Set available to true
+// only when this version of Sandpit supports the agent.
 var builtins = []Agent{
 	{
 		Name:        "claude",
@@ -43,8 +45,9 @@ var builtins = []Agent{
 		// Code that it runs in a sandbox, so that it accepts
 		// --dangerously-skip-permissions when the agent is root (a root
 		// daemon with a workspace that root owns).
-		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
-		Phase: 1,
+		Env:       map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
+		Phase:     1,
+		available: true,
 	},
 	{
 		Name:        "codex",
@@ -54,6 +57,7 @@ var builtins = []Agent{
 		Services:    []string{"openai", "github"},
 		Rules:       []string{"api.openai.com:443"},
 		Phase:       1,
+		available:   true,
 	},
 	{
 		Name:        "gemini",
@@ -63,6 +67,7 @@ var builtins = []Agent{
 		Services:    []string{"google", "github"},
 		Rules:       []string{"generativelanguage.googleapis.com:443"},
 		Phase:       1,
+		available:   true,
 	},
 	{
 		Name:        "shell",
@@ -72,6 +77,7 @@ var builtins = []Agent{
 		Services:    []string{"github"},
 		Rules:       []string{},
 		Phase:       1,
+		available:   true,
 	},
 	{
 		Name:        "copilot",
@@ -80,6 +86,7 @@ var builtins = []Agent{
 		Services:    []string{"github"},
 		Rules:       []string{"api.githubcopilot.com:443", "*.githubcopilot.com:443"},
 		Phase:       2,
+		available:   false,
 	},
 	{
 		Name:        "opencode",
@@ -88,6 +95,7 @@ var builtins = []Agent{
 		Services:    []string{"anthropic", "openai", "google", "github"},
 		Rules:       []string{"opencode.ai:443", "models.dev:443"},
 		Phase:       2,
+		available:   false,
 	},
 	{
 		Name:        "kiro",
@@ -96,6 +104,7 @@ var builtins = []Agent{
 		Services:    []string{"github"},
 		Rules:       []string{},
 		Phase:       2,
+		available:   false,
 	},
 }
 

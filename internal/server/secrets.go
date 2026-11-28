@@ -79,11 +79,11 @@ func (s *server) secretScope(r *http.Request, scope string, mustExist bool) (str
 	return sb.Name, nil
 }
 
-// secretName checks the name of a new secret: a phase 1 service.
+// secretName checks the name of a new secret: an available service.
 func secretName(name string) error {
 	svc, ok := credentials.LookupService(name)
 	switch {
-	case ok && svc.Phase > 1:
+	case ok && !svc.Available():
 		return phaseError("The "+name+" credential service", svc.Phase)
 	case ok:
 		return nil
@@ -179,6 +179,7 @@ func (s *server) ListServices(w http.ResponseWriter, _ *http.Request) {
 			Hosts:     nonNil(append([]string(nil), svc.Hosts...)),
 			Injection: ptrIf(injectionText(svc)),
 			Phase:     svc.Phase,
+			Available: ptr(svc.Available()),
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
