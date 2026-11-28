@@ -41,7 +41,7 @@ Databases:
 | --- | --- | --- | --- |
 | PostgreSQL 17 | Yes | `sudo service postgresql start` | `psql` |
 | MariaDB 11.8 | Yes | `sudo service mariadb start` | `mariadb` |
-| Redis 8.0 | Yes | `sudo service redis-server start` | `redis-cli` |
+| Valkey 8.1 (a fork of Redis) | Yes | `sudo service valkey-server start` | `valkey-cli` or `redis-cli` |
 | SQLite 3.46 | No, SQLite is a library | None | `sqlite3` |
 
 Browser:
@@ -74,14 +74,17 @@ $ psql -c 'SELECT version()'
   privileges. It logs in through the Unix socket with no password.
 - PostgreSQL also has the database `agent`, so `psql` with no options
   connects.
-- The servers listen only on the loopback interface (`localhost`). Redis
+- The servers listen only on the loopback interface (`localhost`). Valkey
   has no password.
 - PostgreSQL has no TLS. The image does not have the "snakeoil" key pair of
   Debian, because each copy of a published image has the same private key.
 - The data is on the sandbox disk. It stays until you remove the sandbox.
 - To stop a server, use `sudo service <name> stop`.
-- Debian gives Redis 8 under the AGPL v3 licence. Redis Ltd. also offers
-  it under RSALv2 and SSPLv1.
+- Valkey is the BSD-licensed fork of Redis. It uses the same commands and
+  protocol, so Redis clients and libraries work with it. The image has the
+  Redis names `redis-server`, `redis-cli`, `redis-benchmark` and the service
+  name `redis-server` as links to Valkey. The image does not have Redis,
+  because the Redis 8 package of Debian has the AGPL v3 licence.
 
 ## Use Playwright
 

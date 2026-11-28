@@ -8,7 +8,7 @@
 #   - Languages: Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby
 #     with Bundler, Java (OpenJDK) with Maven, and Rust with rustup. The C
 #     compiler and linker (build-essential) are also in the image.
-#   - Databases: PostgreSQL, MariaDB, Redis and SQLite, servers and clients.
+#   - Databases: PostgreSQL, MariaDB, Valkey and SQLite, servers and clients.
 #     The servers do not start with the sandbox. Start one with
 #     "sudo service <name> start".
 #   - Browser: Playwright with Chromium and its system libraries.
@@ -107,11 +107,16 @@ RUN apt-get update \
  && php --version && ruby --version && bundle --version && java -version && mvn --version \
  && rm -rf /tmp/hsperfdata_root
 
-# Database servers and clients from Debian: PostgreSQL, MariaDB, Redis and
-# SQLite. policy-rc.d stops the package scripts from starting the servers
-# during the build. The servers do not start with the sandbox; the agent
-# starts one with "sudo service <name> start". The build adds the database
-# user "agent" with all privileges to PostgreSQL and MariaDB. It logs in
+# Database servers and clients from Debian: PostgreSQL, MariaDB, Valkey and
+# SQLite. Valkey is the BSD-licensed fork of Redis, with the same commands
+# and protocol. The image does not have Redis, because the Redis 8 package
+# of Debian has the AGPL v3 licence. Debian does not add the Redis names,
+# so the build adds redis-server, redis-cli, redis-benchmark and the
+# service name redis-server as links to Valkey. policy-rc.d stops the
+# package scripts from starting the servers during the build. The servers
+# do not start with the sandbox; the agent starts one with
+# "sudo service <name> start". The build adds the database user "agent"
+# with all privileges to PostgreSQL and MariaDB. It logs in
 # through the Unix socket with no password (peer and unix_socket
 # authentication). The build changes the databases with the servers in
 # single-user and bootstrap mode, so no server runs during the build. In
@@ -125,7 +130,7 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 0755 /usr/sb
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       postgresql postgresql-client mariadb-server mariadb-client \
-      redis-server redis-tools sqlite3 \
+      valkey-server valkey-tools sqlite3 \
  && rm -f /usr/sbin/policy-rc.d \
  && rm -rf /var/lib/apt/lists/* \
  && read -r pg_version pg_cluster _ < <(pg_lsclusters --no-header) \
@@ -142,7 +147,9 @@ RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 0755 /usr/sb
  && pg_conftool "${pg_version}" "${pg_cluster}" remove ssl_key_file \
  && find /etc/ssl/certs -lname ssl-cert-snakeoil.pem -delete \
  && rm -f /etc/ssl/certs/ssl-cert-snakeoil.pem /etc/ssl/private/ssl-cert-snakeoil.key \
- && psql --version && mariadb --version && redis-server --version && sqlite3 --version
+ && for n in server cli benchmark; do ln -s "/usr/bin/valkey-${n}" "/usr/local/bin/redis-${n}"; done \
+ && ln -s valkey-server /etc/init.d/redis-server \
+ && psql --version && mariadb --version && valkey-server --version && redis-cli --version && sqlite3 --version
 
 # Node.js LTS from nodejs.org. The build checks the SHA-256 of the archive.
 RUN set -eux; \
@@ -291,7 +298,7 @@ ENV GEM_HOME=/home/agent/.local/share/gem \
 
 LABEL io.sandpit.template.version="1" \
       org.opencontainers.image.title="Sandpit base template" \
-      org.opencontainers.image.description="Debian with Docker Engine, Git, GitHub CLI, Node.js, Python, Go, PHP, Ruby, Java, Rust, PostgreSQL, MariaDB, Redis, SQLite and Playwright with Chromium for Sandpit sandboxes" \
+      org.opencontainers.image.description="Debian with Docker Engine, Git, GitHub CLI, Node.js, Python, Go, PHP, Ruby, Java, Rust, PostgreSQL, MariaDB, Valkey, SQLite and Playwright with Chromium for Sandpit sandboxes" \
       org.opencontainers.image.source="https://github.com/itbm/sandpit" \
       org.opencontainers.image.vendor="The Sandpit Authors"
 

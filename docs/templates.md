@@ -31,7 +31,7 @@ See [Agent templates on first use](#agent-templates-on-first-use).
 
 | Template | Contents | Agent | Published |
 | --- | --- | --- | --- |
-| `ghcr.io/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, make, jq, ripgrep, curl, the C compiler. Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby with Bundler, Java with Maven, Rust. PostgreSQL, MariaDB, Redis, SQLite. Playwright with Chromium. The non-root user `agent` with `sudo`. See [Contents of the base template](#contents-of-the-base-template). | `shell` | Yes |
+| `ghcr.io/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, make, jq, ripgrep, curl, the C compiler. Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby with Bundler, Java with Maven, Rust. PostgreSQL, MariaDB, Valkey (a fork of Redis), SQLite. Playwright with Chromium. The non-root user `agent` with `sudo`. See [Contents of the base template](#contents-of-the-base-template). | `shell` | Yes |
 | `claude-code` | The base template and Claude Code. | `claude` | No |
 | `codex` | The base template and the OpenAI Codex CLI. | `codex` | No |
 | `gemini` | The base template and Gemini CLI. | `gemini` | No |
@@ -70,7 +70,7 @@ versions, the build arguments and the environment variables.
 | --- | --- |
 | System | Debian 13 "trixie" (slim), Docker Engine with Buildx and Compose, Git, GitHub CLI, `make`, `jq`, `ripgrep`, `curl`, the OpenSSH client, `build-essential`, `pkg-config` |
 | Languages | Node.js LTS with npm, Python 3 with pip, venv and uv, Go, PHP 8.4 with Composer, Ruby 3.3 with Bundler, OpenJDK 21 with Maven, Rust (stable) with rustup, Cargo, Clippy and rustfmt |
-| Databases | PostgreSQL 17, MariaDB 11.8, Redis 8.0 and SQLite 3, with their clients |
+| Databases | PostgreSQL 17, MariaDB 11.8, Valkey 8.1 (the BSD-licensed fork of Redis) and SQLite 3, with their clients |
 | Browser | Playwright 1.65 with Chromium (Chrome for Testing), and the system libraries and fonts of Chromium |
 
 The database servers do not start with the sandbox. To use a server, start
@@ -81,7 +81,9 @@ $ sudo service postgresql start
 $ psql -c 'SELECT version()'
 ```
 
-- The service names are `postgresql`, `mariadb` and `redis-server`.
+- The service names are `postgresql`, `mariadb` and `valkey-server`. The
+  names `redis-server` (service and command) and `redis-cli` also start
+  Valkey.
 - PostgreSQL and MariaDB have the database user `agent` with all
   privileges. It logs in through the Unix socket with no password.
 - The data stays on the sandbox disk until you remove the sandbox.
