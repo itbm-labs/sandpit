@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/itbm/sandpit/internal/guestproto"
 )
 
@@ -123,6 +125,9 @@ while :; do sleep 0.1; done
 	go func() { exited <- cmd.Wait() }()
 	t.Cleanup(func() {
 		_ = exec.Command(runsc, "--root="+state, "delete", "-force", "sgtest").Run()
+		// runsc leaves a bind mount of a network namespace in its state
+		// folder. Remove it, so that the folder (and the namespace) go.
+		_ = unix.Unmount(filepath.Join(state, "null-netns"), unix.MNT_DETACH)
 		if t.Failed() || testing.Verbose() {
 			b, _ := os.ReadFile(logPath)
 			t.Logf("runsc log:\n%s", b)

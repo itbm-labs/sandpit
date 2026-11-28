@@ -34,6 +34,44 @@ func (s sysRoot) isDir(p string) bool {
 
 func (s sysRoot) readFile(p string) ([]byte, error) { return os.ReadFile(s.path(p)) }
 
+// ensureDir makes the folder p and the parents that do not exist, with
+// mode 0755, and gives the new folders to uid and gid. It does not change
+// a folder that exists. It returns the number of new folders.
+func (s sysRoot) ensureDir(p string, uid, gid int) (int, error) {
+	if !filepath.IsAbs(p) {
+		return 0, fmt.Errorf("%q is not an absolute path", p)
+	}
+	var missing []string
+	for d := filepath.Clean(p); ; d = filepath.Dir(d) {
+		fi, err := os.Stat(s.path(d))
+		if err == nil {
+			if !fi.IsDir() {
+				return 0, fmt.Errorf("%s is not a folder", d)
+			}
+			break
+		}
+		if !errors.Is(err, fs.ErrNotExist) || d == "/" {
+			return 0, err
+		}
+		missing = append(missing, d)
+	}
+	n := 0
+	for i := len(missing) - 1; i >= 0; i-- {
+		rp := s.path(missing[i])
+		if err := os.Mkdir(rp, 0o755); err != nil {
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+			return n, err
+		}
+		n++
+		if err := os.Lchown(rp, uid, gid); err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
 // writeFileKeep replaces the file at path with data. It keeps the mode and
 // the owner of the old file, or uses mode and root for a new file. It
 // writes a temporary file and renames it. If the rename is not possible,

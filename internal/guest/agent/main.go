@@ -224,6 +224,7 @@ func (a *agent) setHostname() {
 func (a *agent) boot() {
 	a.step("install the Sandpit CA", a.bootCA)
 	a.step("prepare the agent user", a.bootUser)
+	a.step("make the working folder", a.bootWorkdir)
 	a.step("write the Git identity", a.bootGit)
 	close(a.ready)
 	a.step("prepare Docker", a.setupDocker)
@@ -286,6 +287,24 @@ func (a *agent) bootUser() {
 		a.log.printf("write %s: %v", sudoersFile, err)
 	} else if changed {
 		a.log.printf("updated %s", sudoersFile)
+	}
+}
+
+// bootWorkdir makes the working folder of the agent if it does not exist,
+// for example /home/agent/workspace in a mountless sandbox of a template
+// with no such folder. The new folders belong to the agent user.
+func (a *agent) bootWorkdir() {
+	u, err := a.sys.lookupUser(a.cfg.AgentUser)
+	if err != nil {
+		a.log.printf("make the working folder %s: %v", a.cfg.Workdir, err)
+		return
+	}
+	n, err := a.sys.ensureDir(a.cfg.Workdir, u.UID, u.GID)
+	switch {
+	case err != nil:
+		a.log.printf("make the working folder %s: %v", a.cfg.Workdir, err)
+	case n > 0:
+		a.log.printf("made the working folder %s", a.cfg.Workdir)
 	}
 }
 
