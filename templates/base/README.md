@@ -38,6 +38,13 @@ Build arguments:
 CI builds the image again each week, so that it gets the security fixes of
 Debian, Node.js and Go. See `.github/workflows/templates.yml`.
 
+To build all the official templates, each agent template on this base
+image, run this command from the root of the repository:
+
+```console
+$ docker buildx bake --file templates/docker-bake.hcl
+```
+
 ## Custom templates
 
 Start your Dockerfile with this line:
