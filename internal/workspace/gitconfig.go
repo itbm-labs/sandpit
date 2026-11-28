@@ -318,7 +318,9 @@ func isDangerous(e cfgEntry) bool {
 	case "alias":
 		return sub == "" && strings.HasPrefix(val, "!")
 	case "remote":
-		return sub != "" && (name == "uploadpack" || name == "receivepack")
+		// remote.<name>.vcs selects the remote helper git-remote-<vcs>,
+		// which Git runs for each fetch and push of the remote.
+		return sub != "" && (name == "uploadpack" || name == "receivepack" || name == "vcs")
 	case "protocol":
 		// "always" and "user" let the ext:: transport run commands.
 		v := strings.ToLower(val)

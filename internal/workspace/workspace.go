@@ -213,10 +213,11 @@ func (g *GitGuard) Run(ctx context.Context) error { return g.impl.run(ctx) }
 // It also returns core.gitProxy, core.alternateRefsCommand,
 // credential.*.helper, diff.*.command, mergetool.*.cmd, difftool.*.cmd,
 // gpg.ssh.defaultKeyCommand, remote.*.uploadpack, remote.*.receivepack,
-// protocol.allow and protocol.ext.allow with "always" or "user", pager.*
-// values that are not booleans, interactive.diffFilter, submodule.*.update
-// values that start with "!", trailer.*.command, hook.*.command and some
-// more. core.fsmonitor with a boolean value is safe.
+// remote.*.vcs, protocol.allow and protocol.ext.allow with "always" or
+// "user", pager.* values that are not booleans, interactive.diffFilter,
+// submodule.*.update values that start with "!", trailer.*.command,
+// hook.*.command and some more. core.fsmonitor with a boolean value is
+// safe.
 //
 // A key is "section.subsection.name": the section and the name are in
 // lower case, and the subsection keeps its case. The keys are sorted, with
