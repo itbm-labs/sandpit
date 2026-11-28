@@ -14,9 +14,10 @@ import (
 )
 
 // builtin are the built-in services, sorted by name. The table follows the
-// specification, "Built-in services in phase 1", and adds aws in phase 2.
-// Set available to true only when this version of Sandpit supports the
-// service.
+// specification, "Built-in services in phase 1". Phase 2 adds aws, and the
+// services of the agents Copilot CLI (copilot) and Kiro CLI (kiro). Set
+// available to true only when this version of Sandpit supports the
+// service. A guest variable must not be in two services.
 var builtin = []Service{
 	{
 		Name:              "anthropic",
@@ -51,6 +52,23 @@ var builtin = []Service{
 		available:   true,
 	},
 	{
+		// GitHub Copilot CLI. Copilot CLI reads COPILOT_GITHUB_TOKEN before
+		// GH_TOKEN and GITHUB_TOKEN. It refuses a classic token (prefix
+		// ghp_), so the placeholder has the prefix of a fine-grained token.
+		// The service shares api.github.com with the github service. For a
+		// request to that host, Prepare selects one owner (see
+		// selectOwner). The service never uses the secret of the github
+		// service.
+		Name:              "copilot",
+		EnvVars:           []string{"COPILOT_GITHUB_TOKEN"},
+		Hosts:             []string{"api.github.com", "**.githubcopilot.com", "copilot-proxy.githubusercontent.com"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "github_pat_sandpit%s",
+		Phase:             2,
+		available:         true,
+	},
+	{
 		Name:    "github",
 		EnvVars: []string{"GH_TOKEN", "GITHUB_TOKEN"},
 		Hosts:   []string{"api.github.com", "github.com"},
@@ -82,6 +100,25 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "gsk_sandpit%s",
 		Phase:             1,
+		available:         true,
+	},
+	{
+		// Kiro CLI with an API key (KIRO_API_KEY, keys that start with
+		// ksk_). The CLI sends the key as a bearer token, with the header
+		// "TokenType: API_KEY", which the proxy does not change. The hosts
+		// are the endpoints of the CLI in the regions us-east-1 and
+		// eu-central-1. The sign-in and telemetry hosts are not bound.
+		Name:    "kiro",
+		EnvVars: []string{"KIRO_API_KEY"},
+		Hosts: []string{
+			"q.us-east-1.amazonaws.com", "q.eu-central-1.amazonaws.com",
+			"runtime.us-east-1.kiro.dev", "runtime.eu-central-1.kiro.dev",
+			"management.us-east-1.kiro.dev", "management.eu-central-1.kiro.dev",
+		},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "ksk_sandpit%s",
+		Phase:             2,
 		available:         true,
 	},
 	{

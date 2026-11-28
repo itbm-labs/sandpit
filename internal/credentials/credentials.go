@@ -135,8 +135,8 @@ func (s Service) Available() bool { return s.available }
 
 // Services returns the built-in services, sorted by name. Phase 1 has
 // anthropic, openai, google, github, mistral, groq, xai and openrouter.
-// Phase 2 adds aws. The list can also have services that are not
-// available yet. See Service.Available.
+// Phase 2 adds aws, copilot and kiro. The list can also have services that
+// are not available yet. See Service.Available.
 func Services() []Service { return services() }
 
 // LookupService returns a built-in service.
@@ -270,9 +270,14 @@ func (i *Injector) Bound(sb *Sandbox, host string) bool { return i.bound(sb, hos
 //
 // For each binding of host: it removes the owned headers and writes the
 // real value, and replaces the placeholder in the query parameter of the
-// rule. Then each custom secret binding of host replaces its placeholder
-// in the header values, the query and the body (see InjectReplace). For
-// this, Prepare reads a body of a known length of up to 1 MiB into
+// rule. When more than one built-in service binds host, only one of them
+// does this. It is the first binding whose placeholder is in an owned
+// header or in the query parameter of its rule. When no placeholder is
+// there, it is the first binding with a secret. A binding that the request
+// selects by its placeholder never gets the secret of another binding.
+// Then each custom secret binding of host replaces its placeholder in the
+// header values, the query and the body (see InjectReplace). For this,
+// Prepare reads a body of a known length of up to 1 MiB into
 // memory, so that its ContentLength stays exact. It changes any other body
 // as a stream, and the body can then get an unknown length (ContentLength
 // -1). For other bindings: if their placeholder or real value is in the

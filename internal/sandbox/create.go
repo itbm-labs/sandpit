@@ -21,6 +21,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
 )
@@ -292,6 +293,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	for _, s := range skipped {
 		warnings = append(warnings, fmt.Sprintf("The template asks for the credential service %q, which this Sandpit version does not support.", s))
 	}
+	if w := copilotSecretWarning(m.sec, name, services); w != "" {
+		warnings = append(warnings, w)
+	}
 	if p.mode == ModeDirect {
 		progress("checking the workspace")
 		var rel []string
@@ -537,6 +541,28 @@ func availableServices(names []string) (ok, skipped []string) {
 		}
 	}
 	return ok, skipped
+}
+
+// copilotSecretWarning is the warning for a sandbox with the copilot
+// service when the copilot service has no secret and the github service
+// has one. The copilot service never uses the github secret. When the
+// sandbox also has the github service, Copilot CLI then reads GH_TOKEN,
+// which has the placeholder of a classic token, and refuses it. The check
+// reads the secrets of the sandbox scope and of the global scope, as the
+// proxy does. It returns "" when no warning applies.
+func copilotSecretWarning(store secrets.Store, sandbox string, services []string) string {
+	if store == nil || !slices.Contains(services, "copilot") {
+		return ""
+	}
+	probe, err := credentials.NewSandbox(sandbox, []string{"copilot", "github"})
+	if err != nil {
+		return ""
+	}
+	have := probe.Services(store)
+	if slices.Contains(have, "copilot") || !slices.Contains(have, "github") {
+		return ""
+	}
+	return `The copilot service has no secret. Copilot CLI does not use the github secret. Set a fine-grained token with the "Copilot Requests" permission: sandpit secret set copilot`
 }
 
 // availableAgents returns the names of the agents that this version of

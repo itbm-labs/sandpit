@@ -255,6 +255,10 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 		return m, nil
 	}
 
+	// When more than one built-in service owns the host, only one of them
+	// writes its value.
+	owners = selectOwner(r, owners, h, port)
+
 	// signer is the owner that signs the request with SigV4. It signs
 	// last, because the signature covers the final body. replace are the
 	// custom secret owners. They replace their placeholders after the
@@ -295,6 +299,104 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 		return v.signRequest(r, *signer, host)
 	}
 	return nil, nil
+}
+
+// selectOwner returns the owners of a request that write a value. Two
+// built-in services can own the same host, for example github and copilot
+// own api.github.com. Then only one of them writes its value:
+//
+//  1. The first binding whose placeholder is in one of the owned headers
+//     of its service, or in the query parameter of its injection rule. In
+//     a Basic auth value, the check uses the decoded credentials.
+//  2. When the request has no such placeholder, the first binding that
+//     has a secret.
+//
+// The order is the order of the bindings in the sandbox. A binding that
+// the request selects by its placeholder stays the owner when it has no
+// secret. The proxy then writes no value, and it never uses the secret of
+// the other binding in its place. The other owners do not write a value,
+// and their values are not a misuse, because their hosts include this
+// host. The guest can only select one of the bindings that own the host,
+// so the selection never gives a binding more hosts. The custom secret
+// owners always stay, because each one replaces only its own placeholder.
+func selectOwner(r *http.Request, owners []value, host string, port uint16) []value {
+	var services []int
+	for i, o := range owners {
+		if !o.b.Custom {
+			services = append(services, i)
+		}
+	}
+	if len(services) < 2 {
+		return owners
+	}
+	pick := -1
+	for _, i := range services {
+		if carriesPlaceholder(r, owners[i], host, port) {
+			pick = i
+			break
+		}
+	}
+	if pick < 0 {
+		for _, i := range services {
+			if owners[i].real != nil {
+				pick = i
+				break
+			}
+		}
+	}
+	out := make([]value, 0, len(owners)-len(services)+1)
+	for i, o := range owners {
+		if o.b.Custom || i == pick {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// carriesPlaceholder tells if a placeholder of the binding of o is in the
+// request. It looks in the owned headers of the service, and in the query
+// parameter of its rule for host. In a Basic auth value, it looks in the
+// decoded credentials.
+func carriesPlaceholder(r *http.Request, o value, host string, port uint16) bool {
+	phs := o.b.placeholders()
+	if len(phs) == 0 {
+		return false
+	}
+	has := func(s string) bool {
+		if s == "" {
+			return false
+		}
+		for _, p := range phs {
+			if strings.Contains(s, p) {
+				return true
+			}
+		}
+		return false
+	}
+	for k, vs := range r.Header {
+		if !slices.ContainsFunc(o.cs.svc.OwnedHeaders, func(h string) bool { return strings.EqualFold(k, h) }) {
+			continue
+		}
+		for _, hv := range vs {
+			if has(hv) || has(basicAuth(hv)) {
+				return true
+			}
+		}
+	}
+	rule, ok := o.cs.rule(host, port)
+	if !ok || rule.QueryParam == "" || r.URL.RawQuery == "" {
+		return false
+	}
+	for _, part := range strings.Split(r.URL.RawQuery, "&") {
+		k, qv, _ := strings.Cut(part, "=")
+		if dk, err := url.QueryUnescape(k); err != nil || dk != rule.QueryParam {
+			continue
+		}
+		if dv, err := url.QueryUnescape(qv); err == nil && has(dv) {
+			return true
+		}
+	}
+	return false
 }
 
 // findMisuse looks for the needles in the URL and the headers of r.

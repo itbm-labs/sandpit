@@ -40,7 +40,7 @@ func TestServicesAvailable(t *testing.T) {
 			avail = append(avail, name)
 		}
 	}
-	want := []string{"anthropic", "aws", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"}
+	want := []string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
 	if !slices.Equal(avail, want) {
 		t.Errorf("available services %v, want %v", avail, want)
 	}

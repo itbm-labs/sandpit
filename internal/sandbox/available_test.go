@@ -50,10 +50,11 @@ func TestAvailableServices(t *testing.T) {
 		{nil, nil, nil},
 		{[]string{"anthropic", "github"}, []string{"anthropic", "github"}, nil},
 		{
-			[]string{"anthropic", "aws", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"},
-			[]string{"anthropic", "aws", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"},
+			[]string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"},
+			[]string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"},
 			nil,
 		},
+		{[]string{"github", "copilot", "copilot"}, []string{"github", "copilot"}, nil},
 		{[]string{"aws", "aws", "openai", "openai", "nosuch"}, []string{"aws", "openai"}, []string{"nosuch"}},
 		{[]string{"nosuch\x1b[31m", "github"}, []string{"github"}, []string{"nosuch [31m"}},
 	}
