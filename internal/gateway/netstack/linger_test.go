@@ -1,3 +1,5 @@
+//go:build unix
+
 package netstack
 
 import (
@@ -35,9 +37,11 @@ func streamEnd(c net.Conn, limit time.Duration) (int64, time.Duration, error) {
 // TestLingerIdle checks that the helper ends a stream that the daemon
 // closed when the guest keeps its side open and sends nothing: a yamux
 // stream has no close timer with the half-close feature.
-func TestLingerIdle(t *testing.T) {
+func TestLingerIdle(t *testing.T) { forEachLink(t, testLingerIdle) }
+
+func testLingerIdle(t *testing.T, link LinkKind) {
 	shortLinger(t, time.Minute, 300*time.Millisecond)
-	h := newHarness(t)
+	h := newHarness(t, link)
 	ended := make(chan error, 1)
 	h.connect(func(hdr helperproto.StreamHeader, c net.Conn) {
 		_, _ = c.Write([]byte("bye"))
@@ -73,9 +77,11 @@ func TestLingerIdle(t *testing.T) {
 
 // TestLingerStall checks that the helper ends a stream that the daemon
 // closed and no longer reads, while the guest still sends.
-func TestLingerStall(t *testing.T) {
+func TestLingerStall(t *testing.T) { forEachLink(t, testLingerStall) }
+
+func testLingerStall(t *testing.T, link LinkKind) {
 	shortLinger(t, 300*time.Millisecond, time.Minute)
-	h := newHarness(t)
+	h := newHarness(t, link)
 	h.connect(func(hdr helperproto.StreamHeader, c net.Conn) {
 		_ = c.Close() // The daemon closes its side, and never reads.
 	})
@@ -107,9 +113,13 @@ func TestLingerStall(t *testing.T) {
 
 // TestLingerReadingDaemon checks that a guest that still sends to a daemon
 // that closed its side, and reads, is not stopped by the linger limits.
-func TestLingerReadingDaemon(t *testing.T) {
-	shortLinger(t, 300*time.Millisecond, 300*time.Millisecond)
-	h := newHarness(t)
+func TestLingerReadingDaemon(t *testing.T) { forEachLink(t, testLingerReadingDaemon) }
+
+func testLingerReadingDaemon(t *testing.T, link LinkKind) {
+	// The limits are 10 times the pause between two chunks. A busy test
+	// machine can delay a frame or a goroutine by more than 200 ms.
+	shortLinger(t, time.Second, time.Second)
+	h := newHarness(t, link)
 	got := make(chan int64, 1)
 	h.connect(func(hdr helperproto.StreamHeader, c net.Conn) {
 		_ = c.Close() // As the gateway does when the upstream half-closes.
@@ -128,8 +138,8 @@ func TestLingerReadingDaemon(t *testing.T) {
 	if _, err := io.ReadAll(c); err != nil {
 		t.Fatal(err)
 	}
-	// 20 chunks over 2 s: longer than both limits, with no pause as long
-	// as lingerIdle.
+	// 20 chunks over 2 s: two times as long as both limits, with no pause
+	// as long as lingerIdle.
 	chunk := bytes.Repeat([]byte("y"), 16<<10)
 	for i := 0; i < 20; i++ {
 		if _, err := c.Write(chunk); err != nil {

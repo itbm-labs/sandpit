@@ -3,19 +3,20 @@
 package netstack
 
 import (
-	"context"
 	"errors"
+
+	"gvisor.dev/gvisor/pkg/tcpip"
+	tstack "gvisor.dev/gvisor/pkg/tcpip/stack"
 )
 
-// stack on other systems only tells that the network stack needs Linux.
-type stack struct{}
+// defaultLink is the link that LinkAuto selects. The gVisor fdbased
+// endpoint needs Linux, so other systems use the datagram link.
+const defaultLink = LinkDgram
 
-func newStack(Options) (*Stack, error) {
-	return nil, errors.New("the user-space network stack needs Linux")
+// fdLinkSupported tells if newFDLink works on this system.
+const fdLinkSupported = false
+
+// newFDLink on other systems only tells that the fdbased link needs Linux.
+func newFDLink(int, uint32, tcpip.LinkAddress) (tstack.LinkEndpoint, error) {
+	return nil, errors.New("netstack: the fdbased link needs Linux; use LinkDgram")
 }
-
-func (*stack) run(context.Context) error {
-	return errors.New("the user-space network stack needs Linux")
-}
-
-func (*stack) stats() Stats { return Stats{} }
