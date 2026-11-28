@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -28,8 +29,10 @@ func (a *app) execCmd() *cobra.Command {
 		Long: `Exec runs a command in a running sandbox and returns its exit code. Put the
 options before NAME.
 
-With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. Without
--t, the CLI sends signals (for example Ctrl-C) to the command.`,
+With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
+signal to the CLI, for example when the terminal closes, also detaches: the
+command keeps running. Without -t, the CLI sends signals (for example
+Ctrl-C) to the command.`,
 		Example: `  sandpit exec -it claude-my-app -- bash
   sandpit exec claude-my-app -- git status
   echo data | sandpit exec -i claude-my-app -- wc -c`,
@@ -145,7 +148,13 @@ workdir of the sandbox.
 
 A tar stream from a sandbox is untrusted. Cp refuses entries that go out of
 the target folder, links that point out of it, device files and setuid
-bits.`,
+bits. It writes only one name in DST: the name of SRC (or the new name),
+and it does not change the mode of a folder that exists.
+
+A sandbox can make symbolic links in its workspace and in the mounts that
+are not read-only. In these folders, cp does not write through a link at
+DST, and it does not follow a link in the path of DST that leads out of
+the folder.`,
 		Example: `  sandpit cp claude-my-app:/home/agent/workspace/out ./out
   sandpit cp ./fixtures claude-my-app:/tmp/
   sandpit cp claude-my-app:/var/log - > logs.tar`,
@@ -235,14 +244,43 @@ func (a *app) copyOut(ctx context.Context, c *client.Client, src cpArg, dst stri
 		_, err = io.Copy(a.out, rc)
 		return err
 	}
-	hostDst, err := a.hostPath(dst)
+	lexical, err := a.absPath(dst)
 	if err != nil {
 		return err
 	}
-	into, rename := hostDst, ""
-	fi, err := os.Stat(hostDst)
+	writable, err := writableFolders(ctx, c)
+	if err != nil {
+		return err
+	}
+	d, err := resolveDst(lexical, writable)
+	if err != nil {
+		return err
+	}
+	hostDst := d.String()
+	base, err := os.OpenRoot(d.base)
+	if err != nil {
+		return d.openErr(".", err)
+	}
+	defer base.Close()
+	// The stream must have one top entry: the base name of SRC. The guest
+	// makes the stream, so the extractor forces this name.
+	rename := path.Base(srcPath)
+	var into *os.Root
+	fi, err := base.Lstat(d.rel)
 	switch {
+	case err == nil && fi.Mode()&fs.ModeSymlink != 0:
+		// resolveDst resolves the links that are not in a folder that a
+		// sandbox can write. A sandbox can make this one, so do not write
+		// through it.
+		to, _ := base.Readlink(d.rel)
+		return &cmdError{
+			msg:  fmt.Sprintf("%s is a symbolic link (to %s) in a folder that a sandbox can write; cp does not write through it", hostDst, to),
+			hint: "Remove the link, or name the real folder or file.",
+		}
 	case err == nil && fi.IsDir():
+		if into, err = base.OpenRoot(d.rel); err != nil {
+			return d.openErr(d.rel, err)
+		}
 		if contents {
 			rename = "."
 		}
@@ -250,29 +288,169 @@ func (a *app) copyOut(ctx context.Context, c *client.Client, src cpArg, dst stri
 		if contents {
 			return &cmdError{msg: fmt.Sprintf("cannot copy the contents of a folder to the file %s", hostDst)}
 		}
-		into, rename = filepath.Dir(hostDst), filepath.Base(hostDst)
-	case errors.Is(err, os.ErrNotExist):
+		if into, err = base.OpenRoot(filepath.Dir(d.rel)); err != nil {
+			return d.openErr(filepath.Dir(d.rel), err)
+		}
+		rename = filepath.Base(d.rel)
+	case errors.Is(err, fs.ErrNotExist):
 		if strings.HasSuffix(dst, "/") {
 			return &cmdError{msg: fmt.Sprintf("folder %s does not exist", hostDst)}
 		}
-		into, rename = filepath.Dir(hostDst), filepath.Base(hostDst)
-		if pfi, perr := os.Stat(into); perr != nil || !pfi.IsDir() {
-			return &cmdError{msg: fmt.Sprintf("folder %s does not exist", into)}
+		if into, err = base.OpenRoot(filepath.Dir(d.rel)); err != nil {
+			return d.openErr(filepath.Dir(d.rel), err)
 		}
+		rename = filepath.Base(d.rel)
 	default:
-		return &cmdError{msg: err.Error()}
+		return d.openErr(d.rel, err)
 	}
+	defer into.Close()
 	rc, err := c.CopyFrom(ctx, src.sandbox, srcPath, follow)
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
-	err = client.ExtractTar(rc, into, client.ExtractOptions{Rename: rename})
+	err = client.ExtractTarRoot(rc, into, client.ExtractOptions{Rename: rename})
 	if err != nil {
 		return fmt.Errorf("copy %s:%s: %w", src.sandbox, srcPath, err)
 	}
 	a.infof("Copied %s:%s to %s", clean(src.sandbox), clean(srcPath), hostDst)
 	return nil
+}
+
+// writableFolders returns the host folders that a sandbox can write: the
+// sources of the mounts that are not read-only, of all sandboxes. A
+// sandbox can make symbolic links in them.
+func writableFolders(ctx context.Context, c *client.Client) ([]string, error) {
+	list, err := c.ListSandboxes(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, sb := range list {
+		for _, mt := range sb.Mounts {
+			if (mt.ReadOnly != nil && *mt.ReadOnly) || !filepath.IsAbs(mt.Source) {
+				continue
+			}
+			src := filepath.Clean(mt.Source)
+			out = append(out, src)
+			if r, err := filepath.EvalSymlinks(src); err == nil && r != src {
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
+}
+
+// hostDst is the host side of a copy out of a sandbox: a folder that the CLI
+// opens as an os.Root, and a path in it.
+type hostDst struct {
+	// base is a real folder. No link of its path is in a folder that a
+	// sandbox can write.
+	base string
+	// rel is the rest of the path, relative to base. The CLI opens it only
+	// through the os.Root of base, so that a link in it cannot lead out of
+	// base. "." is base itself.
+	rel string
+	// confined tells that base is in a folder that a sandbox can write.
+	confined bool
+}
+
+func (d hostDst) String() string { return filepath.Join(d.base, d.rel) }
+
+// openErr is the error for a failed open of rel in d.
+func (d hostDst) openErr(rel string, err error) error {
+	p := filepath.Join(d.base, rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return &cmdError{msg: fmt.Sprintf("folder %s does not exist", p)}
+	}
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	e := &cmdError{msg: fmt.Sprintf("cannot open %s: %v", p, err)}
+	if d.confined {
+		e.hint = "A sandbox can write " + d.base + ", so cp does not follow a symbolic link in it that leads out of it. Name the real path."
+	}
+	return e
+}
+
+// maxLinks is the most symbolic links that resolveDst follows.
+const maxLinks = 255
+
+// resolveDst splits the host path p (absolute and clean) of a copy out of a
+// sandbox. A sandbox can make symbolic links in the folders that it can
+// write (writable), for example in its workspace, so resolveDst resolves
+// the links of p as the kernel does only up to the first such folder: the
+// links before it are the user's own. It stops there, and the returned rel
+// is the rest of p, which the CLI opens only through an os.Root of base.
+// Else base is the real parent of p and rel its last element.
+func resolveDst(p string, writable []string) (hostDst, error) {
+	vol := filepath.VolumeName(p)
+	root := vol + string(filepath.Separator)
+	cur := root
+	todo := splitPath(p[len(vol):])
+	links := 0
+	for len(todo) > 0 {
+		if todo[0] == ".." {
+			// cur is a real path, so ".." is its parent.
+			cur, todo = filepath.Dir(cur), todo[1:]
+			continue
+		}
+		if inFolders(cur, writable) {
+			return hostDst{base: cur, rel: filepath.Join(todo...), confined: true}, nil
+		}
+		el := todo[0]
+		todo = todo[1:]
+		next := filepath.Join(cur, el)
+		fi, err := os.Lstat(next)
+		if err != nil {
+			// The open of rel reports a missing folder.
+			return hostDst{base: cur, rel: filepath.Join(append([]string{el}, todo...)...)}, nil
+		}
+		if fi.Mode()&fs.ModeSymlink == 0 {
+			cur = next
+			continue
+		}
+		if links++; links > maxLinks {
+			return hostDst{}, &cmdError{msg: p + ": too many levels of symbolic links"}
+		}
+		target, err := os.Readlink(next)
+		if err != nil {
+			return hostDst{}, &cmdError{msg: err.Error()}
+		}
+		if filepath.IsAbs(target) {
+			v := filepath.VolumeName(target)
+			cur = v + string(filepath.Separator)
+			target = target[len(v):]
+		}
+		todo = append(splitPath(target), todo...)
+	}
+	if cur == root {
+		return hostDst{base: root, rel: "."}, nil
+	}
+	return hostDst{base: filepath.Dir(cur), rel: filepath.Base(cur)}, nil
+}
+
+// splitPath splits a path into its elements, without empty and "."
+// elements.
+func splitPath(p string) []string {
+	var out []string
+	for _, el := range strings.FieldsFunc(p, func(r rune) bool { return r < 0x80 && os.IsPathSeparator(uint8(r)) }) {
+		if el != "." {
+			out = append(out, el)
+		}
+	}
+	return out
+}
+
+// inFolders tells if p is one of the folders, or in one of them.
+func inFolders(p string, folders []string) bool {
+	for _, f := range folders {
+		if p == f || strings.HasPrefix(p, strings.TrimSuffix(f, string(filepath.Separator))+string(filepath.Separator)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *app) copyIn(ctx context.Context, c *client.Client, src string, dst cpArg, follow bool) error {

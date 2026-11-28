@@ -362,7 +362,7 @@ func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params ap
 	defer s.mu.Unlock()
 	out := []api.Sandbox{}
 	for _, sb := range s.Sandboxes {
-		if params.Workspace != nil && (sb.Workspace == nil || *sb.Workspace != *params.Workspace) {
+		if params.Workspace != nil && (sb.Workspace == nil || !sameFolder(*sb.Workspace, *params.Workspace)) {
 			continue
 		}
 		if params.Agent != nil && sb.Agent != *params.Agent {
@@ -372,6 +372,17 @@ func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params ap
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	writeJSON(w, http.StatusOK, out)
+}
+
+// sameFolder tells if two host paths are the same folder, as the daemon
+// does for the workspace filter: the same path, or the same real path.
+func sameFolder(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
 }
 
 // CreateSandbox implements api.ServerInterface.

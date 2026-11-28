@@ -19,7 +19,11 @@ func (a *app) approvalsCmd() *cobra.Command {
 		Short: "List the connections that wait for approval",
 		Long: `Approvals lists the connections that the proxy holds because no rule
 matches and approvals are on. Answer them with "sandpit approve ID" or
-"sandpit deny ID". With --follow, approvals shows new requests as they come.`,
+"sandpit deny ID". With --follow, approvals shows new requests as they come.
+
+With --format json and --follow, each line is one approval object, for the
+list and for the new requests and answers. Its state tells a request
+(pending) from an answer (allowed, denied or expired).`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -87,7 +91,9 @@ matches and approvals are on. Answer them with "sandpit approve ID" or
 				seen[ap.Id] = true
 				switch {
 				case a.jsonOut():
-					_ = a.printJSONLine(ev)
+					// The same object as in the list: state tells a request
+					// (pending) from an answer.
+					_ = a.printJSONLine(ap)
 				case ev.Type == "approval.requested":
 					fmt.Fprintf(a.out, "Request %s: %s wants %s:%d (expires %s). Answer: sandpit approve %s\n",
 						clean(ap.Id), clean(ap.Sandbox), clean(ap.Host), ap.Port, ap.ExpiresAt.Local().Format("15:04:05"), clean(ap.Id))
@@ -125,46 +131,50 @@ func approvalRow(ap api.Approval) []string {
 }
 
 func (a *app) answerCmd(decision api.ApprovalAnswerDecision) *cobra.Command {
-	var scope string
-	verb := "approve"
-	short := "Allow a connection that waits for approval"
-	if decision == api.ApprovalAnswerDecisionDeny {
-		verb, short = "deny", "Deny a connection that waits for approval"
-	}
+	scope := string(api.ApprovalAnswerScopeOnce)
+	deny := decision == api.ApprovalAnswerDecisionDeny
 	cmd := &cobra.Command{
-		Use:   verb + " ID [--scope once|sandbox|always]",
-		Short: short,
-		Long: `The scope "once" answers this connection only. "sandbox" also adds a rule
-for the sandbox, and "always" adds a global rule.`,
+		Use:   "approve ID [--scope once|sandbox|always]",
+		Short: "Allow a connection that waits for approval",
+		Long: `The scope "once" allows this connection only. "sandbox" also adds an allow
+rule for the sandbox, and "always" adds a global allow rule.`,
 		Args: exactArgs(1, "one approval ID"),
-		RunE: func(cmd *cobra.Command, args []string) error {
-			sc := api.ApprovalAnswerScope(scope)
-			if !sc.Valid() {
-				return usagef(cmd, "unknown --scope %q: use once, sandbox or always", scope)
-			}
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			ap, err := c.AnswerApproval(cmd.Context(), args[0], api.ApprovalAnswer{Decision: decision, Scope: &sc})
-			if err != nil {
-				return err
-			}
-			if a.jsonOut() {
-				return a.printJSON(ap)
-			}
-			if w := str(ap.Warning); w != "" {
-				a.warnf("%s", oneLine(w))
-			}
-			done := "Allowed"
-			if decision == api.ApprovalAnswerDecisionDeny {
-				done = "Denied"
-			}
-			_, err = fmt.Fprintf(a.out, "%s %s:%d for %s (%s).\n", done, clean(ap.Host), ap.Port, clean(ap.Sandbox), sc)
-			return err
-		},
 	}
-	cmd.Flags().StringVar(&scope, "scope", "once", "once, sandbox or always")
+	if deny {
+		cmd.Use, cmd.Short = "deny ID", "Deny a connection that waits for approval"
+		cmd.Long = `Deny blocks this connection only, and adds no rule. A later connection to
+the same host asks again. To block a host for longer, add a deny rule with
+sandpit policy deny.`
+	}
+	cmd.RunE = func(cmd *cobra.Command, args []string) error {
+		sc := api.ApprovalAnswerScope(scope)
+		if !sc.Valid() {
+			return usagef(cmd, "unknown --scope %q: use once, sandbox or always", scope)
+		}
+		c, err := a.client()
+		if err != nil {
+			return err
+		}
+		ap, err := c.AnswerApproval(cmd.Context(), args[0], api.ApprovalAnswer{Decision: decision, Scope: &sc})
+		if err != nil {
+			return err
+		}
+		if a.jsonOut() {
+			return a.printJSON(ap)
+		}
+		if w := str(ap.Warning); w != "" {
+			a.warnf("%s", oneLine(w))
+		}
+		if deny {
+			_, err = fmt.Fprintf(a.out, "Denied %s:%d for %s.\n", clean(ap.Host), ap.Port, clean(ap.Sandbox))
+			return err
+		}
+		_, err = fmt.Fprintf(a.out, "Allowed %s:%d for %s (%s).\n", clean(ap.Host), ap.Port, clean(ap.Sandbox), sc)
+		return err
+	}
+	if !deny {
+		cmd.Flags().StringVar(&scope, "scope", scope, "once, sandbox or always")
+	}
 	return cmd
 }
 

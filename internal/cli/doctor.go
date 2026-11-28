@@ -1,21 +1,24 @@
 package cli
 
 import (
-	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -37,6 +40,10 @@ type probes struct {
 	hasFileCaps func(path string) bool
 	// openRW tells if the user can open a file for reading and writing.
 	openRW func(path string) error
+	// evalSymlinks resolves links. When it is nil, doctor resolves none.
+	evalSymlinks func(string) (string, error)
+	// gid returns the group ID. When it is nil, doctor uses uid.
+	gid func() int
 }
 
 func defaultProbes() *probes {
@@ -67,6 +74,8 @@ func defaultProbes() *probes {
 			}
 			return f.Close()
 		},
+		evalSymlinks: filepath.EvalSymlinks,
+		gid:          os.Getgid,
 	}
 }
 
@@ -153,29 +162,25 @@ func (a *app) runChecks(ctx context.Context) []check {
 
 func (a *app) checkRunsc() check {
 	c := check{Name: "runsc"}
-	// The search order is the same as in the gVisor backend: runsc.path in
-	// the settings (and nothing else when it is set), then PATH, then the
-	// package folder, then /usr/local/bin.
-	if p, ok := a.settingsRunsc(); ok {
-		if fi, err := a.probes.stat(p); err != nil || !fi.Mode().IsRegular() {
-			c.Status, c.Message = checkFail, "runsc.path in settings.yaml ("+p+") is not a file"
-			c.Hint = "Correct runsc.path in settings.yaml, or remove it to use runsc from PATH."
-			return c
-		}
-		return a.runscVersion(c, p)
-	}
-	path, err := a.probes.lookPath("runsc")
+	// The search is the one of the gVisor backend: runsc.path in the
+	// settings (and nothing else when it is set), then PATH, then the
+	// package folder, then /usr/local/bin. The first runsc with the
+	// gvisor-bin folder next to it wins.
+	explicit, _ := a.settingsRunsc()
+	h := runscpath.Host{LookPath: a.probes.lookPath, Stat: a.probes.stat, EvalSymlinks: a.probes.evalSymlinks}
+	path, err := runscpath.Find(h, explicit, runscpath.Fallbacks)
 	if err != nil {
-		for _, p := range []string{"/usr/lib/sandpit/runsc", "/usr/local/bin/runsc"} {
-			if fi, serr := a.probes.stat(p); serr == nil && fi.Mode().IsRegular() {
-				path, err = p, nil
-				break
-			}
+		c.Status, c.Message = checkFail, clean(err.Error())
+		var nse *runscpath.NoSidecarError
+		switch {
+		case explicit != "":
+			c.Hint = "Correct runsc.path in settings.yaml, or remove it to use runsc from PATH, " + runscpath.LibDir + " or /usr/local/bin."
+		case errors.As(err, &nse):
+			c.Hint = "Install the complete gVisor release (runsc and " + runscpath.SidecarDir + ") in one folder, or set runsc.path in settings.yaml."
+		default:
+			c.Message = "gVisor (runsc) is not in PATH, " + runscpath.LibDir + " or /usr/local/bin"
+			c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml."
 		}
-	}
-	if err != nil {
-		c.Status, c.Message = checkFail, "gVisor (runsc) is not in PATH"
-		c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml."
 		return c
 	}
 	return a.runscVersion(c, path)
@@ -194,13 +199,24 @@ func (a *app) settingsRunsc() (string, bool) {
 	return s.Runsc.Path, true
 }
 
+// runscVersion runs "runsc --version". As for the gVisor backend, a runsc
+// that does not run, or that writes no version, fails the check.
 func (a *app) runscVersion(c check, path string) check {
-	c.Status, c.Message = checkOK, path
-	if v, err := a.probes.run(path, "--version"); err == nil {
-		if l := firstLine(v); l != "" {
-			c.Message += " (" + l + ")"
-		}
+	v, err := a.probes.run(path, "--version")
+	l := firstLine(strings.TrimSpace(v))
+	if err == nil && l == "" {
+		err = errors.New("no version output")
 	}
+	if err != nil {
+		msg := err.Error()
+		if l != "" {
+			msg += ": " + l
+		}
+		c.Status, c.Message = checkFail, "runsc at "+path+" does not run: "+msg
+		c.Hint = "Install the complete gVisor release again, or set runsc.path in settings.yaml."
+		return c
+	}
+	c.Status, c.Message = checkOK, path+" ("+l+")"
 	return c
 }
 
@@ -248,32 +264,25 @@ func (a *app) checkSubIDs(file string, root bool) check {
 		return c
 	}
 	name := a.probes.username()
-	uid := strconv.Itoa(a.probes.uid())
+	uid := a.probes.uid()
 	hint := fmt.Sprintf("Run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 %s", name)
 	data, err := a.probes.readFile(file)
 	if err != nil {
 		c.Status, c.Message, c.Hint = checkFail, "cannot read "+file+": "+err.Error(), hint
 		return c
 	}
-	var total int64
-	sc := bufio.NewScanner(strings.NewReader(string(data)))
-	for sc.Scan() {
-		f := strings.Split(strings.TrimSpace(sc.Text()), ":")
-		if len(f) != 3 || (f[0] != name && f[0] != uid) {
-			continue
-		}
-		if n, err := strconv.ParseInt(f[2], 10, 64); err == nil && n > 0 {
-			total += n
-		}
+	// The rule of the daemon (userns.NewPlan): one range of at least
+	// userns.MinRange IDs that does not hold the ID of the user itself.
+	hostID := uid
+	if file == "/etc/subgid" && a.probes.gid != nil {
+		hostID = a.probes.gid()
 	}
-	switch {
-	case total == 0:
-		c.Status, c.Message, c.Hint = checkFail, fmt.Sprintf("no entry for %s in %s", name, file), hint
-	case total < 65536:
-		c.Status, c.Message, c.Hint = checkWarn, fmt.Sprintf("%d IDs for %s; some images need 65536", total, name), hint
-	default:
-		c.Status, c.Message = checkOK, fmt.Sprintf("%d IDs for %s", total, name)
+	r, err := userns.PickRange(bytes.NewReader(data), file, name, uid, hostID)
+	if err != nil {
+		c.Status, c.Message, c.Hint = checkFail, clean(err.Error()), hint
+		return c
 	}
+	c.Status, c.Message = checkOK, fmt.Sprintf("%d IDs for %s", r.Count, name)
 	return c
 }
 
@@ -424,7 +433,10 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 		sc.Status, sc.Message = checkOK, "a file encrypted with systemd-creds"
 	case "file":
 		sc.Status, sc.Message = checkWarn, "a mode-0600 file that is not encrypted"
-		sc.Hint = "Run a Secret Service (for example gnome-keyring) to use the keychain, or install systemd 250 or later for systemd-creds."
+		// A daemon with no root needs the per-user key of systemd-creds
+		// (--user, systemd 256 and later). The host key of older versions
+		// needs root.
+		sc.Hint = "Run a Secret Service (for example gnome-keyring) to use the keychain, or install systemd 256 or later for systemd-creds --user."
 	default:
 		sc.Status, sc.Message = checkInfo, info.SecretStore
 	}

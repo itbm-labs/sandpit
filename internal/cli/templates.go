@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm/sandpit/internal/templates/imageref"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -237,6 +238,10 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 	if strings.ContainsAny(tag, " \t\n'\"$`\\;&|") {
 		return usagef(cmd, "bad --tag %q", tag)
 	}
+	wantTag, err := imageref.Normalise(tag)
+	if err != nil {
+		return usagef(cmd, "bad --tag %q: %v", tag, err)
+	}
 
 	c, err := a.client()
 	if err != nil {
@@ -335,6 +340,10 @@ docker save "$tag" -o /tmp/image.tar`
 		return &sandpitError{msg: "the builder did not make an image archive"}
 	}
 
+	if err := checkBuiltTags(archive, tag, wantTag); err != nil {
+		return err
+	}
+
 	// 5. Import. The CLI and the daemon are on the same host in phase 1.
 	a.infof("Importing %s...", tag)
 	op, err = a.pullTemplate(ctx, c, "docker-archive:"+archive)
@@ -342,6 +351,34 @@ docker save "$tag" -o /tmp/image.tar`
 		return err
 	}
 	return a.printBuilt(op, tag)
+}
+
+// checkBuiltTags checks that the image archive of the builder sandbox
+// holds one image, with the tag of the build and no other tag. The builder
+// sandbox is not trusted, and the import records each tag of the archive
+// as a template reference: another tag could move a reference of another
+// template to this image. want is the normalised tag.
+func checkBuiltTags(archive, tag, want string) error {
+	const hint = "The builder sandbox made an image archive that Sandpit does not import. Examine the Dockerfile and the base template, and build again."
+	images, err := imageref.ArchiveTags(archive)
+	if err != nil {
+		return &sandpitError{msg: fmt.Sprintf("cannot read the image archive of the builder: %v", err), hint: hint}
+	}
+	if len(images) != 1 {
+		return &sandpitError{msg: fmt.Sprintf("the image archive of the builder has %d images, not one", len(images)), hint: hint}
+	}
+	ok := false
+	for _, t := range images[0] {
+		n, err := imageref.Normalise(t)
+		if err != nil || n != want {
+			return &sandpitError{msg: fmt.Sprintf("the image in the archive of the builder has the tag %q, not only %q", clean(t), clean(tag)), hint: hint}
+		}
+		ok = true
+	}
+	if !ok {
+		return &sandpitError{msg: fmt.Sprintf("the image in the archive of the builder does not have the tag %q", clean(tag)), hint: hint}
+	}
+	return nil
 }
 
 // printBuilt shows the result of template build. The reference of the

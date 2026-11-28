@@ -18,7 +18,8 @@ import (
 )
 
 // noSocket points the CLI at a socket that does not exist, in a short
-// folder, and returns the socket path.
+// folder, and returns the socket path. The folder is the runtime folder, so
+// the socket is the one of the local daemon.
 func noSocket(t *testing.T, h *harness) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "sp")
@@ -26,7 +27,8 @@ func noSocket(t *testing.T, h *harness) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "d.sock")
+	h.paths.RuntimeDir = dir
+	sock := h.paths.Socket()
 	h.env["SANDPIT_HOST"] = "unix://" + sock
 	return sock
 }
@@ -49,12 +51,22 @@ func newFakeHost(t *testing.T) *fakeHost {
 			"/proc/sys/kernel/apparmor_restrict_unprivileged_userns": "1\n",
 			"/sys/kernel/security/apparmor/profiles":                 "sandpit-vmm (enforce)\n",
 		},
-		stats: map[string]bool{"/usr/bin/newuidmap": true, "/usr/bin/newgidmap": true, "/dev/kvm": true},
+		stats: map[string]bool{"/usr/bin/newuidmap": true, "/usr/bin/newgidmap": true, "/dev/kvm": true,
+			"/usr/bin/runsc": true, "/usr/bin/gvisor-bin": true},
 	}
 }
 
 func (f *fakeHost) probes(t *testing.T) *probes {
 	fi, err := os.Stat(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// runsc is an executable file, the other paths are folders.
+	exe := filepath.Join(t.TempDir(), "runsc")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	exeFi, err := os.Stat(exe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,6 +95,9 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.stats[p] {
+				if filepath.Base(p) == "runsc" {
+					return exeFi, nil
+				}
 				return fi, nil
 			}
 			return nil, fs.ErrNotExist
@@ -93,7 +108,7 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 			f.cmds = append(f.cmds, strings.Join(append([]string{name}, args...), " "))
 			run := f.run
 			f.mu.Unlock()
-			if name == "/usr/bin/runsc" {
+			if filepath.Base(name) == "runsc" {
 				return "runsc version release-20261101.0\nspec: 1.1.0\n", nil
 			}
 			if run != nil {
@@ -103,6 +118,7 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 		},
 		start:       func(*exec.Cmd) error { return errors.New("no start in tests") },
 		uid:         func() int { return 1000 },
+		gid:         func() int { return 1000 },
 		username:    func() string { return "user" },
 		hasFileCaps: func(string) bool { return true },
 		openRW:      func(string) error { return nil },
@@ -131,6 +147,7 @@ func TestDoctor(t *testing.T) {
 		"ok    daemon           version 0.1.0-fake",
 		"ok    backend gvisor   available",
 		"warn  secret store     a mode-0600 file that is not encrypted",
+		"or install systemd 256 or later for systemd-creds --user.",
 	} {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
@@ -157,7 +174,7 @@ func TestDoctor(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 	for _, want := range []string{
-		"fail  subuid           no entry for user in /etc/subuid",
+		"fail  subuid           /etc/subuid has no subordinate IDs for user",
 		"Hint: Run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 user",
 		"fail  user namespaces  user.max_user_namespaces is 0",
 		"fail  apparmor userns",
@@ -185,6 +202,78 @@ func TestDoctor(t *testing.T) {
 	h.mustRun(0, "doctor")
 	if !strings.Contains(h.out(), "warn  daemon") || !strings.Contains(h.out(), "Hint: Start the daemon with: sandpit daemon start") || strings.Contains(h.out(), "apparmor") {
 		t.Errorf("no daemon:\n%s", h.out())
+	}
+}
+
+// TestDoctorSubIDs checks that doctor uses the rule of the daemon for the
+// subordinate IDs: one range of at least 65536 IDs that does not hold the
+// ID of the user itself.
+func TestDoctorSubIDs(t *testing.T) {
+	h := newHarness(t)
+	noSocket(t, h)
+	host := newFakeHost(t)
+	for _, c := range []struct{ subuid, subgid, want string }{
+		{"user:100000:32768\nuser:200000:32768\n", "", "fail  subuid           /etc/subuid has no range of at least 65536 IDs for user"},
+		{"user:0:65536\n", "", "fail  subuid           /etc/subuid: the range 0:65536 of user contains the ID 1000 of the user itself"},
+		{"user:100000:10000\n", "", "fail  subuid           /etc/subuid has no range of at least 65536 IDs for user"},
+		{"", "user:900:65536\n", "fail  subgid           /etc/subgid: the range 900:65536 of user contains the ID 1000 of the user itself"},
+		{"user:1:5\nuser:100000:65536\n", "", "ok    subuid           65536 IDs for user"},
+	} {
+		host.mu.Lock()
+		host.files["/etc/subuid"], host.files["/etc/subgid"] = "user:100000:65536\n", "user:100000:65536\n"
+		if c.subuid != "" {
+			host.files["/etc/subuid"] = c.subuid
+		}
+		if c.subgid != "" {
+			host.files["/etc/subgid"] = c.subgid
+		}
+		host.mu.Unlock()
+		h.probes = host.probes(t)
+		code := h.run("doctor")
+		if !strings.Contains(h.out(), c.want) {
+			t.Errorf("doctor output has no %q:\n%s", c.want, h.out())
+		}
+		if failed := strings.HasPrefix(c.want, "fail"); failed != (code == 1) {
+			t.Errorf("%q: exit %d", c.want, code)
+		}
+		if strings.HasPrefix(c.want, "fail") && !strings.Contains(h.out(), "Hint: Run: sudo usermod --add-subuids") {
+			t.Errorf("%q: no usermod hint:\n%s", c.want, h.out())
+		}
+	}
+}
+
+// TestDoctorRunscSearch checks that doctor reports the runsc that the
+// gVisor backend picks: the first one with the gvisor-bin folder next to
+// it.
+func TestDoctorRunscSearch(t *testing.T) {
+	h := newHarness(t)
+	noSocket(t, h)
+	host := newFakeHost(t)
+	host.mu.Lock()
+	delete(host.stats, "/usr/bin/gvisor-bin")
+	host.stats["/usr/lib/sandpit/runsc"] = true
+	host.stats["/usr/lib/sandpit/gvisor-bin"] = true
+	host.mu.Unlock()
+	h.probes = host.probes(t)
+	h.mustRun(0, "doctor")
+	if !strings.Contains(h.out(), "ok    runsc            /usr/lib/sandpit/runsc (runsc version release-20261101.0)\n") {
+		t.Errorf("a PATH runsc with no gvisor-bin hides the package runsc:\n%s", h.out())
+	}
+
+	host.mu.Lock()
+	delete(host.stats, "/usr/lib/sandpit/gvisor-bin")
+	host.mu.Unlock()
+	h.probes = host.probes(t)
+	if code := h.run("doctor"); code != 1 {
+		t.Errorf("no runsc with gvisor-bin: exit %d", code)
+	}
+	for _, want := range []string{
+		"fail  runsc            runsc at /usr/bin/runsc and at /usr/lib/sandpit/runsc has no gvisor-bin folder next to it",
+		"Hint: Install the complete gVisor release (runsc and gvisor-bin) in one folder",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
 	}
 }
 
@@ -336,6 +425,7 @@ func TestDaemonStartBinaryThatExits(t *testing.T) {
 
 func TestDaemonStopPIDFile(t *testing.T) {
 	h := newHarness(t)
+	noSocket(t, h)
 	host := newFakeHost(t)
 	p := host.probes(t)
 	p.readFile = os.ReadFile
@@ -493,7 +583,14 @@ func TestApprovals(t *testing.T) {
 	if h.out() != "Allowed api.example.com:443 for box (sandbox).\n" || !strings.Contains(h.errs(), "Warning: the host is new") {
 		t.Errorf("approve: %q, %q", h.out(), h.errs())
 	}
+	// A deny has no scope: it adds no rule.
+	if code := h.run("deny", "ap-2", "--scope", "always"); code != 125 || !strings.Contains(h.errs(), "--scope") {
+		t.Errorf("deny --scope: exit %d, %q", code, h.errs())
+	}
 	h.mustRun(0, "deny", "ap-2")
+	if strings.Contains(h.out(), "(") {
+		t.Errorf("deny shows a scope: %q", h.out())
+	}
 	h.srv.Lock()
 	a1, a2 := h.srv.Answers["ap-1"], h.srv.Answers["ap-2"]
 	h.srv.Unlock()

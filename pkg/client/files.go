@@ -14,8 +14,11 @@ import (
 // CopyFrom returns a tar stream of path in a sandbox. The top entry has the
 // base name of path. The caller must close the stream.
 //
-// The stream comes from the guest, so it is untrusted. Write it to the host
-// only with ExtractTar.
+// The stream comes from the guest, so it is untrusted, and nothing makes
+// the guest keep to one top entry. Write it to the host only with
+// ExtractTar, and set ExtractOptions.Rename to the expected top name (the
+// base name of path, a new name, or "." for the contents). With an empty
+// Rename, the stream can write any name in the target folder.
 func (c *Client) CopyFrom(ctx context.Context, sandbox, path string, followLinks bool) (io.ReadCloser, error) {
 	params := &api.GetFilesParams{Path: path}
 	if followLinks {

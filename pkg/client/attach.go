@@ -44,6 +44,15 @@ const maxFrame = 16 << 20
 // AttachOptions configure Attach.
 type AttachOptions struct {
 	// Stdin is sent as stdin frames. Nil sends no input.
+	//
+	// The session reads Stdin in its own goroutine until Stdin returns EOF
+	// or an error. An io.Reader has no way to stop a Read, so one Read can
+	// still wait after the attach ends: the bytes that it then reads are
+	// dropped. Do not give one reader that stays open, such as os.Stdin, to
+	// more than one attach. To use one reader for several attaches, leave
+	// Stdin nil and copy from the reader to Session.Write in a goroutine of
+	// your own, or give each attach its own reader and close it when Done
+	// is closed.
 	Stdin io.Reader
 	// Stdout and Stderr receive the output. Nil discards it. For a TTY
 	// session, all output is stdout.

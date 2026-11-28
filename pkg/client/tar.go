@@ -26,9 +26,15 @@ const (
 
 // ExtractOptions configure ExtractTar.
 type ExtractOptions struct {
-	// Rename replaces the first element of each entry name. Empty keeps the
-	// names. "." puts the contents of the top folder directly in the target
-	// folder. With Rename set, all entries must have the same first element.
+	// Rename replaces the first element of each entry name. "." puts the
+	// contents of the top folder directly in the target folder. With Rename
+	// set, all entries must have the same first element, so the stream can
+	// write only one name in the target folder.
+	//
+	// Empty keeps the names, and the stream can then write any name in the
+	// target folder, for example .bashrc next to the folder that you expect.
+	// For a stream from a sandbox, set Rename to the expected top name: the
+	// base name of the path of CopyFrom, or "." for its contents.
 	Rename string
 	// MaxBytes limits the file data. 0 means DefaultMaxBytes. A negative
 	// value means no limit.
@@ -66,27 +72,47 @@ func (e *UnsafeEntryError) Error() string {
 //   - removes setuid, setgid and sticky bits, and does not change owners;
 //   - replaces a file or a link that exists, but never a folder with a file,
 //     or a file with a folder;
+//   - does not set the mode or the times of a folder that exists before
+//     the stream;
 //   - stops at the size limits.
+//
+// With an empty ExtractOptions.Rename, the stream can write any name in
+// dst. For a stream from a sandbox, set Rename to the expected top name.
 //
 // ExtractTar does all file operations through os.Root, so that a parallel
 // change of dst cannot move a write out of dst.
 func ExtractTar(r io.Reader, dst string, opts ExtractOptions) error {
-	if opts.Rename != "" && opts.Rename != "." && (strings.ContainsAny(opts.Rename, `/\`) || !filepath.IsLocal(opts.Rename)) {
-		return fmt.Errorf("bad rename %q: use one file name", opts.Rename)
+	if err := checkRename(opts.Rename); err != nil {
+		return err
 	}
 	root, err := os.OpenRoot(dst)
 	if err != nil {
 		return fmt.Errorf("open target folder: %w", err)
 	}
 	defer root.Close()
+	return ExtractTarRoot(r, root, opts)
+}
+
+// ExtractTarRoot is ExtractTar into a folder that is open as an os.Root. It
+// does not close dst.
+//
+// Use it when a symbolic link in the path of the target folder could lead
+// out of a parent folder, for example in a folder that a sandbox can write:
+// open the parent with os.OpenRoot and the target folder with
+// Root.OpenRoot, which does not follow a link out of the parent.
+func ExtractTarRoot(r io.Reader, dst *os.Root, opts ExtractOptions) error {
+	if err := checkRename(opts.Rename); err != nil {
+		return err
+	}
 	x := &extractor{
-		root:     root,
+		root:     dst,
 		opts:     opts,
 		maxBytes: opts.MaxBytes,
 		maxEnt:   opts.MaxEntries,
 		files:    map[string]bool{},
 		links:    map[string]bool{},
 		dirs:     map[string]bool{},
+		made:     map[string]bool{},
 	}
 	if x.maxBytes == 0 {
 		x.maxBytes = DefaultMaxBytes
@@ -98,6 +124,13 @@ func ExtractTar(r io.Reader, dst string, opts ExtractOptions) error {
 		return err
 	}
 	return x.finish()
+}
+
+func checkRename(rename string) error {
+	if rename != "" && rename != "." && (strings.ContainsAny(rename, `/\`) || !filepath.IsLocal(rename)) {
+		return fmt.Errorf("bad rename %q: use one file name", rename)
+	}
+	return nil
 }
 
 type dirMeta struct {
@@ -117,6 +150,7 @@ type extractor struct {
 	files    map[string]bool // regular files that this stream wrote
 	links    map[string]bool // symbolic links that this stream made
 	dirs     map[string]bool // folders that this stream made or used
+	made     map[string]bool // folders that this stream made
 	dirMeta  []dirMeta
 }
 
@@ -273,11 +307,15 @@ func (x *extractor) parents(name, rel string) error {
 		fi, err := x.root.Lstat(p)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			if err := x.root.Mkdir(p, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-				return fmt.Errorf("make folder %s: %w", p, err)
+			mkErr := x.root.Mkdir(p, 0o755)
+			if mkErr != nil && !errors.Is(mkErr, fs.ErrExist) {
+				return fmt.Errorf("make folder %s: %w", p, mkErr)
 			}
 			if fi, err := x.root.Lstat(p); err != nil || !fi.IsDir() {
 				return refuse(name, "parent %s is not a folder", p)
+			}
+			if mkErr == nil {
+				x.made[p] = true
 			}
 		case err != nil:
 			return fmt.Errorf("check %s: %w", p, err)
@@ -328,13 +366,19 @@ func (x *extractor) dir(hdr *tar.Header, rel string) error {
 		if err := x.root.Mkdir(rel, 0o700); err != nil {
 			return fmt.Errorf("make folder %s: %w", rel, err)
 		}
+		x.made[rel] = true
 	case err != nil:
 		return fmt.Errorf("check %s: %w", rel, err)
 	case !fi.IsDir():
 		return refuse(hdr.Name, "%s exists and is not a folder", rel)
 	}
 	x.dirs[rel] = true
-	x.dirMeta = append(x.dirMeta, dirMeta{name: rel, perm: perm(hdr), mtime: hdr.ModTime})
+	// Set the mode and the times only of a folder that this stream made: a
+	// stream must not change a folder of the host, for example make ~/.ssh
+	// writable for all.
+	if x.made[rel] {
+		x.dirMeta = append(x.dirMeta, dirMeta{name: rel, perm: perm(hdr), mtime: hdr.ModTime})
+	}
 	return nil
 }
 
@@ -527,6 +571,12 @@ type TarOptions struct {
 // WriteTar writes the file or the folder src as a tar stream to w. It
 // writes regular files, folders and symbolic links. It keeps the mode bits
 // without setuid, setgid and sticky bits.
+//
+// A sandbox can change src while WriteTar reads it, for example when src is
+// in a workspace. So WriteTar reads a folder through an os.Root, and a link
+// that appears in it cannot lead out of it. It reads each file and folder
+// through the entry that it checked: when an entry turns into another file
+// or into a link during the read, WriteTar stops with an error.
 func WriteTar(w io.Writer, src string, opts TarOptions) error {
 	stat := os.Lstat
 	if opts.FollowLinks {
@@ -546,67 +596,178 @@ func WriteTar(w io.Writer, src string, opts TarOptions) error {
 	if top == "." && !fi.IsDir() {
 		return fmt.Errorf("%s is not a folder", src)
 	}
-	tw := tar.NewWriter(w)
+	tw := &tarWalker{tw: tar.NewWriter(w), opts: opts}
 	if !fi.IsDir() {
-		if err := writeEntry(tw, src, top, fi, opts); err != nil {
+		if err := tw.top(src, top, fi); err != nil {
 			return err
 		}
-		return tw.Close()
+		return tw.tw.Close()
 	}
 	// Walk the real folder when src is a link that FollowLinks resolved.
 	walkRoot := src
-	if fi.IsDir() && opts.FollowLinks {
+	if opts.FollowLinks {
 		if r, err := filepath.EvalSymlinks(src); err == nil {
 			walkRoot = r
 		}
 	}
-	err = filepath.WalkDir(walkRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(walkRoot, p)
-		if err != nil {
-			return err
-		}
-		var name string
-		switch {
-		case rel == "." && top == ".":
-			return nil
-		case rel == ".":
-			name = top
-		case top == ".":
-			name = filepath.ToSlash(rel)
-		default:
-			name = top + "/" + filepath.ToSlash(rel)
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		return writeEntry(tw, p, name, info, opts)
-	})
+	root, err := os.OpenRoot(walkRoot)
 	if err != nil {
 		return err
 	}
-	return tw.Close()
+	defer root.Close()
+	rfi, err := root.Stat(".")
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(fi, rfi) {
+		return changedErr(src)
+	}
+	if err := tw.dir(root, walkRoot, top, rfi); err != nil {
+		return err
+	}
+	return tw.tw.Close()
 }
 
-func writeEntry(tw *tar.Writer, p, name string, fi fs.FileInfo, opts TarOptions) error {
-	link := ""
+func changedErr(p string) error {
+	return fmt.Errorf("%s changed while it was read", p)
+}
+
+// tarWalker writes the entries of WriteTar.
+type tarWalker struct {
+	tw   *tar.Writer
+	opts TarOptions
+}
+
+func (w *tarWalker) skip(p string) {
+	if w.opts.OnSkip != nil {
+		w.opts.OnSkip(p, "not a regular file, folder or link")
+	}
+}
+
+// top writes src when it is not a folder.
+func (w *tarWalker) top(src, name string, fi fs.FileInfo) error {
 	switch {
 	case fi.Mode()&fs.ModeSymlink != 0:
-		l, err := os.Readlink(p)
+		l, err := os.Readlink(src)
 		if err != nil {
 			return err
 		}
-		link = l
-	case fi.Mode().IsRegular(), fi.IsDir():
-	default:
-		if opts.OnSkip != nil {
-			opts.OnSkip(p, "not a regular file, folder or link")
+		return w.header(name, fi, l)
+	case fi.Mode().IsRegular():
+		flag := os.O_RDONLY | openNonblock
+		if !w.opts.FollowLinks {
+			flag |= openNoFollow
 		}
-		return nil
+		f, err := os.OpenFile(src, flag, 0)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		return w.file(f, src, name, fi)
 	}
+	w.skip(src)
+	return nil
+}
+
+// dir writes the folder that root holds, with the tar name name ("." for
+// no entry), and then its entries in name order. p is the host path, for
+// messages. fi is the stat of the open folder.
+func (w *tarWalker) dir(root *os.Root, p, name string, fi fs.FileInfo) error {
+	if name != "." {
+		if err := w.header(name, fi, ""); err != nil {
+			return err
+		}
+	}
+	d, err := root.Open(".")
+	if err != nil {
+		return err
+	}
+	ents, err := d.ReadDir(-1)
+	d.Close()
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(ents, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	for _, e := range ents {
+		n := e.Name()
+		ep := filepath.Join(p, n)
+		child := n
+		if name != "." {
+			child = name + "/" + n
+		}
+		li, err := root.Lstat(n)
+		if err != nil {
+			return err
+		}
+		switch {
+		case li.Mode()&fs.ModeSymlink != 0:
+			l, err := root.Readlink(n)
+			if err != nil {
+				return err
+			}
+			err = w.header(child, li, l)
+			if err != nil {
+				return err
+			}
+		case li.IsDir():
+			// Root.OpenRoot does not follow a link out of root. The folder
+			// that it opens must be the one that Lstat saw.
+			sub, err := root.OpenRoot(n)
+			if err != nil {
+				return err
+			}
+			sfi, err := sub.Stat(".")
+			if err == nil && !os.SameFile(li, sfi) {
+				err = changedErr(ep)
+			}
+			if err == nil {
+				err = w.dir(sub, ep, child, sfi)
+			}
+			sub.Close()
+			if err != nil {
+				return err
+			}
+		case li.Mode().IsRegular():
+			f, err := root.OpenFile(n, os.O_RDONLY|openNonblock, 0)
+			if err != nil {
+				return err
+			}
+			err = w.file(f, ep, child, li)
+			f.Close()
+			if err != nil {
+				return err
+			}
+		default:
+			w.skip(ep)
+		}
+	}
+	return nil
+}
+
+// file writes the open file f. li is the stat of the entry that the walk
+// checked: f must be the same regular file.
+func (w *tarWalker) file(f *os.File, p, name string, li fs.FileInfo) error {
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() || !os.SameFile(li, fi) {
+		return changedErr(p)
+	}
+	if err := w.header(name, fi, ""); err != nil {
+		return err
+	}
+	n, err := io.CopyN(w.tw, f, fi.Size())
+	if err != nil {
+		if errors.Is(err, io.EOF) {
+			return fmt.Errorf("%s changed while it was read (%d of %d bytes)", p, n, fi.Size())
+		}
+		return err
+	}
+	return nil
+}
+
+func (w *tarWalker) header(name string, fi fs.FileInfo, link string) error {
 	hdr, err := tar.FileInfoHeader(fi, link)
 	if err != nil {
 		return err
@@ -617,23 +778,5 @@ func writeEntry(tw *tar.Writer, p, name string, fi fs.FileInfo, opts TarOptions)
 	}
 	hdr.Mode &= int64(fs.ModePerm)
 	hdr.Uname, hdr.Gname = "", ""
-	if err := tw.WriteHeader(hdr); err != nil {
-		return err
-	}
-	if !fi.Mode().IsRegular() {
-		return nil
-	}
-	f, err := os.Open(p)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	n, err := io.CopyN(tw, f, hdr.Size)
-	if err != nil {
-		if errors.Is(err, io.EOF) {
-			return fmt.Errorf("%s changed while it was read (%d of %d bytes)", p, n, hdr.Size)
-		}
-		return err
-	}
-	return nil
+	return w.tw.WriteHeader(hdr)
 }

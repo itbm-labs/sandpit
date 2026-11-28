@@ -496,3 +496,44 @@ func waitFor(t *testing.T, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// TestIdempotencyKeyContext checks the documented behaviour of
+// WithIdempotencyKey: each POST with the context, or a context made from
+// it, sends the key, and a call with no key sends a new random key.
+func TestIdempotencyKeyContext(t *testing.T) {
+	c, srv := newTestClient(t)
+	ctx := WithIdempotencyKey(context.Background(), "job-1")
+	dir := "/home/me/src/my-app"
+	op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Workspace: &dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if op, err = c.Wait(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	if _, err := c.StartSandbox(child, op.Sandbox.Name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartSandbox(context.Background(), op.Sandbox.Name); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.StartSandbox(context.Background(), op.Sandbox.Name); err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	srv.Lock()
+	for _, r := range srv.Requests {
+		if r.Method == "POST" {
+			keys = append(keys, r.Header.Get("Idempotency-Key"))
+		}
+	}
+	srv.Unlock()
+	if len(keys) != 4 || keys[0] != "job-1" || keys[1] != "job-1" {
+		t.Fatalf("keys = %q", keys)
+	}
+	if keys[2] == "" || keys[2] == "job-1" || keys[2] == keys[3] {
+		t.Errorf("calls with no key in the context sent %q and %q", keys[2], keys[3])
+	}
+}

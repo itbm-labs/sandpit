@@ -15,6 +15,9 @@ import (
 type attachOpts struct {
 	// name is the sandbox name, for messages.
 	name string
+	// agent tells that the session is the agent session, which sandpit
+	// attach can attach to again.
+	agent bool
 	// tty is a TTY session: raw mode when stdin is a terminal, resize
 	// frames, and the detach keys.
 	tty bool
@@ -62,17 +65,31 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	defer s.Close()
 
 	sigs := make(chan os.Signal, 8)
-	a.d.Notify(sigs, forwardSignals...)
+	if o.tty {
+		// A TTY session gets no signals, as in docker: Ctrl-C is a byte in
+		// raw mode, and a closed terminal (SIGHUP) must not stop the agent.
+		// A signal to the CLI ends the attach, and the session keeps
+		// running.
+		a.d.Notify(sigs, endSignals...)
+	} else {
+		a.d.Notify(sigs, forwardSignals...)
+	}
 	defer a.d.StopNotify(sigs)
 	winch := make(chan os.Signal, 1)
 	if o.tty && sigWinch != nil {
 		a.d.Notify(winch, sigWinch)
 		defer a.d.StopNotify(winch)
 	}
+	ended := make(chan os.Signal, 1)
 	go func() {
 		for {
 			select {
 			case sig := <-sigs:
+				if o.tty {
+					ended <- sig
+					_ = s.Close()
+					return
+				}
 				_ = s.Signal(signalName(sig))
 			case <-winch:
 				if cols, rows, err := a.term.Size(); err == nil {
@@ -86,25 +103,54 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 
 	code, err := s.Wait()
 	restore()
+	var sig os.Signal
+	select {
+	case sig = <-ended:
+	default:
+	}
 	switch {
 	case errors.Is(err, client.ErrDetached):
-		name := o.name
-		if name == "" {
-			name = x.SandboxId
+		if sig != nil {
+			// The terminal of a SIGHUP is gone: write nothing to it.
+			if sig != sigHup {
+				a.detached(x, o)
+			}
+			return &exitError{code: signalExit(sig)}
 		}
-		fmt.Fprintf(a.errOut, "\r\nDetached from %s. The session keeps running. Attach again with: sandpit attach %s\n", clean(name), clean(name))
+		a.detached(x, o)
 		return nil
 	case errors.Is(err, client.ErrNoExitCode):
 		gctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if ex, gerr := c.GetExec(gctx, x.Id); gerr == nil && ex.ExitCode != nil {
-			return exitFor(*ex.ExitCode)
+			// The command exited, but the stream ended before its exit
+			// frame, so the output can be incomplete. A silent exit code
+			// would hide that.
+			return &sandpitError{
+				msg:  fmt.Sprintf("the connection to the session closed before all the output came; the command exited with code %d", *ex.ExitCode),
+				hint: "The output can be incomplete. A reader that stops for a long time (for example a pager) can make the guest drop the session.",
+			}
 		}
 		return &sandpitError{msg: "the connection to the session closed before the command exited"}
 	case err != nil:
 		return err
 	}
 	return exitFor(code)
+}
+
+// detached tells the user that the attach ended and the session runs.
+func (a *app) detached(x *api.Exec, o attachOpts) {
+	name := o.name
+	if name == "" {
+		name = x.SandboxId
+	}
+	if o.agent {
+		fmt.Fprintf(a.errOut, "\r\nDetached from %s. The session keeps running. Attach again with: sandpit attach %s\n", clean(name), clean(name))
+		return
+	}
+	// sandpit attach attaches to the agent session, not to this command.
+	fmt.Fprintf(a.errOut, "\r\nDetached from the command session %s in %s. It keeps running until it exits or the sandbox stops. Only the API can attach to it again: GET /v1/execs/%s/attach\n",
+		clean(x.Id), clean(name), clean(x.Id))
 }
 
 func exitFor(code int) error {

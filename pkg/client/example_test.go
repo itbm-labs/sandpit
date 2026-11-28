@@ -61,7 +61,9 @@ func Example() {
 }
 
 // This example copies a folder out of a sandbox. The tar stream comes from
-// the guest, so ExtractTar checks each entry.
+// the guest, so ExtractTar checks each entry. Rename is the expected top
+// name: with it, the stream can write only ./out, and not other names in
+// the current folder.
 func ExampleExtractTar() {
 	c, err := client.New("")
 	if err != nil {
@@ -73,7 +75,7 @@ func ExampleExtractTar() {
 		log.Fatal(err)
 	}
 	defer rc.Close()
-	if err := client.ExtractTar(rc, ".", client.ExtractOptions{}); err != nil {
+	if err := client.ExtractTar(rc, ".", client.ExtractOptions{Rename: "out"}); err != nil {
 		log.Fatal(err)
 	}
 }

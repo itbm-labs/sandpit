@@ -215,6 +215,10 @@ func (a *app) client() (*client.Client, error) {
 		if errors.Is(err, client.ErrRemoteHost) {
 			return nil, phase("Remote host access (ssh:// and tcp://)", 4)
 		}
+		var ud *paths.UnsafeDirError
+		if errors.As(err, &ud) {
+			return nil, &sandpitError{msg: err.Error(), hint: ud.Hint()}
+		}
 		return nil, &sandpitError{msg: err.Error(), hint: "Use --host unix:///path/to/sandpitd.sock, or leave it empty for the local daemon."}
 	}
 	a.c = c

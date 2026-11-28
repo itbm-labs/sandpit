@@ -166,7 +166,11 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &ue):
 		return exitSandpit, ue.msg, fmt.Sprintf("Run '%s --help'.", ue.cmd)
 	case errors.As(err, &un):
-		return exitSandpit, err.Error(), "Start the daemon with: sandpit daemon start"
+		var fd *client.ForeignDaemonError
+		if errors.As(err, &fd) {
+			return exitSandpit, err.Error(), "Another user made the runtime folder or the socket. Remove it, or set XDG_RUNTIME_DIR or SANDPIT_RUNTIME_DIR to a folder that only you can write to."
+		}
+		return exitSandpit, err.Error(), "Start the daemon with: sandpit daemon start. If it runs in another session, use the same XDG_RUNTIME_DIR (or SANDPIT_RUNTIME_DIR) here."
 	case errors.As(err, &ae):
 		if ae.Code == client.CodeNotImplemented {
 			return exitSandpit, ae.Message, ae.Hint

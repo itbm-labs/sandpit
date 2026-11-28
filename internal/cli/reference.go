@@ -50,6 +50,9 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 // WriteReference writes the Markdown CLI reference (docs/cli.md) for the
 // command tree of root.
 func WriteReference(w io.Writer, root *cobra.Command) error {
+	// Cobra adds its completion command only in Execute. Add it now, so
+	// that the reference lists it.
+	root.InitDefaultCompletionCmd()
 	bw := bufio.NewWriter(w)
 	bw.WriteString(referenceHeader)
 

@@ -48,8 +48,8 @@ func buildSetup(t *testing.T, h *harness) (*builder, string) {
 	b := &builder{}
 	h.srv.Lock()
 	h.srv.ExecFunc = b.exec
-	h.srv.Files["*:/tmp/image.tar"] = tarOf(t, ent{name: "image.tar", body: "IMAGE"})
 	h.srv.Unlock()
+	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["sandpit-build:latest"],"Layers":[]}]`)
 	ctx := h.workspace("app")
 	for p, body := range map[string]string{"Dockerfile": "FROM ghcr.io/sandpit/base:1\n", "main.go": "package main\n"} {
 		if err := os.WriteFile(filepath.Join(ctx, p), []byte(body), 0o644); err != nil {
@@ -59,9 +59,20 @@ func buildSetup(t *testing.T, h *harness) (*builder, string) {
 	return b, ctx
 }
 
+// setBuiltImage sets the image archive that the fake builder makes: a
+// Docker archive with only this manifest.json.
+func setBuiltImage(t *testing.T, h *harness, manifest string) {
+	t.Helper()
+	archive := tarOf(t, ent{name: "manifest.json", body: manifest})
+	h.srv.Lock()
+	h.srv.Files["*:/tmp/image.tar"] = tarOf(t, ent{name: "image.tar", body: string(archive)})
+	h.srv.Unlock()
+}
+
 func TestTemplateBuild(t *testing.T) {
 	h := newHarness(t)
 	b, _ := buildSetup(t, h)
+	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`)
 	h.mustRun(0, "template", "build", "-t", "my-tools:1", "--build-arg", "GO=1.27", "app")
 
 	var create api.SandboxCreate
@@ -144,6 +155,36 @@ func TestTemplateBuildDockerfileOutsideContext(t *testing.T) {
 	}
 }
 
+// The builder sandbox is not trusted. The import records each tag of the
+// archive as a template reference, so an archive with another tag, or
+// with more than one image, is not imported.
+func TestTemplateBuildForeignTags(t *testing.T) {
+	h := newHarness(t)
+	buildSetup(t, h)
+	for _, manifest := range []string{
+		`[{"Config":"c.json","RepoTags":["my-tools:1","ghcr.io/sandpit/base:1"],"Layers":[]}]`,
+		`[{"Config":"c.json","RepoTags":["ghcr.io/sandpit/base:1"],"Layers":[]}]`,
+		`[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]},{"Config":"d.json","RepoTags":["ubuntu:latest"],"Layers":[]}]`,
+		`[{"Config":"c.json","RepoTags":[],"Layers":[]}]`,
+		`[{"Config":"c.json","RepoTags":["my-tools@sha256:` + strings.Repeat("a", 64) + `"],"Layers":[]}]`,
+		`not json`,
+	} {
+		setBuiltImage(t, h, manifest)
+		if code := h.run("template", "build", "-t", "my-tools:1", "app"); code != exitSandpit || !strings.Contains(h.errs(), "archive of the builder") {
+			t.Errorf("%s: exit %d, stderr %q", manifest, code, h.errs())
+		}
+	}
+	h.srv.Lock()
+	pulls := len(h.srv.Pulls)
+	h.srv.Unlock()
+	if pulls != 0 {
+		t.Fatalf("%d imports of a foreign archive", pulls)
+	}
+	// The same tag in another form is the tag of the build.
+	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["docker.io/library/my-tools:1"],"Layers":[]}]`)
+	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
+}
+
 func TestTemplateBuildFails(t *testing.T) {
 	h := newHarness(t)
 	b, _ := buildSetup(t, h)
@@ -190,6 +231,7 @@ func TestTemplateBuildFails(t *testing.T) {
 	for _, args := range [][]string{
 		{"template", "build", "--build-arg", "novalue", "app"},
 		{"template", "build", "-t", "a;b", "app"},
+		{"template", "build", "-t", "Upper:1", "app"},
 		{"template", "build"},
 	} {
 		if code := h.run(args...); code != 125 {

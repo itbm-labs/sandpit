@@ -15,8 +15,26 @@ var (
 	sigWinch os.Signal = syscall.SIGWINCH
 )
 
-// forwardSignals are the signals that exec and attach send to the command.
+// forwardSignals are the signals that exec sends to a command with no
+// terminal (no -t).
 var forwardSignals = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGUSR1, syscall.SIGUSR2}
+
+// endSignals end an attach to a TTY session (run, attach, exec -t). The CLI
+// does not send them to the session: the session keeps running, for
+// example when the terminal closes (SIGHUP).
+var endSignals = []os.Signal{syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT, syscall.SIGQUIT}
+
+// sigHup is the signal of a terminal that closed.
+var sigHup os.Signal = syscall.SIGHUP
+
+// signalExit is the exit code of the CLI after a signal: 128 plus the
+// signal number, as in a shell.
+func signalExit(s os.Signal) int {
+	if sig, ok := s.(syscall.Signal); ok {
+		return 128 + int(sig)
+	}
+	return exitFailed
+}
 
 func signalName(s os.Signal) string {
 	if sig, ok := s.(syscall.Signal); ok {

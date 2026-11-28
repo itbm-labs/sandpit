@@ -15,6 +15,12 @@ var (
 
 var forwardSignals = []os.Signal{os.Interrupt}
 
+var endSignals = []os.Signal{os.Interrupt}
+
+var sigHup os.Signal
+
+func signalExit(os.Signal) int { return 130 }
+
 func signalName(s os.Signal) string {
 	if s == os.Interrupt {
 		return "SIGINT"

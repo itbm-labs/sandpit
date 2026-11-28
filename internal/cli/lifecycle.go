@@ -69,6 +69,21 @@ func (a *app) hostPath(p string) (string, error) {
 	return p, nil
 }
 
+// sameHostFolder tells if the host paths a and b are the same folder: the
+// same path, or two paths with the same real path. A workspace and a link
+// to it are the same workspace, as for the daemon.
+func sameHostFolder(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	if a == b {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
 // hostPathKeepLink is hostPath, but it does not resolve a link at the last
 // element of p. A copy to a sandbox copies such a link as a link.
 func (a *app) hostPathKeepLink(p string) (string, error) {
@@ -117,7 +132,9 @@ func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
 	if len(parts) == 0 || len(parts) > 2 || parts[0] == "" {
 		return api.Mount{}, usagef(cmd, "bad --mount %q: use SRC:DST[:ro]", s)
 	}
-	src, err := a.hostPath(parts[0])
+	// The daemon resolves the links of the source. With no DST, the
+	// sandbox sees the folder at the path as given.
+	src, err := a.absPath(parts[0])
 	if err != nil {
 		return api.Mount{}, err
 	}
@@ -163,7 +180,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		if len(paths) > 0 {
 			ws = paths[0]
 		}
-		p, err := a.hostPath(ws)
+		// The path as given, with its links: the daemon mounts the real
+		// folder at this path, so that the sandbox sees the same path.
+		p, err := a.absPath(ws)
 		if err != nil {
 			return req, err
 		}
@@ -177,7 +196,7 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		req.Workspace = &p
 		var mounts []api.Mount
 		for _, extra := range paths[min(1, len(paths)):] {
-			ep, err := a.hostPath(extra)
+			ep, err := a.absPath(extra)
 			if err != nil {
 				return req, err
 			}
@@ -303,7 +322,7 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 			if str(sb.Workspace) != "" || sb.Mode != api.Mountless {
 				continue
 			}
-		} else if str(sb.Workspace) != *req.Workspace {
+		} else if !sameHostFolder(str(sb.Workspace), *req.Workspace) {
 			continue
 		}
 		found = append(found, sb)
@@ -397,6 +416,26 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 	return sb, nil
 }
 
+// startAgent starts the agent of a running sandbox when it does not run,
+// for example after the agent exited, and does not attach. The guest
+// starts the agent session at the exec call. It returns the sandbox again.
+func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
+	if s := sb.AgentSession; s != nil && s.Running {
+		return sb, nil
+	}
+	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
+	if cols, rows, err := a.term.Size(); err == nil {
+		req.Cols, req.Rows = &cols, &rows
+	}
+	if _, err := c.CreateExec(ctx, sb.Name, req); err != nil {
+		return nil, err
+	}
+	if nsb, err := c.GetSandbox(ctx, sb.Name); err == nil {
+		sb = nsb
+	}
+	return sb, nil
+}
+
 // attachAgent attaches to the agent session of a running sandbox.
 func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
 	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
@@ -411,7 +450,7 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if isTerm {
 		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
 	}
-	return a.attachExec(ctx, c, x, attachOpts{name: sb.Name, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
+	return a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
 }
 
 func (a *app) printSandbox(sb *api.Sandbox, verb string) error {
@@ -439,8 +478,8 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
-Press Ctrl-P Ctrl-Q to detach. The agent keeps running. Run returns the exit
-code of the agent.`,
+Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
+terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
@@ -488,6 +527,9 @@ code of the agent.`,
 				return err
 			}
 			if f.detach {
+				if sb, err = a.startAgent(ctx, c, sb); err != nil {
+					return err
+				}
 				return a.printSandbox(sb, "runs")
 			}
 			return a.attachAgent(ctx, c, sb)
@@ -534,7 +576,7 @@ func (a *app) attachCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:               "attach NAME",
 		Short:             "Attach to the agent session of a sandbox",
-		Long:              "Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach.",
+		Long:              "Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the terminal closes.",
 		Args:              exactArgs(1, "one sandbox NAME"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -805,7 +847,7 @@ func (a *app) stopCmd() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().IntVarP(&timeout, "timeout", "t", 10, "seconds to wait before the daemon kills the guest")
+	cmd.Flags().IntVarP(&timeout, "timeout", "t", 10, "seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400)")
 	return cmd
 }
 

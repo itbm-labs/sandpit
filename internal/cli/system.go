@@ -64,6 +64,24 @@ func (a *app) daemonBinary() (string, error) {
 	return "", &sandpitError{msg: "cannot find sandpitd next to the sandpit binary or in PATH", hint: "Install Sandpit, or put sandpitd in PATH."}
 }
 
+// localDaemon checks that the CLI uses the socket of the local daemon of
+// this user. Daemon start and stop manage only that daemon: sandpitd has
+// no socket option, and stop reads the PID file of the runtime folder.
+func (a *app) localDaemon(cmd *cobra.Command, c *client.Client) error {
+	p, err := a.d.Paths()
+	if err != nil {
+		return err
+	}
+	if filepath.Clean(c.Socket()) == filepath.Clean(p.Socket()) {
+		return nil
+	}
+	return &sandpitError{
+		msg: fmt.Sprintf("%s manages only the local daemon at %s, not the daemon at %s (from --host or SANDPIT_HOST)",
+			cmd.CommandPath(), p.Socket(), c.Socket()),
+		hint: "Remove --host and SANDPIT_HOST. To run sandpitd with another socket, set SANDPIT_RUNTIME_DIR for sandpitd and for the CLI.",
+	}
+}
+
 func (a *app) daemonStartCmd() *cobra.Command {
 	var wait time.Duration
 	cmd := &cobra.Command{
@@ -72,11 +90,18 @@ func (a *app) daemonStartCmd() *cobra.Command {
 		Long: `Start starts sandpitd. If the systemd user unit sandpitd.service exists,
 start uses "systemctl --user start sandpitd". Else it starts sandpitd in the
 background, with its output in the daemon log. Start waits until the daemon
-answers.`,
+answers.
+
+Start and stop manage only the local daemon of this user, at the socket in
+the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
+SANDPIT_HOST.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
+				return err
+			}
+			if err := a.localDaemon(cmd, c); err != nil {
 				return err
 			}
 			ctx := cmd.Context()
@@ -155,6 +180,13 @@ func (a *app) daemonStopCmd() *cobra.Command {
 		Short: "Stop the daemon (the sandboxes keep running)",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			if err := a.localDaemon(cmd, c); err != nil {
+				return err
+			}
 			if a.hasUserUnit() {
 				if _, err := a.probes.run("systemctl", "--user", "is-active", "--quiet", "sandpitd"); err == nil {
 					if out, err := a.probes.run("systemctl", "--user", "stop", "sandpitd"); err != nil {

@@ -267,7 +267,9 @@ func (a *app) policyRmCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "rm ID... | rm --sandbox NAME",
 		Short: "Remove policy rules",
-		Long:  "Rm removes rules by ID. With --sandbox and no ID, it removes all user rules of that sandbox.",
+		Long: `Rm removes your rules and approval rules by ID. With --sandbox and no ID, it
+removes all user rules of that sandbox. Rm cannot remove a preset rule or an
+agent rule: add a deny rule to block its hosts.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 && sandbox == "" {
 				return usagef(cmd, "give a rule ID, or --sandbox NAME")

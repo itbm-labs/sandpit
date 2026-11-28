@@ -7,15 +7,18 @@
 // Make a client with New. An empty host selects the socket of the local
 // daemon. Each helper method returns an *Error when the daemon sends an
 // error answer. An *UnreachableError tells that the client cannot connect to
-// the daemon.
+// the daemon. The client talks only to a daemon of the same OS user (or
+// root): it checks the peer credentials of the socket, and a process of
+// another user on the socket is a *ForeignDaemonError.
 //
 //	c, err := client.New("")              // the default local daemon
 //	op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Workspace: &dir})
 //	op, err = c.Wait(ctx, op.Id)
 //
 // Data from a sandbox is not trusted. Use ExtractTar to write a tar stream
-// from CopyFrom to a host folder. ExtractTar refuses entries that can write
-// out of the target folder.
+// from CopyFrom to a host folder, with ExtractOptions.Rename set to the
+// expected top name. ExtractTar refuses entries that can write out of the
+// target folder.
 package client
 
 import (
@@ -28,11 +31,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -196,13 +201,19 @@ func New(host string, opts ...Option) (*Client, error) {
 	return c, nil
 }
 
-// SocketPath returns the socket path for a host value as New reads it.
+// SocketPath returns the socket path for a host value as New reads it. For
+// the local daemon (an empty host), it refuses a runtime folder that another
+// user can own or change (*paths.UnsafeDirError), for example a
+// /tmp/sandpit-<uid> that another user made first.
 func SocketPath(host string) (string, error) {
 	h := strings.TrimSpace(host)
 	switch {
 	case h == "":
 		p, err := paths.Default()
 		if err != nil {
+			return "", err
+		}
+		if err := paths.CheckRuntimeDir(p.RuntimeDir); err != nil {
 			return "", err
 		}
 		return p.Socket(), nil
@@ -220,6 +231,32 @@ func SocketPath(host string) (string, error) {
 	return "", fmt.Errorf("bad host %q: use unix:///path, ssh://user@host or tcp://host:port", host)
 }
 
+// ForeignDaemonError tells that the process that listens on the socket is
+// another user, so it is not your daemon. The client sends it nothing.
+type ForeignDaemonError struct {
+	// UID and PID are the peer credentials of the process on the socket.
+	UID int
+	PID int
+}
+
+func (e *ForeignDaemonError) Error() string {
+	return fmt.Sprintf("the process on the socket is another user (uid %d, PID %d), not your daemon", e.UID, e.PID)
+}
+
+// checkDaemonPeer checks the peer credentials of the process that listens
+// on the socket: the daemon of this user, or root. A socket of another user
+// can be an impostor that takes the secrets and the commands.
+func checkDaemonPeer(c net.Conn) error {
+	cr, err := peercred.Get(c)
+	if err != nil {
+		return fmt.Errorf("check the owner of the daemon socket: %w", err)
+	}
+	if cr.UID != os.Getuid() && cr.UID != 0 {
+		return &ForeignDaemonError{UID: cr.UID, PID: cr.PID}
+	}
+	return nil
+}
+
 func unixTransport(socket string) *http.Transport {
 	d := &net.Dialer{Timeout: 5 * time.Second}
 	return &http.Transport{
@@ -229,6 +266,10 @@ func unixTransport(socket string) *http.Transport {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
+				return nil, &UnreachableError{Socket: socket, Err: err}
+			}
+			if err := checkDaemonPeer(conn); err != nil {
+				conn.Close()
 				return nil, &UnreachableError{Socket: socket, Err: err}
 			}
 			return conn, nil
@@ -355,8 +396,14 @@ func fromAPIError(ae *api.Error) *Error {
 type idempotencyKeyCtx struct{}
 
 // WithIdempotencyKey returns a context that sets the Idempotency-Key header
-// of the next POST that makes something. With no key in the context, the
-// client makes a random key for each call.
+// of each POST that uses this context, or a context made from it:
+// CreateSandbox, StartSandbox, StopSandbox, CreateExec, CreatePolicyRule
+// and PullTemplate. For 24 hours, the daemon answers the same key, method
+// and path again with the first response, and it refuses the key for
+// another request. So make a new context with a new key for each
+// operation, and use the same key only to send the operation again after a
+// network error. With no key in the context, the client makes a random key
+// for each call, and uses it again only for its own retries.
 func WithIdempotencyKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, idempotencyKeyCtx{}, key)
 }
