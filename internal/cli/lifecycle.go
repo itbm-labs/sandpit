@@ -343,8 +343,13 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 	}
 }
 
-// createSandbox makes a sandbox, waits for it and shows its warnings.
+// createSandbox makes a sandbox, waits for it and shows its warnings. It
+// first builds the official agent template that the sandbox needs, when
+// the host does not have it (see ensureOfficial).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	if err := a.ensureOfficial(ctx, c, req); err != nil {
+		return nil, err
+	}
 	what := "Creating the sandbox"
 	if req.Name != nil {
 		what = "Creating sandbox " + *req.Name

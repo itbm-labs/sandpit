@@ -1,26 +1,40 @@
 # syntax=docker/dockerfile:1
 #
-# Sandpit template for the OpenAI Codex CLI: ghcr.io/sandpit/codex:1
+# Sandpit template for the OpenAI Codex CLI: the official template "codex"
 #
 # The OCI labels tell Sandpit how to start the agent, which credential
 # services give placeholders to the agent, and which hosts the sandbox
 # allows by default. See docs/templates.md.
 #
-# BASE_IMAGE lets CI build this image on the exact base image digest that
-# it built before. The default is the published base template.
+# Sandpit does not publish this image. The Sandpit binaries embed this
+# folder, and the first use of the agent builds the template on the computer
+# of the user (see docs/templates.md).
+#
+# BASE_IMAGE selects the base image. The default is the published base
+# template. CI builds this image on the base target of
+# templates/docker-bake.hcl.
 
 ARG BASE_IMAGE=ghcr.io/sandpit/base:1
 FROM ${BASE_IMAGE}
 
-# The npm version or dist-tag of the Codex CLI.
-ARG CODEX_VERSION=latest
+# The npm version of the Codex CLI (the package @openai/codex). Change it
+# only when you upgrade Sandpit.
+ARG CODEX_VERSION=0.172.0
 
 USER root
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Install system-wide, in /usr/local, so that the install does not depend on
 # the UID of the agent user.
-RUN npm install --global --prefix /usr/local "@openai/codex@${CODEX_VERSION}" \
- && npm cache clean --force \
- && codex --version
+# The version check runs with a temporary home folder, so that it leaves
+# no files in the image, and the build stops if npm installed another
+# version.
+RUN set -eux; \
+    npm install --global --prefix /usr/local "@openai/codex@${CODEX_VERSION}"; \
+    npm cache clean --force; \
+    tmp="$(mktemp -d)"; \
+    HOME="${tmp}" codex --version | tee "${tmp}/version"; \
+    grep -qF "${CODEX_VERSION}" "${tmp}/version"; \
+    rm -rf "${tmp}"
 
 # The sandbox is the isolation boundary, so Codex runs with no approval
 # prompts and with its own sandbox off.

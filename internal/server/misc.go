@@ -144,7 +144,7 @@ func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 	}
 	ref := strings.TrimSpace(body.Ref)
 	if ref == "" {
-		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/sandpit/claude-code:1"}.`))
+		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/sandpit/base:1"}.`))
 		return
 	}
 	if _, err := templates.NormaliseRef(ref); err != nil {

@@ -1,8 +1,11 @@
 # Sandpit template for OpenCode
 
-`ghcr.io/sandpit/opencode:1` adds OpenCode to the
+The official template `opencode` adds OpenCode to the
 [base template](../base/README.md). The `opencode` agent of Sandpit uses
-this template.
+this template. Sandpit does not publish the image. The Sandpit binaries
+contain this folder, and the first `sandpit run opencode` builds the
+template on your computer. See
+[Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use).
 
 ```console
 $ sandpit secret set anthropic
@@ -40,20 +43,26 @@ $ sandpit run opencode
 
 ## Build
 
-Sandpit does not publish this image. Build it from this folder:
+The first `sandpit run opencode` builds the template. To build it before
+that, or again after an update of the base template:
 
 ```console
-$ sandpit template build -t opencode:1 templates/opencode
+$ sandpit template build --official opencode
 ```
 
-Then start the agent with the template that you built:
-
-```console
-$ sandpit run opencode --template opencode:1
-```
+The network policy must allow `registry.npmjs.org:443` and Docker Hub. See
+[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
 
 `OPENCODE_VERSION` is the npm version of `opencode-ai`. Each Sandpit release
-pins one version. `BASE_IMAGE` changes the base image.
+pins one version. To build another version, give the template a name of your
+own:
+
+```console
+$ sandpit template build --official opencode --build-arg OPENCODE_VERSION=1.19.6 -t my-opencode:1
+$ sandpit run opencode --template my-opencode:1
+```
+
+`--base` changes the base image.
 
 The build checks the configuration that OpenCode resolves
 (`opencode debug config`) with no network. If a new version of OpenCode

@@ -3,10 +3,27 @@ package agents
 import (
 	"encoding/json"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
+
+	officialtemplates "github.com/itbm/sandpit/templates"
 )
+
+// mustRef returns the derived name of an official agent template for the
+// default base image.
+func mustRef(t *testing.T, name string) string {
+	t.Helper()
+	ref, err := officialtemplates.RefFor(name, "ghcr.io/sandpit/base:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^sandpit\.invalid/` + regexp.QuoteMeta(name) + `:[0-9a-f]{12}$`).MatchString(ref) {
+		t.Fatalf("name of %s = %q", name, ref)
+	}
+	return ref
+}
 
 func TestBuiltin(t *testing.T) {
 	all := Builtin()
@@ -40,7 +57,7 @@ func TestBuiltin(t *testing.T) {
 	wantClaude := Agent{
 		Name:        "claude",
 		Description: claude.Description,
-		Template:    "ghcr.io/sandpit/claude-code:1",
+		Template:    mustRef(t, "claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "aws", "github"},
 		Rules:       []string{"api.anthropic.com:443"},
@@ -52,12 +69,12 @@ func TestBuiltin(t *testing.T) {
 		t.Errorf("claude = %+v", claude)
 	}
 	codex, _ := Lookup("codex")
-	if codex.Template != "ghcr.io/sandpit/codex:1" || !reflect.DeepEqual(codex.Command, []string{"codex", "--dangerously-bypass-approvals-and-sandbox"}) ||
+	if codex.Template != mustRef(t, "codex") || !reflect.DeepEqual(codex.Command, []string{"codex", "--dangerously-bypass-approvals-and-sandbox"}) ||
 		!reflect.DeepEqual(codex.Services, []string{"openai", "github"}) || !reflect.DeepEqual(codex.Rules, []string{"api.openai.com:443"}) {
 		t.Errorf("codex = %+v", codex)
 	}
 	gemini, _ := Lookup("gemini")
-	if gemini.Template != "ghcr.io/sandpit/gemini:1" || !reflect.DeepEqual(gemini.Command, []string{"gemini", "--yolo"}) ||
+	if gemini.Template != mustRef(t, "gemini") || !reflect.DeepEqual(gemini.Command, []string{"gemini", "--yolo"}) ||
 		!reflect.DeepEqual(gemini.Services, []string{"google", "github"}) || !reflect.DeepEqual(gemini.Rules, []string{"generativelanguage.googleapis.com:443"}) {
 		t.Errorf("gemini = %+v", gemini)
 	}
@@ -70,7 +87,7 @@ func TestBuiltin(t *testing.T) {
 	wantCopilot := Agent{
 		Name:        "copilot",
 		Description: copilot.Description,
-		Template:    "ghcr.io/sandpit/copilot:1",
+		Template:    mustRef(t, "copilot"),
 		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
 		Services:    []string{"github", "copilot"},
 		Rules:       []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
@@ -85,7 +102,7 @@ func TestBuiltin(t *testing.T) {
 	wantOpencode := Agent{
 		Name:        "opencode",
 		Description: opencode.Description,
-		Template:    "ghcr.io/sandpit/opencode:1",
+		Template:    mustRef(t, "opencode"),
 		Command:     []string{"opencode"},
 		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
 		Rules: []string{
@@ -104,7 +121,7 @@ func TestBuiltin(t *testing.T) {
 	wantKiro := Agent{
 		Name:        "kiro",
 		Description: kiro.Description,
-		Template:    "ghcr.io/sandpit/kiro:1",
+		Template:    mustRef(t, "kiro"),
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
 		Services:    []string{"kiro", "github"},
 		Rules: []string{
@@ -273,4 +290,46 @@ func FuzzWithLabels(f *testing.F) {
 			t.Fatal("WithLabels changed the built-in adapter")
 		}
 	})
+}
+
+// TemplateFor gives the name of the official template for the base image
+// of the settings, and keeps any other template.
+func TestTemplateFor(t *testing.T) {
+	base := "registry.example.com/sandpit/base:7"
+	for _, name := range []string{"claude", "codex", "gemini", "copilot", "opencode", "kiro"} {
+		a, _ := Lookup(name)
+		tmpl, _, ok := officialtemplates.ParseRef(a.Template)
+		if !ok {
+			t.Fatalf("%s: template %q is not an official name", name, a.Template)
+		}
+		want, err := officialtemplates.RefFor(tmpl, base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := a.TemplateFor(base); got != want || got == a.Template {
+			t.Errorf("%s: TemplateFor = %q, want %q", name, got, want)
+		}
+		for _, b := range []string{"", " ", "ghcr.io/sandpit/base:1"} {
+			if got := a.TemplateFor(b); got != a.Template {
+				t.Errorf("%s: TemplateFor(%q) = %q, want %q", name, b, got, a.Template)
+			}
+		}
+		// A base that is not valid keeps the name of the default base;
+		// the settings refuse such a value.
+		if got := a.TemplateFor("Bad Base"); got != a.Template {
+			t.Errorf("%s: TemplateFor(bad) = %q", name, got)
+		}
+	}
+	shell, _ := Lookup("shell")
+	if shell.TemplateFor(base) != base || shell.TemplateFor("") != "ghcr.io/sandpit/base:1" {
+		t.Errorf("shell: TemplateFor = %q, %q", shell.TemplateFor(base), shell.TemplateFor(""))
+	}
+	custom := Agent{Name: "claude", Template: "registry.example.com/team/claude:1"}
+	if custom.TemplateFor(base) != custom.Template {
+		t.Errorf("custom: TemplateFor = %q", custom.TemplateFor(base))
+	}
+	old := Agent{Name: "claude", Template: "sandpit.invalid/claude-code:0123456789ab"}
+	if old.TemplateFor(base) != old.Template {
+		t.Errorf("old name: TemplateFor = %q", old.TemplateFor(base))
+	}
 }

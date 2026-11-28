@@ -248,3 +248,38 @@ func TestSetApprovalsKeepsComments(t *testing.T) {
 		t.Fatalf("comments lost:\n%s", data)
 	}
 }
+
+// templates.base_image: a registry reference, or empty for the default of
+// the build.
+func TestTemplatesBaseImage(t *testing.T) {
+	for _, tc := range []struct {
+		in, want, err string
+	}{
+		{"", "ghcr.io/sandpit/base:1", ""},
+		{"templates:\n", "ghcr.io/sandpit/base:1", ""},
+		{"templates:\n  base_image: \"\"\n", "ghcr.io/sandpit/base:1", ""},
+		{"templates:\n  base_image: registry.example.com/sandpit/base:1\n", "registry.example.com/sandpit/base:1", ""},
+		{"templates:\n  base_image: localhost:5000/base@sha256:" + strings.Repeat("a", 64) + "\n", "localhost:5000/base@sha256:" + strings.Repeat("a", 64), ""},
+		{"templates:\n  base_image: Bad/Name:1\n", "", "templates.base_image: the base image reference \"Bad/Name:1\" is not valid"},
+		{"templates:\n  base_image: oci-layout:/tmp/base\n", "", "templates.base_image: the base image reference \"oci-layout:/tmp/base\" is a local image"},
+		{"templates:\n  base_image: sandpit.invalid/codex:0123456789ab\n", "", "is an official agent template"},
+		{"templates:\n  base_image: [a]\n", "", "cannot unmarshal"},
+	} {
+		p := filepath.Join(t.TempDir(), "settings.yaml")
+		if err := os.WriteFile(p, []byte(tc.in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(p)
+		switch {
+		case tc.err == "" && err != nil:
+			t.Errorf("%q: %v", tc.in, err)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%q: error %v, want %q", tc.in, err, tc.err)
+		case tc.err == "" && s.BaseImage() != tc.want:
+			t.Errorf("%q: BaseImage = %q, want %q", tc.in, s.BaseImage(), tc.want)
+		}
+	}
+	if (Settings{}).BaseImage() != "ghcr.io/sandpit/base:1" {
+		t.Errorf("zero settings: BaseImage = %q", (Settings{}).BaseImage())
+	}
+}

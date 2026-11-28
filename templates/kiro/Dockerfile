@@ -1,10 +1,14 @@
 # syntax=docker/dockerfile:1
 #
-# Sandpit template for Kiro CLI: ghcr.io/sandpit/kiro:1
+# Sandpit template for Kiro CLI: the official template "kiro"
 #
 # The OCI labels tell Sandpit how to start the agent, which credential
 # services give placeholders to the agent, and which hosts the sandbox
 # allows by default. See docs/templates.md.
+#
+# Sandpit does not publish this image. The Sandpit binaries embed this
+# folder, and the first use of the agent builds the template on the computer
+# of the user (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
 # template. CI builds this image on the base target of
@@ -12,7 +16,7 @@
 #
 # Kiro CLI has no npm package. The build downloads the release archive for
 # Linux with glibc ("headless" variant) from the Kiro download host and
-# checks its SHA-256. Sandpit does not publish this image.
+# checks its SHA-256.
 
 ARG BASE_IMAGE=ghcr.io/sandpit/base:1
 FROM ${BASE_IMAGE}

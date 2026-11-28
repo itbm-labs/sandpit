@@ -874,12 +874,16 @@ Aliases: `templates`.
 A template is an OCI image with an agent and tools. The daemon pulls
 templates on the host. Start a Dockerfile with FROM ghcr.io/sandpit/base:1.
 
+The official agent templates are not published. The CLI builds each one
+from the files in the Sandpit binary the first time that a sandbox needs it,
+or with template build --official NAME.
+
 ### sandpit template build
 
 Build a template in a builder sandbox.
 
 ```text
-sandpit template build [-t TAG] [-f Dockerfile] CONTEXT [flags]
+sandpit template build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME [flags]
 ```
 
 Build builds a template image from a Dockerfile, so that the host needs no
@@ -889,14 +893,22 @@ out and imports it as a template. At the end it removes the builder
 sandbox. The builder sandbox uses the network policy of the host, so the
 policy must allow the registries of the FROM images.
 
+With --official NAME, build builds the official agent template NAME from
+the files in the Sandpit binary, with no CONTEXT. The image gets the name
+of the official template, for example sandpit.invalid/claude-code:<hash>,
+and an older image with that name loses it. The first use of an agent does
+the same build. --base then sets the base image of the build, and -t and
+--build-arg make a custom template from the official Dockerfile.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--base STRING` | Template of the builder sandbox; it must have Docker. The default is `ghcr.io/sandpit/base:1`. |
+| `--base STRING` | Template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default. The default is `ghcr.io/sandpit/base:1`. |
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
+| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, gemini, kiro, opencode). |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
 
 Examples:
@@ -904,6 +916,8 @@ Examples:
 ```console
 $ sandpit template build -t my-template:1 .
 $ sandpit template build -t my-tools -f docker/Dockerfile.agent .
+$ sandpit template build --official claude-code
+$ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
 ```
 
 ### sandpit template ls

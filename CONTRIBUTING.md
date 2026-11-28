@@ -383,5 +383,10 @@ The builds are reproducible: the same commit gives the same binaries.
 Phase 1 publishes the packages only on the GitHub release. The signed apt
 and dnf repositories and their repository key come in a later phase.
 
-The official templates in `templates/` go to `ghcr.io/sandpit`. CI builds
-them again each week and signs them with cosign.
+The base template in `templates/base` goes to `ghcr.io/sandpit`. CI builds
+it again each week and signs it with cosign. CI builds the agent templates
+only to check their Dockerfiles. The Sandpit binaries embed the agent
+folders and `templates/docker-bake.hcl` (the Go package in `templates/`),
+and Sandpit builds each agent template on the computer of the user. A
+change to a file of an agent folder (but not its README) or to the bake
+file gives the template a new name, so that users build it again.

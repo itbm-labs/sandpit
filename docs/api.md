@@ -284,7 +284,7 @@ no rule, so its scope must be `once`.
 | Task | Request |
 | --- | --- |
 | List the templates | `GET /v1/templates` |
-| Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/sandpit/claude-code:1"}` |
+| Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/sandpit/base:1"}`. The daemon does not pull or build an official agent template (`sandpit.invalid/...`): the CLI builds it (see [Templates](templates.md#agent-templates-on-first-use)). |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
 | Daemon and host information | `GET /v1/system/info` |
 | Health | `GET /v1/system/health` |

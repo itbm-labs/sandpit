@@ -36,7 +36,7 @@ their phase.
 | Access to the host network | Loopback, private, link-local and metadata ranges are blocked. Host ports need a rule. | Hosts on your intranet that a rule allows. |
 | Attack on another sandbox | A separate helper, disk, network namespace and gateway for each sandbox. | None known in the design. |
 | Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. | Other processes of the same host user can use the API, as with the Docker socket. |
-| A malicious template | Signed official templates. Kits with an approval for each capability come in phase 4. | Phase 1 does not check template signatures when it pulls. A template that you choose runs with the rights of a sandbox. |
+| A malicious template | A signed base template. Sandpit builds the agent templates on your computer from files in the Sandpit binaries, and the daemon never pulls an official agent template name. Kits with an approval for each capability come in phase 4. | Phase 1 does not check template signatures when it pulls. A template that you choose runs with the rights of a sandbox. |
 | Abuse of resources | A CPU, memory, process and disk limit for each sandbox. With no root, a systemd user scope applies the CPU, memory and process limits. The daemon checks the disk use and stops a sandbox above its disk limit. | With no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A sandbox can load the shared host network link. |
 | Manipulation of the user | Approval prompts show the exact scope, default to "once" and warn about wildcards. The daemon limits the number of prompts. | A user can approve a broad rule. |
 
@@ -157,5 +157,6 @@ backends come in phase 2.
 7. Review the changes of the agent before you build or run them on the
    host.
 8. Verify the signatures of releases and templates.
-9. Update Sandpit and the templates regularly. CI builds the official
-   templates again each week.
+9. Update Sandpit and the templates regularly. CI builds the base template
+   again each week. See
+   [Security updates of the base template](templates.md#security-updates-of-the-base-template).

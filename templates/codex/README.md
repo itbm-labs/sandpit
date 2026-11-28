@@ -1,8 +1,11 @@
 # Sandpit template for Codex CLI
 
-`ghcr.io/sandpit/codex:1` adds the OpenAI Codex CLI to the
+The official template `codex` adds the OpenAI Codex CLI to the
 [base template](../base/README.md). The `codex` agent of Sandpit uses this
-template.
+template. Sandpit does not publish the image. The Sandpit binaries contain
+this folder, and the first `sandpit run codex` builds the template on your
+computer. See
+[Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use).
 
 ```console
 $ sandpit secret set openai
@@ -28,9 +31,23 @@ $ sandpit run codex
 
 ## Build
 
+The first `sandpit run codex` builds the template. To build it before that,
+or again after an update of the base template:
+
 ```console
-$ docker buildx build --build-arg CODEX_VERSION=latest -t my-registry/codex:1 templates/codex
+$ sandpit template build --official codex
 ```
 
-`CODEX_VERSION` is an npm version or dist-tag of `@openai/codex`.
-`BASE_IMAGE` changes the base image.
+The network policy must allow `registry.npmjs.org:443` and Docker Hub. See
+[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
+
+`CODEX_VERSION` is the npm version of `@openai/codex`. Each Sandpit release
+pins one version. To build another version, give the template a name of your
+own:
+
+```console
+$ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
+$ sandpit run codex --template my-codex:1
+```
+
+`--base` changes the base image.

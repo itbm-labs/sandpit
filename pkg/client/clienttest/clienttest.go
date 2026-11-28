@@ -25,6 +25,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm/sandpit/internal/templates/imageref"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -983,23 +984,31 @@ func (s *Server) ListTemplates(w http.ResponseWriter, _ *http.Request) {
 }
 
 // PullTemplate implements api.ServerInterface. A docker-archive reference
-// must name a file that exists when the request comes.
+// must name a file that exists when the request comes. As for the daemon,
+// the template of an archive with one tagged image gets the first tag as
+// its reference.
 func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.PullTemplateParams) {
 	var p api.TemplatePull
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil || p.Ref == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "ref is required", "")
 		return
 	}
+	ref := p.Ref
 	if f, ok := strings.CutPrefix(p.Ref, "docker-archive:"); ok {
 		if _, err := os.Stat(f); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_argument", "cannot read "+f, "")
 			return
 		}
+		if tags, err := imageref.ArchiveTags(f); err == nil && len(tags) == 1 && len(tags[0]) > 0 {
+			if n, err := imageref.Normalise(tags[0][0]); err == nil {
+				ref = n
+			}
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.Pulls = append(s.Pulls, p.Ref)
-	tpl := api.Template{Id: fmt.Sprintf("%012d", len(s.Templates)+1), Ref: p.Ref, Digest: "sha256:" + strings.Repeat("ab", 32), SizeBytes: 1 << 20, PulledAt: time.Now().UTC()}
+	tpl := api.Template{Id: fmt.Sprintf("%012d", len(s.Templates)+1), Ref: ref, Digest: "sha256:" + strings.Repeat("ab", 32), SizeBytes: 1 << 20, PulledAt: time.Now().UTC()}
 	op := s.newOp(api.OperationKindTemplatePull, p.Ref, func(op *api.Operation) {
 		s.Templates = append(s.Templates, tpl)
 		op.Template = &tpl

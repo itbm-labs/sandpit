@@ -211,6 +211,24 @@ $ make install PREFIX=$HOME/.local LIBDIR=$HOME/.local/bin \
     SYSTEMD_USER_DIR=$HOME/.config/systemd/user
 ```
 
+### Change the default base template
+
+The official agent templates build on the base template
+`ghcr.io/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
+A packager or a mirror can change this default at build time. Add this
+flag to the `-ldflags` of the Go build of `sandpit` and of `sandpitd`, with
+the same value for both:
+
+```text
+-X github.com/itbm/sandpit/templates.defaultBaseImage=registry.example.com/mirror/sandpit-base:1
+```
+
+- The value must be a registry reference. The image must have Docker
+  Engine with Buildx, as the base template has.
+- A binary with a value that is not valid stops at start with an error.
+- The setting `templates.base_image` changes the base template at run time
+  (see [Configuration](configuration.md)).
+
 ## Install gVisor runsc
 
 The packages contain `runsc`. For a tarball or a source install, install it
@@ -432,6 +450,11 @@ and libkrun files.
 
 For a tarball install, install the new files with `install`, as in
 [Install from the tarball](#install-from-the-tarball). Do not use `cp`.
+
+A new Sandpit version can change the official agent templates. The first
+`sandpit run` or `sandpit create` of each agent after the update then builds
+the new template once. Existing sandboxes keep their template. See
+[Names of the official templates](templates.md#names-of-the-official-templates).
 
 ## Remove Sandpit
 

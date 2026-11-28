@@ -20,7 +20,7 @@ func TestRunCreateBody(t *testing.T) {
 	ref := h.workspace("ref")
 	h.mustRun(0, "run", "claude", ws, extra, "--name", "box", "--mode", "direct",
 		"--mount", ref+":/ref:ro", "--shadow", "node_modules", "--shadow", "dist",
-		"--template", "ghcr.io/sandpit/claude-code:1", "--backend", "gvisor",
+		"--template", "registry.example.com/team/claude-code:1", "--backend", "gvisor",
 		"--cpus", "2", "--memory", "4GiB", "--disk", "10g", "--env", "A=1", "-e", "B=x=y",
 		"--worktree", "feature-x", "--detach", "--", "--model", "opus")
 	var got map[string]any
@@ -30,7 +30,7 @@ func TestRunCreateBody(t *testing.T) {
 		"name":       "box",
 		"workspace":  ws,
 		"mode":       "direct",
-		"template":   "ghcr.io/sandpit/claude-code:1",
+		"template":   "registry.example.com/team/claude-code:1",
 		"backend":    "gvisor",
 		"worktree":   "feature-x",
 		"shadows":    []any{"node_modules", "dist"},
@@ -143,7 +143,7 @@ func TestRunAttachExitCode(t *testing.T) {
 		t.Fatalf("raw %d restored %d", h.term.raw, h.term.restored)
 	}
 	// A failed create gives exit 125 and the hint.
-	hint := "sandpit template pull ghcr.io/sandpit/codex:1"
+	hint := "sandpit template pull registry.example.com/team/codex:1"
 	h.srv.Lock()
 	h.srv.FailCreate = &api.Error{Code: "unavailable", Message: "cannot pull the template", Hint: &hint}
 	h.srv.Unlock()

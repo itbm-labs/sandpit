@@ -1,8 +1,11 @@
 # Sandpit template for Kiro CLI
 
-`ghcr.io/sandpit/kiro:1` adds Kiro CLI to the
+The official template `kiro` adds Kiro CLI to the
 [base template](../base/README.md). The `kiro` agent of Sandpit uses this
-template.
+template. Sandpit does not publish the image. The Sandpit binaries contain
+this folder, and the first `sandpit run kiro` builds the template on your
+computer. See
+[Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use).
 
 ```console
 $ sandpit secret set kiro
@@ -37,23 +40,18 @@ $ sandpit run kiro
 
 ## Build
 
-Sandpit does not publish this image, and the Sandpit project does not
-redistribute Kiro CLI. The build downloads the release archive from
-`prod.download.cli.kiro.dev` and checks its SHA-256. Build it from this
-folder:
+The first `sandpit run kiro` builds the template. To build it before that,
+or again after an update of the base template:
 
 ```console
-$ sandpit template build -t kiro:1 templates/kiro
+$ sandpit template build --official kiro
 ```
 
-Then start the agent with the template that you built:
-
-```console
-$ sandpit run kiro --template kiro:1
-```
-
-The network policy of the builder sandbox must allow
-`prod.download.cli.kiro.dev:443`.
+The Sandpit project does not redistribute Kiro CLI. The build downloads the
+release archive from `prod.download.cli.kiro.dev` and checks its SHA-256.
+The network policy must allow `prod.download.cli.kiro.dev:443` and Docker
+Hub. See
+[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
 
 `KIRO_CLI_VERSION` is the version of Kiro CLI. `KIRO_CLI_SHA256_AMD64` and
 `KIRO_CLI_SHA256_ARM64` are the SHA-256 values of the release archives
@@ -66,4 +64,13 @@ $ curl -fsSL https://prod.download.cli.kiro.dev/stable/latest/manifest.json \
     | jq -r '.version, (.packages[] | select(.os == "linux" and .fileType == "tarGz" and .variant == "headless" and (.targetTriple | endswith("-linux-gnu"))) | "\(.download) \(.sha256)")'
 ```
 
-`BASE_IMAGE` changes the base image.
+To build another version, give the three build arguments and a name of your
+own:
+
+```console
+$ sandpit template build --official kiro --build-arg KIRO_CLI_VERSION=X.Y.Z \
+    --build-arg KIRO_CLI_SHA256_AMD64=... --build-arg KIRO_CLI_SHA256_ARM64=... -t my-kiro:1
+$ sandpit run kiro --template my-kiro:1
+```
+
+`--base` changes the base image.

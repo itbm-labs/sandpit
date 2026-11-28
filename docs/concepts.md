@@ -115,12 +115,15 @@ for each agent. The adapter gives:
 
 | Agent | Program | Default template | Phase |
 | --- | --- | --- | --- |
-| `claude` | Claude Code | `ghcr.io/sandpit/claude-code:1` | Phase 1 |
-| `codex` | OpenAI Codex CLI | `ghcr.io/sandpit/codex:1` | Phase 1 |
-| `gemini` | Gemini CLI | `ghcr.io/sandpit/gemini:1` | Phase 1 |
+| `claude` | Claude Code | The official template `claude-code` | Phase 1 |
+| `codex` | OpenAI Codex CLI | The official template `codex` | Phase 1 |
+| `gemini` | Gemini CLI | The official template `gemini` | Phase 1 |
 | `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/sandpit/base:1` | Phase 1 |
-| `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | | Phase 2 |
+| `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` | Phase 2 |
 
+The official agent templates are not published. The CLI builds the
+template of an agent on your computer the first time that you use the
+agent. See [Agent templates on first use](templates.md#agent-templates-on-first-use).
 The labels of a template can change the values of the adapter. See
 [Templates](templates.md#labels).
 

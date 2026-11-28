@@ -72,6 +72,8 @@ ssh_agent:
 file_events:
   enabled: true
   max_watches: 65536
+templates:
+  base_image: ghcr.io/sandpit/base:1
 ```
 
 ### Keys
@@ -100,6 +102,7 @@ file_events:
 | `ssh_agent.socket` | empty | The socket of the SSH agent on the host. Empty means the first socket of a fixed list that answers. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. A change has an effect at once. |
 | `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. A change applies at the next start of a sandbox. |
 | `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. Above this number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. |
+| `templates.base_image` | `ghcr.io/sandpit/base:1` | The base image: the template of the `shell` agent and of the builder sandbox, and the base of the [official agent templates](templates.md#official-templates). Give a registry reference. The reference is part of the name of each official agent template, so a change gives new names, and the next use of each agent builds its template again. The daemon and the CLI read this key. A change has an effect at once for new sandboxes. |
 
 ### Sizes and durations
 

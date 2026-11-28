@@ -18,17 +18,24 @@ import (
 	"github.com/itbm/sandpit/internal/templates/imageref"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
+	officialtemplates "github.com/itbm/sandpit/templates"
 )
 
-// defaultBaseTemplate is the template of the builder sandbox of template
-// build. It has Docker Engine with Buildx.
-const defaultBaseTemplate = "ghcr.io/sandpit/base:1"
+// defaultBaseTemplate is the default template of the builder sandbox of
+// template build: the base image of the build (see package
+// officialtemplates). It has Docker Engine with Buildx. At run time, the
+// CLI uses templates.base_image of the settings instead, when it is set.
+var defaultBaseTemplate = officialtemplates.DefaultBaseImage()
 
 func (a *app) templateCmd() *cobra.Command {
 	cmd := groupCmd("template", "Manage templates")
 	cmd.Aliases = []string{"templates"}
 	cmd.Long = `A template is an OCI image with an agent and tools. The daemon pulls
-templates on the host. Start a Dockerfile with FROM ghcr.io/sandpit/base:1.`
+templates on the host. Start a Dockerfile with FROM ghcr.io/sandpit/base:1.
+
+The official agent templates are not published. The CLI builds each one
+from the files in the Sandpit binary the first time that a sandbox needs it,
+or with template build --official NAME.`
 	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd())
 	return cmd
 }
@@ -172,12 +179,13 @@ type buildOpts struct {
 	base       string
 	buildArgs  []string
 	keep       bool
+	official   string
 }
 
 func (a *app) templateBuildCmd() *cobra.Command {
 	var o buildOpts
 	cmd := &cobra.Command{
-		Use:   "build [-t TAG] [-f Dockerfile] CONTEXT",
+		Use:   "build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME",
 		Short: "Build a template in a builder sandbox",
 		Long: `Build builds a template image from a Dockerfile, so that the host needs no
 Docker. It makes a builder sandbox (mountless, from the base template, with
@@ -186,18 +194,37 @@ out and imports it as a template. At the end it removes the builder
 sandbox. The builder sandbox uses the network policy of the host, so the
 policy must allow the registries of the FROM images.`,
 		Example: `  sandpit template build -t my-template:1 .
-  sandpit template build -t my-tools -f docker/Dockerfile.agent .`,
-		Args: exactArgs(1, "one build CONTEXT folder"),
+  sandpit template build -t my-tools -f docker/Dockerfile.agent .
+  sandpit template build --official claude-code
+  sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if o.official != "" {
+				return noArgs(cmd, args)
+			}
+			return exactArgs(1, "one build CONTEXT folder")(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if o.official != "" {
+				return a.buildOfficialCmd(cmd, o)
+			}
 			return a.buildTemplate(cmd, args[0], o)
 		},
 	}
+	cmd.Long += `
+
+With --official NAME, build builds the official agent template NAME from
+the files in the Sandpit binary, with no CONTEXT. The image gets the name
+of the official template, for example sandpit.invalid/claude-code:<hash>,
+and an older image with that name loses it. The first use of an agent does
+the same build. --base then sets the base image of the build, and -t and
+--build-arg make a custom template from the official Dockerfile.`
 	fs := cmd.Flags()
 	fs.StringVarP(&o.tag, "tag", "t", "", "name and tag of the image, for example my-template:1")
 	fs.StringVarP(&o.dockerfile, "file", "f", "", "path of the Dockerfile (default CONTEXT/Dockerfile)")
-	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker")
+	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default")
 	fs.StringArrayVar(&o.buildArgs, "build-arg", nil, "build argument K=V (repeatable)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
+	fs.StringVar(&o.official, "official", "", "build the official agent template NAME ("+officialNames()+")")
 	return cmd
 }
 
@@ -242,6 +269,9 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 	if err != nil {
 		return usagef(cmd, "bad --tag %q: %v", tag, err)
 	}
+	if err := checkTag(cmd, tag); err != nil {
+		return err
+	}
 
 	c, err := a.client()
 	if err != nil {
@@ -249,18 +279,84 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 	}
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
+	if !flagChanged(cmd.Flags(), "base") {
+		o.base = a.settingsFor(ctx, c).BaseImage()
+	}
 
-	// 1. The builder sandbox.
-	name := "sandpit-build-" + randomHex(3)
-	mode := api.Mountless
-	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &o.base, Start: ptr(true)}
-	a.infof("Making the builder sandbox %s from %s...", name, clean(o.base))
-	op, err := c.CreateSandbox(ctx, req)
+	job := buildJob{
+		base: o.base,
+		tag:  tag,
+		want: wantTag,
+		keep: o.keep,
+		prepare: func(ctx context.Context, c *client.Client, name string, _ *api.Sandbox) ([]string, error) {
+			// The build context, into /work.
+			if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work", "/tmp/sandpit-build"}, false); err != nil {
+				return nil, fmt.Errorf("prepare the builder: %w", err)
+			}
+			a.infof("Copying the build context %s...", ctxDir)
+			if err := a.sendTar(ctx, c, name, ctxDir, ".", "/work"); err != nil {
+				return nil, fmt.Errorf("copy the build context: %w", err)
+			}
+			guestDockerfile := ""
+			if rel, err := filepath.Rel(ctxDir, dockerfile); err == nil && filepath.IsLocal(rel) {
+				guestDockerfile = path.Join("/work", filepath.ToSlash(rel))
+			} else {
+				if err := a.sendTar(ctx, c, name, dockerfile, "Dockerfile", "/tmp/sandpit-build"); err != nil {
+					return nil, fmt.Errorf("copy the Dockerfile: %w", err)
+				}
+				guestDockerfile = "/tmp/sandpit-build/Dockerfile"
+			}
+			// docker build and docker save. The values go as arguments of
+			// sh, not into the script, so that no value can change the
+			// script.
+			script := `set -e
+tag="$1"; file="$2"; shift 2
+docker build -t "$tag" -f "$file" "$@" /work
+docker save "$tag" -o /tmp/image.tar`
+			shArgs := []string{"sh", "-c", script, "sh", tag, guestDockerfile}
+			for _, kv := range o.buildArgs {
+				shArgs = append(shArgs, "--build-arg", kv)
+			}
+			return shArgs, nil
+		},
+	}
+	op, err := a.runBuildJob(ctx, c, job)
 	if err != nil {
 		return err
 	}
+	return a.printBuilt(op, tag)
+}
+
+// buildJob is one image build in a builder sandbox.
+type buildJob struct {
+	// base is the template of the builder sandbox.
+	base string
+	// tag is the tag of the image, as the user gave it, and want is its
+	// normalised form.
+	tag, want string
+	keep      bool
+	// prepare copies the inputs into the running builder sandbox name and
+	// returns the build command. The command must write the image with
+	// the tag to /tmp/image.tar with docker save. sb is the builder
+	// sandbox.
+	prepare func(ctx context.Context, c *client.Client, name string, sb *api.Sandbox) ([]string, error)
+}
+
+// runBuildJob composes API calls: a builder sandbox, file copy, exec, file
+// copy back and a template import. It returns the operation of the import.
+func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*api.Operation, error) {
+	// 1. The builder sandbox.
+	name := "sandpit-build-" + randomHex(3)
+	mode := api.Mountless
+	base := j.base
+	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &base, Start: ptr(true)}
+	a.infof("Making the builder sandbox %s from %s...", name, clean(base))
+	op, err := c.CreateSandbox(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 	cleanup := func() {
-		if o.keep {
+		if j.keep {
 			a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", name, name)
 			return
 		}
@@ -277,80 +373,55 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 	defer cleanup()
 	op, err = a.waitOp(ctx, c, op.Id, "builder")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if op.Sandbox != nil && op.Sandbox.Name != "" {
 		name = op.Sandbox.Name
 	}
 
-	// 2. The build context, into /work.
-	if err := a.runBuilder(ctx, c, name, []string{"mkdir", "-p", "/work", "/tmp/sandpit-build"}, false); err != nil {
-		return fmt.Errorf("prepare the builder: %w", err)
-	}
-	a.infof("Copying the build context %s...", ctxDir)
-	if err := a.sendTar(ctx, c, name, ctxDir, ".", "/work"); err != nil {
-		return fmt.Errorf("copy the build context: %w", err)
-	}
-	guestDockerfile := ""
-	if rel, err := filepath.Rel(ctxDir, dockerfile); err == nil && filepath.IsLocal(rel) {
-		guestDockerfile = path.Join("/work", filepath.ToSlash(rel))
-	} else {
-		if err := a.sendTar(ctx, c, name, dockerfile, "Dockerfile", "/tmp/sandpit-build"); err != nil {
-			return fmt.Errorf("copy the Dockerfile: %w", err)
-		}
-		guestDockerfile = "/tmp/sandpit-build/Dockerfile"
+	// 2. The inputs and the build command.
+	shArgs, err := j.prepare(ctx, c, name, op.Sandbox)
+	if err != nil {
+		return nil, err
 	}
 
-	// 3. docker build and docker save. The values go as arguments of sh,
-	// not into the script, so that no value can change the script.
-	script := `set -e
-tag="$1"; file="$2"; shift 2
-docker build -t "$tag" -f "$file" "$@" /work
-docker save "$tag" -o /tmp/image.tar`
-	shArgs := []string{"sh", "-c", script, "sh", tag, guestDockerfile}
-	for _, kv := range o.buildArgs {
-		shArgs = append(shArgs, "--build-arg", kv)
-	}
-	a.infof("Building %s...", tag)
+	// 3. The build, and docker save.
+	a.infof("Building %s...", j.tag)
 	if err := a.runBuilder(ctx, c, name, shArgs, true); err != nil {
 		var ex *exitError
 		if errors.As(err, &ex) {
-			return &cmdError{msg: fmt.Sprintf("docker build failed with exit code %d", ex.code), hint: "Look at the build output above. Use --keep to keep the builder sandbox."}
+			return nil, &cmdError{msg: fmt.Sprintf("docker build failed with exit code %d", ex.code), hint: "Look at the build output above. Use --keep to keep the builder sandbox."}
 		}
-		return err
+		return nil, err
 	}
 
 	// 4. The image, out to a temporary folder on the host.
 	tmp, err := os.MkdirTemp("", "sandpit-build-")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.RemoveAll(tmp)
 	rc, err := c.CopyFrom(ctx, name, "/tmp/image.tar", false)
 	if err != nil {
-		return fmt.Errorf("copy the image out: %w", err)
+		return nil, fmt.Errorf("copy the image out: %w", err)
 	}
 	err = client.ExtractTar(rc, tmp, client.ExtractOptions{Rename: "image.tar"})
 	rc.Close()
 	if err != nil {
-		return fmt.Errorf("copy the image out: %w", err)
+		return nil, fmt.Errorf("copy the image out: %w", err)
 	}
 	archive := filepath.Join(tmp, "image.tar")
 	if fi, err := os.Lstat(archive); err != nil || !fi.Mode().IsRegular() {
-		return &sandpitError{msg: "the builder did not make an image archive"}
+		return nil, &sandpitError{msg: "the builder did not make an image archive"}
 	}
 
-	if err := checkBuiltTags(archive, tag, wantTag); err != nil {
-		return err
+	if err := checkBuiltTags(archive, j.tag, j.want); err != nil {
+		return nil, err
 	}
 
 	// 5. Import. The CLI and the daemon are on the same host in phase 1.
-	a.infof("Importing %s...", tag)
-	op, err = a.pullTemplate(ctx, c, "docker-archive:"+archive)
-	if err != nil {
-		return err
-	}
-	return a.printBuilt(op, tag)
+	a.infof("Importing %s...", j.tag)
+	return a.pullTemplate(ctx, c, "docker-archive:"+archive)
 }
 
 // checkBuiltTags checks that the image archive of the builder sandbox

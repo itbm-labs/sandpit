@@ -1,8 +1,11 @@
 # Sandpit template for GitHub Copilot CLI
 
-`ghcr.io/sandpit/copilot:1` adds GitHub Copilot CLI to the
+The official template `copilot` adds GitHub Copilot CLI to the
 [base template](../base/README.md). The `copilot` agent of Sandpit uses this
-template.
+template. Sandpit does not publish the image. The Sandpit binaries contain
+this folder, and the first `sandpit run copilot` builds the template on your
+computer. See
+[Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use).
 
 ```console
 $ sandpit secret set copilot
@@ -44,17 +47,23 @@ $ sandpit run copilot
 
 ## Build
 
-Sandpit does not publish this image. Build it from this folder:
+The first `sandpit run copilot` builds the template. To build it before
+that, or again after an update of the base template:
 
 ```console
-$ sandpit template build -t copilot:1 templates/copilot
+$ sandpit template build --official copilot
 ```
 
-Then start the agent with the template that you built:
-
-```console
-$ sandpit run copilot --template copilot:1
-```
+The network policy must allow `registry.npmjs.org:443` and Docker Hub. See
+[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
 
 `COPILOT_VERSION` is the npm version of `@github/copilot`. Each Sandpit
-release pins one version. `BASE_IMAGE` changes the base image.
+release pins one version. To build another version, give the template a name
+of your own:
+
+```console
+$ sandpit template build --official copilot --build-arg COPILOT_VERSION=1.0.117 -t my-copilot:1
+$ sandpit run copilot --template my-copilot:1
+```
+
+`--base` changes the base image.

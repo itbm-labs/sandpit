@@ -16,31 +16,37 @@ import (
 	"github.com/itbm/sandpit/internal/agents"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/policy"
+	officialtemplates "github.com/itbm/sandpit/templates"
 )
 
 // The tests in this file check that the adapters, the template Dockerfiles
 // in templates/, the bake file and the templates workflow agree.
 
 const (
-	officialPrefix = "ghcr.io/sandpit/"
-	officialSuffix = ":1"
-	baseTemplate   = "base"
-	bakeFile       = "templates/docker-bake.hcl"
-	workflowFile   = ".github/workflows/templates.yml"
+	// baseImage is the published base template, the default of
+	// ARG BASE_IMAGE in each agent Dockerfile.
+	baseImage    = "ghcr.io/sandpit/base:1"
+	baseTemplate = "base"
+	bakeFile     = "templates/docker-bake.hcl"
+	workflowFile = ".github/workflows/templates.yml"
 )
 
 // repoRoot is the root of the repository, from the folder of this package.
 var repoRoot = filepath.Join("..", "..")
 
 // templateDir returns the folder in templates/ of an official template
-// reference, for example "copilot" for "ghcr.io/sandpit/copilot:1".
+// reference: "base" for the base image, and for example "copilot" for the
+// derived name of the copilot template of this version and the default
+// base image.
 func templateDir(ref string) (string, bool) {
-	dir, ok := strings.CutPrefix(ref, officialPrefix)
-	if !ok {
+	if ref == baseImage {
+		return baseTemplate, true
+	}
+	dir, _, ok := officialtemplates.ParseRef(ref)
+	if !ok || !officialtemplates.IsCurrent(ref, baseImage) {
 		return "", false
 	}
-	dir, ok = strings.CutSuffix(dir, officialSuffix)
-	return dir, ok && dir != "" && !strings.ContainsAny(dir, "/:@")
+	return dir, true
 }
 
 // templateDirs returns the folders in templates/ that have a Dockerfile,
@@ -156,7 +162,7 @@ func TestTemplateLabels(t *testing.T) {
 						t.Errorf("the base template has the label %s", k)
 					}
 				}
-				if shell, _ := agents.Lookup("shell"); shell.Template != officialPrefix+baseTemplate+officialSuffix {
+				if shell, _ := agents.Lookup("shell"); shell.Template != baseImage {
 					t.Errorf("shell template %q", shell.Template)
 				}
 				return
@@ -170,7 +176,7 @@ func TestTemplateLabels(t *testing.T) {
 			if !a.Available() {
 				t.Errorf("adapter %s is not available", name)
 			}
-			if a.Template != officialPrefix+dir+officialSuffix {
+			if d, ok := templateDir(a.Template); !ok || d != dir {
 				t.Errorf("adapter %s has the template %q", name, a.Template)
 			}
 			var cmd, services, rules []string
@@ -231,10 +237,10 @@ func TestTemplateLabels(t *testing.T) {
 func checkAgentDockerfile(t *testing.T, data string) {
 	t.Helper()
 	lines := strings.Split(data, "\n")
-	argIdx := slices.Index(lines, "ARG BASE_IMAGE="+officialPrefix+baseTemplate+officialSuffix)
+	argIdx := slices.Index(lines, "ARG BASE_IMAGE="+baseImage)
 	fromIdx := slices.Index(lines, "FROM ${BASE_IMAGE}")
 	if argIdx < 0 || fromIdx < argIdx {
-		t.Errorf("no ARG BASE_IMAGE=%s%s%s before FROM ${BASE_IMAGE}", officialPrefix, baseTemplate, officialSuffix)
+		t.Errorf("no ARG BASE_IMAGE=%s before FROM ${BASE_IMAGE}", baseImage)
 	}
 	froms := 0
 	for _, l := range lines {
@@ -455,10 +461,17 @@ RUN echo LABEL x=y
 	if !maps.Equal(got, want) {
 		t.Errorf("labels %q, want %q", got, want)
 	}
-	if d, ok := templateDir("ghcr.io/sandpit/copilot:1"); !ok || d != "copilot" {
+	cur, err := officialtemplates.RefFor("copilot", baseImage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := templateDir(cur); !ok || d != "copilot" {
 		t.Errorf("templateDir = %q, %v", d, ok)
 	}
-	for _, ref := range []string{"ghcr.io/sandpit/a/b:1", "ghcr.io/sandpit/:1", "docker.io/x:1", "ghcr.io/sandpit/x:2"} {
+	if d, ok := templateDir(baseImage); !ok || d != baseTemplate {
+		t.Errorf("templateDir(%s) = %q, %v", baseImage, d, ok)
+	}
+	for _, ref := range []string{"ghcr.io/sandpit/copilot:1", "sandpit.invalid/copilot:0123456789ab", "sandpit.invalid/x:1", "docker.io/x:1", "ghcr.io/sandpit/base:2"} {
 		if d, ok := templateDir(ref); ok {
 			t.Errorf("templateDir(%q) = %q", ref, d)
 		}

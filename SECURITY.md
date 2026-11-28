@@ -70,6 +70,8 @@ phase 1.
 ## Signed releases
 
 Each release has a `checksums.txt` file with a keyless cosign (Sigstore)
-signature, and an SBOM for each archive and package. The official templates
-on `ghcr.io/sandpit` have cosign signatures. See
-[docs/install.md](docs/install.md#verify-a-release) to verify a release.
+signature, and an SBOM for each archive and package. The base template on
+`ghcr.io/sandpit` has a cosign signature. The agent templates are not
+published: Sandpit builds them on your computer from files in the Sandpit
+binaries. See [docs/install.md](docs/install.md#verify-a-release) to verify
+a release.

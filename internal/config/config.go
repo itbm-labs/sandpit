@@ -29,6 +29,8 @@
 //	file_events:
 //	  enabled: true
 //	  max_watches: 65536
+//	templates:
+//	  base_image: ghcr.io/sandpit/base:1
 //
 // The parts of the daemon read the settings at different times. The doc
 // comment of Live tells when a change of each new key applies.
@@ -46,6 +48,8 @@ import (
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	officialtemplates "github.com/itbm/sandpit/templates"
 )
 
 // Settings are the daemon settings.
@@ -83,6 +87,20 @@ type Settings struct {
 	SSHAgent SSHAgent `yaml:"ssh_agent" json:"ssh_agent"`
 	// FileEvents configures the replay of host file events in the guest.
 	FileEvents FileEvents `yaml:"file_events" json:"file_events"`
+	// Templates configures the official templates.
+	Templates Templates `yaml:"templates" json:"templates"`
+}
+
+// Templates configures the official templates.
+type Templates struct {
+	// BaseImage is the reference of the base image: the template of the
+	// shell agent and of the builder sandbox, and the base of the official
+	// agent templates. It must be a registry reference. Empty means the
+	// default of the build, ghcr.io/sandpit/base:1 (see package
+	// officialtemplates). The reference is part of the name of each
+	// official agent template, so a new value gives new names, and the
+	// next use of an agent builds its template again.
+	BaseImage string `yaml:"base_image,omitempty" json:"base_image,omitempty"`
 }
 
 // Resources are sandbox limits.
@@ -297,8 +315,17 @@ func (s Settings) Validate() error {
 	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
 		return fmt.Errorf("file_events.max_watches must be from 1 to %d, not %d", MaxWatchesLimit, w)
 	}
+	if b := s.Templates.BaseImage; b != "" {
+		if _, err := officialtemplates.NormaliseBase(b); err != nil {
+			return fmt.Errorf("templates.base_image: %w", err)
+		}
+	}
 	return nil
 }
+
+// BaseImage returns templates.base_image, or the default base image of the
+// build when it is not set.
+func (s Settings) BaseImage() string { return officialtemplates.BaseImage(s.Templates.BaseImage) }
 
 // backendNames are the values of the backend key, for error messages.
 const backendNames = "auto, gvisor, libkrun, vz or microvm"

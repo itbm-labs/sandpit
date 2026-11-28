@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	officialtemplates "github.com/itbm/sandpit/templates"
 )
 
 // Label names. They are the same as the constants of package templates,
@@ -30,13 +32,28 @@ func ShellCommand() []string {
 	return []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
 }
 
+// officialRef returns the derived name of an official agent template for
+// the default base image of the build. The daemon uses the name for the
+// base image of its settings instead (see TemplateFor).
+func officialRef(name string) string {
+	ref, err := officialtemplates.RefFor(name, officialtemplates.DefaultBaseImage())
+	if err != nil {
+		// The inputs are embedded and the default base is checked at
+		// init, so this is a defect of the build.
+		panic("agents: " + err.Error())
+	}
+	return ref
+}
+
 // builtins is the table of the built-in adapters. Set available to true
-// only when this version of Sandpit supports the agent.
+// only when this version of Sandpit supports the agent. The Template of an
+// agent with an official agent template is the derived name of that
+// template; the shell agent uses the base image.
 var builtins = []Agent{
 	{
 		Name:        "claude",
 		Description: "Claude Code, the coding agent of Anthropic",
-		Template:    "ghcr.io/sandpit/claude-code:1",
+		Template:    officialRef("claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "aws", "github"},
 		Rules:       []string{"api.anthropic.com:443"},
@@ -54,7 +71,7 @@ var builtins = []Agent{
 	{
 		Name:        "codex",
 		Description: "Codex CLI, the coding agent of OpenAI",
-		Template:    "ghcr.io/sandpit/codex:1",
+		Template:    officialRef("codex"),
 		Command:     []string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
 		Services:    []string{"openai", "github"},
 		Rules:       []string{"api.openai.com:443"},
@@ -64,7 +81,7 @@ var builtins = []Agent{
 	{
 		Name:        "gemini",
 		Description: "Gemini CLI, the coding agent of Google",
-		Template:    "ghcr.io/sandpit/gemini:1",
+		Template:    officialRef("gemini"),
 		Command:     []string{"gemini", "--yolo"},
 		Services:    []string{"google", "github"},
 		Rules:       []string{"generativelanguage.googleapis.com:443"},
@@ -74,7 +91,7 @@ var builtins = []Agent{
 	{
 		Name:        "shell",
 		Description: "A login shell with no agent: Bash, or sh when the template has no Bash",
-		Template:    "ghcr.io/sandpit/base:1",
+		Template:    officialtemplates.DefaultBaseImage(),
 		Command:     ShellCommand(),
 		Services:    []string{"github"},
 		Rules:       []string{},
@@ -84,7 +101,7 @@ var builtins = []Agent{
 	{
 		Name:        "copilot",
 		Description: "GitHub Copilot CLI",
-		Template:    "ghcr.io/sandpit/copilot:1",
+		Template:    officialRef("copilot"),
 		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
 		// The github service is for gh and Git. Copilot CLI reads its own
 		// token, COPILOT_GITHUB_TOKEN, before GH_TOKEN. Both services bind
@@ -109,7 +126,7 @@ var builtins = []Agent{
 	{
 		Name:        "opencode",
 		Description: "OpenCode, an open-source coding agent",
-		Template:    "ghcr.io/sandpit/opencode:1",
+		Template:    officialRef("opencode"),
 		Command:     []string{"opencode"},
 		// The model providers that OpenCode reads from the environment,
 		// and github for gh and Git. The managed configuration of the
@@ -130,7 +147,7 @@ var builtins = []Agent{
 	{
 		Name:        "kiro",
 		Description: "Kiro CLI, the coding agent of AWS",
-		Template:    "ghcr.io/sandpit/kiro:1",
+		Template:    officialRef("kiro"),
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
 		Services:    []string{"kiro", "github"},
 		// The hosts of the kiro service. The sign-in and telemetry hosts
@@ -282,4 +299,21 @@ func validEnvName(s string) bool {
 		}
 	}
 	return true
+}
+
+// TemplateFor returns the default template of the agent for the base image
+// base, which the daemon gets from templates.base_image: the derived name
+// of the official agent template of the agent for base, or base for an
+// agent that uses the base image. For any other agent it returns Template.
+func (a Agent) TemplateFor(base string) string {
+	def := officialtemplates.DefaultBaseImage()
+	if a.Template == def {
+		return officialtemplates.BaseImage(base)
+	}
+	if tmpl, _, ok := officialtemplates.ParseRef(a.Template); ok && officialtemplates.IsCurrent(a.Template, def) {
+		if ref, err := officialtemplates.RefFor(tmpl, officialtemplates.BaseImage(base)); err == nil {
+			return ref
+		}
+	}
+	return a.Template
 }

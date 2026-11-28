@@ -58,8 +58,11 @@ $ sandpit secret import-env ANTHROPIC_API_KEY
 
 The command does these steps:
 
-1. It pulls the template `ghcr.io/sandpit/claude-code:1` if it is not on the
-   host. The first pull can take some minutes.
+1. The first time, it builds the official Claude Code template on your
+   computer. It pulls the base template `ghcr.io/sandpit/base:1`, and adds
+   Claude Code in a builder sandbox. This happens once for each Sandpit
+   version and can take some minutes. See
+   [Agent templates on first use](templates.md#agent-templates-on-first-use).
 2. It makes the sandbox `claude-my-app` for this folder and this agent.
 3. It mounts `~/src/my-app` in the sandbox at the same path.
 4. It starts Claude Code in that folder and attaches your terminal.

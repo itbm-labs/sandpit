@@ -661,7 +661,7 @@ func TestTemplates(t *testing.T) {
 	h := newHarness(t)
 	mgr := h.withFakeManager()
 	mgr.tmpls = []sandbox.TemplateInfo{{
-		Template: &templates.Template{ID: "abcdef012345", Ref: "ghcr.io/sandpit/claude-code:1", Digest: "sha256:abcdef012345", SizeBytes: 42,
+		Template: &templates.Template{ID: "abcdef012345", Ref: "sandpit.invalid/claude-code:0123456789ab", Digest: "sha256:abcdef012345", SizeBytes: 42,
 			PulledAt: time.Now().UTC(), Config: templates.ImageConfig{Workdir: "/home/agent", Labels: map[string]string{"io.sandpit.agent.name": "claude"}}},
 		InUse: true, Agent: "claude",
 	}}

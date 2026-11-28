@@ -97,7 +97,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		ref = s.Agents[ag.Name]
 	}
 	if ref == "" {
-		ref = ag.Template
+		ref = ag.TemplateFor(s.BaseImage())
 	}
 	if ref == "" {
 		return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
@@ -135,6 +135,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			return nil, xerr
 		}
 		if req.Worktree != "" {
+			if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
+				return nil, xerr
+			}
 			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, ws, extra); xerr != nil {
 				return nil, xerr
 			}
@@ -155,6 +158,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	}
 
 	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start}
+	// A missing official agent template stops a new sandbox, not the
+	// reuse of an existing one.
+	missing := m.checkOfficial(tplRef, s.BaseImage())
 
 	// Find the sandbox for the same workspace and agent, or add a new one.
 	m.mu.Lock()
@@ -180,6 +186,10 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 			return m.runReuse(ctx, reuse, start, opID)
 		})
+	}
+	if missing != nil {
+		m.mu.Unlock()
+		return nil, missing
 	}
 	name := req.Name
 	if name == "" {
@@ -460,6 +470,9 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 // forced remove of e stops the pull, because the operation that pulls
 // holds the operation lock of e.
 func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(string)) (*templates.Template, error) {
+	if xerr := refuseOfficialPull(ref, m.settings().BaseImage()); xerr != nil {
+		return nil, xerr
+	}
 	cctx, cancelCause := context.WithCancelCause(ctx)
 	defer cancelCause(nil)
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)

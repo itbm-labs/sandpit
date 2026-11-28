@@ -418,7 +418,7 @@ func AgentTemplate(t testing.TB, agent string) string {
 
 // parseAgentTemplates parses the value of SANDPIT_E2E_AGENT_TEMPLATES:
 // AGENT=REF items with commas between them, for example
-// "copilot=docker-archive:/tmp/copilot.tar,kiro=ghcr.io/sandpit/kiro:1".
+// "copilot=docker-archive:/tmp/copilot.tar,kiro=registry.example.com/team/kiro:1".
 // It returns the template reference of each agent.
 func parseAgentTemplates(v string) (map[string]string, error) {
 	out := map[string]string{}
@@ -907,8 +907,8 @@ func TestHarness(t *testing.T) {
 		}
 	})
 	t.Run("agent templates", func(t *testing.T) {
-		got, err := parseAgentTemplates(" copilot=docker-archive:/tmp/a=b.tar, kiro = ghcr.io/sandpit/kiro:1 ,")
-		want := map[string]string{"copilot": "docker-archive:/tmp/a=b.tar", "kiro": "ghcr.io/sandpit/kiro:1"}
+		got, err := parseAgentTemplates(" copilot=docker-archive:/tmp/a=b.tar, kiro = registry.example.com/team/kiro:1 ,")
+		want := map[string]string{"copilot": "docker-archive:/tmp/a=b.tar", "kiro": "registry.example.com/team/kiro:1"}
 		if err != nil || !maps.Equal(got, want) {
 			t.Errorf("parseAgentTemplates = %v, %v; want %v", got, err, want)
 		}

@@ -1,10 +1,14 @@
 # syntax=docker/dockerfile:1
 #
-# Sandpit template for GitHub Copilot CLI: ghcr.io/sandpit/copilot:1
+# Sandpit template for GitHub Copilot CLI: the official template "copilot"
 #
 # The OCI labels tell Sandpit how to start the agent, which credential
 # services give placeholders to the agent, and which hosts the sandbox
 # allows by default. See docs/templates.md.
+#
+# Sandpit does not publish this image. The Sandpit binaries embed this
+# folder, and the first use of the agent builds the template on the computer
+# of the user (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
 # template. CI builds this image on the base target of

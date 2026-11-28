@@ -1,26 +1,40 @@
 # syntax=docker/dockerfile:1
 #
-# Sandpit template for Claude Code: ghcr.io/sandpit/claude-code:1
+# Sandpit template for Claude Code: the official template "claude-code"
 #
 # The OCI labels tell Sandpit how to start the agent, which credential
 # services give placeholders to the agent, and which hosts the sandbox
 # allows by default. See docs/templates.md.
 #
-# BASE_IMAGE lets CI build this image on the exact base image digest that
-# it built before. The default is the published base template.
+# Sandpit does not publish this image. The Sandpit binaries embed this
+# folder, and the first use of the agent builds the template on the computer
+# of the user (see docs/templates.md).
+#
+# BASE_IMAGE selects the base image. The default is the published base
+# template. CI builds this image on the base target of
+# templates/docker-bake.hcl.
 
 ARG BASE_IMAGE=ghcr.io/sandpit/base:1
 FROM ${BASE_IMAGE}
 
-# The npm version or dist-tag of Claude Code.
-ARG CLAUDE_CODE_VERSION=latest
+# The npm version of Claude Code (the package @anthropic-ai/claude-code).
+# Change it only when you upgrade Sandpit.
+ARG CLAUDE_CODE_VERSION=2.1.332
 
 USER root
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Install system-wide, in /usr/local, so that the install does not depend on
 # the UID of the agent user. Sandpit turns off the auto-updater.
-RUN npm install --global --prefix /usr/local "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
- && npm cache clean --force \
- && claude --version
+# The version check runs with a temporary home folder, so that it leaves
+# no files in the image, and the build stops if npm installed another
+# version.
+RUN set -eux; \
+    npm install --global --prefix /usr/local "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"; \
+    npm cache clean --force; \
+    tmp="$(mktemp -d)"; \
+    HOME="${tmp}" claude --version | tee "${tmp}/version"; \
+    grep -qF "${CLAUDE_CODE_VERSION}" "${tmp}/version"; \
+    rm -rf "${tmp}"
 
 LABEL io.sandpit.agent.name="claude" \
       io.sandpit.agent.command='["claude","--dangerously-skip-permissions"]' \
