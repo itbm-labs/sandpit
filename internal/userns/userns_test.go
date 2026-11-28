@@ -192,6 +192,35 @@ func TestPlanFor(t *testing.T) {
 	}
 }
 
+func TestPickRange(t *testing.T) {
+	for _, c := range []struct {
+		name, data string
+		hostID     int
+		want       Range
+		err        string
+	}{
+		{"one range", "user:100000:65536\n", 1000, Range{100000, 65536}, ""},
+		{"by UID", "1000:100000:65536\n", 1000, Range{100000, 65536}, ""},
+		{"first large range", "user:100:100\nuser:200000:70000\n", 1000, Range{200000, 70000}, ""},
+		{"split ranges", "user:100000:32768\nuser:200000:32768\n", 1000, Range{}, "has no range of at least 65536 IDs for user"},
+		{"small", "user:100000:10000\n", 1000, Range{}, "has no range of at least 65536 IDs"},
+		{"own ID", "user:0:65536\n", 1000, Range{}, "contains the ID 1000 of the user itself"},
+		{"none", "other:100000:65536\n", 1000, Range{}, "has no subordinate IDs for user"},
+		{"bad line", "user:x:65536\n", 1000, Range{}, "bad range"},
+	} {
+		got, err := PickRange(strings.NewReader(c.data), "/etc/subuid", "user", 1000, c.hostID)
+		if c.err == "" {
+			if err != nil || got != c.want {
+				t.Errorf("%s: %+v, %v, want %+v", c.name, got, err, c.want)
+			}
+			continue
+		}
+		if err == nil || !strings.Contains(err.Error(), c.err) || strings.Contains(err.Error(), "usermod") {
+			t.Errorf("%s: %+v, %v, want an error with %q and no hint", c.name, got, err, c.err)
+		}
+	}
+}
+
 func TestFindToolMissing(t *testing.T) {
 	old := mapToolDirs
 	mapToolDirs = []string{t.TempDir()}

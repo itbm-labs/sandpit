@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 func write(t *testing.T, p string, size int) {
@@ -77,4 +80,113 @@ func TestMeasureDenied(t *testing.T) {
 	if n < 1<<20 || n >= 2<<20 {
 		t.Errorf("Measure = %d, want the readable 1 MiB only", n)
 	}
+}
+
+// TestMeasureSwappedFolder checks that Measure does not follow a folder
+// that the guest swaps for a symbolic link during the walk: the walk must
+// stay in the tree.
+func TestMeasureSwappedFolder(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, "disk")
+	outside := filepath.Join(base, "outside")
+	const big = 8 << 20
+	write(t, filepath.Join(outside, "big"), big)
+	a := filepath.Join(dir, "zzz")
+	if err := os.MkdirAll(a, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Many entries, so that the walk of dir takes a moment after it read
+	// the entry of zzz.
+	for i := range 2000 {
+		write(t, filepath.Join(dir, "f"+strconv.Itoa(i)), 0)
+	}
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			_ = os.Rename(a, a+".d")
+			_ = os.Symlink(outside, a)
+			_ = os.Remove(a)
+			_ = os.Rename(a+".d", a)
+		}
+	}()
+	var most int64
+	for range 200 {
+		n, _, err := Measure(context.Background(), dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		most = max(most, n)
+	}
+	close(stop)
+	<-done
+	if most >= big {
+		t.Fatalf("Measure = %d bytes: it followed the link to the folder outside the tree", most)
+	}
+}
+
+// TestMeasureRootLink checks that Measure does not follow a link that is
+// the folder itself.
+func TestMeasureRootLink(t *testing.T) {
+	base := t.TempDir()
+	write(t, filepath.Join(base, "target", "a"), 1<<20)
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(filepath.Join(base, "target"), link); err != nil {
+		t.Fatal(err)
+	}
+	n, _, err := Measure(context.Background(), link)
+	if err != nil || n >= 1<<20 {
+		t.Fatalf("Measure of a link = %d, %v; want the link only", n, err)
+	}
+}
+
+// TestMeasureDeep checks a tree deeper than a path can be.
+func TestMeasureDeep(t *testing.T) {
+	dir := t.TempDir()
+	fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.Repeat("d", 200)
+	for range 40 { // 40 levels of 200 bytes: more than PATH_MAX
+		if err := unix.Mkdirat(fd, name, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		sub, err := unix.Openat(fd, name, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		unix.Close(fd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fd = sub
+	}
+	f, err := unix.Openat(fd, "f", unix.O_CREAT|unix.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := unix.Write(f, make([]byte, 1<<20)); err != nil {
+		t.Fatal(err)
+	}
+	unix.Close(f)
+	unix.Close(fd)
+	t.Cleanup(func() { removeDeep(dir) })
+	n, denied, err := Measure(context.Background(), dir)
+	if err != nil || denied || n < 1<<20 {
+		t.Fatalf("Measure of a deep tree = %d, %v, %v; want the 1 MiB file at the bottom", n, denied, err)
+	}
+}
+
+// removeDeep removes a tree whose paths are too long for os.RemoveAll.
+func removeDeep(dir string) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	_ = root.RemoveAll(strings.Repeat("d", 200))
 }

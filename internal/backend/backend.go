@@ -93,6 +93,11 @@ const (
 	StateStopped State = "stopped"
 )
 
+// FeatureResourceLimits is the limited feature of a sandbox whose CPU,
+// memory and process limits do not apply. The disk limit of the manager
+// still applies.
+const FeatureResourceLimits = "resource-limits"
+
 // Status is the run status of a sandbox.
 type Status struct {
 	State     State     `json:"state"`
@@ -100,6 +105,10 @@ type Status struct {
 	GuestPID  int       `json:"guest_pid,omitempty"`
 	StartedAt time.Time `json:"started_at,omitzero"`
 	Message   string    `json:"message,omitempty"`
+	// LimitsApplied tells if the CPU, memory and process limits apply to
+	// this run of a running sandbox. It is nil when the backend does not
+	// know, for example for a sandbox that an earlier daemon started.
+	LimitsApplied *bool `json:"limits_applied,omitempty"`
 }
 
 // Driver is an isolation backend.

@@ -8,52 +8,26 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
 )
 
 // libDir holds the binaries of a package install.
-const libDir = "/usr/lib/sandpit"
+const libDir = runscpath.LibDir
 
 // sidecarDir is the folder next to runsc with the binaries that runsc
 // starts (the sentry, the gofer helpers). Recent gVisor releases need it.
-const sidecarDir = "gvisor-bin"
+const sidecarDir = runscpath.SidecarDir
 
 // Places to look for runsc after the settings and PATH. Tests change it.
-var runscFallbacks = []string{libDir + "/runsc", "/usr/local/bin/runsc"}
+var runscFallbacks = runscpath.Fallbacks
 
 // findRunsc finds runsc: the settings path, then PATH, then the package
-// folder, then /usr/local/bin. It returns the real path (no links), and
-// checks that the sidecar folder is next to it.
+// folder, then /usr/local/bin. It returns the real path (no links) of the
+// first runsc that has the sidecar folder next to it (runscpath.Find).
+// sandpit doctor uses the same search.
 func (d *driver) findRunsc() (string, error) {
-	s := d.settings()
-	var candidates []string
-	if s.Runsc.Path != "" {
-		candidates = []string{s.Runsc.Path}
-	} else {
-		if p, err := exec.LookPath("runsc"); err == nil {
-			candidates = append(candidates, p)
-		}
-		candidates = append(candidates, runscFallbacks...)
-	}
-	var firstErr error
-	for _, c := range candidates {
-		p, err := realExecutable(c)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		if fi, err := os.Stat(filepath.Join(filepath.Dir(p), sidecarDir)); err != nil || !fi.IsDir() {
-			return "", fmt.Errorf("runsc at %s has no %s folder next to it; install the complete gVisor release (runsc and %s) in the same folder",
-				p, sidecarDir, sidecarDir)
-		}
-		return p, nil
-	}
-	if s.Runsc.Path != "" {
-		return "", fmt.Errorf("runsc.path in the settings: %w", firstErr)
-	}
-	return "", errors.New("runsc (gVisor) is not installed; install it from https://gvisor.dev/docs/user_guide/install/ " +
-		"or set runsc.path in settings.yaml")
+	return runscpath.Find(runscpath.OS(), d.settings().Runsc.Path, runscFallbacks)
 }
 
 // realExecutable returns the absolute real path of an executable file.

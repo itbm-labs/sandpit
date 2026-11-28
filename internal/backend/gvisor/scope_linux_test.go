@@ -104,6 +104,14 @@ func TestScopesAvailable(t *testing.T) {
 		{"no memory controller", func(s *userScopes) {
 			mustWrite(t, filepath.Join(s.managerCgroup(), "cgroup.controllers"), "cpu pids\n")
 		}, "memory"},
+		{"no systemd on the bus", func(s *userScopes) {
+			s.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+				if slices.Contains(args, "org.freedesktop.DBus.Peer") {
+					return nil, errors.New("The name org.freedesktop.systemd1 was not provided by any .service files")
+				}
+				return nil, nil
+			}
+		}, "does not answer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -234,19 +242,43 @@ func TestLimitsPlacer(t *testing.T) {
 	// Not available: no function, and the helper starts with no limits.
 	d.scopes = fakeScopes(t)
 	d.scopes.isCgroup2 = func(string) bool { return false }
-	if f := d.limitsPlacer(context.Background(), spec); f != nil {
-		t.Fatal("a placer with no cgroup v2")
+	applied := true
+	if f := d.limitsPlacer(context.Background(), spec, &applied); f != nil || applied {
+		t.Fatalf("a placer with no cgroup v2 (applied %v)", applied)
 	}
 
-	// A failure to make the scope does not stop the helper.
+	// A failure to make the scope does not stop the helper, and the result
+	// says that the limits do not apply.
 	d.scopes = fakeScopes(t)
-	d.scopes.run = func(context.Context, string, ...string) ([]byte, error) { return nil, errors.New("no") }
-	f := d.limitsPlacer(context.Background(), spec)
+	d.scopes.run = func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		if slices.Contains(args, "StartTransientUnit") {
+			return nil, errors.New("no")
+		}
+		return nil, nil
+	}
+	applied = true
+	f := d.limitsPlacer(context.Background(), spec, &applied)
 	if f == nil {
 		t.Fatal("no placer")
 	}
-	if err := f(4242); err != nil {
-		t.Fatalf("placer error %v", err)
+	if err := f(4242); err != nil || applied {
+		t.Fatalf("placer = %v, applied %v; want no error and not applied", err, applied)
+	}
+
+	// A scope that the kernel does not limit: not applied either.
+	d.scopes = fakeScopes(t)
+	cg := d.scopes.managerPath() + "/" + scopeName(testID, 4242)
+	writeCgroup(t, d.scopes, 4242, cg)
+	mustWrite(t, filepath.Join(d.scopes.cgroupRoot, cg, "cpu.max"), "max 100000\n")
+	mustWrite(t, filepath.Join(d.scopes.cgroupRoot, cg, "pids.max"), strconv.Itoa(vmmconf.PidsLimit)+"\n")
+	applied = true
+	if err := d.limitsPlacer(context.Background(), spec, &applied)(4242); err != nil || applied {
+		t.Fatalf("placer with cpu.max max = %v, applied %v", err, applied)
+	}
+	// The limits apply.
+	mustWrite(t, filepath.Join(d.scopes.cgroupRoot, cg, "cpu.max"), "100000 100000\n")
+	if err := d.limitsPlacer(context.Background(), spec, &applied)(4242); err != nil || !applied {
+		t.Fatalf("placer with the limits = %v, applied %v", err, applied)
 	}
 }
 

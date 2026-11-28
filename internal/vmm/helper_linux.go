@@ -45,11 +45,18 @@ type helper struct {
 
 	startedAt time.Time
 
+	// root is the runtime folder. The helper can write to it, so the
+	// helper works in it only through root, which never follows a link
+	// out of it (see vmmconf.MakeDir).
+	root *os.Root
+
 	runsc     *exec.Cmd
 	runscDone chan struct{}
 	runscErr  error
 
-	// The pidfds of the sandbox and gofer processes of runsc, or -1.
+	// The pidfds of runsc and of the sandbox and gofer processes of runsc,
+	// or -1. After the jail, the helper can signal only through them.
+	runscFD   int
 	sandboxFD int
 	goferFD   int
 	guestPID  atomic.Int64
@@ -83,7 +90,7 @@ func runGVisor(args []string) int {
 		return 1
 	}
 	log = log.With("sandbox", cfg.SandboxID)
-	h := &helper{cfg: cfg, log: log, out: out, runscDone: make(chan struct{}), sandboxFD: -1, goferFD: -1}
+	h := &helper{cfg: cfg, log: log, out: out, runscDone: make(chan struct{}), runscFD: -1, sandboxFD: -1, goferFD: -1}
 	if err := h.run(); err != nil {
 		log.Error("helper stopped with an error", "err", err)
 		return 1
@@ -108,6 +115,12 @@ func (h *helper) run() error {
 	if err := makeMountsPrivate(); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(c.RuntimeDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	h.root = root
 	if err := h.prepareDirs(); err != nil {
 		return err
 	}
@@ -148,12 +161,17 @@ func (h *helper) run() error {
 		h.waitRunsc(killWait)
 		return err
 	}
-	if err := applyJail([]string{c.RuntimeDir}); err != nil {
+	// A helper of a root daemon has root on the host, so it needs Landlock.
+	abi, err := applyJail([]string{c.RuntimeDir}, !c.Plan.Rootless)
+	if err != nil {
 		h.kill()
 		h.waitRunsc(killWait)
 		return fmt.Errorf("jail: %w", err)
 	}
-	h.log.Info("guest started", "guest_pid", h.guestPID.Load())
+	if abi < 1 {
+		h.log.Warn("the kernel has no Landlock: only seccomp restricts the helper, and it has the file access of the host user")
+	}
+	h.log.Info("guest started", "guest_pid", h.guestPID.Load(), "landlock_abi", abi)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	stackDone := make(chan struct{})
@@ -191,7 +209,7 @@ func (h *helper) run() error {
 	case <-time.After(15 * time.Second):
 		h.log.Warn("network stack did not stop in time")
 	}
-	if err := clearDir(c.Path(vmmconf.RunscDir)); err != nil {
+	if err := vmmconf.ClearDir(h.root, vmmconf.RunscDir); err != nil {
 		h.log.Warn("cannot remove the runsc state", "err", err)
 	}
 	return nil
@@ -204,17 +222,19 @@ func exitText(err error) string {
 	return err.Error()
 }
 
-// prepareDirs makes the runtime folders and removes old runsc state.
+// prepareDirs makes the runtime folders and removes old runsc state. An
+// earlier helper could write to the runtime folder, so an entry that is
+// not a real folder is removed, not followed.
 func (h *helper) prepareDirs() error {
 	c := h.cfg
 	for _, d := range []string{vmmconf.RunscDir, vmmconf.BundleDir, vmmconf.RootfsDir, vmmconf.GuestDir} {
-		if err := os.MkdirAll(c.Path(d), 0o700); err != nil {
-			return err
+		if err := vmmconf.MakeDir(h.root, d, 0o700); err != nil {
+			return fmt.Errorf("prepare %s: %w", c.Path(d), err)
 		}
 	}
 	// A helper that was killed leaves its state; runsc refuses to run a
 	// container ID that it already knows.
-	if err := clearDir(c.Path(vmmconf.RunscDir)); err != nil {
+	if err := vmmconf.ClearDir(h.root, vmmconf.RunscDir); err != nil {
 		return fmt.Errorf("remove old runsc state: %w", err)
 	}
 	// The guest folder is /run/sandpit in the guest. The guest files of an
@@ -222,7 +242,7 @@ func (h *helper) prepareDirs() error {
 	// guest root can use it. The host user is the agent user in the guest
 	// (keep-id), so a folder of the host user would be open to the agent.
 	guest := c.Path(vmmconf.GuestDir)
-	if err := clearDir(guest); err != nil {
+	if err := vmmconf.ClearDir(h.root, vmmconf.GuestDir); err != nil {
 		return fmt.Errorf("clear %s: %w", guest, err)
 	}
 	uid, gid, ok := c.Plan.GuestToHost(0, 0)
@@ -305,7 +325,9 @@ func (h *helper) startRunsc() error {
 	cmd.Stdout = w
 	cmd.Stderr = w
 	// The guest stops when the helper dies: the guest has no network then.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
+	// The pidfd of runsc lets the jailed helper kill it.
+	pidfd := -1
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, PidFD: &pidfd}
 	h.log.Info("starting runsc", "args", cmd.Args)
 	if err := cmd.Start(); err != nil {
 		r.Close()
@@ -314,6 +336,7 @@ func (h *helper) startRunsc() error {
 	}
 	w.Close()
 	h.runsc = cmd
+	h.runscFD = pidfd
 	copied := make(chan struct{})
 	go func() {
 		defer close(copied)
@@ -406,7 +429,7 @@ func (h *helper) signalGuest(sig unix.Signal) bool {
 
 // kill stops runsc and its processes at once.
 func (h *helper) kill() {
-	for _, fd := range []int{h.sandboxFD, h.goferFD} {
+	for _, fd := range []int{h.sandboxFD, h.goferFD, h.runscFD} {
 		if fd >= 0 {
 			_ = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)
 		}

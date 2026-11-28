@@ -96,7 +96,12 @@ func makeMountsPrivate() error {
 	return nil
 }
 
-// mountOverlay mounts an overlay file system at target.
+// mountOverlay mounts an overlay file system at target. The mount has no
+// device nodes and no setuid programs on the host side (nodev, nosuid), so
+// that the host never uses a device node or a setuid bit that the guest
+// made there. The guest does not need them: gVisor implements its devices
+// itself, refuses device nodes on this mount, and ignores setuid bits
+// (runsc has no --allow-suid).
 func mountOverlay(lower, upper, work, target string, userxattr bool) error {
 	for _, p := range []string{lower, upper, work} {
 		if strings.ContainsAny(p, ",:\\") {
@@ -107,7 +112,7 @@ func mountOverlay(lower, upper, work, target string, userxattr bool) error {
 	if userxattr {
 		opts += ",userxattr"
 	}
-	if err := unix.Mount("overlay", target, "overlay", 0, opts); err != nil {
+	if err := unix.Mount("overlay", target, "overlay", unix.MS_NODEV|unix.MS_NOSUID, opts); err != nil {
 		return fmt.Errorf("mount overlayfs at %s: %w", target, err)
 	}
 	return nil

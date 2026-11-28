@@ -20,6 +20,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/paths"
@@ -667,6 +668,31 @@ func TestFindRunsc(t *testing.T) {
 	if _, err := d.findRunsc(); err == nil || !strings.Contains(err.Error(), "gvisor.dev") {
 		t.Fatalf("findRunsc with no runsc: %v", err)
 	}
+	// A runsc in PATH with no sidecar folder, for example an older gVisor
+	// of the distribution, does not hide the runsc of the package.
+	pathDir := t.TempDir()
+	writeExec(t, filepath.Join(pathDir, "runsc"))
+	t.Setenv("PATH", pathDir)
+	runscFallbacks = []string{filepath.Join(dir, "none"), runsc}
+	if p, err := d.findRunsc(); err != nil || p != runsc {
+		t.Fatalf("findRunsc with a PATH runsc that has no sidecar = %q, %v", p, err)
+	}
+	// With no runsc that has a sidecar folder, the error names each one.
+	other := filepath.Join(dir, "c", "runsc")
+	writeExec(t, other)
+	runscFallbacks = []string{other}
+	_, err := d.findRunsc()
+	var nse *runscpath.NoSidecarError
+	if !errors.As(err, &nse) || len(nse.Paths) != 2 || nse.Paths[0] != filepath.Join(pathDir, "runsc") || nse.Paths[1] != other ||
+		!strings.Contains(err.Error(), runscpath.LibDir) {
+		t.Fatalf("findRunsc with no sidecar anywhere: %v", err)
+	}
+	// runsc.path stays strict: no search when its runsc has no sidecar.
+	settings.Runsc.Path = other
+	runscFallbacks = []string{runsc}
+	if _, err := d.findRunsc(); err == nil || !strings.Contains(err.Error(), "runsc.path") || !strings.Contains(err.Error(), sidecarDir) {
+		t.Fatalf("findRunsc of a runsc.path with no sidecar: %v", err)
+	}
 }
 
 func TestFindBinary(t *testing.T) {
@@ -760,6 +786,9 @@ func TestCheckProblems(t *testing.T) {
 	scopesOK, scopesWhy := d.scopes.available()
 	if _, enforced := resourceLimits(os.Geteuid() == 0, cgroupMode(), scopesOK, scopesWhy); !enforced {
 		want = append(want, FeatureResourceLimits)
+	}
+	if os.Geteuid() == 0 {
+		want = append(want, FeatureFileOwnership)
 	}
 	if c.Available || c.Name != "gvisor" || !slices.Equal(c.Limited, want) {
 		t.Fatalf("Check = %+v, want the limited features %v", c, want)

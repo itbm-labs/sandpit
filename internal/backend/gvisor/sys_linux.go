@@ -259,21 +259,41 @@ func isHelper(pid int, cfg string) bool {
 	return state != 'Z' && state != 'X'
 }
 
-// readPIDFile reads a PID file that the helper wrote, and its time.
+// maxPIDFileBytes limits the size of a PID file.
+const maxPIDFileBytes = 32
+
+// readPIDFile reads a PID file that the helper wrote, and its time. The
+// helper can write to its runtime folder, so readPIDFile does not follow a
+// link and reads only a regular file; a FIFO does not block it.
 func readPIDFile(p string) (int, time.Time, error) {
-	fi, err := os.Lstat(p)
+	f, err := openNoFollow(p)
 	if err != nil {
 		return 0, time.Time{}, err
 	}
-	if !fi.Mode().IsRegular() || fi.Size() > 32 {
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return 0, time.Time{}, err
+	}
+	if !fi.Mode().IsRegular() || fi.Size() > maxPIDFileBytes {
 		return 0, time.Time{}, errors.New("bad PID file")
 	}
-	data, err := os.ReadFile(p)
+	data, err := io.ReadAll(io.LimitReader(f, maxPIDFileBytes+1))
 	if err != nil {
 		return 0, time.Time{}, err
 	}
 	pid, err := parsePID(data)
 	return pid, fi.ModTime(), err
+}
+
+// openNoFollow opens p for reading. It refuses a symbolic link, and does
+// not wait for a writer when p is a FIFO. The caller checks the file type.
+func openNoFollow(p string) (*os.File, error) {
+	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, &os.PathError{Op: "open", Path: p, Err: err}
+	}
+	return os.NewFile(uintptr(fd), p), nil
 }
 
 // dialUnixNoFollow connects to the Unix socket at p. It refuses a symbolic

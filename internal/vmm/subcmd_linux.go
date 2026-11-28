@@ -278,10 +278,13 @@ func runProbe(args []string) int {
 	// The probe runs as root in its namespace, so it removes what it made.
 	_ = clearDir(*dir)
 	// The last check: the jail of the helper. After it, the probe can only
-	// write to the open standard output.
-	if err := applyJail([]string{*dir}); err != nil {
+	// write to the open standard output. A helper of a root daemon needs
+	// Landlock, as in the helper.
+	abi, err := applyJail([]string{*dir}, !*rootless)
+	if err != nil {
 		r.Jail = err.Error()
 	}
+	r.LandlockABI = abi
 	if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
 		return fail(err)
 	}

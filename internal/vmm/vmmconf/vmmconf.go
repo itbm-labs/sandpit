@@ -76,6 +76,10 @@ type ProbeResult struct {
 	Overlay string `json:"overlay,omitempty"`
 	Mounts  string `json:"mounts,omitempty"`
 	Jail    string `json:"jail,omitempty"`
+	// LandlockABI is the Landlock ABI version of the kernel, 0 when the
+	// kernel has no Landlock. With no Landlock, only seccomp restricts
+	// the helper.
+	LandlockABI int `json:"landlock_abi"`
 }
 
 // OK tells if all checks passed.

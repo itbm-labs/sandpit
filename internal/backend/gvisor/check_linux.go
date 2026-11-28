@@ -107,6 +107,7 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 	}
 	if root {
 		k.detail("mode", "root")
+		checkRootOwnership(k)
 	} else {
 		k.detail("mode", "rootless")
 		checkUserNamespaces(k)
@@ -136,7 +137,7 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 	// The probe needs the helper binary and the plan, and it says little
 	// more when the host already has problems.
 	if len(k.problems) == 0 && verr == nil && perr == nil {
-		if err := d.probe(ctx, vmmPath, plan); err != nil {
+		if r, err := d.probe(ctx, vmmPath, plan); err != nil {
 			msg := err.Error()
 			if restricted && plan.Rootless {
 				msg += "; " + apparmorAdvice(vmmPath)
@@ -144,6 +145,7 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 			k.problem("%s", msg)
 		} else {
 			k.detail("probe", "ok")
+			checkLandlock(k, r.LandlockABI)
 		}
 	}
 	k.c.Available = len(k.problems) == 0
@@ -151,10 +153,43 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 	return k.c
 }
 
+// FeatureHelperJail is the limited feature of a sandbox when the kernel has
+// no Landlock: then only seccomp restricts the helper, and the helper has
+// the file access of the host user. (A helper of a root daemon does not
+// start with no Landlock.)
+const FeatureHelperJail = "helper-jail"
+
+// checkLandlock adds the landlock detail, and the helper-jail limited
+// feature when the kernel has no Landlock. abi is the result of the probe.
+func checkLandlock(k *checker, abi int) {
+	if abi >= 1 {
+		k.detail("landlock", "ABI "+strconv.Itoa(abi))
+		return
+	}
+	k.detail("landlock", "not available: only seccomp restricts the helper of a sandbox, and the helper has the file access of this user; "+
+		"use Linux 5.13 or later with landlock in the list of security modules (CONFIG_LSM or the lsm= boot option)")
+	k.c.Limited = append(k.c.Limited, FeatureHelperJail)
+}
+
+// FeatureFileOwnership is the limited feature of a sandbox when the daemon
+// runs as root. The guest then has no user namespace: root in the sandbox
+// is root on the host for the files of the workspace and of the mounts
+// that it can write to. The files that it makes there belong to root on
+// the host, and can have the setuid bit.
+const FeatureFileOwnership = "file-ownership"
+
+// checkRootOwnership adds the file_ownership detail and the file-ownership
+// limited feature of a root daemon.
+func checkRootOwnership(k *checker) {
+	k.detail("file_ownership", "the guest has the user IDs of the host: files that root makes in the sandbox belong to root on the host, "+
+		"also with the setuid bit; do not run them on the host, and run the daemon as your user")
+	k.c.Limited = append(k.c.Limited, FeatureFileOwnership)
+}
+
 // FeatureResourceLimits is the limited feature of a sandbox when runsc
 // does not apply its CPU, memory and process limits. The disk limit of the
 // manager still applies.
-const FeatureResourceLimits = "resource-limits"
+const FeatureResourceLimits = backend.FeatureResourceLimits
 
 // resourceLimits returns the resource_limits detail of Check, and tells if
 // the CPU, memory and process limits apply. root tells if the daemon runs
@@ -304,14 +339,14 @@ func cgroupMode() string {
 
 // probe runs "sandpit-vmm probe" in new namespaces, in a temporary folder
 // on the file system of the sandbox disks.
-func (d *driver) probe(ctx context.Context, vmmPath string, plan userns.Plan) error {
+func (d *driver) probe(ctx context.Context, vmmPath string, plan userns.Plan) (vmmconf.ProbeResult, error) {
 	base := d.opts.Paths.SandboxesDir()
 	if err := os.MkdirAll(base, 0o700); err != nil {
-		return fmt.Errorf("make %s: %w", base, err)
+		return vmmconf.ProbeResult{}, fmt.Errorf("make %s: %w", base, err)
 	}
 	dir, err := os.MkdirTemp(base, ".probe-")
 	if err != nil {
-		return fmt.Errorf("make a test folder in %s: %w", base, err)
+		return vmmconf.ProbeResult{}, fmt.Errorf("make a test folder in %s: %w", base, err)
 	}
 	defer func() {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
@@ -326,13 +361,13 @@ func (d *driver) probe(ctx context.Context, vmmPath string, plan userns.Plan) er
 	defer cancel()
 	out, err := runVMM(pctx, vmmPath, true, plan, args...)
 	if err != nil {
-		return fmt.Errorf("the helper test failed: %w", err)
+		return vmmconf.ProbeResult{}, fmt.Errorf("the helper test failed: %w", err)
 	}
 	var r vmmconf.ProbeResult
 	if err := json.Unmarshal(bytes.TrimSpace(out), &r); err != nil {
-		return fmt.Errorf("the helper test gave bad output: %w", err)
+		return vmmconf.ProbeResult{}, fmt.Errorf("the helper test gave bad output: %w", err)
 	}
-	return probeProblems(r, base, plan.Rootless)
+	return r, probeProblems(r, base, plan.Rootless)
 }
 
 // probeProblems turns a probe result into one error that tells what to do.

@@ -130,7 +130,21 @@ func (s *userScopes) available() (bool, string) {
 	if len(missing) > 0 {
 		return false, "systemd does not delegate the " + strings.Join(missing, ", ") + " cgroup controllers to the user manager; see docs/troubleshooting.md"
 	}
+	// A user bus can be a session bus with no systemd on it, for example
+	// one of dbus-launch.
+	if err := s.pingManager(); err != nil {
+		return false, "the systemd user manager does not answer on the D-Bus user bus (" + err.Error() + "); start the daemon with \"systemctl --user start sandpitd\""
+	}
 	return true, ""
+}
+
+// pingManager checks that the systemd user manager answers on the user bus.
+func (s *userScopes) pingManager() error {
+	ctx, cancel := context.WithTimeout(context.Background(), scopeTimeout)
+	defer cancel()
+	_, err := s.run(ctx, "busctl", "--user", "--quiet", "call",
+		"org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.DBus.Peer", "Ping")
+	return err
 }
 
 func (s *userScopes) hasUserBus() bool {

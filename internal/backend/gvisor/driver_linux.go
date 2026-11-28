@@ -50,6 +50,9 @@ type driver struct {
 type child struct {
 	pid  int
 	done chan struct{}
+	// limitsApplied tells if the CPU, memory and process limits apply.
+	// d.mu guards it.
+	limitsApplied *bool
 }
 
 func newDriver(opts Options) (backend.Driver, error) {
@@ -71,9 +74,12 @@ func newDriver(opts Options) (backend.Driver, error) {
 // limitsPlacer returns the beforeRelease function of a rootless helper: it
 // moves the helper into a systemd user scope with the limits of spec. The
 // limits are best effort: if the user manager cannot make the scope, the
-// sandbox starts with no limits and the daemon log tells why. Check marks
-// the resource limits as limited when they are not available.
-func (d *driver) limitsPlacer(ctx context.Context, spec *backend.Spec) func(pid int) error {
+// sandbox starts with no limits and the daemon log tells why. *applied
+// tells the result; Status reports it, and the manager then marks the
+// resource limits of the sandbox as limited. Check marks them as limited
+// when they are not available on the host.
+func (d *driver) limitsPlacer(ctx context.Context, spec *backend.Spec, applied *bool) func(pid int) error {
+	*applied = false
 	if ok, reason := d.scopes.available(); !ok {
 		d.log.Warn("the sandbox has no CPU, memory or process limits", "sandbox", spec.ID, "reason", reason)
 		return nil
@@ -88,6 +94,7 @@ func (d *driver) limitsPlacer(ctx context.Context, spec *backend.Spec) func(pid 
 			d.log.Warn("some limits of the sandbox are not applied", "sandbox", spec.ID, "err", err)
 			return nil
 		}
+		*applied = true
 		d.log.Debug("the sandbox limits are applied", "sandbox", spec.ID, "cgroup", cg)
 		return nil
 	}
@@ -360,15 +367,27 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if err := prepareData(data, spec); err != nil {
 		return fmt.Errorf("prepare the sandbox disk: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Join(run, vmmconf.GuestDir), 0o700); err != nil {
+	if err := os.MkdirAll(run, 0o700); err != nil {
 		return err
 	}
 	if err := os.Chmod(run, 0o700); err != nil {
 		return err
 	}
-	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
-		_ = os.Remove(filepath.Join(run, f))
+	// The helper can write to the runtime folder, so the driver works in
+	// it only through an os.Root: an entry there can be a link that a
+	// helper which was taken over made.
+	root, err := os.OpenRoot(run)
+	if err != nil {
+		return err
 	}
+	defer root.Close()
+	if err := vmmconf.MakeDir(root, vmmconf.GuestDir, 0o700); err != nil {
+		return err
+	}
+	removeRuntimeFiles(root)
+	// A killed runsc leaves its cgroups, and runsc does not take over a
+	// cgroup that exists.
+	cleanupCgroups(spec.ID)
 	if err := writeGuestFiles(filepath.Join(data, vmmconf.GuestFilesDir), spec); err != nil {
 		return fmt.Errorf("write the guest files: %w", err)
 	}
@@ -403,26 +422,32 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		return fmt.Errorf("write %s: %w", cfgPath, err)
 	}
 	logPath := filepath.Join(run, vmmconf.LogFile)
-	logf, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC|os.O_APPEND, 0o600)
+	logf, err := vmmconf.CreateLog(root, vmmconf.LogFile)
 	if err != nil {
-		return err
+		return fmt.Errorf("make %s: %w", logPath, err)
 	}
+	// With root, runsc applies the limits in its cgroup, unless it cannot
+	// write to the cgroup file system.
+	applied := !cfg.NoCgroups
 	var place func(pid int) error
 	if plan.Rootless {
-		place = d.limitsPlacer(ctx, spec)
+		place = d.limitsPlacer(ctx, spec, &applied)
 	}
 	c, err := d.startHelper(vmmPath, cfgPath, plan, logf, place)
 	logf.Close()
 	if err != nil {
 		return fmt.Errorf("start the helper: %w%s", err, logTail(logPath))
 	}
+	d.mu.Lock()
+	c.limitsApplied = &applied
+	d.mu.Unlock()
 	if err := d.waitReady(ctx, spec.ID, c); err != nil {
 		d.kill(c.pid)
 		select {
 		case <-c.done:
 		case <-time.After(killTimeout):
 		}
-		d.cleanupRuntime(run)
+		d.cleanupStopped(spec.ID, run)
 		return fmt.Errorf("start sandbox %s: %w%s", spec.ID, err, logTail(logPath))
 	}
 	return nil
@@ -534,15 +559,16 @@ func (d *driver) pingGuest(ctx context.Context, id string) error {
 	return c.Close()
 }
 
-// logTail returns the end of the helper log for an error message.
+// logTail returns the end of the helper log for an error message. It
+// reads only a regular file, and does not follow a link.
 func logTail(p string) string {
-	f, err := os.Open(p)
+	f, err := openNoFollow(p)
 	if err != nil {
 		return ""
 	}
 	defer f.Close()
 	fi, err := f.Stat()
-	if err != nil {
+	if err != nil || !fi.Mode().IsRegular() {
 		return ""
 	}
 	off := max(fi.Size()-int64(logTailBytes), 0)
@@ -572,7 +598,7 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 		return err
 	}
 	if st.State != backend.StateRunning {
-		d.cleanupRuntime(run)
+		d.cleanupStopped(id, run)
 		return nil
 	}
 	if timeout <= 0 {
@@ -583,7 +609,7 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 	// 1. Ask the guest agent to stop.
 	if err := d.shutdownGuest(ctx, id, timeout); err == nil {
 		if d.waitExit(ctx, id, pid, timeout) {
-			d.cleanupRuntime(run)
+			d.cleanupStopped(id, run)
 			return nil
 		}
 	}
@@ -594,7 +620,7 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 	extra := helperStopExtra
 	if err := d.shutdownHelper(ctx, id, extra); !errors.Is(err, backend.ErrNotRunning) {
 		if d.waitExit(ctx, id, pid, extra+5*time.Second) {
-			d.cleanupRuntime(run)
+			d.cleanupStopped(id, run)
 			return nil
 		}
 	}
@@ -603,7 +629,7 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 	if !d.waitExit(context.WithoutCancel(ctx), id, pid, killTimeout) {
 		return fmt.Errorf("the helper of sandbox %s (process %d) did not stop", id, pid)
 	}
-	d.cleanupRuntime(run)
+	d.cleanupStopped(id, run)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -702,16 +728,32 @@ func (d *driver) alive(id string, pid int) bool {
 
 // cleanupRuntime removes the files that a stopped or killed helper leaves.
 // The runsc state folder can keep mount points that the helper could not
-// remove while its mounts existed (runsc makes "null-netns" there).
+// remove while its mounts existed (runsc makes "null-netns" there). The
+// helper could write to the runtime folder, so cleanupRuntime works below
+// an os.Root and never follows a link out of the folder; a link in place
+// of the runsc folder goes, not its target.
 func (d *driver) cleanupRuntime(run string) {
-	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
-		_ = os.Remove(filepath.Join(run, f))
+	root, err := os.OpenRoot(run)
+	if err != nil {
+		return
 	}
-	state := filepath.Join(run, vmmconf.RunscDir)
-	if entries, err := os.ReadDir(state); err == nil {
-		for _, e := range entries {
-			_ = os.RemoveAll(filepath.Join(state, e.Name()))
-		}
+	defer root.Close()
+	removeRuntimeFiles(root)
+	_ = vmmconf.ClearDir(root, vmmconf.RunscDir)
+}
+
+// cleanupStopped removes what a stopped or killed helper of sandbox id
+// leaves: the runtime files and, with root, the cgroups of runsc.
+func (d *driver) cleanupStopped(id, run string) {
+	d.cleanupRuntime(run)
+	cleanupCgroups(id)
+}
+
+// removeRuntimeFiles removes the files of the last helper from the runtime
+// folder root.
+func removeRuntimeFiles(root *os.Root) {
+	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
+		_ = root.Remove(f)
 	}
 }
 
@@ -725,6 +767,7 @@ func (d *driver) Remove(ctx context.Context, id string) error {
 	if st, _ := d.status(id); st.State == backend.StateRunning {
 		return fmt.Errorf("sandbox %s still runs; stop it first", id)
 	}
+	cleanupCgroups(id)
 	var existing []string
 	for _, p := range []string{data, run} {
 		if _, err := os.Lstat(p); err == nil {
@@ -764,6 +807,12 @@ func (d *driver) status(id string) (backend.Status, error) {
 	if gpid, _, err := readPIDFile(filepath.Join(run, vmmconf.GuestPIDs)); err == nil {
 		st.GuestPID = gpid
 	}
+	d.mu.Lock()
+	if c := d.children[id]; c != nil && c.pid == pid && c.limitsApplied != nil {
+		v := *c.limitsApplied
+		st.LimitsApplied = &v
+	}
+	d.mu.Unlock()
 	return st, nil
 }
 

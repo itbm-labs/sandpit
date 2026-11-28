@@ -7,6 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+
+	"github.com/itbm/sandpit/internal/vmm/vmmconf"
 )
 
 // maxStateBytes limits the size of a runsc state file that the helper reads.
@@ -52,7 +55,7 @@ func readRunscState(root, id string) (runscPIDs, error) {
 		if !e.Type().IsRegular() || !strings.HasPrefix(name, id+"_sandbox:") || !strings.HasSuffix(name, ".state") {
 			continue
 		}
-		f, err := os.Open(filepath.Join(root, name))
+		f, err := os.OpenFile(filepath.Join(root, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if err != nil {
 			return runscPIDs{}, err
 		}
@@ -66,20 +69,16 @@ func readRunscState(root, id string) (runscPIDs, error) {
 	return runscPIDs{}, errors.New("no runsc state file yet")
 }
 
-// clearDir removes all entries of dir, but not dir.
+// clearDir removes all entries of dir, but not dir. It does not follow
+// links below dir.
 func clearDir(dir string) error {
-	entries, err := os.ReadDir(dir)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err
 	}
-	var first error
-	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
+	defer root.Close()
+	return vmmconf.ClearDir(root, ".")
 }

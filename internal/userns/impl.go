@@ -77,9 +77,32 @@ func pickRange(file, name string, uid, hostID int) (Range, error) {
 		return Range{}, fmt.Errorf("read %s: %w", file, err)
 	}
 	defer f.Close()
-	ranges, err := ParseSubIDs(f, name, uid)
+	return pickFrom(f, file, name, uid, hostID, hint)
+}
+
+// PickRange returns the range that NewPlan picks from the subordinate ID
+// file data r, which is named file in errors: the first range of the user
+// name or the decimal uid with at least MinRange IDs. A range of that size
+// that contains hostID (the host UID for /etc/subuid, the host GID for
+// /etc/subgid) is an error. sandpit doctor uses it, so that it checks the
+// rule of the daemon.
+func PickRange(r io.Reader, file, name string, uid, hostID int) (Range, error) {
+	return pickFrom(r, file, name, uid, hostID, "")
+}
+
+// pickFrom is PickRange. A hint that is not empty follows the error when
+// the file has no range that is large enough.
+func pickFrom(r io.Reader, file, name string, uid, hostID int, hint string) (Range, error) {
+	who := name
+	if who == "" {
+		who = strconv.Itoa(uid)
+	}
+	ranges, err := ParseSubIDs(r, name, uid)
 	if err != nil {
 		return Range{}, fmt.Errorf("read %s: %w", file, err)
+	}
+	if hint != "" {
+		hint = "; " + hint
 	}
 	small := false
 	for _, r := range ranges {
@@ -94,9 +117,9 @@ func pickRange(file, name string, uid, hostID int) (Range, error) {
 		return r, nil
 	}
 	if small {
-		return Range{}, fmt.Errorf("%s has no range of at least %d IDs for %s; %s", file, MinRange, who, hint)
+		return Range{}, fmt.Errorf("%s has no range of at least %d IDs for %s%s", file, MinRange, who, hint)
 	}
-	return Range{}, fmt.Errorf("%s has no subordinate IDs for %s; %s", file, who, hint)
+	return Range{}, fmt.Errorf("%s has no subordinate IDs for %s%s", file, who, hint)
 }
 
 // ParseSubIDs reads a subordinate ID file (lines "name:start:count") and
