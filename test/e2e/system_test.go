@@ -137,7 +137,6 @@ func TestPhaseGating(t *testing.T) {
 		want string
 	}{
 		{[]string{"diff", "some-sandbox"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		{[]string{"create", "shell", ws, "--mode", "clone"}, "Clone mode comes in phase 2 of the Sandpit roadmap."},
 		{[]string{"tui"}, "comes in phase 4 of the Sandpit roadmap."},
 		// The daemon refuses the backend: the error comes from the API.
 		{[]string{"create", "shell", ws, "--template", Template(), "--backend", "microvm", "--name", UniqueName("mv")}, "comes in phase 2 of the Sandpit roadmap."},

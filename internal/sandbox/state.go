@@ -86,12 +86,15 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 		return nil, agentState{}, fmt.Errorf("unknown state %q", cleanText(string(sb.State), 40))
 	}
 	switch sb.Mode {
-	case ModeDirect, ModeMountless:
+	case ModeDirect, ModeMountless, ModeClone:
 	default:
 		return nil, agentState{}, fmt.Errorf("unknown workspace mode %q", cleanText(string(sb.Mode), 40))
 	}
 	if sb.Mode == ModeDirect && !isAbsClean(sb.Workspace) {
 		return nil, agentState{}, errors.New("a direct-mount sandbox needs an absolute workspace path")
+	}
+	if err := checkCloneState(sb); err != nil {
+		return nil, agentState{}, err
 	}
 	for _, m := range sb.Mounts {
 		if !filepath.IsAbs(m.Source) || !isAbsClean(m.Destination) {
@@ -217,6 +220,10 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Ports = slices.Clone(sb.Ports)
 	c.PortStatus = slices.Clone(sb.PortStatus)
 	c.SSHAgent = cloneSSHAgent(sb.SSHAgent)
+	if sb.Clone != nil {
+		cl := *sb.Clone
+		c.Clone = &cl
+	}
 	if sb.Creds != nil {
 		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
 		c.Creds = &cr

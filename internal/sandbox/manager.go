@@ -94,6 +94,12 @@ type entry struct {
 	// operation lock; a new pull then does not start.
 	cancelPull   context.CancelCauseFunc
 	removeWanted bool
+	// cancelClone stops the clone of a start in clone mode (clone.go), or
+	// is nil. A stop and a forced remove use it. stopWaits counts the
+	// stops of a sandbox in clone mode that wait for the operation lock;
+	// while it is not 0, a new clone does not start.
+	cancelClone context.CancelCauseFunc
+	stopWaits   int
 
 	// lock serialises the operations of the sandbox. It has a capacity of
 	// one.
@@ -139,6 +145,12 @@ type manager struct {
 	closed bool
 	byID   map[string]*entry
 	byName map[string]*entry
+
+	// repoMu serialises the changes that the manager makes to the config
+	// of host Git repositories (changeRepoConfig in clone.go). Git does
+	// not wait for the lock file of a config file, so two changes of one
+	// repository at the same time could fail.
+	repoMu sync.Mutex
 
 	opMu sync.Mutex
 	ops  map[string]*Operation
@@ -377,6 +389,10 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		state, msg, startedAt = StateError, "the backend "+sb.Backend+" is not available", time.Time{}
 	case st.State == backend.StateRunning:
 		state, msg = StateRunning, ""
+		if needsClone(sb) {
+			// resumeClone finishes the start.
+			state = StateStarting
+		}
 		if startedAt.IsZero() {
 			startedAt = st.StartedAt.UTC()
 		}
@@ -408,6 +424,8 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
 		m.startRuntime(e, nil)
+		// A clone that the last daemon did not finish.
+		m.resumeClone(e)
 	}
 }
 
@@ -747,9 +765,9 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 }
 
 // sameWorkspace tells if a sandbox has the workspace with the clean path or
-// the real path.
+// the real path. Only a sandbox in direct or clone mode has a workspace.
 func sameWorkspace(sb *Sandbox, clean, real string) bool {
-	if sb.Mode != ModeDirect || sb.Workspace == "" {
+	if (sb.Mode != ModeDirect && sb.Mode != ModeClone) || sb.Workspace == "" {
 		return false
 	}
 	if sb.Workspace == clean {

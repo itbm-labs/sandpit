@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/itbm/sandpit/internal/agents"
@@ -71,6 +72,10 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if drv == nil {
 		return newError(CodeUnavailable, "Run: sandpit doctor", "the backend %s of sandbox %s is not available", sb.Backend, sb.Name)
 	}
+	progress := m.progress(opID, sb.Name)
+	// In clone mode, the first start has the state starting until the
+	// clone is made (finishClone).
+	clone := needsClone(sb)
 	if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
 		// The helper runs already: connect to it. The Git guard first
 		// restores the state of its baseline.
@@ -78,6 +83,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		guard := m.reconnectGuard(sb)
 		m.update(e, func(s *Sandbox) {
 			s.State, s.Error = StateRunning, ""
+			if clone {
+				s.State = StateStarting
+			}
 			if s.StartedAt.IsZero() {
 				s.StartedAt = st.StartedAt.UTC()
 			}
@@ -86,6 +94,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 			}
 		})
 		m.startRuntime(e, guard)
+		if clone {
+			return m.finishClone(ctx, e, progress)
+		}
 		return nil
 	}
 	if xerr := m.checkDisk(ctx, e, drv, sb); xerr != nil {
@@ -95,7 +106,6 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		return xerr
 	}
 	m.setState(e, StateStarting, "")
-	progress := m.progress(opID, sb.Name)
 	fail := func(err error) error {
 		xerr := asError(err, CodeInternal)
 		m.setState(e, StateError, xerr.Message)
@@ -136,10 +146,18 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	st, _ := drv.Status(ctx, sb.ID)
 	m.update(e, func(s *Sandbox) {
 		s.State, s.Error = StateRunning, ""
+		if clone {
+			s.State = StateStarting
+		}
 		s.StartedAt = time.Now().UTC()
 		s.Limited = runLimited(s.Limited, st)
 	})
 	m.startRuntime(e, guard)
+	if clone {
+		if err := m.finishClone(ctx, e, progress); err != nil {
+			return err
+		}
+	}
 	m.runHooks(hookStart, e)
 	return nil
 }
@@ -329,6 +347,8 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	}
 	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
 	user, home, uid, gid := m.agentIdentity(sb)
+	// In clone mode, the agent starts after the clone (finishClone).
+	autostart := !needsClone(sb)
 	return &backend.Spec{
 		ID:   sb.ID,
 		Name: sb.Name,
@@ -351,7 +371,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			AgentHome:      home,
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
-			AgentAutostart: true,
+			AgentAutostart: autostart,
 			Env:            guestEnv(sb, ag, m.sec, m.custom),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
@@ -373,11 +393,13 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 // agent runs as root in the guest, because only root can write to that
 // workspace. (The agent user has sudo in the guest, so this gives it no new
 // power.) A mountless sandbox of a root daemon gets the default agent user.
+// In clone mode, the owner of the host repository runs the agent, so that
+// git in the guest can read the repository.
 func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 	if m.uid != 0 {
 		return agentUser, agentHome, m.uid, m.gid
 	}
-	if sb.Mode != ModeDirect || len(sb.Mounts) == 0 {
+	if (sb.Mode != ModeDirect && sb.Mode != ModeClone) || len(sb.Mounts) == 0 {
 		return agentUser, agentHome, 0, 0 // the guest agent picks its default UID
 	}
 	ouid, ogid, ok := fileOwner(sb.Mounts[0].Source)
@@ -425,11 +447,36 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		return nil, errInvalid("Give a timeout of 0 or more seconds.", "the stop timeout must not be negative")
 	}
 	sb, _ := m.snapshot(e)
-	return m.runOp(OpStop, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+	clone := needsClone(sb)
+	if clone {
+		// A start that makes the clone holds the operation lock for up
+		// to cloneTimeout: stop the clone. A start that holds the lock
+		// and did not start the clone yet does not start it.
+		m.mu.Lock()
+		e.stopWaits++
+		if e.cancelClone != nil {
+			e.cancelClone(errCloneStopped)
+		}
+		m.mu.Unlock()
+	}
+	var once sync.Once
+	waitDone := func() {
+		once.Do(func() {
+			if clone {
+				m.mu.Lock()
+				e.stopWaits--
+				m.mu.Unlock()
+			}
+		})
+	}
+	op, err := m.runOp(OpStop, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		if err := lockEntry(ctx, e); err != nil {
+			waitDone()
 			return nil, nil, err
 		}
 		defer unlockEntry(e)
+		// Before the unlock, so that a later start makes its clone.
+		defer waitDone()
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
 		}
@@ -438,6 +485,10 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		sb.PortStatus = m.portStatus(e)
 		return sb, nil, err
 	})
+	if err != nil {
+		waitDone()
+	}
+	return op, err
 }
 
 // doStop stops a sandbox. The caller holds the operation lock.
@@ -523,6 +574,9 @@ func (m *manager) remove(ctx context.Context, key string, force bool) (*Operatio
 		if e.cancelPull != nil {
 			e.cancelPull(errPullRemoved)
 		}
+		if e.cancelClone != nil {
+			e.cancelClone(errPullRemoved)
+		}
 		m.mu.Unlock()
 	}
 	op, err := m.startRemove(e, force)
@@ -557,16 +611,25 @@ func (m *manager) startRemove(e *entry, force bool) (*Operation, error) {
 		if gone {
 			return nil, nil, nil
 		}
-		if err := m.doRemove(ctx, e, force); err != nil {
+		warnings, err := m.doRemove(ctx, e, force)
+		if err != nil {
 			sb, _ := m.snapshot(e)
 			return sb, nil, err
+		}
+		if len(warnings) > 0 {
+			// The sandbox is gone: the operation shows its last state
+			// with only the warnings of the remove.
+			sb, _ := m.snapshot(e)
+			sb.Warnings = warnings
+			return sb, nil, nil
 		}
 		return nil, nil, nil
 	})
 }
 
-// doRemove removes a sandbox. The caller holds the operation lock.
-func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
+// doRemove removes a sandbox. The caller holds the operation lock. It
+// returns the warnings of a remove that succeeds.
+func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string, error) {
 	sb, _ := m.snapshot(e)
 	m.mu.Lock()
 	rt := e.rt
@@ -579,7 +642,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 		}
 	}
 	if running && !force {
-		return newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
+		return nil, newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
 			"sandbox %s is running", sb.Name)
 	}
 	m.setState(e, StateRemoving, "")
@@ -625,7 +688,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 				m.setState(e, StateRunning, "")
 				m.startRuntime(e, nil)
 			}
-			return xerr
+			return nil, xerr
 		}
 		m.runHooks(hookStop, e)
 	}
@@ -633,24 +696,27 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 	// sandbox with the same name never gets them.
 	if m.pol != nil {
 		if err := m.pol.RemoveScope(sb.Name); err != nil {
-			return policyFail(err)
+			return nil, policyFail(err)
 		}
 		if err := m.pol.ForgetSandbox(sb.Name); err != nil {
-			return policyFail(err)
+			return nil, policyFail(err)
 		}
 		_ = m.setTemplateRules(sb.Name, nil)
 	}
 	if err := m.removeSecrets(sb.Name); err != nil {
-		return fail("cannot remove the secrets of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+		return nil, fail("cannot remove the secrets of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
+	// The remote of the host repository stays when its URL changed, with
+	// a warning.
+	warnings := m.removeRemoteWarnings(sb)
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {
-			return fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+			return nil, fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 		}
 	}
 	for _, d := range []string{m.paths.SandboxDataDir(sb.ID), m.paths.SandboxRuntimeDir(sb.ID)} {
 		if err := os.RemoveAll(d); err != nil {
-			return fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))
+			return nil, fail("cannot remove the folder %s: %s", d, cleanText(err.Error(), maxErrText))
 		}
 	}
 	m.gw.Forget(sb.ID)
@@ -667,7 +733,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 	m.publishState(sb.ID, sb.Name, stateRemoved, "")
 	// The sandbox can be the last user of a template that lost its tag.
 	m.goBackground(m.pruneTemplates)
-	return nil
+	return warnings, nil
 }
 
 // removeSecrets deletes the secrets of the scope of a sandbox, and the

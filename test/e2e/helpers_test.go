@@ -380,7 +380,10 @@ const (
 	// SANDPIT_E2E_DOCKER_TEMPLATE.
 	defaultDockerTemplate = "docker:29.10.1-dind@sha256:d367ae4192b30dd0559d1d21cfe7a9465c5b03344960eb51cdfcb5479e765d79"
 	// defaultGitTemplate is Alpine Linux with Git, OpenSSH and BusyBox.
-	defaultGitTemplate = "alpine/git:v2.54.1@sha256:29cff25811f790b9f72fc266bf8009a5a911714c0e03c31c47339c50909d9aef"
+	// As for defaultDockerTemplate, the digest is the one of the
+	// linux/amd64 image manifest. On another platform, set
+	// SANDPIT_E2E_GIT_TEMPLATE.
+	defaultGitTemplate = "alpine/git:v2.54.1@sha256:d2f64ba8dff777a6b8fcc313c3efa06e7a06dfe8a161c7032f93af1de3dc3124"
 )
 
 // DockerTemplate returns the template of the Docker Engine tests:

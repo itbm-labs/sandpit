@@ -303,7 +303,6 @@ func TestPhaseErrors(t *testing.T) {
 		req  CreateRequest
 		want string
 	}{
-		{CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeClone}, "Clone mode comes in phase 2 of the Sandpit roadmap."},
 		{CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview}, "Review mode comes in phase 3 of the Sandpit roadmap."},
 		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "krun"}, "The libkrun microVM backend comes in phase 2 of the Sandpit roadmap."},
 		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "libkrun"}, "The libkrun microVM backend comes in phase 2 of the Sandpit roadmap."},

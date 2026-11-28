@@ -631,18 +631,69 @@ func TestPortStates(t *testing.T) {
 	ctx := context.Background()
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "states")})
 	e, _ := te.mi.lookup(sb.Name)
-	for _, state := range []State{StateCreating, StateRemoving} {
-		te.mi.mu.Lock()
-		e.sb.State = state
-		te.mi.mu.Unlock()
-		_, err := te.m.PublishPort(ctx, sb.Name, portfwd.Mapping{HostPort: 8080, GuestPort: 80})
-		wantCode(t, err, CodeConflict)
-	}
+	te.mi.mu.Lock()
+	e.sb.State = StateRemoving
+	te.mi.mu.Unlock()
+	_, err := te.m.PublishPort(ctx, sb.Name, portfwd.Mapping{HostPort: 8080, GuestPort: 80})
+	wantCode(t, err, CodeConflict)
 	te.mi.mu.Lock()
 	e.sb.State = StateError
 	te.mi.mu.Unlock()
 	if st, err := te.m.PublishPort(ctx, sb.Name, portfwd.Mapping{HostPort: 8080, GuestPort: 80}); err != nil || st.State != portfwd.StateStopped {
 		t.Fatalf("publish in the error state: %+v, %v", st, err)
+	}
+}
+
+// A publish while the sandbox is created works. The port is in the new
+// sandbox, and the rollback of a create that fails releases the address.
+func TestPortPublishDuringCreate(t *testing.T) {
+	te := newTestEnv(t)
+	hold := make(chan struct{})
+	te.mi.opHook = func(kind, _, _ string) {
+		if kind == OpCreate {
+			select {
+			case <-hold:
+			case <-time.After(10 * time.Second):
+			}
+		}
+	}
+	for _, fail := range []bool{false, true} {
+		name := "good"
+		req := CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "during-"+name), Name: name}
+		if fail {
+			name = "bad"
+			req = CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "during-"+name), Name: name,
+				Template: "oci-layout:" + filepath.Join(t.TempDir(), "missing") + ":x"}
+		}
+		op, err := te.m.Create(bg, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sb := te.get(name); sb.State != StateCreating {
+			t.Fatalf("%s: state %s", name, sb.State)
+		}
+		st := te.publishFree(name, 3000)
+		if st.State != portfwd.StateStopped {
+			t.Errorf("%s: publish during the create: %+v", name, st)
+		}
+		hold <- struct{}{}
+		o := te.wait(op)
+		_, reserved := te.mi.portReg.Lookup(st.HostIP, st.HostPort)
+		if fail {
+			if o.State != OpFailed {
+				t.Fatalf("%s: create %+v", name, o)
+			}
+			if reserved {
+				t.Errorf("%s: the address of a create that failed stays in the registry", name)
+			}
+			continue
+		}
+		if o.State != OpSucceeded || !reserved {
+			t.Fatalf("%s: create %+v, reserved %v", name, o.Err, reserved)
+		}
+		if sb := te.get(name); len(sb.Ports) != 1 || !sb.Ports[0].SameAs(st.Mapping) {
+			t.Errorf("%s: ports %+v", name, sb.Ports)
+		}
 	}
 }
 

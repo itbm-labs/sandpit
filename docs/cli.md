@@ -74,7 +74,7 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--memory STRING` | Memory limit, for example 4GiB. |
-| `--mode STRING` | Workspace mode: direct or mountless (clone and review come later). |
+| `--mode STRING` | Workspace mode: direct, mountless or clone (review comes later). |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-start` | Create the sandbox but do not start it. |
@@ -135,6 +135,14 @@ sandpit rm NAME... [flags]
 
 Aliases: `remove`.
 
+Rm removes sandboxes, their disks, their sandbox rules and their sandbox
+secrets. A running sandbox needs --force.
+
+For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
+the host repository, but only when its URL is still sandpit::NAME. Commits
+that you did not fetch are lost with the disk. Fetch them first:
+git fetch sandpit-NAME
+
 Options:
 
 | Option | Description |
@@ -170,7 +178,7 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--memory STRING` | Memory limit, for example 4GiB. |
-| `--mode STRING` | Workspace mode: direct or mountless (clone and review come later). |
+| `--mode STRING` | Workspace mode: direct, mountless or clone (review comes later). |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
@@ -186,6 +194,7 @@ Examples:
 $ sandpit run claude
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
+$ sandpit run claude --mode clone
 $ sandpit run claude --worktree feature-x -- --model opus
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 ```
@@ -1241,10 +1250,15 @@ sandpit doctor
 
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends, the
-resource limits, the secret store and the SSH agent of the host. Each check
-shows ok, warn, fail or info, and a hint. Doctor returns exit code 1 when a
-check fails.
+Ubuntu AppArmor restriction, /dev/kvm, Git and the Git remote helper
+git-remote-sandpit, the daemon, the backends, the resource limits, the
+secret store and the SSH agent of the host. Each check shows ok, warn,
+fail or info, and a hint. Doctor returns exit code 1 when a check fails.
+
+Clone mode needs git on the host, and git-remote-sandpit in PATH: git
+fetch runs it for a remote with a sandpit:: URL. The release packages and
+make install add it as a link to sandpit. A missing helper gives a
+warning, because only clone mode needs it.
 
 The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a

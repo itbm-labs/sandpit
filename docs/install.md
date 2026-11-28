@@ -15,6 +15,7 @@ backend, and start the daemon. Phase 1 supports only Linux hosts.
 | Subordinate IDs | A range of at least 65536 IDs for your user in `/etc/subuid` and `/etc/subgid`. |
 | Service manager | A systemd user session is recommended. Without it, use `sandpit daemon start`. |
 | Keychain | Optional: a Secret Service provider, such as GNOME Keyring or KeePassXC. Without it, Sandpit uses a file. See [Credentials](credentials.md#secret-store). |
+| Git | Optional: `git` on the host, for [clone mode](workspaces.md#clone-mode). Clone mode also needs the Git remote helper `git-remote-sandpit` in `PATH`. The packages, the tarball and `make install` have it. |
 
 The daemon runs as your user, not as root. You need `sudo` only to install
 the package and to add subordinate IDs.
@@ -79,6 +80,7 @@ The package installs these files:
 | --- | --- |
 | `/usr/bin/sandpit` | The CLI. |
 | `/usr/bin/sandpitd` | The daemon. |
+| `/usr/bin/git-remote-sandpit` | A link to `sandpit`: the Git remote helper of clone mode. Git runs it for a remote URL that starts with `sandpit::`. |
 | `/usr/lib/sandpit/sandpit-vmm` | The helper process of each sandbox. |
 | `/usr/lib/sandpit/sandpit-init` | The guest agent. It is PID 1 in each sandbox. |
 | `/usr/lib/sandpit/runsc` and `/usr/lib/sandpit/gvisor-bin/` | gVisor `runsc` and its helper binaries. |
@@ -97,11 +99,11 @@ package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 
 ## Install from the tarball
 
-The tarball has the four binaries in one folder. The daemon finds
-`sandpit-vmm` and `sandpit-init` next to its own binary. The files of the
-libkrun backend are in the `lib/sandpit` folder of the tarball. The
-libkrun backend looks for them in `/usr/lib/sandpit`. The tarball does not
-contain `runsc`.
+The tarball has the four binaries in one folder, and the link
+`git-remote-sandpit` to `sandpit`. The daemon finds `sandpit-vmm` and
+`sandpit-init` next to its own binary. The files of the libkrun backend are
+in the `lib/sandpit` folder of the tarball. The libkrun backend looks for
+them in `/usr/lib/sandpit`. The tarball does not contain `runsc`.
 
 1. Download `sandpit_0.1.0_linux_amd64.tar.gz` (or `_arm64`) and verify it.
    See [Verify a release](#verify-a-release).
@@ -115,6 +117,12 @@ contain `runsc`.
 
    ```console
    $ install -m 0755 sandpit_0.1.0_linux_amd64/sandpit* ~/.local/bin/
+   ```
+
+   Then add the Git remote helper of clone mode in the same folder:
+
+   ```console
+   $ ln -sf sandpit ~/.local/bin/git-remote-sandpit
    ```
 
 4. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
@@ -178,9 +186,10 @@ when `cp` changes them.
    $ sudo make install
    ```
 
-   This command installs `sandpit` and `sandpitd` in `/usr/local/bin`,
-   `sandpit-vmm` and `sandpit-init` in `/usr/lib/sandpit`, and the user unit
-   in `/usr/local/lib/systemd/user`.
+   This command installs `sandpit`, `sandpitd` and the link
+   `git-remote-sandpit` in `/usr/local/bin`, `sandpit-vmm` and
+   `sandpit-init` in `/usr/lib/sandpit`, and the user unit in
+   `/usr/local/lib/systemd/user`.
 
 5. Optional: for the libkrun backend, build the guest artefacts. See
    [packaging/guest/README.md](../packaging/guest/README.md). Then install
@@ -392,6 +401,8 @@ The command checks these items:
 - the AppArmor restriction of user namespaces, and the Sandpit AppArmor
   profile,
 - access to `/dev/kvm`, for the microVM backends of phase 2,
+- `git` and the Git remote helper `git-remote-sandpit`, for clone mode.
+  A missing item gives a warning, not a failure,
 - the daemon, its backends and their resource limits,
 - the secret store (the keychain, or the file fallback).
 

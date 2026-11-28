@@ -108,7 +108,6 @@ func TestCreateValidation(t *testing.T) {
 	}{
 		{map[string]any{}, 400, "invalid_argument"},
 		{map[string]any{"agent": " "}, 400, "invalid_argument"},
-		{map[string]any{"agent": "claude", "mode": "clone"}, 501, "not_implemented"},
 		{map[string]any{"agent": "claude", "mode": "review"}, 501, "not_implemented"},
 		{map[string]any{"agent": "claude", "mode": "magic"}, 400, "invalid_argument"},
 		{map[string]any{"agent": "claude", "workspace": "relative"}, 400, "invalid_argument"},

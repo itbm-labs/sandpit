@@ -312,12 +312,9 @@ func (m *manager) publishPortMapping(ctx context.Context, key string, p portfwd.
 	known := slices.ContainsFunc(e.sb.Ports, p.SameAs)
 	rt = e.rt
 	m.mu.Unlock()
-	switch state {
-	case StateCreating:
-		// A create that fails removes the entry, and must not keep the
-		// address in the registry.
-		return PortStatus{}, newError(CodeConflict, "Wait for the create, then try again.", "sandbox %s is not created yet", name)
-	case StateRemoving:
+	// A publish during a create is accepted: the rollback of a create
+	// that fails releases the address (releasePorts).
+	if state == StateRemoving {
 		return PortStatus{}, newError(CodeConflict, "", "sandbox %s is being removed", name)
 	}
 	rec, _, err := m.portReg.Reserve(portfwd.Owner{ID: id, Name: name}, p)

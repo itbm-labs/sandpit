@@ -44,7 +44,7 @@ var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
-	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct or mountless (clone and review come later)")
+	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless or clone (review comes later)")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
@@ -165,15 +165,23 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	req := api.SandboxCreate{Agent: agent}
 	switch f.mode {
 	case "":
-	case "direct", "mountless":
+	case "direct", "mountless", "clone":
 		m := api.WorkspaceMode(f.mode)
 		req.Mode = &m
-	case "clone":
-		return req, phase("Clone mode", 2)
 	case "review":
 		return req, phase("Review mode", 3)
 	default:
-		return req, usagef(cmd, "unknown --mode %q: use direct or mountless", f.mode)
+		return req, usagef(cmd, "unknown --mode %q: use direct, mountless or clone", f.mode)
+	}
+	if f.mode == "clone" {
+		// The clone is on the sandbox disk: the host repository stays
+		// as it is.
+		if f.worktree != "" {
+			return req, usagef(cmd, "--worktree does not work with --mode clone; make the worktree with git worktree add and give its folder as PATH")
+		}
+		if len(f.shadows) > 0 {
+			return req, usagef(cmd, "--shadow does not work with --mode clone; the clone is on the sandbox disk")
+		}
 	}
 	if f.mode == "mountless" {
 		if len(paths) > 0 {
@@ -311,6 +319,12 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 		if err == nil && req.Agent != "" && sb.Agent != req.Agent {
 			return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists for the agent %s, not %s", sb.Name, sb.Agent, req.Agent), hint: "Use another --name."}
 		}
+		if err == nil && req.Mode != nil && sb.Mode != *req.Mode {
+			// For example, a sandbox in direct mode can write the host
+			// repository, and a sandbox in clone mode cannot.
+			return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists in the mode %s, not %s", sb.Name, clean(string(sb.Mode)), *req.Mode),
+				hint: "Use another --name. The mode is fixed when the sandbox is made."}
+		}
 		return sb, err
 	}
 	if req.Worktree != nil {
@@ -328,6 +342,9 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 	var found []api.Sandbox
 	for _, sb := range list {
 		if req.Agent != "" && sb.Agent != req.Agent {
+			continue
+		}
+		if req.Mode != nil && sb.Mode != *req.Mode {
 			continue
 		}
 		if req.Workspace == nil {
@@ -385,7 +402,20 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		}
 	}
 	a.showWarnings(sb)
+	if sb.Clone != nil {
+		a.cloneNotes(sb)
+	}
 	return sb, nil
+}
+
+// cloneNotes tells how to fetch the work of a new sandbox in clone mode,
+// and warns when Git cannot find the remote helper.
+func (a *app) cloneNotes(sb *api.Sandbox) {
+	cl := sb.Clone
+	if _, err := a.probes.lookPath(GitRemoteHelper); err != nil {
+		a.warnf("%s is not on your PATH, so git fetch %s does not work. Install it with sandpit, or run: sandpit doctor", GitRemoteHelper, clean(cl.Remote))
+	}
+	a.infof("To get the commits of the sandbox, run: git -C %s fetch %s", clean(cl.Source), clean(cl.Remote))
 }
 
 func (a *app) showWarnings(sb *api.Sandbox) {
@@ -503,6 +533,7 @@ terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
+  sandpit run claude --mode clone
   sandpit run claude --worktree feature-x -- --model opus
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -714,6 +745,15 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	t.row("Mode:", string(sb.Mode))
 	t.row("Workspace:", str(sb.Workspace))
 	t.row("Workdir:", str(sb.Workdir))
+	if cl := sb.Clone; cl != nil {
+		state := "not made yet (the first start makes it)"
+		if cl.Ready {
+			state = "ready"
+		}
+		t.row("Clone:", clean(cl.Path)+", "+state)
+		t.row("Clone source:", clean(cl.Source))
+		t.row("Git remote:", clean(cl.Remote)+" (fetch with: git -C "+clean(cl.Source)+" fetch "+clean(cl.Remote)+")")
+	}
 	t.row("Backend:", sb.Backend)
 	tpl := sb.Template.Ref
 	if d := str(sb.Template.Digest); d != "" {
@@ -880,9 +920,16 @@ func (a *app) stopCmd() *cobra.Command {
 func (a *app) rmCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
-		Use:               "rm NAME...",
-		Aliases:           []string{"remove"},
-		Short:             "Remove sandboxes and their disks",
+		Use:     "rm NAME...",
+		Aliases: []string{"remove"},
+		Short:   "Remove sandboxes and their disks",
+		Long: `Rm removes sandboxes, their disks, their sandbox rules and their sandbox
+secrets. A running sandbox needs --force.
+
+For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
+the host repository, but only when its URL is still sandpit::NAME. Commits
+that you did not fetch are lost with the disk. Fetch them first:
+git fetch sandpit-NAME`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -923,7 +970,17 @@ func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, 
 		}
 		return nil, err
 	}
-	return a.waitOp(ctx, c, op.Id, "remove "+name)
+	if op, err = a.waitOp(ctx, c, op.Id, "remove "+name); err != nil {
+		return nil, err
+	}
+	if op.Sandbox != nil {
+		// A remove that succeeds shows only its warnings, for example a
+		// Git remote that stays.
+		for _, w := range strs(op.Sandbox.Warnings) {
+			a.warnf("%s", oneLine(w))
+		}
+	}
+	return op, nil
 }
 
 func (a *app) pruneCmd() *cobra.Command {

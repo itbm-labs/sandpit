@@ -46,7 +46,7 @@ const (
 
 // systemPaths are guest paths that a mount must not cover, because the
 // guest needs them.
-var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", guestproto.SSHAgentSocketDir, "/etc/resolv.conf", "/etc/hosts"}
+var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // createPlan is a checked create request.
 type createPlan struct {
@@ -119,6 +119,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if len(req.Shadows) > maxShadows {
 		return nil, errInvalid("", "too many shadow folders: %d (the limit is %d)", len(req.Shadows), maxShadows)
 	}
+	if len(req.Shadows) > 0 && mode == ModeClone {
+		return nil, errInvalid("Shadow folders work only in the mode direct. The clone is on the sandbox disk.", "a sandbox in clone mode cannot have shadow folders")
+	}
 	if len(req.Shadows) > 0 && mode != ModeDirect {
 		return nil, errInvalid("Shadow folders are paths in the workspace.", "a mountless sandbox cannot have shadow folders")
 	}
@@ -131,6 +134,12 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	}
 
 	var ws workspace.Info
+	if mode == ModeClone {
+		// buildMounts checks the Git files of the workspace.
+		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
+			return nil, xerr
+		}
+	}
 	if mode == ModeDirect {
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
 			return nil, xerr
@@ -233,8 +242,11 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}
-	if mode == ModeDirect {
+	if mode == ModeDirect || mode == ModeClone {
 		sb.Workdir = ws.Path
+	}
+	if mode == ModeClone {
+		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: ws.Path}
 	}
 	e := newEntry(sb, agentState{})
 	// The create holds the operation lock from the start, so that another
@@ -294,6 +306,14 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	m.publishState(id, name, string(StateCreating), "")
 	progress := m.progress(opID, name)
 
+	if p.mode == ModeClone {
+		// Before the template pull, so that a remote with another URL
+		// fails the create at once. The rollback removes the remote.
+		progress("adding the Git remote " + cloneRemote(name))
+		if xerr := m.addCloneRemote(ctx, snap); xerr != nil {
+			return fail(xerr)
+		}
+	}
 	tpl, release, err := m.resolveTemplate(ctx, e, p.tplRef, progress)
 	if err != nil {
 		return fail(err)
@@ -413,7 +433,19 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	}
 	e.gone = true
 	id, name := e.sb.ID, e.sb.Name
+	snap := cloneSandbox(e.sb)
 	m.mu.Unlock()
+	// A client could publish ports while the create ran. The entry is
+	// gone, so no publish can add a host address now. A publish that
+	// runs holds the port lock of the entry, so releasePorts waits for
+	// it, and the folders go after it.
+	m.releasePorts(e, id, name)
+	if snap.Clone != nil {
+		// A remote with another URL stays: the user made it.
+		if w := m.removeCloneRemote(snap); w != "" {
+			m.log.Info("the Git remote of a sandbox whose create failed stays", "sandbox", name, "reason", w)
+		}
+	}
 	if m.pol != nil {
 		if err := m.pol.RemoveScope(name); err != nil {
 			m.log.Warn("cannot remove the policy rules of a sandbox whose create failed", "sandbox", name, "err", err)
@@ -624,7 +656,7 @@ func lookupAgent(name string) (agents.Agent, *Error) {
 }
 
 func resolveMode(req CreateRequest) (Mode, *Error) {
-	const hint = "Use the mode direct or mountless."
+	const hint = "Use the mode direct, mountless or clone."
 	switch req.Mode {
 	case "":
 		if req.Workspace != "" || req.Worktree != "" {
@@ -645,7 +677,14 @@ func resolveMode(req CreateRequest) (Mode, *Error) {
 		}
 		return ModeMountless, nil
 	case ModeClone:
-		return "", errPhase("Clone mode", 2)
+		switch {
+		case req.Workspace == "":
+			return "", errInvalid("Give the top folder of a Git repository as the workspace.", "a sandbox in clone mode needs a workspace")
+		case req.Worktree != "":
+			return "", errInvalid("Make the worktree with git worktree add, and give it as the workspace. Or use the mode direct.",
+				"a sandbox in clone mode cannot use --worktree")
+		}
+		return ModeClone, nil
 	case ModeReview:
 		return "", errPhase("Review mode", 3)
 	}
@@ -974,11 +1013,19 @@ func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
 
 // buildMounts returns the mounts of a sandbox, primary first: the
 // workspace, then the main Git directory of a linked worktree, then the
-// extra mounts. It also returns the Git directories to watch.
+// extra mounts. It also returns the Git directories to watch. In clone
+// mode, the workspace and the main Git directory are read-only, the
+// workspace is at cloneSourceDir, and the Git guard does not watch them.
 func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Mount) ([]backend.Mount, []string, []string, *Error) {
 	mounts := []backend.Mount{}
 	var warnings []string
 	common := ""
+	if mode == ModeClone {
+		var xerr *Error
+		if mounts, xerr = m.cloneMounts(ws, extra); xerr != nil {
+			return nil, nil, nil, xerr
+		}
+	}
 	if mode == ModeDirect {
 		mounts = append(mounts, backend.Mount{Source: ws.RealPath, Destination: ws.Path})
 		var trusted bool
@@ -1076,12 +1123,12 @@ func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
 }
 
 // sameKey tells if a sandbox has the same workspace key: the same
-// workspace for a direct-mount sandbox, or no workspace.
+// workspace for a sandbox in direct or clone mode, or no workspace.
 func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 	if sb.Mode != mode {
 		return false
 	}
-	if mode != ModeDirect {
+	if mode != ModeDirect && mode != ModeClone {
 		return true
 	}
 	return sameWorkspace(sb, ws.Path, ws.RealPath)

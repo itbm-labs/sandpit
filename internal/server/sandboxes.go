@@ -109,13 +109,11 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		return req, invalid("agent is required").withHint(`Give an agent, for example {"agent": "claude"}.`)
 	}
 	switch req.Mode {
-	case "", sandbox.ModeDirect, sandbox.ModeMountless:
-	case sandbox.ModeClone:
-		return req, phaseError("Clone mode", 2)
+	case "", sandbox.ModeDirect, sandbox.ModeMountless, sandbox.ModeClone:
 	case sandbox.ModeReview:
 		return req, phaseError("Review mode", 3)
 	default:
-		return req, invalid("mode must be direct or mountless, not %q", req.Mode)
+		return req, invalid("mode must be direct, mountless or clone, not %q", req.Mode)
 	}
 	if req.Workspace != "" {
 		if !filepath.IsAbs(req.Workspace) {

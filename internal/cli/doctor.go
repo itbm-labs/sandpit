@@ -110,10 +110,15 @@ func (a *app) doctorCmd() *cobra.Command {
 		Short: "Check the host for Sandpit",
 		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends, the
-resource limits, the secret store and the SSH agent of the host. Each check
-shows ok, warn, fail or info, and a hint. Doctor returns exit code 1 when a
-check fails.
+Ubuntu AppArmor restriction, /dev/kvm, Git and the Git remote helper
+git-remote-sandpit, the daemon, the backends, the resource limits, the
+secret store and the SSH agent of the host. Each check shows ok, warn,
+fail or info, and a hint. Doctor returns exit code 1 when a check fails.
+
+Clone mode needs git on the host, and git-remote-sandpit in PATH: git
+fetch runs it for a remote with a sandpit:: URL. The release packages and
+make install add it as a link to sandpit. A missing helper gives a
+warning, because only clone mode needs it.
 
 The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
@@ -175,6 +180,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 		out = append(out, c)
 	}
 	out = append(out, a.checkKVM())
+	out = append(out, a.checkGit(), a.checkGitHelper())
 	out = append(out, a.checkDaemon(ctx)...)
 	return out
 }
@@ -374,6 +380,65 @@ func (a *app) checkKVM() check {
 		return c
 	}
 	c.Message = "present and usable. The microVM backend of phase 2 uses it."
+	return c
+}
+
+// checkGit checks that git is on the host. Only clone mode needs it, so a
+// missing git gives a warning.
+func (a *app) checkGit() check {
+	c := check{Name: "git"}
+	path, err := a.probes.lookPath("git")
+	if err != nil {
+		c.Status, c.Message = checkWarn, "git is not in PATH. Clone mode needs it on the host."
+		c.Hint = "Install Git, for example: sudo apt install git"
+		return c
+	}
+	c.Status, c.Message = checkOK, path
+	if v, err := a.probes.run(path, "--version"); err == nil {
+		if l := firstLine(strings.TrimSpace(v)); l != "" {
+			c.Message += " (" + clean(truncate(l, 80)) + ")"
+		}
+	}
+	return c
+}
+
+// checkGitHelper checks that git finds the Git remote helper
+// git-remote-sandpit, and that it is this sandpit. git fetch from a sandbox
+// in clone mode runs it.
+func (a *app) checkGitHelper() check {
+	c := check{Name: "git helper"}
+	exe, exeErr := a.probes.executable()
+	link := "ln -s $(command -v sandpit) /usr/local/bin/" + GitRemoteHelper
+	if exeErr == nil && exe != "" {
+		link = "ln -s " + exe + " " + filepath.Join(filepath.Dir(exe), GitRemoteHelper)
+	}
+	path, err := a.probes.lookPath(GitRemoteHelper)
+	if err != nil {
+		c.Status = checkWarn
+		c.Message = GitRemoteHelper + " is not in PATH, so git fetch from a sandbox in clone mode does not work"
+		c.Hint = "Install Sandpit from a release package or with make install, or add the link: " + link
+		return c
+	}
+	c.Status, c.Message = checkOK, path
+	if exeErr != nil || exe == "" {
+		return c
+	}
+	real := func(p string) string {
+		if a.probes.evalSymlinks == nil {
+			return p
+		}
+		if r, err := a.probes.evalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	if rh, rx := real(path), real(exe); rh != rx {
+		c.Status = checkWarn
+		c.Message = fmt.Sprintf("%s at %s is not this sandpit (%s); its version can be different", GitRemoteHelper, path, exe)
+		c.Hint = "Make it a link to this sandpit: ln -sf " + exe + " " + path
+		return c
+	}
+	c.Message = path + ", a link to " + exe
 	return c
 }
 

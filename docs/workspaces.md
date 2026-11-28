@@ -1,8 +1,9 @@
 # Workspaces
 
-This page explains how a sandbox sees your host files: the workspace modes,
-extra mounts, file ownership, the protection of Git paths, linked worktrees,
-shadow folders, file copy, the workspace warnings and file watchers.
+This page explains how a sandbox sees your host files: the workspace modes
+(clone mode included), extra mounts, file ownership, the protection of Git
+paths, linked worktrees, shadow folders, file copy, the workspace warnings
+and file watchers.
 
 ## Workspace modes
 
@@ -46,6 +47,100 @@ $ sandpit run claude --mode mountless
 
 The agent starts in `/home/agent/workspace` (the `WORKDIR` of the
 template). The files stay on the sandbox disk until `sandpit rm`.
+
+### Clone mode
+
+In clone mode, the agent works in a private clone of a Git repository. The
+agent cannot change the files or the Git directory of the host repository.
+You get its commits with `git fetch`, as from a usual remote.
+
+```console
+$ cd ~/src/my-app
+$ sandpit run claude --mode clone
+```
+
+- The workspace must be the top folder of a Git repository: a usual
+  repository or a linked worktree. Sandpit refuses a subfolder, a
+  submodule, a `.git` link and a separate Git directory (`git init
+  --separate-git-dir`).
+- The workspace must not be in `/tmp` or `/run`. The sandbox has a tmpfs
+  there, so each stop would remove the clone.
+- `--shadow` and `--worktree` do not work in clone mode. For another
+  branch, make a worktree with `git worktree add`, then give its folder as
+  the workspace.
+- The sandbox sees the repository read-only at `/run/sandbox/source`. For
+  a linked worktree, it also sees the main Git directory read-only at its
+  own path.
+- The template must have `git`. The default templates have it.
+
+When Sandpit makes the sandbox, it adds a remote to the host repository:
+
+```console
+$ git remote add --no-tags sandpit-<name> sandpit::<name>
+```
+
+If the repository has a remote with that name and another URL, the create
+fails. Give the sandbox another name with `--name`, or remove the remote
+if you do not use it.
+
+The first start makes the clone before the agent starts. Sandpit runs
+`git clone` in the sandbox, from `/run/sandbox/source` to the workspace
+path on the sandbox disk, for example `/home/me/src/my-app`. The clone has
+the remote `source`. While the clone runs, the sandbox has the state
+`starting`. The clone can take 10 minutes at most. If it fails, the sandbox
+stops with the state `error` and the error message of Git. Correct the
+problem, then start the sandbox again. `sandpit stop` during the clone
+stops Git and the sandbox.
+
+The agent starts in the clone. Its files stay on the sandbox disk until
+`sandpit rm`.
+
+#### Get the commits of the agent
+
+1. Make sure that the agent committed its work. Git fetches commits only,
+   not changes in the work tree of the clone.
+2. Fetch on the host, in the repository. The sandbox must run:
+
+   ```console
+   $ git fetch sandpit-<name>
+   ```
+
+3. Examine the commits, then merge them:
+
+   ```console
+   $ git log main..sandpit-<name>/main
+   $ git merge sandpit-<name>/main
+   ```
+
+The fetch runs the Git remote helper `git-remote-sandpit`, which Git finds
+in `PATH`. The packages, the tarball and `make install` add it as a link to
+`sandpit`. `sandpit doctor` checks it. The fetch writes only
+`refs/remotes/sandpit-<name>/*`, and it gets no tags. A push to the remote
+is refused.
+
+The objects of a fetch come from the sandbox. By default, Git on the host
+does not check them. Tell Git to check each object that a fetch gets:
+
+```console
+$ git config fetch.fsckObjects true
+```
+
+#### What the clone does not have
+
+- Changes that you did not commit on the host, and files that Git does not
+  track. Commit them first, or copy files in with `sandpit cp`.
+- Submodules. Run `git submodule update --init` in the sandbox when the
+  network policy permits the URLs of the submodules.
+- The files of Git LFS. They are pointer files, unless the template has
+  Git LFS and the network policy permits the LFS server.
+
+#### Remove the sandbox
+
+`sandpit rm` removes the remote `sandpit-<name>` and its refs from the
+host repository, but only when its URL is still `sandpit::<name>`. If you
+changed the URL, the remote stays, and `sandpit rm` shows a warning.
+Commits that you did not fetch are lost with the sandbox disk. Fetch them
+before you remove the sandbox.
 
 ## Extra folders
 
@@ -91,9 +186,9 @@ time that you use Git. The agent has root in the sandbox, so a read-only
 mount in the sandbox cannot protect these files. Sandpit checks them on the
 host.
 
-In direct-mount mode, the daemon watches the hooks folder and the config
-files (`config`, `config.worktree`) of each Git directory that the sandbox
-can write:
+In direct-mount mode and in clone mode, the daemon watches the hooks
+folder and the config files (`config`, `config.worktree`) of each Git
+directory that the sandbox can write:
 
 - the Git directory of the workspace, and the main Git directory of a
   linked worktree,
@@ -101,6 +196,11 @@ can write:
   worktrees (`.git/worktrees/`),
 - each other Git repository in the workspace folders and in read-write
   mounts, also a repository that the agent makes while the sandbox runs.
+
+In clone mode, the sandbox cannot write the host repository. The host
+makes the mount at `/run/sandbox/source` read-only, and root in the
+sandbox cannot change it. So only the Git repositories in read-write extra
+mounts are watched.
 
 What the daemon does:
 

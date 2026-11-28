@@ -53,6 +53,38 @@
 // guest agent lists guestproto.FeatureFSEvents. A running sandbox keeps the
 // file_events settings of its start. When the watch gets to its cap, the
 // sandbox gets the limited feature LimitedFileEvents.
+//
+// # Clone mode
+//
+// In clone mode (ModeClone), the workspace must be the top folder of a Git
+// repository: a normal repository or a linked worktree. It must not be in
+// /tmp or /run, which are a tmpfs in the guest. The guest gets the
+// workspace read-only at /run/sandbox/source. For a linked worktree, the
+// guest also gets the main Git folder read-only at its own path. The Git
+// guard does not watch these folders, because the guest cannot write them.
+// Shadow folders and Worktree are refused.
+//
+// The create adds the remote sandpit-<name> with the URL sandpit::<name>
+// to the host repository ("git remote add --no-tags"). A fetch from that
+// remote runs git-remote-sandpit, and writes only
+// refs/remotes/sandpit-<name>/*. When the host repository has a remote with
+// that name and another URL, the create fails with CodeConflict.
+//
+// The first start makes the clone before the agent starts: the manager
+// runs git clone in the guest as the agent user, from /run/sandbox/source to
+// the workspace path on the sandbox disk. The clone has the remote source.
+// While the clone runs (at most 10 minutes), the sandbox has the state
+// starting. Then CloneState.Ready is true, and the agent session starts. A
+// clone that fails stops the sandbox with the state error. A stop during
+// the clone stops git and the sandbox. The next start tries again.
+//
+// Remove removes the remote, but only when its URL is still
+// sandpit::<name>. A remote that the user changed stays. A remote that the
+// manager cannot remove gives a warning, not an error: the remove
+// operation then shows the sandbox with the warning. After the daemon
+// changes the config of a host repository, the Git guard of each running
+// sandbox takes the sums of that config again, so that the change gives no
+// alert after a restart of the daemon.
 package sandbox
 
 import (
@@ -100,11 +132,12 @@ func (e *Error) Error() string { return e.Message }
 // Mode is the workspace mode. It is fixed at create time.
 type Mode string
 
-// Modes. Phase 1 has ModeDirect and ModeMountless.
+// Modes. ModeDirect, ModeMountless and ModeClone are available.
+// ModeReview comes in phase 3.
 const (
 	ModeDirect    Mode = "direct"
 	ModeMountless Mode = "mountless"
-	ModeClone     Mode = "clone"  // phase 2
+	ModeClone     Mode = "clone"
 	ModeReview    Mode = "review" // phase 3
 )
 
@@ -169,6 +202,9 @@ type Sandbox struct {
 	// (fsevents.go). The manager sets them when the sessions of a start
 	// in direct mode begin.
 	FileEvents FileEventsStart `json:"file_events,omitzero"`
+	// Clone is the clone of a sandbox in clone mode, and nil in the other
+	// modes.
+	Clone *CloneState `json:"clone,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
@@ -180,6 +216,22 @@ type Sandbox struct {
 	PortStatus []PortStatus `json:"-"`
 }
 
+// CloneState is the clone of a sandbox in clone mode.
+type CloneState struct {
+	// Source is the host repository: the workspace path. The guest has it
+	// read-only at /run/sandbox/source.
+	Source string `json:"source"`
+	// Remote is the name of the remote in the host repository:
+	// "sandpit-" and the sandbox name. Its URL is "sandpit::" and the
+	// sandbox name.
+	Remote string `json:"remote"`
+	// Path is the guest path of the clone. It is the workspace path, and
+	// the working folder of the agent.
+	Path string `json:"path"`
+	// Ready tells that the clone is complete. The first start makes it.
+	Ready bool `json:"ready"`
+}
+
 // CreateRequest is the input of Create.
 type CreateRequest struct {
 	Agent string
@@ -189,6 +241,8 @@ type CreateRequest struct {
 	// Workspace is an absolute host path. Empty means a mountless sandbox.
 	Workspace string
 	// Mode is optional: direct when Workspace is set, else mountless.
+	// ModeClone needs a Workspace that is the top folder of a Git
+	// repository, and no Shadows and no Worktree.
 	Mode      Mode
 	Template  string
 	Backend   string
@@ -377,7 +431,11 @@ func (m *Manager) Stop(ctx context.Context, key string, timeout time.Duration) (
 }
 
 // Remove stops (with force) and removes a sandbox, its disk, its sandbox
-// rules and its sandbox secrets.
+// rules and its sandbox secrets. For a sandbox in clone mode, it also
+// removes the remote of the host repository when the remote still has its
+// URL. The operation of a remove that succeeds has no sandbox, unless the
+// remove has warnings: then the operation shows the sandbox with only
+// these warnings.
 func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operation, error) {
 	return m.impl.remove(ctx, key, force)
 }
