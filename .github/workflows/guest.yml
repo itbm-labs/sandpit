@@ -37,10 +37,13 @@ permissions:
 
 # In a run through workflow_call, github.workflow is the name of the
 # caller. Thus a called run and a direct run of this workflow are in
-# different groups, and one does not cancel the other.
+# different groups. A new run does not cancel a run in progress: the
+# kernel build takes a long time, and its cache entry is the same for
+# each commit that does not change the inputs. A new run waits for the
+# run in progress, and then gets its artefacts from the cache.
 concurrency:
   group: guest-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   # Change this value to discard all cached artefacts.
