@@ -39,11 +39,13 @@ daemon stops. A new daemon finds them again.
   shadow/<n>/           shadow folders
   guest-files/          config.json, ca.pem, resolv.conf, hosts (driver writes)
 <runtime>/sb/<id>/
-  vmm.json              helper configuration (driver writes)
-  vmm.log               helper stdout and stderr
+  vmm.json              helper configuration (driver writes, package vmm/vmmconf)
+  vmm.log               helper stdout and stderr (at most 8 MiB)
   helper.pid            helper process ID
+  guest.pid             runsc sandbox process ID
   helper.sock           helper socket (helperproto)
-  guest/                /run/sandpit in the guest; guest/agent.sock is the guest agent
+  guest/                /run/sandpit in the guest; guest/agent.sock is the guest agent.
+                        The helper empties it at start and gives it to guest root, mode 0700.
   runsc/                runsc --root
   bundle/config.json    OCI spec (helper writes)
   rootfs/               overlay mount point, in the mount namespace of the helper
@@ -91,7 +93,15 @@ sandbox is `<runtime>/sb/<id>`.
       mapped then.)
    4. Waits until `helper.sock` answers with a `Hello`, and the guest agent
       answers `OpHello`. The timeout is 60 seconds.
-4. The helper:
+   5. The driver imports only `internal/vmm/vmmconf` (the `vmm.json` format),
+      so the daemon does not link the network stack.
+4. Rootless, the guest agent socket belongs to guest root (a subordinate
+   ID). `Driver.DialGuest` runs `sandpit-vmm connect` in a new user namespace
+   with the outer maps. That process connects to the socket and sends the
+   connected socket back over a socket pair. With root, the driver dials the
+   socket directly. Each dial costs one short process, so the manager keeps
+   one guest session open.
+5. The helper:
    1. Brings up `lo`, makes the TAP device `eth0` (`IFF_TAP|IFF_NO_PI`), sets
       `192.168.127.2/30` and the default route through `192.168.127.1`.
    2. Mounts overlayfs at `rootfs/`: lower is the template rootfs, upper and
