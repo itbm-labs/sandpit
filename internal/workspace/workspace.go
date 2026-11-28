@@ -27,13 +27,27 @@ type Info struct {
 	// RealPath is Path with symbolic links resolved. It is the mount source.
 	RealPath string `json:"real_path"`
 	// GitDir is the Git directory of the workspace, if it is a Git work tree.
+	// It can be outside the workspace: for a linked worktree, a submodule,
+	// or a workspace in a subfolder of a work tree.
 	GitDir string `json:"git_dir,omitempty"`
 	// CommonDir is the main Git directory of a linked worktree. It is empty
 	// for a normal repository.
 	CommonDir string `json:"common_dir,omitempty"`
+	// WorkTree is the top folder of the Git work tree that holds the
+	// workspace. It is RealPath, or a parent of RealPath when the workspace
+	// is a subfolder of a work tree. Git in the sandbox does not find the
+	// repository of such a subfolder unless the parent is also mounted.
+	WorkTree string `json:"work_tree,omitempty"`
 }
 
 // Inspect resolves a workspace path. The folder must exist.
+//
+// Inspect finds the Git directory as Git does: it looks for ".git" in
+// RealPath and in each parent folder, and it stops at a file system
+// boundary. A ".git" file ("gitdir: <path>") gives the Git directory of a
+// linked worktree or a submodule; the "commondir" file in that directory
+// gives CommonDir. The Git paths are the paths that Git recorded, so that
+// a mount at the same path in the guest works.
 func Inspect(path string) (Info, error) { return inspect(path) }
 
 // Warning is a workspace warning.
@@ -45,6 +59,12 @@ type Warning struct {
 
 // Check returns warnings for the workspace. It walks at most limit files
 // (0 means 50000) and skips .git and shadowed folders.
+//
+// A network warning comes from the file system type (NFS, SMB, FUSE, 9P,
+// AFS, Ceph, Lustre and others) or from a cloud-synced folder in the home
+// folder (Dropbox, OneDrive, Google Drive, iCloud and others). A hard link
+// warning names the first files with more than one link. A shadow is a
+// path relative to the workspace, or a guest path in the workspace.
 func Check(ctx context.Context, path string, shadows []string, limit int) []Warning {
 	return check(ctx, path, shadows, limit)
 }
@@ -52,12 +72,20 @@ func Check(ctx context.Context, path string, shadows []string, limit int) []Warn
 // CreateWorktree makes a Git worktree for branch next to the repository, in
 // "<repo>.worktrees/<branch>". It makes the branch when it does not exist.
 // It returns the worktree path. It runs the host git binary.
+//
+// <repo> is the top folder of the work tree that holds repo. When a linked
+// worktree for the branch exists, CreateWorktree returns its path. The
+// branch of the main work tree gives an error. git check-ref-format checks
+// the branch name. The git commands run with hooks and core.fsmonitor off,
+// because an agent can change the repository configuration.
 func CreateWorktree(ctx context.Context, repo, branch string) (string, error) {
 	return createWorktree(ctx, repo, branch)
 }
 
 // GitIdentity returns user.name and user.email from the host Git
-// configuration.
+// configuration: the global configuration first, then the system
+// configuration. A value is empty when git fails or the value has control
+// characters.
 func GitIdentity(ctx context.Context) (name, email string) { return gitIdentity(ctx) }
 
 // Alert is sent by a GitGuard.
@@ -73,12 +101,33 @@ type GitGuard struct{ impl *guard }
 
 // NewGitGuard takes a snapshot of the hooks folder and the config file of
 // each Git directory. alert is called for each alert.
+//
+// The snapshot has each file and folder under hooks/ (content, mode and
+// owner) and the dangerous keys of "config" and "config.worktree". The guard
+// opens each Git directory once. All restores go through that folder, so
+// that a symbolic link can never send a write out of it.
 func NewGitGuard(gitDirs []string, alert func(Alert)) (*GitGuard, error) {
 	return newGitGuard(gitDirs, alert)
 }
 
 // Run watches until ctx ends. It also checks again every 10 seconds, in case
 // the watcher misses an event.
+//
+// Run checks once when it starts. Then it checks a Git directory 0.2
+// seconds after the first event of a burst. A check does these steps:
+//
+//   - It removes each file under hooks/ that is not in the snapshot,
+//     including new *.sample files.
+//   - It writes again each changed or removed file of the snapshot, with its
+//     mode.
+//   - It replaces a hooks folder that became a symbolic link or a file.
+//   - It sends an AlertGitConfig alert for each dangerous key that has a new
+//     value. It does not change the config file. The alert never has the
+//     value, because a value can hold a secret.
+//   - It sends one AlertGitConfig alert when the Git directory path names
+//     another folder than at the snapshot.
+//
+// Run returns nil when ctx ends. A guard runs only once.
 func (g *GitGuard) Run(ctx context.Context) error { return g.impl.run(ctx) }
 
 // DangerousKeys returns the keys in a Git config file that can run commands
@@ -88,4 +137,17 @@ func (g *GitGuard) Run(ctx context.Context) error { return g.impl.run(ctx) }
 // merge.*.driver, sequence.editor, gpg.program, gpg.*.program,
 // uploadpack.packObjectsHook, include.path, includeIf.*.path, and alias.*
 // values that start with "!".
+//
+// It also returns core.gitProxy, core.alternateRefsCommand,
+// credential.*.helper, diff.*.command, mergetool.*.cmd, difftool.*.cmd,
+// gpg.ssh.defaultKeyCommand, remote.*.uploadpack, remote.*.receivepack,
+// protocol.allow and protocol.ext.allow with "always" or "user", pager.*
+// values that are not booleans, interactive.diffFilter, submodule.*.update
+// values that start with "!", trailer.*.command, hook.*.command and some
+// more. core.fsmonitor with a boolean value is safe.
+//
+// A key is "section.subsection.name": the section and the name are in
+// lower case, and the subsection keeps its case. The keys are sorted, with
+// no duplicates. The parser reads the file as Git does. Where Git refuses a
+// line, the parser skips the line and goes on.
 func DangerousKeys(config []byte) []string { return dangerousKeys(config) }

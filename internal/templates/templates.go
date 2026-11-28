@@ -59,7 +59,8 @@ type Template struct {
 	// Refs are all references that point to this digest.
 	Refs []string `json:"refs,omitempty"`
 	// Digest is the manifest digest, "sha256:...".
-	Digest    string      `json:"digest"`
+	Digest string `json:"digest"`
+	// SizeBytes is the disk space of the unpacked root file system.
 	SizeBytes int64       `json:"size_bytes"`
 	PulledAt  time.Time   `json:"pulled_at"`
 	Config    ImageConfig `json:"config"`
@@ -68,40 +69,82 @@ type Template struct {
 }
 
 // Unpacker unpacks layer blobs into a folder. backend.Driver satisfies it.
+// The store calls it once for each layer, in order, with the same dst.
 type Unpacker interface {
 	UnpackLayers(ctx context.Context, layers []string, dst string) error
+}
+
+// TreeRemover is an optional interface of an Unpacker. The store uses it
+// to remove an unpacked root file system when it cannot remove the files
+// itself, for example when the files belong to subordinate IDs.
+type TreeRemover interface {
+	RemoveTree(ctx context.Context, dir string) error
 }
 
 // Store keeps templates in a folder. It is safe for concurrent use.
 type Store struct{ impl *store }
 
 // Open opens or makes the store in dir.
+//
+// The store folder has "index.json" (the templates), "layout" (an OCI image
+// layout with all blobs) and "rootfs/<digest hex>" (the unpacked root file
+// systems). Open removes unfinished files of an earlier process. It drops a
+// template whose root file system is missing.
 func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
+
+// SetInUse sets the function that tells if a sandbox uses a digest. Pull
+// uses it when a reference moves to a new digest: Pull removes the old
+// template if it has no other reference and no sandbox uses it. With no
+// function, the old template stays, with no reference, until GC. inUse must
+// not call the Store.
+func (s *Store) SetInUse(inUse func(digest string) bool) { s.impl.setInUse(inUse) }
+
+// NormaliseRef returns the normalised form of a template reference, for
+// example "docker.io/library/ubuntu:latest" for "ubuntu", and
+// "oci-layout:/clean/path:tag" for an OCI layout. Pull and Get use this
+// form.
+func NormaliseRef(ref string) (string, error) { return normaliseSource(ref) }
 
 // Pull pulls ref and unpacks it, unless the digest is already in the store.
 // ref is an image reference (the default registry is docker.io, the default
 // tag is latest), "oci-layout:/path[:tag]" or "docker-archive:/path.tar". It
 // pulls for linux and the host architecture. progress gets short status
 // lines; it can be nil.
+//
+// A registry pull uses the host Docker credential helpers. A path must be
+// absolute. In an OCI layout, the tag selects the index entry with that
+// org.opencontainers.image.ref.name annotation; with no tag, the layout
+// must have one entry. The store checks the size and the digest of each
+// blob, unpacks into a temporary folder and renames it when it is complete.
+// Concurrent pulls of one reference share one pull; the pull stops when the
+// contexts of all callers end. When the reference pointed to another
+// digest, it moves to the new template.
 func (s *Store) Pull(ctx context.Context, ref string, progress func(string)) (*Template, error) {
 	return s.impl.pull(ctx, ref, progress)
 }
 
-// Get finds a template by ID, digest or reference.
+// Get finds a template by ID, digest (with or without "sha256:") or
+// reference. A reference with a digest finds the template of that digest.
 func (s *Store) Get(key string) (*Template, error) { return s.impl.get(key) }
 
 // List returns all templates, newest first.
 func (s *Store) List() []*Template { return s.impl.list() }
 
 // Remove removes a template by ID, digest or reference. inUse tells if a
-// sandbox uses a digest.
+// sandbox uses a digest; it can be nil.
+//
+// When key is one of several references of a template, Remove removes only
+// that reference. Otherwise it removes the template, its root file system
+// and the blobs that no other template uses, or returns ErrInUse.
 func (s *Store) Remove(key string, inUse func(digest string) bool) error {
 	return s.impl.remove(key, inUse)
 }
 
 // GC removes the templates whose digest no sandbox uses, and blobs that no
-// template uses. It returns the freed bytes.
+// template uses. It returns the freed bytes. A nil inUse means that no
+// sandbox uses a template. GC also removes unfinished root file systems.
 func (s *Store) GC(inUse func(digest string) bool) (int64, error) { return s.impl.gc(inUse) }
 
-// Usage returns the bytes that the store uses.
+// Usage returns the bytes that the store uses: the layout blobs and the
+// root file systems.
 func (s *Store) Usage() int64 { return s.impl.usage() }

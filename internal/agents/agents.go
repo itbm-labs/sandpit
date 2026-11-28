@@ -36,4 +36,9 @@ func Lookup(name string) (Agent, bool) { return lookup(name) }
 
 // WithLabels returns a copy of a with the values from template labels that
 // are set and valid.
+//
+// Each label value is JSON (see package templates). The command, services
+// and rules labels replace the values of a. The env label adds to Env, and
+// a label value wins over a value of a. An invalid label has no effect.
+// The name label does not change a: the caller selects the adapter.
 func (a Agent) WithLabels(labels map[string]string) Agent { return withLabels(a, labels) }
