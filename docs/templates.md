@@ -31,7 +31,7 @@ computer. See [Build an agent template](#build-an-agent-template).
 
 | Template | Contents | Agent | Published |
 | --- | --- | --- | --- |
-| `ghcr.io/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, Node.js LTS, Python 3 with uv, Go, make, jq, ripgrep, curl. The non-root user `agent` with `sudo`. | `shell` | Yes |
+| `ghcr.io/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, make, jq, ripgrep, curl, the C compiler. Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby with Bundler, Java with Maven, Rust. PostgreSQL, MariaDB, Redis, SQLite. Playwright with Chromium. The non-root user `agent` with `sudo`. See [Contents of the base template](#contents-of-the-base-template). | `shell` | Yes |
 | `claude-code` | The base template and Claude Code. | `claude` | No |
 | `codex` | The base template and the OpenAI Codex CLI. | `codex` | No |
 | `gemini` | The base template and Gemini CLI. | `gemini` | No |
@@ -47,6 +47,8 @@ The base template:
   fixes.
 - The image is for `linux/amd64` and `linux/arm64`.
 - The image has a keyless cosign (Sigstore) signature.
+- For `linux/amd64`, the image is 1.47 GB compressed (the download) and
+  5.72 GB unpacked.
 
 The agent templates:
 
@@ -58,6 +60,55 @@ The agent templates:
 - The `kiro` template downloads the Kiro CLI release archive from
   `prod.download.cli.kiro.dev` and checks its SHA-256. The Sandpit project
   does not redistribute Kiro CLI.
+
+### Contents of the base template
+
+The base template has these tools. `templates/base/README.md` gives the
+versions, the build arguments and the environment variables.
+
+| Group | Tools |
+| --- | --- |
+| System | Debian 13 "trixie" (slim), Docker Engine with Buildx and Compose, Git, GitHub CLI, `make`, `jq`, `ripgrep`, `curl`, the OpenSSH client, `build-essential`, `pkg-config` |
+| Languages | Node.js LTS with npm, Python 3 with pip, venv and uv, Go, PHP 8.4 with Composer, Ruby 3.3 with Bundler, OpenJDK 21 with Maven, Rust (stable) with rustup, Cargo, Clippy and rustfmt |
+| Databases | PostgreSQL 17, MariaDB 11.8, Redis 8.0 and SQLite 3, with their clients |
+| Browser | Playwright 1.65 with Chromium (Chrome for Testing), and the system libraries and fonts of Chromium |
+
+The database servers do not start with the sandbox. To use a server, start
+it in the sandbox:
+
+```console
+$ sudo service postgresql start
+$ psql -c 'SELECT version()'
+```
+
+- The service names are `postgresql`, `mariadb` and `redis-server`.
+- PostgreSQL and MariaDB have the database user `agent` with all
+  privileges. It logs in through the Unix socket with no password.
+- The data stays on the sandbox disk until you remove the sandbox.
+
+Playwright keeps its browsers in `/opt/ms-playwright`
+(`PLAYWRIGHT_BROWSERS_PATH`). All users can write to this folder. A project
+that pins another Playwright version can add its own browser with
+`npx playwright install chromium`, with no root. This download needs the
+hosts `cdn.playwright.dev:443` and `storage.googleapis.com:443` in the
+network policy of the sandbox.
+
+### Build the base template
+
+CI builds and publishes the base template. To build it yourself, use
+`docker buildx build` on `templates/base`. The build needs these hosts on
+port 443:
+
+| Use | Hosts |
+| --- | --- |
+| Base images | Docker Hub (`debian:trixie-slim`, `docker/dockerfile:1`), `ghcr.io` and `pkg-containers.githubusercontent.com` (the uv image) |
+| Debian packages | `deb.debian.org`, `download.docker.com`, `cli.github.com` |
+| Languages | `nodejs.org`, `go.dev`, `dl.google.com`, `getcomposer.org`, `static.rust-lang.org` |
+| Playwright | `registry.npmjs.org`, `cdn.playwright.dev`, `storage.googleapis.com` |
+
+The build checks the SHA-256 of each download. Playwright does not check
+its browser downloads, so `templates/base/playwright-browsers.sha256` pins
+the SHA-256 of each browser archive.
 
 ### Verify the base template
 
@@ -138,7 +189,7 @@ template that has a tag stays until you remove it with `sandpit template rm`.
 
    USER root
    RUN apt-get update \
-    && apt-get install -y --no-install-recommends postgresql-client \
+    && apt-get install -y --no-install-recommends libpq-dev \
     && rm -rf /var/lib/apt/lists/*
    USER agent
    ```
@@ -194,7 +245,9 @@ sandbox disk, comes in phase 3.
 - Install tools system-wide, for example in `/usr/local`. At start,
   `sandpit-init` gives the `agent` user the UID of your host user.
 - Do not start services in the image. `sandpit-init` is PID 1. It starts
-  `dockerd` itself when a program uses the Docker socket.
+  `dockerd` itself when a program uses the Docker socket. The agent starts
+  other services, for example a database server, with
+  `sudo service <name> start`.
 - Do not put secrets in the image. Use the [secret store](credentials.md).
 - Set `WORKDIR`. A mountless sandbox starts there.
 

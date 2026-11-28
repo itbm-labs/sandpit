@@ -2,21 +2,33 @@
 #
 # Sandpit base template: ghcr.io/sandpit/base:1
 #
-# Debian stable with the tools that coding agents use: Docker Engine with the
-# Buildx and Compose plugins, Git, GitHub CLI, Node.js LTS, Python 3 with uv,
-# Go, make, jq, ripgrep, curl and CA certificates. The non-root user "agent"
-# has password-less sudo. The agent templates and custom templates start
-# with "FROM ghcr.io/sandpit/base:1".
+# Debian stable with the tools that coding agents use:
+#   - Docker Engine with the Buildx and Compose plugins, Git, GitHub CLI,
+#     make, jq, ripgrep, curl and CA certificates.
+#   - Languages: Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby
+#     with Bundler, Java (OpenJDK) with Maven, and Rust with rustup. The C
+#     compiler and linker (build-essential) are also in the image.
+#   - Databases: PostgreSQL, MariaDB, Redis and SQLite, servers and clients.
+#     The servers do not start with the sandbox. Start one with
+#     "sudo service <name> start".
+#   - Browser: Playwright with Chromium and its system libraries.
+# The non-root user "agent" has password-less sudo. The agent templates and
+# custom templates start with "FROM ghcr.io/sandpit/base:1".
 #
 # At sandbox start, sandpit-init (PID 1 of the guest) gives the "agent" user
 # the UID of the host user, so that file ownership stays correct on the host.
+# That UID is not known at build time, so the shared tool folders of Rust
+# (RUSTUP_HOME, CARGO_HOME) and Playwright (PLAYWRIGHT_BROWSERS_PATH) are
+# writable for all users.
 #
 # CI builds this image again each week, so that it gets the security fixes
-# of Debian, Node.js and Go. The Debian image stays pinned by digest (and
-# Dependabot updates the pin), so the first RUN upgrades the packages that
-# the image already has to the versions of trixie-security and
+# of Debian, Node.js, Go and Rust. The Debian image stays pinned by digest
+# (and Dependabot updates the pin), so the first RUN upgrades the packages
+# that the image already has to the versions of trixie-security and
 # trixie-updates. NODE_MAJOR selects the Node.js LTS line. GO_VERSION empty
-# means the latest stable Go release.
+# means the latest stable Go release. RUST_TOOLCHAIN selects the Rust
+# toolchain. Composer, rustup-init and Playwright are pinned by version, and
+# the build checks the SHA-256 of each download.
 
 FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
@@ -25,12 +37,26 @@ FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af6
 ARG TARGETARCH
 ARG NODE_MAJOR=26
 ARG GO_VERSION=
+ARG RUST_TOOLCHAIN=stable
+# Pinned downloads and their SHA-256 sums. Change each version together with
+# its sums. The SHA-256 sums of the Playwright browser archives are in
+# playwright-browsers.sha256.
+ARG COMPOSER_VERSION=2.11.3
+ARG COMPOSER_SHA256=04f8b003da4e3a2459056591fbfebd02b4dc3e5adeb158616b90cf55a65113ec
+ARG RUSTUP_VERSION=1.29.3
+ARG RUSTUP_SHA256_AMD64=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
+ARG RUSTUP_SHA256_ARM64=9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282
+ARG PLAYWRIGHT_VERSION=1.65.1
 # OpenPGP fingerprints of the apt repository keys.
 ARG DOCKER_KEY_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 ARG GH_KEY_FPR=7F38BBB59D064DBCB3D84D725612B36462313325
 ARG DEBIAN_FRONTEND=noninteractive
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
+# PostgreSQL makes its first cluster with the locale of the build, so the
+# locale must be set before the database packages are installed.
+ENV LANG=C.UTF-8
 
 # Debian packages. apt-get install does not upgrade the packages of the
 # pinned image, so full-upgrade comes first and gets their security fixes.
@@ -66,6 +92,58 @@ RUN install -d -m 0755 /etc/apt/keyrings \
  && rm -rf /var/lib/apt/lists/* \
  && docker --version && docker buildx version && docker compose version && gh --version
 
+# Languages from Debian: PHP with the common extensions, Ruby with Bundler,
+# and the default JDK (headless) with Maven. build-essential and pkg-config
+# give the C compiler and linker. Rust needs them to link programs, and the
+# native modules of Node.js, Ruby and Python need them to build.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential pkg-config \
+      php-cli php-mbstring php-xml php-curl php-zip php-intl php-sqlite3 \
+      php-pgsql php-mysql php-gd php-bcmath \
+      ruby ruby-dev ruby-bundler \
+      default-jdk-headless maven \
+ && rm -rf /var/lib/apt/lists/* \
+ && php --version && ruby --version && bundle --version && java -version && mvn --version \
+ && rm -rf /tmp/hsperfdata_root
+
+# Database servers and clients from Debian: PostgreSQL, MariaDB, Redis and
+# SQLite. policy-rc.d stops the package scripts from starting the servers
+# during the build. The servers do not start with the sandbox; the agent
+# starts one with "sudo service <name> start". The build adds the database
+# user "agent" with all privileges to PostgreSQL and MariaDB. It logs in
+# through the Unix socket with no password (peer and unix_socket
+# authentication). The build changes the databases with the servers in
+# single-user and bootstrap mode, so no server runs during the build. In
+# bootstrap mode, FLUSH PRIVILEGES loads the grant tables for CREATE USER.
+# The bootstrap does not use native AIO, because an emulated build (QEMU)
+# can lack it. The ssl-cert package makes a "snakeoil" key pair at install
+# time, and PostgreSQL uses it for TLS. Each copy of a published image has
+# the same private key, so the build removes the key pair and turns off TLS
+# in PostgreSQL.
+RUN printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d && chmod 0755 /usr/sbin/policy-rc.d \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      postgresql postgresql-client mariadb-server mariadb-client \
+      redis-server redis-tools sqlite3 \
+ && rm -f /usr/sbin/policy-rc.d \
+ && rm -rf /var/lib/apt/lists/* \
+ && read -r pg_version pg_cluster _ < <(pg_lsclusters --no-header) \
+ && printf '%s\n' 'CREATE ROLE agent SUPERUSER LOGIN;' 'CREATE DATABASE agent OWNER agent;' \
+    | runuser -u postgres -- "/usr/lib/postgresql/${pg_version}/bin/postgres" --single \
+        -D "/var/lib/postgresql/${pg_version}/${pg_cluster}" \
+        -c "config_file=/etc/postgresql/${pg_version}/${pg_cluster}/postgresql.conf" \
+        -c exit_on_error=on postgres > /dev/null \
+ && printf '%s\n' 'FLUSH PRIVILEGES;' "CREATE USER 'agent'@'localhost' IDENTIFIED VIA unix_socket;" \
+      "GRANT ALL PRIVILEGES ON *.* TO 'agent'@'localhost' WITH GRANT OPTION;" \
+    | mariadbd --user=mysql --bootstrap --innodb-use-native-aio=0 \
+ && pg_conftool "${pg_version}" "${pg_cluster}" set ssl off \
+ && pg_conftool "${pg_version}" "${pg_cluster}" remove ssl_cert_file \
+ && pg_conftool "${pg_version}" "${pg_cluster}" remove ssl_key_file \
+ && find /etc/ssl/certs -lname ssl-cert-snakeoil.pem -delete \
+ && rm -f /etc/ssl/certs/ssl-cert-snakeoil.pem /etc/ssl/private/ssl-cert-snakeoil.key \
+ && psql --version && mariadb --version && redis-server --version && sqlite3 --version
+
 # Node.js LTS from nodejs.org. The build checks the SHA-256 of the archive.
 RUN set -eux; \
     case "${TARGETARCH}" in \
@@ -85,7 +163,8 @@ RUN set -eux; \
     install -d /usr/local/share/doc/node; \
     mv /usr/local/LICENSE /usr/local/share/doc/node/LICENSE; \
     cd /; rm -rf "$tmp"; \
-    node --version; npm --version
+    node --version; npm --version; \
+    rm -rf /root/.npm /tmp/node-compile-cache
 
 # Go from go.dev. The build checks the SHA-256 of the archive.
 RUN set -eux; \
@@ -107,6 +186,83 @@ RUN set -eux; \
 # uv and uvx, the Python package and project manager.
 COPY --from=uv /uv /uvx /usr/local/bin/
 
+# Composer from getcomposer.org. The build checks the SHA-256 of the file.
+RUN set -eux; \
+    curl -fsSL --proto '=https' -o /tmp/composer.phar \
+      "https://getcomposer.org/download/${COMPOSER_VERSION}/composer.phar"; \
+    echo "${COMPOSER_SHA256}  /tmp/composer.phar" | sha256sum -c -; \
+    install -m 0755 /tmp/composer.phar /usr/local/bin/composer; \
+    rm -f /tmp/composer.phar; \
+    COMPOSER_ALLOW_SUPERUSER=1 composer --version --no-interaction; \
+    rm -rf /root/.config/composer /root/.cache/composer /root/.local/share/composer
+
+# The shared tool folders of Rust and Playwright.
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+
+# Rust from rustup: the toolchain RUST_TOOLCHAIN with the minimal profile,
+# clippy and rustfmt. The build checks the SHA-256 of rustup-init, and
+# rustup checks the SHA-256 of each toolchain component. The agent user can
+# add toolchains and install crates.
+RUN set -eux; \
+    case "${TARGETARCH}" in \
+      amd64) triple=x86_64-unknown-linux-gnu; sha="${RUSTUP_SHA256_AMD64}" ;; \
+      arm64) triple=aarch64-unknown-linux-gnu; sha="${RUSTUP_SHA256_ARM64}" ;; \
+      *) echo "unsupported architecture ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --proto '=https' -o /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/${triple}/rustup-init"; \
+    echo "${sha}  /tmp/rustup-init" | sha256sum -c -; \
+    chmod 0755 /tmp/rustup-init; \
+    /tmp/rustup-init -y --no-modify-path --profile minimal \
+      --default-toolchain "${RUST_TOOLCHAIN}" --component clippy,rustfmt; \
+    rm -f /tmp/rustup-init; \
+    rm -rf "${CARGO_HOME}/registry" "${RUSTUP_HOME}/downloads" "${RUSTUP_HOME}/tmp"; \
+    chmod -R a+w "${RUSTUP_HOME}" "${CARGO_HOME}"; \
+    "${CARGO_HOME}/bin/rustc" --version; \
+    "${CARGO_HOME}/bin/cargo" --version; \
+    "${CARGO_HOME}/bin/cargo" clippy --version; \
+    "${CARGO_HOME}/bin/rustfmt" --version
+
+# Playwright from npm, with Chromium and its system libraries.
+# "playwright install-deps" installs the Debian packages that Chromium
+# needs. Playwright does not check its browser downloads, so the build
+# downloads each archive itself, checks it with the SHA-256 sums in
+# playwright-browsers.sha256, and gives it to "playwright install" from a
+# local web server on 127.0.0.1. The server uses a free port, because the
+# builds of two platforms can run at the same time on one network. A
+# project that pins another Playwright version can add its own browser to
+# PLAYWRIGHT_BROWSERS_PATH without root.
+RUN --mount=type=bind,source=playwright-browsers.sha256,target=/tmp/playwright-browsers.sha256 \
+    set -eux; \
+    npm install --global --no-audit --no-fund "playwright@${PLAYWRIGHT_VERSION}"; \
+    playwright install-deps chromium; \
+    rm -rf /var/lib/apt/lists/*; \
+    mirror="$(mktemp -d)"; \
+    server=; \
+    trap 'kill "${server}" 2> /dev/null || true; rm -rf "${mirror}" "${mirror}.port"' EXIT; \
+    awk -v arch="${TARGETARCH}" '$1 == arch { print $2 "  " $3 }' \
+      /tmp/playwright-browsers.sha256 > "${mirror}/SHA256SUMS"; \
+    test -s "${mirror}/SHA256SUMS"; \
+    while read -r _ path; do \
+      mkdir -p "${mirror}/${path%/*}"; \
+      curl -fsSL --proto '=https' -o "${mirror}/${path}" "https://cdn.playwright.dev/${path}"; \
+    done < "${mirror}/SHA256SUMS"; \
+    (cd "${mirror}" && sha256sum -c SHA256SUMS); \
+    python3 -I -c 'import functools, http.server, sys; \
+      h = functools.partial(http.server.SimpleHTTPRequestHandler, directory=sys.argv[1]); \
+      s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), h); \
+      open(sys.argv[2], "w").write(str(s.server_address[1])); \
+      s.serve_forever()' "${mirror}" "${mirror}.port" > /dev/null 2>&1 & server=$!; \
+    for _ in $(seq 1 100); do if [ -s "${mirror}.port" ]; then break; fi; sleep 0.2; done; \
+    port="$(cat "${mirror}.port")"; \
+    PLAYWRIGHT_DOWNLOAD_HOST="http://127.0.0.1:${port}" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 \
+      playwright install chromium; \
+    chmod a+w "${PLAYWRIGHT_BROWSERS_PATH}" "${PLAYWRIGHT_BROWSERS_PATH}/.links"; \
+    playwright --version; \
+    rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
+
 # The agent user: UID 1000, home /home/agent, password-less sudo, and the
 # docker group. npm installs global packages of the agent in its home.
 RUN set -eux; \
@@ -122,12 +278,20 @@ RUN set -eux; \
     chown agent:agent /home/agent/.npmrc; \
     git config --system init.defaultBranch main
 
-ENV LANG=C.UTF-8 \
-    PATH=/home/agent/.local/bin:/home/agent/.npm-global/bin:/home/agent/go/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# GEM_HOME puts the gems of "gem install" and "bundle install" in the home
+# of the agent, so they need no root. COMPOSER_HOME does the same for
+# "composer global require", and its vendor/bin folder is in the PATH.
+# NODE_PATH lets a Node.js script use the global Playwright package with
+# require("playwright").
+ENV GEM_HOME=/home/agent/.local/share/gem \
+    COMPOSER_HOME=/home/agent/.config/composer \
+    JAVA_HOME=/usr/lib/jvm/default-java \
+    NODE_PATH=/usr/local/lib/node_modules \
+    PATH=/home/agent/.local/bin:/home/agent/.npm-global/bin:/home/agent/go/bin:/home/agent/.local/share/gem/bin:/home/agent/.config/composer/vendor/bin:/usr/local/cargo/bin:/usr/local/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 LABEL io.sandpit.template.version="1" \
       org.opencontainers.image.title="Sandpit base template" \
-      org.opencontainers.image.description="Debian with Docker Engine, Git, GitHub CLI, Node.js, Python with uv and Go for Sandpit sandboxes" \
+      org.opencontainers.image.description="Debian with Docker Engine, Git, GitHub CLI, Node.js, Python, Go, PHP, Ruby, Java, Rust, PostgreSQL, MariaDB, Redis, SQLite and Playwright with Chromium for Sandpit sandboxes" \
       org.opencontainers.image.source="https://github.com/itbm/sandpit" \
       org.opencontainers.image.vendor="The Sandpit Authors"
 
