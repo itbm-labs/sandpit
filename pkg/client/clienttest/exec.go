@@ -214,8 +214,11 @@ func (s *Server) AttachExec(w http.ResponseWriter, r *http.Request, id string) {
 	sigs := make(chan string, 8)
 	resizes := make(chan string, 8)
 	go func() {
-		defer cancel()
+		// Cancel ctx before stdin closes. The command then sees the end of
+		// the client before the end of stdin, and the session stays
+		// running, as in a real daemon.
 		defer stdinW.Close()
+		defer cancel()
 		for {
 			typ, msg, err := conn.Read(ctx)
 			if err != nil {
