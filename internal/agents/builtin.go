@@ -31,9 +31,11 @@ var builtins = []Agent{
 		Template:    "ghcr.io/sandpit/claude-code:1",
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "github"},
-		Rules:       []string{"api.anthropic.com:443", "statsig.anthropic.com:443", "sentry.io:443"},
-		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1"},
-		Phase:       1,
+		Rules:       []string{"api.anthropic.com:443"},
+		// The template turns off the auto-updater and the telemetry, so
+		// that the agent needs only its API host.
+		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+		Phase: 1,
 	},
 	{
 		Name:        "codex",
@@ -41,7 +43,7 @@ var builtins = []Agent{
 		Template:    "ghcr.io/sandpit/codex:1",
 		Command:     []string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
 		Services:    []string{"openai", "github"},
-		Rules:       []string{"api.openai.com:443", "chatgpt.com:443"},
+		Rules:       []string{"api.openai.com:443"},
 		Phase:       1,
 	},
 	{

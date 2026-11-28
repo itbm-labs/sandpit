@@ -43,8 +43,8 @@ func TestBuiltin(t *testing.T) {
 		Template:    "ghcr.io/sandpit/claude-code:1",
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "github"},
-		Rules:       []string{"api.anthropic.com:443", "statsig.anthropic.com:443", "sentry.io:443"},
-		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1"},
+		Rules:       []string{"api.anthropic.com:443"},
+		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
 		Phase:       1,
 	}
 	if !reflect.DeepEqual(claude, wantClaude) {
@@ -52,7 +52,7 @@ func TestBuiltin(t *testing.T) {
 	}
 	codex, _ := Lookup("codex")
 	if codex.Template != "ghcr.io/sandpit/codex:1" || !reflect.DeepEqual(codex.Command, []string{"codex", "--dangerously-bypass-approvals-and-sandbox"}) ||
-		!reflect.DeepEqual(codex.Services, []string{"openai", "github"}) || !reflect.DeepEqual(codex.Rules, []string{"api.openai.com:443", "chatgpt.com:443"}) {
+		!reflect.DeepEqual(codex.Services, []string{"openai", "github"}) || !reflect.DeepEqual(codex.Rules, []string{"api.openai.com:443"}) {
 		t.Errorf("codex = %+v", codex)
 	}
 	gemini, _ := Lookup("gemini")
@@ -116,7 +116,7 @@ func TestWithLabels(t *testing.T) {
 			if !reflect.DeepEqual(a.Rules, []string{"example.com:443", "*.example.org"}) {
 				t.Errorf("rules = %q", a.Rules)
 			}
-			if !reflect.DeepEqual(a.Env, map[string]string{"FOO": "bar", "DISABLE_AUTOUPDATER": "0"}) {
+			if !reflect.DeepEqual(a.Env, map[string]string{"FOO": "bar", "DISABLE_AUTOUPDATER": "0", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}) {
 				t.Errorf("env = %v", a.Env)
 			}
 		}},
