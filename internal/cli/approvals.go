@@ -3,7 +3,9 @@ package cli
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -16,10 +18,18 @@ func (a *app) approvalsCmd() *cobra.Command {
 	var follow bool
 	cmd := &cobra.Command{
 		Use:   "approvals",
-		Short: "List the connections that wait for approval",
-		Long: `Approvals lists the connections that the proxy holds because no rule
-matches and approvals are on. Answer them with "sandpit approve ID" or
-"sandpit deny ID". With --follow, approvals shows new requests as they come.
+		Short: "List the connections and SSH signatures that wait for approval",
+		Long: `Approvals lists the requests that wait for an answer. Answer them with
+"sandpit approve ID" or "sandpit deny ID". With --follow, approvals shows
+new requests as they come.
+
+The KIND column tells the type of each request:
+
+  - network: the proxy holds a connection, because no rule matches and
+    approvals are on. TARGET is the host and the port.
+  - ssh-sign: a sandbox with SSH agent forwarding asks for a signature.
+    TARGET is the key and what the signature is for. The guest supplies
+    the purpose, so do not trust it fully.
 
 With --format json and --follow, each line is one approval object, for the
 list and for the new requests and answers. Its state tells a request
@@ -58,7 +68,7 @@ list and for the new requests and answers. Its state tells a request
 					fmt.Fprintln(a.out, clean(ap.Id))
 				}
 			default:
-				t := newTable(a.out, "ID", "SANDBOX", "HOST", "PORT", "PROCESS", "EXPIRES", "WARNING")
+				t := newTable(a.out, "ID", "KIND", "SANDBOX", "TARGET", "PROCESS", "EXPIRES", "WARNING")
 				for _, ap := range list {
 					t.row(approvalRow(ap)...)
 				}
@@ -95,13 +105,17 @@ list and for the new requests and answers. Its state tells a request
 					// (pending) from an answer.
 					_ = a.printJSONLine(ap)
 				case ev.Type == "approval.requested":
-					fmt.Fprintf(a.out, "Request %s: %s wants %s:%d (expires %s). Answer: sandpit approve %s\n",
-						clean(ap.Id), clean(ap.Sandbox), clean(ap.Host), ap.Port, ap.ExpiresAt.Local().Format("15:04:05"), clean(ap.Id))
+					what := approvalTarget(ap)
+					if isSSHSign(ap) {
+						what = "a signature with " + sshSignTarget(ap.Ssh, true)
+					}
+					fmt.Fprintf(a.out, "Request %s: %s wants %s (expires %s). Answer: sandpit approve %s\n",
+						clean(ap.Id), clean(ap.Sandbox), oneLine(what), ap.ExpiresAt.Local().Format("15:04:05"), clean(ap.Id))
 					if w := str(ap.Warning); w != "" {
 						a.warnf("%s", oneLine(w))
 					}
 				default:
-					fmt.Fprintf(a.out, "Resolved %s: %s:%d is %s.\n", clean(ap.Id), clean(ap.Host), ap.Port, ap.State)
+					fmt.Fprintf(a.out, "Resolved %s: %s is %s.\n", clean(ap.Id), oneLine(approvalTarget(ap)), clean(string(ap.State)))
 				}
 			}
 		},
@@ -123,11 +137,101 @@ func approvalRow(ap api.Approval) []string {
 	if expires > 0 {
 		exp = "in " + expires.String()
 	}
+	return []string{ap.Id, approvalKind(ap), ap.Sandbox, oneLine(approvalTarget(ap)), oneLine(proc), exp, oneLine(str(ap.Warning))}
+}
+
+// Purposes of a signature, as the daemon reports them in ssh.purpose. They
+// are the Purpose values of package sshagent.
+const (
+	purposeSSHAuth = "ssh-auth"
+	purposeSSHSig  = "sshsig"
+)
+
+// approvalKind returns the kind of an approval. An approval with no kind
+// is a network approval.
+func approvalKind(ap api.Approval) string {
+	if ap.Kind == nil || *ap.Kind == "" {
+		return string(api.ApprovalKindNetwork)
+	}
+	return string(*ap.Kind)
+}
+
+func isSSHSign(ap api.Approval) bool {
+	return approvalKind(ap) == string(api.ApprovalKindSSHSign)
+}
+
+// approvalTarget returns what an approval is for, in short. For a network
+// approval, it is "host:port", or the IP address when the host is not
+// known. For a signature, it is the key and the purpose, for example
+// "SSH key me@laptop for login as git".
+func approvalTarget(ap api.Approval) string {
+	if isSSHSign(ap) {
+		return sshSignTarget(ap.Ssh, false)
+	}
 	host := ap.Host
 	if host == "" {
 		host = str(ap.Ip)
 	}
-	return []string{ap.Id, ap.Sandbox, host, strconv.Itoa(ap.Port), oneLine(proc), exp, oneLine(str(ap.Warning))}
+	if ap.Port == 0 {
+		return host
+	}
+	// An IPv6 address gets brackets, so that the port does not read as a
+	// part of the address.
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
+	return net.JoinHostPort(host, strconv.Itoa(ap.Port))
+}
+
+// sshSignTarget returns the key and the purpose of a signature. With full,
+// the text also has the fingerprint of the key and the server host key.
+func sshSignTarget(s *api.SSHSignRequest, full bool) string {
+	return sshSignText(s, full) + " for " + sshPurposeText(s, full)
+}
+
+// sshSignText names the key of a signature: "SSH key COMMENT", or the
+// fingerprint when the key has no comment. With full, the text has both,
+// for example "SSH key me@laptop (SHA256:...)".
+func sshSignText(s *api.SSHSignRequest, full bool) string {
+	if s == nil {
+		return "an unknown SSH key"
+	}
+	comment, fp := str(s.KeyComment), str(s.KeyFingerprint)
+	switch {
+	case comment == "" && fp == "":
+		return "an unknown SSH key"
+	case comment == "":
+		return "SSH key " + fp
+	case full && fp != "":
+		return "SSH key " + comment + " (" + fp + ")"
+	default:
+		return "SSH key " + comment
+	}
+}
+
+// sshPurposeText tells what a signature is for, from the data that the
+// guest sent. For example "login as git", or "signature in namespace git"
+// for a Git commit. With full, a login also has the server host key.
+func sshPurposeText(s *api.SSHSignRequest, full bool) string {
+	if s == nil {
+		return "an unknown purpose"
+	}
+	switch str(s.Purpose) {
+	case purposeSSHAuth:
+		t := "login"
+		if u := str(s.User); u != "" {
+			t += " as " + u
+		}
+		if k := str(s.ServerHostKey); full && k != "" {
+			t += " to the server with host key " + k
+		}
+		return t
+	case purposeSSHSig:
+		if ns := str(s.Namespace); ns != "" {
+			return "signature in namespace " + ns
+		}
+		return "signature"
+	default:
+		return "an unknown purpose"
+	}
 }
 
 func (a *app) answerCmd(decision api.ApprovalAnswerDecision) *cobra.Command {
@@ -135,16 +239,24 @@ func (a *app) answerCmd(decision api.ApprovalAnswerDecision) *cobra.Command {
 	deny := decision == api.ApprovalAnswerDecisionDeny
 	cmd := &cobra.Command{
 		Use:   "approve ID [--scope once|sandbox|always]",
-		Short: "Allow a connection that waits for approval",
-		Long: `The scope "once" allows this connection only. "sandbox" also adds an allow
-rule for the sandbox, and "always" adds a global allow rule.`,
+		Short: "Allow a connection or an SSH signature that waits for approval",
+		Long: `For a connection (kind network), the scope "once" allows this connection
+only. "sandbox" also adds an allow rule for the sandbox, and "always" adds a
+global allow rule.
+
+For an SSH signature (kind ssh-sign), "once" allows this signature only.
+"sandbox" allows all signatures with this key until the sandbox stops. It
+adds no rule. The scope "always" is not valid for a signature.`,
 		Args: exactArgs(1, "one approval ID"),
 	}
 	if deny {
-		cmd.Use, cmd.Short = "deny ID", "Deny a connection that waits for approval"
+		cmd.Use, cmd.Short = "deny ID", "Deny a connection or an SSH signature that waits for approval"
 		cmd.Long = `Deny blocks this connection only, and adds no rule. A later connection to
 the same host asks again. To block a host for longer, add a deny rule with
-sandpit policy deny.`
+sandpit policy deny.
+
+For an SSH signature, deny refuses this signature only. The next signature
+with the key asks again.`
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		sc := api.ApprovalAnswerScope(scope)
@@ -165,11 +277,15 @@ sandpit policy deny.`
 		if w := str(ap.Warning); w != "" {
 			a.warnf("%s", oneLine(w))
 		}
+		what := approvalTarget(*ap)
+		if isSSHSign(*ap) {
+			what = "the signature with " + sshSignText(ap.Ssh, true)
+		}
 		if deny {
-			_, err = fmt.Fprintf(a.out, "Denied %s:%d for %s.\n", clean(ap.Host), ap.Port, clean(ap.Sandbox))
+			_, err = fmt.Fprintf(a.out, "Denied %s for %s.\n", oneLine(what), clean(ap.Sandbox))
 			return err
 		}
-		_, err = fmt.Fprintf(a.out, "Allowed %s:%d for %s (%s).\n", clean(ap.Host), ap.Port, clean(ap.Sandbox), sc)
+		_, err = fmt.Fprintf(a.out, "Allowed %s for %s (%s).\n", oneLine(what), clean(ap.Sandbox), sc)
 		return err
 	}
 	if !deny {

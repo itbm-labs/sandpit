@@ -189,9 +189,17 @@ func apiRule(r policy.Rule) api.PolicyRule {
 	return out
 }
 
+// apiApproval converts an approval to the API model. The kind is network
+// when the approval has none. A signature approval has an empty host and a
+// port of 0, and its key and purpose are in ssh.
 func apiApproval(p approvals.Pending) api.Approval {
+	kind := api.ApprovalKind(p.Kind)
+	if kind == "" {
+		kind = api.ApprovalKindNetwork
+	}
 	out := api.Approval{
 		Id:        p.ID,
+		Kind:      &kind,
 		Sandbox:   p.Sandbox,
 		Host:      p.Host,
 		Ip:        ptrIf(p.IP),
@@ -207,6 +215,17 @@ func apiApproval(p approvals.Pending) api.Approval {
 	}
 	if pi := p.Process; pi != nil {
 		out.Process = &api.ProcessInfo{Pid: ptrIf(pi.PID), Command: ptrIf(pi.Command), User: ptrIf(pi.User)}
+	}
+	if sg := p.SSH; sg != nil {
+		out.Ssh = &api.SSHSignRequest{
+			KeyFingerprint: ptrIf(sg.KeyFingerprint),
+			KeyType:        ptrIf(sg.KeyType),
+			KeyComment:     ptrIf(sg.KeyComment),
+			Purpose:        ptrIf(sg.Purpose),
+			User:           ptrIf(sg.User),
+			Namespace:      ptrIf(sg.Namespace),
+			ServerHostKey:  ptrIf(sg.ServerHostKey),
+		}
 	}
 	return out
 }

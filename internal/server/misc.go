@@ -59,6 +59,11 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 	if a.Decision == policy.Deny && a.Scope != approvals.ScopeOnce {
 		// A deny adds no rule, so a lasting scope would promise a block
 		// that does not exist.
+		if s.approvalKind(id) == approvals.KindSSHSign {
+			s.writeError(w, r, invalid("a deny answers this signature only, so its scope must be once, not %q", a.Scope).
+				withHint("The next signature with this key asks again."))
+			return
+		}
 		s.writeError(w, r, invalid("a deny answers this connection only, so its scope must be once, not %q", a.Scope).
 			withHint("To block the host for longer, add a rule: sandpit policy deny network HOST"))
 		return
@@ -72,10 +77,22 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 			s.writeError(w, r, notFound("approval %s not found; it can be answered or expired", id))
 			return
 		}
-		if list[i].Port == 0 {
-			s.writeError(w, r, invalid("this approval has no port, so a rule would allow all ports").
-				withHint(`Answer with the scope "once".`))
-			return
+		switch list[i].Kind {
+		case approvals.KindSSHSign:
+			// A signature answer adds no rule. "sandbox" keeps a grant for
+			// the key until the sandbox stops, and nothing lasts longer.
+			if a.Scope == approvals.ScopeAlways {
+				s.writeError(w, r, invalid("an ssh-sign approval takes the scope once or sandbox, not always").
+					withHint(`To allow this key until the sandbox stops, answer with the scope "sandbox".`))
+				return
+			}
+		default:
+			// The port check applies to network approvals only.
+			if list[i].Port == 0 {
+				s.writeError(w, r, invalid("this approval has no port, so a rule would allow all ports").
+					withHint(`Answer with the scope "once".`))
+				return
+			}
 		}
 	}
 	p, err := s.opts.Approvals.Answer(id, a)
@@ -83,8 +100,19 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 		s.writeError(w, r, err)
 		return
 	}
-	s.log.Info("approval answered", "id", id, "decision", string(a.Decision), "scope", a.Scope)
+	s.log.Info("approval answered", "id", id, "kind", p.Kind, "decision", string(a.Decision), "scope", a.Scope)
 	writeJSON(w, http.StatusOK, apiApproval(p))
+}
+
+// approvalKind returns the kind of the approval that waits with this ID,
+// or "" when no approval with this ID waits.
+func (s *server) approvalKind(id string) string {
+	for _, p := range s.opts.Approvals.List() {
+		if p.ID == id {
+			return p.Kind
+		}
+	}
+	return ""
 }
 
 // Templates.

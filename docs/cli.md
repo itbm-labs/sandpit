@@ -307,15 +307,23 @@ $ echo data | sandpit exec -i claude-my-app -- wc -c
 
 ### sandpit approvals
 
-List the connections that wait for approval.
+List the connections and SSH signatures that wait for approval.
 
 ```text
 sandpit approvals [flags]
 ```
 
-Approvals lists the connections that the proxy holds because no rule
-matches and approvals are on. Answer them with "sandpit approve ID" or
-"sandpit deny ID". With --follow, approvals shows new requests as they come.
+Approvals lists the requests that wait for an answer. Answer them with
+"sandpit approve ID" or "sandpit deny ID". With --follow, approvals shows
+new requests as they come.
+
+The KIND column tells the type of each request:
+
+  - network: the proxy holds a connection, because no rule matches and
+    approvals are on. TARGET is the host and the port.
+  - ssh-sign: a sandbox with SSH agent forwarding asks for a signature.
+    TARGET is the key and what the signature is for. The guest supplies
+    the purpose, so do not trust it fully.
 
 With --format json and --follow, each line is one approval object, for the
 list and for the new requests and answers. Its state tells a request
@@ -329,14 +337,19 @@ Options:
 
 ### sandpit approve
 
-Allow a connection that waits for approval.
+Allow a connection or an SSH signature that waits for approval.
 
 ```text
 sandpit approve ID [--scope once|sandbox|always] [flags]
 ```
 
-The scope "once" allows this connection only. "sandbox" also adds an allow
-rule for the sandbox, and "always" adds a global allow rule.
+For a connection (kind network), the scope "once" allows this connection
+only. "sandbox" also adds an allow rule for the sandbox, and "always" adds a
+global allow rule.
+
+For an SSH signature (kind ssh-sign), "once" allows this signature only.
+"sandbox" allows all signatures with this key until the sandbox stops. It
+adds no rule. The scope "always" is not valid for a signature.
 
 Options:
 
@@ -346,7 +359,7 @@ Options:
 
 ### sandpit deny
 
-Deny a connection that waits for approval.
+Deny a connection or an SSH signature that waits for approval.
 
 ```text
 sandpit deny ID
@@ -355,6 +368,9 @@ sandpit deny ID
 Deny blocks this connection only, and adds no rule. A later connection to
 the same host asks again. To block a host for longer, add a deny rule with
 sandpit policy deny.
+
+For an SSH signature, deny refuses this signature only. The next signature
+with the key asks again.
 
 ### sandpit policy
 
