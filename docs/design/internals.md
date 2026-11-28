@@ -15,6 +15,14 @@ A command or an API call for a feature of a later phase gives a clear error:
 API code `not_implemented` (HTTP 501), CLI exit code 125, and the message
 "<feature> comes in phase N of the Sandpit roadmap."
 
+Phase 1 publishes the `.deb` and `.rpm` packages and the tarballs only as
+assets of a GitHub release (`.goreleaser.yaml`). The release signs
+`checksums.txt` with a keyless cosign (Sigstore) signature; the packages
+themselves have no package signature. The apt and dnf repositories of the
+design, with signed repository metadata and a repository key, and updates
+through the system package manager, come in a later phase. They need a
+host for the repositories and a signing key in the CI secrets.
+
 ## Processes
 
 | Process | Binary | Runs as | Job |
@@ -58,6 +66,26 @@ daemon stops. A new daemon finds them again.
 The sandbox ID is 12 lower-case hex digits from crypto/rand. Unix socket
 paths must stay shorter than 108 bytes; this is why the runtime folder of a
 sandbox is `<runtime>/sb/<id>`.
+
+One daemon owns these folders. At start, `daemon.acquireInstance` takes a
+`flock` on `<runtime>/sandpitd.pid` (it opens the path again when a stopping
+daemon removed the file between the open and the lock) and on
+`sandpitd.lock` in the config, data and state folders. A runtime folder of
+another `XDG_RUNTIME_DIR` does not hide a second daemon: the lock of the data
+folder stops it. `paths.CheckRuntimeDir` refuses a runtime folder that is a
+symbolic link, belongs to another user or that others can write to; the
+daemon (`Ensure`) and the SDK (for the local daemon) call it. The SDK also
+reads `SO_PEERCRED` of the socket and refuses a server of another user
+(root passes).
+
+The helper can write to `<runtime>/sb/<id>`, so the daemon and the helper do
+not trust its entries. They work in an `os.Root` of that folder
+(`vmmconf.MakeDir`, `ClearDir`, `CreateLog`), so they never follow a symbolic
+link out of it, and they replace an entry that is not a real folder. The
+daemon makes `vmm.log` again with `O_EXCL` at each start. It opens
+`helper.pid`, `guest.pid` and `vmm.log` with `O_NOFOLLOW|O_NONBLOCK`, and
+reads only a regular file. The helper reads the runsc state in the same
+way.
 
 ## Names and scopes
 
@@ -109,13 +137,36 @@ sandbox is `<runtime>/sb/<id>`.
 5. The helper:
    1. Brings up `lo`, makes the TAP device `eth0` (`IFF_TAP|IFF_NO_PI`), sets
       `192.168.127.2/30` and the default route through `192.168.127.1`.
-   2. Mounts overlayfs at `rootfs/`: lower is the template rootfs, upper and
-      work are the sandbox disk. Rootless adds the `userxattr` option.
+   2. Mounts overlayfs at `rootfs/` with `nodev` and `nosuid`: lower is the
+      template rootfs, upper and work are the sandbox disk. Rootless adds the
+      `userxattr` option. The guest does not need devices or setuid bits
+      there: gVisor implements its devices itself, refuses device nodes on
+      this mount, and ignores setuid bits (runsc runs with no
+      `--allow-suid`).
    3. Writes `bundle/config.json` (see "OCI spec") with the network namespace
       path `/proc/<helper pid>/ns/net`. runsc makes a new network namespace if
       the spec has none, so the path is necessary.
-   4. Starts `runsc run`, listens on `helper.sock`, applies Landlock and
-      seccomp to itself, and runs the network stack on the TAP device.
+   4. Starts `runsc run`, listens on `helper.sock`, jails itself
+      (`applyJail`), and runs the network stack on the TAP device. The jail,
+      on all threads:
+      - Landlock: read and write, and make folders and regular files, in the
+        runtime folder of the sandbox only. No devices, FIFOs, sockets or
+        links, and no execution. With no Landlock (Linux before 5.13), a
+        rootless helper goes on with seccomp only, and `Check` adds
+        `helper-jail` to the limited features; a helper of a root daemon
+        does not start.
+      - Capabilities (root): all are dropped from the bounding, ambient,
+        effective, permitted and inheritable sets, except `CAP_KILL`, which
+        stops the runsc processes (they run as `nobody`).
+      - seccomp: the filter first denies each system call of another
+        architecture (for example i386 `int 0x80` on amd64) with `EPERM`.
+        Then it denies the calls that the helper does not need: `execve`,
+        `ptrace`, mounts, namespaces, new processes (`clone` without
+        `CLONE_THREAD`, `fork`), `mknod`, links, new sockets and
+        connections (`socket`, `socketpair`, `connect`, `bind`, `listen`),
+        System V and POSIX message IPC, and signals or scheduling changes
+        for other processes (`kill` to another PID). The helper signals the
+        runsc processes through pidfds that it opened before the jail.
    5. Exits when runsc exits, and removes the runsc state.
 
 ## OCI spec
@@ -140,19 +191,31 @@ sandbox is `<runtime>/sb/<id>`.
 - Resources: `linux.resources` has the memory limit, the CPU quota
   (`cpus * 100000` over a period of 100000) and a PID limit of 4096
   (`vmmconf.PidsLimit`). With root, runsc applies them in the cgroup
-  `/sandpit/<id>`. With `--ignore-cgroups`, runsc does not apply them.
+  `/sandpit/<id>`. runsc does not remove that cgroup when it is killed, and
+  does not take over a cgroup that exists when it starts, so the driver
+  removes the empty cgroups `/sandpit/<id>` (with `rmdir` only) before a
+  start, after a stop and at removal. With `--ignore-cgroups`, runsc does
+  not apply them.
   Rootless, the driver asks the systemd user manager for a transient scope
   `sandpit-<id>-<helper pid>.scope` (busctl `StartTransientUnit` with
   `PIDs`, `MemoryMax`, `CPUQuotaPerSecUSec`, `TasksMax` and
   `CollectMode=inactive-or-failed`). It does this after `launch` writes the
   user namespace maps and before the sync byte, so the helper, runsc and all
   guest processes start in the scope. Then it reads `memory.max`, `cpu.max`
-  and `pids.max` of the scope to check the limits. A failure is logged, and
-  the sandbox starts with no limits. When the host cannot apply the limits,
+  and `pids.max` of the scope to check the limits. A failure is logged, the
+  sandbox starts with no limits, and the manager adds `resource-limits` to
+  the limited features of that sandbox (from `backend.Status.LimitsApplied`
+  after the start). `Check` also asks the user manager for a D-Bus `Ping`
+  of `org.freedesktop.systemd1`. When the host cannot apply the limits,
   `Check` adds `resource-limits` to the limited features, and `sandpit
   doctor` shows a `resource limits` warning. The disk limit is checked by
-  the manager every 30 seconds; at the limit it sends a `disk-limit` alert,
-  and a start above the limit fails.
+  the manager (`diskLoop`) every 30 seconds, and more often near the limit:
+  at most half the time that the disk needs to reach the limit at its last
+  growth rate, at most 7.5 seconds in the last tenth of the limit, and at
+  least 2 seconds. Above the limit it sends a `disk-limit` alert and stops
+  the sandbox with a stop timeout of 1 second, and a start above the limit
+  fails (`checkDisk`). The overlay upper folder has no size of its own, so
+  the guest can go above the limit by what it writes before the stop.
 
 ## Network addresses
 
@@ -183,6 +246,29 @@ replace a value that the Config already has.
   `helperproto.Client` session and runs `gateway.Serve` in a goroutine. When
   the session ends and the sandbox still runs, the manager connects again
   with a backoff of 0.2 s to 5 s.
+- The `Hello` and the `HelloAck` name the features of each side. A session
+  uses a feature only when both sides name it, so that a daemon and a
+  helper of other versions still work together.
+- With the feature `half-close`, a yamux close of a stream is a half-close
+  with no time limit (no `StreamCloseTimeout`): the side that closed can
+  still read. The gateway closes a stream when its handler ends, and then
+  reads and drops the data of the stream until the helper ends it. The
+  helper ends a guest connection after the daemon closed its side when the
+  guest closes it, when one write to the daemon waits for 1 minute, or when
+  the guest sends nothing for 5 minutes. For each session, the gateway keeps
+  at most 1024 streams that it handles and 1024 streams that it closed and
+  that the helper has not ended. With no free place, it accepts no stream
+  until one ends, and yamux resets the new streams over its accept backlog
+  (1024). With a peer that has no such feature, yamux resets a stream 5
+  minutes after its first close.
+- Buffers of the daemon for one guest stream: the yamux receive window (at
+  most 1 MiB), and for requests through an upstream HTTP/2 connection, a
+  receive window of 1 MiB for each stream and 2 MiB for each connection
+  (`http.HTTP2Config`; the defaults are 4 MiB and 1 GiB). A response, or a
+  spliced connection that the guest half-closed, ends when one write to the
+  guest waits for 5 minutes, and the gateway then cancels the upstream
+  request. So a guest that takes no data cannot make the daemon keep more,
+  or keep it longer.
 - The manager keeps one `guestproto.Client` for each running sandbox, and
   makes a new one when the old one is done.
 
@@ -195,6 +281,10 @@ replace a value that the Config already has.
   It keeps running when no client is attached. Output goes to a 256 KiB ring
   buffer, and a new attach gets the buffer first.
 - An exec with `detach: false` starts at its first attach.
+- The attach bridge of the daemon writes to the WebSocket with no time
+  limit: a slow client slows the guest stream down (flow control), and the
+  guest agent drops a client after 2 minutes with no progress or 8 MiB of
+  queued output.
 
 ## Errors
 
@@ -208,7 +298,12 @@ not found, otherwise the exit code of the agent or the command.
 
 The daemon log is JSON lines (`log/slog`). No log, event or audit record has a
 header value, a secret value or a request body. The proxy logs only the
-header names that it changed.
+header names that it changed. The guest chooses the host, the method and the
+path of a request, so the gateway replaces each placeholder and real value of
+the sandbox in them with `[redacted]` before it writes a record
+(`credentials.Values.Redact`). For each proxied request, the gateway reads
+the secrets once (`Injector.Load`): the request, the scrub of its response
+and its record use the same values.
 
 ## Tests
 

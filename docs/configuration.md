@@ -11,7 +11,8 @@ The settings are in `~/.config/sandpit/settings.yaml`.
 - If the file does not exist, the daemon uses the defaults.
 - A key that the file does not set keeps its default value.
 - If the file has an error, the daemon log shows the error. On a reload,
-  the daemon keeps the old settings.
+  the daemon keeps the old settings. A `network.upstream_proxy` that is not
+  an `http://` or `https://` URL is an error.
 
 After you change the file, tell the daemon to read it again:
 
@@ -75,8 +76,8 @@ agents:
 | `resources.disk` | `64GiB` | The disk limit of a new sandbox. |
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). |
 | `approvals.timeout` | `30s` | The time to wait for an answer. With no answer, the decision is deny. |
-| `docker` | `true` | Turn on Docker Engine in new sandboxes. On the gVisor backend, this feature is limited. |
-| `runsc.path` | empty | The `runsc` binary. Empty means `runsc` in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. The `gvisor-bin` folder must be next to `runsc`. |
+| `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. |
+| `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
 | `hooks.create` | empty | Executables that run when a sandbox is made. |
@@ -84,7 +85,7 @@ agents:
 | `hooks.stop` | empty | Executables that run when a sandbox stops. |
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` or `url`, and an optional `timeout` (default 2 seconds). See [Decision hooks](network-policy.md#decision-hooks). |
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. |
-| `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
+| `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
 | `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
 
 ### Sizes and durations
@@ -137,6 +138,11 @@ variables, for example `HTTPS_PROXY`, add a drop-in file:
    $ systemctl --user restart sandpitd
    ```
 
+The proxy in `HTTPS_PROXY` and `HTTP_PROXY` must be an `http://` or
+`https://` proxy, as for `network.upstream_proxy`. When the settings have no
+`network.upstream_proxy`, the daemon does not start with a SOCKS proxy in
+these variables.
+
 ## Files and folders
 
 Sandpit follows the XDG base directory specification.
@@ -146,10 +152,23 @@ Sandpit follows the XDG base directory specification.
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `hooks/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log` |
-| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd.pid`, `sb/` |
+| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd.pid`, `sb/` |
 
-The daemon makes the folders with mode 0700. It does not start if another
-user owns the runtime folder.
+The daemon makes the folders with mode 0700. It does not start if the
+runtime folder is a symbolic link, belongs to another user, or other users
+can write to it. For the local daemon, the CLI and the SDK refuse such a
+runtime folder too. They also check the peer credentials of the socket, and
+they send nothing to a process of another user.
+
+`/tmp` is open to all users, so on a host with other users, another user can
+make `/tmp/sandpit-<uid>` before you. Sandpit then refuses the folder and
+tells you so. Set `XDG_RUNTIME_DIR`, or `SANDPIT_RUNTIME_DIR`, to a folder
+that only you can write to.
+
+Run one daemon for each user. The daemon holds a lock in the config, data
+and state folders. A second daemon with the same folders, for example a
+daemon that a shell with another `XDG_RUNTIME_DIR` starts, does not start.
+Its error names the socket of the running daemon.
 
 ### Files
 
@@ -167,6 +186,7 @@ user owns the runtime folder.
 | `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |
+| `<config>/sandpitd.lock`, `<data>/sandpitd.lock`, `<state>/sandpitd.lock` | The locks of the running daemon, with its process ID and its socket. They stay, empty, after the daemon stops. |
 | `<runtime>/sb/<id>/` | The sockets, the logs and the runtime files of each running sandbox. |
 
 ### Change the folders
@@ -192,7 +212,7 @@ Keep the runtime folder path short. Unix socket paths must be shorter than
 
 | Variable | Use |
 | --- | --- |
-| `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. Remote daemons (`ssh://` and `tcp://`) come in phase 4. |
+| `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. `sandpit daemon start` and `stop` manage only the local daemon, so they refuse another socket: set `SANDPIT_RUNTIME_DIR` instead. Remote daemons (`ssh://` and `tcp://`) come in phase 4. |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. The default is `runsc` in `PATH`. A path that is not an executable file counts as no `runsc` (see `SANDPIT_E2E_REQUIRE`). For contributors only. |
 | `SANDPIT_E2E_REQUIRE` | When the value is `1`, the end-to-end tests fail if they find no `runsc`. Else they skip. For contributors only. |
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file that the end-to-end tests write to `network.upstream_ca_file`, for a TLS proxy on the test host. For contributors only. |

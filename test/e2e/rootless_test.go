@@ -230,23 +230,40 @@ func TestGuestRootFilesOnHost(t *testing.T) {
 // TestDiskLimitCountsHiddenFolders checks that the disk limit counts the
 // files in folders that the daemon cannot read: a folder of the agent with
 // mode 0, and a folder of guest root with mode 0700. A rootless daemon
-// cannot read these folders itself. A start of a sandbox whose disk uses
-// more than its limit fails, and sandpit rm removes the disk.
+// cannot read these folders itself. The daemon stops a running sandbox
+// whose disk uses more than its limit, a start of it fails, and sandpit rm
+// removes the disk.
 func TestDiskLimitCountsHiddenFolders(t *testing.T) {
 	d := Shared(t)
 	sb := d.CreateShell(t, "", "--disk", "64MiB")
 	// Each folder holds 40 MiB, so the limit sees the disk as too large
 	// only when it counts both folders.
-	const size = 40 << 20
+	const (
+		size  = 40 << 20
+		limit = 64 << 20
+	)
 	d.Sh(t, sb.Name, fmt.Sprintf("mkdir hidden && head -c %d /dev/urandom > hidden/data && chmod 0 hidden", size))
 	r := d.Run(t, "exec", "--user", "root", sb.Name, "--", "sh", "-c",
 		fmt.Sprintf("mkdir -m 0700 /root/hidden && head -c %d /dev/urandom > /root/hidden/data", size))
 	if r.Code != 0 {
-		t.Fatalf("write a file as guest root: %s", r)
+		// The daemon can stop the sandbox at its limit during the write.
+		if got := d.Inspect(t, sb.Name); got.Error == nil || !strings.Contains(*got.Error, "more than its limit") {
+			t.Fatalf("write a file as guest root: %s", r)
+		}
 	}
 
-	d.MustRun(t, "stop", "-t", "1", sb.Name)
-	d.WaitState(t, sb.Name, api.SandboxStateStopped, stateTimeout)
+	// The disk check of the daemon stops the sandbox. It checks every 30
+	// seconds.
+	Poll(t, 2*time.Minute, "the daemon stops the sandbox above its disk limit", func() error {
+		got, err := d.get(sb.Name)
+		if err != nil {
+			return err
+		}
+		if got.State != api.SandboxStateStopped || got.Error == nil || !strings.Contains(*got.Error, "more than its limit of 67108864 bytes") {
+			return fmt.Errorf("state %s, error %v", got.State, got.Error)
+		}
+		return nil
+	})
 	r = d.Run(t, "start", sb.Name)
 	if r.Code != 125 || !strings.Contains(r.Stderr, "more than its limit of 67108864 bytes") {
 		t.Errorf("a start above the disk limit: %s", r)
@@ -255,8 +272,8 @@ func TestDiskLimitCountsHiddenFolders(t *testing.T) {
 	if got.State != api.SandboxStateStopped {
 		t.Errorf("the state after the refused start is %s, want stopped", got.State)
 	}
-	if got.DiskUsageBytes == nil || *got.DiskUsageBytes < 2*size {
-		t.Errorf("the disk usage is %v bytes, want at least %d", got.DiskUsageBytes, 2*size)
+	if got.DiskUsageBytes == nil || *got.DiskUsageBytes <= limit {
+		t.Errorf("the disk usage is %v bytes, want more than %d", got.DiskUsageBytes, limit)
 	}
 
 	// rm removes the disk, also the folders that the host user cannot read.

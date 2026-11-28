@@ -138,6 +138,17 @@ func TestExecEnvWorkdirUser(t *testing.T) {
 	if out := d.Sh(t, sb.Name, "pwd"); out != ws+"\n" {
 		t.Errorf("default workdir %q, want %q", out, ws)
 	}
+	// A relative command starts in the working folder, as ./gradlew does.
+	d.Sh(t, sb.Name, `mkdir -p bin && printf '#!/bin/sh\necho "rel:$1"\n' > bin/tool && chmod 0755 bin/tool && cp bin/tool run.sh`)
+	if r := d.Run(t, "exec", sb.Name, "--", "./run.sh", "x"); r.Code != 0 || r.Stdout != "rel:x\n" {
+		t.Errorf("exec ./run.sh in the workspace: %s", r)
+	}
+	if r := d.Run(t, "exec", "-w", ws, sb.Name, "--", "bin/tool", "y"); r.Code != 0 || r.Stdout != "rel:y\n" {
+		t.Errorf("exec bin/tool: %s", r)
+	}
+	if r := d.Run(t, "exec", "-w", "/tmp", sb.Name, "--", "./run.sh"); r.Code != 127 {
+		t.Errorf("exec ./run.sh in a folder without it: %s", r)
+	}
 	if r := d.Run(t, "exec", "-w", "/tmp", sb.Name, "--", "pwd"); r.Code != 0 || r.Stdout != "/tmp\n" {
 		t.Errorf("exec -w /tmp: %s", r)
 	}
@@ -276,6 +287,45 @@ func TestExecSignal(t *testing.T) {
 		close(lines)
 	}()
 	expectLine(t, lines, "ready", &stderr)
+	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	expectLine(t, lines, "got-int", &stderr)
+	err = cmd.Wait()
+	if code := cmd.ProcessState.ExitCode(); code != 5 {
+		t.Errorf("exit code %d after SIGINT, want 5 (%v); stderr: %s", code, err, stderr.String())
+	}
+}
+
+// TestExecSignalAfterUnreadInput checks that a signal reaches a command
+// that does not read its input, after more input than a pipe holds.
+func TestExecSignalAfterUnreadInput(t *testing.T) {
+	d := Shared(t)
+	sb := d.CreateShell(t, NewWorkspace(t))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	cmd := d.Command(ctx, "exec", "-i", sb.Name, "--", "sh", "-c",
+		`trap 'echo got-int; exit 5' INT; echo ready; while :; do sleep 0.1; done`)
+	cmd.Stdin = bytes.NewReader(make([]byte, 512<<10))
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	lines := make(chan string, 16)
+	go func() {
+		sc := bufio.NewScanner(out)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+		close(lines)
+	}()
+	expectLine(t, lines, "ready", &stderr)
+	time.Sleep(time.Second) // the input reaches the guest
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}

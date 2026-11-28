@@ -4,6 +4,8 @@ package e2e
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -120,6 +122,38 @@ func TestStopStartKeepsDisk(t *testing.T) {
 	d.MustRun(t, "start", sb.Name)
 	if out := d.Sh(t, sb.Name, "cat /opt/e2e/f"); out != "root\n" {
 		t.Errorf("after a second stop and start: %q", out)
+	}
+}
+
+// TestStopTermsAllProcesses checks that a stop gives SIGTERM and the stop
+// timeout to each process of the guest, not only to the exec leaders: here
+// a background process of an exec that exited, as with "server &".
+func TestStopTermsAllProcesses(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	sb := d.CreateShell(t, ws)
+	slow := filepath.Join(ws, "slow.sh")
+	writeFile(t, slow, "#!/bin/sh\ntrap 'sleep 1; echo done > \"$1\"; exit 0' TERM\ntouch \"$1.up\"\nwhile :; do sleep 0.1; done\n")
+	if err := os.Chmod(slow, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bg := filepath.Join(ws, "bg")
+	d.MustRun(t, "exec", sb.Name, "--", "sh", "-c", `"$0" "$1" >/dev/null 2>&1 &`, slow, bg)
+	deadline := time.Now().Add(time.Minute)
+	for {
+		if _, err := os.Stat(bg + ".up"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the background process did not start")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	// The interactive shell of the agent session ignores SIGTERM, so the
+	// stop takes the whole timeout.
+	d.MustRun(t, "stop", "-t", "5", sb.Name)
+	if got, err := os.ReadFile(bg); err != nil || string(got) != "done\n" {
+		t.Errorf("the background process did not stop after SIGTERM: %q, %v", got, err)
 	}
 }
 

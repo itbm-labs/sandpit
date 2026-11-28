@@ -12,6 +12,10 @@ API to control sandboxes.
   `/run/user/1000/sandpit/sandpitd.sock`.
 - The socket has mode 0600. The daemon also checks the peer credentials of
   each connection. It accepts only processes of the same user, and root.
+- The Go SDK and the CLI check the peer credentials of the socket too. They
+  send nothing to a process of another user, for example one that made
+  `/tmp/sandpit-<uid>` first. A client in another language should do the
+  same check (`SO_PEERCRED` on Linux).
 - The daemon ignores the host name in the URL. The examples use
   `http://sandpitd`.
 - All paths start with `/v1`. A breaking change needs `/v2`.
@@ -168,6 +172,13 @@ binary message is one frame. The first byte is the frame type:
 
 For a TTY session, all output is stdout.
 
+A client that reads slowly, for example a pager, slows the command output
+down: the daemon waits for the client, with no time limit. The guest drops
+a client that reads nothing for 2 minutes, or that is more than 8 MiB of
+output behind. Then the daemon closes the WebSocket with no exit frame.
+`GET /v1/execs/{id}` then gives the exit code, but the client did not get
+all the output.
+
 ## Files
 
 `GET /v1/sandboxes/{id}/files?path=` returns a tar stream of a path in a
@@ -183,6 +194,10 @@ $ tar -c -C ./data . | curl --unix-socket "$SOCK" -X PUT \
 A tar stream from a sandbox is untrusted data. A client must refuse paths
 that go out of the target folder, and links that point out of it.
 `sandpit cp` does these checks for you.
+
+For a `PUT`, the guest refuses entries that go out of the target folder and
+never writes through a symbolic link. It keeps symbolic links as they are,
+also links that point out of the target folder, as tar does.
 
 ## Policy
 
@@ -260,7 +275,9 @@ $ unset KEY
 | List the connections that wait | `GET /v1/approvals` |
 | Answer an approval | `POST /v1/approvals/{id}` with `{"decision": "allow", "scope": "once"}` |
 
-`scope` is `once` (the default), `sandbox` or `always`.
+`scope` is `once` (the default), `sandbox` or `always`. `sandbox` and
+`always` also add an allow rule. A deny blocks the connection only and adds
+no rule, so its scope must be `once`.
 
 ## Templates and system
 
@@ -308,6 +325,9 @@ The alert kinds are `credential-misuse`, `git-hook-restored`, `git-config`,
 - To continue after a lost connection, send the `Last-Event-ID` header with
   the last `id` that you received. The daemon sends the events that you
   missed from its history.
+- The `id` values go up, also across daemon restarts. After a restart, an
+  `id` of the old daemon replays the whole history of the new daemon, which
+  starts when that daemon started.
 - The daemon sends a comment line every 15 seconds to keep the connection
   open.
 - A client that reads too slowly loses events. Use `Last-Event-ID` to get
@@ -357,6 +377,16 @@ func main() {
 	}
 }
 ```
+
+`Client.Attach` reads `AttachOptions.Stdin` in its own goroutine until the
+reader returns EOF or an error. That goroutine can still wait in a read
+after the attach ends, and it drops the bytes of that read. To use one
+reader such as `os.Stdin` for several attaches, leave `Stdin` nil and copy
+from the reader to `Session.Write` yourself.
+
+`client.WithIdempotencyKey` sets the `Idempotency-Key` of each `POST` that
+uses the context, or a context made from it. Make a new context with a new
+key for each operation.
 
 An API error is a `*client.Error` with the HTTP status, the code, the
 message and the hint. A `ssh://` or `tcp://` host gives

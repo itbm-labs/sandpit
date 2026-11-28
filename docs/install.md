@@ -8,6 +8,7 @@ backend, and start the daemon. Phase 1 supports only Linux hosts.
 | Item | Requirement |
 | --- | --- |
 | Operating system | Linux on x86-64 (amd64) or Arm64 (aarch64). |
+| Landlock | Recommended: Linux 5.13 or later with `landlock` in the list of security modules. Without it, `sandpit doctor` shows `helper-jail` as a limited feature. |
 | Virtualisation | Not necessary. Phase 1 uses gVisor with the systrap platform, which needs no KVM. |
 | gVisor | `runsc`. The `.deb` and `.rpm` packages contain it. |
 | User namespaces | The `newuidmap` and `newgidmap` helpers: package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora and RHEL. |
@@ -23,6 +24,12 @@ Sandpit needs an AppArmor profile there. The packages install it. See
 [AppArmor on Ubuntu](#apparmor-on-ubuntu).
 
 ## Install from a package
+
+Phase 1 has no apt or dnf repository. The packages are files on the
+GitHub releases page, and you install each new version yourself. The
+packages have no package signature: verify the signed `checksums.txt`
+before you install a package. The signed apt and dnf repositories come in
+a later phase.
 
 1. Go to the [releases page](https://github.com/itbm/sandpit/releases).
 2. Download the package for your system and the files `checksums.txt` and
@@ -142,6 +149,11 @@ The daemon looks for `runsc` in this sequence:
 3. `/usr/lib/sandpit/runsc`.
 4. `/usr/local/bin/runsc`.
 
+The `gvisor-bin` folder of the gVisor release must be next to `runsc`. The
+daemon skips a `runsc` with no `gvisor-bin` folder, for example an older
+gVisor package of the distribution in `/usr/bin`, and takes the next one.
+`sandpit doctor` shows the `runsc` that the daemon uses.
+
 The script `scripts/fetch-runsc.sh` downloads the gVisor release that
 Sandpit is tested with. It checks the SHA-512 of the download.
 
@@ -164,7 +176,10 @@ Sandpit is tested with. It checks the SHA-512 of the download.
 
 The gVisor backend runs with no root. The daemon makes a user namespace for
 each sandbox, and it maps a range of subordinate IDs into it. Your user
-needs a range of at least 65536 IDs.
+needs one range of at least 65536 IDs in each file. Two smaller ranges do
+not add up, and the range must not hold your own user ID (in
+`/etc/subuid`) or group ID (in `/etc/subgid`). `sandpit doctor` checks
+this.
 
 1. Look for your user in the files:
 
@@ -217,7 +232,11 @@ solution.
 
 ## Start the daemon
 
-Run the daemon as a systemd user service. Do not run it as root.
+Run the daemon as a systemd user service. Do not run it as root. A root
+daemon gives the sandbox no user namespace, so root in the sandbox makes
+files that belong to root on the host, also setuid programs, in the
+workspace and in the mounts. `sandpit doctor` then shows `file-ownership`
+as a limited feature. See [File ownership](workspaces.md#file-ownership).
 
 1. Tell systemd about the new unit:
 
@@ -274,11 +293,14 @@ $ sandpit doctor
 
 The command checks these items:
 
-- the daemon,
-- the gVisor backend: `runsc`, user namespaces, subordinate IDs,
-  `newuidmap` and `newgidmap`,
-- the permissions of the Sandpit folders,
-- the keychain.
+- the gVisor backend: `runsc` and its `gvisor-bin` folder, user
+  namespaces, the subordinate ID ranges, and the setuid bit or the file
+  capabilities of `newuidmap` and `newgidmap`,
+- the AppArmor restriction of user namespaces, and the Sandpit AppArmor
+  profile,
+- access to `/dev/kvm`, for the microVM backends of phase 2,
+- the daemon, its backends and their resource limits,
+- the secret store (the keychain, or the file fallback).
 
 For each problem, it shows a hint.
 
@@ -309,7 +331,13 @@ and package.
 
 ## Update Sandpit
 
-1. Install the new package with your package manager.
+Phase 1 has no package repository, so `apt upgrade` and `dnf upgrade` do
+not find new versions. Watch the
+[releases page](https://github.com/itbm/sandpit/releases). Only the latest
+release gets security fixes.
+
+1. Download and verify the new package, and install it with your package
+   manager, as in [Install from a package](#install-from-a-package).
 2. Restart the daemon:
 
    ```console

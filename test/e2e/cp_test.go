@@ -141,6 +141,20 @@ func TestCopyToSandbox(t *testing.T) {
 	if out := d.Sh(t, n, "[ ! -L /tmp/link-followed ] && cat /tmp/link-followed"); out != "a" {
 		t.Errorf("cp -L of a link: %q", out)
 	}
+	// Links that point out of SRC stay links, as in a Python venv.
+	venv := filepath.Join(host, "venv")
+	writeFile(t, filepath.Join(venv, "bin", "activate"), "# activate")
+	if err := os.Symlink("/usr/bin/python3", filepath.Join(venv, "bin", "python")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../../shared", filepath.Join(venv, "bin", "shared")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(venv, "pyvenv.cfg"), "home = /usr/bin")
+	d.MustRun(t, "cp", venv, n+":/tmp/venv")
+	if out := d.Sh(t, n, "readlink /tmp/venv/bin/python && readlink /tmp/venv/bin/shared && cat /tmp/venv/pyvenv.cfg"); out != "/usr/bin/python3\n../../shared\nhome = /usr/bin" {
+		t.Errorf("cp of links out of SRC: %q", out)
+	}
 
 	// Errors.
 	if r := d.Run(t, "cp", src, "no-such-sandbox:/tmp/"); r.Code != 125 || !strings.Contains(r.Stderr, "no sandbox") {

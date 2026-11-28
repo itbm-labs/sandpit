@@ -12,8 +12,11 @@
 # the UID of the host user, so that file ownership stays correct on the host.
 #
 # CI builds this image again each week, so that it gets the security fixes
-# of Debian, Node.js and Go. NODE_MAJOR selects the Node.js LTS line.
-# GO_VERSION empty means the latest stable Go release.
+# of Debian, Node.js and Go. The Debian image stays pinned by digest (and
+# Dependabot updates the pin), so the first RUN upgrades the packages that
+# the image already has to the versions of trixie-security and
+# trixie-updates. NODE_MAJOR selects the Node.js LTS line. GO_VERSION empty
+# means the latest stable Go release.
 
 FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
 
@@ -29,8 +32,10 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
-# Debian packages.
+# Debian packages. apt-get install does not upgrade the packages of the
+# pinned image, so full-upgrade comes first and gets their security fixes.
 RUN apt-get update \
+ && apt-get full-upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl gnupg git make jq ripgrep sudo less procps \
       openssh-client unzip xz-utils iproute2 \

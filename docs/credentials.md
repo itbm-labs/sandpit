@@ -131,13 +131,24 @@ The gateway checks each request:
 - The policy log gets a record with the kind `credential-misuse`.
 - The event stream gets an `alert` event with the kind `credential-misuse`.
 
-The record and the alert never contain the value.
+The record and the alert never contain the value. When a placeholder or a
+real value of the sandbox is in the host name or the path of a request, the
+record, the alert and the daemon log show `[redacted]` in its place. This is
+true for the records of all connections and HTTP requests of the sandbox,
+also for requests that the gateway allows or that a rule denies. The records
+of DNS queries show the name that the sandbox asked for.
 
 ## Response scrubbing
 
 The gateway removes the real values of all secrets of the sandbox from the
 headers and the bodies of responses. It writes the placeholder in place of
 each value. It changes the body as a stream, so large responses work.
+
+The gateway reads the secrets once for each request, and removes the same
+values from the response. A secret that you change while a request runs
+cannot reach the sandbox in the response. If the secret store does not
+answer when a request starts, the gateway does not send the request, and
+the sandbox gets an error response (502).
 
 ## Secret store
 
@@ -147,8 +158,8 @@ and `GET /v1/system/info` show the store that the daemon uses.
 | Store | When | Where |
 | --- | --- | --- |
 | `keychain` | A Secret Service provider runs on your session bus, for example GNOME Keyring or KeePassXC. | Your keychain. |
-| `file+systemd-creds` | No Secret Service, and the host has `systemd-creds`. | `~/.config/sandpit/secrets.json`, mode 0600, encrypted with `systemd-creds`. |
-| `file` | No Secret Service and no `systemd-creds`. | `~/.config/sandpit/secrets.json`, mode 0600. The file is not encrypted. |
+| `file+systemd-creds` | No Secret Service, and `systemd-creds` works for the daemon. A daemon with no root needs systemd 256 or later (`systemd-creds --user`), because older versions encrypt only with the host key, which needs root. | `~/.config/sandpit/secrets.json`, mode 0600, encrypted with `systemd-creds`. |
+| `file` | No Secret Service, and no `systemd-creds` that works for the daemon. | `~/.config/sandpit/secrets.json`, mode 0600. The file is not encrypted. |
 
 - The keychain has no list operation. The daemon also keeps
   `~/.config/sandpit/secrets-index.json` with the names and the scopes of

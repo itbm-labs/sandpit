@@ -61,9 +61,14 @@ The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 | Memory | Half of the host memory, at least 512 MiB and at most 32 GiB. |
 | Disk | 64 GiB. |
 
-The daemon checks the disk use of each sandbox every 30 seconds. At the
-limit, it sends a `disk-limit` alert. A sandbox above its disk limit cannot
-start.
+The daemon checks the disk use of each running sandbox every 30 seconds,
+and more often when the disk grows near its limit. When the disk uses more
+than its limit, the daemon sends a `disk-limit` alert and stops the
+sandbox. A sandbox above its disk limit cannot start: remove it with
+`sandpit rm` and make a new one with a larger `--disk`. On the gVisor
+backend, a sandbox can go above its limit by what it writes between two
+checks, before the daemon stops it. The workspace is a host folder, so its
+files do not count.
 
 With no root, runsc cannot use cgroups, so it does not apply the limits.
 The daemon then puts each sandbox in a systemd user scope with the CPU,
@@ -124,7 +129,9 @@ The labels of a template can change the values of the adapter. See
 The agent runs in a terminal session in the sandbox, as the user `agent`,
 in the workspace folder.
 
-- The agent keeps running when no terminal is attached.
+- The agent keeps running when no terminal is attached, and when your
+  terminal or SSH connection closes. The CLI sends no signals to a terminal
+  session.
 - The session keeps the last 256 KiB of output. When you attach again, you
   see this output first.
 - `sandpit attach NAME` attaches your terminal to the agent session. To
@@ -187,7 +194,11 @@ The helper:
 2. Mounts the root file system of the sandbox: the template files with the
    sandbox disk over them.
 3. Starts gVisor `runsc`.
-4. Locks itself down with Landlock and seccomp.
+4. Locks itself down with Landlock and seccomp. As root, it also drops its
+   capabilities. With no Landlock in the kernel (before Linux 5.13), a
+   rootless helper has only seccomp, and `sandpit doctor` shows
+   `helper-jail` as a limited feature. A root daemon does not start a
+   sandbox with no Landlock.
 5. Runs the user-space network stack. The stack ends each guest TCP
    connection and sends the stream to the daemon.
 
@@ -246,7 +257,8 @@ disk, and sandboxes do not share images.
 On the gVisor backend, Docker works with extra `runsc` settings, and some
 builds fail. Sandpit marks this feature as limited: `sandpit inspect` shows
 `docker` in the list of limited features. The `docker` setting turns Docker
-off for new sandboxes.
+off for new sandboxes. A sandbox keeps the value of the setting at its
+create.
 
 ## Long operations
 

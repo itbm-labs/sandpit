@@ -60,6 +60,12 @@ $ cosign verify ghcr.io/sandpit/claude-code:1 \
 | Remove a template that no sandbox uses | `sandpit template rm ghcr.io/sandpit/claude-code:1` |
 | Show the disk use | `sandpit df` |
 
+When you pull a tag again and it points to a new image, the old template
+loses the tag. The daemon removes it at once if no sandbox uses it. Else it
+stays, with its digest as its reference, and the daemon removes it when the
+last sandbox that uses it is removed, or at the next daemon start. A
+template that has a tag stays until you remove it with `sandpit template rm`.
+
 `sandpit template pull` also accepts a local image:
 
 | Reference | Source |
@@ -115,6 +121,10 @@ $ sandpit template build -t claude-pg:1 .
   policy. The policy must allow the registries of the `FROM` images.
 - The command removes the builder sandbox at the end. Use `--keep` to keep
   it and look for errors.
+- The command imports the image only when the archive from the builder
+  sandbox has one image with the tag of `-t` and no other tag. The import
+  records each tag of the archive as a template name, so a build cannot
+  replace another template.
 - Docker in a gVisor sandbox is limited, so some builds can fail with this
   command.
 

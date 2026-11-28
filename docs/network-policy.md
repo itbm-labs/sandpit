@@ -2,7 +2,8 @@
 
 This page explains how Sandpit controls the network traffic of a sandbox:
 the presets, the rule syntax, the scopes, the order of the rules, DNS
-filtering, host services, approvals, decision hooks and the policy log.
+filtering, host services, connection limits, approvals, decision hooks and
+the policy log.
 
 ## How a connection goes out
 
@@ -18,12 +19,21 @@ For each connection, the gateway does these steps:
    header. If it finds neither, it uses the DNS answers that it gave to the
    sandbox.
 2. It asks the policy engine for a decision.
-3. For an allowed connection, it resolves the host name on the host and
-   connects to the result. It never uses the address that the guest chose.
-   It checks each address against the
-   [blocked ranges](#private-addresses-and-cidr-rules).
+3. For an allowed connection with a host name, it resolves the name on the
+   host and connects to the result, not to the address that the guest
+   chose. A connection to an IP literal, a connection with no host name, or
+   a connection that an IP or CIDR rule allowed by its address goes to that
+   address. The gateway checks each address that it connects to against the
+   [blocked ranges](#private-addresses-and-cidr-rules) and the IP and CIDR
+   deny rules, so a deny rule for a range also blocks a host name that
+   resolves into that range. The
+   [HTTP rules](#http-method-and-path-rules) of these addresses also apply.
+   The gateway keeps the addresses of a name for the requests of one guest
+   connection, so each request goes to an address that it checked.
 4. It decrypts TLS only for hosts that have an HTTP rule or a credential
-   binding. All other TLS stays end to end between the guest and the server.
+   binding, also when the HTTP rule is an IP or CIDR rule for an address of
+   the host. All other TLS stays end to end between the guest and the
+   server.
 5. It writes a record to the [policy log](#policy-log).
 
 Containers that the agent starts in the sandbox use the same path.
@@ -109,6 +119,12 @@ Each agent has default rules for its own API, for example
 of the agent or from the labels of its template. They apply only to the
 sandboxes of that agent, also with `deny-all`. The daemon does not write
 them to the policy file.
+
+`sandpit policy rm` cannot remove an agent rule, because the daemon sets the
+agent rules again at each start. To block a host of an agent rule, add a
+deny rule for the sandbox, for example
+`sandpit policy deny network api.anthropic.com --sandbox my-sandbox`. A deny
+rule always wins.
 
 ## Rules
 
@@ -262,6 +278,12 @@ rules:
 - A `deny: http` rule blocks the requests that it matches. Other requests to
   the host follow the other rules.
 - In `paths`, `*` matches one path segment and `**` matches all depths.
+- The hosts of an HTTP rule can be IP or CIDR patterns. Such a rule also
+  applies to a request by host name, for each address that the gateway
+  resolves for the name and connects to. A request is allowed only when it
+  passes the rules for each of these addresses. The address that the guest
+  connected to does not count when the gateway connects to the addresses of
+  the name.
 
 To add an HTTP rule with the CLI, use `http` as the kind. Give `--method`
 and `--path` one or more times:
@@ -283,12 +305,20 @@ The gateway answers all DNS queries of the sandbox.
 - With `balanced` and `deny-all`, the gateway resolves only names that an
   allow rule can match, on any port. For other names, it answers
   `NXDOMAIN`. DNS then cannot carry data to other domains.
-- With approvals on, the gateway resolves all names, so that it can ask you
-  about the connection that follows.
+- With approvals on, a name that no allow rule can match gets a placeholder
+  address in `198.18.0.0/15`. The gateway does not resolve the name on the
+  host. When the guest connects to the placeholder, the gateway asks you,
+  and it resolves the name only if you allow the connection. DNS then cannot
+  carry data to other domains while approvals are on. The record of such an
+  answer has the rule ID `builtin:dns-approvals`, and its `ip` is the
+  placeholder.
 - With `allow-all`, the gateway resolves all names, except names of deny
   rules for all ports.
 - The gateway returns only IPv4 (A) records, because the sandbox has no IPv6
   route. An AAAA query gets an empty answer.
+- The gateway leaves out the addresses that an IP or CIDR deny rule for all
+  ports matches, and the blocked addresses that no IP or CIDR rule allows.
+  The guest then connects to another address of the name.
 - `gateway.sandpit.internal` resolves to `192.168.127.1`, and
   `host.sandpit.internal` resolves to `192.168.127.254`.
 
@@ -314,6 +344,27 @@ pattern `**` does not open it.
 
 Each sandbox has its own gateway. There is no network route from one
 sandbox to another sandbox.
+
+## Connection limits
+
+- A sandbox can have at most 1024 open connections and 1024 upstream
+  connections at a time. The gateway closes extra connections and refuses
+  extra upstream connections, with the rule ID `builtin:stream-limit`. It
+  writes at most one such record each second, with the number of closed
+  connections.
+- A connection that the gateway closed stays open in the network stack of
+  the sandbox until the program closes it, or until the program sends
+  nothing for 5 minutes. The gateway keeps at most 1024 such connections
+  for a sandbox, over the open connections. At this limit, it takes no new
+  connection until one ends.
+- A program can close only its sending side of a connection and still
+  receive, for as long as data comes. A response, or a connection with one
+  side closed, ends when the program takes no data for 5 minutes. The
+  record then says so.
+- From an upstream HTTP/2 server, the gateway takes at most 1 MiB of each
+  response and 2 MiB of each connection that the program has not read yet.
+- The proxy accepts `CONNECT` only in HTTP/1.1. A `CONNECT` in HTTP/2 gets
+  the status 501, with the rule ID `builtin:invalid-request`.
 
 ## Approvals
 
@@ -349,13 +400,18 @@ Approvals are off by default. Keep them off for unattended runs.
    ```
 
 `sandpit approvals --follow` shows new requests when they come.
-`sandpit approve` and `sandpit deny` have a `--scope` option:
+`sandpit approve` has a `--scope` option:
 
 | Scope | Effect |
 | --- | --- |
-| `once` | Allows or blocks this connection only. This is the default. |
-| `sandbox` | Also adds a rule for the sandbox. |
-| `always` | Also adds a global rule. |
+| `once` | Allows this connection only. This is the default. |
+| `sandbox` | Also adds an allow rule for the sandbox. |
+| `always` | Also adds a global allow rule. |
+
+`sandpit deny` blocks this connection only, and adds no rule. A later
+connection to the same host and port asks again. To block a host for
+longer, add a deny rule, for example `sandpit policy deny network HOST`.
+The API refuses a deny with the scope `sandbox` or `always`.
 
 - With no answer before the timeout, the decision is deny.
 - The gateway joins the requests for the same sandbox, host and port into
@@ -464,6 +520,11 @@ Built-in rule IDs:
 | `builtin:gateway` | The destination is an address of the sandbox network. No rule can allow it. |
 | `builtin:host-services` | A host service connection with no rule. |
 | `builtin:http-not-allowed` | No `allow: http` rule matches the request. |
+| `builtin:credential-misuse` | The request sent a credential or its placeholder to a host outside its binding. |
+| `builtin:interception-required` | The host needs TLS decryption or HTTP checks that the gateway cannot do on this connection. |
+| `builtin:dns-approvals` | A DNS answer with a placeholder address, because approvals are on. |
+| `builtin:stream-limit` | The sandbox reached its limit of open connections or upstream connections. |
+| `builtin:invalid-request` | The request has no valid destination, or the gateway cannot handle it, for example a `CONNECT` in HTTP/2. |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |

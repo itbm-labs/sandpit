@@ -271,6 +271,8 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow runs GoReleaser
 (`.goreleaser.yaml`). The release has tarballs, `.deb` and `.rpm` packages,
 SBOMs, `checksums.txt` and a keyless cosign signature of `checksums.txt`.
 The builds are reproducible: the same commit gives the same binaries.
+Phase 1 publishes the packages only on the GitHub release. The signed apt
+and dnf repositories and their repository key come in a later phase.
 
 The official templates in `templates/` go to `ghcr.io/sandpit`. CI builds
 them again each week and signs them with cosign.

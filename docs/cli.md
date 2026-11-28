@@ -52,7 +52,7 @@ Attach to the agent session of a sandbox.
 sandpit attach NAME
 ```
 
-Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach.
+Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the terminal closes.
 
 ### sandpit create
 
@@ -154,8 +154,8 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
-Press Ctrl-P Ctrl-Q to detach. The agent keeps running. Run returns the exit
-code of the agent.
+Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
+terminal closes. Run returns the exit code of the agent.
 
 Options:
 
@@ -206,7 +206,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `-t, --timeout N` | Seconds to wait before the daemon kills the guest. The default is `10`. |
+| `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400). The default is `10`. |
 
 ## Commands and files
 
@@ -238,7 +238,13 @@ workdir of the sandbox.
 
 A tar stream from a sandbox is untrusted. Cp refuses entries that go out of
 the target folder, links that point out of it, device files and setuid
-bits.
+bits. It writes only one name in DST: the name of SRC (or the new name),
+and it does not change the mode of a folder that exists.
+
+A sandbox can make symbolic links in its workspace and in the mounts that
+are not read-only. In these folders, cp does not write through a link at
+DST, and it does not follow a link in the path of DST that leads out of
+the folder.
 
 Options:
 
@@ -273,8 +279,10 @@ sandpit exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...] 
 Exec runs a command in a running sandbox and returns its exit code. Put the
 options before NAME.
 
-With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. Without
--t, the CLI sends signals (for example Ctrl-C) to the command.
+With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
+signal to the CLI, for example when the terminal closes, also detaches: the
+command keeps running. Without -t, the CLI sends signals (for example
+Ctrl-C) to the command.
 
 Options:
 
@@ -309,6 +317,10 @@ Approvals lists the connections that the proxy holds because no rule
 matches and approvals are on. Answer them with "sandpit approve ID" or
 "sandpit deny ID". With --follow, approvals shows new requests as they come.
 
+With --format json and --follow, each line is one approval object, for the
+list and for the new requests and answers. Its state tells a request
+(pending) from an answer (allowed, denied or expired).
+
 Options:
 
 | Option | Description |
@@ -323,8 +335,8 @@ Allow a connection that waits for approval.
 sandpit approve ID [--scope once|sandbox|always] [flags]
 ```
 
-The scope "once" answers this connection only. "sandbox" also adds a rule
-for the sandbox, and "always" adds a global rule.
+The scope "once" allows this connection only. "sandbox" also adds an allow
+rule for the sandbox, and "always" adds a global allow rule.
 
 Options:
 
@@ -337,17 +349,12 @@ Options:
 Deny a connection that waits for approval.
 
 ```text
-sandpit deny ID [--scope once|sandbox|always] [flags]
+sandpit deny ID
 ```
 
-The scope "once" answers this connection only. "sandbox" also adds a rule
-for the sandbox, and "always" adds a global rule.
-
-Options:
-
-| Option | Description |
-| --- | --- |
-| `--scope STRING` | Once, sandbox or always. The default is `once`. |
+Deny blocks this connection only, and adds no rule. A later connection to
+the same host asks again. To block a host for longer, add a deny rule with
+sandpit policy deny.
 
 ### sandpit policy
 
@@ -519,7 +526,9 @@ Remove policy rules.
 sandpit policy rm ID... | rm --sandbox NAME [flags]
 ```
 
-Rm removes rules by ID. With --sandbox and no ID, it removes all user rules of that sandbox.
+Rm removes your rules and approval rules by ID. With --sandbox and no ID, it
+removes all user rules of that sandbox. Rm cannot remove a preset rule or an
+agent rule: add a deny rule to block its hosts.
 
 Options:
 
@@ -846,6 +855,138 @@ sandpit tui
 
 ## System
 
+### sandpit completion
+
+Generate the autocompletion script for the specified shell.
+
+```text
+sandpit completion
+```
+
+Generate the autocompletion script for sandpit for the specified shell.
+See each sub-command's help for details on how to use the generated script.
+
+### sandpit completion bash
+
+Generate the autocompletion script for bash.
+
+```text
+sandpit completion bash
+```
+
+Generate the autocompletion script for the bash shell.
+
+This script depends on the 'bash-completion' package.
+If it is not installed already, you can install it via your OS's package manager.
+
+To load completions in your current shell session:
+
+	source <(sandpit completion bash)
+
+To load completions for every new session, execute once:
+
+#### Linux:
+
+	sandpit completion bash > /etc/bash_completion.d/sandpit
+
+#### macOS:
+
+	sandpit completion bash > $(brew --prefix)/etc/bash_completion.d/sandpit
+
+You will need to start a new shell for this setup to take effect.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-descriptions` | Disable completion descriptions. |
+
+### sandpit completion fish
+
+Generate the autocompletion script for fish.
+
+```text
+sandpit completion fish [flags]
+```
+
+Generate the autocompletion script for the fish shell.
+
+To load completions in your current shell session:
+
+	sandpit completion fish | source
+
+To load completions for every new session, execute once:
+
+	sandpit completion fish > ~/.config/fish/completions/sandpit.fish
+
+You will need to start a new shell for this setup to take effect.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-descriptions` | Disable completion descriptions. |
+
+### sandpit completion powershell
+
+Generate the autocompletion script for powershell.
+
+```text
+sandpit completion powershell [flags]
+```
+
+Generate the autocompletion script for powershell.
+
+To load completions in your current shell session:
+
+	sandpit completion powershell | Out-String | Invoke-Expression
+
+To load completions for every new session, add the output of the above command
+to your powershell profile.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-descriptions` | Disable completion descriptions. |
+
+### sandpit completion zsh
+
+Generate the autocompletion script for zsh.
+
+```text
+sandpit completion zsh [flags]
+```
+
+Generate the autocompletion script for the zsh shell.
+
+If shell completion is not already enabled in your environment you will need
+to enable it.  You can execute the following once:
+
+	echo "autoload -U compinit; compinit" >> ~/.zshrc
+
+To load completions in your current shell session:
+
+	source <(sandpit completion zsh)
+
+To load completions for every new session, execute once:
+
+#### Linux:
+
+	sandpit completion zsh > "${fpath[1]}/_sandpit"
+
+#### macOS:
+
+	sandpit completion zsh > $(brew --prefix)/share/zsh/site-functions/_sandpit
+
+You will need to start a new shell for this setup to take effect.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-descriptions` | Disable completion descriptions. |
+
 ### sandpit daemon
 
 Start, stop and check the daemon.
@@ -883,6 +1024,10 @@ Start starts sandpitd. If the systemd user unit sandpitd.service exists,
 start uses "systemctl --user start sandpitd". Else it starts sandpitd in the
 background, with its output in the daemon log. Start waits until the daemon
 answers.
+
+Start and stop manage only the local daemon of this user, at the socket in
+the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
+SANDPIT_HOST.
 
 Options:
 

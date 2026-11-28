@@ -65,7 +65,9 @@ The logs never contain secret values, header values or request bodies.
    ```
 
    Some SSH and `su` sessions do not set it. The CLI and the daemon must use
-   the same runtime folder. Set it for your shell:
+   the same runtime folder. With no `XDG_RUNTIME_DIR`, Sandpit uses
+   `/run/user/<uid>/sandpit` if that folder is yours, else
+   `/tmp/sandpit-<uid>`. Set it for your shell:
 
    ```console
    $ export XDG_RUNTIME_DIR=/run/user/$(id -u)
@@ -74,11 +76,24 @@ The logs never contain secret values, header values or request bodies.
 4. If you set `SANDPIT_RUNTIME_DIR`, set the same value for the daemon and
    for the CLI.
 
-If the daemon log says that the runtime folder belongs to another user,
-remove that folder or set another `SANDPIT_RUNTIME_DIR`.
+If Sandpit says that the runtime folder belongs to another user, is a
+symbolic link, or can be changed by other users, remove that folder or set
+another `XDG_RUNTIME_DIR` or `SANDPIT_RUNTIME_DIR`. Another user can make
+`/tmp/sandpit-<uid>` before you. Sandpit does not use such a folder.
+
+If the CLI says that the process on the socket is another user, that
+process is not your daemon. The CLI sends it nothing. Remove the folder of
+the socket, or set `XDG_RUNTIME_DIR` or `SANDPIT_RUNTIME_DIR` to a folder
+that only you can write to.
 
 If the daemon log says that another daemon owns the socket, stop the other
 daemon first. Run only one daemon for each user.
+
+If the daemon log says that another sandpitd uses the data (or config, or
+state) folder with a socket, a daemon of your user runs with another runtime
+folder, for example the systemd service of another session. Use that daemon:
+set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as the error says.
+Or stop it first. Two daemons on the same sandboxes would damage them.
 
 ## The sandboxes stop when I log out
 
@@ -100,7 +115,9 @@ The next daemon finds them again. To stop a sandbox, use
 
 The daemon looks for `runsc` in `runsc.path` of `settings.yaml`. If that
 key is empty, it looks in its `PATH`, then in `/usr/lib/sandpit/runsc`,
-then in `/usr/local/bin/runsc`.
+then in `/usr/local/bin/runsc`, and takes the first `runsc` with the
+`gvisor-bin` folder next to it. `sandpit doctor` shows the `runsc` that it
+finds, or each `runsc` that has no `gvisor-bin` folder.
 
 1. Install `runsc`. See [Install gVisor runsc](install.md#install-gvisor-runsc).
 2. Make sure that the `gvisor-bin` folder is next to `runsc`.
@@ -110,8 +127,10 @@ then in `/usr/local/bin/runsc`.
 
 ## The user has no subordinate IDs
 
-The gVisor backend needs a range of at least 65536 subordinate IDs for your
-user. The error message tells you what to add.
+The gVisor backend needs one range of at least 65536 subordinate IDs for
+your user, in `/etc/subuid` and in `/etc/subgid`. Smaller ranges do not add
+up, and a range that holds your own user or group ID does not count. The
+error message and `sandpit doctor` tell you what is wrong.
 
 1. Add a range:
 
@@ -188,8 +207,11 @@ The error is often "operation not permitted" when the sandbox starts.
 2. Read the helper log in `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log`.
 3. Read the daemon log.
 4. If the disk of the sandbox is above its limit, the sandbox cannot start.
-   Remove files in the sandbox, or make a new sandbox with a larger
-   `--disk`.
+   `sandpit inspect` shows the error, and the daemon also stops a running
+   sandbox when its disk goes above the limit. Remove the sandbox with
+   `sandpit rm`, and make a new sandbox with a larger `--disk`. To keep a
+   sandbox below its limit, remove files in it while it runs. `sandpit df`
+   shows the disk use.
 
 The daemon waits 60 seconds for the helper and the guest agent. A slow host
 or a large first pull can need more time. Start the sandbox again.
@@ -214,8 +236,9 @@ needs:
   $ systemctl --user enable --now sandpitd
   ```
 
-- The D-Bus user bus. On Debian and Ubuntu, install the `dbus-user-session`
-  package, then log out and log in again.
+- The D-Bus user bus, and the systemd user manager on it. On Debian and
+  Ubuntu, install the `dbus-user-session` package, then log out and log in
+  again.
 - The `cpu`, `memory` and `pids` controllers for the user manager. To check,
   run this command:
 
@@ -235,8 +258,10 @@ needs:
   Then log out and log in again.
 
 A sandbox gets its limits when it starts. After you fix the host, restart
-the sandboxes. The daemon log has a warning for each sandbox that starts
-with no limits.
+the sandboxes. When the daemon cannot put a sandbox in its scope, or cannot
+check the limits of the scope, the sandbox starts with no limits. The daemon
+log then has a warning, and `sandpit inspect` shows `resource-limits` in
+`Limited` until a start applies the limits.
 
 ## The template pull fails
 
@@ -350,6 +375,13 @@ user on the host.
 Use the `agent` user in the sandbox for work in the workspace. Use `sudo`
 only to install packages.
 
+A daemon that runs as root gives the sandbox no user namespace. The files
+that root makes in the sandbox then belong to root on the host, and can be
+setuid programs. `sandpit inspect` shows `file-ownership` in `Limited`. Do
+not run such a file on the host. Find the setuid and setgid files in the
+workspace with `find PATH -perm /6000`. Run the daemon as your user; see
+[Start the daemon](install.md#start-the-daemon).
+
 ## I cannot remove the Sandpit data folder
 
 Files that the guest made as root belong to your subordinate IDs, so your
@@ -381,14 +413,37 @@ cgroups:
   [A rootless sandbox has no resource limits](#a-rootless-sandbox-has-no-resource-limits).
 
 When the limits do not apply, a sandbox can use all the CPUs and all the
-memory of the host. The disk limit always applies, because the daemon checks
-it. Sandpit tells you when the limits do not apply:
+memory of the host. The disk limit still applies, because the daemon checks
+the disk use and stops a sandbox above its limit. Sandpit tells you when the
+limits do not apply:
 
 - `sandpit doctor` shows `warn` for the `resource limits` check.
 - `sandpit create` and `sandpit run` show a warning, and `sandpit inspect`
   shows `resource-limits` in the list of limited features.
 
 The microVM backends of phase 2 apply the limits in the VM.
+
+## The kernel has no Landlock
+
+The helper of each sandbox restricts itself with Landlock and seccomp.
+Landlock needs Linux 5.13 or later, with `landlock` in the list of security
+modules. To check, run this command. The output must contain `landlock`.
+
+```console
+$ cat /sys/kernel/security/lsm
+```
+
+- Rootless, a sandbox starts with seccomp only. The helper then has the
+  file access of your user. `sandpit doctor` shows `helper-jail` in the
+  list of features that work only partly, and `sandpit inspect` shows it
+  in `Limited`.
+- As root, the gVisor backend is not available, and `sandpit doctor` shows
+  "the kernel has no Landlock". Run the daemon as your user, or turn on
+  Landlock.
+
+To turn on Landlock, add `landlock` to the `lsm=` boot option of the kernel,
+for example `lsm=landlock,lockdown,yama,apparmor,bpf`. Keep the other
+modules of the current list. Then restart the host.
 
 ## A command says "comes in phase N"
 

@@ -76,6 +76,14 @@ subordinate ID of your user on the host. Your user cannot change these
 files on the host. Use `sudo chown` in the sandbox, or change them on the
 host with `sudo`.
 
+A daemon that runs as root gives the sandbox no user namespace. Root in
+the sandbox then makes files that belong to root on the host, in the
+workspace and in each mount that it can write to. These files can have the
+setuid bit, so a program that the agent leaves there can run as root on
+the host. `sandpit inspect` shows `file-ownership` in the list of limited
+features. Run the daemon as your user. See
+[Start the daemon](install.md#start-the-daemon).
+
 ## Protected Git paths
 
 A Git hook or a Git configuration key can run code on the host the next
@@ -83,24 +91,58 @@ time that you use Git. The agent has root in the sandbox, so a read-only
 mount in the sandbox cannot protect these files. Sandpit checks them on the
 host.
 
-In direct-mount mode, the daemon watches `.git/hooks` and `.git/config` of
-each Git repository in the workspace:
+In direct-mount mode, the daemon watches the hooks folder and the config
+files (`config`, `config.worktree`) of each Git directory that the sandbox
+can write:
 
-- It restores each hook that the agent adds or changes. It sends a
-  `git-hook-restored` alert.
-- It sends a `git-config` alert when `.git/config` has a key that can run a
-  command. The daemon does not change `.git/config`.
-- It checks again every 10 seconds, in case it misses a file event.
+- the Git directory of the workspace, and the main Git directory of a
+  linked worktree,
+- the Git directories of submodules (`.git/modules/`) and of linked
+  worktrees (`.git/worktrees/`),
+- each other Git repository in the workspace folders and in read-write
+  mounts, also a repository that the agent makes while the sandbox runs.
+
+What the daemon does:
+
+- It takes a snapshot of the hooks when the sandbox starts. It restores
+  each hook that the agent adds or changes, and sends a
+  `git-hook-restored` alert. In a Git directory that the agent made while
+  the sandbox ran, it removes each hook except the `*.sample` files.
+- When it cannot read or change the hooks folder (for example, root in the
+  sandbox made the folder unreadable), it renames the folder to
+  `sandpit-quarantine-hooks-<time>` in the Git directory, where Git does not
+  use it, and makes the hooks folder again from the snapshot. The alert has
+  the action `moved`. Examine and remove the moved folder; files of root in
+  the sandbox need `sudo` to remove.
+- When it cannot rename the folder either, it sends an alert with the
+  action `failed`. `sandpit inspect` then shows a warning, and the stopped
+  sandbox keeps it as its error. Do not run Git in that repository until
+  you examine it.
+- It sends a `git-config` alert when a config file gets a key that can run
+  a command or make Git write files outside the work tree. A key that the
+  agent removes and adds again gives a new alert. The daemon does not
+  change the config files.
+- It checks again every 10 seconds, in case it misses a file event, and it
+  looks for new Git repositories every 30 seconds. The search has limits
+  (50,000 folders, 256 Git directories). When it reaches a limit, a
+  `git-config` alert with the change `incomplete` names the folders.
+- When the daemon was not running while the sandbox stopped, for example
+  after a crash, the daemon restores the snapshot when it starts again. A
+  sandbox that stopped while the daemon watched it gets a new snapshot at
+  its next start, so a hook that you add between two sessions stays.
 
 The keys that cause an alert are:
 
 - `core.fsmonitor`, `core.hooksPath`, `core.sshCommand`, `core.pager`,
-  `core.editor`, `core.askPass`,
+  `core.editor`, `core.askPass`, `core.worktree`,
 - `credential.helper`, `diff.external`, `diff.*.textconv`,
 - `filter.*.clean`, `filter.*.smudge`, `filter.*.process`,
 - `merge.*.driver`, `sequence.editor`, `gpg.program`, `gpg.*.program`,
 - `uploadpack.packObjectsHook`, `include.path`, `includeIf.*.path`,
 - `alias.*` values that start with `!`.
+
+Git sets `core.worktree` in the Git directory of a submodule. That value
+causes no alert when it points to a folder that the sandbox can write.
 
 When you get a `git-config` alert, examine `.git/config` before you run Git
 on the host.
@@ -138,6 +180,14 @@ Sandpit makes the worktree in `~/src/my-app.worktrees/feature-x`. It makes
 the branch `feature-x` if the branch does not exist. Each worktree gets its
 own sandbox, so you can run more than one agent on the same repository.
 
+An agent can change the repository configuration, so Sandpit runs no hook,
+no file system monitor and no filter driver of the repository when it makes
+the worktree. The files of Git LFS stay pointer files: run `git lfs pull`
+in the worktree on the host when you need them. Sandpit also refuses to
+make the worktree when the repository configuration has a key of the list
+in [Protected Git paths](#protected-git-paths), other than `core.fsmonitor`
+and `core.hooksPath`.
+
 When the work is done, remove the sandbox, then remove the worktree on the
 host:
 
@@ -172,7 +222,25 @@ $ sandpit cp ./data claude-my-app:/home/agent/workspace/
 
 A copy from a sandbox is untrusted data. `sandpit cp` refuses paths that go
 out of the target folder (`..`) and links that point out of the target
-folder.
+folder. It writes only one name in the target folder, the name of SRC or
+the new name, so a stream with more top entries (for example `.bashrc`
+next to `report.txt`) fails. It does not change the mode of a folder that
+exists.
+
+The agent can make symbolic links in the workspace and in the mounts that
+are not read-only. So in these folders, a copy from a sandbox does not
+write through a link at the destination: `./out` that links to
+`~/.bashrc` fails. It also does not follow a link in the destination path
+that leads out of the folder. Your own links out of these folders work.
+
+A copy to a sandbox reads each file and folder through the entry that it
+checked, so a link that the agent swaps in during the copy cannot send a
+file from outside SRC. The copy then fails with "changed while it was
+read". A link at SRC, or SRC with `/.` at the end, is resolved, as in
+`docker cp`. The links in SRC stay links, as tar keeps them, also links
+that point out of SRC, such as `bin/python -> /usr/bin/python3` in a
+Python venv. In the sandbox, the copy still refuses paths that go out of
+the target folder and never writes through a link.
 
 ## Workspace warnings
 
