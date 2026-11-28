@@ -130,7 +130,7 @@ func TestServices(t *testing.T) {
 		"openai":    {[]string{"OPENAI_API_KEY"}, []string{"api.openai.com"}},
 		"google":    {[]string{"GEMINI_API_KEY", "GOOGLE_API_KEY"}, []string{"generativelanguage.googleapis.com"}},
 		"github":    {[]string{"GH_TOKEN", "GITHUB_TOKEN"}, []string{"api.github.com", "github.com"}},
-		"aws":       {[]string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, []string{"bedrock-runtime.*.amazonaws.com", "bedrock.*.amazonaws.com"}},
+		"aws":       {[]string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, []string{"bedrock-runtime.*.amazonaws.com", "bedrock-runtime-fips.*.amazonaws.com"}},
 		"mistral":   {[]string{"MISTRAL_API_KEY"}, []string{"api.mistral.ai"}},
 		"groq":      {[]string{"GROQ_API_KEY"}, []string{"api.groq.com"}},
 		"xai":       {[]string{"XAI_API_KEY"}, []string{"api.x.ai"}},
@@ -218,9 +218,6 @@ func TestNewSandbox(t *testing.T) {
 	}
 	if _, err := NewSandbox("x1", []string{"nope"}); err == nil {
 		t.Error("unknown service: no error")
-	}
-	if _, err := NewSandbox("x1", []string{"aws"}); err == nil || !strings.Contains(err.Error(), "phase 2") {
-		t.Errorf("aws: err = %v", err)
 	}
 	if _, err := NewSandbox("system", nil); err == nil {
 		t.Error("reserved name: no error")

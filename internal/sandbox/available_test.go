@@ -51,10 +51,10 @@ func TestAvailableServices(t *testing.T) {
 		{[]string{"anthropic", "github"}, []string{"anthropic", "github"}, nil},
 		{
 			[]string{"anthropic", "aws", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"},
-			[]string{"anthropic", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"},
-			[]string{"aws"},
+			[]string{"anthropic", "aws", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"},
+			nil,
 		},
-		{[]string{"aws", "aws", "openai", "openai"}, []string{"openai"}, []string{"aws"}},
+		{[]string{"aws", "aws", "openai", "openai", "nosuch"}, []string{"aws", "openai"}, []string{"nosuch"}},
 		{[]string{"nosuch\x1b[31m", "github"}, []string{"github"}, []string{"nosuch [31m"}},
 	}
 	for _, c := range cases {

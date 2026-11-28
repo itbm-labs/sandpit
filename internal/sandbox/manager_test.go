@@ -477,14 +477,17 @@ func TestGuestConfig(t *testing.T) {
 	if g := te.drv.spec(mb.ID).Guest; g.Workdir != defaultAgentWorkdir {
 		t.Fatalf("mountless workdir %q", g.Workdir)
 	}
-	// The codex template asks for aws (phase 2): a warning, no binding.
-	if !slices.ContainsFunc(mb.Warnings, func(w string) bool { return strings.Contains(w, `"aws"`) }) {
+	// The codex template asks for aws and for an unknown service: a
+	// binding for aws, and a warning for the unknown service.
+	if !slices.ContainsFunc(mb.Warnings, func(w string) bool { return strings.Contains(w, `"nosuch"`) }) {
 		t.Fatalf("warnings %v", mb.Warnings)
 	}
+	awsBound := false
 	for _, b := range mb.Creds.Bindings {
-		if b.Service == "aws" {
-			t.Fatal("a binding for aws")
-		}
+		awsBound = awsBound || b.Service == "aws" && len(b.Vars) == 2
+	}
+	if !awsBound {
+		t.Fatal("no aws binding")
 	}
 	// Docker off in the settings.
 	te.setSettings(func(s *config.Settings) { f := false; s.Docker = &f })
@@ -1382,7 +1385,7 @@ func TestStateFileRoundTrip(t *testing.T) {
 		t.Fatalf("state %+v %+v", got, ag)
 	}
 	if ag.Env["FROM_LABEL"] != "label" || !slices.Equal(ag.Rules, []string{"api.anthropic.com:443", "statsig.anthropic.com:443"}) ||
-		!slices.Equal(ag.Services, []string{"anthropic", "github"}) {
+		!slices.Equal(ag.Services, []string{"anthropic", "aws", "github"}) {
 		t.Fatalf("agent state %+v", ag)
 	}
 	if _, _, err := readState(te.paths.SandboxDataDir(sb.ID), "ffffffffffff"); err == nil {

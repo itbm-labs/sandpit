@@ -121,6 +121,23 @@ func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string,
 		s.writeError(w, r, err)
 		return
 	}
+	if svc, ok := credentials.LookupService(name); ok && svc.ValueFormat == credentials.ValueAWS {
+		// The proxy signs with the parts of the key, so the value must be
+		// a complete key. The stored form is the canonical JSON.
+		key, err := credentials.ParseAWSSecret(value)
+		if err != nil {
+			s.writeError(w, r, invalid("%s", err.Error()).
+				withHint(`Run "sandpit secret set aws" in a terminal, or give the output of "aws configure export-credentials --format process" on stdin.`))
+			return
+		}
+		enc, err := credentials.EncodeAWSSecret(key)
+		if err != nil {
+			s.writeError(w, r, invalid("%s", err.Error()))
+			return
+		}
+		defer clear(enc)
+		value = enc
+	}
 	sc, err := s.secretScope(r, scope, true)
 	if err != nil {
 		s.writeError(w, r, err)

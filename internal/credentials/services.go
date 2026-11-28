@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -13,8 +14,9 @@ import (
 )
 
 // builtin are the built-in services, sorted by name. The table follows the
-// specification, "Built-in services in phase 1". Set available to true only
-// when this version of Sandpit supports the service.
+// specification, "Built-in services in phase 1", and adds aws in phase 2.
+// Set available to true only when this version of Sandpit supports the
+// service.
 var builtin = []Service{
 	{
 		Name:              "anthropic",
@@ -27,16 +29,26 @@ var builtin = []Service{
 		available:         true,
 	},
 	{
+		// Amazon Bedrock. The proxy signs each request again with SigV4,
+		// so the guest needs no real key. The guest gets no
+		// AWS_SESSION_TOKEN: the proxy writes the session token itself.
+		// The control plane (bedrock.<region>.amazonaws.com) is not bound,
+		// because the signer signs only for the runtime hosts.
 		Name:    "aws",
 		EnvVars: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"},
-		Hosts:   []string{"bedrock-runtime.*.amazonaws.com", "bedrock.*.amazonaws.com"},
+		Hosts:   []string{"bedrock-runtime.*.amazonaws.com", "bedrock-runtime-fips.*.amazonaws.com"},
 		Inject:  []InjectRule{{Kind: InjectSigV4}},
 		OwnedHeaders: []string{
 			"authorization", "x-amz-date", "x-amz-security-token", "x-amz-content-sha256",
 		},
 		PlaceholderFormat: "AKIASANDPIT%s",
-		Phase:             2,
-		available:         false,
+		VarFormats: map[string]string{
+			"AWS_ACCESS_KEY_ID":     "AKIASANDPIT%s",
+			"AWS_SECRET_ACCESS_KEY": "sandpit-aws-%s",
+		},
+		ValueFormat: ValueAWS,
+		Phase:       2,
+		available:   true,
 	},
 	{
 		Name:    "github",
@@ -184,6 +196,7 @@ func cloneService(s Service) Service {
 	for i := range s.Inject {
 		s.Inject[i].Hosts = slices.Clone(s.Inject[i].Hosts)
 	}
+	s.VarFormats = maps.Clone(s.VarFormats)
 	return s
 }
 
@@ -264,9 +277,77 @@ func newSandbox(name string, svcs []string) (*Sandbox, error) {
 		if !cs.svc.Available() {
 			return nil, fmt.Errorf("credential service %s comes in phase %d of the Sandpit roadmap", n, cs.svc.Phase)
 		}
-		sb.Bindings = append(sb.Bindings, Binding{Service: n, Placeholder: newPlaceholder(cs.svc.PlaceholderFormat)})
+		sb.Bindings = append(sb.Bindings, newBinding(cs.svc))
 	}
 	return sb, nil
+}
+
+// newBinding makes a binding of svc with new placeholders: one for each
+// variable with a format in VarFormats, and the placeholder of the
+// binding. The placeholder of the binding is the placeholder of the first
+// variable when that variable has its own format.
+func newBinding(svc Service) Binding {
+	b := Binding{Service: svc.Name}
+	for _, v := range svc.EnvVars {
+		f, ok := svc.VarFormats[v]
+		if !ok {
+			continue
+		}
+		if b.Vars == nil {
+			b.Vars = make(map[string]string, len(svc.VarFormats))
+		}
+		b.Vars[v] = newPlaceholder(f)
+	}
+	if len(svc.EnvVars) > 0 && b.Vars[svc.EnvVars[0]] != "" {
+		b.Placeholder = b.Vars[svc.EnvVars[0]]
+	} else {
+		b.Placeholder = newPlaceholder(svc.PlaceholderFormat)
+	}
+	return b
+}
+
+func (s *Sandbox) ensureServices(svcs []string) bool {
+	if s == nil {
+		return false
+	}
+	have := make(map[string]bool, len(s.Bindings))
+	for _, b := range s.Bindings {
+		have[b.Service] = true
+	}
+	added := false
+	for _, n := range svcs {
+		cs, ok := compiled[n]
+		if !ok || !cs.svc.Available() || have[n] {
+			continue
+		}
+		have[n] = true
+		s.Bindings = append(s.Bindings, newBinding(cs.svc))
+		added = true
+	}
+	return added
+}
+
+// placeholders returns the placeholders of the binding: Placeholder and
+// the values of Vars, with no duplicates and no empty text.
+func (b Binding) placeholders() []string {
+	var out []string
+	if b.Placeholder != "" {
+		out = append(out, b.Placeholder)
+	}
+	for _, k := range slices.Sorted(maps.Keys(b.Vars)) {
+		if p := b.Vars[k]; p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// varPlaceholder returns the placeholder of the guest variable name.
+func (b Binding) varPlaceholder(name string) string {
+	if p := b.Vars[name]; p != "" {
+		return p
+	}
+	return b.Placeholder
 }
 
 // lookupSecret reads the secret of a service: the sandbox scope first, then
@@ -322,7 +403,7 @@ func (s *Sandbox) env(store secrets.Store) map[string]string {
 	out := make(map[string]string)
 	for _, b := range s.activeBindings(store) {
 		for _, v := range compiled[b.Service].svc.EnvVars {
-			out[v] = b.Placeholder
+			out[v] = b.varPlaceholder(v)
 		}
 	}
 	return out

@@ -19,7 +19,11 @@ func (i *Injector) values(sb *Sandbox) (*Values, error) {
 	if err != nil {
 		return &Values{err: err}, err
 	}
-	return &Values{vals: vals}, nil
+	out := &Values{vals: vals, budget: &i.budget}
+	if sb != nil {
+		out.sandbox = sb.Name
+	}
+	return out, nil
 }
 
 // redactNeedles returns the texts that Redact removes: each placeholder,
@@ -29,11 +33,11 @@ func (i *Injector) values(sb *Sandbox) (*Values, error) {
 func (v *Values) redactNeedles() []string {
 	var out []string
 	for _, x := range v.vals {
-		if x.b.Placeholder != "" {
-			out = append(out, x.b.Placeholder)
-		}
-		if len(x.real) >= minRealLen {
-			out = append(out, string(x.real))
+		out = append(out, x.b.placeholders()...)
+		for _, p := range x.parts {
+			if len(p.real) >= minRealLen {
+				out = append(out, p.real)
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b string) int {

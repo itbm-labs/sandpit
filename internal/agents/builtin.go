@@ -38,13 +38,15 @@ var builtins = []Agent{
 		Description: "Claude Code, the coding agent of Anthropic",
 		Template:    "ghcr.io/sandpit/claude-code:1",
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
-		Services:    []string{"anthropic", "github"},
+		Services:    []string{"anthropic", "aws", "github"},
 		Rules:       []string{"api.anthropic.com:443"},
 		// The template turns off the auto-updater and the telemetry, so
 		// that the agent needs only its API host. IS_SANDBOX tells Claude
 		// Code that it runs in a sandbox, so that it accepts
 		// --dangerously-skip-permissions when the agent is root (a root
-		// daemon with a workspace that root owns).
+		// daemon with a workspace that root owns). The aws service is for
+		// Amazon Bedrock: the user sets CLAUDE_CODE_USE_BEDROCK=1 and
+		// AWS_REGION with --env.
 		Env:       map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:     1,
 		available: true,
@@ -92,7 +94,7 @@ var builtins = []Agent{
 		Name:        "opencode",
 		Description: "OpenCode, an open-source coding agent",
 		Command:     []string{"opencode"},
-		Services:    []string{"anthropic", "openai", "google", "github"},
+		Services:    []string{"anthropic", "openai", "google", "aws", "github"},
 		Rules:       []string{"opencode.ai:443", "models.dev:443"},
 		Phase:       2,
 		available:   false,

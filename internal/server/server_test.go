@@ -443,7 +443,8 @@ func TestSecrets(t *testing.T) {
 	}
 
 	// Errors.
-	h.expectError(http.StatusNotImplemented, "not_implemented", "PUT", "/v1/secrets/global/aws", map[string]any{"value": value})
+	// The aws value must be a complete AWS key.
+	h.expectError(http.StatusBadRequest, "invalid_argument", "PUT", "/v1/secrets/global/aws", map[string]any{"value": value})
 	e := h.expectError(http.StatusNotImplemented, "not_implemented", "PUT", "/v1/secrets/global/my-token", map[string]any{"value": value})
 	if !strings.Contains(e.Message, "phase 2") {
 		t.Errorf("custom secret error %+v", e)

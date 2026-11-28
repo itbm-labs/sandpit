@@ -305,7 +305,7 @@ func TestMarshalSkipsOtherSources(t *testing.T) {
 
 func TestBalancedPreset(t *testing.T) {
 	set := balancedPreset()
-	if set.version != "1" || presetVersion() != "1" {
+	if set.version != "2" || presetVersion() != "2" {
 		t.Errorf("version %q", set.version)
 	}
 	if len(set.rules) < 30 {
@@ -342,6 +342,8 @@ func TestBalancedPreset(t *testing.T) {
 		"pkg-containers.githubusercontent.com", "quay.io", "cdn01.quay.io", "gcr.io", "mcr.microsoft.com",
 		"eastus.data.mcr.microsoft.com", "public.ecr.aws", "deb.debian.org", "security.debian.org",
 		"archive.ubuntu.com", "us.archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
+		// Version 2: the Bedrock runtime API.
+		"bedrock-runtime.us-east-1.amazonaws.com", "bedrock-runtime.eu-west-1.amazonaws.com",
 	} {
 		if d := e.Decide(ctx, conn("s", host, 443)); d.Action != Allow {
 			t.Errorf("balanced does not allow %s:443: %s", host, d.Reason)
@@ -355,7 +357,12 @@ func TestBalancedPreset(t *testing.T) {
 	for _, hp := range []struct {
 		host string
 		port uint16
-	}{{"github.com", 22}, {"github.com", 80}, {"registry.npmjs.org", 80}, {"gitlab.com", 22}, {"storage.googleapis.com", 443}, {"pastebin.com", 443}} {
+	}{
+		{"github.com", 22}, {"github.com", 80}, {"registry.npmjs.org", 80}, {"gitlab.com", 22}, {"storage.googleapis.com", 443}, {"pastebin.com", 443},
+		// Only the Bedrock runtime API: not the control plane, and no
+		// other AWS service.
+		{"bedrock.us-east-1.amazonaws.com", 443}, {"s3.us-east-1.amazonaws.com", 443}, {"bedrock-runtime.us-east-1.amazonaws.com", 80},
+	} {
 		if d := e.Decide(ctx, conn("s", hp.host, hp.port)); d.Action != Deny {
 			t.Errorf("balanced allows %s:%d", hp.host, hp.port)
 		}

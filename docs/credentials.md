@@ -44,14 +44,111 @@ requests over TLS get real values.
 | `groq` | `GROQ_API_KEY` | `api.groq.com` | `Authorization: Bearer` | Phase 1 |
 | `xai` | `XAI_API_KEY` | `api.x.ai` | `Authorization: Bearer` | Phase 1 |
 | `openrouter` | `OPENROUTER_API_KEY` | `openrouter.ai` | `Authorization: Bearer` | Phase 1 |
-| `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Bedrock endpoints | The gateway signs the request again with SigV4 | Phase 2 |
+| `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `bedrock-runtime.<region>.amazonaws.com`, `bedrock-runtime-fips.<region>.amazonaws.com` | The gateway signs the request again with AWS Signature Version 4 (SigV4). See [Amazon Bedrock](#amazon-bedrock). | Phase 2 |
 
 `sandpit services` lists the services. The API lists them at
 `GET /v1/services`.
 
 An agent gets the placeholders of the services of its adapter or template.
-For example, the `claude` agent gets `anthropic` and `github`. A sandbox
-gets a placeholder only for a service that has a secret in the store.
+For example, the `claude` agent gets `anthropic`, `aws` and `github`. A
+sandbox gets a placeholder only for a service that has a secret in the
+store.
+
+A sandbox from an earlier version of Sandpit gets the new services of its
+agent at its next start, for example `aws`. The placeholders that the
+sandbox has already do not change. The services come from the agent and
+from the `io.sandpit.agent.services` label of the template of the sandbox,
+as for a new sandbox. A sandbox always uses the template that it was made
+with. A sandbox of the `claude-code` template of phase 1 does not get `aws`,
+because the label of that template does not list `aws`. To use `aws` in
+such a sandbox, remove the sandbox and make it again.
+
+### Amazon Bedrock
+
+The `aws` service gives an agent access to the Amazon Bedrock runtime API.
+The sandbox never gets the real AWS key. The gateway signs each request to
+a Bedrock runtime host again with the real key.
+
+The value of the `aws` secret is an AWS access key: the access key ID, the
+secret access key and, for temporary credentials, the session token.
+
+To set the key in a terminal:
+
+1. Run the command:
+
+   ```console
+   $ sandpit secret set aws
+   ```
+
+2. Type or paste the access key ID, the secret access key and the session
+   token when the command asks for them. Press Enter at the session token
+   prompt if your key has no session token. The command does not show the
+   values.
+
+To set the key from the AWS CLI:
+
+```console
+$ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
+```
+
+On stdin, the command reads the key as JSON in the `credential_process`
+format of the AWS CLI. The daemon refuses a value that is not a complete
+key. Temporary credentials expire. When the key has an `Expiration` time
+in the past, the gateway does not sign the request. Set a new value.
+
+To copy the key from the variables of your shell:
+
+```console
+$ sandpit secret import-env AWS_ACCESS_KEY_ID
+```
+
+The command reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`AWS_SESSION_TOKEN` (optional) together.
+
+The sandbox gets two placeholders:
+
+- `AWS_ACCESS_KEY_ID=AKIASANDPIT<32 random characters>`
+- `AWS_SECRET_ACCESS_KEY=sandpit-aws-<32 random characters>`
+
+The sandbox gets no `AWS_SESSION_TOKEN`. The gateway writes the session
+token into each request itself. The AWS SDK in the sandbox signs the
+request with the placeholders. The gateway removes that signature and the
+`X-Amz-Date`, `X-Amz-Security-Token` and `X-Amz-Content-Sha256` headers,
+and signs the request again. The new signature covers the `Content-Type`,
+`Host`, `X-Amz-Date` and `X-Amz-Security-Token` headers and the body.
+
+The gateway removes each part of the real key from the responses. It
+writes the placeholder in place of the access key ID and of the secret
+access key, and `[redacted]` in place of the session token.
+
+To use Claude Code with Bedrock, give the region and the Bedrock setting
+of Claude Code to the agent:
+
+```console
+$ sandpit run claude . --env CLAUDE_CODE_USE_BEDROCK=1 --env AWS_REGION=us-east-1
+```
+
+The region comes only from the host name of the request, for example
+`us-east-1` in `bedrock-runtime.us-east-1.amazonaws.com`. The `balanced`
+preset allows the Bedrock runtime API in the most used regions. For other
+regions and for the FIPS hosts, add a rule. See
+[The balanced preset](network-policy.md#the-balanced-preset).
+
+These limits apply:
+
+- The gateway reads the whole request body before it signs the request.
+  The largest body is 32 MiB. All requests of one sandbox can hold at most
+  128 MiB of bodies at the same time. A larger body gets HTTP status 413.
+  A sandbox that is at its limit gets 413 until other requests are
+  complete.
+- Bedrock bidirectional streaming is not supported. A request body of the
+  type `application/vnd.amazon.eventstream` gets HTTP status 501. Streaming
+  responses, for example `InvokeModelWithResponseStream`, work.
+- The gateway signs only for the Bedrock runtime hosts. The control plane
+  (`bedrock.<region>.amazonaws.com`) and other AWS services do not get a
+  signature. A request to these hosts with a placeholder is misuse, and the
+  gateway blocks it.
+- Bedrock API keys (`AWS_BEARER_TOKEN_BEDROCK`) are not supported.
 
 ### Git over HTTPS
 
@@ -121,6 +218,9 @@ $ sandpit secret import-env MY_TOKEN --service github
 
 After that, you can remove the variable from your shell.
 
+For the `aws` service, `import-env` reads the three variables of an AWS key
+together. See [Amazon Bedrock](#amazon-bedrock).
+
 ## Misuse blocks
 
 The gateway checks each request:
@@ -177,7 +277,6 @@ phase 4.
 | Feature | Phase |
 | --- | --- |
 | Custom secrets with a random placeholder for one host (`sandpit secret set-custom`) | Phase 2 |
-| AWS SigV4 signatures for Bedrock | Phase 2 |
 | SSH agent forwarding with an approval for each signature | Phase 2 |
 | OAuth logins on the host for Claude Code and Codex (`sandpit secret login`) | Phase 3 |
 | Credential helpers (`sandpit-credential-<name>`) | Phase 4 |

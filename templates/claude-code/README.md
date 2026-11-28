@@ -15,15 +15,16 @@ $ sandpit run claude
 | --- | --- |
 | `io.sandpit.agent.name` | `claude` |
 | `io.sandpit.agent.command` | `["claude","--dangerously-skip-permissions"]` |
-| `io.sandpit.agent.services` | `["anthropic","github"]` |
+| `io.sandpit.agent.services` | `["anthropic","aws","github"]` |
 | `io.sandpit.agent.rules` | `["api.anthropic.com:443"]` |
 | `io.sandpit.agent.env` | `{"DISABLE_AUTOUPDATER":"1","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}` |
 
 - Claude Code runs with no permission prompts, because the sandbox is the
   isolation boundary.
-- The sandbox gets placeholders for `ANTHROPIC_API_KEY`, `GH_TOKEN` and
-  `GITHUB_TOKEN` when you have set these secrets. The real values stay on
-  the host.
+- The sandbox gets placeholders for `ANTHROPIC_API_KEY`, `AWS_ACCESS_KEY_ID`,
+  `AWS_SECRET_ACCESS_KEY`, `GH_TOKEN` and `GITHUB_TOKEN` when you have set
+  these secrets. The real values stay on the host. For Amazon Bedrock, see
+  [Amazon Bedrock](../../docs/credentials.md#amazon-bedrock).
 - The sandbox allows `api.anthropic.com:443` in all policy presets.
 - The auto-updater and non-essential network traffic are off. To get a new
   version of Claude Code, pull the template again.

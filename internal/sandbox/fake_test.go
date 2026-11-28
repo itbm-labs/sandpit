@@ -582,7 +582,7 @@ func writeTestLayout(t testing.TB) string {
 		"shell": testImage(t, map[string]string{templates.LabelAgentName: "shell"}, ""),
 		"codex": testImage(t, map[string]string{
 			templates.LabelAgentName:     "codex",
-			templates.LabelAgentServices: `["openai","aws","github"]`,
+			templates.LabelAgentServices: `["openai","aws","github","nosuch"]`,
 		}, "/"),
 	}
 	for _, tag := range []string{"claude", "shell", "codex"} {

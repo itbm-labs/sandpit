@@ -24,7 +24,7 @@ RUN npm install --global --prefix /usr/local "@anthropic-ai/claude-code@${CLAUDE
 
 LABEL io.sandpit.agent.name="claude" \
       io.sandpit.agent.command='["claude","--dangerously-skip-permissions"]' \
-      io.sandpit.agent.services='["anthropic","github"]' \
+      io.sandpit.agent.services='["anthropic","aws","github"]' \
       io.sandpit.agent.rules='["api.anthropic.com:443"]' \
       io.sandpit.agent.env='{"DISABLE_AUTOUPDATER":"1","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}' \
       org.opencontainers.image.title="Sandpit template for Claude Code" \

@@ -11,7 +11,9 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/itbm/sandpit/internal/agents"
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/gateway/netconf"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/policy"
@@ -101,6 +103,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if err != nil {
 		return fail(err)
 	}
+	if m.ensureServices(e, tpl) {
+		sb, ag = m.snapshot(e)
+	}
 	spec := m.buildSpec(ctx, sb, ag, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
@@ -132,6 +137,60 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	m.startRuntime(e, guard)
 	m.runHooks(hookStart, e)
 	return nil
+}
+
+// ensureServices gives the sandbox a credential binding for each service
+// of its agent that the sandbox has no binding for. A sandbox of an earlier
+// version can miss a service that its agent has now, or that the earlier
+// version did not support, for example aws. The services come from the
+// adapter and the labels of the template of the sandbox, as at create.
+// Existing bindings and placeholders never change. It returns true when
+// the sandbox got a binding. The caller holds the operation lock.
+func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
+	m.mu.Lock()
+	agentName := e.sb.Agent
+	m.mu.Unlock()
+	ag, ok := agents.Lookup(agentName)
+	if !ok || tpl == nil {
+		return false
+	}
+	services, _ := availableServices(ag.WithLabels(tpl.Config.Labels).Services)
+	if len(services) == 0 {
+		return false
+	}
+	var added []string
+	m.mu.Lock()
+	if !e.gone {
+		creds := &credentials.Sandbox{Name: e.sb.Name, Bindings: []credentials.Binding{}}
+		if e.sb.Creds != nil {
+			creds.Bindings = slices.Clone(e.sb.Creds.Bindings)
+		}
+		before := len(creds.Bindings)
+		if creds.EnsureServices(services) {
+			for _, b := range creds.Bindings[before:] {
+				added = append(added, b.Service)
+			}
+			// A copy, so that a snapshot of before does not change.
+			e.sb.Creds = creds
+			agServices := slices.Clone(e.ag.Services)
+			for _, s := range added {
+				if !slices.Contains(agServices, s) {
+					agServices = append(agServices, s)
+				}
+			}
+			e.ag.Services = agServices
+		}
+	}
+	name := e.sb.Name
+	m.mu.Unlock()
+	if len(added) == 0 {
+		return false
+	}
+	if err := m.save(e); err != nil {
+		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
+	}
+	m.log.Info("the sandbox got new credential services", "sandbox", name, "services", added)
+	return true
 }
 
 // startError maps an error of Driver.Start.

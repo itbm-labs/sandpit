@@ -13,7 +13,7 @@ import (
 func TestAvailable(t *testing.T) {
 	want := map[string]bool{
 		"anthropic":  true,
-		"aws":        false,
+		"aws":        true,
 		"github":     true,
 		"google":     true,
 		"groq":       true,
@@ -48,36 +48,65 @@ func TestAvailable(t *testing.T) {
 			avail = append(avail, s.Name)
 		}
 	}
-	if !slices.Equal(avail, allPhase1) {
-		t.Errorf("available services %v, want %v", avail, allPhase1)
+	// Phase 2 adds aws to the services of phase 1.
+	allAvailable := []string{"anthropic", "aws", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"}
+	if !slices.Equal(avail, allAvailable) {
+		t.Errorf("available services %v, want %v", avail, allAvailable)
 	}
 	if (Service{Name: "anthropic", Phase: 1}).Available() {
 		t.Error("a Service that a caller makes is available")
 	}
 }
 
+// withLaterService adds a service that is not available to the table of
+// the package, for the test. All built-in services can be available, so
+// the gates need a service of a later phase to test. The tests of this
+// package do not run in parallel.
+func withLaterService(t *testing.T) Service {
+	t.Helper()
+	svc := Service{
+		Name:              "later",
+		EnvVars:           []string{"LATER_API_KEY"},
+		Hosts:             []string{"api.later.example"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "later-sandpit-%s",
+		Phase:             9,
+	}
+	if _, ok := compiled[svc.Name]; ok {
+		t.Fatalf("the table has a service %s", svc.Name)
+	}
+	compiled[svc.Name] = compileServices([]Service{svc})[svc.Name]
+	t.Cleanup(func() { delete(compiled, svc.Name) })
+	return svc
+}
+
 // TestUnavailableService checks each gate with a binding of a service that
 // is not available, for example from the state file of a later version.
 func TestUnavailableService(t *testing.T) {
 	const (
-		awsHost     = "bedrock-runtime.us-east-1.amazonaws.com"
-		realAWS     = "REALAWSSECRETVALUE"
-		placeholder = "AKIASANDPITaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		laterHost   = "api.later.example"
+		realLater   = "REALLATERSECRETVALUE"
+		placeholder = "later-sandpit-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	)
-	_, err := NewSandbox("x1", []string{"openai", "aws"})
-	if err == nil || err.Error() != "credential service aws comes in phase 2 of the Sandpit roadmap" {
+	withLaterService(t)
+	_, err := NewSandbox("x1", []string{"openai", "later"})
+	if err == nil || err.Error() != "credential service later comes in phase 9 of the Sandpit roadmap" {
 		t.Errorf("NewSandbox: err = %v", err)
 	}
 
-	store := newTestStore(t, map[string]string{"openai": realOpenAI, "aws": realAWS})
+	store := newTestStore(t, map[string]string{"openai": realOpenAI, "later": realLater})
 	ok, err := NewSandbox("my-sandbox", []string{"openai"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sb := &Sandbox{Name: ok.Name, Bindings: append(ok.Bindings, Binding{Service: "aws", Placeholder: placeholder})}
+	if ok.EnsureServices([]string{"later"}) {
+		t.Error("EnsureServices added a binding of a service that is not available")
+	}
+	sb := &Sandbox{Name: ok.Name, Bindings: append(ok.Bindings, Binding{Service: "later", Placeholder: placeholder})}
 
 	env := sb.Env(store)
-	if _, found := env["AWS_ACCESS_KEY_ID"]; found || env["OPENAI_API_KEY"] == "" {
+	if _, found := env["LATER_API_KEY"]; found || env["OPENAI_API_KEY"] == "" {
 		t.Errorf("Env = %v", env)
 	}
 	if got := sb.Services(store); !slices.Equal(got, []string{"openai"}) {
@@ -85,7 +114,7 @@ func TestUnavailableService(t *testing.T) {
 	}
 
 	inj := NewInjector(store)
-	if inj.Bound(sb, awsHost) {
+	if inj.Bound(sb, laterHost) {
 		t.Error("Bound: the host of a service that is not available is bound")
 	}
 	if !inj.Bound(sb, "api.openai.com") {
@@ -94,19 +123,19 @@ func TestUnavailableService(t *testing.T) {
 
 	// The service does not own its hosts: the request stays as the guest
 	// made it, and the real value is never written.
-	req := httptest.NewRequest("POST", "https://"+awsHost+"/model/x/invoke", nil)
-	req.Header.Set("X-Amz-Date", "20261128T000000Z")
-	if m, err := inj.Prepare(req, sb, awsHost, true); err != nil || m != nil {
+	req := httptest.NewRequest("POST", "https://"+laterHost+"/v1/x", nil)
+	req.Header.Set("X-Guest", "1")
+	if m, err := inj.Prepare(req, sb, laterHost, true); err != nil || m != nil {
 		t.Fatalf("Prepare: misuse %v, err %v", m, err)
 	}
-	if req.Header.Get("X-Amz-Date") != "20261128T000000Z" || req.Header.Get("Authorization") != "" {
+	if req.Header.Get("X-Guest") != "1" || req.Header.Get("Authorization") != "" {
 		t.Errorf("Prepare changed the request: %v", req.Header)
 	}
 	// Its placeholder is still a value that must not leave the sandbox.
-	req = httptest.NewRequest("POST", "https://"+awsHost+"/", nil)
-	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+placeholder+"/x")
-	m, err := inj.Prepare(req, sb, awsHost, true)
-	if err != nil || m == nil || m.Service != "aws" || m.Real {
+	req = httptest.NewRequest("POST", "https://"+laterHost+"/", nil)
+	req.Header.Set("Authorization", "Bearer "+placeholder)
+	m, err := inj.Prepare(req, sb, laterHost, true)
+	if err != nil || m == nil || m.Service != "later" || m.Real {
 		t.Errorf("Prepare with the placeholder: misuse %+v, err %v", m, err)
 	}
 	if m != nil && strings.Contains(m.Error(), placeholder) {

@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -8,6 +9,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"golang.org/x/net/http/httpguts"
 
@@ -38,6 +41,24 @@ type value struct {
 	b    Binding
 	cs   *compiledService
 	real []byte // nil when the secret does not exist
+	// parts are the secret texts of real, each with the text that takes
+	// its place in a response. A value of one text has one part. An aws
+	// value has a part for each part of the key.
+	parts []secretPart
+	// aws is the parsed key of a value in the format ValueAWS. awsErr is
+	// the parse error. The signer refuses to sign with a key that is not
+	// valid.
+	aws    AWSSecret
+	awsErr error
+}
+
+// secretPart is one secret text of a value.
+type secretPart struct {
+	real string
+	// placeholder takes the place of real in a response. It is Redacted
+	// for a part that the guest has no placeholder for, and "" when the
+	// binding has no placeholder.
+	placeholder string
 }
 
 // load reads the bindings of the sandbox and their secrets.
@@ -56,12 +77,43 @@ func (i *Injector) load(sb *Sandbox) ([]value, error) {
 		switch {
 		case err == nil:
 			v.real = real
+			v.split()
 		case !errors.Is(err, secrets.ErrNotFound):
 			return nil, err
 		}
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// split fills v.parts from v.real. A value in the format ValueAWS gets a
+// part for the access key ID, the secret key and the session token. Each
+// key part gets the placeholder of its guest variable. The session token
+// gets Redacted, because the guest has no variable for it. An aws value
+// that is not valid stays one part, so that the misuse checks still find
+// it.
+func (v *value) split() {
+	if v.cs.svc.ValueFormat == ValueAWS {
+		k, err := ParseAWSSecret(v.real)
+		if err == nil {
+			v.aws = k
+			v.parts = []secretPart{
+				{real: k.AccessKeyID, placeholder: v.b.varPlaceholder("AWS_ACCESS_KEY_ID")},
+				{real: k.SecretAccessKey, placeholder: v.b.varPlaceholder("AWS_SECRET_ACCESS_KEY")},
+			}
+			if k.SessionToken != "" {
+				v.parts = append(v.parts, secretPart{real: k.SessionToken, placeholder: Redacted})
+			}
+			if v.b.Placeholder == "" {
+				for i := range v.parts {
+					v.parts[i].placeholder = ""
+				}
+			}
+			return
+		}
+		v.awsErr = err
+	}
+	v.parts = []secretPart{{real: string(v.real), placeholder: v.b.Placeholder}}
 }
 
 func (i *Injector) bound(sb *Sandbox, host string) bool {
@@ -131,11 +183,13 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 			owners = append(owners, v)
 			continue
 		}
-		if v.b.Placeholder != "" {
-			needles = append(needles, needle{s: v.b.Placeholder, service: v.b.Service})
+		for _, p := range v.b.placeholders() {
+			needles = append(needles, needle{s: p, service: v.b.Service})
 		}
-		if len(v.real) >= minRealLen {
-			needles = append(needles, needle{s: string(v.real), service: v.b.Service, real: true})
+		for _, p := range v.parts {
+			if len(p.real) >= minRealLen {
+				needles = append(needles, needle{s: p.real, service: v.b.Service, real: true})
+			}
 		}
 	}
 
@@ -145,18 +199,30 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 		return m, nil
 	}
 
-	for _, v := range owners {
-		if v.real == nil {
+	// signer is the owner that signs the request with SigV4. It signs
+	// last, because the signature covers the final body.
+	var signer *value
+	for i, o := range owners {
+		if o.real == nil {
 			// No secret: leave the request as the guest made it.
 			continue
 		}
-		if err := inject(r, v, h, port); err != nil {
+		if rule, ok := o.cs.rule(h, port); ok && rule.Kind == InjectSigV4 {
+			if signer == nil {
+				signer = &owners[i]
+			}
+			continue
+		}
+		if err := inject(r, o, h, port); err != nil {
 			return nil, err
 		}
 	}
 
 	if len(needles) > 0 {
 		wrapRequestBody(r, needles, v.redact(host))
+	}
+	if signer != nil {
+		return v.signRequest(r, *signer, host)
 	}
 	return nil, nil
 }
@@ -302,7 +368,8 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 			r.Header.Set("X-Api-Key", real)
 		}
 	case InjectSigV4:
-		return fmt.Errorf("credential service %s needs SigV4 signing, which comes in phase 2 of the Sandpit roadmap", v.b.Service)
+		// Values.prepare signs the request after all other changes.
+		return fmt.Errorf("credential service %s signs requests with SigV4, which runs only as the last step of Prepare", v.b.Service)
 	default:
 		return fmt.Errorf("credential service %s has an unknown injection kind %q", v.b.Service, rule.Kind)
 	}
@@ -425,12 +492,14 @@ func (v *Values) scrubResponse(resp *http.Response) {
 	pairs := make(map[string]string)
 	sameLen := true
 	for _, x := range v.vals {
-		if len(x.real) < minRealLen || x.b.Placeholder == "" {
-			continue
-		}
-		pairs[string(x.real)] = x.b.Placeholder
-		if len(x.real) != len(x.b.Placeholder) {
-			sameLen = false
+		for _, p := range x.parts {
+			if len(p.real) < minRealLen || p.placeholder == "" {
+				continue
+			}
+			pairs[p.real] = p.placeholder
+			if len(p.real) != len(p.placeholder) {
+				sameLen = false
+			}
 		}
 	}
 	if len(pairs) == 0 {
@@ -501,5 +570,169 @@ func scrubHeader(h http.Header, m *matcher, repl [][]byte) {
 				h[k][j] = nv
 			}
 		}
+	}
+}
+
+// maxSandboxSigV4Body is the most request body memory that the SigV4
+// signer holds for one sandbox at the same time: 128 MiB. A request
+// holds its body until the request ends.
+const maxSandboxSigV4Body = 128 << 20
+
+// The errors of signRequest. Each one has a fixed text.
+var (
+	errSigV4BodyBudget  = errors.New("the request bodies of this sandbox that wait for SigV4 signing use all of the 128 MiB limit; send the request again when other requests are complete")
+	errAWSSecretExpired = errors.New("the aws secret has expired, so the gateway does not sign the request; set a new value with: sandpit secret set aws")
+)
+
+// sigV4Budget counts the request body bytes that the signer holds for each
+// sandbox. The zero value is ready to use.
+type sigV4Budget struct {
+	mu   sync.Mutex
+	used map[string]int64
+}
+
+// take reserves at most want bytes for the sandbox, and returns the
+// number of bytes that it reserved. It never reserves more than the room
+// that is left.
+func (b *sigV4Budget) take(sandbox string, want int64) int64 {
+	if b == nil || want <= 0 {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := min(want, maxSandboxSigV4Body-b.used[sandbox])
+	if n <= 0 {
+		return 0
+	}
+	if b.used == nil {
+		b.used = make(map[string]int64)
+	}
+	b.used[sandbox] += n
+	return n
+}
+
+// give returns n reserved bytes of the sandbox.
+func (b *sigV4Budget) give(sandbox string, n int64) {
+	if b == nil || n <= 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	left := b.used[sandbox] - n
+	if left <= 0 {
+		delete(b.used, sandbox)
+		return
+	}
+	b.used[sandbox] = left
+}
+
+// inUse returns the reserved bytes of the sandbox.
+func (b *sigV4Budget) inUse(sandbox string) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.used[sandbox]
+}
+
+// holdUntilEnd keeps n reserved bytes of the sandbox until r ends: until
+// its context is done, or, for a context with no end, until its body is
+// closed.
+func (b *sigV4Budget) holdUntilEnd(r *http.Request, sandbox string, n int64) {
+	if b == nil || n <= 0 {
+		return
+	}
+	var once sync.Once
+	release := func() { once.Do(func() { b.give(sandbox, n) }) }
+	if ctx := r.Context(); ctx.Done() != nil {
+		context.AfterFunc(ctx, release)
+		return
+	}
+	if r.Body == nil || r.Body == http.NoBody {
+		release()
+		return
+	}
+	r.Body = &releaseBody{ReadCloser: r.Body, release: release}
+}
+
+// releaseBody calls release when the body is closed.
+type releaseBody struct {
+	io.ReadCloser
+	release func()
+}
+
+func (b *releaseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.release()
+	return err
+}
+
+// signRequest signs r with the AWS key of the owner o. It reads the body
+// of r into memory, through the misuse check of wrapRequestBody. The body
+// of a signed request holds its room in the body limit of the sandbox
+// until r ends. A refused request gives its room back at once.
+func (v *Values) signRequest(r *http.Request, o value, host string) (*Misuse, error) {
+	if o.awsErr != nil {
+		return nil, errSigV4Credentials
+	}
+	now := time.Now()
+	if o.aws.Expired(now) {
+		return nil, errAWSSecretExpired
+	}
+	if sigV4StreamingBody(r.Header) {
+		closeBody(r)
+		return nil, requestError(http.StatusNotImplemented, errSigV4EventStream)
+	}
+	var want int64
+	if r.Body != nil && r.Body != http.NoBody {
+		switch {
+		case r.ContentLength > maxSigV4Body:
+			closeBody(r)
+			return nil, requestError(http.StatusRequestEntityTooLarge,
+				fmt.Errorf("%w: the limit is %d bytes", errSigV4BodyTooLarge, maxSigV4Body))
+		case r.ContentLength > 0:
+			want = r.ContentLength
+		default:
+			// The length is not known.
+			want = maxSigV4Body
+		}
+	}
+	budget := v.budget
+	room := budget.take(v.sandbox, want)
+	hash, err := bufferSigV4Body(r, room)
+	if err != nil {
+		budget.give(v.sandbox, room)
+		var m *Misuse
+		switch {
+		case errors.As(err, &m):
+			return m, nil
+		case errors.Is(err, errSigV4BodyTooLarge) && room < want:
+			return nil, requestError(http.StatusRequestEntityTooLarge, errSigV4BodyBudget)
+		case errors.Is(err, errSigV4BodyTooLarge):
+			return nil, requestError(http.StatusRequestEntityTooLarge, err)
+		case errors.Is(err, errSigV4EventStream):
+			return nil, requestError(http.StatusNotImplemented, err)
+		}
+		return nil, err
+	}
+	used := max(r.ContentLength, 0)
+	budget.give(v.sandbox, room-used)
+	if err := signSigV4(r, host, o.aws, hash, now); err != nil {
+		// The proxy does not send a request that it cannot sign, so the
+		// body gives its room back at once.
+		budget.give(v.sandbox, used)
+		switch {
+		case errors.Is(err, errSigV4Credentials), errors.Is(err, errSigV4Host):
+			return nil, err
+		}
+		// The other errors are about the request of the guest.
+		return nil, requestError(http.StatusBadRequest, err)
+	}
+	budget.holdUntilEnd(r, v.sandbox, used)
+	return nil, nil
+}
+
+// closeBody closes the body of a request that the proxy does not send.
+func closeBody(r *http.Request) {
+	if r.Body != nil && r.Body != http.NoBody {
+		_ = r.Body.Close()
 	}
 }

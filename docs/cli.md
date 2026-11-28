@@ -597,6 +597,10 @@ time, and stores it as the secret of a service. The daemon never reads the
 shell environment by itself. The default service is the service that uses
 VAR, for example anthropic for ANTHROPIC_API_KEY.
 
+For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
+Import-env then reads all three variables and stores them as one AWS key.
+AWS_SESSION_TOKEN is optional.
+
 Options:
 
 | Option | Description |
@@ -609,6 +613,7 @@ Examples:
 ```console
 $ sandpit secret import-env ANTHROPIC_API_KEY
 $ sandpit secret import-env MY_TOKEN --service github
+$ sandpit secret import-env AWS_ACCESS_KEY_ID
 ```
 
 ### sandpit secret login
@@ -674,6 +679,10 @@ is not in the shell history or the process list.
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
 
+The value of aws is an AWS key. In a terminal, set asks for the access key
+ID, the secret access key and an optional session token. On stdin, set
+reads the key as JSON in the credential_process format of the AWS CLI.
+
 Options:
 
 | Option | Description |
@@ -687,6 +696,7 @@ Examples:
 $ sandpit secret set anthropic
 $ sandpit secret set github --sandbox claude-my-app
 $ pass show openai | sandpit secret set openai --value-stdin
+$ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
 ```
 
 ### sandpit secret set-custom

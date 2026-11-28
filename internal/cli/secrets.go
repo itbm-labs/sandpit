@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"strings"
@@ -84,10 +85,15 @@ the value from stdin. The command line never holds the value, so the value
 is not in the shell history or the process list.
 
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
-over a global secret. List the services with "sandpit services".`,
+over a global secret. List the services with "sandpit services".
+
+The value of aws is an AWS key. In a terminal, set asks for the access key
+ID, the secret access key and an optional session token. On stdin, set
+reads the key as JSON in the credential_process format of the AWS CLI.`,
 		Example: `  sandpit secret set anthropic
   sandpit secret set github --sandbox claude-my-app
-  pass show openai | sandpit secret set openai --value-stdin`,
+  pass show openai | sandpit secret set openai --value-stdin
+  aws configure export-credentials --format process | sandpit secret set aws --value-stdin`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 {
 				return usagef(cmd, "secret set takes only the SERVICE name; give the value at the prompt or on stdin (--value-stdin), never as an argument")
@@ -103,7 +109,12 @@ over a global secret. List the services with "sandpit services".`,
 			if err != nil {
 				return err
 			}
-			v, err := a.readSecret(name, fromStdin)
+			var v []byte
+			if name == awsService && !fromStdin && a.term.StdinIsTerminal() {
+				v, err = a.readAWSKey()
+			} else {
+				v, err = a.readSecret(name, fromStdin)
+			}
 			if err != nil {
 				return err
 			}
@@ -117,6 +128,73 @@ over a global secret. List the services with "sandpit services".`,
 	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
 	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the value from stdin")
 	return cmd
+}
+
+// awsService is the credential service whose value is an AWS key.
+const awsService = "aws"
+
+// The variables of an AWS key in the environment of the AWS CLI and SDKs.
+const (
+	awsKeyIDVar  = "AWS_ACCESS_KEY_ID"
+	awsSecretVar = "AWS_SECRET_ACCESS_KEY"
+	awsTokenVar  = "AWS_SESSION_TOKEN"
+)
+
+// awsKeyJSON returns an AWS key in the credential_process format, which
+// the daemon checks and stores. An empty token is left out.
+func awsKeyJSON(id, secret, token []byte) ([]byte, error) {
+	b, err := json.Marshal(struct {
+		Version         int    `json:"Version"`
+		AccessKeyID     string `json:"AccessKeyId"`
+		SecretAccessKey string `json:"SecretAccessKey"`
+		SessionToken    string `json:"SessionToken,omitempty"`
+	}{1, string(id), string(secret), string(token)})
+	if err != nil {
+		return nil, &cmdError{msg: "make the aws secret: " + err.Error()}
+	}
+	return b, nil
+}
+
+// readAWSKey asks for the parts of an AWS key with no echo. It returns the
+// key in the credential_process format.
+func (a *app) readAWSKey() ([]byte, error) {
+	if a.noInput {
+		return nil, &cmdError{
+			msg:  "secret set needs a value, and --no-input does not let it ask",
+			hint: "Give the key on stdin: aws configure export-credentials --format process | sandpit secret set aws --value-stdin",
+		}
+	}
+	ask := func(prompt string) ([]byte, error) {
+		fmt.Fprint(a.errOut, prompt)
+		b, err := a.term.ReadPassword()
+		fmt.Fprintln(a.errOut)
+		if err != nil {
+			return nil, &cmdError{msg: "read the secret: " + err.Error()}
+		}
+		return bytes.TrimSpace(b), nil
+	}
+	id, err := ask("AWS access key ID (no echo): ")
+	defer wipe(id)
+	if err != nil {
+		return nil, err
+	}
+	if len(id) == 0 {
+		return nil, &cmdError{msg: "the access key ID is empty"}
+	}
+	secret, err := ask("AWS secret access key (no echo): ")
+	defer wipe(secret)
+	if err != nil {
+		return nil, err
+	}
+	if len(secret) == 0 {
+		return nil, &cmdError{msg: "the secret access key is empty"}
+	}
+	token, err := ask("AWS session token (no echo; press Enter if you have none): ")
+	defer wipe(token)
+	if err != nil {
+		return nil, err
+	}
+	return awsKeyJSON(id, secret, token)
 }
 
 func (a *app) putSecret(ctx context.Context, c *client.Client, scope, name, value string) error {
@@ -226,9 +304,14 @@ func (a *app) secretImportEnvCmd() *cobra.Command {
 		Long: `Import-env reads the variable VAR from the environment of this command, one
 time, and stores it as the secret of a service. The daemon never reads the
 shell environment by itself. The default service is the service that uses
-VAR, for example anthropic for ANTHROPIC_API_KEY.`,
+VAR, for example anthropic for ANTHROPIC_API_KEY.
+
+For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
+Import-env then reads all three variables and stores them as one AWS key.
+AWS_SESSION_TOKEN is optional.`,
 		Example: `  sandpit secret import-env ANTHROPIC_API_KEY
-  sandpit secret import-env MY_TOKEN --service github`,
+  sandpit secret import-env MY_TOKEN --service github
+  sandpit secret import-env AWS_ACCESS_KEY_ID`,
 		Args: exactArgs(1, "one variable name"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			v := args[0]
@@ -244,6 +327,9 @@ VAR, for example anthropic for ANTHROPIC_API_KEY.`,
 				return err
 			}
 			svc := service
+			if svc == "" && v == awsTokenVar {
+				svc = awsService
+			}
 			if svc == "" {
 				services, err := c.ListServices(cmd.Context())
 				if err != nil {
@@ -259,6 +345,21 @@ VAR, for example anthropic for ANTHROPIC_API_KEY.`,
 				if svc == "" {
 					return &cmdError{msg: fmt.Sprintf("no built-in service uses %s", v), hint: "Name the service: sandpit secret import-env " + v + " --service SERVICE (see: sandpit services)"}
 				}
+			}
+			if svc == awsService && (v == awsKeyIDVar || v == awsSecretVar || v == awsTokenVar) {
+				// The parts of an AWS key are in three variables.
+				id, secret := a.d.Getenv(awsKeyIDVar), a.d.Getenv(awsSecretVar)
+				for _, p := range [][2]string{{awsKeyIDVar, id}, {awsSecretVar, secret}} {
+					if p[1] == "" {
+						return &cmdError{msg: fmt.Sprintf("the variable %s is not set or is empty; the aws secret needs %s and %s", p[0], awsKeyIDVar, awsSecretVar)}
+					}
+				}
+				b, err := awsKeyJSON([]byte(id), []byte(secret), []byte(a.d.Getenv(awsTokenVar)))
+				if err != nil {
+					return err
+				}
+				defer wipe(b)
+				value = string(b)
 			}
 			return a.putSecret(cmd.Context(), c, secretScope(sandbox), svc, value)
 		},

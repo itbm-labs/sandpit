@@ -97,7 +97,9 @@ The `balanced` preset is a versioned file in the Sandpit repository
 mostly on port 443:
 
 - Model provider APIs, for example `api.anthropic.com`, `api.openai.com`
-  and `generativelanguage.googleapis.com`.
+  and `generativelanguage.googleapis.com`. The rule `balanced:aws-bedrock`
+  allows the Amazon Bedrock runtime API (`bedrock-runtime.<region>.amazonaws.com`)
+  in the most used regions.
 - Package registries, for example npm, PyPI, the Go module proxy, crates.io,
   RubyGems and Maven Central.
 - Code hosts: GitHub, GitLab, Bitbucket and Codeberg.
@@ -108,6 +110,24 @@ mostly on port 443:
 The preset does not open SSH. It also does not open hosts that accept
 uploads of any data, such as paste sites and generic object storage. Each
 preset rule has the ID `balanced:<name>`, for example `balanced:github`.
+
+The preset has a version. A new version of Sandpit can change the preset
+rules. The daemon uses the preset of its own version.
+
+| Version | Change |
+| --- | --- |
+| `1` | The rules of phase 1. |
+| `2` | Adds the rule `balanced:aws-bedrock` for the Amazon Bedrock runtime API. |
+
+A host pattern cannot have `*` in the middle of a name, so the
+`balanced:aws-bedrock` rule names the host of each region. It does not have
+the Bedrock control plane (`bedrock.<region>.amazonaws.com`), the FIPS
+hosts or other AWS services. To use Bedrock in another region, add a rule
+for its runtime host:
+
+```console
+$ sandpit policy allow network bedrock-runtime.ap-southeast-3.amazonaws.com:443
+```
 
 To see the preset rules and the preset version, list the rules with the
 preset included. See [Rules in the API](api.md#policy).

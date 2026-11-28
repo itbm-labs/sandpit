@@ -42,7 +42,7 @@ func TestBuiltin(t *testing.T) {
 		Description: claude.Description,
 		Template:    "ghcr.io/sandpit/claude-code:1",
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
-		Services:    []string{"anthropic", "github"},
+		Services:    []string{"anthropic", "aws", "github"},
 		Rules:       []string{"api.anthropic.com:443"},
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:       1,

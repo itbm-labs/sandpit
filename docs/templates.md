@@ -178,7 +178,7 @@ The labels of the official Claude Code template:
 ```dockerfile
 LABEL io.sandpit.agent.name="claude" \
       io.sandpit.agent.command='["claude","--dangerously-skip-permissions"]' \
-      io.sandpit.agent.services='["anthropic","github"]' \
+      io.sandpit.agent.services='["anthropic","aws","github"]' \
       io.sandpit.agent.rules='["api.anthropic.com:443"]' \
       io.sandpit.agent.env='{"DISABLE_AUTOUPDATER":"1","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}' \
       io.sandpit.template.version="1"
@@ -188,7 +188,7 @@ The labels of the official templates:
 
 | Template | Command | Services | Rules |
 | --- | --- | --- | --- |
-| `claude-code` | `claude --dangerously-skip-permissions` | `anthropic`, `github` | `api.anthropic.com:443` |
+| `claude-code` | `claude --dangerously-skip-permissions` | `anthropic`, `aws`, `github` | `api.anthropic.com:443` |
 | `codex` | `codex --dangerously-bypass-approvals-and-sandbox` | `openai`, `github` | `api.openai.com:443` |
 | `gemini` | `gemini --yolo` | `google`, `github` | `generativelanguage.googleapis.com:443` |
 
