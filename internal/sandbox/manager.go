@@ -1,0 +1,920 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"io"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm/sandpit/internal/workspace"
+)
+
+// Timeouts and intervals. The manager copies them, so that tests can change
+// them for one manager.
+const (
+	defaultStartTimeout = 60 * time.Second
+	defaultStopTimeout  = 10 * time.Second
+	defaultDiskInterval = 30 * time.Second
+	// diskMinInterval is the shortest wait between two disk checks of a
+	// running sandbox. The checks come this often when the disk grows fast
+	// near its limit.
+	diskMinInterval = 2 * time.Second
+	// diskStopTimeout is the stop timeout when a running sandbox uses
+	// more disk than its limit.
+	diskStopTimeout    = time.Second
+	defaultHookTimeout = 30 * time.Second
+	// removeStopTimeout is the stop timeout of a forced remove.
+	removeStopTimeout = 3 * time.Second
+	// closeWait is the time that Close waits for running operations.
+	closeWait = 15 * time.Second
+	// usageTTL is the age of a cached disk usage value that Get and List
+	// use. It is longer than the interval of the disk check of a running
+	// sandbox, so that Get seldom waits for a measurement.
+	usageTTL = 2 * defaultDiskInterval
+	// usageWait limits the time that Get waits for a disk usage
+	// measurement. Then it uses the cached value.
+	usageWait = 3 * time.Second
+	// measureTimeout limits one disk usage measurement. The guest controls
+	// the number of files on its disk.
+	measureTimeout = 5 * time.Minute
+	// defaultPullTimeout limits a template pull.
+	defaultPullTimeout = time.Hour
+	// opKeep is the time that a finished operation stays.
+	opKeep = time.Hour
+	// maxOps limits the number of operations that the manager keeps.
+	maxOps = 10000
+)
+
+// gatewayAPI is the part of the gateway that the manager uses. Tests
+// replace it.
+type gatewayAPI interface {
+	Serve(ctx context.Context, sb *gateway.Sandbox, sess *helperproto.Session) error
+	Forget(sandboxID string)
+}
+
+// entry is one sandbox of the manager.
+type entry struct {
+	// sb, ag, rt, execs, gone and the usage fields are guarded by
+	// manager.mu.
+	sb    *Sandbox
+	ag    agentState
+	rt    *runtime
+	execs map[string]*execEntry
+	gone  bool
+
+	usage   int64
+	usageAt time.Time
+	// usageDone is not nil while a disk usage measurement runs. It closes
+	// when the measurement ends.
+	usageDone chan struct{}
+
+	// cancelPull stops the template pull of the running operation, or is
+	// nil. removeWanted is true while a forced remove waits for the
+	// operation lock; a new pull then does not start.
+	cancelPull   context.CancelCauseFunc
+	removeWanted bool
+
+	// lock serialises the operations of the sandbox. It has a capacity of
+	// one.
+	lock chan struct{}
+	// saveMu serialises the writes of the state file.
+	saveMu sync.Mutex
+}
+
+func newEntry(sb *Sandbox, ag agentState) *entry {
+	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
+}
+
+type manager struct {
+	paths    paths.Paths
+	settings func() config.Settings
+	drivers  map[string]backend.Driver
+	tpl      *templates.Store
+	pol      *policy.Engine
+	sec      secrets.Store
+	bus      *events.Bus
+	gw       gatewayAPI
+	caPEM    []byte
+	log      *slog.Logger
+
+	// ctx ends at Close. Operations and background loops use it.
+	ctx    context.Context
+	cancel context.CancelFunc
+	// wg counts operations and background goroutines.
+	wg sync.WaitGroup
+	// rtWG counts the goroutines of runtimes.
+	rtWG sync.WaitGroup
+
+	mu     sync.Mutex
+	closed bool
+	byID   map[string]*entry
+	byName map[string]*entry
+
+	opMu sync.Mutex
+	ops  map[string]*Operation
+
+	checkMu sync.Mutex
+	checks  map[string]*checkState
+
+	// Values that tests change.
+	startTimeout   time.Duration
+	pullTimeout    time.Duration
+	diskInterval   time.Duration
+	hookTimeout    time.Duration
+	backoffMin     time.Duration
+	backoffMax     time.Duration
+	uid, gid       int
+	gitIdentity    func(context.Context) (string, string)
+	createWorktree func(ctx context.Context, repo, branch string) (string, error)
+	// protected are the real paths of the Sandpit folders. No mount may
+	// hold them or be in them.
+	protected []string
+	// opHook, when it is not nil, runs at the start of each operation
+	// goroutine. Tests use it to change the order of goroutines.
+	opHook func(kind, target, opID string)
+}
+
+func newManager(ctx context.Context, opts Options) (*Manager, error) {
+	return newManagerWith(ctx, opts, nil)
+}
+
+// newManagerWith is newManager. setup, when it is not nil, changes the
+// manager before it loads the state files. Tests use it.
+func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*Manager, error) {
+	if opts.Paths.DataDir == "" || opts.Paths.RuntimeDir == "" {
+		return nil, errors.New("sandbox manager: the data and runtime folders are not set")
+	}
+	m := &manager{
+		paths:          opts.Paths,
+		settings:       opts.Settings,
+		drivers:        map[string]backend.Driver{},
+		tpl:            opts.Templates,
+		pol:            opts.Policy,
+		sec:            opts.Secrets,
+		bus:            opts.Bus,
+		caPEM:          slices.Clone(opts.CACertPEM),
+		log:            opts.Logger,
+		byID:           map[string]*entry{},
+		byName:         map[string]*entry{},
+		ops:            map[string]*Operation{},
+		checks:         map[string]*checkState{},
+		startTimeout:   defaultStartTimeout,
+		pullTimeout:    defaultPullTimeout,
+		diskInterval:   defaultDiskInterval,
+		hookTimeout:    defaultHookTimeout,
+		backoffMin:     200 * time.Millisecond,
+		backoffMax:     5 * time.Second,
+		uid:            os.Getuid(),
+		gid:            os.Getgid(),
+		gitIdentity:    workspace.GitIdentity,
+		createWorktree: workspace.CreateWorktree,
+	}
+	if m.settings == nil {
+		m.settings = config.Defaults
+	}
+	if m.log == nil {
+		m.log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	for name, d := range opts.Drivers {
+		if d != nil {
+			m.drivers[name] = d
+		}
+	}
+	if opts.Gateway != nil {
+		m.gw = opts.Gateway
+	} else {
+		m.gw = dropGateway{}
+	}
+	for _, d := range []string{opts.Paths.ConfigDir, opts.Paths.DataDir, opts.Paths.StateDir, opts.Paths.RuntimeDir} {
+		if d == "" {
+			continue
+		}
+		if abs, err := filepath.Abs(d); err == nil {
+			m.protected = append(m.protected, abs)
+			if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs {
+				m.protected = append(m.protected, real)
+			}
+		}
+	}
+	m.ctx, m.cancel = context.WithCancel(context.WithoutCancel(ctx))
+	if setup != nil {
+		setup(m)
+	}
+	if err := os.MkdirAll(m.paths.SandboxesDir(), 0o700); err != nil {
+		m.cancel()
+		return nil, err
+	}
+	if m.tpl != nil {
+		m.tpl.SetInUse(m.digestInUse)
+	}
+	if err := m.load(ctx); err != nil {
+		m.cancel()
+		return nil, err
+	}
+	// Templates that lost their last reference while a sandbox of an
+	// earlier daemon used them.
+	m.goBackground(m.pruneTemplates)
+	// Warm the cache of the backend checks, so that the first create does
+	// not wait for a slow check.
+	for _, d := range m.drivers {
+		m.goBackground(func() { m.checkDriver(m.ctx, d) })
+	}
+	return &Manager{impl: m}, nil
+}
+
+// goBackground runs f in a goroutine that Close waits for.
+func (m *manager) goBackground(f func()) bool {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return false
+	}
+	m.wg.Add(1)
+	m.mu.Unlock()
+	go func() {
+		defer m.wg.Done()
+		f()
+	}()
+	return true
+}
+
+// load reads the state files, sets the template rules and finds the state
+// of each sandbox again.
+func (m *manager) load(ctx context.Context) error {
+	dirs, err := os.ReadDir(m.paths.SandboxesDir())
+	if err != nil {
+		return err
+	}
+	var orphans []string
+	for _, d := range dirs {
+		if !d.IsDir() || !validID(d.Name()) {
+			continue
+		}
+		dir := filepath.Join(m.paths.SandboxesDir(), d.Name())
+		sb, ag, err := readState(dir, d.Name())
+		if errors.Is(err, fs.ErrNotExist) {
+			orphans = append(orphans, d.Name())
+			continue
+		}
+		if err != nil {
+			m.log.Warn("cannot read a sandbox state file; the manager ignores the sandbox", "id", d.Name(), "err", err)
+			continue
+		}
+		if other := m.byName[sb.Name]; other != nil {
+			m.log.Warn("two sandboxes have the same name; the manager ignores the second", "name", sb.Name, "id", sb.ID, "other", other.sb.ID)
+			continue
+		}
+		if sb.Mounts == nil {
+			sb.Mounts = []backend.Mount{}
+		}
+		migrate := false
+		if sb.Docker == nil {
+			// A state file of an older daemon: the sandbox keeps the
+			// Docker setting that its last start used.
+			docker := m.settings().DockerEnabled()
+			sb.Docker, migrate = &docker, true
+		}
+		e := newEntry(sb, ag)
+		m.byID[sb.ID] = e
+		m.byName[sb.Name] = e
+		if migrate {
+			if err := m.save(e); err != nil {
+				m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
+			}
+		}
+	}
+	// Take the entries before the first recover, because a recover can start
+	// a remove that changes the maps.
+	ids := make([]string, 0, len(m.byID))
+	for id := range m.byID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	entries := make([]*entry, 0, len(ids))
+	for _, id := range ids {
+		entries = append(entries, m.byID[id])
+	}
+	for _, e := range entries {
+		m.recover(ctx, e)
+	}
+	if len(orphans) > 0 {
+		m.goBackground(func() { m.removeOrphans(orphans) })
+	}
+	return nil
+}
+
+// recover sets the template rules of a loaded sandbox and fixes its state:
+// a sandbox whose helper runs is running and gets its sessions again, a
+// sandbox whose helper is gone is stopped, and an unfinished create or
+// remove is finished or marked as an error.
+func (m *manager) recover(ctx context.Context, e *entry) {
+	sb, ag := m.snapshot(e)
+	m.setTemplateRules(sb.Name, ag.Rules)
+	drv := m.drivers[sb.Backend]
+	st := backend.Status{State: backend.StateStopped}
+	if drv != nil {
+		s, err := drv.Status(ctx, sb.ID)
+		if err != nil {
+			m.log.Warn("cannot get the status of a sandbox", "sandbox", sb.Name, "err", err)
+		} else {
+			st = s
+		}
+	}
+	if sb.State == StateRemoving {
+		m.log.Info("finishing the removal of a sandbox", "sandbox", sb.Name)
+		if _, err := m.startRemove(e, true); err != nil {
+			m.log.Warn("cannot finish the removal of a sandbox", "sandbox", sb.Name, "err", err)
+		}
+		return
+	}
+	state, msg, startedAt := sb.State, sb.Error, sb.StartedAt
+	reconnect, unguarded := false, false
+	switch {
+	case sb.State == StateCreating:
+		state, msg = m.finishCreate(ctx, sb, ag, drv)
+	case drv == nil:
+		state, msg, startedAt = StateError, "the backend "+sb.Backend+" is not available", time.Time{}
+	case st.State == backend.StateRunning:
+		state, msg = StateRunning, ""
+		if startedAt.IsZero() {
+			startedAt = st.StartedAt.UTC()
+		}
+		if startedAt.IsZero() {
+			startedAt = time.Now().UTC()
+		}
+		reconnect = true
+	case sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping:
+		// The sandbox stopped while no daemon watched its Git
+		// directories.
+		state, startedAt = StateStopped, time.Time{}
+		unguarded = true
+	}
+	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) {
+		m.log.Info("sandbox state fixed after a restart", "sandbox", sb.Name, "old", sb.State, "state", state)
+		m.mu.Lock()
+		e.sb.State, e.sb.Error, e.sb.StartedAt = state, msg, startedAt
+		m.mu.Unlock()
+		if err := m.save(e); err != nil {
+			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
+		}
+	}
+	if unguarded {
+		// Restore the Git directories now, before the user runs Git on
+		// the host, and not only at the next start.
+		sb, _ := m.snapshot(e)
+		m.restoreAfterOutage(sb)
+	}
+	// The sessions start after the save, because they can change the state.
+	if reconnect {
+		m.startRuntime(e, nil)
+	}
+}
+
+// finishCreate finishes a create that a crash interrupted: when the
+// template is in the store, it prepares the disk, and the sandbox is
+// stopped. Else the sandbox gets the error state. It returns the new state
+// and error text.
+func (m *manager) finishCreate(ctx context.Context, sb *Sandbox, ag agentState, drv backend.Driver) (State, string) {
+	const msg = "the daemon stopped before the create finished; remove the sandbox and make it again"
+	if drv == nil || sb.Template.Digest == "" || len(ag.Command) == 0 || m.tpl == nil {
+		return StateError, msg
+	}
+	tpl, err := m.tpl.Get(sb.Template.Digest)
+	if err != nil {
+		return StateError, msg
+	}
+	spec := m.buildSpec(ctx, sb, ag, tpl)
+	if err := drv.Prepare(ctx, spec); err != nil {
+		return StateError, "cannot prepare the disk of the sandbox: " + cleanText(err.Error(), maxErrText)
+	}
+	return StateStopped, ""
+}
+
+// removeOrphans removes sandbox folders that have no state file. A crash
+// during a create or a remove leaves them.
+func (m *manager) removeOrphans(ids []string) {
+	for _, id := range ids {
+		m.mu.Lock()
+		_, known := m.byID[id]
+		m.mu.Unlock()
+		if known {
+			continue
+		}
+		running := false
+		for _, d := range m.drivers {
+			if st, err := d.Status(m.ctx, id); err == nil && st.State == backend.StateRunning {
+				running = true
+			}
+		}
+		if running {
+			m.log.Warn("a sandbox with no state file runs; the manager does not touch it", "id", id)
+			continue
+		}
+		m.log.Info("removing a sandbox folder with no state file", "id", id)
+		for _, d := range m.drivers {
+			if err := d.Remove(m.ctx, id); err != nil {
+				m.log.Warn("cannot remove a sandbox folder", "id", id, "backend", d.Name(), "err", err)
+			}
+		}
+		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
+		_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+	}
+}
+
+// close stops the background work and the sessions. It does not stop the
+// sandboxes.
+func (m *manager) close() error {
+	m.mu.Lock()
+	if m.closed {
+		m.mu.Unlock()
+		return nil
+	}
+	m.closed = true
+	m.mu.Unlock()
+	m.cancel()
+
+	done := make(chan struct{})
+	go func() {
+		m.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(closeWait):
+		m.log.Warn("some sandbox operations did not stop in time")
+	}
+
+	m.mu.Lock()
+	var rts []*runtime
+	for _, e := range m.byID {
+		if e.rt != nil {
+			rts = append(rts, e.rt)
+		}
+	}
+	m.mu.Unlock()
+	for _, rt := range rts {
+		rt.stop(0)
+	}
+	m.rtWG.Wait()
+	return nil
+}
+
+// find returns the entry of an ID or a name. The caller holds m.mu.
+func (m *manager) findLocked(key string) *entry {
+	if e := m.byID[key]; e != nil {
+		return e
+	}
+	return m.byName[key]
+}
+
+// lookup returns the entry of key, or a not-found error.
+func (m *manager) lookup(key string) (*entry, *Error) {
+	if key == "" {
+		return nil, errInvalid("Give a sandbox name or ID.", "no sandbox name or ID")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.findLocked(key)
+	if e == nil || e.gone {
+		return nil, errNotFound(key)
+	}
+	return e, nil
+}
+
+// snapshot returns a copy of the sandbox and of the agent state.
+func (m *manager) snapshot(e *entry) (*Sandbox, agentState) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return cloneSandbox(e.sb), e.ag.clone()
+}
+
+// lockEntry takes the operation lock of a sandbox.
+func lockEntry(ctx context.Context, e *entry) error {
+	select {
+	case e.lock <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func unlockEntry(e *entry) { <-e.lock }
+
+// save writes the state file of a sandbox.
+func (m *manager) save(e *entry) error {
+	e.saveMu.Lock()
+	defer e.saveMu.Unlock()
+	m.mu.Lock()
+	if e.gone {
+		m.mu.Unlock()
+		return nil
+	}
+	data, err := encodeState(e.sb, e.ag)
+	id := e.sb.ID
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	dir := m.paths.SandboxDataDir(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(dir, stateFileName), data)
+}
+
+// update changes a sandbox under the lock, writes the state file and sends
+// a state event when the state or the error changed.
+func (m *manager) update(e *entry, f func(sb *Sandbox)) {
+	m.mu.Lock()
+	if e.gone {
+		m.mu.Unlock()
+		return
+	}
+	oldState, oldErr := e.sb.State, e.sb.Error
+	f(e.sb)
+	changed := e.sb.State != oldState || e.sb.Error != oldErr
+	id, name, state, msg := e.sb.ID, e.sb.Name, e.sb.State, e.sb.Error
+	m.mu.Unlock()
+	if err := m.save(e); err != nil {
+		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
+	}
+	if changed {
+		m.publishState(id, name, string(state), msg)
+	}
+}
+
+// setState sets the state and the error of a sandbox.
+func (m *manager) setState(e *entry, s State, msg string) {
+	m.update(e, func(sb *Sandbox) {
+		sb.State = s
+		sb.Error = msg
+	})
+}
+
+// stateEvent is the data of a sandbox.state event.
+type stateEvent struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	State string `json:"state"`
+	Error string `json:"error"`
+}
+
+// stateRemoved is the state in the last event of a removed sandbox.
+const stateRemoved = "removed"
+
+func (m *manager) publishState(id, name, state, msg string) {
+	if m.bus == nil {
+		return
+	}
+	m.bus.Publish(events.Event{
+		Type:    events.TypeSandboxState,
+		Sandbox: name,
+		Data:    stateEvent{ID: id, Name: name, State: state, Error: msg},
+	})
+}
+
+func (m *manager) alert(sandbox, kind, msg string, details map[string]string) {
+	if m.bus == nil {
+		return
+	}
+	m.bus.Alert(sandbox, events.Alert{Kind: kind, Message: msg, Details: details})
+}
+
+// digestInUse tells if a sandbox uses a template digest. The template store
+// calls it.
+func (m *manager) digestInUse(digest string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.byID {
+		if !e.gone && e.sb.Template.Digest == digest {
+			return true
+		}
+	}
+	return false
+}
+
+// pruneTemplates removes the templates that lost their last reference and
+// that no sandbox uses (templates.Store.PruneDangling). The tag of such a
+// template moved to a new digest while a sandbox used the old one. It does
+// nothing while a sandbox is being made, because a create can choose a
+// template by its ID before the sandbox records its digest.
+func (m *manager) pruneTemplates() {
+	if m.tpl == nil {
+		return
+	}
+	m.mu.Lock()
+	for _, e := range m.byID {
+		if !e.gone && e.sb.State == StateCreating {
+			m.mu.Unlock()
+			return
+		}
+	}
+	m.mu.Unlock()
+	freed, err := m.tpl.PruneDangling(m.digestInUse)
+	if err != nil {
+		m.log.Warn("cannot remove the templates that no sandbox uses", "err", err)
+	}
+	if freed > 0 {
+		m.log.Info("removed the templates that no sandbox uses", "bytes", freed)
+	}
+}
+
+// setTemplateRules sets the template rules of a sandbox: one network allow
+// rule for each host pattern of the agent. An empty list removes them.
+func (m *manager) setTemplateRules(name string, hosts []string) error {
+	if m.pol == nil {
+		return nil
+	}
+	var rules []policy.Rule
+	for _, h := range hosts {
+		rules = append(rules, policy.Rule{
+			Action:  policy.Allow,
+			Kind:    policy.KindNetwork,
+			Hosts:   []string{h},
+			Sandbox: name,
+			Source:  policy.SourceTemplate,
+		})
+	}
+	if err := m.pol.SetTemplateRules(name, rules); err != nil {
+		m.log.Warn("cannot set the template rules of a sandbox", "sandbox", name, "err", err)
+		return err
+	}
+	return nil
+}
+
+func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
+	e, xerr := m.lookup(key)
+	if xerr != nil {
+		return nil, xerr
+	}
+	sb, ag := m.snapshot(e)
+	sb.DiskUsage = m.usageFor(ctx, e, true)
+	if sb.Creds != nil && m.sec != nil {
+		sb.Services = sb.Creds.Services(m.sec)
+	}
+	if sb.State == StateRunning {
+		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
+	}
+	return sb, nil
+}
+
+func (m *manager) lookupCopy(key string) (*Sandbox, error) {
+	e, xerr := m.lookup(key)
+	if xerr != nil {
+		return nil, xerr
+	}
+	sb, _ := m.snapshot(e)
+	return sb, nil
+}
+
+func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
+	var wsClean, wsReal string
+	if f.Workspace != "" {
+		wsClean = filepath.Clean(f.Workspace)
+		if r, err := filepath.EvalSymlinks(wsClean); err == nil {
+			wsReal = r
+		}
+	}
+	m.mu.Lock()
+	var es []*entry
+	for _, e := range m.byID {
+		if e.gone {
+			continue
+		}
+		if f.Agent != "" && e.sb.Agent != f.Agent {
+			continue
+		}
+		if f.Workspace != "" && !sameWorkspace(e.sb, wsClean, wsReal) {
+			continue
+		}
+		es = append(es, e)
+	}
+	m.mu.Unlock()
+	out := make([]*Sandbox, 0, len(es))
+	for _, e := range es {
+		sb, _ := m.snapshot(e)
+		sb.DiskUsage = m.usageFor(ctx, e, false)
+		if sb.Creds != nil && m.sec != nil {
+			sb.Services = sb.Creds.Services(m.sec)
+		}
+		out = append(out, sb)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// sameWorkspace tells if a sandbox has the workspace with the clean path or
+// the real path.
+func sameWorkspace(sb *Sandbox, clean, real string) bool {
+	if sb.Mode != ModeDirect || sb.Workspace == "" {
+		return false
+	}
+	if sb.Workspace == clean {
+		return true
+	}
+	return real != "" && len(sb.Mounts) > 0 && sb.Mounts[0].Source == real
+}
+
+func (m *manager) counts() (total, running int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.byID {
+		if e.gone {
+			continue
+		}
+		total++
+		if e.sb.State == StateRunning {
+			running++
+		}
+	}
+	return total, running
+}
+
+// usageFor returns the disk usage of a sandbox. A value that is older than
+// usageTTL is measured again in the background. When wait is true, usageFor
+// waits up to usageWait for the measurement; else it returns the cached
+// value at once. Callers share one measurement of a sandbox.
+func (m *manager) usageFor(ctx context.Context, e *entry, wait bool) int64 {
+	m.mu.Lock()
+	v, at := e.usage, e.usageAt
+	id, be := e.sb.ID, e.sb.Backend
+	m.mu.Unlock()
+	if time.Since(at) < usageTTL {
+		return v
+	}
+	drv := m.drivers[be]
+	if drv == nil {
+		return v
+	}
+	done := m.refreshUsage(e, drv, id)
+	if !wait {
+		return v
+	}
+	wctx, cancel := context.WithTimeout(ctx, usageWait)
+	defer cancel()
+	select {
+	case <-done:
+	case <-wctx.Done():
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return e.usage
+}
+
+// measure measures the disk usage and waits for the value, or until ctx
+// ends. It joins a measurement that runs.
+func (m *manager) measure(ctx context.Context, e *entry, drv backend.Driver, id string) int64 {
+	done := m.refreshUsage(e, drv, id)
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return e.usage
+}
+
+// refreshUsage starts a disk usage measurement, unless one runs. It
+// returns a channel that closes when the measurement ends. A measurement
+// runs for at most measureTimeout.
+func (m *manager) refreshUsage(e *entry, drv backend.Driver, id string) <-chan struct{} {
+	m.mu.Lock()
+	if e.usageDone != nil {
+		done := e.usageDone
+		m.mu.Unlock()
+		return done
+	}
+	done := make(chan struct{})
+	e.usageDone = done
+	m.mu.Unlock()
+	finish := func() {
+		m.mu.Lock()
+		e.usageDone = nil
+		m.mu.Unlock()
+		close(done)
+	}
+	if !m.goBackground(func() {
+		defer finish()
+		ctx, cancel := context.WithTimeout(m.ctx, measureTimeout)
+		defer cancel()
+		n, err := drv.DiskUsage(ctx, id)
+		if err != nil {
+			m.log.Debug("cannot measure the disk usage of a sandbox", "id", id, "err", err)
+			return
+		}
+		m.mu.Lock()
+		e.usage, e.usageAt = n, time.Now()
+		m.mu.Unlock()
+	}) {
+		finish()
+	}
+	return done
+}
+
+func (m *manager) diskUsage(ctx context.Context) (int64, []Usage) {
+	var tplBytes int64
+	if m.tpl != nil {
+		tplBytes = m.tpl.Usage()
+	}
+	m.mu.Lock()
+	var es []*entry
+	for _, e := range m.byID {
+		if !e.gone {
+			es = append(es, e)
+		}
+	}
+	m.mu.Unlock()
+	out := make([]Usage, 0, len(es))
+	for _, e := range es {
+		n := m.usageFor(ctx, e, true)
+		m.mu.Lock()
+		out = append(out, Usage{ID: e.sb.ID, Name: e.sb.Name, Bytes: n})
+		m.mu.Unlock()
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return tplBytes, out
+}
+
+// within tells if p is base or a path in base. Both paths are clean and
+// absolute.
+func within(p, base string) bool {
+	if p == base {
+		return true
+	}
+	rel, err := filepath.Rel(base, p)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, "../") && rel != "."
+}
+
+// checkDriver returns the cached availability check of a driver. The check
+// of a backend can be slow, so the manager keeps a result: 10 minutes when
+// the backend works, 15 seconds when it does not.
+type checkState struct {
+	res  backend.Check
+	at   time.Time
+	busy chan struct{}
+}
+
+func (m *manager) checkDriver(ctx context.Context, d backend.Driver) backend.Check {
+	name := d.Name()
+	for {
+		m.checkMu.Lock()
+		cs := m.checks[name]
+		if cs == nil {
+			cs = &checkState{}
+			m.checks[name] = cs
+		}
+		if cs.busy == nil {
+			ttl := 15 * time.Second
+			if cs.res.Available {
+				ttl = 10 * time.Minute
+			}
+			if !cs.at.IsZero() && time.Since(cs.at) < ttl {
+				res := cs.res
+				m.checkMu.Unlock()
+				return res
+			}
+			busy := make(chan struct{})
+			cs.busy = busy
+			m.checkMu.Unlock()
+			res := d.Check(ctx)
+			if res.Name == "" {
+				res.Name = name
+			}
+			m.checkMu.Lock()
+			if ctx.Err() == nil {
+				cs.res, cs.at = res, time.Now()
+			}
+			cs.busy = nil
+			close(busy)
+			m.checkMu.Unlock()
+			return res
+		}
+		busy := cs.busy
+		m.checkMu.Unlock()
+		select {
+		case <-busy:
+		case <-ctx.Done():
+			return backend.Check{Name: name, Reason: "the check of the backend did not finish: " + ctx.Err().Error()}
+		}
+	}
+}

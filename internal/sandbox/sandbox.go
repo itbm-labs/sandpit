@@ -1,0 +1,335 @@
+// Package sandbox is the sandbox manager of the daemon.
+//
+// A sandbox is keyed by workspace path and agent: a second create for the
+// same path and agent returns the existing sandbox. Its disk stays until
+// Remove. The manager keeps the state of each sandbox in
+// <data>/sandboxes/<id>/sandbox.json, and finds running sandboxes again
+// after a daemon restart.
+//
+// Long operations (create, start, stop, remove, template pull) run in the
+// background. They return an Operation at once.
+package sandbox
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net"
+	"time"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/templates"
+)
+
+// Error codes. The server maps them to HTTP status codes.
+const (
+	CodeInvalid        = "invalid_argument" // 400
+	CodeNotFound       = "not_found"        // 404
+	CodeConflict       = "conflict"         // 409
+	CodeForbidden      = "forbidden"        // 403
+	CodeNotImplemented = "not_implemented"  // 501
+	CodeUnavailable    = "unavailable"      // 503
+	CodeInternal       = "internal"         // 500
+)
+
+// Error is an error with a code and an optional hint.
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Hint    string `json:"hint,omitempty"`
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// Mode is the workspace mode. It is fixed at create time.
+type Mode string
+
+// Modes. Phase 1 has ModeDirect and ModeMountless.
+const (
+	ModeDirect    Mode = "direct"
+	ModeMountless Mode = "mountless"
+	ModeClone     Mode = "clone"  // phase 2
+	ModeReview    Mode = "review" // phase 3
+)
+
+// State is the state of a sandbox.
+type State string
+
+// States.
+const (
+	StateCreating State = "creating"
+	StateStopped  State = "stopped"
+	StateStarting State = "starting"
+	StateRunning  State = "running"
+	StateStopping State = "stopping"
+	StateRemoving State = "removing"
+	StateError    State = "error"
+)
+
+// TemplateRef names the template of a sandbox.
+type TemplateRef struct {
+	Ref    string `json:"ref"`
+	Digest string `json:"digest,omitempty"`
+}
+
+// Sandbox is the state of one sandbox.
+type Sandbox struct {
+	ID        string               `json:"id"`
+	Name      string               `json:"name"`
+	Agent     string               `json:"agent"`
+	Workspace string               `json:"workspace,omitempty"`
+	Mode      Mode                 `json:"mode"`
+	Backend   string               `json:"backend"`
+	Template  TemplateRef          `json:"template"`
+	State     State                `json:"state"`
+	Error     string               `json:"error,omitempty"`
+	Resources backend.Resources    `json:"resources"`
+	Mounts    []backend.Mount      `json:"mounts"`
+	Shadows   []string             `json:"shadows,omitempty"`
+	Workdir   string               `json:"workdir"`
+	CreatedAt time.Time            `json:"created_at"`
+	StartedAt time.Time            `json:"started_at,omitzero"`
+	Limited   []string             `json:"limited,omitempty"`
+	Warnings  []string             `json:"warnings,omitempty"`
+	Env       map[string]string    `json:"env,omitempty"`
+	AgentArgs []string             `json:"agent_args,omitempty"`
+	Creds     *credentials.Sandbox `json:"creds,omitempty"`
+	// GitDirs are the Git directories that the GitGuard watches.
+	GitDirs []string `json:"git_dirs,omitempty"`
+	// Docker tells if the sandbox has the Docker Engine. The docker
+	// setting gives it at create; a later change of the setting is for new
+	// sandboxes only. A state file of an older daemon has no value: the
+	// manager sets it from the setting when it loads the file.
+	Docker *bool `json:"docker,omitempty"`
+	// DiskUsage is filled by Get and List.
+	DiskUsage int64 `json:"-"`
+	// Services is filled by Get and List: the services with a secret.
+	Services []string `json:"-"`
+	// AgentSession is filled by Get when the sandbox runs.
+	AgentSession *Exec `json:"-"`
+}
+
+// CreateRequest is the input of Create.
+type CreateRequest struct {
+	Agent string
+	// Name is optional. The default is "<agent>-<workspace base name>",
+	// changed to a valid name, with a short suffix if the name is taken.
+	Name string
+	// Workspace is an absolute host path. Empty means a mountless sandbox.
+	Workspace string
+	// Mode is optional: direct when Workspace is set, else mountless.
+	Mode      Mode
+	Template  string
+	Backend   string
+	Resources backend.Resources
+	Mounts    []backend.Mount
+	Shadows   []string
+	// Worktree makes a Git worktree and branch of Workspace on the host and
+	// uses it as the workspace.
+	Worktree  string
+	Env       map[string]string
+	AgentArgs []string
+	Start     bool
+}
+
+// ListFilter selects sandboxes.
+type ListFilter struct {
+	Workspace string
+	Agent     string
+}
+
+// OpState is the state of an operation.
+type OpState string
+
+// Operation states.
+const (
+	OpPending   OpState = "pending"
+	OpRunning   OpState = "running"
+	OpSucceeded OpState = "succeeded"
+	OpFailed    OpState = "failed"
+)
+
+// Operation kinds.
+const (
+	OpCreate       = "sandbox.create"
+	OpStart        = "sandbox.start"
+	OpStop         = "sandbox.stop"
+	OpRemove       = "sandbox.remove"
+	OpTemplatePull = "template.pull"
+)
+
+// Operation is a long operation.
+type Operation struct {
+	ID         string              `json:"id"`
+	Kind       string              `json:"kind"`
+	Target     string              `json:"target"`
+	State      OpState             `json:"state"`
+	Progress   string              `json:"progress,omitempty"`
+	Err        *Error              `json:"error,omitempty"`
+	Sandbox    *Sandbox            `json:"sandbox,omitempty"`
+	Template   *templates.Template `json:"template,omitempty"`
+	CreatedAt  time.Time           `json:"created_at"`
+	FinishedAt time.Time           `json:"finished_at,omitzero"`
+}
+
+// ExecRequest is the input of Exec.
+type ExecRequest struct {
+	// Agent returns the agent session, and starts the agent if it does not run.
+	Agent   bool
+	Cmd     []string
+	Env     map[string]string
+	Workdir string
+	User    string
+	TTY     bool
+	Stdin   bool
+	Rows    int
+	Cols    int
+	// Detach starts the command at once. Else it starts at the first attach.
+	Detach bool
+}
+
+// Exec is a command session.
+type Exec struct {
+	ID        string    `json:"id"`
+	SandboxID string    `json:"sandbox_id"`
+	Cmd       []string  `json:"cmd"`
+	TTY       bool      `json:"tty"`
+	Running   bool      `json:"running"`
+	ExitCode  *int      `json:"exit_code,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// TemplateInfo is a template and its use.
+type TemplateInfo struct {
+	*templates.Template
+	InUse bool
+	// Agent is the agent label of the template.
+	Agent string
+}
+
+// Usage is the disk usage of one sandbox.
+type Usage struct {
+	ID    string
+	Name  string
+	Bytes int64
+}
+
+// Options configure a Manager.
+type Options struct {
+	Paths paths.Paths
+	// Settings returns the current settings.
+	Settings func() config.Settings
+	// Drivers are the backends by name.
+	Drivers   map[string]backend.Driver
+	Templates *templates.Store
+	Policy    *policy.Engine
+	Secrets   secrets.Store
+	Bus       *events.Bus
+	Gateway   *gateway.Gateway
+	// CACertPEM is installed in each guest.
+	CACertPEM []byte
+	Logger    *slog.Logger
+}
+
+// Manager manages sandboxes. It is safe for concurrent use.
+type Manager struct{ impl *manager }
+
+// NewManager loads the state files, sets the template rules of each sandbox
+// in the policy engine, and connects again to the helpers and guests of
+// sandboxes that run.
+func NewManager(ctx context.Context, opts Options) (*Manager, error) { return newManager(ctx, opts) }
+
+// Create validates the request and starts a create operation. When a
+// sandbox for the same workspace and agent exists, the operation returns it
+// (and starts it if Start is true). Validation errors return at once.
+func (m *Manager) Create(ctx context.Context, req CreateRequest) (*Operation, error) {
+	return m.impl.create(ctx, req)
+}
+
+// Start starts a stopped sandbox. key is an ID or a name.
+func (m *Manager) Start(ctx context.Context, key string) (*Operation, error) {
+	return m.impl.start(ctx, key)
+}
+
+// Stop stops a sandbox. The disk stays. The guest gets timeout to stop its
+// processes; then the backend kills it. A timeout of 0 kills the guest at
+// once.
+func (m *Manager) Stop(ctx context.Context, key string, timeout time.Duration) (*Operation, error) {
+	return m.impl.stop(ctx, key, timeout)
+}
+
+// Remove stops (with force) and removes a sandbox, its disk, its sandbox
+// rules and its sandbox secrets.
+func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operation, error) {
+	return m.impl.remove(ctx, key, force)
+}
+
+// Get returns a copy of a sandbox. It fills DiskUsage, Services and
+// AgentSession, so it can measure the disk and call the guest.
+func (m *Manager) Get(ctx context.Context, key string) (*Sandbox, error) { return m.impl.get(ctx, key) }
+
+// Lookup returns a copy of a sandbox by ID or name, from the memory of the
+// manager. It does not measure the disk and does not call the guest, so it
+// is fast. The copy has no DiskUsage, Services or AgentSession.
+func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCopy(key) }
+
+// List returns copies of the sandboxes, sorted by name.
+func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.impl.list(ctx, f) }
+
+// Operation returns an operation. Finished operations stay for 1 hour.
+func (m *Manager) Operation(id string) (*Operation, error) { return m.impl.operation(id) }
+
+// Exec makes a command session in a running sandbox.
+func (m *Manager) Exec(ctx context.Context, key string, req ExecRequest) (*Exec, error) {
+	return m.impl.exec(ctx, key, req)
+}
+
+// GetExec returns a command session.
+func (m *Manager) GetExec(ctx context.Context, id string) (*Exec, error) {
+	return m.impl.getExec(ctx, id)
+}
+
+// Attach starts the session if it waits for its first attach, and returns
+// the guest attach stream. The stream carries guestproto typed frames. The
+// caller closes it.
+func (m *Manager) Attach(ctx context.Context, execID string) (net.Conn, error) {
+	return m.impl.attach(ctx, execID)
+}
+
+// CopyFrom returns a tar stream of path from a running sandbox. The stream
+// is untrusted data from the guest.
+func (m *Manager) CopyFrom(ctx context.Context, key, path string, followLinks bool) (io.ReadCloser, error) {
+	return m.impl.copyFrom(ctx, key, path, followLinks)
+}
+
+// CopyTo extracts a tar stream into the folder path of a running sandbox.
+func (m *Manager) CopyTo(ctx context.Context, key, path string, tar io.Reader) error {
+	return m.impl.copyTo(ctx, key, path, tar)
+}
+
+// PullTemplate starts a template pull operation.
+func (m *Manager) PullTemplate(ctx context.Context, ref string) (*Operation, error) {
+	return m.impl.pullTemplate(ctx, ref)
+}
+
+// Templates returns the templates and their use.
+func (m *Manager) Templates() []TemplateInfo { return m.impl.templates() }
+
+// RemoveTemplate removes a template that no sandbox uses.
+func (m *Manager) RemoveTemplate(key string) error { return m.impl.removeTemplate(key) }
+
+// DiskUsage returns the bytes of the template store and of each sandbox.
+func (m *Manager) DiskUsage(ctx context.Context) (int64, []Usage) { return m.impl.diskUsage(ctx) }
+
+// Counts returns the number of sandboxes and of running sandboxes.
+func (m *Manager) Counts() (total, running int) { return m.impl.counts() }
+
+// Close stops the background work. It does not stop the sandboxes.
+func (m *Manager) Close() error { return m.impl.close() }

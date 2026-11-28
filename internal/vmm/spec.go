@@ -1,0 +1,176 @@
+package vmm
+
+import (
+	"path/filepath"
+	"strings"
+
+	"github.com/opencontainers/runtime-spec/specs-go"
+
+	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+)
+
+// Guest paths.
+const (
+	guestInitPath   = guestproto.GuestDir + "/bin/sandpit-init"
+	guestRunDir     = "/run/sandpit"
+	guestDockerDir  = "/var/lib/docker"
+	defaultPath     = "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	cpuPeriod       = 100000
+	nofileLimit     = 1 << 20
+	defaultShmBytes = "size=268435456" // 256 MiB for /dev/shm
+)
+
+// allCaps is the capability set of the guest init. The guest is root in its
+// own gVisor kernel, and the agent gets root with sudo, so the guest gets
+// all capabilities; gVisor implements them inside the sandbox.
+var allCaps = []string{
+	"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_FSETID",
+	"CAP_KILL", "CAP_SETGID", "CAP_SETUID", "CAP_SETPCAP", "CAP_LINUX_IMMUTABLE",
+	"CAP_NET_BIND_SERVICE", "CAP_NET_BROADCAST", "CAP_NET_ADMIN", "CAP_NET_RAW",
+	"CAP_IPC_LOCK", "CAP_IPC_OWNER", "CAP_SYS_MODULE", "CAP_SYS_RAWIO", "CAP_SYS_CHROOT",
+	"CAP_SYS_PTRACE", "CAP_SYS_PACCT", "CAP_SYS_ADMIN", "CAP_SYS_BOOT", "CAP_SYS_NICE",
+	"CAP_SYS_RESOURCE", "CAP_SYS_TIME", "CAP_SYS_TTY_CONFIG", "CAP_MKNOD", "CAP_LEASE",
+	"CAP_AUDIT_WRITE", "CAP_AUDIT_CONTROL", "CAP_SETFCAP", "CAP_MAC_OVERRIDE",
+	"CAP_MAC_ADMIN", "CAP_SYSLOG", "CAP_WAKE_ALARM", "CAP_BLOCK_SUSPEND", "CAP_AUDIT_READ",
+	"CAP_PERFMON", "CAP_BPF", "CAP_CHECKPOINT_RESTORE",
+}
+
+// buildSpec makes the OCI spec of the guest. netnsPath is the network
+// namespace with the TAP device (/proc/<helper pid>/ns/net).
+func buildSpec(c *vmmconf.Config, netnsPath string) *specs.Spec {
+	env := append([]string(nil), c.Env...)
+	if !hasEnv(env, "PATH") {
+		env = append(env, defaultPath)
+	}
+	caps := append([]string(nil), allCaps...)
+	s := &specs.Spec{
+		Version: specs.Version,
+		Process: &specs.Process{
+			Terminal: false,
+			User:     specs.User{UID: 0, GID: 0},
+			Args:     []string{guestInitPath},
+			Env:      env,
+			Cwd:      "/",
+			Capabilities: &specs.LinuxCapabilities{
+				Bounding: caps, Effective: caps, Permitted: caps,
+			},
+			Rlimits: []specs.POSIXRlimit{{Type: "RLIMIT_NOFILE", Hard: nofileLimit, Soft: nofileLimit}},
+		},
+		Root:     &specs.Root{Path: c.Path(vmmconf.RootfsDir), Readonly: false},
+		Hostname: c.Hostname,
+		Mounts:   buildMounts(c),
+		Linux: &specs.Linux{
+			Namespaces: []specs.LinuxNamespace{
+				{Type: specs.PIDNamespace},
+				{Type: specs.IPCNamespace},
+				{Type: specs.UTSNamespace},
+				{Type: specs.MountNamespace},
+				{Type: specs.NetworkNamespace, Path: netnsPath},
+			},
+			Resources: buildResources(c),
+		},
+	}
+	if c.Plan.Rootless {
+		uid, gid := c.Plan.InnerMappings()
+		s.Linux.Namespaces = append(s.Linux.Namespaces, specs.LinuxNamespace{Type: specs.UserNamespace})
+		s.Linux.UIDMappings = uid
+		s.Linux.GIDMappings = gid
+	} else if !c.NoCgroups {
+		// With root, runsc applies the limits in this cgroup.
+		s.Linux.CgroupsPath = "/sandpit/" + c.SandboxID
+	}
+	return s
+}
+
+func hasEnv(env []string, key string) bool {
+	for _, kv := range env {
+		if strings.HasPrefix(kv, key+"=") {
+			return true
+		}
+	}
+	return false
+}
+
+func buildResources(c *vmmconf.Config) *specs.LinuxResources {
+	r := &specs.LinuxResources{Pids: &specs.LinuxPids{Limit: ptr(int64(vmmconf.PidsLimit))}}
+	if c.Resources.MemoryBytes > 0 {
+		r.Memory = &specs.LinuxMemory{Limit: ptr(c.Resources.MemoryBytes)}
+	}
+	if c.Resources.CPUs > 0 {
+		r.CPU = &specs.LinuxCPU{Quota: ptr(int64(c.Resources.CPUs) * cpuPeriod), Period: ptr(uint64(cpuPeriod))}
+	}
+	return r
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func bind(src, dst string, ro bool) specs.Mount {
+	opt := "rw"
+	if ro {
+		opt = "ro"
+	}
+	return specs.Mount{Destination: dst, Type: "bind", Source: src, Options: []string{"rbind", opt}}
+}
+
+func buildMounts(c *vmmconf.Config) []specs.Mount {
+	cgroupMode := "ro"
+	if c.Docker {
+		cgroupMode = "rw"
+	}
+	ms := []specs.Mount{
+		{Destination: "/proc", Type: "proc", Source: "proc"},
+		{Destination: "/dev", Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "strictatime", "mode=755", "size=65536k"}},
+		{Destination: "/dev/pts", Type: "devpts", Source: "devpts", Options: []string{"nosuid", "noexec", "newinstance", "ptmxmode=0666", "mode=0620"}},
+		{Destination: "/dev/shm", Type: "tmpfs", Source: "shm", Options: []string{"nosuid", "noexec", "nodev", "mode=1777", defaultShmBytes}},
+		{Destination: "/dev/mqueue", Type: "mqueue", Source: "mqueue", Options: []string{"nosuid", "noexec", "nodev"}},
+		{Destination: "/sys", Type: "sysfs", Source: "sysfs", Options: []string{"nosuid", "noexec", "nodev", "ro"}},
+		{Destination: "/sys/fs/cgroup", Type: "cgroup", Source: "cgroup", Options: []string{"nosuid", "noexec", "nodev", "relatime", cgroupMode}},
+	}
+	files := c.DataPath(vmmconf.GuestFilesDir)
+	ms = append(ms,
+		bind(files, guestproto.GuestDir, true),
+		bind(c.InitPath, guestInitPath, true),
+		bind(c.Path(vmmconf.GuestDir), guestRunDir, false),
+		bind(filepath.Join(files, vmmconf.ResolvConfFile), "/etc/resolv.conf", true),
+		bind(filepath.Join(files, vmmconf.HostsFile), "/etc/hosts", true),
+	)
+	for _, m := range c.Mounts {
+		ms = append(ms, bind(m.Source, m.Destination, m.ReadOnly))
+	}
+	// The shadow folders come after the workspace, so that they cover it.
+	for _, s := range c.Shadows {
+		ms = append(ms, bind(s.HostDir, s.GuestPath, false))
+	}
+	if c.Docker {
+		ms = append(ms, bind(c.DataPath(vmmconf.DockerDir), guestDockerDir, false))
+	}
+	return ms
+}
+
+// runscArgs returns the runsc arguments to run the bundle.
+func runscArgs(c *vmmconf.Config) []string {
+	platform := c.Runsc.Platform
+	if platform == "" {
+		platform = "systrap"
+	}
+	args := []string{
+		"--root=" + c.Path(vmmconf.RunscDir),
+		"--platform=" + platform,
+		"--network=sandbox",
+		"--host-uds=create",
+		"--overlay2=none",
+		// The agent user has sudo (see the base template), so setuid
+		// programs must work in the guest. gVisor applies the setuid bit
+		// itself, so it changes IDs only in the guest, not on the host.
+		"--allow-suid",
+	}
+	if c.Plan.Rootless || c.NoCgroups {
+		args = append(args, "--ignore-cgroups")
+	}
+	if c.Docker {
+		args = append(args, "--net-raw", "--allow-packet-socket-write")
+	}
+	args = append(args, c.Runsc.ExtraFlags...)
+	return append(args, "run", "--bundle", c.Path(vmmconf.BundleDir), c.SandboxID)
+}

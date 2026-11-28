@@ -1,0 +1,162 @@
+// Package helperproto is the protocol between the daemon and the jailed
+// helper (sandpit-vmm) of a sandbox.
+//
+// The helper listens on a Unix socket in the runtime folder of the sandbox
+// (helper.sock). The daemon connects to it, also again after a daemon
+// restart. The helper accepts only the same user (peer credentials), and
+// keeps one session: a new session replaces the old one.
+//
+// After the connection opens, the helper writes a Hello and the daemon
+// writes a HelloAck, each as a frame. Then both sides run a yamux session on
+// the connection. The daemon is the yamux client and the helper is the yamux
+// server.
+//
+// Streams:
+//
+//   - The helper opens one stream for each guest TCP connection (type "tcp")
+//     and each DNS query (type "dns"). The stream starts with a StreamHeader
+//     frame.
+//   - For "tcp", the stream then carries the raw bytes of the guest
+//     connection in both directions. The helper has already completed the
+//     TCP handshake with the guest.
+//   - For "dns", the helper writes one frame with the DNS message, and the
+//     daemon writes one frame with the answer, then closes the stream. An
+//     empty answer frame means "drop the query".
+//   - The daemon opens a "control" stream for each control request. It
+//     writes one ControlRequest frame and reads one ControlResponse frame.
+//
+// A frame is a 4-byte big-endian length and the payload. Headers, Hello and
+// control messages are JSON. A frame larger than MaxFrame is an error.
+package helperproto
+
+import (
+	"io"
+	"net"
+	"net/netip"
+)
+
+// Version is the protocol version.
+const Version = 1
+
+// MaxFrame is the largest frame. The data from the helper comes from the
+// guest network, so the daemon treats it as untrusted.
+const MaxFrame = 64 << 10
+
+// Stream types.
+const (
+	TypeTCP     = "tcp"
+	TypeDNS     = "dns"
+	TypeControl = "control"
+)
+
+// Hello is the first frame from the helper.
+type Hello struct {
+	Version   int    `json:"version"`
+	SandboxID string `json:"sandbox_id"`
+	HelperPID int    `json:"helper_pid"`
+	GuestPID  int    `json:"guest_pid,omitempty"`
+	// Features are the features of the helper. Server sets them.
+	Features []string `json:"features,omitempty"`
+}
+
+// HelloAck is the answer of the daemon.
+type HelloAck struct {
+	Version int    `json:"version"`
+	Error   string `json:"error,omitempty"`
+	// Features are the features of the daemon.
+	Features []string `json:"features,omitempty"`
+}
+
+// Features of the protocol. A session uses a feature only when the Hello
+// and the HelloAck both name it, so that a daemon and a helper of other
+// versions still work together.
+const (
+	// FeatureHalfClose: a yamux close of a stream is a half-close with no
+	// time limit. The side that closes first can still read, as long as
+	// the other side sends. Each side ends its streams itself: the daemon
+	// closes a stream when its handler ends, and then reads it until the
+	// helper ends it; the helper ends a guest connection when the guest
+	// closes it, when the daemon no longer reads it, or when the guest is
+	// idle after the daemon closed its side. With no such feature, yamux
+	// resets a stream 5 minutes after the first close (StreamCloseTimeout),
+	// also while data still flows.
+	FeatureHalfClose = "half-close"
+)
+
+// StreamHeader is the first frame of a stream.
+type StreamHeader struct {
+	Type string `json:"type"`
+	// Src is the guest address and port.
+	Src netip.AddrPort `json:"src"`
+	// Dst is the destination that the guest asked for.
+	Dst netip.AddrPort `json:"dst"`
+	// Transport is "udp" or "tcp" for a DNS query.
+	Transport string `json:"transport,omitempty"`
+}
+
+// Control operations.
+const (
+	OpStatus   = "status"
+	OpStats    = "stats"
+	OpShutdown = "shutdown"
+)
+
+// ControlRequest is a control request from the daemon.
+type ControlRequest struct {
+	Op string `json:"op"`
+	// TimeoutMS is the time that the guest gets to stop, for OpShutdown.
+	TimeoutMS int `json:"timeout_ms,omitempty"`
+}
+
+// ControlResponse is the answer of the helper.
+type ControlResponse struct {
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+	State     string `json:"state,omitempty"` // "running" or "stopped"
+	GuestPID  int    `json:"guest_pid,omitempty"`
+	StartedAt int64  `json:"started_at,omitempty"` // Unix seconds
+	// Counters for OpStats.
+	TCPFlows     uint64 `json:"tcp_flows,omitempty"`
+	DNSQueries   uint64 `json:"dns_queries,omitempty"`
+	UDPDropped   uint64 `json:"udp_dropped,omitempty"`
+	ICMPDropped  uint64 `json:"icmp_dropped,omitempty"`
+	OtherDropped uint64 `json:"other_dropped,omitempty"`
+}
+
+// WriteFrame writes one frame.
+func WriteFrame(w io.Writer, payload []byte) error { return writeFrame(w, payload) }
+
+// ReadFrame reads one frame. It refuses frames larger than MaxFrame.
+func ReadFrame(r io.Reader) ([]byte, error) { return readFrame(r) }
+
+// WriteJSON writes v as a JSON frame.
+func WriteJSON(w io.Writer, v any) error { return writeJSON(w, v) }
+
+// ReadJSON reads a JSON frame into v. Unknown fields are allowed.
+func ReadJSON(r io.Reader, v any) error { return readJSON(r, v) }
+
+// Session is a yamux session with typed streams.
+type Session struct{ impl *session }
+
+// Client starts the daemon side on conn: it reads Hello, checks the version,
+// writes HelloAck and starts yamux as client.
+func Client(conn net.Conn) (*Session, Hello, error) { return client(conn) }
+
+// Server starts the helper side on conn: it writes hello, reads HelloAck and
+// starts yamux as server.
+func Server(conn net.Conn, hello Hello) (*Session, error) { return server(conn, hello) }
+
+// Accept waits for the next stream that the peer opens, and reads its header.
+func (s *Session) Accept() (StreamHeader, net.Conn, error) { return s.impl.accept() }
+
+// Open opens a stream and writes its header.
+func (s *Session) Open(h StreamHeader) (net.Conn, error) { return s.impl.open(h) }
+
+// Control sends one control request on a new stream.
+func (s *Session) Control(req ControlRequest) (ControlResponse, error) { return s.impl.control(req) }
+
+// Close closes the session and the connection.
+func (s *Session) Close() error { return s.impl.close() }
+
+// Done is closed when the session ends.
+func (s *Session) Done() <-chan struct{} { return s.impl.done() }

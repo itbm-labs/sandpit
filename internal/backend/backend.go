@@ -1,0 +1,145 @@
+// Package backend defines the isolation backend interface.
+//
+// A backend starts one jailed helper process and one guest for each sandbox.
+// Phase 1 has the gVisor backend for Linux hosts. Phase 2 adds the microVM
+// backends (libkrun on KVM and Virtualization.framework on macOS), and
+// phase 3 adds OpenVMM on Windows. Built-in drivers implement Driver; other
+// drivers come as gRPC plug-ins in a later phase.
+package backend
+
+import (
+	"context"
+	"errors"
+	"net"
+	"time"
+
+	"github.com/itbm/sandpit/internal/guestproto"
+)
+
+// ErrNotRunning is returned when the sandbox does not run.
+var ErrNotRunning = errors.New("sandbox does not run")
+
+// Mount is a host folder in the guest.
+type Mount struct {
+	Source      string `json:"source"`
+	Destination string `json:"destination"`
+	ReadOnly    bool   `json:"read_only,omitempty"`
+}
+
+// Shadow puts a sandbox-local folder over a guest path.
+type Shadow struct {
+	// GuestPath is the absolute guest path, for example
+	// /home/me/src/app/node_modules.
+	GuestPath string `json:"guest_path"`
+	// HostDir is the sandbox-local host folder that holds the data.
+	HostDir string `json:"host_dir"`
+}
+
+// Resources are the limits of a sandbox.
+type Resources struct {
+	CPUs        int   `json:"cpus"`
+	MemoryBytes int64 `json:"memory_bytes"`
+	DiskBytes   int64 `json:"disk_bytes"`
+}
+
+// Image is the template image of a sandbox.
+type Image struct {
+	Ref    string `json:"ref"`
+	Digest string `json:"digest"`
+	// RootfsDir is the unpacked, read-only root file system of the template.
+	// All sandboxes of the template share it.
+	RootfsDir string `json:"rootfs_dir"`
+	// Env is the image environment, KEY=VALUE.
+	Env []string `json:"env,omitempty"`
+}
+
+// Spec is everything that a backend needs to start a sandbox.
+type Spec struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Image Image  `json:"image"`
+	// Mounts are the workspace mounts and extra mounts, primary first.
+	Mounts  []Mount  `json:"mounts"`
+	Shadows []Shadow `json:"shadows,omitempty"`
+	// Resources are the limits.
+	Resources Resources `json:"resources"`
+	// Guest is written to guestproto.ConfigPath.
+	Guest guestproto.Config `json:"guest"`
+	// CACertPEM is written to guestproto.CACertPath.
+	CACertPEM []byte `json:"-"`
+	// DataDir is the persistent folder of the sandbox (its disk).
+	DataDir string `json:"data_dir"`
+	// RuntimeDir is the runtime folder of the sandbox (sockets).
+	RuntimeDir string `json:"runtime_dir"`
+	// Docker turns on Docker Engine support in the guest.
+	Docker bool `json:"docker"`
+}
+
+// Check is the result of an availability check.
+type Check struct {
+	Name      string            `json:"name"`
+	Available bool              `json:"available"`
+	Reason    string            `json:"reason,omitempty"`
+	Limited   []string          `json:"limited,omitempty"`
+	Details   map[string]string `json:"details,omitempty"`
+}
+
+// State is the run state.
+type State string
+
+// States.
+const (
+	StateRunning State = "running"
+	StateStopped State = "stopped"
+)
+
+// FeatureResourceLimits is the limited feature of a sandbox whose CPU,
+// memory and process limits do not apply. The disk limit of the manager
+// still applies.
+const FeatureResourceLimits = "resource-limits"
+
+// Status is the run status of a sandbox.
+type Status struct {
+	State     State     `json:"state"`
+	HelperPID int       `json:"helper_pid,omitempty"`
+	GuestPID  int       `json:"guest_pid,omitempty"`
+	StartedAt time.Time `json:"started_at,omitzero"`
+	Message   string    `json:"message,omitempty"`
+	// LimitsApplied tells if the CPU, memory and process limits apply to
+	// this run of a running sandbox. It is nil when the backend does not
+	// know, for example for a sandbox that an earlier daemon started.
+	LimitsApplied *bool `json:"limits_applied,omitempty"`
+}
+
+// Driver is an isolation backend.
+type Driver interface {
+	// Name is the backend name, for example "gvisor".
+	Name() string
+	// Check tells if the backend works on this host, and why not.
+	Check(ctx context.Context) Check
+	// Prepare makes the disk of a new sandbox. It is idempotent.
+	Prepare(ctx context.Context, spec *Spec) error
+	// Start starts the helper and the guest. It returns when the helper
+	// socket accepts connections and the guest agent answers OpHello, or
+	// when ctx ends. The helper and the guest keep running when the daemon
+	// stops.
+	Start(ctx context.Context, spec *Spec) error
+	// Stop asks the guest to stop, waits up to timeout, then kills the guest
+	// and the helper.
+	Stop(ctx context.Context, id string, timeout time.Duration) error
+	// Remove deletes the disk of a stopped sandbox.
+	Remove(ctx context.Context, id string) error
+	// Status returns the run status. It finds helpers that an earlier daemon
+	// started.
+	Status(ctx context.Context, id string) (Status, error)
+	// DialHelper connects to the helper socket of a running sandbox.
+	DialHelper(ctx context.Context, id string) (net.Conn, error)
+	// DialGuest connects to the guest agent of a running sandbox.
+	DialGuest(ctx context.Context, id string) (net.Conn, error)
+	// DiskUsage returns the bytes that the sandbox disk uses.
+	DiskUsage(ctx context.Context, id string) (int64, error)
+	// UnpackLayers unpacks image layer blobs (tar, tar+gzip or tar+zstd, in
+	// order) into dst, with the file owners that the guest must see. The
+	// template store calls it.
+	UnpackLayers(ctx context.Context, layers []string, dst string) error
+}

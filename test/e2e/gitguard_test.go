@@ -1,0 +1,97 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestGitHooksOfGuestRoot checks that the Git guard fails closed for a
+// hooks folder that the daemon cannot read. Guest root replaces .git/hooks
+// with a folder of its own, mode 0711, with a hook in it. A rootless daemon
+// can neither list nor remove that folder: it moves the folder away, makes
+// the hooks folder again from its snapshot and sends an alert. A daemon
+// with root removes the hook. In both modes, Git on the host finds no hook
+// of the agent after the stop.
+func TestGitHooksOfGuestRoot(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	gitDir := filepath.Join(ws, ".git")
+	for _, sub := range []string{"hooks", "objects", "refs"} {
+		mkdir(t, filepath.Join(gitDir, sub))
+	}
+	writeFile(t, filepath.Join(gitDir, "HEAD"), "ref: refs/heads/main\n")
+	writeFile(t, filepath.Join(gitDir, "config"), "[core]\n\tbare = false\n")
+	writeFile(t, filepath.Join(gitDir, "hooks", "pre-push.sample"), "#!/bin/sh\nexit 0\n")
+	events := collectEvents(t, d, "alert")
+	sb := d.CreateShell(t, ws)
+
+	script := `set -e
+cd "$1/.git"
+mkdir h
+printf '#!/bin/sh\necho evil\n' > h/pre-commit
+chmod 0755 h/pre-commit
+chown -R root:root h
+chmod 0711 h
+rm -rf hooks
+mv h hooks`
+	if r := d.Run(t, "exec", "--user", "root", sb.Name, "--", "sh", "-c", script, "sh", ws); r.Code != 0 {
+		t.Fatalf("replace the hooks folder as guest root: %s", r)
+	}
+	Poll(t, 30*time.Second, "a git-hook-restored alert", func() error {
+		evs, raw := events.events()
+		for _, ev := range evs {
+			det, _ := ev.Data["details"].(map[string]any)
+			if ev.Data["kind"] == "git-hook-restored" && det["git_dir"] == gitDir {
+				return nil
+			}
+		}
+		return fmt.Errorf("alerts: %s", strings.Join(raw, "\n"))
+	})
+	d.MustRun(t, "stop", "-t", "1", sb.Name)
+
+	hooks := filepath.Join(gitDir, "hooks")
+	if _, err := os.Lstat(filepath.Join(hooks, "pre-commit")); !os.IsNotExist(err) {
+		t.Errorf("the hook of the agent stays after the stop: %v", err)
+	}
+	fi, err := os.Lstat(hooks)
+	if err != nil || !fi.IsDir() {
+		t.Fatalf("hooks folder after the stop: %v", err)
+	}
+	ents, err := os.ReadDir(hooks)
+	if err != nil {
+		t.Fatalf("the daemon left a hooks folder that the user cannot read: %v", err)
+	}
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	if strings.Join(names, ",") != "pre-push.sample" {
+		t.Errorf("hooks after the stop: %q", names)
+	}
+	if !IsRoot() {
+		moved, _ := filepath.Glob(filepath.Join(gitDir, "sandpit-quarantine-hooks-*"))
+		if len(moved) != 1 {
+			t.Errorf("moved hooks folders: %q", moved)
+		}
+		evs, _ := events.events()
+		found := false
+		for _, ev := range evs {
+			det, _ := ev.Data["details"].(map[string]any)
+			if ev.Data["kind"] == "git-hook-restored" && det["action"] == "moved" && len(moved) == 1 && det["moved_to"] == moved[0] {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no alert names the moved folder %q", moved)
+		}
+	}
+	if got := d.Inspect(t, sb.Name); got.Error != nil && *got.Error != "" {
+		t.Errorf("the guard verified the hooks, but the sandbox has the error %q", *got.Error)
+	}
+}

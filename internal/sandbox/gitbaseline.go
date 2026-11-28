@@ -1,0 +1,876 @@
+package sandbox
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/workspace"
+)
+
+// The Git guard keeps its snapshot in memory. A sandbox keeps running when
+// the daemon stops, so the manager also keeps the snapshot of each cold
+// start in the data folder of the sandbox: the baseline. When the manager
+// connects again to a sandbox that runs, it restores the hooks of the
+// baseline and sends alerts for config changes before it makes a new
+// guard. Else a hook that the agent wrote while no daemon ran would become
+// part of the new snapshot.
+//
+// A stop that the guard watched to its end removes the baseline (the
+// guard verified each Git directory). A baseline that is still there at a
+// cold start, or at the restart of a daemon that finds the sandbox gone,
+// comes from a session that no guard watched to its end: the manager first
+// restores it, and guards each Git directory that the baseline does not
+// have as new (only its sample hooks stay).
+
+const (
+	// guardBaselineFile is the baseline file in the data folder.
+	guardBaselineFile = "gitguard.json"
+	// baselineVersion 2 is removed after a guarded stop. A version 1 file
+	// of an older daemon stays after each stop, so a cold start does not
+	// restore it.
+	baselineVersion = 2
+	// Limits of a baseline. They are the limits of the Git guard.
+	maxBaselineEntries = 4096
+	maxBaselineFile    = 1 << 20
+	maxBaselineBytes   = 16 << 20
+	maxBaselineAlerts  = 20
+	// maxBaselineSize limits the baseline file that the manager reads.
+	maxBaselineSize = 64 << 20
+	hooksDirName    = "hooks"
+)
+
+// Entry kinds of a baseline.
+const (
+	kindDir     = "dir"
+	kindFile    = "file"
+	kindSymlink = "symlink"
+	kindOther   = "other"
+)
+
+type guardBaseline struct {
+	Version int           `json:"version"`
+	Dirs    []dirBaseline `json:"dirs"`
+}
+
+// dirBaseline is the baseline of one Git directory.
+type dirBaseline struct {
+	Path string `json:"path"`
+	// Hooks are the entries of hooks/, with "hooks" first. It is empty when
+	// hooks/ did not exist.
+	Hooks []baselineEntry `json:"hooks,omitempty"`
+	// NoHooks is true when the manager could neither read hooks/ nor move
+	// it away. A restore then moves the folder away, or alerts.
+	NoHooks bool             `json:"no_hooks,omitempty"`
+	Configs []baselineConfig `json:"configs"`
+}
+
+type baselineEntry struct {
+	// Path is relative to the Git directory: "hooks" or "hooks/pre-commit".
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Mode   uint32 `json:"mode"`
+	Size   int64  `json:"size,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+	// Data is the content of a file. It is empty for a file that is larger
+	// than the limits; such a file cannot be restored.
+	Data   []byte `json:"data,omitempty"`
+	Stored bool   `json:"stored,omitempty"`
+	Target string `json:"target,omitempty"`
+}
+
+type baselineConfig struct {
+	Name   string `json:"name"`
+	Exists bool   `json:"exists"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+func (m *manager) baselinePath(id string) string {
+	return filepath.Join(m.paths.SandboxDataDir(id), guardBaselineFile)
+}
+
+// guardSet are the Git directories of a sandbox that the guard watches,
+// and the folders where it looks for more.
+type guardSet struct {
+	// primary are the Git directories of the sandbox (Sandbox.GitDirs)
+	// that are folders now.
+	primary []string
+	// found are the other Git directories in the folders that the
+	// sandbox can write: submodules, linked worktrees and nested
+	// repositories (workspace.FindGitDirs).
+	found []string
+	// roots are the folders that the sandbox can write, and skip the
+	// shadow folders in them.
+	roots, skip []string
+}
+
+func (gs guardSet) all() []string { return append(slices.Clone(gs.primary), gs.found...) }
+
+func (gs guardSet) empty() bool {
+	return len(gs.primary) == 0 && len(gs.found) == 0 && len(gs.roots) == 0
+}
+
+// config returns the guard configuration. The Git directories in fresh
+// are not trusted.
+func (gs guardSet) config(fresh []string, alert func(workspace.Alert)) workspace.GuardConfig {
+	cfg := workspace.GuardConfig{Roots: gs.roots, Skip: gs.skip, New: slices.Clone(fresh), Alert: alert}
+	for _, d := range gs.primary {
+		if !slices.Contains(fresh, d) {
+			cfg.Dirs = append(cfg.Dirs, d)
+		}
+	}
+	for _, d := range gs.found {
+		if !slices.Contains(fresh, d) {
+			cfg.Found = append(cfg.Found, d)
+		}
+	}
+	return cfg
+}
+
+// notIn returns the Git directories that the baseline does not have.
+func (gs guardSet) notIn(b *guardBaseline) []string {
+	var out []string
+	for _, d := range gs.all() {
+		if !slices.ContainsFunc(b.Dirs, func(db dirBaseline) bool { return db.Path == d }) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// guardSet returns the Git directories of a sandbox that the guard can
+// watch. A directory that became a symbolic link is left out with an
+// alert: the guard would watch the folder that the link names.
+func (m *manager) guardSet(sb *Sandbox) guardSet {
+	var gs guardSet
+	for _, d := range sb.GitDirs {
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil {
+			continue
+		}
+		if real != d {
+			m.alert(sb.Name, events.AlertGitConfig, fmt.Sprintf("The Git directory %s is now a symbolic link to %s, so Sandpit does not watch it. "+
+				"Git on the host can run hooks and commands from there. Examine it before you use Git in this repository.", d, real),
+				map[string]string{"sandbox": sb.Name, "git_dir": d, "change": "symlink"})
+			continue
+		}
+		if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
+			// A ".git" file now: the search finds the folder that it
+			// names, when the sandbox can write that folder.
+			continue
+		}
+		gs.primary = append(gs.primary, d)
+	}
+	if sb.Mode != ModeDirect {
+		return gs
+	}
+	for _, mt := range sb.Mounts {
+		if mt.ReadOnly {
+			continue
+		}
+		if fi, err := os.Stat(mt.Source); err == nil && fi.IsDir() {
+			gs.roots = append(gs.roots, mt.Source)
+		}
+	}
+	// The host folders under a shadow folder are not in the sandbox.
+	for _, sh := range sb.Shadows {
+		for _, mt := range sb.Mounts {
+			if rel, err := filepath.Rel(mt.Destination, sh); err == nil && within(sh, mt.Destination) {
+				gs.skip = append(gs.skip, filepath.Join(mt.Source, rel))
+			}
+		}
+	}
+	found, complete := workspace.FindGitDirs(gs.primary, gs.roots, gs.skip)
+	if !complete {
+		m.log.Warn("the search for the Git directories of a sandbox stopped at its limit", "sandbox", sb.Name)
+	}
+	gs.found = found
+	return gs
+}
+
+// startGuard makes the Git guard of a cold start and writes its baseline.
+// A baseline of an earlier session that no guard watched to its end is
+// restored first.
+func (m *manager) startGuard(sb *Sandbox) *guardRun {
+	file := m.baselinePath(sb.ID)
+	m.clearGuardWarnings(sb.Name)
+	gs := m.guardSet(sb)
+	if gs.empty() {
+		_ = os.Remove(file)
+		return nil
+	}
+	alert := m.guardAlert(sb.Name)
+	if old, err := readBaseline(file); err == nil && old.Version >= 2 {
+		m.log.Warn("the last session of a sandbox did not end with a guarded stop; restoring its Git baseline", "sandbox", sb.Name)
+		m.applyBaseline(sb, old, gs)
+	}
+	b := takeBaseline(gs.all(), gs.roots, alert)
+	data, err := json.Marshal(b)
+	if err == nil {
+		err = writeFileAtomic(file, data)
+	}
+	if err != nil {
+		m.log.Warn("cannot write the Git guard baseline of a sandbox", "sandbox", sb.Name, "err", err)
+		_ = os.Remove(file)
+	}
+	return m.newGuardFor(sb, gs, nil)
+}
+
+// reconnectGuard makes the Git guard of a sandbox that runs. It first
+// restores the hooks of the baseline and sends alerts for config files
+// that changed since the baseline. A Git directory that the baseline does
+// not have is guarded as new.
+func (m *manager) reconnectGuard(sb *Sandbox) *guardRun {
+	m.clearGuardWarnings(sb.Name)
+	gs := m.guardSet(sb)
+	if gs.empty() {
+		return nil
+	}
+	b, err := readBaseline(m.baselinePath(sb.ID))
+	if err != nil {
+		m.log.Warn("the Git guard has no baseline for a sandbox that runs; it takes a new snapshot", "sandbox", sb.Name, "err", err)
+		return m.newGuardFor(sb, gs, nil)
+	}
+	restoreBaseline(b, gs.all(), gs.roots, m.guardAlert(sb.Name))
+	var fresh []string
+	if b.Version >= 2 {
+		// A baseline of an older daemon has only Sandbox.GitDirs.
+		fresh = gs.notIn(b)
+	}
+	return m.newGuardFor(sb, gs, fresh)
+}
+
+// applyBaseline restores a baseline of a sandbox that no guard watches,
+// and checks once each Git directory that the baseline does not have as
+// new. It tells if it verified each Git directory.
+func (m *manager) applyBaseline(sb *Sandbox, b *guardBaseline, gs guardSet) bool {
+	alert := m.guardAlert(sb.Name)
+	ok := restoreBaseline(b, gs.all(), gs.roots, alert)
+	var fresh []string
+	if b.Version >= 2 {
+		fresh = gs.notIn(b)
+	}
+	return workspace.NewGuard(gs.config(fresh, alert)).CheckOnce() && ok
+}
+
+// restoreAfterOutage restores the Git baseline of a sandbox that stopped
+// while no daemon ran, so that a hook that the agent wrote then does not
+// stay. It removes the baseline when it verified each Git directory.
+func (m *manager) restoreAfterOutage(sb *Sandbox) {
+	file := m.baselinePath(sb.ID)
+	b, err := readBaseline(file)
+	if errors.Is(err, fs.ErrNotExist) {
+		if len(sb.GitDirs) > 0 {
+			m.alert(sb.Name, events.AlertGitConfig, fmt.Sprintf("Sandbox %s stopped while the daemon was not running, and Sandpit has no snapshot of its Git directories, "+
+				"so it cannot restore them. Examine the Git hooks and config in %s before you use Git there.", sb.Name, strings.Join(sb.GitDirs, ", ")),
+				map[string]string{"sandbox": sb.Name, "change": "unverified"})
+		}
+		return
+	}
+	if err != nil {
+		m.log.Warn("cannot read the Git guard baseline of a sandbox", "sandbox", sb.Name, "err", err)
+		m.alert(sb.Name, events.AlertGitConfig, fmt.Sprintf("Sandbox %s stopped while the daemon was not running, and Sandpit cannot read the snapshot of its Git directories. "+
+			"Examine the Git hooks and config in %s before you use Git there.", sb.Name, strings.Join(sb.GitDirs, ", ")),
+			map[string]string{"sandbox": sb.Name, "change": "unverified"})
+		return
+	}
+	m.clearGuardWarnings(sb.Name)
+	if m.applyBaseline(sb, b, m.guardSet(sb)) {
+		_ = os.Remove(file)
+	}
+}
+
+// consumeBaseline removes the baseline after a stop that the Git guard of
+// rt watched to its end and in which it verified each Git directory. The
+// next cold start then trusts the Git directories as they are.
+func (m *manager) consumeBaseline(id string, rt *runtime) {
+	if rt == nil || rt.guard == nil || !rt.guard.g.Verified() {
+		return
+	}
+	m.mu.Lock()
+	e := m.byID[id]
+	failed := e != nil && slices.ContainsFunc(e.sb.Warnings, isGuardWarning)
+	m.mu.Unlock()
+	if failed {
+		return
+	}
+	_ = os.Remove(m.baselinePath(id))
+}
+
+// guardFailedPrefix starts the warning of a sandbox whose Git guard could
+// not verify a Git directory.
+const guardFailedPrefix = "Sandpit could not verify or restore the Git hooks"
+
+func guardFailedWarning(gitDir string) string {
+	return fmt.Sprintf("%s or config in %s. Do not run Git in this repository until you examine it.", guardFailedPrefix, gitDir)
+}
+
+// markGuardFailed adds a warning to a sandbox whose Git guard could not
+// verify a Git directory, so that inspect and the state after a stop show
+// it.
+func (m *manager) markGuardFailed(name, gitDir string) {
+	m.mu.Lock()
+	e := m.byName[name]
+	m.mu.Unlock()
+	if e == nil {
+		return
+	}
+	w := guardFailedWarning(gitDir)
+	m.update(e, func(s *Sandbox) {
+		if !slices.Contains(s.Warnings, w) {
+			s.Warnings = append(s.Warnings, w)
+		}
+	})
+}
+
+// clearGuardWarnings removes the warnings of markGuardFailed before a new
+// guard checks the Git directories again.
+func (m *manager) clearGuardWarnings(name string) {
+	m.mu.Lock()
+	e := m.byName[name]
+	has := e != nil && slices.ContainsFunc(e.sb.Warnings, isGuardWarning)
+	m.mu.Unlock()
+	if has {
+		m.update(e, func(s *Sandbox) { s.Warnings = slices.DeleteFunc(s.Warnings, isGuardWarning) })
+	}
+}
+
+func isGuardWarning(w string) bool { return strings.HasPrefix(w, guardFailedPrefix) }
+
+// guardFailure returns the first warning of markGuardFailed, or "".
+func guardFailure(sb *Sandbox) string {
+	for _, w := range sb.Warnings {
+		if isGuardWarning(w) {
+			return w
+		}
+	}
+	return ""
+}
+
+func readBaseline(file string) (*guardBaseline, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxBaselineSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxBaselineSize {
+		return nil, errors.New("the baseline file is too large")
+	}
+	var b guardBaseline
+	if err := json.Unmarshal(data, &b); err != nil {
+		return nil, fmt.Errorf("bad baseline file: %w", err)
+	}
+	if b.Version != 1 && b.Version != baselineVersion {
+		return nil, fmt.Errorf("baseline version %d is not supported", b.Version)
+	}
+	return &b, nil
+}
+
+// takeBaseline reads the hooks and the config files of each Git directory.
+// When it cannot read a hooks folder, it moves the folder away, so that
+// Git on the host does not use it, and the baseline has no hooks folder.
+func takeBaseline(dirs, roots []string, alert func(workspace.Alert)) *guardBaseline {
+	b := &guardBaseline{Version: baselineVersion, Dirs: []dirBaseline{}}
+	for _, d := range dirs {
+		root, err := workspace.OpenGitDir(d, roots)
+		if err != nil {
+			// The guard sends an alert for a Git directory that it
+			// cannot open.
+			continue
+		}
+		db := dirBaseline{Path: d, Configs: []baselineConfig{}}
+		tree, err := scanTree(root, true)
+		if err != nil {
+			if moved, merr := workspace.MoveHooksAside(root); merr == nil {
+				alert(workspace.HooksMovedAlert(d, moved, err))
+				tree, err = nil, nil
+			} else {
+				alert(workspace.HooksFailedAlert(d, errors.Join(err, merr)))
+			}
+		}
+		if err == nil {
+			db.Hooks = tree
+		} else {
+			db.NoHooks = true
+		}
+		for _, name := range gitConfigFiles {
+			c := baselineConfig{Name: name}
+			if sum, _, ok := configSum(root, name); ok {
+				c.Exists, c.SHA256 = true, sum
+			}
+			db.Configs = append(db.Configs, c)
+		}
+		root.Close()
+		b.Dirs = append(b.Dirs, db)
+	}
+	return b
+}
+
+// scanTree reads hooks/ without following symbolic links, parents first.
+// With keep, it keeps the content of each file within the limits.
+func scanTree(root *os.Root, keep bool) ([]baselineEntry, error) {
+	top, err := scanOne(root, hooksDirName, keep)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := []baselineEntry{*top}
+	if top.Kind != kindDir {
+		return out, nil
+	}
+	budget := int64(maxBaselineBytes)
+	var walk func(dir string) error
+	walk = func(dir string) error {
+		f, err := root.Open(dir)
+		if err != nil {
+			return err
+		}
+		names, err := f.Readdirnames(maxBaselineEntries + 1)
+		f.Close()
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			if len(out) > maxBaselineEntries {
+				return errors.New("too many files")
+			}
+			rel := path.Join(dir, n)
+			e, err := scanOne(root, rel, keep && budget > 0)
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if e.Stored {
+				budget -= int64(len(e.Data))
+				if budget < 0 {
+					e.Data, e.Stored = nil, false
+				}
+			}
+			out = append(out, *e)
+			if e.Kind == kindDir {
+				if err := walk(rel); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	if err := walk(hooksDirName); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// scanOne reads one entry. It always hashes a file.
+func scanOne(root *os.Root, rel string, keep bool) (*baselineEntry, error) {
+	fi, err := root.Lstat(rel)
+	if err != nil {
+		return nil, err
+	}
+	e := &baselineEntry{Path: rel, Mode: uint32(fi.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky))}
+	switch {
+	case fi.IsDir():
+		e.Kind = kindDir
+	case fi.Mode()&fs.ModeSymlink != 0:
+		e.Kind = kindSymlink
+		if e.Target, err = root.Readlink(rel); err != nil {
+			return nil, err
+		}
+	case fi.Mode().IsRegular():
+		e.Kind = kindFile
+		limit := int64(-1)
+		if keep && fi.Size() <= maxBaselineFile {
+			limit = maxBaselineFile
+		}
+		data, sum, size, err := readRootFile(root, rel, limit)
+		if err != nil {
+			return nil, err
+		}
+		e.SHA256, e.Size = sum, size
+		if data != nil {
+			e.Data, e.Stored = data, true
+		}
+	default:
+		e.Kind = kindOther
+	}
+	return e, nil
+}
+
+// readRootFile reads a regular file in root and never follows a symbolic
+// link. limit < 0 only hashes the file.
+func readRootFile(root *os.Root, rel string, limit int64) (data []byte, sum string, size int64, err error) {
+	lfi, err := root.Lstat(rel)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if !lfi.Mode().IsRegular() {
+		return nil, "", 0, errors.New("not a regular file")
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() || !os.SameFile(lfi, st) {
+		return nil, "", 0, errors.New("the file changed while it was read")
+	}
+	h := sha256.New()
+	var r io.Reader = f
+	var buf bytes.Buffer
+	if limit >= 0 {
+		r = io.TeeReader(io.LimitReader(f, limit+1), &buf)
+	}
+	n, err := io.Copy(h, r)
+	if err != nil {
+		return nil, "", 0, err
+	}
+	if limit >= 0 {
+		if n > limit {
+			return nil, "", 0, errors.New("the file grew while it was read")
+		}
+		data = buf.Bytes()
+		if data == nil {
+			data = []byte{}
+		}
+	}
+	return data, hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+// configSum hashes a config file in root. A symbolic link is hashed by its
+// target. data is the content of a regular file.
+func configSum(root *os.Root, name string) (sum string, data []byte, ok bool) {
+	fi, err := root.Lstat(name)
+	if err != nil {
+		return "", nil, false
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		target, _ := root.Readlink(name)
+		s := sha256.Sum256([]byte("symlink\x00" + target))
+		return hex.EncodeToString(s[:]), nil, true
+	}
+	if !fi.Mode().IsRegular() {
+		return "", nil, false
+	}
+	f, err := root.Open(name)
+	if err != nil {
+		return "", nil, false
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !os.SameFile(fi, st) {
+		return "", nil, false
+	}
+	// Hash the whole file, so that a large file cannot hide a change. Git
+	// keys come from the first maxGitConfigFile bytes, as in the guard.
+	h := sha256.New()
+	var buf bytes.Buffer
+	if _, err := io.Copy(h, io.TeeReader(f, &limitedBuffer{b: &buf, n: maxGitConfigFile})); err != nil {
+		return "", nil, false
+	}
+	data = buf.Bytes()
+	if data == nil {
+		data = []byte{}
+	}
+	return hex.EncodeToString(h.Sum(nil)), data, true
+}
+
+// limitedBuffer keeps the first n bytes that it gets.
+type limitedBuffer struct {
+	b *bytes.Buffer
+	n int
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if room := l.n - l.b.Len(); room > 0 {
+		l.b.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+// restoreBaseline restores the hooks of the baseline in each Git directory
+// of dirs, and sends an alert for each config file that changed. It opens
+// a Git directory in roots through its root. It tells if it verified each
+// hooks folder.
+func restoreBaseline(b *guardBaseline, dirs, roots []string, alert func(workspace.Alert)) bool {
+	ok := true
+	for _, db := range b.Dirs {
+		if !slices.Contains(dirs, db.Path) {
+			continue
+		}
+		fi, err := os.Lstat(db.Path)
+		if err != nil || !fi.IsDir() {
+			alert(workspace.Alert{
+				Kind: events.AlertGitConfig,
+				Message: fmt.Sprintf("The Git directory %s was removed or replaced while the daemon was not running. Git on the host can run "+
+					"hooks and commands from a new directory there. Examine it before you use Git in this repository.", db.Path),
+				Details: map[string]string{"git_dir": db.Path, "change": "replaced"},
+			})
+			continue
+		}
+		root, err := workspace.OpenGitDir(db.Path, roots)
+		if err != nil {
+			alert(workspace.HooksFailedAlert(db.Path, err))
+			ok = false
+			continue
+		}
+		if !restoreHooks(root, db, alert) {
+			ok = false
+		}
+		checkBaselineConfigs(root, db, alert)
+		root.Close()
+	}
+	return ok
+}
+
+func depthOf(rel string) int { return strings.Count(rel, "/") }
+
+// restoreHooks makes hooks/ the same as the baseline: it removes each entry
+// that the baseline does not have and writes again each entry that
+// changed. All writes go through root. When it cannot read the folder, or
+// cannot remove or write an entry, it removes the folder or moves it away
+// and makes it again from the baseline. It tells if the folder is
+// verified: false after a "failed" alert.
+func restoreHooks(root *os.Root, db dirBaseline, alert func(workspace.Alert)) bool {
+	if db.NoHooks {
+		// The baseline could not record the folder: move it away.
+		moved, err := workspace.MoveHooksAside(root)
+		switch {
+		case err == nil:
+			alert(workspace.HooksMovedAlert(db.Path, moved, errors.New("the snapshot has no record of the folder")))
+		case errors.Is(err, fs.ErrNotExist):
+		default:
+			alert(workspace.HooksFailedAlert(db.Path, err))
+			return false
+		}
+		return true
+	}
+	hooksDir := filepath.Join(db.Path, hooksDirName)
+	alerts := 0
+	send := func(rel, action string) {
+		alerts++
+		if alerts > maxBaselineAlerts {
+			return
+		}
+		name := strings.TrimPrefix(rel, hooksDirName+"/")
+		var msg string
+		switch {
+		case rel == hooksDirName && action == "removed":
+			msg = fmt.Sprintf("Sandpit removed the Git hooks folder %s, which was added while the daemon was not running.", hooksDir)
+		case rel == hooksDirName:
+			msg = fmt.Sprintf("Sandpit restored the Git hooks folder %s, which changed while the daemon was not running.", hooksDir)
+		case action == "removed":
+			msg = fmt.Sprintf("Sandpit removed the Git hook %q, which was added to %s while the daemon was not running.", name, hooksDir)
+		case action == "lost":
+			msg = fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.", name, hooksDir)
+		default:
+			msg = fmt.Sprintf("Sandpit restored the Git hook %q in %s, which changed while the daemon was not running.", name, hooksDir)
+		}
+		alert(workspace.Alert{
+			Kind:    events.AlertGitHookRestored,
+			Message: msg,
+			Details: map[string]string{"git_dir": db.Path, "file": name, "action": action},
+		})
+	}
+	defer func() {
+		if alerts > maxBaselineAlerts {
+			alert(workspace.Alert{
+				Kind:    events.AlertGitHookRestored,
+				Message: fmt.Sprintf("Sandpit restored %d more Git hook files in %s.", alerts-maxBaselineAlerts, hooksDir),
+				Details: map[string]string{"git_dir": db.Path},
+			})
+		}
+	}()
+
+	cur, err := scanTree(root, false)
+	if err == nil {
+		err = fixBaselineHooks(root, db, cur, send)
+	}
+	if err == nil {
+		return true
+	}
+	// Remove the folder or move it away, and make it again.
+	moved := ""
+	if rerr := root.RemoveAll(hooksDirName); rerr != nil {
+		var merr error
+		if moved, merr = workspace.MoveHooksAside(root); merr != nil {
+			alert(workspace.HooksFailedAlert(db.Path, errors.Join(err, rerr, merr)))
+			return false
+		}
+	}
+	if rerr := fixBaselineHooks(root, db, nil, send); rerr != nil {
+		alert(workspace.HooksFailedAlert(db.Path, errors.Join(err, rerr)))
+		return false
+	}
+	if moved != "" {
+		alert(workspace.HooksMovedAlert(db.Path, moved, err))
+	} else {
+		send(hooksDirName, "restored")
+	}
+	return true
+}
+
+// fixBaselineHooks removes the entries of cur that the baseline does not
+// have, deepest paths first, and makes each entry of the baseline that
+// changed or is missing, parents first. It returns an error when it cannot
+// remove or write an entry. A file whose content the baseline does not
+// have is reported as "lost".
+func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send func(rel, action string)) error {
+	base := map[string]*baselineEntry{}
+	for i := range db.Hooks {
+		base[db.Hooks[i].Path] = &db.Hooks[i]
+	}
+	var extra []baselineEntry
+	for _, c := range cur {
+		if base[c.Path] == nil {
+			extra = append(extra, c)
+		}
+	}
+	sort.Slice(extra, func(i, j int) bool {
+		di, dj := depthOf(extra[i].Path), depthOf(extra[j].Path)
+		return di > dj || di == dj && extra[i].Path < extra[j].Path
+	})
+	for _, c := range extra {
+		if err := root.RemoveAll(c.Path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove %s: %w", c.Path, err)
+		}
+		if c.Kind != kindDir || c.Path == hooksDirName {
+			send(c.Path, "removed")
+		}
+	}
+	// db.Hooks has parents first.
+	for i := range db.Hooks {
+		want := &db.Hooks[i]
+		now, err := scanOne(root, want.Path, false)
+		if err == nil && sameEntry(now, want) {
+			continue
+		}
+		if err == nil && now.Kind == kindDir && want.Kind == kindDir {
+			if err := root.Chmod(want.Path, fs.FileMode(want.Mode)); err != nil {
+				return fmt.Errorf("chmod %s: %w", want.Path, err)
+			}
+			continue
+		}
+		if err == nil {
+			if err := root.RemoveAll(want.Path); err != nil {
+				return fmt.Errorf("remove %s: %w", want.Path, err)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := makeEntry(root, want); err != nil {
+			if errors.Is(err, errNoBaselineContent) {
+				send(want.Path, "lost")
+				continue
+			}
+			return fmt.Errorf("restore %s: %w", want.Path, err)
+		}
+		if want.Kind != kindDir || want.Path == hooksDirName {
+			send(want.Path, "restored")
+		}
+	}
+	return nil
+}
+
+// errNoBaselineContent is the error of a restore of a file whose content
+// the baseline does not have.
+var errNoBaselineContent = errors.New("the baseline has no content for the file")
+
+func sameEntry(now, want *baselineEntry) bool {
+	if now.Kind != want.Kind || now.Mode != want.Mode {
+		return false
+	}
+	switch now.Kind {
+	case kindFile:
+		return now.Size == want.Size && now.SHA256 == want.SHA256
+	case kindSymlink:
+		return now.Target == want.Target
+	}
+	return true
+}
+
+// makeEntry makes an entry of the baseline. The path must not exist.
+func makeEntry(root *os.Root, e *baselineEntry) error {
+	switch e.Kind {
+	case kindDir:
+		if err := root.Mkdir(e.Path, 0o700); err != nil {
+			return err
+		}
+	case kindSymlink:
+		return root.Symlink(e.Target, e.Path)
+	case kindFile:
+		if !e.Stored && e.Size > 0 {
+			return errNoBaselineContent
+		}
+		f, err := root.OpenFile(e.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(e.Data); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+	default:
+		return errors.New("cannot restore this file type")
+	}
+	return root.Chmod(e.Path, fs.FileMode(e.Mode))
+}
+
+// checkBaselineConfigs sends an alert for each config file that changed
+// since the baseline and has keys that can run commands or move the work
+// tree. It does not
+// change the files. The alert names the keys, never their values.
+func checkBaselineConfigs(root *os.Root, db dirBaseline, alert func(workspace.Alert)) {
+	for _, c := range db.Configs {
+		sum, data, ok := configSum(root, c.Name)
+		if ok == c.Exists && sum == c.SHA256 {
+			continue
+		}
+		if !ok {
+			continue
+		}
+		file := filepath.Join(db.Path, c.Name)
+		if data == nil {
+			alert(workspace.Alert{
+				Kind: events.AlertGitConfig,
+				Message: fmt.Sprintf("The Git config %s changed into a symbolic link while the daemon was not running. Git on the host reads the file that it points to. "+
+					"Examine it before you use Git in this repository.", file),
+				Details: map[string]string{"git_dir": db.Path, "file": c.Name, "change": "symlink"},
+			})
+			continue
+		}
+		keys := workspace.DangerousKeys(data)
+		if len(keys) == 0 {
+			continue
+		}
+		alert(workspace.Alert{
+			Kind: events.AlertGitConfig,
+			Message: fmt.Sprintf("The Git config %s changed while the daemon was not running, and it has keys that can run commands on the host, or make Git write files outside the work tree, when you next use Git: %s. "+
+				"Examine the file before you use Git in this repository.", file, cleanText(strings.Join(keys, ", "), maxErrText)),
+			Details: map[string]string{"git_dir": db.Path, "file": c.Name, "keys": cleanText(strings.Join(keys, ","), maxErrText)},
+		})
+	}
+}

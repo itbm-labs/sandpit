@@ -1,0 +1,54 @@
+// Package server implements the sandpitd REST API (api/openapi.yaml) on top
+// of the sandbox manager, the policy engine and the other daemon parts.
+//
+// It implements api.ServerInterface. It adds:
+//
+//   - Idempotency: a POST with an Idempotency-Key header gets the first
+//     response again for 24 hours (key, method and path).
+//   - Errors: each error is an api.Error JSON body. sandbox.Error codes map
+//     to 400, 403, 404, 409, 501, 503 and 500.
+//   - GET /v1/execs/{id}/attach: a WebSocket (github.com/coder/websocket)
+//     that carries the frames of the OpenAPI description, bridged to the
+//     guest attach stream.
+//   - GET /v1/events: server-sent events from the event bus, with
+//     Last-Event-ID replay and a comment line every 15 seconds.
+//   - GET and PUT /v1/sandboxes/{id}/files: tar streams.
+//   - Ports: 501 not_implemented with the hint "Port publishing comes in
+//     phase 2." (GET returns an empty list).
+//
+// No handler ever returns a secret value.
+package server
+
+import (
+	"log/slog"
+	"net/http"
+
+	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm/sandpit/internal/secrets"
+)
+
+// Options configure the server.
+type Options struct {
+	Manager   *sandbox.Manager
+	Policy    *policy.Engine
+	Approvals *approvals.Manager
+	Audit     *audit.Log
+	Secrets   secrets.Store
+	Bus       *events.Bus
+	Settings  *config.Live
+	Paths     paths.Paths
+	Drivers   map[string]backend.Driver
+	// DefaultBackend returns the backend that a new sandbox gets.
+	DefaultBackend func() string
+	Logger         *slog.Logger
+}
+
+// New returns the HTTP handler of the API.
+func New(opts Options) (http.Handler, error) { return newServer(opts) }

@@ -1,0 +1,367 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
+)
+
+// Deps are the parts of the outside world that the CLI uses. Tests replace
+// them. A nil field gets the real value.
+type Deps struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+	// Getenv reads an environment variable of the CLI process.
+	Getenv func(string) string
+	// Getwd returns the current folder.
+	Getwd func() (string, error)
+	// NewClient makes an API client for a host value ("" is the local
+	// daemon).
+	NewClient func(host string) (*client.Client, error)
+	// Terminal is the terminal of stdin and stdout.
+	Terminal Terminal
+	// Notify and StopNotify subscribe to OS signals, as in os/signal.
+	Notify     func(c chan<- os.Signal, sig ...os.Signal)
+	StopNotify func(c chan<- os.Signal)
+	// Paths returns the host folders of Sandpit.
+	Paths func() (paths.Paths, error)
+}
+
+// Terminal controls the terminal.
+type Terminal interface {
+	// StdinIsTerminal tells if stdin is a terminal.
+	StdinIsTerminal() bool
+	// StdoutIsTerminal tells if stdout is a terminal.
+	StdoutIsTerminal() bool
+	// MakeRaw puts stdin in raw mode and returns a function that restores
+	// it.
+	MakeRaw() (restore func() error, err error)
+	// Size returns the size of the terminal.
+	Size() (cols, rows int, err error)
+	// ReadPassword reads a line from stdin with no echo.
+	ReadPassword() ([]byte, error)
+}
+
+type app struct {
+	d      Deps
+	stdin  io.Reader
+	out    io.Writer
+	errOut io.Writer
+	term   Terminal
+
+	host    string
+	format  string
+	quiet   bool
+	noInput bool
+
+	c      *client.Client
+	lines  *bufio.Reader
+	probes *probes
+}
+
+func newApp(d Deps) *app {
+	if d.Stdin == nil {
+		d.Stdin = os.Stdin
+	}
+	if d.Stdout == nil {
+		d.Stdout = os.Stdout
+	}
+	if d.Stderr == nil {
+		d.Stderr = os.Stderr
+	}
+	if d.Getenv == nil {
+		d.Getenv = os.Getenv
+	}
+	if d.Getwd == nil {
+		d.Getwd = os.Getwd
+	}
+	if d.NewClient == nil {
+		d.NewClient = func(host string) (*client.Client, error) {
+			return client.New(host, client.WithUserAgent("sandpit-cli/"+version.Version))
+		}
+	}
+	if d.Terminal == nil {
+		d.Terminal = newFileTerminal(d.Stdin, d.Stdout)
+	}
+	if d.Notify == nil {
+		d.Notify = signal.Notify
+	}
+	if d.StopNotify == nil {
+		d.StopNotify = signal.Stop
+	}
+	if d.Paths == nil {
+		d.Paths = paths.Default
+	}
+	return &app{d: d, stdin: d.Stdin, out: d.Stdout, errOut: d.Stderr, term: d.Terminal, probes: defaultProbes()}
+}
+
+// NewRootCommand returns the sandpit command tree.
+func NewRootCommand(d Deps) *cobra.Command { return newApp(d).rootCmd() }
+
+// Run runs the CLI with args and returns the exit code.
+func Run(d Deps, args []string) int {
+	a := newApp(d)
+	root := a.rootCmd()
+	root.SetArgs(args)
+	err := root.ExecuteContext(context.Background())
+	return a.report(err)
+}
+
+func (a *app) rootCmd() *cobra.Command {
+	root := &cobra.Command{
+		Use:   "sandpit",
+		Short: "Run coding agents in sandboxes",
+		Long: `Sandpit runs coding agents in sandboxes. Each sandbox has its own kernel,
+disk and network. The daemon (sandpitd) applies the network policy and keeps
+the credentials on the host.`,
+		Example: `  sandpit secret set anthropic
+  sandpit run claude
+  sandpit policy log --follow
+  sandpit policy allow network api.stripe.com --sandbox claude-my-app`,
+		Version:       version.String(),
+		SilenceErrors: true,
+		SilenceUsage:  true,
+		Args:          cobra.ArbitraryArgs,
+		RunE:          groupRun,
+		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+			switch a.format {
+			case "", "table", "text":
+				a.format = "table"
+			case "json":
+			default:
+				return usagef(cmd, "unknown format %q: use table or json", a.format)
+			}
+			return nil
+		},
+	}
+	root.SetIn(a.stdin)
+	root.SetOut(a.out)
+	root.SetErr(a.errOut)
+	root.SetFlagErrorFunc(func(cmd *cobra.Command, err error) error {
+		return &usageError{msg: err.Error(), cmd: cmd.CommandPath()}
+	})
+	pf := root.PersistentFlags()
+	pf.StringVar(&a.host, "host", "", "daemon to connect to: unix:///path (the default is the local daemon; also SANDPIT_HOST)")
+	pf.StringVar(&a.format, "format", "table", "output format: table or json")
+	pf.BoolVarP(&a.quiet, "quiet", "q", false, "print only names or IDs (list commands)")
+	pf.BoolVar(&a.noInput, "no-input", false, "never ask a question; stop and print the command to run")
+
+	root.AddGroup(
+		&cobra.Group{ID: "life", Title: "Sandboxes:"},
+		&cobra.Group{ID: "files", Title: "Commands and files:"},
+		&cobra.Group{ID: "net", Title: "Network:"},
+		&cobra.Group{ID: "creds", Title: "Credentials:"},
+		&cobra.Group{ID: "tpl", Title: "Templates and kits:"},
+		&cobra.Group{ID: "more", Title: "Projects and integrations:"},
+		&cobra.Group{ID: "sys", Title: "System:"},
+	)
+	add := func(group string, cmds ...*cobra.Command) {
+		for _, c := range cmds {
+			c.GroupID = group
+			root.AddCommand(c)
+		}
+	}
+	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.lsCmd(), a.inspectCmd(), a.startCmd(), a.stopCmd(), a.rmCmd(), a.pruneCmd())
+	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd())
+	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
+	add("creds", a.secretCmd(), a.servicesCmd())
+	add("tpl", a.templateCmd(), a.kitCmd())
+	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.moveCmd())
+	add("sys", a.daemonCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.systemCmd())
+	root.SetCompletionCommandGroupID("sys")
+	root.SetHelpCommandGroupID("sys")
+	return root
+}
+
+// groupRun is the RunE of a command that only holds subcommands. With no
+// arguments it shows the help; an unknown subcommand is a usage error.
+func groupRun(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return &usageError{msg: fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath()), cmd: cmd.CommandPath()}
+	}
+	return cmd.Help()
+}
+
+func groupCmd(use, short string) *cobra.Command {
+	return &cobra.Command{Use: use, Short: short, Args: cobra.ArbitraryArgs, RunE: groupRun}
+}
+
+// client returns the API client. It reads --host, then SANDPIT_HOST.
+func (a *app) client() (*client.Client, error) {
+	if a.c != nil {
+		return a.c, nil
+	}
+	host := a.host
+	if host == "" {
+		host = a.d.Getenv("SANDPIT_HOST")
+	}
+	c, err := a.d.NewClient(host)
+	if err != nil {
+		if errors.Is(err, client.ErrRemoteHost) {
+			return nil, phase("Remote host access (ssh:// and tcp://)", 4)
+		}
+		var ud *paths.UnsafeDirError
+		if errors.As(err, &ud) {
+			return nil, &sandpitError{msg: err.Error(), hint: ud.Hint()}
+		}
+		return nil, &sandpitError{msg: err.Error(), hint: "Use --host unix:///path/to/sandpitd.sock, or leave it empty for the local daemon."}
+	}
+	a.c = c
+	return c, nil
+}
+
+// signalContext returns a context that ends at SIGINT or SIGTERM.
+func (a *app) signalContext(parent context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	ch := make(chan os.Signal, 2)
+	a.d.Notify(ch, os.Interrupt, sigTerm)
+	go func() {
+		select {
+		case <-ch:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() {
+		a.d.StopNotify(ch)
+		cancel()
+	}
+}
+
+// warnf prints a warning to stderr.
+func (a *app) warnf(format string, args ...any) {
+	fmt.Fprintf(a.errOut, "Warning: "+format+"\n", args...)
+}
+
+// infof prints a status line to stderr, so that stdout stays clean for
+// scripts.
+func (a *app) infof(format string, args ...any) {
+	if a.quiet {
+		return
+	}
+	fmt.Fprintf(a.errOut, format+"\n", args...)
+}
+
+// readLine reads one answer line from stdin.
+func (a *app) readLine() (string, error) {
+	if a.lines == nil {
+		a.lines = bufio.NewReader(a.stdin)
+	}
+	s, err := a.lines.ReadString('\n')
+	if err != nil && (s == "" || !errors.Is(err, io.EOF)) {
+		return "", err
+	}
+	return strings.TrimSpace(s), nil
+}
+
+// canAsk tells if the CLI can ask the user a question.
+func (a *app) canAsk() bool { return !a.noInput && a.term.StdinIsTerminal() }
+
+// confirm asks a yes or no question. With --no-input, or when stdin is not
+// a terminal, it stops with the command that does the work with no
+// question.
+func (a *app) confirm(question, command string) error {
+	if !a.canAsk() {
+		return &cmdError{msg: "this command needs a confirmation", hint: "Run: " + command}
+	}
+	fmt.Fprintf(a.errOut, "%s [y/N] ", question)
+	ans, err := a.readLine()
+	if err != nil {
+		return &cmdError{msg: "no answer: " + err.Error()}
+	}
+	switch strings.ToLower(ans) {
+	case "y", "yes":
+		return nil
+	}
+	return &cmdError{msg: "cancelled"}
+}
+
+// waitOp waits for an operation and prints its progress to stderr.
+func (a *app) waitOp(ctx context.Context, c *client.Client, opID, what string) (*api.Operation, error) {
+	last := ""
+	return c.Wait(ctx, opID, client.OnProgress(func(op api.Operation) {
+		if op.Progress == nil || *op.Progress == "" || *op.Progress == last {
+			return
+		}
+		last = *op.Progress
+		a.infof("%s: %s", what, clean(last))
+	}))
+}
+
+// usagef returns a usage error for cmd.
+func usagef(cmd *cobra.Command, format string, args ...any) error {
+	return &usageError{msg: fmt.Sprintf(format, args...), cmd: cmd.CommandPath()}
+}
+
+// exactArgs is cobra.ExactArgs with a usage error.
+func exactArgs(n int, names string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) != n {
+			return usagef(cmd, "%s takes %s", cmd.CommandPath(), names)
+		}
+		return nil
+	}
+}
+
+// minArgs is cobra.MinimumNArgs with a usage error.
+func minArgs(n int, names string) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if len(args) < n {
+			return usagef(cmd, "%s takes %s", cmd.CommandPath(), names)
+		}
+		return nil
+	}
+}
+
+func noArgs(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return usagef(cmd, "%s takes no arguments", cmd.CommandPath())
+	}
+	return nil
+}
+
+// flagChanged tells if the user set a flag.
+func flagChanged(fs *pflag.FlagSet, name string) bool {
+	f := fs.Lookup(name)
+	return f != nil && f.Changed
+}
+
+// pollSandbox waits until a sandbox leaves the creating and starting
+// states.
+func (a *app) pollSandbox(ctx context.Context, c *client.Client, name string) (*api.Sandbox, error) {
+	delay := 100 * time.Millisecond
+	for {
+		sb, err := c.GetSandbox(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		switch sb.State {
+		case "creating", "starting", "stopping":
+		default:
+			return sb, nil
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+		}
+		if delay < time.Second {
+			delay *= 2
+		}
+	}
+}

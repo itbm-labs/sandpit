@@ -1,0 +1,316 @@
+package vmm
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/itbm/sandpit/internal/templates/unpack"
+	"github.com/itbm/sandpit/internal/userns"
+	"github.com/itbm/sandpit/internal/vmm/diskusage"
+	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+)
+
+// runUnpack unpacks image layers into a folder. The driver starts it in the
+// outer user namespace when the daemon has no root, so that the files get
+// the subordinate IDs that the guest sees as their owners.
+func runUnpack(args []string) int {
+	fs := flag.NewFlagSet("unpack", flag.ContinueOnError)
+	dst := fs.String("dst", "", "the target folder")
+	planJSON := fs.String("plan", "", "the user namespace plan as JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	layers := fs.Args()
+	if *dst == "" || *planJSON == "" || len(layers) == 0 {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm unpack --dst <dir> --plan <json> -- <layer>...")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	var plan userns.Plan
+	if err := json.Unmarshal([]byte(*planJSON), &plan); err != nil {
+		return fail(fmt.Errorf("bad plan: %w", err))
+	}
+	if err := checkAbs(*dst); err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	if err := UnpackLayers(ctx, plan, layers, *dst); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+// UnpackLayers extracts layers into dst with the owners that the guest
+// must see. With a rootless plan, the caller must run in the outer user
+// namespace. The root folder of dst gets the owner of guest root.
+func UnpackLayers(ctx context.Context, plan userns.Plan, layers []string, dst string) error {
+	opts := unpack.Options{Chown: plan.GuestToHost, SkipDevices: plan.Rootless}
+	if err := unpack.Layers(ctx, layers, dst, opts); err != nil {
+		return err
+	}
+	uid, gid, ok := plan.GuestToHost(0, 0)
+	if !ok {
+		return errors.New("guest root cannot be mapped")
+	}
+	var st unix.Stat_t
+	if err := unix.Lstat(dst, &st); err != nil {
+		return err
+	}
+	if int(st.Uid) == os.Geteuid() && (int(st.Uid) != uid || int(st.Gid) != gid) {
+		if err := os.Lchown(dst, uid, gid); err != nil {
+			return fmt.Errorf("set owner of %s: %w", dst, err)
+		}
+	}
+	return nil
+}
+
+// runRemove removes folders. The driver starts it in the outer user
+// namespace when the daemon has no root, because the files of a sandbox
+// disk can belong to subordinate IDs.
+func runRemove(args []string) int {
+	fs := flag.NewFlagSet("rm", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() == 0 {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm rm -- <dir>...")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	code := 0
+	for _, d := range fs.Args() {
+		if err := checkAbs(d); err != nil {
+			code = fail(err)
+			continue
+		}
+		if err := os.RemoveAll(d); err != nil {
+			code = fail(err)
+		}
+	}
+	return code
+}
+
+// runDiskUsage prints the bytes that the files under one folder use on the
+// disk, as a decimal number. The driver starts it in the outer user
+// namespace when the daemon has no root: there it has the rights of root
+// over the files of all the IDs of a sandbox, so that it can read the
+// folders that the daemon cannot read, for example a folder of guest root
+// with mode 0700.
+func runDiskUsage(args []string) int {
+	fs := flag.NewFlagSet("du", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm du -- <dir>")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	dir := fs.Arg(0)
+	if err := checkAbs(dir); err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	n, _, err := diskusage.Measure(ctx, dir)
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Println(n)
+	return 0
+}
+
+// connectFD is the file descriptor on which "sandpit-vmm connect" sends the
+// connected socket: a Unix socket that the driver gives.
+const connectFD = 4
+
+// connectTimeout limits the connect to the guest agent socket.
+const connectTimeout = 10 * time.Second
+
+// runConnect connects to a Unix socket and sends the connected socket to
+// the driver. The driver starts it in the outer user namespace when the
+// daemon has no root: the guest agent socket and its folder belong to guest
+// root, a subordinate ID, and only a process with the rights of root in
+// that namespace can connect.
+func runConnect(args []string) int {
+	fs := flag.NewFlagSet("connect", flag.ContinueOnError)
+	path := fs.String("path", "", "the Unix socket")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *path == "" || fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm connect --path <socket>")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	if err := checkAbs(*path); err != nil {
+		return fail(err)
+	}
+	fd, err := connectNoFollow(*path, connectTimeout)
+	if err != nil {
+		return fail(err)
+	}
+	if err := unix.Sendmsg(connectFD, []byte{0}, unix.UnixRights(fd), nil, 0); err != nil {
+		return fail(fmt.Errorf("send the connection: %w", err))
+	}
+	return 0
+}
+
+// connectNoFollow connects a stream socket to the Unix socket at p. It
+// refuses a symbolic link and anything that is not a socket: the folder of
+// the guest agent socket is in the control of the guest.
+func connectNoFollow(p string, timeout time.Duration) (int, error) {
+	pfd, err := unix.Open(p, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return -1, &os.PathError{Op: "open", Path: p, Err: err}
+	}
+	defer unix.Close(pfd)
+	var st unix.Stat_t
+	if err := unix.Fstat(pfd, &st); err != nil {
+		return -1, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
+		return -1, fmt.Errorf("%s is not a socket", p)
+	}
+	s, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC|unix.SOCK_NONBLOCK, 0)
+	if err != nil {
+		return -1, err
+	}
+	err = unix.Connect(s, &unix.SockaddrUnix{Name: "/proc/self/fd/" + strconv.Itoa(pfd)})
+	if errors.Is(err, unix.EAGAIN) || errors.Is(err, unix.EINPROGRESS) {
+		err = waitConnect(s, timeout)
+	}
+	if err != nil {
+		unix.Close(s)
+		return -1, &os.PathError{Op: "connect", Path: p, Err: err}
+	}
+	return s, nil
+}
+
+func waitConnect(s int, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return unix.ETIMEDOUT
+		}
+		fds := []unix.PollFd{{Fd: int32(s), Events: unix.POLLOUT}}
+		n, err := unix.Poll(fds, int(left/time.Millisecond)+1)
+		if errors.Is(err, unix.EINTR) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			continue
+		}
+		soErr, err := unix.GetsockoptInt(s, unix.SOL_SOCKET, unix.SO_ERROR)
+		if err != nil {
+			return err
+		}
+		if soErr != 0 {
+			return unix.Errno(soErr)
+		}
+		return nil
+	}
+}
+
+func checkAbs(p string) error {
+	if !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
+		return fmt.Errorf("refusing the path %q: it must be an absolute clean path and not /", p)
+	}
+	return nil
+}
+
+// runProbe checks, in the namespaces that the driver made, that the helper
+// can make a TAP device and mount an overlay in dir. It prints a
+// vmmconf.ProbeResult as JSON.
+func runProbe(args []string) int {
+	fs := flag.NewFlagSet("probe", flag.ContinueOnError)
+	dir := fs.String("dir", "", "an empty folder on the file system of the sandbox disks")
+	rootless := fs.Bool("rootless", false, "mount the overlay with userxattr")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *dir == "" {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm probe --dir <dir> [--rootless]")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	var r vmmconf.ProbeResult
+	r.Caps = hasSysAdmin()
+	if err := makeMountsPrivate(); err != nil {
+		r.Mounts = err.Error()
+	}
+	if fd, err := openTAP("probe0"); err != nil {
+		r.TAP = err.Error()
+	} else {
+		unix.Close(fd)
+	}
+	if r.Mounts == "" {
+		if err := probeOverlay(*dir, *rootless); err != nil {
+			r.Overlay = err.Error()
+		}
+	}
+	// The probe runs as root in its namespace, so it removes what it made.
+	_ = clearDir(*dir)
+	// The last check: the jail of the helper. After it, the probe can only
+	// write to the open standard output. A helper of a root daemon needs
+	// Landlock, as in the helper.
+	abi, err := applyJail([]string{*dir}, !*rootless)
+	if err != nil {
+		r.Jail = err.Error()
+	}
+	r.LandlockABI = abi
+	if err := json.NewEncoder(os.Stdout).Encode(r); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+func probeOverlay(dir string, userxattr bool) error {
+	if err := checkAbs(dir); err != nil {
+		return err
+	}
+	var paths [4]string
+	for i, n := range []string{"lower", "upper", "work", "merged"} {
+		paths[i] = filepath.Join(dir, n)
+		if err := os.Mkdir(paths[i], 0o700); err != nil {
+			return err
+		}
+	}
+	if err := os.WriteFile(filepath.Join(paths[0], "file"), []byte("x"), 0o600); err != nil {
+		return err
+	}
+	if err := mountOverlay(paths[0], paths[1], paths[2], paths[3], userxattr); err != nil {
+		return err
+	}
+	defer unix.Unmount(paths[3], unix.MNT_DETACH)
+	if err := os.WriteFile(filepath.Join(paths[3], "file"), []byte("y"), 0o600); err != nil {
+		return fmt.Errorf("write through overlayfs: %w", err)
+	}
+	return nil
+}

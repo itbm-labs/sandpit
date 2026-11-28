@@ -1,0 +1,394 @@
+# Install Sandpit
+
+This page tells you how to install Sandpit, prepare the host for the gVisor
+backend, and start the daemon. Phase 1 supports only Linux hosts.
+
+## Requirements
+
+| Item | Requirement |
+| --- | --- |
+| Operating system | Linux on x86-64 (amd64) or Arm64 (aarch64). |
+| Landlock | Recommended: Linux 5.13 or later with `landlock` in the list of security modules. Without it, `sandpit doctor` shows `helper-jail` as a limited feature. |
+| Virtualisation | Not necessary. Phase 1 uses gVisor with the systrap platform, which needs no KVM. |
+| gVisor | `runsc`. The `.deb` and `.rpm` packages contain it. |
+| User namespaces | The `newuidmap` and `newgidmap` helpers: package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora and RHEL. |
+| Subordinate IDs | A range of at least 65536 IDs for your user in `/etc/subuid` and `/etc/subgid`. |
+| Service manager | A systemd user session is recommended. Without it, use `sandpit daemon start`. |
+| Keychain | Optional: a Secret Service provider, such as GNOME Keyring or KeePassXC. Without it, Sandpit uses a file. See [Credentials](credentials.md#secret-store). |
+
+The daemon runs as your user, not as root. You need `sudo` only to install
+the package and to add subordinate IDs.
+
+On Ubuntu 23.10 and later, AppArmor restricts unprivileged user namespaces.
+Sandpit needs an AppArmor profile there. The packages install it. See
+[AppArmor on Ubuntu](#apparmor-on-ubuntu).
+
+## Install from a package
+
+Phase 1 has no apt or dnf repository. The packages are files on the
+GitHub releases page, and you install each new version yourself. The
+packages have no package signature: verify the signed `checksums.txt`
+before you install a package. The signed apt and dnf repositories come in
+a later phase.
+
+1. Go to the [releases page](https://github.com/itbm/sandpit/releases).
+2. Download the package for your system and the files `checksums.txt` and
+   `checksums.txt.sigstore.json`.
+3. Verify the files. See [Verify a release](#verify-a-release).
+4. Install the package on Debian or Ubuntu:
+
+   ```console
+   $ sudo apt install ./sandpit_0.1.0_amd64.deb
+   ```
+
+5. Or install the package on Fedora or RHEL:
+
+   ```console
+   $ sudo dnf install ./sandpit-0.1.0-1.x86_64.rpm
+   ```
+
+6. Add subordinate IDs if your user has none. See
+   [Add subordinate IDs](#add-subordinate-ids).
+7. Start the daemon. See [Start the daemon](#start-the-daemon).
+
+The package installs these files:
+
+| Path | Contents |
+| --- | --- |
+| `/usr/bin/sandpit` | The CLI. |
+| `/usr/bin/sandpitd` | The daemon. |
+| `/usr/lib/sandpit/sandpit-vmm` | The helper process of each sandbox. |
+| `/usr/lib/sandpit/sandpit-init` | The guest agent. It is PID 1 in each sandbox. |
+| `/usr/lib/sandpit/runsc` and `/usr/lib/sandpit/gvisor-bin/` | gVisor `runsc` and its helper binaries. |
+| `/usr/lib/systemd/user/sandpitd.service` | The systemd user unit. |
+| `/usr/share/sandpit/apparmor/sandpit` | The AppArmor profiles. The package copies them to `/etc/apparmor.d/sandpit` when the host has AppArmor 4.0 or later. |
+| `/usr/share/doc/sandpit/` | This documentation and the licence. |
+
+The package also installs shell completion for Bash, Zsh and fish.
+
+## Install from the tarball
+
+The tarball has the four binaries in one folder. The daemon finds
+`sandpit-vmm` and `sandpit-init` next to its own binary. The tarball does
+not contain `runsc`.
+
+1. Download `sandpit_0.1.0_linux_amd64.tar.gz` (or `_arm64`) and verify it.
+   See [Verify a release](#verify-a-release).
+2. Extract the tarball:
+
+   ```console
+   $ tar -xzf sandpit_0.1.0_linux_amd64.tar.gz
+   ```
+
+3. Copy the binaries to a folder in your `PATH`, for example `~/.local/bin`:
+
+   ```console
+   $ install -m 0755 sandpit_0.1.0_linux_amd64/sandpit* ~/.local/bin/
+   ```
+
+4. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
+5. Install the systemd user unit. Change the path of `ExecStart` to the path
+   of `sandpitd`:
+
+   ```console
+   $ mkdir -p ~/.config/systemd/user
+   $ sed "s|/usr/bin/sandpitd|$HOME/.local/bin/sandpitd|" \
+       sandpit_0.1.0_linux_amd64/packaging/systemd/sandpitd.service \
+       > ~/.config/systemd/user/sandpitd.service
+   ```
+
+6. Start the daemon. See [Start the daemon](#start-the-daemon).
+
+## Install from source
+
+1. Install Go (the version in `go.mod`), GNU make and Git.
+2. Get the source code:
+
+   ```console
+   $ git clone https://github.com/itbm/sandpit.git
+   $ cd sandpit
+   ```
+
+3. Build the binaries:
+
+   ```console
+   $ make build
+   ```
+
+4. Install the binaries and the systemd user unit:
+
+   ```console
+   $ sudo make install
+   ```
+
+   This command installs `sandpit` and `sandpitd` in `/usr/local/bin`,
+   `sandpit-vmm` and `sandpit-init` in `/usr/lib/sandpit`, and the user unit
+   in `/usr/local/lib/systemd/user`.
+
+5. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
+6. Start the daemon. See [Start the daemon](#start-the-daemon).
+
+To install in your home folder with no `sudo`, put all binaries in one
+folder:
+
+```console
+$ make install PREFIX=$HOME/.local LIBDIR=$HOME/.local/bin \
+    SYSTEMD_USER_DIR=$HOME/.config/systemd/user
+```
+
+## Install gVisor runsc
+
+The packages contain `runsc`. For a tarball or a source install, install it
+yourself.
+
+The daemon looks for `runsc` in this sequence:
+
+1. The path in `runsc.path` of [settings.yaml](configuration.md). If this
+   key is set, the daemon looks nowhere else.
+2. `runsc` in the `PATH` of the daemon.
+3. `/usr/lib/sandpit/runsc`.
+4. `/usr/local/bin/runsc`.
+
+The `gvisor-bin` folder of the gVisor release must be next to `runsc`. The
+daemon skips a `runsc` with no `gvisor-bin` folder, for example an older
+gVisor package of the distribution in `/usr/bin`, and takes the next one.
+`sandpit doctor` shows the `runsc` that the daemon uses.
+
+The script `scripts/fetch-runsc.sh` downloads the gVisor release that
+Sandpit is tested with. It checks the SHA-512 of the download.
+
+1. Download the release for your host:
+
+   ```console
+   $ scripts/fetch-runsc.sh -a host /tmp/gvisor
+   ```
+
+2. Install `runsc` and its helper folder side by side:
+
+   ```console
+   $ sudo install -d /usr/lib/sandpit
+   $ sudo cp -r /tmp/gvisor/amd64/runsc /tmp/gvisor/amd64/gvisor-bin /usr/lib/sandpit/
+   ```
+
+`runsc` needs the `gvisor-bin` folder next to it. Keep the two together.
+
+## Add subordinate IDs
+
+The gVisor backend runs with no root. The daemon makes a user namespace for
+each sandbox, and it maps a range of subordinate IDs into it. Your user
+needs one range of at least 65536 IDs in each file. Two smaller ranges do
+not add up, and the range must not hold your own user ID (in
+`/etc/subuid`) or group ID (in `/etc/subgid`). `sandpit doctor` checks
+this.
+
+1. Look for your user in the files:
+
+   ```console
+   $ grep "^$(id -un):" /etc/subuid /etc/subgid
+   ```
+
+2. If a file has no line for your user, add a range. Use a range that no
+   other user has:
+
+   ```console
+   $ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
+   ```
+
+3. Restart the daemon if it runs:
+
+   ```console
+   $ systemctl --user restart sandpitd
+   ```
+
+## AppArmor on Ubuntu
+
+Ubuntu 23.10 and later restrict unprivileged user namespaces with the
+sysctl `kernel.apparmor_restrict_unprivileged_userns`. The gVisor backend
+needs user namespaces. An AppArmor profile permits them for `sandpitd`,
+`sandpit-vmm` and `runsc`. The profile does not confine these programs.
+
+The `.deb` package installs and loads the profile when the host has
+AppArmor 4.0 or later. For a tarball or a source install, install the
+profile yourself:
+
+1. Copy the profile:
+
+   ```console
+   $ sudo install -m 0644 packaging/apparmor/sandpit /etc/apparmor.d/sandpit
+   ```
+
+2. If the binaries are not in `/usr/bin` and `/usr/lib/sandpit`, edit the
+   paths in `/etc/apparmor.d/sandpit`.
+3. Load the profile:
+
+   ```console
+   $ sudo apparmor_parser -r /etc/apparmor.d/sandpit
+   ```
+
+4. Run `sandpit doctor` to check the result.
+
+Do not turn off the restriction for the full host. The profile is the safer
+solution.
+
+## Start the daemon
+
+Run the daemon as a systemd user service. Do not run it as root. A root
+daemon gives the sandbox no user namespace, so root in the sandbox makes
+files that belong to root on the host, also setuid programs, in the
+workspace and in the mounts. `sandpit doctor` then shows `file-ownership`
+as a limited feature. See [File ownership](workspaces.md#file-ownership).
+
+1. Tell systemd about the new unit:
+
+   ```console
+   $ systemctl --user daemon-reload
+   ```
+
+2. Enable and start the daemon:
+
+   ```console
+   $ systemctl --user enable --now sandpitd
+   ```
+
+3. Check the state of the daemon:
+
+   ```console
+   $ systemctl --user status sandpitd
+   ```
+
+4. To keep sandboxes running after you log out, enable lingering:
+
+   ```console
+   $ loginctl enable-linger "$(id -un)"
+   ```
+
+Without lingering, systemd stops your user services, and the sandboxes,
+when your last session ends.
+
+The daemon writes its log to `~/.local/state/sandpit/sandpitd.log`. To read
+it, use `sandpit daemon logs`. `journalctl --user -u sandpitd` shows the
+errors that stop the daemon at start.
+
+To read `policy.yaml` and `settings.yaml` again after you change them, run
+`systemctl --user reload sandpitd`. The reload sends `SIGHUP` to the daemon.
+
+A stop or a restart of the daemon does not stop the sandboxes. Each sandbox
+has its own helper process, and a new daemon finds the helpers again. To
+stop a sandbox, use `sandpit stop`.
+
+On a host with no systemd user session, use the CLI:
+
+```console
+$ sandpit daemon start
+$ sandpit daemon status
+```
+
+## Check the host
+
+Run `sandpit doctor` after the install:
+
+```console
+$ sandpit doctor
+```
+
+The command checks these items:
+
+- the gVisor backend: `runsc` and its `gvisor-bin` folder, user
+  namespaces, the subordinate ID ranges, and the setuid bit or the file
+  capabilities of `newuidmap` and `newgidmap`,
+- the AppArmor restriction of user namespaces, and the Sandpit AppArmor
+  profile,
+- access to `/dev/kvm`, for the microVM backends of phase 2,
+- the daemon, its backends and their resource limits,
+- the secret store (the keychain, or the file fallback).
+
+For each problem, it shows a hint.
+
+## Verify a release
+
+Each release has `checksums.txt` and a keyless cosign signature of it,
+`checksums.txt.sigstore.json`. The release workflow of the repository makes
+the signature. You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/).
+
+1. Verify the signature of `checksums.txt`:
+
+   ```console
+   $ cosign verify-blob \
+       --bundle checksums.txt.sigstore.json \
+       --certificate-identity-regexp '^https://github.com/itbm/sandpit/\.github/workflows/release\.yml@refs/tags/v' \
+       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+       checksums.txt
+   ```
+
+2. Verify the files that you downloaded:
+
+   ```console
+   $ sha256sum --ignore-missing -c checksums.txt
+   ```
+
+Each release also has an SBOM (`.sbom.json`, SPDX format) for each archive
+and package.
+
+## Update Sandpit
+
+Phase 1 has no package repository, so `apt upgrade` and `dnf upgrade` do
+not find new versions. Watch the
+[releases page](https://github.com/itbm/sandpit/releases). Only the latest
+release gets security fixes.
+
+1. Download and verify the new package, and install it with your package
+   manager, as in [Install from a package](#install-from-a-package).
+2. Restart the daemon:
+
+   ```console
+   $ systemctl --user restart sandpitd
+   ```
+
+The sandboxes keep running during the update. A sandbox that you start
+after the update uses the new helper and guest agent.
+
+## Remove Sandpit
+
+1. Stop and remove your sandboxes:
+
+   ```console
+   $ sandpit ls --all
+   $ sandpit rm -f NAME
+   ```
+
+2. Remove your templates:
+
+   ```console
+   $ sandpit template ls
+   $ sandpit template rm REF
+   ```
+
+3. Optional: remove your secrets:
+
+   ```console
+   $ sandpit secret ls
+   $ sandpit secret rm anthropic
+   ```
+
+4. Stop the daemon:
+
+   ```console
+   $ systemctl --user disable --now sandpitd
+   ```
+
+5. Remove the package:
+
+   ```console
+   $ sudo apt remove sandpit
+   ```
+
+6. Optional: remove your settings, your policy and the logs:
+
+   ```console
+   $ rm -rf ~/.config/sandpit ~/.local/share/sandpit ~/.local/state/sandpit
+   ```
+
+Use `sandpit rm` and `sandpit template rm` before you remove the folders.
+Files that the guest makes as root belong to your subordinate IDs on the
+host, so your user cannot remove them with `rm`. If `rm` shows
+"Permission denied", use `sudo rm -rf` for that folder.

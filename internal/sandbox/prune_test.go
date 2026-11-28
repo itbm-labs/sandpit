@@ -1,0 +1,122 @@
+package sandbox
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/templates"
+)
+
+// moveShellTag points the tag "shell" of the test layout at a new image.
+func moveShellTag(t *testing.T, te *testEnv) {
+	t.Helper()
+	lp, err := layout.Write(te.layout, empty.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := testImage(t, map[string]string{templates.LabelAgentName: "shell", "version": "2"}, "")
+	if err := lp.AppendImage(img, layout.WithAnnotations(map[string]string{"org.opencontainers.image.ref.name": "shell"})); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A template whose tag moved while a sandbox used it goes when the sandbox
+// goes. The new template of the tag stays.
+func TestRemovePrunesDanglingTemplate(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "prune")})
+	old, err := te.tpl.Get(sb.Template.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moveShellTag(t, te)
+	o := te.mustOp(te.m.PullTemplate(bg, sb.Template.Ref))
+	if o.Template == nil || o.Template.Digest == old.Digest {
+		t.Fatalf("pull of the moved tag: %+v", o.Template)
+	}
+	newDigest := o.Template.Digest
+	if got, err := te.tpl.Get(old.ID); err != nil || len(got.Refs) != 0 {
+		t.Fatalf("the used old template = %+v, %v", got, err)
+	}
+
+	te.mustOp(te.m.Remove(bg, sb.Name, false))
+	eventually(t, "the dangling template goes", func() bool {
+		_, err := te.tpl.Get(old.ID)
+		return errors.Is(err, templates.ErrNotFound)
+	})
+	if _, err := os.Stat(old.RootfsDir); !os.IsNotExist(err) {
+		t.Errorf("the root file system of the old template stays: %v", err)
+	}
+	if _, err := te.tpl.Get(newDigest); err != nil {
+		t.Errorf("the new template of the tag: %v", err)
+	}
+}
+
+// At start, the manager removes the templates that an earlier daemon left
+// with no reference, when no sandbox uses them. Templates with a reference
+// stay, also when no sandbox uses them.
+func TestStartPrunesDanglingTemplate(t *testing.T) {
+	te := newTestEnv(t)
+	ref := "oci-layout:" + te.layout + ":shell"
+	other := "oci-layout:" + te.layout + ":codex"
+	tOther, err := te.tpl.Pull(context.Background(), other, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := te.tpl.Pull(context.Background(), ref, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := te.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// A sandbox of the earlier daemon used the old template when its tag
+	// moved.
+	te.tpl.SetInUse(func(string) bool { return true })
+	moveShellTag(t, te)
+	if _, err := te.tpl.Pull(context.Background(), ref, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := te.tpl.Get(old.ID); err != nil || len(got.Refs) != 0 {
+		t.Fatalf("old template = %+v, %v", got, err)
+	}
+
+	te.open(te.options())
+	eventually(t, "the dangling template goes", func() bool {
+		_, err := te.tpl.Get(old.ID)
+		return errors.Is(err, templates.ErrNotFound)
+	})
+	if _, err := te.tpl.Get(tOther.ID); err != nil {
+		t.Errorf("a template with a reference: %v", err)
+	}
+	if _, err := te.tpl.Get(ref); err != nil {
+		t.Errorf("the new template of the tag: %v", err)
+	}
+}
+
+// An extra folder that the CLI sends with its links is mounted at that
+// path, from its real folder.
+func TestLinkedExtraMount(t *testing.T) {
+	te := newTestEnv(t)
+	ws := workspaceDir(t, "app")
+	lib := workspaceDir(t, "lib")
+	link := filepath.Join(t.TempDir(), "lib-link")
+	if err := os.Symlink(lib, link); err != nil {
+		t.Fatal(err)
+	}
+	real, err := filepath.EvalSymlinks(lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Mounts: []backend.Mount{{Source: link, Destination: link}}})
+	if len(sb.Mounts) != 2 || sb.Mounts[1] != (backend.Mount{Source: real, Destination: link}) {
+		t.Fatalf("mounts %+v", sb.Mounts)
+	}
+}

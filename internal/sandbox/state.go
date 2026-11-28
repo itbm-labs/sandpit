@@ -1,0 +1,238 @@
+package sandbox
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/credentials"
+)
+
+const (
+	// stateFileName is the state file in the data folder of a sandbox.
+	stateFileName = "sandbox.json"
+	// stateVersion is the version of the state file format.
+	stateVersion = 1
+	// maxStateFile limits the size of a state file that the manager reads.
+	maxStateFile = 4 << 20
+)
+
+// agentState is the resolved agent adapter of a sandbox. The manager keeps
+// it in the state file, so that a sandbox keeps its command, environment
+// and rules after a restart, also when the template or the adapter changes.
+type agentState struct {
+	Command  []string          `json:"command"`
+	Env      map[string]string `json:"env,omitempty"`
+	Rules    []string          `json:"rules,omitempty"`
+	Services []string          `json:"services,omitempty"`
+}
+
+func (a agentState) clone() agentState {
+	a.Command = slices.Clone(a.Command)
+	a.Env = maps.Clone(a.Env)
+	a.Rules = slices.Clone(a.Rules)
+	a.Services = slices.Clone(a.Services)
+	return a
+}
+
+// stateFile is the format of sandbox.json.
+type stateFile struct {
+	Version int        `json:"version"`
+	Sandbox *Sandbox   `json:"sandbox"`
+	Agent   agentState `json:"agent"`
+}
+
+func encodeState(sb *Sandbox, ag agentState) ([]byte, error) {
+	b, err := json.MarshalIndent(stateFile{Version: stateVersion, Sandbox: sb, Agent: ag}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+var knownStates = map[State]bool{
+	StateCreating: true, StateStopped: true, StateStarting: true, StateRunning: true,
+	StateStopping: true, StateRemoving: true, StateError: true,
+}
+
+// parseState reads a state file and checks it. id is the name of the
+// folder of the file.
+func parseState(data []byte, id string) (*Sandbox, agentState, error) {
+	var f stateFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, agentState{}, fmt.Errorf("bad state file: %w", err)
+	}
+	if f.Version != stateVersion {
+		return nil, agentState{}, fmt.Errorf("state file version %d is not supported", f.Version)
+	}
+	sb := f.Sandbox
+	if sb == nil {
+		return nil, agentState{}, errors.New("the state file has no sandbox")
+	}
+	if !validID(sb.ID) || sb.ID != id {
+		return nil, agentState{}, fmt.Errorf("the state file has the ID %q, not %q", cleanText(sb.ID, 40), id)
+	}
+	if err := validateName(sb.Name); err != nil {
+		return nil, agentState{}, err
+	}
+	if !knownStates[sb.State] {
+		return nil, agentState{}, fmt.Errorf("unknown state %q", cleanText(string(sb.State), 40))
+	}
+	switch sb.Mode {
+	case ModeDirect, ModeMountless:
+	default:
+		return nil, agentState{}, fmt.Errorf("unknown workspace mode %q", cleanText(string(sb.Mode), 40))
+	}
+	if sb.Mode == ModeDirect && !isAbsClean(sb.Workspace) {
+		return nil, agentState{}, errors.New("a direct-mount sandbox needs an absolute workspace path")
+	}
+	for _, m := range sb.Mounts {
+		if !filepath.IsAbs(m.Source) || !isAbsClean(m.Destination) {
+			return nil, agentState{}, errors.New("a mount has a path that is not absolute")
+		}
+	}
+	for _, s := range sb.Shadows {
+		if !isAbsClean(s) {
+			return nil, agentState{}, errors.New("a shadow folder has a path that is not absolute")
+		}
+	}
+	for _, d := range sb.GitDirs {
+		if !filepath.IsAbs(d) {
+			return nil, agentState{}, errors.New("a Git folder has a path that is not absolute")
+		}
+	}
+	if sb.Workdir != "" && !isAbsClean(sb.Workdir) {
+		return nil, agentState{}, errors.New("the working folder is not an absolute path")
+	}
+	if sb.Creds != nil && sb.Creds.Name != sb.Name {
+		return nil, agentState{}, errors.New("the credential bindings are for another sandbox")
+	}
+	if sb.Resources.CPUs < 0 || sb.Resources.MemoryBytes < 0 || sb.Resources.DiskBytes < 0 {
+		return nil, agentState{}, errors.New("negative resource limits")
+	}
+	return sb, f.Agent, nil
+}
+
+// readState reads the state file of a sandbox folder. It returns an error
+// that wraps os.ErrNotExist when the file does not exist.
+func readState(dir, id string) (*Sandbox, agentState, error) {
+	f, err := os.Open(filepath.Join(dir, stateFileName))
+	if err != nil {
+		return nil, agentState{}, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxStateFile+1))
+	if err != nil {
+		return nil, agentState{}, err
+	}
+	if len(data) > maxStateFile {
+		return nil, agentState{}, errors.New("the state file is too large")
+	}
+	return parseState(data, id)
+}
+
+// writeFileAtomic writes a file with mode 0600: it writes a temporary file
+// in the same folder, syncs it and renames it.
+func writeFileAtomic(name string, data []byte) error {
+	dir := filepath.Dir(name)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(name)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			tmp.Close()
+			os.Remove(tmpName)
+		}
+	}()
+	if err := tmp.Chmod(0o600); err != nil {
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, name); err != nil {
+		return err
+	}
+	ok = true
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+	return nil
+}
+
+// isAbsClean tells if p is a clean absolute slash path.
+func isAbsClean(p string) bool {
+	return p != "" && path.IsAbs(p) && path.Clean(p) == p
+}
+
+// cloneSandbox returns a deep copy of sb.
+func cloneSandbox(sb *Sandbox) *Sandbox {
+	if sb == nil {
+		return nil
+	}
+	c := *sb
+	c.Mounts = slices.Clone(sb.Mounts)
+	if c.Mounts == nil {
+		c.Mounts = []backend.Mount{}
+	}
+	c.Shadows = slices.Clone(sb.Shadows)
+	c.Limited = slices.Clone(sb.Limited)
+	c.Warnings = slices.Clone(sb.Warnings)
+	c.Env = maps.Clone(sb.Env)
+	c.AgentArgs = slices.Clone(sb.AgentArgs)
+	c.GitDirs = slices.Clone(sb.GitDirs)
+	c.Services = slices.Clone(sb.Services)
+	if sb.Creds != nil {
+		cr := credentials.Sandbox{Name: sb.Creds.Name, Bindings: slices.Clone(sb.Creds.Bindings)}
+		c.Creds = &cr
+	}
+	if sb.AgentSession != nil {
+		x := cloneExec(sb.AgentSession)
+		c.AgentSession = x
+	}
+	return &c
+}
+
+// publicSandbox returns a copy of sb for operations and events: it has no
+// user environment, no agent arguments and no placeholders, because these
+// can hold values that the user wants to keep private.
+func publicSandbox(sb *Sandbox) *Sandbox {
+	if sb == nil {
+		return nil
+	}
+	c := cloneSandbox(sb)
+	c.Env = nil
+	c.AgentArgs = nil
+	c.Creds = nil
+	return c
+}
+
+func cloneExec(x *Exec) *Exec {
+	if x == nil {
+		return nil
+	}
+	c := *x
+	c.Cmd = slices.Clone(x.Cmd)
+	if x.ExitCode != nil {
+		v := *x.ExitCode
+		c.ExitCode = &v
+	}
+	return &c
+}

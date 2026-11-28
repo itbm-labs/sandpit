@@ -1,0 +1,635 @@
+package daemon
+
+import (
+	"context"
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/signal"
+	"slices"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/net/http/httpproxy"
+
+	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/ca"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/peercred"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/server"
+	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm/sandpit/internal/version"
+)
+
+// Settings of the daemon.
+const (
+	// auditMaxBytes rotates the audit log at this size.
+	auditMaxBytes = 64 << 20
+	// eventHistory is the number of events that the bus keeps for replay.
+	eventHistory = 4096
+	// shutdownTimeout is the time that open requests get at a stop.
+	shutdownTimeout = 5 * time.Second
+	// healthTimeout is the time that the health check of another daemon
+	// gets.
+	healthTimeout = 2 * time.Second
+	// defaultApprovalTimeout is the approval timeout when the settings have
+	// none.
+	defaultApprovalTimeout = 30 * time.Second
+	// maxUpstreamCAFile is the largest upstream CA file.
+	maxUpstreamCAFile = 4 << 20
+)
+
+// Hooks for tests. They are the real functions in the daemon.
+var (
+	newGateway  = gateway.New
+	newManager  = sandbox.NewManager
+	openSecrets = secrets.Open
+)
+
+func run(ctx context.Context, opts Options) (err error) {
+	// Take the signals first. Until signal.Notify runs, a SIGHUP (a reload)
+	// ends the process.
+	sigs := opts.Signals
+	if sigs == nil {
+		ch := make(chan os.Signal, 8)
+		signal.Notify(ch, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGINT)
+		defer signal.Stop(ch)
+		sigs = ch
+	}
+	p := opts.Paths
+	if p.ConfigDir == "" || p.DataDir == "" || p.StateDir == "" || p.RuntimeDir == "" {
+		return errors.New("the daemon folders are not set")
+	}
+	if err := p.Ensure(); err != nil {
+		return err
+	}
+	level, err := parseLevel(opts.LogLevel)
+	if err != nil {
+		return err
+	}
+	logFile, err := openLog(p.DaemonLog())
+	if err != nil {
+		return err
+	}
+	defer logFile.Close()
+	var out io.Writer = logFile
+	if opts.LogToStderr {
+		out = io.MultiWriter(logFile, os.Stderr)
+	}
+	logHandler := slog.NewJSONHandler(out, &slog.HandlerOptions{Level: level})
+	log := slog.New(logHandler)
+
+	// One daemon for each user: the runtime folder and the other folders.
+	inst, err := acquireInstance(p, log)
+	if err != nil {
+		return err
+	}
+	defer inst.release()
+
+	log.Info("sandpitd starts", "version", version.String(), "pid", os.Getpid(), "uid", os.Getuid(),
+		"socket", p.Socket(), "log_level", level.String())
+	if os.Geteuid() == 0 {
+		log.Warn("sandpitd runs as root; rootless mode (the daemon as a normal user) is recommended")
+	}
+	defer func() {
+		if err != nil {
+			log.Error("sandpitd stops with an error", "error", err)
+		} else {
+			log.Info("sandpitd stopped")
+		}
+	}()
+
+	d, err := assemble(ctx, p, log)
+	if err != nil {
+		return err
+	}
+	defer d.close()
+	d.notifySocket = opts.NotifySocket
+
+	return d.serve(ctx, inst, logHandler, sigs)
+}
+
+// parseLevel reads a log level name. Empty means info.
+func parseLevel(s string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "", "info":
+		return slog.LevelInfo, nil
+	case "warn", "warning":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	}
+	return 0, fmt.Errorf("unknown log level %q: use debug, info, warn or error", s)
+}
+
+// openLog opens the daemon log file for append, with mode 0600.
+func openLog(path string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open the daemon log: %w", err)
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		return nil, fmt.Errorf("set the mode of the daemon log: %w", err)
+	}
+	return f, nil
+}
+
+// daemon holds the parts of a running daemon.
+type daemon struct {
+	paths    paths.Paths
+	log      *slog.Logger
+	live     *config.Live
+	store    secrets.Store
+	audit    *audit.Log
+	bus      *events.Bus
+	policy   *policy.Engine
+	appr     *approvals.Manager
+	drivers  map[string]backend.Driver
+	manager  *sandbox.Manager
+	handler  http.Handler
+	mgrClose context.CancelFunc
+	// started are the settings at the start. The restart keys keep these
+	// values until the daemon stops.
+	started config.Settings
+	// notifySocket is NOTIFY_SOCKET of systemd, or "".
+	notifySocket string
+}
+
+// assemble opens and connects all parts of the daemon.
+func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, err error) {
+	d := &daemon{paths: p, log: log}
+	defer func() {
+		if err != nil {
+			d.close()
+		}
+	}()
+
+	d.live, err = config.NewLive(p.SettingsFile())
+	if err != nil {
+		return nil, fmt.Errorf("read the settings: %w", err)
+	}
+	settings := d.live.Get()
+	d.started = settings
+
+	d.store, err = openSecrets(secrets.Options{FilePath: p.SecretsFile(), IndexPath: p.SecretsIndexFile()})
+	if err != nil {
+		return nil, fmt.Errorf("open the secret store: %w", err)
+	}
+	log.Info("secret store is open", "backend", d.store.Backend())
+
+	authority, err := ca.LoadOrCreate(d.store, p.CACertFile())
+	if err != nil {
+		return nil, fmt.Errorf("load the Sandpit CA: %w", err)
+	}
+
+	d.bus = events.NewBus(eventHistory)
+	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus})
+	if err != nil {
+		return nil, fmt.Errorf("open the audit log: %w", err)
+	}
+
+	hooks := decisionHooks(settings, log)
+	d.policy, err = policy.NewEngine(policy.Options{
+		Path:      p.PolicyFile(),
+		Approvals: func() bool { return d.live.Get().Approvals.Enabled },
+		Hooks:     hooks,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("load the policy: %w", err)
+	}
+	d.appr = approvals.NewManager(approvals.Options{
+		Rules:   d.policy,
+		Bus:     d.bus,
+		Timeout: d.approvalTimeout,
+	})
+
+	d.drivers, err = makeDrivers(p, d.live.Get, log.With("part", "backend"))
+	if err != nil {
+		return nil, err
+	}
+	tmpl, err := templates.Open(p.TemplatesDir(), unpacker(d.drivers, d.live.Get))
+	if err != nil {
+		return nil, fmt.Errorf("open the template store: %w", err)
+	}
+
+	roots, upstreamPEM, err := upstreamRoots(settings.Network.UpstreamCAFile)
+	if err != nil {
+		return nil, err
+	}
+	// Each guest trusts the Sandpit CA. It also trusts the upstream CA of
+	// the settings: a TLS-inspecting company proxy signs the connections
+	// that the gateway does not intercept, and the guest sees them.
+	guestCAs := append(slices.Clone(authority.CertPEM()), upstreamPEM...)
+	proxy, err := upstreamProxy(d.live.Get)
+	if err != nil {
+		return nil, err
+	}
+	gw, err := newGateway(gateway.Options{
+		Policy:          d.policy,
+		Approvals:       d.appr,
+		Audit:           d.audit,
+		Bus:             d.bus,
+		Injector:        credentials.NewInjector(d.store),
+		CA:              authority,
+		UpstreamProxy:   proxy,
+		UpstreamRootCAs: roots,
+		Logger:          log.With("part", "gateway"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the gateway: %w", err)
+	}
+
+	// The manager runs background work until the daemon stops.
+	mctx, mcancel := context.WithCancel(context.WithoutCancel(ctx))
+	d.mgrClose = mcancel
+	d.manager, err = newManager(mctx, sandbox.Options{
+		Paths:     p,
+		Settings:  d.live.Get,
+		Drivers:   d.drivers,
+		Templates: tmpl,
+		Policy:    d.policy,
+		Secrets:   d.store,
+		Bus:       d.bus,
+		Gateway:   gw,
+		CACertPEM: guestCAs,
+		Logger:    log.With("part", "manager"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the sandbox manager: %w", err)
+	}
+
+	d.handler, err = server.New(server.Options{
+		Manager:        d.manager,
+		Policy:         d.policy,
+		Approvals:      d.appr,
+		Audit:          d.audit,
+		Secrets:        d.store,
+		Bus:            d.bus,
+		Settings:       d.live,
+		Paths:          p,
+		Drivers:        d.drivers,
+		DefaultBackend: func() string { return defaultBackend(d.live.Get(), d.drivers) },
+		Logger:         log.With("part", "api"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("make the API server: %w", err)
+	}
+	return d, nil
+}
+
+// approvalTimeout returns the current approval timeout.
+func (d *daemon) approvalTimeout() time.Duration {
+	if t := d.live.Get().Approvals.Timeout.D(); t > 0 {
+		return t
+	}
+	return defaultApprovalTimeout
+}
+
+// close closes the parts in the reverse order. Sandboxes keep running.
+func (d *daemon) close() {
+	if d.manager != nil {
+		if err := d.manager.Close(); err != nil {
+			d.log.Warn("close the sandbox manager", "error", err)
+		}
+		d.manager = nil
+	}
+	if d.mgrClose != nil {
+		d.mgrClose()
+		d.mgrClose = nil
+	}
+	if d.audit != nil {
+		if err := d.audit.Close(); err != nil {
+			d.log.Warn("close the audit log", "error", err)
+		}
+		d.audit = nil
+	}
+}
+
+// decisionHooks makes the decision hooks of the settings.
+func decisionHooks(s config.Settings, log *slog.Logger) []policy.DecisionHook {
+	var hooks []policy.DecisionHook
+	for _, h := range s.DecisionHooks {
+		switch {
+		case h.Exec != "":
+			hooks = append(hooks, policy.NewExecHook(h.Exec, h.Timeout.D()))
+			log.Info("decision hook", "exec", h.Exec)
+		case h.URL != "":
+			hooks = append(hooks, policy.NewHTTPHook(h.URL, h.Timeout.D()))
+			log.Info("decision hook", "url", redactURL(h.URL))
+		}
+	}
+	return hooks
+}
+
+// redactURL removes the user information and the query of a URL for the
+// log, because they can hold a token.
+func redactURL(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "(not a valid URL)"
+	}
+	u.User = nil
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String()
+}
+
+// upstreamRoots returns the system roots and the certificates of the
+// upstream CA file of the settings. It also returns the certificates of the
+// file as PEM, with nothing else, for the guests.
+func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	if caFile == "" {
+		return pool, nil, nil
+	}
+	f, err := os.Open(caFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read network.upstream_ca_file of the settings: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxUpstreamCAFile+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("read network.upstream_ca_file of the settings: %w", err)
+	}
+	if len(data) > maxUpstreamCAFile {
+		return nil, nil, fmt.Errorf("network.upstream_ca_file %s is larger than %d bytes", caFile, maxUpstreamCAFile)
+	}
+	var out []byte
+	for rest := data; ; {
+		var b *pem.Block
+		b, rest = pem.Decode(rest)
+		if b == nil {
+			break
+		}
+		if b.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(b.Bytes)
+		if err != nil {
+			continue
+		}
+		pool.AddCert(cert)
+		out = append(out, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: b.Bytes})...)
+	}
+	if len(out) == 0 {
+		return nil, nil, fmt.Errorf("network.upstream_ca_file %s has no PEM certificate", caFile)
+	}
+	return pool, out, nil
+}
+
+// upstreamProxy returns the proxy function of the gateway: the proxy of the
+// settings when it is set, else the proxy of the daemon environment
+// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY). It reads the settings at each
+// call, so a reload changes the proxy. The gateway connects through HTTP
+// and HTTPS proxies only: upstreamProxy refuses another proxy of the
+// settings, and of the environment when the settings have no proxy.
+func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, error), error) {
+	env := httpproxy.FromEnvironment().ProxyFunc()
+	if s := settings().Network.UpstreamProxy; s != "" {
+		if _, err := parseProxyURL(s); err != nil {
+			return nil, err
+		}
+	} else if err := checkEnvProxy(env); err != nil {
+		return nil, err
+	}
+	var (
+		mu     sync.Mutex
+		cached string
+		curl   *url.URL
+		cerr   error
+	)
+	return func(u *url.URL) (*url.URL, error) {
+		s := settings().Network.UpstreamProxy
+		if s == "" {
+			return env(u)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if s != cached {
+			cached = s
+			curl, cerr = parseProxyURL(s)
+		}
+		return curl, cerr
+	}, nil
+}
+
+// parseProxyURL checks network.upstream_proxy of the settings. The settings
+// file has the same check (config.Settings.Validate), so a reload keeps the
+// old settings when the proxy is not valid.
+func parseProxyURL(s string) (*url.URL, error) { return config.ParseUpstreamProxy(s) }
+
+// envProxyProbes are the URLs that checkEnvProxy gives to the proxy function
+// of the environment: one for HTTPS_PROXY and one for HTTP_PROXY.
+var envProxyProbes = []string{"https://sandpit-proxy-check.invalid/", "http://sandpit-proxy-check.invalid/"}
+
+// checkEnvProxy checks the proxy of the daemon environment. The error names
+// only the scheme, because the variable can hold a password.
+func checkEnvProxy(env func(*url.URL) (*url.URL, error)) error {
+	for _, raw := range envProxyProbes {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return err
+		}
+		pu, err := env(u)
+		if err != nil {
+			return errors.New("the proxy of the daemon environment (HTTPS_PROXY or HTTP_PROXY) is not a valid URL; use for example http://proxy.example.com:3128")
+		}
+		if pu == nil {
+			continue
+		}
+		if pu.Scheme != "http" && pu.Scheme != "https" {
+			return fmt.Errorf("the proxy of the daemon environment (HTTPS_PROXY or HTTP_PROXY) uses the scheme %s://; the gateway supports only http:// and https:// proxies", pu.Scheme)
+		}
+	}
+	return nil
+}
+
+// defaultBackend returns the backend of a new sandbox.
+func defaultBackend(s config.Settings, drivers map[string]backend.Driver) string {
+	if s.Backend != "" && s.Backend != "auto" {
+		return s.Backend
+	}
+	for _, name := range []string{"gvisor"} {
+		if drivers[name] != nil {
+			return name
+		}
+	}
+	return "gvisor"
+}
+
+// noUnpacker is the template unpacker on a host with no backend.
+type noUnpacker struct{}
+
+func (noUnpacker) UnpackLayers(context.Context, []string, string) error {
+	return errNoBackend
+}
+
+// unpacker returns the unpacker of the default driver.
+func unpacker(drivers map[string]backend.Driver, settings func() config.Settings) templates.Unpacker {
+	if d := drivers[defaultBackend(settings(), drivers)]; d != nil {
+		return d
+	}
+	for _, d := range drivers {
+		return d
+	}
+	return noUnpacker{}
+}
+
+// serve listens on the socket and serves the API until a stop.
+func (d *daemon) serve(ctx context.Context, inst *instance, logHandler slog.Handler, sigs <-chan os.Signal) error {
+	ln, err := listen(d.paths.Socket())
+	if err != nil {
+		return err
+	}
+	inst.socketMade = true
+	pl := &peercred.Listener{Listener: ln, OnReject: func(err error) {
+		d.log.Warn("refused an API connection from another user", "error", err)
+	}}
+
+	baseCtx, cancelBase := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelBase()
+	srv := &http.Server{
+		Handler:           d.handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
+		ErrorLog:          slog.NewLogLogger(logHandler, slog.LevelWarn),
+		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+	}
+	// At a stop, end the event streams and the attach sessions, which
+	// never end by themselves.
+	srv.RegisterOnShutdown(cancelBase)
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(pl) }()
+	d.log.Info("the API listens", "socket", d.paths.Socket())
+	// With Type=notify, systemd waits for READY=1 before it sends a reload
+	// (SIGHUP) or counts the start as done.
+	d.notify("READY=1")
+
+	var result error
+loop:
+	for {
+		select {
+		case <-ctx.Done():
+			d.log.Info("stop requested")
+			break loop
+		case err := <-serveErr:
+			if !errors.Is(err, http.ErrServerClosed) {
+				result = fmt.Errorf("serve the API: %w", err)
+			}
+			break loop
+		case sig := <-sigs:
+			if sig == syscall.SIGHUP {
+				d.reload()
+				continue
+			}
+			d.log.Info("stop signal", "signal", sig.String())
+			break loop
+		}
+	}
+
+	d.notify("STOPPING=1")
+	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(sctx); err != nil {
+		d.log.Warn("the API did not stop in time; closing the open connections", "error", err)
+		_ = srv.Close()
+	}
+	return result
+}
+
+// restartKeys are the settings that the daemon reads only at start.
+// decision_hooks go into the policy engine and network.upstream_ca_file
+// goes into the gateway when the daemon starts, and these parts have no
+// way to change them later.
+var restartKeys = []struct {
+	key  string
+	same func(a, b config.Settings) bool
+}{
+	{"decision_hooks", func(a, b config.Settings) bool { return slices.Equal(a.DecisionHooks, b.DecisionHooks) }},
+	{"network.upstream_ca_file", func(a, b config.Settings) bool { return a.Network.UpstreamCAFile == b.Network.UpstreamCAFile }},
+}
+
+// changedRestartKeys returns the restart keys that differ between a and b.
+func changedRestartKeys(a, b config.Settings) []string {
+	var out []string
+	for _, k := range restartKeys {
+		if !k.same(a, b) {
+			out = append(out, k.key)
+		}
+	}
+	return out
+}
+
+// reload reads the settings and the policy file again. A change of a
+// restart key does not apply until the daemon starts again; the log says
+// so at the error level.
+func (d *daemon) reload() {
+	d.log.Info("reload requested")
+	if err := d.live.Reload(); err != nil {
+		d.log.Error("reload the settings: the old settings stay", "error", err)
+	} else {
+		s := d.live.Get()
+		if keys := changedRestartKeys(d.started, s); len(keys) > 0 {
+			d.log.Error("settings reloaded, but the changes of "+strings.Join(keys, " and ")+
+				" apply only after a restart of the daemon (systemctl --user restart sandpitd); until then the old values stay in use",
+				"restart_keys", keys)
+		} else {
+			d.log.Info("settings reloaded")
+		}
+		if s.Network.UpstreamProxy == "" {
+			// With no proxy in the settings, the gateway uses the proxy of
+			// the environment. The start checked it only when the
+			// settings had no proxy.
+			if err := checkEnvProxy(httpproxy.FromEnvironment().ProxyFunc()); err != nil {
+				d.log.Error("the settings have no network.upstream_proxy, and the gateway cannot use the proxy of the daemon environment; each connection through it fails until you set network.upstream_proxy", "error", err)
+			}
+		}
+	}
+	if err := d.policy.Reload(); err != nil {
+		d.log.Error("reload the policy: the old policy stays", "error", err)
+	} else {
+		d.log.Info("policy reloaded", "preset", string(d.policy.Preset()))
+	}
+}
+
+// listen makes the API socket with mode 0600.
+func listen(sock string) (net.Listener, error) {
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		return nil, fmt.Errorf("listen on %s: %w", sock, err)
+	}
+	// The runtime folder has mode 0700 and the listener checks the peer, so
+	// the short time before the chmod is not a risk. No connection is
+	// accepted before the chmod.
+	if err := os.Chmod(sock, 0o600); err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("set the mode of %s: %w", sock, err)
+	}
+	return ln, nil
+}

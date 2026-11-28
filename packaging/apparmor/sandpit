@@ -1,0 +1,53 @@
+# AppArmor profiles for Sandpit.
+#
+# Ubuntu 23.10 and later restrict unprivileged user namespaces with the
+# sysctl kernel.apparmor_restrict_unprivileged_userns. The gVisor backend of
+# Sandpit runs with no root, so it needs user namespaces:
+#
+#   - sandpitd makes the user, network and mount namespaces of each sandbox
+#     when it starts the helper.
+#   - sandpit-vmm is the helper. It is root in the user namespace of the
+#     sandbox.
+#   - runsc and its helper binaries make the namespaces of the gVisor guest.
+#
+# These profiles do not confine the binaries (flags=(unconfined)). They only
+# permit user namespaces, as the profiles of Ubuntu do for other programs
+# that need them.
+#
+# This file needs AppArmor 4.0 or later. The package installs it in
+# /etc/apparmor.d only when /etc/apparmor.d/abi/4.0 exists. To install it by
+# hand:
+#
+#   sudo install -m 0644 packaging/apparmor/sandpit /etc/apparmor.d/sandpit
+#   sudo apparmor_parser -r /etc/apparmor.d/sandpit
+#
+# If you install the binaries in other locations, change the paths below.
+
+abi <abi/4.0>,
+
+include <tunables/global>
+
+profile sandpitd /usr/bin/sandpitd flags=(unconfined) {
+  userns,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/sandpitd>
+}
+
+profile sandpit-vmm /usr/lib/sandpit/sandpit-vmm flags=(unconfined) {
+  userns,
+
+  include if exists <local/sandpit-vmm>
+}
+
+profile sandpit-runsc /usr/lib/sandpit/runsc flags=(unconfined) {
+  userns,
+
+  include if exists <local/sandpit-runsc>
+}
+
+profile sandpit-gvisor-bin /usr/lib/sandpit/gvisor-bin/* flags=(unconfined) {
+  userns,
+
+  include if exists <local/sandpit-gvisor-bin>
+}

@@ -1,0 +1,185 @@
+# Builds the official Sandpit templates for linux/amd64 and linux/arm64,
+# pushes them to ghcr.io/sandpit and signs them with cosign (keyless,
+# Sigstore). The base template comes first, then the agent templates on the
+# exact digest of the new base image.
+#
+# The workflow runs each week, so that the templates get security fixes, and
+# on changes in templates/. A pull request builds all the images with
+# templates/docker-bake.hcl, each agent template on the base image of the
+# same run, and does not push or sign them.
+#
+# Set-up:
+#   - The push needs write access to the packages of the "sandpit" GitHub
+#     organisation. If this repository is not in that organisation, add a
+#     token with the write:packages scope as the secret GHCR_TOKEN, and its
+#     user name as the variable GHCR_USER.
+#   - The variable TEMPLATE_REGISTRY changes the registry, for example for a
+#     fork.
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: Templates
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - "templates/**"
+      - ".github/workflows/templates.yml"
+  pull_request:
+    paths:
+      - "templates/**"
+      - ".github/workflows/templates.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: templates-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ${{ vars.TEMPLATE_REGISTRY || 'ghcr.io/sandpit' }}
+  TEMPLATE_VERSION: "1"
+  PLATFORMS: linux/amd64,linux/arm64
+
+jobs:
+  # A pull request cannot push a base image for the agent templates, so one
+  # job builds all the templates together.
+  pull-request:
+    name: Build all templates
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Bake reads PLATFORMS from the environment.
+      - name: Build
+        run: docker buildx bake --progress plain --file templates/docker-bake.hcl
+
+  base:
+    name: Build base
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Image tags
+        id: tags
+        run: |
+          date="$(date -u +%Y%m%d)"
+          echo "tags=${REGISTRY}/base:${TEMPLATE_VERSION},${REGISTRY}/base:${TEMPLATE_VERSION}-${date}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to the registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ vars.GHCR_USER || github.actor }}
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: templates/base
+          platforms: ${{ env.PLATFORMS }}
+          push: ${{ github.event_name != 'pull_request' }}
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name != 'pull_request'
+        with:
+          cosign-release: v3.1.6
+      - name: Sign
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes --recursive "${REGISTRY}/base@${DIGEST}"
+
+  agents:
+    name: Build ${{ matrix.template }}
+    needs: base
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [claude-code, codex, gemini]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Image tags and base image
+        id: tags
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          BASE_DIGEST: ${{ needs.base.outputs.digest }}
+        run: |
+          if [ -z "$BASE_DIGEST" ]; then
+            echo "::error::The base job gave no image digest."
+            exit 1
+          fi
+          date="$(date -u +%Y%m%d)"
+          echo "tags=${REGISTRY}/${TEMPLATE}:${TEMPLATE_VERSION},${REGISTRY}/${TEMPLATE}:${TEMPLATE_VERSION}-${date}" >> "$GITHUB_OUTPUT"
+          echo "base=${REGISTRY}/base@${BASE_DIGEST}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Log in to the registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ vars.GHCR_USER || github.actor }}
+          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: templates/${{ matrix.template }}
+          platforms: ${{ env.PLATFORMS }}
+          push: ${{ github.event_name != 'pull_request' }}
+          pull: true
+          no-cache: ${{ github.event_name == 'schedule' }}
+          build-args: |
+            BASE_IMAGE=${{ steps.tags.outputs.base }}
+          tags: ${{ steps.tags.outputs.tags }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name != 'pull_request'
+        with:
+          cosign-release: v3.1.6
+      - name: Sign
+        if: github.event_name != 'pull_request'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          TEMPLATE: ${{ matrix.template }}
+        run: cosign sign --yes --recursive "${REGISTRY}/${TEMPLATE}@${DIGEST}"

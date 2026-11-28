@@ -1,0 +1,199 @@
+package server
+
+import (
+	"maps"
+
+	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// apiSandbox converts a sandbox to the API model. The model has no
+// environment, agent arguments or credential placeholders.
+func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
+	out := api.Sandbox{
+		Id:        sb.ID,
+		Name:      sb.Name,
+		Agent:     sb.Agent,
+		Workspace: ptrIf(sb.Workspace),
+		Mode:      api.WorkspaceMode(sb.Mode),
+		Backend:   sb.Backend,
+		Template:  api.TemplateRef{Ref: sb.Template.Ref, Digest: ptrIf(sb.Template.Digest)},
+		State:     api.SandboxState(sb.State),
+		Error:     ptrIf(sb.Error),
+		Resources: apiResources(sb.Resources),
+		Mounts:    apiMounts(sb.Mounts),
+		Shadows:   slicePtr(sb.Shadows),
+		Workdir:   ptrIf(sb.Workdir),
+		CreatedAt: sb.CreatedAt,
+		StartedAt: timePtr(sb.StartedAt),
+		Limited:   slicePtr(sb.Limited),
+		Warnings:  slicePtr(sb.Warnings),
+		Services:  slicePtr(sb.Services),
+	}
+	du := sb.DiskUsage
+	out.DiskUsageBytes = &du
+	if a := sb.AgentSession; a != nil {
+		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
+	}
+	return out
+}
+
+func apiResources(r backend.Resources) api.Resources {
+	return api.Resources{Cpus: ptr(r.CPUs), MemoryBytes: ptr(r.MemoryBytes), DiskBytes: ptr(r.DiskBytes)}
+}
+
+func apiMounts(ms []backend.Mount) []api.Mount {
+	out := make([]api.Mount, 0, len(ms))
+	for _, m := range ms {
+		out = append(out, api.Mount{Source: m.Source, Destination: m.Destination, ReadOnly: ptr(m.ReadOnly)})
+	}
+	return out
+}
+
+func copyInt(p *int) *int {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func apiExec(x *sandbox.Exec) api.Exec {
+	return api.Exec{
+		Id:        x.ID,
+		SandboxId: x.SandboxID,
+		Cmd:       nonNil(append([]string(nil), x.Cmd...)),
+		Tty:       x.TTY,
+		Running:   x.Running,
+		ExitCode:  copyInt(x.ExitCode),
+		CreatedAt: x.CreatedAt,
+	}
+}
+
+func apiSandboxError(e *sandbox.Error) api.Error {
+	out := api.Error{Code: e.Code, Message: e.Message, Hint: ptrIf(e.Hint)}
+	if _, ok := statusForCode(e.Code); !ok {
+		out.Code = sandbox.CodeInternal
+	}
+	return out
+}
+
+// apiOperation converts an operation to the API model.
+func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
+	out := api.Operation{
+		Id:         op.ID,
+		Kind:       api.OperationKind(op.Kind),
+		Target:     ptrIf(op.Target),
+		State:      api.OperationState(op.State),
+		Progress:   ptrIf(op.Progress),
+		CreatedAt:  op.CreatedAt,
+		FinishedAt: timePtr(op.FinishedAt),
+	}
+	if op.Err != nil {
+		e := apiSandboxError(op.Err)
+		out.Error = &e
+	}
+	if op.Sandbox != nil {
+		sb := apiSandbox(op.Sandbox)
+		out.Sandbox = &sb
+	}
+	if t := op.Template; t != nil {
+		info := sandbox.TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]}
+		if s.mgr != nil {
+			for _, ti := range s.mgr.Templates() {
+				if ti.Template != nil && ti.ID == t.ID {
+					info.InUse, info.Agent = ti.InUse, ti.Agent
+					break
+				}
+			}
+		}
+		at := apiTemplate(info)
+		out.Template = &at
+	}
+	return out
+}
+
+func apiTemplate(ti sandbox.TemplateInfo) api.Template {
+	t := ti.Template
+	var labels *map[string]string
+	if len(t.Config.Labels) > 0 {
+		l := maps.Clone(t.Config.Labels)
+		labels = &l
+	}
+	return api.Template{
+		Id:        t.ID,
+		Ref:       t.Ref,
+		Digest:    t.Digest,
+		SizeBytes: t.SizeBytes,
+		PulledAt:  t.PulledAt,
+		Agent:     ptrIf(ti.Agent),
+		Workdir:   ptrIf(t.Config.Workdir),
+		Labels:    labels,
+		InUse:     ti.InUse,
+	}
+}
+
+func apiRule(r policy.Rule) api.PolicyRule {
+	out := api.PolicyRule{
+		Id:       r.ID,
+		Decision: api.RuleDecision(r.Action),
+		Kind:     api.RuleKind(r.Kind),
+		Hosts:    nonNil(append([]string(nil), r.Hosts...)),
+		Methods:  slicePtr(r.Methods),
+		Paths:    slicePtr(r.Paths),
+		Sandbox:  ptrIf(r.Sandbox),
+		Source:   api.PolicyRuleSource(r.Source),
+	}
+	if r.Locked {
+		out.Locked = ptr(true)
+	}
+	return out
+}
+
+func apiApproval(p approvals.Pending) api.Approval {
+	out := api.Approval{
+		Id:        p.ID,
+		Sandbox:   p.Sandbox,
+		Host:      p.Host,
+		Ip:        ptrIf(p.IP),
+		Port:      int(p.Port),
+		Warning:   ptrIf(p.Warning),
+		State:     api.ApprovalState(p.State),
+		CreatedAt: p.CreatedAt,
+		ExpiresAt: p.ExpiresAt,
+	}
+	if p.PathType != "" {
+		pt := api.PathType(p.PathType)
+		out.PathType = &pt
+	}
+	if pi := p.Process; pi != nil {
+		out.Process = &api.ProcessInfo{Pid: ptrIf(pi.PID), Command: ptrIf(pi.Command), User: ptrIf(pi.User)}
+	}
+	return out
+}
+
+func apiRecord(r audit.Record) api.NetworkRecord {
+	return api.NetworkRecord{
+		Time:          r.Time,
+		Sandbox:       r.Sandbox,
+		Host:          r.Host,
+		Ip:            ptrIf(r.IP),
+		Port:          int(r.Port),
+		PathType:      api.PathType(r.PathType),
+		Decision:      api.NetworkRecordDecision(r.Decision),
+		RuleId:        r.RuleID,
+		Reason:        ptrIf(r.Reason),
+		Kind:          ptrIf(r.Kind),
+		BytesSent:     ptr(r.BytesSent),
+		BytesReceived: ptr(r.BytesReceived),
+		DurationMs:    ptr(r.DurationMS),
+		Method:        ptrIf(r.Method),
+		Path:          ptrIf(r.Path),
+		Status:        ptrIf(r.Status),
+	}
+}

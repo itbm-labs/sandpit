@@ -1,0 +1,96 @@
+package secrets
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+)
+
+// Tests replace these to keep away from the real keychain and from
+// systemd-creds.
+var (
+	probeKeychainFn = probeKeychain
+	findCryptersFn  = findCrypters
+)
+
+// open implements Open.
+//
+// With Backend "" or "auto", the store stays on the backend that the index
+// file records, so that secrets do not seem to go away when the keychain is
+// not available for one start. With no record, it uses the keychain when the
+// keychain works, else the file.
+func open(opts Options) (Store, error) {
+	switch opts.Backend {
+	case "", "auto", BackendKeychain, BackendFile:
+	default:
+		return nil, fmt.Errorf("unknown secret backend %q: use auto, %s or %s", opts.Backend, BackendKeychain, BackendFile)
+	}
+	idx, err := loadIndex(opts.IndexPath)
+	if err != nil {
+		return nil, err
+	}
+	switch opts.Backend {
+	case BackendKeychain:
+		if err := probeKeychainFn(); err != nil {
+			return nil, fmt.Errorf("the OS keychain is not available: %w", err)
+		}
+		return newKeychainStore(idx), nil
+	case BackendFile:
+		return openFileStore(opts.FilePath, idx, findCryptersFn())
+	}
+
+	switch idx.recordedBackend() {
+	case BackendKeychain:
+		kerr := probeKeychainFn()
+		if kerr == nil {
+			return newKeychainStore(idx), nil
+		}
+		if len(idx.list()) > 0 {
+			return nil, fmt.Errorf("the secrets are in the OS keychain, but the keychain is not available (%w); start the keychain, or set the secret backend to %q to use a new secret file", kerr, BackendFile)
+		}
+		// The keychain held no secrets, so nothing is lost.
+		return openFileStore(opts.FilePath, idx, findCryptersFn())
+	case BackendFile, BackendFileSDCreds:
+		if fileExists(opts.FilePath) {
+			return openFileStore(opts.FilePath, idx, findCryptersFn())
+		}
+	}
+	if opts.FilePath != "" && fileExists(opts.FilePath) {
+		// A secret file with no index record: keep using it.
+		return openFileStore(opts.FilePath, idx, findCryptersFn())
+	}
+	if err := probeKeychainFn(); err == nil {
+		return newKeychainStore(idx), nil
+	}
+	return openFileStore(opts.FilePath, idx, findCryptersFn())
+}
+
+func newKeychainStore(idx *index) *store {
+	return newStore(keychainBackend{}, idx, keychainNegativeTTL)
+}
+
+// openFileStore opens the file backend and makes the index agree with the
+// file.
+func openFileStore(path string, idx *index, crypters []crypter) (*store, error) {
+	be, err := openFileBackend(path, crypters)
+	if err != nil {
+		return nil, err
+	}
+	list, _, err := be.entries()
+	if err != nil {
+		return nil, err
+	}
+	if err := idx.replace(list, be.name()); err != nil {
+		return nil, err
+	}
+	return newStore(be, idx, 0), nil
+}
+
+func fileExists(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return !errors.Is(err, fs.ErrNotExist)
+}

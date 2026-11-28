@@ -1,0 +1,539 @@
+package templates
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+)
+
+// call is one pull that several callers share.
+type call struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	tmpl   *Template
+	err    error
+
+	mu       sync.Mutex
+	waiters  map[int]func(string)
+	next     int
+	canceled bool
+	last     string
+	// emitMu makes the progress calls one at a time.
+	emitMu sync.Mutex
+}
+
+// join adds a waiter. It returns false when the pull was canceled.
+func (c *call) join(progress func(string)) (int, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.canceled {
+		return 0, false
+	}
+	c.next++
+	c.waiters[c.next] = progress
+	return c.next, true
+}
+
+// leave removes a waiter and cancels the pull when no waiter is left.
+func (c *call) leave(id int) {
+	c.mu.Lock()
+	delete(c.waiters, id)
+	if len(c.waiters) == 0 {
+		c.canceled = true
+		c.cancel()
+	}
+	c.mu.Unlock()
+}
+
+func (c *call) emit(line string) {
+	c.mu.Lock()
+	c.last = line
+	fns := make([]func(string), 0, len(c.waiters))
+	for _, fn := range c.waiters {
+		if fn != nil {
+			fns = append(fns, fn)
+		}
+	}
+	c.mu.Unlock()
+	c.emitMu.Lock()
+	defer c.emitMu.Unlock()
+	for _, fn := range fns {
+		fn(line)
+	}
+}
+
+func (s *store) pull(ctx context.Context, ref string, progress func(string)) (*Template, error) {
+	src, err := parseSource(ref)
+	if err != nil {
+		return nil, err
+	}
+
+	s.mu.Lock()
+	c := s.inflight[src.norm]
+	id, joined := 0, false
+	if c != nil {
+		id, joined = c.join(progress)
+	}
+	if !joined {
+		pctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+		c = &call{done: make(chan struct{}), cancel: cancel, waiters: map[int]func(string){}}
+		id, _ = c.join(progress)
+		s.inflight[src.norm] = c
+		go s.run(pctx, src, c)
+	}
+	s.mu.Unlock()
+
+	if joined && progress != nil {
+		c.mu.Lock()
+		last := c.last
+		c.mu.Unlock()
+		if last != "" {
+			c.emitMu.Lock()
+			progress(last)
+			c.emitMu.Unlock()
+		}
+	}
+
+	select {
+	case <-c.done:
+		if c.err != nil {
+			return nil, c.err
+		}
+		return cloneTemplate(c.tmpl), nil
+	case <-ctx.Done():
+		c.leave(id)
+		return nil, ctx.Err()
+	}
+}
+
+func (s *store) run(ctx context.Context, src source, c *call) {
+	t, err := s.doPull(ctx, src, c.emit)
+	s.mu.Lock()
+	if s.inflight[src.norm] == c {
+		delete(s.inflight, src.norm)
+	}
+	s.mu.Unlock()
+	c.tmpl, c.err = t, err
+	close(c.done)
+	c.cancel()
+}
+
+func (s *store) doPull(ctx context.Context, src source, emit func(string)) (*Template, error) {
+	emit("pulling " + src.norm)
+	img, err := src.image(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
+	}
+	h, err := img.Digest()
+	if err != nil {
+		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
+	}
+	if !validHash(h) {
+		return nil, fmt.Errorf("pull %s: invalid manifest digest %q", src.norm, h.String())
+	}
+	if src.digest != "" && src.digest != h.String() {
+		return nil, fmt.Errorf("pull %s: the manifest has digest %s", src.norm, h)
+	}
+	emit("resolved " + src.norm + " to " + h.String())
+	if src.kind == kindArchive {
+		src.tags = archiveTags(src.path)
+	}
+
+	unlock, err := s.lockDigest(ctx, h.String())
+	if err != nil {
+		return nil, err
+	}
+	t, dangling, err := s.pullDigest(ctx, src, img, h, emit)
+	unlock()
+	if err != nil {
+		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
+	}
+	s.dropDangling(dangling)
+	emit(fmt.Sprintf("pulled %s (%s)", src.norm, t.ID))
+	return t, nil
+}
+
+// lockDigest makes sure that only one pull at a time writes a digest.
+func (s *store) lockDigest(ctx context.Context, d string) (func(), error) {
+	for {
+		s.mu.Lock()
+		ch, busy := s.dlocks[d]
+		if !busy {
+			ch = make(chan struct{})
+			s.dlocks[d] = ch
+			s.mu.Unlock()
+			return func() {
+				s.mu.Lock()
+				delete(s.dlocks, d)
+				s.mu.Unlock()
+				close(ch)
+			}, nil
+		}
+		s.mu.Unlock()
+		select {
+		case <-ch:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// pullDigest writes the blobs and the root file system of img, unless the
+// store has them, and records ref.
+func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.Hash, emit func(string)) (*Template, []string, error) {
+	s.blobMu.RLock()
+	defer s.blobMu.RUnlock()
+
+	digest := h.String()
+	s.mu.Lock()
+	if r := s.recs[digest]; r != nil && isDir(r.RootfsDir) {
+		var dangling []string
+		for _, n := range src.names() {
+			dangling = append(dangling, s.addRefLocked(r, n)...)
+		}
+		r.PulledAt = time.Now().UTC()
+		err := s.saveLocked()
+		t := r.clone()
+		s.mu.Unlock()
+		emit(fmt.Sprintf("template %s is up to date", t.ID))
+		return t, dangling, err
+	}
+	s.mu.Unlock()
+
+	mf, err := img.Manifest()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read manifest: %w", err)
+	}
+	rawMf, err := img.RawManifest()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read manifest: %w", err)
+	}
+	mediaType, err := img.MediaType()
+	if err != nil || mediaType == "" {
+		mediaType = mf.MediaType
+	}
+	if mediaType == "" {
+		mediaType = types.OCIManifestSchema1
+	}
+	if !mf.Config.MediaType.IsConfig() {
+		return nil, nil, fmt.Errorf("not a container image: config media type %q", mf.Config.MediaType)
+	}
+	if len(mf.Layers) > maxLayers {
+		return nil, nil, fmt.Errorf("the image has %d layers; the limit is %d", len(mf.Layers), maxLayers)
+	}
+	for _, l := range mf.Layers {
+		if !l.MediaType.IsLayer() || !l.MediaType.IsDistributable() {
+			return nil, nil, fmt.Errorf("unsupported layer media type %q", l.MediaType)
+		}
+		if !validHash(l.Digest) {
+			return nil, nil, fmt.Errorf("invalid layer digest %q", l.Digest.String())
+		}
+	}
+	rawCfg, err := img.RawConfigFile()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read config: %w", err)
+	}
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		return nil, nil, fmt.Errorf("read config: %w", err)
+	}
+	if err := checkPlatform(cfg); err != nil {
+		return nil, nil, err
+	}
+
+	// Blobs: the layers, then the config, then the manifest.
+	verb := "downloading"
+	if src.kind != kindRegistry {
+		verb = "copying"
+	}
+	if err := s.writeLayers(ctx, img, mf.Layers, verb, emit); err != nil {
+		return nil, nil, err
+	}
+	if err := s.writeBlob(ctx, mf.Config.Digest, int64(len(rawCfg)), func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(string(rawCfg))), nil
+	}); err != nil {
+		return nil, nil, fmt.Errorf("write config: %w", err)
+	}
+	if err := s.writeBlob(ctx, h, int64(len(rawMf)), func() (io.ReadCloser, error) {
+		return io.NopCloser(strings.NewReader(string(rawMf))), nil
+	}); err != nil {
+		return nil, nil, fmt.Errorf("write manifest: %w", err)
+	}
+
+	rootfs := filepath.Join(s.rootfsPath, h.Hex)
+	if !isDir(rootfs) {
+		if err := s.unpack(ctx, mf.Layers, rootfs, emit); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	blobs := []string{digest, mf.Config.Digest.String()}
+	for _, l := range mf.Layers {
+		blobs = append(blobs, l.Digest.String())
+	}
+	r := &record{
+		Template: Template{
+			ID:        h.Hex[:12],
+			Digest:    digest,
+			SizeBytes: diskUsage(rootfs),
+			PulledAt:  time.Now().UTC(),
+			Config:    imageConfig(cfg),
+			RootfsDir: rootfs,
+		},
+		MediaType:    string(mediaType),
+		ManifestSize: int64(len(rawMf)),
+		Blobs:        blobs,
+	}
+	s.mu.Lock()
+	s.recs[digest] = r
+	var dangling []string
+	for _, n := range src.names() {
+		dangling = append(dangling, s.addRefLocked(r, n)...)
+	}
+	err = s.saveLocked()
+	t := r.clone()
+	s.mu.Unlock()
+	return t, dangling, err
+}
+
+// dropDangling removes templates that lost their last reference, when no
+// sandbox uses them.
+func (s *store) dropDangling(digests []string) {
+	if len(digests) == 0 {
+		return
+	}
+	s.mu.Lock()
+	inUse := s.inUse
+	s.mu.Unlock()
+	if inUse == nil {
+		return
+	}
+	var unused []string
+	for _, d := range digests {
+		if !inUse(d) {
+			unused = append(unused, d)
+		}
+	}
+	if len(unused) == 0 {
+		return
+	}
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+	// A new pull can give the template a reference again.
+	_, _, _ = s.deleteUnused(context.Background(), unused, inUse, func(r *record) bool { return len(r.Refs) > 0 })
+}
+
+func checkPlatform(cfg *v1.ConfigFile) error {
+	want := platform()
+	if (cfg.OS != "" && cfg.OS != want.OS) || (cfg.Architecture != "" && cfg.Architecture != want.Architecture) {
+		return fmt.Errorf("the image is for %s/%s, but this host needs %s", cfg.OS, cfg.Architecture, want)
+	}
+	return nil
+}
+
+func imageConfig(cfg *v1.ConfigFile) ImageConfig {
+	c := cfg.Config
+	return ImageConfig{
+		User:       c.User,
+		Workdir:    c.WorkingDir,
+		Env:        c.Env,
+		Entrypoint: c.Entrypoint,
+		Cmd:        c.Cmd,
+		Labels:     c.Labels,
+	}
+}
+
+// writeLayers downloads the layer blobs, a few at a time.
+func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, verb string, emit func(string)) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	sem := make(chan struct{}, downloadJobs)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for i, l := range layers {
+		p, err := s.blobPath(l.Digest)
+		if err != nil {
+			return err
+		}
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() == l.Size {
+			continue
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			emit(fmt.Sprintf("%s layer %d/%d (%s)", verb, i+1, len(layers), formatBytes(l.Size)))
+			err := s.writeBlob(ctx, l.Digest, l.Size, func() (io.ReadCloser, error) {
+				layer, err := img.LayerByDigest(l.Digest)
+				if err != nil {
+					return nil, err
+				}
+				return layer.Compressed()
+			})
+			if err != nil {
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = fmt.Errorf("download layer %d/%d: %w", i+1, len(layers), err)
+				}
+				mu.Unlock()
+				cancel()
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	return ctx.Err()
+}
+
+// writeBlob writes a blob through a temporary file, checks the size and
+// the digest, and renames the file. It does nothing when the blob exists
+// with the right size.
+func (s *store) writeBlob(ctx context.Context, h v1.Hash, size int64, open func() (io.ReadCloser, error)) error {
+	p, err := s.blobPath(h)
+	if err != nil {
+		return err
+	}
+	if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && (size < 0 || fi.Size() == size) {
+		return nil
+	}
+	dir := filepath.Dir(p)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	hasher, err := v1.Hasher(h.Algorithm)
+	if err != nil {
+		return err
+	}
+	rc, err := open()
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	f, err := os.CreateTemp(dir, h.Hex+tmpSuffix+"-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	limit := size
+	if limit < 0 {
+		limit = maxBlobSize
+	}
+	n, err := io.Copy(io.MultiWriter(f, hasher), ctxReader{ctx, io.LimitReader(rc, limit+1)})
+	if err != nil {
+		f.Close()
+		return err
+	}
+	if n > limit {
+		f.Close()
+		return fmt.Errorf("blob %s is larger than %d bytes", h, limit)
+	}
+	if size >= 0 && n != size {
+		f.Close()
+		return fmt.Errorf("blob %s has %d bytes, want %d", h, n, size)
+	}
+	if got := hex.EncodeToString(hasher.Sum(nil)); got != h.Hex {
+		f.Close()
+		return fmt.Errorf("blob %s has digest %s:%s", h, h.Algorithm, got)
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, p); err != nil {
+		return err
+	}
+	syncDir(dir)
+	return nil
+}
+
+// unpack unpacks the layers into a temporary folder, then renames it to
+// rootfs, so that a crash never leaves a partial root file system.
+func (s *store) unpack(ctx context.Context, layers []v1.Descriptor, rootfs string, emit func(string)) error {
+	tmp := rootfs + tmpSuffix
+	if _, err := os.Lstat(tmp); err == nil {
+		if err := s.removeTree(ctx, tmp); err != nil {
+			return fmt.Errorf("remove unfinished root file system: %w", err)
+		}
+	}
+	if err := os.Mkdir(tmp, 0o755); err != nil {
+		return err
+	}
+	ok := false
+	defer func() {
+		if !ok {
+			_ = s.removeTree(context.WithoutCancel(ctx), tmp)
+		}
+	}()
+	paths := make([]string, 0, len(layers))
+	for _, l := range layers {
+		p, err := s.blobPath(l.Digest)
+		if err != nil {
+			return err
+		}
+		paths = append(paths, p)
+	}
+	// One call for all layers: the limits of the unpacker (size and
+	// number of entries) are for one call, so they apply to the image,
+	// not to each layer.
+	if len(layers) == 1 {
+		emit("unpacking 1 layer")
+	} else {
+		emit(fmt.Sprintf("unpacking %d layers", len(layers)))
+	}
+	if err := s.u.UnpackLayers(ctx, paths, tmp); err != nil {
+		return fmt.Errorf("unpack: %w", err)
+	}
+	if err := os.Rename(tmp, rootfs); err != nil {
+		return err
+	}
+	ok = true
+	syncDir(filepath.Dir(rootfs))
+	return nil
+}
+
+func formatBytes(n int64) string {
+	switch {
+	case n < 0:
+		return "unknown size"
+	case n < 1<<10:
+		return fmt.Sprintf("%d B", n)
+	case n < 1<<20:
+		return fmt.Sprintf("%.1f KiB", float64(n)/(1<<10))
+	case n < 1<<30:
+		return fmt.Sprintf("%.1f MiB", float64(n)/(1<<20))
+	default:
+		return fmt.Sprintf("%.1f GiB", float64(n)/(1<<30))
+	}
+}
+
+func randHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return fmt.Sprint(time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b)
+}

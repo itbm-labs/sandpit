@@ -1,0 +1,555 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// syncBuffer is a bytes.Buffer that is safe for concurrent use.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
+// harness runs the API on a test HTTP server with real policy, approvals,
+// audit, secrets, events and settings.
+type harness struct {
+	t     *testing.T
+	srv   *server
+	ts    *httptest.Server
+	pol   *policy.Engine
+	appr  *approvals.Manager
+	aud   *audit.Log
+	sec   secrets.Store
+	bus   *events.Bus
+	live  *config.Live
+	paths paths.Paths
+	logs  *syncBuffer
+	mgr   *fakeManager
+
+	mu     sync.Mutex
+	bodies [][]byte
+}
+
+type harnessOpt func(*Options)
+
+func newHarness(t *testing.T, opts ...harnessOpt) *harness {
+	t.Helper()
+	dir := t.TempDir()
+	p := paths.Paths{
+		ConfigDir:  filepath.Join(dir, "config"),
+		DataDir:    filepath.Join(dir, "data"),
+		StateDir:   filepath.Join(dir, "state"),
+		RuntimeDir: filepath.Join(dir, "run"),
+	}
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	live, err := config.NewLive(p.SettingsFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := events.NewBus(1024)
+	pol, err := policy.NewEngine(policy.Options{
+		Path:      p.PolicyFile(),
+		Approvals: func() bool { return live.Get().Approvals.Enabled },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	aud, err := audit.Open(audit.Options{Path: p.AuditLog(), Bus: bus})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { aud.Close() })
+	appr := approvals.NewManager(approvals.Options{
+		Rules: pol,
+		Bus:   bus,
+		Timeout: func() time.Duration {
+			if d := live.Get().Approvals.Timeout.D(); d > 0 {
+				return d
+			}
+			return 30 * time.Second
+		},
+	})
+	logs := &syncBuffer{}
+	o := Options{
+		Policy:         pol,
+		Approvals:      appr,
+		Audit:          aud,
+		Secrets:        secrets.NewMemory(),
+		Bus:            bus,
+		Settings:       live,
+		Paths:          p,
+		DefaultBackend: func() string { return "gvisor" },
+		Logger:         slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	}
+	for _, fn := range opts {
+		fn(&o)
+	}
+	s, err := build(o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &harness{t: t, srv: s, pol: pol, appr: appr, aud: aud, sec: o.Secrets, bus: bus, live: live, paths: p, logs: logs}
+	h.ts = httptest.NewServer(s.handler())
+	t.Cleanup(h.ts.Close)
+	return h
+}
+
+// withFakeManager gives the server a fake sandbox manager.
+func (h *harness) withFakeManager() *fakeManager {
+	h.mgr = newFakeManager()
+	h.srv.mgr = h.mgr
+	return h.mgr
+}
+
+// do sends a request. body is JSON (any value), raw bytes ([]byte) or nil.
+func (h *harness) do(method, path string, body any, hdr ...string) (*http.Response, []byte) {
+	h.t.Helper()
+	var rd io.Reader
+	isJSON := false
+	switch b := body.(type) {
+	case nil:
+	case []byte:
+		rd = bytes.NewReader(b)
+	case string:
+		rd = strings.NewReader(b)
+		isJSON = true
+	default:
+		js, err := json.Marshal(b)
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		rd = bytes.NewReader(js)
+		isJSON = true
+	}
+	req, err := http.NewRequest(method, h.ts.URL+path, rd)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if isJSON {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+	}
+	resp, err := h.ts.Client().Do(req)
+	if err != nil {
+		h.t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		h.t.Fatalf("%s %s: read body: %v", method, path, err)
+	}
+	h.mu.Lock()
+	h.bodies = append(h.bodies, b)
+	h.mu.Unlock()
+	return resp, b
+}
+
+// expect sends a request and checks the status. It decodes the JSON answer
+// into out when out is not nil.
+func (h *harness) expect(status int, method, path string, body, out any, hdr ...string) *http.Response {
+	h.t.Helper()
+	resp, b := h.do(method, path, body, hdr...)
+	if resp.StatusCode != status {
+		h.t.Fatalf("%s %s: status %d, want %d; body %s", method, path, resp.StatusCode, status, b)
+	}
+	if out != nil {
+		if err := json.Unmarshal(b, out); err != nil {
+			h.t.Fatalf("%s %s: decode %s: %v", method, path, b, err)
+		}
+	}
+	return resp
+}
+
+// expectError checks an error answer and returns it.
+func (h *harness) expectError(status int, code, method, path string, body any, hdr ...string) api.Error {
+	h.t.Helper()
+	var e api.Error
+	resp := h.expect(status, method, path, body, &e, hdr...)
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+		h.t.Errorf("%s %s: Content-Type %q", method, path, ct)
+	}
+	if e.Code != code || e.Message == "" {
+		h.t.Fatalf("%s %s: error %+v, want code %s and a message", method, path, e, code)
+	}
+	return e
+}
+
+// allBodies returns all answers so far.
+func (h *harness) allBodies() []byte {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return bytes.Join(h.bodies, []byte("\n"))
+}
+
+// fakeManager is an in-memory sandbox manager.
+type fakeManager struct {
+	mu        sync.Mutex
+	sandboxes map[string]*sandbox.Sandbox
+	ops       map[string]*sandbox.Operation
+	execs     map[string]*sandbox.Exec
+	creates   int
+	lastReq   sandbox.CreateRequest
+	lastExec  sandbox.ExecRequest
+	stopT     time.Duration
+	force     bool
+	// createGate, when set, holds Create until it is closed.
+	createGate chan struct{}
+	// errs makes a method return an error.
+	errs map[string]error
+	// panics makes a method panic.
+	panics map[string]bool
+	// files are the tar streams of CopyFrom by path.
+	files map[string][]byte
+	puts  []fakePut
+	tmpls []sandbox.TemplateInfo
+	// attach makes the guest stream of an exec.
+	attach func(execID string) (net.Conn, error)
+	seq    int
+	// gets and lookups count the calls of Get and Lookup.
+	gets, lookups int
+}
+
+type fakePut struct {
+	key, path string
+	tar       []byte
+}
+
+func newFakeManager() *fakeManager {
+	m := &fakeManager{
+		sandboxes: map[string]*sandbox.Sandbox{},
+		ops:       map[string]*sandbox.Operation{},
+		execs:     map[string]*sandbox.Exec{},
+		errs:      map[string]error{},
+		panics:    map[string]bool{},
+		files:     map[string][]byte{},
+	}
+	return m
+}
+
+func (m *fakeManager) check(method string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.panics[method] {
+		panic("fake panic in " + method)
+	}
+	return m.errs[method]
+}
+
+func notFoundErr(what, key string) error {
+	return &sandbox.Error{Code: sandbox.CodeNotFound, Message: fmt.Sprintf("%s %s not found", what, key), Hint: "sandpit ls"}
+}
+
+// add adds a sandbox.
+func (m *fakeManager) add(sb *sandbox.Sandbox) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sandboxes[sb.ID] = sb
+}
+
+func (m *fakeManager) findLocked(key string) *sandbox.Sandbox {
+	if sb := m.sandboxes[key]; sb != nil {
+		return sb
+	}
+	for _, sb := range m.sandboxes {
+		if sb.Name == key {
+			return sb
+		}
+	}
+	return nil
+}
+
+func (m *fakeManager) newOp(kind, target string, sb *sandbox.Sandbox) *sandbox.Operation {
+	m.seq++
+	op := &sandbox.Operation{ID: fmt.Sprintf("op%04d", m.seq), Kind: kind, Target: target, State: sandbox.OpRunning, CreatedAt: time.Now().UTC()}
+	if sb != nil {
+		c := *sb
+		op.Sandbox = &c
+	}
+	m.ops[op.ID] = op
+	c := *op
+	return &c
+}
+
+func (m *fakeManager) Create(_ context.Context, req sandbox.CreateRequest) (*sandbox.Operation, error) {
+	if err := m.check("Create"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	gate := m.createGate
+	m.mu.Unlock()
+	if gate != nil {
+		<-gate
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.creates++
+	m.lastReq = req
+	id := fmt.Sprintf("%012x", m.creates)
+	sb := &sandbox.Sandbox{ID: id, Name: req.Name, Agent: req.Agent, State: sandbox.StateCreating, Mode: sandbox.ModeMountless, Backend: "gvisor", CreatedAt: time.Now().UTC()}
+	if sb.Name == "" {
+		sb.Name = req.Agent + "-x"
+	}
+	m.sandboxes[id] = sb
+	return m.newOp(sandbox.OpCreate, id, sb), nil
+}
+
+func (m *fakeManager) lifecycle(method, kind, key string) (*sandbox.Operation, error) {
+	if err := m.check(method); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sb := m.findLocked(key)
+	if sb == nil {
+		return nil, notFoundErr("sandbox", key)
+	}
+	return m.newOp(kind, sb.ID, sb), nil
+}
+
+func (m *fakeManager) Start(_ context.Context, key string) (*sandbox.Operation, error) {
+	return m.lifecycle("Start", sandbox.OpStart, key)
+}
+
+func (m *fakeManager) Stop(_ context.Context, key string, timeout time.Duration) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.stopT = timeout
+	m.mu.Unlock()
+	return m.lifecycle("Stop", sandbox.OpStop, key)
+}
+
+func (m *fakeManager) Remove(_ context.Context, key string, force bool) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	m.force = force
+	m.mu.Unlock()
+	return m.lifecycle("Remove", sandbox.OpRemove, key)
+}
+
+func (m *fakeManager) Get(_ context.Context, key string) (*sandbox.Sandbox, error) {
+	if err := m.check("Get"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.gets++
+	sb := m.findLocked(key)
+	if sb == nil {
+		return nil, notFoundErr("sandbox", key)
+	}
+	c := *sb
+	return &c, nil
+}
+
+func (m *fakeManager) Lookup(key string) (*sandbox.Sandbox, error) {
+	if err := m.check("Lookup"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.lookups++
+	sb := m.findLocked(key)
+	if sb == nil {
+		return nil, notFoundErr("sandbox", key)
+	}
+	c := *sb
+	return &c, nil
+}
+
+func (m *fakeManager) List(_ context.Context, f sandbox.ListFilter) []*sandbox.Sandbox {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*sandbox.Sandbox
+	for _, sb := range m.sandboxes {
+		if (f.Agent == "" || f.Agent == sb.Agent) && (f.Workspace == "" || f.Workspace == sb.Workspace) {
+			c := *sb
+			out = append(out, &c)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (m *fakeManager) Operation(id string) (*sandbox.Operation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	op := m.ops[id]
+	if op == nil {
+		return nil, notFoundErr("operation", id)
+	}
+	c := *op
+	return &c, nil
+}
+
+func (m *fakeManager) Exec(_ context.Context, key string, req sandbox.ExecRequest) (*sandbox.Exec, error) {
+	if err := m.check("Exec"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sb := m.findLocked(key)
+	if sb == nil {
+		return nil, notFoundErr("sandbox", key)
+	}
+	m.lastExec = req
+	m.seq++
+	id := fmt.Sprintf("%s.%012x", sb.ID, m.seq)
+	if req.Agent {
+		id = sb.ID + ".agent"
+	}
+	x := &sandbox.Exec{ID: id, SandboxID: sb.ID, Cmd: req.Cmd, TTY: req.TTY, Running: req.Detach, CreatedAt: time.Now().UTC()}
+	m.execs[id] = x
+	c := *x
+	return &c, nil
+}
+
+func (m *fakeManager) GetExec(_ context.Context, id string) (*sandbox.Exec, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	x := m.execs[id]
+	if x == nil {
+		return nil, notFoundErr("command session", id)
+	}
+	c := *x
+	return &c, nil
+}
+
+func (m *fakeManager) Attach(_ context.Context, id string) (net.Conn, error) {
+	if err := m.check("Attach"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	fn := m.attach
+	_, ok := m.execs[id]
+	m.mu.Unlock()
+	if !ok {
+		return nil, notFoundErr("command session", id)
+	}
+	if fn == nil {
+		return nil, &sandbox.Error{Code: sandbox.CodeUnavailable, Message: "no guest"}
+	}
+	return fn(id)
+}
+
+func (m *fakeManager) CopyFrom(_ context.Context, key, path string, _ bool) (io.ReadCloser, error) {
+	if err := m.check("CopyFrom"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.findLocked(key) == nil {
+		return nil, notFoundErr("sandbox", key)
+	}
+	b, ok := m.files[path]
+	if !ok {
+		return nil, notFoundErr("file", path)
+	}
+	return io.NopCloser(bytes.NewReader(b)), nil
+}
+
+func (m *fakeManager) CopyTo(_ context.Context, key, path string, tr io.Reader) error {
+	if err := m.check("CopyTo"); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	found := m.findLocked(key) != nil
+	m.mu.Unlock()
+	if !found {
+		return notFoundErr("sandbox", key)
+	}
+	b, err := io.ReadAll(tr)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.puts = append(m.puts, fakePut{key: key, path: path, tar: b})
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *fakeManager) PullTemplate(_ context.Context, ref string) (*sandbox.Operation, error) {
+	if err := m.check("PullTemplate"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.newOp(sandbox.OpTemplatePull, ref, nil), nil
+}
+
+func (m *fakeManager) Templates() []sandbox.TemplateInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]sandbox.TemplateInfo(nil), m.tmpls...)
+}
+
+func (m *fakeManager) RemoveTemplate(key string) error { return m.check("RemoveTemplate") }
+
+func (m *fakeManager) DiskUsage(context.Context) (int64, []sandbox.Usage) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var u []sandbox.Usage
+	for _, sb := range m.sandboxes {
+		u = append(u, sandbox.Usage{ID: sb.ID, Name: sb.Name, Bytes: 1000})
+	}
+	return 5000, u
+}
+
+func (m *fakeManager) Counts() (int, int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	run := 0
+	for _, sb := range m.sandboxes {
+		if sb.State == sandbox.StateRunning {
+			run++
+		}
+	}
+	return len(m.sandboxes), run
+}
+
+// fakeDriver is a backend.Driver for system info.
+type fakeDriver struct {
+	backend.Driver
+	check backend.Check
+}
+
+func (d fakeDriver) Name() string                        { return d.check.Name }
+func (d fakeDriver) Check(context.Context) backend.Check { return d.check }

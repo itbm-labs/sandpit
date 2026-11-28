@@ -1,0 +1,338 @@
+package audit
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/itbm/sandpit/internal/events"
+)
+
+func openTest(t *testing.T, opts Options) *Log {
+	t.Helper()
+	if opts.Path == "" {
+		opts.Path = filepath.Join(t.TempDir(), "state", "audit.jsonl")
+	}
+	l, err := Open(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	return l
+}
+
+func TestWriteAndQuery(t *testing.T) {
+	bus := events.NewBus(0)
+	evs, cancel := bus.Subscribe(events.Filter{Types: []string{events.TypeNetworkDecision}})
+	defer cancel()
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l := openTest(t, Options{Path: path, Bus: bus})
+
+	t0 := time.Date(2026, 11, 28, 10, 0, 0, 0, time.UTC)
+	l.Write(Record{Time: t0, Sandbox: "box", Host: "api.github.com", IP: "140.82.112.5", Port: 443,
+		PathType: PathIntercepted, Decision: "allow", RuleID: "balanced:github", Method: "GET",
+		Path: "/repos/x?access_token=secret#frag", Status: 200, BytesSent: 10, BytesReceived: 20, DurationMS: 5})
+	l.Write(Record{Sandbox: "other", Host: "evil.example", Port: 443, PathType: PathTransparent, Decision: "deny", RuleID: "preset:default-deny"})
+
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v, want 0600", fi.Mode().Perm())
+	}
+	data, _ := os.ReadFile(path)
+	if strings.Contains(string(data), "secret") || strings.Contains(string(data), "frag") {
+		t.Errorf("the log has the query string:\n%s", data)
+	}
+	if n := bytes.Count(data, []byte("\n")); n != 2 {
+		t.Errorf("%d lines", n)
+	}
+
+	got, err := l.Query(Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d records", len(got))
+	}
+	r := got[0]
+	if !r.Time.Equal(t0) || r.Kind != KindNetwork || r.Path != "/repos/x" || r.Status != 200 || r.BytesReceived != 20 || r.IP != "140.82.112.5" {
+		t.Errorf("record %+v", r)
+	}
+	if got[1].Time.IsZero() || got[1].Time.Location() != time.UTC {
+		t.Errorf("Write did not set the time: %v", got[1].Time)
+	}
+
+	for i := range 2 {
+		select {
+		case ev := <-evs:
+			rec, ok := ev.Data.(Record)
+			if !ok || ev.Sandbox != rec.Sandbox || ev.Sandbox == "" {
+				t.Errorf("event %d: %+v", i, ev)
+			}
+			if rec.Path == "/repos/x?access_token=secret#frag" {
+				t.Error("the event has the query string")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("no event")
+		}
+	}
+}
+
+func TestQueryFilters(t *testing.T) {
+	l := openTest(t, Options{})
+	base := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	for i := range 300 {
+		sb := []string{"a", "b", "c"}[i%3]
+		dec := "allow"
+		if i%2 == 1 {
+			dec = "deny"
+		}
+		l.Write(Record{Time: base.Add(time.Duration(i) * time.Second), Sandbox: sb, Host: fmt.Sprintf("h%d.example", i), Port: 443, Decision: dec, RuleID: "x"})
+	}
+	tests := []struct {
+		q     Query
+		n     int
+		first string
+		last  string
+	}{
+		{Query{}, 100, "h200.example", "h299.example"},
+		{Query{Limit: 5}, 5, "h295.example", "h299.example"},
+		{Query{Limit: 1000}, 300, "h0.example", "h299.example"},
+		{Query{Sandbox: "a"}, 100, "h0.example", "h297.example"},
+		{Query{Sandbox: "a", Limit: 2}, 2, "h294.example", "h297.example"},
+		{Query{Decision: "deny", Limit: 3}, 3, "h295.example", "h299.example"},
+		{Query{Sandbox: "b", Decision: "allow", Limit: 1000}, 50, "h4.example", "h298.example"},
+		{Query{Since: base.Add(290 * time.Second), Limit: 1000}, 10, "h290.example", "h299.example"},
+		{Query{Sandbox: "nobody"}, 0, "", ""},
+		{Query{Decision: "ask"}, 0, "", ""},
+	}
+	for _, tt := range tests {
+		got, err := l.Query(tt.q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != tt.n {
+			t.Errorf("Query(%+v): %d records, want %d", tt.q, len(got), tt.n)
+			continue
+		}
+		if tt.n == 0 {
+			continue
+		}
+		if got[0].Host != tt.first || got[len(got)-1].Host != tt.last {
+			t.Errorf("Query(%+v): %s .. %s, want %s .. %s", tt.q, got[0].Host, got[len(got)-1].Host, tt.first, tt.last)
+		}
+		for i := 1; i < len(got); i++ {
+			if got[i].Time.Before(got[i-1].Time) {
+				t.Errorf("Query(%+v): not oldest first", tt.q)
+				break
+			}
+		}
+		for _, r := range got {
+			if tt.q.Sandbox != "" && r.Sandbox != tt.q.Sandbox || tt.q.Decision != "" && r.Decision != tt.q.Decision {
+				t.Errorf("Query(%+v) returned %+v", tt.q, r)
+			}
+		}
+	}
+}
+
+func TestRotation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l := openTest(t, Options{Path: path, MaxBytes: 2000})
+	for i := range 100 {
+		l.Write(Record{Sandbox: "box", Host: fmt.Sprintf("h%03d.example", i), Port: 443, Decision: "allow", RuleID: "r"})
+	}
+	cur, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := os.Stat(path + ".1")
+	if err != nil {
+		t.Fatalf("no rotated file: %v", err)
+	}
+	if cur.Size() > 2000 || old.Size() > 2000 {
+		t.Errorf("sizes %d and %d, limit 2000", cur.Size(), old.Size())
+	}
+	if old.Mode().Perm() != 0o600 || cur.Mode().Perm() != 0o600 {
+		t.Errorf("modes %v %v", old.Mode().Perm(), cur.Mode().Perm())
+	}
+	got, err := l.Query(Query{Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 || len(got) >= 100 {
+		t.Fatalf("%d records; the log keeps only two files", len(got))
+	}
+	// The records are the newest ones, oldest first, with no gap.
+	last := 99
+	for i := len(got) - 1; i >= 0; i-- {
+		if want := fmt.Sprintf("h%03d.example", last); got[i].Host != want {
+			t.Fatalf("record %d is %s, want %s", i, got[i].Host, want)
+		}
+		last--
+	}
+	// Records from both files.
+	data1, _ := os.ReadFile(path + ".1")
+	if !strings.Contains(string(data1), got[0].Host) {
+		t.Error("the oldest record is not in the rotated file")
+	}
+}
+
+func TestReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Write(Record{Sandbox: "box", Host: "a.example", Decision: "allow"})
+	if err := l.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Close(); err != nil {
+		t.Errorf("second Close: %v", err)
+	}
+	l.Write(Record{Sandbox: "box", Host: "after-close.example", Decision: "allow"}) // Ignored.
+
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	l2 := openTest(t, Options{Path: path})
+	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v after open", fi.Mode().Perm())
+	}
+	l2.Write(Record{Sandbox: "box", Host: "b.example", Decision: "deny"})
+	got, err := l2.Query(Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Host != "a.example" || got[1].Host != "b.example" {
+		t.Errorf("records %+v", got)
+	}
+	// Query still works after Close.
+	if got, err := l.Query(Query{}); err != nil || len(got) != 2 {
+		t.Errorf("Query after Close: %d, %v", len(got), err)
+	}
+}
+
+func TestDamagedLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	good, _ := json.Marshal(Record{Sandbox: "box", Host: "good.example", Decision: "allow"})
+	content := "not json\n" + string(good) + "\n" + strings.Repeat("x", 200000) + "\n{\"sandbox\":\"box\"\n" + string(good) + "\n{\"partial"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := openTest(t, Options{Path: path})
+	got, err := l.Query(Query{Sandbox: "box"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d records, want 2: %+v", len(got), got)
+	}
+}
+
+func TestFieldLimits(t *testing.T) {
+	l := openTest(t, Options{})
+	long := strings.Repeat("é", 5000)
+	l.Write(Record{Sandbox: "box", Host: long, Path: "/" + long, Reason: long, Method: long, Decision: "deny", RuleID: "r"})
+	l.Write(Record{Sandbox: "box", Host: "bad\xffutf8", Decision: "deny"})
+	got, err := l.Query(Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("%d records", len(got))
+	}
+	r := got[0]
+	if len(r.Host) > maxHost || len(r.Path) > maxPath || len(r.Reason) > maxReason || len(r.Method) > maxMethod {
+		t.Errorf("lengths %d %d %d %d", len(r.Host), len(r.Path), len(r.Reason), len(r.Method))
+	}
+	if strings.ContainsRune(r.Host, '�') {
+		t.Error("the cut broke a rune")
+	}
+	if got[1].Host != "bad�utf8" {
+		t.Errorf("host %q", got[1].Host)
+	}
+}
+
+func TestConcurrentWrites(t *testing.T) {
+	bus := events.NewBus(10)
+	l := openTest(t, Options{Bus: bus, MaxBytes: 50000})
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range 200 {
+				l.Write(Record{Sandbox: fmt.Sprintf("s%d", g), Host: fmt.Sprintf("h%d.example", i), Decision: "allow"})
+				if i%50 == 0 {
+					if _, err := l.Query(Query{Sandbox: "s1"}); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	got, err := l.Query(Query{Limit: 100000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) == 0 {
+		t.Fatal("no records")
+	}
+	// Each line is a full record.
+	for _, r := range got {
+		if r.Sandbox == "" || r.Host == "" {
+			t.Fatalf("damaged record %+v", r)
+		}
+	}
+}
+
+func TestOpenErrors(t *testing.T) {
+	if _, err := Open(Options{}); err == nil {
+		t.Error("Open with no path")
+	}
+	dir := t.TempDir()
+	if _, err := Open(Options{Path: dir}); err == nil {
+		t.Error("Open of a folder")
+	}
+}
+
+// FuzzQuery checks that a damaged log file never makes Query panic.
+func FuzzQuery(f *testing.F) {
+	good, _ := json.Marshal(Record{Sandbox: "box", Host: "a.example", Decision: "allow", Time: time.Unix(1, 0).UTC()})
+	f.Add(append(good, '\n'))
+	f.Add([]byte("{\"sandbox\":\"box\",\"time\":\"bad\"}\n{}\n\n\n"))
+	f.Add([]byte("{\"sandbox\":\"box\",\"decision\":\"allow\",\"port\":99999999}\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		path := filepath.Join(t.TempDir(), "audit.jsonl")
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		l, err := Open(Options{Path: path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer l.Close()
+		got, err := l.Query(Query{Sandbox: "box", Limit: 3})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) > 3 {
+			t.Fatalf("%d records, limit 3", len(got))
+		}
+		for _, r := range got {
+			if r.Sandbox != "box" {
+				t.Fatalf("filter failed: %+v", r)
+			}
+		}
+	})
+}

@@ -1,0 +1,193 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// fileOwner returns the UID and GID of a host file.
+func fileOwner(t testing.TB, path string) (int, int) {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	return int(st.Uid), int(st.Gid)
+}
+
+func TestWorkspaceDirect(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	writeFile(t, filepath.Join(ws, "from-host", "h.txt"), "host\n")
+	sb := d.CreateShell(t, ws)
+
+	// The guest sees the host files at the same path.
+	if out := d.Sh(t, sb.Name, "cat "+ws+"/from-host/h.txt"); out != "host\n" {
+		t.Errorf("guest read %q", out)
+	}
+	// A guest write shows at once on the host, and the host user owns it.
+	d.Sh(t, sb.Name, "mkdir -p "+ws+"/from-guest && echo guest > "+ws+"/from-guest/g.txt")
+	if got := readFile(t, filepath.Join(ws, "from-guest", "g.txt")); got != "guest\n" {
+		t.Errorf("host read %q", got)
+	}
+	for _, p := range []string{"from-guest", "from-guest/g.txt"} {
+		if uid, gid := fileOwner(t, filepath.Join(ws, p)); uid != suite.uid || gid != suite.gid {
+			t.Errorf("%s belongs to %d:%d on the host, want %d:%d", p, uid, gid, suite.uid, suite.gid)
+		}
+	}
+	// A host change shows at once in the guest.
+	writeFile(t, filepath.Join(ws, "from-host", "h.txt"), "changed\n")
+	if out := d.Sh(t, sb.Name, "cat "+ws+"/from-host/h.txt"); out != "changed\n" {
+		t.Errorf("guest read %q after a host change", out)
+	}
+	if err := os.Rename(filepath.Join(ws, "from-host", "h.txt"), filepath.Join(ws, "from-host", "moved.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if out := d.Sh(t, sb.Name, "ls "+ws+"/from-host"); out != "moved.txt\n" {
+		t.Errorf("guest list after a host rename: %q", out)
+	}
+	d.Sh(t, sb.Name, "rm -r "+ws+"/from-guest")
+	if err := mustNotExist(filepath.Join(ws, "from-guest")); err != nil {
+		t.Errorf("a guest removal does not show on the host: %v", err)
+	}
+	// The mode bits pass through.
+	d.Sh(t, sb.Name, "printf '#!/bin/sh\\necho run\\n' > "+ws+"/tool.sh && chmod 0750 "+ws+"/tool.sh")
+	if fi, err := os.Stat(filepath.Join(ws, "tool.sh")); err != nil || fi.Mode().Perm() != 0o750 {
+		t.Errorf("mode of tool.sh on the host: %v %v", fi.Mode(), err)
+	}
+}
+
+// TestWorkspaceIsolation checks that the guest sees only the workspace of
+// the host, and that links in the workspace do not lead to host files.
+func TestWorkspaceIsolation(t *testing.T) {
+	d := Shared(t)
+	parent := NewWorkspace(t)
+	ws := filepath.Join(parent, "project")
+	mkdir(t, ws)
+	secret := filepath.Join(parent, "secret.txt")
+	writeFile(t, secret, "host secret\n")
+	if err := os.Symlink(secret, filepath.Join(ws, "abs-link")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../secret.txt", filepath.Join(ws, "rel-link")); err != nil {
+		t.Fatal(err)
+	}
+	sb := d.CreateShell(t, ws)
+	for _, p := range []string{secret, ws + "/abs-link", ws + "/rel-link"} {
+		r := d.Exec(t, sb.Name, "cat", p)
+		if r.Code == 0 || strings.Contains(r.Stdout, "host secret") {
+			t.Errorf("the guest can read a host file out of the workspace through %s: %s", p, r)
+		}
+	}
+	if out := d.Sh(t, sb.Name, "ls -A "+parent); strings.TrimSpace(out) != "project" {
+		t.Errorf("the guest sees other files in the parent folder of the workspace: %q", out)
+	}
+}
+
+// TestWorkspaceOwnerAsRoot checks that a daemon that runs as root gives
+// the agent the UID of the workspace owner.
+func TestWorkspaceOwnerAsRoot(t *testing.T) {
+	if !IsRoot() {
+		t.Skip("the test needs root, to give the workspace to another user")
+	}
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	const uid, gid = 23456, 23457
+	if err := os.Chown(ws, uid, gid); err != nil {
+		t.Fatal(err)
+	}
+	sb := d.CreateShell(t, ws)
+	if out := d.Sh(t, sb.Name, "id -u; id -g"); out != fmt.Sprintf("%d\n%d\n", uid, gid) {
+		t.Errorf("the agent has the IDs %q, want %d and %d", out, uid, gid)
+	}
+	d.Sh(t, sb.Name, "echo x > "+ws+"/made-by-agent")
+	if u, g := fileOwner(t, filepath.Join(ws, "made-by-agent")); u != uid || g != gid {
+		t.Errorf("a file of the agent belongs to %d:%d on the host, want %d:%d", u, g, uid, gid)
+	}
+}
+
+func TestWorkspaceMountless(t *testing.T) {
+	d := Shared(t)
+	sb := d.CreateShell(t, "")
+	if sb.Mode != api.Mountless || (sb.Workspace != nil && *sb.Workspace != "") || len(sb.Mounts) != 0 {
+		t.Errorf("a mountless sandbox: mode %s, workspace %v, mounts %+v", sb.Mode, sb.Workspace, sb.Mounts)
+	}
+	const workdir = "/home/agent/workspace"
+	if sb.Workdir == nil || *sb.Workdir != workdir {
+		t.Errorf("workdir %v, want %s", sb.Workdir, workdir)
+	}
+	// The agent starts in the working folder, and can write there.
+	if out := d.Sh(t, sb.Name, "pwd; touch made-here && ls"); out != workdir+"\nmade-here\n" {
+		t.Errorf("in the working folder: %q", out)
+	}
+	if out := d.Sh(t, sb.Name, "stat -c %U "+workdir); out != "agent\n" {
+		t.Errorf("the working folder belongs to %q, want agent", out)
+	}
+	r := d.MustRun(t, "inspect", sb.Name)
+	if !strings.Contains(r.Stdout, "mountless") {
+		t.Errorf("inspect does not show the mode:\n%s", r.Stdout)
+	}
+}
+
+func TestWorkspaceExtraMounts(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	extra := NewWorkspace(t)
+	ref := NewWorkspace(t)
+	writeFile(t, filepath.Join(ref, "README"), "reference\n")
+	sb := d.CreateShell(t, ws, extra, "--mount", ref+":/reference:ro")
+
+	// More PATHs are at the same path, with write access.
+	d.Sh(t, sb.Name, "echo extra > "+extra+"/e.txt")
+	if got := readFile(t, filepath.Join(extra, "e.txt")); got != "extra\n" {
+		t.Errorf("extra mount: host read %q", got)
+	}
+	// --mount SRC:DST:ro is read-only at DST.
+	if out := d.Sh(t, sb.Name, "cat /reference/README"); out != "reference\n" {
+		t.Errorf("read-only mount: %q", out)
+	}
+	if r := d.Exec(t, sb.Name, "sh", "-c", "echo x > /reference/new"); r.Code == 0 {
+		t.Errorf("a write to a read-only mount worked: %s", r)
+	}
+	if err := mustNotExist(filepath.Join(ref, "new")); err != nil {
+		t.Error(err)
+	}
+	// The primary workspace is the working folder.
+	if out := d.Sh(t, sb.Name, "pwd"); out != ws+"\n" {
+		t.Errorf("workdir %q, want %q", out, ws)
+	}
+}
+
+func TestWorkspaceShadow(t *testing.T) {
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	writeFile(t, filepath.Join(ws, "node_modules", "host-only"), "host\n")
+	sb := d.CreateShell(t, ws, "--shadow", "node_modules")
+
+	// The guest sees an empty folder, and its files stay in the sandbox.
+	if out := d.Sh(t, sb.Name, "ls -A "+ws+"/node_modules"); out != "" {
+		t.Errorf("the shadow folder is not empty in the guest: %q", out)
+	}
+	d.Sh(t, sb.Name, "echo guest > "+ws+"/node_modules/guest-only")
+	if err := mustNotExist(filepath.Join(ws, "node_modules", "guest-only")); err != nil {
+		t.Errorf("a guest file in a shadow folder is on the host: %v", err)
+	}
+	if got := readFile(t, filepath.Join(ws, "node_modules", "host-only")); got != "host\n" {
+		t.Errorf("the host file changed: %q", got)
+	}
+	// The shadow data stays on the sandbox disk after a stop and a start.
+	d.MustRun(t, "stop", "-t", "1", sb.Name)
+	d.MustRun(t, "start", sb.Name)
+	if out := d.Sh(t, sb.Name, "cat "+ws+"/node_modules/guest-only"); out != "guest\n" {
+		t.Errorf("after a restart, the shadow file has %q", out)
+	}
+}

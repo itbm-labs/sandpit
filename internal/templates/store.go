@@ -1,0 +1,839 @@
+package templates
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/types"
+)
+
+const (
+	indexName  = "index.json"
+	layoutName = "layout"
+	rootfsName = "rootfs"
+
+	indexVersion = 1
+	// maxBlobSize limits a blob with no size in its descriptor.
+	maxBlobSize int64 = 64 << 30
+	// maxLayers limits the layers of one image.
+	maxLayers = 500
+	// downloadJobs is the number of layers that Pull downloads at the same
+	// time.
+	downloadJobs = 3
+
+	tmpSuffix   = ".tmp"
+	trashSuffix = ".trash-"
+
+	annotationRefName = "org.opencontainers.image.ref.name"
+)
+
+// record is a template in index.json.
+type record struct {
+	Template
+	// MediaType and ManifestSize describe the manifest blob.
+	MediaType    string `json:"media_type,omitempty"`
+	ManifestSize int64  `json:"manifest_size,omitempty"`
+	// Blobs are the digests of the manifest, the config and the layers.
+	Blobs []string `json:"blobs"`
+}
+
+type indexDoc struct {
+	Version   int       `json:"version"`
+	Templates []*record `json:"templates"`
+}
+
+type store struct {
+	dir        string
+	layoutPath string
+	rootfsPath string
+	u          Unpacker
+
+	// blobMu protects the blobs and root file systems: a pull holds it
+	// for reading while it writes, Remove and GC hold it for writing.
+	blobMu sync.RWMutex
+
+	// mu protects the fields below and the index files.
+	mu       sync.Mutex
+	recs     map[string]*record // by digest
+	inflight map[string]*call   // by normalised reference
+	dlocks   map[string]chan struct{}
+	inUse    func(string) bool
+	// leases counts the holds of Acquire, by digest. A template with a
+	// lease is never removed.
+	leases map[string]int
+	// claims are the digests that a removal checks or deletes. Acquire
+	// waits until the claim ends.
+	claims map[string]chan struct{}
+}
+
+func open(dir string, u Unpacker) (*Store, error) {
+	if dir == "" {
+		return nil, errors.New("templates: empty store folder")
+	}
+	if u == nil {
+		return nil, errors.New("templates: no unpacker")
+	}
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	s := &store{
+		dir:        dir,
+		layoutPath: filepath.Join(dir, layoutName),
+		rootfsPath: filepath.Join(dir, rootfsName),
+		u:          u,
+		recs:       map[string]*record{},
+		inflight:   map[string]*call{},
+		dlocks:     map[string]chan struct{}{},
+		leases:     map[string]int{},
+		claims:     map[string]chan struct{}{},
+	}
+	for _, d := range []string{dir, filepath.Join(s.layoutPath, "blobs", "sha256"), s.rootfsPath} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return nil, fmt.Errorf("templates: %w", err)
+		}
+	}
+	layoutFile := filepath.Join(s.layoutPath, "oci-layout")
+	if _, err := os.Stat(layoutFile); errors.Is(err, fs.ErrNotExist) {
+		if err := writeFileAtomic(layoutFile, []byte(`{"imageLayoutVersion":"1.0.0"}`+"\n"), 0o600); err != nil {
+			return nil, fmt.Errorf("templates: %w", err)
+		}
+	}
+	if err := s.load(); err != nil {
+		return nil, err
+	}
+	s.cleanStale(context.Background())
+	s.mu.Lock()
+	err = s.saveLocked()
+	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return &Store{impl: s}, nil
+}
+
+func (s *store) setInUse(inUse func(string) bool) {
+	s.mu.Lock()
+	s.inUse = inUse
+	s.mu.Unlock()
+}
+
+// load reads index.json. A record whose root file system is missing is
+// dropped; GC removes its blobs.
+func (s *store) load() error {
+	b, err := os.ReadFile(filepath.Join(s.dir, indexName))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("templates: read index: %w", err)
+	}
+	var doc indexDoc
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return fmt.Errorf("templates: read index %s: %w", filepath.Join(s.dir, indexName), err)
+	}
+	if doc.Version > indexVersion {
+		return fmt.Errorf("templates: index version %d is newer than this Sandpit", doc.Version)
+	}
+	for _, r := range doc.Templates {
+		if r == nil {
+			continue
+		}
+		h, err := v1.NewHash(r.Digest)
+		if err != nil {
+			continue
+		}
+		r.ID = h.Hex[:12]
+		r.RootfsDir = filepath.Join(s.rootfsPath, h.Hex)
+		if !isDir(r.RootfsDir) {
+			continue
+		}
+		s.recs[r.Digest] = r
+	}
+	return nil
+}
+
+// saveLocked writes index.json and the index of the OCI layout. s.mu must
+// be held.
+func (s *store) saveLocked() error {
+	recs := s.sortedLocked()
+	doc := indexDoc{Version: indexVersion, Templates: recs}
+	b, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(s.dir, indexName), append(b, '\n'), 0o600); err != nil {
+		return fmt.Errorf("templates: write index: %w", err)
+	}
+
+	idx := v1.IndexManifest{SchemaVersion: 2, MediaType: types.OCIImageIndex, Manifests: []v1.Descriptor{}}
+	for _, r := range recs {
+		h, err := v1.NewHash(r.Digest)
+		if err != nil {
+			continue
+		}
+		desc := v1.Descriptor{MediaType: types.MediaType(r.MediaType), Size: r.ManifestSize, Digest: h}
+		if desc.MediaType == "" {
+			desc.MediaType = types.OCIManifestSchema1
+		}
+		if len(r.Refs) == 0 {
+			idx.Manifests = append(idx.Manifests, desc)
+		}
+		for _, ref := range r.Refs {
+			d := desc
+			d.Annotations = map[string]string{annotationRefName: ref}
+			idx.Manifests = append(idx.Manifests, d)
+		}
+	}
+	b, err = json.MarshalIndent(idx, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(s.layoutPath, "index.json"), append(b, '\n'), 0o600); err != nil {
+		return fmt.Errorf("templates: write layout index: %w", err)
+	}
+	return nil
+}
+
+// sortedLocked returns the records, newest first.
+func (s *store) sortedLocked() []*record {
+	out := make([]*record, 0, len(s.recs))
+	for _, r := range s.recs {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].PulledAt.Equal(out[j].PulledAt) {
+			return out[i].PulledAt.After(out[j].PulledAt)
+		}
+		return out[i].Digest < out[j].Digest
+	})
+	return out
+}
+
+func (s *store) list() []*Template {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	recs := s.sortedLocked()
+	out := make([]*Template, len(recs))
+	for i, r := range recs {
+		out[i] = r.clone()
+	}
+	return out
+}
+
+func (s *store) get(key string) (*Template, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, _, err := s.findLocked(key)
+	if err != nil {
+		return nil, err
+	}
+	return r.clone(), nil
+}
+
+// acquire finds a template as get does and holds a lease on it until the
+// release function runs. It waits while a removal checks or deletes the
+// template.
+func (s *store) acquire(ctx context.Context, key string) (*Template, func(), error) {
+	for {
+		s.mu.Lock()
+		r, _, err := s.findLocked(key)
+		if err != nil {
+			s.mu.Unlock()
+			return nil, nil, err
+		}
+		if ch := s.claims[r.Digest]; ch != nil {
+			s.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil, nil, ctx.Err()
+			}
+		}
+		d := r.Digest
+		s.leases[d]++
+		t := r.clone()
+		s.mu.Unlock()
+		var once sync.Once
+		return t, func() {
+			once.Do(func() {
+				s.mu.Lock()
+				if s.leases[d]--; s.leases[d] <= 0 {
+					delete(s.leases, d)
+				}
+				s.mu.Unlock()
+			})
+		}, nil
+	}
+}
+
+// findLocked finds a record by ID, digest or reference. byRef is the
+// normalised reference when the key matched a reference.
+func (s *store) findLocked(key string) (r *record, byRef string, err error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil, "", fmt.Errorf("%w: empty name", ErrNotFound)
+	}
+	if isHex(key, 12) {
+		for _, r := range s.recs {
+			if r.ID == key {
+				return r, "", nil
+			}
+		}
+	}
+	if d, ok := parseDigest(key); ok {
+		if r := s.recs[d]; r != nil {
+			return r, "", nil
+		}
+		return nil, "", fmt.Errorf("%w: %s", ErrNotFound, key)
+	}
+	src, err := parseSource(key)
+	if err == nil {
+		if src.digest != "" {
+			if r := s.recs[src.digest]; r != nil {
+				return r, "", nil
+			}
+		}
+		for _, r := range s.recs {
+			for _, ref := range r.Refs {
+				if ref == src.norm {
+					return r, ref, nil
+				}
+			}
+		}
+	}
+	return nil, "", fmt.Errorf("%w: %s", ErrNotFound, key)
+}
+
+// addRefLocked adds ref to r and removes it from the other records. It
+// returns the digests of records that have no reference now.
+func (s *store) addRefLocked(r *record, ref string) []string {
+	var dangling []string
+	for _, o := range s.recs {
+		if o == r {
+			continue
+		}
+		if i := indexOf(o.Refs, ref); i >= 0 {
+			o.Refs = append(o.Refs[:i:i], o.Refs[i+1:]...)
+			if o.Ref == ref {
+				if len(o.Refs) > 0 {
+					o.Ref = o.Refs[0]
+				} else {
+					o.Ref = danglingRef(ref, o.Digest)
+				}
+			}
+			if len(o.Refs) == 0 {
+				dangling = append(dangling, o.Digest)
+			}
+		}
+	}
+	if indexOf(r.Refs, ref) < 0 {
+		r.Refs = append(r.Refs, ref)
+	}
+	r.Ref = ref
+	return dangling
+}
+
+// danglingRef is the Ref of a template that lost its last reference: the
+// repository with the digest, or the digest.
+func danglingRef(ref, digest string) string {
+	if strings.HasPrefix(ref, "oci-layout:") || strings.HasPrefix(ref, "docker-archive:") {
+		return digest
+	}
+	if i := strings.LastIndex(ref, "@"); i >= 0 {
+		return ref[:i] + "@" + digest
+	}
+	if i := strings.LastIndex(ref, ":"); i > strings.LastIndex(ref, "/") {
+		return ref[:i] + "@" + digest
+	}
+	return ref + "@" + digest
+}
+
+func (s *store) remove(key string, inUse func(string) bool) error {
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+
+	s.mu.Lock()
+	r, byRef, err := s.findLocked(key)
+	if err != nil {
+		s.mu.Unlock()
+		return err
+	}
+	if byRef != "" && len(r.Refs) > 1 {
+		// Remove only this reference. The image stays for the others.
+		i := indexOf(r.Refs, byRef)
+		r.Refs = append(r.Refs[:i:i], r.Refs[i+1:]...)
+		if r.Ref == byRef {
+			r.Ref = r.Refs[0]
+		}
+		err := s.saveLocked()
+		s.mu.Unlock()
+		return err
+	}
+	digest, ref := r.Digest, r.Ref
+	s.mu.Unlock()
+
+	_, kept, err := s.deleteUnused(context.Background(), []string{digest}, inUse, nil)
+	if len(kept) > 0 {
+		return fmt.Errorf("%w: %s (%s)", ErrInUse, ref, shortID(digest))
+	}
+	return err
+}
+
+func (s *store) gc(inUse func(string) bool) (int64, error) {
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+
+	s.mu.Lock()
+	var digests []string
+	for d := range s.recs {
+		digests = append(digests, d)
+	}
+	s.mu.Unlock()
+	sort.Strings(digests)
+
+	freed, _, err := s.deleteUnused(context.Background(), digests, inUse, nil)
+	freed += s.removeUnreferencedBlobs()
+	freed += s.removeStaleTrees(context.Background())
+	return freed, err
+}
+
+func (s *store) pruneDangling(inUse func(string) bool) (int64, error) {
+	s.mu.Lock()
+	var dangling []string
+	for d, r := range s.recs {
+		if len(r.Refs) == 0 {
+			dangling = append(dangling, d)
+		}
+	}
+	s.mu.Unlock()
+	sort.Strings(dangling)
+	// inUse runs with no lock of the store, as in dropDangling.
+	var unused []string
+	for _, d := range dangling {
+		if inUse == nil || !inUse(d) {
+			unused = append(unused, d)
+		}
+	}
+	if len(unused) == 0 {
+		// The usual case: no lock, so that no pull waits.
+		return 0, nil
+	}
+
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+	// A pull can give a template a reference again before the lock.
+	freed, _, err := s.deleteUnused(context.Background(), unused, inUse, func(r *record) bool { return len(r.Refs) > 0 })
+	freed += s.removeUnreferencedBlobs()
+	freed += s.removeStaleTrees(context.Background())
+	return freed, err
+}
+
+// deleteUnused removes the templates with the given digests that have no
+// lease of Acquire and that inUse does not report, as deleteLocked does
+// with keep. It returns the digests that stay because of a lease or of
+// inUse. s.blobMu must be held for writing.
+//
+// It claims each digest before it calls inUse, so that Acquire waits: a
+// create that holds a lease until its sandbox records the digest then
+// never loses its template. inUse runs with no lock of the store.
+func (s *store) deleteUnused(ctx context.Context, digests []string, inUse func(string) bool, keep func(*record) bool) (int64, []string, error) {
+	var claimed, kept []string
+	ch := make(chan struct{})
+	s.mu.Lock()
+	for _, d := range digests {
+		switch {
+		case s.recs[d] == nil:
+		case s.leases[d] > 0 || s.claims[d] != nil:
+			kept = append(kept, d)
+		default:
+			s.claims[d] = ch
+			claimed = append(claimed, d)
+		}
+	}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		for _, d := range claimed {
+			delete(s.claims, d)
+		}
+		s.mu.Unlock()
+		close(ch)
+	}()
+	var del []string
+	for _, d := range claimed {
+		if inUse != nil && inUse(d) {
+			kept = append(kept, d)
+		} else {
+			del = append(del, d)
+		}
+	}
+	freed, err := s.deleteLocked(ctx, del, keep)
+	return freed, kept, err
+}
+
+// deleteLocked removes the records with the given digests, their root
+// file systems and the blobs that no other record uses. When keep is set,
+// a record for which keep returns true stays. s.blobMu must be held for
+// writing. It returns the freed bytes.
+func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*record) bool) (int64, error) {
+	s.mu.Lock()
+	var gone []*record
+	for _, d := range digests {
+		r := s.recs[d]
+		if r == nil || (keep != nil && keep(r)) {
+			continue
+		}
+		delete(s.recs, d)
+		gone = append(gone, r)
+	}
+	if len(gone) == 0 {
+		s.mu.Unlock()
+		return 0, nil
+	}
+	used := s.usedBlobsLocked()
+	err := s.saveLocked()
+	s.mu.Unlock()
+
+	var freed int64
+	var errs []error
+	if err != nil {
+		errs = append(errs, err)
+	}
+	for _, r := range gone {
+		size, rerr := s.removeRootfs(ctx, r.RootfsDir)
+		if rerr != nil {
+			errs = append(errs, rerr)
+		} else {
+			freed += size
+		}
+		for _, b := range r.Blobs {
+			if used[b] {
+				continue
+			}
+			p, err := s.blobPathStr(b)
+			if err != nil {
+				continue
+			}
+			if fi, err := os.Lstat(p); err == nil {
+				if err := os.Remove(p); err == nil {
+					freed += fi.Size()
+				}
+			}
+		}
+	}
+	return freed, errors.Join(errs...)
+}
+
+// usedBlobsLocked returns the digests of all blobs that a record uses.
+func (s *store) usedBlobsLocked() map[string]bool {
+	used := map[string]bool{}
+	for _, r := range s.recs {
+		for _, b := range r.Blobs {
+			used[b] = true
+		}
+	}
+	return used
+}
+
+// removeRootfs moves a root file system away and removes it. It returns
+// the bytes that it used.
+func (s *store) removeRootfs(ctx context.Context, dir string) (int64, error) {
+	if !isDir(dir) {
+		return 0, nil
+	}
+	size := diskUsage(dir)
+	trash := dir + trashSuffix + randHex(4)
+	if err := os.Rename(dir, trash); err != nil {
+		trash = dir
+	}
+	if err := s.removeTree(ctx, trash); err != nil {
+		return 0, fmt.Errorf("templates: remove %s: %w", trash, err)
+	}
+	return size, nil
+}
+
+// removeTree removes a folder. When the process cannot remove a file, it
+// makes the folders writable and tries again, then it asks the Unpacker.
+func (s *store) removeTree(ctx context.Context, dir string) error {
+	if err := os.RemoveAll(dir); err == nil {
+		return nil
+	}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = os.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	err := os.RemoveAll(dir)
+	if err == nil {
+		return nil
+	}
+	if tr, ok := s.u.(TreeRemover); ok {
+		return tr.RemoveTree(ctx, dir)
+	}
+	return err
+}
+
+// removeUnreferencedBlobs removes blobs and temporary files that no record
+// uses. s.blobMu must be held for writing.
+func (s *store) removeUnreferencedBlobs() int64 {
+	s.mu.Lock()
+	used := s.usedBlobsLocked()
+	s.mu.Unlock()
+	var freed int64
+	algs, _ := os.ReadDir(filepath.Join(s.layoutPath, "blobs"))
+	for _, alg := range algs {
+		if !alg.IsDir() {
+			continue
+		}
+		dir := filepath.Join(s.layoutPath, "blobs", alg.Name())
+		files, _ := os.ReadDir(dir)
+		for _, f := range files {
+			if used[alg.Name()+":"+f.Name()] {
+				continue
+			}
+			p := filepath.Join(dir, f.Name())
+			fi, err := os.Lstat(p)
+			if err != nil || fi.IsDir() {
+				continue
+			}
+			if os.Remove(p) == nil {
+				freed += fi.Size()
+			}
+		}
+	}
+	return freed
+}
+
+// removeStaleTrees removes unfinished and removed root file systems. No
+// pull may run.
+func (s *store) removeStaleTrees(ctx context.Context) int64 {
+	var freed int64
+	entries, _ := os.ReadDir(s.rootfsPath)
+	for _, e := range entries {
+		n := e.Name()
+		if !strings.HasSuffix(n, tmpSuffix) && !strings.Contains(n, trashSuffix) {
+			continue
+		}
+		p := filepath.Join(s.rootfsPath, n)
+		size := diskUsage(p)
+		if s.removeTree(ctx, p) == nil {
+			freed += size
+		}
+	}
+	return freed
+}
+
+// cleanStale removes temporary files that an earlier process left.
+func (s *store) cleanStale(ctx context.Context) {
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+	s.removeStaleTrees(ctx)
+	algs, _ := os.ReadDir(filepath.Join(s.layoutPath, "blobs"))
+	for _, alg := range algs {
+		dir := filepath.Join(s.layoutPath, "blobs", alg.Name())
+		files, _ := os.ReadDir(dir)
+		for _, f := range files {
+			if strings.Contains(f.Name(), tmpSuffix) {
+				_ = os.Remove(filepath.Join(dir, f.Name()))
+			}
+		}
+	}
+}
+
+func (s *store) usage() int64 {
+	s.mu.Lock()
+	var total int64
+	for _, r := range s.recs {
+		total += r.SizeBytes
+	}
+	s.mu.Unlock()
+	_ = filepath.WalkDir(s.layoutPath, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil {
+			total += fi.Size()
+		}
+		return nil
+	})
+	return total
+}
+
+func (s *store) blobPath(h v1.Hash) (string, error) {
+	if !validHash(h) {
+		return "", fmt.Errorf("invalid digest %q", h.String())
+	}
+	return filepath.Join(s.layoutPath, "blobs", h.Algorithm, h.Hex), nil
+}
+
+func (s *store) blobPathStr(d string) (string, error) {
+	h, err := v1.NewHash(d)
+	if err != nil {
+		return "", err
+	}
+	return s.blobPath(h)
+}
+
+func (r *record) clone() *Template { return cloneTemplate(&r.Template) }
+
+// cloneTemplate returns a deep copy of t.
+func cloneTemplate(src *Template) *Template {
+	t := *src
+	t.Refs = slices.Clone(src.Refs)
+	t.Config.Env = slices.Clone(src.Config.Env)
+	t.Config.Entrypoint = slices.Clone(src.Config.Entrypoint)
+	t.Config.Cmd = slices.Clone(src.Config.Cmd)
+	t.Config.Labels = maps.Clone(src.Config.Labels)
+	return &t
+}
+
+// writeFileAtomic writes a file with a temporary file and a rename, so
+// that a crash never leaves a partial file.
+func writeFileAtomic(name string, data []byte, perm fs.FileMode) error {
+	dir := filepath.Dir(name)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(name)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer os.Remove(tmp)
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Chmod(perm); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, name); err != nil {
+		return err
+	}
+	syncDir(dir)
+	return nil
+}
+
+func syncDir(dir string) {
+	if d, err := os.Open(dir); err == nil {
+		_ = d.Sync()
+		d.Close()
+	}
+}
+
+// diskUsage returns the bytes that the files under dir use. It counts each
+// inode once and skips what it cannot read.
+func diskUsage(dir string) int64 {
+	var total int64
+	seen := map[[2]uint64]bool{}
+	_ = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		size, key, ok := fileUsage(fi)
+		if ok {
+			if seen[key] {
+				return nil
+			}
+			seen[key] = true
+		}
+		total += size
+		return nil
+	})
+	return total
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
+
+func indexOf(list []string, s string) int {
+	for i, v := range list {
+		if v == s {
+			return i
+		}
+	}
+	return -1
+}
+
+func isHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// parseDigest accepts "sha256:<hex>" or a bare 64-digit hex string.
+func parseDigest(s string) (string, bool) {
+	if isHex(s, 64) {
+		return "sha256:" + s, true
+	}
+	if strings.Contains(s, "/") || strings.Contains(s, "@") {
+		return "", false
+	}
+	h, err := v1.NewHash(s)
+	if err != nil {
+		return "", false
+	}
+	return h.String(), true
+}
+
+func validHash(h v1.Hash) bool {
+	switch h.Algorithm {
+	case "sha256":
+		return isHex(h.Hex, 64)
+	case "sha512":
+		return isHex(h.Hex, 128)
+	}
+	return false
+}
+
+func shortID(digest string) string {
+	if h, err := v1.NewHash(digest); err == nil && len(h.Hex) >= 12 {
+		return h.Hex[:12]
+	}
+	return digest
+}
+
+// ctxReader stops reading when the context ends.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}

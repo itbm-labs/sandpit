@@ -1,0 +1,401 @@
+package client
+
+import (
+	"context"
+	"net/http"
+
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// This file has the typed helpers for the JSON calls of the API. Each helper
+// returns an *Error for an answer that is not a success.
+
+// ListSandboxes lists sandboxes. params can be nil.
+func (c *Client) ListSandboxes(ctx context.Context, params *api.ListSandboxesParams) ([]api.Sandbox, error) {
+	resp, err := c.api.ListSandboxesWithResponse(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// GetSandbox gets one sandbox by ID or name.
+func (c *Client) GetSandbox(ctx context.Context, id string) (*api.Sandbox, error) {
+	resp, err := c.api.GetSandboxWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// CreateSandbox starts the operation that creates a sandbox. Use Wait to
+// wait for the sandbox.
+func (c *Client) CreateSandbox(ctx context.Context, req api.SandboxCreate) (*api.Operation, error) {
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.CreateSandboxWithResponse(ctx, &api.CreateSandboxParams{IdempotencyKey: &key}, req)
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
+// StartSandbox starts the operation that starts a stopped sandbox.
+func (c *Client) StartSandbox(ctx context.Context, id string) (*api.Operation, error) {
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.StartSandboxWithResponse(ctx, id, &api.StartSandboxParams{IdempotencyKey: &key})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
+// StopSandbox starts the operation that stops a sandbox. timeout is the
+// number of seconds before the daemon kills the guest; nil means the
+// default.
+func (c *Client) StopSandbox(ctx context.Context, id string, timeout *int) (*api.Operation, error) {
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.StopSandboxWithResponse(ctx, id, &api.StopSandboxParams{IdempotencyKey: &key, Timeout: timeout})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
+// RemoveSandbox starts the operation that removes a sandbox and its disk.
+// With force, the daemon also removes a sandbox that runs.
+func (c *Client) RemoveSandbox(ctx context.Context, id string, force bool) (*api.Operation, error) {
+	resp, err := c.api.DeleteSandboxWithResponse(ctx, id, &api.DeleteSandboxParams{Force: &force})
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON202 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON202, nil
+}
+
+// GetOperation gets a long operation.
+func (c *Client) GetOperation(ctx context.Context, id string) (*api.Operation, error) {
+	resp, err := c.api.GetOperationWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// CreateExec makes a command session in a sandbox. Use Attach to connect
+// to it.
+func (c *Client) CreateExec(ctx context.Context, sandbox string, req api.ExecCreate) (*api.Exec, error) {
+	return withRetry(ctx, func(key string) (*api.Exec, error) {
+		resp, err := c.api.CreateExecWithResponse(ctx, sandbox, &api.CreateExecParams{IdempotencyKey: &key}, req)
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON201 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON201, nil
+	})
+}
+
+// GetExec gets a command session.
+func (c *Client) GetExec(ctx context.Context, id string) (*api.Exec, error) {
+	resp, err := c.api.GetExecWithResponse(ctx, id)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// ListPorts lists the published ports of a sandbox (phase 2).
+func (c *Client) ListPorts(ctx context.Context, sandbox string) ([]api.Port, error) {
+	resp, err := c.api.ListPortsWithResponse(ctx, sandbox)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// PublishPort publishes a guest port on the host (phase 2).
+func (c *Client) PublishPort(ctx context.Context, sandbox string, p api.Port) (*api.Port, error) {
+	resp, err := c.api.PublishPortWithResponse(ctx, sandbox, p)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON201 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON201, nil
+}
+
+// UnpublishPort removes a published port (phase 2).
+func (c *Client) UnpublishPort(ctx context.Context, sandbox string, hostPort int) error {
+	resp, err := c.api.UnpublishPortWithResponse(ctx, sandbox, &api.UnpublishPortParams{HostPort: hostPort})
+	if err != nil {
+		return c.transportErr(err)
+	}
+	return noContent(resp.HTTPResponse, resp.Body)
+}
+
+// GetPolicy gets the policy preset and the approval settings.
+func (c *Client) GetPolicy(ctx context.Context) (*api.Policy, error) {
+	resp, err := c.api.GetPolicyWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// UpdatePolicy changes the policy preset or the approval settings.
+func (c *Client) UpdatePolicy(ctx context.Context, u api.PolicyUpdate) (*api.Policy, error) {
+	resp, err := c.api.UpdatePolicyWithResponse(ctx, u)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// ListPolicyRules lists policy rules. params can be nil.
+func (c *Client) ListPolicyRules(ctx context.Context, params *api.ListPolicyRulesParams) ([]api.PolicyRule, error) {
+	resp, err := c.api.ListPolicyRulesWithResponse(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// CreatePolicyRule adds a policy rule.
+func (c *Client) CreatePolicyRule(ctx context.Context, r api.PolicyRuleCreate) (*api.PolicyRule, error) {
+	return withRetry(ctx, func(key string) (*api.PolicyRule, error) {
+		resp, err := c.api.CreatePolicyRuleWithResponse(ctx, &api.CreatePolicyRuleParams{IdempotencyKey: &key}, r)
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON201 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON201, nil
+	})
+}
+
+// DeletePolicyRules removes one rule (params.Id) or all user rules of a
+// scope (params.Sandbox, or all global rules when both are nil).
+func (c *Client) DeletePolicyRules(ctx context.Context, params api.DeletePolicyRulesParams) error {
+	resp, err := c.api.DeletePolicyRulesWithResponse(ctx, &params)
+	if err != nil {
+		return c.transportErr(err)
+	}
+	return noContent(resp.HTTPResponse, resp.Body)
+}
+
+// CheckPolicy gets the decision for a destination, and the rule that made
+// it.
+func (c *Client) CheckPolicy(ctx context.Context, req api.PolicyCheckRequest) (*api.PolicyCheckResult, error) {
+	resp, err := c.api.CheckPolicyWithResponse(ctx, req)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// PolicyLog gets network decision records, newest last. params can be nil.
+func (c *Client) PolicyLog(ctx context.Context, params *api.GetPolicyLogParams) ([]api.NetworkRecord, error) {
+	resp, err := c.api.GetPolicyLogWithResponse(ctx, params)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// ListSecrets lists secret names and scopes. No call returns a value.
+func (c *Client) ListSecrets(ctx context.Context) ([]api.Secret, error) {
+	resp, err := c.api.ListSecretsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// PutSecret sets a secret. scope is "global" or a sandbox name. The daemon
+// keeps the value in the keychain. The value is not in any error that this
+// call returns.
+func (c *Client) PutSecret(ctx context.Context, scope, name, value string) (*api.Secret, error) {
+	resp, err := c.api.PutSecretWithResponse(ctx, scope, name, api.SecretValue{Value: value})
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// DeleteSecret removes a secret.
+func (c *Client) DeleteSecret(ctx context.Context, scope, name string) error {
+	resp, err := c.api.DeleteSecretWithResponse(ctx, scope, name)
+	if err != nil {
+		return c.transportErr(err)
+	}
+	return noContent(resp.HTTPResponse, resp.Body)
+}
+
+// ListServices lists the built-in credential services.
+func (c *Client) ListServices(ctx context.Context) ([]api.Service, error) {
+	resp, err := c.api.ListServicesWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// ListApprovals lists the connections that wait for approval.
+func (c *Client) ListApprovals(ctx context.Context) ([]api.Approval, error) {
+	resp, err := c.api.ListApprovalsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// AnswerApproval answers an approval.
+func (c *Client) AnswerApproval(ctx context.Context, id string, a api.ApprovalAnswer) (*api.Approval, error) {
+	resp, err := c.api.AnswerApprovalWithResponse(ctx, id, a)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// ListTemplates lists the templates on the host.
+func (c *Client) ListTemplates(ctx context.Context) ([]api.Template, error) {
+	resp, err := c.api.ListTemplatesWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return *resp.JSON200, nil
+}
+
+// PullTemplate starts the operation that pulls a template. ref is an image
+// reference, "oci-layout:/path[:tag]" or "docker-archive:/path.tar".
+func (c *Client) PullTemplate(ctx context.Context, ref string) (*api.Operation, error) {
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.PullTemplateWithResponse(ctx, &api.PullTemplateParams{IdempotencyKey: &key}, api.TemplatePull{Ref: ref})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
+// DeleteTemplate removes a template that no sandbox uses. id is a template
+// ID, a digest or a reference.
+func (c *Client) DeleteTemplate(ctx context.Context, id string) error {
+	resp, err := c.api.DeleteTemplateWithResponse(ctx, id)
+	if err != nil {
+		return c.transportErr(err)
+	}
+	return noContent(resp.HTTPResponse, resp.Body)
+}
+
+// SystemInfo gets daemon and host information.
+func (c *Client) SystemInfo(ctx context.Context) (*api.SystemInfo, error) {
+	resp, err := c.api.GetSystemInfoWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// Health checks that the daemon works.
+func (c *Client) Health(ctx context.Context) (*api.Health, error) {
+	resp, err := c.api.GetHealthWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// DiskUsage gets the disk usage of templates and sandboxes.
+func (c *Client) DiskUsage(ctx context.Context) (*api.DiskUsage, error) {
+	resp, err := c.api.GetDiskUsageWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+func noContent(resp *http.Response, body []byte) error {
+	if resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return nil
+	}
+	return responseError(resp, body)
+}

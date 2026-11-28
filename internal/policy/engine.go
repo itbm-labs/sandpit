@@ -1,0 +1,309 @@
+package policy
+
+import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+// state is one version of the policy. A state is never changed after the
+// engine installs it; a change makes a new state.
+type state struct {
+	preset Preset
+	// file are the user and approval rules, in file order.
+	file []*cRule
+	// template are the template rules of each sandbox.
+	template map[string][]*cRule
+}
+
+type engine struct {
+	opts Options
+	now  func() time.Time
+
+	// mu guards st.
+	mu sync.RWMutex
+	st *state
+
+	// wmu serialises changes, so that a change never loses another change.
+	wmu sync.Mutex
+}
+
+func newEngine(opts Options) (*Engine, error) {
+	e := &engine{opts: opts, now: opts.Now}
+	if e.now == nil {
+		e.now = time.Now
+	}
+	balancedPreset() // Check the embedded preset early.
+	st := &state{preset: PresetBalanced, template: map[string][]*cRule{}}
+	if opts.Path != "" {
+		loaded, err := e.loadFile(st)
+		if err != nil {
+			return nil, err
+		}
+		st = loaded
+	}
+	e.st = st
+	return &Engine{impl: e}, nil
+}
+
+// snapshot returns the current state.
+func (e *engine) snapshot() *state {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.st
+}
+
+func (e *engine) install(st *state) {
+	e.mu.Lock()
+	e.st = st
+	e.mu.Unlock()
+}
+
+// loadFile reads the policy file into a new state. It keeps the template
+// rules of cur, and the creation times of the rules that cur already has.
+func (e *engine) loadFile(cur *state) (*state, error) {
+	data, err := readPolicyFile(e.opts.Path)
+	if err != nil {
+		return nil, fmt.Errorf("read policy file: %w", err)
+	}
+	preset, rules, err := parseFileCompiled(data)
+	if err != nil {
+		return nil, fmt.Errorf("policy file %s: %w", e.opts.Path, err)
+	}
+	created := map[string]time.Time{}
+	for _, r := range cur.file {
+		created[r.ID] = r.CreatedAt
+	}
+	for _, r := range rules {
+		if t, ok := created[r.ID]; ok {
+			r.CreatedAt = t
+		}
+	}
+	return &state{preset: preset, file: rules, template: cur.template}, nil
+}
+
+// change applies fn to a copy of the policy. With fromFile, the copy comes
+// from the policy file, so that edits of the file are not lost. When fn
+// tells that the file rules or the preset changed, change writes the file.
+// Then it installs the new state.
+func (e *engine) change(fromFile bool, fn func(st *state) (writeFile bool, err error)) error {
+	e.wmu.Lock()
+	defer e.wmu.Unlock()
+	cur := e.snapshot()
+	next := &state{preset: cur.preset, file: cur.file, template: cur.template}
+	if fromFile && e.opts.Path != "" {
+		loaded, err := e.loadFile(cur)
+		if err != nil {
+			return err
+		}
+		next = loaded
+	}
+	next.file = slices.Clone(next.file)
+	next.template = maps.Clone(next.template)
+	if next.template == nil {
+		next.template = map[string][]*cRule{}
+	}
+	write, err := fn(next)
+	if err != nil {
+		return err
+	}
+	if write && e.opts.Path != "" {
+		data, err := marshalRules(next.preset, next.file)
+		if err != nil {
+			return err
+		}
+		if err := writeFileAtomic(e.opts.Path, data); err != nil {
+			return fmt.Errorf("write policy file: %w", err)
+		}
+	}
+	e.install(next)
+	return nil
+}
+
+func (e *engine) preset() Preset { return e.snapshot().preset }
+
+func (e *engine) setPreset(p Preset) error {
+	switch p {
+	case PresetAllowAll, PresetBalanced, PresetDenyAll:
+	default:
+		return fmt.Errorf("%w: unknown preset %q; use allow-all, balanced or deny-all", ErrInvalid, p)
+	}
+	return e.change(true, func(st *state) (bool, error) {
+		st.preset = p
+		return true, nil
+	})
+}
+
+func (e *engine) reload() error {
+	return e.change(true, func(*state) (bool, error) { return false, nil })
+}
+
+func (e *engine) rules(sandbox string, includePreset bool) []Rule {
+	st := e.snapshot()
+	var out []Rule
+	for _, r := range st.file {
+		if sandbox == "" || r.applies(sandbox) {
+			out = append(out, cloneRule(r.Rule))
+		}
+	}
+	if sandbox == "" {
+		names := slices.Sorted(maps.Keys(st.template))
+		for _, n := range names {
+			for _, r := range st.template[n] {
+				out = append(out, cloneRule(r.Rule))
+			}
+		}
+	} else {
+		for _, r := range st.template[sandbox] {
+			out = append(out, cloneRule(r.Rule))
+		}
+	}
+	if includePreset {
+		switch st.preset {
+		case PresetBalanced:
+			for _, r := range balancedPreset().rules {
+				out = append(out, cloneRule(r.Rule))
+			}
+		case PresetAllowAll:
+			out = append(out, cloneRule(allowAllRule))
+		}
+	}
+	return out
+}
+
+func (e *engine) addRule(r Rule) (Rule, error) {
+	switch r.Source {
+	case "":
+		r.Source = SourceUser
+	case SourceUser, SourceApproval:
+	case SourceTemplate:
+		return Rule{}, fmt.Errorf("%w: use SetTemplateRules for template rules", ErrInvalid)
+	default:
+		return Rule{}, fmt.Errorf("%w: AddRule cannot add a rule with source %q", ErrInvalid, r.Source)
+	}
+	c, err := compileRule(r, "r-")
+	if err != nil {
+		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if c.CreatedAt.IsZero() {
+		c.CreatedAt = e.now().UTC()
+	}
+	var result Rule
+	err = e.change(true, func(st *state) (bool, error) {
+		for _, x := range st.file {
+			if x.ID == c.ID {
+				if x.canon == c.canon {
+					// The same rule is there already.
+					result = cloneRule(x.Rule)
+					return false, nil
+				}
+				return false, fmt.Errorf("%w: a rule with ID %q already exists", ErrConflict, c.ID)
+			}
+			if x.Kind == c.Kind && x.Sandbox == c.Sandbox && x.hostsKey == c.hostsKey && x.Action != c.Action {
+				return false, fmt.Errorf("%w: rule %s already %s %s access to the same hosts in the same scope; remove that rule first",
+					ErrConflict, x.ID, verb(x.Action), x.Kind)
+			}
+		}
+		st.file = append(st.file, c)
+		result = cloneRule(c.Rule)
+		return true, nil
+	})
+	if err != nil {
+		return Rule{}, err
+	}
+	return result, nil
+}
+
+func (e *engine) removeRule(id string) error {
+	return e.change(true, func(st *state) (bool, error) {
+		for i, x := range st.file {
+			if x.ID == id {
+				st.file = slices.Delete(st.file, i, i+1)
+				return true, nil
+			}
+		}
+		for name, list := range st.template {
+			for _, x := range list {
+				if x.ID == id {
+					// The sandbox manager sets the template rules again
+					// at each daemon start, so a removal would not last.
+					return false, fmt.Errorf("%w: rule %s comes from the agent or the template of sandbox %s, and it comes back at the next daemon start; add a deny rule to block its hosts",
+						ErrInvalid, id, name)
+				}
+			}
+		}
+		if id == RulePresetAllowAll || strings.HasPrefix(id, string(PresetBalanced)+":") {
+			return false, fmt.Errorf("%w: rule %s is part of a preset; add a deny rule or change the preset", ErrInvalid, id)
+		}
+		return false, fmt.Errorf("%w: %q", ErrRuleNotFound, id)
+	})
+}
+
+func (e *engine) removeScope(sandbox string) error {
+	return e.change(true, func(st *state) (bool, error) {
+		n := len(st.file)
+		st.file = slices.DeleteFunc(st.file, func(x *cRule) bool { return x.Sandbox == sandbox })
+		return len(st.file) != n, nil
+	})
+}
+
+func (e *engine) forgetSandbox(sandbox string) error {
+	if sandbox == "" {
+		return fmt.Errorf("%w: ForgetSandbox needs a sandbox name", ErrInvalid)
+	}
+	return e.change(true, func(st *state) (bool, error) {
+		delete(st.template, sandbox)
+		n := len(st.file)
+		st.file = slices.DeleteFunc(st.file, func(x *cRule) bool { return x.Sandbox == sandbox })
+		return len(st.file) != n, nil
+	})
+}
+
+func (e *engine) setTemplateRules(sandbox string, rules []Rule) error {
+	if err := validateSandboxName(sandbox); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	compiled := make([]*cRule, 0, len(rules))
+	ids := map[string]string{}
+	for i, r := range rules {
+		if r.Sandbox != "" && r.Sandbox != sandbox {
+			return fmt.Errorf("%w: template rule %d is for sandbox %q, not %q", ErrInvalid, i+1, r.Sandbox, sandbox)
+		}
+		r.Sandbox = sandbox
+		r.Source = SourceTemplate
+		c, err := compileRule(r, "t-")
+		if err != nil {
+			return fmt.Errorf("%w: template rule %d: %v", ErrInvalid, i+1, err)
+		}
+		if canon, dup := ids[c.ID]; dup {
+			if canon == c.canon {
+				continue // The same rule twice.
+			}
+			return fmt.Errorf("%w: template rule %d has the ID %q of another template rule", ErrInvalid, i+1, c.ID)
+		}
+		ids[c.ID] = c.canon
+		if c.CreatedAt.IsZero() {
+			c.CreatedAt = e.now().UTC()
+		}
+		compiled = append(compiled, c)
+	}
+	return e.change(false, func(st *state) (bool, error) {
+		if len(compiled) == 0 {
+			delete(st.template, sandbox)
+		} else {
+			st.template[sandbox] = compiled
+		}
+		return false, nil
+	})
+}
+
+// verb returns the verb of an action, for messages.
+func verb(a Action) string {
+	if a == Deny {
+		return "denies"
+	}
+	return "allows"
+}

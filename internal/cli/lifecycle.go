@@ -1,0 +1,983 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
+
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
+)
+
+// createFlags are the flags of run and create.
+type createFlags struct {
+	name     string
+	mode     string
+	template string
+	backend  string
+	cpus     int
+	memory   string
+	disk     string
+	worktree string
+	mounts   []string
+	shadows  []string
+	env      []string
+	detach   bool
+	noStart  bool
+}
+
+// specFlags are the flags that only change a new sandbox.
+var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree"}
+
+func (f *createFlags) register(fs *pflag.FlagSet) {
+	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
+	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct or mountless (clone and review come later)")
+	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
+	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
+	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
+	fs.StringVar(&f.backend, "backend", "", "backend (default from the settings)")
+	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
+	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
+	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
+	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
+	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
+}
+
+// looksLikePath tells if a run argument is a path and not an agent name.
+func looksLikePath(s string) bool {
+	return s == "." || s == ".." || strings.ContainsRune(s, '/') || strings.ContainsRune(s, filepath.Separator) || strings.HasPrefix(s, "~")
+}
+
+// hostPath makes an absolute host path with no links.
+func (a *app) hostPath(p string) (string, error) {
+	p, err := a.absPath(p)
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return p, nil
+}
+
+// sameHostFolder tells if the host paths a and b are the same folder: the
+// same path, or two paths with the same real path. A workspace and a link
+// to it are the same workspace, as for the daemon.
+func sameHostFolder(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	if a == b {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
+// hostPathKeepLink is hostPath, but it does not resolve a link at the last
+// element of p. A copy to a sandbox copies such a link as a link.
+func (a *app) hostPathKeepLink(p string) (string, error) {
+	p, err := a.absPath(p)
+	if err != nil || p == string(filepath.Separator) {
+		return p, err
+	}
+	dir := filepath.Dir(p)
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	return filepath.Join(dir, filepath.Base(p)), nil
+}
+
+// absPath makes p an absolute and clean host path. It expands "~" and it
+// does not resolve links.
+func (a *app) absPath(p string) (string, error) {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		home := a.d.Getenv("HOME")
+		if home == "" {
+			h, err := os.UserHomeDir()
+			if err != nil {
+				return "", err
+			}
+			home = h
+		}
+		p = filepath.Join(home, strings.TrimPrefix(p, "~"))
+	}
+	if !filepath.IsAbs(p) {
+		wd, err := a.d.Getwd()
+		if err != nil {
+			return "", err
+		}
+		p = filepath.Join(wd, p)
+	}
+	return filepath.Clean(p), nil
+}
+
+func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
+	parts := strings.Split(s, ":")
+	ro := false
+	if n := len(parts); n >= 2 && (parts[n-1] == "ro" || parts[n-1] == "rw") {
+		ro = parts[n-1] == "ro"
+		parts = parts[:n-1]
+	}
+	if len(parts) == 0 || len(parts) > 2 || parts[0] == "" {
+		return api.Mount{}, usagef(cmd, "bad --mount %q: use SRC:DST[:ro]", s)
+	}
+	// The daemon resolves the links of the source. With no DST, the
+	// sandbox sees the folder at the path as given.
+	src, err := a.absPath(parts[0])
+	if err != nil {
+		return api.Mount{}, err
+	}
+	dst := src
+	if len(parts) == 2 {
+		dst = parts[1]
+		if !strings.HasPrefix(dst, "/") {
+			return api.Mount{}, usagef(cmd, "bad --mount %q: the destination must be an absolute path", s)
+		}
+	}
+	m := api.Mount{Source: src, Destination: dst}
+	if ro {
+		m.ReadOnly = ptr(true)
+	}
+	return m, nil
+}
+
+// buildCreate maps the flags and arguments of run and create to the API
+// request.
+func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
+	req := api.SandboxCreate{Agent: agent}
+	switch f.mode {
+	case "":
+	case "direct", "mountless":
+		m := api.WorkspaceMode(f.mode)
+		req.Mode = &m
+	case "clone":
+		return req, phase("Clone mode", 2)
+	case "review":
+		return req, phase("Review mode", 3)
+	default:
+		return req, usagef(cmd, "unknown --mode %q: use direct or mountless", f.mode)
+	}
+	if f.mode == "mountless" {
+		if len(paths) > 0 {
+			return req, usagef(cmd, "a mountless sandbox takes no PATH")
+		}
+		if f.worktree != "" {
+			return req, usagef(cmd, "--worktree needs a workspace; it does not work with --mode mountless")
+		}
+	} else {
+		ws := "."
+		if len(paths) > 0 {
+			ws = paths[0]
+		}
+		// The path as given, with its links: the daemon mounts the real
+		// folder at this path, so that the sandbox sees the same path.
+		p, err := a.absPath(ws)
+		if err != nil {
+			return req, err
+		}
+		fi, err := os.Stat(p)
+		if err != nil {
+			return req, &cmdError{msg: fmt.Sprintf("workspace %s: %v", p, errors.Unwrap(err))}
+		}
+		if !fi.IsDir() {
+			return req, &cmdError{msg: fmt.Sprintf("workspace %s is not a folder", p)}
+		}
+		req.Workspace = &p
+		var mounts []api.Mount
+		for _, extra := range paths[min(1, len(paths)):] {
+			ep, err := a.absPath(extra)
+			if err != nil {
+				return req, err
+			}
+			mounts = append(mounts, api.Mount{Source: ep, Destination: ep})
+		}
+		req.Mounts = &mounts
+	}
+	for _, m := range f.mounts {
+		mm, err := a.parseMount(cmd, m)
+		if err != nil {
+			return req, err
+		}
+		if req.Mounts == nil {
+			req.Mounts = &[]api.Mount{}
+		}
+		*req.Mounts = append(*req.Mounts, mm)
+	}
+	if req.Mounts != nil && len(*req.Mounts) == 0 {
+		req.Mounts = nil
+	}
+	if f.name != "" {
+		req.Name = &f.name
+	}
+	if f.template != "" {
+		req.Template = &f.template
+	}
+	if f.backend != "" {
+		req.Backend = &f.backend
+	}
+	if f.worktree != "" {
+		req.Worktree = &f.worktree
+	}
+	if len(f.shadows) > 0 {
+		sh := append([]string(nil), f.shadows...)
+		req.Shadows = &sh
+	}
+	if len(f.env) > 0 {
+		env := map[string]string{}
+		for _, kv := range f.env {
+			k, v, ok := strings.Cut(kv, "=")
+			if !ok || k == "" {
+				return req, usagef(cmd, "bad --env %q: use K=V", kv)
+			}
+			env[k] = v
+		}
+		req.Env = &env
+	}
+	if len(agentArgs) > 0 {
+		aa := append([]string(nil), agentArgs...)
+		req.AgentArgs = &aa
+	}
+	var res api.Resources
+	set := false
+	if f.cpus < 0 {
+		return req, usagef(cmd, "--cpus must not be negative")
+	}
+	if f.cpus > 0 {
+		res.Cpus, set = &f.cpus, true
+	}
+	for _, sz := range []struct {
+		flag, val string
+		dst       **int64
+	}{{"memory", f.memory, &res.MemoryBytes}, {"disk", f.disk, &res.DiskBytes}} {
+		if sz.val == "" {
+			continue
+		}
+		n, err := config.ParseByteSize(sz.val)
+		if err != nil || n <= 0 {
+			return req, usagef(cmd, "bad --%s %q: use a size such as 4GiB", sz.flag, sz.val)
+		}
+		*sz.dst, set = &n, true
+	}
+	if set {
+		req.Resources = &res
+	}
+	if f.noStart {
+		req.Start = ptr(false)
+	} else {
+		req.Start = ptr(true)
+	}
+	return req, nil
+}
+
+// splitDash splits the arguments at "--".
+func splitDash(cmd *cobra.Command, args []string) (pre, post []string) {
+	if n := cmd.ArgsLenAtDash(); n >= 0 {
+		return args[:n], args[n:]
+	}
+	return args, nil
+}
+
+// findSandbox finds the sandbox that run uses: the sandbox with --name, or
+// the sandbox for the workspace and the agent.
+func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	if req.Name != nil {
+		sb, err := c.GetSandbox(ctx, *req.Name)
+		if client.IsNotFound(err) {
+			return nil, nil
+		}
+		if err == nil && req.Agent != "" && sb.Agent != req.Agent {
+			return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists for the agent %s, not %s", sb.Name, sb.Agent, req.Agent), hint: "Use another --name."}
+		}
+		return sb, err
+	}
+	if req.Worktree != nil {
+		// The daemon makes the worktree path. It finds the sandbox itself.
+		return nil, nil
+	}
+	params := &api.ListSandboxesParams{Workspace: req.Workspace}
+	if req.Agent != "" {
+		params.Agent = &req.Agent
+	}
+	list, err := c.ListSandboxes(ctx, params)
+	if err != nil {
+		return nil, err
+	}
+	var found []api.Sandbox
+	for _, sb := range list {
+		if req.Agent != "" && sb.Agent != req.Agent {
+			continue
+		}
+		if req.Workspace == nil {
+			if str(sb.Workspace) != "" || sb.Mode != api.Mountless {
+				continue
+			}
+		} else if !sameHostFolder(str(sb.Workspace), *req.Workspace) {
+			continue
+		}
+		found = append(found, sb)
+	}
+	switch len(found) {
+	case 0:
+		return nil, nil
+	case 1:
+		return &found[0], nil
+	}
+	var names []string
+	for _, sb := range found {
+		names = append(names, sb.Name)
+	}
+	return nil, &cmdError{
+		msg:  "more than one sandbox matches: " + strings.Join(names, ", "),
+		hint: "Name the agent (sandpit run claude) or use: sandpit attach NAME",
+	}
+}
+
+// createSandbox makes a sandbox, waits for it and shows its warnings.
+func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	what := "Creating the sandbox"
+	if req.Name != nil {
+		what = "Creating sandbox " + *req.Name
+	}
+	a.infof("%s for the agent %s...", what, req.Agent)
+	op, err := c.CreateSandbox(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	op, err = a.waitOp(ctx, c, op.Id, "create")
+	if err != nil {
+		return nil, err
+	}
+	sb := op.Sandbox
+	if sb == nil {
+		if op.Target == nil {
+			return nil, &sandpitError{msg: "the daemon did not return the new sandbox"}
+		}
+		if sb, err = c.GetSandbox(ctx, *op.Target); err != nil {
+			return nil, err
+		}
+	}
+	a.showWarnings(sb)
+	return sb, nil
+}
+
+func (a *app) showWarnings(sb *api.Sandbox) {
+	for _, w := range strs(sb.Warnings) {
+		a.warnf("%s", oneLine(w))
+	}
+	if l := strs(sb.Limited); len(l) > 0 {
+		a.warnf("these features work only partly on the %s backend: %s", clean(sb.Backend), oneLine(strings.Join(l, ", ")))
+	}
+}
+
+// ensureRunning starts a sandbox that does not run.
+func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
+	var err error
+	if sb.State == api.SandboxStateCreating || sb.State == api.SandboxStateStarting || sb.State == api.SandboxStateStopping {
+		if sb, err = a.pollSandbox(ctx, c, sb.Name); err != nil {
+			return nil, err
+		}
+	}
+	switch sb.State {
+	case api.SandboxStateRunning:
+		return sb, nil
+	case api.SandboxStateStopped, api.SandboxStateError:
+		a.infof("Starting sandbox %s...", clean(sb.Name))
+		op, err := c.StartSandbox(ctx, sb.Name)
+		if err != nil {
+			return nil, err
+		}
+		if op, err = a.waitOp(ctx, c, op.Id, "start"); err != nil {
+			return nil, err
+		}
+		if op.Sandbox != nil {
+			sb = op.Sandbox
+		} else if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
+			return nil, err
+		}
+	}
+	if sb.State != api.SandboxStateRunning {
+		msg := fmt.Sprintf("sandbox %s is %s", sb.Name, sb.State)
+		if e := str(sb.Error); e != "" {
+			msg += ": " + e
+		}
+		return nil, &sandpitError{msg: msg, hint: "sandpit inspect " + sb.Name}
+	}
+	return sb, nil
+}
+
+// startAgent starts the agent of a running sandbox when it does not run,
+// for example after the agent exited, and does not attach. The guest
+// starts the agent session at the exec call. It returns the sandbox again.
+func (a *app) startAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
+	if s := sb.AgentSession; s != nil && s.Running {
+		return sb, nil
+	}
+	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
+	if cols, rows, err := a.term.Size(); err == nil {
+		req.Cols, req.Rows = &cols, &rows
+	}
+	if _, err := c.CreateExec(ctx, sb.Name, req); err != nil {
+		return nil, err
+	}
+	if nsb, err := c.GetSandbox(ctx, sb.Name); err == nil {
+		sb = nsb
+	}
+	return sb, nil
+}
+
+// attachAgent attaches to the agent session of a running sandbox.
+func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
+	req := api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}
+	if cols, rows, err := a.term.Size(); err == nil {
+		req.Cols, req.Rows = &cols, &rows
+	}
+	x, err := c.CreateExec(ctx, sb.Name, req)
+	if err != nil {
+		return err
+	}
+	isTerm := a.term.StdinIsTerminal()
+	if isTerm {
+		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
+	}
+	return a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
+}
+
+func (a *app) printSandbox(sb *api.Sandbox, verb string) error {
+	switch {
+	case a.jsonOut():
+		return a.printJSON(sb)
+	case a.quiet:
+		_, err := fmt.Fprintln(a.out, clean(sb.Name))
+		return err
+	}
+	_, err := fmt.Fprintf(a.out, "Sandbox %s %s (%s).\n", clean(sb.Name), verb, sb.State)
+	return err
+}
+
+func (a *app) runCmd() *cobra.Command {
+	var f createFlags
+	cmd := &cobra.Command{
+		Use:   "run [AGENT] [PATH...] [-- AGENT_ARGS...]",
+		Short: "Start an agent in a sandbox and attach to it",
+		Long: `Run starts an agent in a sandbox for a folder and attaches the terminal to
+the agent session.
+
+A sandbox is keyed by its workspace path and its agent. If a sandbox exists
+for PATH (default: the current folder) and AGENT, run uses it and starts it
+if it is stopped. Else run creates it. With no AGENT, run uses the one
+sandbox of the folder. More PATHs are mounted at the same path.
+
+Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
+terminal closes. Run returns the exit code of the agent.`,
+		Example: `  sandpit run claude
+  sandpit run codex ~/src/api ~/src/shared
+  sandpit run claude --mode mountless --name scratch
+  sandpit run claude --worktree feature-x -- --model opus`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pre, agentArgs := splitDash(cmd, args)
+			agent, paths := "", pre
+			if len(pre) > 0 && !looksLikePath(pre[0]) {
+				agent, paths = pre[0], pre[1:]
+			}
+			req, err := a.buildCreate(cmd, &f, agent, paths, agentArgs)
+			if err != nil {
+				return err
+			}
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			sb, err := a.findSandbox(ctx, c, req)
+			if err != nil {
+				return err
+			}
+			if sb == nil {
+				if agent == "" {
+					where := "this folder"
+					if req.Workspace != nil {
+						where = *req.Workspace
+					}
+					return &cmdError{msg: "no sandbox exists for " + where, hint: "Name an agent, for example: sandpit run claude"}
+				}
+				if sb, err = a.createSandbox(ctx, c, req); err != nil {
+					return err
+				}
+			} else {
+				changed := len(agentArgs) > 0
+				for _, n := range specFlags {
+					changed = changed || flagChanged(cmd.Flags(), n)
+				}
+				if changed {
+					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
+				}
+			}
+			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
+				return err
+			}
+			if f.detach {
+				if sb, err = a.startAgent(ctx, c, sb); err != nil {
+					return err
+				}
+				return a.printSandbox(sb, "runs")
+			}
+			return a.attachAgent(ctx, c, sb)
+		},
+	}
+	f.register(cmd.Flags())
+	cmd.Flags().BoolVarP(&f.detach, "detach", "d", false, "start the sandbox and the agent, but do not attach")
+	return cmd
+}
+
+func (a *app) createCmd() *cobra.Command {
+	var f createFlags
+	cmd := &cobra.Command{
+		Use:   "create AGENT [PATH...] [-- AGENT_ARGS...]",
+		Short: "Create a sandbox and do not attach",
+		Long: `Create makes a sandbox for a folder (default: the current folder) and an
+agent, and starts it. If the sandbox exists, create returns it.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			pre, agentArgs := splitDash(cmd, args)
+			if len(pre) == 0 || looksLikePath(pre[0]) {
+				return usagef(cmd, "create needs an AGENT, for example: sandpit create claude")
+			}
+			req, err := a.buildCreate(cmd, &f, pre[0], pre[1:], agentArgs)
+			if err != nil {
+				return err
+			}
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			sb, err := a.createSandbox(cmd.Context(), c, req)
+			if err != nil {
+				return err
+			}
+			return a.printSandbox(sb, "is ready")
+		},
+	}
+	f.register(cmd.Flags())
+	cmd.Flags().BoolVar(&f.noStart, "no-start", false, "create the sandbox but do not start it")
+	return cmd
+}
+
+func (a *app) attachCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "attach NAME",
+		Short:             "Attach to the agent session of a sandbox",
+		Long:              "Attach connects the terminal to the agent session of a sandbox. It starts the sandbox if it is stopped. Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the terminal closes.",
+		Args:              exactArgs(1, "one sandbox NAME"),
+		ValidArgsFunction: a.completeSandboxes,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			ctx := cmd.Context()
+			sb, err := c.GetSandbox(ctx, args[0])
+			if err != nil {
+				return err
+			}
+			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
+				return err
+			}
+			return a.attachAgent(ctx, c, sb)
+		},
+	}
+}
+
+func (a *app) lsCmd() *cobra.Command {
+	var all bool
+	cmd := &cobra.Command{
+		Use:     "ls",
+		Aliases: []string{"list"},
+		Short:   "List sandboxes",
+		Long:    "List shows the sandboxes that are not stopped. Use -a to show all sandboxes.",
+		Args:    noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			list, err := c.ListSandboxes(cmd.Context(), nil)
+			if err != nil {
+				return err
+			}
+			out := []api.Sandbox{}
+			for _, sb := range list {
+				if all || sb.State != api.SandboxStateStopped {
+					out = append(out, sb)
+				}
+			}
+			sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+			switch {
+			case a.jsonOut():
+				return a.printJSON(out)
+			case a.quiet:
+				for _, sb := range out {
+					fmt.Fprintln(a.out, clean(sb.Name))
+				}
+				return nil
+			}
+			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED")
+			for _, sb := range out {
+				t.row(sb.Name, sb.Agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
+			}
+			return t.flush()
+		},
+	}
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones")
+	return cmd
+}
+
+func (a *app) inspectCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:               "inspect NAME...",
+		Short:             "Show the details of sandboxes",
+		Args:              minArgs(1, "one or more sandbox NAMEs"),
+		ValidArgsFunction: a.completeSandboxes,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			var list []api.Sandbox
+			err = a.each(args, func(name string) error {
+				sb, err := c.GetSandbox(cmd.Context(), name)
+				if err != nil {
+					return err
+				}
+				list = append(list, *sb)
+				return nil
+			})
+			if a.jsonOut() {
+				if list == nil {
+					list = []api.Sandbox{}
+				}
+				if perr := a.printJSON(list); perr != nil {
+					return perr
+				}
+				return err
+			}
+			for i, sb := range list {
+				if i > 0 {
+					fmt.Fprintln(a.out)
+				}
+				a.printSandboxDetails(&sb)
+			}
+			return err
+		},
+	}
+}
+
+func (a *app) printSandboxDetails(sb *api.Sandbox) {
+	t := newTable(a.out)
+	t.row("Name:", sb.Name)
+	t.row("ID:", sb.Id)
+	t.row("Agent:", sb.Agent)
+	t.row("State:", string(sb.State))
+	if e := str(sb.Error); e != "" {
+		t.row("Error:", oneLine(e))
+	}
+	t.row("Mode:", string(sb.Mode))
+	t.row("Workspace:", str(sb.Workspace))
+	t.row("Workdir:", str(sb.Workdir))
+	t.row("Backend:", sb.Backend)
+	tpl := sb.Template.Ref
+	if d := str(sb.Template.Digest); d != "" {
+		tpl += " (" + d + ")"
+	}
+	t.row("Template:", tpl)
+	res := []string{}
+	if sb.Resources.Cpus != nil {
+		res = append(res, fmt.Sprintf("%d CPUs", *sb.Resources.Cpus))
+	}
+	if sb.Resources.MemoryBytes != nil {
+		res = append(res, humanSize(*sb.Resources.MemoryBytes)+" memory")
+	}
+	if sb.Resources.DiskBytes != nil {
+		res = append(res, humanSize(*sb.Resources.DiskBytes)+" disk")
+	}
+	t.row("Resources:", strings.Join(res, ", "))
+	if sb.DiskUsageBytes != nil {
+		t.row("Disk usage:", humanSize(*sb.DiskUsageBytes))
+	}
+	for _, m := range sb.Mounts {
+		mode := "rw"
+		if m.ReadOnly != nil && *m.ReadOnly {
+			mode = "ro"
+		}
+		t.row("Mount:", fmt.Sprintf("%s -> %s (%s)", m.Source, m.Destination, mode))
+	}
+	for _, s := range strs(sb.Shadows) {
+		t.row("Shadow:", s)
+	}
+	t.row("Services:", strings.Join(strs(sb.Services), ", "))
+	t.row("Limited:", strings.Join(strs(sb.Limited), ", "))
+	for _, w := range strs(sb.Warnings) {
+		t.row("Warning:", oneLine(w))
+	}
+	t.row("Created:", sb.CreatedAt.Local().Format("2006-01-02 15:04:05"))
+	if sb.StartedAt != nil {
+		t.row("Started:", sb.StartedAt.Local().Format("2006-01-02 15:04:05"))
+	}
+	if s := sb.AgentSession; s != nil {
+		state := "stopped"
+		if s.Running {
+			state = "running"
+		} else if s.ExitCode != nil {
+			state = fmt.Sprintf("exited with code %d", *s.ExitCode)
+		}
+		t.row("Agent session:", state)
+	}
+	_ = t.flush()
+}
+
+// each runs fn for each name. With one name it returns the error. With more
+// names it prints each error, continues, and returns a reportedError.
+func (a *app) each(names []string, fn func(name string) error) error {
+	if len(names) == 1 {
+		return fn(names[0])
+	}
+	worst := 0
+	for _, n := range names {
+		if err := fn(n); err != nil {
+			code, msg, hint := classify(err)
+			fmt.Fprintf(a.errOut, "Error: %s: %s\n", clean(n), clean(msg))
+			if hint != "" {
+				fmt.Fprintf(a.errOut, "Hint: %s\n", clean(hint))
+			}
+			worst = max(worst, code)
+		}
+	}
+	if worst != 0 {
+		return &exitError{code: worst}
+	}
+	return nil
+}
+
+func (a *app) startCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "start NAME...",
+		Short: "Start stopped sandboxes and do not attach",
+		Long: `Start starts stopped sandboxes. The agent session starts too. Use
+sandpit attach NAME to connect to it.`,
+		Args:              minArgs(1, "one or more sandbox NAMEs"),
+		ValidArgsFunction: a.completeSandboxes,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			ops := []api.Operation{}
+			err = a.each(args, func(name string) error {
+				op, err := c.StartSandbox(cmd.Context(), name)
+				if err != nil {
+					return err
+				}
+				if op, err = a.waitOp(cmd.Context(), c, op.Id, "start "+name); err != nil {
+					return err
+				}
+				ops = append(ops, *op)
+				if !a.jsonOut() {
+					fmt.Fprintln(a.out, clean(name))
+				}
+				return nil
+			})
+			if a.jsonOut() {
+				if perr := a.printJSON(ops); perr != nil {
+					return perr
+				}
+			}
+			return err
+		},
+	}
+}
+
+func (a *app) stopCmd() *cobra.Command {
+	var timeout int
+	cmd := &cobra.Command{
+		Use:               "stop NAME...",
+		Short:             "Stop sandboxes (the disk stays)",
+		Args:              minArgs(1, "one or more sandbox NAMEs"),
+		ValidArgsFunction: a.completeSandboxes,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			var t *int
+			if flagChanged(cmd.Flags(), "timeout") {
+				if timeout < 0 {
+					return usagef(cmd, "--timeout must not be negative")
+				}
+				t = &timeout
+			}
+			ops := []api.Operation{}
+			err = a.each(args, func(name string) error {
+				op, err := c.StopSandbox(cmd.Context(), name, t)
+				if err != nil {
+					return err
+				}
+				if op, err = a.waitOp(cmd.Context(), c, op.Id, "stop "+name); err != nil {
+					return err
+				}
+				ops = append(ops, *op)
+				if !a.jsonOut() {
+					fmt.Fprintln(a.out, clean(name))
+				}
+				return nil
+			})
+			if a.jsonOut() {
+				if perr := a.printJSON(ops); perr != nil {
+					return perr
+				}
+			}
+			return err
+		},
+	}
+	cmd.Flags().IntVarP(&timeout, "timeout", "t", 10, "seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400)")
+	return cmd
+}
+
+func (a *app) rmCmd() *cobra.Command {
+	var force bool
+	cmd := &cobra.Command{
+		Use:               "rm NAME...",
+		Aliases:           []string{"remove"},
+		Short:             "Remove sandboxes and their disks",
+		Args:              minArgs(1, "one or more sandbox NAMEs"),
+		ValidArgsFunction: a.completeSandboxes,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			ops := []api.Operation{}
+			err = a.each(args, func(name string) error {
+				op, err := a.removeSandbox(cmd.Context(), c, name, force)
+				if err != nil {
+					return err
+				}
+				ops = append(ops, *op)
+				if !a.jsonOut() {
+					fmt.Fprintln(a.out, clean(name))
+				}
+				return nil
+			})
+			if a.jsonOut() {
+				if perr := a.printJSON(ops); perr != nil {
+					return perr
+				}
+			}
+			return err
+		},
+	}
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first")
+	return cmd
+}
+
+func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, force bool) (*api.Operation, error) {
+	op, err := c.RemoveSandbox(ctx, name, force)
+	if err != nil {
+		var ae *client.Error
+		if !force && errors.As(err, &ae) && ae.Code == client.CodeConflict && ae.Hint == "" {
+			ae.Hint = "Stop it first, or run: sandpit rm -f " + name
+		}
+		return nil, err
+	}
+	return a.waitOp(ctx, c, op.Id, "remove "+name)
+}
+
+func (a *app) pruneCmd() *cobra.Command {
+	var force bool
+	cmd := &cobra.Command{
+		Use:   "prune",
+		Short: "Remove all stopped sandboxes",
+		Args:  noArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			list, err := c.ListSandboxes(cmd.Context(), nil)
+			if err != nil {
+				return err
+			}
+			var names []string
+			for _, sb := range list {
+				if sb.State == api.SandboxStateStopped {
+					names = append(names, sb.Name)
+				}
+			}
+			sort.Strings(names)
+			if len(names) == 0 {
+				if a.jsonOut() {
+					return a.printJSON([]api.Operation{})
+				}
+				a.infof("No stopped sandboxes.")
+				return nil
+			}
+			if !force {
+				noun := "sandboxes"
+				if len(names) == 1 {
+					noun = "sandbox"
+				}
+				q := fmt.Sprintf("Remove %d stopped %s and their disks (%s)?", len(names), noun, clean(strings.Join(names, ", ")))
+				if err := a.confirm(q, "sandpit prune -f"); err != nil {
+					return err
+				}
+			}
+			ops := []api.Operation{}
+			err = a.each(names, func(name string) error {
+				op, err := a.removeSandbox(cmd.Context(), c, name, false)
+				if err != nil {
+					return err
+				}
+				ops = append(ops, *op)
+				if !a.jsonOut() {
+					fmt.Fprintln(a.out, clean(name))
+				}
+				return nil
+			})
+			if a.jsonOut() {
+				if perr := a.printJSON(ops); perr != nil {
+					return perr
+				}
+			}
+			return err
+		},
+	}
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
+	return cmd
+}
+
+// completeSandboxes completes sandbox names.
+func (a *app) completeSandboxes(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+	c, err := a.client()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
+	defer cancel()
+	list, err := c.ListSandboxes(ctx, nil)
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	var names []string
+	for _, sb := range list {
+		names = append(names, sb.Name)
+	}
+	return names, cobra.ShellCompDirectiveNoFileComp
+}

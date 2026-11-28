@@ -1,0 +1,128 @@
+package vmmconf
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/userns"
+)
+
+func sample(dir string) *Config {
+	return &Config{
+		Version:    Version,
+		SandboxID:  "0123456789ab",
+		Hostname:   "claude-app",
+		RuntimeDir: filepath.Join(dir, "run/sb/0123456789ab"),
+		DataDir:    filepath.Join(dir, "data/sandboxes/0123456789ab"),
+		LowerDir:   filepath.Join(dir, "data/templates/rootfs/abc"),
+		InitPath:   "/usr/lib/sandpit/sandpit-init",
+		Runsc:      Runsc{Path: "/usr/local/bin/runsc", Platform: "systrap", ExtraFlags: []string{"--debug"}},
+		Plan:       userns.Plan{Rootless: true, HostUID: 1000, HostGID: 1000, SubUID: userns.Range{Start: 100000, Count: 65536}, SubGID: userns.Range{Start: 100000, Count: 65536}},
+		Mounts:     []backend.Mount{{Source: "/home/me/app", Destination: "/home/me/app"}, {Source: "/ref", Destination: "/ref", ReadOnly: true}},
+		Shadows:    []backend.Shadow{{GuestPath: "/home/me/app/node_modules", HostDir: filepath.Join(dir, "data/sandboxes/0123456789ab/shadow/0")}},
+		Docker:     true,
+		Resources:  backend.Resources{CPUs: 2, MemoryBytes: 4 << 30, DiskBytes: 64 << 30},
+		Env:        []string{"PATH=/usr/bin", "LANG=C.UTF-8"},
+		AgentUID:   1000,
+		AgentGID:   1000,
+	}
+}
+
+func TestRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	c := sample(dir)
+	c.NoCgroups = true
+	p := filepath.Join(dir, ConfigFile)
+	if err := c.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode %v", fi.Mode())
+	}
+	got, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, c) {
+		t.Fatalf("round trip:\n got %+v\nwant %+v", got, c)
+	}
+	if got.Path(SocketFile) != filepath.Join(c.RuntimeDir, "helper.sock") || got.DataPath(UpperDir) != filepath.Join(c.DataDir, "upper") {
+		t.Error("bad paths")
+	}
+}
+
+func TestValidate(t *testing.T) {
+	dir := t.TempDir()
+	tests := []struct {
+		name   string
+		change func(*Config)
+		want   string
+	}{
+		{"version", func(c *Config) { c.Version = 2 }, "version"},
+		{"id", func(c *Config) { c.SandboxID = "../../etc" }, "sandbox ID"},
+		{"upper-case id", func(c *Config) { c.SandboxID = "0123456789AB" }, "sandbox ID"},
+		{"hostname", func(c *Config) { c.Hostname = "" }, "host name"},
+		{"relative runtime", func(c *Config) { c.RuntimeDir = "run" }, "runtime_dir"},
+		{"unclean lower", func(c *Config) { c.LowerDir = "/a/../b" }, "lower_dir"},
+		{"comma", func(c *Config) { c.LowerDir = "/a,b" }, "comma"},
+		{"colon in data", func(c *Config) { c.DataDir = "/a:b" }, "comma"},
+		{"platform", func(c *Config) { c.Runsc.Platform = "" }, "platform"},
+		{"mount source", func(c *Config) { c.Mounts[0].Source = "rel" }, "mounts[0].source"},
+		{"mount root", func(c *Config) { c.Mounts[0].Destination = "/" }, "cannot be /"},
+		{"shadow outside", func(c *Config) { c.Shadows[0].HostDir = "/etc" }, "inside"},
+		{"mtu", func(c *Config) { c.MTU = 100 }, "MTU"},
+		{"agent", func(c *Config) { c.AgentUID = -1 }, "agent"},
+	}
+	for _, tt := range tests {
+		c := sample(dir)
+		tt.change(c)
+		err := c.Validate()
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+	if err := sample(dir).Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadBad(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "x.json")
+	if err := os.WriteFile(p, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(p); err == nil {
+		t.Fatal("bad JSON accepted")
+	}
+	if _, err := Load(filepath.Join(dir, "missing")); err == nil {
+		t.Fatal("missing file accepted")
+	}
+}
+
+func TestValidID(t *testing.T) {
+	for id, want := range map[string]bool{"0123456789ab": true, "0123456789a": false, "0123456789abc": false, "g123456789ab": false, "": false} {
+		if ValidID(id) != want {
+			t.Errorf("ValidID(%q) != %v", id, want)
+		}
+	}
+}
+
+func TestProbeResultOK(t *testing.T) {
+	if !(ProbeResult{Caps: true}).OK() {
+		t.Error("a good result is not OK")
+	}
+	for _, r := range []ProbeResult{{}, {Caps: true, TAP: "x"}, {Caps: true, Overlay: "x"}, {Caps: true, Mounts: "x"}, {Caps: true, Jail: "x"}} {
+		if r.OK() {
+			t.Errorf("%+v is OK", r)
+		}
+	}
+}

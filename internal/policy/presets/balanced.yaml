@@ -1,0 +1,244 @@
+# The "balanced" preset of the Sandpit network policy.
+#
+# This file is embedded in sandpitd. Each rule gets the ID "balanced:<id>".
+# Change the version when you change the rules. "sandpit policy ls" and the
+# API show the version.
+#
+# Rules:
+#   - Each host has a port. Port 443 (HTTPS) is the default. Port 80 (HTTP) is
+#     only for OS package mirrors, because apt and apk use signed indexes over
+#     plain HTTP.
+#   - The preset never opens SSH. For Git over SSH, add a rule such as
+#     "sandpit policy allow network github.com:22".
+#   - The preset does not open hosts that accept uploads of arbitrary data,
+#     such as generic object storage, paste sites or file sharing services.
+#   - Account-specific endpoints (for example AWS Bedrock in your region or
+#     Azure OpenAI resources) are not in the preset. Add a rule for them.
+version: "1"
+rules:
+  # ---------------------------------------------------------------------------
+  # Model provider APIs.
+  # ---------------------------------------------------------------------------
+  - id: anthropic
+    allow: network
+    hosts: ["api.anthropic.com:443"]
+  - id: openai
+    allow: network
+    hosts: ["api.openai.com:443"]
+  - id: google-ai
+    allow: network
+    hosts:
+      - "generativelanguage.googleapis.com:443"
+      - "cloudcode-pa.googleapis.com:443"
+      - "oauth2.googleapis.com:443"
+      # Vertex AI: the global endpoint and the most used regions. Add a rule
+      # for other regions.
+      - "aiplatform.googleapis.com:443"
+      - "us-central1-aiplatform.googleapis.com:443"
+      - "us-east1-aiplatform.googleapis.com:443"
+      - "us-east4-aiplatform.googleapis.com:443"
+      - "us-east5-aiplatform.googleapis.com:443"
+      - "us-west1-aiplatform.googleapis.com:443"
+      - "europe-west1-aiplatform.googleapis.com:443"
+      - "europe-west4-aiplatform.googleapis.com:443"
+      - "asia-northeast1-aiplatform.googleapis.com:443"
+      - "asia-southeast1-aiplatform.googleapis.com:443"
+  - id: mistral
+    allow: network
+    hosts: ["api.mistral.ai:443", "codestral.mistral.ai:443"]
+  - id: groq
+    allow: network
+    hosts: ["api.groq.com:443"]
+  - id: xai
+    allow: network
+    hosts: ["api.x.ai:443"]
+  - id: openrouter
+    allow: network
+    hosts: ["openrouter.ai:443"]
+  - id: deepseek
+    allow: network
+    hosts: ["api.deepseek.com:443"]
+  - id: cohere
+    allow: network
+    hosts: ["api.cohere.com:443", "api.cohere.ai:443"]
+  - id: together
+    allow: network
+    hosts: ["api.together.xyz:443", "api.together.ai:443"]
+  - id: fireworks
+    allow: network
+    hosts: ["api.fireworks.ai:443"]
+  - id: perplexity
+    allow: network
+    hosts: ["api.perplexity.ai:443"]
+  - id: cerebras
+    allow: network
+    hosts: ["api.cerebras.ai:443"]
+
+  # ---------------------------------------------------------------------------
+  # Package registries.
+  # ---------------------------------------------------------------------------
+  - id: npm
+    allow: network
+    # nodejs.org gives the Node.js headers that node-gyp needs to build
+    # native modules.
+    hosts: ["registry.npmjs.org:443", "nodejs.org:443"]
+  - id: yarn
+    allow: network
+    hosts: ["registry.yarnpkg.com:443", "repo.yarnpkg.com:443"]
+  - id: jsr
+    allow: network
+    hosts: ["jsr.io:443", "npm.jsr.io:443"]
+  - id: pypi
+    allow: network
+    hosts: ["pypi.org:443", "files.pythonhosted.org:443"]
+  - id: conda
+    allow: network
+    hosts: ["conda.anaconda.org:443", "repo.anaconda.com:443"]
+  - id: go
+    allow: network
+    hosts: ["proxy.golang.org:443", "sum.golang.org:443"]
+  - id: crates
+    allow: network
+    # static.rust-lang.org gives the Rust toolchains for rustup.
+    hosts:
+      - "crates.io:443"
+      - "index.crates.io:443"
+      - "static.crates.io:443"
+      - "static.rust-lang.org:443"
+  - id: rubygems
+    allow: network
+    hosts: ["rubygems.org:443", "index.rubygems.org:443"]
+  - id: maven
+    allow: network
+    hosts:
+      - "repo.maven.apache.org:443"
+      - "repo1.maven.org:443"
+      - "maven.google.com:443"
+      - "dl.google.com:443"
+  - id: gradle
+    allow: network
+    # services.gradle.org sends the Gradle wrapper to GitHub release assets.
+    hosts:
+      - "plugins.gradle.org:443"
+      - "plugins-artifacts.gradle.org:443"
+      - "services.gradle.org:443"
+      - "downloads.gradle.org:443"
+  - id: nuget
+    allow: network
+    hosts: ["api.nuget.org:443"]
+  - id: packagist
+    allow: network
+    hosts: ["repo.packagist.org:443", "packagist.org:443"]
+  - id: hex
+    allow: network
+    hosts: ["hex.pm:443", "repo.hex.pm:443", "builds.hex.pm:443"]
+  - id: hackage
+    allow: network
+    hosts: ["hackage.haskell.org:443"]
+  # CocoaPods is not in the preset: it builds only for Apple platforms, and
+  # all Sandpit guests are Linux.
+
+  # ---------------------------------------------------------------------------
+  # Code hosts.
+  # ---------------------------------------------------------------------------
+  - id: github
+    allow: network
+    # Only HTTPS. Git over SSH (github.com:22) needs an explicit rule.
+    hosts:
+      - "github.com:443"
+      - "api.github.com:443"
+      - "codeload.github.com:443"
+      - "objects.githubusercontent.com:443"
+      - "raw.githubusercontent.com:443"
+      - "release-assets.githubusercontent.com:443"
+      - "github-releases.githubusercontent.com:443"
+  - id: gitlab
+    allow: network
+    hosts: ["gitlab.com:443"]
+  - id: bitbucket
+    allow: network
+    hosts: ["bitbucket.org:443", "api.bitbucket.org:443"]
+  - id: codeberg
+    allow: network
+    hosts: ["codeberg.org:443"]
+
+  # ---------------------------------------------------------------------------
+  # Container registries.
+  # ---------------------------------------------------------------------------
+  - id: docker-hub
+    allow: network
+    # The registry sends image layers to a CDN. The CDN host can change.
+    hosts:
+      - "registry-1.docker.io:443"
+      - "index.docker.io:443"
+      - "auth.docker.io:443"
+      - "production.cloudflare.docker.com:443"
+      - "production.cloudfront.docker.com:443"
+      - "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443"
+  - id: ghcr
+    allow: network
+    hosts: ["ghcr.io:443", "pkg-containers.githubusercontent.com:443"]
+  - id: gitlab-registry
+    allow: network
+    hosts: ["registry.gitlab.com:443", "cdn.registry.gitlab-static.net:443"]
+  - id: quay
+    allow: network
+    # Quay sends image layers to cdn01.quay.io, cdn02.quay.io and others.
+    hosts: ["quay.io:443", "*.quay.io:443"]
+  - id: google-registries
+    allow: network
+    # registry.k8s.io sends requests to regional Artifact Registry hosts.
+    hosts:
+      - "gcr.io:443"
+      - "us.gcr.io:443"
+      - "eu.gcr.io:443"
+      - "asia.gcr.io:443"
+      - "mirror.gcr.io:443"
+      - "registry.k8s.io:443"
+      - "us-docker.pkg.dev:443"
+      - "europe-docker.pkg.dev:443"
+      - "asia-docker.pkg.dev:443"
+      - "us-east5-docker.pkg.dev:443"
+      - "us-central1-docker.pkg.dev:443"
+      - "us-west1-docker.pkg.dev:443"
+      - "europe-west1-docker.pkg.dev:443"
+      - "europe-west4-docker.pkg.dev:443"
+      - "asia-northeast1-docker.pkg.dev:443"
+  - id: microsoft-registry
+    allow: network
+    hosts: ["mcr.microsoft.com:443", "*.data.mcr.microsoft.com:443"]
+  - id: aws-public-registry
+    allow: network
+    hosts: ["public.ecr.aws:443"]
+
+  # ---------------------------------------------------------------------------
+  # OS package mirrors. Ports 80 and 443.
+  # ---------------------------------------------------------------------------
+  - id: debian
+    allow: network
+    hosts:
+      - "deb.debian.org:80"
+      - "deb.debian.org:443"
+      - "security.debian.org:80"
+      - "security.debian.org:443"
+      - "archive.debian.org:80"
+      - "archive.debian.org:443"
+  - id: ubuntu
+    allow: network
+    # Cloud images use country mirrors such as us.archive.ubuntu.com.
+    hosts:
+      - "archive.ubuntu.com:80"
+      - "archive.ubuntu.com:443"
+      - "*.archive.ubuntu.com:80"
+      - "*.archive.ubuntu.com:443"
+      - "security.ubuntu.com:80"
+      - "security.ubuntu.com:443"
+      - "ports.ubuntu.com:80"
+      - "ports.ubuntu.com:443"
+  - id: alpine
+    allow: network
+    hosts: ["dl-cdn.alpinelinux.org:80", "dl-cdn.alpinelinux.org:443"]
+  - id: docker-packages
+    allow: network
+    # The apt and dnf repositories of Docker Engine.
+    hosts: ["download.docker.com:443"]

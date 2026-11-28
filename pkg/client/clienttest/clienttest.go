@@ -1,0 +1,1056 @@
+// Package clienttest has a fake sandpitd for tests of API clients.
+//
+// The fake serves the API of api/openapi.yaml on a Unix socket, with data
+// in memory. It records each request. It does not run sandboxes: a command
+// session runs the ExecFunc of the server.
+//
+// Use New in a test. Give Host to client.New or to the CLI.
+package clienttest
+
+import (
+	"archive/tar"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// Request is a request that the fake received.
+type Request struct {
+	Method string
+	Path   string
+	Query  string
+	Header http.Header
+	Body   []byte
+}
+
+// PutFiles is the record of one PUT /v1/sandboxes/{id}/files.
+type PutFiles struct {
+	Sandbox string
+	Path    string
+	Tar     []byte
+}
+
+// Server is a fake sandpitd. Change its fields only under Lock and Unlock,
+// or before the first request.
+type Server struct {
+	// Socket is the path of the Unix socket.
+	Socket string
+
+	mu sync.Mutex
+	// Sandboxes by ID.
+	Sandboxes map[string]*api.Sandbox
+	// Operations by ID.
+	Operations map[string]*api.Operation
+	// OpPolls is the number of GET /v1/operations polls before an operation
+	// finishes. The default is 1.
+	OpPolls int
+	opSeen  map[string]int
+	opDone  map[string]func(*api.Operation)
+	// FailCreate, if set, makes create operations fail with this error.
+	FailCreate *api.Error
+	// Execs by ID.
+	Execs map[string]*Exec
+	// ExecFunc runs a command session. The default is DefaultExec.
+	ExecFunc func(x *ExecIO) int
+	// Files holds tar streams for GET /v1/sandboxes/{id}/files, by
+	// "<sandbox name>:<path>". The key "*:<path>" matches all sandboxes.
+	Files map[string][]byte
+	// Puts records PUT /v1/sandboxes/{id}/files.
+	Puts []PutFiles
+	// Policy settings.
+	Policy api.Policy
+	// Rules are the policy rules.
+	Rules []api.PolicyRule
+	// CheckResult, if set, is the answer of POST /v1/policy/check.
+	CheckResult *api.PolicyCheckResult
+	// LogRecords are the network decision records.
+	LogRecords []api.NetworkRecord
+	// SecretValues hold the secret values by "<scope>/<name>". The fake
+	// never returns them in an answer.
+	SecretValues map[string]string
+	// Secrets hold the secret entries by "<scope>/<name>".
+	Secrets map[string]api.Secret
+	// Services are the built-in services.
+	Services []api.Service
+	// Approvals are the approvals that wait.
+	Approvals []api.Approval
+	// Answers records the answers of approvals by ID.
+	Answers map[string]api.ApprovalAnswer
+	// Templates on the host.
+	Templates []api.Template
+	// Pulls records the references of template pulls.
+	Pulls []string
+	// Info is the answer of GET /v1/system/info.
+	Info api.SystemInfo
+	// Requests records all requests.
+	Requests []Request
+
+	// DropEventsAfter closes an event stream after this number of events,
+	// once for each value. Zero turns it off.
+	DropEventsAfter int
+	// LastEventIDs records the Last-Event-ID header of each event request.
+	LastEventIDs []string
+	events       []api.Event
+	seq          int64
+	eventSubs    map[chan struct{}]struct{}
+	idSeq        int
+
+	srv *http.Server
+	ln  net.Listener
+	dir string
+}
+
+// New starts a fake daemon on a Unix socket in a new temporary folder. It
+// stops the daemon at the end of the test.
+func New(t testing.TB) *Server {
+	t.Helper()
+	s, err := Start()
+	if err != nil {
+		t.Fatalf("start fake daemon: %v", err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+// Start starts a fake daemon. Call Close at the end.
+func Start() (*Server, error) {
+	// The path of a Unix socket must be short, so use a short folder in the
+	// temporary folder, not t.TempDir.
+	dir, err := os.MkdirTemp("", "sp")
+	if err != nil {
+		return nil, err
+	}
+	s, err := StartAt(filepath.Join(dir, "d.sock"))
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	s.dir = dir
+	return s, nil
+}
+
+// StartAt starts a fake daemon on a socket path. The path must be shorter
+// than 108 bytes. Close removes the socket.
+func StartAt(socket string) (*Server, error) {
+	s := &Server{
+		Socket:       socket,
+		Sandboxes:    map[string]*api.Sandbox{},
+		Operations:   map[string]*api.Operation{},
+		OpPolls:      1,
+		opSeen:       map[string]int{},
+		opDone:       map[string]func(*api.Operation){},
+		Execs:        map[string]*Exec{},
+		Files:        map[string][]byte{},
+		SecretValues: map[string]string{},
+		Secrets:      map[string]api.Secret{},
+		Answers:      map[string]api.ApprovalAnswer{},
+		eventSubs:    map[chan struct{}]struct{}{},
+		Policy: api.Policy{
+			Default:       api.Balanced,
+			PresetVersion: "2026.11",
+			Approvals:     api.ApprovalSettings{Enabled: false, TimeoutSeconds: 30},
+		},
+		Services: []api.Service{
+			{Name: "anthropic", Env: []string{"ANTHROPIC_API_KEY"}, Hosts: []string{"api.anthropic.com"}, Injection: ptr("anthropic"), Phase: 1},
+			{Name: "openai", Env: []string{"OPENAI_API_KEY"}, Hosts: []string{"api.openai.com"}, Injection: ptr("bearer"), Phase: 1},
+			{Name: "github", Env: []string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: []string{"api.github.com", "github.com"}, Injection: ptr("bearer"), Phase: 1},
+		},
+		Info: api.SystemInfo{
+			Version:        "0.1.0-fake",
+			Os:             "linux",
+			Arch:           "amd64",
+			Backends:       []api.BackendInfo{{Name: "gvisor", Available: true}},
+			DefaultBackend: "gvisor",
+			Paths:          map[string]string{"socket": "/run/sandpit/sandpitd.sock"},
+			Preset:         api.Balanced,
+			Approvals:      api.ApprovalSettings{TimeoutSeconds: 30},
+			SecretStore:    "file",
+		},
+	}
+	ln, err := net.Listen("unix", s.Socket)
+	if err != nil {
+		return nil, err
+	}
+	s.ln = ln
+	h := api.HandlerWithOptions(s, api.StdHTTPServerOptions{
+		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
+			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		},
+	})
+	s.srv = &http.Server{Handler: s.record(h), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = s.srv.Serve(ln) }()
+	return s, nil
+}
+
+// Host returns the host value for client.New: "unix://<socket>".
+func (s *Server) Host() string { return "unix://" + s.Socket }
+
+// Close stops the server and removes the socket folder.
+func (s *Server) Close() {
+	s.mu.Lock()
+	for ch := range s.eventSubs {
+		close(ch)
+		delete(s.eventSubs, ch)
+	}
+	s.mu.Unlock()
+	_ = s.srv.Close()
+	_ = os.Remove(s.Socket)
+	if s.dir != "" {
+		_ = os.RemoveAll(s.dir)
+	}
+}
+
+// Lock locks the server data.
+func (s *Server) Lock() { s.mu.Lock() }
+
+// Unlock unlocks the server data.
+func (s *Server) Unlock() { s.mu.Unlock() }
+
+// RequestsTo returns the recorded requests with this method and path.
+func (s *Server) RequestsTo(method, path string) []Request {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []Request
+	for _, r := range s.Requests {
+		if r.Method == method && r.Path == path {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (s *Server) record(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body []byte
+		if r.Body != nil && r.Header.Get("Content-Type") != "application/x-tar" {
+			body, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		s.mu.Lock()
+		s.Requests = append(s.Requests, Request{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body})
+		s.mu.Unlock()
+		next.ServeHTTP(w, r)
+	})
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, code, msg, hint string) {
+	e := api.Error{Code: code, Message: msg}
+	if hint != "" {
+		e.Hint = &hint
+	}
+	writeJSON(w, status, e)
+}
+
+func (s *Server) nextID(prefix string) string {
+	s.idSeq++
+	return fmt.Sprintf("%s%04d", prefix, s.idSeq)
+}
+
+// AddSandbox adds a sandbox with defaults for the fields that are empty.
+func (s *Server) AddSandbox(sb api.Sandbox) *api.Sandbox {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.addSandbox(sb)
+}
+
+func (s *Server) addSandbox(sb api.Sandbox) *api.Sandbox {
+	if sb.Id == "" {
+		sb.Id = fmt.Sprintf("%012x", len(s.Sandboxes)+0xabc000)
+	}
+	if sb.Mode == "" {
+		sb.Mode = api.Direct
+	}
+	if sb.Backend == "" {
+		sb.Backend = "gvisor"
+	}
+	if sb.State == "" {
+		sb.State = api.SandboxStateRunning
+	}
+	if sb.Template.Ref == "" {
+		sb.Template.Ref = "ghcr.io/sandpit/" + sb.Agent + ":1"
+	}
+	if sb.Mounts == nil {
+		sb.Mounts = []api.Mount{}
+	}
+	if sb.CreatedAt.IsZero() {
+		sb.CreatedAt = time.Now().UTC()
+	}
+	c := sb
+	s.Sandboxes[sb.Id] = &c
+	return &c
+}
+
+func (s *Server) find(key string) *api.Sandbox {
+	if sb, ok := s.Sandboxes[key]; ok {
+		return sb
+	}
+	for _, sb := range s.Sandboxes {
+		if sb.Name == key {
+			return sb
+		}
+	}
+	return nil
+}
+
+func notFound(w http.ResponseWriter, what, key string) {
+	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("%s %q not found", what, key), "")
+}
+
+// newOp makes an operation. done runs when the operation finishes.
+func (s *Server) newOp(kind api.OperationKind, target string, done func(*api.Operation)) *api.Operation {
+	op := &api.Operation{
+		Id:        s.nextID("op-"),
+		Kind:      kind,
+		Target:    &target,
+		State:     api.OperationStatePending,
+		CreatedAt: time.Now().UTC(),
+	}
+	s.Operations[op.Id] = op
+	s.opDone[op.Id] = done
+	return op
+}
+
+// Publish adds an event to the event stream.
+func (s *Server) Publish(typ, sandbox string, data map[string]any) api.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.publish(typ, sandbox, data)
+}
+
+func (s *Server) publish(typ, sandbox string, data map[string]any) api.Event {
+	s.seq++
+	ev := api.Event{Seq: s.seq, Time: time.Now().UTC(), Type: typ, Data: data}
+	if sandbox != "" {
+		ev.Sandbox = &sandbox
+	}
+	s.events = append(s.events, ev)
+	for ch := range s.eventSubs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+	return ev
+}
+
+// ---- Sandboxes ----
+
+// ListSandboxes implements api.ServerInterface.
+func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params api.ListSandboxesParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.Sandbox{}
+	for _, sb := range s.Sandboxes {
+		if params.Workspace != nil && (sb.Workspace == nil || !sameFolder(*sb.Workspace, *params.Workspace)) {
+			continue
+		}
+		if params.Agent != nil && sb.Agent != *params.Agent {
+			continue
+		}
+		out = append(out, *sb)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	writeJSON(w, http.StatusOK, out)
+}
+
+// sameFolder tells if two host paths are the same folder, as the daemon
+// does for the workspace filter: the same path, or the same real path.
+func sameFolder(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
+// CreateSandbox implements api.ServerInterface.
+func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
+	var req api.SandboxCreate
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "bad body: "+err.Error(), "")
+		return
+	}
+	if req.Agent == "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name := req.Agent + "-sandbox"
+	if req.Name != nil {
+		name = *req.Name
+	} else if req.Workspace != nil {
+		name = req.Agent + "-" + filepath.Base(*req.Workspace)
+	}
+	sb := api.Sandbox{
+		Name:      name,
+		Agent:     req.Agent,
+		Workspace: req.Workspace,
+		Mode:      api.Direct,
+		State:     api.SandboxStateCreating,
+		Shadows:   req.Shadows,
+		Warnings:  &[]string{},
+	}
+	if req.Mode != nil {
+		sb.Mode = *req.Mode
+	} else if req.Workspace == nil {
+		sb.Mode = api.Mountless
+	}
+	if req.Mounts != nil {
+		sb.Mounts = *req.Mounts
+	}
+	if req.Resources != nil {
+		sb.Resources = *req.Resources
+	}
+	if req.Template != nil {
+		sb.Template.Ref = *req.Template
+	}
+	if req.Backend != nil {
+		sb.Backend = *req.Backend
+	}
+	if req.Workspace != nil && strings.Contains(*req.Workspace, "warn") {
+		sb.Warnings = &[]string{"the workspace has a file with more than one hard link"}
+	}
+	created := s.addSandbox(sb)
+	start := req.Start == nil || *req.Start
+	fail := s.FailCreate
+	op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
+		if fail != nil {
+			op.State = api.OperationStateFailed
+			op.Error = fail
+			created.State = api.SandboxStateError
+			return
+		}
+		if start {
+			created.State = api.SandboxStateRunning
+		} else {
+			created.State = api.SandboxStateStopped
+		}
+		c := *created
+		op.Sandbox = &c
+	})
+	writeJSON(w, http.StatusAccepted, op)
+}
+
+// GetSandbox implements api.ServerInterface.
+func (s *Server) GetSandbox(w http.ResponseWriter, _ *http.Request, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.find(id)
+	if sb == nil {
+		notFound(w, "sandbox", id)
+		return
+	}
+	writeJSON(w, http.StatusOK, sb)
+}
+
+// DeleteSandbox implements api.ServerInterface.
+func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string, params api.DeleteSandboxParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.find(id)
+	if sb == nil {
+		notFound(w, "sandbox", id)
+		return
+	}
+	force := params.Force != nil && *params.Force
+	if sb.State == api.SandboxStateRunning && !force {
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("sandbox %s is running", sb.Name), "sandpit rm -f "+sb.Name)
+		return
+	}
+	sid := sb.Id
+	op := s.newOp(api.OperationKindSandboxRemove, sid, func(*api.Operation) { delete(s.Sandboxes, sid) })
+	writeJSON(w, http.StatusAccepted, op)
+}
+
+// StartSandbox implements api.ServerInterface.
+func (s *Server) StartSandbox(w http.ResponseWriter, _ *http.Request, id string, _ api.StartSandboxParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.find(id)
+	if sb == nil {
+		notFound(w, "sandbox", id)
+		return
+	}
+	op := s.newOp(api.OperationKindSandboxStart, sb.Id, func(op *api.Operation) {
+		sb.State = api.SandboxStateRunning
+		c := *sb
+		op.Sandbox = &c
+	})
+	writeJSON(w, http.StatusAccepted, op)
+}
+
+// StopSandbox implements api.ServerInterface.
+func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, _ api.StopSandboxParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.find(id)
+	if sb == nil {
+		notFound(w, "sandbox", id)
+		return
+	}
+	op := s.newOp(api.OperationKindSandboxStop, sb.Id, func(op *api.Operation) {
+		sb.State = api.SandboxStateStopped
+		c := *sb
+		op.Sandbox = &c
+	})
+	writeJSON(w, http.StatusAccepted, op)
+}
+
+// GetOperation implements api.ServerInterface. An operation finishes after
+// OpPolls polls.
+func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	op, ok := s.Operations[id]
+	if !ok {
+		notFound(w, "operation", id)
+		return
+	}
+	if op.State == api.OperationStatePending || op.State == api.OperationStateRunning {
+		s.opSeen[id]++
+		if s.opSeen[id] > s.OpPolls {
+			op.State = api.OperationStateSucceeded
+			if done := s.opDone[id]; done != nil {
+				done(op)
+			}
+			now := time.Now().UTC()
+			op.FinishedAt = &now
+		} else {
+			op.State = api.OperationStateRunning
+			op.Progress = ptr(fmt.Sprintf("step %d", s.opSeen[id]))
+		}
+	}
+	writeJSON(w, http.StatusOK, op)
+}
+
+// ---- Ports (phase 2) ----
+
+// ListPorts implements api.ServerInterface.
+func (s *Server) ListPorts(w http.ResponseWriter, _ *http.Request, _ string) {
+	writeJSON(w, http.StatusOK, []api.Port{})
+}
+
+// PublishPort implements api.ServerInterface.
+func (s *Server) PublishPort(w http.ResponseWriter, _ *http.Request, _ string) {
+	writeError(w, http.StatusNotImplemented, "not_implemented", "Port publishing comes in phase 2 of the Sandpit roadmap.", "")
+}
+
+// UnpublishPort implements api.ServerInterface.
+func (s *Server) UnpublishPort(w http.ResponseWriter, _ *http.Request, _ string, _ api.UnpublishPortParams) {
+	writeError(w, http.StatusNotImplemented, "not_implemented", "Port publishing comes in phase 2 of the Sandpit roadmap.", "")
+}
+
+// ---- Files ----
+
+// GetFiles implements api.ServerInterface. It sends Files["<name>:<path>"].
+func (s *Server) GetFiles(w http.ResponseWriter, _ *http.Request, id string, params api.GetFilesParams) {
+	s.mu.Lock()
+	sb := s.find(id)
+	var data []byte
+	ok := false
+	if sb != nil {
+		data, ok = s.Files[sb.Name+":"+params.Path]
+		if !ok {
+			data, ok = s.Files["*:"+params.Path]
+		}
+	}
+	s.mu.Unlock()
+	if sb == nil {
+		notFound(w, "sandbox", id)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "not_found", params.Path+": no such file or folder", "")
+		return
+	}
+	w.Header().Set("Content-Type", "application/x-tar")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(data)
+}
+
+// PutFiles implements api.ServerInterface. It records the stream in Puts.
+func (s *Server) PutFiles(w http.ResponseWriter, r *http.Request, id string, params api.PutFilesParams) {
+	data, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
+	if _, err := tar.NewReader(bytes.NewReader(data)).Next(); err != nil && err != io.EOF {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "bad tar stream: "+err.Error(), "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sb := s.find(id)
+	if sb == nil {
+		notFound(w, "sandbox", id)
+		return
+	}
+	s.Puts = append(s.Puts, PutFiles{Sandbox: sb.Name, Path: params.Path, Tar: data})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ---- Policy ----
+
+// GetPolicy implements api.ServerInterface.
+func (s *Server) GetPolicy(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writeJSON(w, http.StatusOK, s.Policy)
+}
+
+// UpdatePolicy implements api.ServerInterface.
+func (s *Server) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
+	var u api.PolicyUpdate
+	if err := json.NewDecoder(r.Body).Decode(&u); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if u.Default != nil {
+		if !u.Default.Valid() {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "unknown preset", "")
+			return
+		}
+		s.Policy.Default = *u.Default
+	}
+	if u.Approvals != nil {
+		s.Policy.Approvals = *u.Approvals
+	}
+	writeJSON(w, http.StatusOK, s.Policy)
+}
+
+// ListPolicyRules implements api.ServerInterface.
+func (s *Server) ListPolicyRules(w http.ResponseWriter, _ *http.Request, params api.ListPolicyRulesParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.PolicyRule{}
+	for _, r := range s.Rules {
+		if params.Sandbox != nil && r.Sandbox != nil && *r.Sandbox != *params.Sandbox {
+			continue
+		}
+		if r.Source == api.PolicyRuleSourcePreset && (params.IncludePreset == nil || !*params.IncludePreset) {
+			continue
+		}
+		out = append(out, r)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// CreatePolicyRule implements api.ServerInterface.
+func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.CreatePolicyRuleParams) {
+	var c api.PolicyRuleCreate
+	if err := json.NewDecoder(r.Body).Decode(&c); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
+	if len(c.Hosts) == 0 || !c.Decision.Valid() || !c.Kind.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "bad rule", "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rule := api.PolicyRule{
+		Id:       s.nextID("r-"),
+		Decision: c.Decision,
+		Kind:     c.Kind,
+		Hosts:    c.Hosts,
+		Methods:  c.Methods,
+		Paths:    c.Paths,
+		Sandbox:  c.Sandbox,
+		Source:   api.PolicyRuleSourceUser,
+	}
+	s.Rules = append(s.Rules, rule)
+	writeJSON(w, http.StatusCreated, rule)
+}
+
+// DeletePolicyRules implements api.ServerInterface.
+func (s *Server) DeletePolicyRules(w http.ResponseWriter, _ *http.Request, params api.DeletePolicyRulesParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var keep []api.PolicyRule
+	found := false
+	for _, r := range s.Rules {
+		drop := false
+		switch {
+		case params.Id != nil:
+			drop = r.Id == *params.Id
+		case params.Sandbox != nil:
+			drop = r.Sandbox != nil && *r.Sandbox == *params.Sandbox && r.Source != api.PolicyRuleSourcePreset
+		default:
+			drop = (r.Sandbox == nil || *r.Sandbox == "") && r.Source != api.PolicyRuleSourcePreset
+		}
+		if drop {
+			found = true
+			continue
+		}
+		keep = append(keep, r)
+	}
+	if params.Id != nil && !found {
+		notFound(w, "rule", *params.Id)
+		return
+	}
+	s.Rules = keep
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// CheckPolicy implements api.ServerInterface. It returns CheckResult, or an
+// allow when a rule names the host, else a deny.
+func (s *Server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
+	var req api.PolicyCheckRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.CheckResult != nil {
+		writeJSON(w, http.StatusOK, s.CheckResult)
+		return
+	}
+	host := ""
+	if req.Host != nil {
+		host = *req.Host
+	}
+	port := 443
+	if req.Port != nil {
+		port = *req.Port
+	}
+	res := api.PolicyCheckResult{Decision: api.PolicyCheckResultDecisionDeny, RuleId: "preset:default-deny", Reason: "no rule allows the host", Host: host, Port: port}
+	for i, rule := range s.Rules {
+		for _, h := range rule.Hosts {
+			if h == host {
+				res.Decision = api.PolicyCheckResultDecision(rule.Decision)
+				res.RuleId = rule.Id
+				res.Rule = &s.Rules[i]
+				res.Reason = "a rule matches"
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// GetPolicyLog implements api.ServerInterface.
+func (s *Server) GetPolicyLog(w http.ResponseWriter, _ *http.Request, params api.GetPolicyLogParams) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.NetworkRecord{}
+	for _, rec := range s.LogRecords {
+		if params.Sandbox != nil && rec.Sandbox != *params.Sandbox {
+			continue
+		}
+		if params.Decision != nil && string(rec.Decision) != string(*params.Decision) {
+			continue
+		}
+		if params.Since != nil && rec.Time.Before(*params.Since) {
+			continue
+		}
+		out = append(out, rec)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ---- Secrets ----
+
+// ListSecrets implements api.ServerInterface. It never returns a value.
+func (s *Server) ListSecrets(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.Secret{}
+	for _, sec := range s.Secrets {
+		out = append(out, sec)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Scope+out[i].Name < out[j].Scope+out[j].Name })
+	writeJSON(w, http.StatusOK, out)
+}
+
+// PutSecret implements api.ServerInterface.
+func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name string) {
+	var v api.SecretValue
+	if err := json.NewDecoder(r.Body).Decode(&v); err != nil || v.Value == "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "a value is required", "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	known := false
+	var hosts []string
+	for _, svc := range s.Services {
+		if svc.Name == name {
+			known, hosts = true, svc.Hosts
+		}
+	}
+	if !known {
+		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("unknown service %q", name), "sandpit services")
+		return
+	}
+	now := time.Now().UTC()
+	sec := api.Secret{Scope: scope, Name: name, Kind: api.SecretKindService, Hosts: &hosts, UpdatedAt: &now, Store: ptr("file")}
+	s.Secrets[scope+"/"+name] = sec
+	s.SecretValues[scope+"/"+name] = v.Value
+	writeJSON(w, http.StatusOK, sec)
+}
+
+// DeleteSecret implements api.ServerInterface.
+func (s *Server) DeleteSecret(w http.ResponseWriter, _ *http.Request, scope, name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := scope + "/" + name
+	if _, ok := s.Secrets[k]; !ok {
+		notFound(w, "secret", k)
+		return
+	}
+	delete(s.Secrets, k)
+	delete(s.SecretValues, k)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListServices implements api.ServerInterface.
+func (s *Server) ListServices(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	writeJSON(w, http.StatusOK, s.Services)
+}
+
+// ---- Approvals ----
+
+// ListApprovals implements api.ServerInterface.
+func (s *Server) ListApprovals(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.Approval{}
+	out = append(out, s.Approvals...)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// AnswerApproval implements api.ServerInterface.
+func (s *Server) AnswerApproval(w http.ResponseWriter, r *http.Request, id string) {
+	var a api.ApprovalAnswer
+	if err := json.NewDecoder(r.Body).Decode(&a); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, ap := range s.Approvals {
+		if ap.Id != id {
+			continue
+		}
+		s.Answers[id] = a
+		if a.Decision == api.ApprovalAnswerDecisionAllow {
+			ap.State = api.ApprovalStateAllowed
+		} else {
+			ap.State = api.ApprovalStateDenied
+		}
+		s.Approvals = append(s.Approvals[:i], s.Approvals[i+1:]...)
+		writeJSON(w, http.StatusOK, ap)
+		return
+	}
+	notFound(w, "approval", id)
+}
+
+// ---- Templates ----
+
+// ListTemplates implements api.ServerInterface.
+func (s *Server) ListTemplates(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := []api.Template{}
+	out = append(out, s.Templates...)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// PullTemplate implements api.ServerInterface. A docker-archive reference
+// must name a file that exists when the request comes.
+func (s *Server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.PullTemplateParams) {
+	var p api.TemplatePull
+	if err := json.NewDecoder(r.Body).Decode(&p); err != nil || p.Ref == "" {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "ref is required", "")
+		return
+	}
+	if f, ok := strings.CutPrefix(p.Ref, "docker-archive:"); ok {
+		if _, err := os.Stat(f); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "cannot read "+f, "")
+			return
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Pulls = append(s.Pulls, p.Ref)
+	tpl := api.Template{Id: fmt.Sprintf("%012d", len(s.Templates)+1), Ref: p.Ref, Digest: "sha256:" + strings.Repeat("ab", 32), SizeBytes: 1 << 20, PulledAt: time.Now().UTC()}
+	op := s.newOp(api.OperationKindTemplatePull, p.Ref, func(op *api.Operation) {
+		s.Templates = append(s.Templates, tpl)
+		op.Template = &tpl
+	})
+	writeJSON(w, http.StatusAccepted, op)
+}
+
+// DeleteTemplate implements api.ServerInterface.
+func (s *Server) DeleteTemplate(w http.ResponseWriter, _ *http.Request, id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i, t := range s.Templates {
+		if t.Id == id || t.Ref == id || t.Digest == id {
+			if t.InUse {
+				writeError(w, http.StatusConflict, "conflict", "template is in use", "")
+				return
+			}
+			s.Templates = append(s.Templates[:i], s.Templates[i+1:]...)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+	}
+	notFound(w, "template", id)
+}
+
+// ---- Events ----
+
+// GetEvents implements api.ServerInterface. It replays the events after
+// Last-Event-ID, then sends new events.
+func (s *Server) GetEvents(w http.ResponseWriter, r *http.Request, params api.GetEventsParams) {
+	var after int64
+	if params.LastEventID != nil {
+		after, _ = strconv.ParseInt(*params.LastEventID, 10, 64)
+	}
+	var types []string
+	if params.Types != nil && *params.Types != "" {
+		types = strings.Split(*params.Types, ",")
+	}
+	match := func(ev api.Event) bool {
+		if params.Sandbox != nil && (ev.Sandbox == nil || *ev.Sandbox != *params.Sandbox) {
+			return false
+		}
+		if len(types) == 0 {
+			return true
+		}
+		for _, t := range types {
+			if t == ev.Type {
+				return true
+			}
+		}
+		return false
+	}
+	notify := make(chan struct{}, 1)
+	s.mu.Lock()
+	id := ""
+	if params.LastEventID != nil {
+		id = *params.LastEventID
+	}
+	s.LastEventIDs = append(s.LastEventIDs, id)
+	drop := s.DropEventsAfter
+	s.DropEventsAfter = 0
+	s.eventSubs[notify] = struct{}{}
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		if _, ok := s.eventSubs[notify]; ok {
+			delete(s.eventSubs, notify)
+		}
+		s.mu.Unlock()
+	}()
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	fl, _ := w.(http.Flusher)
+	_, _ = io.WriteString(w, ": hello\n\n")
+	if fl != nil {
+		fl.Flush()
+	}
+	sent := 0
+	for {
+		s.mu.Lock()
+		var batch []api.Event
+		for _, ev := range s.events {
+			if ev.Seq > after && match(ev) {
+				batch = append(batch, ev)
+			}
+		}
+		s.mu.Unlock()
+		for _, ev := range batch {
+			b, _ := json.Marshal(ev)
+			fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", ev.Seq, ev.Type, b)
+			after = ev.Seq
+			sent++
+			if fl != nil {
+				fl.Flush()
+			}
+			if drop > 0 && sent >= drop {
+				// Close the connection to test reconnects.
+				if hj, ok := w.(http.Hijacker); ok {
+					if conn, _, err := hj.Hijack(); err == nil {
+						conn.Close()
+					}
+				}
+				return
+			}
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case _, ok := <-notify:
+			if !ok {
+				return
+			}
+		}
+	}
+}
+
+// ---- System ----
+
+// GetSystemInfo implements api.ServerInterface.
+func (s *Server) GetSystemInfo(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	info := s.Info
+	info.SandboxesTotal = len(s.Sandboxes)
+	for _, sb := range s.Sandboxes {
+		if sb.State == api.SandboxStateRunning {
+			info.SandboxesRunning++
+		}
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+// GetHealth implements api.ServerInterface.
+func (s *Server) GetHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, api.Health{Status: api.Ok})
+}
+
+// GetDiskUsage implements api.ServerInterface.
+func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	du := api.DiskUsage{TemplatesBytes: 3 << 30, Sandboxes: []api.SandboxUsage{}}
+	du.TotalBytes = du.TemplatesBytes
+	for _, sb := range s.Sandboxes {
+		du.Sandboxes = append(du.Sandboxes, api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20})
+		du.TotalBytes += 1 << 20
+	}
+	writeJSON(w, http.StatusOK, du)
+}
+
+var _ api.ServerInterface = (*Server)(nil)

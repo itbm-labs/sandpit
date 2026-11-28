@@ -1,0 +1,160 @@
+// Package gateway is the egress proxy of the daemon. It is the only network
+// path out of a sandbox.
+//
+// The jailed helper of each sandbox ends each guest TCP connection in its
+// user-space network stack and sends the stream to the gateway with the
+// destination IP address and port (see package helperproto). DNS queries
+// come the same way. For each stream, the gateway:
+//
+//  1. Finds the host name. On the proxy port (gateway.sandpit.internal:3128)
+//     it reads the CONNECT line or the absolute URL and Host header (path
+//     type "forward"). On the transparent path it reads the TLS SNI or the
+//     HTTP Host header ("transparent"). If it finds neither, it uses the DNS
+//     map of the sandbox ("tcp"). When the first bytes are TLS or HTTP, the
+//     stream never goes out as raw TCP: a ClientHello that is not complete
+//     in time is denied, and an HTTP stream is served as HTTP.
+//  2. Asks the policy engine for a decision. For "ask" it holds the
+//     connection and asks the approvals manager.
+//  3. For an allowed stream, it dials the upstream through the host network,
+//     and through the upstream proxy if there is one. When the host name is
+//     known, it resolves the name on the host and dials one of the results,
+//     never the address that the guest chose, and it checks each address
+//     against the private address block (this stops DNS rebinding). With
+//     only an IP address, it dials that address. With an upstream proxy,
+//     the gateway also resolves and checks the name first, and refuses a
+//     name that does not resolve on the host. It sends CONNECT with the
+//     checked address for TLS and raw TCP, and sends plain HTTP requests in
+//     absolute form.
+//  4. Decrypts TLS only for hosts that have a credential binding or an HTTP
+//     rule ("intercepted"). It then serves HTTP/1.1 and HTTP/2 to the guest,
+//     checks HTTP rules for each request, injects credentials, blocks
+//     credential misuse and scrubs secrets from responses. All other TLS
+//     stays end to end between the guest and the server.
+//  5. Writes an audit record for each decision.
+//
+// DNS: the gateway answers all queries. In balanced and deny-all mode, it
+// resolves only names that an allow rule can match (policy.DNSAllowed), and
+// answers NXDOMAIN for other names. When approvals are on, a name that no
+// allow rule can match gets a placeholder address in 198.18.0.0/15, and the
+// gateway does not send the name to the DNS servers of the host. A
+// connection to a placeholder address uses the name, and the gateway
+// resolves the name only when the connection is allowed. localhost names get
+// NXDOMAIN with policy.RulePrivateAddress. The gateway returns only A
+// records, because the guest has no IPv6 route; an AAAA query for an allowed
+// name gets an empty answer. It records each answer in the DNS map of the
+// sandbox. gateway.sandpit.internal and host.sandpit.internal resolve to
+// netconf.GatewayIP and netconf.HostServicesIP.
+//
+// Host services: a connection to netconf.HostServicesIP:PORT goes to
+// localhost:PORT on the host only when a rule allows
+// host.sandpit.internal:PORT.
+//
+// UDP and ICMP: UDP other than DNS and all ICMP never reach the gateway.
+// The helper drops them and counts them. QUIC clients then use TCP.
+//
+// The sandbox network: a TCP connection to netconf.GatewayIP on a port
+// other than netconf.ProxyPort, or to another address of
+// netconf.GuestPrefix, is denied with the rule ID policy.RuleGateway.
+//
+// Limits: each sandbox can have at most MaxStreams streams and MaxStreams
+// upstream connections at a time. The gateway closes extra streams and
+// refuses extra upstream connections, and writes audit records for them.
+// A stream that the gateway closed keeps a place until the helper ends it
+// (see helperproto.FeatureHalfClose), and the gateway reads and drops its
+// data until then; at most MaxStreams such streams wait, over the streams
+// that the gateway handles. A response or a half-closed spliced connection
+// ends when one write to the guest waits for 5 minutes. The upstream
+// HTTP/2 transport takes at most 1 MiB for each stream and 2 MiB for each
+// connection that the guest has not read.
+// It limits the rate of the DNS records and of the records of denied
+// connections and requests of each sandbox, and writes a summary record
+// that counts the records that it did not write. All data from the guest is
+// untrusted: the gateway limits the size of request heads, sets read
+// deadlines and never logs a header value or a secret.
+package gateway
+
+import (
+	"context"
+	"crypto/x509"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+
+	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm/sandpit/internal/ca"
+	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/policy"
+)
+
+// Sandbox is what the gateway needs to know about one sandbox.
+type Sandbox struct {
+	ID   string
+	Name string
+	// Creds are the credential bindings. Nil means no bindings.
+	Creds *credentials.Sandbox
+	// ProcessLookup finds the guest process that owns a TCP source port, for
+	// approval prompts. It can be nil.
+	ProcessLookup func(ctx context.Context, srcPort uint16) *approvals.ProcessInfo
+}
+
+// Resolver resolves host names on the host. *net.Resolver satisfies it.
+type Resolver interface {
+	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
+}
+
+// Options configure a Gateway.
+type Options struct {
+	Policy    *policy.Engine
+	Approvals *approvals.Manager
+	Audit     *audit.Log
+	Bus       *events.Bus
+	Injector  *credentials.Injector
+	CA        *ca.CA
+	// Resolver resolves names on the host. Nil means net.DefaultResolver.
+	Resolver Resolver
+	// Dial dials an upstream address "ip:port". Nil means a net.Dialer with
+	// a 15 s timeout. Tests replace it.
+	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// UpstreamProxy returns the proxy for an upstream URL, as
+	// http.Transport.Proxy does. Nil means no upstream proxy. The daemon sets
+	// it from settings or from the environment of the daemon.
+	UpstreamProxy func(*url.URL) (*url.URL, error)
+	// UpstreamRootCAs verify upstream TLS. Nil means the system roots.
+	UpstreamRootCAs *x509.CertPool
+	// HostServiceDial dials localhost:port on the host for
+	// host.sandpit.internal. Nil means a dial to 127.0.0.1.
+	HostServiceDial func(ctx context.Context, port uint16) (net.Conn, error)
+	Logger          *slog.Logger
+}
+
+// Gateway is the egress proxy. It is safe for concurrent use.
+type Gateway struct{ impl *gw }
+
+// New returns a gateway.
+func New(opts Options) (*Gateway, error) { return newGateway(opts) }
+
+// Serve handles all streams of one helper session until the session ends or
+// ctx ends. It returns nil when the session ends normally.
+func (g *Gateway) Serve(ctx context.Context, sb *Sandbox, sess *helperproto.Session) error {
+	return g.impl.serve(ctx, sb, sess)
+}
+
+// HandleStream handles one stream. Serve calls it for each stream; tests
+// call it directly.
+func (g *Gateway) HandleStream(ctx context.Context, sb *Sandbox, h helperproto.StreamHeader, conn net.Conn) {
+	g.impl.handleStream(ctx, sb, h, conn)
+}
+
+// Forget drops the DNS map of a sandbox.
+func (g *Gateway) Forget(sandboxID string) { g.impl.forget(sandboxID) }
+
+// BlockedPage is the HTTP status and body for a blocked forward-proxy or
+// plain HTTP request. The body starts with "Blocked by Sandpit policy".
+func BlockedPage(host, ruleID, reason string) (int, http.Header, []byte) {
+	return blockedPage(host, ruleID, reason)
+}

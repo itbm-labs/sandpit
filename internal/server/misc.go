@@ -1,0 +1,350 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"runtime"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// Approvals.
+
+func (s *server) ListApprovals(w http.ResponseWriter, _ *http.Request) {
+	list := s.opts.Approvals.List()
+	out := make([]api.Approval, 0, len(list))
+	for _, p := range list {
+		out = append(out, apiApproval(p))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id string) {
+	var body api.ApprovalAnswer
+	if err := decodeJSON(w, r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	a := approvals.Answer{Decision: policy.Action(body.Decision), Scope: approvals.ScopeOnce}
+	switch a.Decision {
+	case policy.Allow, policy.Deny:
+	default:
+		s.writeError(w, r, invalid("decision must be allow or deny, not %q", body.Decision))
+		return
+	}
+	if body.Scope != nil {
+		a.Scope = string(*body.Scope)
+	}
+	switch a.Scope {
+	case approvals.ScopeOnce, approvals.ScopeSandbox, approvals.ScopeAlways:
+	default:
+		s.writeError(w, r, invalid("scope must be once, sandbox or always, not %q", a.Scope))
+		return
+	}
+	if a.Decision == policy.Deny && a.Scope != approvals.ScopeOnce {
+		// A deny adds no rule, so a lasting scope would promise a block
+		// that does not exist.
+		s.writeError(w, r, invalid("a deny answers this connection only, so its scope must be once, not %q", a.Scope).
+			withHint("To block the host for longer, add a rule: sandpit policy deny network HOST"))
+		return
+	}
+	if a.Decision == policy.Allow && a.Scope != approvals.ScopeOnce {
+		// One snapshot of the list: approvals come and go while the guest
+		// opens connections.
+		list := s.opts.Approvals.List()
+		i := slices.IndexFunc(list, func(p approvals.Pending) bool { return p.ID == id })
+		if i < 0 {
+			s.writeError(w, r, notFound("approval %s not found; it can be answered or expired", id))
+			return
+		}
+		if list[i].Port == 0 {
+			s.writeError(w, r, invalid("this approval has no port, so a rule would allow all ports").
+				withHint(`Answer with the scope "once".`))
+			return
+		}
+	}
+	p, err := s.opts.Approvals.Answer(id, a)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.log.Info("approval answered", "id", id, "decision", string(a.Decision), "scope", a.Scope)
+	writeJSON(w, http.StatusOK, apiApproval(p))
+}
+
+// Templates.
+
+func (s *server) ListTemplates(w http.ResponseWriter, r *http.Request) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	list := m.Templates()
+	out := make([]api.Template, 0, len(list))
+	for _, t := range list {
+		if t.Template != nil {
+			out = append(out, apiTemplate(t))
+		}
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.PullTemplateParams) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	var body api.TemplatePull
+	if err := decodeJSON(w, r, &body); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	ref := strings.TrimSpace(body.Ref)
+	if ref == "" {
+		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/sandpit/claude-code:1"}.`))
+		return
+	}
+	if _, err := templates.NormaliseRef(ref); err != nil {
+		s.writeError(w, r, invalid("%s", err.Error()))
+		return
+	}
+	op, err := m.PullTemplate(background(r), ref)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writeOperation(w, op)
+}
+
+func (s *server) DeleteTemplate(w http.ResponseWriter, r *http.Request, id string) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	if err := m.RemoveTemplate(id); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.log.Info("template removed", "template", id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// Events.
+
+// sseEvent is the data of one server-sent event: an api.Event.
+type sseEvent struct {
+	Seq     int64           `json:"seq"`
+	Time    time.Time       `json:"time"`
+	Type    string          `json:"type"`
+	Sandbox string          `json:"sandbox,omitempty"`
+	Data    json.RawMessage `json:"data"`
+}
+
+// oneLine removes line breaks, which end an SSE field.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// writeSSE writes one event.
+func writeSSE(w io.Writer, e events.Event) error {
+	data, err := json.Marshal(e.Data)
+	if err != nil || string(data) == "null" {
+		data = []byte("{}")
+	}
+	b, err := json.Marshal(sseEvent{Seq: e.Seq, Time: e.Time, Type: e.Type, Sandbox: e.Sandbox, Data: data})
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "id: %d\nevent: %s\ndata: %s\n\n", e.Seq, oneLine(e.Type), b)
+	return err
+}
+
+func (s *server) GetEvents(w http.ResponseWriter, r *http.Request, params api.GetEventsParams) {
+	var after int64
+	if v := strings.TrimSpace(deref(params.LastEventID)); v != "" {
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil || n < 0 {
+			s.writeError(w, r, invalid("Last-Event-ID must be a sequence number"))
+			return
+		}
+		after = n
+	}
+	var types []string
+	for _, t := range strings.Split(deref(params.Types), ",") {
+		if t = strings.TrimSpace(t); t != "" && !slices.Contains(types, t) {
+			types = append(types, t)
+		}
+	}
+	ctx := r.Context()
+	f := events.Filter{Types: types, Sandbox: s.sandboxName(ctx, deref(params.Sandbox)), AfterSeq: after}
+	ch, unsubscribe := s.opts.Bus.Subscribe(f)
+	defer func() { unsubscribe() }()
+	s.streams.Add(1)
+	defer s.streams.Add(-1)
+
+	rc := http.NewResponseController(w)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	write := func(fn func() error) bool {
+		_ = rc.SetWriteDeadline(time.Now().Add(streamWriteTimeout))
+		if err := fn(); err != nil {
+			return false
+		}
+		return rc.Flush() == nil
+	}
+	if !write(func() error { _, err := io.WriteString(w, ": sandpitd event stream\n\n"); return err }) {
+		return
+	}
+	// The bus copies the replay into the buffer of the channel and drops
+	// what does not fit. When the buffer is full, send it, and subscribe
+	// again after the last event sent, until the replay fits.
+	for after > 0 && cap(ch) > 0 && len(ch) == cap(ch) {
+		last := f.AfterSeq
+		for n := len(ch); n > 0; n-- {
+			e, ok := <-ch
+			if !ok {
+				return
+			}
+			if !write(func() error { return writeSSE(w, e) }) {
+				return
+			}
+			last = e.Seq
+		}
+		unsubscribe()
+		f.AfterSeq = last
+		ch, unsubscribe = s.opts.Bus.Subscribe(f)
+	}
+	tick := time.NewTicker(s.keepAlive)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+			if !write(func() error { _, err := io.WriteString(w, ": keep-alive\n\n"); return err }) {
+				return
+			}
+		case e, ok := <-ch:
+			if !ok {
+				return
+			}
+			if !write(func() error { return writeSSE(w, e) }) {
+				return
+			}
+		}
+	}
+}
+
+// System.
+
+func (s *server) GetHealth(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, api.Health{Status: "ok"})
+}
+
+// backendChecks runs the availability check of each backend.
+func (s *server) backendChecks(ctx context.Context) []api.BackendInfo {
+	names := make([]string, 0, len(s.opts.Drivers))
+	for n, d := range s.opts.Drivers {
+		if d != nil {
+			names = append(names, n)
+		}
+	}
+	sort.Strings(names)
+	out := make([]api.BackendInfo, len(names))
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	var wg sync.WaitGroup
+	for i, n := range names {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			c := s.opts.Drivers[n].Check(ctx)
+			bi := api.BackendInfo{Name: n, Available: c.Available, Reason: ptrIf(c.Reason), Limited: slicePtr(c.Limited)}
+			if len(c.Details) > 0 {
+				d := make(map[string]string, len(c.Details))
+				for k, v := range c.Details {
+					d[k] = v
+				}
+				bi.Details = &d
+			}
+			out[i] = bi
+		}()
+	}
+	wg.Wait()
+	return out
+}
+
+func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
+	p := s.opts.Paths
+	info := api.SystemInfo{
+		Version:        version.Version,
+		Commit:         ptrIf(version.Commit),
+		Os:             runtime.GOOS,
+		Arch:           runtime.GOARCH,
+		Pid:            ptr(os.Getpid()),
+		Uid:            ptr(os.Getuid()),
+		Backends:       s.backendChecks(r.Context()),
+		Preset:         api.Preset(s.opts.Policy.Preset()),
+		Approvals:      s.approvalSettings(),
+		SecretStore:    s.opts.Secrets.Backend(),
+		DefaultBackend: "",
+		Paths: map[string]string{
+			"config":     p.ConfigDir,
+			"data":       p.DataDir,
+			"state":      p.StateDir,
+			"runtime":    p.RuntimeDir,
+			"socket":     p.Socket(),
+			"policy":     p.PolicyFile(),
+			"settings":   p.SettingsFile(),
+			"ca_cert":    p.CACertFile(),
+			"audit_log":  p.AuditLog(),
+			"daemon_log": p.DaemonLog(),
+			"templates":  p.TemplatesDir(),
+			"sandboxes":  p.SandboxesDir(),
+		},
+	}
+	if s.opts.DefaultBackend != nil {
+		info.DefaultBackend = s.opts.DefaultBackend()
+	}
+	if s.mgr != nil {
+		info.SandboxesTotal, info.SandboxesRunning = s.mgr.Counts()
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
+	m, ok := s.manager(w, r)
+	if !ok {
+		return
+	}
+	tb, usage := m.DiskUsage(r.Context())
+	out := api.DiskUsage{TemplatesBytes: tb, Sandboxes: make([]api.SandboxUsage, 0, len(usage)), TotalBytes: tb}
+	for _, u := range usage {
+		out.Sandboxes = append(out.Sandboxes, api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes})
+		out.TotalBytes += u.Bytes
+	}
+	writeJSON(w, http.StatusOK, out)
+}
