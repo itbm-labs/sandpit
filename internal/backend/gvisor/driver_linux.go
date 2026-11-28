@@ -761,7 +761,7 @@ func (d *driver) DiskUsage(ctx context.Context, id string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return diskUsage(ctx, data)
+	return d.measureTree(ctx, data)
 }
 
 func (d *driver) UnpackLayers(ctx context.Context, layers []string, dst string) error {

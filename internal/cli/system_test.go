@@ -178,6 +178,50 @@ func TestDoctor(t *testing.T) {
 	}
 }
 
+// TestDoctorResourceLimits checks that doctor tells the user when a
+// backend does not apply the CPU, memory and process limits.
+func TestDoctorResourceLimits(t *testing.T) {
+	h := newHarness(t)
+	h.probes = newFakeHost(t).probes(t)
+	h.mustRun(0, "doctor")
+	if strings.Contains(h.out(), "resource limits") {
+		t.Errorf("doctor tells about resource limits that apply:\n%s", h.out())
+	}
+
+	for mode, hint := range map[string]string{"rootless": "run the daemon as root", "root": "mount /sys/fs/cgroup read-write"} {
+		why := "the daemon has no root, so runsc applies no CPU, memory or process limits"
+		if mode == "root" {
+			why = "runsc cannot write to the cgroup file system at /sys/fs/cgroup"
+		}
+		h.srv.Lock()
+		h.srv.Info.Backends = []api.BackendInfo{{
+			Name: "gvisor", Available: true, Limited: &[]string{"docker", "resource-limits"},
+			Details: &map[string]string{"mode": mode, "resource_limits": "not enforced: " + why},
+		}}
+		h.srv.Unlock()
+		h.mustRun(0, "doctor")
+		for _, want := range []string{
+			"warn  backend gvisor   available; these features work only partly: docker, resource-limits",
+			"warn  resource limits  not enforced on the gvisor backend: " + why,
+			"Hint: A sandbox can use all the CPUs and all the memory of the host. The disk limit still applies.",
+			hint,
+		} {
+			if !strings.Contains(h.out(), want) {
+				t.Errorf("%s: doctor output has no %q:\n%s", mode, want, h.out())
+			}
+		}
+	}
+
+	// A backend that is not available has no limits line.
+	h.srv.Lock()
+	h.srv.Info.Backends = []api.BackendInfo{{Name: "gvisor", Available: false, Reason: ptr("no runsc"), Limited: &[]string{"resource-limits"}}}
+	h.srv.Unlock()
+	_ = h.run("doctor")
+	if strings.Contains(h.out(), "resource limits") {
+		t.Errorf("doctor tells about the limits of a backend that is not available:\n%s", h.out())
+	}
+}
+
 func TestDaemonStartStopSystemd(t *testing.T) {
 	h := newHarness(t)
 	sock := noSocket(t, h)

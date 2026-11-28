@@ -14,6 +14,8 @@ Commands:
   unpack --dst <dir> --plan <json> -- <layer>...
                                       unpack image layers with guest owners
   rm -- <dir>...                      remove sandbox folders
+  du -- <dir>                         print the bytes that a folder uses on
+                                      the disk
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
   connect --path <socket>             connect to a Unix socket and send the
                                       connection on file descriptor 4
@@ -31,6 +33,8 @@ func main(args []string) int {
 		return runUnpack(args[1:])
 	case "rm":
 		return runRemove(args[1:])
+	case "du":
+		return runDiskUsage(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "connect":

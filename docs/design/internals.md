@@ -93,14 +93,19 @@ sandbox is `<runtime>/sb/<id>`.
       mapped then.)
    4. Waits until `helper.sock` answers with a `Hello`, and the guest agent
       answers `OpHello`. The timeout is 60 seconds.
-   5. The driver imports only `internal/vmm/vmmconf` (the `vmm.json` format),
-      so the daemon does not link the network stack.
+   5. The driver imports only `internal/vmm/vmmconf` (the `vmm.json` format)
+      and `internal/vmm/diskusage`, so the daemon does not link the network
+      stack.
 4. Rootless, the guest agent socket belongs to guest root (a subordinate
    ID). `Driver.DialGuest` runs `sandpit-vmm connect` in a new user namespace
    with the outer maps. That process connects to the socket and sends the
    connected socket back over a socket pair. With root, the driver dials the
    socket directly. Each dial costs one short process, so the manager keeps
    one guest session open.
+   In the same way, `Driver.DiskUsage` runs `sandpit-vmm du` and removals
+   run `sandpit-vmm rm`: the guest can make folders that the host user
+   cannot read or remove (a folder of guest root with mode 0700, or a
+   folder of the agent with mode 0).
 5. The helper:
    1. Brings up `lo`, makes the TAP device `eth0` (`IFF_TAP|IFF_NO_PI`), sets
       `192.168.127.2/30` and the default route through `192.168.127.1`.
@@ -131,12 +136,14 @@ sandbox is `<runtime>/sb/<id>`.
   - The workspace and the extra mounts, at their destinations (`rbind`).
   - The shadow folders, after the workspace.
   - `/var/lib/docker` from `docker/`, when Docker is on.
-- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none`, plus `--ignore-cgroups` when rootless, `--total-memory=<bytes>`, and `--net-raw --allow-packet-socket-write` when Docker is on, plus the settings `extra_flags`.
+- runsc flags: `--root=<runtime>/sb/<id>/runsc --platform=<settings> --network=sandbox --host-uds=create --overlay2=none`, plus `--ignore-cgroups` when rootless or when runsc cannot write to the cgroup file system, `--net-raw --allow-packet-socket-write` when Docker is on, and the settings `extra_flags`.
 - Resources: `linux.resources` has the memory limit, the CPU quota
   (`cpus * 100000` over a period of 100000) and a PID limit of 4096. With
-  `--ignore-cgroups`, runsc does not apply them, so `--total-memory` is the
-  memory limit. The disk limit is checked by the manager every 30 seconds; at
-  the limit it sends a `disk-limit` alert, and a start above the limit fails.
+  `--ignore-cgroups`, runsc does not apply them (runsc has no other flag for
+  a memory limit). Then `Check` adds `resource-limits` to the limited
+  features, and `sandpit doctor` shows a `resource limits` warning. The disk
+  limit is checked by the manager every 30 seconds; at the limit it sends a
+  `disk-limit` alert, and a start above the limit fails.
 
 ## Network addresses
 
@@ -201,4 +208,8 @@ header names that it changed.
   SNI and HTTP sniffers, the policy pattern parser and the tar extraction of
   `sandpit cp`.
 - `test/e2e` has end-to-end tests with build tag `e2e`. They need `runsc`
-  (set `SANDPIT_E2E_RUNSC` or put it in `PATH`) and network access.
+  (set `SANDPIT_E2E_RUNSC` or put it in `PATH`) and network access. Each
+  test daemon has its own folders. `Shared` gives the daemon that most tests
+  share, and `NewDaemon` gives a daemon for one test, for example a test
+  that restarts the daemon. CONTRIBUTING.md lists the variables of the
+  tests.

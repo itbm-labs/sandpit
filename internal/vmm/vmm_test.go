@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -381,5 +382,38 @@ func TestStageEnv(t *testing.T) {
 func TestMainUsage(t *testing.T) {
 	if Main(nil) != 2 || Main([]string{"bogus"}) != 2 || Main([]string{"gvisor"}) != 2 || Main([]string{"rm"}) != 2 {
 		t.Fatal("bad usage did not give exit code 2")
+	}
+	if Main([]string{"du"}) != 2 || Main([]string{"du", "--", "/a", "/b"}) != 2 {
+		t.Fatal("bad du usage did not give exit code 2")
+	}
+}
+
+// TestDiskUsageCommand runs "du" in this process. With no sync variable,
+// it does not wait for a user namespace.
+func TestDiskUsageCommand(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a"), make([]byte, 1<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	os.Stdout = w
+	code := Main([]string{"du", "--", dir})
+	os.Stdout = old
+	w.Close()
+	out, _ := io.ReadAll(r)
+	r.Close()
+	if code != 0 {
+		t.Fatalf("du gave exit code %d", code)
+	}
+	n, err := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64)
+	if err != nil || n < 1<<20 || n > 2<<20 {
+		t.Errorf("du printed %q, want about 1 MiB", out)
+	}
+	if Main([]string{"du", "--", "relative"}) != 1 {
+		t.Error("du of a relative path did not fail")
 	}
 }

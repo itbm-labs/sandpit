@@ -21,6 +21,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/templates/unpack"
 	"github.com/itbm/sandpit/internal/userns"
+	"github.com/itbm/sandpit/internal/vmm/diskusage"
 	"github.com/itbm/sandpit/internal/vmm/vmmconf"
 )
 
@@ -342,47 +343,47 @@ func (d *driver) unpack(ctx context.Context, plan userns.Plan, layers []string, 
 	return err
 }
 
+// measureTree returns the bytes that the files under dir use on the disk.
+//
+// With no root, the guest can make folders that the daemon cannot read, for
+// example a folder of guest root (a subordinate ID) with mode 0700, or a
+// folder of the agent with mode 0. A walk of the daemon does not count the
+// files in them, so the disk limit would not see them. So with no root,
+// sandpit-vmm measures dir in a user namespace where all the IDs of the
+// sandbox are mapped.
+func (d *driver) measureTree(ctx context.Context, dir string) (int64, error) {
+	if os.Geteuid() != 0 {
+		plan, perr := userns.NewPlan()
+		vmmPath, verr := findBinary("sandpit-vmm", d.opts.VMMPath)
+		if perr == nil && verr == nil {
+			out, err := runVMM(ctx, vmmPath, false, plan, "du", "--", dir)
+			if err != nil {
+				return 0, err
+			}
+			return parseDiskUsage(out)
+		}
+		// No namespace: count what the daemon can read. With no namespace,
+		// no sandbox can start either.
+	}
+	return diskUsage(ctx, dir)
+}
+
+// parseDiskUsage reads the output of "sandpit-vmm du".
+func parseDiskUsage(out []byte) (int64, error) {
+	s := strings.TrimSpace(string(out))
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 {
+		if len(s) > 64 {
+			s = s[:64]
+		}
+		return 0, fmt.Errorf("sandpit-vmm du gave bad output %q", s)
+	}
+	return n, nil
+}
+
 // diskUsage returns the bytes that the files under dir use on the disk. It
 // counts each inode once and skips folders that it cannot read.
 func diskUsage(ctx context.Context, dir string) (int64, error) {
-	type key struct{ dev, ino uint64 }
-	seen := map[key]bool{}
-	var total int64
-	n := 0
-	err := filepath.WalkDir(dir, func(p string, de fs.DirEntry, err error) error {
-		if err != nil {
-			if errors.Is(err, fs.ErrPermission) {
-				if de != nil && de.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-			if p == dir && errors.Is(err, fs.ErrNotExist) {
-				return fs.SkipAll
-			}
-			return nil
-		}
-		if n++; n%4096 == 0 && ctx.Err() != nil {
-			return ctx.Err()
-		}
-		fi, err := de.Info()
-		if err != nil {
-			return nil
-		}
-		st, ok := fi.Sys().(*syscall.Stat_t)
-		if !ok {
-			total += fi.Size()
-			return nil
-		}
-		if st.Nlink > 1 {
-			k := key{uint64(st.Dev), st.Ino}
-			if seen[k] {
-				return nil
-			}
-			seen[k] = true
-		}
-		total += st.Blocks * 512
-		return nil
-	})
-	return total, err
+	n, _, err := diskusage.Measure(ctx, dir)
+	return n, err
 }

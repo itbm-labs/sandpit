@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/pkg/api"
 )
 
 // probes are the host checks of doctor and daemon start. Tests replace
@@ -90,9 +92,9 @@ func (a *app) doctorCmd() *cobra.Command {
 		Short: "Check the host for Sandpit",
 		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends and the
-secret store. Each check shows ok, warn, fail or info, and a hint. Doctor
-returns exit code 1 when a check fails.`,
+Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends, the
+resource limits and the secret store. Each check shows ok, warn, fail or
+info, and a hint. Doctor returns exit code 1 when a check fails.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			checks := a.runChecks(cmd.Context())
@@ -347,6 +349,34 @@ func (a *app) checkKVM() check {
 	return c
 }
 
+// featureResourceLimits is the limited feature of a backend that does not
+// apply the CPU, memory and process limits of a sandbox.
+const featureResourceLimits = "resource-limits"
+
+// checkLimits tells the user that a backend does not apply the CPU, memory
+// and process limits of its sandboxes. It returns false when the backend
+// applies them.
+func checkLimits(b api.BackendInfo) (check, bool) {
+	if !slices.Contains(strs(b.Limited), featureResourceLimits) {
+		return check{}, false
+	}
+	var details map[string]string
+	if b.Details != nil {
+		details = *b.Details
+	}
+	msg := "not enforced on the " + b.Name + " backend"
+	if why := strings.TrimPrefix(details["resource_limits"], "not enforced: "); why != "" {
+		msg += ": " + why
+	}
+	hint := "A sandbox can use all the CPUs and all the memory of the host. The disk limit still applies. "
+	if details["mode"] == "rootless" {
+		hint += "To apply the limits, run the daemon as root on a host where runsc can write to the cgroup file system."
+	} else {
+		hint += "To apply the limits, let runsc write to the cgroup file system (in a container, mount /sys/fs/cgroup read-write)."
+	}
+	return check{Name: "resource limits", Status: checkWarn, Message: msg, Hint: hint}, true
+}
+
 func (a *app) checkDaemon(ctx context.Context) []check {
 	d := check{Name: "daemon"}
 	cl, err := a.client()
@@ -377,6 +407,11 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			bc.Status, bc.Message = checkInfo, "not available: "+str(b.Reason)
 		}
 		out = append(out, bc)
+		if b.Available {
+			if lc, ok := checkLimits(b); ok {
+				out = append(out, lc)
+			}
+		}
 	}
 	sc := check{Name: "secret store"}
 	switch info.SecretStore {

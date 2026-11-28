@@ -91,16 +91,20 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 	}
 
 	plan, perr := userns.NewPlan()
-	if os.Geteuid() == 0 {
+	root := os.Geteuid() == 0
+	cgroup := ""
+	if root {
+		cgroup = cgroupMode()
+	}
+	limits, enforced := resourceLimits(root, cgroup)
+	k.detail("resource_limits", limits)
+	if !enforced {
+		k.c.Limited = append(k.c.Limited, FeatureResourceLimits)
+	}
+	if root {
 		k.detail("mode", "root")
-		if m := cgroupMode(); m != "" {
-			k.detail("resource_limits", "enforced with cgroup "+m)
-		} else {
-			k.detail("resource_limits", "not enforced: runsc cannot write to the cgroup file system at "+cgroupRoot)
-		}
 	} else {
 		k.detail("mode", "rootless")
-		k.detail("resource_limits", "not enforced: the daemon has no root, so runsc applies no CPU, memory or process limits")
 		checkUserNamespaces(k)
 		for _, tool := range []string{"newuidmap", "newgidmap"} {
 			p, err := userns.FindTool(tool)
@@ -141,6 +145,25 @@ func (d *driver) Check(ctx context.Context) backend.Check {
 	k.c.Available = len(k.problems) == 0
 	k.c.Reason = strings.Join(k.problems, "; ")
 	return k.c
+}
+
+// FeatureResourceLimits is the limited feature of a sandbox when runsc
+// does not apply its CPU, memory and process limits. The disk limit of the
+// manager still applies.
+const FeatureResourceLimits = "resource-limits"
+
+// resourceLimits returns the resource_limits detail of Check, and tells if
+// runsc applies the CPU, memory and process limits. root tells if the
+// daemon runs as root, and cgroup is the result of cgroupMode.
+func resourceLimits(root bool, cgroup string) (detail string, enforced bool) {
+	switch {
+	case !root:
+		return "not enforced: the daemon has no root, so runsc applies no CPU, memory or process limits", false
+	case cgroup == "":
+		return "not enforced: runsc cannot write to the cgroup file system at " + cgroupRoot, false
+	default:
+		return "enforced with cgroup " + cgroup, true
+	}
 }
 
 // runscVersion runs "runsc --version" and returns its first line.

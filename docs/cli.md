@@ -924,9 +924,9 @@ sandpit doctor
 
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends and the
-secret store. Each check shows ok, warn, fail or info, and a hint. Doctor
-returns exit code 1 when a check fails.
+Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends, the
+resource limits and the secret store. Each check shows ok, warn, fail or
+info, and a hint. Doctor returns exit code 1 when a check fails.
 
 ### sandpit reset
 

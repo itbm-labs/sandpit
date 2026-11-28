@@ -501,6 +501,41 @@ func TestDiskUsage(t *testing.T) {
 	}
 }
 
+func TestResourceLimits(t *testing.T) {
+	for _, tc := range []struct {
+		root     bool
+		cgroup   string
+		enforced bool
+		detail   string
+	}{
+		{false, "", false, "the daemon has no root"},
+		{false, "v2", false, "the daemon has no root"},
+		{true, "", false, "cannot write to the cgroup file system"},
+		{true, "v1", true, "enforced with cgroup v1"},
+		{true, "v2", true, "enforced with cgroup v2"},
+	} {
+		detail, enforced := resourceLimits(tc.root, tc.cgroup)
+		if enforced != tc.enforced || !strings.Contains(detail, tc.detail) || strings.HasPrefix(detail, "not ") == enforced {
+			t.Errorf("resourceLimits(%v, %q) = %q, %v", tc.root, tc.cgroup, detail, enforced)
+		}
+	}
+}
+
+func TestParseDiskUsage(t *testing.T) {
+	for out, want := range map[string]int64{"0\n": 0, "1048576\n": 1 << 20, " 42 ": 42} {
+		if n, err := parseDiskUsage([]byte(out)); err != nil || n != want {
+			t.Errorf("parseDiskUsage(%q) = %d, %v; want %d", out, n, err, want)
+		}
+	}
+	for _, out := range []string{"", "-1", "12 MiB", "1\n2", strings.Repeat("x", 200)} {
+		if n, err := parseDiskUsage([]byte(out)); err == nil {
+			t.Errorf("parseDiskUsage(%q) = %d, want an error", out, n)
+		} else if len(err.Error()) > 120 {
+			t.Errorf("parseDiskUsage(%q): the error is too long: %v", out, err)
+		}
+	}
+}
+
 func TestDialUnixNoFollow(t *testing.T) {
 	dir, err := os.MkdirTemp("", "dial-")
 	if err != nil {
@@ -719,8 +754,15 @@ func TestCheckProblems(t *testing.T) {
 	tunDevice = "/nonexistent/tun"
 	defer func() { tunDevice = old }()
 	c := d.Check(context.Background())
-	if c.Available || c.Name != "gvisor" || !slices.Equal(c.Limited, []string{"docker"}) {
-		t.Fatalf("Check = %+v", c)
+	want := []string{"docker"}
+	if _, enforced := resourceLimits(os.Geteuid() == 0, cgroupMode()); !enforced {
+		want = append(want, FeatureResourceLimits)
+	}
+	if c.Available || c.Name != "gvisor" || !slices.Equal(c.Limited, want) {
+		t.Fatalf("Check = %+v, want the limited features %v", c, want)
+	}
+	if !strings.HasPrefix(c.Details["resource_limits"], "enforced") && !strings.HasPrefix(c.Details["resource_limits"], "not enforced") {
+		t.Errorf("resource_limits detail = %q", c.Details["resource_limits"])
 	}
 	for _, want := range []string{"runsc.path", "sandpit-vmm", "sandpit-init", "modprobe tun"} {
 		if !strings.Contains(c.Reason, want) {

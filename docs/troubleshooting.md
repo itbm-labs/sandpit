@@ -325,6 +325,24 @@ list of limited features.
   registry.
 - The microVM backends of phase 2 run the full Docker Engine.
 
+## A sandbox uses more CPU or memory than its limits
+
+On the gVisor backend, `runsc` applies the CPU, memory and process limits
+of a sandbox with cgroups. It can do this only when the daemon runs as root
+and `runsc` can write to the cgroup file system. A rootless daemon cannot
+apply these limits. Then a sandbox can use all the CPUs and all the memory
+of the host. The disk limit always applies, because the daemon checks it.
+
+Sandpit tells you when the limits do not apply:
+
+- `sandpit doctor` shows `warn` for the `resource limits` check.
+- `sandpit create` and `sandpit run` show a warning, and `sandpit inspect`
+  shows `resource-limits` in the list of limited features.
+
+To apply the limits, run the daemon as root on a host where `runsc` can
+write to the cgroup file system. In a container, mount `/sys/fs/cgroup`
+read-write. The microVM backends of phase 2 apply the limits in the VM.
+
 ## A command says "comes in phase N"
 
 The feature is not in phase 1. The CLI stops with exit code 125, and the

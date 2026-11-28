@@ -17,6 +17,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/templates/unpack"
 	"github.com/itbm/sandpit/internal/userns"
+	"github.com/itbm/sandpit/internal/vmm/diskusage"
 	"github.com/itbm/sandpit/internal/vmm/vmmconf"
 )
 
@@ -103,6 +104,38 @@ func runRemove(args []string) int {
 		}
 	}
 	return code
+}
+
+// runDiskUsage prints the bytes that the files under one folder use on the
+// disk, as a decimal number. The driver starts it in the outer user
+// namespace when the daemon has no root: there it has the rights of root
+// over the files of all the IDs of a sandbox, so that it can read the
+// folders that the daemon cannot read, for example a folder of guest root
+// with mode 0700.
+func runDiskUsage(args []string) int {
+	fs := flag.NewFlagSet("du", flag.ContinueOnError)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm du -- <dir>")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	dir := fs.Arg(0)
+	if err := checkAbs(dir); err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	n, _, err := diskusage.Measure(ctx, dir)
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Println(n)
+	return 0
 }
 
 // connectFD is the file descriptor on which "sandpit-vmm connect" sends the
