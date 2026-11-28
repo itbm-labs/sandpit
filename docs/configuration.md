@@ -84,8 +84,8 @@ templates:
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
 | `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. |
 | `resources.disk` | `64GiB` | The disk limit of a new sandbox. |
-| `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). |
-| `approvals.timeout` | `30s` | The time to wait for an answer. With no answer, the decision is deny. |
+| `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
+| `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
@@ -99,7 +99,7 @@ templates:
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
 | `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
-| `ssh_agent.socket` | empty | The socket of the SSH agent on the host. Empty means the first socket of a fixed list that answers. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. A change has an effect at once. |
+| `ssh_agent.socket` | empty | The socket of the SSH agent on the host that the daemon forwards to sandboxes. Empty means the first socket of a fixed list that passes the checks of the daemon. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. The daemon reads the value for each new guest connection, so a change has an effect at once, also for running sandboxes. See [The SSH agent socket of the host](credentials.md#the-ssh-agent-socket-of-the-host). |
 | `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. A change applies at the next start of a sandbox. |
 | `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. Above this number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. |
 | `templates.base_image` | `ghcr.io/sandpit/base:1` | The base image: the template of the `shell` agent and of the builder sandbox, and the base of the [official agent templates](templates.md#official-templates). Give a registry reference. The reference is part of the name of each official agent template, so a change gives new names, and the next use of each agent builds its template again. The daemon and the CLI read this key. A change has an effect at once for new sandboxes. |

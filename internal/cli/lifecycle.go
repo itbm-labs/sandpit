@@ -33,10 +33,14 @@ type createFlags struct {
 	env      []string
 	detach   bool
 	noStart  bool
+	// The SSH agent forwarding (see sshAgentRequest).
+	sshAgent   bool
+	sshKeys    []string
+	sshConfirm bool
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree"}
+var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm"}
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -50,6 +54,9 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
 	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
 	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
+	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
+	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
+	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
 }
 
 // looksLikePath tells if a run argument is a path and not an agent name.
@@ -248,6 +255,11 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
+	ssh, err := a.sshAgentRequest(cmd, f)
+	if err != nil {
+		return req, err
+	}
+	req.SshAgent = ssh
 	var res api.Resources
 	set := false
 	if f.cpus < 0 {
@@ -491,7 +503,8 @@ terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
-  sandpit run claude --worktree feature-x -- --model opus`,
+  sandpit run claude --worktree feature-x -- --model opus
+  sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			agent, paths := "", pre
@@ -732,6 +745,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 		t.row("Shadow:", s)
 	}
 	portRows(t, sb)
+	if sb.SshAgent != nil {
+		t.row("SSH agent:", sshAgentText(sb.SshAgent))
+	}
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))
 	t.row("Limited:", strings.Join(strs(sb.Limited), ", "))
 	for _, w := range strs(sb.Warnings) {

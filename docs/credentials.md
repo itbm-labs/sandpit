@@ -1,8 +1,9 @@
 # Credentials
 
-This page explains how Sandpit keeps your API keys and tokens out of the
-sandbox: the built-in services, the custom secrets, the placeholders, the
-injection on the host, the blocks for misuse, and the secret store.
+This page explains how Sandpit keeps your API keys, tokens and SSH keys out
+of the sandbox: the built-in services, the custom secrets, the placeholders,
+the injection on the host, the blocks for misuse, the secret store, and SSH
+agent forwarding.
 
 ## How credential injection works
 
@@ -35,22 +36,24 @@ requests over TLS get real values.
 
 ## Built-in services
 
-| Service | Guest variables | Hosts | Injection | Phase |
-| --- | --- | --- | --- | --- |
-| `anthropic` | `ANTHROPIC_API_KEY` | `api.anthropic.com` | `x-api-key` for an API key, or `Authorization: Bearer` for an OAuth token (a value that starts with `sk-ant-oat`) | Phase 1 |
-| `openai` | `OPENAI_API_KEY` | `api.openai.com` | `Authorization: Bearer` | Phase 1 |
-| `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter | Phase 1 |
-| `github` | `GH_TOKEN`, `GITHUB_TOKEN` | `api.github.com`, `github.com` | `Authorization: Bearer` for the API, and Basic auth with the token as the password for Git over HTTPS | Phase 1 |
-| `copilot` | `COPILOT_GITHUB_TOKEN` | `api.github.com`, `**.githubcopilot.com` (all subdomains), `copilot-proxy.githubusercontent.com` | `Authorization: Bearer`. See [GitHub Copilot CLI](#github-copilot-cli). | Phase 2 |
-| `mistral` | `MISTRAL_API_KEY` | `api.mistral.ai` | `Authorization: Bearer` | Phase 1 |
-| `groq` | `GROQ_API_KEY` | `api.groq.com` | `Authorization: Bearer` | Phase 1 |
-| `xai` | `XAI_API_KEY` | `api.x.ai` | `Authorization: Bearer` | Phase 1 |
-| `openrouter` | `OPENROUTER_API_KEY` | `openrouter.ai` | `Authorization: Bearer` | Phase 1 |
-| `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `bedrock-runtime.<region>.amazonaws.com`, `bedrock-runtime-fips.<region>.amazonaws.com` | The gateway signs the request again with AWS Signature Version 4 (SigV4). See [Amazon Bedrock](#amazon-bedrock). | Phase 2 |
-| `kiro` | `KIRO_API_KEY` | `q.us-east-1.amazonaws.com`, `q.eu-central-1.amazonaws.com`, `runtime.us-east-1.kiro.dev`, `runtime.eu-central-1.kiro.dev`, `management.us-east-1.kiro.dev`, `management.eu-central-1.kiro.dev` | `Authorization: Bearer`. See [Kiro CLI](#kiro-cli). | Phase 2 |
+| Service | Guest variables | Hosts | Injection |
+| --- | --- | --- | --- |
+| `anthropic` | `ANTHROPIC_API_KEY` | `api.anthropic.com` | `x-api-key` for an API key, or `Authorization: Bearer` for an OAuth token (a value that starts with `sk-ant-oat`) |
+| `openai` | `OPENAI_API_KEY` | `api.openai.com` | `Authorization: Bearer` |
+| `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter |
+| `github` | `GH_TOKEN`, `GITHUB_TOKEN` | `api.github.com`, `github.com` | `Authorization: Bearer` for the API, and Basic auth with the token as the password for Git over HTTPS |
+| `copilot` | `COPILOT_GITHUB_TOKEN` | `api.github.com`, `**.githubcopilot.com` (all subdomains), `copilot-proxy.githubusercontent.com` | `Authorization: Bearer`. See [GitHub Copilot CLI](#github-copilot-cli). |
+| `mistral` | `MISTRAL_API_KEY` | `api.mistral.ai` | `Authorization: Bearer` |
+| `groq` | `GROQ_API_KEY` | `api.groq.com` | `Authorization: Bearer` |
+| `xai` | `XAI_API_KEY` | `api.x.ai` | `Authorization: Bearer` |
+| `openrouter` | `OPENROUTER_API_KEY` | `openrouter.ai` | `Authorization: Bearer` |
+| `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `bedrock-runtime.<region>.amazonaws.com`, `bedrock-runtime-fips.<region>.amazonaws.com` | The gateway signs the request again with AWS Signature Version 4 (SigV4). See [Amazon Bedrock](#amazon-bedrock). |
+| `kiro` | `KIRO_API_KEY` | `q.us-east-1.amazonaws.com`, `q.eu-central-1.amazonaws.com`, `runtime.us-east-1.kiro.dev`, `runtime.eu-central-1.kiro.dev`, `management.us-east-1.kiro.dev`, `management.eu-central-1.kiro.dev` | `Authorization: Bearer`. See [Kiro CLI](#kiro-cli). |
 
-`sandpit services` lists the services. The API lists them at
-`GET /v1/services`.
+You can use all the services in this table now. `sandpit services` lists
+the services, and the `AVAILABLE` column shows `yes` for each of them. The
+`PHASE` column tells the roadmap phase that added the service. The API
+lists the services at `GET /v1/services`.
 
 An agent gets the placeholders of the services of its adapter or template.
 A sandbox gets a placeholder only for a service that has a secret in the
@@ -255,11 +258,11 @@ repositories, add an HTTP rule. See
 The daemon copies `user.name` and `user.email` from your host Git
 configuration into the sandbox.
 
-### SSH
+### Git over SSH
 
-SSH agent forwarding comes in phase 2. In phase 1, the sandbox has no SSH
-keys of the host. Outbound SSH also needs a network rule, for example
-`github.com:22`.
+The sandbox has no SSH keys of the host. To use Git over SSH, turn on SSH
+agent forwarding for the sandbox. Outbound SSH also needs a network rule,
+for example `github.com:22`. See [SSH agent forwarding](#ssh-agent-forwarding).
 
 ## Set a secret
 
@@ -454,6 +457,216 @@ The daemon holds at most 1024 custom secrets.
   the value and the definition. A running sandbox keeps the placeholder,
   but the gateway then does not replace it.
 
+## SSH agent forwarding
+
+SSH agent forwarding lets programs in a sandbox use the SSH keys of the
+agent on the host. Use it, for example, for `git push` over SSH or for
+signed Git commits. The private keys stay in the agent on the host.
+Forwarding is off by default.
+
+With forwarding on:
+
+- The guest gets the variable `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`.
+  The `--env` option cannot change it. Only the agent user and root in the
+  guest can connect to this socket.
+- A filter agent on the host serves each guest connection. It connects to
+  the agent of the host for each guest connection.
+- The guest sees only the keys that you select. It can sign only with these
+  keys.
+- The guest cannot add, remove or lock keys. The filter also refuses
+  smartcard requests and all extensions except `session-bind@openssh.com`.
+- By default, each signature waits for your approval.
+- Outbound SSH still needs a network rule, for example `github.com:22`.
+
+A sandbox with no forwarding has no `SSH_AUTH_SOCK` and no agent socket.
+
+### Turn on forwarding
+
+1. Show the keys of the SSH agent of the host:
+
+   ```console
+   $ sandpit doctor
+   ```
+
+   The `ssh agent` check shows the socket of the agent, and a `Key:` line
+   with the fingerprint, the comment and the type of each key.
+
+2. Make the sandbox with forwarding and the key that it can use:
+
+   ```console
+   $ sandpit run claude --ssh-agent --ssh-key SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s
+   ```
+
+3. Allow SSH to the server, for example to GitHub for this sandbox:
+
+   ```console
+   $ sandpit policy allow network github.com:22 --sandbox claude-my-app
+   ```
+
+`sandpit create` has the same options. Give `--ssh-key` one time for each
+key. `--ssh-key` and `--ssh-confirm` need `--ssh-agent`, and `--ssh-agent`
+needs at least one `--ssh-key`.
+
+The SSH agent settings are fixed when the sandbox is made:
+
+- `sandpit run` with an existing sandbox keeps its settings, and shows a
+  warning when you give the SSH agent options.
+- `sandpit create` with other SSH agent settings for an existing sandbox
+  fails with a conflict.
+- To change the settings, remove the sandbox and make it again.
+
+`sandpit inspect NAME` shows the settings in the `SSH agent:` row.
+
+### Select the keys
+
+A `--ssh-key` value has one of these forms:
+
+| Form | Example | The keys that it selects |
+| --- | --- | --- |
+| SHA256 fingerprint | `SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s` | The key with this fingerprint. For a certificate, the fingerprint of the certificate or of its key. |
+| Path of a public key file | `~/.ssh/id_ed25519.pub` | The keys in the file, and the keys with the path as their comment. For a path that does not end in `.pub`, the daemon reads `PATH.pub`, so the path of a private key also works. |
+| Exact comment | `me@laptop` | The keys with this comment. |
+
+- `ssh-add -l` shows the SHA256 fingerprints and the comments of the keys
+  in your agent, the same as `sandpit doctor`.
+- The CLI changes a path that starts with `~/`, `./` or `../` to an
+  absolute path. A path that starts with `/` stays the same. All other
+  values are fingerprints or comments.
+- The CLI warns when the public key file of a path does not exist. The
+  path then selects only a key that has the path as its comment.
+- The daemon never reads a private key file. It reads only a public key
+  file that is a regular file of the daemon user or of root.
+- The daemon reads the public key files again for each request. A change
+  of a file has an effect at once.
+- A value that matches no key of the agent is not an error. The guest
+  then sees fewer keys.
+- A sandbox has at most 16 key values, each of 1024 bytes or less. MD5
+  fingerprints are not valid.
+
+### Approve signatures
+
+With forwarding on, each signature waits for your approval by default.
+These approvals do not depend on `approvals.enabled` in the settings.
+
+1. List the requests that wait:
+
+   ```console
+   $ sandpit approvals
+   ```
+
+   A signature has the kind `ssh-sign`. The target names the key and the
+   purpose, for example "SSH key me@laptop for login as git".
+
+2. Allow the signature, or deny it:
+
+   ```console
+   $ sandpit approve ID
+   $ sandpit deny ID
+   ```
+
+`sandpit approve` has a `--scope` option:
+
+| Scope | Effect for a signature |
+| --- | --- |
+| `once` | Allows this signature only. This is the default. |
+| `sandbox` | Allows all signatures with this key until the sandbox stops. A stop, a start or a restart of the daemon asks again. It adds no rule. |
+| `always` | Not valid for a signature. The command fails, and the request continues to wait. |
+
+- With no answer before `approvals.timeout` (default 30 seconds), the
+  signature is denied.
+- A sandbox can have at most 5 approvals that wait, for connections and
+  signatures together.
+- The guest supplies the purpose, the user name of a login and the server
+  host key. Do not trust them fully.
+- The approval also shows the guest process that connected to the socket:
+  its PID in the sandbox, its command and its user. The guest agent reads
+  them from the socket (`SO_PEERCRED`).
+
+To sign with no approval, for example for an unattended run, add
+`--ssh-confirm=false`:
+
+```console
+$ sandpit create claude --ssh-agent --ssh-key me@laptop --ssh-confirm=false
+```
+
+The guest can then sign with the selected keys at any time. The sandbox
+gets the warning "SSH agent forwarding asks for no approval".
+
+### Signature events
+
+Each signature request gives an `ssh.signature` event with these fields:
+`sandbox`, `fingerprint`, `comment`, `purpose`, `decision` (`allowed`,
+`denied` or `failed`) and `scope`. The daemon log also records the
+requests. No event, log line or error contains the data to sign or the
+signature.
+
+### The SSH agent socket of the host
+
+The daemon never reads `SSH_AUTH_SOCK`, because that value can be old or
+come from another session. It uses `ssh_agent.socket` in `settings.yaml`.
+With no setting, it tries these sockets in this order, and uses the first
+socket that passes the checks:
+
+1. `$XDG_RUNTIME_DIR/ssh-agent.socket`: the ssh-agent service of systemd.
+2. `$XDG_RUNTIME_DIR/gcr/ssh`: GNOME Keyring 46 and later.
+3. `$XDG_RUNTIME_DIR/keyring/ssh`: older GNOME Keyring versions.
+4. `$XDG_RUNTIME_DIR/gnupg/S.gpg-agent.ssh`: the GnuPG agent.
+5. `~/.1password/agent.sock`: 1Password.
+6. `~/.bitwarden-ssh-agent.sock`: Bitwarden.
+7. On macOS only: the value of `launchctl getenv SSH_AUTH_SOCK`.
+
+With no `XDG_RUNTIME_DIR` on Linux, the list uses `/run/user/<uid>` when
+that folder exists.
+
+The daemon does these checks for each connection to the agent:
+
+- The path is a socket, and the daemon user owns it.
+- The folder of the socket belongs to the daemon user or to root. The group
+  and other users cannot write to it.
+- The process that serves the socket runs as the daemon user or as root.
+
+These checks stop a connection to a false agent of another local user.
+
+To forward the agent of your shell, for example an agent that
+`eval "$(ssh-agent)"` started:
+
+1. Show the socket of the agent:
+
+   ```console
+   $ echo "$SSH_AUTH_SOCK"
+   ```
+
+2. Put the path in `~/.config/sandpit/settings.yaml`:
+
+   ```yaml
+   ssh_agent:
+     socket: /tmp/ssh-XXXXXXabcdef/agent.1234
+   ```
+
+3. Tell the daemon to read the settings again:
+
+   ```console
+   $ systemctl --user reload sandpitd
+   ```
+
+The daemon reads `ssh_agent.socket` for each new guest connection, so the
+change has an effect for running sandboxes too. `sandpit doctor` tells you
+when the agent of your shell is not the agent that the daemon uses. When
+the daemon cannot connect to the agent of the host, it closes the guest
+connection.
+
+### Limits and risks
+
+- The daemon serves at most 8 guest connections to the agent at the same
+  time for each sandbox. More connections wait in the guest.
+- If the daemon log says that the guest agent does not support SSH agent
+  forwarding, restart the sandbox. The sandbox then gets the guest agent of
+  the installed version.
+- A program in the sandbox can use an allowed signature to log in to each
+  server that the network policy allows. Select only the keys that the
+  sandbox needs. Keep the approvals on. Allow SSH only to the servers that
+  you need.
+
 ## Misuse blocks
 
 The gateway checks each request:
@@ -510,6 +723,5 @@ phase 4.
 
 | Feature | Phase |
 | --- | --- |
-| SSH agent forwarding with an approval for each signature | Phase 2 |
 | OAuth logins on the host for Claude Code and Codex (`sandpit secret login`) | Phase 3 |
 | Credential helpers (`sandpit-credential-<name>`) | Phase 4 |

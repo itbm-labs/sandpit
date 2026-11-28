@@ -107,8 +107,11 @@ mostly on port 443:
   and Quay.
 - OS package mirrors for Debian, Ubuntu and Alpine, on ports 80 and 443.
 
-The preset does not open SSH. It also does not open hosts that accept
-uploads of any data, such as paste sites and generic object storage. Each
+The preset does not open SSH. For Git over SSH, add a rule for port 22,
+for example `github.com:22`, and turn on SSH agent forwarding for the
+sandbox. See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+The preset also does not open hosts that accept uploads of any data, such
+as paste sites and generic object storage. Each
 preset rule has the ID `balanced:<name>`, for example `balanced:github`.
 
 The preset has a version. A new version of Sandpit can change the preset
@@ -475,6 +478,25 @@ The API refuses a deny with the scope `sandbox` or `always`.
 - The rules that an approval adds have the source `approval` in the policy
   file.
 
+### Approvals of SSH signatures
+
+By default, a sandbox with SSH agent forwarding asks for an approval
+before each signature, also when `approvals.enabled` is `false`. A sandbox
+that you make with `--ssh-confirm=false` does not ask. `sandpit approvals`
+shows these requests with the kind `ssh-sign`. The other requests have the
+kind `network`.
+
+- For a signature, the scope `sandbox` allows the key until the sandbox
+  stops, and adds no rule. The scope `always` is not valid.
+- The `approvals.timeout` setting also applies to signatures. With no
+  answer, the signature is denied.
+- Signatures and connections count in the same limit of 5 approvals that
+  wait for each sandbox.
+- A signature approval adds no record to the policy log. The event stream
+  sends an `ssh.signature` event.
+
+See [Approve signatures](credentials.md#approve-signatures).
+
 ## Decision hooks
 
 A decision hook is an executable or an HTTP endpoint that decides about a
@@ -608,7 +630,7 @@ check an HTTP rule, give the method, for example `--method POST`.
 
 | Task | Command or rule |
 | --- | --- |
-| Git over SSH to GitHub | `sandpit policy allow network github.com:22` |
+| Git over SSH to GitHub | `sandpit policy allow network github.com:22`, and `--ssh-agent --ssh-key KEY` when you make the sandbox (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
 | A private registry on your network | `sandpit policy allow network 10.0.0.5:5000` |
 | Block a telemetry host | `sandpit policy deny network telemetry.example.com` |
 | A database on the host | `sandpit policy allow network host.sandpit.internal:5432 --sandbox NAME` |

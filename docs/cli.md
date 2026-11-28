@@ -79,6 +79,9 @@ Options:
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
+| `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
+| `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
 | `--template STRING` | Template image (default from the agent). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
 
@@ -171,6 +174,9 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
+| `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
+| `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
 | `--template STRING` | Template image (default from the agent). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
 
@@ -181,6 +187,7 @@ $ sandpit run claude
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --worktree feature-x -- --model opus
+$ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
 ### sandpit start
@@ -1235,8 +1242,15 @@ sandpit doctor
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends, the
-resource limits and the secret store. Each check shows ok, warn, fail or
-info, and a hint. Doctor returns exit code 1 when a check fails.
+resource limits, the secret store and the SSH agent of the host. Each check
+shows ok, warn, fail or info, and a hint. Doctor returns exit code 1 when a
+check fails.
+
+The SSH agent check shows the socket that the daemon forwards to sandboxes,
+where the daemon found it, and the public keys of the agent. Give a
+fingerprint or a comment of a key to run or create with --ssh-key. The
+daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
+the hint tells you to set ssh_agent.socket in settings.yaml.
 
 ### sandpit reset
 

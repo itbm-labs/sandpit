@@ -18,6 +18,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -44,6 +45,12 @@ type probes struct {
 	evalSymlinks func(string) (string, error)
 	// gid returns the group ID. When it is nil, doctor uses uid.
 	gid func() int
+	// sshProbe probes the SSH agent of the host. When it is nil, doctor
+	// uses sshagent.Probe.
+	sshProbe func(ctx context.Context, configured string) sshagent.Info
+	// sshDiscover finds the SSH agent socket of the host. When it is nil,
+	// doctor uses sshagent.Discover.
+	sshDiscover func(configured string) (sshagent.Socket, error)
 }
 
 func defaultProbes() *probes {
@@ -93,6 +100,8 @@ type check struct {
 	Status  string `json:"status"`
 	Message string `json:"message"`
 	Hint    string `json:"hint,omitempty"`
+	// Keys are the public keys of the SSH agent check.
+	Keys []sshKeyInfo `json:"keys,omitempty"`
 }
 
 func (a *app) doctorCmd() *cobra.Command {
@@ -102,8 +111,15 @@ func (a *app) doctorCmd() *cobra.Command {
 		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends, the
-resource limits and the secret store. Each check shows ok, warn, fail or
-info, and a hint. Doctor returns exit code 1 when a check fails.`,
+resource limits, the secret store and the SSH agent of the host. Each check
+shows ok, warn, fail or info, and a hint. Doctor returns exit code 1 when a
+check fails.
+
+The SSH agent check shows the socket that the daemon forwards to sandboxes,
+where the daemon found it, and the public keys of the agent. Give a
+fingerprint or a comment of a key to run or create with --ssh-key. The
+daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
+the hint tells you to set ssh_agent.socket in settings.yaml.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			checks := a.runChecks(cmd.Context())
@@ -124,6 +140,9 @@ info, and a hint. Doctor returns exit code 1 when a check fails.`,
 				}
 				for _, c := range checks {
 					fmt.Fprintf(a.out, "%-4s  %-*s  %s\n", c.Status, width, c.Name, oneLine(c.Message))
+					for _, k := range c.Keys {
+						fmt.Fprintf(a.out, "      %-*s  Key: %s\n", width, "", k.text())
+					}
 					if c.Hint != "" && c.Status != checkOK {
 						fmt.Fprintf(a.out, "      %-*s  Hint: %s\n", width, "", oneLine(c.Hint))
 					}
@@ -394,14 +413,14 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	cl, err := a.client()
 	if err != nil {
 		d.Status, d.Message = checkFail, err.Error()
-		return []check{d}
+		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	info, err := cl.SystemInfo(cctx)
 	if err != nil {
 		d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
-		return []check{d}
+		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
 	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, cl.Socket())
 	out := []check{d}
@@ -440,5 +459,7 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	default:
 		sc.Status, sc.Message = checkInfo, info.SecretStore
 	}
-	return append(out, sc)
+	// An older daemon does not tell about the SSH agent. Then doctor
+	// probes the agent itself.
+	return append(out, sc, a.checkSSHAgent(ctx, info.SshAgent))
 }
