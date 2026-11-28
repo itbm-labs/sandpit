@@ -20,7 +20,10 @@ $ systemctl --user reload sandpitd
 ```
 
 The resource limits apply to new sandboxes. A sandbox keeps the limits that
-it was made with. The approval settings have an effect at once.
+it was made with. A rootless daemon on the gVisor backend cannot apply the
+CPU, memory and process limits. See
+[Troubleshooting](troubleshooting.md#a-sandbox-uses-more-cpu-or-memory-than-its-limits).
+The approval settings have an effect at once.
 
 A reload does not change `decision_hooks` or `network.upstream_ca_file`. If
 you change one of these keys, restart the daemon:
@@ -189,7 +192,11 @@ Keep the runtime folder path short. Unix socket paths must be shorter than
 | Variable | Use |
 | --- | --- |
 | `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. Remote daemons (`ssh://` and `tcp://`) come in phase 4. |
-| `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. For contributors only. |
+| `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. The default is `runsc` in `PATH`. A path that is not an executable file counts as no `runsc` (see `SANDPIT_E2E_REQUIRE`). For contributors only. |
+| `SANDPIT_E2E_REQUIRE` | When the value is `1`, the end-to-end tests fail if they find no `runsc`. Else they skip. For contributors only. |
+| `SANDPIT_E2E_UPSTREAM_CA` | A PEM file that the end-to-end tests write to `network.upstream_ca_file`, for a TLS proxy on the test host. For contributors only. |
+| `SANDPIT_E2E_TEMPLATE` | The template of the end-to-end test sandboxes. The default is `alpine:3.22`. For contributors only. |
+| `SANDPIT_E2E_BIN` | The folder with the binaries for the end-to-end tests. The default is the `bin` folder of the repository. For contributors only. |
 
 ## Daemon options
 

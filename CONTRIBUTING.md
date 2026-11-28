@@ -80,6 +80,65 @@ access.
    $ make e2e
    ```
 
+`make e2e` builds the binaries into `bin/` first. Each test starts its own
+daemon, or uses a daemon that the tests share. Each daemon has its own
+folders, so the tests do not touch your sandboxes. When a test fails, the
+test log shows the daemon log.
+
+The network, credential and approval tests do not send requests to public
+servers or to a real API. `test/e2e/fakenet_test.go` starts local servers for
+the hosts that they need (`example.com`, `api.anthropic.com`,
+`api.github.com` and others), with a test CA, and a local proxy that the test
+daemon gets as `network.upstream_proxy`. The servers send back the request
+that they got, so that a test can see the headers that the gateway sent. The
+host must still resolve these names, because the gateway checks the address
+of each name before it sends the name to the proxy.
+
+These variables change the end-to-end tests:
+
+| Variable | Use |
+| --- | --- |
+| `SANDPIT_E2E_RUNSC` | The `runsc` binary. The default is `runsc` in `PATH`. The `gvisor-bin` folder must be next to it. A path that is not an executable file counts as no `runsc`. |
+| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing `runsc` a failure. Without it, the tests skip when they find no `runsc`. CI sets it. |
+| `SANDPIT_E2E_UPSTREAM_CA` | A PEM file with the CA certificates of a TLS proxy between your host and the internet. The tests write it to `network.upstream_ca_file`. |
+| `SANDPIT_E2E_TEMPLATE` | The template of the test sandboxes. The default is `alpine:3.22`. The tests pull it one time for each run. |
+| `SANDPIT_E2E_BIN` | The folder with `sandpit`, `sandpitd`, `sandpit-vmm` and `sandpit-init`. The default is the `bin` folder of the repository. |
+
+The tests pass as root and as a normal user. CI runs them as a normal user
+(rootless). To run them as another user, compile the tests, then run the
+test binary as that user:
+
+1. Compile the tests:
+
+   ```console
+   $ go test -c -tags e2e -o /tmp/e2e/e2e.test ./test/e2e
+   ```
+
+2. Copy `bin/` to a folder that the user can read, for example
+   `/tmp/e2e/bin`.
+
+3. Run the test binary as the user:
+
+   ```console
+   $ SANDPIT_E2E_BIN=/tmp/e2e/bin /tmp/e2e/e2e.test -test.v -test.timeout 30m
+   ```
+
+`scripts/e2e-rootless.sh` does these steps for you. Run it as root, and give
+the test user. The user must have subordinate IDs. The script builds the
+binaries, copies them and the file of `SANDPIT_E2E_UPSTREAM_CA` to
+`/tmp/sandpit-e2e-rootless` (change it with `-d DIR`), compiles the tests,
+and runs them as the user. `-r REGEX` selects the tests:
+
+```console
+$ sudo -E GO="$(command -v go)" scripts/e2e-rootless.sh -r 'TestLifecycle|TestWorkspace' sandtest
+```
+
+`sudo -E` keeps the `SANDPIT_E2E_*` and proxy variables. `GO` gives the go
+command, because sudo can change `PATH`.
+
+The exit code is the exit code of the tests. The script also fails when
+processes of the tests stay after the run.
+
 On Ubuntu 23.10 and later, AppArmor can block user namespaces for the test
 binaries. See [docs/troubleshooting.md](docs/troubleshooting.md).
 

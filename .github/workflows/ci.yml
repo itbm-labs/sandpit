@@ -125,4 +125,7 @@ jobs:
       - name: runsc version
         run: runsc --version
       - name: make e2e
+        env:
+          # A missing runsc fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
         run: make e2e
