@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("rules:\n  - {allow: http, hosts: [a.example], methods: [], paths: []}\n  - {allow: network, hosts: [000A000], methods: []}\n")

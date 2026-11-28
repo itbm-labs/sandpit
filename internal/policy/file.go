@@ -288,6 +288,11 @@ func stringList(n *yaml.Node, key string) ([]string, error) {
 	if n.Kind != yaml.SequenceNode {
 		return nil, nodeErr(n, `%s must be a list, for example %s: ["value"]`, key, key)
 	}
+	// An empty list is the same as no list. Marshal writes neither, so
+	// both must parse to nil.
+	if len(n.Content) == 0 {
+		return nil, nil
+	}
 	out := make([]string, 0, len(n.Content))
 	for _, item := range n.Content {
 		item = resolve(item)
