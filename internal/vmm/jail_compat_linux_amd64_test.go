@@ -57,11 +57,23 @@ func compat32Child() int {
 		fmt.Println(err)
 		return 1
 	}
-	res := map[string]int32{
-		"getpid":     int32(compat32.Syscall(compat32.SysGetpid, 0, 0, 0)),
-		"socket":     int32(compat32.Syscall(compat32.SysSocket, unix.AF_UNIX, unix.SOCK_STREAM, 0)),
-		"socketcall": int32(compat32.Syscall(compat32.SysSocketcall, 1, uintptr(unsafe.Pointer(&args[0])), 0)),
-		"connect":    int32(compat32.Syscall(compat32.SysConnect, uintptr(fd), addr, addrLen)),
+	// The steps go to stderr, so that a failure shows the last step.
+	fmt.Fprintln(os.Stderr, "jail applied")
+	calls := []struct {
+		name       string
+		nr         uintptr
+		a1, a2, a3 uintptr
+	}{
+		{"getpid", compat32.SysGetpid, 0, 0, 0},
+		{"socket", compat32.SysSocket, unix.AF_UNIX, unix.SOCK_STREAM, 0},
+		{"socketcall", compat32.SysSocketcall, 1, uintptr(unsafe.Pointer(&args[0])), 0},
+		{"connect", compat32.SysConnect, uintptr(fd), addr, addrLen},
+	}
+	res := map[string]int32{}
+	for _, c := range calls {
+		fmt.Fprintln(os.Stderr, "i386", c.name)
+		res[c.name] = int32(compat32.Syscall(c.nr, c.a1, c.a2, c.a3))
+		fmt.Fprintln(os.Stderr, "i386", c.name, "=", res[c.name])
 	}
 	_ = json.NewEncoder(os.Stdout).Encode(res)
 	return 0
@@ -81,13 +93,17 @@ func TestJailCompat32(t *testing.T) {
 	defer ln.Close()
 	cmd := exec.Command(os.Args[0], "-test.run=^$")
 	cmd.Env = append(os.Environ(), "SANDPIT_JAIL_CHILD=compat32", "SANDPIT_JAIL_DIR="+dir, "SANDPIT_JAIL_UNIX="+usock)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	data, err := cmd.Output()
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	if !sc.Scan() || sc.Text() != "ia32 ok" {
 		t.Skipf("the kernel does not run i386 system calls (%v): %q", err, data)
 	}
 	if err != nil {
-		t.Fatalf("child: %v: %s", err, data)
+		var uts unix.Utsname
+		_ = unix.Uname(&uts)
+		t.Fatalf("child: %v: %s\nstderr of the child:\n%s\nkernel: %s", err, data, stderr.Bytes(), unix.ByteSliceToString(uts.Release[:]))
 	}
 	if !sc.Scan() {
 		t.Fatalf("no results from the child: %q", data)

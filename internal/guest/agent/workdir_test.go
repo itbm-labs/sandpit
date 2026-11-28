@@ -54,7 +54,7 @@ func TestBootMakesWorkdir(t *testing.T) {
 	if err != nil || !fi.IsDir() {
 		t.Fatalf("the working folder was not made: %v\nagent log:\n%s", err, g.log.String())
 	}
-	_, uid := agentUserForTest()
+	_, uid, _ := agentUserForTest()
 	if st := fi.Sys().(*syscall.Stat_t); int(st.Uid) != uid {
 		t.Errorf("the working folder belongs to UID %d, want %d", st.Uid, uid)
 	}

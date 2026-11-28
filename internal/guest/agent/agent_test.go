@@ -52,11 +52,25 @@ type testGuest struct {
 
 const testAgentUID = 30033
 
-func agentUserForTest() (string, int) {
+// agentUserForTest returns the name, UID and GID of the agent user in the
+// tests. With no root, a process can only run with the user and group of
+// the test, and the group can differ from the UID (as on CI runners).
+func agentUserForTest() (name string, uid, gid int) {
 	if os.Geteuid() == 0 {
-		return "agent", testAgentUID
+		return "agent", testAgentUID, testAgentUID
 	}
-	return "agent", os.Getuid()
+	return "agent", os.Getuid(), os.Getgid()
+}
+
+// execUser is the user of most test execs. As root, the execs run as root,
+// because the agent user cannot open the test folders. With no root, a
+// process can only run as the user of the test, which is also the agent
+// user, so the execs use the default user.
+func execUser() string {
+	if os.Geteuid() == 0 {
+		return "root"
+	}
+	return ""
 }
 
 func startGuest(t *testing.T, cfg guestproto.Config, mod func(*options)) *testGuest {
@@ -69,8 +83,7 @@ func startGuest(t *testing.T, cfg guestproto.Config, mod func(*options)) *testGu
 	writeTestFile(t, s.path("/etc/passwd"), "root:x:0:0:root:/root:/bin/sh\n", 0o644)
 	writeTestFile(t, s.path("/etc/group"), "root:x:0:\ndocker:x:998:\n", 0o644)
 	if cfg.AgentUser == "" {
-		cfg.AgentUser, cfg.AgentUID = agentUserForTest()
-		cfg.AgentGID = cfg.AgentUID
+		cfg.AgentUser, cfg.AgentUID, cfg.AgentGID = agentUserForTest()
 	}
 	if cfg.Workdir == "" {
 		cfg.Workdir = "/tmp"
@@ -275,7 +288,7 @@ func (g *testGuest) start(req guestproto.Request) guestproto.Response {
 
 func TestExecOutputAndExitCode(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "e1", Argv: []string{"/bin/sh", "-c", "echo hi; echo oops >&2; exit 3"}, User: "root"})
+	g.start(guestproto.Request{ExecID: "e1", Argv: []string{"/bin/sh", "-c", "echo hi; echo oops >&2; exit 3"}, User: execUser()})
 	a := g.attach("e1")
 	if code := a.wait(); code != 3 {
 		t.Fatalf("exit code %d", code)
@@ -293,7 +306,7 @@ func TestExecOutputAndExitCode(t *testing.T) {
 		t.Fatalf("second attach: %d %q %q", code, b.out.String(), b.stderr.String())
 	}
 	// The ID can be used again after the exit.
-	g.start(guestproto.Request{ExecID: "e1", Argv: []string{"true"}, User: "root"})
+	g.start(guestproto.Request{ExecID: "e1", Argv: []string{"true"}, User: execUser()})
 	if code := g.attach("e1").wait(); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
@@ -316,7 +329,7 @@ func TestExecErrors(t *testing.T) {
 			t.Errorf("%+v: no error", req)
 		}
 	}
-	g.start(guestproto.Request{ExecID: "long", Argv: []string{"sleep", "30"}, User: "root"})
+	g.start(guestproto.Request{ExecID: "long", Argv: []string{"sleep", "30"}, User: execUser()})
 	if _, err := g.client.Call(guestproto.Request{Op: guestproto.OpExecStart, ExecID: "long", Argv: []string{"true"}}); err == nil {
 		t.Error("a second start of a running ID worked")
 	}
@@ -356,7 +369,7 @@ func TestExecRelativeCommand(t *testing.T) {
 		{"sub", []string{"bin/rails", "s"}, nil, "rails:s\n"},
 		{"path", []string{"tool"}, map[string]string{"PATH": "/usr/bin:/bin:tools"}, "tool\n"},
 	} {
-		g.start(guestproto.Request{ExecID: tt.id, Argv: tt.argv, Env: tt.env, Cwd: dir, User: "root"})
+		g.start(guestproto.Request{ExecID: tt.id, Argv: tt.argv, Env: tt.env, Cwd: dir, User: execUser()})
 		a := g.attach(tt.id)
 		if code := a.wait(); code != 0 || a.out.String() != tt.want {
 			t.Errorf("%v: exit %d, output %q, want %q", tt.argv, code, a.out.String(), tt.want)
@@ -365,7 +378,7 @@ func TestExecRelativeCommand(t *testing.T) {
 	// A relative command that is not in the working folder is not found.
 	empty := t.TempDir()
 	for _, name := range []string{"./run.sh", "bin/rails"} {
-		_, err := g.client.Call(guestproto.Request{Op: guestproto.OpExecStart, ExecID: "none", Argv: []string{name}, Cwd: empty, User: "root"})
+		_, err := g.client.Call(guestproto.Request{Op: guestproto.OpExecStart, ExecID: "none", Argv: []string{name}, Cwd: empty, User: execUser()})
 		if err == nil || !strings.HasPrefix(err.Error(), `exec "`) || !strings.Contains(err.Error(), "no such file or directory") {
 			t.Errorf("%s: got %v, want a not-found error", name, err)
 		}
@@ -403,7 +416,7 @@ func TestLookPathInDir(t *testing.T) {
 
 func TestExecStdin(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "cat", Argv: []string{"cat"}, Stdin: true, User: "root"})
+	g.start(guestproto.Request{ExecID: "cat", Argv: []string{"cat"}, Stdin: true, User: execUser()})
 	a := g.attach("cat")
 	a.send(guestproto.FrameStdin, []byte("abc"))
 	a.waitFor("abc")
@@ -413,7 +426,7 @@ func TestExecStdin(t *testing.T) {
 		t.Fatalf("exit %d output %q", code, a.out.String())
 	}
 	// With no Stdin, the command reads /dev/null.
-	g.start(guestproto.Request{ExecID: "cat2", Argv: []string{"cat"}, User: "root"})
+	g.start(guestproto.Request{ExecID: "cat2", Argv: []string{"cat"}, User: execUser()})
 	if code := g.attach("cat2").wait(); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
@@ -450,7 +463,7 @@ func (a *attachment) waitExitFor(d time.Duration) (int, bool) {
 // and a detach ends the attach.
 func TestExecInputDoesNotBlockFrames(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "x", Argv: []string{"sleep", "30"}, Stdin: true, User: "root"})
+	g.start(guestproto.Request{ExecID: "x", Argv: []string{"sleep", "30"}, Stdin: true, User: execUser()})
 	a := g.attach("x")
 	for range 16 {
 		a.send(guestproto.FrameStdin, make([]byte, 32<<10)) // 512 KiB
@@ -462,7 +475,7 @@ func TestExecInputDoesNotBlockFrames(t *testing.T) {
 	}
 
 	// A detach ends the attach, also while the pipe is full.
-	g.start(guestproto.Request{ExecID: "y", Argv: []string{"sleep", "30"}, Stdin: true, User: "root"})
+	g.start(guestproto.Request{ExecID: "y", Argv: []string{"sleep", "30"}, Stdin: true, User: execUser()})
 	b := g.attach("y")
 	for range 16 {
 		b.send(guestproto.FrameStdin, make([]byte, 32<<10))
@@ -521,7 +534,7 @@ func waitGoroutines(t *testing.T, fn string, n int) {
 // the end of the input comes after it.
 func TestExecLargeInputToSlowReader(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "wc", Argv: []string{"/bin/sh", "-c", "sleep 0.5; wc -c"}, Stdin: true, User: "root"})
+	g.start(guestproto.Request{ExecID: "wc", Argv: []string{"/bin/sh", "-c", "sleep 0.5; wc -c"}, Stdin: true, User: execUser()})
 	a := g.attach("wc")
 	total := 3*maxStdinPending + 12345
 	go func() {
@@ -543,7 +556,7 @@ func TestExecLargeInputToSlowReader(t *testing.T) {
 func TestExecTTY(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	g.start(guestproto.Request{
-		ExecID: "tty", TTY: true, Stdin: true, Rows: 30, Cols: 100, User: "root",
+		ExecID: "tty", TTY: true, Stdin: true, Rows: 30, Cols: 100, User: execUser(),
 		Argv: []string{"/bin/sh", "-c", `stty size; echo "term=$TERM"; read x; stty size; echo "got:$x"; read y; echo "end:$y"`},
 	})
 	a := g.attach("tty")
@@ -567,7 +580,7 @@ func TestExecTTY(t *testing.T) {
 func TestExecResizeAndSignalCalls(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	g.start(guestproto.Request{
-		ExecID: "t2", TTY: true, Stdin: true, User: "root",
+		ExecID: "t2", TTY: true, Stdin: true, User: execUser(),
 		Argv: []string{"/bin/sh", "-c", `trap 'stty size; exit 9' USR1; echo ready; while :; do sleep 0.05; done`},
 	})
 	a := g.attach("t2")
@@ -585,7 +598,7 @@ func TestExecResizeAndSignalCalls(t *testing.T) {
 
 func TestExecSignalFrame(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "s", Argv: []string{"sleep", "60"}, User: "root"})
+	g.start(guestproto.Request{ExecID: "s", Argv: []string{"sleep", "60"}, User: execUser()})
 	a := g.attach("s")
 	// A second client at the same time gets the same exit.
 	b := g.attach("s")
@@ -600,7 +613,7 @@ func TestExecSignalFrame(t *testing.T) {
 
 func TestExecManyAttachesShareOutput(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "m", Argv: []string{"cat"}, Stdin: true, User: "root"})
+	g.start(guestproto.Request{ExecID: "m", Argv: []string{"cat"}, Stdin: true, User: execUser()})
 	a, b := g.attach("m"), g.attach("m")
 	b.send(guestproto.FrameStdin, []byte("from-b\n"))
 	a.waitFor("from-b")
@@ -613,7 +626,7 @@ func TestExecManyAttachesShareOutput(t *testing.T) {
 
 func TestExecDetachKeepsRunning(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "d", Argv: []string{"cat"}, Stdin: true, User: "root"})
+	g.start(guestproto.Request{ExecID: "d", Argv: []string{"cat"}, Stdin: true, User: execUser()})
 	a := g.attach("d")
 	a.send(guestproto.FrameStdin, []byte("one\n"))
 	a.waitFor("one")
@@ -641,7 +654,7 @@ func TestExecUserAndEnv(t *testing.T) {
 	g := startGuest(t, cfg, func(o *options) {
 		writeTestFile(t, o.root.path(guestproto.CACertPath), string(testCAPEM(t, "Sandpit test CA")), 0o644)
 	})
-	name, uid := agentUserForTest()
+	name, uid, gid := agentUserForTest()
 	g.start(guestproto.Request{ExecID: "env", Argv: []string{"/bin/sh", "-c", "id -u; pwd; env"}, Env: map[string]string{"REQ": "r"}})
 	a := g.attach("env")
 	if code := a.wait(); code != 0 {
@@ -667,14 +680,18 @@ func TestExecUserAndEnv(t *testing.T) {
 	}
 	// The boot steps ran in the test root.
 	passwd := readTestFile(t, filepath.Join(g.root, "etc/passwd"))
-	if !strings.Contains(passwd, fmt.Sprintf("%s:x:%d:%d:", name, uid, uid)) {
+	if !strings.Contains(passwd, fmt.Sprintf("%s:x:%d:%d:", name, uid, gid)) {
 		t.Errorf("bad passwd:\n%s", passwd)
 	}
 	gitcfg := readTestFile(t, filepath.Join(g.root, "home", name, ".gitconfig"))
 	if !strings.Contains(gitcfg, `name = "Ann Example"`) {
 		t.Errorf("bad .gitconfig %q", gitcfg)
 	}
-	// Root runs as root.
+	// Root runs as root. With no root, the test can only run processes as
+	// its own user.
+	if os.Geteuid() != 0 {
+		return
+	}
 	g.start(guestproto.Request{ExecID: "root", Argv: []string{"id", "-u"}, User: "0", Cwd: "/"})
 	if b := g.attach("root"); b.wait() != 0 || b.out.String() != "0\n" {
 		t.Fatalf("root exec: %q", b.out.String())
@@ -727,9 +744,9 @@ func TestAgentSession(t *testing.T) {
 
 func TestShutdownStopsExecs(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "term", Argv: []string{"sleep", "60"}, User: "root"})
+	g.start(guestproto.Request{ExecID: "term", Argv: []string{"sleep", "60"}, User: execUser()})
 	// This one ignores SIGTERM and gets SIGKILL.
-	g.start(guestproto.Request{ExecID: "stubborn", User: "root",
+	g.start(guestproto.Request{ExecID: "stubborn", User: execUser(),
 		Argv: []string{"/bin/sh", "-c", "trap '' TERM; echo ok; while :; do sleep 0.05; done"}})
 	s := g.attach("stubborn")
 	s.waitFor("ok")
@@ -813,16 +830,16 @@ func TestShutdownStopsAllProcessesAsPID1(t *testing.T) {
 		}
 	}
 	// The exec exits at once and leaves a background process.
-	g.start(guestproto.Request{ExecID: "bg", User: "root",
+	g.start(guestproto.Request{ExecID: "bg", User: execUser(),
 		Argv: []string{"/bin/sh", "-c", `/bin/sh -c "$1" >/dev/null 2>&1 &`, "sh", slow("orphan")}})
 	if code := g.attach("bg").wait(); code != 0 {
 		t.Fatalf("exit code %d", code)
 	}
 	// A running exec with a child that called setsid.
-	g.start(guestproto.Request{ExecID: "setsid", User: "root",
+	g.start(guestproto.Request{ExecID: "setsid", User: execUser(),
 		Argv: []string{"/bin/sh", "-c", `setsid /bin/sh -c "$1" >/dev/null 2>&1 & exec sleep 60`, "sh", slow("setsid")}})
 	// A leader that stops at once, and a member of its group that is slow.
-	g.start(guestproto.Request{ExecID: "group", User: "root",
+	g.start(guestproto.Request{ExecID: "group", User: execUser(),
 		Argv: []string{"/bin/sh", "-c", `/bin/sh -c "$1" & wait`, "sh", slow("member")}})
 	for _, n := range []string{"orphan", "setsid", "member"} {
 		waitFile(filepath.Join(d, n+".up"))
