@@ -1,0 +1,89 @@
+// Package audit writes and reads the network decision log.
+//
+// Each record has the time, sandbox, host, IP address, port, path type,
+// decision, rule ID, bytes and duration. Intercepted HTTP records also have
+// the method, path and status. The log is a JSON lines file with size-based
+// rotation. Each record is also sent on the event bus as a
+// "network.decision" event. Records never contain header values or secrets.
+package audit
+
+import (
+	"time"
+
+	"github.com/itbm/sandpit/internal/events"
+)
+
+// PathType is the path of a connection through the gateway.
+type PathType string
+
+// Path types.
+const (
+	PathForward     PathType = "forward"     // HTTP proxy (CONNECT or absolute URL)
+	PathIntercepted PathType = "intercepted" // TLS decrypted for a binding or an HTTP rule
+	PathTransparent PathType = "transparent" // no proxy settings; host from SNI or Host
+	PathTCP         PathType = "tcp"         // raw TCP; host from the DNS map or the IP
+	PathDNS         PathType = "dns"         // a DNS query
+)
+
+// Record kinds.
+const (
+	KindNetwork          = "network"
+	KindCredentialMisuse = "credential-misuse"
+)
+
+// Record is one decision.
+type Record struct {
+	Time          time.Time `json:"time"`
+	Sandbox       string    `json:"sandbox"`
+	Host          string    `json:"host"`
+	IP            string    `json:"ip,omitempty"`
+	Port          uint16    `json:"port"`
+	PathType      PathType  `json:"path_type"`
+	Decision      string    `json:"decision"` // "allow" or "deny"
+	RuleID        string    `json:"rule_id"`
+	Reason        string    `json:"reason,omitempty"`
+	Kind          string    `json:"kind,omitempty"`
+	BytesSent     int64     `json:"bytes_sent"`
+	BytesReceived int64     `json:"bytes_received"`
+	DurationMS    int64     `json:"duration_ms"`
+	Method        string    `json:"method,omitempty"`
+	Path          string    `json:"path,omitempty"`
+	Status        int       `json:"status,omitempty"`
+}
+
+// Query selects records.
+type Query struct {
+	Sandbox  string
+	Decision string
+	Since    time.Time
+	// Limit is the maximum number of records, the newest ones. 0 means 100.
+	Limit int
+}
+
+// Options configure a Log.
+type Options struct {
+	// Path is the JSON lines file.
+	Path string
+	// MaxBytes rotates the file at this size. The default is 64 MiB. The log
+	// keeps one old file, Path + ".1".
+	MaxBytes int64
+	// Bus receives a TypeNetworkDecision event for each record. It can be nil.
+	Bus *events.Bus
+}
+
+// Log is the audit log. It is safe for concurrent use.
+type Log struct{ impl *log }
+
+// Open opens or makes the log file with mode 0600.
+func Open(opts Options) (*Log, error) { return open(opts) }
+
+// Write adds a record. It sets Time if it is zero, and Kind if it is empty.
+// It never blocks on the event bus.
+func (l *Log) Write(r Record) { l.impl.write(r) }
+
+// Query returns the matching records, oldest first. It reads the current and
+// the rotated file.
+func (l *Log) Query(q Query) ([]Record, error) { return l.impl.query(q) }
+
+// Close closes the file.
+func (l *Log) Close() error { return l.impl.close() }

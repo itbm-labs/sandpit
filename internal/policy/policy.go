@@ -1,0 +1,284 @@
+// Package policy is the network policy engine of Sandpit.
+//
+// The file format follows Docker Sandboxes, with CIDR rules added:
+//
+//	# ~/.config/sandpit/policy.yaml
+//	default: balanced            # allow-all | balanced | deny-all
+//	rules:
+//	  - allow: network
+//	    hosts: ["api.anthropic.com", "*.npmjs.org", "registry.npmjs.org"]
+//	  - allow: network
+//	    hosts: ["10.1.2.3:22", "192.168.50.0/24:5432"]
+//	  - deny: network
+//	    hosts: ["telemetry.example.com"]
+//	  - allow: http                # narrows a network allow
+//	    hosts: ["api.github.com"]
+//	    methods: [GET]
+//	    sandbox: my-sandbox
+//
+// The engine evaluates rules in this sequence:
+//
+//  1. Organisation rules that are locked (phase 4). Local rules cannot widen them.
+//  2. Deny rules. A deny rule that matches always wins, whatever its scope.
+//  3. The private address block, unless an IP or CIDR rule allows the address.
+//  4. Network allow rules. HTTP rules can then narrow an allowed host to some
+//     methods and paths. They cannot open a host that no network rule allows.
+//  5. Decision hooks, when no explicit rule matched.
+//  6. The default of the preset. With approvals on, "ask" replaces the
+//     default deny.
+package policy
+
+import (
+	"context"
+	"net/netip"
+	"time"
+)
+
+// Preset is a policy preset.
+type Preset string
+
+// Presets.
+const (
+	PresetAllowAll Preset = "allow-all"
+	PresetBalanced Preset = "balanced"
+	PresetDenyAll  Preset = "deny-all"
+)
+
+// Kind is the rule kind.
+type Kind string
+
+// Rule kinds.
+const (
+	KindNetwork Kind = "network"
+	KindHTTP    Kind = "http"
+)
+
+// Action is a decision.
+type Action string
+
+// Actions. A rule has only Allow or Deny. A decision can also be Ask.
+const (
+	Allow Action = "allow"
+	Deny  Action = "deny"
+	Ask   Action = "ask"
+)
+
+// Source tells where a rule comes from.
+type Source string
+
+// Rule sources.
+const (
+	SourceUser     Source = "user"
+	SourcePreset   Source = "preset"
+	SourceTemplate Source = "template"
+	SourceApproval Source = "approval"
+	SourceOrg      Source = "org"
+)
+
+// Built-in rule IDs for decisions that no explicit rule made.
+const (
+	RulePrivateAddress = "builtin:private-address"
+	RuleGateway        = "builtin:gateway"
+	RuleHostServices   = "builtin:host-services"
+	RulePresetAllowAll = "preset:allow-all"
+	RulePresetDefault  = "preset:default-deny"
+	RuleApprovalOnce   = "approval:once"
+	RuleApprovalDenied = "approval:denied"
+	RuleHookPrefix     = "hook:"
+	RuleHTTPNarrowed   = "builtin:http-not-allowed"
+)
+
+// Rule is one policy rule.
+type Rule struct {
+	// ID is stable. For a rule with no ID in the file, it is "r-" and the
+	// first 8 hex digits of the SHA-256 of the canonical rule text.
+	ID     string `json:"id"`
+	Action Action `json:"decision"`
+	Kind   Kind   `json:"kind"`
+	// Hosts are host patterns. See ParsePattern.
+	Hosts []string `json:"hosts"`
+	// Methods are HTTP methods, for KindHTTP only. Empty or "ANY" means all.
+	Methods []string `json:"methods,omitempty"`
+	// Paths are HTTP path patterns that start with "/", for KindHTTP only.
+	// "*" matches in one segment, "**" matches any depth. Empty means all.
+	Paths []string `json:"paths,omitempty"`
+	// Sandbox is the scope. Empty means all sandboxes.
+	Sandbox   string    `json:"sandbox,omitempty"`
+	Source    Source    `json:"source"`
+	Locked    bool      `json:"locked,omitempty"`
+	CreatedAt time.Time `json:"created_at,omitzero"`
+}
+
+// File is the policy file. Its YAML form is the format in the package
+// documentation: each rule has "allow: <kind>" or "deny: <kind>", and an
+// optional "id". The engine writes only user rules to the file.
+type File struct {
+	Default Preset `yaml:"default"`
+	Rules   []Rule `yaml:"rules"`
+}
+
+// ParseFile reads a policy file. It validates each rule and each host
+// pattern, and gives rules with no ID their stable ID.
+func ParseFile(data []byte) (*File, error) { return parseFile(data) }
+
+// Marshal writes the file in the documented YAML format.
+func (f *File) Marshal() ([]byte, error) { return marshalFile(f) }
+
+// Phase is the stage of a connection when the engine decides.
+type Phase int
+
+// Phases.
+const (
+	// PhaseConnection is a decision before any HTTP request is known.
+	PhaseConnection Phase = iota
+	// PhaseHTTP is a decision for one HTTP request in a connection.
+	PhaseHTTP
+)
+
+// Request is the input of a decision.
+type Request struct {
+	// Sandbox is the sandbox name. Sandbox-scoped rules use names.
+	Sandbox string
+	// Host is the host name, in lower case, with no trailing dot. It can be
+	// empty when only the IP address is known.
+	Host string
+	// IP is the destination address. It can be invalid when the host name is
+	// not resolved yet.
+	IP   netip.Addr
+	Port uint16
+	// Method and Path are set only for PhaseHTTP.
+	Method string
+	Path   string
+	Phase  Phase
+}
+
+// Decision is the output of a decision.
+type Decision struct {
+	Action Action
+	// RuleID is the ID of the rule that made the decision, or a built-in ID.
+	RuleID string
+	// Rule is the rule that made the decision, if any.
+	Rule *Rule
+	// Reason explains the decision in plain words.
+	Reason string
+	// Explicit is true when an explicit rule (not a preset default) matched.
+	Explicit bool
+	// HTTPRules is true when HTTP rules apply to this host and sandbox. The
+	// proxy must then decrypt TLS and decide again for each request.
+	HTTPRules bool
+}
+
+// DecisionHook is called when no explicit rule matches, before approvals
+// and the preset default. It returns Allow, Deny, or "" to abstain.
+type DecisionHook interface {
+	Name() string
+	Decide(ctx context.Context, req Request) (Action, error)
+}
+
+// Options configure an Engine.
+type Options struct {
+	// Path is the policy file. A missing file means the balanced preset and
+	// no user rules.
+	Path string
+	// Approvals tells if approvals are on. Nil means off.
+	Approvals func() bool
+	// Hooks are the decision hooks, in order.
+	Hooks []DecisionHook
+	// Now returns the time. Nil means time.Now.
+	Now func() time.Time
+}
+
+// Engine evaluates policy. It is safe for concurrent use.
+type Engine struct{ impl *engine }
+
+// NewEngine loads the policy file and the presets.
+func NewEngine(opts Options) (*Engine, error) { return newEngine(opts) }
+
+// Decide evaluates a request. See the package documentation for the order.
+func (e *Engine) Decide(ctx context.Context, req Request) Decision { return e.impl.decide(ctx, req) }
+
+// DNSAllowed tells if the gateway may resolve name for the sandbox. In
+// balanced and deny-all mode it is true only when an allow rule can match the
+// name (for any port), or when approvals are on. In allow-all mode it is true
+// unless a deny rule for all ports matches the name.
+func (e *Engine) DNSAllowed(sandbox, name string) bool { return e.impl.dnsAllowed(sandbox, name) }
+
+// Intercept tells if HTTP rules apply to host for the sandbox, so that the
+// proxy must decrypt TLS.
+func (e *Engine) Intercept(sandbox, host string, port uint16) bool {
+	return e.impl.intercept(sandbox, host, port)
+}
+
+// Preset returns the current preset.
+func (e *Engine) Preset() Preset { return e.impl.preset() }
+
+// SetPreset changes the preset and writes the policy file.
+func (e *Engine) SetPreset(p Preset) error { return e.impl.setPreset(p) }
+
+// PresetVersion is the version of the balanced preset file.
+func (e *Engine) PresetVersion() string { return presetVersion() }
+
+// Rules returns the rules that apply to the sandbox: all global rules and
+// the rules of that sandbox. An empty sandbox returns all rules. With
+// includePreset, the list also has the preset rules.
+func (e *Engine) Rules(sandbox string, includePreset bool) []Rule {
+	return e.impl.rules(sandbox, includePreset)
+}
+
+// AddRule validates a rule, gives it an ID and adds it. A user or approval
+// rule goes to the policy file. It refuses a rule with the opposite decision
+// for the same kind, hosts and scope; remove the old rule first.
+func (e *Engine) AddRule(r Rule) (Rule, error) { return e.impl.addRule(r) }
+
+// RemoveRule removes a user, approval or template rule by ID.
+func (e *Engine) RemoveRule(id string) error { return e.impl.removeRule(id) }
+
+// RemoveScope removes all user and approval rules of a scope. An empty
+// sandbox removes all global user rules.
+func (e *Engine) RemoveScope(sandbox string) error { return e.impl.removeScope(sandbox) }
+
+// SetTemplateRules replaces the template rules of a sandbox. These rules are
+// not written to the policy file. The sandbox manager sets them again at
+// daemon start.
+func (e *Engine) SetTemplateRules(sandbox string, rules []Rule) error {
+	return e.impl.setTemplateRules(sandbox, rules)
+}
+
+// ForgetSandbox removes all rules of a sandbox, also from the file.
+func (e *Engine) ForgetSandbox(sandbox string) error { return e.impl.forgetSandbox(sandbox) }
+
+// Reload reads the policy file again.
+func (e *Engine) Reload() error { return e.impl.reload() }
+
+// IsPrivate tells if ip is in a blocked range: loopback, private (RFC 1918
+// and RFC 4193), link-local, carrier-grade NAT, unspecified, multicast,
+// broadcast, documentation and benchmark ranges, IPv4-mapped forms of these,
+// and cloud metadata addresses such as 169.254.169.254 and fd00:ec2::254.
+func IsPrivate(ip netip.Addr) bool { return isPrivate(ip) }
+
+// HookInput is the JSON that a decision hook receives.
+type HookInput struct {
+	Sandbox string `json:"sandbox"`
+	Host    string `json:"host"`
+	IP      string `json:"ip,omitempty"`
+	Port    uint16 `json:"port"`
+	Method  string `json:"method,omitempty"`
+	Path    string `json:"path,omitempty"`
+}
+
+// HookOutput is the JSON that a decision hook returns. Decision is "allow",
+// "deny" or "" (abstain).
+type HookOutput struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// NewExecHook returns a hook that runs an executable with HookInput as JSON
+// on stdin, and reads HookOutput as JSON from stdout. A failure, a timeout or
+// bad output means abstain. The default timeout is 2 seconds.
+func NewExecHook(path string, timeout time.Duration) DecisionHook { return newExecHook(path, timeout) }
+
+// NewHTTPHook returns a hook that POSTs HookInput as JSON to url and reads
+// HookOutput as JSON from the response. A failure, a timeout or bad output
+// means abstain. The default timeout is 2 seconds.
+func NewHTTPHook(url string, timeout time.Duration) DecisionHook { return newHTTPHook(url, timeout) }

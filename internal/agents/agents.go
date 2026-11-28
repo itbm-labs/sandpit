@@ -1,0 +1,39 @@
+// Package agents holds the agent adapters: the template, the start command,
+// the credential services and the default network rules of each agent.
+//
+// Phase 1 has Claude Code ("claude"), Codex ("codex") and Gemini CLI
+// ("gemini"), and a plain "shell". Copilot CLI, OpenCode, Kiro and others
+// come in phase 2. A template can override the values with OCI labels (see
+// package templates).
+package agents
+
+// Agent is an agent adapter.
+type Agent struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	// Template is the default template reference.
+	Template string `json:"template"`
+	// Command is the start command in the guest.
+	Command []string `json:"command"`
+	// Services are the credential services whose placeholders the agent
+	// gets.
+	Services []string `json:"services"`
+	// Rules are host patterns that the sandbox allows by default (template
+	// rules).
+	Rules []string `json:"rules"`
+	// Env is added to the agent environment.
+	Env map[string]string `json:"env,omitempty"`
+	// Phase is the roadmap phase that supports the agent.
+	Phase int `json:"phase"`
+}
+
+// Builtin returns all built-in adapters, sorted by name. It includes the
+// phase 2 agents with Phase 2.
+func Builtin() []Agent { return builtin() }
+
+// Lookup returns a built-in adapter.
+func Lookup(name string) (Agent, bool) { return lookup(name) }
+
+// WithLabels returns a copy of a with the values from template labels that
+// are set and valid.
+func (a Agent) WithLabels(labels map[string]string) Agent { return withLabels(a, labels) }

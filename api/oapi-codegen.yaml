@@ -1,0 +1,10 @@
+# Code generation for pkg/api. Run `go generate ./api/...`.
+package: api
+generate:
+  models: true
+  client: true
+  std-http-server: true
+  embedded-spec: true
+output: ../pkg/api/api.gen.go
+output-options:
+  skip-prune: true

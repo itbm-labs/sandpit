@@ -1,0 +1,43 @@
+// Package gvisor is the gVisor backend for Linux hosts with no KVM, for
+// example CI runners and cloud VMs with no nested virtualisation.
+//
+// The isolation boundary is gVisor, a user-space kernel that receives the
+// system calls of the sandbox, with the systrap platform. Each sandbox has a
+// jailed helper (sandpit-vmm) in a private network namespace with a TAP
+// device, and the helper runs the user-space network stack that sends all
+// guest traffic to the gateway in the daemon. The workspace is a bind mount
+// at the same absolute path as on the host. The host-to-guest channel is a
+// Unix socket.
+//
+// The daemon runs as the user. With no root, it makes a user namespace and a
+// network namespace, as rootlesskit does. This needs the newuidmap and
+// newgidmap helpers and a subordinate ID range of the user.
+//
+// Docker inside the sandbox works with extra runsc settings, so the backend
+// marks the "docker" feature as limited.
+package gvisor
+
+import (
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/paths"
+)
+
+// Name is the backend name.
+const Name = "gvisor"
+
+// Options configure the driver.
+type Options struct {
+	Paths paths.Paths
+	// Settings returns the current settings (runsc path, platform, flags).
+	Settings func() config.Settings
+	// VMMPath is the sandpit-vmm binary. Empty means the binary next to the
+	// running executable, then PATH, then /usr/lib/sandpit/sandpit-vmm.
+	VMMPath string
+	// InitPath is the static sandpit-init binary for the guest. Empty means
+	// the same search as VMMPath.
+	InitPath string
+}
+
+// New returns the gVisor driver.
+func New(opts Options) (backend.Driver, error) { return newDriver(opts) }

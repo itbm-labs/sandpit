@@ -1,0 +1,1137 @@
+openapi: 3.1.0
+info:
+  title: Sandpit daemon API
+  version: "1.0.0"
+  summary: Control API of sandpitd, the Sandpit daemon.
+  description: |
+    The sandpitd API is the only control path to sandboxes. The `sandpit` CLI,
+    the desktop app and the SDKs use only this API.
+
+    Transport: HTTP with JSON over a Unix socket. The default socket is
+    `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. The daemon accepts connections
+    only from the same OS user. It checks the peer credentials of each
+    connection.
+
+    Versions: all paths start with `/v1`. A breaking change needs `/v2`.
+
+    Long operations return `202 Accepted` and an `Operation` object. Poll
+    `GET /v1/operations/{id}`, or read `operation` events from `GET /v1/events`.
+
+    `POST` requests accept an `Idempotency-Key` header. The daemon returns the
+    first response again for a repeated key for 24 hours.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: http://sandpitd/v1
+    description: Local daemon over a Unix socket. The host name is ignored.
+tags:
+  - name: sandboxes
+  - name: execs
+  - name: files
+  - name: ports
+  - name: operations
+  - name: policy
+  - name: secrets
+  - name: approvals
+  - name: templates
+  - name: events
+  - name: system
+paths:
+  /v1/sandboxes:
+    get:
+      tags: [sandboxes]
+      operationId: listSandboxes
+      summary: List sandboxes.
+      parameters:
+        - name: workspace
+          in: query
+          description: Show only sandboxes for this absolute workspace path.
+          schema: {type: string}
+        - name: agent
+          in: query
+          description: Show only sandboxes for this agent.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The sandboxes.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Sandbox"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [sandboxes]
+      operationId: createSandbox
+      summary: Create a sandbox.
+      description: |
+        Creates a sandbox and, when `start` is true (the default), starts it.
+        The daemon pulls the template first if it is not on the host.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SandboxCreate"}
+      responses:
+        "202":
+          description: The operation that creates the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: getSandbox
+      summary: Get one sandbox.
+      responses:
+        "200":
+          description: The sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Sandbox"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [sandboxes]
+      operationId: deleteSandbox
+      summary: Stop and remove a sandbox and its disk.
+      parameters:
+        - name: force
+          in: query
+          description: Remove the sandbox also when it runs.
+          schema: {type: boolean, default: false}
+      responses:
+        "202":
+          description: The operation that removes the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/start:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [sandboxes]
+      operationId: startSandbox
+      summary: Start a stopped sandbox.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: The operation that starts the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/stop:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [sandboxes]
+      operationId: stopSandbox
+      summary: Stop a sandbox. The disk stays.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: timeout
+          in: query
+          description: Seconds to wait before the daemon kills the guest.
+          schema: {type: integer, minimum: 0, default: 10}
+      responses:
+        "202":
+          description: The operation that stops the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/exec:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [execs]
+      operationId: createExec
+      summary: Create a command session in a sandbox.
+      description: |
+        Creates a command session. When `agent` is true, the daemon returns the
+        agent session of the sandbox and starts the agent if it does not run.
+        A session with `detach: false` starts when the first client attaches.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ExecCreate"}
+      responses:
+        "201":
+          description: The command session.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Exec"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/execs/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      tags: [execs]
+      operationId: getExec
+      summary: Get a command session.
+      responses:
+        "200":
+          description: The command session.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Exec"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/execs/{id}/attach:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      tags: [execs]
+      operationId: attachExec
+      summary: Attach to a command session with a WebSocket.
+      description: |
+        Upgrades the connection to a WebSocket. Each binary message is one
+        frame. The first byte is the frame type, and the other bytes are the
+        payload:
+
+        | Type | Name | Direction | Payload |
+        | --- | --- | --- | --- |
+        | 0 | stdin | client to daemon | Raw bytes |
+        | 1 | stdout | daemon to client | Raw bytes |
+        | 2 | stderr | daemon to client | Raw bytes |
+        | 3 | resize | client to daemon | JSON `{"cols": 80, "rows": 24}` |
+        | 4 | exit | daemon to client | JSON `{"exit_code": 0}`. The daemon then closes the WebSocket. |
+        | 5 | close-stdin | client to daemon | Empty. Closes stdin of the command. |
+        | 6 | signal | client to daemon | JSON `{"signal": "SIGINT"}` |
+
+        For a TTY session, all output is stdout.
+      responses:
+        "101":
+          description: The connection is now a WebSocket.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/files:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+      - name: path
+        in: query
+        required: true
+        description: Absolute path in the sandbox.
+        schema: {type: string}
+    get:
+      tags: [files]
+      operationId: getFiles
+      summary: Copy files out of a sandbox as a tar stream.
+      description: |
+        The tar stream comes from the guest, so it is untrusted data. A client
+        must refuse path traversal and links that point out of the target folder.
+      parameters:
+        - name: follow_links
+          in: query
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: A tar stream. The top entry has the base name of `path`.
+          content:
+            application/x-tar:
+              schema: {type: string, format: binary}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [files]
+      operationId: putFiles
+      summary: Copy a tar stream into a folder in a sandbox.
+      requestBody:
+        required: true
+        content:
+          application/x-tar:
+            schema: {type: string, format: binary}
+      responses:
+        "204":
+          description: The guest extracted the stream into `path`.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/ports:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [ports]
+      operationId: listPorts
+      summary: List published ports (phase 2).
+      responses:
+        "200":
+          description: The published ports.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Port"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [ports]
+      operationId: publishPort
+      summary: Publish a guest port on the host (phase 2).
+      description: Returns `501` with the code `not_implemented` until phase 2.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/Port"}
+      responses:
+        "201":
+          description: The published port.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Port"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [ports]
+      operationId: unpublishPort
+      summary: Remove a published port (phase 2).
+      parameters:
+        - name: host_port
+          in: query
+          required: true
+          schema: {type: integer, minimum: 1, maximum: 65535}
+      responses:
+        "204":
+          description: The port is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/operations/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    get:
+      tags: [operations]
+      operationId: getOperation
+      summary: Get a long operation.
+      responses:
+        "200":
+          description: The operation.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/policy:
+    get:
+      tags: [policy]
+      operationId: getPolicy
+      summary: Get the policy preset and the approval settings.
+      responses:
+        "200":
+          description: The policy settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Policy"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [policy]
+      operationId: updatePolicy
+      summary: Change the policy preset or the approval settings.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PolicyUpdate"}
+      responses:
+        "200":
+          description: The new policy settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Policy"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/policy/rules:
+    get:
+      tags: [policy]
+      operationId: listPolicyRules
+      summary: List policy rules.
+      parameters:
+        - name: sandbox
+          in: query
+          description: Show the rules that apply to this sandbox (global and sandbox rules).
+          schema: {type: string}
+        - name: include_preset
+          in: query
+          description: Include the rules of the preset.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The rules.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/PolicyRule"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [policy]
+      operationId: createPolicyRule
+      summary: Add a policy rule.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PolicyRuleCreate"}
+      responses:
+        "201":
+          description: The new rule.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PolicyRule"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [policy]
+      operationId: deletePolicyRules
+      summary: Remove policy rules.
+      description: |
+        With `id`, removes one rule. Without `id`, removes all user rules in
+        the scope: all global rules, or the rules of `sandbox`.
+      parameters:
+        - name: id
+          in: query
+          schema: {type: string}
+        - name: sandbox
+          in: query
+          schema: {type: string}
+      responses:
+        "204":
+          description: The rules are removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/policy/check:
+    post:
+      tags: [policy]
+      operationId: checkPolicy
+      summary: Get the decision for a destination, and the rule that made it.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PolicyCheckRequest"}
+      responses:
+        "200":
+          description: The decision.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PolicyCheckResult"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/policy/log:
+    get:
+      tags: [policy]
+      operationId: getPolicyLog
+      summary: Get network decision records, newest last.
+      parameters:
+        - name: sandbox
+          in: query
+          schema: {type: string}
+        - name: decision
+          in: query
+          schema: {type: string, enum: [allow, deny]}
+        - name: since
+          in: query
+          schema: {type: string, format: date-time}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 0, default: 100}
+      responses:
+        "200":
+          description: The records.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/NetworkRecord"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/secrets:
+    get:
+      tags: [secrets]
+      operationId: listSecrets
+      summary: List secret names and scopes. No endpoint returns a secret value.
+      responses:
+        "200":
+          description: The secrets.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Secret"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/secrets/{scope}/{name}:
+    parameters:
+      - name: scope
+        in: path
+        required: true
+        description: "`global`, or the name of a sandbox."
+        schema: {type: string}
+      - name: name
+        in: path
+        required: true
+        description: The name of a built-in service, for example `anthropic`.
+        schema: {type: string}
+    put:
+      tags: [secrets]
+      operationId: putSecret
+      summary: Set a secret. The daemon puts the value in the keychain.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SecretValue"}
+      responses:
+        "200":
+          description: The secret, with no value.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Secret"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [secrets]
+      operationId: deleteSecret
+      summary: Remove a secret.
+      responses:
+        "204":
+          description: The secret is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/services:
+    get:
+      tags: [secrets]
+      operationId: listServices
+      summary: List the built-in credential services.
+      responses:
+        "200":
+          description: The services.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Service"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      summary: List connections that wait for approval.
+      responses:
+        "200":
+          description: The approvals that wait.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Approval"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/approvals/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      tags: [approvals]
+      operationId: answerApproval
+      summary: Answer an approval.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ApprovalAnswer"}
+      responses:
+        "200":
+          description: The answered approval.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Approval"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/templates:
+    get:
+      tags: [templates]
+      operationId: listTemplates
+      summary: List the templates on the host.
+      responses:
+        "200":
+          description: The templates.
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: "#/components/schemas/Template"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/templates/pull:
+    post:
+      tags: [templates]
+      operationId: pullTemplate
+      summary: Pull a template image.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TemplatePull"}
+      responses:
+        "202":
+          description: The operation that pulls the template.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/templates/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Template ID, digest or reference.
+        schema: {type: string}
+    delete:
+      tags: [templates]
+      operationId: deleteTemplate
+      summary: Remove a template that no sandbox uses.
+      responses:
+        "204":
+          description: The template is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/events:
+    get:
+      tags: [events]
+      operationId: getEvents
+      summary: Stream events as server-sent events.
+      description: |
+        Each SSE message has `id` (the sequence number), `event` (the event
+        type) and `data` (an `Event` object as JSON). Send `Last-Event-ID` to
+        continue after a sequence number. The event types are
+        `sandbox.state`, `network.decision`, `approval.requested`,
+        `approval.resolved`, `alert` and `operation`.
+      parameters:
+        - name: types
+          in: query
+          description: Comma-separated event types. Empty means all types.
+          schema: {type: string}
+        - name: sandbox
+          in: query
+          schema: {type: string}
+        - name: Last-Event-ID
+          in: header
+          schema: {type: string}
+      responses:
+        "200":
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/info:
+    get:
+      tags: [system]
+      operationId: getSystemInfo
+      summary: Get daemon and host information.
+      responses:
+        "200":
+          description: The information.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SystemInfo"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/health:
+    get:
+      tags: [system]
+      operationId: getHealth
+      summary: Check that the daemon works.
+      responses:
+        "200":
+          description: The daemon works.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Health"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/df:
+    get:
+      tags: [system]
+      operationId: getDiskUsage
+      summary: Get disk usage of templates and sandboxes.
+      responses:
+        "200":
+          description: The disk usage.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DiskUsage"}
+        default: {$ref: "#/components/responses/Error"}
+components:
+  parameters:
+    SandboxID:
+      name: id
+      in: path
+      required: true
+      description: Sandbox ID or name.
+      schema: {type: string}
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: A client key. A repeated key returns the first response again.
+      schema: {type: string, maxLength: 255}
+  responses:
+    Error:
+      description: An error.
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+  schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            A stable code: `invalid_argument`, `not_found`, `conflict`,
+            `forbidden`, `not_implemented`, `unavailable` or `internal`.
+        message: {type: string}
+        hint:
+          type: string
+          description: A command or action that can correct the error.
+    SandboxState:
+      type: string
+      enum: [creating, stopped, starting, running, stopping, removing, error]
+    WorkspaceMode:
+      type: string
+      description: |
+        `direct` and `mountless` are available in phase 1. `clone` comes in
+        phase 2 and `review` in phase 3.
+      enum: [direct, mountless, clone, review]
+    Mount:
+      type: object
+      required: [source, destination]
+      properties:
+        source: {type: string, description: Absolute host path.}
+        destination: {type: string, description: Absolute guest path.}
+        read_only: {type: boolean, default: false}
+    Resources:
+      type: object
+      properties:
+        cpus: {type: integer, minimum: 0, description: Number of CPUs. 0 means the default.}
+        memory_bytes: {type: integer, format: int64, minimum: 0}
+        disk_bytes: {type: integer, format: int64, minimum: 0}
+    SandboxCreate:
+      type: object
+      required: [agent]
+      properties:
+        agent:
+          type: string
+          description: Agent name, for example `claude`, `codex`, `gemini` or `shell`.
+        name:
+          type: string
+          description: Sandbox name. The default is `<agent>-<workspace folder name>`.
+        workspace:
+          type: string
+          description: Absolute host path of the primary workspace. Empty for a mountless sandbox.
+        mode: {$ref: "#/components/schemas/WorkspaceMode"}
+        template:
+          type: string
+          description: Template image reference. The default comes from the agent.
+        backend:
+          type: string
+          description: Backend name. The default comes from the settings.
+        resources: {$ref: "#/components/schemas/Resources"}
+        mounts:
+          type: array
+          items: {$ref: "#/components/schemas/Mount"}
+        shadows:
+          type: array
+          description: Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
+          items: {type: string}
+        worktree:
+          type: string
+          description: Make a Git worktree and a branch with this name on the host, and use it as the workspace.
+        env:
+          type: object
+          additionalProperties: {type: string}
+        agent_args:
+          type: array
+          items: {type: string}
+        start:
+          type: boolean
+          default: true
+    AgentSession:
+      type: object
+      required: [exec_id, running]
+      properties:
+        exec_id: {type: string}
+        running: {type: boolean}
+        exit_code: {type: [integer, "null"]}
+    Sandbox:
+      type: object
+      required: [id, name, agent, mode, backend, template, state, resources, mounts, created_at]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        agent: {type: string}
+        workspace: {type: string, description: Empty for a mountless sandbox.}
+        mode: {$ref: "#/components/schemas/WorkspaceMode"}
+        backend: {type: string}
+        template: {$ref: "#/components/schemas/TemplateRef"}
+        state: {$ref: "#/components/schemas/SandboxState"}
+        error: {type: string}
+        resources: {$ref: "#/components/schemas/Resources"}
+        mounts:
+          type: array
+          items: {$ref: "#/components/schemas/Mount"}
+        shadows:
+          type: array
+          items: {type: string}
+        workdir: {type: string, description: The folder where the agent starts.}
+        created_at: {type: string, format: date-time}
+        started_at: {type: [string, "null"], format: date-time}
+        limited:
+          type: array
+          description: Features that work only partly on this backend, for example `docker`.
+          items: {type: string}
+        warnings:
+          type: array
+          items: {type: string}
+        disk_usage_bytes: {type: integer, format: int64}
+        agent_session: {$ref: "#/components/schemas/AgentSession"}
+        services:
+          type: array
+          description: Credential services with a placeholder in this sandbox.
+          items: {type: string}
+    TemplateRef:
+      type: object
+      required: [ref]
+      properties:
+        ref: {type: string}
+        digest: {type: string}
+    OperationState:
+      type: string
+      enum: [pending, running, succeeded, failed]
+    Operation:
+      type: object
+      required: [id, kind, state, created_at]
+      properties:
+        id: {type: string}
+        kind:
+          type: string
+          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull]
+        target: {type: string, description: Sandbox ID or template reference.}
+        state: {$ref: "#/components/schemas/OperationState"}
+        progress: {type: string}
+        error: {$ref: "#/components/schemas/Error"}
+        sandbox: {$ref: "#/components/schemas/Sandbox"}
+        template: {$ref: "#/components/schemas/Template"}
+        created_at: {type: string, format: date-time}
+        finished_at: {type: [string, "null"], format: date-time}
+    ExecCreate:
+      type: object
+      properties:
+        agent:
+          type: boolean
+          default: false
+          description: Use the agent session of the sandbox. The daemon ignores `cmd`.
+        cmd:
+          type: array
+          items: {type: string}
+        env:
+          type: object
+          additionalProperties: {type: string}
+        workdir: {type: string}
+        user: {type: string, description: "User name or UID in the guest. The default is the agent user."}
+        tty: {type: boolean, default: false}
+        stdin: {type: boolean, default: false}
+        cols: {type: integer, minimum: 0}
+        rows: {type: integer, minimum: 0}
+        detach:
+          type: boolean
+          default: false
+          description: Start the command now. Output goes to a buffer until a client attaches.
+    Exec:
+      type: object
+      required: [id, sandbox_id, cmd, tty, running, created_at]
+      properties:
+        id: {type: string}
+        sandbox_id: {type: string}
+        cmd:
+          type: array
+          items: {type: string}
+        tty: {type: boolean}
+        running: {type: boolean}
+        exit_code: {type: [integer, "null"]}
+        created_at: {type: string, format: date-time}
+    Port:
+      type: object
+      required: [host_port, guest_port]
+      properties:
+        host_ip: {type: string, default: 127.0.0.1}
+        host_port: {type: integer, minimum: 1, maximum: 65535}
+        guest_port: {type: integer, minimum: 1, maximum: 65535}
+        protocol: {type: string, enum: [tcp], default: tcp}
+    Preset:
+      type: string
+      enum: [allow-all, balanced, deny-all]
+    Policy:
+      type: object
+      required: [default, preset_version, approvals]
+      properties:
+        default: {$ref: "#/components/schemas/Preset"}
+        preset_version: {type: string}
+        approvals: {$ref: "#/components/schemas/ApprovalSettings"}
+        file: {type: string, description: Path of the policy file.}
+    PolicyUpdate:
+      type: object
+      properties:
+        default: {$ref: "#/components/schemas/Preset"}
+        approvals: {$ref: "#/components/schemas/ApprovalSettings"}
+    ApprovalSettings:
+      type: object
+      required: [enabled, timeout_seconds]
+      properties:
+        enabled: {type: boolean}
+        timeout_seconds: {type: integer, minimum: 1}
+    RuleDecision:
+      type: string
+      enum: [allow, deny]
+    RuleKind:
+      type: string
+      enum: [network, http]
+    PolicyRule:
+      type: object
+      required: [id, decision, kind, hosts, source]
+      properties:
+        id: {type: string}
+        decision: {$ref: "#/components/schemas/RuleDecision"}
+        kind: {$ref: "#/components/schemas/RuleKind"}
+        hosts:
+          type: array
+          items: {type: string}
+        methods:
+          type: array
+          items: {type: string}
+        paths:
+          type: array
+          items: {type: string}
+        sandbox: {type: string, description: Empty for a global rule.}
+        source:
+          type: string
+          enum: [user, preset, template, approval, org]
+        locked: {type: boolean}
+    PolicyRuleCreate:
+      type: object
+      required: [decision, kind, hosts]
+      properties:
+        decision: {$ref: "#/components/schemas/RuleDecision"}
+        kind: {$ref: "#/components/schemas/RuleKind"}
+        hosts:
+          type: array
+          minItems: 1
+          items: {type: string}
+        methods:
+          type: array
+          items: {type: string}
+        paths:
+          type: array
+          items: {type: string}
+        sandbox: {type: string}
+    PolicyCheckRequest:
+      type: object
+      properties:
+        sandbox: {type: string}
+        url: {type: string, description: "A URL, for example `https://api.github.com/user`. Sets host, port, method and path."}
+        host: {type: string, description: Host name or IP address.}
+        port: {type: integer, minimum: 0, maximum: 65535}
+        method: {type: string}
+        path: {type: string}
+    PolicyCheckResult:
+      type: object
+      required: [decision, rule_id, reason, host, port, intercept]
+      properties:
+        decision: {type: string, enum: [allow, deny, ask]}
+        rule_id: {type: string}
+        rule: {$ref: "#/components/schemas/PolicyRule"}
+        reason: {type: string}
+        host: {type: string}
+        port: {type: integer}
+        intercept:
+          type: boolean
+          description: True when the proxy decrypts TLS for this host.
+    PathType:
+      type: string
+      enum: [forward, intercepted, transparent, tcp, dns]
+    NetworkRecord:
+      type: object
+      required: [time, sandbox, host, port, path_type, decision, rule_id]
+      properties:
+        time: {type: string, format: date-time}
+        sandbox: {type: string}
+        host: {type: string}
+        ip: {type: string}
+        port: {type: integer}
+        path_type: {$ref: "#/components/schemas/PathType"}
+        decision: {type: string, enum: [allow, deny]}
+        rule_id: {type: string}
+        reason: {type: string}
+        kind: {type: string, description: "`network`, or `credential-misuse` for a blocked secret."}
+        bytes_sent: {type: integer, format: int64}
+        bytes_received: {type: integer, format: int64}
+        duration_ms: {type: integer, format: int64}
+        method: {type: string}
+        path: {type: string}
+        status: {type: integer}
+    Secret:
+      type: object
+      required: [scope, name, kind]
+      properties:
+        scope: {type: string}
+        name: {type: string}
+        kind: {type: string, enum: [service, custom]}
+        hosts:
+          type: array
+          items: {type: string}
+        updated_at: {type: string, format: date-time}
+        store: {type: string, description: "`keychain`, `file` or `file+systemd-creds`."}
+    SecretValue:
+      type: object
+      required: [value]
+      properties:
+        value: {type: string, minLength: 1}
+    Service:
+      type: object
+      required: [name, env, hosts, phase]
+      properties:
+        name: {type: string}
+        env:
+          type: array
+          items: {type: string}
+        hosts:
+          type: array
+          items: {type: string}
+        injection: {type: string}
+        phase: {type: integer}
+    ProcessInfo:
+      type: object
+      properties:
+        pid: {type: integer}
+        command: {type: string}
+        user: {type: string}
+    Approval:
+      type: object
+      required: [id, sandbox, host, port, created_at, expires_at, state]
+      properties:
+        id: {type: string}
+        sandbox: {type: string}
+        host: {type: string}
+        ip: {type: string}
+        port: {type: integer}
+        path_type: {$ref: "#/components/schemas/PathType"}
+        process: {$ref: "#/components/schemas/ProcessInfo"}
+        warning: {type: string, description: A warning to show, for example for a wildcard.}
+        state: {type: string, enum: [pending, allowed, denied, expired]}
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+    ApprovalAnswer:
+      type: object
+      required: [decision]
+      properties:
+        decision: {type: string, enum: [allow, deny]}
+        scope:
+          type: string
+          enum: [once, sandbox, always]
+          default: once
+          description: "`once` allows this connection only. `sandbox` adds a rule for the sandbox. `always` adds a global rule."
+    Template:
+      type: object
+      required: [id, ref, digest, size_bytes, pulled_at, in_use]
+      properties:
+        id: {type: string}
+        ref: {type: string}
+        digest: {type: string}
+        size_bytes: {type: integer, format: int64}
+        pulled_at: {type: string, format: date-time}
+        agent: {type: string}
+        workdir: {type: string}
+        labels:
+          type: object
+          additionalProperties: {type: string}
+        in_use: {type: boolean}
+    TemplatePull:
+      type: object
+      required: [ref]
+      properties:
+        ref:
+          type: string
+          description: "An image reference, `oci-layout:/path[:tag]` or `docker-archive:/path.tar`."
+    Event:
+      type: object
+      required: [seq, time, type, data]
+      properties:
+        seq: {type: integer, format: int64}
+        time: {type: string, format: date-time}
+        type: {type: string}
+        sandbox: {type: string}
+        data:
+          type: object
+          additionalProperties: true
+    BackendInfo:
+      type: object
+      required: [name, available]
+      properties:
+        name: {type: string}
+        available: {type: boolean}
+        reason: {type: string}
+        limited:
+          type: array
+          items: {type: string}
+        details:
+          type: object
+          additionalProperties: {type: string}
+    SystemInfo:
+      type: object
+      required: [version, os, arch, backends, default_backend, paths, preset, approvals, secret_store, sandboxes_total, sandboxes_running]
+      properties:
+        version: {type: string}
+        commit: {type: string}
+        os: {type: string}
+        arch: {type: string}
+        pid: {type: integer}
+        uid: {type: integer}
+        backends:
+          type: array
+          items: {$ref: "#/components/schemas/BackendInfo"}
+        default_backend: {type: string}
+        paths:
+          type: object
+          additionalProperties: {type: string}
+        preset: {$ref: "#/components/schemas/Preset"}
+        approvals: {$ref: "#/components/schemas/ApprovalSettings"}
+        secret_store: {type: string}
+        sandboxes_total: {type: integer}
+        sandboxes_running: {type: integer}
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [ok]}
+    SandboxUsage:
+      type: object
+      required: [id, name, bytes]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        bytes: {type: integer, format: int64}
+    DiskUsage:
+      type: object
+      required: [templates_bytes, sandboxes, total_bytes]
+      properties:
+        templates_bytes: {type: integer, format: int64}
+        sandboxes:
+          type: array
+          items: {$ref: "#/components/schemas/SandboxUsage"}
+        total_bytes: {type: integer, format: int64}
