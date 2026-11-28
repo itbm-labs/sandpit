@@ -83,7 +83,8 @@ With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. Without
 			ctx := cmd.Context()
 			x, err := c.CreateExec(ctx, name, req)
 			if err != nil {
-				return err
+				// With -d, the guest starts the command now.
+				return startErr(err)
 			}
 			if detachFlag {
 				switch {
@@ -94,7 +95,8 @@ With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. Without
 					return err
 				}
 			}
-			return a.attachExec(ctx, c, x, attachOpts{name: name, tty: tty, stdin: interactive, detachKeys: tty, closeStdin: interactive})
+			// The guest starts the command at the first attach.
+			return startErr(a.attachExec(ctx, c, x, attachOpts{name: name, tty: tty, stdin: interactive, detachKeys: tty, closeStdin: interactive}))
 		},
 	}
 	cmd.Flags().SetInterspersed(false)
@@ -278,7 +280,13 @@ func (a *app) copyIn(ctx context.Context, c *client.Client, src string, dst cpAr
 		return c.CopyTo(ctx, dst.sandbox, path.Clean(dst.path), a.stdin)
 	}
 	contents := strings.HasSuffix(src, "/.") || src == "."
-	hostSrc, err := a.hostPath(src)
+	// A link at SRC is copied as a link, as in docker cp; -L follows it.
+	// With "/.", SRC is the folder that the link points to.
+	resolve := a.hostPathKeepLink
+	if contents {
+		resolve = a.hostPath
+	}
+	hostSrc, err := resolve(src)
 	if err != nil {
 		return err
 	}
@@ -307,6 +315,10 @@ func (a *app) copyIn(ctx context.Context, c *client.Client, src string, dst cpAr
 		}
 		into, name = path.Dir(dstPath), path.Base(dstPath)
 	case client.IsNotFound(err):
+		// The sandbox can be the missing part.
+		if _, gerr := c.GetSandbox(ctx, dst.sandbox); gerr != nil {
+			return gerr
+		}
 		if strings.HasSuffix(dst.path, "/") {
 			return &cmdError{msg: fmt.Sprintf("folder %s:%s does not exist", dst.sandbox, dstPath)}
 		}

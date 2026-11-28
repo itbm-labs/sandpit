@@ -59,6 +59,33 @@ func looksLikePath(s string) bool {
 
 // hostPath makes an absolute host path with no links.
 func (a *app) hostPath(p string) (string, error) {
+	p, err := a.absPath(p)
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return p, nil
+}
+
+// hostPathKeepLink is hostPath, but it does not resolve a link at the last
+// element of p. A copy to a sandbox copies such a link as a link.
+func (a *app) hostPathKeepLink(p string) (string, error) {
+	p, err := a.absPath(p)
+	if err != nil || p == string(filepath.Separator) {
+		return p, err
+	}
+	dir := filepath.Dir(p)
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	return filepath.Join(dir, filepath.Base(p)), nil
+}
+
+// absPath makes p an absolute and clean host path. It expands "~" and it
+// does not resolve links.
+func (a *app) absPath(p string) (string, error) {
 	if p == "~" || strings.HasPrefix(p, "~/") {
 		home := a.d.Getenv("HOME")
 		if home == "" {
@@ -77,11 +104,7 @@ func (a *app) hostPath(p string) (string, error) {
 		}
 		p = filepath.Join(wd, p)
 	}
-	p = filepath.Clean(p)
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		p = r
-	}
-	return p, nil
+	return filepath.Clean(p), nil
 }
 
 func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {

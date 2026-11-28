@@ -62,6 +62,67 @@ type exitError struct{ code int }
 
 func (e *exitError) Error() string { return fmt.Sprintf("exit code %d", e.code) }
 
+// Exit codes of a command in the sandbox that does not start, as in a
+// shell and in docker run.
+const (
+	exitCannotRun = 126
+	exitNotFound  = 127
+)
+
+// startError is an API error for a command of exec that the guest cannot
+// start. The CLI prints the error and returns exitNotFound or
+// exitCannotRun.
+type startError struct {
+	code int
+	err  error
+}
+
+func (e *startError) Error() string { return e.err.Error() }
+func (e *startError) Unwrap() error { return e.err }
+
+// startErr returns a *startError when err tells that the guest cannot start
+// the command of an exec. It returns other errors as they are.
+func startErr(err error) error {
+	if code := startFailureCode(err); code != 0 {
+		return &startError{code: code, err: err}
+	}
+	return err
+}
+
+// startFailureCode returns exitNotFound when err tells that the guest did
+// not find the command, exitCannotRun when the guest found it but cannot
+// run it, and 0 for other errors.
+//
+// The API has no error code for these cases, so the CLI reads the message,
+// as docker run does. The manager writes "sandbox NAME: " and the text of
+// the guest agent. The guest agent (internal/guest/agent) writes
+// `exec "CMD": ...` when it cannot find an executable file for CMD, and
+// "start CMD: ..." when the start of the process fails.
+func startFailureCode(err error) int {
+	var ae *client.Error
+	if !errors.As(err, &ae) {
+		return 0
+	}
+	name, guest, ok := strings.Cut(ae.Message, ": ")
+	if !ok || !strings.HasPrefix(name, "sandbox ") {
+		return 0
+	}
+	notFound := strings.Contains(guest, "no such file or directory")
+	switch {
+	case strings.HasPrefix(guest, `exec "`):
+		if notFound || strings.Contains(guest, "executable file not found in $PATH") {
+			return exitNotFound
+		}
+		return exitCannotRun
+	case strings.HasPrefix(guest, "start "):
+		if notFound {
+			return exitNotFound
+		}
+		return exitCannotRun
+	}
+	return 0
+}
+
 // report prints err and returns the exit code.
 func (a *app) report(err error) int {
 	if err == nil {
@@ -81,6 +142,7 @@ func (a *app) report(err error) int {
 func classify(err error) (code int, msg, hint string) {
 	var (
 		ex  *exitError
+		st  *startError
 		ph  *phaseError
 		ue  *usageError
 		ce  *cmdError
@@ -96,6 +158,9 @@ func classify(err error) (code int, msg, hint string) {
 			code = exitFailed
 		}
 		return code, "", ""
+	case errors.As(err, &st):
+		_, msg, hint := classify(st.err)
+		return st.code, msg, hint
 	case errors.As(err, &ph):
 		return exitSandpit, ph.Error(), ""
 	case errors.As(err, &ue):

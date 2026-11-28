@@ -286,7 +286,62 @@ func TestCpIn(t *testing.T) {
 	if code := h.run("cp", "nothere", "box:/tmp"); code != 1 {
 		t.Errorf("missing host path: exit %d, %q", code, h.errs())
 	}
+	// A missing sandbox is a Sandpit error, not a missing folder.
+	if code := h.run("cp", "src", "nobox:/tmp/"); code != 125 || !strings.Contains(h.errs(), `sandbox "nobox" not found`) {
+		t.Errorf("missing sandbox: exit %d, %q", code, h.errs())
+	}
 	if got := puts(); len(got) != 0 {
 		t.Errorf("failed copies sent %q", got)
+	}
+}
+
+// TestCpInLink checks that a link at SRC is copied as a link, and that -L
+// copies the file that it points to, with the name of the link.
+func TestCpInLink(t *testing.T) {
+	h := newHarness(t)
+	cpBox(h)
+	src := h.workspace("src")
+	if err := os.MkdirAll(filepath.Join(src, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, "dir", "a.txt"), []byte("A"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"link": "dir/a.txt", "dirlink": "dir"} {
+		if err := os.Symlink(target, filepath.Join(src, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A folder link in the parent path is resolved.
+	if err := os.Symlink(src, filepath.Join(h.wd, "srclink")); err != nil {
+		t.Fatal(err)
+	}
+	h.srv.Lock()
+	h.srv.Files["box:/tmp"] = tarOf(t, ent{name: "tmp/", typ: tar.TypeDir})
+	h.srv.Unlock()
+	puts := func() []string {
+		h.srv.Lock()
+		defer h.srv.Unlock()
+		var out []string
+		for _, p := range h.srv.Puts {
+			out = append(out, p.Sandbox+":"+p.Path+" "+strings.Join(tarNames(t, p.Tar), ","))
+		}
+		h.srv.Puts = nil
+		return out
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"cp", "src/link", "box:/tmp"}, "box:/tmp link -> dir/a.txt"},
+		{[]string{"cp", "srclink/link", "box:/tmp"}, "box:/tmp link -> dir/a.txt"},
+		{[]string{"cp", "-L", "src/link", "box:/tmp"}, "box:/tmp link=A"},
+		{[]string{"cp", "src/dirlink", "box:/tmp"}, "box:/tmp dirlink -> dir"},
+		{[]string{"cp", "src/dirlink/.", "box:/tmp"}, "box:/tmp a.txt=A"},
+	} {
+		h.mustRun(0, tc.args...)
+		if got := puts(); len(got) != 1 || got[0] != tc.want {
+			t.Errorf("%q: sent %q, want %q", tc.args, got, tc.want)
+		}
 	}
 }
