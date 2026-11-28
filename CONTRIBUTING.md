@@ -103,6 +103,7 @@ These variables change the end-to-end tests:
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file with the CA certificates of a TLS proxy between your host and the internet. The tests write it to `network.upstream_ca_file`. |
 | `SANDPIT_E2E_TEMPLATE` | The template of the test sandboxes. The default is `alpine:3.22`. The tests pull it one time for each run. |
 | `SANDPIT_E2E_BIN` | The folder with `sandpit`, `sandpitd`, `sandpit-vmm` and `sandpit-init`. The default is the `bin` folder of the repository. |
+| `SANDPIT_E2E_EUID` | A built copy of the program in `test/e2e/testdata/euid`. When it is not set, `TestSetuidInGuest` builds the program with `go`, and skips when there is no `go` command. |
 
 The tests pass as root and as a normal user. CI runs them as a normal user
 (rootless). To run them as another user, compile the tests, then run the

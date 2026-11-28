@@ -22,6 +22,8 @@
 //     is alpine:3.22.
 //   - SANDPIT_E2E_BIN: the folder with sandpit, sandpitd, sandpit-vmm and
 //     sandpit-init. The default is the bin folder of the repository.
+//   - SANDPIT_E2E_EUID: a built copy of the program in testdata/euid. When
+//     it is not set, TestSetuidInGuest builds the program with go.
 //
 // Each daemon has its own folders (SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR,
 // SANDPIT_STATE_DIR and SANDPIT_RUNTIME_DIR). Most tests share one daemon

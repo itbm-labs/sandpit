@@ -16,16 +16,7 @@ import (
 // setuid bit itself (runsc --allow-suid).
 func TestSetuidInGuest(t *testing.T) {
 	d := Shared(t)
-	goTool, err := exec.LookPath("go")
-	if err != nil {
-		t.Skip("the test builds a small program and needs the go command")
-	}
-	bin := filepath.Join(t.TempDir(), "euid")
-	build := exec.Command(goTool, "build", "-o", bin, "./testdata/euid")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build the test program: %v\n%s", err, out)
-	}
+	bin := euidProgram(t)
 
 	sb := d.CreateShell(t, "")
 	if uid := strings.TrimSpace(d.Sh(t, sb.Name, "id -u")); uid == "0" {
@@ -44,4 +35,28 @@ func TestSetuidInGuest(t *testing.T) {
 	if out := d.Sh(t, sb.Name, "/tmp/euid"); out == "0\n" {
 		t.Errorf("the program has the effective user ID 0 with no setuid bit")
 	}
+}
+
+// euidProgram returns the path of the program in testdata/euid. It is
+// SANDPIT_E2E_EUID when that is set. Else the test builds the program with
+// the go command, and skips when there is no go command.
+func euidProgram(t *testing.T) string {
+	t.Helper()
+	if bin := os.Getenv("SANDPIT_E2E_EUID"); bin != "" {
+		if fi, err := os.Stat(bin); err != nil || !fi.Mode().IsRegular() {
+			t.Fatalf("SANDPIT_E2E_EUID (%s) is not a file", bin)
+		}
+		return bin
+	}
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("the test builds a small program and needs the go command (or set SANDPIT_E2E_EUID)")
+	}
+	bin := filepath.Join(t.TempDir(), "euid")
+	build := exec.Command(goTool, "build", "-o", bin, "./testdata/euid")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build the test program: %v\n%s", err, out)
+	}
+	return bin
 }

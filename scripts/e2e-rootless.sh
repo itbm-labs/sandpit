@@ -16,7 +16,8 @@
 #   3. It copies bin/ to DIR/bin, and the file of SANDPIT_E2E_UPSTREAM_CA to
 #      DIR/upstream-ca.pem. When USER cannot run SANDPIT_E2E_RUNSC, it copies
 #      runsc and its gvisor-bin folder to DIR/gvisor.
-#   4. It compiles the tests as root into DIR/e2e.test.
+#   4. It compiles the tests as root into DIR/e2e.test, and the test
+#      program test/e2e/testdata/euid into DIR/euid.
 #   5. It runs DIR/e2e.test as USER, with HOME=DIR/home and a clean
 #      environment. REGEX goes to -test.run. Each TESTFLAG goes to the test
 #      binary, for example -test.failfast.
@@ -125,13 +126,14 @@ fi
 
 echo "e2e-rootless: compile the tests into $DIR/e2e.test"
 (cd "$REPO" && "$GO" test -c -tags e2e -o "$DIR/e2e.test" ./test/e2e)
-chown "$TUID:$TGID" "$DIR/e2e.test"
-chmod 0755 "$DIR/e2e.test"
+(cd "$REPO" && CGO_ENABLED=0 "$GO" build -o "$DIR/euid" ./test/e2e/testdata/euid)
+chown "$TUID:$TGID" "$DIR/e2e.test" "$DIR/euid"
+chmod 0755 "$DIR/e2e.test" "$DIR/euid"
 
 # The environment of the run. Each value is one argument of env, so spaces
 # in a value are safe.
 set -- -test.v -test.count=1 -test.timeout 30m ${RUN:+-test.run} ${RUN:+"$RUN"} "$@"
-set -- "SANDPIT_E2E_BIN=$DIR/bin" "$DIR/e2e.test" "$@"
+set -- "SANDPIT_E2E_BIN=$DIR/bin" "SANDPIT_E2E_EUID=$DIR/euid" "$DIR/e2e.test" "$@"
 [ -z "$CA" ] || set -- "SANDPIT_E2E_UPSTREAM_CA=$CA" "$@"
 [ -z "$RUNSC" ] || set -- "SANDPIT_E2E_RUNSC=$RUNSC" "$@"
 for v in SANDPIT_E2E_REQUIRE SANDPIT_E2E_TEMPLATE HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy; do
