@@ -71,7 +71,9 @@ func (c *sdCreds) run(verb string, in []byte) ([]byte, error) {
 	// No terminal, no pager, no colours: the command must never wait for a
 	// password prompt.
 	cmd.Env = append(os.Environ(), "SYSTEMD_PAGER=cat", "SYSTEMD_COLORS=0", "SYSTEMD_LOG_LEVEL=err")
-	cmd.WaitDelay = time.Second
+	// WaitDelay bounds the wait for the output pipes after the command
+	// ends. One second was too short on a busy host.
+	cmd.WaitDelay = 5 * time.Second
 	setNoTTY(cmd)
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
