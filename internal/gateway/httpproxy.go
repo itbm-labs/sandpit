@@ -434,12 +434,12 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		writeBlocked(w, hostLabel(ri), dd.ruleID, dd.reason, false)
 		return
 	}
+	p.f.log.Debug("gateway: upstream request failed", "host", hostLabel(ri), "err", err)
 	if errors.Is(err, context.Canceled) {
 		// The guest went away.
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	p.f.log.Debug("gateway: upstream request failed", "host", hostLabel(ri), "err", err)
 	msg := "Sandpit gateway: the request to the upstream server failed: " + cleanText(err.Error(), 300) + "\n"
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
@@ -717,7 +717,38 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.audit(rec)
 	}()
-	p.rp.ServeHTTP(cw, r.WithContext(context.WithValue(r.Context(), reqInfoKey{}, ri)))
+	ctx, cancel := f.requestContext(r)
+	defer cancel()
+	p.rp.ServeHTTP(cw, r.WithContext(context.WithValue(ctx, reqInfoKey{}, ri)))
+}
+
+// guestConnKey is the context key of the plain guest connection of a
+// request.
+type guestConnKey struct{}
+
+// requestContext returns the context of the upstream request. The HTTP
+// server cancels the context of a request when the guest ends its stream.
+// A guest that closes only its write side still waits for the response, so
+// for HTTP/1 on a plain connection the upstream request continues. It
+// stops when the sandbox stops, or when the gateway cannot write the
+// response to the guest.
+func (f *flow) requestContext(r *http.Request) (context.Context, context.CancelFunc) {
+	tc, _ := r.Context().Value(guestConnKey{}).(*trackedConn)
+	if tc == nil || r.ProtoMajor != 1 {
+		return r.Context(), func() {}
+	}
+	ctx, cancel := context.WithCancelCause(context.WithoutCancel(r.Context()))
+	stopReq := context.AfterFunc(r.Context(), func() {
+		if !tc.halfClosed() {
+			cancel(context.Cause(r.Context()))
+		}
+	})
+	stopFlow := context.AfterFunc(f.ctx, func() { cancel(context.Cause(f.ctx)) })
+	return ctx, func() {
+		stopReq()
+		stopFlow()
+		cancel(context.Canceled)
+	}
 }
 
 // servePlain serves plain HTTP requests on a guest connection.
@@ -794,6 +825,12 @@ func (f *flow) serveHTTP(c net.Conn, done <-chan struct{}, h *httpProxy, protos 
 		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          f.g.errLog(),
 		BaseContext:       func(net.Listener) context.Context { return f.ctx },
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			if tc, ok := c.(*trackedConn); ok {
+				ctx = context.WithValue(ctx, guestConnKey{}, tc)
+			}
+			return ctx
+		},
 	}
 	if protos.HTTP2() || protos.UnencryptedHTTP2() {
 		srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: maxGuestStreams}

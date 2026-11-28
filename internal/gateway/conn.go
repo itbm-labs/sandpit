@@ -121,12 +121,27 @@ func (c *countConn) Write(p []byte) (int, error) {
 
 func (c *countConn) CloseWrite() error { return closeWrite(c.Conn) }
 
-// trackedConn closes done when the connection closes.
+// trackedConn closes done when the connection closes. It also records the
+// end of the stream from the guest (see halfClosed).
 type trackedConn struct {
 	net.Conn
 	once sync.Once
 	done chan struct{}
+	eof  atomic.Bool
 }
+
+func (c *trackedConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if errors.Is(err, io.EOF) {
+		c.eof.Store(true)
+	}
+	return n, err
+}
+
+// halfClosed tells if the guest closed its side of the connection. A guest
+// can close only its write side and still wait for the response: BusyBox
+// wget does this for https URLs through the proxy.
+func (c *trackedConn) halfClosed() bool { return c.eof.Load() }
 
 func newTrackedConn(c net.Conn) *trackedConn {
 	return &trackedConn{Conn: c, done: make(chan struct{})}

@@ -253,6 +253,35 @@ func TestForwardHTTPS(t *testing.T) {
 	}
 }
 
+// TestForwardHalfClose checks a guest that closes its write side after the
+// request, as BusyBox wget does for https URLs. The gateway still sends the
+// request and writes the response.
+func TestForwardHalfClose(t *testing.T) {
+	h := newHarness(t, testPolicy)
+	h.upstreamTLS(ipAnthropic, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(200 * time.Millisecond)
+		fmt.Fprintf(w, "path=%s", r.URL.Path)
+	}), "api.anthropic.com")
+
+	conn := h.open("192.168.127.1:3128")
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(conn, "GET https://api.anthropic.com/v1/x HTTP/1.1\r\nHost: api.anthropic.com\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := closeWrite(conn); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("read response: %v", err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || string(b) != "path=/v1/x" {
+		t.Fatalf("%d %q", resp.StatusCode, b)
+	}
+}
+
 func TestTransparentTLS(t *testing.T) {
 	h := newHarness(t, testPolicy)
 	h.upstreamTLS(ipAllowed, http.HandlerFunc(echo), "allowed.example")
