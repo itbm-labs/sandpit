@@ -24,6 +24,16 @@ const (
 	TypeAlert = "alert"
 	// TypeOperation is sent when a long operation changes state.
 	TypeOperation = "operation"
+	// TypePortState is sent when the state of a published port changes.
+	// Data: {"sandbox", "host_ip", "host_port", "guest_port", "protocol",
+	// "state", "error"}. The state is "listening", "stopped", "failed" or
+	// "removed".
+	TypePortState = "port.state"
+	// TypeSSHSignature is sent for each signature request to the SSH agent
+	// of a sandbox. Data: {"sandbox", "fingerprint", "comment", "purpose",
+	// "decision", "scope"}. The data never contains the data to sign or
+	// the signature.
+	TypeSSHSignature = "ssh.signature"
 )
 
 // Alert kinds.

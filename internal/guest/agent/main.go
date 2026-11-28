@@ -89,6 +89,8 @@ type agent struct {
 	caEnv    map[string]string
 	execs    *execManager
 	docker   *dockerd
+	// limited holds the features that work only in part in this guest.
+	limited limitedSet
 
 	ready    chan struct{}
 	quit     chan struct{}
@@ -273,6 +275,7 @@ func (a *agent) boot() {
 	a.step("prepare the agent user", a.bootUser)
 	a.step("make the working folder", a.bootWorkdir)
 	a.step("write the Git identity", a.bootGit)
+	a.step("prepare the SSH agent socket", a.bootSSHAgent)
 	close(a.ready)
 	a.step("prepare Docker", a.setupDocker)
 	if a.cfg.AgentAutostart {
@@ -431,10 +434,12 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
 		_ = guestproto.WriteJSON(st, guestproto.Response{
-			OK:      true,
-			Version: guestproto.Version,
-			Uptime:  time.Since(a.started).Milliseconds(),
-			Agent:   version.String(),
+			OK:       true,
+			Version:  guestproto.Version,
+			Uptime:   time.Since(a.started).Milliseconds(),
+			Agent:    version.String(),
+			Features: features(),
+			Limited:  a.limited.list(),
 		})
 		return
 	case guestproto.OpShutdown:
@@ -471,6 +476,14 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.filesPut(req, st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, a.processLookup(req.SrcPort))
+	case guestproto.OpPortForward:
+		a.portForward(req, st)
+	case guestproto.OpSSHAgentAccept:
+		a.sshAgentAccept(req, st)
+	case guestproto.OpFSEvents:
+		a.fsEvents(req, st)
+	case guestproto.OpDiskBuild:
+		a.diskBuild(req, st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}

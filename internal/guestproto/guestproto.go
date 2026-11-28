@@ -3,8 +3,9 @@
 //
 // The gVisor backend uses a Unix socket: sandpit-init listens on
 // /run/sandpit/agent.sock in the guest, and the host sees this socket in the
-// runtime folder of the sandbox. The microVM backends (phase 2) use vsock
-// with the same protocol.
+// runtime folder of the sandbox. The microVM backends use vsock port
+// VsockPort with the same protocol. In a microVM, sandpit-init first reads
+// a BootConfig from BootConfigPath.
 //
 // The daemon runs a yamux client on the connection, and opens one stream for
 // each call. The guest never opens a stream: the daemon ends the session
@@ -15,6 +16,28 @@
 //   - OpFilesGet: a tar stream from the guest, then EOF.
 //   - OpFilesPut: a tar stream from the daemon; the daemon closes its write
 //     side, and the guest writes a second Response frame when it is done.
+//   - OpPortForward: forward frames in both directions (FrameFwdData and
+//     FrameFwdCloseWrite). Before it answers, the guest agent connects to
+//     TCP port Request.GuestPort on a loopback address of the guest. It
+//     connects to no other address.
+//   - OpSSHAgentAccept: the guest answers at once. When a guest program
+//     connects to SSHAgentSocket, the guest writes one SSHAgentConn frame.
+//     Then the stream carries the raw bytes of the SSH agent protocol in
+//     both directions. The daemon keeps one such call open, so that the
+//     guest never opens a stream.
+//   - OpFSEvents: Request.Roots gives the guest folders. The daemon writes
+//     FSBatch frames, and the guest answers each batch with an FSAck frame.
+//   - OpDiskBuild: Request.Layers gives the layers. The daemon writes the
+//     bytes of each layer in that sequence, and closes its write side. The
+//     guest writes a second Response frame when the disk is ready.
+//
+// OpPortForward, OpSSHAgentAccept, OpFSEvents and OpDiskBuild are optional.
+// The hello and health answers list the optional operations that the guest
+// agent supports in Response.Features, for example FeaturePortForward. The
+// daemon uses an operation only when its feature is in that list. An older
+// guest agent sends no list, and it answers "unknown operation". The hello
+// and health answers also list the features that work only in part in
+// Response.Limited, for example LimitedDockerNetwork.
 //
 // A frame is a 4-byte big-endian length and the payload. Request and
 // Response are JSON. All data from the guest is untrusted.
@@ -60,6 +83,98 @@ const (
 	OpFilesPut      = "files.put"
 	OpProcessLookup = "process.lookup"
 	OpShutdown      = "shutdown"
+
+	// Optional operations. A guest agent supports each one only when its
+	// feature is in the hello answer.
+
+	// OpPortForward connects a stream to a TCP port on the guest loopback
+	// address. Feature: FeaturePortForward.
+	OpPortForward = "port.forward"
+	// OpSSHAgentAccept waits for one guest connection to SSHAgentSocket.
+	// Feature: FeatureSSHAgent.
+	OpSSHAgentAccept = "ssh-agent.accept"
+	// OpFSEvents replays host file events in the guest. Feature:
+	// FeatureFSEvents.
+	OpFSEvents = "fs.events"
+	// OpDiskBuild writes the layers of a template to the disk of a builder
+	// VM. Feature: FeatureDiskBuild.
+	OpDiskBuild = "disk.build"
+)
+
+// Features of the guest agent. The hello and health answers list them in
+// Response.Features.
+const (
+	FeaturePortForward = "port-forward"
+	FeatureSSHAgent    = "ssh-agent"
+	FeatureFSEvents    = "fs-events"
+	FeatureDiskBuild   = "disk-build"
+)
+
+// Limited features. The hello and health answers list them in
+// Response.Limited.
+const (
+	// LimitedDockerNetwork: dockerd runs, but containers on a Docker
+	// bridge network cannot connect out of the sandbox. Containers with the
+	// host network still work.
+	LimitedDockerNetwork = "docker-network"
+)
+
+// Frame types of an OpPortForward stream. Both sides use them. A stream
+// that ends with no FrameFwdCloseWrite from the peer is an abort. A frame
+// of an unknown type, or with more than MaxFwdData bytes of data, also
+// aborts the stream.
+const (
+	// FrameFwdData carries connection data.
+	FrameFwdData byte = 16
+	// FrameFwdCloseWrite tells that the sender sends no more data. The
+	// sender can still read.
+	FrameFwdCloseWrite byte = 17
+)
+
+// MaxFwdData is the largest data of a FrameFwdData frame.
+const MaxFwdData = 64 << 10
+
+// The guest paths of the SSH agent socket. The folder is on a tmpfs, not
+// on a host folder.
+const (
+	SSHAgentSocketDir = "/run/sandpit-ssh"
+	SSHAgentSocket    = SSHAgentSocketDir + "/agent.sock"
+)
+
+// Limits of an FSBatch.
+const (
+	// MaxFSBatch is the largest number of events in a batch.
+	MaxFSBatch = 1024
+	// MaxFSPath is the largest length of FSEvent.Path in bytes.
+	MaxFSPath = 4096
+)
+
+// Kinds of an FSEvent.
+const (
+	FSCreate = "create"
+	FSWrite  = "write"
+	FSRemove = "remove"
+	FSRename = "rename"
+	FSAttrib = "attrib"
+	// FSOverflow tells that the host lost events.
+	FSOverflow = "overflow"
+)
+
+// MicroVM boot values.
+const (
+	// VsockPort is the vsock port of the guest agent in a microVM.
+	VsockPort uint32 = 1024
+	// BootConfigPath is the guest path of the BootConfig file in the boot
+	// share.
+	BootConfigPath = "/vm.json"
+	// BootModeSandbox boots a sandbox.
+	BootModeSandbox = "sandbox"
+	// BootModeBuild boots a builder VM that writes a template disk.
+	BootModeBuild = "build"
+	// DiskSerialBase is the serial of the read-only base disk.
+	DiskSerialBase = "sandpit-base"
+	// DiskSerialRW is the serial of the read-write disk.
+	DiskSerialRW = "sandpit-rw"
 )
 
 // Config is the guest configuration. The backend writes it to ConfigPath
@@ -93,6 +208,13 @@ type Config struct {
 	DockerArgs []string `json:"docker_args,omitempty"`
 	// Sudo gives the agent user password-less sudo.
 	Sudo bool `json:"sudo"`
+	// SSHAgent turns on the SSH agent socket at SSHAgentSocket.
+	SSHAgent bool `json:"ssh_agent"`
+	// DockerSNAT turns on IP forwarding and a source NAT rule for the
+	// Docker networks before the first start of dockerd.
+	DockerSNAT bool `json:"docker_snat"`
+	// DockerLegacyIPTables makes dockerd use the legacy iptables programs.
+	DockerLegacyIPTables bool `json:"docker_legacy_iptables"`
 }
 
 // Request is the first frame of a stream.
@@ -121,6 +243,17 @@ type Request struct {
 
 	// Shutdown fields.
 	TimeoutMS int `json:"timeout_ms,omitempty"`
+
+	// Port forward fields. GuestPort is the TCP port in the guest.
+	GuestPort uint16 `json:"guest_port,omitempty"`
+
+	// File event fields. Roots are the guest folders of the events.
+	// FSEvent.Root is an index in this list.
+	Roots []string `json:"roots,omitempty"`
+
+	// Disk build fields. Layers are the layers that the daemon writes after
+	// the Response, in this sequence.
+	Layers []Layer `json:"layers,omitempty"`
 }
 
 // Response is the answer of the guest.
@@ -132,6 +265,14 @@ type Response struct {
 	Version int    `json:"version,omitempty"`
 	Uptime  int64  `json:"uptime_ms,omitempty"`
 	Agent   string `json:"agent_version,omitempty"`
+	// Features are the optional operations that the guest agent supports,
+	// for example FeaturePortForward.
+	Features []string `json:"features,omitempty"`
+	// Limited are the features that work only in part in this guest, for
+	// example LimitedDockerNetwork. The guest agent answers hello and
+	// health before its boot steps end, and a boot step can add a name.
+	// Thus a later answer can have more names than the first hello.
+	Limited []string `json:"limited,omitempty"`
 
 	// Exec status.
 	Running  bool `json:"running,omitempty"`
@@ -169,6 +310,109 @@ type Exit struct {
 // Signal is the payload of FrameSignal.
 type Signal struct {
 	Signal string `json:"signal"`
+}
+
+// Layer is one layer of an OpDiskBuild request.
+type Layer struct {
+	// MediaType is the OCI media type of the layer, for example
+	// "application/vnd.oci.image.layer.v1.tar+gzip".
+	MediaType string `json:"media_type"`
+	// Size is the number of bytes that the daemon writes for the layer.
+	Size int64 `json:"size"`
+}
+
+// SSHAgentConn is the first frame from the guest on an OpSSHAgentAccept
+// stream after a guest program connects. The guest agent gets the PID from
+// the peer credentials of the connection, and the command and the user
+// from that process. The data is untrusted.
+type SSHAgentConn struct {
+	PID     int    `json:"pid"`
+	Command string `json:"command"`
+	User    string `json:"user"`
+}
+
+// FSBatch is a frame of host file events from the daemon on an OpFSEvents
+// stream. It has at most MaxFSBatch events. Its JSON frame also has at
+// most MaxFrame bytes, so a batch of long paths has fewer events.
+type FSBatch struct {
+	Events []FSEvent `json:"events"`
+}
+
+// FSEvent is one host file event.
+type FSEvent struct {
+	// Root is an index in Request.Roots.
+	Root uint16 `json:"root"`
+	// Path is relative to the root, with "/" between the names, for
+	// example "src/main.go". It has at most MaxFSPath bytes. An FSOverflow
+	// event has no path.
+	Path string `json:"path"`
+	// Kind is FSCreate, FSWrite, FSRemove, FSRename, FSAttrib or
+	// FSOverflow.
+	Kind string `json:"kind"`
+	// Dir tells that the path is a folder.
+	Dir bool `json:"dir"`
+}
+
+// FSAck is the answer of the guest to an FSBatch. The data is untrusted.
+type FSAck struct {
+	// N is the number of events of the batch that the guest handled.
+	N int `json:"n"`
+	// Skipped is the number of those events that the guest did not replay,
+	// for example the events of a symbolic link or a read-only folder.
+	Skipped int `json:"skipped"`
+}
+
+// BootConfig is the microVM boot configuration. The backend writes it as
+// JSON to BootConfigPath in the boot share. Stage 0 of sandpit-init reads
+// it before the root file system is ready.
+type BootConfig struct {
+	// Mode is BootModeSandbox or BootModeBuild.
+	Mode string `json:"mode"`
+	// BaseSerial is the serial of the read-only base disk, normally
+	// DiskSerialBase.
+	BaseSerial string `json:"base_serial"`
+	// RWSerial is the serial of the read-write disk, normally DiskSerialRW.
+	RWSerial string `json:"rw_serial"`
+	// Shares are the virtio-fs shares that stage 0 mounts.
+	Shares []Share `json:"shares"`
+	// Shadows are the folders on the read-write disk that stage 0 mounts
+	// over guest paths.
+	Shadows []Shadow `json:"shadows"`
+	// Net is the configuration of the network card.
+	Net NetConfig `json:"net"`
+	// DockerDir is the guest folder for the data of dockerd, normally
+	// /var/lib/docker. Stage 0 puts it on the read-write disk.
+	DockerDir string `json:"docker_dir"`
+}
+
+// Share is one virtio-fs share of a microVM.
+type Share struct {
+	// Tag is the virtio-fs tag.
+	Tag string `json:"tag"`
+	// Path is the guest path of the mount.
+	Path string `json:"path"`
+	// ReadOnly mounts the share read-only.
+	ReadOnly bool `json:"read_only"`
+}
+
+// Shadow is one shadow folder of a microVM. Stage 0 makes folder
+// shadow/<Index> on the read-write disk and mounts it over GuestPath.
+type Shadow struct {
+	Index     int    `json:"index"`
+	GuestPath string `json:"guest_path"`
+}
+
+// NetConfig is the configuration of the microVM network card.
+type NetConfig struct {
+	// MAC is the hardware address of the card.
+	MAC string `json:"mac"`
+	// Address is the guest address with its prefix length, for example
+	// "192.168.127.2/30".
+	Address string `json:"address"`
+	// Gateway is the address of the default route.
+	Gateway string `json:"gateway"`
+	// MTU is the MTU of the card.
+	MTU int `json:"mtu"`
 }
 
 // WriteFrame writes a length-prefixed frame.
