@@ -796,6 +796,11 @@ func TestKVMSmoke(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// makeKrunJailDir wrote a placeholder init. go build does not replace
+	// a file that is not an object file, so the test removes it first.
+	if err := os.Remove(c.InitPath); err != nil {
+		t.Fatal(err)
+	}
 	build := exec.Command("go", "build", "-o", c.InitPath, "./testdata/smokeinit")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
 	if out, err := build.CombinedOutput(); err != nil {
