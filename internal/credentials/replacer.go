@@ -214,6 +214,7 @@ func replaceAll(s string, m *matcher, repl [][]byte) string {
 	var b []byte
 	bs := []byte(s)
 	start := 0
+	changed := false
 	for i := 0; i < len(bs); {
 		if len(m.byFirst[bs[i]]) == 0 {
 			i++
@@ -228,11 +229,44 @@ func replaceAll(s string, m *matcher, repl [][]byte) string {
 		b = append(b, repl[idx]...)
 		i += len(m.pats[idx])
 		start = i
+		changed = true
 	}
-	if b == nil {
+	if !changed {
 		return s
 	}
 	return string(append(b, s[start:]...))
+}
+
+// replaceAllBytes is replaceAll for bytes. It returns b itself when nothing
+// matches.
+func replaceAllBytes(b []byte, m *matcher, repl [][]byte) []byte {
+	if m == nil {
+		return b
+	}
+	var out []byte
+	start := 0
+	for i := 0; i < len(b); {
+		if len(m.byFirst[b[i]]) == 0 {
+			i++
+			continue
+		}
+		idx, _ := m.at(b, i, true)
+		if idx < 0 {
+			i++
+			continue
+		}
+		if out == nil {
+			out = make([]byte, 0, len(b)+len(repl[idx])-len(m.pats[idx]))
+		}
+		out = append(out, b[start:i]...)
+		out = append(out, repl[idx]...)
+		i += len(m.pats[idx])
+		start = i
+	}
+	if out == nil {
+		return b
+	}
+	return append(out, b[start:]...)
 }
 
 // readCloser joins a reader and the Close of the original body.

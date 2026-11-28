@@ -22,6 +22,17 @@
 // Version 4 and the real key. It reads the whole request body to sign it.
 // The limits are 32 MiB for one body and 128 MiB for the bodies that one
 // sandbox has in the proxy at the same time. A larger body gets HTTP 413.
+//
+// A custom secret is a secret of the user for one host. Its definition
+// (Custom) gives the host, the guest variables and the start of the
+// placeholder. A CustomStore keeps the definitions in a file with no
+// values; the values stay in the secret store. EnsureCustom gives a
+// sandbox a binding for each custom secret of the global scope and of the
+// sandbox scope. For a TLS request to the host, the proxy replaces the
+// placeholder with the value in the header values, in the query and in the
+// body (injection kind InjectReplace). It does not change the path, the
+// trailers or a compressed body. The placeholder or the value in a request
+// to another host is a misuse, and the proxy blocks the request.
 package credentials
 
 import (
@@ -47,6 +58,15 @@ const (
 	// with a value in the format ValueAWS. The signer runs after all other
 	// changes of the request, because the signature covers the body.
 	InjectSigV4 = "sigv4"
+	// InjectReplace replaces the placeholder with the real value in the
+	// header values, in the query and in the body. Custom secrets use it.
+	// In a Basic auth value, it replaces the placeholder in the decoded
+	// credentials. In the body, it escapes the value for JSON
+	// (application/json and each +json type) and for forms
+	// (application/x-www-form-urlencoded), and writes it raw for all other
+	// types. It does not change the path, the trailers or a body with a
+	// content coding.
+	InjectReplace = "replace"
 )
 
 // Value formats of a service (Service.ValueFormat).
@@ -139,6 +159,11 @@ type Binding struct {
 	// get Placeholder. A binding never changes its map after it is made:
 	// copies of a Sandbox share the maps.
 	Vars map[string]string `json:"vars,omitempty"`
+	// Custom is true for the binding of a custom secret. Service is then
+	// the name of the custom secret, and the definition comes from a
+	// CustomLookup at request time. The binding has no Vars: all guest
+	// variables of the custom secret get Placeholder.
+	Custom bool `json:"custom,omitempty"`
 }
 
 // Sandbox is the credential state of one sandbox. The sandbox manager makes
@@ -172,6 +197,27 @@ func (s *Sandbox) Services(store secrets.Store) []string { return s.servicesWith
 // or changes a copy.
 func (s *Sandbox) EnsureServices(services []string) bool { return s.ensureServices(services) }
 
+// EnsureCustom adds a binding with a new placeholder for each custom
+// secret of the global scope and of the sandbox scope that the sandbox has
+// no binding for. A definition of the sandbox scope wins over a
+// definition of the global scope with the same name. The sandbox manager
+// calls it at create and at start, before it builds the guest variables.
+// It keeps the placeholder of a binding that exists. When the prefix of
+// the definition changed, the binding gets a new placeholder with the new
+// prefix. It never removes a binding. It returns true when it added or
+// changed a binding. Bindings are not safe for concurrent
+// changes: the caller holds the lock of the sandbox, or changes a copy.
+func (s *Sandbox) EnsureCustom(custom CustomLookup) bool { return s.ensureCustom(custom) }
+
+// EnvWith returns the guest variables of Env, and the guest variables of
+// each custom secret binding whose definition is in custom and whose
+// value exists in the store. A custom secret variable wins over a service
+// variable with the same name, and a variable of the sandbox scope wins
+// over the same variable of the global scope.
+func (s *Sandbox) EnvWith(store secrets.Store, custom CustomLookup) map[string]string {
+	return s.envWith(store, custom)
+}
+
 // Misuse describes a blocked request.
 type Misuse struct {
 	Service string `json:"service"`
@@ -182,18 +228,39 @@ type Misuse struct {
 	Where string `json:"where"`
 	// Real is true when a real value (not a placeholder) was found.
 	Real bool `json:"real"`
+	// Custom is true when Service is the name of a custom secret.
+	Custom bool `json:"custom,omitempty"`
 }
 
 // Injector changes requests and responses. It is safe for concurrent use.
 type Injector struct {
 	store secrets.Store
+	// custom gives the definitions of the custom secrets. With nil, the
+	// custom bindings of a sandbox are not active.
+	custom CustomLookup
 	// budget counts the request bodies that the SigV4 signer holds in
 	// memory for each sandbox.
 	budget sigV4Budget
+	// replace counts the request bodies that the custom replacement holds
+	// in memory for each sandbox.
+	replace sigV4Budget
 }
 
-// NewInjector returns an injector that reads values from store.
-func NewInjector(store secrets.Store) *Injector { return &Injector{store: store} }
+// NewInjector returns an injector that reads values from store. Its
+// custom secret bindings are not active; see NewInjectorWith.
+func NewInjector(store secrets.Store) *Injector { return newInjector(store, nil) }
+
+// NewInjectorWith returns an injector that reads values from store and the
+// definitions of the custom secrets from custom. It reads both at request
+// time, so a new host or a new value has an effect at once. The gateway
+// and the server must use the same custom.
+func NewInjectorWith(store secrets.Store, custom CustomLookup) *Injector {
+	return newInjector(store, custom)
+}
+
+func newInjector(store secrets.Store, custom CustomLookup) *Injector {
+	return &Injector{store: store, custom: custom, replace: sigV4Budget{limit: maxSandboxReplaceBody}}
+}
 
 // Bound tells if host has a binding with a secret in the sandbox. The proxy
 // decrypts TLS for bound hosts.
@@ -203,7 +270,12 @@ func (i *Injector) Bound(sb *Sandbox, host string) bool { return i.bound(sb, hos
 //
 // For each binding of host: it removes the owned headers and writes the
 // real value, and replaces the placeholder in the query parameter of the
-// rule. For other bindings: if their placeholder or real value is in the
+// rule. Then each custom secret binding of host replaces its placeholder
+// in the header values, the query and the body (see InjectReplace). For
+// this, Prepare reads a body of a known length of up to 1 MiB into
+// memory, so that its ContentLength stays exact. It changes any other body
+// as a stream, and the body can then get an unknown length (ContentLength
+// -1). For other bindings: if their placeholder or real value is in the
 // URL or a header, it returns a Misuse and the proxy must block the request.
 // It also wraps r.Body so that a placeholder or a real value of a binding
 // that does not own host makes the body read fail with an error that wraps
@@ -253,8 +325,10 @@ type Values struct {
 	// err is the store error, when the values are not known.
 	err error
 	// budget and sandbox give the body limit of the sandbox for the
-	// SigV4 signer. A nil budget has no room for a body.
+	// SigV4 signer. A nil budget has no room for a body. replace is the
+	// body limit of the custom replacement.
 	budget  *sigV4Budget
+	replace *sigV4Budget
 	sandbox string
 }
 

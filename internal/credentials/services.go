@@ -312,7 +312,9 @@ func (s *Sandbox) ensureServices(svcs []string) bool {
 	}
 	have := make(map[string]bool, len(s.Bindings))
 	for _, b := range s.Bindings {
-		have[b.Service] = true
+		if !b.Custom {
+			have[b.Service] = true
+		}
 	}
 	added := false
 	for _, n := range svcs {
@@ -380,13 +382,16 @@ func lookupSecret(store secrets.Store, sandbox, service string) ([]byte, error) 
 }
 
 // activeBindings returns the bindings of available services whose secret
-// exists.
+// exists. It never returns a custom secret binding.
 func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 	if s == nil {
 		return nil
 	}
 	var out []Binding
 	for _, b := range s.Bindings {
+		if b.Custom {
+			continue
+		}
 		cs, ok := compiled[b.Service]
 		if !ok || !cs.svc.Available() || b.Placeholder == "" {
 			continue

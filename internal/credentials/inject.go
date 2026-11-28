@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,7 +31,11 @@ func (m *Misuse) Error() string {
 	if m.Real {
 		kind = "the real value"
 	}
-	return fmt.Sprintf("credential misuse: %s of service %s in the request %s to %s", kind, m.Service, m.Where, m.Host)
+	what := "service"
+	if m.Custom {
+		what = "custom secret"
+	}
+	return fmt.Sprintf("credential misuse: %s of %s %s in the request %s to %s", kind, what, m.Service, m.Where, m.Host)
 }
 
 // Unwrap makes errors.Is(err, ErrMisuse) true for a *Misuse.
@@ -68,6 +73,16 @@ func (i *Injector) load(sb *Sandbox) ([]value, error) {
 	}
 	out := make([]value, 0, len(sb.Bindings))
 	for _, b := range sb.Bindings {
+		if b.Custom {
+			v, ok, err := i.loadCustom(sb.Name, b)
+			if err != nil {
+				return nil, err
+			}
+			if ok {
+				out = append(out, v)
+			}
+			continue
+		}
 		cs, ok := compiled[b.Service]
 		if !ok {
 			continue
@@ -84,6 +99,25 @@ func (i *Injector) load(sb *Sandbox) ([]value, error) {
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// loadCustom reads a custom secret binding and its value. It returns
+// false when the binding has no valid definition.
+func (i *Injector) loadCustom(sandbox string, b Binding) (value, bool, error) {
+	c, cs, ok := customBinding(i.custom, sandbox, b)
+	if !ok {
+		return value{}, false, nil
+	}
+	v := value{b: b, cs: cs}
+	real, err := lookupCustomValue(i.store, c)
+	switch {
+	case err == nil:
+		v.real = real
+		v.split()
+	case !errors.Is(err, secrets.ErrNotFound):
+		return value{}, false, err
+	}
+	return v, true, nil
 }
 
 // split fills v.parts from v.real. A value in the format ValueAWS gets a
@@ -114,6 +148,17 @@ func (v *value) split() {
 		v.awsErr = err
 	}
 	v.parts = []secretPart{{real: string(v.real), placeholder: v.b.Placeholder}}
+	if v.b.Custom {
+		// The custom replacement also writes the value with a JSON or a
+		// form escape. The proxy finds, scrubs and redacts each form
+		// that it writes.
+		for _, e := range []int{escapeJSON, escapeForm} {
+			f := string(escapeValue(v.real, e))
+			if !slices.ContainsFunc(v.parts, func(p secretPart) bool { return p.real == f }) {
+				v.parts = append(v.parts, secretPart{real: f, placeholder: v.b.Placeholder})
+			}
+		}
+	}
 }
 
 func (i *Injector) bound(sb *Sandbox, host string) bool {
@@ -122,11 +167,20 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 	}
 	h, port := splitRequestHost(host)
 	for _, b := range sb.Bindings {
-		cs, ok := compiled[b.Service]
-		if !ok || !cs.svc.Available() || !cs.matchHost(h, port) {
-			continue
+		var err error
+		if b.Custom {
+			c, cs, ok := customBinding(i.custom, sb.Name, b)
+			if !ok || !cs.matchHost(h, port) {
+				continue
+			}
+			_, err = lookupCustomValue(i.store, c)
+		} else {
+			cs, ok := compiled[b.Service]
+			if !ok || !cs.svc.Available() || !cs.matchHost(h, port) {
+				continue
+			}
+			_, err = lookupSecret(i.store, sb.Name, b.Service)
 		}
-		_, err := lookupSecret(i.store, sb.Name, b.Service)
 		if err == nil {
 			return true
 		}
@@ -144,6 +198,8 @@ type needle struct {
 	s       string
 	service string
 	real    bool
+	// custom is true when service is the name of a custom secret.
+	custom bool
 }
 
 func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) (*Misuse, error) {
@@ -184,11 +240,11 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 			continue
 		}
 		for _, p := range v.b.placeholders() {
-			needles = append(needles, needle{s: p, service: v.b.Service})
+			needles = append(needles, needle{s: p, service: v.b.Service, custom: v.b.Custom})
 		}
 		for _, p := range v.parts {
 			if len(p.real) >= minRealLen {
-				needles = append(needles, needle{s: p.real, service: v.b.Service, real: true})
+				needles = append(needles, needle{s: p.real, service: v.b.Service, real: true, custom: v.b.Custom})
 			}
 		}
 	}
@@ -200,20 +256,34 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 	}
 
 	// signer is the owner that signs the request with SigV4. It signs
-	// last, because the signature covers the final body.
+	// last, because the signature covers the final body. replace are the
+	// custom secret owners. They replace their placeholders after the
+	// injection of the other owners and before the misuse wrapper of the
+	// body.
 	var signer *value
+	var replace []value
 	for i, o := range owners {
 		if o.real == nil {
 			// No secret: leave the request as the guest made it.
 			continue
 		}
-		if rule, ok := o.cs.rule(h, port); ok && rule.Kind == InjectSigV4 {
+		rule, ok := o.cs.rule(h, port)
+		if ok && rule.Kind == InjectSigV4 {
 			if signer == nil {
 				signer = &owners[i]
 			}
 			continue
 		}
+		if ok && rule.Kind == InjectReplace {
+			replace = append(replace, o)
+			continue
+		}
 		if err := inject(r, o, h, port); err != nil {
+			return nil, err
+		}
+	}
+	if len(replace) > 0 {
+		if err := v.replaceCustom(r, replace); err != nil {
 			return nil, err
 		}
 	}
@@ -239,7 +309,7 @@ func findMisuse(r *http.Request, needles []needle, host string) *Misuse {
 			}
 			for _, n := range needles {
 				if strings.Contains(t, n.s) {
-					return &Misuse{Service: n.service, Host: host, Where: where, Real: n.real}
+					return n.misuse(host, where)
 				}
 			}
 		}
@@ -299,10 +369,15 @@ func findFold(where, name string, needles []needle, host string) *Misuse {
 	ln := strings.ToLower(name)
 	for _, n := range needles {
 		if strings.Contains(ln, strings.ToLower(n.s)) {
-			return &Misuse{Service: n.service, Host: host, Where: where, Real: n.real}
+			return n.misuse(host, where)
 		}
 	}
 	return nil
+}
+
+// misuse returns the Misuse for the needle in a request to host.
+func (n needle) misuse(host, where string) *Misuse {
+	return &Misuse{Service: n.service, Host: host, Where: where, Real: n.real, Custom: n.custom}
 }
 
 // unescape returns the percent-decoded form of s, or "" when s has no
@@ -370,6 +445,10 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 	case InjectSigV4:
 		// Values.prepare signs the request after all other changes.
 		return fmt.Errorf("credential service %s signs requests with SigV4, which runs only as the last step of Prepare", v.b.Service)
+	case InjectReplace:
+		// Values.prepare replaces the placeholders of all custom secrets
+		// in one step.
+		return fmt.Errorf("custom secret %s replaces its placeholder, which runs only in Prepare", v.b.Service)
 	default:
 		return fmt.Errorf("credential service %s has an unknown injection kind %q", v.b.Service, rule.Kind)
 	}
@@ -433,8 +512,7 @@ func wrapRequestBody(r *http.Request, needles []needle, host string) {
 			return body
 		}
 		s := newStream(body, m, func(i int) ([]byte, error) {
-			n := info[i]
-			return nil, &Misuse{Service: n.service, Host: host, Where: "body", Real: n.real}
+			return nil, info[i].misuse(host, "body")
 		})
 		if trailer != nil {
 			// Trailers arrive with the end of the body.
@@ -446,7 +524,7 @@ func wrapRequestBody(r *http.Request, needles []needle, host string) {
 					for _, v := range vs {
 						for _, n := range needles {
 							if strings.Contains(v, n.s) || strings.Contains(unescape(v), n.s) {
-								return &Misuse{Service: n.service, Host: host, Where: "header", Real: n.real}
+								return n.misuse(host, "header")
 							}
 						}
 					}
@@ -584,11 +662,22 @@ var (
 	errAWSSecretExpired = errors.New("the aws secret has expired, so the gateway does not sign the request; set a new value with: sandpit secret set aws")
 )
 
-// sigV4Budget counts the request body bytes that the signer holds for each
-// sandbox. The zero value is ready to use.
+// sigV4Budget counts the request body bytes that the signer, or the custom
+// replacement, holds for each sandbox. The zero value is ready to use.
 type sigV4Budget struct {
 	mu   sync.Mutex
 	used map[string]int64
+	// limit is the most bytes for one sandbox. Zero means
+	// maxSandboxSigV4Body.
+	limit int64
+}
+
+// max returns the most bytes for one sandbox.
+func (b *sigV4Budget) max() int64 {
+	if b.limit > 0 {
+		return b.limit
+	}
+	return maxSandboxSigV4Body
 }
 
 // take reserves at most want bytes for the sandbox, and returns the
@@ -600,7 +689,7 @@ func (b *sigV4Budget) take(sandbox string, want int64) int64 {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	n := min(want, maxSandboxSigV4Body-b.used[sandbox])
+	n := min(want, b.max()-b.used[sandbox])
 	if n <= 0 {
 		return 0
 	}

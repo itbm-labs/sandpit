@@ -19,7 +19,7 @@ func (i *Injector) values(sb *Sandbox) (*Values, error) {
 	if err != nil {
 		return &Values{err: err}, err
 	}
-	out := &Values{vals: vals, budget: &i.budget}
+	out := &Values{vals: vals, budget: &i.budget, replace: &i.replace}
 	if sb != nil {
 		out.sandbox = sb.Name
 	}
