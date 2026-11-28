@@ -84,29 +84,67 @@ var builtins = []Agent{
 	{
 		Name:        "copilot",
 		Description: "GitHub Copilot CLI",
-		Command:     []string{"copilot", "--allow-all-tools"},
-		Services:    []string{"github"},
-		Rules:       []string{"api.githubcopilot.com:443", "*.githubcopilot.com:443"},
-		Phase:       2,
-		available:   false,
+		Template:    "ghcr.io/sandpit/copilot:1",
+		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
+		// The github service is for gh and Git. Copilot CLI reads its own
+		// token, COPILOT_GITHUB_TOKEN, before GH_TOKEN. Both services bind
+		// api.github.com; the proxy selects the owner of each request (see
+		// package credentials). A request with no placeholder gets the
+		// secret of the first service in this order that has a secret.
+		Services: []string{"github", "copilot"},
+		Rules:    []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
+		// --yolo allows all tools, paths and URLs. COPILOT_ALLOW_ALL=true
+		// also trusts the working folder, so that the folder-trust prompt
+		// does not appear. The template turns off the auto-updater and the
+		// telemetry; the variables do the same for a copilot command that
+		// the user starts in the sandbox.
+		Env: map[string]string{
+			"COPILOT_ALLOW_ALL":          "true",
+			"COPILOT_AUTO_UPDATE":        "false",
+			"COPILOT_TELEMETRY_DISABLED": "true",
+		},
+		Phase:     2,
+		available: true,
 	},
 	{
 		Name:        "opencode",
 		Description: "OpenCode, an open-source coding agent",
+		Template:    "ghcr.io/sandpit/opencode:1",
 		Command:     []string{"opencode"},
-		Services:    []string{"anthropic", "openai", "google", "aws", "github"},
-		Rules:       []string{"opencode.ai:443", "models.dev:443"},
-		Phase:       2,
-		available:   false,
+		// The model providers that OpenCode reads from the environment,
+		// and github for gh and Git. The managed configuration of the
+		// template allows all tools and turns off session sharing.
+		Services: []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		// The model catalogue (models.opencode.ai), opencode.ai and the
+		// API hosts of the model providers. As for claude, the Bedrock
+		// hosts come from the policy presets.
+		Rules: []string{
+			"models.opencode.ai:443", "opencode.ai:443",
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+		},
+		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
+		Phase:     2,
+		available: true,
 	},
 	{
 		Name:        "kiro",
 		Description: "Kiro CLI, the coding agent of AWS",
+		Template:    "ghcr.io/sandpit/kiro:1",
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
-		Services:    []string{"github"},
-		Rules:       []string{},
-		Phase:       2,
-		available:   false,
+		Services:    []string{"kiro", "github"},
+		// The hosts of the kiro service. The sign-in and telemetry hosts
+		// are not in the rules.
+		Rules: []string{
+			"q.us-east-1.amazonaws.com:443", "q.eu-central-1.amazonaws.com:443",
+			"runtime.us-east-1.kiro.dev:443", "runtime.eu-central-1.kiro.dev:443",
+			"management.us-east-1.kiro.dev:443", "management.eu-central-1.kiro.dev:443",
+		},
+		// The root-owned default settings of the template turn off the
+		// auto-updater and the telemetry.
+		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		Phase:     2,
+		available: true,
 	},
 }
 

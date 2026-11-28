@@ -289,6 +289,16 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 func TestPhaseErrors(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
+	// All built-in agents are available, so a synthetic adapter checks the
+	// error for an agent of a later phase. An Agent that a caller makes is
+	// not available.
+	lookupBuiltinAgent = func(name string) (agents.Agent, bool) {
+		if name == "future" {
+			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}, Phase: 3}, true
+		}
+		return agents.Lookup(name)
+	}
+	t.Cleanup(func() { lookupBuiltinAgent = agents.Lookup })
 	cases := []struct {
 		req  CreateRequest
 		want string
@@ -299,8 +309,7 @@ func TestPhaseErrors(t *testing.T) {
 		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "libkrun"}, "The libkrun microVM backend comes in phase 2 of the Sandpit roadmap."},
 		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "vz"}, "The Virtualization.framework backend comes in phase 2 of the Sandpit roadmap."},
 		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "openvmm"}, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
-		{CreateRequest{Agent: "copilot", Workspace: ws}, "The copilot agent comes in phase 2 of the Sandpit roadmap."},
-		{CreateRequest{Agent: "kiro", Workspace: ws}, "The kiro agent comes in phase 2 of the Sandpit roadmap."},
+		{CreateRequest{Agent: "future", Workspace: ws}, "The future agent comes in phase 3 of the Sandpit roadmap."},
 	}
 	for _, c := range cases {
 		_, err := te.m.Create(bg, c.req)
@@ -310,6 +319,27 @@ func TestPhaseErrors(t *testing.T) {
 		}
 	}
 	if total, _ := te.m.Counts(); total != 0 {
+		t.Fatalf("%d sandboxes", total)
+	}
+}
+
+// TestPhaseTwoAgents checks that a sandbox can use the agents of phase 2,
+// with the services, rules and environment of their adapters.
+func TestPhaseTwoAgents(t *testing.T) {
+	te := newTestEnv(t)
+	ws := workspaceDir(t, "w")
+	for _, name := range []string{"copilot", "opencode", "kiro"} {
+		ag, _ := agents.Lookup(name)
+		sb := te.create(CreateRequest{Agent: name, Workspace: ws, Template: "oci-layout:" + te.layout + ":shell"})
+		te.mi.mu.Lock()
+		got := te.mi.byName[sb.Name].ag.clone()
+		te.mi.mu.Unlock()
+		if sb.Agent != name || !slices.Equal(got.Command, ag.Command) || !slices.Equal(got.Rules, ag.Rules) ||
+			!slices.Equal(got.Services, ag.Services) || !maps.Equal(got.Env, ag.Env) {
+			t.Errorf("%s: agent %q, state %+v", name, sb.Agent, got)
+		}
+	}
+	if total, _ := te.m.Counts(); total != 3 {
 		t.Fatalf("%d sandboxes", total)
 	}
 }
@@ -326,8 +356,8 @@ func TestValidationErrors(t *testing.T) {
 		code string
 		hint string
 	}{
-		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, gemini, shell"},
-		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, gemini, shell"},
+		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, copilot, gemini, kiro, opencode, shell"},
+		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, copilot, gemini, kiro, opencode, shell"},
 		{"relative workspace", CreateRequest{Agent: "claude", Workspace: "rel/path"}, CodeInvalid, ""},
 		{"missing workspace", CreateRequest{Agent: "claude", Workspace: filepath.Join(ws, "nope")}, CodeInvalid, ""},
 		{"file workspace", CreateRequest{Agent: "claude", Workspace: file}, CodeInvalid, ""},

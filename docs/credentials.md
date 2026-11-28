@@ -41,19 +41,30 @@ requests over TLS get real values.
 | `openai` | `OPENAI_API_KEY` | `api.openai.com` | `Authorization: Bearer` | Phase 1 |
 | `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter | Phase 1 |
 | `github` | `GH_TOKEN`, `GITHUB_TOKEN` | `api.github.com`, `github.com` | `Authorization: Bearer` for the API, and Basic auth with the token as the password for Git over HTTPS | Phase 1 |
+| `copilot` | `COPILOT_GITHUB_TOKEN` | `api.github.com`, `**.githubcopilot.com` (all subdomains), `copilot-proxy.githubusercontent.com` | `Authorization: Bearer`. See [GitHub Copilot CLI](#github-copilot-cli). | Phase 2 |
 | `mistral` | `MISTRAL_API_KEY` | `api.mistral.ai` | `Authorization: Bearer` | Phase 1 |
 | `groq` | `GROQ_API_KEY` | `api.groq.com` | `Authorization: Bearer` | Phase 1 |
 | `xai` | `XAI_API_KEY` | `api.x.ai` | `Authorization: Bearer` | Phase 1 |
 | `openrouter` | `OPENROUTER_API_KEY` | `openrouter.ai` | `Authorization: Bearer` | Phase 1 |
 | `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `bedrock-runtime.<region>.amazonaws.com`, `bedrock-runtime-fips.<region>.amazonaws.com` | The gateway signs the request again with AWS Signature Version 4 (SigV4). See [Amazon Bedrock](#amazon-bedrock). | Phase 2 |
+| `kiro` | `KIRO_API_KEY` | `q.us-east-1.amazonaws.com`, `q.eu-central-1.amazonaws.com`, `runtime.us-east-1.kiro.dev`, `runtime.eu-central-1.kiro.dev`, `management.us-east-1.kiro.dev`, `management.eu-central-1.kiro.dev` | `Authorization: Bearer`. See [Kiro CLI](#kiro-cli). | Phase 2 |
 
 `sandpit services` lists the services. The API lists them at
 `GET /v1/services`.
 
 An agent gets the placeholders of the services of its adapter or template.
-For example, the `claude` agent gets `anthropic`, `aws` and `github`. A
-sandbox gets a placeholder only for a service that has a secret in the
+A sandbox gets a placeholder only for a service that has a secret in the
 store.
+
+| Agent | Services |
+| --- | --- |
+| `claude` | `anthropic`, `aws`, `github` |
+| `codex` | `openai`, `github` |
+| `gemini` | `google`, `github` |
+| `copilot` | `github`, `copilot` |
+| `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
+| `kiro` | `kiro`, `github` |
+| `shell` | `github` |
 
 A sandbox from an earlier version of Sandpit gets the new services of its
 agent at its next start, for example `aws`. The placeholders that the
@@ -150,6 +161,89 @@ These limits apply:
   signature. A request to these hosts with a placeholder is misuse, and the
   gateway blocks it.
 - Bedrock API keys (`AWS_BEARER_TOKEN_BEDROCK`) are not supported.
+
+### GitHub Copilot CLI
+
+The `copilot` service gives Copilot CLI its own GitHub token. Copilot CLI
+reads `COPILOT_GITHUB_TOKEN` before `GH_TOKEN` and `GITHUB_TOKEN`.
+
+The value of the `copilot` secret must be one of these tokens:
+
+- A fine-grained personal access token with the "Copilot Requests"
+  permission.
+- An OAuth token (it starts with `gho_`), for example the token that
+  `gh auth token` shows.
+
+Copilot CLI refuses a classic personal access token (it starts with
+`ghp_`).
+
+To set the token:
+
+```console
+$ sandpit secret set copilot
+```
+
+The sandbox gets the placeholder
+`COPILOT_GITHUB_TOKEN=github_pat_sandpit<32 random characters>`. The
+placeholder of the `github` service still starts with `ghp_sandpit`.
+
+- The `copilot` service never uses the `github` secret. When a sandbox has
+  the `copilot` service, no `copilot` secret and a `github` secret,
+  `sandpit run` and `sandpit create` show a warning. Copilot CLI then reads
+  `GH_TOKEN` and refuses its placeholder. Set the `copilot` secret.
+- The gateway writes the token into each request to `api.github.com`, so
+  the agent can call each endpoint that the token allows. Give the token
+  only the "Copilot Requests" permission.
+- The `copilot` and `github` services both bind `api.github.com`. See
+  [Two services for one host](#two-services-for-one-host).
+
+### Kiro CLI
+
+The `kiro` service gives Kiro CLI a Kiro API key. A Kiro API key starts
+with `ksk_`, and it needs a Kiro Pro, Pro+, Pro Max or Power plan. The Kiro
+documentation says that API keys are for non-interactive use, such as
+headless and CI/CD workflows.
+
+To set the key:
+
+```console
+$ sandpit secret set kiro
+```
+
+The sandbox gets the placeholder
+`KIRO_API_KEY=ksk_sandpit<32 random characters>`. Kiro CLI sends the key in
+`Authorization: Bearer`, with the header `TokenType: API_KEY`. The gateway
+writes the real key and does not change `TokenType`.
+
+A Kiro sign-in in the sandbox wins over the API key, and it keeps the real
+tokens in the sandbox. Do not sign in to Kiro in the sandbox. The sign-in
+hosts are not bound to the `kiro` service.
+
+### Two services for one host
+
+When two services of a sandbox bind the same host, for example `github` and
+`copilot` for `api.github.com`, only one of them writes its value into a
+request. The gateway selects the owner of each request:
+
+1. The owner is the first service whose placeholder is in the request: in
+   a header that the service owns (also in the decoded user name and
+   password of `Authorization: Basic`), or in the query parameter of the
+   service.
+2. If no placeholder is in the request, the owner is the first service
+   with a secret, in the order of the services of the agent.
+
+A service that its placeholder selects never gets the secret of the other
+service, also when it has no secret of its own. The other service does not
+write its value, and the request is not misuse.
+
+For the `copilot` agent, the order is `github`, `copilot`:
+
+- A request with the `GH_TOKEN` placeholder, for example from `gh`, gets
+  the `github` token.
+- A request with the `COPILOT_GITHUB_TOKEN` placeholder, from Copilot CLI,
+  gets the `copilot` token.
+- A request with no placeholder gets the `github` token. If the `github`
+  service has no secret, it gets the `copilot` token.
 
 ### Git over HTTPS
 

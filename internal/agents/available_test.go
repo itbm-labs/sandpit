@@ -15,9 +15,9 @@ func TestAvailable(t *testing.T) {
 		"codex":    true,
 		"gemini":   true,
 		"shell":    true,
-		"copilot":  false,
-		"opencode": false,
-		"kiro":     false,
+		"copilot":  true,
+		"opencode": true,
+		"kiro":     true,
 	}
 	all := Builtin()
 	if len(all) != len(want) {

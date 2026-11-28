@@ -2,9 +2,16 @@
 // the credential services and the default network rules of each agent.
 //
 // Phase 1 has Claude Code ("claude"), Codex ("codex") and Gemini CLI
-// ("gemini"), and a plain "shell". Copilot CLI, OpenCode, Kiro and others
-// come in phase 2. A template can override the values with OCI labels (see
-// package templates).
+// ("gemini"), and a plain "shell". Phase 2 adds GitHub Copilot CLI
+// ("copilot"), OpenCode ("opencode") and Kiro CLI ("kiro"). Another agent
+// runs with the shell adapter and a template that sets the command label,
+// for example "sandpit run shell --template my-agent:1". A template can
+// override the values with OCI labels (see package templates).
+//
+// The Dockerfile of each official template is in the folder templates/ of
+// the repository. Its labels have the same command, services and rules as
+// the adapter, and its env label is a subset of the adapter environment.
+// A test checks this.
 //
 // Each built-in adapter has a phase and an availability flag. Available
 // tells if this version of Sandpit supports the adapter. Phase is data for

@@ -577,12 +577,16 @@ func availableAgents() []string {
 	return out
 }
 
+// lookupBuiltinAgent finds a built-in adapter. A test replaces it to check
+// the error for an adapter that is not available.
+var lookupBuiltinAgent = agents.Lookup
+
 func lookupAgent(name string) (agents.Agent, *Error) {
 	hint := "Use one of the agents: " + strings.Join(availableAgents(), ", ") + "."
 	if name == "" {
 		return agents.Agent{}, errInvalid(hint, "no agent; name the agent of the sandbox")
 	}
-	ag, ok := agents.Lookup(name)
+	ag, ok := lookupBuiltinAgent(name)
 	if !ok {
 		return agents.Agent{}, errInvalid(hint, "unknown agent %q", cleanText(name, 64))
 	}

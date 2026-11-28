@@ -25,7 +25,7 @@ func TestBuiltin(t *testing.T) {
 		if want[a.Name] != a.Phase {
 			t.Errorf("%s: phase %d, want %d", a.Name, a.Phase, want[a.Name])
 		}
-		if a.Phase == 1 && a.Template == "" {
+		if a.Template == "" {
 			t.Errorf("%s: no template", a.Name)
 		}
 		if len(a.Command) == 0 || a.Description == "" {
@@ -65,6 +65,59 @@ func TestBuiltin(t *testing.T) {
 	if shell.Template != "ghcr.io/sandpit/base:1" || !reflect.DeepEqual(shell.Command, ShellCommand()) ||
 		!reflect.DeepEqual(shell.Services, []string{"github"}) || len(shell.Rules) != 0 {
 		t.Errorf("shell = %+v", shell)
+	}
+	copilot, _ := Lookup("copilot")
+	wantCopilot := Agent{
+		Name:        "copilot",
+		Description: copilot.Description,
+		Template:    "ghcr.io/sandpit/copilot:1",
+		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
+		Services:    []string{"github", "copilot"},
+		Rules:       []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
+		Env:         map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
+		Phase:       2,
+		available:   true,
+	}
+	if !reflect.DeepEqual(copilot, wantCopilot) {
+		t.Errorf("copilot = %+v", copilot)
+	}
+	opencode, _ := Lookup("opencode")
+	wantOpencode := Agent{
+		Name:        "opencode",
+		Description: opencode.Description,
+		Template:    "ghcr.io/sandpit/opencode:1",
+		Command:     []string{"opencode"},
+		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		Rules: []string{
+			"models.opencode.ai:443", "opencode.ai:443",
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+		},
+		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
+		Phase:     2,
+		available: true,
+	}
+	if !reflect.DeepEqual(opencode, wantOpencode) {
+		t.Errorf("opencode = %+v", opencode)
+	}
+	kiro, _ := Lookup("kiro")
+	wantKiro := Agent{
+		Name:        "kiro",
+		Description: kiro.Description,
+		Template:    "ghcr.io/sandpit/kiro:1",
+		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
+		Services:    []string{"kiro", "github"},
+		Rules: []string{
+			"q.us-east-1.amazonaws.com:443", "q.eu-central-1.amazonaws.com:443",
+			"runtime.us-east-1.kiro.dev:443", "runtime.eu-central-1.kiro.dev:443",
+			"management.us-east-1.kiro.dev:443", "management.eu-central-1.kiro.dev:443",
+		},
+		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		Phase:     2,
+		available: true,
+	}
+	if !reflect.DeepEqual(kiro, wantKiro) {
+		t.Errorf("kiro = %+v", kiro)
 	}
 	if b, _ := json.Marshal(shell); !strings.Contains(string(b), `"rules":[]`) {
 		t.Errorf("shell JSON = %s", b)

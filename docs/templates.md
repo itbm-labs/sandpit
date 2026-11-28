@@ -22,33 +22,88 @@ version for an existing sandbox, remove the sandbox and make a new one.
 
 ## Official templates
 
-The official templates are on `ghcr.io/sandpit`.
+The base template `ghcr.io/sandpit/base:1` is on `ghcr.io/sandpit`. The
+agent templates are not published. Each agent template is a Dockerfile in
+the `templates/` folder of the repository, and it starts from the base
+template. The folder of an agent template has the name of the template,
+for example `templates/copilot`. You build an agent template on your
+computer. See [Build an agent template](#build-an-agent-template).
 
-| Template | Contents | Agent |
-| --- | --- | --- |
-| `ghcr.io/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, Node.js LTS, Python 3 with uv, Go, make, jq, ripgrep, curl. The non-root user `agent` with `sudo`. | `shell` |
-| `ghcr.io/sandpit/claude-code:1` | The base template and Claude Code. | `claude` |
-| `ghcr.io/sandpit/codex:1` | The base template and the OpenAI Codex CLI. | `codex` |
-| `ghcr.io/sandpit/gemini:1` | The base template and Gemini CLI. | `gemini` |
+| Template | Contents | Agent | Published |
+| --- | --- | --- | --- |
+| `ghcr.io/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, Node.js LTS, Python 3 with uv, Go, make, jq, ripgrep, curl. The non-root user `agent` with `sudo`. | `shell` | Yes |
+| `claude-code` | The base template and Claude Code. | `claude` | No |
+| `codex` | The base template and the OpenAI Codex CLI. | `codex` | No |
+| `gemini` | The base template and Gemini CLI. | `gemini` | No |
+| `copilot` | The base template and GitHub Copilot CLI. | `copilot` | No |
+| `opencode` | The base template and OpenCode. | `opencode` | No |
+| `kiro` | The base template and Kiro CLI. | `kiro` | No |
+
+The base template:
 
 - The tag `1` is the template version. It moves to each new build.
 - Each build also has a tag with its date, for example `1-20261130`.
-- CI builds all official templates again each week, so that they get
-  security fixes.
-- Each image is for `linux/amd64` and `linux/arm64`.
-- Each image has a keyless cosign (Sigstore) signature.
+- CI builds the base template again each week, so that it gets security
+  fixes.
+- The image is for `linux/amd64` and `linux/arm64`.
+- The image has a keyless cosign (Sigstore) signature.
 
-The Dockerfiles are in the `templates/` folder of the repository.
+The agent templates:
 
-### Verify an official template
+- CI builds each agent template for `linux/amd64` and `linux/arm64` to
+  check its Dockerfile. CI does not push or sign the agent templates.
+- The Dockerfiles of `copilot`, `opencode` and `kiro` pin the version of
+  the agent. A new version of the agent comes with a new version of
+  Sandpit. The README of each template gives its build arguments.
+- The `kiro` template downloads the Kiro CLI release archive from
+  `prod.download.cli.kiro.dev` and checks its SHA-256. The Sandpit project
+  does not redistribute Kiro CLI.
 
-Phase 1 does not check the signature when it pulls a template. To check it
+### Verify the base template
+
+Sandpit does not check the signature when it pulls a template. To check it
 yourself, use [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```console
-$ cosign verify ghcr.io/sandpit/claude-code:1 \
+$ cosign verify ghcr.io/sandpit/base:1 \
     --certificate-identity-regexp '^https://github.com/itbm/sandpit/\.github/workflows/templates\.yml@' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+### Build an agent template
+
+1. Get the `templates/` folder of the Sandpit version that you use, for
+   example from a clone of the repository.
+
+2. Build the template in a builder sandbox:
+
+   ```console
+   $ sandpit template build -t copilot:1 templates/copilot
+   ```
+
+3. Start the agent with the template:
+
+   ```console
+   $ sandpit run copilot --template copilot:1
+   ```
+
+To use the template each time, set it as the default of the agent. See
+[Use a custom template as the default of an agent](#use-a-custom-template-as-the-default-of-an-agent).
+
+The builder sandbox uses your network policy. The policy must allow these
+hosts:
+
+| Template | Hosts |
+| --- | --- |
+| All | The registry of the base template (`ghcr.io`, `pkg-containers.githubusercontent.com`) and Docker Hub (for `docker/dockerfile:1`) |
+| `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
+| `kiro` | `prod.download.cli.kiro.dev` |
+
+The `balanced` preset allows all these hosts except
+`prod.download.cli.kiro.dev`. For the `kiro` template, add a rule:
+
+```console
+$ sandpit policy allow network prod.download.cli.kiro.dev:443
 ```
 
 ## Manage templates
@@ -56,8 +111,8 @@ $ cosign verify ghcr.io/sandpit/claude-code:1 \
 | Task | Command |
 | --- | --- |
 | List the templates on the host | `sandpit template ls` |
-| Pull a template | `sandpit template pull ghcr.io/sandpit/claude-code:1` |
-| Remove a template that no sandbox uses | `sandpit template rm ghcr.io/sandpit/claude-code:1` |
+| Pull a template | `sandpit template pull ghcr.io/sandpit/base:1` |
+| Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Show the disk use | `sandpit df` |
 
 When you pull a tag again and it points to a new image, the old template
@@ -191,6 +246,43 @@ The labels of the official templates:
 | `claude-code` | `claude --dangerously-skip-permissions` | `anthropic`, `aws`, `github` | `api.anthropic.com:443` |
 | `codex` | `codex --dangerously-bypass-approvals-and-sandbox` | `openai`, `github` | `api.openai.com:443` |
 | `gemini` | `gemini --yolo` | `google`, `github` | `generativelanguage.googleapis.com:443` |
+| `copilot` | `copilot --yolo --no-auto-update --disable-client-telemetry` | `github`, `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
+| `opencode` | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of the model providers on port 443 |
+| `kiro` | `kiro-cli chat --trust-all-tools` | `kiro`, `github` | The six hosts of the `kiro` service on port 443 |
+
+The `env` labels of the agent templates:
+
+| Template | Variables |
+| --- | --- |
+| `claude-code` | `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` |
+| `copilot` | `COPILOT_ALLOW_ALL=true`, `COPILOT_AUTO_UPDATE=false`, `COPILOT_TELEMETRY_DISABLED=true` |
+| `opencode` | `OPENCODE_DISABLE_AUTOUPDATE=1` |
+| `kiro` | `KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json` |
+
+`COPILOT_ALLOW_ALL=true` trusts the working folder, so Copilot CLI does not
+show its folder-trust prompt. It then loads the skills, plugins, MCP servers
+and hooks of the workspace.
+
+### Other agents
+
+To run an agent that has no adapter, make a template with the agent and a
+command label, and use it with the `shell` agent:
+
+```dockerfile
+FROM ghcr.io/sandpit/base:1
+
+USER root
+RUN npm install --global --prefix /usr/local my-agent@1.2.3
+LABEL io.sandpit.agent.command='["my-agent","--no-prompts"]' \
+      io.sandpit.agent.services='["anthropic","github"]' \
+      io.sandpit.agent.rules='["api.anthropic.com:443"]'
+USER agent
+```
+
+```console
+$ sandpit template build -t my-agent:1 .
+$ sandpit run shell --template my-agent:1
+```
 
 The rules of a template apply only to the sandboxes of that template. Only
 you can add lifecycle hooks; a template cannot add them.
