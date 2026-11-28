@@ -29,7 +29,8 @@ $ sandpit run gemini
 - The sandbox allows `generativelanguage.googleapis.com:443` in all policy
   presets.
 - The system settings file `/etc/gemini-cli/settings.json` turns off the
-  auto-updater and the usage statistics.
+  auto-updater, the usage statistics and folder trust. Folder trust is off,
+  so that Gemini CLI trusts the workspace and keeps YOLO mode.
 - Google sign-in (OAuth) comes in phase 3. Phase 1 uses an API key.
 
 ## Build

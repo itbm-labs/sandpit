@@ -36,13 +36,17 @@ RUN set -eux; \
     grep -qF "${GEMINI_CLI_VERSION}" "${tmp}/version"; \
     rm -rf "${tmp}"
 
-# System settings of Gemini CLI: no auto-update and no usage statistics.
+# System settings of Gemini CLI: no auto-update, no usage statistics and no
+# folder trust. Folder trust is off, because the sandbox is the isolation
+# boundary. When folder trust is on, Gemini CLI does not trust the
+# workspace and changes YOLO mode back to the default approval mode.
 # The user settings in ~/.gemini/settings.json cannot change these values.
 RUN install -d -m 0755 /etc/gemini-cli \
  && printf '%s\n' \
       '{' \
       '  "general": {"enableAutoUpdate": false, "enableAutoUpdateNotification": false},' \
-      '  "privacy": {"usageStatisticsEnabled": false}' \
+      '  "privacy": {"usageStatisticsEnabled": false},' \
+      '  "security": {"folderTrust": {"enabled": false}}' \
       '}' > /etc/gemini-cli/settings.json \
  && jq -e . /etc/gemini-cli/settings.json >/dev/null
 

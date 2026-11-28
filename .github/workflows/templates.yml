@@ -17,6 +17,13 @@
 #     pushes and signs the base image. The agents job then builds each agent
 #     template with templates/docker-bake.hcl on the exact digest of the new
 #     base image, as a first use of Sandpit does.
+#   - On all events, the smoke job builds the base template and each agent
+#     template for linux/amd64 with templates/docker-bake.hcl. It writes the
+#     agent image to a Docker archive and runs the agent smoke test
+#     (TestAgentSmoke in test/e2e) on it: the agent starts, shows its
+#     version and sends a prompt with a fake secret to a fake API host.
+#     The job does not push or sign an image, and the test does not connect
+#     to the real API hosts.
 #
 # Set-up:
 #   - The push needs write access to the packages of the "sandpit" GitHub
@@ -177,3 +184,85 @@ jobs:
         run: |
           docker buildx bake --progress plain --pull --file templates/docker-bake.hcl \
             --set "${TEMPLATE}.contexts.sandpit-base=docker-image://${BASE}" "${TEMPLATE}"
+
+  # Builds the base template and one agent template, and runs the agent
+  # smoke test on the agent image. The matrix lists all the agent templates
+  # in templates/docker-bake.hcl (a test in internal/agents checks this).
+  # "agent" is the agent name when it is not the name of the template
+  # folder. The job does not push or sign an image.
+  smoke:
+    name: Smoke test ${{ matrix.template }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [claude-code, codex, copilot, gemini, kiro, opencode]
+        include:
+          - template: claude-code
+            agent: claude
+    env:
+      # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
+      PLATFORMS: linux/amd64
+    steps:
+      # The base image is large. Remove tools that the job does not use, to
+      # get disk space for the build cache, the archive and the test daemon.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Bake builds the base target and then the agent target on it. The
+      # docker output writes the agent image to a Docker archive, and does
+      # not load it into Docker. The image name gives the archive a tag, as
+      # docker save does. The prune removes the build cache, because the
+      # test needs the disk space.
+      - name: Build
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          docker buildx bake --progress plain --pull --provenance=false --file templates/docker-bake.hcl \
+            --set "${TEMPLATE}.output=type=docker,name=sandpit-smoke/${TEMPLATE}:ci,dest=${RUNNER_TEMP}/${TEMPLATE}.tar" "${TEMPLATE}"
+          ls -l "${RUNNER_TEMP}/${TEMPLATE}.tar"
+          docker buildx prune --all --force
+          df -h /
+      # The next steps prepare the host for rootless sandboxes, as the e2e
+      # job in ci.yml does.
+      - name: Install newuidmap and newgidmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends uidmap
+      - name: Give the runner user subordinate IDs
+        run: |
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+      - name: Permit unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Install gVisor runsc
+        run: |
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          arch="$(go env GOARCH)"
+          echo "$RUNNER_TEMP/gvisor/$arch" >> "$GITHUB_PATH"
+          echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
+      # The test gives the agent fake secrets. A test proxy answers the
+      # requests to the API hosts, so the agent makes no real API call.
+      - name: Smoke test
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          AGENT: ${{ matrix.agent || matrix.template }}
+          # A missing runsc fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
+        run: |
+          export SANDPIT_E2E_AGENT_TEMPLATES="${AGENT}=docker-archive:${RUNNER_TEMP}/${TEMPLATE}.tar"
+          make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run TestAgentSmoke"
