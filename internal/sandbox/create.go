@@ -282,6 +282,12 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err != nil {
 		return fail(newError(CodeInternal, "", "cannot make the credential placeholders: %s", cleanText(err.Error(), maxErrText)))
 	}
+	// The custom secrets of the global scope. A client can also define
+	// custom secrets of the sandbox scope while the create runs. The start
+	// adds the bindings of later definitions.
+	if m.custom != nil {
+		creds.EnsureCustom(m.custom)
+	}
 	var warnings []string
 	for _, s := range skipped {
 		warnings = append(warnings, fmt.Sprintf("The template asks for the credential service %q, which this Sandpit version does not support.", s))

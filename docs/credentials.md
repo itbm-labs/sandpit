@@ -1,8 +1,8 @@
 # Credentials
 
 This page explains how Sandpit keeps your API keys and tokens out of the
-sandbox: the built-in services, the placeholders, the injection on the host,
-the blocks for misuse, and the secret store.
+sandbox: the built-in services, the custom secrets, the placeholders, the
+injection on the host, the blocks for misuse, and the secret store.
 
 ## How credential injection works
 
@@ -11,7 +11,8 @@ agent with root in the sandbox can use a secret only through the gateway,
 and only with the hosts of its service. It can never read the real value.
 
 1. You put a secret in the store, for example with
-   `sandpit secret set anthropic`.
+   `sandpit secret set anthropic`. For a host that has no built-in
+   service, you make a custom secret with `sandpit secret set-custom`.
 2. At start, the sandbox gets a placeholder in the variables of the service,
    for example `ANTHROPIC_API_KEY=sk-ant-sandpit-<32 random characters>`.
    Each sandbox gets different placeholders. A placeholder stays the same
@@ -184,8 +185,8 @@ $ sandpit secret set github --sandbox claude-my-app
 ```
 
 A secret has a scope: `global`, or the name of a sandbox. A sandbox secret
-wins over a global secret. `sandpit rm NAME` removes the sandbox secrets of
-that sandbox.
+wins over a global secret. `sandpit rm NAME` removes the sandbox secrets and
+the sandbox custom secrets of that sandbox.
 
 ## List and remove secrets
 
@@ -194,8 +195,10 @@ $ sandpit secret ls
 $ sandpit secret rm anthropic
 ```
 
-`sandpit secret ls` shows the names and the scopes, never the values. No
-command and no API endpoint returns a secret value.
+`sandpit secret ls` shows the names, the scopes, the kinds (`service` or
+`custom`), the guest variables and the hosts, never the values. No command
+and no API endpoint returns a secret value. For a custom secret,
+`sandpit secret rm` also removes the definition.
 
 ## Copy a secret from your shell
 
@@ -221,12 +224,149 @@ After that, you can remove the variable from your shell.
 For the `aws` service, `import-env` reads the three variables of an AWS key
 together. See [Amazon Bedrock](#amazon-bedrock).
 
+## Custom secrets
+
+A custom secret is a secret of your own for one host, for example the API
+key of a service that has no built-in service. The sandbox gets a random
+placeholder. The gateway writes the real value only into HTTPS requests to
+that one host.
+
+To make a custom secret:
+
+1. Run `sandpit secret set-custom` with the name, the host and the guest
+   variables:
+
+   ```console
+   $ sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
+   ```
+
+2. Type or paste the value when the command asks for it. The command does
+   not show the value.
+
+3. If the command warns that the network policy does not allow the host,
+   add a rule:
+
+   ```console
+   $ sandpit policy allow network api.stripe.com
+   ```
+
+4. Restart the sandboxes that use the secret. A sandbox gets the
+   placeholder at start.
+
+To give the value on stdin, add `--value-stdin`:
+
+```console
+$ pass show stripe | sandpit secret set-custom stripe --host api.stripe.com --value-stdin
+```
+
+### The definition
+
+The definition of a custom secret has these parts:
+
+| Part | Option | Rules |
+| --- | --- | --- |
+| Host | `--host` | Exactly one host name or IP address, with an optional `:PORT`, for example `api.stripe.com` or `jira.example.com:8443`. Wildcards (`*` and `**`) are not valid. With no port, the host gets the value on all ports. |
+| Guest variables | `--env` | Each name matches `[A-Z_][A-Z0-9_]*`. Give the option one time for each variable, or separate the names with commas. At most 32 variables. With no `--env`, the variable is the name in upper case, with `_` for each `-` and `.`. For example, `my-token` gives `MY_TOKEN`. |
+| Prefix | `--prefix` | The start of the placeholder: at most 32 of `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. The default is `sandpit-cs-`. Use a prefix when a tool checks the start of the key. |
+| Scope | `--sandbox` | `global` (the default), or the name of a sandbox that exists. |
+
+These guest variables are reserved, and a custom secret cannot use them:
+`PATH`, `HOME`, `SSH_AUTH_SOCK`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
+`ALL_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, and all names that
+start with `SANDPIT` or `LD_`.
+
+The name of a custom secret has 1 to 128 letters, digits, `.`, `_` and `-`.
+It starts with a letter or a digit. It cannot be the name of a built-in
+service. The value must have at least 8 bytes, with no white space at the
+start and the end. The gateway cannot find a shorter value in requests and
+responses.
+
+The placeholder is the prefix and 32 random characters (`A-Z`, `a-z` and
+`0-9`). These characters need no escape in a URL, in a form or in JSON, so
+the placeholder is the same text in each place. Each sandbox gets a
+different placeholder. The placeholder stays the same when the sandbox
+restarts.
+
+The daemon keeps the definitions in `custom-secrets.json` in the config
+folder, with no values. The values stay in the secret store. See
+[Files](configuration.md#files).
+
+### Where the gateway writes the value
+
+For each HTTPS request to the host, the gateway replaces the placeholder
+with the value in these places:
+
+- All header values. In an `Authorization: Basic` value, the gateway
+  decodes the user name and the password, replaces the placeholder, and
+  encodes them again.
+- The names and the values of the query parameters.
+- The body. For `application/json` and each `+json` type, the gateway
+  writes the value with the escapes of a JSON string. For
+  `application/x-www-form-urlencoded`, it writes the value with the escapes
+  of a form. For all other types, it writes the value with no change.
+
+The gateway does not change these parts:
+
+- The URL path.
+- The header names and the trailers.
+- A body with a `Content-Encoding` other than `identity`, for example a
+  compressed body. The server then gets the placeholder, and the request
+  fails.
+
+The gateway reads a body with a known length of up to 1 MiB into memory,
+so the `Content-Length` stays correct. It changes a larger body, or a body
+of unknown length, as a stream. Over HTTP/1.1, such a body then has chunked
+transfer when the value and the placeholder have different lengths.
+
+A header cannot have some characters, for example a new line. When the
+value has such a character, a request with the placeholder in a header
+fails. The body can have the value.
+
+The gateway removes the value from the responses, also with its JSON and
+form escapes. It writes the placeholder in its place. A server that sends
+the value back in another form, for example in base64, can show the value
+to the sandbox.
+
+### Scopes and variables
+
+- Each sandbox gets the custom secrets of the global scope and of its own
+  scope, for all agents.
+- A custom secret of a sandbox scope wins over a global custom secret with
+  the same name.
+- When a variable is in both scopes, the variable of the sandbox scope
+  wins.
+- A variable of a custom secret wins over the same variable of a built-in
+  service. `sandpit secret set-custom` warns you then.
+- Two custom secrets in the same scope cannot have the same variable.
+- A sandbox gets the variables of a custom secret only when the secret
+  has a value.
+- `sandpit rm NAME` removes the custom secrets of the scope of the
+  sandbox.
+
+The daemon holds at most 1024 custom secrets.
+
+### Change a custom secret
+
+- To change only the value, run `sandpit secret set NAME`. The host and the
+  variables stay the same. The new value has an effect at once, with no
+  restart.
+- To change the definition, run `sandpit secret set-custom` again. The new
+  definition replaces the old one. With no `--env` or `--prefix`, the
+  defaults apply again. A new host and a new value have an effect at once.
+  New variables and a new prefix apply at the next start of a sandbox. A
+  new prefix gives the sandbox a new placeholder.
+- To remove the custom secret, run `sandpit secret rm NAME`. This removes
+  the value and the definition. A running sandbox keeps the placeholder,
+  but the gateway then does not replace it.
+
 ## Misuse blocks
 
 The gateway checks each request:
 
 - A placeholder or a real value in the URL, a header or the body of a
-  request to another host is misuse.
+  request to another host is misuse. For a custom secret, a placeholder or
+  a value in a plain HTTP request to its host is also misuse.
 - The gateway blocks the request.
 - The policy log gets a record with the kind `credential-misuse`.
 - The event stream gets an `alert` event with the kind `credential-misuse`.
@@ -276,7 +416,6 @@ phase 4.
 
 | Feature | Phase |
 | --- | --- |
-| Custom secrets with a random placeholder for one host (`sandpit secret set-custom`) | Phase 2 |
 | SSH agent forwarding with an approval for each signature | Phase 2 |
 | OAuth logins on the host for Claude Code and Codex (`sandpit secret login`) | Phase 3 |
 | Credential helpers (`sandpit-credential-<name>`) | Phase 4 |

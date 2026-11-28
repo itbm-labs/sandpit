@@ -106,6 +106,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if m.ensureServices(e, tpl) {
 		sb, ag = m.snapshot(e)
 	}
+	if m.ensureCustom(e) {
+		sb, ag = m.snapshot(e)
+	}
 	spec := m.buildSpec(ctx, sb, ag, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
@@ -190,6 +193,47 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
 	}
 	m.log.Info("the sandbox got new credential services", "sandbox", name, "services", added)
+	return true
+}
+
+// customStore is the part of *credentials.CustomStore that the manager
+// uses. Its methods must accept a nil *credentials.CustomStore.
+type customStore interface {
+	credentials.CustomLookup
+	DeleteScope(scope string) (int, error)
+}
+
+// ensureCustom gives the sandbox a credential binding for each custom
+// secret of the global scope and of the sandbox scope that the sandbox has
+// no binding for (credentials.Sandbox.EnsureCustom). It saves the state
+// when a binding changed, and returns true then. The caller holds the
+// operation lock.
+func (m *manager) ensureCustom(e *entry) bool {
+	if m.custom == nil {
+		return false
+	}
+	changed := false
+	m.mu.Lock()
+	if !e.gone {
+		// A copy, so that a snapshot of before does not change.
+		creds := &credentials.Sandbox{Name: e.sb.Name, Bindings: []credentials.Binding{}}
+		if e.sb.Creds != nil {
+			creds.Bindings = slices.Clone(e.sb.Creds.Bindings)
+		}
+		if creds.EnsureCustom(m.custom) {
+			e.sb.Creds = creds
+			changed = true
+		}
+	}
+	name := e.sb.Name
+	m.mu.Unlock()
+	if !changed {
+		return false
+	}
+	if err := m.save(e); err != nil {
+		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
+	}
+	m.log.Info("the sandbox got new custom secret bindings", "sandbox", name)
 	return true
 }
 
@@ -306,7 +350,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
 			AgentAutostart: true,
-			Env:            guestEnv(sb, ag, m.sec),
+			Env:            guestEnv(sb, ag, m.sec, m.custom),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
@@ -344,9 +388,10 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 }
 
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
-// variables, the credential placeholders, the adapter environment, the
-// user environment, then SANDPIT and SANDPIT_SANDBOX. A later value wins.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store) map[string]string {
+// variables, the credential placeholders (of the services, then of the
+// custom secrets), the adapter environment, the user environment, then
+// SANDPIT and SANDPIT_SANDBOX. A later value wins.
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
@@ -354,7 +399,7 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store) map[string]string
 	env["NO_PROXY"] = netconf.NoProxy
 	env["no_proxy"] = netconf.NoProxy
 	if sb.Creds != nil {
-		maps.Copy(env, sb.Creds.Env(store))
+		maps.Copy(env, sb.Creds.EnvWith(store, custom))
 	}
 	maps.Copy(env, ag.Env)
 	maps.Copy(env, sb.Env)
@@ -613,16 +658,25 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) error {
 	return nil
 }
 
-// removeSecrets deletes the secrets of the scope of a sandbox.
+// removeSecrets deletes the secrets of the scope of a sandbox, and the
+// definitions of the custom secrets of the scope. The definitions go
+// first, so that no binding of the scope is active while the values go.
 func (m *manager) removeSecrets(scope string) error {
+	var errs []error
+	if m.custom != nil {
+		if n, err := m.custom.DeleteScope(scope); err != nil {
+			errs = append(errs, fmt.Errorf("custom secret definitions: %w", err))
+		} else if n > 0 {
+			m.log.Info("removed the custom secret definitions of the sandbox", "sandbox", scope, "count", n)
+		}
+	}
 	if m.sec == nil {
-		return nil
+		return errors.Join(errs...)
 	}
 	list, err := m.sec.List()
 	if err != nil {
-		return err
+		return errors.Join(append(errs, err)...)
 	}
-	var errs []error
 	for _, en := range list {
 		if en.Scope != scope {
 			continue

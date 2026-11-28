@@ -192,7 +192,7 @@ Its error names the socket of the running daemon.
 | `<config>/ca.pem` | The public certificate of the Sandpit CA. The private key stays in the secret store. |
 | `<config>/secrets.json` | The file fallback of the secret store, mode 0600. |
 | `<config>/secrets-index.json` | The names and scopes of the secrets, with no values. |
-| `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the host, the variables and the prefix of each one. Mode 0600. |
+| `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the host, the variables and the prefix of each one. Mode 0600. See [Custom secrets](credentials.md#custom-secrets). |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
 | `<data>/templates/` | The pulled templates: an OCI image layout and the unpacked files. |
 | `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image. All sandboxes of a template share its base disk. |
@@ -203,6 +203,14 @@ Its error names the socket of the running daemon.
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |
 | `<config>/sandpitd.lock`, `<data>/sandpitd.lock`, `<state>/sandpitd.lock` | The locks of the running daemon, with its process ID and its socket. They stay, empty, after the daemon stops. |
 | `<runtime>/sb/<id>/` | The sockets, the logs and the runtime files of each running sandbox. |
+
+The daemon reads `custom-secrets.json` at start. At each change of a custom
+secret, it writes the full file again: first to a temporary file in the
+same folder, then it renames that file. Do not edit the file while the
+daemon runs, because the daemon then writes over your change. The daemon
+ignores a definition in the file that is not valid. When the file is not
+valid JSON, the daemon does not start, and the error names the file. Repair
+the file, or remove it to start with no custom secrets.
 
 ### Change the folders
 

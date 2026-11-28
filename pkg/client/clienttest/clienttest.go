@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -83,6 +84,10 @@ type Server struct {
 	SecretValues map[string]string
 	// Secrets hold the secret entries by "<scope>/<name>".
 	Secrets map[string]api.Secret
+	// CustomSecrets hold the definitions of the custom secrets by
+	// "<scope>/<name>", in the form that the fake keeps: the guest
+	// variables and the prefix are always set.
+	CustomSecrets map[string]api.CustomSecretSpec
 	// Services are the built-in services.
 	Services []api.Service
 	// Approvals are the approvals that wait.
@@ -180,6 +185,7 @@ func StartAt(socket string) (*Server, error) {
 			SecretStore:    "file",
 		},
 	}
+	s.CustomSecrets = map[string]api.CustomSecretSpec{}
 	ln, err := net.Listen("unix", s.Socket)
 	if err != nil {
 		return nil, err
@@ -789,47 +795,140 @@ func (s *Server) ListSecrets(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// customPrefix is the default start of the placeholder of a custom
+// secret, as in the daemon.
+const customPrefix = "sandpit-cs-"
+
+// minCustomValue is the shortest value of a custom secret, as in the
+// daemon.
+const minCustomValue = 8
+
 // PutSecret implements api.ServerInterface. A body with a custom definition
-// gets not_implemented.
+// makes or replaces the definition. A body with no definition sets the
+// secret of a service, or changes only the value of a custom secret whose
+// definition exists. The checks of the definition are simpler than the
+// checks of the daemon.
 func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name string) {
 	var v api.SecretValue
 	if err := json.NewDecoder(r.Body).Decode(&v); err != nil || v.Value == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "a value is required", "")
 		return
 	}
-	if v.Custom != nil {
-		writeError(w, http.StatusNotImplemented, "not_implemented", "Custom secrets for one host comes in phase 2 of the Sandpit roadmap.", "")
-		return
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	known := false
-	var hosts []string
+	var hosts, env []string
 	for _, svc := range s.Services {
 		if svc.Name == name {
-			known, hosts = true, svc.Hosts
+			known, hosts, env = true, svc.Hosts, svc.Env
 		}
 	}
-	if !known {
-		writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("unknown service %q", name), "sandpit services")
-		return
-	}
+	k := scope + "/" + name
 	now := time.Now().UTC()
-	sec := api.Secret{Scope: scope, Name: name, Kind: api.SecretKindService, Hosts: &hosts, UpdatedAt: &now, Store: ptr("file")}
-	s.Secrets[scope+"/"+name] = sec
-	s.SecretValues[scope+"/"+name] = v.Value
+	switch {
+	case v.Custom != nil:
+		spec, msg := checkCustom(name, v.Value, *v.Custom, known)
+		if msg != "" {
+			writeError(w, http.StatusBadRequest, "invalid_argument", msg, "")
+			return
+		}
+		for ok, o := range s.CustomSecrets {
+			if ok == k || !strings.HasPrefix(ok, scope+"/") {
+				continue
+			}
+			for _, e := range *spec.Env {
+				if slices.Contains(customEnv(o), e) {
+					writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("the guest variable %s is already a variable of another custom secret in the scope %s", e, scope), "")
+					return
+				}
+			}
+		}
+		if s.CustomSecrets == nil {
+			s.CustomSecrets = map[string]api.CustomSecretSpec{}
+		}
+		s.CustomSecrets[k] = spec
+		hosts, env = []string{spec.Host}, slices.Clone(*spec.Env)
+	case known:
+	default:
+		spec, ok := s.CustomSecrets[k]
+		if !ok {
+			writeError(w, http.StatusBadRequest, "invalid_argument",
+				fmt.Sprintf("unknown service %q, and the scope %s has no custom secret with this name", name, scope),
+				"sandpit services, or define the custom secret with: sandpit secret set-custom "+name+" --host HOST")
+			return
+		}
+		if len(strings.TrimSpace(v.Value)) < minCustomValue {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("the value of a custom secret must have at least %d bytes", minCustomValue), "")
+			return
+		}
+		hosts, env = []string{spec.Host}, customEnv(spec)
+	}
+	kind := api.SecretKindService
+	if !known {
+		kind = api.SecretKindCustom
+	}
+	sec := api.Secret{Scope: scope, Name: name, Kind: kind, Hosts: &hosts, UpdatedAt: &now, Store: ptr("file")}
+	if len(env) > 0 {
+		sec.Env = &env
+	}
+	s.Secrets[k] = sec
+	s.SecretValues[k] = v.Value
 	writeJSON(w, http.StatusOK, sec)
 }
 
-// DeleteSecret implements api.ServerInterface.
+// customEnv returns a copy of the guest variables of a definition. A test
+// can put a definition with no variables in CustomSecrets.
+func customEnv(spec api.CustomSecretSpec) []string {
+	if spec.Env == nil {
+		return nil
+	}
+	return slices.Clone(*spec.Env)
+}
+
+// checkCustom checks a custom secret definition and its value, and fills
+// the defaults. It returns an error text, or "".
+func checkCustom(name, value string, spec api.CustomSecretSpec, service bool) (api.CustomSecretSpec, string) {
+	switch {
+	case service:
+		return spec, fmt.Sprintf("%s is a built-in credential service, so it cannot be a custom secret", name)
+	case spec.Host == "" || strings.ContainsAny(spec.Host, "*/ "):
+		return spec, "the host of a custom secret must be one host name or IP address, with an optional :port"
+	case len(strings.TrimSpace(value)) < minCustomValue:
+		return spec, fmt.Sprintf("the value of a custom secret must have at least %d bytes", minCustomValue)
+	}
+	out := api.CustomSecretSpec{Host: strings.ToLower(spec.Host)}
+	var env []string
+	if spec.Env != nil {
+		for _, e := range *spec.Env {
+			if !slices.Contains(env, e) {
+				env = append(env, e)
+			}
+		}
+	}
+	if len(env) == 0 {
+		env = []string{strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToUpper(name))}
+	}
+	out.Env = &env
+	prefix := customPrefix
+	if spec.Prefix != nil {
+		prefix = *spec.Prefix
+	}
+	out.Prefix = &prefix
+	return out, ""
+}
+
+// DeleteSecret implements api.ServerInterface. It also removes the
+// definition of a custom secret.
 func (s *Server) DeleteSecret(w http.ResponseWriter, _ *http.Request, scope, name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	k := scope + "/" + name
-	if _, ok := s.Secrets[k]; !ok {
+	_, def := s.CustomSecrets[k]
+	if _, ok := s.Secrets[k]; !ok && !def {
 		notFound(w, "secret", k)
 		return
 	}
+	delete(s.CustomSecrets, k)
 	delete(s.Secrets, k)
 	delete(s.SecretValues, k)
 	w.WriteHeader(http.StatusNoContent)

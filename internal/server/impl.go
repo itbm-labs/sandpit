@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +61,9 @@ type server struct {
 	idem      *idemCache
 	injector  *credentials.Injector
 	keepAlive time.Duration
+	// customMu serialises the changes of custom secrets, so that the
+	// value and the definition of one PUT stay together.
+	customMu sync.Mutex
 	// streams counts the open event streams.
 	streams atomic.Int64
 }
@@ -90,11 +94,17 @@ func build(opts Options) (*server, error) {
 	case opts.Settings == nil:
 		return nil, errors.New("server: the settings are not set")
 	}
+	// The injector of the server answers policy checks. It reads the same
+	// definitions of the custom secrets as the gateway.
+	var custom credentials.CustomLookup
+	if opts.CustomSecrets != nil {
+		custom = opts.CustomSecrets
+	}
 	s := &server{
 		opts:      opts,
 		log:       opts.Logger,
 		idem:      newIdemCache(time.Now),
-		injector:  credentials.NewInjector(opts.Secrets),
+		injector:  credentials.NewInjectorWith(opts.Secrets, custom),
 		keepAlive: sseKeepAlive,
 	}
 	if s.log == nil {

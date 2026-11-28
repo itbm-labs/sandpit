@@ -281,7 +281,6 @@ func TestPhaseErrors(t *testing.T) {
 		{[]string{"port", "rm", "box", "8080"}, "Port publishing comes in phase 2"},
 		{[]string{"diff", "box"}, "Review mode comes in phase 3"},
 		{[]string{"apply", "box"}, "Review mode comes in phase 3"},
-		{[]string{"secret", "set-custom", "x", "--host", "a.com"}, "Custom secrets for one host comes in phase 2"},
 		{[]string{"secret", "login", "openai"}, "OAuth login comes in phase 3"},
 		{[]string{"template", "save", "box", "t"}, "Saving a sandbox as a template comes in phase 3"},
 		{[]string{"kit", "add", "x"}, "Kit support comes in phase 4"},

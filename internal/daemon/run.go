@@ -197,6 +197,12 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		return nil, fmt.Errorf("open the secret store: %w", err)
 	}
 	log.Info("secret store is open", "backend", d.store.Backend())
+	// One store of custom secret definitions for the gateway, the sandbox
+	// manager and the API, so that a change has an effect at once.
+	custom, err := credentials.OpenCustomStore(p.CustomSecretsFile())
+	if err != nil {
+		return nil, fmt.Errorf("open the custom secrets: %w", err)
+	}
 
 	authority, err := ca.LoadOrCreate(d.store, p.CACertFile())
 	if err != nil {
@@ -250,7 +256,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Approvals:       d.appr,
 		Audit:           d.audit,
 		Bus:             d.bus,
-		Injector:        credentials.NewInjector(d.store),
+		Injector:        credentials.NewInjectorWith(d.store, custom),
 		CA:              authority,
 		UpstreamProxy:   proxy,
 		UpstreamRootCAs: roots,
@@ -274,6 +280,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Gateway:   gw,
 		CACertPEM: guestCAs,
 		Logger:    log.With("part", "manager"),
+		// The same store as the gateway and the API.
+		CustomSecrets: custom,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -291,6 +299,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Drivers:        d.drivers,
 		DefaultBackend: func() string { return defaultBackend(d.live.Get(), d.drivers) },
 		Logger:         log.With("part", "api"),
+		// The same store as the gateway and the manager.
+		CustomSecrets: custom,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)

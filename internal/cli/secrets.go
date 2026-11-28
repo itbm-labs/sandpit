@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -44,6 +45,12 @@ func wipe(b []byte) {
 // readSecret reads a secret value from stdin or from a prompt with no
 // echo. It never takes the value from the command line.
 func (a *app) readSecret(name string, fromStdin bool) ([]byte, error) {
+	return a.readSecretFor("secret set", fmt.Sprintf("sandpit secret set %s --value-stdin < FILE", name), name, fromStdin)
+}
+
+// readSecretFor is readSecret for the command use, for example "secret
+// set-custom". retry is the command line in the hint for --no-input.
+func (a *app) readSecretFor(use, retry, name string, fromStdin bool) ([]byte, error) {
 	if fromStdin || !a.term.StdinIsTerminal() {
 		b, err := io.ReadAll(io.LimitReader(a.stdin, maxSecret+1))
 		if err != nil {
@@ -58,8 +65,8 @@ func (a *app) readSecret(name string, fromStdin bool) ([]byte, error) {
 	}
 	if a.noInput {
 		return nil, &cmdError{
-			msg:  "secret set needs a value, and --no-input does not let it ask",
-			hint: fmt.Sprintf("Give the value on stdin: sandpit secret set %s --value-stdin < FILE", name),
+			msg:  use + " needs a value, and --no-input does not let it ask",
+			hint: "Give the value on stdin: " + clean(retry),
 		}
 	}
 	fmt.Fprintf(a.errOut, "Value for %s (no echo): ", clean(name))
@@ -89,7 +96,11 @@ over a global secret. List the services with "sandpit services".
 
 The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
-reads the key as JSON in the credential_process format of the AWS CLI.`,
+reads the key as JSON in the credential_process format of the AWS CLI.
+
+For a custom secret that exists, set changes only the value. The host and
+the variables stay the same. To make a custom secret, use
+"sandpit secret set-custom".`,
 		Example: `  sandpit secret set anthropic
   sandpit secret set github --sandbox claude-my-app
   pass show openai | sandpit secret set openai --value-stdin
@@ -210,18 +221,164 @@ func (a *app) putSecret(ctx context.Context, c *client.Client, scope, name, valu
 		store = " in the " + store + " store"
 	}
 	_, err = fmt.Fprintf(a.out, "Secret %s is set for %s%s.\n", clean(s.Name), clean(s.Scope), clean(store))
-	if err == nil && s.Scope != "global" {
+	if err == nil && s.Scope != "global" && s.Kind != api.SecretKindCustom {
 		a.infof("A running agent reads its placeholders at start. Restart it if the service is new for the sandbox.")
 	}
 	return err
 }
 
 func (a *app) secretSetCustomCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:                "set-custom NAME --host HOST",
-		Short:              "Set a custom secret for one host (phase 2)",
-		DisableFlagParsing: true,
-		RunE:               func(*cobra.Command, []string) error { return phase("Custom secrets for one host", 2) },
+	var (
+		host, prefix, sandbox string
+		env                   []string
+		fromStdin             bool
+	)
+	cmd := &cobra.Command{
+		Use:   "set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin]",
+		Short: "Set a custom secret for one host",
+		Long: `Set-custom stores a secret of your own for one host, for example the API key
+of a service that is not built in. In a terminal, set-custom asks for the
+value with no echo. Else it reads the value from stdin. The command line
+never holds the value.
+
+A sandbox gets a placeholder in each variable of --env. With no --env, the
+variable is NAME in upper case, with "_" for each "-" and ".". The
+placeholder is the prefix and 32 random characters. The default prefix is
+sandpit-cs-. Give --prefix when a tool checks the start of the key.
+
+The gateway replaces the placeholder with the value only in HTTPS requests
+to HOST: in the header values, in the query and in the body. It does not
+change the URL path. The placeholder or the value in a request to another
+host is misuse, and the gateway blocks the request.
+
+HOST is one host name or IP address, with an optional :PORT. Wildcards are
+not valid. The value must have at least 8 bytes. The scope is global, or
+one sandbox with --sandbox. Set-custom warns when a variable is also a
+variable of a built-in service, and when the network policy does not allow
+HOST.
+
+A sandbox gets the placeholder at its next start. A new value or a new host
+has an effect at once. Run set-custom again to replace the definition. To
+change only the value, run "sandpit secret set NAME".`,
+		Example: `  sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
+  pass show jira | sandpit secret set-custom jira --host jira.example.com:8443 --value-stdin
+  sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app`,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 1 {
+				return usagef(cmd, "secret set-custom takes only the NAME; give the value at the prompt or on stdin (--value-stdin), never as an argument")
+			}
+			if len(args) == 0 {
+				return usagef(cmd, "secret set-custom needs a NAME, for example: sandpit secret set-custom stripe --host api.stripe.com")
+			}
+			if host == "" {
+				return usagef(cmd, "secret set-custom needs the host that gets the value: --host HOST")
+			}
+			return nil
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			name := args[0]
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			// The hint for --no-input repeats the definition and the scope.
+			retry := fmt.Sprintf("sandpit secret set-custom %s --host %s", name, host)
+			if e := splitList(env); len(e) > 0 {
+				retry += " --env " + strings.Join(e, ",")
+			}
+			if cmd.Flags().Changed("prefix") {
+				retry += fmt.Sprintf(" --prefix %q", prefix)
+			}
+			if sandbox != "" {
+				retry += " --sandbox " + sandbox
+			}
+			retry += " --value-stdin < FILE"
+			v, err := a.readSecretFor("secret set-custom", retry, name, fromStdin)
+			if err != nil {
+				return err
+			}
+			defer wipe(v)
+			if len(v) == 0 {
+				return &cmdError{msg: "the secret is empty"}
+			}
+			spec := api.CustomSecretSpec{Host: host}
+			if e := splitList(env); len(e) > 0 {
+				spec.Env = &e
+			}
+			if cmd.Flags().Changed("prefix") {
+				spec.Prefix = &prefix
+			}
+			s, err := c.PutCustomSecret(cmd.Context(), secretScope(sandbox), name, string(v), spec)
+			if err != nil {
+				return err
+			}
+			if a.jsonOut() {
+				if err := a.printJSON(s); err != nil {
+					return err
+				}
+			} else {
+				store := str(s.Store)
+				if store != "" {
+					store = " in the " + store + " store"
+				}
+				if _, err := fmt.Fprintf(a.out, "Custom secret %s is set for %s%s: host %s, variables %s.\n",
+					clean(s.Name), clean(s.Scope), clean(store), clean(join(s.Hosts)), clean(strings.Join(strs(s.Env), ", "))); err != nil {
+					return err
+				}
+			}
+			a.customWarnings(cmd.Context(), c, s, sandbox)
+			a.infof("A sandbox gets the placeholder at its next start. Restart a running sandbox to use a new custom secret.")
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&host, "host", "", "the one host that gets the value: HOST or HOST:PORT (required)")
+	cmd.Flags().StringArrayVar(&env, "env", nil, "a guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case)")
+	cmd.Flags().StringVar(&prefix, "prefix", "", "the start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-)")
+	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
+	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the value from stdin")
+	return cmd
+}
+
+// customWarnings warns when a guest variable of the custom secret s is
+// also a variable of a built-in service, and when the network policy does
+// not allow its host. The secret is set already, so a check that fails
+// gives no warning and no error.
+func (a *app) customWarnings(ctx context.Context, c *client.Client, s *api.Secret, sandbox string) {
+	if services, err := c.ListServices(ctx); err == nil {
+		for _, e := range strs(s.Env) {
+			for _, svc := range services {
+				if slices.Contains(svc.Env, e) {
+					a.warnf("the variable %s is also a variable of the built-in service %s. In a sandbox, %s gets the placeholder of the custom secret %s, not the placeholder of %s.",
+						clean(e), clean(svc.Name), clean(e), clean(s.Name), clean(svc.Name))
+				}
+			}
+		}
+	}
+	hosts := strs(s.Hosts)
+	if len(hosts) == 0 {
+		return
+	}
+	req, err := parseDestination(hosts[0])
+	if err != nil {
+		return
+	}
+	scopeFlag := ""
+	if sandbox != "" {
+		req.Sandbox = &sandbox
+		scopeFlag = " --sandbox " + sandbox
+	}
+	res, err := c.CheckPolicy(ctx, req)
+	if err != nil {
+		return
+	}
+	dest := fmt.Sprintf("%s:%d", clean(res.Host), res.Port)
+	switch res.Decision {
+	case api.PolicyCheckResultDecisionDeny:
+		a.warnf("the network policy does not allow %s (rule %s), so a sandbox cannot use the secret. Allow the host with: sandpit policy allow network %s%s",
+			dest, clean(res.RuleId), clean(hosts[0]), clean(scopeFlag))
+	case api.PolicyCheckResultDecisionAsk:
+		a.warnf("the network policy allows %s only after an approval (rule %s). Allow the host with: sandpit policy allow network %s%s",
+			dest, clean(res.RuleId), clean(hosts[0]), clean(scopeFlag))
 	}
 }
 
@@ -258,13 +415,13 @@ func (a *app) secretLsCmd() *cobra.Command {
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "SCOPE", "KIND", "HOSTS", "STORE", "UPDATED")
+			t := newTable(a.out, "NAME", "SCOPE", "KIND", "VARIABLES", "HOSTS", "STORE", "UPDATED")
 			for _, s := range list {
 				updated := ""
 				if s.UpdatedAt != nil {
 					updated = ago(*s.UpdatedAt)
 				}
-				t.row(s.Name, s.Scope, string(s.Kind), join(s.Hosts), str(s.Store), updated)
+				t.row(s.Name, s.Scope, string(s.Kind), join(s.Env), join(s.Hosts), str(s.Store), updated)
 			}
 			return t.flush()
 		},
@@ -274,10 +431,12 @@ func (a *app) secretLsCmd() *cobra.Command {
 func (a *app) secretRmCmd() *cobra.Command {
 	var sandbox string
 	cmd := &cobra.Command{
-		Use:     "rm SERVICE... [--sandbox NAME]",
+		Use:     "rm NAME... [--sandbox NAME]",
 		Aliases: []string{"remove"},
 		Short:   "Remove secrets",
-		Args:    minArgs(1, "one or more SERVICE names"),
+		Long: `Rm removes the secrets of services and custom secrets from the store. For a
+custom secret, rm also removes the definition: the host and the variables.`,
+		Args: minArgs(1, "one or more secret names"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
 			if err != nil {

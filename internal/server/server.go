@@ -27,6 +27,7 @@ import (
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
@@ -48,6 +49,10 @@ type Options struct {
 	// DefaultBackend returns the backend that a new sandbox gets.
 	DefaultBackend func() string
 	Logger         *slog.Logger
+	// CustomSecrets holds the definitions of the custom secrets. The
+	// gateway and the sandbox manager must use the same store. With nil,
+	// the API refuses to make a custom secret.
+	CustomSecrets *credentials.CustomStore
 }
 
 // New returns the HTTP handler of the API.

@@ -529,8 +529,8 @@ func TestPortWireFormat(t *testing.T) {
 	}
 }
 
-// TestPutCustomSecret checks the custom body. The fake answers
-// not_implemented, as the daemon does until custom secrets work.
+// TestPutCustomSecret checks the custom body and the answer: a custom
+// secret with its host and guest variables, and no value.
 func TestPutCustomSecret(t *testing.T) {
 	c, srv := newTestClient(t)
 	ctx := context.Background()
@@ -540,12 +540,17 @@ func TestPutCustomSecret(t *testing.T) {
 		Env:    &[]string{"STRIPE_API_KEY", "STRIPE_KEY"},
 		Prefix: ptr("sk_test_"),
 	}
-	_, err := c.PutCustomSecret(ctx, "box", "stripe", value, spec)
-	if !IsNotImplemented(err) {
-		t.Fatalf("err = %v, want not_implemented", err)
+	sec, err := c.PutCustomSecret(ctx, "box", "stripe", value, spec)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if strings.Contains(err.Error(), value) {
-		t.Errorf("the error has the value: %v", err)
+	if sec.Kind != api.SecretKindCustom || sec.Scope != "box" || sec.Name != "stripe" ||
+		sec.Hosts == nil || strings.Join(*sec.Hosts, ",") != "api.stripe.com" ||
+		sec.Env == nil || strings.Join(*sec.Env, ",") != "STRIPE_API_KEY,STRIPE_KEY" {
+		t.Errorf("secret = %+v", sec)
+	}
+	if b, _ := json.Marshal(sec); bytes.Contains(b, []byte(value)) {
+		t.Errorf("the answer has the value")
 	}
 	reqs := srv.RequestsTo("PUT", "/v1/secrets/box/stripe")
 	if len(reqs) != 1 {
@@ -567,7 +572,7 @@ func TestPutCustomSecret(t *testing.T) {
 	}
 
 	// Only host is required, so a minimal definition sends no env or prefix.
-	if _, err := c.PutCustomSecret(ctx, "global", "internal", value, api.CustomSecretSpec{Host: "api.example.com"}); !IsNotImplemented(err) {
+	if _, err := c.PutCustomSecret(ctx, "global", "internal", value, api.CustomSecretSpec{Host: "api.example.com"}); err != nil {
 		t.Fatalf("minimal definition: err = %v", err)
 	}
 	reqs = srv.RequestsTo("PUT", "/v1/secrets/global/internal")
@@ -587,6 +592,34 @@ func TestPutCustomSecret(t *testing.T) {
 	reqs = srv.RequestsTo("PUT", "/v1/secrets/global/anthropic")
 	if len(reqs) != 1 || bytes.Contains(reqs[0].Body, []byte(`"custom"`)) {
 		t.Errorf("PutSecret body has a custom object")
+	}
+
+	// PutSecret changes only the value of a custom secret that exists.
+	sec, err = c.PutSecret(ctx, "box", "stripe", value+"-new")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sec.Kind != api.SecretKindCustom || sec.Hosts == nil || (*sec.Hosts)[0] != "api.stripe.com" {
+		t.Errorf("secret after a new value = %+v", sec)
+	}
+	// With no definition, the error tells how to make one.
+	_, err = c.PutSecret(ctx, "global", "nosuch", value)
+	if !hasCode(err, CodeInvalid) || !strings.Contains(err.Error(), "set-custom") || strings.Contains(err.Error(), value) {
+		t.Errorf("value for a custom secret with no definition: err = %v", err)
+	}
+	// A definition for a built-in service and a short value are refused.
+	if _, err := c.PutCustomSecret(ctx, "global", "anthropic", value, api.CustomSecretSpec{Host: "api.example.com"}); !hasCode(err, CodeInvalid) {
+		t.Errorf("custom anthropic: err = %v", err)
+	}
+	if _, err := c.PutCustomSecret(ctx, "global", "short", "1234567", api.CustomSecretSpec{Host: "api.example.com"}); !hasCode(err, CodeInvalid) {
+		t.Errorf("short value: err = %v", err)
+	}
+	// Delete removes the definition too.
+	if err := c.DeleteSecret(ctx, "box", "stripe"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.PutSecret(ctx, "box", "stripe", value); !hasCode(err, CodeInvalid) {
+		t.Errorf("value after delete: err = %v", err)
 	}
 }
 

@@ -109,6 +109,7 @@ type manager struct {
 	tpl      *templates.Store
 	pol      *policy.Engine
 	sec      secrets.Store
+	custom   customStore
 	bus      *events.Bus
 	gw       gatewayAPI
 	caPEM    []byte
@@ -168,6 +169,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		tpl:            opts.Templates,
 		pol:            opts.Policy,
 		sec:            opts.Secrets,
+		custom:         opts.CustomSecrets,
 		bus:            opts.Bus,
 		caPEM:          slices.Clone(opts.CACertPEM),
 		log:            opts.Logger,

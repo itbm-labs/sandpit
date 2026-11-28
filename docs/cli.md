@@ -639,10 +639,13 @@ Aliases: `list`.
 Remove secrets.
 
 ```text
-sandpit secret rm SERVICE... [--sandbox NAME] [flags]
+sandpit secret rm NAME... [--sandbox NAME] [flags]
 ```
 
 Aliases: `remove`.
+
+Rm removes the secrets of services and custom secrets from the store. For a
+custom secret, rm also removes the definition: the host and the variables.
 
 Options:
 
@@ -683,6 +686,10 @@ The value of aws is an AWS key. In a terminal, set asks for the access key
 ID, the secret access key and an optional session token. On stdin, set
 reads the key as JSON in the credential_process format of the AWS CLI.
 
+For a custom secret that exists, set changes only the value. The host and
+the variables stay the same. To make a custom secret, use
+"sandpit secret set-custom".
+
 Options:
 
 | Option | Description |
@@ -701,10 +708,53 @@ $ aws configure export-credentials --format process | sandpit secret set aws --v
 
 ### sandpit secret set-custom
 
-Set a custom secret for one host (phase 2).
+Set a custom secret for one host.
 
 ```text
-sandpit secret set-custom NAME --host HOST
+sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin] [flags]
+```
+
+Set-custom stores a secret of your own for one host, for example the API key
+of a service that is not built in. In a terminal, set-custom asks for the
+value with no echo. Else it reads the value from stdin. The command line
+never holds the value.
+
+A sandbox gets a placeholder in each variable of --env. With no --env, the
+variable is NAME in upper case, with "_" for each "-" and ".". The
+placeholder is the prefix and 32 random characters. The default prefix is
+sandpit-cs-. Give --prefix when a tool checks the start of the key.
+
+The gateway replaces the placeholder with the value only in HTTPS requests
+to HOST: in the header values, in the query and in the body. It does not
+change the URL path. The placeholder or the value in a request to another
+host is misuse, and the gateway blocks the request.
+
+HOST is one host name or IP address, with an optional :PORT. Wildcards are
+not valid. The value must have at least 8 bytes. The scope is global, or
+one sandbox with --sandbox. Set-custom warns when a variable is also a
+variable of a built-in service, and when the network policy does not allow
+HOST.
+
+A sandbox gets the placeholder at its next start. A new value or a new host
+has an effect at once. Run set-custom again to replace the definition. To
+change only the value, run "sandpit secret set NAME".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--env STRING` | A guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case). |
+| `--host STRING` | The one host that gets the value: HOST or HOST:PORT (required). |
+| `--prefix STRING` | The start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-). |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--value-stdin` | Read the value from stdin. |
+
+Examples:
+
+```console
+$ sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
+$ pass show jira | sandpit secret set-custom jira --host jira.example.com:8443 --value-stdin
+$ sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app
 ```
 
 ### sandpit services

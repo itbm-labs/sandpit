@@ -236,6 +236,12 @@ type Options struct {
 	// CACertPEM is installed in each guest.
 	CACertPEM []byte
 	Logger    *slog.Logger
+	// CustomSecrets holds the definitions of the custom secrets. At create
+	// and at start, a sandbox gets a binding for each custom secret of the
+	// global scope and of its own scope. Remove deletes the definitions of
+	// the sandbox scope. The gateway and the API must use the same store.
+	// Nil means no custom secrets.
+	CustomSecrets *credentials.CustomStore
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
