@@ -702,6 +702,44 @@ func (a *app) each(names []string, fn func(name string) error) error {
 	return nil
 }
 
+func (a *app) startCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "start NAME...",
+		Short: "Start stopped sandboxes and do not attach",
+		Long: `Start starts stopped sandboxes. The agent session starts too. Use
+sandpit attach NAME to connect to it.`,
+		Args:              minArgs(1, "one or more sandbox NAMEs"),
+		ValidArgsFunction: a.completeSandboxes,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			c, err := a.client()
+			if err != nil {
+				return err
+			}
+			ops := []api.Operation{}
+			err = a.each(args, func(name string) error {
+				op, err := c.StartSandbox(cmd.Context(), name)
+				if err != nil {
+					return err
+				}
+				if op, err = a.waitOp(cmd.Context(), c, op.Id, "start "+name); err != nil {
+					return err
+				}
+				ops = append(ops, *op)
+				if !a.jsonOut() {
+					fmt.Fprintln(a.out, clean(name))
+				}
+				return nil
+			})
+			if a.jsonOut() {
+				if perr := a.printJSON(ops); perr != nil {
+					return perr
+				}
+			}
+			return err
+		},
+	}
+}
+
 func (a *app) stopCmd() *cobra.Command {
 	var timeout int
 	cmd := &cobra.Command{

@@ -183,6 +183,17 @@ $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --worktree feature-x -- --model opus
 ```
 
+### sandpit start
+
+Start stopped sandboxes and do not attach.
+
+```text
+sandpit start NAME...
+```
+
+Start starts stopped sandboxes. The agent session starts too. Use
+sandpit attach NAME to connect to it.
+
 ### sandpit stop
 
 Stop sandboxes (the disk stays).

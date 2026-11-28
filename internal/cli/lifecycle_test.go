@@ -229,6 +229,11 @@ func TestStopRmPrune(t *testing.T) {
 	h.srv.AddSandbox(api.Sandbox{Name: "a", Agent: "claude"})
 	h.srv.AddSandbox(api.Sandbox{Name: "b", Agent: "claude", State: api.SandboxStateStopped})
 	h.srv.AddSandbox(api.Sandbox{Name: "c", Agent: "claude", State: api.SandboxStateStopped})
+	h.mustRun(0, "start", "b")
+	if len(h.srv.RequestsTo("POST", "/v1/sandboxes/b/start")) != 1 || h.out() != "b\n" {
+		t.Errorf("start: requests %v, output %q", h.srv.RequestsTo("POST", "/v1/sandboxes/b/start"), h.out())
+	}
+	h.mustRun(0, "stop", "b")
 	h.mustRun(0, "stop", "a", "--timeout", "3")
 	if q := h.srv.RequestsTo("POST", "/v1/sandboxes/a/stop")[0].Query; q != "timeout=3" {
 		t.Errorf("stop query = %q", q)
