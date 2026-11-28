@@ -2,7 +2,7 @@
 
 This page explains how a sandbox sees your host files: the workspace modes,
 extra mounts, file ownership, the protection of Git paths, linked worktrees,
-shadow folders, file copy and the workspace warnings.
+shadow folders, file copy, the workspace warnings and file watchers.
 
 ## Workspace modes
 
@@ -257,7 +257,99 @@ folders.
 
 ## File watchers
 
-File watchers in the sandbox can miss changes that you make on the host.
-The replay of host file events in the guest comes in phase 2. If a watcher
-misses a change, use its polling mode, for example `CHOKIDAR_USEPOLLING=1`
-for tools that use chokidar.
+Programs in the sandbox that watch files get events for the changes that
+you make on the host. Examples are development servers and test runners in
+watch mode. The sandbox does not get these events from the host itself.
+Thus the daemon watches the host folders, and the guest agent replays each
+host change in the sandbox.
+
+The replay works for a sandbox in direct mode:
+
+- The daemon watches the workspace and the extra folders that the sandbox
+  can write.
+- The daemon does not watch read-only folders, shadow folders and
+  `.git/objects`.
+- The daemon collects the host changes for 50 ms. Then it sends them to the
+  sandbox.
+- The guest agent does an operation on each changed path. The operation
+  gives an event in the sandbox. It does not change the data or the
+  modification time of the file.
+
+The replay gives these inotify events in the sandbox:
+
+| Change on the host | Events in the sandbox |
+| --- | --- |
+| You make, write or rename a file. | `IN_OPEN`, `IN_ATTRIB` and `IN_CLOSE_WRITE` on the file. |
+| You change the mode or the owner of a file. | `IN_OPEN`, `IN_ATTRIB` and `IN_CLOSE_NOWRITE` on the file. |
+| You make or rename a folder. | `IN_ATTRIB` on the folder and on its parent folder. |
+| You remove a file or a folder, or rename it to another name. | `IN_ATTRIB` on the parent folder. |
+| More than 4096 paths change before the sandbox gets them, or the host loses events. | `IN_ATTRIB` on the workspace folder and on each extra folder that the sandbox can write. |
+
+The sandbox gets `IN_CLOSE_NOWRITE` and not `IN_CLOSE_WRITE` for a file
+that the guest agent cannot open for writing, for example a file of mode
+`0444`.
+
+The replay cannot give `IN_MODIFY`, `IN_CREATE`, `IN_DELETE` or the
+`IN_MOVED_*` events. Many file watchers use `IN_ATTRIB` or
+`IN_CLOSE_WRITE` as a change, and read the file again. Some tools ignore
+these events. For example, Go programs that use fsnotify get a `Chmod`
+event and not a `Write` event. If a watcher misses a change, use its
+polling mode, for example `CHOKIDAR_USEPOLLING=1` for tools that use
+chokidar.
+
+A change that a program in the sandbox makes also shows on the host. The
+daemon replays it too, so a watcher in the sandbox can get two events for
+one change. The daemon does not replay the events of its own replay again,
+so there is no loop.
+
+### Turn off the replay
+
+Set `file_events.enabled` to `false` in the
+[settings](configuration.md#keys). A change applies at the next start of a
+sandbox. A running sandbox keeps the settings of its start, also when the
+daemon restarts.
+
+### Large workspaces
+
+The daemon watches each folder. For each sandbox, it watches at most
+`file_events.max_watches` folders (default 65536). It also uses at most a
+quarter of the host limit `fs.inotify.max_user_watches`. When a sandbox has
+more folders, some folders get no watch. Then the guest does not get the
+host changes in these folders. `sandpit inspect NAME` then shows
+`file-events` in the limited features, and the daemon log has a warning.
+
+To watch fewer folders, put large dependency and build folders in
+[shadow folders](#shadow-folders) when you make the sandbox, for example
+`--shadow node_modules`. The daemon does not watch shadow folders.
+
+To watch more folders:
+
+1. Show the host limit:
+
+   ```console
+   $ sysctl fs.inotify.max_user_watches
+   ```
+
+2. Set a higher host limit:
+
+   ```console
+   $ sudo sysctl fs.inotify.max_user_watches=524288
+   ```
+
+3. If the sandbox has more than 65536 folders, increase
+   `file_events.max_watches` in the [settings](configuration.md#keys).
+4. Stop and start the sandbox:
+
+   ```console
+   $ sandpit stop NAME
+   $ sandpit start NAME
+   ```
+
+### Known limits
+
+- A sandbox that runs an older guest agent gets no replay. Restart the
+  sandbox to use the replay.
+- The replay sets the mode that a file has. A change of the mode on the
+  host that comes at the same time can go back to the old mode.
+- The daemon does not replay the host changes that you make while the
+  daemon does not run.

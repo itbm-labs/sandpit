@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/helperproto"
 	"github.com/itbm/sandpit/internal/paths"
@@ -123,6 +124,8 @@ type manager struct {
 	log      *slog.Logger
 	// signConfirmer is Options.SignConfirmer (sshagent.go).
 	signConfirmer func(sandbox string) sshagent.Confirmer
+	// fsrc is Options.FileEvents (fsevents.go), or nil.
+	fsrc fsevents.Source
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -187,6 +190,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		caPEM:          slices.Clone(opts.CACertPEM),
 		log:            opts.Logger,
 		signConfirmer:  opts.SignConfirmer,
+		fsrc:           opts.FileEvents,
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},

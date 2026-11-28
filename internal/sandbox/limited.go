@@ -12,7 +12,8 @@ import (
 //   - the Check of the backend, at create time (for example "docker" on
 //     gVisor), and the start of the backend (runLimited);
 //   - the guest agent, in its hello and health answers (guestLimited);
-//   - the daemon itself.
+//   - the daemon itself: LimitedFileEvents when the file event watch gets
+//     to its cap (fileEventsLimited).
 
 // runLimited returns the limited features of a sandbox after a start with
 // the backend status st. The resource-limits feature follows the start:
@@ -50,6 +51,21 @@ func guestLimited(limited, guest []string) []string {
 		if slices.Contains(guest, name) {
 			out = append(out, name)
 		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// fileEventsLimited returns limited with LimitedFileEvents at the end when
+// on is true, and without it when on is false. The other features stay in
+// their order. The result is nil when it is empty, and limited does not
+// change.
+func fileEventsLimited(limited []string, on bool) []string {
+	out := slices.DeleteFunc(slices.Clone(limited), func(f string) bool { return f == LimitedFileEvents })
+	if on {
+		out = append(out, LimitedFileEvents)
 	}
 	if len(out) == 0 {
 		return nil

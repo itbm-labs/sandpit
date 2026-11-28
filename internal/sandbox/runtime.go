@@ -42,8 +42,8 @@ const (
 
 // runtime holds the sessions of a running sandbox: the helper session loop
 // with the gateway, the guest agent client, the Git guard, the disk check,
-// the published ports (ports.go) and the SSH agent forwarding
-// (sshagent.go).
+// the published ports (ports.go), the SSH agent forwarding (sshagent.go)
+// and the replay of host file events (fsevents.go).
 type runtime struct {
 	m    *manager
 	e    *entry
@@ -139,7 +139,9 @@ func (gr *guardRun) discard() {
 // (reconnectGuard). A runtime whose sessions stopped is replaced. It also
 // reads the limited features of the guest agent (readGuestLimited) and
 // opens the listeners of the published ports (openPorts). It waits up to
-// guestLimitedWait for both, so that the answer of a start has them.
+// guestLimitedWait for both, so that the answer of a start has them. The
+// replay of host file events (fsLoop) starts at the same time, and the
+// start does not wait for it.
 func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	m.dropDeadRuntime(e)
 	m.mu.Lock()
@@ -181,7 +183,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
-	n := 4
+	n := 5
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -206,6 +208,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if rt.ssh != nil {
 		rt.goRun(rt.sshLoop)
 	}
+	rt.goRun(rt.fsLoop)
 	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)
@@ -287,8 +290,9 @@ func (rt *runtime) goRun(f func()) {
 }
 
 // stopSessions ends the helper session loop, the disk check, the guest
-// clients, the published ports and the SSH agent connections. It removes
-// the SSH signature grants. The Git guard keeps running.
+// clients, the published ports, the SSH agent connections and the replay
+// of host file events. It removes the SSH signature grants. The Git guard
+// keeps running.
 func (rt *runtime) stopSessions() {
 	rt.sessOnce.Do(func() {
 		rt.cancel()
@@ -483,15 +487,25 @@ func (rt *runtime) client(ctx context.Context) (*guestproto.Client, error) {
 	}
 }
 
+// errGuestChanged tells that the guest agent client changed while
+// guestFeatures read its features. The caller tries again later.
+var errGuestChanged = errors.New("the guest agent connection changed")
+
 // guestFeatures returns the features in the hello answer of the guest
 // agent (guestproto.Response.Features). It makes the guest agent client
-// when there is none.
+// when there is none. When the client changes before guestFeatures reads
+// its features, it returns errGuestChanged, and not the empty features of
+// no client, which a caller would take as an old guest agent.
 func (rt *runtime) guestFeatures(ctx context.Context) ([]string, error) {
-	if _, err := rt.client(ctx); err != nil {
+	c, err := rt.client(ctx)
+	if err != nil {
 		return nil, err
 	}
 	rt.gmu.Lock()
 	defer rt.gmu.Unlock()
+	if rt.gc != c {
+		return nil, errGuestChanged
+	}
 	return slices.Clone(rt.gfeatures), nil
 }
 

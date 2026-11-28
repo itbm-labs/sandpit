@@ -28,6 +28,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
@@ -63,6 +64,7 @@ var (
 	newGateway  = gateway.New
 	newManager  = sandbox.NewManager
 	openSecrets = secrets.Open
+	newFSEvents = fsevents.New
 )
 
 func run(ctx context.Context, opts Options) (err error) {
@@ -170,6 +172,9 @@ type daemon struct {
 	manager  *sandbox.Manager
 	handler  http.Handler
 	mgrClose context.CancelFunc
+	// fsrc is the host file watcher for the replay of file events in all
+	// sandboxes, or nil. close closes it after the manager.
+	fsrc fsevents.Source
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -273,6 +278,10 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		return nil, fmt.Errorf("start the gateway: %w", err)
 	}
 
+	// One file watcher for all sandboxes: on Linux it is one inotify
+	// instance, and the host limit of instances for each user is low.
+	d.fsrc = fileEventSource(log)
+
 	// The manager runs background work until the daemon stops.
 	mctx, mcancel := context.WithCancel(context.WithoutCancel(ctx))
 	d.mgrClose = mcancel
@@ -294,6 +303,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// Each signature with a forwarded SSH key of a sandbox that asks
 		// first is an ssh-sign approval.
 		SignConfirmer: d.appr.SignConfirmer,
+		// The host file events of sandboxes in direct mode.
+		FileEvents: d.fsrc,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -340,12 +351,35 @@ func (d *daemon) close() {
 		d.mgrClose()
 		d.mgrClose = nil
 	}
+	// After the manager: its Close stops the watches of all sandboxes.
+	if d.fsrc != nil {
+		if err := d.fsrc.Close(); err != nil {
+			d.log.Warn("close the host file watcher", "error", err)
+		}
+		d.fsrc = nil
+	}
 	if d.audit != nil {
 		if err := d.audit.Close(); err != nil {
 			d.log.Warn("close the audit log", "error", err)
 		}
 		d.audit = nil
 	}
+}
+
+// fileEventSource makes the host file watcher of the daemon. It returns nil
+// when the host has no file watcher: then no sandbox gets the replay of
+// host file events, and the daemon runs on.
+func fileEventSource(log *slog.Logger) fsevents.Source {
+	src, err := newFSEvents()
+	switch {
+	case errors.Is(err, fsevents.ErrUnsupported):
+		log.Info("host file events are not supported on this OS; programs in sandboxes that watch files do not see host changes")
+		return nil
+	case err != nil:
+		log.Warn("cannot start the host file watcher; programs in sandboxes that watch files do not see host changes", "error", err)
+		return nil
+	}
+	return src
 }
 
 // decisionHooks makes the decision hooks of the settings.

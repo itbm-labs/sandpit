@@ -42,6 +42,17 @@
 // log line, event or error contains the data to sign, key material or the
 // path of the host socket. The daemon uses the accept call only when the
 // guest agent lists guestproto.FeatureSSHAgent.
+//
+// # File events
+//
+// For a sandbox in direct mode, the manager watches the host folders of
+// the mounts that the guest can write (Options.FileEvents), and sends the
+// host file events on a guestproto.OpFSEvents stream. The guest agent
+// replays them, so that file watchers in the guest see the host changes.
+// The replay runs when file_events.enabled is on at the start and the
+// guest agent lists guestproto.FeatureFSEvents. A running sandbox keeps the
+// file_events settings of its start. When the watch gets to its cap, the
+// sandbox gets the limited feature LimitedFileEvents.
 package sandbox
 
 import (
@@ -56,6 +67,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
@@ -153,6 +165,10 @@ type Sandbox struct {
 	// form of SSHAgentConfig.Check. It is fixed at create. Nil means that
 	// forwarding is off.
 	SSHAgent *SSHAgentConfig `json:"ssh_agent,omitempty"`
+	// FileEvents are the file_events settings of the current start
+	// (fsevents.go). The manager sets them when the sessions of a start
+	// in direct mode begin.
+	FileEvents FileEventsStart `json:"file_events,omitzero"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
@@ -326,6 +342,11 @@ type Options struct {
 	// (SSHAgentConfig.Confirms). With nil, such a sandbox gets no
 	// signature, because nobody can answer.
 	SignConfirmer func(sandbox string) sshagent.Confirmer
+	// FileEvents is the host file watcher of the daemon. The manager
+	// replays its events in the guests of sandboxes in direct mode (see
+	// FileEventsStart). Give one Source for the daemon, and close it after
+	// Close of the Manager. Nil means no replay.
+	FileEvents fsevents.Source
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
