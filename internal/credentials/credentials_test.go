@@ -597,7 +597,8 @@ func TestMisuse(t *testing.T) {
 			build: func() *http.Request {
 				return newRequest(t, "GET", "https://"+ph+".evil.example/", "")
 			},
-			want: &Misuse{Service: "anthropic", Host: strings.ToLower(ph) + ".evil.example", Where: "url"},
+			// The host of the misuse has no placeholder (review finding).
+			want: &Misuse{Service: "anthropic", Host: "[redacted].evil.example", Where: "url"},
 		},
 		{
 			name: "github placeholder to anthropic",

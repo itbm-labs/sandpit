@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"net/netip"
+	"net"
 	"slices"
 	"strconv"
 	"strings"
@@ -269,6 +269,11 @@ func (m *manager) answer(id string, a Answer) (Pending, error) {
 	default:
 		return Pending{}, fmt.Errorf("%w: the scope must be once, sandbox or always, not %q", ErrInvalidAnswer, a.Scope)
 	}
+	if a.Decision == policy.Deny && scope != ScopeOnce {
+		// A deny adds no rule. To block a host for longer, the user adds
+		// a deny rule to the policy.
+		return Pending{}, fmt.Errorf("%w: a deny answers this connection only, so its scope must be once, not %q", ErrInvalidAnswer, a.Scope)
+	}
 
 	// The lock is held while the rule is added, so that the timeout or
 	// another answer cannot finish the approval at the same time.
@@ -322,19 +327,22 @@ func (m *manager) addRule(p Pending, scope string) (policy.Rule, error) {
 	return added, nil
 }
 
-// hostPattern returns "host:port", "ip:port" or "[ipv6]:port".
+// hostPattern returns "host:port", "ip:port" or "[ipv6]:port". The host
+// can be an IPv6 literal with no brackets: the gateway sends one for
+// CONNECT and for an absolute URL. It must get brackets, else the port
+// would read as the last group of another IPv6 address, on all ports.
 func hostPattern(p Pending) string {
 	host := p.Host
 	if host == "" {
 		host = p.IP
-		if a, err := netip.ParseAddr(host); err == nil && a.Is6() && p.Port != 0 {
-			host = "[" + host + "]"
-		}
+	}
+	if len(host) > 1 && host[0] == '[' && host[len(host)-1] == ']' {
+		host = host[1 : len(host)-1]
 	}
 	if p.Port == 0 {
 		return host
 	}
-	return host + ":" + strconv.Itoa(int(p.Port))
+	return net.JoinHostPort(host, strconv.Itoa(int(p.Port)))
 }
 
 func (m *manager) publish(typ string, p Pending) {

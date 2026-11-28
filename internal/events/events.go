@@ -59,6 +59,8 @@ type Filter struct {
 	// Sandbox selects events of one sandbox (ID or name). Empty selects all.
 	Sandbox string
 	// AfterSeq replays events from the history with a larger sequence number.
+	// A number that this bus did not give, for example one of the daemon
+	// before a restart, replays the whole history.
 	AfterSeq int64
 }
 
@@ -79,8 +81,14 @@ func (f Filter) match(e Event) bool {
 
 // Bus fans out events to subscribers. A slow subscriber loses events; it
 // never blocks Publish.
+//
+// The sequence numbers of a bus start after the time of its start in
+// microseconds, so they keep going up across daemon restarts. (They stay
+// below 2^53, so a JavaScript number holds them.)
 type Bus struct {
-	mu      sync.Mutex
+	mu sync.Mutex
+	// base is the sequence number before the first event of this bus.
+	base    int64
 	seq     int64
 	history []Event
 	max     int
@@ -97,7 +105,8 @@ func NewBus(history int) *Bus {
 	if history <= 0 {
 		history = 1024
 	}
-	return &Bus{max: history, subs: map[*sub]struct{}{}}
+	base := time.Now().UnixMicro()
+	return &Bus{base: base, seq: base, max: history, subs: map[*sub]struct{}{}}
 }
 
 // Publish sends an event to all matching subscribers. It sets Seq and, if
@@ -136,8 +145,14 @@ func (b *Bus) Subscribe(f Filter) (<-chan Event, func()) {
 	s := &sub{f: f, ch: make(chan Event, 256)}
 	b.mu.Lock()
 	if f.AfterSeq > 0 {
+		after := f.AfterSeq
+		if after < b.base || after > b.seq {
+			// Not a number of this bus: the client saw the events of an
+			// earlier daemon, and missed all the events of this one.
+			after = b.base
+		}
 		for _, e := range b.history {
-			if e.Seq > f.AfterSeq && f.match(e) {
+			if e.Seq > after && f.match(e) {
 				select {
 				case s.ch <- e:
 				default:

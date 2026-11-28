@@ -71,7 +71,9 @@ type Pending struct {
 // Answer is the answer of the user.
 type Answer struct {
 	Decision policy.Action // policy.Allow or policy.Deny
-	Scope    string        // ScopeOnce, ScopeSandbox or ScopeAlways
+	// Scope is ScopeOnce, ScopeSandbox or ScopeAlways. A deny answers the
+	// connection only, so its scope must be ScopeOnce (or empty).
+	Scope string
 }
 
 // RuleAdder adds the rule for a "sandbox" or "always" answer.

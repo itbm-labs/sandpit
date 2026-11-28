@@ -98,10 +98,24 @@ func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) 
 	if r == nil || r.URL == nil {
 		return nil, errors.New("credentials: request has no URL")
 	}
-	vals, err := i.load(sb)
+	v, err := i.values(sb)
 	if err != nil {
 		return nil, err
 	}
+	return v.prepare(r, host, tls)
+}
+
+func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error) {
+	if r == nil || r.URL == nil {
+		return nil, errors.New("credentials: request has no URL")
+	}
+	if v == nil {
+		return nil, nil
+	}
+	if v.err != nil {
+		return nil, v.err
+	}
+	vals := v.vals
 	if len(vals) == 0 {
 		return nil, nil
 	}
@@ -126,6 +140,8 @@ func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) 
 	}
 
 	if m := findMisuse(r, needles, host); m != nil {
+		// The value can be in the host name, and the error has the host.
+		m.Host = v.redact(m.Host)
 		return m, nil
 	}
 
@@ -140,7 +156,7 @@ func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) 
 	}
 
 	if len(needles) > 0 {
-		wrapRequestBody(r, needles, host)
+		wrapRequestBody(r, needles, v.redact(host))
 	}
 	return nil, nil
 }
@@ -390,21 +406,30 @@ func (i *Injector) scrubResponse(resp *http.Response, sb *Sandbox) {
 	if resp == nil {
 		return
 	}
-	vals, err := i.load(sb)
-	if err != nil {
-		// The store failed, so the values are not known. Nothing can be
-		// scrubbed; the request that made this response got no injection
-		// from a failed store either.
+	// On a store error, v knows no value, and its scrub replaces the
+	// response.
+	v, _ := i.values(sb)
+	v.scrubResponse(resp)
+}
+
+func (v *Values) scrubResponse(resp *http.Response) {
+	if resp == nil || v == nil {
+		return
+	}
+	if v.err != nil {
+		// The values are not known, so the response can carry one that
+		// nothing can find. It must not reach the guest.
+		failResponse(resp)
 		return
 	}
 	pairs := make(map[string]string)
 	sameLen := true
-	for _, v := range vals {
-		if len(v.real) < minRealLen || v.b.Placeholder == "" {
+	for _, x := range v.vals {
+		if len(x.real) < minRealLen || x.b.Placeholder == "" {
 			continue
 		}
-		pairs[string(v.real)] = v.b.Placeholder
-		if len(v.real) != len(v.b.Placeholder) {
+		pairs[string(x.real)] = x.b.Placeholder
+		if len(x.real) != len(x.b.Placeholder) {
 			sameLen = false
 		}
 	}

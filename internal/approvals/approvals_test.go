@@ -97,7 +97,7 @@ func TestAnswerScopes(t *testing.T) {
 		{"allow sandbox", Answer{Decision: policy.Allow, Scope: ScopeSandbox}, policy.Allow, "r-test0", StateAllowed, true, "box"},
 		{"allow always", Answer{Decision: policy.Allow, Scope: ScopeAlways}, policy.Allow, "r-test0", StateAllowed, true, ""},
 		{"deny", Answer{Decision: policy.Deny}, policy.Deny, policy.RuleApprovalDenied, StateDenied, false, ""},
-		{"deny always", Answer{Decision: policy.Deny, Scope: ScopeAlways}, policy.Deny, policy.RuleApprovalDenied, StateDenied, false, ""},
+		{"deny once", Answer{Decision: policy.Deny, Scope: ScopeOnce}, policy.Deny, policy.RuleApprovalDenied, StateDenied, false, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -173,6 +173,33 @@ func TestAnswerScopes(t *testing.T) {
 				t.Errorf("event types %v", types)
 			}
 		})
+	}
+}
+
+// A deny adds no rule, so a lasting scope is an invalid answer, and the
+// approval keeps waiting.
+func TestDenyHasNoLastingScope(t *testing.T) {
+	rules := &fakeRules{}
+	m := newTestManager(rules, nil, time.Minute)
+	ch := askAsync(m, context.Background(), Request{Sandbox: "box", Host: "evil.example.com", Port: 443, PathType: "forward"})
+	p := waitPending(t, m, 1)[0]
+	for _, sc := range []string{ScopeSandbox, ScopeAlways} {
+		_, err := m.Answer(p.ID, Answer{Decision: policy.Deny, Scope: sc})
+		if !errors.Is(err, ErrInvalidAnswer) || !strings.Contains(err.Error(), "scope must be once") {
+			t.Errorf("deny %s: %v", sc, err)
+		}
+	}
+	if n := len(m.List()); n != 1 {
+		t.Fatalf("%d approvals wait, want 1", n)
+	}
+	if _, err := m.Answer(p.ID, Answer{Decision: policy.Deny}); err != nil {
+		t.Fatal(err)
+	}
+	if r := recv(t, ch); r.action != policy.Deny || r.ruleID != policy.RuleApprovalDenied {
+		t.Errorf("Ask = %s %s", r.action, r.ruleID)
+	}
+	if added := rules.all(); len(added) != 0 {
+		t.Errorf("rules added: %+v", added)
 	}
 }
 
