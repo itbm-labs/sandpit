@@ -18,22 +18,28 @@ const (
 	// helper process holds the VMM of one microVM, the user-space network
 	// stack and helper.sock.
 	KindLibkrun = "libkrun"
+	// KindVZ is the Virtualization.framework helper on macOS, "sandpit-vmm
+	// vz". One helper process holds one microVM, the user-space network
+	// stack and helper.sock. The VMM itself runs in a process of
+	// Virtualization.framework.
+	KindVZ = "vz"
 )
 
-// VM is the microVM section of vmm.json for a KindLibkrun helper. The
-// helper makes the network card and the console itself, so the section
-// has no file descriptors. Config.VMSpec adds them, and it adds the agent
-// socket in the runtime folder.
+// VM is the microVM section of vmm.json for a KindLibkrun or a KindVZ
+// helper. The helper makes the network card and the console itself, so
+// the section has no file descriptors. Config.VMSpec adds them, and it
+// adds the agent socket in the runtime folder.
 //
 // The section has no secrets.
 type VM struct {
 	// Libkrun and Libkrunfw are the absolute paths of libkrun.so.1 and of
 	// libkrunfw.so.5, which holds the guest kernel. The helper loads them
-	// by these paths before its jail.
+	// by these paths before its jail. A KindVZ file must not have them.
 	Libkrun   string `json:"libkrun"`
 	Libkrunfw string `json:"libkrunfw"`
-	// Kernel is the guest kernel image of the macOS helper. libkrun takes
-	// the kernel from libkrunfw, so a KindLibkrun file must not have it.
+	// Kernel is the uncompressed guest kernel image (Image) of the macOS
+	// helper. A KindVZ file must have it. libkrun takes the kernel from
+	// libkrunfw, so a KindLibkrun file must not have it.
 	Kernel string `json:"kernel,omitempty"`
 	// CPUs is the number of virtual CPUs (1 to vmspec.MaxCPUs).
 	CPUs int `json:"cpus"`
@@ -65,14 +71,15 @@ type VM struct {
 
 // AgentSocketPath returns the path of the guest agent socket in the
 // runtime folder. In the libkrun helper, libkrun makes this socket and
-// sends each connection to the guest agent over vsock. The gVisor helper
-// uses the same path.
+// sends each connection to the guest agent over vsock. The vz helper makes
+// the socket itself, and connects each connection to the vsock device of
+// the VM. The gVisor helper uses the same path.
 func (c *Config) AgentSocketPath() string {
 	return filepath.Join(c.RuntimeDir, GuestDir, AgentSocket)
 }
 
-// VMSpec returns the VM description of a KindLibkrun configuration for the
-// libkrun binding. netFD is the end of the SOCK_DGRAM socket pair that the
+// VMSpec returns the VM description of a KindLibkrun or KindVZ
+// configuration for the VMM binding. netFD is the end of the SOCK_DGRAM socket pair that the
 // VMM gets. It is not used when the VM has no network card. consoleFD is
 // the write end of the console pipe, or 0 for no console. The agent socket
 // is AgentSocketPath.
@@ -146,6 +153,67 @@ func (c *Config) validateLibkrun() error {
 	_, err := c.VMSpec(vmspec.MinFD, vmspec.MinFD+1)
 	return err
 }
+
+// validateVZ checks the configuration of a vz helper.
+func (c *Config) validateVZ() error {
+	v := c.VM
+	if v == nil {
+		return errors.New("a vz helper needs a vm section")
+	}
+	if len(c.Hostname) > 63 {
+		return fmt.Errorf("bad host name %q", c.Hostname)
+	}
+	for _, p := range []struct{ what, path string }{
+		{"runtime_dir", c.RuntimeDir}, {"data_dir", c.DataDir}, {"init_path", c.InitPath},
+		{"vm.kernel", v.Kernel},
+	} {
+		if err := absClean(p.what, p.path); err != nil {
+			return err
+		}
+	}
+	if c.LowerDir != "" || c.Runsc.Path != "" || c.Runsc.Platform != "" || len(c.Runsc.ExtraFlags) > 0 || c.NoCgroups {
+		return errors.New("lower_dir, runsc and no_cgroups are settings of the gVisor helper; a vz helper must not have them")
+	}
+	if len(c.Mounts) > 0 || len(c.Shadows) > 0 {
+		return errors.New("a vz helper takes its host folders from vm.shares; mounts and shadows must be empty")
+	}
+	if v.Libkrun != "" || v.Libkrunfw != "" {
+		return errors.New("vm.libkrun and vm.libkrunfw are for the libkrun helper; a vz helper boots vm.kernel")
+	}
+	if v.SeccompLog {
+		return errors.New("vm.seccomp_log is for the libkrun helper; macOS has no seccomp")
+	}
+	if c.MTU != 0 && (c.MTU < 1500 || c.MTU > 65535) {
+		return fmt.Errorf("bad MTU %d; Virtualization.framework takes 1500 to 65535", c.MTU)
+	}
+	if c.AgentUID < 0 || c.AgentGID < 0 {
+		return errors.New("negative agent ID")
+	}
+	_, err := c.VMSpec(vmspec.MinFD, vmspec.MinFD+1)
+	return err
+}
+
+// VZProbeResult is the output of "sandpit-vmm vz --probe", one JSON
+// object. VZ, Config and Seatbelt are error texts, or empty when the check
+// passed.
+type VZProbeResult struct {
+	// MacOS is the version of macOS, for example "15.1".
+	MacOS string `json:"macos,omitempty"`
+	// VZ is the result of the check of Virtualization.framework: the
+	// host supports virtual machines, and sandpit-vmm has the
+	// com.apple.security.virtualization entitlement.
+	VZ string `json:"vz,omitempty"`
+	// Config is the result of the validation of a test VM with the guest
+	// kernel. The probe does not start the VM.
+	Config string `json:"config,omitempty"`
+	// Seatbelt is the result of the Seatbelt profile of the helper. The
+	// probe applies the profile to itself as its last check, so that
+	// macOS compiles the profile.
+	Seatbelt string `json:"seatbelt,omitempty"`
+}
+
+// OK tells if all checks passed.
+func (r VZProbeResult) OK() bool { return r.VZ == "" && r.Config == "" && r.Seatbelt == "" }
 
 // KrunProbeResult is the output of "sandpit-vmm probe --krun", one JSON
 // object. KVM, Libkrun, Config and Jail are error texts, or empty when the

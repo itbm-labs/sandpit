@@ -21,6 +21,13 @@ import (
 // of its hello, and the Kind of its vmm.json.
 const helperKind = vmmconf.KindLibkrun
 
+// backendName is the backend name of the driver on Linux.
+const backendName = Name
+
+// helperCommand is the subcommand of sandpit-vmm that runs the helper of
+// one microVM.
+const helperCommand = "krun"
+
 // helperSysProcAttr returns the process attributes of the helper and of
 // the probe. A variable, so that tests can start a fake helper without new
 // namespaces.

@@ -30,7 +30,9 @@
 //
 // The helper has no secrets and no outbound network.
 //
-// The Virtualization.framework mode on macOS comes later in phase 2.
+// In the vz mode on macOS ("sandpit-vmm vz", see package vmm/vz), the
+// helper holds one Virtualization.framework microVM, and it applies a
+// Seatbelt profile to itself after the VM started.
 package vmm
 
 // Main runs sandpit-vmm with the arguments (without the program name) and

@@ -2,7 +2,11 @@
 
 // Package microvm is the microVM backend: each sandbox is one virtual
 // machine with its own guest kernel. On Linux, the virtual machine monitor
-// (VMM) is libkrun on KVM.
+// (VMM) is libkrun on KVM (the backend libkrun). On macOS, it is
+// Virtualization.framework (the backend vz): the helper is "sandpit-vmm vz
+// --config vmm.json" with a Seatbelt profile, and it boots the guest
+// kernel of the release (LibDir/Image). The rest of the driver is the same
+// on both systems.
 //
 // Each sandbox has one jailed helper process, "sandpit-vmm krun --config
 // vmm.json", in an empty network namespace. The helper holds the VMM, the
@@ -74,6 +78,10 @@ import (
 // Name is the backend name of the libkrun driver.
 const Name = "libkrun"
 
+// NameVZ is the backend name of the driver on macOS, where the VMM is
+// Virtualization.framework.
+const NameVZ = "vz"
+
 // Options configure the driver.
 type Options struct {
 	Paths paths.Paths
@@ -124,9 +132,6 @@ var (
 var helperEnv = []string{"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"}
 
 const (
-	// helperCommand is the subcommand of sandpit-vmm that runs the helper
-	// of one microVM.
-	helperCommand = "krun"
 	// libDir holds the binaries and libraries of a package install.
 	libDir = "/usr/lib/sandpit"
 	// diskFile is the read-write disk in the data folder of a sandbox.
@@ -224,7 +229,7 @@ func newDriver(opts Options) (*driver, error) {
 	return d, nil
 }
 
-func (d *driver) Name() string { return Name }
+func (d *driver) Name() string { return backendName }
 
 // UsesBaseDisk implements backend.DiskImager.
 func (d *driver) UsesBaseDisk() bool { return true }
@@ -867,10 +872,10 @@ func hostname(spec *backend.Spec) string {
 	return spec.Name
 }
 
-// startHelper starts "sandpit-vmm krun --config cfgPath" and keeps it as a
-// child, so that the driver reaps it. With build, the helper is a builder
-// VM: it dies with the daemon, and the driver does not list it as the
-// helper of a sandbox.
+// startHelper starts "sandpit-vmm <helperCommand> --config cfgPath" (krun
+// on Linux, vz on macOS) and keeps it as a child, so that the driver reaps
+// it. With build, the helper is a builder VM: it dies with the daemon, and
+// the driver does not list it as the helper of a sandbox.
 func (d *driver) startHelper(id, vmmPath, cfgPath string, logf *os.File, build bool) (*child, error) {
 	cmd, err := startProcess(vmmPath, []string{helperCommand, "--config", cfgPath}, logf, build)
 	if err != nil {
@@ -1228,7 +1233,7 @@ func (d *driver) DiskUsage(ctx context.Context, id string) (int64, error) {
 // UnpackLayers refuses: the host does not unpack the layers of a template
 // for a microVM. A builder VM makes a base disk instead (BuildDisk).
 func (d *driver) UnpackLayers(ctx context.Context, layers []string, dst string) error {
-	return errors.New("the libkrun backend does not unpack templates on the host; it uses base disks that a builder VM makes")
+	return fmt.Errorf("the %s backend does not unpack templates on the host; it uses base disks that a builder VM makes", backendName)
 }
 
 // logTail returns the cleaned end of the helper log at p for an error

@@ -1,5 +1,12 @@
 # CI of Sandpit: format, vet, unit tests, fuzz, build, end-to-end tests on
-# gVisor and on libkrun, and a check of the generated API code.
+# gVisor and on libkrun, the macOS build, and a check of the generated API
+# code.
+#
+# The macos job builds the macOS programs, runs the unit tests of the vz
+# backend, signs sandpit-vmm ad hoc with the virtualisation entitlement,
+# and runs the probe of the helper. The GitHub macOS runners are virtual
+# machines with no nested virtualisation, so the job cannot boot a VM.
+# e2e-vz.yml boots the vz backend on a self-hosted runner.
 #
 # The libkrun end-to-end tests need the guest artefacts. The guest job
 # calls guest.yml, which builds them or takes them from its cache, and
@@ -131,6 +138,112 @@ jobs:
               { echo "error: bin/$b is not a $MACHINE binary" >&2; exit 1; }
           done
           test "$(readlink bin/git-remote-sandpit)" = sandpit
+
+  macos:
+    name: macOS (vz backend)
+    # macos-15 is an Apple-silicon (arm64) runner.
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # The tests make Unix sockets in temporary folders. A socket path has
+      # at most 104 bytes on macOS, and the default TMPDIR of macOS is long.
+      TMPDIR: /tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      # With cgo, vet also checks the vz helper and the FSEvents source.
+      - name: go vet (darwin, with and without cgo)
+        run: |
+          CGO_ENABLED=1 go vet ./...
+          CGO_ENABLED=0 go vet ./...
+
+      # sandpitd needs cgo for the FSEvents source of the file event
+      # replay. Without cgo, it has no host file events. The step builds it
+      # both ways. sandpit-vmm needs cgo for Virtualization.framework.
+      # sandpit-init runs in the Linux guest.
+      - name: Build
+        run: |
+          set -euo pipefail
+          mkdir -p bin "$RUNNER_TEMP/nocgo"
+          CGO_ENABLED=0 go build -trimpath -o bin/ ./cmd/sandpit
+          CGO_ENABLED=0 go build -trimpath -o "$RUNNER_TEMP/nocgo/" ./cmd/sandpitd
+          CGO_ENABLED=1 go build -trimpath -o bin/ ./cmd/sandpitd ./cmd/sandpit-vmm
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o bin/ ./cmd/sandpit-init
+          file bin/* "$RUNNER_TEMP/nocgo/sandpitd"
+          file bin/sandpit-vmm | grep -q 'arm64' ||
+            { echo "::error::bin/sandpit-vmm is not an arm64 program"; exit 1; }
+          file bin/sandpit-init | grep -q 'ELF 64-bit LSB executable, ARM aarch64' ||
+            { echo "::error::bin/sandpit-init is not a Linux arm64 program"; exit 1; }
+
+      - name: Sign sandpit-vmm ad hoc
+        run: |
+          set -euo pipefail
+          plutil -lint packaging/macos/vz.entitlements
+          codesign --force --sign - --entitlements packaging/macos/vz.entitlements bin/sandpit-vmm
+          codesign --verify --strict --verbose=2 bin/sandpit-vmm
+
+      - name: Check the entitlement
+        run: |
+          set -euo pipefail
+          # Keep the output in a variable. With pipefail, "grep -q" in a pipe
+          # can stop codesign with SIGPIPE, and the check then fails.
+          entitlements="$(codesign -d --entitlements - bin/sandpit-vmm 2>/dev/null)"
+          grep -q com.apple.security.virtualization <<< "$entitlements" ||
+            { echo "::error::sandpit-vmm does not have the virtualisation entitlement"; exit 1; }
+
+      # The probe checks the entitlement, validates a test VM and applies
+      # the Seatbelt profile of the helper to itself. The runner has no
+      # nested virtualisation, so a refused test VM (config) is only a
+      # notice. The entitlement (vz) and the profile (seatbelt) must work.
+      # The kernel is a placeholder file with the magic number of an arm64
+      # Linux kernel image: the probe does not boot it.
+      - name: Probe the vz helper
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d /tmp/vzprobe.XXXXXX)"
+          kernel="$RUNNER_TEMP/Image"
+          { head -c 56 /dev/zero; printf 'ARMd'; head -c 4 /dev/zero; } > "$kernel"
+          out="$(bin/sandpit-vmm vz --probe --dir "$dir" --kernel "$kernel")"
+          echo "$out"
+          python3 -I - "$out" <<'PY'
+          import json, sys
+          r = json.loads(sys.argv[1])
+          if r.get("config"):
+              print("::notice::Virtualization.framework refuses the test VM on this runner: " + r["config"])
+          bad = [k for k in ("vz", "seatbelt") if r.get(k)]
+          for k in bad:
+              print("::error::probe " + k + ": " + r[k])
+          sys.exit(1 if bad else 0)
+          PY
+
+      # The packages with macOS code. The tests of the vz helper also apply
+      # the Seatbelt profile in a child process.
+      - name: Unit tests of the macOS code (race)
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go test -race -count=1 \
+            ./internal/vmm/vz/... ./internal/vmm/vmmconf/... ./internal/vmm/vmspec/... \
+            ./internal/backend/microvm/... ./internal/backend/helperproc/... \
+            ./internal/peercred/... ./internal/fsevents/... ./internal/gateway/netstack/... \
+            ./internal/helperproto/... ./internal/guestproto/...
+          go test -race -count=1 -run '^(TestMakeDrivers|TestReleaseLibDir)$' ./internal/daemon/
+
+      # The other unit tests were written for Linux. This step shows their
+      # result on macOS, and does not fail the job. The time limit of the
+      # step stops a test that waits for a Linux feature before the time
+      # limit of the job stops the job.
+      - name: All unit tests (information only)
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          CGO_ENABLED: "1"
+        run: go test -count=1 ./...
 
   e2e:
     name: End-to-end tests (gVisor)

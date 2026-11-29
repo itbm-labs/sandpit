@@ -200,3 +200,91 @@ func TestKrunProbeResultOK(t *testing.T) {
 		}
 	}
 }
+
+// sampleVZ returns the configuration of a vz helper.
+func sampleVZ(dir string) *Config {
+	c := sampleKrun(dir)
+	c.Kind = KindVZ
+	c.VM.Libkrun, c.VM.Libkrunfw = "", ""
+	c.VM.Kernel = "/usr/local/lib/sandpit/Image"
+	return c
+}
+
+func TestVZRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	c := sampleVZ(dir)
+	p := filepath.Join(dir, ConfigFile)
+	if err := c.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, c) {
+		t.Fatalf("round trip:\n got %+v\nwant %+v", got.VM, c.VM)
+	}
+	vm, err := got.VMSpec(7, 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.Kernel != c.VM.Kernel || vm.Libkrun != "" || vm.Libkrunfw != "" || vm.InitPath != c.InitPath {
+		t.Errorf("vm %+v", vm)
+	}
+}
+
+func TestValidateVZ(t *testing.T) {
+	dir := t.TempDir()
+	tests := []struct {
+		name   string
+		change func(*Config)
+		want   string
+	}{
+		{"no vm", func(c *Config) { c.VM = nil }, "vz helper needs a vm section"},
+		{"no kernel", func(c *Config) { c.VM.Kernel = "" }, "vm.kernel"},
+		{"relative kernel", func(c *Config) { c.VM.Kernel = "Image" }, "vm.kernel"},
+		{"libkrun", func(c *Config) { c.VM.Libkrun = "/usr/lib/sandpit/libkrun.so.1" }, "libkrun helper"},
+		{"libkrunfw", func(c *Config) { c.VM.Libkrunfw = "/usr/lib/sandpit/libkrunfw.so.5" }, "libkrun helper"},
+		{"seccomp log", func(c *Config) { c.VM.SeccompLog = true }, "seccomp"},
+		{"runsc", func(c *Config) { c.Runsc.Platform = "systrap" }, "gVisor helper"},
+		{"mounts", func(c *Config) { c.Mounts = sample(dir).Mounts }, "vm.shares"},
+		{"small mtu", func(c *Config) { c.MTU = 1280 }, "MTU"},
+		{"long host name", func(c *Config) { c.Hostname = strings.Repeat("a", 64) }, "host name"},
+		{"no init", func(c *Config) { c.InitPath = "" }, "init_path"},
+		{"agent", func(c *Config) { c.AgentUID = -1 }, "agent"},
+		{"cpus", func(c *Config) { c.VM.CPUs = 0 }, "CPUs"},
+		{"long socket", func(c *Config) { c.RuntimeDir = "/" + strings.Repeat("r", 100) }, "too long"},
+	}
+	for _, tt := range tests {
+		c := sampleVZ(dir)
+		tt.change(c)
+		err := c.Validate()
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+	good := []func(*Config){
+		func(*Config) {},
+		// A builder VM has no host name, no network card and one disk.
+		func(c *Config) { c.Hostname, c.VM.MAC, c.VM.Shares, c.VM.Disks = "", "", nil, c.VM.Disks[1:] },
+		func(c *Config) { c.MTU = 9000 },
+	}
+	for i, change := range good {
+		c := sampleVZ(dir)
+		change(c)
+		if err := c.Validate(); err != nil {
+			t.Errorf("good config %d: %v", i, err)
+		}
+	}
+}
+
+func TestVZProbeResultOK(t *testing.T) {
+	if !(VZProbeResult{MacOS: "15.1"}).OK() {
+		t.Error("a good result is not OK")
+	}
+	for _, r := range []VZProbeResult{{VZ: "x"}, {Config: "x"}, {Seatbelt: "x"}} {
+		if r.OK() {
+			t.Errorf("%+v is OK", r)
+		}
+	}
+}

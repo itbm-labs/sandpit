@@ -1,3 +1,5 @@
+//go:build linux
+
 package agent
 
 // ringSize is the output that an exec keeps for a later attach.

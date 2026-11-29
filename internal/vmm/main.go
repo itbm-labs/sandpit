@@ -3,6 +3,8 @@ package vmm
 import (
 	"fmt"
 	"os"
+
+	"github.com/itbm/sandpit/internal/vmm/vz"
 )
 
 const usage = `usage: sandpit-vmm <command> [arguments]
@@ -12,6 +14,9 @@ The Sandpit daemon starts this program. Do not run it by hand.
 Commands:
   gvisor --config <vmm.json>          run the helper of one gVisor sandbox
   krun --config <vmm.json>            run the helper of one libkrun microVM
+  vz --config <vmm.json>              run the helper of one
+                                      Virtualization.framework microVM
+                                      (macOS)
   unpack --dst <dir> --plan <json> -- <layer>...
                                       unpack image layers with guest owners
   rm -- <dir>...                      remove sandbox folders
@@ -21,6 +26,10 @@ Commands:
   probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>
                                       check KVM, libkrun and the jail of the
                                       libkrun helper
+  vz --probe --dir <dir> --kernel <file>
+                                      check Virtualization.framework, the
+                                      entitlement, a test VM and the
+                                      Seatbelt profile (macOS)
   connect --path <socket>             connect to a Unix socket and send the
                                       connection on file descriptor 4
 `
@@ -35,6 +44,8 @@ func main(args []string) int {
 		return runGVisor(args[1:])
 	case "krun":
 		return runKrun(args[1:])
+	case "vz":
+		return vz.Main(args[1:])
 	case "unpack":
 		return runUnpack(args[1:])
 	case "rm":

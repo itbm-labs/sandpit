@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -540,6 +541,9 @@ func TestFileEventsEcho(t *testing.T) {
 }
 
 func TestFileEventsCap(t *testing.T) {
+	if goruntime.GOOS == "darwin" {
+		t.Skip("the FSEvents source of macOS watches all folders, and has no watch cap")
+	}
 	fe := newFSEnv(t)
 	fe.setSettings(func(s *config.Settings) { s.FileEvents.MaxWatches = 2 })
 	ws := workspaceDir(t, "cap")

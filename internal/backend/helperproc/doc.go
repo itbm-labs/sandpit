@@ -8,6 +8,6 @@
 // functions of this package do not follow a symbolic link. They open only
 // the file type that they expect, and they limit the bytes that they read.
 //
-// IsHelper and DialUnixNoFollow need Linux. ReadPIDFile, LogTail and
-// CleanLogTail work on all Unix systems.
+// IsHelper and DialUnixNoFollow need Linux or macOS. ReadPIDFile, LogTail
+// and CleanLogTail work on all Unix systems.
 package helperproc

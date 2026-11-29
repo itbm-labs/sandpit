@@ -51,16 +51,14 @@ var hostOS = goruntime.GOOS
 
 // NoBackendError returns the error for a host with no sandbox backend, by
 // the operating system name (runtime.GOOS). This version has no backend
-// for macOS and Windows: the Virtualization.framework backend (vz) is not
-// in this version yet, and the OpenVMM backend comes in phase 3 of the
-// roadmap. These systems get a not_implemented error. NoBackendError
-// returns nil for Linux, which has the gVisor and libkrun backends.
+// for Windows: the OpenVMM backend comes in phase 3 of the roadmap, so
+// Windows gets a not_implemented error. NoBackendError returns nil for
+// Linux, which has the gVisor and libkrun backends, and for macOS, which
+// has the vz backend (Virtualization.framework).
 func NoBackendError(goos string) *Error {
 	switch goos {
-	case "linux":
+	case "linux", "darwin":
 		return nil
-	case "darwin":
-		return errPhase("The Virtualization.framework backend", 2)
 	case "windows":
 		return errPhase("The OpenVMM backend", 3)
 	}

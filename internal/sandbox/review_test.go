@@ -583,7 +583,9 @@ func TestStopTimeoutZeroKills(t *testing.T) {
 	}
 }
 
-// A host with no backend gives the phase error of its system.
+// A host with no backend gives the phase error of its system. macOS has
+// the vz backend, so a daemon there with no driver tells which backend
+// works on macOS.
 func TestNoBackendOnOtherSystems(t *testing.T) {
 	te := newTestEnv(t)
 	te.m.Close()
@@ -595,7 +597,7 @@ func TestNoBackendOnOtherSystems(t *testing.T) {
 	for _, tc := range []struct {
 		goos, code, msg string
 	}{
-		{"darwin", CodeNotImplemented, "The Virtualization.framework backend comes in phase 2 of the Sandpit roadmap."},
+		{"darwin", CodeUnavailable, "the gvisor backend needs Linux"},
 		{"windows", CodeNotImplemented, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
 		{"linux", CodeInvalid, `unknown backend "gvisor"`},
 	} {
@@ -606,12 +608,12 @@ func TestNoBackendOnOtherSystems(t *testing.T) {
 		}
 	}
 	// A pull with the unpacker of such a host gives the same error.
-	err := pullError("x", fmt.Errorf("pull x: unpack: %w", NoBackendError("darwin")))
-	if err.Code != CodeNotImplemented || !strings.HasSuffix(err.Message, "comes in phase 2 of the Sandpit roadmap.") {
+	err := pullError("x", fmt.Errorf("pull x: unpack: %w", NoBackendError("windows")))
+	if err.Code != CodeNotImplemented || !strings.HasSuffix(err.Message, "comes in phase 3 of the Sandpit roadmap.") {
 		t.Fatalf("pull error %+v", err)
 	}
-	if NoBackendError("linux") != nil {
-		t.Fatal("linux has a backend")
+	if NoBackendError("linux") != nil || NoBackendError("darwin") != nil {
+		t.Fatal("linux or darwin has no backend")
 	}
 	if e := NoBackendError("plan9"); e == nil || e.Code != CodeUnavailable {
 		t.Fatalf("plan9: %+v", e)

@@ -1,3 +1,5 @@
+//go:build linux || darwin
+
 package microvm
 
 import (
@@ -25,10 +27,10 @@ import (
 // BuildDisk makes the base disk of a template in a small VM with the guest
 // kernel of the sandboxes. The VM has 1 vCPU, 512 MiB of memory, no network
 // card and one disk: the target file of the template store. The TSI
-// network of libkrun is off, as in each VM. The guest agent makes the
-// file system on the disk, receives the layer blobs over vsock
-// (guestproto.OpDiskBuild) and unpacks them. The host thus never parses the
-// tar streams of an image.
+// network of libkrun is off, as in each VM. On macOS, the builder VM is a
+// vz helper too. The guest agent makes the file system on the disk,
+// receives the layer blobs over vsock (guestproto.OpDiskBuild) and unpacks
+// them. The host thus never parses the tar streams of an image.
 //
 // The work folder of a builder VM is <runtime>/build/<id>. It holds the
 // runtime folder of the helper (run) and the boot share (boot). BuildDisk

@@ -6,6 +6,8 @@
 //     driver (package backend/gvisor) writes the file.
 //   - KindLibkrun: "sandpit-vmm krun", the helper of one libkrun microVM
 //     on Linux. The file has a VM section (see VM).
+//   - KindVZ: "sandpit-vmm vz", the helper of one Virtualization.framework
+//     microVM on macOS. The file has a VM section with the guest kernel.
 //
 // The file names in the runtime folder of a sandbox are also here, so that
 // the driver and the helper use the same names.
@@ -35,6 +37,13 @@ const (
 	EnvSync  = "SANDPIT_VMM_SYNC"
 	EnvStage = "SANDPIT_VMM_STAGE"
 )
+
+// EnvExitWithParent=1 tells a vz helper to stop its VM and end when the
+// daemon ends. The macOS driver sets it for a builder VM: macOS has no
+// parent death signal. It is in the environment and not on the command
+// line, so that the command line of each helper stays "sandpit-vmm vz
+// --config <vmm.json>".
+const EnvExitWithParent = "SANDPIT_VMM_EXIT_WITH_PARENT"
 
 // Names in the runtime folder of a sandbox (<runtime>/sb/<id>).
 const (
@@ -137,11 +146,11 @@ type Config struct {
 	AgentGID int `json:"agent_gid"`
 	// MTU is the MTU of the guest link. 0 means netconf.MTU.
 	MTU int `json:"mtu,omitempty"`
-	// Kind is the kind of helper: KindGVisor or KindLibkrun. Empty means
-	// KindGVisor, so that a vmm.json of phase 1 stays valid.
+	// Kind is the kind of helper: KindGVisor, KindLibkrun or KindVZ.
+	// Empty means KindGVisor, so that a vmm.json of phase 1 stays valid.
 	Kind string `json:"kind,omitempty"`
-	// VM is the microVM of a KindLibkrun helper. A gVisor helper has no
-	// VM section.
+	// VM is the microVM of a KindLibkrun or KindVZ helper. A gVisor
+	// helper has no VM section.
 	VM *VM `json:"vm,omitempty"`
 }
 
@@ -187,8 +196,10 @@ func (c *Config) Validate() error {
 		return c.validateGVisor()
 	case KindLibkrun:
 		return c.validateLibkrun()
+	case KindVZ:
+		return c.validateVZ()
 	default:
-		return fmt.Errorf("unknown helper kind %q; use %q or %q", c.Kind, KindGVisor, KindLibkrun)
+		return fmt.Errorf("unknown helper kind %q; use %q, %q or %q", c.Kind, KindGVisor, KindLibkrun, KindVZ)
 	}
 }
 

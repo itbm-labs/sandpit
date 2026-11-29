@@ -1,5 +1,8 @@
+//go:build linux
+
 // Package agent is sandpit-init, the guest agent. It is PID 1 in the guest,
-// a static Go binary.
+// a static Go binary. The guest is always Linux, so the package builds only
+// for Linux.
 //
 // # Boot
 //

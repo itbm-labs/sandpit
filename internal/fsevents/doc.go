@@ -13,9 +13,10 @@
 // A Source gives the events of the host. Make one Source for the daemon,
 // and share it between all sandboxes. On Linux, New makes one inotify
 // instance, because the host limit fs.inotify.max_user_instances is 128
-// by default. On other systems, New returns ErrUnsupported. The FSEvents
-// source for macOS comes with the vz backend, and uses the same Source
-// interface.
+// by default. On macOS, the Source makes one FSEvents stream for each
+// Watch (see "macOS" below). The macOS Source needs cgo: a build with
+// CGO_ENABLED=0 gets ErrUnsupported. On other systems, New returns
+// ErrUnsupported.
 //
 // Source.Watch starts a Watch for one sandbox. Options.Roots gives the
 // host folders, usually the sources of the mounts. The index of a root is
@@ -43,6 +44,7 @@
 //     does not look up a name again.
 //
 // Thus the names of host files outside the root never go to the guest.
+// For the rules on macOS, see "macOS" below.
 //
 // # Folders that are not watched
 //
@@ -119,4 +121,38 @@
 // (ENOSPC), the folder gets no watch. Watch.Limited then tells true, and
 // Options.OnLimit is called one time. The daemon then adds "file-events"
 // to the limited features of the sandbox. Limited stays true until Close.
+// On macOS, the cap does not apply.
+//
+// # macOS
+//
+// The FSEvents stream of a Watch watches each root and all folders under
+// it, so the Source keeps no watch for each folder. Watches gives the
+// number of roots, and Limited stays false. The stream gives the absolute
+// path and the flags of each changed item:
+//
+//   - The Source uses an event only when its path is in the folder of a
+//     root. The prefixes of a root are the path of the open root from the
+//     kernel (F_GETPATH), its path with no links, and its path in Options.
+//     A prefix must name the same folder as the open root.
+//   - The rules of the Linux Source for excluded folders, ".git/objects",
+//     names that are not valid UTF-8 and long paths also apply.
+//   - The system merges the flags of a path, so the flags can also tell
+//     older changes. Thus the Source looks at the path through the
+//     os.Root of the root. A path that is gone gives FSRemove. For a path
+//     that is there, the flags give the kind: created, removed or cloned
+//     gives FSCreate, renamed gives FSRename, modified gives FSWrite, and
+//     a change of the metadata gives FSAttrib.
+//   - For a folder that comes later or moves into the root, the Source
+//     gives an FSCreate event for each entry in it and in its subfolders.
+//     It does not go into a link. It stops after MaxPending entries.
+//   - An event that tells lost events (MustScanSubDirs, UserDropped,
+//     KernelDropped), a changed root (RootChanged), or a mount or unmount
+//     in a root gives FSOverflow.
+//
+// The echo of a replay can also have the older flags of the path. Thus
+// an event with a change of the metadata on a path in EchoWindow after
+// Replayed is an echo when the modification time of the path is not after
+// the time of Replayed. The Source then drops the event. On a file system
+// with a resolution of one second (HFS+), a write in the same second as
+// the replay can look like an echo.
 package fsevents
