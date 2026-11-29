@@ -48,7 +48,8 @@ the microVM backends:
 - The memory use of a running sandbox in `GET /v1/sandboxes/{id}` (see
   [OCI spec](#oci-spec) for gVisor, and
   [The libkrun helper and its jail](#the-libkrun-helper-and-its-jail)),
-  and the benchmarks of [benchmark.md](benchmark.md).
+  and the benchmarks of [benchmark.md](benchmark.md). The vz backend
+  does not report the memory use.
 
 Only CI can boot a microVM, because a boot needs a hypervisor:
 
