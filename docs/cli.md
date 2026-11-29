@@ -167,9 +167,9 @@ sandbox of the folder. More PATHs are mounted at the same path.
 
 The backend of a new sandbox comes from --backend, else from the backend
 setting. microvm is the microVM backend of the host: libkrun on Linux and
-vz on macOS. auto selects the microVM backend when it works on the host,
-else gvisor. A sandbox keeps its backend. Run sandpit doctor to see which
-backends work.
+vz on macOS. auto selects the microVM backend when it works on the host.
+Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
+doctor to see which backends work.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.
@@ -1265,9 +1265,10 @@ The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
 the "backend libkrun" line shows the result. A backend that is not the
 default backend and does not work gives an info line, not a failure.
-The backend auto selects libkrun when it works, else gVisor. Doctor
-fails when the daemon does not have the default backend, for example
-the backend setting vz on Linux.
+On Linux, the backend auto selects libkrun when it works, else gVisor.
+On macOS, the daemon has only the vz backend. Doctor fails when the
+daemon does not have the default backend, for example the backend
+setting vz on Linux.
 
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and

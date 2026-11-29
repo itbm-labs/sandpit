@@ -22,8 +22,8 @@
 // stack on one end of a SOCK_DGRAM socket pair, and gives the other end to
 // the network card of the VM. Then it applies its jail (Landlock,
 // capabilities and seccomp, see jail_krun_linux.go) and gives the main
-// thread to libkrun. The daemon does not start this mode yet, because the
-// microVM driver is not in the daemon.
+// thread to libkrun. The microVM driver starts this mode for each sandbox of
+// the backend libkrun and for each builder VM of a base disk.
 //
 // The other commands are unpack, rm, du, probe (also probe --krun) and
 // connect. Run "sandpit-vmm help" for their arguments.

@@ -13,7 +13,9 @@
 //   - DeviceDiskLimit: the size of the disk device is the disk limit. The
 //     guest gets ENOSPC at the limit, and the sandbox continues to run.
 //
-// The libkrun driver (package backend/microvm) implements both.
+// The microVM driver (package backend/microvm, the backends libkrun and vz)
+// implements both. It also implements templates.DiskBuilder: it makes the
+// base disks of the templates.
 package backend
 
 import (

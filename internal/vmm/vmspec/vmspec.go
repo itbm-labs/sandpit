@@ -1,6 +1,7 @@
 // Package vmspec is the description of one microVM. The daemon fills a VM
 // and gives it to the VMM helper in its configuration file (vmm.json of
-// "sandpit-vmm krun --config"). The helper gives the VM to the VMM binding.
+// "sandpit-vmm krun --config" or "sandpit-vmm vz --config"). The helper
+// gives the VM to the VMM binding.
 //
 // One description serves both VMMs: libkrun on Linux (package vmm/krun) and
 // Virtualization.framework on macOS (package vmm/vz). Only these binding

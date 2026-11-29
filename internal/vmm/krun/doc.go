@@ -1,7 +1,7 @@
 // Package krun is the libkrun binding of sandpit-vmm on Linux. It turns a
 // VM description (package vmm/vmspec) into libkrun calls and starts the VM.
-// Only this package (and later package vmm/vz on macOS) calls a VMM. A move
-// to the libkrun 2.0 API thus changes this package only.
+// Only this package, and package vmm/vz on macOS, call a VMM. A move to the
+// libkrun 2.0 API thus changes this package only.
 //
 // # Loading
 //

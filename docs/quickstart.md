@@ -19,6 +19,11 @@ Claude Code. The steps for the other agents are almost the same.
    $ sandpit doctor
    ```
 
+   The `backend` lines show the backends that work on the host. With the
+   default setting `backend: auto`, each new sandbox is a microVM when the
+   line `backend libkrun` shows `available`. Else, new sandboxes use
+   gVisor. See [Backend](concepts.md#backend).
+
 ## Put your API key in the keychain
 
 1. Run this command:

@@ -198,9 +198,8 @@ so it never blocks a merge.
 - The `guest` job builds the guest artefacts (`guest.yml`), or gets them
   from the cache.
 - The `libkrun` job installs the guest artefacts in `/usr/lib/sandpit`, and
-  runs the benchmarks as root on `ubuntu-26.04` with `/dev/kvm`. The daemon
-  gets the libkrun backend in a later change. Until then this job fails, and
-  its failure does not fail the run.
+  runs the benchmarks as root on `ubuntu-26.04` with `/dev/kvm`. The
+  backend is new, so a failure of this job does not fail the run.
 
 Each job uploads the `bench` folder as an artefact: `bench-gvisor` and
 `bench-libkrun`. The job summary also shows the result. The hardware of a
@@ -333,5 +332,21 @@ Notes on the numbers:
 
 ### libkrun and macOS
 
-There are no results yet. The libkrun numbers come from `bench.yml` after
-the daemon gets the libkrun backend. The macOS numbers need a Mac runner.
+There are no results yet. The development container has no `/dev/kvm`, so
+the libkrun numbers come from the `libkrun` job of `bench.yml`.
+
+The vz numbers need a Mac with Apple silicon, and `bench.yml` has no job
+for macOS. `make bench` runs `make build`, which works only on Linux. On a
+Mac, build the programs as in
+[Build the vz backend from source](../install.md#build-the-vz-backend-from-source),
+and give their folder in `SANDPIT_E2E_BIN`. Then run the benchmarks by
+hand, with the time limit of `make bench`. `TMPDIR=/tmp` keeps the paths of
+the test sockets short: a Unix socket path has at most 104 bytes on macOS.
+
+```console
+$ TMPDIR=/tmp SANDPIT_E2E_BIN=$PWD/out SANDPIT_E2E_BACKEND=vz go test -tags 'e2e bench' -run '^$' -bench . -count 10 -timeout 3h ./test/e2e
+```
+
+The vz backend reports no `memory_usage_bytes`, so `BenchmarkMemory` gives
+no `host-MiB` on vz. Its log then says that the daemon does not report the
+value.

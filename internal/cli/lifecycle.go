@@ -530,9 +530,9 @@ sandbox of the folder. More PATHs are mounted at the same path.
 
 The backend of a new sandbox comes from --backend, else from the backend
 setting. microvm is the microVM backend of the host: libkrun on Linux and
-vz on macOS. auto selects the microVM backend when it works on the host,
-else gvisor. A sandbox keeps its backend. Run sandpit doctor to see which
-backends work.
+vz on macOS. auto selects the microVM backend when it works on the host.
+Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
+doctor to see which backends work.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,

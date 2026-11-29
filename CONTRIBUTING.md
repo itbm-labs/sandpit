@@ -13,8 +13,9 @@ Follow [SECURITY.md](SECURITY.md).
 
 ## Requirements
 
-- Linux on x86-64 or Arm64. The macOS backend (vz) is not in the code
-  yet. It will need a Mac to build and to test it.
+- Linux on x86-64 or Arm64. To build and test the macOS backend (vz), use
+  a Mac with Apple silicon, macOS 13 or later and the Xcode Command Line
+  Tools. See [Build on macOS](#build-on-macos).
 - Go. The `go` and `toolchain` lines of `go.mod` give the version. With
   `GOTOOLCHAIN=auto` (the default), Go downloads the correct toolchain.
 - GNU make and Git.
@@ -66,6 +67,41 @@ at run time. `make check-glibc` shows the glibc version that
 `GLIBC_MAX`. The default is 2.34, the glibc of RHEL 9. The release builds
 `sandpit-vmm` in an Ubuntu 22.04 container, so that it runs on glibc 2.34
 and later.
+
+### Build on macOS
+
+`make build` works only on Linux: `sandpit-init` builds only for Linux,
+and `make check-static` reads ELF headers. On a Mac, build the programs
+with `go build`, as in
+[Build the vz backend from source](docs/install.md#build-the-vz-backend-from-source):
+
+- `sandpit` with `CGO_ENABLED=0`.
+- `sandpitd` and `sandpit-vmm` with `CGO_ENABLED=1`. `sandpit-vmm` needs
+  cgo for Virtualization.framework, and `sandpitd` needs it for the
+  FSEvents source of the file event replay.
+- `sandpit-init` with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64`, because it
+  runs in the Linux guest.
+
+Then sign `sandpit-vmm` with the entitlement
+`com.apple.security.virtualization` in `packaging/macos/vz.entitlements`.
+An ad hoc signature is enough. Without the entitlement,
+Virtualization.framework refuses each VM.
+
+`make e2e` and `make bench` also run `make build`. To run the end-to-end
+tests on a Mac, give the folder of the programs in `SANDPIT_E2E_BIN`, and
+run `go test` yourself:
+
+```console
+$ TMPDIR=/tmp SANDPIT_E2E_BIN=$PWD/out SANDPIT_E2E_BACKEND=vz go test -tags e2e -count=1 -timeout 140m ./test/e2e/...
+```
+
+`TMPDIR=/tmp` keeps the paths of the test sockets short: a Unix socket
+path has at most 104 bytes on macOS. The helper of a sandbox keeps running
+when its daemon stops, so stop the programs of a failed run yourself.
+
+To check the macOS code on Linux, run `GOOS=darwin CGO_ENABLED=0 go vet
+./...`. The cgo files of the vz helper and of the FSEvents source need a
+Mac.
 
 ### Other make targets
 
@@ -240,7 +276,9 @@ binaries. See [docs/troubleshooting.md](docs/troubleshooting.md).
 ### Test the phase 2 features
 
 This table tells which tests cover each feature of phase 2. The unit tests
-run with `make test`. The end-to-end tests use the gVisor backend.
+run with `make test`. The end-to-end tests use the backend of
+`SANDPIT_E2E_BACKEND`, by default gVisor. CI runs the whole end-to-end
+suite on gVisor and on libkrun.
 
 | Feature | Unit tests (packages) | End-to-end tests |
 | --- | --- | --- |
@@ -251,7 +289,9 @@ run with `make test`. The end-to-end tests use the gVisor backend.
 | SSH agent forwarding | `internal/sshagent`, `internal/approvals`, `internal/guest/agent`, `internal/sandbox`, `internal/cli` | `TestSSHAgent` |
 | File event replay | `internal/fsevents`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox` | `TestFileEvents`, `TestFileEventsSettings` |
 | Clone mode | `internal/workspace`, `internal/cli`, `internal/sandbox` | `TestClone` (needs Git on the host; template `SANDPIT_E2E_GIT_TEMPLATE`) |
-| MicroVM parts | `internal/vmm`, `internal/vmm/krun`, `internal/vmm/vmspec`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/templates`, `internal/guest/agent`, `internal/gateway/netstack` | None yet. See [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun). |
+| libkrun backend | `internal/vmm`, `internal/vmm/krun`, `internal/vmm/vmspec`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/templates`, `internal/guest/agent`, `internal/gateway/netstack`, `internal/sandbox`, `internal/daemon`, `internal/server`, `internal/cli` | The whole suite with `SANDPIT_E2E_BACKEND=libkrun`, and `TestMicroVMOwnKernel`, `TestMicroVMDiskLimit`, `TestMicroVMBaseDiskShared`, `TestMicroVMNoTSI`, `TestMicroVMHelperJail`, `TestMicroVMDaemonRestart` and `TestMicroVMFreePageReporting`. They need `/dev/kvm`. See also [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun). |
+| vz backend (macOS) | `internal/vmm/vz`, `internal/backend/microvm`, `internal/backend/helperproc`, `internal/peercred`, `internal/fsevents`, `internal/daemon`. The tests of the portable code also run on Linux, with a fake VMM. | The whole suite with `SANDPIT_E2E_BACKEND=vz`, only on a Mac with Apple silicon (`e2e-vz.yml`). |
+| Memory use | `internal/vmm`, `internal/sandbox`, `internal/server` | `TestStats` |
 
 Run each end-to-end test of a feature as root and as a normal user. A
 root daemon and a rootless daemon start the helper of a sandbox in
@@ -287,6 +327,14 @@ Some tests need more than a gVisor host:
   above).
 - The microVM tests that boot a VM need `/dev/kvm`. See
   [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun).
+  Without `/dev/kvm`, the end-to-end tests of the libkrun backend skip, or
+  fail with `SANDPIT_E2E_REQUIRE=1`. Only CI boots a libkrun VM: the jobs
+  `kvm-smoke` and `e2e-libkrun`. Both run on x86-64 only, so no job boots
+  a libkrun VM on Arm64.
+- The vz backend boots only on a Mac with Apple silicon. The macOS runners
+  of GitHub have no nested virtualisation, so the `macos` job only builds,
+  signs and probes the helper and runs the unit tests. `e2e-vz.yml` runs
+  the end-to-end tests on a self-hosted runner.
 
 Each parser of guest data has a fuzz target. To fuzz the targets of some
 packages for a longer time, give the package folders to
@@ -301,11 +349,11 @@ These are the fuzz targets of phase 2:
 | Package | Fuzz targets |
 | --- | --- |
 | `internal/approvals` | `FuzzSignatureText` |
-| `internal/backend/helperproc` | `FuzzCleanLogTail`, `FuzzParsePID` |
-| `internal/backend/microvm` | `FuzzCleanLogTail`, `FuzzParseProbe` |
+| `internal/backend/helperproc` | `FuzzCleanLogTail`, `FuzzParsePID`, `FuzzParseProcArgs` |
+| `internal/backend/microvm` | `FuzzCleanLogTail`, `FuzzParseProbe`, `FuzzParseVZProbe` |
 | `internal/cli` | `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzParsePortSpec`, `FuzzStoreManifest` |
 | `internal/credentials` | `FuzzParseAWSSecret`, `FuzzPrepareAWS`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzSigV4Canonical` |
-| `internal/fsevents` | `FuzzParseEvents` |
+| `internal/fsevents` | `FuzzParseEvents`, `FuzzStreamEvent` |
 | `internal/gateway/netstack` | `FuzzDgramFrame` |
 | `internal/guest/agent` | `FuzzDiskBuildFrames`, `FuzzSSHPeerInfo` |
 | `internal/guestproto` | `FuzzBootConfig`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames` |
@@ -387,9 +435,14 @@ commit SHAs.
 | `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The job installs the OpenSSH client. |
 | `ci.yml` | Fuzz (short) | `make fuzz FUZZTIME=20s`. |
 | `ci.yml` | Build | `make build` for amd64 and arm64 (with the cross compiler). It checks the architecture of each binary and the `git-remote-sandpit` link. |
+| `ci.yml` | macOS (vz backend) | On an Apple-silicon macOS runner: `go vet` with and without cgo, the build of the macOS programs, an ad hoc signature of `sandpit-vmm` with a check of the entitlement, the probe of the helper, and the unit tests of the macOS code with the race detector. The other unit tests also run, but their result does not fail the job. The job cannot boot a VM. |
 | `ci.yml` | End-to-end tests (gVisor) | `make e2e` as a normal user (rootless), with `SANDPIT_E2E_REQUIRE=1` and `SANDPIT_TEST_REQUIRE_IPV6=1`. |
+| `ci.yml` | Guest artefacts | Calls `guest.yml`, so that a change of `packaging/guest` is tested in the same run. |
+| `ci.yml` | End-to-end tests (libkrun) | The whole end-to-end suite with `SANDPIT_E2E_BACKEND=libkrun` on `ubuntu-26.04` with `/dev/kvm`, with the amd64 guest artefacts in `/usr/lib/sandpit`. It also installs `runsc`, `uidmap` and subordinate IDs, because `sandpit doctor` checks them. The test timeout is 100 minutes. |
 | `guest.yml` | Build | Builds the guest artefacts for amd64 and arm64 with the scripts in `packaging/guest`, or gets them from the cache. The cache key is a hash of the inputs. |
 | `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). It shows the seccomp and Landlock records of the jail. |
+| `e2e-vz.yml` | End-to-end tests (vz) | A maintainer starts it by hand (`workflow_dispatch`). It runs the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on a self-hosted runner with the labels `self-hosted`, `macOS` and `ARM64`. At the end, it stops each program of the run that still runs, because the helper of a sandbox keeps running when the daemon stops. It never runs for a pull request. |
+| `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](#benchmarks). |
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
 | `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. |
 | `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image. It pushes no image. |
@@ -398,7 +451,8 @@ commit SHAs.
 
 `guest.yml` also runs when `internal/vmm`, `internal/guestproto` or
 `internal/guest/agent` changes, for the KVM smoke test. `templates.yml`
-runs when `templates/` changes. No job boots a sandbox in a microVM yet.
+runs when `templates/` changes. All end-to-end jobs set
+`SANDPIT_TEST_REQUIRE_IPV6=1`.
 
 ## Code rules
 
@@ -519,8 +573,15 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
 2. macOS tarball: this job is off. The repository variable
-   `SANDPIT_RELEASE_DARWIN=true` turns it on. Keep it off until the
-   end-to-end tests of the vz backend pass. The job signs with a Developer
+   `SANDPIT_RELEASE_DARWIN=true` turns it on. The project publishes no
+   macOS files until `e2e-vz.yml` has passed once on a Mac with Apple
+   silicon. Keep the job off until then. Before the first release with
+   macOS files, add `github.com/Code-Hex/vz/v3` and
+   `github.com/Code-Hex/go-infinity-channel` (both MIT) to `NOTICE`: the
+   darwin build of `sandpit-vmm` links them. Also change the job to build
+   `sandpitd` with `CGO_ENABLED=1`. The job builds it with `CGO_ENABLED=0`
+   now, and such a `sandpitd` gives no file event replay on macOS (see
+   [Build on macOS](#build-on-macos)). The job signs with a Developer
    ID only when the secrets `APPLE_DEVELOPER_ID_P12`,
    `APPLE_DEVELOPER_ID_PASSWORD` and `APPLE_DEVELOPER_ID_NAME` exist. It
    notarises only when `APPLE_NOTARY_KEY`, `APPLE_NOTARY_KEY_ID` and

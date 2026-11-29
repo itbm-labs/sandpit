@@ -130,9 +130,13 @@ workspace and agent exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or
   `shell`.
-- `backend` is `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. The
-  microVM backends come later in phase 2. Until then, `auto` selects
-  gVisor, and the other microVM values give `501 not_implemented`.
+- `backend` is `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. With no
+  `backend`, the daemon uses the `backend` setting. `auto` selects the
+  first backend that works on the host: `libkrun`, then `vz`, then
+  `gvisor`. `microvm` is `libkrun` on Linux and `vz` on macOS. `krun` is
+  another name for `libkrun`. A backend that does not work on the host, or
+  a backend of another operating system, gives `503 unavailable` with the
+  reason. `openvmm` gives `501 not_implemented`.
 - `mode: "clone"` needs a `workspace` that is the top folder of a Git
   repository, and no `shadows` and no `worktree`. Otherwise the request
   gives `400 invalid_argument`. When the host repository has a remote
@@ -176,6 +180,7 @@ A sandbox object has these fields, and others:
 | Field | Value |
 | --- | --- |
 | `state` | `creating`, `stopped`, `starting`, `running`, `stopping`, `removing` or `error`. |
+| `backend` | The backend of the sandbox, for example `libkrun` or `gvisor`. It does not change after the create. |
 | `limited` | The features that work only partly: for example `docker`, `docker-network`, `file-events`, `resource-limits`, `helper-jail` and `file-ownership`. |
 | `ports` | The [published ports](#published-ports), with their live state. The field is not there when the sandbox has no published ports. |
 | `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). |
@@ -183,8 +188,11 @@ A sandbox object has these fields, and others:
 | `services` | The credential services with a placeholder in the sandbox. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. Only `GET /v1/sandboxes/{id}` sets it, not the list. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 
-The helper of the sandbox measures `memory_usage_bytes`. On gVisor, it
-uses one of these sources:
+The helper of the sandbox measures `memory_usage_bytes`. On libkrun, the
+value is the resident memory (RSS) of the helper process, which holds the
+memory of the guest. The vz backend gives no value, because the memory of
+the guest is in a process of Virtualization.framework. On gVisor, the
+helper uses one of these sources:
 
 - The memory counter of the cgroup of the sandbox, when the sandbox has its
   own cgroup. This is the case when the daemon runs as root, or rootless
@@ -436,6 +444,21 @@ An approval has a `kind`:
 | Daemon and host information | `GET /v1/system/info` |
 | Health | `GET /v1/system/health` |
 | Disk use | `GET /v1/system/df` |
+
+`GET /v1/templates` gives `size_bytes`, the disk space of the unpacked
+files of the gVisor backend, and `base_disk_bytes`, the disk space of the
+base disk of the microVM backends. A template with no base disk has no
+`base_disk_bytes`. A template with only a base disk has `size_bytes` 0.
+
+`GET /v1/system/info` gives `backends` and `default_backend`:
+
+- `backends` has one object for each backend of the daemon: `name`, `kind`
+  (`microvm` or `gvisor`), `available`, `reason` (why the backend does not
+  work), `limited` and `details`. The Linux daemon always lists `gvisor`
+  and `libkrun`, also on a host with no `/dev/kvm`. The macOS daemon lists
+  `vz`.
+- `default_backend` is the backend that a create with no `backend` gets
+  now. With the setting `auto`, it is the backend that `auto` selects.
 
 `GET /v1/system/info` also has `ssh_agent`: the SSH agent of the host that
 the daemon forwards to sandboxes. It has `available`, `socket`, `source`,

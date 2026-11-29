@@ -111,6 +111,10 @@ a stop, a restart or an update of the daemon does not stop the sandboxes.
 The next daemon finds them again. To stop a sandbox, use
 `sandpit stop NAME`.
 
+A builder VM, which makes the base disk of a template for the microVM
+backends, stops with the daemon. The next start of a sandbox of the
+template makes the base disk again.
+
 ## runsc is not found
 
 The daemon looks for `runsc` in `runsc.path` of `settings.yaml`. If that
@@ -206,15 +210,67 @@ The error is often "operation not permitted" when the sandbox starts.
 
 2. Read the helper log in `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log`.
 3. Read the daemon log.
-4. If the disk of the sandbox is above its limit, the sandbox cannot start.
-   `sandpit inspect` shows the error, and the daemon also stops a running
-   sandbox when its disk goes above the limit. Remove the sandbox with
-   `sandpit rm`, and make a new sandbox with a larger `--disk`. To keep a
-   sandbox below its limit, remove files in it while it runs. `sandpit df`
-   shows the disk use.
+4. On the gVisor backend, if the disk of the sandbox is above its limit,
+   the sandbox cannot start. `sandpit inspect` shows the error, and the
+   daemon also stops a running sandbox when its disk goes above the limit.
+   Remove the sandbox with `sandpit rm`, and make a new sandbox with a
+   larger `--disk`. To keep a sandbox below its limit, remove files in it
+   while it runs. `sandpit df` shows the disk use.
+5. On the microVM backends, the first start of a template can build its
+   base disk. The progress shows "building the base disk". See
+   [The libkrun backend does not work](#the-libkrun-backend-does-not-work).
 
 The daemon waits 60 seconds for the helper and the guest agent. A slow host
 or a large first pull can need more time. Start the sandbox again.
+
+## The libkrun backend does not work
+
+With the backend `auto`, the daemon uses gVisor when the libkrun backend
+does not work. `sandpit inspect NAME` shows the backend of a sandbox.
+
+1. Run `sandpit doctor`, and read the lines `/dev/kvm` and
+   `backend libkrun`. The line `backend libkrun` gives the reason.
+2. If the host has no `/dev/kvm`, turn on hardware virtualisation in the
+   firmware. In a virtual machine, turn on nested virtualisation.
+3. If your user cannot open `/dev/kvm`, add your user to the `kvm` group.
+   Then log out and log in again:
+
+   ```console
+   $ sudo usermod -aG kvm "$(id -un)"
+   ```
+
+4. If a file of the libkrun backend is missing, install it. See
+   [The files of the libkrun backend](install.md#the-files-of-the-libkrun-backend).
+5. On Ubuntu 23.10 and later, install the AppArmor profile. See
+   [User namespaces are blocked](#user-namespaces-are-blocked).
+6. Restart the daemon:
+
+   ```console
+   $ systemctl --user restart sandpitd
+   ```
+
+The daemon keeps the result of the check of a backend for 15 seconds when
+the backend does not work, and for 10 minutes when it works.
+
+A sandbox keeps the backend of its create. A sandbox that the daemon made
+on gVisor stays on gVisor. To use libkrun for the same workspace and agent,
+remove the sandbox with `sandpit rm NAME`, then make a new one. The remove
+also removes the disk of the sandbox.
+
+### The disk of a microVM is full
+
+Programs in the sandbox get the error "No space left on device", and the
+sandbox continues to run. The disk of a microVM sandbox has the size of the
+disk limit of its create.
+
+1. Remove files in the sandbox, for example Docker images:
+
+   ```console
+   $ sandpit exec NAME -- docker system prune
+   ```
+
+2. To get a larger disk, remove the sandbox with `sandpit rm NAME`, and
+   make a new sandbox with a larger `--disk`.
 
 ## A rootless sandbox has no resource limits
 
@@ -463,14 +519,20 @@ record never contains the value.
 
 ## Files in the workspace belong to another user
 
-Files that root makes in the sandbox belong to a subordinate ID of your
-user on the host.
+On the gVisor backend, files that root makes in the sandbox belong to a
+subordinate ID of your user on the host.
 
 - In the sandbox, change the owner: `sudo chown -R agent: PATH`.
 - On the host, change the owner: `sudo chown -R "$(id -un):" PATH`.
 
 Use the `agent` user in the sandbox for work in the workspace. Use `sudo`
 only to install packages.
+
+On the libkrun backend with a rootless daemon, the files that root and
+`agent` make in the workspace belong to your user on the host. A write by
+another guest user, or by a process with another group ID, gives the error
+"Operation not permitted". See
+[File ownership](workspaces.md#file-ownership).
 
 A daemon that runs as root gives the sandbox no user namespace. The files
 that root makes in the sandbox then belong to root on the host, and can be
@@ -481,10 +543,10 @@ workspace with `find PATH -perm /6000`. Run the daemon as your user; see
 
 ## I cannot remove the Sandpit data folder
 
-Files that the guest made as root belong to your subordinate IDs, so your
-user cannot remove them. Use `sandpit rm NAME` and `sandpit template rm
-REF`. They remove the files with the correct IDs. If a folder stays, remove
-it with `sudo rm -rf`.
+On the gVisor backend, files that the guest made as root belong to your
+subordinate IDs, so your user cannot remove them. Use `sandpit rm NAME` and
+`sandpit template rm REF`. They remove the files with the correct IDs. If a
+folder stays, remove it with `sudo rm -rf`.
 
 ## Docker in the sandbox fails
 
@@ -496,8 +558,8 @@ list of limited features.
   output of the Docker command.
 - Build images on the host, then pull them into the sandbox from a
   registry.
-- The microVM backends, which come later in phase 2, run the full Docker
-  Engine.
+- Use the libkrun backend when the host has KVM. A microVM runs the full
+  Docker Engine. See [Backend](concepts.md#backend).
 
 ### Containers on a bridge network cannot connect out
 
@@ -564,8 +626,8 @@ limits do not apply:
 - `sandpit create` and `sandpit run` show a warning, and `sandpit inspect`
   shows `resource-limits` in the list of limited features.
 
-The microVM backends, which come later in phase 2, apply the limits in the
-VM.
+The microVM backends apply the CPU and memory limits in the virtual
+machine, and need no cgroups.
 
 ## The kernel has no Landlock
 
@@ -581,9 +643,9 @@ $ cat /sys/kernel/security/lsm
   file access of your user. `sandpit doctor` shows `helper-jail` in the
   list of features that work only partly, and `sandpit inspect` shows it
   in `Limited`.
-- As root, the gVisor backend is not available, and `sandpit doctor` shows
-  "the kernel has no Landlock". Run the daemon as your user, or turn on
-  Landlock.
+- As root, the gVisor and libkrun backends are not available, and
+  `sandpit doctor` shows "the kernel has no Landlock". Run the daemon as
+  your user, or turn on Landlock.
 
 To turn on Landlock, add `landlock` to the `lsm=` boot option of the kernel,
 for example `lsm=landlock,lockdown,yama,apparmor,bpf`. Keep the other
@@ -653,6 +715,9 @@ The daemon replays host file events in sandboxes in direct mode. See
 - Check that `file_events.enabled` is not `false` in `settings.yaml`. A
   change applies at the next start of a sandbox.
 - The replay works only in direct mode.
+- On macOS, `sandpitd` must be a cgo build. A `sandpitd` built with
+  `CGO_ENABLED=0` gives no replay. See
+  [Build the vz backend from source](install.md#build-the-vz-backend-from-source).
 
 ## A fetch from a sandbox in clone mode fails
 

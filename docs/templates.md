@@ -15,9 +15,9 @@ Podman or Buildah, and keep it in any OCI registry.
 2. The daemon prepares the image one time for the backend:
    - For the gVisor backend, the daemon unpacks the image. All gVisor
      sandboxes of the template share the unpacked files, read-only.
-   - For the libkrun backend, a builder VM writes the image to a base
-     disk. All libkrun sandboxes of the template share the base disk,
-     read-only. See [Base disks](#base-disks).
+   - For the microVM backends (`libkrun` and `vz`), a builder VM writes
+     the image to a base disk. All microVM sandboxes of the template share
+     the base disk, read-only. See [Base disks](#base-disks).
 3. Each sandbox writes its changes to its own disk.
 
 A pull prepares the image for the default backend. A sandbox of the other
@@ -307,7 +307,7 @@ template that has a tag stays until you remove it with `sandpit template rm`.
 
 ### Base disks
 
-The libkrun backend keeps one base disk for each template image, in
+The microVM backends keep one base disk for each template image, in
 `<data>/templates/disks/` (see
 [Configuration](configuration.md#files)).
 
@@ -375,8 +375,8 @@ $ sandpit template build -t claude-pg:1 .
   records each tag of the archive as a template name, so a build cannot
   replace another template.
 - Docker in a gVisor sandbox is limited, so some builds can fail with this
-  command. On the libkrun backend, the builder sandbox runs the full Docker
-  Engine.
+  command. On the microVM backends, the builder sandbox runs the full
+  Docker Engine.
 
 `sandpit template save`, which makes a template from the changes on a
 sandbox disk, comes in phase 3.

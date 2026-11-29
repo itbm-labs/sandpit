@@ -8,11 +8,11 @@
 // kernel of the release (LibDir/Image). The rest of the driver is the same
 // on both systems.
 //
-// Each sandbox has one jailed helper process, "sandpit-vmm krun --config
-// vmm.json", in an empty network namespace. The helper holds the VMM, the
-// user-space network stack and helper.sock. The network card of the guest
-// is attached to that network stack, so all guest traffic goes to the
-// gateway of the daemon. The TSI network of libkrun is always off.
+// Each sandbox has one jailed helper process. On Linux, it is "sandpit-vmm
+// krun --config vmm.json" in an empty network namespace. The helper holds
+// the VMM, the user-space network stack and helper.sock. The network card
+// of the guest is attached to that network stack, so all guest traffic goes
+// to the gateway of the daemon. The TSI network of libkrun is always off.
 //
 // A sandbox has two disks:
 //
@@ -32,10 +32,11 @@
 // mnt. Each mount of the Spec becomes a virtio-fs share. The shadow
 // folders are on the read-write disk.
 //
-// The guest agent listens on vsock port guestproto.VsockPort. libkrun
-// sends each connection to the agent socket in the runtime folder to that
-// port. Docker Engine in the guest is a full dockerd with its own
-// netfilter rules, so the driver gives no Docker flags.
+// The guest agent listens on vsock port guestproto.VsockPort. Each
+// connection to the agent socket in the runtime folder goes to that port.
+// On Linux, libkrun makes this socket; on macOS, the vz helper makes it.
+// Docker Engine in the guest is a full dockerd with its own netfilter
+// rules, so the driver gives no Docker flags.
 package microvm
 
 import (
@@ -1204,9 +1205,10 @@ func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
 	return conn, nil
 }
 
-// DialGuest connects to the agent socket of libkrun, which sends the
-// connection to the guest agent over vsock. The helper can write to the
-// folder of the socket, so the dial does not follow a link.
+// DialGuest connects to the agent socket (of libkrun on Linux, of the vz
+// helper on macOS), which sends the connection to the guest agent over
+// vsock. The helper can write to the folder of the socket, so the dial
+// does not follow a link.
 func (d *driver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
 	_, run, err := d.dirs(id)
 	if err != nil {

@@ -18,12 +18,12 @@ the guest, the gateway and the published ports.
            |  helper socket               ^  guest TCP and DNS streams
            v                              |
 +--------------- sandpit-vmm (one for each sandbox) ---------------+
-| network namespace, TAP device, user-space network stack,         |
-| overlay root file system. No secrets, no outbound network.       |
+| user-space network stack; on Linux also a network namespace.     |
+| No secrets, no outbound network.                                 |
 |                                                                  |
-|   +------------------ gVisor runsc ------------------+           |
-|   | sandpit-init (PID 1) -> agent, shells, dockerd   |           |
-|   +--------------------------------------------------+           |
+|   +--------- guest: gVisor runsc, or a microVM ----------+       |
+|   | sandpit-init (PID 1) -> agent, shells, dockerd       |       |
+|   +------------------------------------------------------+       |
 +------------------------------------------------------------------+
 ```
 
@@ -63,16 +63,23 @@ The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 | Memory | Half of the host memory, at least 512 MiB and at most 32 GiB. |
 | Disk | 64 GiB. |
 
-The daemon checks the disk use of each running sandbox every 30 seconds,
-and more often when the disk grows near its limit. When the disk uses more
-than its limit, the daemon sends a `disk-limit` alert and stops the
-sandbox. A sandbox above its disk limit cannot start: remove it with
-`sandpit rm` and make a new one with a larger `--disk`. On the gVisor
-backend, a sandbox can go above its limit by what it writes between two
+On the gVisor backend, the daemon checks the disk use of each running
+sandbox every 30 seconds, and more often when the disk grows near its
+limit. When the disk uses more than its limit, the daemon sends a
+`disk-limit` alert and stops the sandbox. A sandbox above its disk limit
+cannot start: remove it with `sandpit rm` and make a new one with a larger
+`--disk`. A sandbox can go above its limit by what it writes between two
 checks, before the daemon stops it. The workspace is a host folder, so its
 files do not count.
 
-With no root, runsc cannot use cgroups, so it does not apply the limits.
+On the microVM backends, the disk of the sandbox has the size of the disk
+limit. When the disk is full, programs in the sandbox get the error "No
+space left on device", and the sandbox continues to run. Remove files in
+the sandbox to make space. The virtual machine applies the CPU and memory
+limits.
+
+On the gVisor backend with no root, runsc cannot use cgroups, so it does
+not apply the limits.
 The daemon then puts each sandbox in a systemd user scope with the CPU,
 memory and process limits. This needs cgroup v2 and the systemd user
 manager: run the daemon as the systemd user service `sandpitd`. If the host
@@ -88,9 +95,18 @@ The backend gives the isolation boundary.
 | Backend | Hosts | Phase |
 | --- | --- | --- |
 | gVisor (`gvisor`) | Linux with or without KVM | Phase 1 |
-| MicroVM with libkrun | Linux with KVM | Phase 2 |
-| MicroVM with Virtualization.framework | macOS | Phase 2 |
+| MicroVM with libkrun (`libkrun`) | Linux with KVM | Phase 2 |
+| MicroVM with Virtualization.framework (`vz`) | macOS 13 or later on Apple silicon. The releases do not contain it yet. | Phase 2 |
 | MicroVM with OpenVMM | Windows | Phase 3 |
+
+A microVM is a small virtual machine with its own Linux kernel. The guest
+runs behind hardware virtualisation, so an attacker must find a bug in the
+hypervisor or in the virtual machine monitor. On Linux, the libkrun backend
+needs `/dev/kvm` (see
+[Prepare the host for the libkrun backend](install.md#prepare-the-host-for-the-libkrun-backend)).
+On macOS, the vz backend uses Virtualization.framework (see
+[macOS](install.md#macos)). Each microVM starts from the read-only base
+disk of its template (see [Base disks](templates.md#base-disks)).
 
 gVisor is a user-space kernel. It receives the system calls of the sandbox,
 so the sandbox does not use the host kernel directly. Sandpit uses the
@@ -103,11 +119,18 @@ gVisor gives a weaker boundary than a virtual machine. See
 
 `--backend` selects the backend of a new sandbox. The `backend` setting
 gives the default. The values are `auto`, `gvisor`, `libkrun`, `vz` and
-`microvm`. `microvm` is the microVM backend of the host: `libkrun` on Linux
-and `vz` on macOS. The microVM backends come later in phase 2. Until then,
-`auto` and `gvisor` both select gVisor, and a create with `libkrun`, `vz` or
-`microvm` fails with the message "... comes in phase 2 of the Sandpit
-roadmap".
+`microvm`:
+
+- `auto`, the default, selects the first backend that works on the host:
+  `libkrun`, then `vz`, then `gvisor`.
+- `microvm` is the microVM backend of the host: `libkrun` on Linux and `vz`
+  on macOS.
+- `vz` gives an error on Linux. `gvisor` and `libkrun` give an error on
+  macOS.
+
+A sandbox keeps the backend of its create. A change of the setting applies
+only to new sandboxes. `sandpit doctor` shows the backends that work on the
+host, and `sandpit inspect` shows the backend of a sandbox.
 
 ## Agent
 
@@ -157,8 +180,9 @@ build it with any OCI tool, for example Docker Buildx, Podman or Buildah.
 
 1. The daemon pulls the template on the host. It uses the Docker credential
    helpers of the host for private registries.
-2. The daemon unpacks the image one time. All sandboxes of the template
-   share the unpacked files, read-only.
+2. The daemon prepares the image one time. For the gVisor backend, it
+   unpacks the files. For the microVM backends, a builder VM makes a base
+   disk. All sandboxes of the template share the result, read-only.
 3. Each sandbox writes its changes to its own disk, over the template files.
 
 The base template `ghcr.io/sandpit/base:1` is published and signed. It has
@@ -221,7 +245,7 @@ finds the running sandboxes again and connects to them.
 `sandpit-vmm` is the helper process. Each sandbox has one helper. The daemon
 starts it; do not run it yourself.
 
-The helper:
+On the gVisor backend, the helper:
 
 1. Makes the network namespace of the sandbox and a TAP device in it.
 2. Mounts the root file system of the sandbox: the template files with the
@@ -234,6 +258,17 @@ The helper:
    sandbox with no Landlock.
 5. Runs the user-space network stack. The stack ends each guest TCP
    connection and sends the stream to the daemon.
+
+On the microVM backends, the helper holds one microVM. The only network
+card of the microVM connects to the user-space network stack of the helper.
+
+- On Linux, the helper runs in its own network namespace with no network
+  card. It loads libkrun, and locks itself down with Landlock, seccomp and
+  a small set of capabilities before the microVM starts.
+- On macOS, the helper applies a Seatbelt profile after the microVM
+  starts. The profile refuses IP networks and new processes. The helper
+  can write only in its runtime folder. In `/Users` and `/Volumes`, it can
+  read only the folders of the sandbox.
 
 The helper has no secrets and no outbound network. A crash of one helper
 does not stop the daemon or the other sandboxes.
@@ -311,6 +346,9 @@ See [Published ports](ports.md).
 Each sandbox can run its own Docker Engine. `sandpit-init` starts `dockerd`
 on the first use of `/var/run/docker.sock`. Docker data stays on the sandbox
 disk, and sandboxes do not share images.
+
+In a microVM, the guest runs the full Docker Engine with its own network
+rules.
 
 On the gVisor backend, Docker works with extra `runsc` settings, and some
 builds fail. Sandpit marks this feature as limited: `sandpit inspect` shows

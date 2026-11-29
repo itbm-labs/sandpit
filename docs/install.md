@@ -1,8 +1,9 @@
 # Install Sandpit
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
-and libkrun backends, and start the daemon. Sandpit runs on Linux hosts.
-The release files for macOS come later (see [macOS](#macos)).
+and libkrun backends, and start the daemon. The releases are for Linux
+hosts. The code also has the vz backend for macOS, but the releases have no
+macOS files yet (see [macOS](#macos)).
 
 ## Requirements
 
@@ -44,8 +45,108 @@ hosts, build Sandpit from source. See [Install from source](#install-from-source
 
 ## macOS
 
-The releases have no files for macOS yet. They come when the end-to-end
-tests of the vz backend pass on a Mac.
+The vz backend runs each sandbox in a microVM with Virtualization.framework.
+It is in the code, but the releases have no macOS files yet. The project
+publishes macOS files only after the end-to-end tests of the vz backend
+(`.github/workflows/e2e-vz.yml`) pass once on a Mac with Apple silicon.
+Until then, build the vz backend from source, for development and tests
+only.
+
+The CI job `macos` builds the macOS programs and runs their unit tests. It
+cannot boot a microVM, because the macOS runners of GitHub have no nested
+virtualisation. Only `e2e-vz.yml` boots the vz backend, on a self-hosted
+Mac.
+
+### Requirements on macOS
+
+| Item | Requirement |
+| --- | --- |
+| Mac | A Mac with Apple silicon. Intel Macs are not supported: use a Linux virtual machine with the libkrun or gVisor backend. |
+| macOS | macOS 13 or later. In a macOS virtual machine, the vz backend works only when the host gives nested virtualisation. |
+| Build tools | Go (the version in `go.mod`) and the Xcode Command Line Tools, for the cgo builds of `sandpitd` and `sandpit-vmm`. |
+| Guest files | The arm64 guest kernel `Image` and the arm64 `mke2fs`. The scripts in [packaging/guest](../packaging/guest/README.md) build them on a Linux arm64 host. The CI workflow `guest.yml` also gives them in the artefact `sandpit-guest-linux-arm64`. |
+
+On macOS, the daemon has one backend, `vz`. The backend settings `auto`
+and `microvm` select it. The backends `gvisor` and `libkrun` need Linux.
+
+### Build the vz backend from source
+
+1. Build the programs into one folder, for example `out`:
+
+   ```console
+   $ mkdir -p out/lib/sandpit/guest/arm64
+   $ CGO_ENABLED=0 go build -trimpath -o out/ ./cmd/sandpit
+   $ CGO_ENABLED=1 go build -trimpath -o out/ ./cmd/sandpitd ./cmd/sandpit-vmm
+   $ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o out/ ./cmd/sandpit-init
+   $ ln -sf sandpit out/git-remote-sandpit
+   ```
+
+   `sandpit-init` runs in the Linux guest, so it is a Linux arm64 program.
+   `sandpitd` needs cgo for the host file events (FSEvents). A `sandpitd`
+   built with `CGO_ENABLED=0` gives no file events on macOS.
+
+2. Copy the guest kernel and `mke2fs` into the folder. `GUEST` is the
+   folder with the guest files:
+
+   ```console
+   $ install -m 0644 GUEST/Image out/lib/sandpit/Image
+   $ install -m 0755 GUEST/mke2fs out/lib/sandpit/guest/arm64/mke2fs
+   ```
+
+3. Sign `sandpit-vmm` with the virtualisation entitlement. An ad hoc
+   signature is enough:
+
+   ```console
+   $ codesign --force --sign - --entitlements packaging/macos/vz.entitlements out/sandpit-vmm
+   ```
+
+4. Start the daemon:
+
+   ```console
+   $ out/sandpit daemon start
+   ```
+
+5. Check the host:
+
+   ```console
+   $ out/sandpit doctor
+   ```
+
+   The line `backend vz` must show `available`. Else it shows each problem
+   and what to do.
+
+The daemon finds `Image` in the folder of `sandpitd`, then in
+`lib/sandpit` in that folder, then in `../lib/sandpit`. It uses
+`guest/arm64/mke2fs` of the same folder. The setting `microvm.kernel_path`
+selects another kernel. The kernel must be an uncompressed arm64 kernel.
+
+On macOS, `sandpit doctor` also runs the checks of the gVisor backend:
+`runsc`, `newuidmap`, `newgidmap`, `/etc/subuid` and `/etc/subgid`. These
+checks fail on macOS. Look at the lines `daemon` and `backend vz`, and
+at the line `default backend` when doctor shows it.
+
+To check the helper without the daemon, run its probe. The probe checks
+the entitlement, validates a test VM and applies the Seatbelt profile. It
+writes one JSON object. Empty `vz`, `config` and `seatbelt` fields tell
+that the checks passed:
+
+```console
+$ dir="$(mktemp -d /tmp/vzprobe.XXXXXX)"
+$ out/sandpit-vmm vz --probe --dir "$dir" --kernel out/lib/sandpit/Image
+```
+
+### Limits of the vz backend
+
+- The helper of a sandbox keeps running when the daemon stops. A builder
+  VM, which makes the base disk of a template, stops with the daemon.
+- `sandpit inspect` shows no memory use for a vz sandbox.
+- The setting `file_events.max_watches` does not apply on macOS.
+- macOS can ask for permission when a workspace is in Documents, Desktop,
+  Downloads or iCloud Drive, because a process of Virtualization.framework
+  reads the shared folders.
+- Until the Seatbelt profile of the helper applies, the helper has the
+  network of your user, because macOS has no network namespaces. See
+  [The vz backend on macOS](security.md#the-vz-backend-on-macos).
 
 ## Install from a package
 

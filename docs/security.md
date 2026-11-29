@@ -30,7 +30,7 @@ phases have their phase.
 
 | Threat | Controls | Residual risk |
 | --- | --- | --- |
-| Escape from the guest to the host | The gVisor user-space kernel. A jailed helper process for each sandbox, with Landlock, seccomp (also for the system calls of other architectures) and, as root, no capabilities but `CAP_KILL`. User and network namespaces with no root. MicroVMs with a hardware boundary come later in phase 2. | A gVisor bug or a host kernel bug. gVisor gives a weaker boundary than a virtual machine. With no Landlock in the kernel, only seccomp restricts a rootless helper (`helper-jail`). A daemon that runs as root gives the guest the user IDs of the host, so root in the sandbox makes root files, setuid programs included, in the workspace and the mounts (`file-ownership`). |
+| Escape from the guest to the host | On a Linux host with KVM: a microVM with its own kernel behind hardware virtualisation (libkrun). On other Linux hosts: the gVisor user-space kernel. A jailed helper process for each sandbox, with Landlock and seccomp (also for the system calls of other architectures), in its own network namespace. As root, the gVisor helper keeps no capabilities but `CAP_KILL`. User namespaces with no root. See [gVisor and virtual machines](#gvisor-and-virtual-machines). | A bug in KVM, libkrun, gVisor or the host kernel. gVisor gives a weaker boundary than a virtual machine. With no Landlock in the kernel, only seccomp restricts a rootless helper (`helper-jail`). A daemon that runs as root gives the guest the user IDs of the host, so root in the sandbox makes root files, setuid programs included, in the workspace and the mounts (`file-ownership`). |
 | Read of host files | Only the workspace and the mounts that you give are visible. | The agent can read all workspace files, `.env` files included. |
 | Code that runs on the host later | Host-side checks of the Git hooks and config of each Git directory that the sandbox can write, submodules and nested repositories included. Clone mode: the host repository is read-only in the sandbox, and a fetch writes only `refs/remotes/sandpit-<name>/*`. Review mode (phase 3). | You can still run changed build scripts, for example npm scripts or a `Makefile`. Review them first. A Git directory past the search limits gets an alert, not a check. In clone mode, the commits that you fetch and merge can contain such changes. |
 | Theft of credentials | Placeholders in the guest, injection on the host, removal of secrets from responses, and blocks for misuse. A custom secret goes only into HTTPS requests to its one host. For Amazon Bedrock, the gateway signs each request again with SigV4, so the guest never gets the AWS key. When two services bind one host, only one service writes its value into a request. | The agent can use a credential with its bound hosts, for example to spend API credit. HTTP path rules reduce this risk. Sandpit has no rate limit for a binding. A server that sends a value back in another encoding, for example the base64 form of an `Authorization: Basic` header, can show the value to the guest. |
@@ -42,7 +42,7 @@ phases have their phase.
 | Access to a published port | A published port listens on `127.0.0.1` by default. Only the API and the CLI publish ports. The guest agent connects only to the loopback address of the guest. | Other users and programs of the host can connect to a loopback port. On another host address, other computers can connect. Browsers send the cookies of other local services on the same host name to the server in the sandbox. |
 | Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. | Other processes of the same host user can use the API, as with the Docker socket. |
 | A malicious template | A signed base template. Sandpit builds the agent templates on your computer from files in the Sandpit binaries, and the daemon never pulls an official agent template name. Kits with an approval for each capability come in phase 4. | Sandpit does not check template signatures when it pulls. A template that you choose runs with the rights of a sandbox. |
-| Abuse of resources | A CPU, memory, process and disk limit for each sandbox. With no root, a systemd user scope applies the CPU, memory and process limits. The daemon checks the disk use and stops a sandbox above its disk limit. | With no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A sandbox can load the shared host network link. |
+| Abuse of resources | A CPU, memory and disk limit for each sandbox. A microVM has the CPUs and the memory of the limits, and a disk of the size of the disk limit. On gVisor, a process limit also applies, and with no root a systemd user scope applies the CPU, memory and process limits. On gVisor, the daemon checks the disk use and stops a sandbox above its disk limit. | On gVisor with no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A sandbox can load the shared host network link. |
 | Manipulation of the user | Approval prompts show the exact scope, default to "once" and warn about wildcards. The daemon limits the number of prompts. | A user can approve a broad rule. |
 
 ## Rules for the code
@@ -80,19 +80,58 @@ phases have their phase.
 
 ## gVisor and virtual machines
 
-The current release uses gVisor on all hosts. gVisor is a user-space
-kernel. It receives the system calls of the sandbox and implements them, so
-the sandbox does not use the host kernel directly. gVisor itself uses a
-small set of host system calls, under seccomp.
+The current release has two backends for Linux. The backend `auto` selects
+the libkrun microVM backend when the host has KVM, and gVisor on the other
+hosts. `sandpit inspect NAME` shows the backend of a sandbox.
+
+gVisor is a user-space kernel. It receives the system calls of the sandbox
+and implements them, so the sandbox does not use the host kernel directly.
+gVisor itself uses a small set of host system calls, under seccomp.
 
 A virtual machine gives a stronger boundary. The guest then has its own
 kernel behind hardware virtualisation, and an attacker must find a bug in
 the hypervisor or the VMM. In gVisor, a bug in gVisor or in the host system
 calls that gVisor uses can be enough.
 
-Use the gVisor backend for agents that you do not fully trust. Do not use
-it as your only protection against a skilled attacker who targets you. The
-microVM backends come later in phase 2.
+Use a microVM backend for agents that you do not fully trust. On a host
+with no KVM, use the gVisor backend, but do not use it as your only
+protection against a skilled attacker who targets you.
+
+### The libkrun helper
+
+On the libkrun backend, the helper process of each sandbox holds the
+microVM:
+
+- The helper runs in its own network namespace with no network card. The
+  only network card of the guest connects to the user-space network stack
+  of the helper, so all traffic goes to the gateway. The TSI network of
+  libkrun, which sends guest sockets to the host network, is always off.
+- Before the microVM starts, the helper applies Landlock and seccomp to
+  itself. Landlock gives it access only to the libraries, the disks and the
+  shared folders of the sandbox, its runtime folder and `/dev/kvm`.
+- A rootless helper keeps no capabilities. Its user namespace maps only
+  your user and your group. A helper of a root daemon keeps the
+  capabilities that virtio-fs needs to make files with the owner that the
+  guest asks for (`CAP_CHOWN`, `CAP_DAC_OVERRIDE`, `CAP_FOWNER`,
+  `CAP_FSETID`, `CAP_SETGID` and `CAP_SETUID`).
+- The guest unpacks the layers of a template in a builder VM. The host
+  does not unpack the layers.
+
+### The vz backend on macOS
+
+The vz backend is in the code, but the releases do not contain it yet (see
+[macOS](install.md#macos)). Its helper starts the microVM with
+Virtualization.framework. Then it applies a Seatbelt profile to itself: no
+new processes, no launchd jobs, no applications through LaunchServices, no
+Apple events, no signals to other processes and no IP network. The helper
+can write only in its runtime folder, and it cannot read in `/Users` and
+`/Volumes` outside the folders of the sandbox.
+
+- macOS has no network namespaces. Until the profile applies, the helper
+  has the network of your user.
+- A process of Virtualization.framework, not the helper, serves the shared
+  folders. macOS can ask you for permission when a workspace is in
+  Documents, Desktop, Downloads or iCloud Drive.
 
 ## Clone mode
 
@@ -225,14 +264,15 @@ credential.
 - **Dangerous Git configuration.** The daemon sends an alert for dangerous
   Git config keys, but it does not remove them. Read the alert before you
   run Git on the host. See [Protected Git paths](workspaces.md#protected-git-paths).
-- **A bug in gVisor or in the host kernel.** See
-  [gVisor and virtual machines](#gvisor-and-virtual-machines).
+- **A bug in gVisor, in the virtual machine monitor or in the host
+  kernel.** See [gVisor and virtual machines](#gvisor-and-virtual-machines).
 - **Changes in the commits of a clone.** In clone mode, the commits that you
   fetch and merge can change build scripts and hooks of the repository.
   Review them before you merge them.
-- **CPU, memory and process use with no systemd.** With no root, the
-  limits need cgroup v2 and the systemd user manager. With no such host
-  support, a sandbox has no CPU, memory or process limits.
+- **CPU, memory and process use with no systemd.** On gVisor with no
+  root, the limits need cgroup v2 and the systemd user manager. With no
+  such host support, a gVisor sandbox has no CPU, memory or process
+  limits.
 - **Other programs of your user.** Each process of your host user can use
   the API socket and read the Sandpit files.
 - **Secrets in the file store.** On a host with no Secret Service and no

@@ -119,9 +119,10 @@ The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
 the "backend libkrun" line shows the result. A backend that is not the
 default backend and does not work gives an info line, not a failure.
-The backend auto selects libkrun when it works, else gVisor. Doctor
-fails when the daemon does not have the default backend, for example
-the backend setting vz on Linux.
+On Linux, the backend auto selects libkrun when it works, else gVisor.
+On macOS, the daemon has only the vz backend. Doctor fails when the
+daemon does not have the default backend, for example the backend
+setting vz on Linux.
 
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and

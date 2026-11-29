@@ -25,8 +25,12 @@ host for the repositories and a signing key in the CI secrets.
 
 ## Scope of phase 2
 
-Phase 2 adds these features to the gVisor backend. They work in this
-version:
+Phase 2 adds the microVM backends: libkrun on Linux and vz
+(Virtualization.framework) on macOS (see [MicroVM backend](#microvm-backend)).
+The backend `auto` selects libkrun when it works on the host, else gVisor.
+
+Phase 2 also adds these features. They work on the gVisor backend and on
+the microVM backends:
 
 - Docker Engine in the sandbox with bridge networks and Compose DNS (see
   [Docker Engine on gVisor](#docker-engine-on-gvisor)).
@@ -41,27 +45,23 @@ version:
 - The replay of host file events in the guest (see
   [File event replay](#file-event-replay)).
 - Clone mode (see [Clone mode](#clone-mode)).
+- The memory use of a running sandbox in `GET /v1/sandboxes/{id}` (see
+  [OCI spec](#oci-spec) for gVisor, and
+  [The libkrun helper and its jail](#the-libkrun-helper-and-its-jail)),
+  and the benchmarks of [benchmark.md](benchmark.md).
 
-Phase 2 also adds the parts of the libkrun microVM backend on Linux (see
-[MicroVM backend](#microvm-backend)). These parts are not in the daemon
-yet:
+Only CI can boot a microVM, because a boot needs a hypervisor:
 
-- The daemon makes only the gVisor driver (`internal/daemon/drivers_linux.go`).
-  The backend `auto` selects gVisor. A create with the backend `libkrun`,
-  `microvm` or `vz` gives the error "The libkrun microVM backend comes in
-  phase 2 of the Sandpit roadmap." (or "The Virtualization.framework
-  backend ..." for `vz`).
-- The daemon gives no `templates.DiskBuilder` to the template store. Thus
-  no daemon code calls `Store.EnsureDisk` or `PullWith` with `NoRootfs`
-  (only the tests do), and the daemon makes no base disk.
-- No sandbox boots in a microVM yet. Only the KVM smoke test of
-  `.github/workflows/guest.yml` boots the guest kernel, with a test init.
-- The API does not fill `BackendInfo.kind` and `Template.base_disk_bytes`
-  yet.
-
-The macOS backend (Virtualization.framework, `vz`) and the FSEvents source
-for file events on macOS are not in the code. `fsevents.New` returns
-`ErrUnsupported` on systems other than Linux.
+- libkrun needs `/dev/kvm`. The `kvm-smoke` job of
+  `.github/workflows/guest.yml` boots the guest kernel with a test init.
+  The `e2e-libkrun` job of `ci.yml` runs the whole end-to-end suite on
+  libkrun. The development container of the project has no `/dev/kvm`.
+- The `macos` job of `ci.yml` builds the vz backend, signs and probes the
+  helper, and runs the unit tests of the macOS code. The GitHub macOS
+  runners have no nested virtualisation, so only `e2e-vz.yml` on a
+  self-hosted Mac with Apple silicon boots a vz VM.
+- The release publishes no macOS files until `e2e-vz.yml` has passed once
+  (see [Releases](../../CONTRIBUTING.md#releases)).
 
 ## Processes
 
@@ -69,13 +69,18 @@ for file events on macOS are not in the code. `fsevents.New` returns
 | --- | --- | --- | --- |
 | Daemon | `sandpitd` | the user | API, policy, secrets, egress proxy, sandbox manager, port forwarder, SSH agent filter, host file watcher |
 | Helper | `sandpit-vmm` | root in the user namespace of the sandbox (rootless), or root | network namespace, TAP device, overlay root file system, `runsc`, user-space network stack |
-| Guest | `runsc` + `sandpit-init` | gVisor | the guest; `sandpit-init` is PID 1 |
+| Guest | `runsc` + `sandpit-init`, or a microVM kernel + `sandpit-init` | gVisor, or the microVM | the guest; `sandpit-init` is PID 1 |
 | CLI | `sandpit` | the user | thin API client; it also builds official agent templates |
 | Git remote helper | `git-remote-sandpit` (a link to `sandpit`) | the user | `git fetch` from a sandbox in clone mode |
-| MicroVM helper (not in the daemon yet) | `sandpit-vmm krun` | the user (rootless) or root | libkrun with one microVM, user-space network stack |
+| MicroVM helper (Linux) | `sandpit-vmm krun` | the user (rootless) or root | libkrun with one microVM, user-space network stack |
+| MicroVM helper (macOS) | `sandpit-vmm vz` | the user of the daemon | one Virtualization.framework microVM, user-space network stack; a process of Virtualization.framework runs the VM |
+| Builder VM | `sandpit-vmm krun` or `sandpit-vmm vz` | the user (rootless) or root | one VM that makes the base disk of a template; it stops with the daemon |
 
 One helper and one guest run for each sandbox. They keep running when the
-daemon stops. A new daemon finds them again.
+daemon stops. A new daemon finds them again. A builder VM does not: on
+Linux, the kernel kills it when the daemon ends (`Pdeathsig`); on macOS,
+it gets `SANDPIT_VMM_EXIT_WITH_PARENT=1` and stops when its parent process
+ends.
 
 ## Folders
 
@@ -333,8 +338,9 @@ replace a value that the Config already has.
   with a backoff of 0.2 s to 5 s.
 - The `Hello` and the `HelloAck` name the features of each side. A session
   uses a feature only when both sides name it, so that a daemon and a
-  helper of other versions still work together. The `Hello` of a libkrun
-  helper also has `Backend` `"libkrun"` and the feature `vm`.
+  helper of other versions still work together. The `Hello` of a microVM
+  helper also has the feature `vm` and the `Backend` `"libkrun"` or
+  `"vz"`. The microVM driver refuses a helper of another `Backend`.
 - With the feature `half-close`, a yamux close of a stream is a half-close
   with no time limit (no `StreamCloseTimeout`): the side that closed can
   still read. The gateway closes a stream when its handler ends, and then
@@ -425,8 +431,11 @@ The other constants of phase 2 are in `internal/guestproto`:
 
 `Sandbox.limited` is the union of three sources (`internal/sandbox/limited.go`):
 
-- the `Check` of the backend (gVisor: `docker`), and the start of the
-  backend (`resource-limits`);
+- the `Check` of the backend (gVisor: `docker`, and `resource-limits`
+  when the host cannot apply the limits; gVisor and libkrun:
+  `file-ownership` with a root daemon and `helper-jail` with no Landlock;
+  vz: none), and the start of the backend (`resource-limits`, gVisor
+  only);
 - the guest agent, in its hello and health answers (`docker-network`);
 - the daemon (`file-events`, when the file event watch gets to its cap).
 
@@ -680,8 +689,9 @@ gVisor and virtio-fs give a guest program no inotify event when a host
 program changes a file in a mount. Thus the daemon watches the host folders
 and the guest agent replays the events. The pipeline:
 
-1. `fsevents.Source`: one inotify instance for the daemon, because the host
-   default of `fs.inotify.max_user_instances` is 128.
+1. `fsevents.Source`: one inotify instance for the daemon on Linux,
+   because the host default of `fs.inotify.max_user_instances` is 128. On
+   macOS, one FSEvents stream for each watch (see below).
 2. `fsevents.Watch` for each sandbox: 50 ms coalescing, one event for each
    path in a batch, at most 4096 waiting paths, then one `overflow` event.
 3. The `fsLoop` of the runtime calls `Watch.Replayed` before it writes a
@@ -721,6 +731,30 @@ programs (`ETXTBSY`).
 
 gVisor keeps its host file open and can close it much later. Thus the host
 watcher uses `IN_MODIFY`, not `IN_CLOSE_WRITE`, to find writes.
+
+On macOS, the source (`fsevents_darwin.go`) needs cgo. A `sandpitd` built
+with `CGO_ENABLED=0` gets `ErrUnsupported`, and its sandboxes get no
+replay. Each watch has one FSEvents stream for all its roots and their
+subfolders, so the watch cap does not apply and `file-events` is never
+limited. The stream gives absolute paths and merged flags:
+
+- The source uses a path only under a prefix of a root: the path of the
+  open root (`F_GETPATH`), its path with no links, and the path of the
+  options. Each prefix must name the open root.
+- The flags of a path can also tell older changes. Thus the source looks
+  at the path through the `os.Root` of the root: a missing path gives
+  `remove`, else the flags give the kind.
+- A folder that comes later gives a `create` for each entry under it, at
+  most `MaxPending`.
+- Lost events, a changed root, and a mount or unmount in a root give
+  `overflow`.
+- An event with changed metadata in the echo window is an echo when the
+  modification time of the path is not after the `Replayed` call. On a
+  file system with one-second times (HFS+), a host write in the same
+  second as a replay can look like an echo.
+
+The mapping of the stream events has no cgo, so its tests and
+`FuzzStreamEvent` also run on Linux.
 
 ## Clone mode
 
@@ -793,13 +827,59 @@ and `sandpit template build --official`.
 
 ## MicroVM backend
 
-This section describes the parts of the libkrun backend that are in the
-code. The daemon does not use them yet (see
-[Scope of phase 2](#scope-of-phase-2)).
+Each microVM sandbox is one virtual machine with its own guest kernel. One
+driver (package `backend/microvm`) serves both VMMs: libkrun on KVM on
+Linux (the backend `libkrun`), and Virtualization.framework on macOS (the
+backend `vz`). Only the helper, the process code and the `Check` differ.
+
+### Backend selection and wiring in the daemon
+
+- The Linux daemon makes the drivers `gvisor` and `libkrun`
+  (`internal/daemon/drivers_linux.go`), also on a host with no `/dev/kvm`.
+  The macOS daemon makes only `vz` (`drivers_darwin.go`). Other systems
+  get no driver, and a create gives the error of
+  `sandbox.NoBackendError`, for example "The OpenVMM backend comes in
+  phase 3 of the Sandpit roadmap." on Windows.
+- `auto` selects the first of `libkrun`, `vz` and `gvisor` that the daemon
+  has and whose check passes. The manager keeps a check for 10 minutes
+  when the backend works, and for 15 seconds when it does not. When no
+  backend passes, `auto` selects `gvisor` (on macOS `vz`), so that the
+  create error tells why it does not work.
+- `microvm` is `libkrun` on Linux and `vz` on macOS. A create request and
+  `--backend` also accept `krun` for `libkrun`; the setting does not.
+- `vz` on Linux gives `unavailable` (exit code 125): "the vz backend
+  (Virtualization.framework) needs macOS". `gvisor` or `libkrun` on macOS
+  give "the <name> backend needs Linux". `openvmm` keeps the error "The
+  OpenVMM backend comes in phase 3 of the Sandpit roadmap."
+- A sandbox keeps the backend of its create. `GET /v1/system/info` gives
+  `default_backend` (`Manager.DefaultBackend`) and `BackendInfo.kind`:
+  `microvm` for `libkrun` and `vz`, `gvisor` for `gvisor`.
+- The template store gets the gVisor driver as its unpacker (or the
+  first driver that is not a `backend.DiskImager`). A `backend.DiskImager`
+  never unpacks layers on the host.
+- A pull for a sandbox of a `DiskImager` driver makes only the base disk
+  (`PullWith` with `NoRootfs` and `Disk`), with the driver as the
+  `templates.DiskBuilder`. `sandpit template pull` makes the artefact of
+  the default backend. A start makes the artefact that the template does
+  not have yet: the base disk (`EnsureDisk`, progress "building the base
+  disk") or the root file system (`EnsureRootfs`, progress "unpacking N
+  layers"). A forced remove stops that step. The spec of the start gets
+  `Image.BaseDisk`.
+- A `backend.DeviceDiskLimit` driver gets no `diskLoop` and no disk check
+  at start. The guest gets `ENOSPC` at the limit, and the manager sends no
+  `disk-limit` alert. The manager measures the disk use on demand and
+  keeps it for up to 60 seconds (`usageTTL`).
+- With Docker on, a create of a new microVM sandbox refuses a mount or a
+  shadow folder at or over `/var/lib/docker` (`invalid_argument`),
+  because stage 0 binds the Docker folder of the read-write disk there.
+  A create that returns an existing sandbox is not refused.
+- `Template.base_disk_bytes` is the allocated space of the base disk, only
+  for a template with a base disk. `size_bytes` counts only the root file
+  system, so it is 0 for a template with only a base disk.
 
 ### VM description and libkrun binding
 
-Package `vmm/vmspec` describes one VM for libkrun and later for
+Package `vmm/vmspec` describes one VM for libkrun and for
 Virtualization.framework: the boot folder, the guest init, disks (with the
 virtio-blk serial as the ID), virtio-fs shares, the vsock port of the agent,
 an optional network card on a `SOCK_DGRAM` socket, and an optional console.
@@ -913,29 +993,88 @@ only; `Pull` still unpacks the root file system. GC, `Remove` and
 
 ### The microVM driver
 
-`microvm.New` returns the driver with the name `libkrun`. It implements
-`backend.Driver`, `backend.DiskImager`, `backend.DeviceDiskLimit` and
-`templates.DiskBuilder`.
+`microvm.New` returns the driver with the name `libkrun` on Linux and `vz`
+on macOS. It implements `backend.Driver`, `backend.DiskImager`,
+`backend.DeviceDiskLimit` and `templates.DiskBuilder`.
 
-- It finds libkrun at `microvm.libkrun_path`, else
-  `/usr/lib/sandpit/libkrun.so.1`, and the guest kernel at
-  `microvm.kernel_path`, else `/usr/lib/sandpit/libkrunfw.so.5`.
+- `Options.LibDir` is the folder of the files of the release. The daemon
+  gives the folder of `sandpitd`, `lib/sandpit` in it or `../lib/sandpit`:
+  the first one that has `libkrun.so.1` (Linux) or `Image` (macOS).
+  Without one, the driver uses `/usr/lib/sandpit`.
+- On Linux, it finds libkrun at `microvm.libkrun_path`, else
+  `LibDir/libkrun.so.1`, and the guest kernel at `microvm.kernel_path`,
+  else `LibDir/libkrunfw.so.5`. On macOS, the guest kernel is
+  `microvm.kernel_path`, else `LibDir/Image`. `mke2fs` is
+  `LibDir/guest/<arch>/mke2fs`. It finds `sandpit-vmm` and `sandpit-init`
+  next to the daemon, then in `PATH`, then in `LibDir`.
 - `Prepare` makes `disk.img` as a sparse file of the disk limit. The guest
   makes its file system. The size of the device is the disk limit, so the
   guest gets `ENOSPC` and the sandbox continues to run. `DiskUsage` is
   `st_blocks × 512`. A bigger limit does not grow an existing `disk.img`.
 - `Start` writes the boot share and `vm.json`. Mount `i` of the spec is the
   share with the tag `m<i>`, and shadow folder `i` is `shadow/<i>` on the
-  read-write disk. It sets no Docker flags. It refuses a helper whose
-  `Hello.Backend` is not `libkrun`.
+  read-write disk. A mount source must be a folder. It sets no Docker
+  flags. It refuses a helper whose `Hello.Backend` is not the name of the
+  driver.
 - `Stop` sends `shutdown` to the guest agent and waits for the VM to power
   off. When the VM does not power off, it kills the helper process.
 - `BuildDisk` runs a builder VM: 1 vCPU, 512 MiB, no network card, TSI off,
   one disk with the serial `sandpit-rw`, and a work folder
-  `<runtime>/build/<id>`. It needs the guest feature `disk-build`.
-- `Check` reports the kernel, KVM, the binaries, the libraries, the probe
-  (`sandpit-vmm probe --krun`) and the Landlock ABI. Its limited features
-  are `file-ownership` and `helper-jail`. It never reports `docker`.
+  `<runtime>/build/<id>`. It needs the guest feature `disk-build`. The
+  builder VM stops with the daemon (see [Processes](#processes)).
+- `Check` on Linux reports the kernel, KVM, the binaries, the libraries,
+  the probe (`sandpit-vmm probe --krun`) and the Landlock ABI. Its limited
+  features are `file-ownership` and `helper-jail`.
+- `Check` on macOS checks Apple silicon and macOS 13 or later, the
+  binaries, that `sandpit-init` and `mke2fs` are Linux arm64 programs, and
+  that the kernel is an uncompressed arm64 `Image`. Then it runs
+  `sandpit-vmm vz --probe --dir <dir> --kernel <file>`. The probe checks
+  the entitlement, validates a test VM and applies the Seatbelt profile to
+  itself. Each problem of the reason tells the user what to do.
+- The VM applies the CPU and memory limits, and the guest runs the full
+  `dockerd`. Thus `Check` never reports `docker` or `resource-limits`.
+
+### The vz helper and its Seatbelt profile
+
+`sandpit-vmm vz --config vmm.json` (package `vmm/vz`, kind `vz`) holds one
+Virtualization.framework microVM. It uses Code-Hex/vz v3.8.0. The VMM runs
+in a process of Virtualization.framework that macOS starts for the
+helper. `sandpit-vmm` needs the entitlement
+`com.apple.security.virtualization` (`packaging/macos/vz.entitlements`).
+An ad hoc signature works.
+
+- The VM gets the disks, the boot share and the shares (virtio-fs), a
+  file-handle network card on a `SOCK_DGRAM` socket pair for the
+  user-space network stack (`netstack.LinkDgram`), the `hvc0` console,
+  vsock, entropy and a memory balloon. The guest kernel is the arm64
+  `Image`, and the helper copies `sandpit-init` into the boot share.
+- The helper listens on the agent socket itself, and sends each
+  connection to the vsock port of the guest agent.
+- After the VM starts, the helper applies a Seatbelt profile
+  (`sandbox_init`): no exec, no fork, no launchd jobs, no LaunchServices,
+  no Apple events, no signals to other processes, no IP network, writes
+  only in the runtime folder, and no reads in `/Users` and `/Volumes` out
+  of the folders of the sandbox. Only then does it serve the daemon, the
+  agent socket and the network stack. Before the profile, the helper has
+  the network of the user, because macOS has no network namespaces.
+- The process of Virtualization.framework serves the virtio-fs shares.
+  macOS can ask for permission (TCC) for a workspace in Documents,
+  Desktop, Downloads or iCloud Drive.
+- `OpStats` reports no memory: the memory of the guest is in the process
+  of Virtualization.framework. `OpShutdown` and `SIGTERM` stop the VM from
+  the host.
+- `helperproc` finds a helper with `kern.procargs2` (`IsHelper`), and
+  dials its socket with a check of `LOCAL_PEERCRED`
+  (`DialUnixNoFollow`). `peercred` uses `LOCAL_PEERCRED` and
+  `LOCAL_PEERPID`.
+- In a macOS virtual machine, the backend works only when the host gives
+  nested virtualisation.
+
+The binding to Virtualization.framework has the build constraint
+`darwin && cgo`. The rest of the helper is portable Unix code, so its
+tests run on Linux with a fake VMM. `sandpit-init` and the guest agent
+build only for Linux (`GOOS=linux GOARCH=arm64` for macOS), so that
+`GOOS=darwin go vet ./...` passes.
 
 ### Guest artefacts
 
@@ -956,6 +1095,16 @@ guest kernel in the libkrun helper with a test init
 `libkrun.so.1`, `libkrunfw.so.5` and `guest/<arch>/mke2fs` in
 `/usr/lib/sandpit`, with the GPL source archive of
 `packaging/guest/build-source.sh`.
+
+The macOS layout puts `sandpit`, `sandpitd`, `sandpit-vmm`, `sandpit-init`
+and `git-remote-sandpit` in one folder, the kernel in `lib/sandpit/Image`
+and `mke2fs` in `lib/sandpit/guest/arm64/mke2fs`. The `darwin` job of
+`release.yml` makes this tarball, but it is off (repository variable
+`SANDPIT_RELEASE_DARWIN`) until `e2e-vz.yml` passes. `NOTICE` must list
+Code-Hex/vz and Code-Hex/go-infinity-channel (both MIT) before a release
+ships macOS files. The job also builds `sandpitd` with `CGO_ENABLED=0`, so
+it must change to a cgo build first: else the release has no FSEvents
+source.
 
 ## Execs
 
@@ -1020,3 +1169,15 @@ The phase 2 features follow the same rule:
 - The unit tests of `internal/vmm` and `internal/vmm/krun` use a fake
   libkrun that they build with the C compiler. They check that TSI is off,
   the read-only disks and shares, and the order of the calls.
+- `test/e2e/microvm_test.go` (build tags `e2e` and `linux`) has the tests
+  of the libkrun backend: own kernel, disk limit (`ENOSPC`), shared base
+  disk, no TSI, the helper jail, a daemon restart, and a log of free page
+  reporting. They skip on other backends and with no `/dev/kvm`, unless
+  `SANDPIT_E2E_REQUIRE` is set. The `e2e-libkrun` job runs the whole
+  suite on libkrun.
+- The tests of `internal/vmm/vz` use a fake VMM, so they also run on
+  Linux. The `macos` job runs them on macOS, with the Seatbelt profile in
+  a child process. `e2e-vz.yml` runs the end-to-end tests with
+  `SANDPIT_E2E_BACKEND=vz` on a self-hosted Mac.
+- The benchmarks (`test/e2e/bench_test.go`, build tags `e2e` and `bench`)
+  and their method are in [benchmark.md](benchmark.md).

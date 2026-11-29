@@ -163,11 +163,14 @@ The first workspace folder is the primary one. The agent starts there.
 
 ## Folders in a microVM
 
-On the libkrun backend, each sandbox is a virtual machine with its own
-kernel. The host folders go into the virtual machine with virtio-fs:
+On the microVM backends (`libkrun` and `vz`), each sandbox is a virtual
+machine with its own kernel. The host folders go into the virtual machine
+with virtio-fs:
 
 - The workspace and each extra folder are at the same paths as on the
   gVisor backend.
+- A microVM can share only folders. A mount of one file gives an error at
+  the start.
 - A folder that you mount with `:ro` is also read-only in the virtual
   machine.
 - The shadow folders are on the disk of the sandbox, as on the gVisor
@@ -178,6 +181,9 @@ kernel. The host folders go into the virtual machine with virtio-fs:
 - The disk of the sandbox has the size of the disk limit. When the disk is
   full, programs in the sandbox get the error "No space left on device".
   The sandbox continues to run. Remove files in the sandbox to make space.
+- On macOS, a process of Virtualization.framework reads the shared
+  folders. macOS can ask you for permission when a workspace is in
+  Documents, Desktop, Downloads or iCloud Drive.
 
 ## File ownership
 
@@ -426,6 +432,17 @@ A change that a program in the sandbox makes also shows on the host. The
 daemon replays it too, so a watcher in the sandbox can get two events for
 one change. The daemon does not replay the events of its own replay again,
 so there is no loop.
+
+On macOS, the daemon gets the host changes from FSEvents:
+
+- The daemon must be a cgo build. A `sandpitd` built with
+  `CGO_ENABLED=0` gives no replay on macOS.
+- FSEvents watches each folder and all its subfolders, so the setting
+  `file_events.max_watches` does not apply, and the sandbox does not get
+  the `file-events` limitation.
+- On a file system that keeps the modification time to the second, for
+  example HFS+, the daemon can miss a host write in the same second as a
+  replay.
 
 ### Turn off the replay
 

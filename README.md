@@ -11,8 +11,9 @@ and it sends no telemetry.
 
 ## How Sandpit keeps the host safe
 
-- **Isolation.** Each sandbox has its own kernel boundary. Sandpit uses
-  gVisor, a user-space kernel. MicroVMs come later in phase 2.
+- **Isolation.** Each sandbox has its own kernel boundary. On a Linux host
+  with KVM, each sandbox is a microVM with its own Linux kernel (libkrun).
+  On a Linux host with no KVM, Sandpit uses gVisor, a user-space kernel.
 - **Only the workspace.** The sandbox sees your project folder and the
   folders that you add. It does not see the other files of the host.
 - **One network path.** The only network card of a sandbox connects to a
@@ -38,7 +39,8 @@ limits.
 Sandpit is in **phase 2**. The current release is for Linux on x86-64 and
 Arm64. It has:
 
-- the gVisor backend,
+- the libkrun microVM backend for hosts with KVM, and the gVisor backend
+  for all Linux hosts,
 - the egress gateway with presets, host, CIDR, HTTP method and path rules,
   DNS filtering, approvals and a policy log,
 - credential injection for the built-in services (Anthropic, OpenAI, Google,
@@ -51,10 +53,15 @@ Arm64. It has:
 - published ports,
 - the agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode and
   Kiro CLI, and a plain shell,
-- Docker Engine in each sandbox, with bridge networks and Compose service
-  names on gVisor,
+- Docker Engine in each sandbox: the full Docker Engine in a microVM, and
+  Docker with bridge networks and Compose service names on gVisor,
+- the memory use of each running sandbox in `sandpit inspect`,
 - the `sandpit` CLI, the local REST API over a Unix socket, an OpenAPI file
   and a Go SDK.
+
+The code also has the vz backend for macOS on Apple silicon
+(Virtualization.framework). The releases do not contain it yet. See
+[macOS](docs/install.md#macos).
 
 The rows of phase 2 in the roadmap:
 
@@ -67,9 +74,11 @@ The rows of phase 2 in the roadmap:
 | Port publishing | Done. See [Published ports](docs/ports.md). |
 | Clone mode | Done. See [Clone mode](docs/workspaces.md#clone-mode). |
 | Amazon Bedrock with AWS SigV4 | Done. See [Amazon Bedrock](docs/credentials.md#amazon-bedrock). |
-| Replay of host file events | Done on Linux, for direct mode. See [File watchers](docs/workspaces.md#file-watchers). |
-| MicroVMs: libkrun on Linux, Virtualization.framework on macOS | Later in phase 2. The Linux packages already contain the libkrun files. |
-| Private Docker Engine | On gVisor, Docker works with limits. The full Docker Engine comes with the microVM backends. |
+| Replay of host file events | Done for direct mode. On macOS, the daemon gets the host changes from FSEvents. See [File watchers](docs/workspaces.md#file-watchers). |
+| MicroVMs: libkrun on Linux | Done. The Linux packages contain the libkrun files. The backend `auto` selects libkrun when the host has KVM. Only CI boots a microVM in the tests, because a boot needs `/dev/kvm`: see the jobs `kvm-smoke` and `e2e-libkrun`. These jobs run on x86-64 only. For Linux on Arm64, CI only builds the programs and the guest files, and boots no libkrun microVM. See [Prepare the host for the libkrun backend](docs/install.md#prepare-the-host-for-the-libkrun-backend). |
+| MicroVMs: Virtualization.framework on macOS | In the code, not in the releases. The `macos` CI job builds the vz backend and runs its unit tests. Only a self-hosted Mac with Apple silicon can boot it (`e2e-vz.yml`). The releases get macOS files after `e2e-vz.yml` passes once. See [macOS](docs/install.md#macos). |
+| Private Docker Engine | Done. A microVM runs the full Docker Engine with its own network rules. On gVisor, Docker works with limits. |
+| Memory use and benchmarks | Done. See [The sandbox object](docs/api.md#the-sandbox-object) and [docs/design/benchmark.md](docs/design/benchmark.md). |
 
 Later phases add Windows (phase 3), review mode (phase 3), OAuth logins
 (phase 3), a desktop app (phase 3), kits (phase 4) and remote daemons
@@ -77,8 +86,9 @@ Later phases add Windows (phase 3), review mode (phase 3), OAuth logins
 
 ## Install
 
-You need Linux on x86-64 or Arm64. See [docs/install.md](docs/install.md)
-for the full requirements.
+You need Linux on x86-64 or Arm64. For the libkrun backend, the host also
+needs `/dev/kvm`. The releases have no files for macOS yet. See
+[docs/install.md](docs/install.md) for the full requirements.
 
 ### From a package
 
@@ -103,7 +113,8 @@ for the full requirements.
    $ sandpit doctor
    ```
 
-The packages contain gVisor `runsc`.
+The packages contain gVisor `runsc` and the files of the libkrun backend:
+libkrun, the guest kernel and `mke2fs`.
 
 ### From source
 
