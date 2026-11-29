@@ -3,8 +3,9 @@
 // The folders follow the XDG base directory specification:
 //
 //   - Config: $XDG_CONFIG_HOME/sandpit (policy.yaml, settings.yaml, ca.pem, the
-//     secret file fallback).
-//   - Data: $XDG_DATA_HOME/sandpit (templates, sandbox disks).
+//     secret file fallback, the custom secret definitions).
+//   - Data: $XDG_DATA_HOME/sandpit (templates, template base disks, sandbox
+//     disks).
 //   - State: $XDG_STATE_HOME/sandpit (audit log, daemon log).
 //   - Runtime: $XDG_RUNTIME_DIR/sandpit (API socket, helper and guest sockets).
 //     With no XDG_RUNTIME_DIR, /run/user/<uid>/sandpit when /run/user/<uid>
@@ -202,8 +203,20 @@ func (p Paths) SecretsFile() string { return filepath.Join(p.ConfigDir, "secrets
 // SecretsIndexFile lists secret names and scopes, with no values.
 func (p Paths) SecretsIndexFile() string { return filepath.Join(p.ConfigDir, "secrets-index.json") }
 
+// CustomSecretsFile holds the definitions of the custom secrets: the scope,
+// the name, the host, the variables and the prefix of each one. It holds no
+// values; the values stay in the secret store. The file has mode 0600.
+func (p Paths) CustomSecretsFile() string {
+	return filepath.Join(p.ConfigDir, "custom-secrets.json")
+}
+
 // TemplatesDir holds pulled templates.
 func (p Paths) TemplatesDir() string { return filepath.Join(p.DataDir, "templates") }
+
+// TemplateDisksDir holds the base disks of the microVM backends: one
+// read-only disk file for each template image. All sandboxes of a template
+// share its base disk.
+func (p Paths) TemplateDisksDir() string { return filepath.Join(p.TemplatesDir(), "disks") }
 
 // SandboxesDir holds one folder for each sandbox.
 func (p Paths) SandboxesDir() string { return filepath.Join(p.DataDir, "sandboxes") }

@@ -14,16 +14,6 @@ func laterCmd(use, short, feature string, n int) *cobra.Command {
 	}
 }
 
-func (a *app) portCmd() *cobra.Command {
-	cmd := groupCmd("port", "Publish sandbox ports on the host (phase 2)")
-	cmd.AddCommand(
-		laterCmd("publish NAME HOST_PORT:GUEST_PORT", "Publish a guest port on the host (phase 2)", "Port publishing", 2),
-		laterCmd("ls NAME", "List the published ports (phase 2)", "Port publishing", 2),
-		laterCmd("rm NAME HOST_PORT", "Remove a published port (phase 2)", "Port publishing", 2),
-	)
-	return cmd
-}
-
 func (a *app) diffCmd() *cobra.Command {
 	return laterCmd("diff NAME", "Show the changes of a review-mode sandbox (phase 3)", "Review mode", 3)
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
@@ -59,6 +60,11 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 	if a.Decision == policy.Deny && a.Scope != approvals.ScopeOnce {
 		// A deny adds no rule, so a lasting scope would promise a block
 		// that does not exist.
+		if s.approvalKind(id) == approvals.KindSSHSign {
+			s.writeError(w, r, invalid("a deny answers this signature only, so its scope must be once, not %q", a.Scope).
+				withHint("The next signature with this key asks again."))
+			return
+		}
 		s.writeError(w, r, invalid("a deny answers this connection only, so its scope must be once, not %q", a.Scope).
 			withHint("To block the host for longer, add a rule: sandpit policy deny network HOST"))
 		return
@@ -72,10 +78,22 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 			s.writeError(w, r, notFound("approval %s not found; it can be answered or expired", id))
 			return
 		}
-		if list[i].Port == 0 {
-			s.writeError(w, r, invalid("this approval has no port, so a rule would allow all ports").
-				withHint(`Answer with the scope "once".`))
-			return
+		switch list[i].Kind {
+		case approvals.KindSSHSign:
+			// A signature answer adds no rule. "sandbox" keeps a grant for
+			// the key until the sandbox stops, and nothing lasts longer.
+			if a.Scope == approvals.ScopeAlways {
+				s.writeError(w, r, invalid("an ssh-sign approval takes the scope once or sandbox, not always").
+					withHint(`To allow this key until the sandbox stops, answer with the scope "sandbox".`))
+				return
+			}
+		default:
+			// The port check applies to network approvals only.
+			if list[i].Port == 0 {
+				s.writeError(w, r, invalid("this approval has no port, so a rule would allow all ports").
+					withHint(`Answer with the scope "once".`))
+				return
+			}
 		}
 	}
 	p, err := s.opts.Approvals.Answer(id, a)
@@ -83,8 +101,19 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 		s.writeError(w, r, err)
 		return
 	}
-	s.log.Info("approval answered", "id", id, "decision", string(a.Decision), "scope", a.Scope)
+	s.log.Info("approval answered", "id", id, "kind", p.Kind, "decision", string(a.Decision), "scope", a.Scope)
 	writeJSON(w, http.StatusOK, apiApproval(p))
+}
+
+// approvalKind returns the kind of the approval that waits with this ID,
+// or "" when no approval with this ID waits.
+func (s *server) approvalKind(id string) string {
+	for _, p := range s.opts.Approvals.List() {
+		if p.ID == id {
+			return p.Kind
+		}
+	}
+	return ""
 }
 
 // Templates.
@@ -116,7 +145,7 @@ func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 	}
 	ref := strings.TrimSpace(body.Ref)
 	if ref == "" {
-		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/sandpit/claude-code:1"}.`))
+		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/sandpit/base:1"}.`))
 		return
 	}
 	if _, err := templates.NormaliseRef(ref); err != nil {
@@ -282,7 +311,7 @@ func (s *server) backendChecks(ctx context.Context) []api.BackendInfo {
 		go func() {
 			defer wg.Done()
 			c := s.opts.Drivers[n].Check(ctx)
-			bi := api.BackendInfo{Name: n, Available: c.Available, Reason: ptrIf(c.Reason), Limited: slicePtr(c.Limited)}
+			bi := api.BackendInfo{Name: n, Kind: apiBackendKind(n), Available: c.Available, Reason: ptrIf(c.Reason), Limited: slicePtr(c.Limited)}
 			if len(c.Details) > 0 {
 				d := make(map[string]string, len(c.Details))
 				for k, v := range c.Details {
@@ -297,8 +326,50 @@ func (s *server) backendChecks(ctx context.Context) []api.BackendInfo {
 	return out
 }
 
+// sshInfoTimeout limits the probe of the SSH agent of the host for the
+// system information. A slow agent must not hold the answer.
+// sshInfoGrace is the extra time for a probe that does not stop at the
+// end of its context. The sum stays below the 3 s time limit of sandpit
+// doctor and sandpit version.
+const (
+	sshInfoTimeout = 2 * time.Second
+	sshInfoGrace   = 500 * time.Millisecond
+)
+
+// sshAgentInfo probes the SSH agent of the host with the ssh_agent.socket
+// setting. It returns in sshInfoTimeout plus sshInfoGrace or less.
+func (s *server) sshAgentInfo(ctx context.Context) sshagent.Info {
+	done := make(chan sshagent.Info, 1)
+	go func() {
+		pctx, cancel := context.WithTimeout(ctx, sshInfoTimeout)
+		defer cancel()
+		done <- sshagent.Probe(pctx, s.opts.Settings.Get().SSHAgent.Socket)
+	}()
+	wait := time.NewTimer(sshInfoTimeout + sshInfoGrace)
+	defer wait.Stop()
+	select {
+	case info := <-done:
+		return info
+	case <-wait.C:
+		return sshagent.Info{Error: "the SSH agent of the host did not answer in time"}
+	}
+}
+
 func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	p := s.opts.Paths
+	// The probe runs while the backends are checked.
+	sshInfo := make(chan sshagent.Info, 1)
+	go func() { sshInfo <- s.sshAgentInfo(r.Context()) }()
+	// The default backend can need a backend check that is not in the
+	// cache of the manager. It also runs while the backends are checked.
+	defBackend := make(chan string, 1)
+	go func() {
+		if s.opts.DefaultBackend == nil {
+			defBackend <- ""
+			return
+		}
+		defBackend <- s.opts.DefaultBackend()
+	}()
 	info := api.SystemInfo{
 		Version:        version.Version,
 		Commit:         ptrIf(version.Commit),
@@ -326,12 +397,11 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 			"sandboxes":  p.SandboxesDir(),
 		},
 	}
-	if s.opts.DefaultBackend != nil {
-		info.DefaultBackend = s.opts.DefaultBackend()
-	}
+	info.DefaultBackend = <-defBackend
 	if s.mgr != nil {
 		info.SandboxesTotal, info.SandboxesRunning = s.mgr.Counts()
 	}
+	info.SshAgent = apiSSHAgentInfo(<-sshInfo)
 	writeJSON(w, http.StatusOK, info)
 }
 

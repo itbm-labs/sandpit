@@ -1,34 +1,52 @@
 # syntax=docker/dockerfile:1
 #
-# Sandpit template for Gemini CLI: ghcr.io/sandpit/gemini:1
+# Sandpit template for Gemini CLI: the official template "gemini"
 #
 # The OCI labels tell Sandpit how to start the agent, which credential
 # services give placeholders to the agent, and which hosts the sandbox
 # allows by default. See docs/templates.md.
 #
-# BASE_IMAGE lets CI build this image on the exact base image digest that
-# it built before. The default is the published base template.
+# Sandpit does not publish this image. The Sandpit binaries embed this
+# folder, and the first use of the agent builds the template on the computer
+# of the user (see docs/templates.md).
+#
+# BASE_IMAGE selects the base image. The default is the published base
+# template. CI builds this image on the base target of
+# templates/docker-bake.hcl.
 
 ARG BASE_IMAGE=ghcr.io/sandpit/base:1
 FROM ${BASE_IMAGE}
 
-# The npm version or dist-tag of Gemini CLI.
-ARG GEMINI_CLI_VERSION=latest
+# The npm version of Gemini CLI (the package @google/gemini-cli). Change it
+# only when you upgrade Sandpit.
+ARG GEMINI_CLI_VERSION=0.71.1
 
 USER root
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Install system-wide, in /usr/local, so that the install does not depend on
 # the UID of the agent user.
-RUN npm install --global --prefix /usr/local "@google/gemini-cli@${GEMINI_CLI_VERSION}" \
- && npm cache clean --force \
- && gemini --version
+# The version check runs with a temporary home folder, so that it leaves
+# no files in the image, and the build stops if npm installed another
+# version.
+RUN set -eux; \
+    npm install --global --prefix /usr/local "@google/gemini-cli@${GEMINI_CLI_VERSION}"; \
+    npm cache clean --force; \
+    tmp="$(mktemp -d)"; \
+    HOME="${tmp}" gemini --version | tee "${tmp}/version"; \
+    grep -qF "${GEMINI_CLI_VERSION}" "${tmp}/version"; \
+    rm -rf "${tmp}"
 
-# System settings of Gemini CLI: no auto-update and no usage statistics.
+# System settings of Gemini CLI: no auto-update, no usage statistics and no
+# folder trust. Folder trust is off, because the sandbox is the isolation
+# boundary. When folder trust is on, Gemini CLI does not trust the
+# workspace and changes YOLO mode back to the default approval mode.
 # The user settings in ~/.gemini/settings.json cannot change these values.
 RUN install -d -m 0755 /etc/gemini-cli \
  && printf '%s\n' \
       '{' \
       '  "general": {"enableAutoUpdate": false, "enableAutoUpdateNotification": false},' \
-      '  "privacy": {"usageStatisticsEnabled": false}' \
+      '  "privacy": {"usageStatisticsEnabled": false},' \
+      '  "security": {"folderTrust": {"enabled": false}}' \
       '}' > /etc/gemini-cli/settings.json \
  && jq -e . /etc/gemini-cli/settings.json >/dev/null
 

@@ -21,6 +21,8 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
 )
@@ -44,7 +46,7 @@ const (
 
 // systemPaths are guest paths that a mount must not cover, because the
 // guest needs them.
-var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", "/etc/resolv.conf", "/etc/hosts"}
+var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // createPlan is a checked create request.
 type createPlan struct {
@@ -91,12 +93,16 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if xerr != nil {
 		return nil, xerr
 	}
+	sshCfg, xerr := checkSSHRequest(req.SSHAgent)
+	if xerr != nil {
+		return nil, xerr
+	}
 	ref := req.Template
 	if ref == "" {
 		ref = s.Agents[ag.Name]
 	}
 	if ref == "" {
-		ref = ag.Template
+		ref = ag.TemplateFor(s.BaseImage())
 	}
 	if ref == "" {
 		return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
@@ -113,6 +119,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if len(req.Shadows) > maxShadows {
 		return nil, errInvalid("", "too many shadow folders: %d (the limit is %d)", len(req.Shadows), maxShadows)
 	}
+	if len(req.Shadows) > 0 && mode == ModeClone {
+		return nil, errInvalid("Shadow folders work only in the mode direct. The clone is on the sandbox disk.", "a sandbox in clone mode cannot have shadow folders")
+	}
 	if len(req.Shadows) > 0 && mode != ModeDirect {
 		return nil, errInvalid("Shadow folders are paths in the workspace.", "a mountless sandbox cannot have shadow folders")
 	}
@@ -125,6 +134,12 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	}
 
 	var ws workspace.Info
+	if mode == ModeClone {
+		// buildMounts checks the Git files of the workspace.
+		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
+			return nil, xerr
+		}
+	}
 	if mode == ModeDirect {
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
 			return nil, xerr
@@ -134,6 +149,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			return nil, xerr
 		}
 		if req.Worktree != "" {
+			if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
+				return nil, xerr
+			}
 			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, ws, extra); xerr != nil {
 				return nil, xerr
 			}
@@ -154,6 +172,16 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	}
 
 	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start}
+	// A missing official agent template stops a new sandbox, not the
+	// reuse of an existing one.
+	missing := m.checkOfficial(tplRef, s.BaseImage())
+	// A mount over the Docker folder of a microVM guest also stops only a
+	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
+	// that exists.
+	var dockerDirErr *Error
+	if docker && usesBaseDisk(drv) {
+		dockerDirErr = checkDockerDir(mounts, shadows)
+	}
 
 	// Find the sandbox for the same workspace and agent, or add a new one.
 	m.mu.Lock()
@@ -173,12 +201,25 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		reuse = m.findReuseLocked(ag.Name, mode, ws)
 	}
 	if reuse != nil {
+		// The SSH agent settings are fixed at create.
+		if xerr := checkReuseSSH(reuse.sb, req.SSHAgent != nil, sshCfg); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		start := req.Start
 		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 			return m.runReuse(ctx, reuse, start, opID)
 		})
+	}
+	if missing != nil {
+		m.mu.Unlock()
+		return nil, missing
+	}
+	if dockerDirErr != nil {
+		m.mu.Unlock()
+		return nil, dockerDirErr
 	}
 	name := req.Name
 	if name == "" {
@@ -207,9 +248,16 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		AgentArgs: args,
 		GitDirs:   gitDirs,
 		Docker:    &docker,
+		SSHAgent:  sshCfg,
 	}
-	if mode == ModeDirect {
+	if sshCfg != nil && !sshCfg.Confirms() {
+		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
+	}
+	if mode == ModeDirect || mode == ModeClone {
 		sb.Workdir = ws.Path
+	}
+	if mode == ModeClone {
+		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: ws.Path}
 	}
 	e := newEntry(sb, agentState{})
 	// The create holds the operation lock from the start, so that another
@@ -269,6 +317,14 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	m.publishState(id, name, string(StateCreating), "")
 	progress := m.progress(opID, name)
 
+	if p.mode == ModeClone {
+		// Before the template pull, so that a remote with another URL
+		// fails the create at once. The rollback removes the remote.
+		progress("adding the Git remote " + cloneRemote(name))
+		if xerr := m.addCloneRemote(ctx, snap); xerr != nil {
+			return fail(xerr)
+		}
+	}
 	tpl, release, err := m.resolveTemplate(ctx, e, p.tplRef, progress)
 	if err != nil {
 		return fail(err)
@@ -277,14 +333,23 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	// from then on, digestInUse reports it.
 	defer release()
 	ag := p.agent.WithLabels(tpl.Config.Labels)
-	services, skipped := phaseOneServices(ag.Services)
+	services, skipped := availableServices(ag.Services)
 	creds, err := credentials.NewSandbox(name, services)
 	if err != nil {
 		return fail(newError(CodeInternal, "", "cannot make the credential placeholders: %s", cleanText(err.Error(), maxErrText)))
 	}
+	// The custom secrets of the global scope. A client can also define
+	// custom secrets of the sandbox scope while the create runs. The start
+	// adds the bindings of later definitions.
+	if m.custom != nil {
+		creds.EnsureCustom(m.custom)
+	}
 	var warnings []string
 	for _, s := range skipped {
 		warnings = append(warnings, fmt.Sprintf("The template asks for the credential service %q, which this Sandpit version does not support.", s))
+	}
+	if w := copilotSecretWarning(m.sec, name, services); w != "" {
+		warnings = append(warnings, w)
 	}
 	if p.mode == ModeDirect {
 		progress("checking the workspace")
@@ -379,7 +444,19 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	}
 	e.gone = true
 	id, name := e.sb.ID, e.sb.Name
+	snap := cloneSandbox(e.sb)
 	m.mu.Unlock()
+	// A client could publish ports while the create ran. The entry is
+	// gone, so no publish can add a host address now. A publish that
+	// runs holds the port lock of the entry, so releasePorts waits for
+	// it, and the folders go after it.
+	m.releasePorts(e, id, name)
+	if snap.Clone != nil {
+		// A remote with another URL stays: the user made it.
+		if w := m.removeCloneRemote(snap); w != "" {
+			m.log.Info("the Git remote of a sandbox whose create failed stays", "sandbox", name, "reason", w)
+		}
+	}
 	if m.pol != nil {
 		if err := m.pol.RemoveScope(name); err != nil {
 			m.log.Warn("cannot remove the policy rules of a sandbox whose create failed", "sandbox", name, "err", err)
@@ -449,26 +526,21 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 // can accept a connection and then send nothing. When e is not nil, a
 // forced remove of e stops the pull, because the operation that pulls
 // holds the operation lock of e.
+//
+// The pull makes the artefact that the backend of e starts a sandbox from
+// (pullOptions).
 func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(string)) (*templates.Template, error) {
-	cctx, cancelCause := context.WithCancelCause(ctx)
-	defer cancelCause(nil)
+	if xerr := refuseOfficialPull(ref, m.settings().BaseImage()); xerr != nil {
+		return nil, xerr
+	}
+	cctx, done, ok := m.stopOnRemove(ctx, e)
+	if !ok {
+		return nil, newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
+	}
+	defer done()
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)
 	defer cancel()
-	if e != nil {
-		m.mu.Lock()
-		if e.removeWanted {
-			m.mu.Unlock()
-			return nil, newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
-		}
-		e.cancelPull = cancelCause
-		m.mu.Unlock()
-		defer func() {
-			m.mu.Lock()
-			e.cancelPull = nil
-			m.mu.Unlock()
-		}()
-	}
-	t, err := m.tpl.Pull(pctx, ref, progress)
+	t, err := m.tpl.PullWith(pctx, ref, m.pullOptions(ctx, e), progress)
 	if err == nil {
 		return t, nil
 	}
@@ -505,6 +577,126 @@ func pullError(ref string, err error) *Error {
 	return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
 }
 
+// stopOnRemove returns a context that a forced remove of e ends with the
+// cause errPullRemoved, and a function that releases it. The caller runs a
+// long step of an operation that holds the operation lock of e, for
+// example a pull, so that a forced remove does not wait for that step.
+// With e nil, the context ends only with ctx. ok is false when a forced
+// remove of e waits already.
+func (m *manager) stopOnRemove(ctx context.Context, e *entry) (_ context.Context, done func(), ok bool) {
+	cctx, cancelCause := context.WithCancelCause(ctx)
+	if e == nil {
+		return cctx, func() { cancelCause(nil) }, true
+	}
+	m.mu.Lock()
+	if e.removeWanted {
+		m.mu.Unlock()
+		cancelCause(nil)
+		return nil, nil, false
+	}
+	e.cancelPull = cancelCause
+	m.mu.Unlock()
+	return cctx, func() {
+		m.mu.Lock()
+		e.cancelPull = nil
+		m.mu.Unlock()
+		cancelCause(nil)
+	}, true
+}
+
+// usesBaseDisk tells if drv starts a sandbox from the base disk of the
+// template (backend.DiskImager), and not from the unpacked root file
+// system.
+func usesBaseDisk(drv backend.Driver) bool {
+	d, ok := drv.(backend.DiskImager)
+	return ok && d.UsesBaseDisk()
+}
+
+// diskBuilder returns drv as the builder of base disks, when drv starts a
+// sandbox from a base disk and can make one.
+func diskBuilder(drv backend.Driver) (templates.DiskBuilder, bool) {
+	if !usesBaseDisk(drv) {
+		return nil, false
+	}
+	b, ok := drv.(templates.DiskBuilder)
+	return b, ok
+}
+
+// pullOptions returns the artefacts of a pull for the sandbox e. A backend
+// that starts a sandbox from a base disk gets only the base disk: the
+// driver makes it, and the host does not unpack the layers. The other
+// backends get the unpacked root file system. With e nil (a template
+// pull), the default backend decides.
+func (m *manager) pullOptions(ctx context.Context, e *entry) templates.PullOptions {
+	var name string
+	if e != nil {
+		m.mu.Lock()
+		name = e.sb.Backend
+		m.mu.Unlock()
+	} else {
+		name = m.defaultBackend(ctx)
+	}
+	if b, ok := diskBuilder(m.drivers[name]); ok {
+		return templates.PullOptions{NoRootfs: true, Disk: b}
+	}
+	return templates.PullOptions{}
+}
+
+// templateArtefact returns tpl with the artefact that drv starts the
+// sandbox e from. A driver that uses a base disk gets the base disk:
+// templates.Store.EnsureDisk makes it with the driver when the store has
+// none. The other drivers get the unpacked root file system:
+// templates.Store.EnsureRootfs unpacks it when the store has none, for
+// example for a template that a microVM backend pulled. A forced remove
+// of e stops the work. The caller holds the operation lock of e.
+func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Driver, tpl *templates.Template, progress func(string)) (*templates.Template, error) {
+	disk := usesBaseDisk(drv)
+	if disk && tpl.BaseDisk != "" || !disk && tpl.RootfsDir != "" {
+		return tpl, nil
+	}
+	var b templates.DiskBuilder
+	what := "the root file system"
+	if disk {
+		what = "the base disk"
+		var ok bool
+		if b, ok = diskBuilder(drv); !ok {
+			return nil, newError(CodeInternal, "", "the %s backend cannot make the base disk of the template %s", drv.Name(), tpl.ID)
+		}
+	}
+	cctx, done, ok := m.stopOnRemove(ctx, e)
+	if !ok {
+		return nil, newError(CodeUnavailable, "", "%s of the template %s was not made: %v", what, tpl.ID, errPullRemoved)
+	}
+	defer done()
+	var t *templates.Template
+	var err error
+	if disk {
+		t, err = m.tpl.EnsureDisk(cctx, tpl.Digest, b, progress)
+	} else {
+		t, err = m.tpl.EnsureRootfs(cctx, tpl.Digest, progress)
+	}
+	switch {
+	case err == nil:
+		return t, nil
+	case ctx.Err() != nil:
+		return nil, asError(ctx.Err(), CodeUnavailable)
+	case errors.Is(context.Cause(cctx), errPullRemoved):
+		return nil, newError(CodeUnavailable, "", "%s of the template %s was not made: %v", what, tpl.ID, errPullRemoved)
+	case errors.Is(err, templates.ErrNotFound):
+		return nil, asError(err, CodeInternal)
+	}
+	return nil, newError(CodeInternal, "Run: sandpit doctor",
+		"cannot make %s of the template %s: %s", what, tpl.ID, cleanText(err.Error(), maxErrText))
+}
+
+// setBaseDisk gives spec the base disk of tpl when drv starts a sandbox
+// from a base disk. The other drivers get no base disk.
+func setBaseDisk(spec *backend.Spec, drv backend.Driver, tpl *templates.Template) {
+	if usesBaseDisk(drv) {
+		spec.Image.BaseDisk = tpl.BaseDisk
+	}
+}
+
 // templateWorkdir returns the workdir of a mountless sandbox: the WORKDIR
 // of the template, or /home/agent/workspace.
 func templateWorkdir(t *templates.Template) string {
@@ -515,16 +707,16 @@ func templateWorkdir(t *templates.Template) string {
 	return defaultAgentWorkdir
 }
 
-// phaseOneServices returns the services that Sandpit supports now, and the
-// other names.
-func phaseOneServices(names []string) (ok, skipped []string) {
+// availableServices returns the services that this version of Sandpit
+// supports, and the other names.
+func availableServices(names []string) (ok, skipped []string) {
 	seen := map[string]bool{}
 	for _, n := range names {
 		if seen[n] {
 			continue
 		}
 		seen[n] = true
-		if s, found := credentials.LookupService(n); found && s.Phase <= 1 {
+		if s, found := credentials.LookupService(n); found && s.Available() {
 			ok = append(ok, n)
 		} else {
 			skipped = append(skipped, cleanText(n, 64))
@@ -533,34 +725,61 @@ func phaseOneServices(names []string) (ok, skipped []string) {
 	return ok, skipped
 }
 
-// phaseOneAgents returns the names of the agents of phase 1.
-func phaseOneAgents() []string {
+// copilotSecretWarning is the warning for a sandbox with the copilot
+// service when the copilot service has no secret and the github service
+// has one. The copilot service never uses the github secret. When the
+// sandbox also has the github service, Copilot CLI then reads GH_TOKEN,
+// which has the placeholder of a classic token, and refuses it. The check
+// reads the secrets of the sandbox scope and of the global scope, as the
+// proxy does. It returns "" when no warning applies.
+func copilotSecretWarning(store secrets.Store, sandbox string, services []string) string {
+	if store == nil || !slices.Contains(services, "copilot") {
+		return ""
+	}
+	probe, err := credentials.NewSandbox(sandbox, []string{"copilot", "github"})
+	if err != nil {
+		return ""
+	}
+	have := probe.Services(store)
+	if slices.Contains(have, "copilot") || !slices.Contains(have, "github") {
+		return ""
+	}
+	return `The copilot service has no secret. Copilot CLI does not use the github secret. Set a fine-grained token with the "Copilot Requests" permission: sandpit secret set copilot`
+}
+
+// availableAgents returns the names of the agents that this version of
+// Sandpit supports.
+func availableAgents() []string {
 	var out []string
 	for _, a := range agents.Builtin() {
-		if a.Phase <= 1 {
+		if a.Available() {
 			out = append(out, a.Name)
 		}
 	}
 	return out
 }
 
+// lookupBuiltinAgent finds a built-in adapter. A test replaces it to check
+// the error for an adapter that is not available.
+var lookupBuiltinAgent = agents.Lookup
+
 func lookupAgent(name string) (agents.Agent, *Error) {
-	hint := "Use one of the agents: " + strings.Join(phaseOneAgents(), ", ") + "."
+	hint := "Use one of the agents: " + strings.Join(availableAgents(), ", ") + "."
 	if name == "" {
 		return agents.Agent{}, errInvalid(hint, "no agent; name the agent of the sandbox")
 	}
-	ag, ok := agents.Lookup(name)
+	ag, ok := lookupBuiltinAgent(name)
 	if !ok {
 		return agents.Agent{}, errInvalid(hint, "unknown agent %q", cleanText(name, 64))
 	}
-	if ag.Phase > 1 {
+	if !ag.Available() {
 		return agents.Agent{}, errPhase("The "+ag.Name+" agent", ag.Phase)
 	}
 	return ag, nil
 }
 
 func resolveMode(req CreateRequest) (Mode, *Error) {
-	const hint = "Use the mode direct or mountless."
+	const hint = "Use the mode direct, mountless or clone."
 	switch req.Mode {
 	case "":
 		if req.Workspace != "" || req.Worktree != "" {
@@ -581,33 +800,117 @@ func resolveMode(req CreateRequest) (Mode, *Error) {
 		}
 		return ModeMountless, nil
 	case ModeClone:
-		return "", errPhase("Clone mode", 2)
+		switch {
+		case req.Workspace == "":
+			return "", errInvalid("Give the top folder of a Git repository as the workspace.", "a sandbox in clone mode needs a workspace")
+		case req.Worktree != "":
+			return "", errInvalid("Make the worktree with git worktree add, and give it as the workspace. Or use the mode direct.",
+				"a sandbox in clone mode cannot use --worktree")
+		}
+		return ModeClone, nil
 	case ModeReview:
 		return "", errPhase("Review mode", 3)
 	}
 	return "", errInvalid(hint, "unknown workspace mode %q", cleanText(string(req.Mode), 64))
 }
 
-// resolveBackend finds the driver of a backend and checks that it works.
-func (m *manager) resolveBackend(ctx context.Context, name string, s config.Settings) (string, backend.Driver, backend.Check, *Error) {
+// The names of the built-in backends.
+const (
+	backendGVisor  = "gvisor"
+	backendLibkrun = "libkrun"
+	backendVZ      = "vz"
+)
+
+// autoBackends are the backends that the value auto selects from, in this
+// order. The microVM backends come first, because each microVM has its own
+// guest kernel.
+var autoBackends = []string{backendLibkrun, backendVZ, backendGVisor}
+
+// microVMBackend returns the backend that the value microvm names on the
+// operating system goos (runtime.GOOS): vz on macOS, libkrun on the other
+// systems.
+func microVMBackend(goos string) string {
+	if goos == "darwin" {
+		return backendVZ
+	}
+	return backendLibkrun
+}
+
+// backendName returns the backend of a create: the backend of the request
+// (name), else the backend setting. It replaces the value auto with the
+// backend that autoBackend selects, and the aliases microvm and krun with
+// the name of a driver. Other names stay as they are.
+func (m *manager) backendName(ctx context.Context, name string, s config.Settings) string {
 	if name == "" {
 		name = s.Backend
 	}
 	switch name {
 	case "", "auto":
-		name = "gvisor"
-	case "krun", "libkrun", "microvm":
-		return "", nil, backend.Check{}, errPhase("The libkrun microVM backend", 2)
-	case "vz":
-		return "", nil, backend.Check{}, errPhase("The Virtualization.framework backend", 2)
-	case "openvmm":
+		return m.autoBackend(ctx)
+	case "microvm":
+		return microVMBackend(hostOS)
+	case "krun":
+		return backendLibkrun
+	}
+	return name
+}
+
+// autoBackend returns the backend that the value auto selects: the first
+// backend of autoBackends that the daemon has and whose check passes. It
+// uses the cached checks (checkDriver). When no backend passes, it
+// returns gvisor when the daemon has it, else the first backend of
+// autoBackends that the daemon has, else gvisor. The error of the create
+// then tells why that backend does not work.
+func (m *manager) autoBackend(ctx context.Context) string {
+	for _, name := range autoBackends {
+		if drv := m.drivers[name]; drv != nil && m.checkDriver(ctx, drv).Available {
+			return name
+		}
+	}
+	if m.drivers[backendGVisor] != nil {
+		return backendGVisor
+	}
+	for _, name := range autoBackends {
+		if m.drivers[name] != nil {
+			return name
+		}
+	}
+	return backendGVisor
+}
+
+// defaultBackend returns the backend that a create with no backend gets
+// now: the backend setting, with auto and the aliases replaced
+// (backendName). The backend does not have to work on this host.
+func (m *manager) defaultBackend(ctx context.Context) string {
+	return m.backendName(ctx, "", m.settings())
+}
+
+// DefaultBackend returns the backend that a create with no backend gets
+// now. The value auto of the backend setting selects the first backend of
+// libkrun, vz and gvisor that the daemon has and that works on this host.
+// It uses the cached availability checks of the manager. The value
+// microvm selects the microVM backend of the host: libkrun on Linux, vz
+// on macOS. When no backend works, DefaultBackend returns gvisor (or the
+// microVM backend on a host with no gVisor backend), and a create gives
+// the reason. ctx limits a check that is not in the cache.
+func (m *Manager) DefaultBackend(ctx context.Context) string { return m.impl.defaultBackend(ctx) }
+
+// resolveBackend finds the driver of a backend and checks that it works.
+func (m *manager) resolveBackend(ctx context.Context, name string, s config.Settings) (string, backend.Driver, backend.Check, *Error) {
+	name = m.backendName(ctx, name, s)
+	if name == "openvmm" {
 		return "", nil, backend.Check{}, errPhase("The OpenVMM backend", 3)
 	}
 	drv := m.drivers[name]
-	if drv == nil && name == "gvisor" && len(m.drivers) == 0 {
-		// gVisor works only on Linux. The backends of the other systems
-		// come in a later phase.
+	if drv == nil && len(m.drivers) == 0 && (name == backendGVisor || name == microVMBackend(hostOS)) {
+		// This version has no backend for the system of the host: gVisor
+		// and libkrun work only on Linux.
 		if xerr := NoBackendError(hostOS); xerr != nil {
+			return "", nil, backend.Check{}, xerr
+		}
+	}
+	if drv == nil {
+		if xerr := backendOSError(name, hostOS); xerr != nil {
 			return "", nil, backend.Check{}, xerr
 		}
 	}
@@ -853,6 +1156,30 @@ func (m *manager) checkProtected(real string) *Error {
 	return nil
 }
 
+// guestDockerDir is the Docker folder of a microVM guest. Stage 0 mounts
+// the dockerd data of the read-write disk there, before the shares.
+const guestDockerDir = "/var/lib/docker"
+
+// checkDockerDir refuses a mount or a shadow folder at or over the Docker
+// folder of a microVM guest. The mount would hide the Docker folder, and
+// the guest refuses such a boot configuration (guestproto.ParseBootConfig).
+// The caller checks only a sandbox of a backend that uses a base disk and
+// that has the Docker Engine.
+func checkDockerDir(mounts []backend.Mount, shadows []string) *Error {
+	const hint = "Use another guest path, or turn off the Docker Engine with docker: false in settings.yaml."
+	for _, mt := range mounts {
+		if within(guestDockerDir, mt.Destination) {
+			return errInvalid(hint, "the mount at %s would hide the Docker folder %s of the sandbox", mt.Destination, guestDockerDir)
+		}
+	}
+	for _, p := range shadows {
+		if within(guestDockerDir, p) {
+			return errInvalid(hint, "the shadow folder %s would hide the Docker folder %s of the sandbox", p, guestDockerDir)
+		}
+	}
+	return nil
+}
+
 // checkDestination refuses a guest path over a system path of the guest.
 func checkDestination(dst string) *Error {
 	if !isAbsClean(dst) || dst == "/" {
@@ -910,11 +1237,19 @@ func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
 
 // buildMounts returns the mounts of a sandbox, primary first: the
 // workspace, then the main Git directory of a linked worktree, then the
-// extra mounts. It also returns the Git directories to watch.
+// extra mounts. It also returns the Git directories to watch. In clone
+// mode, the workspace and the main Git directory are read-only, the
+// workspace is at cloneSourceDir, and the Git guard does not watch them.
 func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Mount) ([]backend.Mount, []string, []string, *Error) {
 	mounts := []backend.Mount{}
 	var warnings []string
 	common := ""
+	if mode == ModeClone {
+		var xerr *Error
+		if mounts, xerr = m.cloneMounts(ws, extra); xerr != nil {
+			return nil, nil, nil, xerr
+		}
+	}
 	if mode == ModeDirect {
 		mounts = append(mounts, backend.Mount{Source: ws.RealPath, Destination: ws.Path})
 		var trusted bool
@@ -1012,12 +1347,12 @@ func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
 }
 
 // sameKey tells if a sandbox has the same workspace key: the same
-// workspace for a direct-mount sandbox, or no workspace.
+// workspace for a sandbox in direct or clone mode, or no workspace.
 func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 	if sb.Mode != mode {
 		return false
 	}
-	if mode != ModeDirect {
+	if mode != ModeDirect && mode != ModeClone {
 		return true
 	}
 	return sameWorkspace(sb, ws.Path, ws.RealPath)

@@ -23,6 +23,7 @@ const (
 	indexName  = "index.json"
 	layoutName = "layout"
 	rootfsName = "rootfs"
+	disksName  = "disks"
 
 	indexVersion = 1
 	// maxBlobSize limits a blob with no size in its descriptor.
@@ -58,10 +59,14 @@ type store struct {
 	dir        string
 	layoutPath string
 	rootfsPath string
+	disksPath  string
 	u          Unpacker
 
-	// blobMu protects the blobs and root file systems: a pull holds it
-	// for reading while it writes, Remove and GC hold it for writing.
+	// blobMu protects the blobs and root file systems: a pull and
+	// EnsureRootfs hold it for reading while they write, Remove and GC
+	// hold it for writing. A disk build of EnsureDisk does not hold it: a
+	// lease keeps its template and blobs, and diskBuilds keeps its
+	// temporary file.
 	blobMu sync.RWMutex
 
 	// mu protects the fields below and the index files.
@@ -76,6 +81,11 @@ type store struct {
 	// claims are the digests that a removal checks or deletes. Acquire
 	// waits until the claim ends.
 	claims map[string]chan struct{}
+	// diskCalls are the shared disk builds of EnsureDisk, by digest.
+	diskCalls map[string]*call
+	// diskBuilds counts the disk builds that write a temporary file, by
+	// digest hex. GC keeps the temporary files of these builds.
+	diskBuilds map[string]int
 }
 
 func open(dir string, u Unpacker) (*Store, error) {
@@ -93,12 +103,15 @@ func open(dir string, u Unpacker) (*Store, error) {
 		dir:        dir,
 		layoutPath: filepath.Join(dir, layoutName),
 		rootfsPath: filepath.Join(dir, rootfsName),
+		disksPath:  filepath.Join(dir, disksName),
 		u:          u,
 		recs:       map[string]*record{},
 		inflight:   map[string]*call{},
 		dlocks:     map[string]chan struct{}{},
 		leases:     map[string]int{},
 		claims:     map[string]chan struct{}{},
+		diskCalls:  map[string]*call{},
+		diskBuilds: map[string]int{},
 	}
 	for _, d := range []string{dir, filepath.Join(s.layoutPath, "blobs", "sha256"), s.rootfsPath} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -130,8 +143,9 @@ func (s *store) setInUse(inUse func(string) bool) {
 	s.mu.Unlock()
 }
 
-// load reads index.json. A record whose root file system is missing is
-// dropped; GC removes its blobs.
+// load reads index.json. It sets the artefacts of each record from the
+// files that exist. A record that has no root file system and no base disk
+// is dropped; GC removes its blobs.
 func (s *store) load() error {
 	b, err := os.ReadFile(filepath.Join(s.dir, indexName))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -158,6 +172,13 @@ func (s *store) load() error {
 		r.ID = h.Hex[:12]
 		r.RootfsDir = filepath.Join(s.rootfsPath, h.Hex)
 		if !isDir(r.RootfsDir) {
+			r.RootfsDir, r.SizeBytes = "", 0
+		}
+		r.BaseDisk, r.BaseDiskBytes = "", 0
+		if p := s.diskPath(h.Hex); isDiskFile(p) {
+			r.BaseDisk, r.BaseDiskBytes = p, fileBytes(p)
+		}
+		if r.RootfsDir == "" && r.BaseDisk == "" {
 			continue
 		}
 		s.recs[r.Digest] = r
@@ -205,6 +226,27 @@ func (s *store) saveLocked() error {
 		return fmt.Errorf("templates: write layout index: %w", err)
 	}
 	return nil
+}
+
+// putLocked adds r to the records and returns the record of its digest.
+// When the store has a record of the digest, putLocked updates that record
+// from r and keeps its references and its artefacts, so that a pull can
+// add an artefact to a template. s.mu must be held.
+func (s *store) putLocked(r *record) *record {
+	old := s.recs[r.Digest]
+	if old == nil {
+		s.recs[r.Digest] = r
+		return r
+	}
+	old.PulledAt, old.Config = r.PulledAt, r.Config
+	old.MediaType, old.ManifestSize, old.Blobs = r.MediaType, r.ManifestSize, r.Blobs
+	if r.RootfsDir != "" {
+		old.RootfsDir, old.SizeBytes = r.RootfsDir, r.SizeBytes
+	}
+	if r.BaseDisk != "" {
+		old.BaseDisk, old.BaseDiskBytes = r.BaseDisk, r.BaseDiskBytes
+	}
+	return old
 }
 
 // sortedLocked returns the records, newest first.
@@ -486,12 +528,22 @@ func (s *store) deleteUnused(ctx context.Context, digests []string, inUse func(s
 }
 
 // deleteLocked removes the records with the given digests, their root
-// file systems and the blobs that no other record uses. When keep is set,
-// a record for which keep returns true stays. s.blobMu must be held for
-// writing. It returns the freed bytes.
+// file systems, their base disks and the blobs that no other record uses.
+// When keep is set, a record for which keep returns true stays. s.blobMu
+// must be held for writing. It returns the freed bytes.
+//
+// It moves each root file system to the trash before the record leaves
+// index.json. After a crash between the two steps, load drops the record
+// when it has no other artefact, and cleanStale removes the trash. In the
+// other order, a crash leaves a root file system that no record names, and
+// no clean-up removes it. The record leaves the map in the same lock as
+// the move, so that Get never reports a removed template whose root file
+// system is still at its path. A base disk with no record goes at the
+// next clean-up (removeStaleDisks).
 func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*record) bool) (int64, error) {
 	s.mu.Lock()
 	var gone []*record
+	var trash []string
 	for _, d := range digests {
 		r := s.recs[d]
 		if r == nil || (keep != nil && keep(r)) {
@@ -499,11 +551,17 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 		}
 		delete(s.recs, d)
 		gone = append(gone, r)
+		// The paths come from the digest, not from the record, so that
+		// the files go also when the record does not show them.
+		rootfs, _ := s.artefactPaths(r.Digest)
+		trash = append(trash, moveToTrash(rootfs))
 	}
 	if len(gone) == 0 {
 		s.mu.Unlock()
 		return 0, nil
 	}
+	// The moves must be on the disk before the new index.
+	syncDir(s.rootfsPath)
 	used := s.usedBlobsLocked()
 	err := s.saveLocked()
 	s.mu.Unlock()
@@ -513,8 +571,15 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 	if err != nil {
 		errs = append(errs, err)
 	}
-	for _, r := range gone {
-		size, rerr := s.removeRootfs(ctx, r.RootfsDir)
+	for i, r := range gone {
+		size, rerr := s.removeRootfs(ctx, trash[i])
+		if rerr != nil {
+			errs = append(errs, rerr)
+		} else {
+			freed += size
+		}
+		_, disk := s.artefactPaths(r.Digest)
+		size, rerr = removeDisk(disk)
 		if rerr != nil {
 			errs = append(errs, rerr)
 		} else {
@@ -549,19 +614,30 @@ func (s *store) usedBlobsLocked() map[string]bool {
 	return used
 }
 
-// removeRootfs moves a root file system away and removes it. It returns
-// the bytes that it used.
-func (s *store) removeRootfs(ctx context.Context, dir string) (int64, error) {
+// moveToTrash gives a root file system a trash name in the same folder, so
+// that removeStaleTrees removes it after a crash. It returns the folder to
+// remove: the trash, or dir when the rename fails. It returns "" when dir
+// is not a folder.
+func moveToTrash(dir string) string {
 	if !isDir(dir) {
+		return ""
+	}
+	trash := dir + trashSuffix + randHex(4)
+	if err := os.Rename(dir, trash); err != nil {
+		return dir
+	}
+	return trash
+}
+
+// removeRootfs removes a root file system that moveToTrash moved. It
+// returns the bytes that it used. An empty dir has nothing to remove.
+func (s *store) removeRootfs(ctx context.Context, dir string) (int64, error) {
+	if dir == "" || !isDir(dir) {
 		return 0, nil
 	}
 	size := diskUsage(dir)
-	trash := dir + trashSuffix + randHex(4)
-	if err := os.Rename(dir, trash); err != nil {
-		trash = dir
-	}
-	if err := s.removeTree(ctx, trash); err != nil {
-		return 0, fmt.Errorf("templates: remove %s: %w", trash, err)
+	if err := s.removeTree(ctx, dir); err != nil {
+		return 0, fmt.Errorf("templates: remove %s: %w", dir, err)
 	}
 	return size, nil
 }
@@ -619,10 +695,10 @@ func (s *store) removeUnreferencedBlobs() int64 {
 	return freed
 }
 
-// removeStaleTrees removes unfinished and removed root file systems. No
-// pull may run.
+// removeStaleTrees removes unfinished and removed root file systems, and
+// stale base disks (removeStaleDisks). No pull may run.
 func (s *store) removeStaleTrees(ctx context.Context) int64 {
-	var freed int64
+	freed := s.removeStaleDisks()
 	entries, _ := os.ReadDir(s.rootfsPath)
 	for _, e := range entries {
 		n := e.Name()
@@ -659,7 +735,7 @@ func (s *store) usage() int64 {
 	s.mu.Lock()
 	var total int64
 	for _, r := range s.recs {
-		total += r.SizeBytes
+		total += r.SizeBytes + r.BaseDiskBytes
 	}
 	s.mu.Unlock()
 	_ = filepath.WalkDir(s.layoutPath, func(p string, d fs.DirEntry, err error) error {

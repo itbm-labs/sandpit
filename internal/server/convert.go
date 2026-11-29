@@ -2,12 +2,14 @@ package server
 
 import (
 	"maps"
+	"strings"
 
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -37,10 +39,80 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
+	if sb.MemoryUsage > 0 {
+		mu := sb.MemoryUsage
+		out.MemoryUsageBytes = &mu
+	}
 	if a := sb.AgentSession; a != nil {
 		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
 	}
+	if len(sb.PortStatus) > 0 {
+		ports := make([]api.Port, 0, len(sb.PortStatus))
+		for _, p := range sb.PortStatus {
+			ports = append(ports, apiPort(p))
+		}
+		out.Ports = &ports
+	}
+	out.SshAgent = apiSSHAgent(sb.SSHAgent)
+	if c := sb.Clone; c != nil {
+		out.Clone = &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready}
+	}
 	return out
+}
+
+// apiSSHAgent converts the SSH agent forwarding of a sandbox to the API
+// model. Forwarding that is off gives only enabled=false.
+func apiSSHAgent(c *sandbox.SSHAgentConfig) *api.SSHAgentConfig {
+	if c == nil || !c.Enabled {
+		return &api.SSHAgentConfig{Enabled: ptr(false)}
+	}
+	keys := append([]string{}, c.Keys...)
+	return &api.SSHAgentConfig{Enabled: ptr(true), Keys: &keys, Confirm: ptr(c.Confirms())}
+}
+
+// apiSSHAgentInfo converts the state of the SSH agent of the host to the
+// API model. It has public data only.
+func apiSSHAgentInfo(info sshagent.Info) *api.SSHAgentInfo {
+	out := &api.SSHAgentInfo{
+		Available: info.Available,
+		Socket:    ptrIf(info.Socket),
+		Source:    ptrIf(info.Source),
+		Error:     ptrIf(info.Error),
+	}
+	if len(info.Keys) > 0 {
+		keys := make([]api.SSHKey, 0, len(info.Keys))
+		for _, k := range info.Keys {
+			keys = append(keys, api.SSHKey{Fingerprint: ptrIf(k.Fingerprint), Type: ptrIf(k.Type), Comment: ptrIf(k.Comment)})
+		}
+		out.Keys = &keys
+	}
+	return out
+}
+
+// apiPort converts a published port and its live state to the API model.
+// The host address is always set. For the state failed, error tells why,
+// and ends with the hint of the manager when there is one.
+func apiPort(p sandbox.PortStatus) api.Port {
+	proto := api.PortProtocol(p.Protocol)
+	if proto == "" {
+		proto = api.PortProtocolTcp
+	}
+	state := api.PortState(p.State)
+	msg := p.Error
+	if msg != "" && p.Hint != "" {
+		msg = strings.TrimSuffix(msg, ".") + ". " + p.Hint
+	}
+	return api.Port{
+		HostIp:      ptr(p.HostAddr().Addr().String()),
+		HostPort:    int(p.HostPort),
+		GuestPort:   int(p.GuestPort),
+		Protocol:    &proto,
+		Sandbox:     ptrIf(p.Sandbox),
+		State:       ptrIf(state),
+		Error:       ptrIf(msg),
+		CreatedAt:   timePtr(p.CreatedAt),
+		Connections: ptr(max(p.Connections, 0)),
+	}
 }
 
 func apiResources(r backend.Resources) api.Resources {
@@ -125,7 +197,7 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		l := maps.Clone(t.Config.Labels)
 		labels = &l
 	}
-	return api.Template{
+	out := api.Template{
 		Id:        t.ID,
 		Ref:       t.Ref,
 		Digest:    t.Digest,
@@ -136,6 +208,29 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		Labels:    labels,
 		InUse:     ti.InUse,
 	}
+	// Only a template with a base disk has base_disk_bytes.
+	if t.BaseDisk != "" {
+		n := t.BaseDiskBytes
+		out.BaseDiskBytes = &n
+	}
+	return out
+}
+
+// backendKinds are the isolation types of the built-in backends.
+var backendKinds = map[string]api.BackendInfoKind{
+	"gvisor":  api.BackendInfoKindGvisor,
+	"libkrun": api.BackendInfoKindMicrovm,
+	"vz":      api.BackendInfoKindMicrovm,
+}
+
+// apiBackendKind returns the isolation type of the backend name for
+// BackendInfo.kind, or nil for a backend of unknown type.
+func apiBackendKind(name string) *api.BackendInfoKind {
+	k, ok := backendKinds[name]
+	if !ok {
+		return nil
+	}
+	return &k
 }
 
 func apiRule(r policy.Rule) api.PolicyRule {
@@ -155,9 +250,17 @@ func apiRule(r policy.Rule) api.PolicyRule {
 	return out
 }
 
+// apiApproval converts an approval to the API model. The kind is network
+// when the approval has none. A signature approval has an empty host and a
+// port of 0, and its key and purpose are in ssh.
 func apiApproval(p approvals.Pending) api.Approval {
+	kind := api.ApprovalKind(p.Kind)
+	if kind == "" {
+		kind = api.ApprovalKindNetwork
+	}
 	out := api.Approval{
 		Id:        p.ID,
+		Kind:      &kind,
 		Sandbox:   p.Sandbox,
 		Host:      p.Host,
 		Ip:        ptrIf(p.IP),
@@ -173,6 +276,17 @@ func apiApproval(p approvals.Pending) api.Approval {
 	}
 	if pi := p.Process; pi != nil {
 		out.Process = &api.ProcessInfo{Pid: ptrIf(pi.PID), Command: ptrIf(pi.Command), User: ptrIf(pi.User)}
+	}
+	if sg := p.SSH; sg != nil {
+		out.Ssh = &api.SSHSignRequest{
+			KeyFingerprint: ptrIf(sg.KeyFingerprint),
+			KeyType:        ptrIf(sg.KeyType),
+			KeyComment:     ptrIf(sg.KeyComment),
+			Purpose:        ptrIf(sg.Purpose),
+			User:           ptrIf(sg.User),
+			Namespace:      ptrIf(sg.Namespace),
+			ServerHostKey:  ptrIf(sg.ServerHostKey),
+		}
 	}
 	return out
 }

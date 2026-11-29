@@ -89,6 +89,9 @@ const (
 	RuleApprovalDenied = "approval:denied"
 	RuleHookPrefix     = "hook:"
 	RuleHTTPNarrowed   = "builtin:http-not-allowed"
+	// RulePublishedPort denies a connection from a sandbox to the host
+	// address of a published port.
+	RulePublishedPort = "builtin:published-port"
 )
 
 // Rule is one policy rule.

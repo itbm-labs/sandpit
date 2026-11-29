@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client/clienttest"
 )
@@ -122,6 +124,11 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 		username:    func() string { return "user" },
 		hasFileCaps: func(string) bool { return true },
 		openRW:      func(string) error { return nil },
+		// No SSH agent on the fake host.
+		sshProbe: func(context.Context, string) sshagent.Info {
+			return sshagent.Info{Error: "found no SSH agent socket; set ssh_agent.socket in settings.yaml"}
+		},
+		sshDiscover: func(string) (sshagent.Socket, error) { return sshagent.Socket{}, &sshagent.DiscoverError{} },
 	}
 }
 

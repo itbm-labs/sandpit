@@ -86,6 +86,42 @@ func (e ApprovalAnswerScope) Valid() bool {
 	}
 }
 
+// Defines values for ApprovalKind.
+const (
+	ApprovalKindNetwork ApprovalKind = "network"
+	ApprovalKindSSHSign ApprovalKind = "ssh-sign"
+)
+
+// Valid indicates whether the value is a known member of the ApprovalKind enum.
+func (e ApprovalKind) Valid() bool {
+	switch e {
+	case ApprovalKindNetwork:
+		return true
+	case ApprovalKindSSHSign:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for BackendInfoKind.
+const (
+	BackendInfoKindGvisor  BackendInfoKind = "gvisor"
+	BackendInfoKindMicrovm BackendInfoKind = "microvm"
+)
+
+// Valid indicates whether the value is a known member of the BackendInfoKind enum.
+func (e BackendInfoKind) Valid() bool {
+	switch e {
+	case BackendInfoKindGvisor:
+		return true
+	case BackendInfoKindMicrovm:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for HealthStatus.
 const (
 	Ok HealthStatus = "ok"
@@ -260,6 +296,27 @@ func (e PortProtocol) Valid() bool {
 	}
 }
 
+// Defines values for PortState.
+const (
+	PortStateFailed    PortState = "failed"
+	PortStateListening PortState = "listening"
+	PortStateStopped   PortState = "stopped"
+)
+
+// Valid indicates whether the value is a known member of the PortState enum.
+func (e PortState) Valid() bool {
+	switch e {
+	case PortStateFailed:
+		return true
+	case PortStateListening:
+		return true
+	case PortStateStopped:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Preset.
 const (
 	AllowAll Preset = "allow-all"
@@ -419,18 +476,31 @@ type AgentSession struct {
 
 // Approval defines model for Approval.
 type Approval struct {
-	CreatedAt time.Time     `json:"created_at"`
-	ExpiresAt time.Time     `json:"expires_at"`
-	Host      string        `json:"host"`
-	Id        string        `json:"id"`
-	Ip        *string       `json:"ip,omitempty"`
-	PathType  *PathType     `json:"path_type,omitempty"`
-	Port      int           `json:"port"`
-	Process   *ProcessInfo  `json:"process,omitempty"`
-	Sandbox   string        `json:"sandbox"`
-	State     ApprovalState `json:"state"`
+	CreatedAt time.Time `json:"created_at"`
+	ExpiresAt time.Time `json:"expires_at"`
 
-	// Warning A warning to show
+	// Host The host of a `network` approval. Empty for `ssh-sign`.
+	Host string  `json:"host"`
+	Id   string  `json:"id"`
+	Ip   *string `json:"ip,omitempty"`
+
+	// Kind What an approval is for. `network`: a connection to a host that no
+	// rule allows. `ssh-sign`: a signature with a forwarded SSH key.
+	Kind     *ApprovalKind `json:"kind,omitempty"`
+	PathType *PathType     `json:"path_type,omitempty"`
+
+	// Port The port of a `network` approval. 0 for `ssh-sign`.
+	Port    int          `json:"port"`
+	Process *ProcessInfo `json:"process,omitempty"`
+	Sandbox string       `json:"sandbox"`
+
+	// Ssh A signature request through the forwarded SSH agent. The daemon reads
+	// `purpose`, `user`, `namespace` and `server_host_key` from the data to
+	// sign. That data comes from the guest, so these fields are untrusted.
+	Ssh   *SSHSignRequest `json:"ssh,omitempty"`
+	State ApprovalState   `json:"state"`
+
+	// Warning A warning to show, for example for a wildcard.
 	Warning *string `json:"warning,omitempty"`
 }
 
@@ -441,15 +511,43 @@ type ApprovalState string
 type ApprovalAnswer struct {
 	Decision ApprovalAnswerDecision `json:"decision"`
 
-	// Scope The scope of an allow. `once` allows this connection only. `sandbox` also adds an allow rule for the sandbox. `always` also adds a global allow rule. A deny blocks this connection only and adds no rule, so its scope must be `once`; another scope gives `invalid_argument`.
+	// Scope The scope of an allow.
+	//
+	// For a `network` approval, `once` allows this connection only.
+	// `sandbox` also adds an allow rule for the sandbox. `always` also
+	// adds a global allow rule.
+	//
+	// For an `ssh-sign` approval, `once` allows this signature only.
+	// `sandbox` allows all signatures with this key until the sandbox
+	// stops. `always` gives `invalid_argument`. An `ssh-sign` answer
+	// adds no rule.
+	//
+	// A deny blocks this request only and adds no rule, so its scope
+	// must be `once`; another scope gives `invalid_argument`.
 	Scope *ApprovalAnswerScope `json:"scope,omitempty"`
 }
 
 // ApprovalAnswerDecision defines model for ApprovalAnswer.Decision.
 type ApprovalAnswerDecision string
 
-// ApprovalAnswerScope The scope of an allow. `once` allows this connection only. `sandbox` also adds an allow rule for the sandbox. `always` also adds a global allow rule. A deny blocks this connection only and adds no rule, so its scope must be `once`; another scope gives `invalid_argument`.
+// ApprovalAnswerScope The scope of an allow.
+//
+// For a `network` approval, `once` allows this connection only.
+// `sandbox` also adds an allow rule for the sandbox. `always` also
+// adds a global allow rule.
+//
+// For an `ssh-sign` approval, `once` allows this signature only.
+// `sandbox` allows all signatures with this key until the sandbox
+// stops. `always` gives `invalid_argument`. An `ssh-sign` answer
+// adds no rule.
+//
+// A deny blocks this request only and adds no rule, so its scope
+// must be `once`; another scope gives `invalid_argument`.
 type ApprovalAnswerScope string
+
+// ApprovalKind What an approval is for. `network`: a connection to a host that no
+// rule allows. `ssh-sign`: a signature with a forwarded SSH key.
+type ApprovalKind string
 
 // ApprovalSettings defines model for ApprovalSettings.
 type ApprovalSettings struct {
@@ -461,9 +559,47 @@ type ApprovalSettings struct {
 type BackendInfo struct {
 	Available bool               `json:"available"`
 	Details   *map[string]string `json:"details,omitempty"`
-	Limited   *[]string          `json:"limited,omitempty"`
-	Name      string             `json:"name"`
-	Reason    *string            `json:"reason,omitempty"`
+
+	// Kind The type of isolation: `microvm` (a virtual machine with its own kernel) or `gvisor` (a user-space kernel).
+	Kind    *BackendInfoKind `json:"kind,omitempty"`
+	Limited *[]string        `json:"limited,omitempty"`
+	Name    string           `json:"name"`
+	Reason  *string          `json:"reason,omitempty"`
+}
+
+// BackendInfoKind The type of isolation: `microvm` (a virtual machine with its own kernel) or `gvisor` (a user-space kernel).
+type BackendInfoKind string
+
+// CloneInfo The clone of a sandbox in `clone` mode. Set only in `clone` mode.
+type CloneInfo struct {
+	// Path The path of the clone in the guest.
+	Path string `json:"path"`
+
+	// Ready True when the clone is complete. The daemon makes the clone at the first start.
+	Ready bool `json:"ready"`
+
+	// Remote The name of the remote in the host repository, `sandpit-<name>`.
+	Remote string `json:"remote"`
+
+	// Source The host repository. The guest gets it read-only at `/run/sandbox/source`.
+	Source string `json:"source"`
+}
+
+// CustomSecretSpec The definition of a custom secret. The daemon replaces the placeholder
+// with the value only in requests to `host`, in headers, in the query
+// and in the body. The placeholder in a request to another host is a
+// credential misuse, and the daemon blocks the request.
+type CustomSecretSpec struct {
+	// Env The guest variables that get the placeholder, for example `STRIPE_API_KEY`.
+	Env *[]string `json:"env,omitempty"`
+
+	// Host The one host that gets the value, for example `api.stripe.com`.
+	// Use a host name or an IP address, with an optional `:port`. Do
+	// not use `*` or `**`.
+	Host string `json:"host"`
+
+	// Prefix The start of the placeholder, for tools that check the format of a key. The default is `sandpit-cs-`.
+	Prefix *string `json:"prefix,omitempty"`
 }
 
 // DiskUsage defines model for DiskUsage.
@@ -664,16 +800,42 @@ type PolicyUpdate struct {
 	Default   *Preset           `json:"default,omitempty"`
 }
 
-// Port defines model for Port.
+// Port A guest port that the daemon publishes on a host address. The fields
+// that are read-only come only in answers.
 type Port struct {
-	GuestPort int           `json:"guest_port"`
-	HostIp    *string       `json:"host_ip,omitempty"`
-	HostPort  int           `json:"host_port"`
-	Protocol  *PortProtocol `json:"protocol,omitempty"`
+	// Connections The number of open connections through the port.
+	Connections *int       `json:"connections,omitempty"`
+	CreatedAt   *time.Time `json:"created_at,omitempty"`
+
+	// Error Why the daemon could not open the host port. Set only for the state `failed`.
+	Error *string `json:"error,omitempty"`
+
+	// GuestPort The TCP port in the guest. The guest agent connects to it on the loopback address of the guest.
+	GuestPort int `json:"guest_port"`
+
+	// HostIp The host address, an IPv4 or IPv6 address. The default is
+	// `127.0.0.1`, so only programs on the host can connect. An address
+	// that is not a loopback address lets other computers connect.
+	HostIp   *string       `json:"host_ip,omitempty"`
+	HostPort int           `json:"host_port"`
+	Protocol *PortProtocol `json:"protocol,omitempty"`
+
+	// Sandbox The name of the sandbox.
+	Sandbox *string `json:"sandbox,omitempty"`
+
+	// State The live state of a published port. `listening`: the host port is
+	// open. `stopped`: the sandbox does not run, so the host port is closed.
+	// `failed`: the daemon could not open the host port; `error` tells why.
+	State *PortState `json:"state,omitempty"`
 }
 
 // PortProtocol defines model for Port.Protocol.
 type PortProtocol string
+
+// PortState The live state of a published port. `listening`: the host port is
+// open. `stopped`: the sandbox does not run, so the host port is closed.
+// `failed`: the daemon could not open the host port; `error` tells why.
+type PortState string
 
 // Preset defines model for Preset.
 type Preset string
@@ -699,33 +861,138 @@ type RuleDecision string
 // RuleKind defines model for RuleKind.
 type RuleKind string
 
+// SSHAgentConfig SSH agent forwarding for a sandbox. The settings are fixed when the
+// sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
+// keys in `keys`. The private keys stay in the agent of the host.
+type SSHAgentConfig struct {
+	// Confirm Ask for an `ssh-sign` approval before each signature. With no answer before the timeout, the daemon refuses the signature.
+	Confirm *bool `json:"confirm,omitempty"`
+
+	// Enabled Forward the SSH agent of the host. With `enabled`, `keys` must have at least one key.
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// Keys The keys that the guest can use: a `SHA256:` fingerprint or the exact comment of a key.
+	Keys *[]string `json:"keys,omitempty"`
+}
+
+// SSHAgentInfo The SSH agent of the host that the daemon forwards to sandboxes.
+type SSHAgentInfo struct {
+	// Available True when the daemon found an SSH agent socket that passes its checks and answers.
+	Available bool `json:"available"`
+
+	// Error Why the agent is not available.
+	Error *string `json:"error,omitempty"`
+
+	// Keys The public keys of the agent.
+	Keys *[]SSHKey `json:"keys,omitempty"`
+
+	// Socket The path of the agent socket.
+	Socket *string `json:"socket,omitempty"`
+
+	// Source How the daemon found the socket, for example from `ssh_agent.socket` in the settings or from its fixed list of sockets.
+	Source *string `json:"source,omitempty"`
+}
+
+// SSHKey A public key in the SSH agent of the host. No field holds private data.
+type SSHKey struct {
+	Comment *string `json:"comment,omitempty"`
+
+	// Fingerprint The SHA-256 fingerprint, for example `SHA256:...`.
+	Fingerprint *string `json:"fingerprint,omitempty"`
+
+	// Type The key type, for example `ssh-ed25519`.
+	Type *string `json:"type,omitempty"`
+}
+
+// SSHSignRequest A signature request through the forwarded SSH agent. The daemon reads
+// `purpose`, `user`, `namespace` and `server_host_key` from the data to
+// sign. That data comes from the guest, so these fields are untrusted.
+type SSHSignRequest struct {
+	// KeyComment The comment of the key in the host agent.
+	KeyComment *string `json:"key_comment,omitempty"`
+
+	// KeyFingerprint The SHA-256 fingerprint of the key, for example `SHA256:...`.
+	KeyFingerprint *string `json:"key_fingerprint,omitempty"`
+
+	// KeyType The key type, for example `ssh-ed25519`.
+	KeyType *string `json:"key_type,omitempty"`
+
+	// Namespace The namespace of an SSHSIG signature, for example `git`.
+	Namespace *string `json:"namespace,omitempty"`
+
+	// Purpose What the signature is for: SSH user authentication, an SSHSIG signature (for example a Git commit), or unknown.
+	Purpose *string `json:"purpose,omitempty"`
+
+	// ServerHostKey The fingerprint of the server host key, as the guest reports it.
+	ServerHostKey *string `json:"server_host_key,omitempty"`
+
+	// User The user name of an SSH user authentication.
+	User *string `json:"user,omitempty"`
+}
+
 // Sandbox defines model for Sandbox.
 type Sandbox struct {
-	Agent          string        `json:"agent"`
-	AgentSession   *AgentSession `json:"agent_session,omitempty"`
-	Backend        string        `json:"backend"`
-	CreatedAt      time.Time     `json:"created_at"`
-	DiskUsageBytes *int64        `json:"disk_usage_bytes,omitempty"`
-	Error          *string       `json:"error,omitempty"`
-	Id             string        `json:"id"`
+	Agent        string        `json:"agent"`
+	AgentSession *AgentSession `json:"agent_session,omitempty"`
+	Backend      string        `json:"backend"`
 
-	// Limited Features that work only partly on this backend, for example `docker`.
+	// Clone The clone of a sandbox in `clone` mode. Set only in `clone` mode.
+	Clone          *CloneInfo `json:"clone,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	DiskUsageBytes *int64     `json:"disk_usage_bytes,omitempty"`
+	Error          *string    `json:"error,omitempty"`
+	Id             string     `json:"id"`
+
+	// Limited Features that work only partly in this sandbox:
+	//
+	// - `docker`: the Docker Engine runs with extra settings of the
+	//   gVisor backend.
+	// - `docker-network`: containers on a Docker bridge network have no
+	//   network access. Containers with `--network=host` work.
+	// - `file-events`: the sandbox has more folders than the watch
+	//   limit, so some changes on the host do not cause file events in
+	//   the guest.
 	Limited *[]string `json:"limited,omitempty"`
 
-	// Mode `direct` and `mountless` are available in phase 1. `clone` comes in
-	// phase 2 and `review` in phase 3.
-	Mode      WorkspaceMode `json:"mode"`
-	Mounts    []Mount       `json:"mounts"`
-	Name      string        `json:"name"`
-	Resources Resources     `json:"resources"`
+	// MemoryUsageBytes The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
+	MemoryUsageBytes *int64 `json:"memory_usage_bytes,omitempty"`
+
+	// Mode `direct`, `mountless` and `clone` are available. `review` comes in
+	// phase 3.
+	//
+	// In `clone` mode, the workspace must be the top folder of a Git
+	// repository. The guest gets the workspace read-only at
+	// `/run/sandbox/source`, and the sandbox makes a private clone on its
+	// disk at the first start. The host repository gets the remote
+	// `sandpit-<name>`, so that you can fetch the work of the sandbox.
+	//
+	// A create in `clone` mode fails with `invalid_argument` when the
+	// workspace is not the top folder of a Git repository, or when the
+	// request has `shadows` or `worktree`. It fails with `conflict` when the
+	// host repository has a remote `sandpit-<name>` with a URL other than
+	// `sandpit::<name>`. When you remove the sandbox, the daemon also
+	// removes the remote. If the daemon cannot remove the remote, the remove
+	// does not fail.
+	Mode   WorkspaceMode `json:"mode"`
+	Mounts []Mount       `json:"mounts"`
+	Name   string        `json:"name"`
+
+	// Ports The published ports of the sandbox, with their live state.
+	Ports     *[]Port   `json:"ports,omitempty"`
+	Resources Resources `json:"resources"`
 
 	// Services Credential services with a placeholder in this sandbox.
-	Services  *[]string    `json:"services,omitempty"`
-	Shadows   *[]string    `json:"shadows,omitempty"`
-	StartedAt *time.Time   `json:"started_at"`
-	State     SandboxState `json:"state"`
-	Template  TemplateRef  `json:"template"`
-	Warnings  *[]string    `json:"warnings,omitempty"`
+	Services *[]string `json:"services,omitempty"`
+	Shadows  *[]string `json:"shadows,omitempty"`
+
+	// SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
+	// sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
+	// keys in `keys`. The private keys stay in the agent of the host.
+	SshAgent  *SSHAgentConfig `json:"ssh_agent,omitempty"`
+	StartedAt *time.Time      `json:"started_at"`
+	State     SandboxState    `json:"state"`
+	Template  TemplateRef     `json:"template"`
+	Warnings  *[]string       `json:"warnings,omitempty"`
 
 	// Workdir The folder where the agent starts.
 	Workdir *string `json:"workdir,omitempty"`
@@ -736,16 +1003,34 @@ type Sandbox struct {
 
 // SandboxCreate defines model for SandboxCreate.
 type SandboxCreate struct {
-	// Agent Agent name, for example `claude`, `codex`, `gemini` or `shell`.
+	// Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or `shell`.
 	Agent     string    `json:"agent"`
 	AgentArgs *[]string `json:"agent_args,omitempty"`
 
-	// Backend Backend name. The default comes from the settings.
+	// Backend Backend name: `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. The
+	// default comes from the settings. `auto` selects the microVM
+	// backend of the host when it is available, and `gvisor` when it is
+	// not. `microvm` is the microVM backend of the host: `libkrun` on
+	// Linux and `vz` on macOS.
 	Backend *string            `json:"backend,omitempty"`
 	Env     *map[string]string `json:"env,omitempty"`
 
-	// Mode `direct` and `mountless` are available in phase 1. `clone` comes in
-	// phase 2 and `review` in phase 3.
+	// Mode `direct`, `mountless` and `clone` are available. `review` comes in
+	// phase 3.
+	//
+	// In `clone` mode, the workspace must be the top folder of a Git
+	// repository. The guest gets the workspace read-only at
+	// `/run/sandbox/source`, and the sandbox makes a private clone on its
+	// disk at the first start. The host repository gets the remote
+	// `sandpit-<name>`, so that you can fetch the work of the sandbox.
+	//
+	// A create in `clone` mode fails with `invalid_argument` when the
+	// workspace is not the top folder of a Git repository, or when the
+	// request has `shadows` or `worktree`. It fails with `conflict` when the
+	// host repository has a remote `sandpit-<name>` with a URL other than
+	// `sandpit::<name>`. When you remove the sandbox, the daemon also
+	// removes the remote. If the daemon cannot remove the remote, the remove
+	// does not fail.
 	Mode   *WorkspaceMode `json:"mode,omitempty"`
 	Mounts *[]Mount       `json:"mounts,omitempty"`
 
@@ -755,7 +1040,12 @@ type SandboxCreate struct {
 
 	// Shadows Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
 	Shadows *[]string `json:"shadows,omitempty"`
-	Start   *bool     `json:"start,omitempty"`
+
+	// SshAgent SSH agent forwarding for a sandbox. The settings are fixed when the
+	// sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
+	// keys in `keys`. The private keys stay in the agent of the host.
+	SshAgent *SSHAgentConfig `json:"ssh_agent,omitempty"`
+	Start    *bool           `json:"start,omitempty"`
 
 	// Template Template image reference. The default comes from the agent.
 	Template *string `json:"template,omitempty"`
@@ -779,6 +1069,8 @@ type SandboxUsage struct {
 
 // Secret defines model for Secret.
 type Secret struct {
+	// Env The guest variables that hold the placeholder of the secret.
+	Env   *[]string  `json:"env,omitempty"`
 	Hosts *[]string  `json:"hosts,omitempty"`
 	Kind  SecretKind `json:"kind"`
 	Name  string     `json:"name"`
@@ -794,11 +1086,18 @@ type SecretKind string
 
 // SecretValue defines model for SecretValue.
 type SecretValue struct {
-	Value string `json:"value"`
+	// Custom The definition of a custom secret. The daemon replaces the placeholder
+	// with the value only in requests to `host`, in headers, in the query
+	// and in the body. The placeholder in a request to another host is a
+	// credential misuse, and the daemon blocks the request.
+	Custom *CustomSecretSpec `json:"custom,omitempty"`
+	Value  string            `json:"value"`
 }
 
 // Service defines model for Service.
 type Service struct {
+	// Available True when this version of the daemon supports the service. `phase` tells when an unavailable service comes.
+	Available *bool    `json:"available,omitempty"`
 	Env       []string `json:"env"`
 	Hosts     []string `json:"hosts"`
 	Injection *string  `json:"injection,omitempty"`
@@ -820,21 +1119,27 @@ type SystemInfo struct {
 	SandboxesRunning int               `json:"sandboxes_running"`
 	SandboxesTotal   int               `json:"sandboxes_total"`
 	SecretStore      string            `json:"secret_store"`
-	Uid              *int              `json:"uid,omitempty"`
-	Version          string            `json:"version"`
+
+	// SshAgent The SSH agent of the host that the daemon forwards to sandboxes.
+	SshAgent *SSHAgentInfo `json:"ssh_agent,omitempty"`
+	Uid      *int          `json:"uid,omitempty"`
+	Version  string        `json:"version"`
 }
 
 // Template defines model for Template.
 type Template struct {
-	Agent     *string            `json:"agent,omitempty"`
-	Digest    string             `json:"digest"`
-	Id        string             `json:"id"`
-	InUse     bool               `json:"in_use"`
-	Labels    *map[string]string `json:"labels,omitempty"`
-	PulledAt  time.Time          `json:"pulled_at"`
-	Ref       string             `json:"ref"`
-	SizeBytes int64              `json:"size_bytes"`
-	Workdir   *string            `json:"workdir,omitempty"`
+	Agent *string `json:"agent,omitempty"`
+
+	// BaseDiskBytes The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+	BaseDiskBytes *int64             `json:"base_disk_bytes,omitempty"`
+	Digest        string             `json:"digest"`
+	Id            string             `json:"id"`
+	InUse         bool               `json:"in_use"`
+	Labels        *map[string]string `json:"labels,omitempty"`
+	PulledAt      time.Time          `json:"pulled_at"`
+	Ref           string             `json:"ref"`
+	SizeBytes     int64              `json:"size_bytes"`
+	Workdir       *string            `json:"workdir,omitempty"`
 }
 
 // TemplatePull defines model for TemplatePull.
@@ -849,8 +1154,22 @@ type TemplateRef struct {
 	Ref    string  `json:"ref"`
 }
 
-// WorkspaceMode `direct` and `mountless` are available in phase 1. `clone` comes in
-// phase 2 and `review` in phase 3.
+// WorkspaceMode `direct`, `mountless` and `clone` are available. `review` comes in
+// phase 3.
+//
+// In `clone` mode, the workspace must be the top folder of a Git
+// repository. The guest gets the workspace read-only at
+// `/run/sandbox/source`, and the sandbox makes a private clone on its
+// disk at the first start. The host repository gets the remote
+// `sandpit-<name>`, so that you can fetch the work of the sandbox.
+//
+// A create in `clone` mode fails with `invalid_argument` when the
+// workspace is not the top folder of a Git repository, or when the
+// request has `shadows` or `worktree`. It fails with `conflict` when the
+// host repository has a remote `sandpit-<name>` with a URL other than
+// `sandpit::<name>`. When you remove the sandbox, the daemon also
+// removes the remote. If the daemon cannot remove the remote, the remove
+// does not fail.
 type WorkspaceMode string
 
 // IdempotencyKey defines model for IdempotencyKey.
@@ -943,6 +1262,9 @@ type PutFilesParams struct {
 // UnpublishPortParams defines parameters for UnpublishPort.
 type UnpublishPortParams struct {
 	HostPort int `form:"host_port" json:"host_port"`
+
+	// HostIp The host address of the record, for example `127.0.0.1` or `::1`.
+	HostIp *string `form:"host_ip,omitempty" json:"host_ip,omitempty"`
 }
 
 // StartSandboxParams defines parameters for StartSandbox.
@@ -1092,7 +1414,17 @@ type ClientInterface interface {
 	// type) and `data` (an `Event` object as JSON). Send `Last-Event-ID` to
 	// continue after a sequence number. The event types are
 	// `sandbox.state`, `network.decision`, `approval.requested`,
-	// `approval.resolved`, `alert` and `operation`.
+	// `approval.resolved`, `alert`, `operation`, `port.state` and
+	// `ssh.signature`.
+	//
+	// `port.state` tells that a published port changed its state. Its data
+	// has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
+	// `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+	//
+	// `ssh.signature` tells the result of a signature request through the
+	// forwarded SSH agent of a sandbox. Its data has `sandbox`,
+	// `fingerprint`, `comment`, `purpose`, `decision` and `scope`. It never
+	// has the data to sign.
 	//
 	// Corresponds with GET /v1/events (the `GetEvents` operationId).
 	GetEvents(ctx context.Context, params *GetEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1272,28 +1604,58 @@ type ClientInterface interface {
 	// Corresponds with PUT /v1/sandboxes/{id}/files (the `PutFiles` operationId).
 	PutFilesWithBody(ctx context.Context, id SandboxID, params *PutFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// UnpublishPort Remove a published port (phase 2).
+	// UnpublishPort Remove a published port.
+	//
+	// Removes the port records with this host port, closes the host port and
+	// closes its open connections. With `host_ip`, the call removes only the
+	// record with that host address. Without `host_ip`, the call removes all
+	// records with that host port.
 	//
 	// Corresponds with DELETE /v1/sandboxes/{id}/ports (the `UnpublishPort` operationId).
 	UnpublishPort(ctx context.Context, id SandboxID, params *UnpublishPortParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// ListPorts List published ports (phase 2).
+	// ListPorts List published ports.
+	//
+	// Returns the port records of the sandbox, also when the sandbox is
+	// stopped. The read-only fields give the live state of each port.
 	//
 	// Corresponds with GET /v1/sandboxes/{id}/ports (the `ListPorts` operationId).
 	ListPorts(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PublishPortWithBody Publish a guest port on the host (phase 2).
+	// PublishPortWithBody Publish a guest port on the host.
 	//
-	// Returns `501` with the code `not_implemented` until phase 2.
+	// Publishes a TCP port of the guest on a host address. The default host
+	// address is `127.0.0.1`. The daemon carries each connection over the
+	// guest agent channel, so the port needs no network rule.
+	//
+	// The daemon keeps the record. When the sandbox runs, the daemon opens
+	// the host port at once. When the sandbox is stopped, the daemon opens
+	// the host port at the next start.
+	//
+	// A publish that is identical to a record gives `201` and the record
+	// again. If the port of that record has the state `failed`, the daemon
+	// tries to open it again. The daemon ignores the read-only fields in the
+	// request.
 	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with POST /v1/sandboxes/{id}/ports (the `PublishPort` operationId).
 	PublishPortWithBody(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// PublishPort Publish a guest port on the host (phase 2).
+	// PublishPort Publish a guest port on the host.
 	//
-	// Returns `501` with the code `not_implemented` until phase 2.
+	// Publishes a TCP port of the guest on a host address. The default host
+	// address is `127.0.0.1`. The daemon carries each connection over the
+	// guest agent channel, so the port needs no network rule.
+	//
+	// The daemon keeps the record. When the sandbox runs, the daemon opens
+	// the host port at once. When the sandbox is stopped, the daemon opens
+	// the host port at the next start.
+	//
+	// A publish that is identical to a record gives `201` and the record
+	// again. If the port of that record has the state `failed`, the daemon
+	// tries to open it again. The daemon ignores the read-only fields in the
+	// request.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1322,12 +1684,34 @@ type ClientInterface interface {
 
 	// PutSecretWithBody Set a secret. The daemon puts the value in the keychain.
 	//
+	// For a built-in service, send only `value`.
+	//
+	// For a custom secret, send `custom` with the value. `custom` sets the
+	// one host that gets the value, and the guest variables that hold the
+	// placeholder. A PUT with `custom` makes the definition or replaces it.
+	// The value of a custom secret must have at least 8 bytes.
+	//
+	// A PUT to a custom name without `custom` changes only the value of the
+	// definition that exists. If there is no definition, the answer is
+	// `invalid_argument` with the hint `sandpit secret set-custom`.
+	//
 	// Takes any type of body and a specified content type.
 	//
 	// Corresponds with PUT /v1/secrets/{scope}/{name} (the `PutSecret` operationId).
 	PutSecretWithBody(ctx context.Context, scope string, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// PutSecret Set a secret. The daemon puts the value in the keychain.
+	//
+	// For a built-in service, send only `value`.
+	//
+	// For a custom secret, send `custom` with the value. `custom` sets the
+	// one host that gets the value, and the guest variables that hold the
+	// placeholder. A PUT with `custom` makes the definition or replaces it.
+	// The value of a custom secret must have at least 8 bytes.
+	//
+	// A PUT to a custom name without `custom` changes only the value of the
+	// definition that exists. If there is no definition, the answer is
+	// `invalid_argument` with the hint `sandpit secret set-custom`.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -1434,7 +1818,17 @@ func (c *Client) AnswerApproval(ctx context.Context, id string, body AnswerAppro
 // type) and `data` (an `Event` object as JSON). Send `Last-Event-ID` to
 // continue after a sequence number. The event types are
 // `sandbox.state`, `network.decision`, `approval.requested`,
-// `approval.resolved`, `alert` and `operation`.
+// `approval.resolved`, `alert`, `operation`, `port.state` and
+// `ssh.signature`.
+//
+// `port.state` tells that a published port changed its state. Its data
+// has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
+// `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+//
+// `ssh.signature` tells the result of a signature request through the
+// forwarded SSH agent of a sandbox. Its data has `sandbox`,
+// `fingerprint`, `comment`, `purpose`, `decision` and `scope`. It never
+// has the data to sign.
 //
 // Corresponds with GET /v1/events (the `GetEvents` operationId).
 func (c *Client) GetEvents(ctx context.Context, params *GetEventsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1844,7 +2238,12 @@ func (c *Client) PutFilesWithBody(ctx context.Context, id SandboxID, params *Put
 	return c.Client.Do(req)
 }
 
-// UnpublishPort Remove a published port (phase 2).
+// UnpublishPort Remove a published port.
+//
+// Removes the port records with this host port, closes the host port and
+// closes its open connections. With `host_ip`, the call removes only the
+// record with that host address. Without `host_ip`, the call removes all
+// records with that host port.
 //
 // Corresponds with DELETE /v1/sandboxes/{id}/ports (the `UnpublishPort` operationId).
 func (c *Client) UnpublishPort(ctx context.Context, id SandboxID, params *UnpublishPortParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1859,7 +2258,10 @@ func (c *Client) UnpublishPort(ctx context.Context, id SandboxID, params *Unpubl
 	return c.Client.Do(req)
 }
 
-// ListPorts List published ports (phase 2).
+// ListPorts List published ports.
+//
+// Returns the port records of the sandbox, also when the sandbox is
+// stopped. The read-only fields give the live state of each port.
 //
 // Corresponds with GET /v1/sandboxes/{id}/ports (the `ListPorts` operationId).
 func (c *Client) ListPorts(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -1874,9 +2276,20 @@ func (c *Client) ListPorts(ctx context.Context, id SandboxID, reqEditors ...Requ
 	return c.Client.Do(req)
 }
 
-// PublishPortWithBody Publish a guest port on the host (phase 2).
+// PublishPortWithBody Publish a guest port on the host.
 //
-// Returns `501` with the code `not_implemented` until phase 2.
+// Publishes a TCP port of the guest on a host address. The default host
+// address is `127.0.0.1`. The daemon carries each connection over the
+// guest agent channel, so the port needs no network rule.
+//
+// The daemon keeps the record. When the sandbox runs, the daemon opens
+// the host port at once. When the sandbox is stopped, the daemon opens
+// the host port at the next start.
+//
+// A publish that is identical to a record gives `201` and the record
+// again. If the port of that record has the state `failed`, the daemon
+// tries to open it again. The daemon ignores the read-only fields in the
+// request.
 //
 // Takes any type of body and a specified content type.
 //
@@ -1893,9 +2306,20 @@ func (c *Client) PublishPortWithBody(ctx context.Context, id SandboxID, contentT
 	return c.Client.Do(req)
 }
 
-// PublishPort Publish a guest port on the host (phase 2).
+// PublishPort Publish a guest port on the host.
 //
-// Returns `501` with the code `not_implemented` until phase 2.
+// Publishes a TCP port of the guest on a host address. The default host
+// address is `127.0.0.1`. The daemon carries each connection over the
+// guest agent channel, so the port needs no network rule.
+//
+// The daemon keeps the record. When the sandbox runs, the daemon opens
+// the host port at once. When the sandbox is stopped, the daemon opens
+// the host port at the next start.
+//
+// A publish that is identical to a record gives `201` and the record
+// again. If the port of that record has the state `failed`, the daemon
+// tries to open it again. The daemon ignores the read-only fields in the
+// request.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -1974,6 +2398,17 @@ func (c *Client) DeleteSecret(ctx context.Context, scope string, name string, re
 
 // PutSecretWithBody Set a secret. The daemon puts the value in the keychain.
 //
+// For a built-in service, send only `value`.
+//
+// For a custom secret, send `custom` with the value. `custom` sets the
+// one host that gets the value, and the guest variables that hold the
+// placeholder. A PUT with `custom` makes the definition or replaces it.
+// The value of a custom secret must have at least 8 bytes.
+//
+// A PUT to a custom name without `custom` changes only the value of the
+// definition that exists. If there is no definition, the answer is
+// `invalid_argument` with the hint `sandpit secret set-custom`.
+//
 // Takes any type of body and a specified content type.
 //
 // Corresponds with PUT /v1/secrets/{scope}/{name} (the `PutSecret` operationId).
@@ -1990,6 +2425,17 @@ func (c *Client) PutSecretWithBody(ctx context.Context, scope string, name strin
 }
 
 // PutSecret Set a secret. The daemon puts the value in the keychain.
+//
+// For a built-in service, send only `value`.
+//
+// For a custom secret, send `custom` with the value. `custom` sets the
+// one host that gets the value, and the guest variables that hold the
+// placeholder. A PUT with `custom` makes the definition or replaces it.
+// The value of a custom secret must have at least 8 bytes.
+//
+// A PUT to a custom name without `custom` changes only the value of the
+// definition that exists. If there is no definition, the answer is
+// `invalid_argument` with the hint `sandpit secret set-custom`.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -3220,6 +3666,18 @@ func NewUnpublishPortRequest(server string, id SandboxID, params *UnpublishPortP
 			}
 		}
 
+		if params.HostIp != nil {
+
+			if queryFrag, err := runtime.StyleParamWithOptions("form", true, "host_ip", *params.HostIp, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationQuery, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			} else {
+				for _, qp := range strings.Split(queryFrag, "&") {
+					rawQueryFragments = append(rawQueryFragments, qp)
+				}
+			}
+
+		}
+
 		if encoded := queryValues.Encode(); encoded != "" {
 			rawQueryFragments = append(rawQueryFragments, encoded)
 		}
@@ -3857,7 +4315,17 @@ type ClientWithResponsesInterface interface {
 	// type) and `data` (an `Event` object as JSON). Send `Last-Event-ID` to
 	// continue after a sequence number. The event types are
 	// `sandbox.state`, `network.decision`, `approval.requested`,
-	// `approval.resolved`, `alert` and `operation`.
+	// `approval.resolved`, `alert`, `operation`, `port.state` and
+	// `ssh.signature`.
+	//
+	// `port.state` tells that a published port changed its state. Its data
+	// has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
+	// `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+	//
+	// `ssh.signature` tells the result of a signature request through the
+	// forwarded SSH agent of a sandbox. Its data has `sandbox`,
+	// `fingerprint`, `comment`, `purpose`, `decision` and `scope`. It never
+	// has the data to sign.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -4061,32 +4529,62 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with PUT /v1/sandboxes/{id}/files (the `PutFiles` operationId).
 	PutFilesWithBodyWithResponse(ctx context.Context, id SandboxID, params *PutFilesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutFilesResponse, error)
 
-	// UnpublishPortWithResponse Remove a published port (phase 2).
+	// UnpublishPortWithResponse Remove a published port.
+	//
+	// Removes the port records with this host port, closes the host port and
+	// closes its open connections. With `host_ip`, the call removes only the
+	// record with that host address. Without `host_ip`, the call removes all
+	// records with that host port.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with DELETE /v1/sandboxes/{id}/ports (the `UnpublishPort` operationId).
 	UnpublishPortWithResponse(ctx context.Context, id SandboxID, params *UnpublishPortParams, reqEditors ...RequestEditorFn) (*UnpublishPortResponse, error)
 
-	// ListPortsWithResponse List published ports (phase 2).
+	// ListPortsWithResponse List published ports.
+	//
+	// Returns the port records of the sandbox, also when the sandbox is
+	// stopped. The read-only fields give the live state of each port.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with GET /v1/sandboxes/{id}/ports (the `ListPorts` operationId).
 	ListPortsWithResponse(ctx context.Context, id SandboxID, reqEditors ...RequestEditorFn) (*ListPortsResponse, error)
 
-	// PublishPortWithBodyWithResponse Publish a guest port on the host (phase 2).
+	// PublishPortWithBodyWithResponse Publish a guest port on the host.
 	//
-	// Returns `501` with the code `not_implemented` until phase 2.
+	// Publishes a TCP port of the guest on a host address. The default host
+	// address is `127.0.0.1`. The daemon carries each connection over the
+	// guest agent channel, so the port needs no network rule.
+	//
+	// The daemon keeps the record. When the sandbox runs, the daemon opens
+	// the host port at once. When the sandbox is stopped, the daemon opens
+	// the host port at the next start.
+	//
+	// A publish that is identical to a record gives `201` and the record
+	// again. If the port of that record has the state `failed`, the daemon
+	// tries to open it again. The daemon ignores the read-only fields in the
+	// request.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with POST /v1/sandboxes/{id}/ports (the `PublishPort` operationId).
 	PublishPortWithBodyWithResponse(ctx context.Context, id SandboxID, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PublishPortResponse, error)
 
-	// PublishPortWithResponse Publish a guest port on the host (phase 2).
+	// PublishPortWithResponse Publish a guest port on the host.
 	//
-	// Returns `501` with the code `not_implemented` until phase 2.
+	// Publishes a TCP port of the guest on a host address. The default host
+	// address is `127.0.0.1`. The daemon carries each connection over the
+	// guest agent channel, so the port needs no network rule.
+	//
+	// The daemon keeps the record. When the sandbox runs, the daemon opens
+	// the host port at once. When the sandbox is stopped, the daemon opens
+	// the host port at the next start.
+	//
+	// A publish that is identical to a record gives `201` and the record
+	// again. If the port of that record has the state `failed`, the daemon
+	// tries to open it again. The daemon ignores the read-only fields in the
+	// request.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -4123,12 +4621,34 @@ type ClientWithResponsesInterface interface {
 
 	// PutSecretWithBodyWithResponse Set a secret. The daemon puts the value in the keychain.
 	//
+	// For a built-in service, send only `value`.
+	//
+	// For a custom secret, send `custom` with the value. `custom` sets the
+	// one host that gets the value, and the guest variables that hold the
+	// placeholder. A PUT with `custom` makes the definition or replaces it.
+	// The value of a custom secret must have at least 8 bytes.
+	//
+	// A PUT to a custom name without `custom` changes only the value of the
+	// definition that exists. If there is no definition, the answer is
+	// `invalid_argument` with the hint `sandpit secret set-custom`.
+	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
 	// Corresponds with PUT /v1/secrets/{scope}/{name} (the `PutSecret` operationId).
 	PutSecretWithBodyWithResponse(ctx context.Context, scope string, name string, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PutSecretResponse, error)
 
 	// PutSecretWithResponse Set a secret. The daemon puts the value in the keychain.
+	//
+	// For a built-in service, send only `value`.
+	//
+	// For a custom secret, send `custom` with the value. `custom` sets the
+	// one host that gets the value, and the guest variables that hold the
+	// placeholder. A PUT with `custom` makes the definition or replaces it.
+	// The value of a custom secret must have at least 8 bytes.
+	//
+	// A PUT to a custom name without `custom` changes only the value of the
+	// definition that exists. If there is no definition, the answer is
+	// `invalid_argument` with the hint `sandpit secret set-custom`.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -5120,8 +5640,22 @@ func (r PutFilesResponse) ContentType() string {
 type UnpublishPortResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
 	// JSONDefault the response for an HTTP default `application/json` response
 	JSONDefault *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UnpublishPortResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r UnpublishPortResponse) GetJSON404() *Error {
+	return r.JSON404
 }
 
 // GetJSONDefault returns the response for an HTTP default `application/json` response
@@ -5211,6 +5745,14 @@ type PublishPortResponse struct {
 	HTTPResponse *http.Response
 	// JSON201 the response for an HTTP 201 `application/json` response
 	JSON201 *Port
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
 	// JSONDefault the response for an HTTP default `application/json` response
 	JSONDefault *Error
 }
@@ -5218,6 +5760,26 @@ type PublishPortResponse struct {
 // GetJSON201 returns the response for an HTTP 201 `application/json` response
 func (r PublishPortResponse) GetJSON201() *Port {
 	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r PublishPortResponse) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r PublishPortResponse) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r PublishPortResponse) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r PublishPortResponse) GetJSON409() *Error {
+	return r.JSON409
 }
 
 // GetJSONDefault returns the response for an HTTP default `application/json` response
@@ -5861,7 +6423,17 @@ func (c *ClientWithResponses) AnswerApprovalWithResponse(ctx context.Context, id
 // type) and `data` (an `Event` object as JSON). Send `Last-Event-ID` to
 // continue after a sequence number. The event types are
 // `sandbox.state`, `network.decision`, `approval.requested`,
-// `approval.resolved`, `alert` and `operation`.
+// `approval.resolved`, `alert`, `operation`, `port.state` and
+// `ssh.signature`.
+//
+// `port.state` tells that a published port changed its state. Its data
+// has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
+// `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+//
+// `ssh.signature` tells the result of a signature request through the
+// forwarded SSH agent of a sandbox. Its data has `sandbox`,
+// `fingerprint`, `comment`, `purpose`, `decision` and `scope`. It never
+// has the data to sign.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -6203,7 +6775,12 @@ func (c *ClientWithResponses) PutFilesWithBodyWithResponse(ctx context.Context, 
 	return ParsePutFilesResponse(rsp)
 }
 
-// UnpublishPortWithResponse Remove a published port (phase 2).
+// UnpublishPortWithResponse Remove a published port.
+//
+// Removes the port records with this host port, closes the host port and
+// closes its open connections. With `host_ip`, the call removes only the
+// record with that host address. Without `host_ip`, the call removes all
+// records with that host port.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -6216,7 +6793,10 @@ func (c *ClientWithResponses) UnpublishPortWithResponse(ctx context.Context, id 
 	return ParseUnpublishPortResponse(rsp)
 }
 
-// ListPortsWithResponse List published ports (phase 2).
+// ListPortsWithResponse List published ports.
+//
+// Returns the port records of the sandbox, also when the sandbox is
+// stopped. The read-only fields give the live state of each port.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -6229,9 +6809,20 @@ func (c *ClientWithResponses) ListPortsWithResponse(ctx context.Context, id Sand
 	return ParseListPortsResponse(rsp)
 }
 
-// PublishPortWithBodyWithResponse Publish a guest port on the host (phase 2).
+// PublishPortWithBodyWithResponse Publish a guest port on the host.
 //
-// Returns `501` with the code `not_implemented` until phase 2.
+// Publishes a TCP port of the guest on a host address. The default host
+// address is `127.0.0.1`. The daemon carries each connection over the
+// guest agent channel, so the port needs no network rule.
+//
+// The daemon keeps the record. When the sandbox runs, the daemon opens
+// the host port at once. When the sandbox is stopped, the daemon opens
+// the host port at the next start.
+//
+// A publish that is identical to a record gives `201` and the record
+// again. If the port of that record has the state `failed`, the daemon
+// tries to open it again. The daemon ignores the read-only fields in the
+// request.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -6244,9 +6835,20 @@ func (c *ClientWithResponses) PublishPortWithBodyWithResponse(ctx context.Contex
 	return ParsePublishPortResponse(rsp)
 }
 
-// PublishPortWithResponse Publish a guest port on the host (phase 2).
+// PublishPortWithResponse Publish a guest port on the host.
 //
-// Returns `501` with the code `not_implemented` until phase 2.
+// Publishes a TCP port of the guest on a host address. The default host
+// address is `127.0.0.1`. The daemon carries each connection over the
+// guest agent channel, so the port needs no network rule.
+//
+// The daemon keeps the record. When the sandbox runs, the daemon opens
+// the host port at once. When the sandbox is stopped, the daemon opens
+// the host port at the next start.
+//
+// A publish that is identical to a record gives `201` and the record
+// again. If the port of that record has the state `failed`, the daemon
+// tries to open it again. The daemon ignores the read-only fields in the
+// request.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -6313,6 +6915,17 @@ func (c *ClientWithResponses) DeleteSecretWithResponse(ctx context.Context, scop
 
 // PutSecretWithBodyWithResponse Set a secret. The daemon puts the value in the keychain.
 //
+// For a built-in service, send only `value`.
+//
+// For a custom secret, send `custom` with the value. `custom` sets the
+// one host that gets the value, and the guest variables that hold the
+// placeholder. A PUT with `custom` makes the definition or replaces it.
+// The value of a custom secret must have at least 8 bytes.
+//
+// A PUT to a custom name without `custom` changes only the value of the
+// definition that exists. If there is no definition, the answer is
+// `invalid_argument` with the hint `sandpit secret set-custom`.
+//
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
 // Corresponds with PUT /v1/secrets/{scope}/{name} (the `PutSecret` operationId).
@@ -6325,6 +6938,17 @@ func (c *ClientWithResponses) PutSecretWithBodyWithResponse(ctx context.Context,
 }
 
 // PutSecretWithResponse Set a secret. The daemon puts the value in the keychain.
+//
+// For a built-in service, send only `value`.
+//
+// For a custom secret, send `custom` with the value. `custom` sets the
+// one host that gets the value, and the guest variables that hold the
+// placeholder. A PUT with `custom` makes the definition or replaces it.
+// The value of a custom secret must have at least 8 bytes.
+//
+// A PUT to a custom name without `custom` changes only the value of the
+// definition that exists. If there is no definition, the answer is
+// `invalid_argument` with the hint `sandpit secret set-custom`.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7092,6 +7716,20 @@ func ParseUnpublishPortResponse(rsp *http.Response) (*UnpublishPortResponse, err
 	case rsp.StatusCode == 204:
 		break // No content-type
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -7157,6 +7795,34 @@ func ParsePublishPortResponse(rsp *http.Response) (*PublishPortResponse, error) 
 			return nil, err
 		}
 		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -7620,13 +8286,13 @@ type ServerInterface interface {
 	// PutFiles Copy a tar stream into a folder in a sandbox.
 	// (PUT /v1/sandboxes/{id}/files)
 	PutFiles(w http.ResponseWriter, r *http.Request, id SandboxID, params PutFilesParams)
-	// UnpublishPort Remove a published port (phase 2).
+	// UnpublishPort Remove a published port.
 	// (DELETE /v1/sandboxes/{id}/ports)
 	UnpublishPort(w http.ResponseWriter, r *http.Request, id SandboxID, params UnpublishPortParams)
-	// ListPorts List published ports (phase 2).
+	// ListPorts List published ports.
 	// (GET /v1/sandboxes/{id}/ports)
 	ListPorts(w http.ResponseWriter, r *http.Request, id SandboxID)
-	// PublishPort Publish a guest port on the host (phase 2).
+	// PublishPort Publish a guest port on the host.
 	// (POST /v1/sandboxes/{id}/ports)
 	PublishPort(w http.ResponseWriter, r *http.Request, id SandboxID)
 	// StartSandbox Start a stopped sandbox.
@@ -8441,6 +9107,19 @@ func (siw *ServerInterfaceWrapper) UnpublishPort(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// ------------- Optional query parameter "host_ip" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "host_ip", r.URL.Query(), &params.HostIp, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "host_ip"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "host_ip", Err: err})
+		}
+		return
+	}
+
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.UnpublishPort(w, r, id, params)
 	}))
@@ -9002,116 +9681,171 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 // const string: with thousands of chunks the chained `+` fold is several
 // times slower for the Go compiler than parsing a slice literal.
 var swaggerSpec = []string{
-	"zH1tc9s4kvBfQfHZD0k9tGxnkrkt36dsksn6NpNx2c7OXY1SJkS2JIwpgAOAtnWJ//tVAyAJiiBF2bJn",
-	"viQWidfuRr83+C1KxaoQHLhW0cm3qKCSrkCDNL9OM1gVQgNP1/+CNT7JQKWSFZoJHp1Eb0maM+CaXMN6",
-	"Qt4SCQVQDRn+JhJ0KbkieglkzqTSRIIqBFdA6IIyPoniiOEoS6AZyCiOOF1BdOLPeoDTxpFKl7CiOP+K",
-	"3n0CvtDL6OTVmzdxpNcFdlFaMr6I7u/j6ILybCbuTt93l+tekdP3REiCs9VrKKheNitgWRRHEv4omYQs",
-	"OtGyBH8Rm5Pex1G1NQO2D1IKiX+kgmvgGv+kRZGzlOJKDn9XuJxv3oh/kzCPTqL/d9hg49C+VYd2NDPL",
-	"BvQ5AXw3Mft2zXG0twvg+gKUYnaeQooCpGZ2dXAH6RXLAhuJI7hj+ioVGTRvf4sY17CwCCrzPPqK2y05",
-	"xy7NGDMhcqA8ur/3IfdbPVvT52uNNTH7HVKN874tCiluaN5dbSoNRV1RA8W5kCv8K8qohgPNVhDFoV0U",
-	"TILaqc9SKB0ESQ+kWBF8jHR0ZZ8OY/WM6uUltsNOQvpzV/DGN1KkoNTWwWyzUz4X2EtZOg8uUGmqzeKA",
-	"lytEUAE8w3dxRPNc3AKiKgPOzB8WkpmHs2akWyorGtjkCu4V0YKopbiNYkQCgTu6KnIg+DcltyzPUiqz",
-	"SXSCZBU6yj4dGRKqNubQ5SAX+0TSwn613SGSe8vVLcgu4WWQsuoAVbAyELLwWQdholJhUZ/BnJa5xhl5",
-	"CtHm0b1cAjFtiZgTyokZeEISbJzYX8g4mSKp4BxS7EYEz9cTkjggYDMlCM0yVY9AZOngi0zXNZyQhOa3",
-	"dK1aPcgiFzOae/2QgePGyCwX6XV4ekJ5ZgfgwnSKiRKEaeV2syqVJjNwG/lPQrnQS5Du7YLdgCIJ4zc0",
-	"Z9kVlYtyBVwnyIUrEDtwNZi2a4++biOQGl9DyL4ArRlfqABX5HSWQxbiaHGETEOU+kpBKnhm2q8YZytc",
-	"8nHcObebLNAN3R0ntNR/0PQaeGbOcmeV9IayHEcLrzMDTVluW2YZQ7TR/Kw1QodkOwvI2YppCwmmYTXY",
-	"i0pJ19F9JTgDDSVQJ+2G0WcGiL0NhmDznqnrL4ouoAsZRzCgWuseYppOG7DjBbakYVXkVIO6mq01qJYo",
-	"YVz/+DqKAxxbC03zHXpsgGFz0tjbWHvwEHxqxWNDhjqBvsmmlUZIE3x9EjiWMUm40FdzUfIMf6SCz3OW",
-	"6iSe8mQu5IxlGfCqGUPejv3ANC55jcoEta0Edyw5zZPJlAcFMOM6tMhUrFbIdVBoWEakl1STlHKSCikh",
-	"1YbZOU0oMPAKVEUywyRowNS0DwL4xqlzG7KCatp/6Kz62BlrUErDH2Ppja2g1XRQy6k0k2FA4OxuZNcl",
-	"tlsMguQO0gDJrXZkIA/T88Zpqz0q3IASW2OnT1HWej1C+fWVFqsEI1xs72b+1ub7QPzONAlIhAVw3dI4",
-	"5jRXsKlwfFFgjolpTpS1DVD5aCkKqJZkFFaCE7bgQqK0TldZ4p0rD0S741jkbdl5FKJoFGLpcvuWLjSV",
-	"9uxXLIKjDvVLqYtSk4UAhfonJbNyPgdJSq5ZTmhlsVKNs4AKbw34zeOEqBS3I7aqdMZ4aKfdFTmC296w",
-	"VFab7eDfWrzIR7+cvieMG9AtSlDaId4OTZjyKAVHC3LVWyGvMybDzKQDjn8CzfUyILU11aXyVWxxvV3V",
-	"c71CR+VnUQYZNCjNONVOn9+QMTMl8lI7YBA04YJblkCzK9SCxyFCiVKmMDDdUvTPtrljO1bc2kho/59B",
-	"I2bOIRUy68LBqA5XElJgN5C1OG2/iLGdlOMzIzo8yHTKSmm2dbUaq2r1m+xh2/ya8ayLjoRbkCWxUVNS",
-	"CRlwzWh+sGKqVJA4e9VYRZARBakE3aNp6KXIev0Cz+Ew6FW3Udzk0CfOtnkMShWebhftY1PTtY36TPoG",
-	"Lh49NZsI0f4vBcj6iO/Bi1Qp0yOcc3E0Z5yp5Zgpfqvm2K6hVBRbHaJKUNvtNNCbKJSFrd+i8H5KWIkb",
-	"swJnXkwKM3Ng14UUC+lcTkNkMsKyarmbhtrXiLswrZGuqFyA3ubBrXZDJMxBAk8heCyrZtuWcVm1C6px",
-	"BhfVhraqbBtbCvrbGv1PlWkKkBkfwZyyvMfjVrMAb7i5kLdUZsaPrUGmUGgzjJaUq4JK4Bp/pUgOGVfh",
-	"cUXO0nVAt3Rek62mdMe9ch83AnKb6xIUaHuC8oC0xD1Xemph1kmwYRDRhRnr6gZkJX22uYzsEjs9Y2/r",
-	"IexagL1bQnp9Dn+g1tAFXiWd2tv5J8r8Sg87PUNfGp62/YkTJxlW9M7qnT++efPDm3ibHjrA/kuZh8zy",
-	"L+efYuJ7dZOl1oU6OTykBZssmF6Ws0kqVoeoQSYTcgFaGY0nJrjGmNjdGYdivw40DHlV5gHAb9U+4oiq",
-	"6+BB6NcoqrPVBcWlLIHcLsHq04UUd2uSQSrXhVbk8tOFc8cyu/uwufFgeb71dBlwnWPLQQ2gz5fa9KmX",
-	"simoG9D0n5Rzt9R+RA1tAnu/r9o6LKndLM8t8nXb7P/CdugaNSpg2GFg6XnHdSHl79jFO6ttQvywKvTa",
-	"KavOuW/c+iHW0tgm1QkxZmPFCD1NweOFURwJudhunrGsrbM5yWnRVs89TC197o4npJkV46f25XEX6rtS",
-	"yp9ADaOPdAsf/Wj4UmRhj9MzagVhESADXN/Y7ldbxd9xnyF5ZY3Gen3R8av/mBxNjibHfdHiB05WSKFF",
-	"KvL2bFZBqw4j/tp6zJo1xP7ugwi14NwUiAc0x0M9oznlaRX4XZunQTXRizIHYgzGBxdWSlrs14NF5asa",
-	"IfjPwfKNQOguLUrVZYefy9UMJKqO786+qAk5IiugLh3FwX0SecgK+yKZuh4I5gx3XsFKyPUDuwdh4DO1",
-	"XXwrNWfyOjm3BzICrYtgt4uGufQ4nTtdzJsr1eSeDDIIP08FHU029Bkc+CEWvMFeicGcnUJ4teE/NhfE",
-	"i5i2afAnoLqUoGzICsFto+gFlTpfExPLYoq4fW/o0xkqG9L43sfLg5WLhgyB/Vchr1VBU/gZG5tOJdfj",
-	"A6fWx7pbENg7vIMitG5ogmDyhqUQONvvaicdqRqRW6aXhJIipyksRZ6BtD5upur4xk6QVEuaOSf+Dp00",
-	"lfqhTqBRvhJ3JhtPyY7OjXOYe8k7O27Pc/p381nmFui3S5CtWBOCRPXGEAwhDiuzhjxzUC1EjlBBq5SC",
-	"hfWBrGx4t2IyLRW38uo0hFqfiq2uHoeREQG6lgVtgINL3Dj2aU7LDGy8PYM7/GMBKClsGF0tIc+TIDgt",
-	"76VyV6x6bLe9RpeKYjMlWzGiVKxAkbkUK4Np5TS84LIeHUv7S/C0sB+yCxmmSDItj45+SA06zJ9wYJ/U",
-	"9F6dFexuWyQ9EacH8c2Gc7VXXQPpQEJONbsB43px4mkBmtDqiB3kIqW5W+cGhXKRwdVKZGUOakfxZP3U",
-	"vubbSo7w450eX9vgNe4NYSu68H2/QxRqkLErE+pG6mpPpGQrKtek7jwhu3IsO7OWEJj4Z3oNhJKPTJOq",
-	"kc28IzNJebq0ws7INutLtM4n617DhqUCwjShVt1tVrmVcVpuNcDmOv5swx2dG1uLogDnJZe64+XG1+4h",
-	"BiTsn1bbGlA/exK+dtHoevS2Hn1lQJb0p15dmLBg2A28Iz/uRH2sihPFUVoqLVZBYPXqXnVKaveNFjJA",
-	"fMk1rNMlZSazC33tVvDgX/9frZWGVXaQSshUmGeVRVZJy4cFBu2Ca5AbaPRD/N80LwPUcVM9XjFeFQwc",
-	"b5vZdgrPZVFw0k0bvdkNuQ9xXvLfbQruLkQcR8WSKgjZ3eHMS9xJ46SznYOgMCTQk576GNcQlWk4puH0",
-	"k/HC3E+hDaYhrVYsbL466XE1ZIkK1RuSeWTmba+fpKj9N+NCaXXO6FU3x60b9gF1ZRJLexqZY3ZVM4vu",
-	"ge9b9eg4XBN2EypyhOChvYuWCtqev7ohvY0ld7cZgk+I0i89FWSs/yNjC9ixkIRflaonnzunM3hsOjdG",
-	"+nf0mxgaC4yt2P/u5kkZTBLryFictoZgazZ/FzXEhlB2hjZ1B21uX50qqg1FMiaJSNlBTtei1CeHSGq/",
-	"nWi6+GoFofXLHCCVshuw7yeaymS7doULGFr2Ocy7qx4gqTCiRk7aNpm6akDGJKQ6MfpkUmu0CaESSJ3b",
-	"jT4WIyvI8QRtV8Ehcbo341NuX72yY0i4YXCbNF1+sKnglZ5jJ6wsb5wsiiMzpCEO7BzyipszNBfdHVy6",
-	"1NaC6Yy8PTutMhuNCy4VXEuRW61eC1KzBGtGJK5jQt59Oo2n3HqN1bUWBaFFYTaEzy7e/0sZbdsMajTy",
-	"t2enkymf8kuTgSGkPiH/vLw8szr7f1388pmIG0Ar4Qtnd0QhNW1kYNpnhKkpT/723+8/Xp1/+Xx5+vOH",
-	"q/en54duYdX/2QRbJ63cXZqmUGi/eEdNuVlgY7Gj2fDLhc3vJKeapBhSt/ApACRp8uAUGj1A0+WUNwOa",
-	"Hf7b8m11glVEzpQ0mr/da3J4c5xgVdFMAr3GerB0SfkCCAfIFL5+lZhxPgm+IKLKmFGucpQkr45ekbep",
-	"TWmxdEg5SerUmoRYYp6QM5HnU558/HBJDm+OD5uhDr+x7N5m9kmgGUlE0xkwl9+ZiHVX+9AuKzn75eIy",
-	"IdJmeCgHVrOGjRLVhNga1hYWvPrXKQ8VwDpjsVU0i49evSZLUUplT0fOUuBWQDCDkTkDiXyrwPzlg1eT",
-	"o6Zu1XuG7LpcoZGK/lJH7HgIxLw+FLElYfvLLdswMaZzcF6O5g32jjypHh1PjuxEogBOCxadRD9Mjs16",
-	"amUIYdrSCl1aV42H0yw6iT4xpd96ArxVTfvq6GinWtpRKmI1W1c/7NbZIk7rPThXPmV6MiKeWW+kruL1",
-	"0YLb9g9pM7YlDTenQQlFr95vfl4SjtUCryH2zSLu377tocD5axwVQgUQZ4sn3zYJAu6w/ENk670VQG9U",
-	"at7f32+u/f6RJDOOUnoow6wKMg9dj6ULu1FT1TmOBCzX8o7XhjOdpktycfGBuNImsqRYhpkl5IX13v5R",
-	"Ak+BcBMyfRmTxAzoXpu/pxxp4qUV5BnVNCEvkBF+sA0tI0Z/Ewq4l5juhQ0/UaUPTJOD0/cJ0cKIEM14",
-	"CYTOtZGCG7NbFmrmJDilQn1jyhMv01Ub77iLX06qxAZ8VoPLkSGWok25/1iJ/MYWqNEcZKXdNFLB8tw2",
-	"kX8E/cECON48WhthKYyBHyjARsjQvV1U/kEbg0ZxaR9X9w/8UYJcN+fTvIyGjmT8LdixSafe3nXz3oUW",
-	"tqIt/GDLedNwpy1ZHigtga7aBy6gw3XvNrix4SPs/fgzdWHGqYQ+VSZwCPJA4ST2qX/I7BPvhN1B2jDY",
-	"oBBDMsFauCfkRWb8Hj5UFUG52PvjIfbRxAM6w3owQpiYyOX+BU4H7Ie2YKuXx30pFpJmoFxBWF21bkrA",
-	"foXZhdOzDS+cMY7e+4odMkUERyVN1uEcq6+h9VlZDealObVxrf3b4nZsZdiUVfUKus4FzU5QhfxOMF+b",
-	"fCefsfN38p5Jt67v5My2I9+x2cHBAQn8i6+OyHdiCsXI96p4TYtKJ/tOzumtW4FpfWxbi1KT71UjLaqO",
-	"neavbHOQclTzH8h3IgEt8/BijHmTfJuaUr9pdEL+fhSTqamGw1+vXt8ndqDX5DvB8s3wrPUwdYUn9j66",
-	"b5s5egmcpLlQDusels0cb8wahYKDAfAZtjwh7+wwtqEL8jjSd6P9iJBiC07zLVu3jXDB0+ji9OPp58tp",
-	"ZLc95T8Zjf/y8n+q8xQbWSBszSJTDnUhKfTW0H+IwxwfHYeNX+8YMIXVka2j8Hg1xazInrANNlFlY3iz",
-	"PSvf2LAAh3h2UzX0hIy7maSHe9fL2hffzls2tQ/++uET46Coq0r6QO/qTp4Q7m6GHqDbFXrZC/sAvVeo",
-	"Yp3TtbSo1NB2uoTDiu1iMVIGwGWzcT2I7d/OaqX9PrOVNYwoDrf7R9Y764zq4kvIHdDVIvZD40UzJnjQ",
-	"XDZ1K8+Aw1Zl0p+CSb9CpwepleG2v2NXjegca16tdKOymRuSjJ9lRTMgTI/Aai4W29nYJ7GIwtz0ESba",
-	"Rlcvib/pOzILuG9MxdyNS/WA42L24dFMKmxrtBqzx0dHW1Kevz6H569dIT/S/SdN6z1JCOe5aMjVjR4j",
-	"nwOlSU7VGLJEUnZZXjmEMqV+NV54hu4OWwFs7Bzj8yeef7G+/cvxP/xp3vMptzmcL6psrJf2ZUo5F+ai",
-	"LztuRl50rw96eYLVjYROOVKk7aiFraM3V4aZXIMJwVWiudJeKKrFZqFmlyaYpKtL02y8watxUnHFtG1r",
-	"MW+uSQvp0u8NwJpqIzXu5NrrXJ7CJdOl/Ndhld7uD21NB/nHk+S5GaiSgWaCHsWk13c/CMmNzMmluPUw",
-	"ZTgxnuo10oafrU1eOAQbs8I9M51e9nnNRnLW9oJOeZqXGbSpRy/BnYa+uZjtdlUnIAQ4Xs/VIM/D59ql",
-	"n6OYnEX9XqIaI6ipR0UyadTe4jv0FFpR0+Rw485aC+ynUrS8UsVRatbxE8w/pDQbzv54Qx/ZuI/SIeHU",
-	"uoivl2Nc1K3G8AsTu64HbiqqaZWg22RWV7XkoTNbt9qNQwwvoUosDk1YlR48xpO+B1bg3ccxhg80qRD7",
-	"4QXeeA3Z1A9bvKBT5kONa7Xm/5RnsS22T0yiQWK8s7IEG6pya30Zu6oTVO+n3HMZYhqRdRbWd4dYTy+b",
-	"E6atl0z76dQh7cEu66IWNn9J/tSuShnFnF79Ce4ud5mjQ7R/Gd3j7XszaEM8fdS3ybdqj2GjVoe0x178",
-	"t3frtCtvZ/YWXkPEDJVt3hsFnAu5waseoFr8eVitVPm9YvXCZGDxzI3e5g3GrMCqz35O02fEN+h8Ms9I",
-	"zYYH2e5+bEzBYRvd78q4mov1axdv+8yYaF0g/2SHcbdLgs14JPnVSAMjaWtpYBObQnlYQ/dfWkvDCo6m",
-	"ftFKhkyAlQ2yxNy3t+1AR2LvrDwh5lgm1SD1rTBWxmzePNkrWlyQ5y8pV7y7SJ9Z433W4HctPDZGJoyH",
-	"JUoV1AqfDCye6c/PwR1oKl2uw2bpmrnbwd2zjgReci1LpSEjGdUU/TaWsKbc3L4uYV4qcHmtkmK6njOi",
-	"c8avncVdCMY1hh2rI2AvXHP1fj1JMD+x0Z6SuUBn5JWZ8Slt47sDTWWbhGrvpQ3yR/GIZBMP+jbCjEIG",
-	"uJZrkyqFAJpRBa7Ybk4ShG6yByoThb3OTFW48MQZcjtvXR6tmR6P4+Bxb62jIRx3O6xfOB/AsgsT7pZH",
-	"WPYcAEPmjnqVAT6r/EML4ZNqVZPKAdOobyXToNA5KEW5wJizWq9maJMaeo9JJkWhiAJ9UCqQB6fvLZsH",
-	"fbCQoizwwYxpZSIEU66uWaFIBvZOAWz50+lPvyiTIn0NUKj28MqVWK4JlRAbzW7Kh85ZtXjsRqURK6HT",
-	"dlbWp20cE3/oQdjGvl8PIQvutKQpciJDLJZ7Ma7Ffg+Ifwzs8NTBsZcbVyckzI0LIbUa0vC/8KKc5Uwt",
-	"z6rLSLdyPP82nv4DsctVQeOdwjgtSoZ9u4QpcWCAzM7xwtVzvGw7gKRW2/zD2OR5vJ5Sj/VztDe3N89n",
-	"e9RtMNu/rnzu9N3kzdFxUlWK2688dL/U4K5Fd2ucBBiRfw6expEq9fM7T6UeRxWPJwoHQbyUz14vjgfJ",
-	"8zANE0iYgdXXKOyDetoIN7fq79W39RfxRniG3R6dEVSaSzPsxQcP8jQdYuenwqUo9oXKrlfcfsOIaGEr",
-	"VmYwFxJ8w/uaVc5W95WBt1glZi+Ra8Js5p25fOTi9OPlh/OfCdVOn0DgulY4BZo6pkSf0BmKp7//+Pro",
-	"iLyoyqVektTc+YK6lXnVm1xvv8LUl6Wwc5LCn0nTqNs+gX9t45MgTF0jOtZqG2WbwustkR/X5lkCH2au",
-	"0XEPu7J9RT3MaMZktIaESV1QE/JZEOCZtQwq3xStmhv6bkHZgWsTxoffzHj3h99whjH+atMvGqtTuvU8",
-	"iVbpfUKhs8st7vTEJgUkdcJHZZLTjrHaTmKtbhUZb6zGIbA0081KlusDxqsb6DYuSaLGIi1YmvQsyPz3",
-	"MOO5Yyt6uH2CSJJ3z8oz5xJW53fovMZWxeWiOjuP5oD2HixLo6QVPHT6gxVCzkdS3Zaz5dA2VxkOcEbX",
-	"6HlYo5lsPG+0a9sTczQeteoApd3bHIeBaW6gOczmQ0mZzacCn5A+m0l6wGYkp7mBdD9hnWY8oxhVHwv0",
-	"c6Q2gGdg1YHdsv4eUx/83BebnhB4boY+yNkzZ1I29pHrDem11Zl0Z/Ct0Kqul+iNHTZXIj0lM2xm6YEZ",
-	"49bnt7ekagcnpC5jqrYm6AdbTZeD7O6ybvUc/K75uMs4hlfvYY8crzmvfoaJB8i6QQCWh0V1p03Q1sMb",
-	"by6bC03/krHD1u08f/GUlG6m0D5cQTl+gVC3LrAcjf9xaSkeDYxT9JvVPIWqX49ugMrre3ZIqdqCyt/6",
-	"Fhug2iI5fR8TezuSveDF+wjUPsrY3BXU4UV8MvejOgbZd6HPsv7aD1Pui5rZJHLf1DH3rp8c1hf5HN4c",
-	"m5PnIPJtI6vZ3O1aP7ThZu+BjXh4D6wH0Xvg1f21mtnCq+ZJpW95j5orJ7yHDcb8ddm6eX84Kxzuv97/",
-	"3wA=",
+	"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",
+	"YYexdF5UbyrtjoTD+1/f//8BAA==",
 }
 
 // decodeSpec returns the embedded OpenAPI spec as raw JSON bytes,

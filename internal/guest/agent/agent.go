@@ -1,12 +1,60 @@
+//go:build linux
+
 // Package agent is sandpit-init, the guest agent. It is PID 1 in the guest,
-// a static Go binary.
+// a static Go binary. The guest is always Linux, so the package builds only
+// for Linux.
 //
-// At boot it reads guestproto.ConfigPath, installs the Sandpit CA
-// certificate, makes or changes the agent user so that it has the host UID,
-// writes the Git identity, prepares lazy start of dockerd on the first use of
-// /var/run/docker.sock, starts the agent in a PTY when AgentAutostart is set,
-// and serves exec, PTY, file copy, process lookup and health calls on
-// guestproto.ListenPath. As PID 1 it also reaps orphan processes.
+// # Boot
+//
+// In a microVM, sandpit-init first runs stage 0, because the boot share
+// has guestproto.BootConfigPath (see vminit_linux.go). Stage 0 makes the
+// root file system, configures the network card and listens on vsock port
+// guestproto.VsockPort. Then the normal start runs, as in the gVisor
+// backend:
+//
+//  1. Read guestproto.ConfigPath. As PID 1, set the hostname.
+//  2. Prepare Docker when Config.Docker is set. Remove the state of a
+//     dockerd of an earlier boot. Prepare the network of the Docker
+//     containers when Config.DockerSNAT and Config.DockerLegacyIPTables
+//     ask for it. Make /var/run/docker.sock, so that dockerd starts at its
+//     first use. This step runs before the agent listens, so that the
+//     first hello answer has its result in Response.Limited.
+//  3. Listen on guestproto.ListenPath, or on the vsock listener of a
+//     microVM.
+//  4. Run the boot steps: install the Sandpit CA certificate, make or
+//     change the agent user so that it has the host UID, make the working
+//     folder, write the Git identity, and make the SSH agent socket
+//     (guestproto.SSHAgentSocket) when Config.SSHAgent is set.
+//  5. Start the agent in a PTY when Config.AgentAutostart is set.
+//
+// An error in a boot step goes to the log, and the other steps still run.
+// The agent answers hello, health and shutdown at once. Other calls wait
+// until the boot steps of step 4 end, for at most 5 minutes.
+//
+// # Calls
+//
+// The agent serves the exec, PTY, file copy, process lookup, health and
+// shutdown calls. It also serves the optional calls of package guestproto:
+//
+//   - OpPortForward (portfwd.go) connects to a TCP port on a loopback
+//     address of the guest. Then it carries the data in forward frames.
+//   - OpSSHAgentAccept (sshagent.go) gives the next guest connection to
+//     the SSH agent socket to the daemon.
+//   - OpFSEvents (fsreplay.go) replays batches of host file events, so
+//     that file watchers in the guest see the host changes.
+//   - OpDiskBuild (diskbuild.go) unpacks the image layers into the new
+//     base disk of a template. Only a builder VM serves it, and a builder
+//     VM serves no other call but hello, health and shutdown.
+//
+// A feature file calls registerFeature from an init function when its call
+// works. The hello and health answers list the features in
+// Response.Features. Only a builder VM also lists
+// guestproto.FeatureDiskBuild. The answers list the features that work
+// only in part in Response.Limited, for example
+// guestproto.LimitedDockerNetwork.
+//
+// As PID 1 the agent also reaps orphan processes. In a microVM it powers
+// the VM off at the end.
 package agent
 
 // Main runs sandpit-init and returns the exit code.

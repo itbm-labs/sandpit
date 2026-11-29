@@ -9,7 +9,9 @@
 // After the connection opens, the helper writes a Hello and the daemon
 // writes a HelloAck, each as a frame. Then both sides run a yamux session on
 // the connection. The daemon is the yamux client and the helper is the yamux
-// server.
+// server. The Hello names the features of the helper. The Hello of a
+// microVM helper also has FeatureVM and the Backend "libkrun" (Linux) or
+// "vz" (macOS). The microVM driver refuses a helper with another Backend.
 //
 // Streams:
 //
@@ -55,8 +57,14 @@ type Hello struct {
 	SandboxID string `json:"sandbox_id"`
 	HelperPID int    `json:"helper_pid"`
 	GuestPID  int    `json:"guest_pid,omitempty"`
-	// Features are the features of the helper. Server sets them.
+	// Features are the features of the helper. Server adds the features
+	// of the protocol to the features that the caller gives, for example
+	// FeatureVM.
 	Features []string `json:"features,omitempty"`
+	// Backend is the kind of helper: "gvisor", "libkrun" or "vz". An
+	// older gVisor helper sends no Backend. The daemon refuses a helper
+	// whose Backend is not the backend of the sandbox.
+	Backend string `json:"backend,omitempty"`
 }
 
 // HelloAck is the answer of the daemon.
@@ -81,6 +89,9 @@ const (
 	// resets a stream 5 minutes after the first close (StreamCloseTimeout),
 	// also while data still flows.
 	FeatureHalfClose = "half-close"
+	// FeatureVM: the helper starts the guest as a microVM, not as a gVisor
+	// sandbox. The helper is the VMM.
+	FeatureVM = "vm"
 )
 
 // StreamHeader is the first frame of a stream.
@@ -121,7 +132,24 @@ type ControlResponse struct {
 	UDPDropped   uint64 `json:"udp_dropped,omitempty"`
 	ICMPDropped  uint64 `json:"icmp_dropped,omitempty"`
 	OtherDropped uint64 `json:"other_dropped,omitempty"`
+	// MemoryBytes is the memory that the sandbox uses on the host, for
+	// OpStats. Zero means that the helper does not know it.
+	MemoryBytes int64 `json:"memory_bytes,omitempty"`
+	// MemorySource tells how the helper measured MemoryBytes:
+	// MemorySourceCgroup, MemorySourcePSS or MemorySourceRSS.
+	MemorySource string `json:"memory_source,omitempty"`
 }
+
+// Sources of ControlResponse.MemoryBytes.
+const (
+	// MemorySourceCgroup is memory.current of the cgroup of the sandbox.
+	MemorySourceCgroup = "cgroup"
+	// MemorySourcePSS is the sum of the proportional set sizes of the
+	// sandbox processes.
+	MemorySourcePSS = "pss"
+	// MemorySourceRSS is the resident set size of the helper process.
+	MemorySourceRSS = "rss"
+)
 
 // WriteFrame writes one frame.
 func WriteFrame(w io.Writer, payload []byte) error { return writeFrame(w, payload) }

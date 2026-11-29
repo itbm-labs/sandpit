@@ -12,8 +12,8 @@ Do not edit this page. The command `make docs` writes it from the code.
 - `-q` gives only the names or the IDs, for list commands.
 - `--no-input` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
-- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Phase 1
-  supports only the local daemon (`unix:///path`). Remote daemons (`ssh://` and
+- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Only
+  the local daemon (`unix:///path`) is supported. Remote daemons (`ssh://` and
   `tcp://`) come in phase 4.
 - A command for a feature of a later phase stops with exit code 125 and the
   message "<feature> comes in phase N of the Sandpit roadmap."
@@ -69,16 +69,19 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz or microvm (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--memory STRING` | Memory limit, for example 4GiB. |
-| `--mode STRING` | Workspace mode: direct or mountless (clone and review come later). |
+| `--mode STRING` | Workspace mode: direct, mountless or clone (review comes later). |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
+| `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
+| `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
 | `--template STRING` | Template image (default from the agent). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
 
@@ -132,6 +135,14 @@ sandpit rm NAME... [flags]
 
 Aliases: `remove`.
 
+Rm removes sandboxes, their disks, their sandbox rules and their sandbox
+secrets. A running sandbox needs --force.
+
+For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
+the host repository, but only when its URL is still sandpit::NAME. Commits
+that you did not fetch are lost with the disk. Fetch them first:
+git fetch sandpit-NAME
+
 Options:
 
 | Option | Description |
@@ -154,6 +165,12 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The backend of a new sandbox comes from --backend, else from the backend
+setting. microvm is the microVM backend of the host: libkrun on Linux and
+vz on macOS. auto selects the microVM backend when it works on the host.
+Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
+doctor to see which backends work.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.
 
@@ -161,16 +178,19 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz or microvm (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--memory STRING` | Memory limit, for example 4GiB. |
-| `--mode STRING` | Workspace mode: direct or mountless (clone and review come later). |
+| `--mode STRING` | Workspace mode: direct, mountless or clone (review comes later). |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
+| `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
+| `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
+| `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
 | `--template STRING` | Template image (default from the agent). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
 
@@ -180,7 +200,9 @@ Examples:
 $ sandpit run claude
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
+$ sandpit run claude --mode clone
 $ sandpit run claude --worktree feature-x -- --model opus
+$ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 ```
 
 ### sandpit start
@@ -307,15 +329,23 @@ $ echo data | sandpit exec -i claude-my-app -- wc -c
 
 ### sandpit approvals
 
-List the connections that wait for approval.
+List the connections and SSH signatures that wait for approval.
 
 ```text
 sandpit approvals [flags]
 ```
 
-Approvals lists the connections that the proxy holds because no rule
-matches and approvals are on. Answer them with "sandpit approve ID" or
-"sandpit deny ID". With --follow, approvals shows new requests as they come.
+Approvals lists the requests that wait for an answer. Answer them with
+"sandpit approve ID" or "sandpit deny ID". With --follow, approvals shows
+new requests as they come.
+
+The KIND column tells the type of each request:
+
+  - network: the proxy holds a connection, because no rule matches and
+    approvals are on. TARGET is the host and the port.
+  - ssh-sign: a sandbox with SSH agent forwarding asks for a signature.
+    TARGET is the key and what the signature is for. The guest supplies
+    the purpose, so do not trust it fully.
 
 With --format json and --follow, each line is one approval object, for the
 list and for the new requests and answers. Its state tells a request
@@ -329,14 +359,19 @@ Options:
 
 ### sandpit approve
 
-Allow a connection that waits for approval.
+Allow a connection or an SSH signature that waits for approval.
 
 ```text
 sandpit approve ID [--scope once|sandbox|always] [flags]
 ```
 
-The scope "once" allows this connection only. "sandbox" also adds an allow
-rule for the sandbox, and "always" adds a global allow rule.
+For a connection (kind network), the scope "once" allows this connection
+only. "sandbox" also adds an allow rule for the sandbox, and "always" adds a
+global allow rule.
+
+For an SSH signature (kind ssh-sign), "once" allows this signature only.
+"sandbox" allows all signatures with this key until the sandbox stops. It
+adds no rule. The scope "always" is not valid for a signature.
 
 Options:
 
@@ -346,7 +381,7 @@ Options:
 
 ### sandpit deny
 
-Deny a connection that waits for approval.
+Deny a connection or an SSH signature that waits for approval.
 
 ```text
 sandpit deny ID
@@ -355,6 +390,9 @@ sandpit deny ID
 Deny blocks this connection only, and adds no rule. A later connection to
 the same host asks again. To block a host for longer, add a deny rule with
 sandpit policy deny.
+
+For an SSH signature, deny refuses this signature only. The next signature
+with the key asks again.
 
 ### sandpit policy
 
@@ -539,34 +577,99 @@ Options:
 
 ### sandpit port
 
-Publish sandbox ports on the host (phase 2).
+Publish sandbox ports on the host.
 
 ```text
 sandpit port
 ```
 
+Port publishes TCP ports of a sandbox on the host. A program on the host
+connects to the host port. The daemon forwards the connection to the guest
+port on the loopback address of the guest.
+
+A published port listens on 127.0.0.1, unless you give another host address.
+The daemon keeps the published ports of a sandbox. When the sandbox stops,
+the daemon closes the host ports. When the sandbox starts, the daemon opens
+them again.
+
 ### sandpit port ls
 
-List the published ports (phase 2).
+List the published ports.
 
 ```text
-sandpit port ls NAME
+sandpit port ls [NAME]
+```
+
+Aliases: `list`.
+
+Ls shows the published ports of the sandbox NAME. With no NAME, ls shows the
+published ports of all sandboxes.
+
+The state is listening when the host port is open, and stopped when the
+sandbox does not run. The state is failed when the daemon cannot open the
+host port. The error column then tells why. Use -q to show only the host
+addresses.
+
+Examples:
+
+```console
+$ sandpit port ls claude-my-app
+$ sandpit port ls --format json
 ```
 
 ### sandpit port publish
 
-Publish a guest port on the host (phase 2).
+Publish guest ports on the host.
 
 ```text
-sandpit port publish NAME HOST_PORT:GUEST_PORT
+sandpit port publish NAME [HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]...
+```
+
+Publish forwards a host port to a guest port of the sandbox NAME. The default
+HOST_IP is 127.0.0.1, so only programs on this host can connect. Put an IPv6
+address in brackets, for example [::1]:8080:3000. HOST_IP must be an IP
+address. A host name such as localhost is not correct.
+
+An address that is not a loopback address, for example 0.0.0.0, lets other
+computers connect to the port. Publish then shows a warning.
+
+When the sandbox runs, the daemon opens the host port at once. When the
+sandbox is stopped, the daemon opens the host port at the next start. A host
+port belongs to one sandbox only. Sandpit publishes TCP ports only.
+
+Publish shows each port as HOST_IP:HOST_PORT -> GUEST_PORT/tcp. Use -q to
+show only the host addresses.
+
+Examples:
+
+```console
+$ sandpit port publish claude-my-app 8080:3000
+$ sandpit port publish claude-my-app 5173:5173 [::1]:5173:5173
+$ sandpit port publish claude-my-app 0.0.0.0:8080:3000
 ```
 
 ### sandpit port rm
 
-Remove a published port (phase 2).
+Remove published ports.
 
 ```text
-sandpit port rm NAME HOST_PORT
+sandpit port rm NAME [HOST_IP:]HOST_PORT...
+```
+
+Aliases: `remove`.
+
+Rm removes published ports of the sandbox NAME. The daemon closes the host
+ports and their open connections. With only HOST_PORT, rm removes the port
+on all host addresses. Give HOST_IP to remove the port on one host address,
+for example 127.0.0.1:8080 or [::1]:8080.
+
+Rm shows each port that it removed. Use -q to show only the host addresses.
+
+Examples:
+
+```console
+$ sandpit port rm claude-my-app 8080
+$ sandpit port rm claude-my-app [::1]:5173
 ```
 
 ## Credentials
@@ -597,6 +700,10 @@ time, and stores it as the secret of a service. The daemon never reads the
 shell environment by itself. The default service is the service that uses
 VAR, for example anthropic for ANTHROPIC_API_KEY.
 
+For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
+Import-env then reads all three variables and stores them as one AWS key.
+AWS_SESSION_TOKEN is optional.
+
 Options:
 
 | Option | Description |
@@ -609,6 +716,7 @@ Examples:
 ```console
 $ sandpit secret import-env ANTHROPIC_API_KEY
 $ sandpit secret import-env MY_TOKEN --service github
+$ sandpit secret import-env AWS_ACCESS_KEY_ID
 ```
 
 ### sandpit secret login
@@ -634,10 +742,13 @@ Aliases: `list`.
 Remove secrets.
 
 ```text
-sandpit secret rm SERVICE... [--sandbox NAME] [flags]
+sandpit secret rm NAME... [--sandbox NAME] [flags]
 ```
 
 Aliases: `remove`.
+
+Rm removes the secrets of services and custom secrets from the store. For a
+custom secret, rm also removes the definition: the host and the variables.
 
 Options:
 
@@ -652,6 +763,11 @@ List the built-in credential services.
 ```text
 sandpit secret services
 ```
+
+Services lists the built-in credential services of the daemon. The PHASE
+column shows the roadmap phase of each service. The AVAILABLE column shows
+"yes" for a service that you can use now. It shows "later" for a service
+that comes in a later phase. You cannot set a secret for that service yet.
 
 ### sandpit secret set
 
@@ -669,6 +785,14 @@ is not in the shell history or the process list.
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
 
+The value of aws is an AWS key. In a terminal, set asks for the access key
+ID, the secret access key and an optional session token. On stdin, set
+reads the key as JSON in the credential_process format of the AWS CLI.
+
+For a custom secret that exists, set changes only the value. The host and
+the variables stay the same. To make a custom secret, use
+"sandpit secret set-custom".
+
 Options:
 
 | Option | Description |
@@ -682,14 +806,58 @@ Examples:
 $ sandpit secret set anthropic
 $ sandpit secret set github --sandbox claude-my-app
 $ pass show openai | sandpit secret set openai --value-stdin
+$ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
 ```
 
 ### sandpit secret set-custom
 
-Set a custom secret for one host (phase 2).
+Set a custom secret for one host.
 
 ```text
-sandpit secret set-custom NAME --host HOST
+sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin] [flags]
+```
+
+Set-custom stores a secret of your own for one host, for example the API key
+of a service that is not built in. In a terminal, set-custom asks for the
+value with no echo. Else it reads the value from stdin. The command line
+never holds the value.
+
+A sandbox gets a placeholder in each variable of --env. With no --env, the
+variable is NAME in upper case, with "_" for each "-" and ".". The
+placeholder is the prefix and 32 random characters. The default prefix is
+sandpit-cs-. Give --prefix when a tool checks the start of the key.
+
+The gateway replaces the placeholder with the value only in HTTPS requests
+to HOST: in the header values, in the query and in the body. It does not
+change the URL path. The placeholder or the value in a request to another
+host is misuse, and the gateway blocks the request.
+
+HOST is one host name or IP address, with an optional :PORT. Wildcards are
+not valid. The value must have at least 8 bytes. The scope is global, or
+one sandbox with --sandbox. Set-custom warns when a variable is also a
+variable of a built-in service, and when the network policy does not allow
+HOST.
+
+A sandbox gets the placeholder at its next start. A new value or a new host
+has an effect at once. Run set-custom again to replace the definition. To
+change only the value, run "sandpit secret set NAME".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--env STRING` | A guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case). |
+| `--host STRING` | The one host that gets the value: HOST or HOST:PORT (required). |
+| `--prefix STRING` | The start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-). |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--value-stdin` | Read the value from stdin. |
+
+Examples:
+
+```console
+$ sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
+$ pass show jira | sandpit secret set-custom jira --host jira.example.com:8443 --value-stdin
+$ sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app
 ```
 
 ### sandpit services
@@ -699,6 +867,11 @@ List the built-in credential services.
 ```text
 sandpit services
 ```
+
+Services lists the built-in credential services of the daemon. The PHASE
+column shows the roadmap phase of each service. The AVAILABLE column shows
+"yes" for a service that you can use now. It shows "later" for a service
+that comes in a later phase. You cannot set a secret for that service yet.
 
 ## Templates and kits
 
@@ -723,12 +896,16 @@ Aliases: `templates`.
 A template is an OCI image with an agent and tools. The daemon pulls
 templates on the host. Start a Dockerfile with FROM ghcr.io/sandpit/base:1.
 
+The official agent templates are not published. The CLI builds each one
+from the files in the Sandpit binary the first time that a sandbox needs it,
+or with template build --official NAME.
+
 ### sandpit template build
 
 Build a template in a builder sandbox.
 
 ```text
-sandpit template build [-t TAG] [-f Dockerfile] CONTEXT [flags]
+sandpit template build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME [flags]
 ```
 
 Build builds a template image from a Dockerfile, so that the host needs no
@@ -738,14 +915,22 @@ out and imports it as a template. At the end it removes the builder
 sandbox. The builder sandbox uses the network policy of the host, so the
 policy must allow the registries of the FROM images.
 
+With --official NAME, build builds the official agent template NAME from
+the files in the Sandpit binary, with no CONTEXT. The image gets the name
+of the official template, for example sandpit.invalid/claude-code:<hash>,
+and an older image with that name loses it. The first use of an agent does
+the same build. --base then sets the base image of the build, and -t and
+--build-arg make a custom template from the official Dockerfile.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--base STRING` | Template of the builder sandbox; it must have Docker. The default is `ghcr.io/sandpit/base:1`. |
+| `--base STRING` | Template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default. The default is `ghcr.io/sandpit/base:1`. |
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
+| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, gemini, kiro, opencode). |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
 
 Examples:
@@ -753,6 +938,8 @@ Examples:
 ```console
 $ sandpit template build -t my-template:1 .
 $ sandpit template build -t my-tools -f docker/Dockerfile.agent .
+$ sandpit template build --official claude-code
+$ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
 ```
 
 ### sandpit template ls
@@ -1069,9 +1256,35 @@ sandpit doctor
 
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends, the
-resource limits and the secret store. Each check shows ok, warn, fail or
-info, and a hint. Doctor returns exit code 1 when a check fails.
+Ubuntu AppArmor restriction, /dev/kvm, Git and the Git remote helper
+git-remote-sandpit, the daemon, the backends, the resource limits, the
+secret store and the SSH agent of the host. Each check shows ok, warn,
+fail or info, and a hint. Doctor returns exit code 1 when a check fails.
+
+The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
+and the guest tools of the Sandpit release. The daemon checks them, and
+the "backend libkrun" line shows the result. A backend that is not the
+default backend and does not work gives an info line, not a failure.
+On Linux, the backend auto selects libkrun when it works, else gVisor.
+On macOS, the daemon has only the vz backend. Doctor fails when the
+daemon does not have the default backend, for example the backend
+setting vz on Linux.
+
+On macOS, doctor does not do the checks of runsc, newuidmap, newgidmap,
+the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
+checks are for the Linux backends. The "backend vz" line shows if the vz
+backend works.
+
+Clone mode needs git on the host, and git-remote-sandpit in PATH: git
+fetch runs it for a remote with a sandpit:: URL. The release packages and
+make install add it as a link to sandpit. A missing helper gives a
+warning, because only clone mode needs it.
+
+The SSH agent check shows the socket that the daemon forwards to sandboxes,
+where the daemon found it, and the public keys of the agent. Give a
+fingerprint or a comment of a key to run or create with --ssh-key. The
+daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
+the hint tells you to set ssh_agent.socket in settings.yaml.
 
 ### sandpit reset
 

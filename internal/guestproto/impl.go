@@ -81,14 +81,34 @@ func readTyped(r io.Reader) (byte, []byte, error) {
 	return b[0], b[1:], nil
 }
 
+// defaultStreamWindow is the receive window of each stream when the
+// ClientConfig gives none. The guest side always uses it.
+const defaultStreamWindow = 1 << 20
+
+// minStreamWindow is the smallest receive window that yamux accepts. It is
+// also the initial window of each yamux stream.
+const minStreamWindow = 256 << 10
+
 func yamuxConfig() *yamux.Config {
 	c := yamux.DefaultConfig()
 	c.LogOutput = io.Discard
 	c.EnableKeepAlive = true
 	c.KeepAliveInterval = 15 * time.Second
 	c.ConnectionWriteTimeout = 30 * time.Second
-	c.MaxStreamWindowSize = 1 << 20
+	c.MaxStreamWindowSize = defaultStreamWindow
 	return c
+}
+
+// clientYamuxConfig is yamuxConfig with the settings in cfg.
+func clientYamuxConfig(cfg ClientConfig) (*yamux.Config, error) {
+	c := yamuxConfig()
+	if cfg.MaxStreamWindow != 0 {
+		if cfg.MaxStreamWindow < minStreamWindow {
+			return nil, fmt.Errorf("stream window of %d bytes is smaller than %d", cfg.MaxStreamWindow, minStreamWindow)
+		}
+		c.MaxStreamWindowSize = cfg.MaxStreamWindow
+	}
+	return c, nil
 }
 
 type client struct {
@@ -99,7 +119,16 @@ type client struct {
 const callTimeout = 30 * time.Second
 
 func newClient(conn net.Conn) (*Client, Response, error) {
-	ys, err := yamux.Client(conn, yamuxConfig())
+	return newClientWithConfig(conn, ClientConfig{})
+}
+
+func newClientWithConfig(conn net.Conn, cfg ClientConfig) (*Client, Response, error) {
+	yc, err := clientYamuxConfig(cfg)
+	if err != nil {
+		conn.Close()
+		return nil, Response{}, err
+	}
+	ys, err := yamux.Client(conn, yc)
 	if err != nil {
 		conn.Close()
 		return nil, Response{}, err

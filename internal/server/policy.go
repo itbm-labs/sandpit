@@ -13,6 +13,7 @@ import (
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -311,7 +312,8 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 
 // bound tells if host has a credential binding with a secret. For a
 // sandbox, it uses the bindings of that sandbox. With no sandbox, it uses
-// all phase 1 services with a global secret.
+// all available services and the custom secrets of the global scope, each
+// with a global secret.
 func (s *server) bound(_ context.Context, sandboxName, host string) bool {
 	if sandboxName != "" && s.mgr != nil {
 		if sb, err := s.mgr.Lookup(sandboxName); err == nil && sb != nil {
@@ -324,8 +326,13 @@ func (s *server) bound(_ context.Context, sandboxName, host string) bool {
 	}
 	all := &credentials.Sandbox{}
 	for _, svc := range credentials.Services() {
-		if svc.Phase <= 1 {
+		if svc.Available() {
 			all.Bindings = append(all.Bindings, credentials.Binding{Service: svc.Name, Placeholder: "check"})
+		}
+	}
+	for _, c := range s.opts.CustomSecrets.List() {
+		if c.Scope == secrets.ScopeGlobal {
+			all.Bindings = append(all.Bindings, credentials.Binding{Service: c.Name, Placeholder: "check", Custom: true})
 		}
 	}
 	return s.injector.Bound(all, host)

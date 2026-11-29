@@ -1,17 +1,23 @@
 package vmm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
+	"math"
 	"net"
 	"os"
 	"os/exec"
 	"os/signal"
+	"path"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -60,6 +66,13 @@ type helper struct {
 	sandboxFD int
 	goferFD   int
 	guestPID  atomic.Int64
+	// goferPID is the PID of the gofer process of runsc, or 0. It is set
+	// only when goferFD refers to it.
+	goferPID int
+
+	// mem measures the memory of the sandbox for OpStats. The helper opens
+	// its files before the jail (see openMemStat).
+	mem *memStat
 
 	stack *netstack.Stack
 
@@ -160,6 +173,15 @@ func (h *helper) run() error {
 		h.kill()
 		h.waitRunsc(killWait)
 		return err
+	}
+	// After the jail, Landlock refuses to open the files of the memory
+	// measurement, so the helper opens them now.
+	h.mem = openMemStat(hostMemPaths, c.SandboxID, int(h.guestPID.Load()), h.goferPID)
+	defer h.mem.close()
+	if h.mem.source == "" {
+		h.log.Warn("the helper cannot measure the memory of the sandbox")
+	} else {
+		h.log.Info("memory measurement", "source", h.mem.source, "of", h.mem.where)
 	}
 	// A helper of a root daemon has root on the host, so it needs Landlock.
 	abi, err := applyJail([]string{c.RuntimeDir}, !c.Plan.Rootless)
@@ -384,6 +406,9 @@ func (h *helper) waitSandbox() error {
 			h.sandboxFD = h.childPidfd(pids.Sandbox)
 			if pids.Gofer > 0 {
 				h.goferFD = h.childPidfd(pids.Gofer)
+				if h.goferFD >= 0 {
+					h.goferPID = pids.Gofer
+				}
 			}
 			if h.sandboxFD < 0 {
 				return fmt.Errorf("the sandbox process %d is not a child of runsc", pids.Sandbox)
@@ -545,8 +570,12 @@ func (h *helper) control(req helperproto.ControlRequest) helperproto.ControlResp
 		return helperproto.ControlResponse{OK: true, State: state, GuestPID: int(h.guestPID.Load()), StartedAt: h.startedAt.Unix()}
 	case helperproto.OpStats:
 		s := h.stack.Stats()
-		return helperproto.ControlResponse{OK: true, TCPFlows: s.TCPFlows, DNSQueries: s.DNSQueries,
+		resp := helperproto.ControlResponse{OK: true, TCPFlows: s.TCPFlows, DNSQueries: s.DNSQueries,
 			UDPDropped: s.UDPDropped, ICMPDropped: s.ICMPDropped, OtherDropped: s.OtherDropped}
+		if n, ok := h.mem.read(); ok {
+			resp.MemoryBytes, resp.MemorySource = n, h.mem.source
+		}
+		return resp
 	case helperproto.OpShutdown:
 		timeout := time.Duration(req.TimeoutMS) * time.Millisecond
 		if timeout <= 0 {
@@ -564,4 +593,317 @@ func (h *helper) control(req helperproto.ControlRequest) helperproto.ControlResp
 	default:
 		return helperproto.ControlResponse{OK: false, Error: "unknown control operation"}
 	}
+}
+
+// The memory measurement of the gVisor helper, for OpStats.
+//
+// The best measurement is the memory counter of the cgroup of the sandbox:
+// memory.current on cgroup v2, memory.usage_in_bytes on cgroup v1. The
+// kernel charges to this cgroup all the memory of the processes in it: the
+// guest memory file of the gVisor Sentry (also the parts that only the stub
+// processes of the guest map), the page cache that they use, and the memory
+// of the kernel for them. The helper uses the counter only of a cgroup that
+// belongs to this sandbox alone:
+//
+//   - With root, runsc puts the sandbox and gofer processes in the cgroup
+//     /sandpit/<sandbox ID> (see buildSpec).
+//   - Without root, the daemon can put the helper, and so runsc and the
+//     guest, in the systemd scope sandpit-<sandbox ID>-<PID>.scope.
+//
+// With no such cgroup, the helper adds the proportional set sizes (PSS) of
+// the sandbox and gofer processes of runsc, from smaps_rollup. This is
+// less: it does not count guest memory that only a stub process of the
+// guest maps, or the memory of runsc and of the helper.
+//
+// Landlock refuses to open new files outside the runtime folder after the
+// jail, so the helper opens the files before the jail and keeps them open.
+// A read at offset 0 of such a kernel file gives the current value.
+
+// maxMemFile is the largest kernel file that the memory measurement reads.
+// A file that fills the buffer counts as bad.
+const maxMemFile = 16 << 10
+
+// maxCgroupPath is the longest cgroup path that the helper accepts.
+const maxCgroupPath = 4096
+
+// memPaths are the kernel folders of the memory measurement. Tests use
+// other folders.
+type memPaths struct {
+	// proc is the proc file system, usually /proc.
+	proc string
+	// cgroup is the cgroup file system, usually /sys/fs/cgroup. On cgroup
+	// v1, the memory controller is in its memory folder.
+	cgroup string
+	// fsType returns "v2" for a folder on a cgroup v2 file system, "v1"
+	// for a folder on a cgroup v1 file system, and "" for other folders.
+	fsType func(dir string) string
+}
+
+// hostMemPaths are the folders of the host.
+var hostMemPaths = memPaths{proc: "/proc", cgroup: "/sys/fs/cgroup", fsType: cgroupFSType}
+
+// cgroupFSType returns the cgroup version of the file system of dir, or ""
+// when dir is not on a cgroup file system.
+func cgroupFSType(dir string) string {
+	var st unix.Statfs_t
+	if unix.Statfs(dir, &st) != nil {
+		return ""
+	}
+	switch st.Type {
+	case unix.CGROUP2_SUPER_MAGIC:
+		return "v2"
+	case unix.CGROUP_SUPER_MAGIC:
+		return "v1"
+	}
+	return ""
+}
+
+// memStat reads the memory that the sandbox uses on the host. A nil memStat
+// and a memStat with no source measure nothing.
+type memStat struct {
+	// source is helperproto.MemorySourceCgroup or MemorySourcePSS, or ""
+	// when the helper cannot measure the memory.
+	source string
+	// where tells what the helper measures, for the log: the cgroup path,
+	// or the PIDs of the processes.
+	where string
+
+	mu    sync.Mutex
+	files []*os.File
+	buf   []byte
+}
+
+// openMemStat opens the files of the memory measurement of the sandbox id:
+// the memory counter of its own cgroup, else the smaps_rollup files of the
+// sandbox and gofer processes. A PID of 0 or less is not used. It returns a
+// memStat with no source when it cannot measure.
+func openMemStat(p memPaths, id string, sandboxPID, goferPID int) *memStat {
+	if sandboxPID <= 0 {
+		return &memStat{}
+	}
+	if m := openCgroupMem(p, id, sandboxPID); m != nil {
+		return m
+	}
+	if m := openPSSMem(p, sandboxPID, goferPID); m != nil {
+		return m
+	}
+	return &memStat{}
+}
+
+// openCgroupMem opens the memory counter of the cgroup of pid, when that
+// cgroup belongs to the sandbox id (ownCgroup). It returns nil when it
+// cannot.
+func openCgroupMem(p memPaths, id string, pid int) *memStat {
+	data, err := readKernelFile(filepath.Join(p.proc, strconv.Itoa(pid), "cgroup"))
+	if err != nil {
+		return nil
+	}
+	// On cgroup v1, the cgroup folder is usually a tmpfs with a folder
+	// for each hierarchy.
+	var root, file, cg string
+	var ok bool
+	if v1 := filepath.Join(p.cgroup, "memory"); p.fsType(p.cgroup) == "v2" {
+		root, file = p.cgroup, "memory.current"
+		cg, ok = parseProcCgroup(data, "")
+	} else if p.fsType(v1) == "v1" {
+		root, file = v1, "memory.usage_in_bytes"
+		cg, ok = parseProcCgroup(data, "memory")
+	} else {
+		return nil
+	}
+	if !ok || !ownCgroup(cg, id) {
+		return nil
+	}
+	// The cgroup path comes from the kernel. The root still keeps the
+	// open in the cgroup file system.
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
+	f, err := r.Open(strings.TrimPrefix(cg, "/") + "/" + file)
+	if err != nil {
+		return nil
+	}
+	m := &memStat{source: helperproto.MemorySourceCgroup, where: cg, files: []*os.File{f}, buf: make([]byte, maxMemFile)}
+	if _, ok := m.read(); !ok {
+		m.close()
+		return nil
+	}
+	return m
+}
+
+// openPSSMem opens the smaps_rollup files of the processes. It returns nil
+// when it cannot open the file of the first PID.
+func openPSSMem(p memPaths, pids ...int) *memStat {
+	m := &memStat{source: helperproto.MemorySourcePSS, buf: make([]byte, maxMemFile)}
+	var used []string
+	for i, pid := range pids {
+		if pid <= 0 {
+			continue
+		}
+		f, err := os.Open(filepath.Join(p.proc, strconv.Itoa(pid), "smaps_rollup"))
+		if err != nil {
+			if i == 0 {
+				return nil
+			}
+			continue
+		}
+		m.files = append(m.files, f)
+		used = append(used, strconv.Itoa(pid))
+	}
+	m.where = "processes " + strings.Join(used, " ")
+	if _, ok := m.read(); !ok {
+		m.close()
+		return nil
+	}
+	return m
+}
+
+// read returns the memory in bytes, and false when it cannot measure it.
+// It is safe for concurrent use.
+func (m *memStat) read() (int64, bool) {
+	if m == nil || m.source == "" {
+		return 0, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var total int64
+	for _, f := range m.files {
+		n, err := f.ReadAt(m.buf, 0)
+		if n == len(m.buf) || n == 0 && err != nil {
+			return 0, false
+		}
+		var v int64
+		var ok bool
+		if m.source == helperproto.MemorySourceCgroup {
+			v, ok = parseCgroupBytes(m.buf[:n])
+		} else {
+			v, ok = parsePss(m.buf[:n])
+		}
+		if !ok || v > math.MaxInt64-total {
+			return 0, false
+		}
+		total += v
+	}
+	return total, true
+}
+
+// close closes the files.
+func (m *memStat) close() {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, f := range m.files {
+		f.Close()
+	}
+	m.files, m.source = nil, ""
+}
+
+// readKernelFile reads a small kernel file, at most maxMemFile bytes.
+func readKernelFile(p string) ([]byte, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	buf := make([]byte, maxMemFile)
+	n, err := f.ReadAt(buf, 0)
+	if n == len(buf) {
+		return nil, fmt.Errorf("%s is larger than %d bytes", p, maxMemFile)
+	}
+	if n == 0 && err != nil {
+		return nil, err
+	}
+	return buf[:n], nil
+}
+
+// parseProcCgroup returns the cgroup path in a /proc/<pid>/cgroup text.
+// With controller "", it returns the path of the cgroup v2 line
+// ("0::/path"). Else it returns the path of the cgroup v1 hierarchy that
+// has the controller, for example "4:memory:/path". The path must be
+// absolute and clean.
+func parseProcCgroup(data []byte, controller string) (string, bool) {
+	for line := range bytes.Lines(data) {
+		f := strings.SplitN(strings.TrimSuffix(string(line), "\n"), ":", 3)
+		if len(f) != 3 {
+			continue
+		}
+		if controller == "" {
+			if f[0] != "0" || f[1] != "" {
+				continue
+			}
+		} else if !slices.Contains(strings.Split(f[1], ","), controller) {
+			continue
+		}
+		p := f[2]
+		if len(p) > maxCgroupPath || !strings.HasPrefix(p, "/") || path.Clean(p) != p || strings.ContainsRune(p, 0) {
+			return "", false
+		}
+		return p, true
+	}
+	return "", false
+}
+
+// ownCgroup tells if the cgroup path belongs to the sandbox id alone: its
+// last element is the sandbox ID (the cgroup of runsc), or the scope unit
+// sandpit-<id>-<PID>.scope of the daemon.
+func ownCgroup(cg, id string) bool {
+	if id == "" || cg == "/" {
+		return false
+	}
+	base := path.Base(cg)
+	if base == id {
+		return true
+	}
+	pid, ok := strings.CutPrefix(base, "sandpit-"+id+"-")
+	if !ok {
+		return false
+	}
+	pid, ok = strings.CutSuffix(pid, ".scope")
+	if !ok || pid == "" {
+		return false
+	}
+	for _, r := range pid {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// parseCgroupBytes reads a memory counter of a cgroup: a number of bytes
+// and a new line.
+func parseCgroupBytes(data []byte) (int64, bool) {
+	s := strings.TrimSpace(string(data))
+	if s == "" || strings.ContainsAny(s, "+-") {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v < 0 {
+		return 0, false
+	}
+	return v, true
+}
+
+// parsePss reads the Pss line of a smaps_rollup text, in bytes.
+func parsePss(data []byte) (int64, bool) {
+	for line := range bytes.Lines(data) {
+		rest, ok := bytes.CutPrefix(line, []byte("Pss:"))
+		if !ok {
+			continue
+		}
+		f := bytes.Fields(rest)
+		if len(f) != 2 || string(f[1]) != "kB" {
+			return 0, false
+		}
+		kb, err := strconv.ParseInt(string(f[0]), 10, 64)
+		if err != nil || kb < 0 || kb > math.MaxInt64/1024 {
+			return 0, false
+		}
+		return kb * 1024, true
+	}
+	return 0, false
 }

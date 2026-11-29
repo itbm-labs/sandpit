@@ -1,8 +1,9 @@
 # Credentials
 
-This page explains how Sandpit keeps your API keys and tokens out of the
-sandbox: the built-in services, the placeholders, the injection on the host,
-the blocks for misuse, and the secret store.
+This page explains how Sandpit keeps your API keys, tokens and SSH keys out
+of the sandbox: the built-in services, the custom secrets, the placeholders,
+the injection on the host, the blocks for misuse, the secret store, and SSH
+agent forwarding.
 
 ## How credential injection works
 
@@ -11,7 +12,8 @@ agent with root in the sandbox can use a secret only through the gateway,
 and only with the hosts of its service. It can never read the real value.
 
 1. You put a secret in the store, for example with
-   `sandpit secret set anthropic`.
+   `sandpit secret set anthropic`. For a host that has no built-in
+   service, you make a custom secret with `sandpit secret set-custom`.
 2. At start, the sandbox gets a placeholder in the variables of the service,
    for example `ANTHROPIC_API_KEY=sk-ant-sandpit-<32 random characters>`.
    Each sandbox gets different placeholders. A placeholder stays the same
@@ -34,24 +36,217 @@ requests over TLS get real values.
 
 ## Built-in services
 
-| Service | Guest variables | Hosts | Injection | Phase |
-| --- | --- | --- | --- | --- |
-| `anthropic` | `ANTHROPIC_API_KEY` | `api.anthropic.com` | `x-api-key` for an API key, or `Authorization: Bearer` for an OAuth token (a value that starts with `sk-ant-oat`) | Phase 1 |
-| `openai` | `OPENAI_API_KEY` | `api.openai.com` | `Authorization: Bearer` | Phase 1 |
-| `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter | Phase 1 |
-| `github` | `GH_TOKEN`, `GITHUB_TOKEN` | `api.github.com`, `github.com` | `Authorization: Bearer` for the API, and Basic auth with the token as the password for Git over HTTPS | Phase 1 |
-| `mistral` | `MISTRAL_API_KEY` | `api.mistral.ai` | `Authorization: Bearer` | Phase 1 |
-| `groq` | `GROQ_API_KEY` | `api.groq.com` | `Authorization: Bearer` | Phase 1 |
-| `xai` | `XAI_API_KEY` | `api.x.ai` | `Authorization: Bearer` | Phase 1 |
-| `openrouter` | `OPENROUTER_API_KEY` | `openrouter.ai` | `Authorization: Bearer` | Phase 1 |
-| `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Bedrock endpoints | The gateway signs the request again with SigV4 | Phase 2 |
+| Service | Guest variables | Hosts | Injection |
+| --- | --- | --- | --- |
+| `anthropic` | `ANTHROPIC_API_KEY` | `api.anthropic.com` | `x-api-key` for an API key, or `Authorization: Bearer` for an OAuth token (a value that starts with `sk-ant-oat`) |
+| `openai` | `OPENAI_API_KEY` | `api.openai.com` | `Authorization: Bearer` |
+| `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter |
+| `github` | `GH_TOKEN`, `GITHUB_TOKEN` | `api.github.com`, `github.com` | `Authorization: Bearer` for the API, and Basic auth with the token as the password for Git over HTTPS |
+| `copilot` | `COPILOT_GITHUB_TOKEN` | `api.github.com`, `**.githubcopilot.com` (all subdomains), `copilot-proxy.githubusercontent.com` | `Authorization: Bearer`. See [GitHub Copilot CLI](#github-copilot-cli). |
+| `mistral` | `MISTRAL_API_KEY` | `api.mistral.ai` | `Authorization: Bearer` |
+| `groq` | `GROQ_API_KEY` | `api.groq.com` | `Authorization: Bearer` |
+| `xai` | `XAI_API_KEY` | `api.x.ai` | `Authorization: Bearer` |
+| `openrouter` | `OPENROUTER_API_KEY` | `openrouter.ai` | `Authorization: Bearer` |
+| `aws` | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | `bedrock-runtime.<region>.amazonaws.com`, `bedrock-runtime-fips.<region>.amazonaws.com` | The gateway signs the request again with AWS Signature Version 4 (SigV4). See [Amazon Bedrock](#amazon-bedrock). |
+| `kiro` | `KIRO_API_KEY` | `q.us-east-1.amazonaws.com`, `q.eu-central-1.amazonaws.com`, `runtime.us-east-1.kiro.dev`, `runtime.eu-central-1.kiro.dev`, `management.us-east-1.kiro.dev`, `management.eu-central-1.kiro.dev` | `Authorization: Bearer`. See [Kiro CLI](#kiro-cli). |
 
-`sandpit services` lists the services. The API lists them at
-`GET /v1/services`.
+You can use all the services in this table now. `sandpit services` lists
+the services, and the `AVAILABLE` column shows `yes` for each of them. The
+`PHASE` column tells the roadmap phase that added the service. The API
+lists the services at `GET /v1/services`.
 
 An agent gets the placeholders of the services of its adapter or template.
-For example, the `claude` agent gets `anthropic` and `github`. A sandbox
-gets a placeholder only for a service that has a secret in the store.
+A sandbox gets a placeholder only for a service that has a secret in the
+store.
+
+| Agent | Services |
+| --- | --- |
+| `claude` | `anthropic`, `aws`, `github` |
+| `codex` | `openai`, `github` |
+| `gemini` | `google`, `github` |
+| `copilot` | `github`, `copilot` |
+| `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
+| `kiro` | `kiro`, `github` |
+| `shell` | `github` |
+
+A sandbox from an earlier version of Sandpit gets the new services of its
+agent at its next start, for example `aws`. The placeholders that the
+sandbox has already do not change. The services come from the agent and
+from the `io.sandpit.agent.services` label of the template of the sandbox,
+as for a new sandbox. A sandbox always uses the template that it was made
+with. A sandbox of the `claude-code` template of phase 1 does not get `aws`,
+because the label of that template does not list `aws`. To use `aws` in
+such a sandbox, remove the sandbox and make it again.
+
+### Amazon Bedrock
+
+The `aws` service gives an agent access to the Amazon Bedrock runtime API.
+The sandbox never gets the real AWS key. The gateway signs each request to
+a Bedrock runtime host again with the real key.
+
+The value of the `aws` secret is an AWS access key: the access key ID, the
+secret access key and, for temporary credentials, the session token.
+
+To set the key in a terminal:
+
+1. Run the command:
+
+   ```console
+   $ sandpit secret set aws
+   ```
+
+2. Type or paste the access key ID, the secret access key and the session
+   token when the command asks for them. Press Enter at the session token
+   prompt if your key has no session token. The command does not show the
+   values.
+
+To set the key from the AWS CLI:
+
+```console
+$ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
+```
+
+On stdin, the command reads the key as JSON in the `credential_process`
+format of the AWS CLI. The daemon refuses a value that is not a complete
+key. Temporary credentials expire. When the key has an `Expiration` time
+in the past, the gateway does not sign the request. Set a new value.
+
+To copy the key from the variables of your shell:
+
+```console
+$ sandpit secret import-env AWS_ACCESS_KEY_ID
+```
+
+The command reads `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and
+`AWS_SESSION_TOKEN` (optional) together.
+
+The sandbox gets two placeholders:
+
+- `AWS_ACCESS_KEY_ID=AKIASANDPIT<32 random characters>`
+- `AWS_SECRET_ACCESS_KEY=sandpit-aws-<32 random characters>`
+
+The sandbox gets no `AWS_SESSION_TOKEN`. The gateway writes the session
+token into each request itself. The AWS SDK in the sandbox signs the
+request with the placeholders. The gateway removes that signature and the
+`X-Amz-Date`, `X-Amz-Security-Token` and `X-Amz-Content-Sha256` headers,
+and signs the request again. The new signature covers the `Content-Type`,
+`Host`, `X-Amz-Date` and `X-Amz-Security-Token` headers and the body.
+
+The gateway removes each part of the real key from the responses. It
+writes the placeholder in place of the access key ID and of the secret
+access key, and `[redacted]` in place of the session token.
+
+To use Claude Code with Bedrock, give the region and the Bedrock setting
+of Claude Code to the agent:
+
+```console
+$ sandpit run claude . --env CLAUDE_CODE_USE_BEDROCK=1 --env AWS_REGION=us-east-1
+```
+
+The region comes only from the host name of the request, for example
+`us-east-1` in `bedrock-runtime.us-east-1.amazonaws.com`. The `balanced`
+preset allows the Bedrock runtime API in the most used regions. For other
+regions and for the FIPS hosts, add a rule. See
+[The balanced preset](network-policy.md#the-balanced-preset).
+
+These limits apply:
+
+- The gateway reads the whole request body before it signs the request.
+  The largest body is 32 MiB. All requests of one sandbox can hold at most
+  128 MiB of bodies at the same time. A larger body gets HTTP status 413.
+  A sandbox that is at its limit gets 413 until other requests are
+  complete.
+- Bedrock bidirectional streaming is not supported. A request body of the
+  type `application/vnd.amazon.eventstream` gets HTTP status 501. Streaming
+  responses, for example `InvokeModelWithResponseStream`, work.
+- The gateway signs only for the Bedrock runtime hosts. The control plane
+  (`bedrock.<region>.amazonaws.com`) and other AWS services do not get a
+  signature. A request to these hosts with a placeholder is misuse, and the
+  gateway blocks it.
+- Bedrock API keys (`AWS_BEARER_TOKEN_BEDROCK`) are not supported.
+
+### GitHub Copilot CLI
+
+The `copilot` service gives Copilot CLI its own GitHub token. Copilot CLI
+reads `COPILOT_GITHUB_TOKEN` before `GH_TOKEN` and `GITHUB_TOKEN`.
+
+The value of the `copilot` secret must be one of these tokens:
+
+- A fine-grained personal access token with the "Copilot Requests"
+  permission.
+- An OAuth token (it starts with `gho_`), for example the token that
+  `gh auth token` shows.
+
+Copilot CLI refuses a classic personal access token (it starts with
+`ghp_`).
+
+To set the token:
+
+```console
+$ sandpit secret set copilot
+```
+
+The sandbox gets the placeholder
+`COPILOT_GITHUB_TOKEN=github_pat_sandpit<32 random characters>`. The
+placeholder of the `github` service still starts with `ghp_sandpit`.
+
+- The `copilot` service never uses the `github` secret. When a sandbox has
+  the `copilot` service, no `copilot` secret and a `github` secret,
+  `sandpit run` and `sandpit create` show a warning. Copilot CLI then reads
+  `GH_TOKEN` and refuses its placeholder. Set the `copilot` secret.
+- The gateway writes the token into each request to `api.github.com`, so
+  the agent can call each endpoint that the token allows. Give the token
+  only the "Copilot Requests" permission.
+- The `copilot` and `github` services both bind `api.github.com`. See
+  [Two services for one host](#two-services-for-one-host).
+
+### Kiro CLI
+
+The `kiro` service gives Kiro CLI a Kiro API key. A Kiro API key starts
+with `ksk_`, and it needs a Kiro Pro, Pro+, Pro Max or Power plan. The Kiro
+documentation says that API keys are for non-interactive use, such as
+headless and CI/CD workflows.
+
+To set the key:
+
+```console
+$ sandpit secret set kiro
+```
+
+The sandbox gets the placeholder
+`KIRO_API_KEY=ksk_sandpit<32 random characters>`. Kiro CLI sends the key in
+`Authorization: Bearer`, with the header `TokenType: API_KEY`. The gateway
+writes the real key and does not change `TokenType`.
+
+A Kiro sign-in in the sandbox wins over the API key, and it keeps the real
+tokens in the sandbox. Do not sign in to Kiro in the sandbox. The sign-in
+hosts are not bound to the `kiro` service.
+
+### Two services for one host
+
+When two services of a sandbox bind the same host, for example `github` and
+`copilot` for `api.github.com`, only one of them writes its value into a
+request. The gateway selects the owner of each request:
+
+1. The owner is the first service whose placeholder is in the request: in
+   a header that the service owns (also in the decoded user name and
+   password of `Authorization: Basic`), or in the query parameter of the
+   service.
+2. If no placeholder is in the request, the owner is the first service
+   with a secret, in the order of the services of the agent.
+
+A service that its placeholder selects never gets the secret of the other
+service, also when it has no secret of its own. The other service does not
+write its value, and the request is not misuse.
+
+For the `copilot` agent, the order is `github`, `copilot`:
+
+- A request with the `GH_TOKEN` placeholder, for example from `gh`, gets
+  the `github` token.
+- A request with the `COPILOT_GITHUB_TOKEN` placeholder, from Copilot CLI,
+  gets the `copilot` token.
+- A request with no placeholder gets the `github` token. If the `github`
+  service has no secret, it gets the `copilot` token.
 
 ### Git over HTTPS
 
@@ -63,11 +258,11 @@ repositories, add an HTTP rule. See
 The daemon copies `user.name` and `user.email` from your host Git
 configuration into the sandbox.
 
-### SSH
+### Git over SSH
 
-SSH agent forwarding comes in phase 2. In phase 1, the sandbox has no SSH
-keys of the host. Outbound SSH also needs a network rule, for example
-`github.com:22`.
+The sandbox has no SSH keys of the host. To use Git over SSH, turn on SSH
+agent forwarding for the sandbox. Outbound SSH also needs a network rule,
+for example `github.com:22`. See [SSH agent forwarding](#ssh-agent-forwarding).
 
 ## Set a secret
 
@@ -87,8 +282,8 @@ $ sandpit secret set github --sandbox claude-my-app
 ```
 
 A secret has a scope: `global`, or the name of a sandbox. A sandbox secret
-wins over a global secret. `sandpit rm NAME` removes the sandbox secrets of
-that sandbox.
+wins over a global secret. `sandpit rm NAME` removes the sandbox secrets and
+the sandbox custom secrets of that sandbox.
 
 ## List and remove secrets
 
@@ -97,8 +292,10 @@ $ sandpit secret ls
 $ sandpit secret rm anthropic
 ```
 
-`sandpit secret ls` shows the names and the scopes, never the values. No
-command and no API endpoint returns a secret value.
+`sandpit secret ls` shows the names, the scopes, the kinds (`service` or
+`custom`), the guest variables and the hosts, never the values. No command
+and no API endpoint returns a secret value. For a custom secret,
+`sandpit secret rm` also removes the definition.
 
 ## Copy a secret from your shell
 
@@ -121,12 +318,362 @@ $ sandpit secret import-env MY_TOKEN --service github
 
 After that, you can remove the variable from your shell.
 
+For the `aws` service, `import-env` reads the three variables of an AWS key
+together. See [Amazon Bedrock](#amazon-bedrock).
+
+## Custom secrets
+
+A custom secret is a secret of your own for one host, for example the API
+key of a service that has no built-in service. The sandbox gets a random
+placeholder. The gateway writes the real value only into HTTPS requests to
+that one host.
+
+To make a custom secret:
+
+1. Run `sandpit secret set-custom` with the name, the host and the guest
+   variables:
+
+   ```console
+   $ sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
+   ```
+
+2. Type or paste the value when the command asks for it. The command does
+   not show the value.
+
+3. If the command warns that the network policy does not allow the host,
+   add a rule:
+
+   ```console
+   $ sandpit policy allow network api.stripe.com
+   ```
+
+4. Restart the sandboxes that use the secret. A sandbox gets the
+   placeholder at start.
+
+To give the value on stdin, add `--value-stdin`:
+
+```console
+$ pass show stripe | sandpit secret set-custom stripe --host api.stripe.com --value-stdin
+```
+
+### The definition
+
+The definition of a custom secret has these parts:
+
+| Part | Option | Rules |
+| --- | --- | --- |
+| Host | `--host` | Exactly one host name or IP address, with an optional `:PORT`, for example `api.stripe.com` or `jira.example.com:8443`. Wildcards (`*` and `**`) are not valid. With no port, the host gets the value on all ports. |
+| Guest variables | `--env` | Each name matches `[A-Z_][A-Z0-9_]*`. Give the option one time for each variable, or separate the names with commas. At most 32 variables. With no `--env`, the variable is the name in upper case, with `_` for each `-` and `.`. For example, `my-token` gives `MY_TOKEN`. |
+| Prefix | `--prefix` | The start of the placeholder: at most 32 of `A-Z`, `a-z`, `0-9`, `.`, `_`, `~` and `-`. The default is `sandpit-cs-`. Use a prefix when a tool checks the start of the key. |
+| Scope | `--sandbox` | `global` (the default), or the name of a sandbox that exists. |
+
+These guest variables are reserved, and a custom secret cannot use them:
+`PATH`, `HOME`, `SSH_AUTH_SOCK`, `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`,
+`ALL_PROXY`, `NODE_EXTRA_CA_CERTS`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+`REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `GIT_SSL_CAINFO`, and all names that
+start with `SANDPIT` or `LD_`.
+
+The name of a custom secret has 1 to 128 letters, digits, `.`, `_` and `-`.
+It starts with a letter or a digit. It cannot be the name of a built-in
+service. The value must have at least 8 bytes, with no white space at the
+start and the end. The gateway cannot find a shorter value in requests and
+responses.
+
+The placeholder is the prefix and 32 random characters (`A-Z`, `a-z` and
+`0-9`). These characters need no escape in a URL, in a form or in JSON, so
+the placeholder is the same text in each place. Each sandbox gets a
+different placeholder. The placeholder stays the same when the sandbox
+restarts.
+
+The daemon keeps the definitions in `custom-secrets.json` in the config
+folder, with no values. The values stay in the secret store. See
+[Files](configuration.md#files).
+
+### Where the gateway writes the value
+
+For each HTTPS request to the host, the gateway replaces the placeholder
+with the value in these places:
+
+- All header values. In an `Authorization: Basic` value, the gateway
+  decodes the user name and the password, replaces the placeholder, and
+  encodes them again.
+- The names and the values of the query parameters.
+- The body. For `application/json` and each `+json` type, the gateway
+  writes the value with the escapes of a JSON string. For
+  `application/x-www-form-urlencoded`, it writes the value with the escapes
+  of a form. For all other types, it writes the value with no change.
+
+The gateway does not change these parts:
+
+- The URL path.
+- The header names and the trailers.
+- A body with a `Content-Encoding` other than `identity`, for example a
+  compressed body. The server then gets the placeholder, and the request
+  fails.
+
+The gateway reads a body with a known length of up to 1 MiB into memory,
+so the `Content-Length` stays correct. It changes a larger body, or a body
+of unknown length, as a stream. Over HTTP/1.1, such a body then has chunked
+transfer when the value and the placeholder have different lengths.
+
+A header cannot have some characters, for example a new line. When the
+value has such a character, a request with the placeholder in a header
+fails. The body can have the value.
+
+The gateway removes the value from the responses, also with its JSON and
+form escapes. It writes the placeholder in its place. A server that sends
+the value back in another form, for example in base64, can show the value
+to the sandbox.
+
+### Scopes and variables
+
+- Each sandbox gets the custom secrets of the global scope and of its own
+  scope, for all agents.
+- A custom secret of a sandbox scope wins over a global custom secret with
+  the same name.
+- When a variable is in both scopes, the variable of the sandbox scope
+  wins.
+- A variable of a custom secret wins over the same variable of a built-in
+  service. `sandpit secret set-custom` warns you then.
+- Two custom secrets in the same scope cannot have the same variable.
+- A sandbox gets the variables of a custom secret only when the secret
+  has a value.
+- `sandpit rm NAME` removes the custom secrets of the scope of the
+  sandbox.
+
+The daemon holds at most 1024 custom secrets.
+
+### Change a custom secret
+
+- To change only the value, run `sandpit secret set NAME`. The host and the
+  variables stay the same. The new value has an effect at once, with no
+  restart.
+- To change the definition, run `sandpit secret set-custom` again. The new
+  definition replaces the old one. With no `--env` or `--prefix`, the
+  defaults apply again. A new host and a new value have an effect at once.
+  New variables and a new prefix apply at the next start of a sandbox. A
+  new prefix gives the sandbox a new placeholder.
+- To remove the custom secret, run `sandpit secret rm NAME`. This removes
+  the value and the definition. A running sandbox keeps the placeholder,
+  but the gateway then does not replace it.
+
+## SSH agent forwarding
+
+SSH agent forwarding lets programs in a sandbox use the SSH keys of the
+agent on the host. Use it, for example, for `git push` over SSH or for
+signed Git commits. The private keys stay in the agent on the host.
+Forwarding is off by default.
+
+With forwarding on:
+
+- The guest gets the variable `SSH_AUTH_SOCK=/run/sandpit-ssh/agent.sock`.
+  The `--env` option cannot change it. Only the agent user and root in the
+  guest can connect to this socket.
+- A filter agent on the host serves each guest connection. It connects to
+  the agent of the host for each guest connection.
+- The guest sees only the keys that you select. It can sign only with these
+  keys.
+- The guest cannot add, remove or lock keys. The filter also refuses
+  smartcard requests and all extensions except `session-bind@openssh.com`.
+- By default, each signature waits for your approval.
+- Outbound SSH still needs a network rule, for example `github.com:22`.
+
+A sandbox with no forwarding has no `SSH_AUTH_SOCK` and no agent socket.
+
+### Turn on forwarding
+
+1. Show the keys of the SSH agent of the host:
+
+   ```console
+   $ sandpit doctor
+   ```
+
+   The `ssh agent` check shows the socket of the agent, and a `Key:` line
+   with the fingerprint, the comment and the type of each key.
+
+2. Make the sandbox with forwarding and the key that it can use:
+
+   ```console
+   $ sandpit run claude --ssh-agent --ssh-key SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s
+   ```
+
+3. Allow SSH to the server, for example to GitHub for this sandbox:
+
+   ```console
+   $ sandpit policy allow network github.com:22 --sandbox claude-my-app
+   ```
+
+`sandpit create` has the same options. Give `--ssh-key` one time for each
+key. `--ssh-key` and `--ssh-confirm` need `--ssh-agent`, and `--ssh-agent`
+needs at least one `--ssh-key`.
+
+The SSH agent settings are fixed when the sandbox is made:
+
+- `sandpit run` with an existing sandbox keeps its settings, and shows a
+  warning when you give the SSH agent options.
+- `sandpit create` with other SSH agent settings for an existing sandbox
+  fails with a conflict.
+- To change the settings, remove the sandbox and make it again.
+
+`sandpit inspect NAME` shows the settings in the `SSH agent:` row.
+
+### Select the keys
+
+A `--ssh-key` value has one of these forms:
+
+| Form | Example | The keys that it selects |
+| --- | --- | --- |
+| SHA256 fingerprint | `SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s` | The key with this fingerprint. For a certificate, the fingerprint of the certificate or of its key. |
+| Path of a public key file | `~/.ssh/id_ed25519.pub` | The keys in the file, and the keys with the path as their comment. For a path that does not end in `.pub`, the daemon reads `PATH.pub`, so the path of a private key also works. |
+| Exact comment | `me@laptop` | The keys with this comment. |
+
+- `ssh-add -l` shows the SHA256 fingerprints and the comments of the keys
+  in your agent, the same as `sandpit doctor`.
+- The CLI changes a path that starts with `~/`, `./` or `../` to an
+  absolute path. A path that starts with `/` stays the same. All other
+  values are fingerprints or comments.
+- The CLI warns when the public key file of a path does not exist. The
+  path then selects only a key that has the path as its comment.
+- The daemon never reads a private key file. It reads only a public key
+  file that is a regular file of the daemon user or of root.
+- The daemon reads the public key files again for each request. A change
+  of a file has an effect at once.
+- A value that matches no key of the agent is not an error. The guest
+  then sees fewer keys.
+- A sandbox has at most 16 key values, each of 1024 bytes or less. MD5
+  fingerprints are not valid.
+
+### Approve signatures
+
+With forwarding on, each signature waits for your approval by default.
+These approvals do not depend on `approvals.enabled` in the settings.
+
+1. List the requests that wait:
+
+   ```console
+   $ sandpit approvals
+   ```
+
+   A signature has the kind `ssh-sign`. The target names the key and the
+   purpose, for example "SSH key me@laptop for login as git".
+
+2. Allow the signature, or deny it:
+
+   ```console
+   $ sandpit approve ID
+   $ sandpit deny ID
+   ```
+
+`sandpit approve` has a `--scope` option:
+
+| Scope | Effect for a signature |
+| --- | --- |
+| `once` | Allows this signature only. This is the default. |
+| `sandbox` | Allows all signatures with this key until the sandbox stops. A stop, a start or a restart of the daemon asks again. It adds no rule. |
+| `always` | Not valid for a signature. The command fails, and the request continues to wait. |
+
+- With no answer before `approvals.timeout` (default 30 seconds), the
+  signature is denied.
+- A sandbox can have at most 5 approvals that wait, for connections and
+  signatures together.
+- The guest supplies the purpose, the user name of a login and the server
+  host key. Do not trust them fully.
+- The approval also shows the guest process that connected to the socket:
+  its PID in the sandbox, its command and its user. The guest agent reads
+  them from the socket (`SO_PEERCRED`).
+
+To sign with no approval, for example for an unattended run, add
+`--ssh-confirm=false`:
+
+```console
+$ sandpit create claude --ssh-agent --ssh-key me@laptop --ssh-confirm=false
+```
+
+The guest can then sign with the selected keys at any time. The sandbox
+gets the warning "SSH agent forwarding asks for no approval".
+
+### Signature events
+
+Each signature request gives an `ssh.signature` event with these fields:
+`sandbox`, `fingerprint`, `comment`, `purpose`, `decision` (`allowed`,
+`denied` or `failed`) and `scope`. The daemon log also records the
+requests. No event, log line or error contains the data to sign or the
+signature.
+
+### The SSH agent socket of the host
+
+The daemon never reads `SSH_AUTH_SOCK`, because that value can be old or
+come from another session. It uses `ssh_agent.socket` in `settings.yaml`.
+With no setting, it tries these sockets in this order, and uses the first
+socket that passes the checks:
+
+1. `$XDG_RUNTIME_DIR/ssh-agent.socket`: the ssh-agent service of systemd.
+2. `$XDG_RUNTIME_DIR/gcr/ssh`: GNOME Keyring 46 and later.
+3. `$XDG_RUNTIME_DIR/keyring/ssh`: older GNOME Keyring versions.
+4. `$XDG_RUNTIME_DIR/gnupg/S.gpg-agent.ssh`: the GnuPG agent.
+5. `~/.1password/agent.sock`: 1Password.
+6. `~/.bitwarden-ssh-agent.sock`: Bitwarden.
+7. On macOS only: the value of `launchctl getenv SSH_AUTH_SOCK`.
+
+With no `XDG_RUNTIME_DIR` on Linux, the list uses `/run/user/<uid>` when
+that folder exists.
+
+The daemon does these checks for each connection to the agent:
+
+- The path is a socket, and the daemon user owns it.
+- The folder of the socket belongs to the daemon user or to root. The group
+  and other users cannot write to it.
+- The process that serves the socket runs as the daemon user or as root.
+
+These checks stop a connection to a false agent of another local user.
+
+To forward the agent of your shell, for example an agent that
+`eval "$(ssh-agent)"` started:
+
+1. Show the socket of the agent:
+
+   ```console
+   $ echo "$SSH_AUTH_SOCK"
+   ```
+
+2. Put the path in `~/.config/sandpit/settings.yaml`:
+
+   ```yaml
+   ssh_agent:
+     socket: /tmp/ssh-XXXXXXabcdef/agent.1234
+   ```
+
+3. Tell the daemon to read the settings again:
+
+   ```console
+   $ systemctl --user reload sandpitd
+   ```
+
+The daemon reads `ssh_agent.socket` for each new guest connection, so the
+change has an effect for running sandboxes too. `sandpit doctor` tells you
+when the agent of your shell is not the agent that the daemon uses. When
+the daemon cannot connect to the agent of the host, it closes the guest
+connection.
+
+### Limits and risks
+
+- The daemon serves at most 8 guest connections to the agent at the same
+  time for each sandbox. More connections wait in the guest.
+- If the daemon log says that the guest agent does not support SSH agent
+  forwarding, restart the sandbox. The sandbox then gets the guest agent of
+  the installed version.
+- A program in the sandbox can use an allowed signature to log in to each
+  server that the network policy allows. Select only the keys that the
+  sandbox needs. Keep the approvals on. Allow SSH only to the servers that
+  you need.
+
 ## Misuse blocks
 
 The gateway checks each request:
 
 - A placeholder or a real value in the URL, a header or the body of a
-  request to another host is misuse.
+  request to another host is misuse. For a custom secret, a placeholder or
+  a value in a plain HTTP request to its host is also misuse.
 - The gateway blocks the request.
 - The policy log gets a record with the kind `credential-misuse`.
 - The event stream gets an `alert` event with the kind `credential-misuse`.
@@ -176,8 +723,5 @@ phase 4.
 
 | Feature | Phase |
 | --- | --- |
-| Custom secrets with a random placeholder for one host (`sandpit secret set-custom`) | Phase 2 |
-| AWS SigV4 signatures for Bedrock | Phase 2 |
-| SSH agent forwarding with an approval for each signature | Phase 2 |
 | OAuth logins on the host for Claude Code and Codex (`sandpit secret login`) | Phase 3 |
 | Credential helpers (`sandpit-credential-<name>`) | Phase 4 |

@@ -22,7 +22,8 @@ import (
 )
 
 // The tests in this file check the behaviour that differs between a daemon
-// with root and a rootless daemon. They run in both modes.
+// with root and a rootless daemon. They run in both modes. They check the
+// gVisor backend only (see requireBackend).
 
 // removeTree removes dir. Rootless, files that guest root made belong to
 // subordinate IDs of the user, and the user cannot remove them. When the
@@ -103,6 +104,7 @@ func subStart(t testing.TB, v string) int {
 // cannot apply them, so doctor, create and inspect must tell. When the
 // daemon applies them, the test checks the memory limit in the guest.
 func TestResourceLimitsReported(t *testing.T) {
+	requireBackend(t, backendGVisor)
 	d := Shared(t)
 	b := gvisorBackend(t, d)
 	limits := backendDetail(b, "resource_limits")
@@ -183,6 +185,7 @@ func TestResourceLimitsReported(t *testing.T) {
 // guest root makes. With root, it is root. Rootless, guest root is the
 // first subordinate ID of the user.
 func TestGuestRootFilesOnHost(t *testing.T) {
+	requireBackend(t, backendGVisor)
 	d := Shared(t)
 	wantUID, wantGID := 0, 0
 	if !IsRoot() {
@@ -234,6 +237,7 @@ func TestGuestRootFilesOnHost(t *testing.T) {
 // whose disk uses more than its limit, a start of it fails, and sandpit rm
 // removes the disk.
 func TestDiskLimitCountsHiddenFolders(t *testing.T) {
+	requireBackend(t, backendGVisor)
 	d := Shared(t)
 	sb := d.CreateShell(t, "", "--disk", "64MiB")
 	// Each folder holds 40 MiB, so the limit sees the disk as too large

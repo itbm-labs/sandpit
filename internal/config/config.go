@@ -2,7 +2,7 @@
 //
 // Example:
 //
-//	backend: auto            # auto | gvisor
+//	backend: auto            # auto | gvisor | libkrun | vz | microvm
 //	resources:
 //	  cpus: 2
 //	  memory: 4GiB
@@ -14,6 +14,9 @@
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
+//	microvm:
+//	  libkrun_path: ""        # development builds only
+//	  kernel_path: ""         # libkrunfw.so.5 on Linux, kernel Image on macOS
 //	hooks:
 //	  start: ["/home/me/bin/notify-start"]
 //	decision_hooks:
@@ -21,6 +24,16 @@
 //	network:
 //	  upstream_ca_file: /etc/ssl/corp-ca.pem
 //	  upstream_proxy: http://proxy.example.com:3128   # http:// or https://
+//	ssh_agent:
+//	  socket: ""              # empty: the first socket of a fixed list
+//	file_events:
+//	  enabled: true
+//	  max_watches: 65536
+//	templates:
+//	  base_image: ghcr.io/sandpit/base:1
+//
+// The parts of the daemon read the settings at different times. The doc
+// comment of Live tells when a change of each new key applies.
 package config
 
 import (
@@ -28,17 +41,23 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	officialtemplates "github.com/itbm/sandpit/templates"
 )
 
 // Settings are the daemon settings.
 type Settings struct {
-	// Backend is the default backend: "auto" or "gvisor".
+	// Backend is the default backend: "auto", "gvisor", "libkrun", "vz" or
+	// "microvm". "microvm" is the microVM backend of the host: libkrun on
+	// Linux, vz on macOS. Validate refuses "openvmm", which comes in
+	// phase 3.
 	Backend string `yaml:"backend" json:"backend"`
 	// Resources are the default limits of a new sandbox.
 	Resources Resources `yaml:"resources" json:"resources"`
@@ -61,6 +80,27 @@ type Settings struct {
 	// Agents maps an agent name to a template reference, to override the
 	// default template of an agent.
 	Agents map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// MicroVM configures the microVM backends.
+	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
+	// SSHAgent configures the host SSH agent that the daemon forwards to
+	// sandboxes.
+	SSHAgent SSHAgent `yaml:"ssh_agent" json:"ssh_agent"`
+	// FileEvents configures the replay of host file events in the guest.
+	FileEvents FileEvents `yaml:"file_events" json:"file_events"`
+	// Templates configures the official templates.
+	Templates Templates `yaml:"templates" json:"templates"`
+}
+
+// Templates configures the official templates.
+type Templates struct {
+	// BaseImage is the reference of the base image: the template of the
+	// shell agent and of the builder sandbox, and the base of the official
+	// agent templates. It must be a registry reference. Empty means the
+	// default of the build, ghcr.io/sandpit/base:1 (see package
+	// officialtemplates). The reference is part of the name of each
+	// official agent template, so a new value gives new names, and the
+	// next use of an agent builds its template again.
+	BaseImage string `yaml:"base_image,omitempty" json:"base_image,omitempty"`
 }
 
 // Resources are sandbox limits.
@@ -115,8 +155,68 @@ type Network struct {
 	UpstreamProxy string `yaml:"upstream_proxy,omitempty" json:"upstream_proxy,omitempty"`
 }
 
+// MicroVM configures the microVM backends: libkrun on Linux, vz on macOS.
+// Development builds and tests use it to load other files. Empty paths
+// mean the files of the Sandpit package. Each path that is set must be
+// absolute.
+type MicroVM struct {
+	// LibkrunPath is the libkrun library. It is for development builds
+	// only.
+	LibkrunPath string `yaml:"libkrun_path,omitempty" json:"libkrun_path,omitempty"`
+	// KernelPath is the guest kernel: libkrunfw.so.5 on Linux, or an
+	// uncompressed kernel Image on macOS.
+	KernelPath string `yaml:"kernel_path,omitempty" json:"kernel_path,omitempty"`
+}
+
+// SSHAgent configures the host SSH agent.
+type SSHAgent struct {
+	// Socket is the socket of the host SSH agent. It must be an absolute
+	// path. Empty means the first socket of a fixed list that answers.
+	// The daemon never reads SSH_AUTH_SOCK from its environment.
+	Socket string `yaml:"socket,omitempty" json:"socket,omitempty"`
+}
+
+// FileEvents configures the replay of host file events in the guest. When
+// a host program changes a file in the workspace, a guest program that
+// watches the file gets no event. With file events on, the daemon watches
+// the workspace on the host and replays each change in the guest. The
+// guest kernel then sends the event.
+type FileEvents struct {
+	// Enabled turns the replay on. Nil means on. Use FileEventsEnabled to
+	// read it.
+	Enabled *bool `yaml:"enabled,omitempty" json:"enabled,omitempty"`
+	// MaxWatches is the maximum number of folders that the daemon watches
+	// for each sandbox, from 1 to MaxWatchesLimit. Above it, the sandbox
+	// gets the "file-events" limitation. Use FileEventsMaxWatches to read
+	// it.
+	MaxWatches int `yaml:"max_watches" json:"max_watches"`
+}
+
+const (
+	// DefaultMaxWatches is the default of file_events.max_watches.
+	DefaultMaxWatches = 65536
+	// MaxWatchesLimit is the highest value of file_events.max_watches.
+	MaxWatchesLimit = 1 << 20
+)
+
 // DockerEnabled tells if the Docker Engine is on in new sandboxes.
 func (s Settings) DockerEnabled() bool { return s.Docker == nil || *s.Docker }
+
+// FileEventsEnabled tells if the replay of host file events is on for the
+// sandboxes that start.
+func (s Settings) FileEventsEnabled() bool {
+	return s.FileEvents.Enabled == nil || *s.FileEvents.Enabled
+}
+
+// FileEventsMaxWatches returns file_events.max_watches. Zero gives
+// DefaultMaxWatches. Load never gives zero, but a Settings value that Load
+// did not make can have it.
+func (s Settings) FileEventsMaxWatches() int {
+	if s.FileEvents.MaxWatches == 0 {
+		return DefaultMaxWatches
+	}
+	return s.FileEvents.MaxWatches
+}
 
 // Defaults returns the default settings for this host.
 //
@@ -137,10 +237,11 @@ func Defaults() Settings {
 		mem = maxMem
 	}
 	return Settings{
-		Backend:   "auto",
-		Resources: Resources{CPUs: cpus, Memory: ByteSize(mem), Disk: 64 << 30},
-		Approvals: Approvals{Enabled: false, Timeout: Duration(30 * time.Second)},
-		Runsc:     Runsc{Platform: "systrap"},
+		Backend:    "auto",
+		Resources:  Resources{CPUs: cpus, Memory: ByteSize(mem), Disk: 64 << 30},
+		Approvals:  Approvals{Enabled: false, Timeout: Duration(30 * time.Second)},
+		Runsc:      Runsc{Platform: "systrap"},
+		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},
 	}
 }
 
@@ -176,14 +277,15 @@ func Load(path string) (Settings, error) {
 	return s, nil
 }
 
-// Validate checks the settings.
+// Validate checks the settings. It refuses a zero file_events.max_watches,
+// so start from Defaults when you make a Settings value to validate.
 func (s Settings) Validate() error {
 	switch s.Backend {
-	case "", "auto", "gvisor":
-	case "microvm", "libkrun", "vz", "openvmm":
-		return fmt.Errorf("backend %q comes in a later phase; use auto or gvisor", s.Backend)
+	case "", "auto", "gvisor", "libkrun", "vz", "microvm":
+	case "openvmm":
+		return errors.New("backend openvmm comes in phase 3 of the Sandpit roadmap; use " + backendNames)
 	default:
-		return fmt.Errorf("unknown backend %q", s.Backend)
+		return fmt.Errorf("unknown backend %q; use %s", s.Backend, backendNames)
 	}
 	if s.Resources.CPUs < 0 || s.Resources.Memory < 0 || s.Resources.Disk < 0 {
 		return errors.New("resources must not be negative")
@@ -201,8 +303,32 @@ func (s Settings) Validate() error {
 			return err
 		}
 	}
+	for _, p := range []struct{ key, path string }{
+		{"microvm.libkrun_path", s.MicroVM.LibkrunPath},
+		{"microvm.kernel_path", s.MicroVM.KernelPath},
+		{"ssh_agent.socket", s.SSHAgent.Socket},
+	} {
+		if p.path != "" && !filepath.IsAbs(p.path) {
+			return fmt.Errorf("%s must be an absolute path, not %q; the daemon does not expand ~ or variables", p.key, p.path)
+		}
+	}
+	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
+		return fmt.Errorf("file_events.max_watches must be from 1 to %d, not %d", MaxWatchesLimit, w)
+	}
+	if b := s.Templates.BaseImage; b != "" {
+		if _, err := officialtemplates.NormaliseBase(b); err != nil {
+			return fmt.Errorf("templates.base_image: %w", err)
+		}
+	}
 	return nil
 }
+
+// BaseImage returns templates.base_image, or the default base image of the
+// build when it is not set.
+func (s Settings) BaseImage() string { return officialtemplates.BaseImage(s.Templates.BaseImage) }
+
+// backendNames are the values of the backend key, for error messages.
+const backendNames = "auto, gvisor, libkrun, vz or microvm"
 
 // ParseUpstreamProxy checks network.upstream_proxy and returns its URL. The
 // gateway connects through an HTTP or an HTTPS proxy, so the scheme must be

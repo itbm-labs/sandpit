@@ -12,9 +12,13 @@
 #     "sandpit policy allow network github.com:22".
 #   - The preset does not open hosts that accept uploads of arbitrary data,
 #     such as generic object storage, paste sites or file sharing services.
-#   - Account-specific endpoints (for example AWS Bedrock in your region or
-#     Azure OpenAI resources) are not in the preset. Add a rule for them.
-version: "1"
+#   - Account-specific endpoints (for example Azure OpenAI resources) are not
+#     in the preset. Add a rule for them.
+#
+# Versions:
+#   1  The rules of phase 1.
+#   2  Adds the Amazon Bedrock runtime API (rule aws-bedrock).
+version: "2"
 rules:
   # ---------------------------------------------------------------------------
   # Model provider APIs.
@@ -55,6 +59,29 @@ rules:
   - id: openrouter
     allow: network
     hosts: ["openrouter.ai:443"]
+  - id: aws-bedrock
+    allow: network
+    # The Bedrock runtime API in the most used regions. A pattern cannot
+    # have "*" in the middle of a name, so each region has its own host.
+    # Add a rule for other regions and for the FIPS hosts
+    # (bedrock-runtime-fips.<region>.amazonaws.com). The control plane
+    # (bedrock.<region>.amazonaws.com) is not in the preset.
+    hosts:
+      - "bedrock-runtime.us-east-1.amazonaws.com:443"
+      - "bedrock-runtime.us-east-2.amazonaws.com:443"
+      - "bedrock-runtime.us-west-2.amazonaws.com:443"
+      - "bedrock-runtime.ca-central-1.amazonaws.com:443"
+      - "bedrock-runtime.sa-east-1.amazonaws.com:443"
+      - "bedrock-runtime.eu-central-1.amazonaws.com:443"
+      - "bedrock-runtime.eu-west-1.amazonaws.com:443"
+      - "bedrock-runtime.eu-west-2.amazonaws.com:443"
+      - "bedrock-runtime.eu-west-3.amazonaws.com:443"
+      - "bedrock-runtime.eu-north-1.amazonaws.com:443"
+      - "bedrock-runtime.ap-northeast-1.amazonaws.com:443"
+      - "bedrock-runtime.ap-northeast-2.amazonaws.com:443"
+      - "bedrock-runtime.ap-south-1.amazonaws.com:443"
+      - "bedrock-runtime.ap-southeast-1.amazonaws.com:443"
+      - "bedrock-runtime.ap-southeast-2.amazonaws.com:443"
   - id: deepseek
     allow: network
     hosts: ["api.deepseek.com:443"]

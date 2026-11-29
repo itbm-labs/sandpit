@@ -15,10 +15,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
-	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/itbm/sandpit/internal/backend/helperproc"
 	"github.com/itbm/sandpit/internal/templates/unpack"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/internal/vmm/diskusage"
@@ -148,7 +148,7 @@ func runVMMOpts(ctx context.Context, vmmPath string, o launchOptions) ([]byte, e
 // these files, and sends the connection back on a socket pair.
 func (d *driver) dialAgent(ctx context.Context, p string) (net.Conn, error) {
 	if os.Geteuid() == 0 {
-		return dialUnixNoFollow(ctx, p)
+		return helperproc.DialUnixNoFollow(ctx, p)
 	}
 	plan, err := userns.NewPlan()
 	if err != nil {
@@ -231,89 +231,6 @@ func (d *driver) kill(pid int) {
 	// The helper is a session and process group leader (Setsid).
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 	_ = syscall.Kill(pid, syscall.SIGKILL)
-}
-
-// isHelper tells if pid is a running "sandpit-vmm gvisor --config cfg"
-// process. It protects against a PID that the system used again.
-func isHelper(pid int, cfg string) bool {
-	if pid <= 1 {
-		return false
-	}
-	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
-	if err != nil {
-		return false
-	}
-	args := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-	if len(args) != 4 || args[1] != "gvisor" || args[2] != "--config" || args[3] != cfg {
-		return false
-	}
-	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		return false
-	}
-	i := bytes.LastIndexByte(stat, ')')
-	if i < 0 || i+2 >= len(stat) {
-		return false
-	}
-	state := stat[i+2]
-	return state != 'Z' && state != 'X'
-}
-
-// maxPIDFileBytes limits the size of a PID file.
-const maxPIDFileBytes = 32
-
-// readPIDFile reads a PID file that the helper wrote, and its time. The
-// helper can write to its runtime folder, so readPIDFile does not follow a
-// link and reads only a regular file; a FIFO does not block it.
-func readPIDFile(p string) (int, time.Time, error) {
-	f, err := openNoFollow(p)
-	if err != nil {
-		return 0, time.Time{}, err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return 0, time.Time{}, err
-	}
-	if !fi.Mode().IsRegular() || fi.Size() > maxPIDFileBytes {
-		return 0, time.Time{}, errors.New("bad PID file")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxPIDFileBytes+1))
-	if err != nil {
-		return 0, time.Time{}, err
-	}
-	pid, err := parsePID(data)
-	return pid, fi.ModTime(), err
-}
-
-// openNoFollow opens p for reading. It refuses a symbolic link, and does
-// not wait for a writer when p is a FIFO. The caller checks the file type.
-func openNoFollow(p string) (*os.File, error) {
-	fd, err := unix.Open(p, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: p, Err: err}
-	}
-	return os.NewFile(uintptr(fd), p), nil
-}
-
-// dialUnixNoFollow connects to the Unix socket at p. It refuses a symbolic
-// link and anything that is not a socket: it opens the socket file with
-// O_PATH and O_NOFOLLOW and connects through /proc/self/fd.
-func dialUnixNoFollow(ctx context.Context, p string) (net.Conn, error) {
-	fd, err := unix.Open(p, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if err != nil {
-		return nil, &os.PathError{Op: "open", Path: p, Err: err}
-	}
-	defer unix.Close(fd)
-	var st unix.Stat_t
-	if err := unix.Fstat(fd, &st); err != nil {
-		return nil, err
-	}
-	if st.Mode&unix.S_IFMT != unix.S_IFSOCK {
-		return nil, fmt.Errorf("%s is not a socket", p)
-	}
-	var dialer net.Dialer
-	return dialer.DialContext(ctx, "unix", "/proc/self/fd/"+strconv.Itoa(fd))
 }
 
 // removeTrees removes folders. With no root, the files of a sandbox can

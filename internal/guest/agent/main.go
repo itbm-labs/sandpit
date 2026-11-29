@@ -1,3 +1,5 @@
+//go:build linux
+
 package agent
 
 import (
@@ -51,13 +53,37 @@ type options struct {
 	imageEnv []string
 	// started is called when the agent listens. Tests use it.
 	started func(*agent)
+	// vm is set when sandpit-init is PID 1 of a microVM (see
+	// vminit_linux.go). Stage 0 then made the root file system.
+	vm bool
+	// listener is the listener of the agent. Nil means a Unix socket at
+	// listenPath. In a microVM, it is the vsock listener.
+	listener net.Listener
+	// build is the disk of a builder VM. With it, sandpit-init reads no
+	// config, runs no boot steps and serves only the disk build.
+	build *buildTarget
 }
 
 func main(args []string) int {
+	o := options{
+		configPath: guestproto.ConfigPath,
+		listenPath: guestproto.ListenPath,
+		root:       "/",
+		procRoot:   "/proc",
+		pid1:       os.Getpid() == 1,
+		dockerSock: "/var/run/docker.sock",
+		dockerLog:  "/var/log/sandpit-dockerd.log",
+		stderr:     os.Stderr,
+	}
+	if o.pid1 && isVMBoot("/") {
+		// The arguments come from the kernel command line, so they are
+		// not flags of sandpit-init.
+		return runVM(o, args)
+	}
 	fset := flag.NewFlagSet("sandpit-init", flag.ContinueOnError)
 	fset.SetOutput(os.Stderr)
-	configPath := fset.String("config", guestproto.ConfigPath, "the path of the guest configuration `file`")
-	listenPath := fset.String("listen", guestproto.ListenPath, "the `path` of the agent socket")
+	configPath := fset.String("config", o.configPath, "the path of the guest configuration `file`")
+	listenPath := fset.String("listen", o.listenPath, "the `path` of the agent socket")
 	if err := fset.Parse(args); err != nil {
 		return 2
 	}
@@ -65,16 +91,8 @@ func main(args []string) int {
 		fmt.Fprintf(os.Stderr, "sandpit-init: unexpected argument %q\n", fset.Arg(0))
 		return 2
 	}
-	return run(options{
-		configPath: *configPath,
-		listenPath: *listenPath,
-		root:       "/",
-		procRoot:   "/proc",
-		pid1:       os.Getpid() == 1,
-		dockerSock: "/var/run/docker.sock",
-		dockerLog:  "/var/log/sandpit-dockerd.log",
-		stderr:     os.Stderr,
-	})
+	o.configPath, o.listenPath = *configPath, *listenPath
+	return run(o)
 }
 
 // agent is the state of sandpit-init.
@@ -89,6 +107,8 @@ type agent struct {
 	caEnv    map[string]string
 	execs    *execManager
 	docker   *dockerd
+	// limited holds the features that work only in part in this guest.
+	limited limitedSet
 
 	ready    chan struct{}
 	quit     chan struct{}
@@ -138,20 +158,28 @@ func run(o options) int {
 	defer a.reaper.close()
 
 	a.log.printf("sandpit-init %s starts (pid %d)", version.String(), os.Getpid())
-	cfg, err := readConfig(o.configPath)
-	if err != nil {
-		a.log.printf("read the config: %v", err)
-		return 1
+	if o.build == nil {
+		cfg, err := readConfig(o.configPath)
+		if err != nil {
+			a.log.printf("read the config: %v", err)
+			return 1
+		}
+		a.cfg = a.configDefaults(cfg)
+		if o.pid1 {
+			a.setHostname()
+		}
 	}
-	a.cfg = a.configDefaults(cfg)
-	if o.pid1 {
-		a.setHostname()
-	}
+	// The Docker step runs before the agent listens, so that the first
+	// hello answer has its limits.
+	a.step("prepare Docker", a.setupDocker)
 
-	ln, err := a.listen()
-	if err != nil {
-		a.log.printf("listen on %s: %v", o.listenPath, err)
-		return 1
+	ln := o.listener
+	if ln == nil {
+		var err error
+		if ln, err = a.listen(); err != nil {
+			a.log.printf("listen on %s: %v", o.listenPath, err)
+			return 1
+		}
 	}
 	defer ln.Close()
 	go a.acceptLoop(ln)
@@ -159,7 +187,13 @@ func run(o options) int {
 		o.started(a)
 	}
 
-	a.boot()
+	if o.build == nil {
+		a.boot()
+	} else {
+		// A builder VM has no template root file system, so it has no
+		// boot steps.
+		close(a.ready)
+	}
 
 	select {
 	case sig := <-termCh:
@@ -273,8 +307,8 @@ func (a *agent) boot() {
 	a.step("prepare the agent user", a.bootUser)
 	a.step("make the working folder", a.bootWorkdir)
 	a.step("write the Git identity", a.bootGit)
+	a.step("prepare the SSH agent socket", a.bootSSHAgent)
 	close(a.ready)
-	a.step("prepare Docker", a.setupDocker)
 	if a.cfg.AgentAutostart {
 		a.step("start the agent session", func() {
 			resp := a.execs.start(guestproto.Request{ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
@@ -431,10 +465,12 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
 		_ = guestproto.WriteJSON(st, guestproto.Response{
-			OK:      true,
-			Version: guestproto.Version,
-			Uptime:  time.Since(a.started).Milliseconds(),
-			Agent:   version.String(),
+			OK:       true,
+			Version:  guestproto.Version,
+			Uptime:   time.Since(a.started).Milliseconds(),
+			Agent:    version.String(),
+			Features: a.featureList(),
+			Limited:  a.limited.list(),
 		})
 		return
 	case guestproto.OpShutdown:
@@ -448,6 +484,10 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		return
 	case <-time.After(readyTimeout):
 		_ = guestproto.WriteJSON(st, errResp("the guest is not ready"))
+		return
+	}
+	if a.opts.build != nil && req.Op != guestproto.OpDiskBuild {
+		_ = guestproto.WriteJSON(st, errResp("a builder VM does not serve %s", req.Op))
 		return
 	}
 	switch req.Op {
@@ -471,6 +511,14 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.filesPut(req, st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, a.processLookup(req.SrcPort))
+	case guestproto.OpPortForward:
+		a.portForward(req, st)
+	case guestproto.OpSSHAgentAccept:
+		a.sshAgentAccept(req, st)
+	case guestproto.OpFSEvents:
+		a.fsEvents(req, st)
+	case guestproto.OpDiskBuild:
+		a.diskBuild(req, st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}
@@ -499,6 +547,12 @@ func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
 	}
 	a.shutdown(timeout)
 	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
+	if a.opts.vm {
+		// The VM powers off when run ends. Wait until the daemon closes
+		// the stream, so that the answer gets to the host first.
+		_ = st.SetReadDeadline(time.Now().Add(vmAnswerWait))
+		_, _ = io.Copy(io.Discard, io.LimitReader(st, 1<<20))
+	}
 	_ = st.Close()
 	a.requestQuit()
 }
@@ -507,6 +561,8 @@ func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
 // dockerd, a wait of up to timeout, then SIGKILL to the rest. As PID 1, it
 // also gives SIGTERM and the same wait to all other processes. Then it
 // writes the file system caches to disk. A second call waits for the first.
+// In a microVM, the VM powers off after the shutdown, when run ends (see
+// bootVM). The answer of the shutdown call thus gets to the daemon first.
 func (a *agent) shutdown(timeout time.Duration) {
 	a.shutOnce.Do(func() {
 		a.log.printf("shutdown: stopping all processes (timeout %v)", timeout)

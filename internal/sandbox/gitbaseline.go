@@ -173,7 +173,9 @@ func (m *manager) guardSet(sb *Sandbox) guardSet {
 		}
 		gs.primary = append(gs.primary, d)
 	}
-	if sb.Mode != ModeDirect {
+	// In clone mode, the source mounts are read-only, but an extra mount
+	// can be a folder that the sandbox can write.
+	if sb.Mode != ModeDirect && sb.Mode != ModeClone {
 		return gs
 	}
 	for _, mt := range sb.Mounts {
@@ -873,4 +875,126 @@ func checkBaselineConfigs(root *os.Root, db dirBaseline, alert func(workspace.Al
 			Details: map[string]string{"git_dir": db.Path, "file": c.Name, "keys": cleanText(strings.Join(keys, ","), maxErrText)},
 		})
 	}
+}
+
+// configSnap is the state of a config file of a Git directory before or
+// after a change that the daemon makes.
+type configSnap struct {
+	ok  bool
+	sum string
+	// keys are the dangerous keys of the file, joined with commas, or
+	// "symlink" for a symbolic link.
+	keys string
+}
+
+// snapshotConfigs reads the config files of the Git directory dir.
+func snapshotConfigs(dir string) map[string]configSnap {
+	out := map[string]configSnap{}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return out
+	}
+	defer root.Close()
+	for _, name := range gitConfigFiles {
+		sum, data, ok := configSum(root, name)
+		s := configSnap{ok: ok, sum: sum}
+		switch {
+		case ok && data == nil:
+			s.keys = kindSymlink
+		case ok:
+			s.keys = strings.Join(workspace.DangerousKeys(data), ",")
+		}
+		out[name] = s
+	}
+	return out
+}
+
+// retakeConfigBaselines takes again the config sums of the Git directory
+// dir in the baselines of the running sandboxes, after the daemon changed
+// a config file of dir (before is the state before the change). Else the
+// manager would send an alert for that change when it connects again to
+// such a sandbox after a restart. A sum changes only when the baseline has
+// the sum of before, and when the change added or removed no dangerous
+// key: a change of the agent that the guard did not see yet stays visible.
+//
+// The manager does this only for a sandbox whose operation lock is free.
+// A sandbox that starts or stops at the same time keeps its baseline.
+func (m *manager) retakeConfigBaselines(dir string, before map[string]configSnap) {
+	after := snapshotConfigs(dir)
+	changed := map[string]configSnap{}
+	for name, a := range after {
+		if b := before[name]; a != b && a.keys == b.keys {
+			changed[name] = a
+		}
+	}
+	if len(changed) == 0 {
+		return
+	}
+	m.mu.Lock()
+	var entries []*entry
+	for _, e := range m.byID {
+		if e.rt != nil && e.rt.guard != nil && !e.gone {
+			entries = append(entries, e)
+		}
+	}
+	m.mu.Unlock()
+	for _, e := range entries {
+		select {
+		case e.lock <- struct{}{}:
+		default:
+			continue
+		}
+		m.retakeBaseline(e, dir, before, changed)
+		unlockEntry(e)
+	}
+}
+
+// retakeBaseline changes the config sums of dir in the baseline of one
+// sandbox. The caller holds the operation lock of e.
+func (m *manager) retakeBaseline(e *entry, dir string, before, changed map[string]configSnap) {
+	m.mu.Lock()
+	id, name, running := e.sb.ID, e.sb.Name, e.rt != nil && e.rt.guard != nil
+	m.mu.Unlock()
+	if !running {
+		return
+	}
+	file := m.baselinePath(id)
+	b, err := readBaseline(file)
+	if err != nil {
+		return
+	}
+	edited := false
+	for i := range b.Dirs {
+		db := &b.Dirs[i]
+		if db.Path != dir {
+			continue
+		}
+		for j := range db.Configs {
+			c := &db.Configs[j]
+			a, ok := changed[c.Name]
+			if !ok {
+				continue
+			}
+			if bs := before[c.Name]; c.Exists != bs.ok || c.SHA256 != bs.sum {
+				continue
+			}
+			c.Exists, c.SHA256 = a.ok, a.sum
+			if !a.ok {
+				c.SHA256 = ""
+			}
+			edited = true
+		}
+	}
+	if !edited {
+		return
+	}
+	data, err := json.Marshal(b)
+	if err == nil {
+		err = writeFileAtomic(file, data)
+	}
+	if err != nil {
+		m.log.Warn("cannot write the Git guard baseline of a sandbox", "sandbox", name, "err", err)
+		return
+	}
+	m.log.Debug("took the Git config sums again after a change of the daemon", "sandbox", name, "git_dir", dir)
 }

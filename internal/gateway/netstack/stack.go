@@ -16,7 +16,6 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
-	"gvisor.dev/gvisor/pkg/tcpip/link/fdbased"
 	"gvisor.dev/gvisor/pkg/tcpip/network/arp"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	tstack "gvisor.dev/gvisor/pkg/tcpip/stack"
@@ -70,6 +69,10 @@ type stack struct {
 	opts Options
 	log  *slog.Logger
 	mtu  uint32
+	link LinkKind // LinkFDBased or LinkDgram, never LinkAuto.
+
+	// dgram is the datagram link while the stack uses one. Tests use it.
+	dgram *dgramLink
 
 	started atomic.Bool
 
@@ -78,6 +81,7 @@ type stack struct {
 	udpDropped   atomic.Uint64
 	icmpDropped  atomic.Uint64
 	otherDropped atomic.Uint64
+	linkDropped  atomic.Uint64
 
 	activeFlows atomic.Int64
 	dnsEPs      atomic.Int64
@@ -106,7 +110,7 @@ func (s *stack) leave() { s.wg.Done() }
 
 func newStack(opts Options) (*Stack, error) {
 	if opts.TapFD < 0 {
-		return nil, fmt.Errorf("netstack: bad TAP file descriptor %d", opts.TapFD)
+		return nil, fmt.Errorf("netstack: bad link file descriptor %d", opts.TapFD)
 	}
 	if opts.Session == nil {
 		return nil, errors.New("netstack: Session is nil")
@@ -118,6 +122,22 @@ func newStack(opts Options) (*Stack, error) {
 	if mtu < 576 || mtu > 65535 {
 		return nil, fmt.Errorf("netstack: bad MTU %d", mtu)
 	}
+	link := opts.Link
+	if link == LinkAuto {
+		link = defaultLink
+	}
+	switch link {
+	case LinkFDBased:
+		if !fdLinkSupported {
+			return nil, errors.New("netstack: the fdbased link needs Linux; use LinkDgram")
+		}
+	case LinkDgram:
+		if err := checkDgramFD(opts.TapFD, uint32(mtu)); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("netstack: unknown link kind %d", int(opts.Link))
+	}
 	log := opts.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
@@ -126,6 +146,7 @@ func newStack(opts Options) (*Stack, error) {
 		opts:   opts,
 		log:    log,
 		mtu:    uint32(mtu),
+		link:   link,
 		dnsSem: make(chan struct{}, maxDNSInFlight),
 	}}, nil
 }
@@ -137,6 +158,7 @@ func (s *stack) stats() Stats {
 		UDPDropped:   s.udpDropped.Load(),
 		ICMPDropped:  s.icmpDropped.Load(),
 		OtherDropped: s.otherDropped.Load(),
+		LinkDropped:  s.linkDropped.Load(),
 	}
 }
 
@@ -160,7 +182,7 @@ func (s *stack) run(ctx context.Context) error {
 	return nil
 }
 
-// build makes the gVisor stack on the TAP device and starts it.
+// build makes the gVisor stack on the guest link and starts it.
 func (s *stack) build() (*tstack.Stack, error) {
 	ts := tstack.New(tstack.Options{
 		NetworkProtocols:   []tstack.NetworkProtocolFactory{ipv4.NewProtocol, arp.NewProtocol},
@@ -190,17 +212,17 @@ func (s *stack) build() (*tstack.Stack, error) {
 		ts.Destroy()
 		return nil, err
 	}
-	link, err := fdbased.New(&fdbased.Options{
-		FDs:            []int{s.opts.TapFD},
-		MTU:            s.mtu,
-		EthernetHeader: true,
-		Address:        tcpip.LinkAddress(mac),
-	})
+	link, err := s.newLink(tcpip.LinkAddress(mac))
 	if err != nil {
 		ts.Destroy()
-		return nil, fmt.Errorf("netstack: TAP link: %w", err)
+		return nil, err
 	}
-	if e := ts.CreateNIC(nicID, newFilter(link, s)); e != nil {
+	// The NIC starts disabled, and build enables it last. A frame that
+	// comes before then is dropped. It never meets a NIC that has only a
+	// part of its settings.
+	if e := ts.CreateNICWithOptions(nicID, newFilter(link, s), tstack.NICOptions{Disabled: true}); e != nil {
+		// The stack does not own a link that is not on a NIC.
+		link.Close()
 		return fail("create NIC", e)
 	}
 	// Promiscuous and spoofing mode: the NIC accepts packets for all
@@ -219,8 +241,24 @@ func (s *stack) build() (*tstack.Stack, error) {
 		return fail("add gateway address", e)
 	}
 	ts.SetRouteTable([]tcpip.Route{{Destination: header.IPv4EmptySubnet, NIC: nicID}})
-
+	if e := ts.EnableNIC(nicID); e != nil {
+		return fail("enable NIC", e)
+	}
 	return ts, nil
+}
+
+// newLink makes the link endpoint on the file descriptor of the guest link.
+// The endpoint reads and writes whole Ethernet frames. The NIC starts it.
+func (s *stack) newLink(mac tcpip.LinkAddress) (tstack.LinkEndpoint, error) {
+	if s.link == LinkFDBased {
+		return newFDLink(s.opts.TapFD, s.mtu, mac)
+	}
+	l, err := newDgramLink(s.opts.TapFD, s.mtu, mac, &s.linkDropped, s.log)
+	if err != nil {
+		return nil, err
+	}
+	s.dgram = l
+	return l.endpoint(), nil
 }
 
 func toAddrPort(a tcpip.Address, port uint16) netip.AddrPort {

@@ -1,7 +1,9 @@
 # Install Sandpit
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
-backend, and start the daemon. Phase 1 supports only Linux hosts.
+and libkrun backends, and start the daemon. The releases are for Linux
+hosts. The code also has the vz backend for macOS, but the releases have no
+macOS files yet (see [macOS](#macos)).
 
 ## Requirements
 
@@ -9,12 +11,13 @@ backend, and start the daemon. Phase 1 supports only Linux hosts.
 | --- | --- |
 | Operating system | Linux on x86-64 (amd64) or Arm64 (aarch64). |
 | Landlock | Recommended: Linux 5.13 or later with `landlock` in the list of security modules. Without it, `sandpit doctor` shows `helper-jail` as a limited feature. |
-| Virtualisation | Not necessary. Phase 1 uses gVisor with the systrap platform, which needs no KVM. |
+| Virtualisation | Not necessary for the gVisor backend. It uses the systrap platform, which needs no KVM. The libkrun backend needs `/dev/kvm`, and your user must be able to open it for reading and writing. See [Prepare the host for the libkrun backend](#prepare-the-host-for-the-libkrun-backend). |
 | gVisor | `runsc`. The `.deb` and `.rpm` packages contain it. |
 | User namespaces | The `newuidmap` and `newgidmap` helpers: package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora and RHEL. |
 | Subordinate IDs | A range of at least 65536 IDs for your user in `/etc/subuid` and `/etc/subgid`. |
 | Service manager | A systemd user session is recommended. Without it, use `sandpit daemon start`. |
 | Keychain | Optional: a Secret Service provider, such as GNOME Keyring or KeePassXC. Without it, Sandpit uses a file. See [Credentials](credentials.md#secret-store). |
+| Git | Optional: `git` on the host, for [clone mode](workspaces.md#clone-mode). Clone mode also needs the Git remote helper `git-remote-sandpit` in `PATH`. The packages, the tarball and `make install` have it. |
 
 The daemon runs as your user, not as root. You need `sudo` only to install
 the package and to add subordinate IDs.
@@ -23,9 +26,132 @@ On Ubuntu 23.10 and later, AppArmor restricts unprivileged user namespaces.
 Sandpit needs an AppArmor profile there. The packages install it. See
 [AppArmor on Ubuntu](#apparmor-on-ubuntu).
 
+## Supported distributions
+
+The release files are for Linux on x86-64 and Arm64 with glibc 2.34 or
+later. These distributions have a glibc that is new enough:
+
+| Distribution | Versions | File |
+| --- | --- | --- |
+| Debian | 12 (bookworm) and later | `.deb` package or tarball |
+| Ubuntu | 22.04 and later | `.deb` package or tarball |
+| RHEL, AlmaLinux, Rocky Linux | 9 and later | `.rpm` package or tarball |
+| Fedora | The supported versions | `.rpm` package or tarball |
+
+The release does not run on distributions with an older glibc, for
+example Debian 11, Ubuntu 20.04 or RHEL 8. It also does not run on
+distributions with the musl C library, for example Alpine Linux. On these
+hosts, build Sandpit from source. See [Install from source](#install-from-source).
+
+## macOS
+
+The vz backend runs each sandbox in a microVM with Virtualization.framework.
+It is in the code, but the releases have no macOS files yet. The project
+publishes macOS files only after the end-to-end tests of the vz backend
+(`.github/workflows/e2e-vz.yml`) pass once on a Mac with Apple silicon.
+Until then, build the vz backend from source, for development and tests
+only.
+
+The CI job `macos` builds the macOS programs and runs their unit tests. It
+cannot boot a microVM, because the macOS runners of GitHub have no nested
+virtualisation. Only `e2e-vz.yml` boots the vz backend, on a self-hosted
+Mac.
+
+### Requirements on macOS
+
+| Item | Requirement |
+| --- | --- |
+| Mac | A Mac with Apple silicon. Intel Macs are not supported: use a Linux virtual machine with the libkrun or gVisor backend. |
+| macOS | macOS 13 or later. In a macOS virtual machine, the vz backend works only when the host gives nested virtualisation. |
+| Build tools | Go (the version in `go.mod`) and the Xcode Command Line Tools, for the cgo builds of `sandpitd` and `sandpit-vmm`. |
+| Guest files | The arm64 guest kernel `Image` and the arm64 `mke2fs`. The scripts in [packaging/guest](../packaging/guest/README.md) build them on a Linux arm64 host. The CI workflow `guest.yml` also gives them in the artefact `sandpit-guest-linux-arm64`. |
+
+On macOS, the daemon has one backend, `vz`. The backend settings `auto`
+and `microvm` select it. The backends `gvisor` and `libkrun` need Linux.
+
+### Build the vz backend from source
+
+1. Build the programs into one folder, for example `out`:
+
+   ```console
+   $ mkdir -p out/lib/sandpit/guest/arm64
+   $ CGO_ENABLED=0 go build -trimpath -o out/ ./cmd/sandpit
+   $ CGO_ENABLED=1 go build -trimpath -o out/ ./cmd/sandpitd ./cmd/sandpit-vmm
+   $ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o out/ ./cmd/sandpit-init
+   $ ln -sf sandpit out/git-remote-sandpit
+   ```
+
+   `sandpit-init` runs in the Linux guest, so it is a Linux arm64 program.
+   `sandpitd` needs cgo for the host file events (FSEvents). A `sandpitd`
+   built with `CGO_ENABLED=0` gives no file events on macOS.
+
+2. Copy the guest kernel and `mke2fs` into the folder. `GUEST` is the
+   folder with the guest files:
+
+   ```console
+   $ install -m 0644 GUEST/Image out/lib/sandpit/Image
+   $ install -m 0755 GUEST/mke2fs out/lib/sandpit/guest/arm64/mke2fs
+   ```
+
+3. Sign `sandpit-vmm` with the virtualisation entitlement. An ad hoc
+   signature is enough:
+
+   ```console
+   $ codesign --force --sign - --entitlements packaging/macos/vz.entitlements out/sandpit-vmm
+   ```
+
+4. Start the daemon:
+
+   ```console
+   $ out/sandpit daemon start
+   ```
+
+5. Check the host:
+
+   ```console
+   $ out/sandpit doctor
+   ```
+
+   The line `backend vz` must show `available`. Else it shows each problem
+   and what to do.
+
+The daemon finds `Image` in the folder of `sandpitd`, then in
+`lib/sandpit` in that folder, then in `../lib/sandpit`. It uses
+`guest/arm64/mke2fs` of the same folder. The setting `microvm.kernel_path`
+selects another kernel. The kernel must be an uncompressed arm64 kernel.
+
+On macOS, `sandpit doctor` does not do the checks of the Linux backends:
+`runsc`, `newuidmap`, `newgidmap`, `/etc/subuid`, `/etc/subgid`, the user
+namespaces, AppArmor and `/dev/kvm`. It shows the line `host` in their
+place. Look at the lines `daemon` and `backend vz`, and at the line
+`default backend` when doctor shows it.
+
+To check the helper without the daemon, run its probe. The probe checks
+the entitlement, validates a test VM and applies the Seatbelt profile. It
+writes one JSON object. Empty `vz`, `config` and `seatbelt` fields tell
+that the checks passed:
+
+```console
+$ dir="$(mktemp -d /tmp/vzprobe.XXXXXX)"
+$ out/sandpit-vmm vz --probe --dir "$dir" --kernel out/lib/sandpit/Image
+```
+
+### Limits of the vz backend
+
+- The helper of a sandbox keeps running when the daemon stops. A builder
+  VM, which makes the base disk of a template, stops with the daemon.
+- `sandpit inspect` shows no memory use for a vz sandbox.
+- The setting `file_events.max_watches` does not apply on macOS.
+- macOS can ask for permission when a workspace is in Documents, Desktop,
+  Downloads or iCloud Drive, because a process of Virtualization.framework
+  reads the shared folders.
+- Until the Seatbelt profile of the helper applies, the helper has the
+  network of your user, because macOS has no network namespaces. See
+  [The vz backend on macOS](security.md#the-vz-backend-on-macos).
+
 ## Install from a package
 
-Phase 1 has no apt or dnf repository. The packages are files on the
+Sandpit has no apt or dnf repository yet. The packages are files on the
 GitHub releases page, and you install each new version yourself. The
 packages have no package signature: verify the signed `checksums.txt`
 before you install a package. The signed apt and dnf repositories come in
@@ -57,20 +183,32 @@ The package installs these files:
 | --- | --- |
 | `/usr/bin/sandpit` | The CLI. |
 | `/usr/bin/sandpitd` | The daemon. |
+| `/usr/bin/git-remote-sandpit` | A link to `sandpit`: the Git remote helper of clone mode. Git runs it for a remote URL that starts with `sandpit::`. |
 | `/usr/lib/sandpit/sandpit-vmm` | The helper process of each sandbox. |
 | `/usr/lib/sandpit/sandpit-init` | The guest agent. It is PID 1 in each sandbox. |
 | `/usr/lib/sandpit/runsc` and `/usr/lib/sandpit/gvisor-bin/` | gVisor `runsc` and its helper binaries. |
+| `/usr/lib/sandpit/libkrun.so.1` | libkrun, the virtual machine monitor of the libkrun backend. |
+| `/usr/lib/sandpit/libkrunfw.so.5` | The guest kernel of the microVM backends, in a library for libkrun. |
+| `/usr/lib/sandpit/guest/<arch>/mke2fs` | A static `mke2fs` for the guest. The microVM guest uses it to make the file system of its disk. `<arch>` is `amd64` or `arm64`. |
 | `/usr/lib/systemd/user/sandpitd.service` | The systemd user unit. |
 | `/usr/share/sandpit/apparmor/sandpit` | The AppArmor profiles. The package copies them to `/etc/apparmor.d/sandpit` when the host has AppArmor 4.0 or later. |
 | `/usr/share/doc/sandpit/` | This documentation and the licence. |
 
 The package also installs shell completion for Bash, Zsh and fish.
 
+The `.deb` package needs `libc6` 2.34 or later and `libgcc-s1`. The `.rpm`
+package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
+`libgcc_s.so.1`.
+
 ## Install from the tarball
 
-The tarball has the four binaries in one folder. The daemon finds
-`sandpit-vmm` and `sandpit-init` next to its own binary. The tarball does
-not contain `runsc`.
+The tarball has the four binaries in one folder, and the link
+`git-remote-sandpit` to `sandpit`. The daemon finds `sandpit-vmm` and
+`sandpit-init` next to its own binary. The files of the libkrun backend are
+in the `lib/sandpit` folder of the tarball. For the folders where the
+daemon looks for them, see
+[The files of the libkrun backend](#the-files-of-the-libkrun-backend). The
+tarball does not contain `runsc`.
 
 1. Download `sandpit_0.1.0_linux_amd64.tar.gz` (or `_arm64`) and verify it.
    See [Verify a release](#verify-a-release).
@@ -86,8 +224,32 @@ not contain `runsc`.
    $ install -m 0755 sandpit_0.1.0_linux_amd64/sandpit* ~/.local/bin/
    ```
 
+   Then add the Git remote helper of clone mode in the same folder:
+
+   ```console
+   $ ln -sf sandpit ~/.local/bin/git-remote-sandpit
+   ```
+
 4. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
-5. Install the systemd user unit. Change the path of `ExecStart` to the path
+5. Optional: for the libkrun backend, install the two libraries in
+   `/usr/lib/sandpit`:
+
+   ```console
+   $ sudo install -D -m 0644 sandpit_0.1.0_linux_amd64/lib/sandpit/libkrun.so.1 \
+       /usr/lib/sandpit/libkrun.so.1
+   $ sudo install -D -m 0644 sandpit_0.1.0_linux_amd64/lib/sandpit/libkrunfw.so.5 \
+       /usr/lib/sandpit/libkrunfw.so.5
+   ```
+
+6. Optional: for the libkrun backend, install `mke2fs`. On Arm64, use
+   `arm64` in place of `amd64`:
+
+   ```console
+   $ sudo install -D -m 0755 sandpit_0.1.0_linux_amd64/lib/sandpit/guest/amd64/mke2fs \
+       /usr/lib/sandpit/guest/amd64/mke2fs
+   ```
+
+7. Install the systemd user unit. Change the path of `ExecStart` to the path
    of `sandpitd`:
 
    ```console
@@ -97,11 +259,19 @@ not contain `runsc`.
        > ~/.config/systemd/user/sandpitd.service
    ```
 
-6. Start the daemon. See [Start the daemon](#start-the-daemon).
+8. Start the daemon. See [Start the daemon](#start-the-daemon).
+
+Use `install` and not `cp` for the files of a new version. `install`
+replaces each file with a new file. `cp` writes into the old file. A
+running sandbox uses `sandpit-init` and the libkrun files, so it can stop
+when `cp` changes them.
 
 ## Install from source
 
-1. Install Go (the version in `go.mod`), GNU make and Git.
+1. Install Go (the version in `go.mod`), GNU make, Git and a C compiler
+   with the glibc headers. `sandpit-vmm` uses cgo. On Debian and Ubuntu,
+   install `build-essential`. On Fedora and RHEL, install `gcc` and
+   `glibc-devel`.
 2. Get the source code:
 
    ```console
@@ -121,12 +291,32 @@ not contain `runsc`.
    $ sudo make install
    ```
 
-   This command installs `sandpit` and `sandpitd` in `/usr/local/bin`,
-   `sandpit-vmm` and `sandpit-init` in `/usr/lib/sandpit`, and the user unit
-   in `/usr/local/lib/systemd/user`.
+   This command installs `sandpit`, `sandpitd` and the link
+   `git-remote-sandpit` in `/usr/local/bin`, `sandpit-vmm` and
+   `sandpit-init` in `/usr/lib/sandpit`, and the user unit in
+   `/usr/local/lib/systemd/user`.
 
-5. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
-6. Start the daemon. See [Start the daemon](#start-the-daemon).
+5. Optional: for the libkrun backend, build the guest artefacts. See
+   [packaging/guest/README.md](../packaging/guest/README.md). Then install
+   them with the binaries. `GUEST_DIR` is the output folder of the build
+   scripts. It has one subfolder for each architecture, for example
+   `out/amd64`:
+
+   ```console
+   $ sudo make install GUEST_DIR=out
+   ```
+
+   This command also installs `libkrun.so.1` and `libkrunfw.so.5` in
+   `LIBDIR` (default `/usr/lib/sandpit`), and `mke2fs` in
+   `LIBDIR/guest/<arch>`. For the folders where the daemon looks for these
+   files, see
+   [The files of the libkrun backend](#the-files-of-the-libkrun-backend).
+
+6. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
+7. Start the daemon. See [Start the daemon](#start-the-daemon).
+
+`make install` replaces each file in `LIBDIR` by rename. A running sandbox
+keeps the old file.
 
 To install in your home folder with no `sudo`, put all binaries in one
 folder:
@@ -135,6 +325,24 @@ folder:
 $ make install PREFIX=$HOME/.local LIBDIR=$HOME/.local/bin \
     SYSTEMD_USER_DIR=$HOME/.config/systemd/user
 ```
+
+### Change the default base template
+
+The official agent templates build on the base template
+`ghcr.io/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
+A packager or a mirror can change this default at build time. Add this
+flag to the `-ldflags` of the Go build of `sandpit` and of `sandpitd`, with
+the same value for both:
+
+```text
+-X github.com/itbm/sandpit/templates.defaultBaseImage=registry.example.com/mirror/sandpit-base:1
+```
+
+- The value must be a registry reference. The image must have Docker
+  Engine with Buildx, as the base template has.
+- A binary with a value that is not valid stops at start with an error.
+- The setting `templates.base_image` changes the base template at run time
+  (see [Configuration](configuration.md)).
 
 ## Install gVisor runsc
 
@@ -204,8 +412,11 @@ this.
 
 Ubuntu 23.10 and later restrict unprivileged user namespaces with the
 sysctl `kernel.apparmor_restrict_unprivileged_userns`. The gVisor backend
-needs user namespaces. An AppArmor profile permits them for `sandpitd`,
-`sandpit-vmm` and `runsc`. The profile does not confine these programs.
+needs user namespaces. The libkrun backend of a daemon that does not run as
+root also needs them: the daemon starts the helper of each microVM in new
+user and network namespaces. An AppArmor profile permits them for
+`sandpitd`, `sandpit-vmm` and `runsc`. The profile does not confine these
+programs.
 
 The `.deb` package installs and loads the profile when the host has
 AppArmor 4.0 or later. For a tarball or a source install, install the
@@ -229,6 +440,63 @@ profile yourself:
 
 Do not turn off the restriction for the full host. The profile is the safer
 solution.
+
+## Prepare the host for the libkrun backend
+
+The libkrun backend runs each sandbox in a microVM with its own Linux
+kernel. The backend `auto` selects it when it works on the host. The
+backend needs `/dev/kvm`, the files of the libkrun backend, and on Ubuntu
+the AppArmor profile (see [AppArmor on Ubuntu](#apparmor-on-ubuntu)).
+
+1. Make sure that the host has `/dev/kvm`:
+
+   ```console
+   $ ls -l /dev/kvm
+   ```
+
+   If the file does not exist, turn on hardware virtualisation in the
+   firmware of the host. In a virtual machine, turn on nested
+   virtualisation. Then load the module `kvm_intel` or `kvm_amd`.
+
+2. Add your user to the `kvm` group:
+
+   ```console
+   $ sudo usermod -aG kvm "$(id -un)"
+   ```
+
+3. Log out and log in again. With lingering on (see
+   [Start the daemon](#start-the-daemon)), restart the host. The systemd
+   user manager keeps the old groups until it stops.
+4. Run `sandpit doctor`. The line `backend libkrun` must show `available`.
+   The line `libkrun` shows the library and the guest kernel that the
+   daemon uses.
+
+### The files of the libkrun backend
+
+| File | Use |
+| --- | --- |
+| `sandpit-vmm` | The helper of each microVM. It loads libkrun. |
+| `sandpit-init` | The guest agent. It is PID 1 in each microVM. |
+| `libkrun.so.1` | libkrun, the virtual machine monitor. |
+| `libkrunfw.so.5` | The guest kernel, in a library for libkrun. |
+| `guest/<arch>/mke2fs` | A static `mke2fs`. Each microVM uses it to make the file system of its disk at its first start. |
+
+The daemon finds `sandpit-vmm` and `sandpit-init` next to its own binary,
+then in `PATH`, then in the folder of the libraries.
+
+The daemon looks for `libkrun.so.1` in these folders, and uses the first
+folder that has it:
+
+1. The folder of `sandpitd`.
+2. `lib/sandpit` in the folder of `sandpitd`, as in the tarball.
+3. `../lib/sandpit` from the folder of `sandpitd`, for example
+   `~/.local/lib/sandpit` for `~/.local/bin/sandpitd`.
+4. `/usr/lib/sandpit`, as in the packages.
+
+The daemon uses `libkrunfw.so.5` and `guest/<arch>/mke2fs` of the same
+folder. For a development build, the settings `microvm.libkrun_path` and
+`microvm.kernel_path` give other libraries. See
+[Configuration](configuration.md#keys).
 
 ## Start the daemon
 
@@ -298,11 +566,37 @@ The command checks these items:
   capabilities of `newuidmap` and `newgidmap`,
 - the AppArmor restriction of user namespaces, and the Sandpit AppArmor
   profile,
-- access to `/dev/kvm`, for the microVM backends of phase 2,
+- access to `/dev/kvm`, for the libkrun backend. When the libkrun backend
+  works, the line `libkrun` shows the library and the guest kernel that the
+  daemon uses,
+- `git` and the Git remote helper `git-remote-sandpit`, for clone mode.
+  A missing item gives a warning, not a failure,
 - the daemon, its backends and their resource limits,
-- the secret store (the keychain, or the file fallback).
+- the secret store (the keychain, or the file fallback),
+- the SSH agent of the host: the socket that the daemon forwards to
+  sandboxes, where the daemon found it, and the public keys of the agent.
+  See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
 
 For each problem, it shows a hint.
+
+## The first run of an agent
+
+The base template `ghcr.io/sandpit/base:1` is published and signed. The
+agent templates are not published. The first `sandpit run AGENT` builds
+the template of the agent on your computer, from the base template. This
+happens once for each Sandpit version.
+
+- The first build downloads the base template: 1.47 GB for `linux/amd64`,
+  and 5.72 GB on the disk when it is unpacked.
+- A build takes some minutes. The builder sandbox needs about 9 GB of free
+  disk until the build ends.
+- The network policy must allow the hosts of the build: Docker Hub, and
+  `registry.npmjs.org` or `prod.download.cli.kiro.dev`. The `balanced`
+  preset does not allow `prod.download.cli.kiro.dev`. See
+  [Network hosts of the build](templates.md#network-hosts-of-the-build).
+
+To change an agent template, see
+[Customise an agent template](templates.md#customise-an-agent-template).
 
 ## Verify a release
 
@@ -329,10 +623,16 @@ the signature. You need [cosign](https://docs.sigstore.dev/cosign/system_config/
 Each release also has an SBOM (`.sbom.json`, SPDX format) for each archive
 and package.
 
+Each release also has `sandpit-guest-src_<version>.tar`. It has the
+complete source code of the Linux kernel, libkrunfw and e2fsprogs, the
+kernel configuration of each architecture and the build scripts. The
+files of the guest are under the GNU GPL and LGPL. See the `NOTICE` file
+and the `README` file in the archive.
+
 ## Update Sandpit
 
-Phase 1 has no package repository, so `apt upgrade` and `dnf upgrade` do
-not find new versions. Watch the
+Sandpit has no package repository yet, so `apt upgrade` and `dnf upgrade`
+do not find new versions. Watch the
 [releases page](https://github.com/itbm/sandpit/releases). Only the latest
 release gets security fixes.
 
@@ -344,8 +644,18 @@ release gets security fixes.
    $ systemctl --user restart sandpitd
    ```
 
-The sandboxes keep running during the update. A sandbox that you start
-after the update uses the new helper and guest agent.
+The sandboxes keep running during the update. The package manager
+replaces each file by rename, so a running sandbox keeps the old files. A
+sandbox that you start after the update uses the new helper, guest agent
+and libkrun files.
+
+For a tarball install, install the new files with `install`, as in
+[Install from the tarball](#install-from-the-tarball). Do not use `cp`.
+
+A new Sandpit version can change the official agent templates. The first
+`sandpit run` or `sandpit create` of each agent after the update then builds
+the new template once. Existing sandboxes keep their template. See
+[Names of the official templates](templates.md#names-of-the-official-templates).
 
 ## Remove Sandpit
 
@@ -382,6 +692,10 @@ after the update uses the new helper and guest agent.
    $ sudo apt remove sandpit
    ```
 
+   On Fedora or RHEL, use `sudo dnf remove sandpit`. For a tarball
+   install or a source install, see
+   [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
+
 6. Optional: remove your settings, your policy and the logs:
 
    ```console
@@ -392,3 +706,48 @@ Use `sandpit rm` and `sandpit template rm` before you remove the folders.
 Files that the guest makes as root belong to your subordinate IDs on the
 host, so your user cannot remove them with `rm`. If `rm` shows
 "Permission denied", use `sudo rm -rf` for that folder.
+
+### Remove the files of a tarball or a source install
+
+There is no package to remove. Remove the files yourself.
+
+For a source install, run this command in the source folder. Give the
+same `PREFIX`, `LIBDIR` and `SYSTEMD_USER_DIR` as for `make install`:
+
+```console
+$ sudo make uninstall
+```
+
+`make uninstall` does not remove `runsc` and `gvisor-bin`. Remove them as
+in step 3 below. Also do step 4 if you installed the AppArmor profile.
+
+For a tarball install, remove the files that you copied:
+
+1. Remove the binaries and the Git remote helper:
+
+   ```console
+   $ rm -f ~/.local/bin/sandpit ~/.local/bin/sandpitd ~/.local/bin/sandpit-vmm \
+       ~/.local/bin/sandpit-init ~/.local/bin/git-remote-sandpit
+   ```
+
+2. Remove the systemd user unit:
+
+   ```console
+   $ rm -f ~/.config/systemd/user/sandpitd.service
+   $ systemctl --user daemon-reload
+   ```
+
+3. Remove the files in `/usr/lib/sandpit`: `runsc`, `gvisor-bin` and the
+   files of the libkrun backend. Do this step only when no package of
+   Sandpit is installed, because the package owns this folder:
+
+   ```console
+   $ sudo rm -rf /usr/lib/sandpit
+   ```
+
+4. If you installed the AppArmor profile yourself, remove it:
+
+   ```console
+   $ sudo apparmor_parser -R /etc/apparmor.d/sandpit
+   $ sudo rm -f /etc/apparmor.d/sandpit
+   ```

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -13,7 +14,10 @@ import (
 )
 
 // builtin are the built-in services, sorted by name. The table follows the
-// specification, "Built-in services in phase 1".
+// specification, "Built-in services in phase 1". Phase 2 adds aws, and the
+// services of the agents Copilot CLI (copilot) and Kiro CLI (kiro). Set
+// available to true only when this version of Sandpit supports the
+// service. A guest variable must not be in two services.
 var builtin = []Service{
 	{
 		Name:              "anthropic",
@@ -23,17 +27,46 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"x-api-key", "authorization"},
 		PlaceholderFormat: "sk-ant-sandpit-%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
+		// Amazon Bedrock. The proxy signs each request again with SigV4,
+		// so the guest needs no real key. The guest gets no
+		// AWS_SESSION_TOKEN: the proxy writes the session token itself.
+		// The control plane (bedrock.<region>.amazonaws.com) is not bound,
+		// because the signer signs only for the runtime hosts.
 		Name:    "aws",
 		EnvVars: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"},
-		Hosts:   []string{"bedrock-runtime.*.amazonaws.com", "bedrock.*.amazonaws.com"},
+		Hosts:   []string{"bedrock-runtime.*.amazonaws.com", "bedrock-runtime-fips.*.amazonaws.com"},
 		Inject:  []InjectRule{{Kind: InjectSigV4}},
 		OwnedHeaders: []string{
 			"authorization", "x-amz-date", "x-amz-security-token", "x-amz-content-sha256",
 		},
 		PlaceholderFormat: "AKIASANDPIT%s",
+		VarFormats: map[string]string{
+			"AWS_ACCESS_KEY_ID":     "AKIASANDPIT%s",
+			"AWS_SECRET_ACCESS_KEY": "sandpit-aws-%s",
+		},
+		ValueFormat: ValueAWS,
+		Phase:       2,
+		available:   true,
+	},
+	{
+		// GitHub Copilot CLI. Copilot CLI reads COPILOT_GITHUB_TOKEN before
+		// GH_TOKEN and GITHUB_TOKEN. It refuses a classic token (prefix
+		// ghp_), so the placeholder has the prefix of a fine-grained token.
+		// The service shares api.github.com with the github service. For a
+		// request to that host, Prepare selects one owner (see
+		// selectOwner). The service never uses the secret of the github
+		// service.
+		Name:              "copilot",
+		EnvVars:           []string{"COPILOT_GITHUB_TOKEN"},
+		Hosts:             []string{"api.github.com", "**.githubcopilot.com", "copilot-proxy.githubusercontent.com"},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "github_pat_sandpit%s",
 		Phase:             2,
+		available:         true,
 	},
 	{
 		Name:    "github",
@@ -47,6 +80,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "ghp_sandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "google",
@@ -56,6 +90,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"x-goog-api-key"},
 		PlaceholderFormat: "AIzaSandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "groq",
@@ -65,6 +100,26 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "gsk_sandpit%s",
 		Phase:             1,
+		available:         true,
+	},
+	{
+		// Kiro CLI with an API key (KIRO_API_KEY, keys that start with
+		// ksk_). The CLI sends the key as a bearer token, with the header
+		// "TokenType: API_KEY", which the proxy does not change. The hosts
+		// are the endpoints of the CLI in the regions us-east-1 and
+		// eu-central-1. The sign-in and telemetry hosts are not bound.
+		Name:    "kiro",
+		EnvVars: []string{"KIRO_API_KEY"},
+		Hosts: []string{
+			"q.us-east-1.amazonaws.com", "q.eu-central-1.amazonaws.com",
+			"runtime.us-east-1.kiro.dev", "runtime.eu-central-1.kiro.dev",
+			"management.us-east-1.kiro.dev", "management.eu-central-1.kiro.dev",
+		},
+		Inject:            []InjectRule{{Kind: InjectBearer}},
+		OwnedHeaders:      []string{"authorization"},
+		PlaceholderFormat: "ksk_sandpit%s",
+		Phase:             2,
+		available:         true,
 	},
 	{
 		Name:              "mistral",
@@ -74,6 +129,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-sandpit-%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "openai",
@@ -83,6 +139,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-sandpit-%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "openrouter",
@@ -92,6 +149,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-or-v1-sandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 	{
 		Name:              "xai",
@@ -101,6 +159,7 @@ var builtin = []Service{
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "xai-sandpit%s",
 		Phase:             1,
+		available:         true,
 	},
 }
 
@@ -174,6 +233,7 @@ func cloneService(s Service) Service {
 	for i := range s.Inject {
 		s.Inject[i].Hosts = slices.Clone(s.Inject[i].Hosts)
 	}
+	s.VarFormats = maps.Clone(s.VarFormats)
 	return s
 }
 
@@ -251,12 +311,82 @@ func newSandbox(name string, svcs []string) (*Sandbox, error) {
 		if !ok {
 			return nil, fmt.Errorf("unknown credential service %q", n)
 		}
-		if cs.svc.Phase > 1 {
+		if !cs.svc.Available() {
 			return nil, fmt.Errorf("credential service %s comes in phase %d of the Sandpit roadmap", n, cs.svc.Phase)
 		}
-		sb.Bindings = append(sb.Bindings, Binding{Service: n, Placeholder: newPlaceholder(cs.svc.PlaceholderFormat)})
+		sb.Bindings = append(sb.Bindings, newBinding(cs.svc))
 	}
 	return sb, nil
+}
+
+// newBinding makes a binding of svc with new placeholders: one for each
+// variable with a format in VarFormats, and the placeholder of the
+// binding. The placeholder of the binding is the placeholder of the first
+// variable when that variable has its own format.
+func newBinding(svc Service) Binding {
+	b := Binding{Service: svc.Name}
+	for _, v := range svc.EnvVars {
+		f, ok := svc.VarFormats[v]
+		if !ok {
+			continue
+		}
+		if b.Vars == nil {
+			b.Vars = make(map[string]string, len(svc.VarFormats))
+		}
+		b.Vars[v] = newPlaceholder(f)
+	}
+	if len(svc.EnvVars) > 0 && b.Vars[svc.EnvVars[0]] != "" {
+		b.Placeholder = b.Vars[svc.EnvVars[0]]
+	} else {
+		b.Placeholder = newPlaceholder(svc.PlaceholderFormat)
+	}
+	return b
+}
+
+func (s *Sandbox) ensureServices(svcs []string) bool {
+	if s == nil {
+		return false
+	}
+	have := make(map[string]bool, len(s.Bindings))
+	for _, b := range s.Bindings {
+		if !b.Custom {
+			have[b.Service] = true
+		}
+	}
+	added := false
+	for _, n := range svcs {
+		cs, ok := compiled[n]
+		if !ok || !cs.svc.Available() || have[n] {
+			continue
+		}
+		have[n] = true
+		s.Bindings = append(s.Bindings, newBinding(cs.svc))
+		added = true
+	}
+	return added
+}
+
+// placeholders returns the placeholders of the binding: Placeholder and
+// the values of Vars, with no duplicates and no empty text.
+func (b Binding) placeholders() []string {
+	var out []string
+	if b.Placeholder != "" {
+		out = append(out, b.Placeholder)
+	}
+	for _, k := range slices.Sorted(maps.Keys(b.Vars)) {
+		if p := b.Vars[k]; p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// varPlaceholder returns the placeholder of the guest variable name.
+func (b Binding) varPlaceholder(name string) string {
+	if p := b.Vars[name]; p != "" {
+		return p
+	}
+	return b.Placeholder
 }
 
 // lookupSecret reads the secret of a service: the sandbox scope first, then
@@ -288,15 +418,19 @@ func lookupSecret(store secrets.Store, sandbox, service string) ([]byte, error) 
 	return nil, secrets.ErrNotFound
 }
 
-// activeBindings returns the phase 1 bindings whose secret exists.
+// activeBindings returns the bindings of available services whose secret
+// exists. It never returns a custom secret binding.
 func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 	if s == nil {
 		return nil
 	}
 	var out []Binding
 	for _, b := range s.Bindings {
+		if b.Custom {
+			continue
+		}
 		cs, ok := compiled[b.Service]
-		if !ok || cs.svc.Phase > 1 || b.Placeholder == "" {
+		if !ok || !cs.svc.Available() || b.Placeholder == "" {
 			continue
 		}
 		if _, err := lookupSecret(store, s.Name, b.Service); err != nil {
@@ -311,7 +445,7 @@ func (s *Sandbox) env(store secrets.Store) map[string]string {
 	out := make(map[string]string)
 	for _, b := range s.activeBindings(store) {
 		for _, v := range compiled[b.Service].svc.EnvVars {
-			out[v] = b.Placeholder
+			out[v] = b.varPlaceholder(v)
 		}
 	}
 	return out

@@ -167,7 +167,8 @@ func TestParseSource(t *testing.T) {
 		{"docker.io/ubuntu", "docker.io/library/ubuntu:latest"},
 		{"index.docker.io/library/ubuntu:latest", "docker.io/library/ubuntu:latest"},
 		{"docker.io/library/ubuntu:latest", "docker.io/library/ubuntu:latest"},
-		{"ghcr.io/sandpit/claude-code:1", "ghcr.io/sandpit/claude-code:1"},
+		{"ghcr.io/sandpit/base:1", "ghcr.io/sandpit/base:1"},
+		{"sandpit.invalid/claude-code:0123456789ab", "sandpit.invalid/claude-code:0123456789ab"},
 		{"localhost:5000/x", "localhost:5000/x:latest"},
 		{"ubuntu@" + dig, "docker.io/library/ubuntu@" + dig},
 		{"ubuntu:22.04@" + dig, "docker.io/library/ubuntu@" + dig},
@@ -845,6 +846,78 @@ func TestCrashLeftovers(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "index.json"), []byte("{"), 0o600)
 	if _, err := Open(dir, u); err == nil {
 		t.Error("corrupt index: no error")
+	}
+}
+
+// A removal moves the root file system to the trash before index.json
+// loses the record. A crash between the two steps leaves both. The next
+// open drops the record and removes the trash.
+func TestCrashInRemove(t *testing.T) {
+	s, u, dir := openStore(t)
+	src := filepath.Join(t.TempDir(), "layout")
+	img := testImage(t, runtime.GOARCH, nil, map[string]string{"a": "1"})
+	writeLayout(t, src, map[string]v1.Image{"a": img})
+	tmpl, err := s.Pull(context.Background(), "oci-layout:"+src+":a", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trash := tmpl.RootfsDir + trashSuffix + "0123"
+	if err := os.Rename(tmpl.RootfsDir, trash); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(dir, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s2.Get(tmpl.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the record of the removed template stays: %+v, %v", got, err)
+	}
+	if _, err := os.Stat(trash); !os.IsNotExist(err) {
+		t.Errorf("the trash stays: %v", err)
+	}
+	if b := readFile(t, filepath.Join(dir, "index.json")); strings.Contains(b, tmpl.Digest) {
+		t.Errorf("index.json keeps the record:\n%s", b)
+	}
+}
+
+// Remove never reports a template as gone while its root file system is
+// still at its path.
+func TestRemoveMovesRootfsFirst(t *testing.T) {
+	s, _, _ := openStore(t)
+	src := filepath.Join(t.TempDir(), "layout")
+	img := testImage(t, runtime.GOARCH, nil, map[string]string{"a": "1"})
+	writeLayout(t, src, map[string]v1.Image{"a": img})
+	for i := range 20 {
+		tmpl, err := s.Pull(context.Background(), "oci-layout:"+src+":a", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- s.Remove(tmpl.ID, nil) }()
+		removed := false
+		var rerr error
+		for {
+			if _, err := s.Get(tmpl.ID); errors.Is(err, ErrNotFound) {
+				if _, err := os.Stat(tmpl.RootfsDir); !os.IsNotExist(err) {
+					t.Fatalf("run %d: Get reports no template, but its root file system stays: %v", i, err)
+				}
+				break
+			}
+			if removed {
+				t.Fatalf("run %d: Remove returned %v, but the template stays", i, rerr)
+			}
+			select {
+			case rerr = <-done:
+				removed = true
+			default:
+			}
+		}
+		if !removed {
+			rerr = <-done
+		}
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
 	}
 }
 

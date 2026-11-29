@@ -2,8 +2,8 @@
 
 This page explains how Sandpit controls the network traffic of a sandbox:
 the presets, the rule syntax, the scopes, the order of the rules, DNS
-filtering, host services, connection limits, approvals, decision hooks and
-the policy log.
+filtering, host services, published ports, connection limits, approvals,
+decision hooks and the policy log.
 
 ## How a connection goes out
 
@@ -97,7 +97,9 @@ The `balanced` preset is a versioned file in the Sandpit repository
 mostly on port 443:
 
 - Model provider APIs, for example `api.anthropic.com`, `api.openai.com`
-  and `generativelanguage.googleapis.com`.
+  and `generativelanguage.googleapis.com`. The rule `balanced:aws-bedrock`
+  allows the Amazon Bedrock runtime API (`bedrock-runtime.<region>.amazonaws.com`)
+  in the most used regions.
 - Package registries, for example npm, PyPI, the Go module proxy, crates.io,
   RubyGems and Maven Central.
 - Code hosts: GitHub, GitLab, Bitbucket and Codeberg.
@@ -105,9 +107,30 @@ mostly on port 443:
   and Quay.
 - OS package mirrors for Debian, Ubuntu and Alpine, on ports 80 and 443.
 
-The preset does not open SSH. It also does not open hosts that accept
-uploads of any data, such as paste sites and generic object storage. Each
+The preset does not open SSH. For Git over SSH, add a rule for port 22,
+for example `github.com:22`, and turn on SSH agent forwarding for the
+sandbox. See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+The preset also does not open hosts that accept uploads of any data, such
+as paste sites and generic object storage. Each
 preset rule has the ID `balanced:<name>`, for example `balanced:github`.
+
+The preset has a version. A new version of Sandpit can change the preset
+rules. The daemon uses the preset of its own version.
+
+| Version | Change |
+| --- | --- |
+| `1` | The rules of phase 1. |
+| `2` | Adds the rule `balanced:aws-bedrock` for the Amazon Bedrock runtime API. |
+
+A host pattern cannot have `*` in the middle of a name, so the
+`balanced:aws-bedrock` rule names the host of each region. It does not have
+the Bedrock control plane (`bedrock.<region>.amazonaws.com`), the FIPS
+hosts or other AWS services. To use Bedrock in another region, add a rule
+for its runtime host:
+
+```console
+$ sandpit policy allow network bedrock-runtime.ap-southeast-3.amazonaws.com:443
+```
 
 To see the preset rules and the preset version, list the rules with the
 preset included. See [Rules in the API](api.md#policy).
@@ -338,12 +361,44 @@ host. A rule must allow each port.
 3. In the sandbox, use `http://host.sandpit.internal:8080`.
 
 Only a rule that names `host.sandpit.internal` opens a host service. The
-pattern `**` does not open it.
+pattern `**` does not open it. No rule opens a port that a sandbox
+publishes on the host. See
+[Published ports of other sandboxes](#published-ports-of-other-sandboxes).
 
 ## Other sandboxes
 
 Each sandbox has its own gateway. There is no network route from one
 sandbox to another sandbox.
+
+### Published ports of other sandboxes
+
+A [published port](ports.md) leads into a sandbox. So the gateway refuses
+a connection to the host address of a published port, with the rule ID
+`builtin:published-port`. No allow rule can open it. The check applies to
+these destinations:
+
+- `host.sandpit.internal:PORT`, when a sandbox publishes `PORT` on
+  `127.0.0.1`, `0.0.0.0` or `::`.
+- An IP address or a CIDR range that a rule allows, when the address is
+  the host address of a published port.
+- A host name. The gateway refuses each address of the name that is the
+  host address of a published port. It connects to another address of the
+  name, if the name has one.
+- Names and addresses that go to the upstream proxy
+  (`network.upstream_proxy`).
+
+The check uses the published ports of all sandboxes, also of stopped
+sandboxes and of ports in the state `failed`. The host address stays
+reserved, so a sandbox cannot reach a host program on that address either.
+
+The gateway writes a record to the [policy log](#policy-log), and the
+proxy gives the page of a blocked request. Neither names the sandbox that
+publishes the port. `sandpit policy check` does not do this check. It
+shows the decision of the rules only.
+
+To reach a server of the sandbox from the sandbox itself, connect to the
+guest port on `127.0.0.1`. A connection from one sandbox to a server in
+another sandbox is not possible.
 
 ## Connection limits
 
@@ -422,6 +477,25 @@ The API refuses a deny with the scope `sandbox` or `always`.
   wildcard.
 - The rules that an approval adds have the source `approval` in the policy
   file.
+
+### Approvals of SSH signatures
+
+By default, a sandbox with SSH agent forwarding asks for an approval
+before each signature, also when `approvals.enabled` is `false`. A sandbox
+that you make with `--ssh-confirm=false` does not ask. `sandpit approvals`
+shows these requests with the kind `ssh-sign`. The other requests have the
+kind `network`.
+
+- For a signature, the scope `sandbox` allows the key until the sandbox
+  stops, and adds no rule. The scope `always` is not valid.
+- The `approvals.timeout` setting also applies to signatures. With no
+  answer, the signature is denied.
+- Signatures and connections count in the same limit of 5 approvals that
+  wait for each sandbox.
+- A signature approval adds no record to the policy log. The event stream
+  sends an `ssh.signature` event.
+
+See [Approve signatures](credentials.md#approve-signatures).
 
 ## Decision hooks
 
@@ -519,6 +593,7 @@ Built-in rule IDs:
 | `builtin:private-address` | The address is in a blocked range. |
 | `builtin:gateway` | The destination is an address of the sandbox network. No rule can allow it. |
 | `builtin:host-services` | A host service connection with no rule. |
+| `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can allow it. |
 | `builtin:http-not-allowed` | No `allow: http` rule matches the request. |
 | `builtin:credential-misuse` | The request sent a credential or its placeholder to a host outside its binding. |
 | `builtin:interception-required` | The host needs TLS decryption or HTTP checks that the gateway cannot do on this connection. |
@@ -551,11 +626,16 @@ $ sandpit policy check https://api.github.com/user --sandbox claude-my-app
 The result also tells you if the gateway decrypts TLS for the host. To
 check an HTTP rule, give the method, for example `--method POST`.
 
+The check uses the rules only. It does not know the published ports. So
+it can show `allow` for the host address of a published port, but the
+gateway refuses the connection. See
+[Published ports of other sandboxes](#published-ports-of-other-sandboxes).
+
 ## Common tasks
 
 | Task | Command or rule |
 | --- | --- |
-| Git over SSH to GitHub | `sandpit policy allow network github.com:22` |
+| Git over SSH to GitHub | `sandpit policy allow network github.com:22`, and `--ssh-agent --ssh-key KEY` when you make the sandbox (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
 | A private registry on your network | `sandpit policy allow network 10.0.0.5:5000` |
 | Block a telemetry host | `sandpit policy deny network telemetry.example.com` |
 | A database on the host | `sandpit policy allow network host.sandpit.internal:5432 --sandbox NAME` |

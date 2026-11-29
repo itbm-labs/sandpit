@@ -46,6 +46,7 @@ func TestDangerousKeys(t *testing.T) {
 		{"uploadpack", "[uploadpack]\n\tpackObjectsHook = x\n", []string{"uploadpack.packobjectshook"}},
 		{"alias", "[alias]\n\tst = status\n\tx = !rm -rf /\n\ty = \"  !sh\"\n", []string{"alias.x", "alias.y"}},
 		{"remote", "[remote \"o\"]\n\tuploadpack = x\n\treceivepack = y\n\tpushurl = z\n", []string{"remote.o.receivepack", "remote.o.uploadpack"}},
+		{"remote vcs", "[remote \"o\"]\n\tVCS = evil\n\turl = sandpit::o\n\ttagOpt = --no-tags\n[remote]\n\tvcs = x\n", []string{"remote.o.vcs"}},
 		{"protocol", "[protocol \"ext\"]\n\tallow = always\n[protocol]\n\tallow = never\n", []string{"protocol.ext.allow"}},
 		{"protocol all", "[protocol]\n\tallow = User\n", []string{"protocol.allow"}},
 		{"protocol safe", "[protocol \"file\"]\n\tallow = always\n[protocol \"ext\"]\n\tallow = never\n", nil},

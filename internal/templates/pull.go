@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -72,14 +73,19 @@ func (c *call) emit(line string) {
 	}
 }
 
-func (s *store) pull(ctx context.Context, ref string, progress func(string)) (*Template, error) {
+func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress func(string)) (*Template, error) {
+	if opts.NoRootfs && opts.Disk == nil {
+		return nil, errors.New("templates: a pull with no root file system needs a disk builder")
+	}
 	src, err := parseSource(ref)
 	if err != nil {
 		return nil, err
 	}
+	// Pulls that make other artefacts do not share a call.
+	key := src.norm + opts.key()
 
 	s.mu.Lock()
-	c := s.inflight[src.norm]
+	c := s.inflight[key]
 	id, joined := 0, false
 	if c != nil {
 		id, joined = c.join(progress)
@@ -88,8 +94,8 @@ func (s *store) pull(ctx context.Context, ref string, progress func(string)) (*T
 		pctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		c = &call{done: make(chan struct{}), cancel: cancel, waiters: map[int]func(string){}}
 		id, _ = c.join(progress)
-		s.inflight[src.norm] = c
-		go s.run(pctx, src, c)
+		s.inflight[key] = c
+		go s.run(pctx, src, key, opts, c)
 	}
 	s.mu.Unlock()
 
@@ -116,11 +122,11 @@ func (s *store) pull(ctx context.Context, ref string, progress func(string)) (*T
 	}
 }
 
-func (s *store) run(ctx context.Context, src source, c *call) {
-	t, err := s.doPull(ctx, src, c.emit)
+func (s *store) run(ctx context.Context, src source, key string, opts PullOptions, c *call) {
+	t, err := s.doPull(ctx, src, opts, c.emit)
 	s.mu.Lock()
-	if s.inflight[src.norm] == c {
-		delete(s.inflight, src.norm)
+	if s.inflight[key] == c {
+		delete(s.inflight, key)
 	}
 	s.mu.Unlock()
 	c.tmpl, c.err = t, err
@@ -128,7 +134,7 @@ func (s *store) run(ctx context.Context, src source, c *call) {
 	c.cancel()
 }
 
-func (s *store) doPull(ctx context.Context, src source, emit func(string)) (*Template, error) {
+func (s *store) doPull(ctx context.Context, src source, opts PullOptions, emit func(string)) (*Template, error) {
 	emit("pulling " + src.norm)
 	img, err := src.image(ctx)
 	if err != nil {
@@ -153,12 +159,15 @@ func (s *store) doPull(ctx context.Context, src source, emit func(string)) (*Tem
 	if err != nil {
 		return nil, err
 	}
-	t, dangling, err := s.pullDigest(ctx, src, img, h, emit)
+	t, dangling, err := s.pullDigest(ctx, src, img, h, opts, emit)
 	unlock()
+	// A pull can move a reference and then fail, for example when the
+	// disk build of PullWith fails. Also then, drop the templates that
+	// lost their last reference.
+	s.dropDangling(dangling)
 	if err != nil {
 		return nil, fmt.Errorf("pull %s: %w", src.norm, err)
 	}
-	s.dropDangling(dangling)
 	emit(fmt.Sprintf("pulled %s (%s)", src.norm, t.ID))
 	return t, nil
 }
@@ -188,15 +197,15 @@ func (s *store) lockDigest(ctx context.Context, d string) (func(), error) {
 	}
 }
 
-// pullDigest writes the blobs and the root file system of img, unless the
-// store has them, and records ref.
-func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.Hash, emit func(string)) (*Template, []string, error) {
+// pullDigest writes the blobs and the artefacts of img that opts select,
+// unless the store has them, and records ref.
+func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.Hash, opts PullOptions, emit func(string)) (*Template, []string, error) {
 	s.blobMu.RLock()
 	defer s.blobMu.RUnlock()
 
 	digest := h.String()
 	s.mu.Lock()
-	if r := s.recs[digest]; r != nil && isDir(r.RootfsDir) {
+	if r := s.recs[digest]; r != nil && (opts.NoRootfs || isDir(r.RootfsDir)) {
 		var dangling []string
 		for _, n := range src.names() {
 			dangling = append(dangling, s.addRefLocked(r, n)...)
@@ -206,6 +215,9 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 		t := r.clone()
 		s.mu.Unlock()
 		emit(fmt.Sprintf("template %s is up to date", t.ID))
+		if err == nil && opts.Disk != nil {
+			t, err = s.ensureDisk(ctx, digest, opts.Disk, emit)
+		}
 		return t, dangling, err
 	}
 	s.mu.Unlock()
@@ -228,16 +240,8 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	if !mf.Config.MediaType.IsConfig() {
 		return nil, nil, fmt.Errorf("not a container image: config media type %q", mf.Config.MediaType)
 	}
-	if len(mf.Layers) > maxLayers {
-		return nil, nil, fmt.Errorf("the image has %d layers; the limit is %d", len(mf.Layers), maxLayers)
-	}
-	for _, l := range mf.Layers {
-		if !l.MediaType.IsLayer() || !l.MediaType.IsDistributable() {
-			return nil, nil, fmt.Errorf("unsupported layer media type %q", l.MediaType)
-		}
-		if !validHash(l.Digest) {
-			return nil, nil, fmt.Errorf("invalid layer digest %q", l.Digest.String())
-		}
+	if err := checkLayers(mf.Layers); err != nil {
+		return nil, nil, err
 	}
 	rawCfg, err := img.RawConfigFile()
 	if err != nil {
@@ -270,9 +274,25 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 		return nil, nil, fmt.Errorf("write manifest: %w", err)
 	}
 
-	rootfs := filepath.Join(s.rootfsPath, h.Hex)
-	if !isDir(rootfs) {
-		if err := s.unpack(ctx, mf.Layers, rootfs, emit); err != nil {
+	var rootfs string
+	var size int64
+	if !opts.NoRootfs {
+		rootfs = filepath.Join(s.rootfsPath, h.Hex)
+		if !isDir(rootfs) {
+			if err := s.unpack(ctx, mf.Layers, rootfs, emit); err != nil {
+				return nil, nil, err
+			}
+		}
+		size = diskUsage(rootfs)
+	}
+	// With NoRootfs, the store has no record of the digest here (else the
+	// pull is up to date). The base disk comes first, so that the record
+	// has an artefact when it appears.
+	var disk string
+	var diskBytes int64
+	if opts.NoRootfs {
+		disk, diskBytes, err = s.buildDisk(ctx, h, mf.Layers, opts.Disk, emit)
+		if err != nil {
 			return nil, nil, err
 		}
 	}
@@ -283,19 +303,21 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	}
 	r := &record{
 		Template: Template{
-			ID:        h.Hex[:12],
-			Digest:    digest,
-			SizeBytes: diskUsage(rootfs),
-			PulledAt:  time.Now().UTC(),
-			Config:    imageConfig(cfg),
-			RootfsDir: rootfs,
+			ID:            h.Hex[:12],
+			Digest:        digest,
+			SizeBytes:     size,
+			PulledAt:      time.Now().UTC(),
+			Config:        imageConfig(cfg),
+			RootfsDir:     rootfs,
+			BaseDisk:      disk,
+			BaseDiskBytes: diskBytes,
 		},
 		MediaType:    string(mediaType),
 		ManifestSize: int64(len(rawMf)),
 		Blobs:        blobs,
 	}
 	s.mu.Lock()
-	s.recs[digest] = r
+	r = s.putLocked(r)
 	var dangling []string
 	for _, n := range src.names() {
 		dangling = append(dangling, s.addRefLocked(r, n)...)
@@ -303,6 +325,11 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	err = s.saveLocked()
 	t := r.clone()
 	s.mu.Unlock()
+	// The record can name a disk file that is gone: ensureDisk then makes
+	// the disk again.
+	if err == nil && opts.Disk != nil && !isDiskFile(t.BaseDisk) {
+		t, err = s.ensureDisk(ctx, digest, opts.Disk, emit)
+	}
 	return t, dangling, err
 }
 

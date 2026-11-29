@@ -1,8 +1,13 @@
+//go:build linux
+
 package agent
 
 import (
 	"archive/tar"
+	"bufio"
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -14,6 +19,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm/sandpit/internal/guestproto"
 )
 
@@ -154,6 +160,7 @@ while :; do sleep 0.1; done
 	g := &testGuest{t: t, client: c}
 
 	// The agent session starts at boot.
+	g.waitAgentSession()
 	ag := g.attach(guestproto.AgentExecID)
 	ag.waitFor("agent-started")
 	ag.send(guestproto.FrameStdin, []byte("id; hostname; echo $SSL_CERT_FILE; cat ~/.gitconfig; exit 5\n"))
@@ -273,7 +280,7 @@ while :; do sleep 0.1; done
 	}
 	f := strings.Fields(fake)
 	if len(f) < 4 || strings.TrimPrefix(f[0], "pid=") != strings.TrimPrefix(f[1], "listen_pid=") || f[2] != "fds=1" ||
-		!strings.HasPrefix(f[3], "fd3=socket:[") || !strings.HasSuffix(strings.TrimSpace(fake), "args=-H fd:// --iptables=false --ip6tables=false --fake-arg") {
+		!strings.HasPrefix(f[3], "fd3=socket:[") || !strings.HasSuffix(strings.TrimSpace(fake), "args=-H fd:// --fake-arg") {
 		t.Fatalf("bad socket activation: %q", fake)
 	}
 
@@ -294,5 +301,212 @@ while :; do sleep 0.1; done
 	}
 	if b, _ := os.ReadFile(filepath.Join(rootfs, "etc/sudoers.d/sandpit-agent")); len(b) != 0 {
 		t.Fatal("busybox has no /etc/sudoers.d, but the rule was written")
+	}
+}
+
+// replayProbeEnv selects the guest side of TestGVisorReplayProbe.
+const replayProbeEnv = "SANDPIT_REPLAY_PROBE"
+
+// replayProbeRunsc finds the runsc binary for TestGVisorReplayProbe with the
+// rules of the gVisor backend. SANDPIT_GUEST_RUNSC gives the binary. Else
+// the candidates are runsc in PATH, then the fallbacks of runscpath.
+func replayProbeRunsc() (string, error) {
+	return runscpath.Find(runscpath.OS(), os.Getenv("SANDPIT_GUEST_RUNSC"), runscpath.Fallbacks)
+}
+
+// TestGVisorReplayProbe runs the file event replay in gVisor. It checks
+// the inotify events that the guest gets for each replay operation, and
+// that the host files keep their content and modification time. The test
+// runs its own binary in the guest, on a bind mount of a host folder, as
+// the gVisor backend does with the workspace. It also logs the guest
+// events of a host write. It needs root and runsc (see replayProbeRunsc):
+//
+//	go test -run TestGVisorReplayProbe -v ./internal/guest/agent/
+func TestGVisorReplayProbe(t *testing.T) {
+	if os.Getenv(replayProbeEnv) == "guest" {
+		guestReplayProbe(t)
+		return
+	}
+	runsc, err := replayProbeRunsc()
+	if err != nil {
+		t.Skipf("no runsc: %v", err)
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := os.MkdirTemp("", "sgr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	ws, ro := filepath.Join(dir, "ws"), filepath.Join(dir, "ro")
+	makeReplayTree(t, ws, ro)
+	// The host writes to the folder hostdir, so that its write changes no
+	// file of the replay cases.
+	if err := os.Mkdir(filepath.Join(ws, "hostdir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	before := replaySnapshot(t, []string{"hostdir"}, ws, ro)
+	// A host watch finds the events that the replay gives on the host.
+	hostWatch := newInotifyWatcher(t, map[string]string{"ws": ws, "sub": filepath.Join(ws, "sub")})
+
+	// The root file system has only the test binary and the libraries
+	// that it can need.
+	bundle := filepath.Join(dir, "bundle")
+	rootfs := filepath.Join(bundle, "rootfs")
+	for _, d := range []string{"proc", "ws", "ro"} {
+		if err := os.MkdirAll(filepath.Join(rootfs, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeTestFile(t, filepath.Join(rootfs, "probe"), "", 0o755)
+	bind := func(src, dst, mode string) map[string]any {
+		return map[string]any{"destination": dst, "type": "bind", "source": src, "options": []string{"rbind", mode}}
+	}
+	mounts := []any{
+		map[string]any{"destination": "/proc", "type": "proc", "source": "proc"},
+		bind(self, "/probe", "ro"),
+		bind(ws, "/ws", "rw"),
+		bind(ro, "/ro", "ro"),
+	}
+	for _, d := range []string{"/usr", "/lib", "/lib64", "/lib32", "/libx32"} {
+		fi, err := os.Lstat(d)
+		switch {
+		case err != nil:
+			continue
+		case fi.Mode()&os.ModeSymlink != 0:
+			target, err := os.Readlink(d)
+			if err == nil {
+				err = os.Symlink(target, filepath.Join(rootfs, d))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		case fi.IsDir():
+			if err := os.Mkdir(filepath.Join(rootfs, d), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			mounts = append(mounts, bind(d, d, "ro"))
+		}
+	}
+	caps := []string{"CAP_CHOWN", "CAP_DAC_OVERRIDE", "CAP_DAC_READ_SEARCH", "CAP_FOWNER", "CAP_FSETID"}
+	spec := map[string]any{
+		"ociVersion": "1.0.2",
+		"process": map[string]any{
+			"user": map[string]any{"uid": 0, "gid": 0},
+			"args": []string{"/probe", "-test.run=^TestGVisorReplayProbe$", "-test.v"},
+			"env":  []string{"PATH=/usr/bin:/bin", replayProbeEnv + "=guest"}, "cwd": "/",
+			"capabilities": map[string]any{"bounding": caps, "effective": caps, "permitted": caps},
+		},
+		"root":   map[string]any{"path": "rootfs", "readonly": true},
+		"mounts": mounts,
+		"linux": map[string]any{"namespaces": []any{
+			map[string]any{"type": "pid"}, map[string]any{"type": "ipc"}, map[string]any{"type": "uts"},
+			map[string]any{"type": "mount"}, map[string]any{"type": "network"},
+		}},
+	}
+	data, _ := json.Marshal(spec)
+	writeTestFile(t, filepath.Join(bundle, "config.json"), string(data), 0o644)
+
+	state := filepath.Join(dir, "state")
+	cmd := exec.Command(runsc, "--root="+state, "--network=none", "--overlay2=none", "--ignore-cgroups",
+		"run", "--bundle", bundle, "replayprobe")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = exec.Command(runsc, "--root="+state, "delete", "-force", "replayprobe").Run()
+		_ = unix.Unmount(filepath.Join(state, "null-netns"), unix.MNT_DETACH)
+	})
+	stop := time.AfterFunc(2*time.Minute, func() { _ = cmd.Process.Kill() })
+	defer stop.Stop()
+
+	var results []replayProbeResult
+	var hostEvents []inotifyEvent
+	var output strings.Builder
+	sc := bufio.NewScanner(stdout)
+	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
+	for sc.Scan() {
+		line := sc.Text()
+		switch {
+		case line == "probe-ready":
+			writeTestFile(t, filepath.Join(ws, "hostdir", "host.txt"), "from the host", 0o644)
+		case strings.HasPrefix(line, "probe-host "):
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "probe-host ")), &hostEvents); err != nil {
+				t.Fatalf("bad line %q: %v", line, err)
+			}
+		case strings.HasPrefix(line, "probe-result "):
+			var r replayProbeResult
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "probe-result ")), &r); err != nil {
+				t.Fatalf("bad line %q: %v", line, err)
+			}
+			results = append(results, r)
+		default:
+			output.WriteString(line + "\n")
+		}
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("runsc: %v\nguest output:\n%s\nrunsc stderr:\n%s", err, output.String(), stderr.String())
+	}
+	if len(results) == 0 {
+		t.Fatalf("no results from the guest:\n%s", output.String())
+	}
+	checkReplayProbe(t, results)
+	for _, r := range results {
+		var all []string
+		for _, e := range r.Events {
+			all = append(all, e.Watch+" "+e.String())
+		}
+		t.Logf("%s: ack %+v, guest events %q", r.Name, r.Ack, all)
+	}
+	// gVisor gives no events in the guest for a change from the host. This
+	// is why the replay is necessary. The test only logs it.
+	t.Logf("guest events of a host write: %v", hostEvents)
+	checkReplaySame(t, before, replaySnapshot(t, []string{"hostdir"}, ws, ro))
+
+	// The replay must not give a host event that tells of a change of
+	// data or names, because the host watcher sends such an event to the
+	// guest again. The host gets OPEN, ATTRIB and CLOSE events. gVisor can
+	// close its host file later, for example when the sandbox stops, so a
+	// host CLOSE_WRITE can come long after the replay.
+	var hostSide []string
+	for _, e := range hostWatch.read(t, 0) {
+		hostSide = append(hostSide, e.Watch+" "+e.String())
+		if e.Mask&(unix.IN_MODIFY|unix.IN_CREATE|unix.IN_DELETE|unix.IN_MOVED_FROM|unix.IN_MOVED_TO) != 0 {
+			t.Errorf("the replay gave the host event %s %s", e.Watch, e)
+		}
+	}
+	t.Logf("host events of the replay: %q", hostSide)
+}
+
+// guestReplayProbe is the guest side of TestGVisorReplayProbe. It writes
+// its results to stdout.
+func guestReplayProbe(t *testing.T) {
+	w := newInotifyWatcher(t, map[string]string{"ws": "/ws", "hostdir": "/ws/hostdir"})
+	fmt.Println("probe-ready")
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if _, err := os.Stat("/ws/hostdir/host.txt"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the guest does not see the host write")
+		}
+	}
+	time.Sleep(300 * time.Millisecond)
+	b, _ := json.Marshal(w.read(t, 100*time.Millisecond))
+	fmt.Println("probe-host " + string(b))
+	for _, r := range runReplayProbe(t, "/ws", "/ro") {
+		b, _ := json.Marshal(r)
+		fmt.Println("probe-result " + string(b))
 	}
 }

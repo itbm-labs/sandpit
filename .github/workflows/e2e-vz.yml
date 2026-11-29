@@ -1,0 +1,140 @@
+# End-to-end tests of the vz backend (Virtualization.framework on macOS).
+#
+# The GitHub macOS runners are virtual machines with no nested
+# virtualisation, so they cannot boot a microVM. This workflow needs a
+# self-hosted runner on a Mac with Apple silicon and macOS 13 or later. Give
+# the runner the labels self-hosted, macOS and ARM64. Put the work folder of
+# the runner outside Documents, Desktop and Downloads: macOS asks for
+# permission before a program reads these folders.
+#
+# A maintainer starts the workflow by hand (workflow_dispatch). Only users
+# with write access to the repository can do this. The workflow never runs
+# for a pull request, because a pull request from a fork must not run code
+# on the self-hosted runner.
+#
+# The guest job calls guest.yml, which builds the guest artefacts on a
+# GitHub Linux runner or takes them from its cache. The vz backend uses the
+# arm64 kernel (Image) and the guest tools (mke2fs) of the artefact
+# sandpit-guest-linux-arm64.
+#
+# The release publishes no macOS files until this workflow passes (see
+# release.yml).
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: E2E (vz)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "A go test -run pattern. Empty runs all tests."
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+# One run at a time on the self-hosted runner.
+concurrency:
+  group: e2e-vz
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: auto
+
+jobs:
+  guest:
+    name: Guest artefacts
+    uses: ./.github/workflows/guest.yml
+
+  e2e-vz:
+    name: End-to-end tests (vz)
+    needs: guest
+    # The job needs only the arm64 artefacts, so a failed amd64 build or a
+    # failed smoke test does not stop it. When the arm64 build fails, the
+    # download fails.
+    if: ${{ !cancelled() }}
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 150
+    env:
+      # The daemons make Unix sockets in temporary folders. A socket path
+      # has at most 104 bytes on macOS, and the default TMPDIR is long.
+      TMPDIR: /tmp
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-guest-linux-arm64
+          path: ${{ runner.temp }}/guest-download
+
+      # The layout is the layout of the macOS tarball of release.yml: the
+      # programs in one folder, the kernel in lib/sandpit, and mke2fs in
+      # lib/sandpit/guest/arm64. sandpitd is a cgo build here, for the
+      # FSEvents source of the file event replay.
+      - name: Build and install
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/sandpit"
+          rm -rf "$bin" "$RUNNER_TEMP/guest"
+          mkdir -p "$bin/lib/sandpit/guest/arm64" "$RUNNER_TEMP/guest"
+          CGO_ENABLED=0 go build -trimpath -o "$bin/" ./cmd/sandpit
+          CGO_ENABLED=1 go build -trimpath -o "$bin/" ./cmd/sandpitd ./cmd/sandpit-vmm
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o "$bin/" ./cmd/sandpit-init
+          ln -sf sandpit "$bin/git-remote-sandpit"
+          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-arm64.tar.gz" -C "$RUNNER_TEMP/guest"
+          (cd "$RUNNER_TEMP/guest" && shasum -a 256 -c SHA256SUMS)
+          install -m 0644 "$RUNNER_TEMP/guest/Image" "$bin/lib/sandpit/Image"
+          install -m 0755 "$RUNNER_TEMP/guest/mke2fs" "$bin/lib/sandpit/guest/arm64/mke2fs"
+          codesign --force --sign - --entitlements packaging/macos/vz.entitlements "$bin/sandpit-vmm"
+          echo "SANDPIT_E2E_BIN=$bin" >> "$GITHUB_ENV"
+          ls -lR "$bin"
+
+      # All fields of the probe result but macos must be empty.
+      - name: Probe the vz helper
+        run: |
+          set -euo pipefail
+          dir="$(mktemp -d /tmp/vzprobe.XXXXXX)"
+          out="$("$SANDPIT_E2E_BIN/sandpit-vmm" vz --probe --dir "$dir" --kernel "$SANDPIT_E2E_BIN/lib/sandpit/Image")"
+          rm -rf "$dir"
+          echo "$out"
+          python3 -I - "$out" <<'PY'
+          import json, sys
+          r = json.loads(sys.argv[1])
+          bad = [k for k in ("vz", "config", "seatbelt") if r.get(k)]
+          for k in bad:
+              print("::error::probe " + k + ": " + r[k])
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Run the end-to-end tests
+        env:
+          # All test sandboxes are microVMs of the vz backend.
+          SANDPIT_E2E_BACKEND: vz
+          # A missing backend fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
+          RUN: ${{ inputs.run }}
+        run: |
+          set -euo pipefail
+          go test -tags e2e -v -count=1 -timeout 140m ${RUN:+-run "$RUN"} ./test/e2e/...
+
+      # The helper of a sandbox keeps running when its daemon stops, and it
+      # has a clean environment, so the orphan clean-up of the runner does
+      # not find it. A self-hosted runner keeps its processes between runs.
+      # This step stops each program of this run that still runs, for
+      # example after a failed test. The VM of a helper stops with it.
+      - name: Stop the programs of the run
+        if: always()
+        run: |
+          [ -n "${SANDPIT_E2E_BIN:-}" ] || exit 0
+          for dir in "$SANDPIT_E2E_BIN" "$(cd "$SANDPIT_E2E_BIN" 2>/dev/null && pwd -P)"; do
+            if [ -n "$dir" ]; then
+              pkill -9 -f -- "^$dir/" || true
+            fi
+          done

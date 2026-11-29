@@ -75,8 +75,8 @@ type Daemon struct {
 type DaemonOption func(*Daemon)
 
 // WithSettings adds settings to settings.yaml before the first start. The
-// harness merges them into its base settings (runsc.path and
-// network.upstream_ca_file). A nested map merges key by key.
+// harness merges them into its base settings (see baseSettings). A nested
+// map merges key by key.
 func WithSettings(s map[string]any) DaemonOption {
 	return func(d *Daemon) { d.settings = mergeMaps(d.settings, s) }
 }
@@ -170,9 +170,15 @@ func newDaemon(name string, opts ...DaemonOption) (*Daemon, error) {
 	return d, nil
 }
 
-// baseSettings are the settings of each test daemon.
+// baseSettings are the settings of each test daemon: the backend of the
+// run (SANDPIT_E2E_BACKEND), runsc.path and network.upstream_ca_file. The
+// backend is always explicit, so that "auto" does not select another
+// backend on a host that has more than one.
 func baseSettings() map[string]any {
-	s := map[string]any{"runsc": map[string]any{"path": suite.runsc}}
+	s := map[string]any{"backend": suite.backend}
+	if suite.runsc != "" {
+		s["runsc"] = map[string]any{"path": suite.runsc}
+	}
 	if suite.upstreamCA != "" {
 		s["network"] = map[string]any{"upstream_ca_file": suite.upstreamCA}
 	}

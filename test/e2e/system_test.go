@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -19,13 +20,23 @@ func TestDoctor(t *testing.T) {
 	if r.Code != 0 {
 		t.Fatalf("doctor failed: %s", r)
 	}
-	for _, want := range []*regexp.Regexp{
+	wants := []*regexp.Regexp{
 		regexp.MustCompile(`(?m)^ok\s+runsc\s+` + regexp.QuoteMeta(suite.runsc)),
 		regexp.MustCompile(`(?m)^ok\s+daemon\s+version \S+ at ` + regexp.QuoteMeta(d.Paths.Socket())),
-		regexp.MustCompile(`(?m)^(ok|warn)\s+backend gvisor\s+available`),
+		regexp.MustCompile(`(?m)^(ok|warn)\s+backend ` + regexp.QuoteMeta(Backend()) + `\s+available`),
 		regexp.MustCompile(`(?m)^ok\s+newuidmap\s`),
 		regexp.MustCompile(`(?m)^ok\s+newgidmap\s`),
-	} {
+	}
+	names := []string{"runsc", "newuidmap", "newgidmap", "subuid", "subgid", "user namespaces", "/dev/kvm", "daemon", "backend gvisor", "backend " + Backend(), "secret store"}
+	if Backend() == backendLibkrun {
+		// The libkrun backend works, so doctor shows its files and the
+		// usable /dev/kvm.
+		wants = append(wants,
+			regexp.MustCompile(`(?m)^ok\s+libkrun\s+/\S+; guest kernel /\S+`),
+			regexp.MustCompile(`(?m)^info\s+/dev/kvm\s+present and usable`))
+		names = append(names, "libkrun")
+	}
+	for _, want := range wants {
 		if !want.MatchString(r.Stdout) {
 			t.Errorf("doctor output does not match %q:\n%s", want, r.Stdout)
 		}
@@ -48,7 +59,7 @@ func TestDoctor(t *testing.T) {
 			t.Errorf("check %s failed: %s (%s)", c.Name, c.Message, c.Hint)
 		}
 	}
-	for _, name := range []string{"runsc", "newuidmap", "newgidmap", "subuid", "subgid", "user namespaces", "daemon", "backend gvisor", "secret store"} {
+	for _, name := range names {
 		if _, ok := seen[name]; !ok {
 			t.Errorf("doctor JSON has no check %q: %s", name, r.Stdout)
 		}
@@ -136,12 +147,11 @@ func TestPhaseGating(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"port", "ls", "some-sandbox"}, "Port publishing comes in phase 2 of the Sandpit roadmap."},
 		{[]string{"diff", "some-sandbox"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		{[]string{"create", "shell", ws, "--mode", "clone"}, "Clone mode comes in phase 2 of the Sandpit roadmap."},
 		{[]string{"tui"}, "comes in phase 4 of the Sandpit roadmap."},
+		{[]string{"create", "shell", ws, "--template", Template(), "--mode", "review", "--name", UniqueName("mv")}, "Review mode comes in phase 3 of the Sandpit roadmap."},
 		// The daemon refuses the backend: the error comes from the API.
-		{[]string{"create", "shell", ws, "--template", Template(), "--backend", "microvm", "--name", UniqueName("mv")}, "comes in phase 2 of the Sandpit roadmap."},
+		{[]string{"create", "shell", ws, "--template", Template(), "--backend", "openvmm", "--name", UniqueName("mv")}, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
 	} {
 		r := d.Run(t, tc.args...)
 		if r.Code != 125 || !strings.Contains(r.Stderr, tc.want) {
@@ -154,13 +164,34 @@ func TestPhaseGating(t *testing.T) {
 	}
 
 	// The API gives the code not_implemented.
-	be := "microvm"
+	be := "openvmm"
 	_, err := d.Client().CreateSandbox(Context(t), api.SandboxCreate{Agent: "shell", Workspace: &ws, Backend: &be})
 	if !client.IsNotImplemented(err) {
-		t.Fatalf("CreateSandbox with the microvm backend: want not_implemented, got %v", err)
+		t.Fatalf("CreateSandbox with the openvmm backend: want not_implemented, got %v", err)
 	}
 	var ae *client.Error
-	if !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, "comes in phase 2 of the Sandpit roadmap.") {
+	if !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, "comes in phase 3 of the Sandpit roadmap.") {
 		t.Errorf("CreateSandbox error: %#v", err)
+	}
+
+	// The microVM backends of phase 2 have no phase error. On a host where
+	// a backend works, the create makes a sandbox (not started). Else the
+	// error tells why the backend does not work.
+	for _, be := range []string{"libkrun", "krun", "microvm", "vz"} {
+		name := UniqueName("vm")
+		r := d.Run(t, "create", "shell", ws, "--template", Template(), "--backend", be, "--name", name, "--no-start")
+		if r.Code == 0 {
+			d.CleanupSandbox(t, name)
+			if be == "vz" && runtime.GOOS != "darwin" {
+				t.Errorf("create with the vz backend on %s: %s", runtime.GOOS, r)
+			}
+			continue
+		}
+		if r.Code != 125 || strings.Contains(r.Stderr, "Sandpit roadmap") {
+			t.Errorf("create with the %s backend: want exit code 125 and no phase error: %s", be, r)
+		}
+		if be == "vz" && runtime.GOOS == "linux" && !strings.Contains(r.Stderr, "needs macOS") {
+			t.Errorf("create with the vz backend on Linux: want the message that vz needs macOS: %s", r)
+		}
 	}
 }

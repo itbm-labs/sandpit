@@ -19,6 +19,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/internal/vmm/vmmconf"
 )
@@ -142,6 +143,21 @@ func TestBuildSpecRootless(t *testing.T) {
 			t.Errorf("no %s mount", d)
 		}
 	}
+	// The SSH agent socket folder is a small tmpfs of gVisor, so that the
+	// socket is never a socket file on the host. The workspace and the
+	// other mounts come after it and cannot cover it.
+	if i, ok := idx[guestproto.SSHAgentSocketDir]; !ok {
+		t.Errorf("no %s mount", guestproto.SSHAgentSocketDir)
+	} else {
+		m := s.Mounts[i]
+		want := []string{"nosuid", "nodev", "noexec", "mode=700", "size=64k"}
+		if m.Type != "tmpfs" || m.Source != "tmpfs" || !reflect.DeepEqual(m.Options, want) {
+			t.Errorf("mount %s = %+v", guestproto.SSHAgentSocketDir, m)
+		}
+		if i < idx["/run/sandpit"] || i > idx["/home/me/app"] {
+			t.Errorf("the SSH agent folder is mounted at index %d, not between /run/sandpit and the workspace", i)
+		}
+	}
 	if !slices.Contains(s.Process.Capabilities.Bounding, "CAP_SYS_ADMIN") {
 		t.Error("capabilities are missing")
 	}
@@ -180,7 +196,8 @@ func TestRunscArgs(t *testing.T) {
 	got := runscArgs(c)
 	want := []string{
 		"--root=" + c.RuntimeDir + "/runsc", "--platform=systrap", "--network=sandbox", "--host-uds=create",
-		"--overlay2=none", "--allow-suid", "--ignore-cgroups", "--net-raw", "--allow-packet-socket-write", "--debug",
+		"--overlay2=none", "--allow-suid", "--ignore-cgroups", "--net-raw", "--allow-packet-socket-write",
+		"--in-sandbox-cgroup=v2", "--debug",
 		"run", "--bundle", c.RuntimeDir + "/bundle", "0123456789ab",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -189,9 +206,21 @@ func TestRunscArgs(t *testing.T) {
 	c = testConfig(false)
 	c.Runsc.ExtraFlags = nil
 	got = runscArgs(c)
-	if slices.Contains(got, "--ignore-cgroups") || slices.Contains(got, "--net-raw") {
+	if slices.Contains(got, "--ignore-cgroups") || slices.Contains(got, "--net-raw") ||
+		slices.Contains(got, "--in-sandbox-cgroup=v2") {
 		t.Fatalf("root args %v", got)
 	}
+	// Root with Docker: the guest gets cgroup v2, and runsc keeps the
+	// cgroups of the host.
+	c.Docker = true
+	got = runscArgs(c)
+	if !slices.Contains(got, "--in-sandbox-cgroup=v2") || slices.Contains(got, "--ignore-cgroups") {
+		t.Fatalf("root args with Docker %v", got)
+	}
+	if i := slices.Index(got, "--in-sandbox-cgroup=v2"); i > slices.Index(got, "run") {
+		t.Fatalf("the cgroup flag comes after run: %v", got)
+	}
+	c.Docker = false
 	// Root with no usable cgroups: no cgroup and no limits.
 	c.NoCgroups = true
 	if got = runscArgs(c); !slices.Contains(got, "--ignore-cgroups") {

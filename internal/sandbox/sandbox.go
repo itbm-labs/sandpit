@@ -8,6 +8,107 @@
 //
 // Long operations (create, start, stop, remove, template pull) run in the
 // background. They return an Operation at once.
+//
+// # Backends
+//
+// A create uses the backend of the request, else the backend setting. The
+// value auto selects the first backend of libkrun, vz and gvisor that the
+// daemon has and whose cached check passes. The value microvm is libkrun
+// on Linux and vz on macOS. The sandbox keeps its backend.
+//
+// A driver that implements backend.DiskImager starts a sandbox from the
+// base disk of the template: a pull for it makes only the base disk
+// (templates.PullOptions), and a start makes the base disk when the store
+// has none (templates.Store.EnsureDisk). A start on another driver
+// unpacks the root file system when the store has none
+// (templates.Store.EnsureRootfs). The manager does not stop a sandbox of
+// a backend.DeviceDiskLimit driver at its disk limit: the guest gets
+// ENOSPC, and the sandbox runs on.
+//
+// # Official agent templates
+//
+// The CLI builds an official agent template on the host at its first use.
+// The manager never pulls a reference with an official name, because the
+// registry host of the name does not resolve. A create for an official
+// name that the template store does not have gives CodeNotFound with a
+// build hint.
+//
+// # Published ports
+//
+// PublishPort forwards a host address and port to a TCP port of the guest
+// (portfwd.Mapping). The default host address is 127.0.0.1. The manager
+// keeps the port in the state file. A running sandbox opens the host port
+// at once; a stopped sandbox opens it at the next start. A host address
+// belongs to one sandbox only: a clash gives a conflict with a
+// "sandpit port rm" hint. The same publish again is not an error, and it
+// tries a failed bind again. A bind failure at a start gives the port the
+// state failed, and the start continues. A stop closes the host ports, a
+// daemon restart opens them again, and Remove releases the addresses.
+// Each change of the state of a port sends an events.TypePortState event.
+// The daemon carries each connection over the guest agent channel
+// (guestproto.OpPortForward), only when the guest agent lists
+// guestproto.FeaturePortForward. No log line, event or error contains
+// data of a connection.
+//
+// # SSH agent forwarding
+//
+// SSH agent forwarding is off by default. A sandbox turns it on at create
+// with SSHAgentConfig, and the settings are fixed from then on. With
+// forwarding on, the guest gets SSH_AUTH_SOCK=guestproto.SSHAgentSocket and
+// guestproto.Config.SSHAgent. The guest agent listens on that socket. The
+// daemon keeps one guestproto.OpSSHAgentAccept call open, and serves at
+// most 8 guest connections at the same time. Each guest connection gets
+// its own connection to the SSH agent of the host and its own
+// sshagent.Filter, so that the guest sees and uses only the selected keys.
+// By default, each signature needs an approval (approvals.KindSSHSign). A
+// "sandbox" answer keeps a grant for the key in memory until the sandbox
+// stops. Each signature request sends an events.TypeSSHSignature event. No
+// log line, event or error contains the data to sign, key material or the
+// path of the host socket. The daemon uses the accept call only when the
+// guest agent lists guestproto.FeatureSSHAgent.
+//
+// # File events
+//
+// For a sandbox in direct mode, the manager watches the host folders of
+// the mounts that the guest can write (Options.FileEvents), and sends the
+// host file events on a guestproto.OpFSEvents stream. The guest agent
+// replays them, so that file watchers in the guest see the host changes.
+// The replay runs when file_events.enabled is on at the start and the
+// guest agent lists guestproto.FeatureFSEvents. A running sandbox keeps the
+// file_events settings of its start. When the watch gets to its cap, the
+// sandbox gets the limited feature LimitedFileEvents.
+//
+// # Clone mode
+//
+// In clone mode (ModeClone), the workspace must be the top folder of a Git
+// repository: a normal repository or a linked worktree. It must not be in
+// /tmp or /run, which are a tmpfs in the guest. The guest gets the
+// workspace read-only at /run/sandbox/source. For a linked worktree, the
+// guest also gets the main Git folder read-only at its own path. The Git
+// guard does not watch these folders, because the guest cannot write them.
+// Shadow folders and Worktree are refused.
+//
+// The create adds the remote sandpit-<name> with the URL sandpit::<name>
+// to the host repository ("git remote add --no-tags"). A fetch from that
+// remote runs git-remote-sandpit, and writes only
+// refs/remotes/sandpit-<name>/*. When the host repository has a remote with
+// that name and another URL, the create fails with CodeConflict.
+//
+// The first start makes the clone before the agent starts: the manager
+// runs git clone in the guest as the agent user, from /run/sandbox/source to
+// the workspace path on the sandbox disk. The clone has the remote source.
+// While the clone runs (at most 10 minutes), the sandbox has the state
+// starting. Then CloneState.Ready is true, and the agent session starts. A
+// clone that fails stops the sandbox with the state error. A stop during
+// the clone stops git and the sandbox. The next start tries again.
+//
+// Remove removes the remote, but only when its URL is still
+// sandpit::<name>. A remote that the user changed stays. A remote that the
+// manager cannot remove gives a warning, not an error: the remove
+// operation then shows the sandbox with the warning. After the daemon
+// changes the config of a host repository, the Git guard of each running
+// sandbox takes the sums of that config again, so that the change gives no
+// alert after a restart of the daemon.
 package sandbox
 
 import (
@@ -15,16 +116,20 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
 )
 
@@ -51,11 +156,12 @@ func (e *Error) Error() string { return e.Message }
 // Mode is the workspace mode. It is fixed at create time.
 type Mode string
 
-// Modes. Phase 1 has ModeDirect and ModeMountless.
+// Modes. ModeDirect, ModeMountless and ModeClone are available.
+// ModeReview comes in phase 3.
 const (
 	ModeDirect    Mode = "direct"
 	ModeMountless Mode = "mountless"
-	ModeClone     Mode = "clone"  // phase 2
+	ModeClone     Mode = "clone"
 	ModeReview    Mode = "review" // phase 3
 )
 
@@ -108,12 +214,51 @@ type Sandbox struct {
 	// sandboxes only. A state file of an older daemon has no value: the
 	// manager sets it from the setting when it loads the file.
 	Docker *bool `json:"docker,omitempty"`
+	// Ports are the published ports of the sandbox, in the normal form of
+	// portfwd.Mapping.Validate and sorted by host address and port. Use
+	// PublishPort and UnpublishPort to change them.
+	Ports []portfwd.Mapping `json:"ports,omitempty"`
+	// SSHAgent is the SSH agent forwarding of the sandbox, in the normal
+	// form of SSHAgentConfig.Check. It is fixed at create. Nil means that
+	// forwarding is off.
+	SSHAgent *SSHAgentConfig `json:"ssh_agent,omitempty"`
+	// FileEvents are the file_events settings of the current start
+	// (fsevents.go). The manager sets them when the sessions of a start
+	// in direct mode begin.
+	FileEvents FileEventsStart `json:"file_events,omitzero"`
+	// Clone is the clone of a sandbox in clone mode, and nil in the other
+	// modes.
+	Clone *CloneState `json:"clone,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
+	// MemoryUsage is filled by Get when the sandbox runs: the bytes of
+	// memory that the sandbox uses on the host, as the helper measures
+	// them (helperproto.ControlResponse.MemoryBytes). Zero means that the
+	// daemon cannot measure it.
+	MemoryUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
 	AgentSession *Exec `json:"-"`
+	// PortStatus is filled by Get, List and the start and stop
+	// operations: the live state of each port of Ports, in the same order.
+	PortStatus []PortStatus `json:"-"`
+}
+
+// CloneState is the clone of a sandbox in clone mode.
+type CloneState struct {
+	// Source is the host repository: the workspace path. The guest has it
+	// read-only at /run/sandbox/source.
+	Source string `json:"source"`
+	// Remote is the name of the remote in the host repository:
+	// "sandpit-" and the sandbox name. Its URL is "sandpit::" and the
+	// sandbox name.
+	Remote string `json:"remote"`
+	// Path is the guest path of the clone. It is the workspace path, and
+	// the working folder of the agent.
+	Path string `json:"path"`
+	// Ready tells that the clone is complete. The first start makes it.
+	Ready bool `json:"ready"`
 }
 
 // CreateRequest is the input of Create.
@@ -125,6 +270,8 @@ type CreateRequest struct {
 	// Workspace is an absolute host path. Empty means a mountless sandbox.
 	Workspace string
 	// Mode is optional: direct when Workspace is set, else mountless.
+	// ModeClone needs a Workspace that is the top folder of a Git
+	// repository, and no Shadows and no Worktree.
 	Mode      Mode
 	Template  string
 	Backend   string
@@ -137,7 +284,31 @@ type CreateRequest struct {
 	Env       map[string]string
 	AgentArgs []string
 	Start     bool
+	// SSHAgent turns on SSH agent forwarding. Nil means off. The create
+	// checks it with SSHAgentConfig.Check. When a sandbox for the same
+	// workspace and agent exists, an SSHAgent that is not nil must be the
+	// same as the settings of that sandbox.
+	SSHAgent *SSHAgentConfig
 }
+
+// SSHAgentConfig is the SSH agent forwarding of a sandbox. The settings
+// are fixed at create.
+type SSHAgentConfig struct {
+	// Enabled forwards the SSH agent of the host to the guest. The default
+	// is off.
+	Enabled bool `json:"enabled"`
+	// Keys select the keys that the guest can see and use. Each entry is a
+	// SHA256 fingerprint ("SHA256:..."), the exact comment of a key, or
+	// the path of a public key file (see sshagent.Options.Keys). Enabled
+	// needs at least one entry.
+	Keys []string `json:"keys,omitempty"`
+	// Confirm asks for an approval before each signature. Nil means true.
+	Confirm *bool `json:"confirm,omitempty"`
+}
+
+// Confirms tells if each signature needs an approval. It is true when
+// Confirm is nil.
+func (c SSHAgentConfig) Confirms() bool { return c.Confirm == nil || *c.Confirm }
 
 // ListFilter selects sandboxes.
 type ListFilter struct {
@@ -236,6 +407,29 @@ type Options struct {
 	// CACertPEM is installed in each guest.
 	CACertPEM []byte
 	Logger    *slog.Logger
+	// CustomSecrets holds the definitions of the custom secrets. At create
+	// and at start, a sandbox gets a binding for each custom secret of the
+	// global scope and of its own scope. Remove deletes the definitions of
+	// the sandbox scope. The gateway and the API must use the same store.
+	// Nil means no custom secrets.
+	CustomSecrets *credentials.CustomStore
+	// PortRegistry records the published host addresses of all
+	// sandboxes. Give the same registry to the gateway, so that it
+	// refuses a guest connection to a published port. Nil means a new
+	// registry (see Manager.PortRegistry).
+	PortRegistry *portfwd.Registry
+	// SignConfirmer returns the Confirmer that asks the user before a
+	// signature with a forwarded SSH key of the sandbox with this name.
+	// The daemon gives approvals.Manager.SignConfirmer. The manager uses
+	// it only for a sandbox that asks before each signature
+	// (SSHAgentConfig.Confirms). With nil, such a sandbox gets no
+	// signature, because nobody can answer.
+	SignConfirmer func(sandbox string) sshagent.Confirmer
+	// FileEvents is the host file watcher of the daemon. The manager
+	// replays its events in the guests of sandboxes in direct mode (see
+	// FileEventsStart). Give one Source for the daemon, and close it after
+	// Close of the Manager. Nil means no replay.
+	FileEvents fsevents.Source
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
@@ -266,18 +460,24 @@ func (m *Manager) Stop(ctx context.Context, key string, timeout time.Duration) (
 }
 
 // Remove stops (with force) and removes a sandbox, its disk, its sandbox
-// rules and its sandbox secrets.
+// rules and its sandbox secrets. For a sandbox in clone mode, it also
+// removes the remote of the host repository when the remote still has its
+// URL. The operation of a remove that succeeds has no sandbox, unless the
+// remove has warnings: then the operation shows the sandbox with only
+// these warnings.
 func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operation, error) {
 	return m.impl.remove(ctx, key, force)
 }
 
 // Get returns a copy of a sandbox. It fills DiskUsage, Services and
-// AgentSession, so it can measure the disk and call the guest.
+// AgentSession, and MemoryUsage, so it can measure the disk and call the
+// guest and the helper.
 func (m *Manager) Get(ctx context.Context, key string) (*Sandbox, error) { return m.impl.get(ctx, key) }
 
 // Lookup returns a copy of a sandbox by ID or name, from the memory of the
 // manager. It does not measure the disk and does not call the guest, so it
-// is fast. The copy has no DiskUsage, Services or AgentSession.
+// is fast. The copy has no DiskUsage, MemoryUsage, Services or
+// AgentSession.
 func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCopy(key) }
 
 // List returns copies of the sandboxes, sorted by name.
@@ -330,6 +530,45 @@ func (m *Manager) DiskUsage(ctx context.Context) (int64, []Usage) { return m.imp
 
 // Counts returns the number of sandboxes and of running sandboxes.
 func (m *Manager) Counts() (total, running int) { return m.impl.counts() }
+
+// Ports returns the published ports of a sandbox with their live state,
+// sorted by host address and port. key is an ID or a name.
+func (m *Manager) Ports(ctx context.Context, key string) ([]PortStatus, error) {
+	return m.impl.ports(ctx, key)
+}
+
+// PublishPort publishes the guest port of p on the host address and port
+// of p. A zero p.HostIP means 127.0.0.1. The manager sets p.CreatedAt.
+//
+// The manager keeps the port in the state of the sandbox. When the sandbox
+// runs, it opens the host port at once, and a bind error returns. When the
+// sandbox is stopped, it opens the host port at the next start. A publish
+// that is the same as a published port returns that port, and tries the
+// bind again if its state is failed.
+//
+// The error codes: CodeInvalid for a mapping that is not correct or a
+// host address that the host does not have; CodeConflict when another
+// sandbox, another program or another port of this sandbox has the
+// address, when the sandbox has portfwd.MaxMappings ports, and while the
+// sandbox is created or removed; CodeForbidden when the host does not let
+// the daemon listen on the address. When the guest agent of a running
+// sandbox cannot forward ports, the port is kept with the state failed.
+func (m *Manager) PublishPort(ctx context.Context, key string, p portfwd.Mapping) (PortStatus, error) {
+	return m.impl.publishPortMapping(ctx, key, p)
+}
+
+// UnpublishPort removes the published ports of a sandbox on hostPort. When
+// hostIP is not nil, it removes only the port on that host address; else
+// it removes the ports on all host addresses. It closes the host ports and
+// their connections, releases the addresses, and returns the number of
+// ports that it removed. No match gives CodeNotFound.
+func (m *Manager) UnpublishPort(ctx context.Context, key string, hostIP *netip.Addr, hostPort uint16) (int, error) {
+	return m.impl.unpublishPortMapping(ctx, key, hostIP, hostPort)
+}
+
+// PortRegistry returns the registry of the published ports of all
+// sandboxes: Options.PortRegistry, or the registry that the manager made.
+func (m *Manager) PortRegistry() *portfwd.Registry { return m.impl.portReg }
 
 // Close stops the background work. It does not stop the sandboxes.
 func (m *Manager) Close() error { return m.impl.close() }

@@ -12,6 +12,21 @@ import (
 )
 
 // Live holds the current settings and reloads them from the file.
+//
+// A reload changes the values that Get returns at once. But each part of
+// the daemon reads the settings at its own time, so a change applies at
+// one of these times:
+//
+//   - At once. The daemon reads backend each time it makes a sandbox, and
+//     ssh_agent.socket each time it connects to the host SSH agent. It
+//     reads templates.base_image each time it makes a sandbox with the
+//     default template of an agent.
+//   - At the next start of a sandbox. The backend reads microvm.libkrun_path
+//     and microvm.kernel_path when it starts a sandbox. The daemon reads
+//     file_events.enabled and file_events.max_watches when a sandbox
+//     starts. A running sandbox keeps the values of its start.
+//   - At the next start of the daemon. The daemon reads its restart keys
+//     (decision_hooks and network.upstream_ca_file) only when it starts.
 type Live struct {
 	path string
 	// wmu orders Reload and SetApprovals: each holds it from the read of

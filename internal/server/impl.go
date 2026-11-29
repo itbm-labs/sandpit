@@ -8,11 +8,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime/debug"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -38,6 +41,9 @@ type sandboxManager interface {
 	RemoveTemplate(key string) error
 	DiskUsage(ctx context.Context) (int64, []sandbox.Usage)
 	Counts() (total, running int)
+	Ports(ctx context.Context, key string) ([]sandbox.PortStatus, error)
+	PublishPort(ctx context.Context, key string, p portfwd.Mapping) (sandbox.PortStatus, error)
+	UnpublishPort(ctx context.Context, key string, hostIP *netip.Addr, hostPort uint16) (int, error)
 }
 
 var _ sandboxManager = (*sandbox.Manager)(nil)
@@ -60,6 +66,9 @@ type server struct {
 	idem      *idemCache
 	injector  *credentials.Injector
 	keepAlive time.Duration
+	// customMu serialises the changes of custom secrets, so that the
+	// value and the definition of one PUT stay together.
+	customMu sync.Mutex
 	// streams counts the open event streams.
 	streams atomic.Int64
 }
@@ -90,11 +99,17 @@ func build(opts Options) (*server, error) {
 	case opts.Settings == nil:
 		return nil, errors.New("server: the settings are not set")
 	}
+	// The injector of the server answers policy checks. It reads the same
+	// definitions of the custom secrets as the gateway.
+	var custom credentials.CustomLookup
+	if opts.CustomSecrets != nil {
+		custom = opts.CustomSecrets
+	}
 	s := &server{
 		opts:      opts,
 		log:       opts.Logger,
 		idem:      newIdemCache(time.Now),
-		injector:  credentials.NewInjector(opts.Secrets),
+		injector:  credentials.NewInjectorWith(opts.Secrets, custom),
 		keepAlive: sseKeepAlive,
 	}
 	if s.log == nil {

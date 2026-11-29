@@ -107,13 +107,13 @@ func TestServices(t *testing.T) {
 	if !slices.IsSorted(names) {
 		t.Errorf("Services not sorted: %v", names)
 	}
-	want := []string{"anthropic", "aws", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"}
+	want := []string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("Services = %v, want %v", names, want)
 	}
 	for _, s := range list {
 		wantPhase := 1
-		if s.Name == "aws" {
+		if s.Name == "aws" || s.Name == "copilot" || s.Name == "kiro" {
 			wantPhase = 2
 		}
 		if s.Phase != wantPhase {
@@ -130,12 +130,20 @@ func TestServices(t *testing.T) {
 		"openai":    {[]string{"OPENAI_API_KEY"}, []string{"api.openai.com"}},
 		"google":    {[]string{"GEMINI_API_KEY", "GOOGLE_API_KEY"}, []string{"generativelanguage.googleapis.com"}},
 		"github":    {[]string{"GH_TOKEN", "GITHUB_TOKEN"}, []string{"api.github.com", "github.com"}},
-		"aws":       {[]string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, []string{"bedrock-runtime.*.amazonaws.com", "bedrock.*.amazonaws.com"}},
+		"aws":       {[]string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, []string{"bedrock-runtime.*.amazonaws.com", "bedrock-runtime-fips.*.amazonaws.com"}},
 		"mistral":   {[]string{"MISTRAL_API_KEY"}, []string{"api.mistral.ai"}},
 		"groq":      {[]string{"GROQ_API_KEY"}, []string{"api.groq.com"}},
 		"xai":       {[]string{"XAI_API_KEY"}, []string{"api.x.ai"}},
 		"openrouter": {[]string{"OPENROUTER_API_KEY"},
 			[]string{"openrouter.ai"}},
+		// The services of the agents of phase 2.
+		"copilot": {[]string{"COPILOT_GITHUB_TOKEN"},
+			[]string{"api.github.com", "**.githubcopilot.com", "copilot-proxy.githubusercontent.com"}},
+		"kiro": {[]string{"KIRO_API_KEY"}, []string{
+			"q.us-east-1.amazonaws.com", "q.eu-central-1.amazonaws.com",
+			"runtime.us-east-1.kiro.dev", "runtime.eu-central-1.kiro.dev",
+			"management.us-east-1.kiro.dev", "management.eu-central-1.kiro.dev",
+		}},
 	}
 	for name, w := range spec {
 		s, ok := LookupService(name)
@@ -218,9 +226,6 @@ func TestNewSandbox(t *testing.T) {
 	}
 	if _, err := NewSandbox("x1", []string{"nope"}); err == nil {
 		t.Error("unknown service: no error")
-	}
-	if _, err := NewSandbox("x1", []string{"aws"}); err == nil || !strings.Contains(err.Error(), "phase 2") {
-		t.Errorf("aws: err = %v", err)
 	}
 	if _, err := NewSandbox("system", nil); err == nil {
 		t.Error("reserved name: no error")
@@ -936,29 +941,74 @@ func FuzzPrepare(f *testing.F) {
 	f.Add("/v1/messages", "a=b", "x-api-key", "value", []byte("body"), true, "api.anthropic.com")
 	f.Add("/x", "k=@A", "X-Data", "@G", []byte("@O"), true, "evil.example")
 	f.Add("/@A", "", "Authorization", "Basic @G", []byte(""), false, "api.github.com")
+	// Custom secret seeds: @C is the placeholder of the custom secret of
+	// api.example.com.
+	f.Add("/@C", "k=@C&x=%40C", "Authorization", "Bearer @C", []byte(`{"k":"@C"}`), true, "api.example.com:443")
+	f.Add("/", "k=@C", "Content-Type", "application/json", []byte(`{"k":"@C","o":"@O"}`), true, "api.example.com")
+	f.Add("/", "", "Content-Type", "application/x-www-form-urlencoded", []byte("a=1&k=@C"), true, "API.EXAMPLE.COM.:443")
+	f.Add("/", "", "Authorization", "Basic dTpzYW5kcGl0LWNzLUNDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0ND", []byte("@C"), true, "api.example.com:443")
+	f.Add("/", "q=@C", "Content-Encoding", "gzip", []byte("@C"), true, "api.example.com:443")
+	f.Add("/", "q=@C", "X-Key", "@C", []byte("@C"), false, "api.example.com:443")
+	f.Add("/", "q=@C", "X-Key", "@C", []byte("@C"), true, "evil.example:443")
+	f.Add("/", "", "X-Key", "@C", []byte("@C@A"), true, "api.example.com:8443")
+	f.Add("/", "", "Content-Type", "text/plain", []byte("x@C"), true, "api.example.com:443")
+	// Two owner seeds: @P is the placeholder of the copilot service, which
+	// shares api.github.com with the github service.
+	f.Add("/copilot_internal/user", "", "Authorization", "Bearer @P", []byte(`{"g":"@G"}`), true, "api.github.com:443")
+	f.Add("/user", "", "Authorization", "token @G", []byte("@P"), true, "api.github.com")
+	f.Add("/", "", "authorization", "Basic eC1hY2Nlc3MtdG9rZW46Z2l0aHViX3BhdF9zYW5kcGl0UFBQUA==", []byte(""), true, "API.GITHUB.COM.:443")
+	f.Add("/", "", "X-Token", "@P", []byte("@G@P"), true, "api.github.com:443")
+	f.Add("/", "", "Authorization", "Bearer @P", []byte("@P"), true, "github.com:443")
+	f.Add("/", "", "Authorization", "Bearer @P", []byte("@P"), true, "api.individual.githubcopilot.com:443")
+	f.Add("/", "", "Authorization", "Bearer @P", []byte(""), false, "api.github.com:80")
 	f.Fuzz(func(t *testing.T, path, query, hname, hvalue string, body []byte, tls bool, host string) {
+		const (
+			customPh    = "sandpit-cs-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+			customReal  = "custom-REAL-VALUE-0123"
+			copilotPh   = "github_pat_sandpitPPPP"
+			copilotReal = "github_pat_11REALCOPILOT"
+		)
 		store := secrets.NewMemory()
 		for k, v := range allSecrets() {
 			_ = store.Set(secrets.ScopeGlobal, k, []byte(v))
+		}
+		_ = store.Set(secrets.ScopeGlobal, "tok", []byte(customReal))
+		_ = store.Set(secrets.ScopeGlobal, "copilot", []byte(copilotReal))
+		custom, _ := OpenCustomStore("")
+		if _, err := custom.Put(Custom{Scope: secrets.ScopeGlobal, Name: "tok", Host: "api.example.com", Env: []string{"TOK"}, Prefix: DefaultCustomPrefix}); err != nil {
+			t.Fatal(err)
 		}
 		sb := &Sandbox{Name: "fz", Bindings: []Binding{
 			{Service: "anthropic", Placeholder: "sk-ant-sandpit-AAAA"},
 			{Service: "github", Placeholder: "ghp_sandpitGGGG"},
 			{Service: "openai", Placeholder: "sk-sandpit-OOOO"},
+			{Service: "copilot", Placeholder: copilotPh},
+			{Service: "tok", Placeholder: customPh, Custom: true},
 		}}
 		expand := func(s string) string {
-			return strings.NewReplacer("@A", "sk-ant-sandpit-AAAA", "@G", "ghp_sandpitGGGG", "@O", "sk-sandpit-OOOO").Replace(s)
+			return strings.NewReplacer("@A", "sk-ant-sandpit-AAAA", "@G", "ghp_sandpitGGGG", "@O", "sk-sandpit-OOOO", "@P", copilotPh, "@C", customPh).Replace(s)
 		}
 		u := &url.URL{Scheme: "https", Host: "h", Path: expand(path), RawQuery: expand(query)}
-		req := &http.Request{Method: "POST", URL: u, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader([]byte(expand(string(body)))))}
+		reqBody := []byte(expand(string(body)))
+		req := &http.Request{Method: "POST", URL: u, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(reqBody))}
+		if len(reqBody)%2 == 1 {
+			// A known length, so that the custom replacement reads the
+			// body into memory. An even length stays unknown, and the
+			// body is changed as a stream.
+			req.ContentLength = int64(len(reqBody))
+		}
 		req.Header[hname] = []string{expand(hvalue)}
-		m, err := NewInjector(store).Prepare(req, sb, host, tls)
+		inj := NewInjectorWith(store, custom)
+		m, err := inj.Prepare(req, sb, host, tls)
 		if err != nil {
 			return
 		}
 		if m != nil {
 			if !errors.Is(m, ErrMisuse) || m.Where == "" {
 				t.Fatalf("bad misuse %+v", m)
+			}
+			if m.Custom != (m.Service == "tok") {
+				t.Fatalf("misuse %+v: Custom does not match the service", m)
 			}
 			return
 		}
@@ -969,15 +1019,67 @@ func FuzzPrepare(f *testing.F) {
 			}
 			return
 		}
+		if req.ContentLength > 0 && req.ContentLength != int64(len(out)) {
+			t.Fatalf("ContentLength %d, body %d bytes", req.ContentLength, len(out))
+		}
 		// A body that passes has no placeholder of a binding that does not
 		// own the host.
 		h, port := splitRequestHost(host)
+		// When github and copilot both own the host, exactly one of them
+		// writes Authorization: github when the guest header has its
+		// placeholder, else copilot when the guest header has its
+		// placeholder, else github, which is first in the binding order.
+		if tls && compiled["github"].matchHost(h, port) && compiled["copilot"].matchHost(h, port) {
+			want := "Bearer " + allSecrets()["github"]
+			if strings.EqualFold(hname, "authorization") {
+				hv := expand(hvalue)
+				switch {
+				case strings.Contains(hv, "ghp_sandpitGGGG") || strings.Contains(basicAuth(hv), "ghp_sandpitGGGG"):
+				case strings.Contains(hv, copilotPh) || strings.Contains(basicAuth(hv), copilotPh):
+					want = "Bearer " + copilotReal
+				}
+			}
+			if got := req.Header.Values("Authorization"); len(got) != 1 || got[0] != want {
+				t.Fatalf("two owners: Authorization %q, want %q", got, want)
+			}
+		}
+		customOwns := false
 		for _, b := range sb.Bindings {
-			if tls && compiled[b.Service].matchHost(h, port) {
+			var owns bool
+			if b.Custom {
+				_, cs, ok := customBinding(custom, sb.Name, b)
+				owns = tls && ok && cs.matchHost(h, port)
+				customOwns = owns
+			} else {
+				owns = tls && compiled[b.Service].matchHost(h, port)
+			}
+			if owns {
 				continue
 			}
 			if bytes.Contains(out, []byte(b.Placeholder)) {
 				t.Fatalf("body to %q passed with the placeholder of %s", host, b.Service)
+			}
+		}
+		// The owner host gets the value in place of the placeholder in
+		// the headers, the query and a body with no content coding.
+		if customOwns {
+			for _, vs := range req.Header {
+				for _, v := range vs {
+					if strings.Contains(v, customPh) || strings.Contains(basicAuth(v), customPh) {
+						t.Fatalf("header %q keeps the custom placeholder", v)
+					}
+				}
+			}
+			for _, part := range strings.Split(req.URL.RawQuery, "&") {
+				k, v, _ := strings.Cut(part, "=")
+				for _, x := range []string{k, v} {
+					if d, err := url.QueryUnescape(x); err == nil && strings.Contains(d, customPh) {
+						t.Fatalf("query %q keeps the custom placeholder", req.URL.RawQuery)
+					}
+				}
+			}
+			if identityBody(req.Header) && bytes.Contains(out, []byte(customPh)) {
+				t.Fatal("the body keeps the custom placeholder")
 			}
 		}
 	})

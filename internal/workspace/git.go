@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -70,6 +71,11 @@ func runGit(ctx context.Context, timeout time.Duration, dir string, args ...stri
 
 // runGitEnv is runGit with the environment env.
 func runGitEnv(ctx context.Context, timeout time.Duration, dir string, env []string, args ...string) (string, error) {
+	return runGitInput(ctx, timeout, dir, env, nil, args...)
+}
+
+// runGitInput is runGitEnv with stdin. A nil stdin is the null device.
+func runGitInput(ctx context.Context, timeout time.Duration, dir string, env []string, stdin io.Reader, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if dir == "" {
@@ -78,7 +84,7 @@ func runGitEnv(ctx context.Context, timeout time.Duration, dir string, env []str
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
 	cmd.Env = env
-	cmd.Stdin = nil
+	cmd.Stdin = stdin
 	var stdout, stderr cappedBuffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -427,4 +433,278 @@ func gitConfigValue(ctx context.Context, key string) string {
 		return v
 	}
 	return ""
+}
+
+// Limits of the remote functions.
+const (
+	maxRemoteName = 255
+	maxRemoteURL  = 4096
+)
+
+// RemoteConflictError tells that a remote of a Git repository has a URL
+// that is not the URL that the caller expects. The user or another program
+// changed the remote, so Sandpit does not use it or remove it. The error
+// does not give the URL, because a URL can hold a password.
+type RemoteConflictError struct {
+	// Repo is the folder of the repository.
+	Repo string
+	// Name is the name of the remote.
+	Name string
+}
+
+func (e *RemoteConflictError) Error() string {
+	return fmt.Sprintf("the Git repository %s has a remote %s with another URL", e.Repo, e.Name)
+}
+
+// AddRemote adds the remote name with the URL url to the Git repository
+// that holds the folder repo. It runs "git remote add --no-tags". So a
+// fetch from the remote gets no tags, and the default refspec writes only
+// refs/remotes/<name>/*.
+//
+// When the remote has url as its only URL, AddRemote changes nothing and
+// returns nil. When the remote has another URL or more than one URL,
+// AddRemote returns a *RemoteConflictError. The git commands run with
+// hooks and core.fsmonitor off, because an agent can change the
+// repository configuration.
+func AddRemote(ctx context.Context, repo, name, url string) error {
+	if err := checkRemote(repo, name, url); err != nil {
+		return err
+	}
+	urls, err := remoteURLs(ctx, repo, name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(urls) == 1 && urls[0] == url:
+		return nil
+	case len(urls) > 0:
+		return &RemoteConflictError{Repo: repo, Name: name}
+	}
+	args := append(slices.Clone(safeGitArgs), "remote", "add", "--no-tags", "--", name, url)
+	if _, err := runGit(ctx, gitTimeout, repo, args...); err != nil {
+		return fmt.Errorf("add the Git remote %s: %w", name, hideURL(err, url))
+	}
+	return nil
+}
+
+// hideURL returns err with the URL url removed from the arguments and the
+// output of a failed git command, so that the error does not give the URL.
+func hideURL(err error, url string) error {
+	var ge *gitError
+	if !errors.As(err, &ge) {
+		return err
+	}
+	c := *ge
+	c.args = slices.Clone(ge.args)
+	for i, a := range c.args {
+		if a == url {
+			c.args[i] = "URL"
+		}
+	}
+	c.stderr = strings.ReplaceAll(c.stderr, url, "URL")
+	return &c
+}
+
+// RemoteURL returns the URL of the remote name (remote.<name>.url) of the
+// Git repository that holds the folder repo. It returns "" and no error
+// when the remote has no URL. It returns an error when the remote has more
+// than one URL.
+//
+// The URL is untrusted text: an agent in a direct-mode sandbox of the
+// same repository can change it. Do not put it in a log or a message,
+// because it can hold a password.
+func RemoteURL(ctx context.Context, repo, name string) (string, error) {
+	if err := checkRemoteRepo(repo); err != nil {
+		return "", err
+	}
+	if err := checkRemoteName(name); err != nil {
+		return "", err
+	}
+	urls, err := remoteURLs(ctx, repo, name)
+	switch {
+	case err != nil:
+		return "", err
+	case len(urls) == 0:
+		return "", nil
+	case len(urls) > 1:
+		return "", fmt.Errorf("the Git remote %s has %d URLs", name, len(urls))
+	}
+	return urls[0], nil
+}
+
+// RemoveRemote removes the remote name from the Git repository that holds
+// the folder repo, but only when url is its only URL. It does what "git
+// remote remove" does. It removes the settings of the repository
+// configuration that name the remote: branch.<branch>.remote and
+// branch.<branch>.merge, branch.<branch>.pushRemote and
+// remote.pushDefault. It deletes the refs refs/remotes/<name>/*. For a
+// symbolic ref, such as refs/remotes/<name>/HEAD, it deletes the symbolic
+// ref and not the ref that it points to. Then it removes the section
+// remote.<name>. It tells if it removed the remote.
+//
+// When the remote has no URL, RemoveRemote changes nothing and returns
+// false and no error. When the remote has another URL or more than one
+// URL, the user changed it: RemoveRemote keeps it, and returns false and a
+// *RemoteConflictError.
+func RemoveRemote(ctx context.Context, repo, name, url string) (bool, error) {
+	if err := checkRemote(repo, name, url); err != nil {
+		return false, err
+	}
+	urls, err := remoteURLs(ctx, repo, name)
+	switch {
+	case err != nil:
+		return false, err
+	case len(urls) == 0:
+		return false, nil
+	case len(urls) > 1 || urls[0] != url:
+		return false, &RemoteConflictError{Repo: repo, Name: name}
+	}
+	// Do not use "git remote remove": it reads no core.hooksPath, so it
+	// runs the reference-transaction hook of the repository. git
+	// update-ref reads core.hooksPath, and git config runs no hook.
+	keys, err := remoteSettings(ctx, repo, name)
+	if err != nil {
+		return false, err
+	}
+	for _, key := range keys {
+		args := append(slices.Clone(safeGitArgs), "config", "--local", "--unset-all", key)
+		_, err := runGit(ctx, gitTimeout, repo, args...)
+		var ge *gitError
+		if err != nil && !(errors.As(err, &ge) && ge.code == 5) {
+			// Exit code 5 is a key that is not set.
+			return false, fmt.Errorf("remove the setting %s of the Git remote %s: %w", key, name, err)
+		}
+	}
+	prefix := "refs/remotes/" + name + "/"
+	out, err := runGit(ctx, gitTimeout, repo, append(slices.Clone(safeGitArgs), "for-each-ref", "--format=%(refname)", prefix)...)
+	if err != nil {
+		return false, fmt.Errorf("list the branches of the Git remote %s: %w", name, err)
+	}
+	var del strings.Builder
+	for _, ref := range strings.Split(out, "\n") {
+		if strings.HasPrefix(ref, prefix) && !strings.ContainsFunc(ref, unicode.IsSpace) {
+			del.WriteString("delete " + ref + "\n")
+		}
+	}
+	if del.Len() > 0 {
+		// --no-deref deletes a symbolic ref itself. Without it, git deletes
+		// the ref that the symbolic ref points to, and it refuses to delete
+		// refs/remotes/<name>/HEAD and its target in one transaction.
+		args := append(slices.Clone(safeGitArgs), "update-ref", "--no-deref", "--stdin")
+		if _, err := runGitInput(ctx, gitTimeout, repo, gitEnv(), strings.NewReader(del.String()), args...); err != nil {
+			return false, fmt.Errorf("delete the branches of the Git remote %s: %w", name, err)
+		}
+	}
+	args := append(slices.Clone(safeGitArgs), "config", "--remove-section", "remote."+name)
+	if _, err := runGit(ctx, gitTimeout, repo, args...); err != nil {
+		return false, fmt.Errorf("remove the Git remote %s: %w", name, err)
+	}
+	return true, nil
+}
+
+// remoteSettings returns the keys of the repository configuration that
+// "git remote remove" removes with the remote name: branch.<branch>.remote
+// and branch.<branch>.merge of each branch that has name as its remote,
+// and each branch.<branch>.pushRemote and remote.pushDefault with the
+// value name. It ignores a key with a control character: Git does not
+// accept such a branch name.
+func remoteSettings(ctx context.Context, repo, name string) ([]string, error) {
+	args := append(slices.Clone(safeGitArgs), "config", "--local", "-z", "--get-regexp",
+		`^(branch\..+\.(remote|pushremote)|remote\.pushdefault)$`)
+	out, err := runGit(ctx, gitTimeout, repo, args...)
+	var ge *gitError
+	if errors.As(err, &ge) && ge.code == 1 {
+		// Exit code 1: no key matches.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the branch settings of the Git remote %s: %w", name, err)
+	}
+	var keys []string
+	for _, entry := range strings.Split(out, "\x00") {
+		key, val, ok := strings.Cut(entry, "\n")
+		if !ok || val != name || !utf8.ValidString(key) || strings.ContainsFunc(key, unicode.IsControl) {
+			continue
+		}
+		keys = append(keys, key)
+		if branch, ok := strings.CutSuffix(key, ".remote"); ok && strings.HasPrefix(branch, "branch.") {
+			keys = append(keys, branch+".merge")
+		}
+	}
+	return keys, nil
+}
+
+// remoteURLs returns the values of remote.<name>.url in the configuration
+// that Git uses in repo.
+func remoteURLs(ctx context.Context, repo, name string) ([]string, error) {
+	args := append(slices.Clone(safeGitArgs), "config", "-z", "--get-all", "remote."+name+".url")
+	out, err := runGit(ctx, gitTimeout, repo, args...)
+	var ge *gitError
+	if errors.As(err, &ge) && ge.code == 1 {
+		// Exit code 1: the key is not set.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the URL of the Git remote %s: %w", name, err)
+	}
+	out = strings.TrimSuffix(out, "\x00")
+	if out == "" {
+		return []string{""}, nil
+	}
+	return strings.Split(out, "\x00"), nil
+}
+
+func checkRemote(repo, name, url string) error {
+	if err := checkRemoteRepo(repo); err != nil {
+		return err
+	}
+	if err := checkRemoteName(name); err != nil {
+		return err
+	}
+	return checkRemoteURL(url)
+}
+
+func checkRemoteRepo(repo string) error {
+	if repo == "" || !filepath.IsAbs(repo) {
+		return fmt.Errorf("the repository path %q is not an absolute path", repo)
+	}
+	if fi, err := os.Stat(repo); err != nil || !fi.IsDir() {
+		return fmt.Errorf("repository %s is not a folder", repo)
+	}
+	return nil
+}
+
+// checkRemoteName accepts a remote name of letters, digits, "-", "_" and
+// ".". The name starts with a letter or a digit, and it is a valid
+// component of a Git reference name. Git itself also accepts other names,
+// for example names with "/".
+func checkRemoteName(name string) error {
+	bad := name == "" || len(name) > maxRemoteName || !isAlnumByte(name[0]) ||
+		strings.HasSuffix(name, ".") || strings.HasSuffix(name, ".lock") || strings.Contains(name, "..")
+	for i := 0; i < len(name) && !bad; i++ {
+		c := name[i]
+		bad = !isAlnumByte(c) && c != '-' && c != '_' && c != '.'
+	}
+	if bad {
+		return fmt.Errorf("invalid Git remote name %q", name)
+	}
+	return nil
+}
+
+// checkRemoteURL refuses a URL that git could read as an option, and a
+// URL with control characters. The error does not give the URL.
+func checkRemoteURL(url string) error {
+	switch {
+	case url == "":
+		return errors.New("empty Git remote URL")
+	case len(url) > maxRemoteURL:
+		return errors.New("the Git remote URL is too long")
+	case strings.HasPrefix(url, "-"), !utf8.ValidString(url), strings.ContainsFunc(url, unicode.IsControl):
+		return errors.New("the Git remote URL is not valid")
+	}
+	return nil
+}
+
+func isAlnumByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }

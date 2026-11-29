@@ -17,6 +17,12 @@
 //     cloud-synced storage.
 //   - Parallel agents: CreateWorktree makes a Git worktree and a branch on
 //     the host.
+//   - Clone mode: AddRemote, RemoteURL and RemoveRemote manage the remote
+//     of a sandbox in the host repository. The git commands run with hooks
+//     and core.fsmonitor off. RemoveRemote removes a remote only when its
+//     URL is still the URL of the sandbox. No error of these functions
+//     gives a URL, because a URL can hold a password. The GitGuard
+//     reports remote.<name>.vcs as a config key that runs commands.
 package workspace
 
 import "context"
@@ -213,10 +219,11 @@ func (g *GitGuard) Run(ctx context.Context) error { return g.impl.run(ctx) }
 // It also returns core.gitProxy, core.alternateRefsCommand,
 // credential.*.helper, diff.*.command, mergetool.*.cmd, difftool.*.cmd,
 // gpg.ssh.defaultKeyCommand, remote.*.uploadpack, remote.*.receivepack,
-// protocol.allow and protocol.ext.allow with "always" or "user", pager.*
-// values that are not booleans, interactive.diffFilter, submodule.*.update
-// values that start with "!", trailer.*.command, hook.*.command and some
-// more. core.fsmonitor with a boolean value is safe.
+// remote.*.vcs, protocol.allow and protocol.ext.allow with "always" or
+// "user", pager.* values that are not booleans, interactive.diffFilter,
+// submodule.*.update values that start with "!", trailer.*.command,
+// hook.*.command and some more. core.fsmonitor with a boolean value is
+// safe.
 //
 // A key is "section.subsection.name": the section and the name are in
 // lower case, and the subsection keeps its case. The keys are sorted, with

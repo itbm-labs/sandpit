@@ -48,6 +48,7 @@ func buildSetup(t *testing.T, h *harness) (*builder, string) {
 	b := &builder{}
 	h.srv.Lock()
 	h.srv.ExecFunc = b.exec
+	h.srv.Templates = nil
 	h.srv.Unlock()
 	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["sandpit-build:latest"],"Layers":[]}]`)
 	ctx := h.workspace("app")
@@ -242,24 +243,27 @@ func TestTemplateBuildFails(t *testing.T) {
 
 func TestTemplatePullLsRm(t *testing.T) {
 	h := newHarness(t)
-	h.mustRun(0, "template", "pull", "ghcr.io/sandpit/codex:1")
-	if !strings.HasPrefix(h.out(), "Pulled ghcr.io/sandpit/codex:1 (sha256:abab") || !strings.Contains(h.out(), "1.0 MiB") {
+	h.srv.Lock()
+	h.srv.Templates = nil
+	h.srv.Unlock()
+	h.mustRun(0, "template", "pull", "registry.example.com/team/codex:1")
+	if !strings.HasPrefix(h.out(), "Pulled registry.example.com/team/codex:1 (sha256:abab") || !strings.Contains(h.out(), "1.0 MiB") {
 		t.Errorf("pull output = %q", h.out())
 	}
 	var body api.TemplatePull
 	h.body("POST", "/v1/templates/pull", &body)
-	if body.Ref != "ghcr.io/sandpit/codex:1" {
+	if body.Ref != "registry.example.com/team/codex:1" {
 		t.Errorf("pull body = %+v", body)
 	}
 	if len(h.srv.RequestsTo("POST", "/v1/templates/pull")[0].Header.Get("Idempotency-Key")) == 0 {
 		t.Error("the pull has no Idempotency-Key")
 	}
 	h.mustRun(0, "templates", "ls")
-	if !strings.Contains(h.out(), "REFERENCE") || !strings.Contains(h.out(), "ghcr.io/sandpit/codex:1") {
+	if !strings.Contains(h.out(), "REFERENCE") || !strings.Contains(h.out(), "registry.example.com/team/codex:1") {
 		t.Errorf("ls = %q", h.out())
 	}
 	h.mustRun(0, "template", "ls", "-q")
-	if h.out() != "ghcr.io/sandpit/codex:1\n" {
+	if h.out() != "registry.example.com/team/codex:1\n" {
 		t.Errorf("ls -q = %q", h.out())
 	}
 	h.mustRun(0, "template", "rm", "000000000001")

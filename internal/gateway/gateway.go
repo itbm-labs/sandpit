@@ -49,6 +49,16 @@
 // localhost:PORT on the host only when a rule allows
 // host.sandpit.internal:PORT.
 //
+// Published ports: a published port forwards a host address into a
+// sandbox. The gateway refuses each upstream connection to the host
+// address of a published port (Options.PublishedPorts), with the rule ID
+// policy.RulePublishedPort, so that there is no route between sandboxes.
+// The check applies at the dial to host.sandpit.internal (127.0.0.1 on
+// the host), to an IP address, to each address of a host name, and to
+// each address of a name that goes to the upstream proxy. An allow rule
+// cannot open a published port. A name with other addresses goes to an
+// address that is not published.
+//
 // UDP and ICMP: UDP other than DNS and all ICMP never reach the gateway.
 // The helper drops them and counts them. QUIC clients then use TCP.
 //
@@ -107,6 +117,16 @@ type Resolver interface {
 	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
 }
 
+// PortLookup finds the published ports of the sandboxes.
+// *portfwd.Registry satisfies it.
+type PortLookup interface {
+	// Lookup reports whether ip and port is the host address of a
+	// published port, and returns the name of its sandbox. A port of a
+	// stopped sandbox and a port in the state failed also count, because
+	// the address stays reserved for that sandbox.
+	Lookup(ip netip.Addr, port uint16) (string, bool)
+}
+
 // Options configure a Gateway.
 type Options struct {
 	Policy    *policy.Engine
@@ -129,7 +149,12 @@ type Options struct {
 	// HostServiceDial dials localhost:port on the host for
 	// host.sandpit.internal. Nil means a dial to 127.0.0.1.
 	HostServiceDial func(ctx context.Context, port uint16) (net.Conn, error)
-	Logger          *slog.Logger
+	// PublishedPorts finds the published ports of all sandboxes. The
+	// gateway refuses a connection to the host address of a published
+	// port. For host.sandpit.internal, it checks 127.0.0.1. Nil turns the
+	// check off.
+	PublishedPorts PortLookup
+	Logger         *slog.Logger
 }
 
 // Gateway is the egress proxy. It is safe for concurrent use.

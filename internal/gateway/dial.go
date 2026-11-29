@@ -130,6 +130,8 @@ func errUpstreamLimit() *dialDenied {
 //     CONNECT to an IP address. The proxy resolves the name again: a DNS
 //     answer that changes between the two lookups is a residual risk. With
 //     no host name, it sends CONNECT for the address.
+//   - On all these paths, it refuses the host address of a published port
+//     (see publishedDenied), also when a rule allows the address.
 //
 // Each connection counts against the upstream connection limit of the
 // sandbox until it closes.
@@ -153,6 +155,9 @@ func (g *gw) dialUpstream(ctx context.Context, sb *Sandbox, u *upstream) (net.Co
 // dialChecked is dialUpstream with no connection limit.
 func (g *gw) dialChecked(ctx context.Context, sb *Sandbox, u *upstream) (net.Conn, error) {
 	if u.isHostService() {
+		if d := g.publishedDenied(netconf.HostName, hostServiceAddr, u.port); d != nil {
+			return nil, d
+		}
 		return g.hostFn(ctx, u.port)
 	}
 	ctx, cancel := context.WithTimeout(ctx, dialTimeout)
@@ -168,6 +173,11 @@ func (g *gw) dialChecked(ctx context.Context, sb *Sandbox, u *upstream) (net.Con
 				ruleID: policy.RulePrivateAddress,
 				reason: fmt.Sprintf("%s is a private, loopback, link-local or metadata address. Only an IP or CIDR rule can allow it.", ip),
 			}
+		}
+		// Also through the upstream proxy: the proxy can be on the
+		// host, or can connect to an address of the host.
+		if d := g.publishedDenied("", ip, u.port); d != nil {
+			return nil, d
 		}
 		addr := netip.AddrPortFrom(ip, u.port).String()
 		proxy, err := g.proxyFor(addr, u)
@@ -264,11 +274,11 @@ func (g *gw) resolveChecked(ctx context.Context, sb *Sandbox, host string, port 
 }
 
 // checkAddrs is resolveChecked for the addresses of host that the gateway
-// already has.
+// already has. It also drops the host address of each published port.
 func (g *gw) checkAddrs(ctx context.Context, sb *Sandbox, host string, port uint16, addrs []netip.Addr) ([]netip.Addr, error) {
 	var keep []netip.Addr
 	var dropped netip.Addr
-	var denied *dialDenied
+	var denied, published *dialDenied
 	for _, a := range addrs {
 		a = a.WithZone("").Unmap()
 		if !a.IsValid() || slices.Contains(keep, a) {
@@ -282,11 +292,18 @@ func (g *gw) checkAddrs(ctx context.Context, sb *Sandbox, host string, port uint
 			dropped = a
 			continue
 		}
+		if d := g.publishedDenied(host, a, port); d != nil {
+			published = d
+			continue
+		}
 		keep = append(keep, a)
 	}
 	if len(keep) == 0 {
 		if denied != nil {
 			return nil, denied
+		}
+		if published != nil {
+			return nil, published
 		}
 		if dropped.IsValid() {
 			return nil, rebindDenied(host, dropped)
@@ -334,8 +351,8 @@ func (g *gw) plainProxy(ctx context.Context, sb *Sandbox, u *upstream) (*url.URL
 // checkNameForProxy checks a name before the gateway sends it to the
 // upstream proxy, which resolves it again. The name must resolve on the
 // host, no address may match an IP or CIDR deny rule (the proxy chooses
-// the address), and each address must be public or allowed by an IP or
-// CIDR rule.
+// the address), each address must be public or allowed by an IP or CIDR
+// rule, and no address may be the host address of a published port.
 func (g *gw) checkNameForProxy(ctx context.Context, sb *Sandbox, host string, port uint16) error {
 	_, err := g.proxyNameAddrs(ctx, sb, host, port)
 	return err
@@ -361,6 +378,9 @@ func (g *gw) proxyNameAddrs(ctx context.Context, sb *Sandbox, host string, port 
 		}
 		if policy.IsPrivate(a) && !g.privateAllowed(ctx, sb, a, port) {
 			return nil, rebindDenied(host, a)
+		}
+		if d := g.publishedDenied(host, a, port); d != nil {
+			return nil, d
 		}
 		all = append(all, a)
 	}
@@ -429,6 +449,37 @@ func rebindDenied(host string, a netip.Addr) *dialDenied {
 		ruleID: policy.RulePrivateAddress,
 		reason: fmt.Sprintf("%s resolves to %s, a private, loopback, link-local or metadata address. Only an IP or CIDR rule can allow it.", host, a),
 	}
+}
+
+// hostServiceAddr is the host address that the default HostServiceDial
+// connects to for host.sandpit.internal.
+var hostServiceAddr = netip.AddrFrom4([4]byte{127, 0, 0, 1})
+
+// publishedDenied returns the error for a connection to ip and port when
+// they are the host address of a published port (Options.PublishedPorts),
+// or nil. A published port leads into a sandbox, so the connection would
+// be a route between sandboxes. host is the name that resolves to ip,
+// netconf.HostName for a host service, or "" for an address. The reason
+// names no sandbox, because the guest sees it on the blocked page.
+func (g *gw) publishedDenied(host string, ip netip.Addr, port uint16) *dialDenied {
+	if g.opts.PublishedPorts == nil || !ip.IsValid() {
+		return nil
+	}
+	if _, ok := g.opts.PublishedPorts.Lookup(ip, port); !ok {
+		return nil
+	}
+	const why = "A sandbox cannot connect to a published port, so that there is no route between sandboxes."
+	addr := netip.AddrPortFrom(ip, port)
+	var reason string
+	switch host {
+	case netconf.HostName:
+		reason = fmt.Sprintf("%s:%d is a published port of a sandbox. %s", netconf.HostName, port, why)
+	case "":
+		reason = fmt.Sprintf("%s is the host address of a published port of a sandbox. %s", addr, why)
+	default:
+		reason = fmt.Sprintf("%s resolves to %s, and %s is the host address of a published port of a sandbox. %s", host, ip, addr, why)
+	}
+	return &dialDenied{ruleID: policy.RulePublishedPort, reason: reason}
 }
 
 // addrDenied returns the error for an address of host that an IP or CIDR

@@ -134,6 +134,8 @@ func TestNoManager(t *testing.T) {
 		{"GET", "/v1/sandboxes/x/files?path=/a"},
 		{"PUT", "/v1/sandboxes/x/files?path=/a"},
 		{"GET", "/v1/sandboxes/x/ports"},
+		{"POST", "/v1/sandboxes/x/ports"},
+		{"DELETE", "/v1/sandboxes/x/ports?host_port=8080"},
 		{"GET", "/v1/operations/x"},
 		{"GET", "/v1/templates"},
 		{"POST", "/v1/templates/pull"},
@@ -443,9 +445,11 @@ func TestSecrets(t *testing.T) {
 	}
 
 	// Errors.
-	h.expectError(http.StatusNotImplemented, "not_implemented", "PUT", "/v1/secrets/global/aws", map[string]any{"value": value})
-	e := h.expectError(http.StatusNotImplemented, "not_implemented", "PUT", "/v1/secrets/global/my-token", map[string]any{"value": value})
-	if !strings.Contains(e.Message, "phase 2") {
+	// The aws value must be a complete AWS key.
+	h.expectError(http.StatusBadRequest, "invalid_argument", "PUT", "/v1/secrets/global/aws", map[string]any{"value": value})
+	// A custom secret name with no definition (see custom_secrets_test.go).
+	e := h.expectError(http.StatusBadRequest, "invalid_argument", "PUT", "/v1/secrets/global/my-token", map[string]any{"value": value})
+	if e.Hint == nil || !strings.Contains(*e.Hint, "sandpit secret set-custom") {
 		t.Errorf("custom secret error %+v", e)
 	}
 	h.expectError(http.StatusBadRequest, "invalid_argument", "PUT", "/v1/secrets/global/bad%20name", map[string]any{"value": value})

@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,11 +18,14 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/helperproto"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
 )
@@ -90,12 +94,21 @@ type entry struct {
 	// operation lock; a new pull then does not start.
 	cancelPull   context.CancelCauseFunc
 	removeWanted bool
+	// cancelClone stops the clone of a start in clone mode (clone.go), or
+	// is nil. A stop and a forced remove use it. stopWaits counts the
+	// stops of a sandbox in clone mode that wait for the operation lock;
+	// while it is not 0, a new clone does not start.
+	cancelClone context.CancelCauseFunc
+	stopWaits   int
 
 	// lock serialises the operations of the sandbox. It has a capacity of
 	// one.
 	lock chan struct{}
 	// saveMu serialises the writes of the state file.
 	saveMu sync.Mutex
+	// portsMu serialises the changes of the published ports and of their
+	// listeners (ports.go). Take it before manager.mu.
+	portsMu sync.Mutex
 }
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
@@ -109,10 +122,16 @@ type manager struct {
 	tpl      *templates.Store
 	pol      *policy.Engine
 	sec      secrets.Store
+	custom   customStore
+	portReg  *portfwd.Registry
 	bus      *events.Bus
 	gw       gatewayAPI
 	caPEM    []byte
 	log      *slog.Logger
+	// signConfirmer is Options.SignConfirmer (sshagent.go).
+	signConfirmer func(sandbox string) sshagent.Confirmer
+	// fsrc is Options.FileEvents (fsevents.go), or nil.
+	fsrc fsevents.Source
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -126,6 +145,12 @@ type manager struct {
 	closed bool
 	byID   map[string]*entry
 	byName map[string]*entry
+
+	// repoMu serialises the changes that the manager makes to the config
+	// of host Git repositories (changeRepoConfig in clone.go). Git does
+	// not wait for the lock file of a config file, so two changes of one
+	// repository at the same time could fail.
+	repoMu sync.Mutex
 
 	opMu sync.Mutex
 	ops  map[string]*Operation
@@ -149,6 +174,9 @@ type manager struct {
 	// opHook, when it is not nil, runs at the start of each operation
 	// goroutine. Tests use it to change the order of goroutines.
 	opHook func(kind, target, opID string)
+	// portListen, when it is not nil, opens the listeners of the
+	// published ports (portfwd.Options.Listen).
+	portListen func(ctx context.Context, network, address string) (net.Listener, error)
 }
 
 func newManager(ctx context.Context, opts Options) (*Manager, error) {
@@ -168,9 +196,13 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		tpl:            opts.Templates,
 		pol:            opts.Policy,
 		sec:            opts.Secrets,
+		custom:         opts.CustomSecrets,
+		portReg:        opts.PortRegistry,
 		bus:            opts.Bus,
 		caPEM:          slices.Clone(opts.CACertPEM),
 		log:            opts.Logger,
+		signConfirmer:  opts.SignConfirmer,
+		fsrc:           opts.FileEvents,
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},
@@ -188,6 +220,9 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	if m.settings == nil {
 		m.settings = config.Defaults
+	}
+	if m.portReg == nil {
+		m.portReg = portfwd.NewRegistry()
 	}
 	if m.log == nil {
 		m.log = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -291,6 +326,7 @@ func (m *manager) load(ctx context.Context) error {
 			docker := m.settings().DockerEnabled()
 			sb.Docker, migrate = &docker, true
 		}
+		m.reservePorts(sb)
 		e := newEntry(sb, ag)
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
@@ -353,6 +389,10 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		state, msg, startedAt = StateError, "the backend "+sb.Backend+" is not available", time.Time{}
 	case st.State == backend.StateRunning:
 		state, msg = StateRunning, ""
+		if needsClone(sb) {
+			// resumeClone finishes the start.
+			state = StateStarting
+		}
 		if startedAt.IsZero() {
 			startedAt = st.StartedAt.UTC()
 		}
@@ -384,6 +424,8 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
 		m.startRuntime(e, nil)
+		// A clone that the last daemon did not finish.
+		m.resumeClone(e)
 	}
 }
 
@@ -670,9 +712,41 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		sb.Services = sb.Creds.Services(m.sec)
 	}
 	if sb.State == StateRunning {
+		// The two calls go to different processes, so they run at the
+		// same time.
+		mem := make(chan int64, 1)
+		go func() { mem <- m.memoryUsage(ctx, e) }()
 		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
+		sb.MemoryUsage = <-mem
 	}
+	sb.PortStatus = m.portStatus(e)
 	return sb, nil
+}
+
+// maxMemoryUsage is the largest memory value of a helper that the manager
+// accepts, 1 PiB. A larger value is not real.
+const maxMemoryUsage = 1 << 50
+
+// memoryUsage returns the bytes of memory that a running sandbox uses on
+// the host, from the helper (OpStats), or 0 when the helper cannot tell.
+func (m *manager) memoryUsage(ctx context.Context, e *entry) int64 {
+	rt, xerr := m.guestRuntime(e)
+	if xerr != nil {
+		return 0
+	}
+	resp, ok := rt.helperStats(ctx)
+	if !ok {
+		return 0
+	}
+	switch resp.MemorySource {
+	case helperproto.MemorySourceCgroup, helperproto.MemorySourcePSS, helperproto.MemorySourceRSS:
+	default:
+		return 0
+	}
+	if resp.MemoryBytes <= 0 || resp.MemoryBytes > maxMemoryUsage {
+		return 0
+	}
+	return resp.MemoryBytes
 }
 
 func (m *manager) lookupCopy(key string) (*Sandbox, error) {
@@ -714,6 +788,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}
+		sb.PortStatus = m.portStatus(e)
 		out = append(out, sb)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -721,9 +796,9 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 }
 
 // sameWorkspace tells if a sandbox has the workspace with the clean path or
-// the real path.
+// the real path. Only a sandbox in direct or clone mode has a workspace.
 func sameWorkspace(sb *Sandbox, clean, real string) bool {
-	if sb.Mode != ModeDirect || sb.Workspace == "" {
+	if (sb.Mode != ModeDirect && sb.Mode != ModeClone) || sb.Workspace == "" {
 		return false
 	}
 	if sb.Workspace == clean {

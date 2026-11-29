@@ -5,6 +5,17 @@
 // backends (libkrun on KVM and Virtualization.framework on macOS), and
 // phase 3 adds OpenVMM on Windows. Built-in drivers implement Driver; other
 // drivers come as gRPC plug-ins in a later phase.
+//
+// A driver can also implement optional interfaces:
+//
+//   - DiskImager: the guest boots from the read-only base disk of the
+//     template (Image.BaseDisk), not from an unpacked root file system.
+//   - DeviceDiskLimit: the size of the disk device is the disk limit. The
+//     guest gets ENOSPC at the limit, and the sandbox continues to run.
+//
+// The microVM driver (package backend/microvm, the backends libkrun and vz)
+// implements both. It also implements templates.DiskBuilder: it makes the
+// base disks of the templates.
 package backend
 
 import (
@@ -51,6 +62,10 @@ type Image struct {
 	RootfsDir string `json:"rootfs_dir"`
 	// Env is the image environment, KEY=VALUE.
 	Env []string `json:"env,omitempty"`
+	// BaseDisk is the read-only base disk of the template: an ext4 image
+	// file. All sandboxes of the template share it. Only a DiskImager
+	// driver uses it. It is empty for the other drivers.
+	BaseDisk string `json:"base_disk,omitempty"`
 }
 
 // Spec is everything that a backend needs to start a sandbox.
@@ -142,4 +157,33 @@ type Driver interface {
 	// order) into dst, with the file owners that the guest must see. The
 	// template store calls it.
 	UnpackLayers(ctx context.Context, layers []string, dst string) error
+}
+
+// DiskImager is an optional interface of a Driver. A driver that
+// implements it starts a sandbox from the base disk of the template
+// (Image.BaseDisk), and not from an unpacked root file system
+// (Image.RootfsDir). The microVM drivers implement it.
+//
+// Such a driver also makes the base disks: it implements
+// templates.DiskBuilder with a builder VM. Before a start, the daemon
+// gives the driver to templates.Store.EnsureDisk, and it sets
+// Image.BaseDisk to the disk that EnsureDisk returns. (This package does
+// not import package templates, so that the helper binary does not get
+// the registry code.)
+type DiskImager interface {
+	// UsesBaseDisk tells that Start needs Image.BaseDisk. A DiskImager
+	// returns true.
+	UsesBaseDisk() bool
+}
+
+// DeviceDiskLimit is an optional interface of a Driver. A driver that
+// implements it applies the disk limit itself: the read-write disk of the
+// sandbox is a device of Resources.DiskBytes. When the disk is full, the
+// guest gets ENOSPC and the sandbox continues to run. The manager thus
+// does not stop such a sandbox at the disk limit. DiskUsage still tells
+// the disk space that the device uses on the host.
+type DeviceDiskLimit interface {
+	// DeviceDiskLimit tells that the disk limit is the size of the disk
+	// device. A DeviceDiskLimit driver returns true.
+	DeviceDiskLimit() bool
 }

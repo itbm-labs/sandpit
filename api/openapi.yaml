@@ -273,7 +273,10 @@ paths:
     get:
       tags: [ports]
       operationId: listPorts
-      summary: List published ports (phase 2).
+      summary: List published ports.
+      description: |
+        Returns the port records of the sandbox, also when the sandbox is
+        stopped. The read-only fields give the live state of each port.
       responses:
         "200":
           description: The published ports.
@@ -286,8 +289,20 @@ paths:
     post:
       tags: [ports]
       operationId: publishPort
-      summary: Publish a guest port on the host (phase 2).
-      description: Returns `501` with the code `not_implemented` until phase 2.
+      summary: Publish a guest port on the host.
+      description: |
+        Publishes a TCP port of the guest on a host address. The default host
+        address is `127.0.0.1`. The daemon carries each connection over the
+        guest agent channel, so the port needs no network rule.
+
+        The daemon keeps the record. When the sandbox runs, the daemon opens
+        the host port at once. When the sandbox is stopped, the daemon opens
+        the host port at the next start.
+
+        A publish that is identical to a record gives `201` and the record
+        again. If the port of that record has the state `failed`, the daemon
+        tries to open it again. The daemon ignores the read-only fields in the
+        request.
       requestBody:
         required: true
         content:
@@ -295,23 +310,71 @@ paths:
             schema: {$ref: "#/components/schemas/Port"}
       responses:
         "201":
-          description: The published port.
+          description: The published port. An identical publish also gives 201.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Port"}
+        "400":
+          description: |
+            `invalid_argument`: a port is out of range, the protocol is not
+            `tcp`, the host address is not an IP address, or the host has no
+            such address.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403":
+          description: |
+            `forbidden`: the daemon user cannot open the host port, for
+            example a port below 1024.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: "`not_found`: there is no sandbox with this ID or name."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: |
+            `conflict`: another sandbox or another program uses the host
+            address, this sandbox has the host address for another guest port,
+            or the daemon removes the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         default: {$ref: "#/components/responses/Error"}
     delete:
       tags: [ports]
       operationId: unpublishPort
-      summary: Remove a published port (phase 2).
+      summary: Remove a published port.
+      description: |
+        Removes the port records with this host port, closes the host port and
+        closes its open connections. With `host_ip`, the call removes only the
+        record with that host address. Without `host_ip`, the call removes all
+        records with that host port.
       parameters:
         - name: host_port
           in: query
           required: true
           schema: {type: integer, minimum: 1, maximum: 65535}
+        - name: host_ip
+          in: query
+          required: false
+          description: The host address of the record, for example `127.0.0.1` or `::1`.
+          schema: {type: string}
       responses:
         "204":
           description: The port is removed.
+        "400":
+          description: "`invalid_argument`: `host_ip` is not an IP address."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "404":
+          description: "`not_found`: there is no sandbox with this ID or name, or no record matches."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
         default: {$ref: "#/components/responses/Error"}
   /v1/operations/{id}:
     parameters:
@@ -487,12 +550,23 @@ paths:
       - name: name
         in: path
         required: true
-        description: The name of a built-in service, for example `anthropic`.
+        description: The name of a built-in service, for example `anthropic`, or the name of a custom secret.
         schema: {type: string}
     put:
       tags: [secrets]
       operationId: putSecret
       summary: Set a secret. The daemon puts the value in the keychain.
+      description: |
+        For a built-in service, send only `value`.
+
+        For a custom secret, send `custom` with the value. `custom` sets the
+        one host that gets the value, and the guest variables that hold the
+        placeholder. A PUT with `custom` makes the definition or replaces it.
+        The value of a custom secret must have at least 8 bytes.
+
+        A PUT to a custom name without `custom` changes only the value of the
+        definition that exists. If there is no definition, the answer is
+        `invalid_argument` with the hint `sandpit secret set-custom`.
       requestBody:
         required: true
         content:
@@ -621,7 +695,17 @@ paths:
         type) and `data` (an `Event` object as JSON). Send `Last-Event-ID` to
         continue after a sequence number. The event types are
         `sandbox.state`, `network.decision`, `approval.requested`,
-        `approval.resolved`, `alert` and `operation`.
+        `approval.resolved`, `alert`, `operation`, `port.state` and
+        `ssh.signature`.
+
+        `port.state` tells that a published port changed its state. Its data
+        has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
+        `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+
+        `ssh.signature` tells the result of a signature request through the
+        forwarded SSH agent of a sandbox. Its data has `sandbox`,
+        `fingerprint`, `comment`, `purpose`, `decision` and `scope`. It never
+        has the data to sign.
       parameters:
         - name: types
           in: query
@@ -716,8 +800,22 @@ components:
     WorkspaceMode:
       type: string
       description: |
-        `direct` and `mountless` are available in phase 1. `clone` comes in
-        phase 2 and `review` in phase 3.
+        `direct`, `mountless` and `clone` are available. `review` comes in
+        phase 3.
+
+        In `clone` mode, the workspace must be the top folder of a Git
+        repository. The guest gets the workspace read-only at
+        `/run/sandbox/source`, and the sandbox makes a private clone on its
+        disk at the first start. The host repository gets the remote
+        `sandpit-<name>`, so that you can fetch the work of the sandbox.
+
+        A create in `clone` mode fails with `invalid_argument` when the
+        workspace is not the top folder of a Git repository, or when the
+        request has `shadows` or `worktree`. It fails with `conflict` when the
+        host repository has a remote `sandpit-<name>` with a URL other than
+        `sandpit::<name>`. When you remove the sandbox, the daemon also
+        removes the remote. If the daemon cannot remove the remote, the remove
+        does not fail.
       enum: [direct, mountless, clone, review]
     Mount:
       type: object
@@ -738,7 +836,7 @@ components:
       properties:
         agent:
           type: string
-          description: Agent name, for example `claude`, `codex`, `gemini` or `shell`.
+          description: Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or `shell`.
         name:
           type: string
           description: Sandbox name. The default is `<agent>-<workspace folder name>`.
@@ -751,7 +849,12 @@ components:
           description: Template image reference. The default comes from the agent.
         backend:
           type: string
-          description: Backend name. The default comes from the settings.
+          description: |
+            Backend name: `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. The
+            default comes from the settings. `auto` selects the microVM
+            backend of the host when it is available, and `gvisor` when it is
+            not. `microvm` is the microVM backend of the host: `libkrun` on
+            Linux and `vz` on macOS.
         resources: {$ref: "#/components/schemas/Resources"}
         mounts:
           type: array
@@ -760,6 +863,7 @@ components:
           type: array
           description: Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
           items: {type: string}
+        ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
         worktree:
           type: string
           description: Make a Git worktree and a branch with this name on the host, and use it as the workspace.
@@ -772,6 +876,42 @@ components:
         start:
           type: boolean
           default: true
+    SSHAgentConfig:
+      type: object
+      description: |
+        SSH agent forwarding for a sandbox. The settings are fixed when the
+        sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
+        keys in `keys`. The private keys stay in the agent of the host.
+      properties:
+        enabled:
+          type: boolean
+          default: false
+          description: Forward the SSH agent of the host. With `enabled`, `keys` must have at least one key.
+        keys:
+          type: array
+          description: "The keys that the guest can use: a `SHA256:` fingerprint or the exact comment of a key."
+          items: {type: string}
+        confirm:
+          type: boolean
+          default: true
+          description: Ask for an `ssh-sign` approval before each signature. With no answer before the timeout, the daemon refuses the signature.
+    CloneInfo:
+      type: object
+      description: The clone of a sandbox in `clone` mode. Set only in `clone` mode.
+      required: [source, remote, path, ready]
+      properties:
+        source:
+          type: string
+          description: The host repository. The guest gets it read-only at `/run/sandbox/source`.
+        remote:
+          type: string
+          description: "The name of the remote in the host repository, `sandpit-<name>`."
+        path:
+          type: string
+          description: The path of the clone in the guest.
+        ready:
+          type: boolean
+          description: True when the clone is complete. The daemon makes the clone at the first start.
     AgentSession:
       type: object
       required: [exec_id, running]
@@ -804,17 +944,36 @@ components:
         started_at: {type: [string, "null"], format: date-time}
         limited:
           type: array
-          description: Features that work only partly on this backend, for example `docker`.
+          description: |
+            Features that work only partly in this sandbox:
+
+            - `docker`: the Docker Engine runs with extra settings of the
+              gVisor backend.
+            - `docker-network`: containers on a Docker bridge network have no
+              network access. Containers with `--network=host` work.
+            - `file-events`: the sandbox has more folders than the watch
+              limit, so some changes on the host do not cause file events in
+              the guest.
           items: {type: string}
         warnings:
           type: array
           items: {type: string}
         disk_usage_bytes: {type: integer, format: int64}
+        memory_usage_bytes:
+          type: integer
+          format: int64
+          description: The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
         agent_session: {$ref: "#/components/schemas/AgentSession"}
         services:
           type: array
           description: Credential services with a placeholder in this sandbox.
           items: {type: string}
+        ports:
+          type: array
+          description: The published ports of the sandbox, with their live state.
+          items: {$ref: "#/components/schemas/Port"}
+        clone: {$ref: "#/components/schemas/CloneInfo"}
+        ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
     TemplateRef:
       type: object
       required: [ref]
@@ -876,14 +1035,55 @@ components:
         running: {type: boolean}
         exit_code: {type: [integer, "null"]}
         created_at: {type: string, format: date-time}
+    PortState:
+      type: string
+      description: |
+        The live state of a published port. `listening`: the host port is
+        open. `stopped`: the sandbox does not run, so the host port is closed.
+        `failed`: the daemon could not open the host port; `error` tells why.
+      enum: [listening, stopped, failed]
+      x-enum-varnames: [PortStateListening, PortStateStopped, PortStateFailed]
     Port:
       type: object
+      description: |
+        A guest port that the daemon publishes on a host address. The fields
+        that are read-only come only in answers.
       required: [host_port, guest_port]
       properties:
-        host_ip: {type: string, default: 127.0.0.1}
+        host_ip:
+          type: string
+          default: 127.0.0.1
+          description: |
+            The host address, an IPv4 or IPv6 address. The default is
+            `127.0.0.1`, so only programs on the host can connect. An address
+            that is not a loopback address lets other computers connect.
         host_port: {type: integer, minimum: 1, maximum: 65535}
-        guest_port: {type: integer, minimum: 1, maximum: 65535}
+        guest_port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: The TCP port in the guest. The guest agent connects to it on the loopback address of the guest.
         protocol: {type: string, enum: [tcp], default: tcp}
+        sandbox:
+          type: string
+          readOnly: true
+          description: The name of the sandbox.
+        state:
+          $ref: "#/components/schemas/PortState"
+          readOnly: true
+        error:
+          type: string
+          readOnly: true
+          description: Why the daemon could not open the host port. Set only for the state `failed`.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        connections:
+          type: integer
+          minimum: 0
+          readOnly: true
+          description: The number of open connections through the port.
     Preset:
       type: string
       enum: [allow-all, balanced, deny-all]
@@ -1005,13 +1205,42 @@ components:
         hosts:
           type: array
           items: {type: string}
+        env:
+          type: array
+          description: The guest variables that hold the placeholder of the secret.
+          items: {type: string}
         updated_at: {type: string, format: date-time}
         store: {type: string, description: "`keychain`, `file` or `file+systemd-creds`."}
+    CustomSecretSpec:
+      type: object
+      description: |
+        The definition of a custom secret. The daemon replaces the placeholder
+        with the value only in requests to `host`, in headers, in the query
+        and in the body. The placeholder in a request to another host is a
+        credential misuse, and the daemon blocks the request.
+      required: [host]
+      properties:
+        host:
+          type: string
+          description: |
+            The one host that gets the value, for example `api.stripe.com`.
+            Use a host name or an IP address, with an optional `:port`. Do
+            not use `*` or `**`.
+        env:
+          type: array
+          description: The guest variables that get the placeholder, for example `STRIPE_API_KEY`.
+          items: {type: string, pattern: "^[A-Z_][A-Z0-9_]*$"}
+        prefix:
+          type: string
+          maxLength: 32
+          pattern: "^[A-Za-z0-9._~-]*$"
+          description: The start of the placeholder, for tools that check the format of a key. The default is `sandpit-cs-`.
     SecretValue:
       type: object
       required: [value]
       properties:
         value: {type: string, minLength: 1}
+        custom: {$ref: "#/components/schemas/CustomSecretSpec"}
     Service:
       type: object
       required: [name, env, hosts, phase]
@@ -1025,24 +1254,51 @@ components:
           items: {type: string}
         injection: {type: string}
         phase: {type: integer}
+        available:
+          type: boolean
+          description: True when this version of the daemon supports the service. `phase` tells when an unavailable service comes.
     ProcessInfo:
       type: object
       properties:
         pid: {type: integer}
         command: {type: string}
         user: {type: string}
+    ApprovalKind:
+      type: string
+      description: |
+        What an approval is for. `network`: a connection to a host that no
+        rule allows. `ssh-sign`: a signature with a forwarded SSH key.
+      enum: [network, ssh-sign]
+      default: network
+      x-enum-varnames: [ApprovalKindNetwork, ApprovalKindSSHSign]
+    SSHSignRequest:
+      type: object
+      description: |
+        A signature request through the forwarded SSH agent. The daemon reads
+        `purpose`, `user`, `namespace` and `server_host_key` from the data to
+        sign. That data comes from the guest, so these fields are untrusted.
+      properties:
+        key_fingerprint: {type: string, description: "The SHA-256 fingerprint of the key, for example `SHA256:...`."}
+        key_type: {type: string, description: "The key type, for example `ssh-ed25519`."}
+        key_comment: {type: string, description: The comment of the key in the host agent.}
+        purpose: {type: string, description: "What the signature is for: SSH user authentication, an SSHSIG signature (for example a Git commit), or unknown."}
+        user: {type: string, description: The user name of an SSH user authentication.}
+        namespace: {type: string, description: "The namespace of an SSHSIG signature, for example `git`."}
+        server_host_key: {type: string, description: "The fingerprint of the server host key, as the guest reports it."}
     Approval:
       type: object
       required: [id, sandbox, host, port, created_at, expires_at, state]
       properties:
         id: {type: string}
+        kind: {$ref: "#/components/schemas/ApprovalKind"}
         sandbox: {type: string}
-        host: {type: string}
+        host: {type: string, description: "The host of a `network` approval. Empty for `ssh-sign`."}
         ip: {type: string}
-        port: {type: integer}
+        port: {type: integer, description: "The port of a `network` approval. 0 for `ssh-sign`."}
         path_type: {$ref: "#/components/schemas/PathType"}
         process: {$ref: "#/components/schemas/ProcessInfo"}
-        warning: {type: string, description: A warning to show, for example for a wildcard.}
+        ssh: {$ref: "#/components/schemas/SSHSignRequest"}
+        warning: {type: string, description: "A warning to show, for example for a wildcard."}
         state: {type: string, enum: [pending, allowed, denied, expired]}
         created_at: {type: string, format: date-time}
         expires_at: {type: string, format: date-time}
@@ -1055,7 +1311,20 @@ components:
           type: string
           enum: [once, sandbox, always]
           default: once
-          description: "The scope of an allow. `once` allows this connection only. `sandbox` also adds an allow rule for the sandbox. `always` also adds a global allow rule. A deny blocks this connection only and adds no rule, so its scope must be `once`; another scope gives `invalid_argument`."
+          description: |
+            The scope of an allow.
+
+            For a `network` approval, `once` allows this connection only.
+            `sandbox` also adds an allow rule for the sandbox. `always` also
+            adds a global allow rule.
+
+            For an `ssh-sign` approval, `once` allows this signature only.
+            `sandbox` allows all signatures with this key until the sandbox
+            stops. `always` gives `invalid_argument`. An `ssh-sign` answer
+            adds no rule.
+
+            A deny blocks this request only and adds no rule, so its scope
+            must be `once`; another scope gives `invalid_argument`.
     Template:
       type: object
       required: [id, ref, digest, size_bytes, pulled_at, in_use]
@@ -1071,6 +1340,10 @@ components:
           type: object
           additionalProperties: {type: string}
         in_use: {type: boolean}
+        base_disk_bytes:
+          type: integer
+          format: int64
+          description: The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
     TemplatePull:
       type: object
       required: [ref]
@@ -1094,6 +1367,11 @@ components:
       required: [name, available]
       properties:
         name: {type: string}
+        kind:
+          type: string
+          description: "The type of isolation: `microvm` (a virtual machine with its own kernel) or `gvisor` (a user-space kernel)."
+          enum: [microvm, gvisor]
+          x-enum-varnames: [BackendInfoKindMicrovm, BackendInfoKindGvisor]
         available: {type: boolean}
         reason: {type: string}
         limited:
@@ -1124,6 +1402,31 @@ components:
         secret_store: {type: string}
         sandboxes_total: {type: integer}
         sandboxes_running: {type: integer}
+        ssh_agent: {$ref: "#/components/schemas/SSHAgentInfo"}
+    SSHKey:
+      type: object
+      description: A public key in the SSH agent of the host. No field holds private data.
+      properties:
+        fingerprint: {type: string, description: "The SHA-256 fingerprint, for example `SHA256:...`."}
+        type: {type: string, description: "The key type, for example `ssh-ed25519`."}
+        comment: {type: string}
+    SSHAgentInfo:
+      type: object
+      description: The SSH agent of the host that the daemon forwards to sandboxes.
+      required: [available]
+      properties:
+        available:
+          type: boolean
+          description: True when the daemon found an SSH agent socket that passes its checks and answers.
+        socket: {type: string, description: The path of the agent socket.}
+        source:
+          type: string
+          description: How the daemon found the socket, for example from `ssh_agent.socket` in the settings or from its fixed list of sockets.
+        error: {type: string, description: Why the agent is not available.}
+        keys:
+          type: array
+          description: The public keys of the agent.
+          items: {$ref: "#/components/schemas/SSHKey"}
     Health:
       type: object
       required: [status]

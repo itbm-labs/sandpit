@@ -1,16 +1,44 @@
 # GoReleaser configuration of Sandpit. See https://goreleaser.com.
 #
-# Phase 1 is a Linux release for x86-64 and Arm64. A release has:
+# A release is for Linux on x86-64 and Arm64. It has:
 #   - a tarball for each architecture,
 #   - .deb and .rpm packages,
+#   - sandpit-guest-src_<version>.tar, the source code of the GPL parts
+#     (the guest kernel in libkrunfw.so.5, and mke2fs),
 #   - checksums.txt and a keyless cosign (Sigstore) signature bundle of it,
 #   - an SBOM (SPDX JSON, made with syft) for each archive and package.
 #
-# The builds are reproducible: -trimpath, CGO_ENABLED=0, no build ID, and
-# file times from the commit time.
+# A release has no macOS files until the end-to-end tests of the vz
+# backend pass. release.yml has the macOS job, and a repository variable
+# turns it on. A macOS tarball from that job goes into the release and into
+# checksums.txt (see "extra_files").
 #
-# Local test (no publish, no signature):
-#   goreleaser release --snapshot --clean --skip=sign,sbom
+# The builds are reproducible: -trimpath, no build ID, and file times from
+# the commit time. sandpit, sandpitd and sandpit-init are static
+# (CGO_ENABLED=0). sandpit-vmm is the only cgo build (CGO_ENABLED=1), so
+# its result also depends on the version of the C compiler and of glibc.
+#
+# The cgo build needs gcc for amd64 and aarch64-linux-gnu-gcc for arm64.
+# On Debian and Ubuntu, install the packages gcc, gcc-aarch64-linux-gnu and
+# libc6-dev-arm64-cross. sandpit-vmm needs the glibc version of the build
+# host or later at run time. Thus release.yml runs GoReleaser in an Ubuntu
+# 22.04 container (glibc 2.35), and "make check-glibc" stops the release
+# when sandpit-vmm or libkrun needs a glibc newer than 2.34 (RHEL 9).
+#
+# The guest artefacts are not in Git. Set SANDPIT_GUEST_DIR to a folder
+# outside the repository with:
+#   <arch>/libkrun.so.1, <arch>/libkrunfw.so.5, <arch>/mke2fs for amd64 and
+#     arm64: the files of the sandpit-guest-linux-<arch> artefact of
+#     .github/workflows/guest.yml,
+#   sandpit-guest-src.tar: from packaging/guest/build-source.sh,
+#   darwin/*.tar.gz: optional, the macOS tarball of release.yml.
+#
+# Local test (no publish, no signature). Put the guest artefacts in a
+# folder, or files with any content in their place, and run:
+#   SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off \
+#     goreleaser release --snapshot --clean --skip=publish,sign
+# GLIBC_MAX=off turns the glibc check off. Use it only when the build host
+# has a newer glibc, or when the libraries are not real.
 
 version: 2
 
@@ -23,6 +51,19 @@ before:
     - sh scripts/fetch-runsc.sh -a amd64 -a arm64 bin/runsc
     # Shell completion files for the Linux packages.
     - sh scripts/completions.sh bin/completions
+    # The git-remote-sandpit link for the tarballs. It points to sandpit in
+    # the same folder.
+    - sh -c "mkdir -p bin && ln -sf sandpit bin/git-remote-sandpit"
+    # The guest artefacts: libkrun.so.1, libkrunfw.so.5 and mke2fs of each
+    # architecture, in the layout of /usr/lib/sandpit
+    # (bin/guest/<arch>/lib/sandpit). The target also checks the glibc
+    # version that the libraries need.
+    - make --no-print-directory guest-tree "GUEST_DIR={{ .Env.SANDPIT_GUEST_DIR }}"
+    # The GPL source archive must exist before the long builds start.
+    - >-
+      sh -c 'test -s "$0" || { echo "error: $0 is missing; make it with
+      packaging/guest/build-source.sh" >&2; exit 1; }'
+      "{{ .Env.SANDPIT_GUEST_DIR }}/sandpit-guest-src.tar"
 
 env:
   - CGO_ENABLED=0
@@ -51,15 +92,27 @@ builds:
     mod_timestamp: "{{ .CommitTimestamp }}"
 
   # The helper process of each sandbox. The packages install it in
-  # /usr/lib/sandpit.
+  # /usr/lib/sandpit. It is the only cgo build, because it calls C
+  # libraries such as libpsx, and it loads libkrun. It may need only the C
+  # library (make check-static checks this). amd64 uses gcc of the host.
+  # arm64 uses the cross compiler aarch64-linux-gnu-gcc.
   - id: sandpit-vmm
     main: ./cmd/sandpit-vmm
     binary: sandpit-vmm
     goos: [linux]
     goarch: [amd64, arm64]
+    env:
+      - CGO_ENABLED=1
+      - >-
+        {{- if eq .Arch "amd64" }}CC=gcc{{- end }}
+        {{- if eq .Arch "arm64" }}CC=aarch64-linux-gnu-gcc{{- end }}
     flags: *build_flags
     ldflags: *build_ldflags
     mod_timestamp: "{{ .CommitTimestamp }}"
+    hooks:
+      post:
+        # Stop when the helper needs a glibc newer than GLIBC_MAX (2.34).
+        - make --no-print-directory check-glibc "GLIBC_CHECK_FILES={{ .Path }}"
 
   # The guest agent, PID 1 in each sandbox. It must be static
   # (CGO_ENABLED=0). The packages install it in /usr/lib/sandpit.
@@ -94,6 +147,18 @@ archives:
         info: *file_info
       - src: packaging/apparmor/sandpit
         info: *file_info
+      # The Git remote helper of clone mode: a symbolic link to sandpit.
+      # A hook in "before" makes it.
+      - src: bin/git-remote-sandpit
+        strip_parent: true
+        info: *file_info
+      # The libkrun files and the guest tools of the microVM backends, in
+      # the layout of /usr/lib/sandpit: lib/sandpit/libkrun.so.1,
+      # lib/sandpit/libkrunfw.so.5 and lib/sandpit/guest/<arch>/mke2fs. A
+      # hook in "before" makes the folder. The files keep their modes.
+      - src: "bin/guest/{{ .Arch }}/lib"
+        dst: lib
+        info: *file_info
 
 nfpms:
   - id: packages
@@ -108,7 +173,8 @@ nfpms:
       Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
       isolated sandboxes with a deny-by-default network policy. Real
       credentials stay on the host. This package has the CLI, the daemon,
-      the sandbox helper, the guest agent and gVisor runsc.
+      the sandbox helper, the guest agent, gVisor runsc, and libkrun with
+      the guest kernel for the microVM backend.
     license: Apache-2.0
     section: utils
     priority: optional
@@ -116,8 +182,22 @@ nfpms:
     bindir: /usr/bin
     mtime: "{{ .CommitDate }}"
     contents:
+      # The Git remote helper of clone mode: a symbolic link to the CLI.
+      # Git runs it for a remote URL that starts with "sandpit::".
+      - src: sandpit
+        dst: /usr/bin/git-remote-sandpit
+        type: symlink
+        file_info:
+          mtime: "{{ .CommitDate }}"
+
       # Helper and guest agent. The daemon looks for them in
-      # /usr/lib/sandpit.
+      # /usr/lib/sandpit. The package owns the folder, so that rpm removes
+      # it with the package.
+      - dst: /usr/lib/sandpit
+        type: dir
+        file_info:
+          mode: 0755
+          mtime: "{{ .CommitDate }}"
       - src: "dist/sandpit-vmm_linux_{{ .Arch }}*/sandpit-vmm"
         dst: /usr/lib/sandpit/
         file_info:
@@ -125,6 +205,36 @@ nfpms:
           mtime: "{{ .CommitDate }}"
       - src: "dist/sandpit-init_linux_{{ .Arch }}*/sandpit-init"
         dst: /usr/lib/sandpit/
+        file_info:
+          mode: 0755
+          mtime: "{{ .CommitDate }}"
+
+      # The libkrun backend: the virtual machine monitor library, the
+      # guest kernel in libkrunfw, and the static mke2fs that the guest
+      # uses to format its disk. dpkg and rpm replace each file by rename,
+      # so a running microVM keeps its old files.
+      - dst: /usr/lib/sandpit/guest
+        type: dir
+        file_info:
+          mode: 0755
+          mtime: "{{ .CommitDate }}"
+      - dst: "/usr/lib/sandpit/guest/{{ .Arch }}"
+        type: dir
+        file_info:
+          mode: 0755
+          mtime: "{{ .CommitDate }}"
+      - src: "bin/guest/{{ .Arch }}/lib/sandpit/libkrun.so.1"
+        dst: /usr/lib/sandpit/libkrun.so.1
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: "bin/guest/{{ .Arch }}/lib/sandpit/libkrunfw.so.5"
+        dst: /usr/lib/sandpit/libkrunfw.so.5
+        file_info:
+          mode: 0644
+          mtime: "{{ .CommitDate }}"
+      - src: "bin/guest/{{ .Arch }}/lib/sandpit/guest/{{ .Arch }}/mke2fs"
+        dst: "/usr/lib/sandpit/guest/{{ .Arch }}/mke2fs"
         file_info:
           mode: 0755
           mtime: "{{ .CommitDate }}"
@@ -218,12 +328,22 @@ nfpms:
 
     overrides:
       deb:
-        # newuidmap and newgidmap for the rootless gVisor backend.
-        dependencies: [uidmap]
+        dependencies:
+          # sandpit-vmm and libkrun need glibc 2.34 or later (make
+          # check-glibc), and libkrun needs libgcc_s.
+          - libc6 (>= 2.34)
+          - libgcc-s1
+          # newuidmap and newgidmap for the rootless gVisor backend.
+          - uidmap
         suggests: [gnome-keyring]
       rpm:
-        # newuidmap and newgidmap for the rootless gVisor backend.
-        dependencies: [shadow-utils]
+        dependencies:
+          # sandpit-vmm and libkrun need glibc 2.34 or later (make
+          # check-glibc), and libkrun needs libgcc_s.
+          - glibc >= 2.34
+          - libgcc
+          # newuidmap and newgidmap for the rootless gVisor backend.
+          - shadow-utils
 
     rpm:
       summary: Sandboxes for coding agents
@@ -232,6 +352,17 @@ nfpms:
 checksum:
   name_template: checksums.txt
   algorithm: sha256
+  # The files that the release gets from outside GoReleaser. checksums.txt
+  # and its signature thus cover them too.
+  extra_files: &extra_files
+    # The source code of the GPL parts of the guest artefacts. A release
+    # without it is not complete, so a hook in "before" checks that the
+    # file exists.
+    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/sandpit-guest-src.tar"
+      name_template: "sandpit-guest-src_{{ .Version }}.tar"
+    # The macOS tarball. It exists only when the macOS job of release.yml
+    # ran. With no file, the glob adds nothing.
+    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/darwin/sandpit_*_darwin_*.tar.gz"
 
 sboms:
   - id: archives
@@ -270,6 +401,7 @@ release:
     owner: itbm
     name: sandpit
   prerelease: auto
+  extra_files: *extra_files
   footer: |
     ## Verify this release
 
@@ -283,3 +415,9 @@ release:
       checksums.txt
     sha256sum --ignore-missing -c checksums.txt
     ```
+
+    ## Source code of the guest kernel and mke2fs
+
+    `sandpit-guest-src_{{ .Version }}.tar` has the source code of the GPL
+    and LGPL parts of this release: the guest kernel in `libkrunfw.so.5`,
+    libkrunfw, and `mke2fs`. Its `README` tells how to build them again.

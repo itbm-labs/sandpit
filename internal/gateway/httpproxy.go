@@ -519,6 +519,19 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		writeBlocked(w, hostLabel(ri), dd.ruleID, dd.reason, false)
 		return
 	}
+	// The credential injector refuses some requests with a status, for
+	// example 413 for a body that is too large to sign. Its text has no
+	// request data and no secret.
+	var re *credentials.RequestError
+	if errors.As(err, &re) && re.StatusCode >= 400 && re.StatusCode <= 599 {
+		p.f.log.Debug("gateway: credentials refused the request", "host", hostLabel(ri), "status", re.StatusCode, "err", re)
+		msg := "Sandpit gateway: " + cleanText(re.Error(), 300) + "\n"
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
+		w.WriteHeader(re.StatusCode)
+		_, _ = io.WriteString(w, msg)
+		return
+	}
 	p.f.log.Debug("gateway: upstream request failed", "host", hostLabel(ri), "err", err)
 	if errors.Is(err, context.Canceled) {
 		// The guest went away.

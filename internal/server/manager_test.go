@@ -145,8 +145,37 @@ func (d *pipeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) 
 		d.mu.Lock()
 		b.sessions = append(b.sessions, sess)
 		d.mu.Unlock()
+		serveHelperControl(sess)
 	}()
 	return c1, nil
+}
+
+// pipeHelperMemory is the memory that the fake helper of pipeDriver
+// reports.
+const pipeHelperMemory = 96 << 20
+
+// serveHelperControl answers the control requests of the daemon on a fake
+// helper session, as the real helper does, until the session ends. OpStats
+// gives pipeHelperMemory.
+func serveHelperControl(sess *helperproto.Session) {
+	for {
+		hdr, st, err := sess.Accept()
+		if err != nil {
+			return
+		}
+		go func() {
+			defer st.Close()
+			var req helperproto.ControlRequest
+			if hdr.Type != helperproto.TypeControl || helperproto.ReadJSON(st, &req) != nil {
+				return
+			}
+			resp := helperproto.ControlResponse{OK: true}
+			if req.Op == helperproto.OpStats {
+				resp.MemoryBytes, resp.MemorySource = pipeHelperMemory, helperproto.MemorySourcePSS
+			}
+			_ = helperproto.WriteJSON(st, resp)
+		}()
+	}
 }
 
 func (d *pipeDriver) DialGuest(_ context.Context, id string) (net.Conn, error) {

@@ -39,7 +39,7 @@ The sandboxes continue to run when the daemon restarts.
 ### Example
 
 ```yaml
-backend: auto            # auto | gvisor
+backend: auto            # auto | gvisor | libkrun | vz | microvm
 resources:
   cpus: 2
   memory: 4GiB
@@ -52,6 +52,9 @@ runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
   extra_flags: []
+microvm:
+  libkrun_path: ""
+  kernel_path: ""
 hooks:
   create: []
   start: ["/home/me/bin/notify-start"]
@@ -64,22 +67,31 @@ network:
   upstream_proxy: http://proxy.example.com:3128
 agents:
   claude: registry.example.com/team/claude-code:1
+ssh_agent:
+  socket: ""
+file_events:
+  enabled: true
+  max_watches: 65536
+templates:
+  base_image: ghcr.io/sandpit/base:1
 ```
 
 ### Keys
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `backend` | `auto` | The backend of new sandboxes: `auto` or `gvisor`. In phase 1, both select gVisor. The microVM backends (`microvm`, `libkrun`, `vz`, `openvmm`) come in later phases; the daemon refuses them. |
+| `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. `auto` selects the first backend that works on the host: `libkrun`, then `vz`, then `gvisor`. When no backend works, `auto` selects `gvisor`, and the error of the create tells why `gvisor` does not work. The daemon keeps the result of the check of a backend for 10 minutes when the backend works, and for 15 seconds when it does not. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS. On Linux, `vz` gives an error. On macOS, `gvisor` and `libkrun` give an error. The releases have no macOS files yet (see [macOS](install.md#macos)). A sandbox keeps the backend of its create, so a change applies only to new sandboxes. The OpenVMM backend (`openvmm`) comes in phase 3; the daemon refuses it. |
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
 | `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. |
-| `resources.disk` | `64GiB` | The disk limit of a new sandbox. |
-| `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). |
-| `approvals.timeout` | `30s` | The time to wait for an answer. With no answer, the decision is deny. |
-| `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. |
+| `resources.disk` | `64GiB` | The disk limit of a new sandbox. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. On the microVM backends (`libkrun` and `vz`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
+| `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
+| `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
+| `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
+| `microvm.libkrun_path` | empty | The libkrun library, for development builds only. Empty means `libkrun.so.1` of the Sandpit release. See [The files of the libkrun backend](install.md#the-files-of-the-libkrun-backend) for the folders that the daemon examines. Give an absolute path. A change applies at the next start of a sandbox. |
+| `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, or an uncompressed kernel `Image` on macOS. Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
 | `hooks.create` | empty | Executables that run when a sandbox is made. |
 | `hooks.start` | empty | Executables that run when a sandbox starts. |
 | `hooks.stop` | empty | Executables that run when a sandbox stops. |
@@ -87,6 +99,10 @@ agents:
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
 | `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
+| `ssh_agent.socket` | empty | The socket of the SSH agent on the host that the daemon forwards to sandboxes. Empty means the first socket of a fixed list that passes the checks of the daemon. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. The daemon reads the value for each new guest connection, so a change has an effect at once, also for running sandboxes. See [The SSH agent socket of the host](credentials.md#the-ssh-agent-socket-of-the-host). |
+| `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. A change applies at the next start of a sandbox. A running sandbox keeps the value of its start, also when the daemon restarts. See [File watchers](workspaces.md#file-watchers). |
+| `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. The daemon also watches at most a quarter of the host limit `fs.inotify.max_user_watches` for each sandbox. Above the lower number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. This key does not apply on macOS. See [Large workspaces](workspaces.md#large-workspaces). |
+| `templates.base_image` | `ghcr.io/sandpit/base:1` | The base image: the template of the `shell` agent and of the builder sandbox, and the base of the [official agent templates](templates.md#official-templates). Give a registry reference. The reference is part of the name of each official agent template, so a change gives new names, and the next use of each agent builds its template again. The daemon and the CLI read this key. A change has an effect at once for new sandboxes. |
 
 ### Sizes and durations
 
@@ -149,7 +165,7 @@ Sandpit follows the XDG base directory specification.
 
 | Folder | Default | Contents |
 | --- | --- | --- |
-| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `hooks/` |
+| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `hooks/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd.pid`, `sb/` |
@@ -179,15 +195,25 @@ Its error names the socket of the running daemon.
 | `<config>/ca.pem` | The public certificate of the Sandpit CA. The private key stays in the secret store. |
 | `<config>/secrets.json` | The file fallback of the secret store, mode 0600. |
 | `<config>/secrets-index.json` | The names and scopes of the secrets, with no values. |
+| `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the host, the variables and the prefix of each one. Mode 0600. See [Custom secrets](credentials.md#custom-secrets). |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
-| `<data>/templates/` | The pulled templates: an OCI image layout and the unpacked files. |
-| `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. |
+| `<data>/templates/` | The pulled templates: an OCI image layout, and the unpacked files for the gVisor backend. |
+| `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image, `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image. All sandboxes of a template share its base disk. See [Base disks](templates.md#base-disks). |
+| `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. The disk of a microVM sandbox is the sparse file `disk.img`. Its size is the disk limit. |
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
 | `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |
 | `<config>/sandpitd.lock`, `<data>/sandpitd.lock`, `<state>/sandpitd.lock` | The locks of the running daemon, with its process ID and its socket. They stay, empty, after the daemon stops. |
 | `<runtime>/sb/<id>/` | The sockets, the logs and the runtime files of each running sandbox. |
+
+The daemon reads `custom-secrets.json` at start. At each change of a custom
+secret, it writes the full file again: first to a temporary file in the
+same folder, then it renames that file. Do not edit the file while the
+daemon runs, because the daemon then writes over your change. The daemon
+ignores a definition in the file that is not valid. When the file is not
+valid JSON, the daemon does not start, and the error names the file. Repair
+the file, or remove it to start with no custom secrets.
 
 ### Change the folders
 

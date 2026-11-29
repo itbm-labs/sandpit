@@ -1,8 +1,9 @@
 # Workspaces
 
-This page explains how a sandbox sees your host files: the workspace modes,
-extra mounts, file ownership, the protection of Git paths, linked worktrees,
-shadow folders, file copy and the workspace warnings.
+This page explains how a sandbox sees your host files: the workspace modes
+(clone mode included), extra mounts, the folders of a microVM, file
+ownership, the protection of Git paths, linked worktrees, shadow folders,
+file copy, the workspace warnings and file watchers.
 
 ## Workspace modes
 
@@ -47,6 +48,100 @@ $ sandpit run claude --mode mountless
 The agent starts in `/home/agent/workspace` (the `WORKDIR` of the
 template). The files stay on the sandbox disk until `sandpit rm`.
 
+### Clone mode
+
+In clone mode, the agent works in a private clone of a Git repository. The
+agent cannot change the files or the Git directory of the host repository.
+You get its commits with `git fetch`, as from a usual remote.
+
+```console
+$ cd ~/src/my-app
+$ sandpit run claude --mode clone
+```
+
+- The workspace must be the top folder of a Git repository: a usual
+  repository or a linked worktree. Sandpit refuses a subfolder, a
+  submodule, a `.git` link and a separate Git directory (`git init
+  --separate-git-dir`).
+- The workspace must not be in `/tmp` or `/run`. The sandbox has a tmpfs
+  there, so each stop would remove the clone.
+- `--shadow` and `--worktree` do not work in clone mode. For another
+  branch, make a worktree with `git worktree add`, then give its folder as
+  the workspace.
+- The sandbox sees the repository read-only at `/run/sandbox/source`. For
+  a linked worktree, it also sees the main Git directory read-only at its
+  own path.
+- The template must have `git`. The default templates have it.
+
+When Sandpit makes the sandbox, it adds a remote to the host repository:
+
+```console
+$ git remote add --no-tags sandpit-<name> sandpit::<name>
+```
+
+If the repository has a remote with that name and another URL, the create
+fails. Give the sandbox another name with `--name`, or remove the remote
+if you do not use it.
+
+The first start makes the clone before the agent starts. Sandpit runs
+`git clone` in the sandbox, from `/run/sandbox/source` to the workspace
+path on the sandbox disk, for example `/home/me/src/my-app`. The clone has
+the remote `source`. While the clone runs, the sandbox has the state
+`starting`. The clone can take 10 minutes at most. If it fails, the sandbox
+stops with the state `error` and the error message of Git. Correct the
+problem, then start the sandbox again. `sandpit stop` during the clone
+stops Git and the sandbox.
+
+The agent starts in the clone. Its files stay on the sandbox disk until
+`sandpit rm`.
+
+#### Get the commits of the agent
+
+1. Make sure that the agent committed its work. Git fetches commits only,
+   not changes in the work tree of the clone.
+2. Fetch on the host, in the repository. The sandbox must run:
+
+   ```console
+   $ git fetch sandpit-<name>
+   ```
+
+3. Examine the commits, then merge them:
+
+   ```console
+   $ git log main..sandpit-<name>/main
+   $ git merge sandpit-<name>/main
+   ```
+
+The fetch runs the Git remote helper `git-remote-sandpit`, which Git finds
+in `PATH`. The packages, the tarball and `make install` add it as a link to
+`sandpit`. `sandpit doctor` checks it. The fetch writes only
+`refs/remotes/sandpit-<name>/*`, and it gets no tags. A push to the remote
+is refused.
+
+The objects of a fetch come from the sandbox. By default, Git on the host
+does not check them. Tell Git to check each object that a fetch gets:
+
+```console
+$ git config fetch.fsckObjects true
+```
+
+#### What the clone does not have
+
+- Changes that you did not commit on the host, and files that Git does not
+  track. Commit them first, or copy files in with `sandpit cp`.
+- Submodules. Run `git submodule update --init` in the sandbox when the
+  network policy permits the URLs of the submodules.
+- The files of Git LFS. They are pointer files, unless the template has
+  Git LFS and the network policy permits the LFS server.
+
+#### Remove the sandbox
+
+`sandpit rm` removes the remote `sandpit-<name>` and its refs from the
+host repository, but only when its URL is still `sandpit::<name>`. If you
+changed the URL, the remote stays, and `sandpit rm` shows a warning.
+Commits that you did not fetch are lost with the sandbox disk. Fetch them
+before you remove the sandbox.
+
 ## Extra folders
 
 1. Give more folders after the first one. Each folder is in the sandbox at
@@ -66,15 +161,46 @@ template). The files stay on the sandbox disk until `sandpit rm`.
 The first workspace folder is the primary one. The agent starts there.
 `SRC` is a host path and `DST` is an absolute path in the sandbox.
 
+## Folders in a microVM
+
+On the microVM backends (`libkrun` and `vz`), each sandbox is a virtual
+machine with its own kernel. The host folders go into the virtual machine
+with virtio-fs:
+
+- The workspace and each extra folder are at the same paths as on the
+  gVisor backend.
+- A microVM can share only folders. A mount of one file gives an error at
+  the start.
+- A folder that you mount with `:ro` is also read-only in the virtual
+  machine.
+- The shadow folders are on the disk of the sandbox, as on the gVisor
+  backend.
+- When Docker Engine is on, its data is in `/var/lib/docker` on the disk of
+  the sandbox. A create refuses a mount or a shadow folder at
+  `/var/lib/docker` or at a folder that contains it.
+- The disk of the sandbox has the size of the disk limit. When the disk is
+  full, programs in the sandbox get the error "No space left on device".
+  The sandbox continues to run. Remove files in the sandbox to make space.
+- On macOS, a process of Virtualization.framework reads the shared
+  folders. macOS can ask you for permission when a workspace is in
+  Documents, Desktop, Downloads or iCloud Drive.
+
 ## File ownership
 
 The `agent` user in the sandbox has the UID of your host user. Files that
 the agent makes in the workspace belong to you on the host.
 
-Files that root makes in the sandbox (for example with `sudo`) belong to a
-subordinate ID of your user on the host. Your user cannot change these
-files on the host. Use `sudo chown` in the sandbox, or change them on the
-host with `sudo`.
+On the gVisor backend, files that root makes in the sandbox (for example
+with `sudo`) belong to a subordinate ID of your user on the host. Your user
+cannot change these files on the host. Use `sudo chown` in the sandbox, or
+change them on the host with `sudo`.
+
+On the libkrun backend, when the daemon runs as your user, the helper
+process of each sandbox has only your user ID on the host. Thus the files
+that root and `agent` make in the workspace belong to your user on the
+host. The helper cannot change to the ID of another guest user or group.
+Thus a write in the workspace by another guest user, or by a process with
+another group ID, gives the error "Operation not permitted".
 
 A daemon that runs as root gives the sandbox no user namespace. Root in
 the sandbox then makes files that belong to root on the host, in the
@@ -91,9 +217,9 @@ time that you use Git. The agent has root in the sandbox, so a read-only
 mount in the sandbox cannot protect these files. Sandpit checks them on the
 host.
 
-In direct-mount mode, the daemon watches the hooks folder and the config
-files (`config`, `config.worktree`) of each Git directory that the sandbox
-can write:
+In direct-mount mode and in clone mode, the daemon watches the hooks
+folder and the config files (`config`, `config.worktree`) of each Git
+directory that the sandbox can write:
 
 - the Git directory of the workspace, and the main Git directory of a
   linked worktree,
@@ -101,6 +227,11 @@ can write:
   worktrees (`.git/worktrees/`),
 - each other Git repository in the workspace folders and in read-write
   mounts, also a repository that the agent makes while the sandbox runs.
+
+In clone mode, the sandbox cannot write the host repository. The host
+makes the mount at `/run/sandbox/source` read-only, and root in the
+sandbox cannot change it. So only the Git repositories in read-write extra
+mounts are watched.
 
 What the daemon does:
 
@@ -257,7 +388,110 @@ folders.
 
 ## File watchers
 
-File watchers in the sandbox can miss changes that you make on the host.
-The replay of host file events in the guest comes in phase 2. If a watcher
-misses a change, use its polling mode, for example `CHOKIDAR_USEPOLLING=1`
-for tools that use chokidar.
+Programs in the sandbox that watch files get events for the changes that
+you make on the host. Examples are development servers and test runners in
+watch mode. The sandbox does not get these events from the host itself.
+Thus the daemon watches the host folders, and the guest agent replays each
+host change in the sandbox.
+
+The replay works for a sandbox in direct mode:
+
+- The daemon watches the workspace and the extra folders that the sandbox
+  can write.
+- The daemon does not watch read-only folders, shadow folders and
+  `.git/objects`.
+- The daemon collects the host changes for 50 ms. Then it sends them to the
+  sandbox.
+- The guest agent does an operation on each changed path. The operation
+  gives an event in the sandbox. It does not change the data or the
+  modification time of the file.
+
+The replay gives these inotify events in the sandbox:
+
+| Change on the host | Events in the sandbox |
+| --- | --- |
+| You make, write or rename a file. | `IN_OPEN`, `IN_ATTRIB` and `IN_CLOSE_WRITE` on the file. |
+| You change the mode or the owner of a file. | `IN_OPEN`, `IN_ATTRIB` and `IN_CLOSE_NOWRITE` on the file. |
+| You make or rename a folder. | `IN_ATTRIB` on the folder and on its parent folder. |
+| You remove a file or a folder, or rename it to another name. | `IN_ATTRIB` on the parent folder. |
+| More than 4096 paths change before the sandbox gets them, or the host loses events. | `IN_ATTRIB` on the workspace folder and on each extra folder that the sandbox can write. |
+
+The sandbox gets `IN_CLOSE_NOWRITE` and not `IN_CLOSE_WRITE` for a file
+that the guest agent cannot open for writing, for example a file of mode
+`0444`.
+
+The replay cannot give `IN_MODIFY`, `IN_CREATE`, `IN_DELETE` or the
+`IN_MOVED_*` events. Many file watchers use `IN_ATTRIB` or
+`IN_CLOSE_WRITE` as a change, and read the file again. Some tools ignore
+these events. For example, Go programs that use fsnotify get a `Chmod`
+event and not a `Write` event. If a watcher misses a change, use its
+polling mode, for example `CHOKIDAR_USEPOLLING=1` for tools that use
+chokidar.
+
+A change that a program in the sandbox makes also shows on the host. The
+daemon replays it too, so a watcher in the sandbox can get two events for
+one change. The daemon does not replay the events of its own replay again,
+so there is no loop.
+
+On macOS, the daemon gets the host changes from FSEvents:
+
+- The daemon must be a cgo build. A `sandpitd` built with
+  `CGO_ENABLED=0` gives no replay on macOS.
+- FSEvents watches each folder and all its subfolders, so the setting
+  `file_events.max_watches` does not apply, and the sandbox does not get
+  the `file-events` limitation.
+- On a file system that keeps the modification time to the second, for
+  example HFS+, the daemon can miss a host write in the same second as a
+  replay.
+
+### Turn off the replay
+
+Set `file_events.enabled` to `false` in the
+[settings](configuration.md#keys). A change applies at the next start of a
+sandbox. A running sandbox keeps the settings of its start, also when the
+daemon restarts.
+
+### Large workspaces
+
+The daemon watches each folder. For each sandbox, it watches at most
+`file_events.max_watches` folders (default 65536). It also uses at most a
+quarter of the host limit `fs.inotify.max_user_watches`. When a sandbox has
+more folders, some folders get no watch. Then the guest does not get the
+host changes in these folders. `sandpit inspect NAME` then shows
+`file-events` in the limited features, and the daemon log has a warning.
+
+To watch fewer folders, put large dependency and build folders in
+[shadow folders](#shadow-folders) when you make the sandbox, for example
+`--shadow node_modules`. The daemon does not watch shadow folders.
+
+To watch more folders:
+
+1. Show the host limit:
+
+   ```console
+   $ sysctl fs.inotify.max_user_watches
+   ```
+
+2. Set a higher host limit:
+
+   ```console
+   $ sudo sysctl fs.inotify.max_user_watches=524288
+   ```
+
+3. If the sandbox has more than 65536 folders, increase
+   `file_events.max_watches` in the [settings](configuration.md#keys).
+4. Stop and start the sandbox:
+
+   ```console
+   $ sandpit stop NAME
+   $ sandpit start NAME
+   ```
+
+### Known limits
+
+- A sandbox that runs an older guest agent gets no replay. Restart the
+  sandbox to use the replay.
+- The replay sets the mode that a file has. A change of the mode on the
+  host that comes at the same time can go back to the old mode.
+- The daemon does not replay the host changes that you make while the
+  daemon does not run.

@@ -13,8 +13,13 @@
 //   - GET /v1/events: server-sent events from the event bus, with
 //     Last-Event-ID replay and a comment line every 15 seconds.
 //   - GET and PUT /v1/sandboxes/{id}/files: tar streams.
-//   - Ports: 501 not_implemented with the hint "Port publishing comes in
-//     phase 2." (GET returns an empty list).
+//   - /v1/sandboxes/{id}/ports: the published ports of the sandbox
+//     manager. POST gives 201, also for a publish that is the same as a
+//     published port. DELETE without host_ip removes the ports on the
+//     host port on all host addresses. The errors of package portfwd map
+//     to 400 (portfwd.ErrInvalid), 403 (portfwd.ErrForbidden) and 409
+//     (portfwd.ErrConflict); portfwd.ErrClosed and a listen error of
+//     another kind give 500.
 //
 // No handler ever returns a secret value.
 package server
@@ -27,6 +32,7 @@ import (
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
@@ -48,6 +54,10 @@ type Options struct {
 	// DefaultBackend returns the backend that a new sandbox gets.
 	DefaultBackend func() string
 	Logger         *slog.Logger
+	// CustomSecrets holds the definitions of the custom secrets. The
+	// gateway and the sandbox manager must use the same store. With nil,
+	// the API refuses to make a custom secret.
+	CustomSecrets *credentials.CustomStore
 }
 
 // New returns the HTTP handler of the API.

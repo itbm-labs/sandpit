@@ -199,3 +199,50 @@ func TestLockFiles(t *testing.T) {
 		t.Errorf("lock files %q", got)
 	}
 }
+
+func TestPhase2Paths(t *testing.T) {
+	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/s", RuntimeDir: "/r"}
+	for _, tc := range []struct{ name, got, want string }{
+		{"CustomSecretsFile", p.CustomSecretsFile(), "/c/custom-secrets.json"},
+		{"TemplateDisksDir", p.TemplateDisksDir(), "/d/templates/disks"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+// The new files follow the folders of Default: the XDG variables, then
+// the SANDPIT_*_DIR overrides.
+func TestPhase2PathsDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"SANDPIT_CONFIG_DIR", "SANDPIT_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {
+		t.Setenv(k, "")
+	}
+	for _, tc := range []struct {
+		env          map[string]string
+		custom, disk string
+	}{
+		{nil, filepath.Join(home, ".config/sandpit/custom-secrets.json"), filepath.Join(home, ".local/share/sandpit/templates/disks")},
+		{map[string]string{"XDG_CONFIG_HOME": "/xc", "XDG_DATA_HOME": "/xd"}, "/xc/sandpit/custom-secrets.json", "/xd/sandpit/templates/disks"},
+		{map[string]string{"XDG_CONFIG_HOME": "/xc", "SANDPIT_CONFIG_DIR": "/sc", "SANDPIT_DATA_DIR": "/sd"}, "/sc/custom-secrets.json", "/sd/templates/disks"},
+	} {
+		for k, v := range tc.env {
+			t.Setenv(k, v)
+		}
+		p, err := Default()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.CustomSecretsFile(); got != tc.custom {
+			t.Errorf("%v: CustomSecretsFile = %q, want %q", tc.env, got, tc.custom)
+		}
+		if got := p.TemplateDisksDir(); got != tc.disk {
+			t.Errorf("%v: TemplateDisksDir = %q, want %q", tc.env, got, tc.disk)
+		}
+		for k := range tc.env {
+			t.Setenv(k, "")
+		}
+	}
+}

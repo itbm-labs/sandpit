@@ -6,12 +6,17 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/pkg/api"
@@ -103,7 +108,6 @@ func TestCreateValidation(t *testing.T) {
 	}{
 		{map[string]any{}, 400, "invalid_argument"},
 		{map[string]any{"agent": " "}, 400, "invalid_argument"},
-		{map[string]any{"agent": "claude", "mode": "clone"}, 501, "not_implemented"},
 		{map[string]any{"agent": "claude", "mode": "review"}, 501, "not_implemented"},
 		{map[string]any{"agent": "claude", "mode": "magic"}, 400, "invalid_argument"},
 		{map[string]any{"agent": "claude", "workspace": "relative"}, 400, "invalid_argument"},
@@ -274,31 +278,389 @@ func (cutManager) CopyFrom(context.Context, string, string, bool) (io.ReadCloser
 	return &cutReader{n: 100000}, nil
 }
 
+// The port calls of the fake manager keep the ports in Sandbox.Ports, with
+// the rules of the manager that the API shows: a clash with a port of
+// another sandbox, or with another guest port on the same host address, is
+// a conflict; the same publish again returns the stored port; a remove
+// without a host address removes the ports on all host addresses. The
+// errors of Mapping.Validate pass unchanged, so the tests also check the
+// mapping of the errors of package portfwd.
+
+// fakePortStatus returns the status of a port of sb: listening when sb
+// runs, else stopped.
+func fakePortStatus(sb *sandbox.Sandbox, p portfwd.Mapping) sandbox.PortStatus {
+	st := sandbox.PortStatus{Mapping: p, Sandbox: sb.Name, State: portfwd.StateStopped}
+	if sb.State == sandbox.StateRunning {
+		st.State = portfwd.StateListening
+	}
+	return st
+}
+
+// setPortStatusLocked fills sb.PortStatus, as Get of the manager does.
+func setPortStatusLocked(sb *sandbox.Sandbox) {
+	sb.PortStatus = nil
+	for _, p := range sb.Ports {
+		sb.PortStatus = append(sb.PortStatus, fakePortStatus(sb, p))
+	}
+}
+
+func (m *fakeManager) Ports(_ context.Context, key string) ([]sandbox.PortStatus, error) {
+	if err := m.check("Ports"); err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sb := m.findLocked(key)
+	if sb == nil {
+		return nil, notFoundErr("sandbox", key)
+	}
+	out := []sandbox.PortStatus{}
+	for _, p := range sb.Ports {
+		out = append(out, fakePortStatus(sb, p))
+	}
+	return out, nil
+}
+
+func (m *fakeManager) PublishPort(_ context.Context, key string, p portfwd.Mapping) (sandbox.PortStatus, error) {
+	if err := m.check("PublishPort"); err != nil {
+		return sandbox.PortStatus{}, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sb := m.findLocked(key)
+	if sb == nil {
+		return sandbox.PortStatus{}, notFoundErr("sandbox", key)
+	}
+	p, err := p.Validate()
+	if err != nil {
+		return sandbox.PortStatus{}, err
+	}
+	for _, q := range sb.Ports {
+		if q.SameAs(p) {
+			return fakePortStatus(sb, q), nil
+		}
+	}
+	for _, o := range m.sandboxes {
+		for _, q := range o.Ports {
+			if q.Overlaps(p) {
+				return sandbox.PortStatus{}, &sandbox.Error{Code: sandbox.CodeConflict,
+					Message: fmt.Sprintf("the host address %s is published for sandbox %s", q.HostAddr(), o.Name),
+					Hint:    fmt.Sprintf("Remove it first: sandpit port rm %s %s", o.Name, q.HostAddr())}
+			}
+		}
+	}
+	p.CreatedAt = time.Now().UTC()
+	sb.Ports = append(sb.Ports, p)
+	setPortStatusLocked(sb)
+	return fakePortStatus(sb, p), nil
+}
+
+func (m *fakeManager) UnpublishPort(_ context.Context, key string, hostIP *netip.Addr, hostPort uint16) (int, error) {
+	if err := m.check("UnpublishPort"); err != nil {
+		return 0, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	sb := m.findLocked(key)
+	if sb == nil {
+		return 0, notFoundErr("sandbox", key)
+	}
+	var keep []portfwd.Mapping
+	for _, p := range sb.Ports {
+		if p.HostPort != hostPort || hostIP != nil && p.HostAddr().Addr() != *hostIP {
+			keep = append(keep, p)
+		}
+	}
+	n := len(sb.Ports) - len(keep)
+	if n == 0 {
+		return 0, &sandbox.Error{Code: sandbox.CodeNotFound,
+			Message: fmt.Sprintf("sandbox %s has no published port on host port %d", sb.Name, hostPort),
+			Hint:    "List the published ports with: sandpit port ls " + sb.Name}
+	}
+	sb.Ports = keep
+	setPortStatusLocked(sb)
+	return n, nil
+}
+
+// setErr makes a method of the fake manager return err. Nil removes the
+// error.
+func (m *fakeManager) setErr(method string, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err == nil {
+		delete(m.errs, method)
+		return
+	}
+	m.errs[method] = err
+}
+
+// portList returns the answer of GET /v1/sandboxes/{name}/ports.
+func (h *harness) portList(name string) []api.Port {
+	h.t.Helper()
+	var list []api.Port
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/"+name+"/ports", nil, &list)
+	return list
+}
+
+// portKey returns "host_ip:host_port->guest_port" of an API port.
+func portKey(p api.Port) string {
+	return fmt.Sprintf("%s:%d->%d", deref(p.HostIp), p.HostPort, p.GuestPort)
+}
+
 func TestPorts(t *testing.T) {
 	h := newHarness(t)
-	h.withFakeManager().add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box"})
-	resp, body := h.do("GET", "/v1/sandboxes/box/ports", nil)
+	mgr := h.withFakeManager()
+	mgr.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box", State: sandbox.StateRunning})
+	mgr.add(&sandbox.Sandbox{ID: "0123456789cd", Name: "other", State: sandbox.StateStopped})
+	const ports = "/v1/sandboxes/box/ports"
+
+	resp, body := h.do("GET", ports, nil)
 	if resp.StatusCode != 200 || strings.TrimSpace(string(body)) != "[]" {
 		t.Errorf("ports %d %s", resp.StatusCode, body)
 	}
 	h.expectError(http.StatusNotFound, "not_found", "GET", "/v1/sandboxes/nope/ports", nil)
-	for _, c := range []struct{ method, path string }{
-		{"POST", "/v1/sandboxes/box/ports"},
-		{"DELETE", "/v1/sandboxes/box/ports?host_port=8080"},
+
+	// 201 with the defaults and the live state.
+	var p api.Port
+	h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_port": 8080, "guest_port": 3000}, &p)
+	if deref(p.HostIp) != "127.0.0.1" || p.HostPort != 8080 || p.GuestPort != 3000 || deref(p.Protocol) != api.PortProtocolTcp ||
+		deref(p.Sandbox) != "box" || deref(p.State) != api.PortStateListening || p.CreatedAt == nil ||
+		p.Connections == nil || *p.Connections != 0 || p.Error != nil {
+		t.Fatalf("publish %+v", p)
+	}
+	// An identical publish gives 201 and the same record. The daemon
+	// ignores the read-only fields of the request. An IPv4-mapped address
+	// is the IPv4 address.
+	for _, b := range []map[string]any{
+		{"host_ip": "127.0.0.1", "host_port": 8080, "guest_port": 3000, "protocol": "tcp",
+			"state": "failed", "sandbox": "other", "connections": 9, "created_at": "2020-01-02T03:04:05Z", "error": "x"},
+		{"host_ip": "::ffff:127.0.0.1", "host_port": 8080, "guest_port": 3000},
+		{"host_ip": "", "host_port": 8080, "guest_port": 3000, "protocol": "TCP"},
 	} {
-		e := h.expectError(http.StatusNotImplemented, "not_implemented", c.method, c.path, map[string]any{"host_port": 8080, "guest_port": 3000})
-		if e.Message != "Port publishing comes in phase 2 of the Sandpit roadmap." || e.Hint == nil || *e.Hint != "Port publishing comes in phase 2." {
-			t.Errorf("%s: %+v", c.method, e)
+		var again api.Port
+		h.expect(http.StatusCreated, "POST", ports, b, &again)
+		if portKey(again) != portKey(p) || !again.CreatedAt.Equal(*p.CreatedAt) || deref(again.Sandbox) != "box" ||
+			deref(again.State) != api.PortStateListening {
+			t.Errorf("publish again %v: %+v, want %+v", b, again, p)
 		}
 	}
-	h.expectError(http.StatusBadRequest, "invalid_argument", "DELETE", "/v1/sandboxes/box/ports", nil)
+	// ::1 is another host address.
+	var p6 api.Port
+	h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_ip": "::1", "host_port": 8080, "guest_port": 3000}, &p6)
+	if deref(p6.HostIp) != "::1" {
+		t.Errorf("IPv6 publish %+v", p6)
+	}
+
+	// 409: another guest port on the same host address, and a clash with
+	// another sandbox.
+	e := h.expectError(http.StatusConflict, "conflict", "POST", ports, map[string]any{"host_port": 8080, "guest_port": 4000})
+	if !strings.Contains(e.Message, "127.0.0.1:8080") {
+		t.Errorf("conflict %+v", e)
+	}
+	e = h.expectError(http.StatusConflict, "conflict", "POST", "/v1/sandboxes/other/ports",
+		map[string]any{"host_ip": "0.0.0.0", "host_port": 8080, "guest_port": 3000})
+	if e.Hint == nil || !strings.Contains(*e.Hint, "sandpit port rm box") {
+		t.Errorf("conflict with another sandbox %+v", e)
+	}
+
+	// 400 for a body that is not correct.
+	for _, c := range []struct {
+		body any
+		want string
+	}{
+		{map[string]any{"guest_port": 3000}, "host_port must be from 1 to 65535, not 0"},
+		{map[string]any{"host_port": 70000, "guest_port": 3000}, "host_port must be from 1 to 65535"},
+		{map[string]any{"host_port": -1, "guest_port": 3000}, "host_port must be from 1 to 65535"},
+		{map[string]any{"host_port": 8081}, "guest_port must be from 1 to 65535, not 0"},
+		{map[string]any{"host_port": 8081, "guest_port": 65536}, "guest_port must be from 1 to 65535"},
+		{map[string]any{"host_port": 8081, "guest_port": 3000, "protocol": "udp"}, "UDP ports are not supported"},
+		{map[string]any{"host_port": 8081, "guest_port": 3000, "protocol": "sctp"}, "not supported"},
+		{map[string]any{"host_ip": "localhost", "host_port": 8081, "guest_port": 3000}, "not localhost"},
+		{map[string]any{"host_ip": "[::1]", "host_port": 8081, "guest_port": 3000}, "is not an IP address"},
+		{map[string]any{"host_ip": "example.com", "host_port": 8081, "guest_port": 3000}, "is not an IP address"},
+		{map[string]any{"host_ip": "fe80::1%eth0", "host_port": 8081, "guest_port": 3000}, "zone"},
+		{map[string]any{"host_ip": "fe80::1", "host_port": 8081, "guest_port": 3000}, "link-local"},
+		{map[string]any{"host_ip": "224.0.0.1", "host_port": 8081, "guest_port": 3000}, "multicast"},
+		{map[string]any{"host_port": "8081", "guest_port": 3000}, "bad JSON body"},
+		{map[string]any{"host_port": 8081, "guest_port": 3000, "host": "x"}, "bad JSON body"},
+		{"", "needs a JSON body"},
+	} {
+		e := h.expectError(http.StatusBadRequest, "invalid_argument", "POST", ports, c.body)
+		if !strings.Contains(e.Message, c.want) {
+			t.Errorf("body %v: message %q, want %q", c.body, e.Message, c.want)
+		}
+	}
+	e = h.expectError(http.StatusBadRequest, "invalid_argument", "POST", ports, map[string]any{"host_ip": "localhost", "host_port": 8081, "guest_port": 3000})
+	if e.Hint == nil || !strings.Contains(*e.Hint, "127.0.0.1") {
+		t.Errorf("localhost hint %+v", e)
+	}
+	h.expectError(http.StatusNotFound, "not_found", "POST", "/v1/sandboxes/nope/ports", map[string]any{"host_port": 8081, "guest_port": 3000})
+
+	// The errors of the manager and of package portfwd.
+	for _, c := range []struct {
+		err    error
+		status int
+		code   string
+		hint   string
+	}{
+		{&portfwd.Error{Kind: portfwd.ErrForbidden, Err: syscall.EACCES, Message: "the daemon cannot listen on 127.0.0.1:80: a port below 1024 needs privileges",
+			Hint: "Use a host port from 1024 to 65535."}, http.StatusForbidden, "forbidden", "Use a host port from 1024 to 65535."},
+		{&portfwd.Error{Kind: portfwd.ErrConflict, Err: syscall.EADDRINUSE, Message: "the host address 127.0.0.1:8081 is in use by another program",
+			Hint: "Stop the program that uses the address, or use another host port."}, http.StatusConflict, "conflict", "Stop the program that uses the address, or use another host port."},
+		{fmt.Errorf("open: %w", &portfwd.Error{Kind: portfwd.ErrInvalid, Err: syscall.EADDRNOTAVAIL, Message: "the host has no address 192.0.2.9",
+			Hint: "Use an address of this host, for example 127.0.0.1."}), http.StatusBadRequest, "invalid_argument", "Use an address of this host, for example 127.0.0.1."},
+		{fmt.Errorf("cannot listen on 127.0.0.1:8081: %w", syscall.ENOBUFS), http.StatusInternalServerError, "internal", ""},
+		{portfwd.ErrClosed, http.StatusInternalServerError, "internal", "The sandbox stops. Try again when it runs or is stopped."},
+		{&sandbox.Error{Code: sandbox.CodeForbidden, Message: "manager says no", Hint: "h"}, http.StatusForbidden, "forbidden", "h"},
+		{&sandbox.Error{Code: sandbox.CodeConflict, Message: "sandbox box is being removed"}, http.StatusConflict, "conflict", ""},
+	} {
+		mgr.setErr("PublishPort", c.err)
+		e := h.expectError(c.status, c.code, "POST", ports, map[string]any{"host_port": 8081, "guest_port": 3000})
+		if deref(e.Hint) != c.hint {
+			t.Errorf("%v: hint %q, want %q", c.err, deref(e.Hint), c.hint)
+		}
+	}
+	mgr.setErr("PublishPort", nil)
+
+	// GET lists the ports, and the sandbox has them.
+	list := h.portList("box")
+	if len(list) != 2 || portKey(list[0]) != "127.0.0.1:8080->3000" || portKey(list[1]) != "::1:8080->3000" {
+		t.Fatalf("list %+v", list)
+	}
+	var sb api.Sandbox
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box", nil, &sb)
+	if sb.Ports == nil || len(*sb.Ports) != 2 || deref((*sb.Ports)[0].State) != api.PortStateListening {
+		t.Errorf("sandbox ports %+v", sb.Ports)
+	}
+	var other api.Sandbox
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/other", nil, &other)
+	if other.Ports != nil {
+		t.Errorf("other sandbox ports %+v", *other.Ports)
+	}
+
+	// DELETE with host_ip removes one record.
+	h.expect(http.StatusNoContent, "DELETE", ports+"?host_port=8080&host_ip="+url.QueryEscape("::1"), nil, nil)
+	if list := h.portList("box"); len(list) != 1 || portKey(list[0]) != "127.0.0.1:8080->3000" {
+		t.Fatalf("after DELETE with host_ip: %+v", list)
+	}
+	h.expectError(http.StatusNotFound, "not_found", "DELETE", ports+"?host_port=8080&host_ip=::1", nil)
+	// DELETE without host_ip removes the records on all host addresses.
+	h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_ip": "::1", "host_port": 8080, "guest_port": 3000}, nil)
+	h.expect(http.StatusNoContent, "DELETE", ports+"?host_port=8080", nil, nil)
+	if list := h.portList("box"); len(list) != 0 {
+		t.Fatalf("after DELETE without host_ip: %+v", list)
+	}
+	e = h.expectError(http.StatusNotFound, "not_found", "DELETE", ports+"?host_port=8080", nil)
+	if e.Hint == nil || !strings.Contains(*e.Hint, "sandpit port ls box") {
+		t.Errorf("DELETE miss %+v", e)
+	}
+	for _, q := range []string{"", "?host_port=0", "?host_port=65536", "?host_port=abc", "?host_port=8080&host_ip=",
+		"?host_port=8080&host_ip=localhost", "?host_port=8080&host_ip=nonsense", "?host_port=8080&host_ip=fe80::1%25eth0"} {
+		h.expectError(http.StatusBadRequest, "invalid_argument", "DELETE", ports+q, nil)
+	}
+	h.expectError(http.StatusNotFound, "not_found", "DELETE", "/v1/sandboxes/nope/ports?host_port=8080", nil)
+
+	// Idempotency-Key: the same key gives the first answer again, and
+	// the manager does not publish again.
+	var first, replay api.Port
+	h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_port": 9090, "guest_port": 3000}, &first, "Idempotency-Key", "port-key-1")
+	h.expect(http.StatusNoContent, "DELETE", ports+"?host_port=9090", nil, nil)
+	resp = h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_port": 9090, "guest_port": 3000}, &replay, "Idempotency-Key", "port-key-1")
+	if resp.Header.Get("Idempotent-Replayed") != "true" || portKey(replay) != portKey(first) || !replay.CreatedAt.Equal(*first.CreatedAt) {
+		t.Errorf("replay %q %+v, want %+v", resp.Header.Get("Idempotent-Replayed"), replay, first)
+	}
+	if list := h.portList("box"); len(list) != 0 {
+		t.Fatalf("the replay published again: %+v", list)
+	}
+	h.expectError(http.StatusConflict, "conflict", "POST", ports, map[string]any{"host_port": 9091, "guest_port": 3000}, "Idempotency-Key", "port-key-1")
+	// A 5xx answer is not kept: the same key runs again.
+	mgr.setErr("PublishPort", portfwd.ErrClosed)
+	h.expectError(http.StatusInternalServerError, "internal", "POST", ports, map[string]any{"host_port": 9092, "guest_port": 3000}, "Idempotency-Key", "port-key-2")
+	mgr.setErr("PublishPort", nil)
+	resp = h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_port": 9092, "guest_port": 3000}, nil, "Idempotency-Key", "port-key-2")
+	if resp.Header.Get("Idempotent-Replayed") != "" {
+		t.Error("a 5xx answer was replayed")
+	}
+	if list := h.portList("box"); len(list) != 1 || list[0].HostPort != 9092 {
+		t.Fatalf("after the second try: %+v", list)
+	}
+}
+
+// TestPortsRealManager runs the port calls with a real sandbox manager. The
+// fake guest agent of pipeDriver cannot forward ports, so a running
+// sandbox gives its ports the state failed with the hint of the manager.
+func TestPortsRealManager(t *testing.T) {
+	e := newRealEnv(t)
+	var op api.Operation
+	e.expect(http.StatusAccepted, http.MethodPost, "/v1/sandboxes", map[string]any{"agent": "claude", "name": "box", "start": false}, &op)
+	e.waitOp(op)
+	e.expect(http.StatusAccepted, http.MethodPost, "/v1/sandboxes", map[string]any{"agent": "claude", "name": "other", "workspace": t.TempDir(), "start": false}, &op)
+	e.waitOp(op)
+	const ports = "/v1/sandboxes/box/ports"
+	port := freePort(t)
+
+	// A stopped sandbox keeps the record. The port opens at the start.
+	var p api.Port
+	e.expect(http.StatusCreated, http.MethodPost, ports, map[string]any{"host_port": port, "guest_port": 3000}, &p)
+	if deref(p.State) != api.PortStateStopped || deref(p.HostIp) != "127.0.0.1" || deref(p.Sandbox) != "box" || p.CreatedAt == nil {
+		t.Fatalf("publish %+v", p)
+	}
+	var again api.Port
+	e.expect(http.StatusCreated, http.MethodPost, ports, map[string]any{"host_ip": "127.0.0.1", "host_port": port, "guest_port": 3000}, &again)
+	if !again.CreatedAt.Equal(*p.CreatedAt) {
+		t.Errorf("publish again %+v, want %+v", again, p)
+	}
+	e.expectError(http.StatusConflict, "conflict", http.MethodPost, ports, map[string]any{"host_port": port, "guest_port": 4000})
+	ce := e.expectError(http.StatusConflict, "conflict", http.MethodPost, "/v1/sandboxes/other/ports",
+		map[string]any{"host_ip": "0.0.0.0", "host_port": port, "guest_port": 3000})
+	if ce.Hint == nil || !strings.Contains(*ce.Hint, "sandpit port rm box") {
+		t.Errorf("conflict with another sandbox %+v", ce)
+	}
+	e.expectError(http.StatusBadRequest, "invalid_argument", http.MethodPost, ports, map[string]any{"host_port": port, "guest_port": 3000, "protocol": "udp"})
+
+	// The start opens the port. The fake guest agent cannot forward
+	// ports, so the state is failed, and error has the hint.
+	e.expect(http.StatusAccepted, http.MethodPost, "/v1/sandboxes/box/start", nil, &op)
+	e.waitOp(op)
+	list := e.portList("box")
+	if len(list) != 1 || deref(list[0].State) != api.PortStateFailed || !strings.Contains(deref(list[0].Error), "Restart the sandbox") {
+		t.Fatalf("ports after the start %+v", list)
+	}
+	var sb api.Sandbox
+	e.expect(http.StatusOK, http.MethodGet, "/v1/sandboxes/box", nil, &sb)
+	if sb.Ports == nil || len(*sb.Ports) != 1 || (*sb.Ports)[0].HostPort != port {
+		t.Errorf("sandbox ports %+v", sb.Ports)
+	}
+
+	// DELETE with host_ip, then without.
+	e.expectError(http.StatusNotFound, "not_found", http.MethodDelete, fmt.Sprintf("%s?host_port=%d&host_ip=::1", ports, port), nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, fmt.Sprintf("%s?host_port=%d&host_ip=127.0.0.1", ports, port), nil, nil)
+	e.expect(http.StatusCreated, http.MethodPost, ports, map[string]any{"host_port": port, "guest_port": 3000}, nil)
+	e.expect(http.StatusNoContent, http.MethodDelete, fmt.Sprintf("%s?host_port=%d", ports, port), nil, nil)
+	if list := e.portList("box"); len(list) != 0 {
+		t.Fatalf("ports after DELETE %+v", list)
+	}
+	e.expectError(http.StatusNotFound, "not_found", http.MethodDelete, fmt.Sprintf("%s?host_port=%d", ports, port), nil)
+	// The other sandbox can now publish the address.
+	e.expect(http.StatusCreated, http.MethodPost, "/v1/sandboxes/other/ports", map[string]any{"host_ip": "0.0.0.0", "host_port": port, "guest_port": 3000}, nil)
+}
+
+// freePort returns a TCP port that no program uses on 127.0.0.1 now.
+func freePort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
 }
 
 func TestTemplates(t *testing.T) {
 	h := newHarness(t)
 	mgr := h.withFakeManager()
 	mgr.tmpls = []sandbox.TemplateInfo{{
-		Template: &templates.Template{ID: "abcdef012345", Ref: "ghcr.io/sandpit/claude-code:1", Digest: "sha256:abcdef012345", SizeBytes: 42,
+		Template: &templates.Template{ID: "abcdef012345", Ref: "sandpit.invalid/claude-code:0123456789ab", Digest: "sha256:abcdef012345", SizeBytes: 42,
 			PulledAt: time.Now().UTC(), Config: templates.ImageConfig{Workdir: "/home/agent", Labels: map[string]string{"io.sandpit.agent.name": "claude"}}},
 		InUse: true, Agent: "claude",
 	}}

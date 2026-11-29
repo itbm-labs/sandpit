@@ -19,6 +19,9 @@ const (
 	cpuPeriod       = 100000
 	nofileLimit     = 1 << 20
 	defaultShmBytes = "size=268435456" // 256 MiB for /dev/shm
+	// sshAgentDirBytes is the size of the tmpfs at
+	// guestproto.SSHAgentSocketDir. The folder holds only the socket.
+	sshAgentDirBytes = "size=64k"
 )
 
 // allCaps is the capability set of the guest init. The guest is root in its
@@ -132,6 +135,13 @@ func buildMounts(c *vmmconf.Config) []specs.Mount {
 		bind(files, guestproto.GuestDir, true),
 		bind(c.InitPath, guestInitPath, true),
 		bind(c.Path(vmmconf.GuestDir), guestRunDir, false),
+		// The SSH agent socket of the guest goes on a tmpfs of gVisor.
+		// With --host-uds=create, a socket on the root file system or in
+		// /run/sandpit would be a socket file on the host. The guest
+		// agent sets the mode and the owner of the folder. The mount is
+		// there also with no SSH agent forwarding, because vmm.json does
+		// not tell the forwarding.
+		specs.Mount{Destination: guestproto.SSHAgentSocketDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "noexec", "mode=700", sshAgentDirBytes}},
 		bind(filepath.Join(files, vmmconf.ResolvConfFile), "/etc/resolv.conf", true),
 		bind(filepath.Join(files, vmmconf.HostsFile), "/etc/hosts", true),
 	)
@@ -169,7 +179,12 @@ func runscArgs(c *vmmconf.Config) []string {
 		args = append(args, "--ignore-cgroups")
 	}
 	if c.Docker {
-		args = append(args, "--net-raw", "--allow-packet-socket-write")
+		// dockerd needs raw and packet sockets for its bridge networks.
+		// With a cgroup v2 file system in the guest, dockerd and
+		// containerd do not use the deprecated cgroup v1 code, and the
+		// OOM monitor of containerd works. The flag changes only the
+		// guest view: runsc still uses the cgroups of the host, or none.
+		args = append(args, "--net-raw", "--allow-packet-socket-write", "--in-sandbox-cgroup=v2")
 	}
 	args = append(args, c.Runsc.ExtraFlags...)
 	return append(args, "run", "--bundle", c.Path(vmmconf.BundleDir), c.SandboxID)

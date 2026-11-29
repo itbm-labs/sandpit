@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -44,6 +46,15 @@ type probes struct {
 	evalSymlinks func(string) (string, error)
 	// gid returns the group ID. When it is nil, doctor uses uid.
 	gid func() int
+	// sshProbe probes the SSH agent of the host. When it is nil, doctor
+	// uses sshagent.Probe.
+	sshProbe func(ctx context.Context, configured string) sshagent.Info
+	// sshDiscover finds the SSH agent socket of the host. When it is nil,
+	// doctor uses sshagent.Discover.
+	sshDiscover func(configured string) (sshagent.Socket, error)
+	// goos is the operating system of the host, as runtime.GOOS. When it
+	// is empty, doctor runs the checks of Linux.
+	goos string
 }
 
 func defaultProbes() *probes {
@@ -76,6 +87,7 @@ func defaultProbes() *probes {
 		},
 		evalSymlinks: filepath.EvalSymlinks,
 		gid:          os.Getgid,
+		goos:         runtime.GOOS,
 	}
 }
 
@@ -93,6 +105,8 @@ type check struct {
 	Status  string `json:"status"`
 	Message string `json:"message"`
 	Hint    string `json:"hint,omitempty"`
+	// Keys are the public keys of the SSH agent check.
+	Keys []sshKeyInfo `json:"keys,omitempty"`
 }
 
 func (a *app) doctorCmd() *cobra.Command {
@@ -101,9 +115,35 @@ func (a *app) doctorCmd() *cobra.Command {
 		Short: "Check the host for Sandpit",
 		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, the daemon, the backends, the
-resource limits and the secret store. Each check shows ok, warn, fail or
-info, and a hint. Doctor returns exit code 1 when a check fails.`,
+Ubuntu AppArmor restriction, /dev/kvm, Git and the Git remote helper
+git-remote-sandpit, the daemon, the backends, the resource limits, the
+secret store and the SSH agent of the host. Each check shows ok, warn,
+fail or info, and a hint. Doctor returns exit code 1 when a check fails.
+
+The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
+and the guest tools of the Sandpit release. The daemon checks them, and
+the "backend libkrun" line shows the result. A backend that is not the
+default backend and does not work gives an info line, not a failure.
+On Linux, the backend auto selects libkrun when it works, else gVisor.
+On macOS, the daemon has only the vz backend. Doctor fails when the
+daemon does not have the default backend, for example the backend
+setting vz on Linux.
+
+On macOS, doctor does not do the checks of runsc, newuidmap, newgidmap,
+the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
+checks are for the Linux backends. The "backend vz" line shows if the vz
+backend works.
+
+Clone mode needs git on the host, and git-remote-sandpit in PATH: git
+fetch runs it for a remote with a sandpit:: URL. The release packages and
+make install add it as a link to sandpit. A missing helper gives a
+warning, because only clone mode needs it.
+
+The SSH agent check shows the socket that the daemon forwards to sandboxes,
+where the daemon found it, and the public keys of the agent. Give a
+fingerprint or a comment of a key to run or create with --ssh-key. The
+daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
+the hint tells you to set ssh_agent.socket in settings.yaml.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			checks := a.runChecks(cmd.Context())
@@ -124,6 +164,9 @@ info, and a hint. Doctor returns exit code 1 when a check fails.`,
 				}
 				for _, c := range checks {
 					fmt.Fprintf(a.out, "%-4s  %-*s  %s\n", c.Status, width, c.Name, oneLine(c.Message))
+					for _, k := range c.Keys {
+						fmt.Fprintf(a.out, "      %-*s  Key: %s\n", width, "", k.text())
+					}
 					if c.Hint != "" && c.Status != checkOK {
 						fmt.Fprintf(a.out, "      %-*s  Hint: %s\n", width, "", oneLine(c.Hint))
 					}
@@ -143,6 +186,16 @@ info, and a hint. Doctor returns exit code 1 when a check fails.`,
 func (a *app) runChecks(ctx context.Context) []check {
 	p := a.probes
 	var out []check
+	if p.goos == "darwin" {
+		// On macOS, the daemon has only the vz backend. The checks of
+		// gVisor, the user namespaces and /dev/kvm are for Linux, so
+		// doctor does not run them. The backend vz line of the daemon
+		// tells if the vz backend works.
+		out = append(out, check{Name: "host", Status: checkInfo,
+			Message: "macOS: the daemon has only the vz backend. The line \"backend vz\" tells if it works."})
+		out = append(out, a.checkGit(), a.checkGitHelper())
+		return append(out, a.checkDaemon(ctx)...)
+	}
 	root := p.uid() == 0
 	out = append(out, a.checkRunsc())
 	for _, h := range []string{"newuidmap", "newgidmap"} {
@@ -156,6 +209,7 @@ func (a *app) runChecks(ctx context.Context) []check {
 		out = append(out, c)
 	}
 	out = append(out, a.checkKVM())
+	out = append(out, a.checkGit(), a.checkGitHelper())
 	out = append(out, a.checkDaemon(ctx)...)
 	return out
 }
@@ -343,18 +397,137 @@ func (a *app) checkAppArmor(root bool) (check, bool) {
 	return c, true
 }
 
+// checkKVM checks the KVM device that the libkrun backend needs. The
+// gVisor backend does not need it, so the check is only information. The
+// backend rows of the daemon tell if the libkrun backend works.
 func (a *app) checkKVM() check {
 	c := check{Name: "/dev/kvm", Status: checkInfo}
 	if _, err := a.probes.stat("/dev/kvm"); err != nil {
-		c.Message = "not present. The gVisor backend does not need it; the microVM backend of phase 2 does."
+		c.Message = "not present. The gVisor backend does not need it; the libkrun backend needs it."
+		c.Hint = "To use the libkrun backend, turn on hardware virtualisation (in a VM: nested virtualisation), and load the kvm module (kvm_intel or kvm_amd)."
 		return c
 	}
 	if err := a.probes.openRW("/dev/kvm"); err != nil {
-		c.Message = "present, but this user cannot open it. The microVM backend of phase 2 needs it."
+		c.Message = "present, but this user cannot open it. The libkrun backend needs it."
 		c.Hint = "Add the user to the kvm group: sudo usermod -aG kvm " + a.probes.username()
 		return c
 	}
-	c.Message = "present and usable. The microVM backend of phase 2 uses it."
+	c.Message = "present and usable. The libkrun backend uses it."
+	return c
+}
+
+// isMicroVM tells if b is a microVM backend. A daemon of an earlier
+// version gives no kind; then the name decides.
+func isMicroVM(b api.BackendInfo) bool {
+	if b.Kind != nil {
+		return *b.Kind == api.BackendInfoKindMicrovm
+	}
+	return b.Name == "libkrun" || b.Name == "vz"
+}
+
+// limitedHint returns the explanations of the limited features of a
+// backend that the daemon gives in the details, or "".
+func limitedHint(b api.BackendInfo) string {
+	if b.Details == nil {
+		return ""
+	}
+	details := *b.Details
+	var out []string
+	for _, f := range []struct{ feature, key, prefix string }{
+		{"file-ownership", "file_ownership", "File ownership: "},
+		{"helper-jail", "landlock", "Landlock: "},
+	} {
+		if v := details[f.key]; v != "" && slices.Contains(strs(b.Limited), f.feature) {
+			out = append(out, f.prefix+clean(v)+".")
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// checkDefaultBackend returns a failed check when the default backend is
+// not a backend of the daemon, for example the setting vz on Linux. Each
+// create with no backend then fails. It returns false when the daemon has
+// the default backend: its backend line tells if it works.
+func checkDefaultBackend(info *api.SystemInfo) (check, bool) {
+	def := info.DefaultBackend
+	if def == "" || slices.ContainsFunc(info.Backends, func(b api.BackendInfo) bool { return b.Name == def }) {
+		return check{}, false
+	}
+	return check{Name: "default backend", Status: checkFail, Message: "the daemon has no backend " + clean(def) + " on this host",
+		Hint: "Set backend: auto in settings.yaml, or give a backend of the daemon to run and create with --backend."}, true
+}
+
+// checkMicroVMFiles returns the check of the files of an available libkrun
+// backend: the libkrun library and the guest kernel (libkrunfw) that the
+// daemon found. It returns false when the daemon does not tell.
+func checkMicroVMFiles(b api.BackendInfo) (check, bool) {
+	if b.Details == nil || b.Name != "libkrun" {
+		return check{}, false
+	}
+	details := *b.Details
+	lib, fw := details["libkrun"], details["libkrunfw"]
+	if lib == "" || fw == "" {
+		return check{}, false
+	}
+	return check{Name: "libkrun", Status: checkOK, Message: clean(lib) + "; guest kernel " + clean(fw)}, true
+}
+
+// checkGit checks that git is on the host. Only clone mode needs it, so a
+// missing git gives a warning.
+func (a *app) checkGit() check {
+	c := check{Name: "git"}
+	path, err := a.probes.lookPath("git")
+	if err != nil {
+		c.Status, c.Message = checkWarn, "git is not in PATH. Clone mode needs it on the host."
+		c.Hint = "Install Git, for example: sudo apt install git"
+		return c
+	}
+	c.Status, c.Message = checkOK, path
+	if v, err := a.probes.run(path, "--version"); err == nil {
+		if l := firstLine(strings.TrimSpace(v)); l != "" {
+			c.Message += " (" + clean(truncate(l, 80)) + ")"
+		}
+	}
+	return c
+}
+
+// checkGitHelper checks that git finds the Git remote helper
+// git-remote-sandpit, and that it is this sandpit. git fetch from a sandbox
+// in clone mode runs it.
+func (a *app) checkGitHelper() check {
+	c := check{Name: "git helper"}
+	exe, exeErr := a.probes.executable()
+	link := "ln -s $(command -v sandpit) /usr/local/bin/" + GitRemoteHelper
+	if exeErr == nil && exe != "" {
+		link = "ln -s " + exe + " " + filepath.Join(filepath.Dir(exe), GitRemoteHelper)
+	}
+	path, err := a.probes.lookPath(GitRemoteHelper)
+	if err != nil {
+		c.Status = checkWarn
+		c.Message = GitRemoteHelper + " is not in PATH, so git fetch from a sandbox in clone mode does not work"
+		c.Hint = "Install Sandpit from a release package or with make install, or add the link: " + link
+		return c
+	}
+	c.Status, c.Message = checkOK, path
+	if exeErr != nil || exe == "" {
+		return c
+	}
+	real := func(p string) string {
+		if a.probes.evalSymlinks == nil {
+			return p
+		}
+		if r, err := a.probes.evalSymlinks(p); err == nil {
+			return r
+		}
+		return p
+	}
+	if rh, rx := real(path), real(exe); rh != rx {
+		c.Status = checkWarn
+		c.Message = fmt.Sprintf("%s at %s is not this sandpit (%s); its version can be different", GitRemoteHelper, path, exe)
+		c.Hint = "Make it a link to this sandpit: ln -sf " + exe + " " + path
+		return c
+	}
+	c.Message = path + ", a link to " + exe
 	return c
 }
 
@@ -394,14 +567,14 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	cl, err := a.client()
 	if err != nil {
 		d.Status, d.Message = checkFail, err.Error()
-		return []check{d}
+		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
 	cctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	info, err := cl.SystemInfo(cctx)
 	if err != nil {
 		d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
-		return []check{d}
+		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
 	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, cl.Socket())
 	out := []check{d}
@@ -412,18 +585,31 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			bc.Status, bc.Message = checkOK, "available"
 			if l := strs(b.Limited); len(l) > 0 {
 				bc.Status, bc.Message = checkWarn, "available; these features work only partly: "+strings.Join(l, ", ")
+				bc.Hint = limitedHint(b)
 			}
 		case b.Name == info.DefaultBackend:
 			bc.Status, bc.Message = checkFail, "not available: "+str(b.Reason)
+			if isMicroVM(b) {
+				bc.Hint = "Correct the problems, or set backend: auto in settings.yaml to use another backend."
+			}
 		default:
 			bc.Status, bc.Message = checkInfo, "not available: "+str(b.Reason)
+			if isMicroVM(b) {
+				bc.Hint = "The backend auto selects this microVM backend when it works."
+			}
 		}
 		out = append(out, bc)
 		if b.Available {
+			if fc, ok := checkMicroVMFiles(b); ok {
+				out = append(out, fc)
+			}
 			if lc, ok := checkLimits(b); ok {
 				out = append(out, lc)
 			}
 		}
+	}
+	if c, ok := checkDefaultBackend(info); ok {
+		out = append(out, c)
 	}
 	sc := check{Name: "secret store"}
 	switch info.SecretStore {
@@ -437,8 +623,13 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 		// (--user, systemd 256 and later). The host key of older versions
 		// needs root.
 		sc.Hint = "Run a Secret Service (for example gnome-keyring) to use the keychain, or install systemd 256 or later for systemd-creds --user."
+		if a.probes.goos == "darwin" {
+			sc.Hint = "The daemon cannot use the login keychain. Unlock the login keychain, then restart the daemon."
+		}
 	default:
 		sc.Status, sc.Message = checkInfo, info.SecretStore
 	}
-	return append(out, sc)
+	// An older daemon does not tell about the SSH agent. Then doctor
+	// probes the agent itself.
+	return append(out, sc, a.checkSSHAgent(ctx, info.SshAgent))
 }

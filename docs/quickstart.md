@@ -2,7 +2,7 @@
 
 This page shows you how to run a coding agent in a sandbox, watch its
 network traffic, change the network policy, and stop the sandbox. It uses
-Claude Code. The steps for Codex and Gemini CLI are almost the same.
+Claude Code. The steps for the other agents are almost the same.
 
 ## Before you start
 
@@ -18,6 +18,11 @@ Claude Code. The steps for Codex and Gemini CLI are almost the same.
    ```console
    $ sandpit doctor
    ```
+
+   The `backend` lines show the backends that work on the host. With the
+   default setting `backend: auto`, each new sandbox is a microVM when the
+   line `backend libkrun` shows `available`. Else, new sandboxes use
+   gVisor. See [Backend](concepts.md#backend).
 
 ## Put your API key in the keychain
 
@@ -58,11 +63,21 @@ $ sandpit secret import-env ANTHROPIC_API_KEY
 
 The command does these steps:
 
-1. It pulls the template `ghcr.io/sandpit/claude-code:1` if it is not on the
-   host. The first pull can take some minutes.
+1. The first time, it builds the official Claude Code template on your
+   computer. It pulls the published base template `ghcr.io/sandpit/base:1`,
+   and adds Claude Code in a builder sandbox. This happens once for each
+   Sandpit version and can take some minutes. See
+   [Agent templates on first use](templates.md#agent-templates-on-first-use).
 2. It makes the sandbox `claude-my-app` for this folder and this agent.
 3. It mounts `~/src/my-app` in the sandbox at the same path.
 4. It starts Claude Code in that folder and attaches your terminal.
+
+The base template is a large download: 1.47 GB for x86-64, and 5.72 GB on
+the disk when it is unpacked. It has Docker Engine, Git, GitHub CLI,
+Node.js, Python, Go, PHP, Ruby, Java, Rust, the database servers
+PostgreSQL, MariaDB and Valkey (a fork of Redis), SQLite, and Playwright
+with Chromium. See
+[Contents of the base template](templates.md#contents-of-the-base-template).
 
 Claude Code runs with no permission prompts, because the sandbox is the
 isolation boundary. The agent can change the files in `~/src/my-app`. Use
@@ -155,23 +170,44 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | --- | --- |
 | Start Codex | `sandpit secret set openai`, then `sandpit run codex` |
 | Start Gemini CLI | `sandpit secret set google`, then `sandpit run gemini` |
+| Start Copilot CLI | `sandpit secret set copilot`, then `sandpit run copilot` |
+| Start OpenCode | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run opencode` |
+| Start Kiro CLI | `sandpit secret set kiro`, `sandpit policy allow network prod.download.cli.kiro.dev:443` for the first build, then `sandpit run kiro` |
 | Start a shell with no agent | `sandpit run shell` |
 | Start in the background | `sandpit run claude --detach`, then `sandpit attach claude-my-app` |
 | Give arguments to the agent | `sandpit run claude -- --continue` |
 | Use another folder | `sandpit run claude ~/src/other-app` |
 | Use no host folder | `sandpit run claude --mode mountless` |
+| Keep the repository read-only, and fetch the commits of the agent | `sandpit run claude --mode clone`, then `git fetch sandpit-NAME` on the host (see [Clone mode](workspaces.md#clone-mode)) |
 | Work on a new Git branch | `sandpit run claude --worktree feature-x` |
+| Use an SSH key of the host agent | `sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub` (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
 | Change the limits | `sandpit run claude --cpus 4 --memory 8g` |
 
 The options that change a sandbox, and the arguments after `--`, apply only
 when `sandpit run` makes a new sandbox. If the sandbox exists, the command
 shows a warning. Remove the sandbox first to change them.
 
+## Open a server of the sandbox on the host
+
+To open a server of the sandbox in your browser, publish its port. For
+example, publish the guest port 3000 on the host port 8080:
+
+```console
+$ sandpit port publish claude-my-app 8080:3000
+```
+
+Then open `http://127.0.0.1:8080` on the host. See
+[Published ports](ports.md).
+
 ## Next steps
 
 - [Concepts](concepts.md) explains sandboxes, agents, templates and the
   daemon.
 - [Network policy](network-policy.md) explains presets, rules and approvals.
-- [Workspaces](workspaces.md) explains mounts, Git protection and worktrees.
+- [Workspaces](workspaces.md) explains mounts, clone mode, Git protection,
+  worktrees and file watchers.
+- [Credentials](credentials.md) explains the services, custom secrets and
+  SSH agent forwarding.
+- [Published ports](ports.md) explains how to reach a server in a sandbox.
 - [Security](security.md) explains what Sandpit protects, and what it does
   not protect.

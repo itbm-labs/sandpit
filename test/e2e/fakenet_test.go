@@ -10,6 +10,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -43,6 +44,10 @@ import (
 var fakeNames = []string{
 	"example.com", "www.example.com", "example.net", "example.org",
 	"api.anthropic.com", "api.openai.com", "api.github.com", "github.com",
+	// The API hosts of the AWS service and of the Copilot, Kiro and
+	// OpenCode agents.
+	"bedrock-runtime.us-east-1.amazonaws.com", "api.individual.githubcopilot.com",
+	"q.us-east-1.amazonaws.com", "models.opencode.ai", "opencode.ai",
 	untrustedName,
 }
 
@@ -66,7 +71,7 @@ const untrustedName = "www.example.org"
 //     of the test environment.
 //
 // The HTTP servers answer each request with a JSON EchoResponse, and keep
-// a copy of the request (see Requests).
+// a record of the request (see Requests and RequestsTo).
 type FakeNet struct {
 	// CAFile is a PEM file with the test CA and the certificates of
 	// SANDPIT_E2E_UPSTREAM_CA. Write it to network.upstream_ca_file, so
@@ -91,17 +96,37 @@ type FakeNet struct {
 	closers  []io.Closer
 }
 
-// SeenRequest is a request that a server of a FakeNet got.
+// SeenRequest is the record of a request that a server of a FakeNet got.
+// It holds secret values that the gateway injected, so a test must not
+// write a record to the test log.
 type SeenRequest struct {
 	// Host is the Host header, in lower case with no port.
 	Host   string
 	Method string
 	// Path is the path with the query.
-	Path   string
-	TLS    bool
+	Path string
+	// Query is the parsed query of Path.
+	Query url.Values
+	TLS   bool
+	// Proto is the protocol, for example HTTP/1.1 or HTTP/2.0.
+	Proto  string
 	Header http.Header
-	Body   string
+	// Body is the start of the body: at most maxSeenBody bytes.
+	Body string
+	// BodySize is the size of the whole body in bytes.
+	BodySize int64
+	// BodySHA256 is the SHA-256 of the whole body, in lower-case hex. Use
+	// sha256Hex to make the value to compare.
+	BodySHA256 string
 }
+
+// Sizes of the copies of a request body.
+const (
+	// maxSeenBody is the most body that a SeenRequest keeps.
+	maxSeenBody = 64 << 10
+	// maxEchoBody is the most body that an EchoResponse has.
+	maxEchoBody = 1 << 20
+)
 
 // EchoResponse is the body of each answer of the HTTP servers.
 type EchoResponse struct {
@@ -263,19 +288,27 @@ func (f *FakeNet) serveEchoTCP(t testing.TB) string {
 // the auth headers of the request in X-Echo-* headers, so that a test can
 // check that the gateway removes secrets from response headers.
 func (f *FakeNet) serveEcho(w http.ResponseWriter, r *http.Request) {
-	body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	// Read the whole body for its size and hash, and keep its start.
+	sum := sha256.New()
+	head := &headBuffer{max: maxEchoBody}
+	size, _ := io.Copy(io.MultiWriter(sum, head), r.Body)
+	body := head.b
 	host := strings.ToLower(r.Host)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
 	f.mu.Lock()
 	f.reqs = append(f.reqs, SeenRequest{
-		Host:   host,
-		Method: r.Method,
-		Path:   r.URL.RequestURI(),
-		TLS:    r.TLS != nil,
-		Header: r.Header.Clone(),
-		Body:   string(body),
+		Host:       host,
+		Method:     r.Method,
+		Path:       r.URL.RequestURI(),
+		Query:      r.URL.Query(),
+		TLS:        r.TLS != nil,
+		Proto:      r.Proto,
+		Header:     r.Header.Clone(),
+		Body:       string(body[:min(len(body), maxSeenBody)]),
+		BodySize:   size,
+		BodySHA256: hex.EncodeToString(sum.Sum(nil)),
 	})
 	f.mu.Unlock()
 	resp := EchoResponse{
@@ -333,6 +366,26 @@ func (f *FakeNet) serveEcho(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 		}
 	}
+}
+
+// headBuffer keeps the first max bytes that it gets, and drops the rest.
+type headBuffer struct {
+	max int
+	b   []byte
+}
+
+func (h *headBuffer) Write(p []byte) (int, error) {
+	if n := h.max - len(h.b); n > 0 {
+		h.b = append(h.b, p[:min(n, len(p))]...)
+	}
+	return len(p), nil
+}
+
+// sha256Hex returns the SHA-256 of b in lower-case hex, as in
+// SeenRequest.BodySHA256.
+func sha256Hex(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
 
 // serveProxy is the upstream proxy of the gateway.
@@ -497,15 +550,18 @@ func splice(c net.Conn, cr *bufio.Reader, up net.Conn) {
 	up.Close()
 }
 
-// Requests returns a copy of the requests that the servers got.
+// Requests returns a copy of the records of the requests that the servers
+// got, the oldest first.
 func (f *FakeNet) Requests() []SeenRequest {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.reqs)
 }
 
-// RequestsTo returns the requests to one host.
+// RequestsTo returns the records of the requests to one host, the oldest
+// first. The host has no port. Case is not important.
 func (f *FakeNet) RequestsTo(host string) []SeenRequest {
+	host = strings.ToLower(host)
 	var out []SeenRequest
 	for _, r := range f.Requests() {
 		if r.Host == host {
@@ -513,6 +569,35 @@ func (f *FakeNet) RequestsTo(host string) []SeenRequest {
 		}
 	}
 	return out
+}
+
+// LastRequestTo returns the record of the last request to host. It fails
+// the test when the servers got no request to host. A server records a
+// request before it sends the answer, so the record of a request that has
+// an answer is always there.
+func (f *FakeNet) LastRequestTo(t testing.TB, host string) SeenRequest {
+	t.Helper()
+	reqs := f.RequestsTo(host)
+	if len(reqs) == 0 {
+		t.Fatalf("the fake servers got no request to %s", host)
+	}
+	return reqs[len(reqs)-1]
+}
+
+// WaitRequestsTo waits until the servers got at least n requests to host,
+// and returns the records of all requests to host. It fails the test at
+// the timeout. Use it when the test does not wait for the answer, for
+// example for a request of an agent in the background.
+func (f *FakeNet) WaitRequestsTo(t testing.TB, host string, n int, timeout time.Duration) []SeenRequest {
+	t.Helper()
+	var reqs []SeenRequest
+	Poll(t, timeout, fmt.Sprintf("the fake servers get %d requests to %s", n, host), func() error {
+		if reqs = f.RequestsTo(host); len(reqs) < n {
+			return fmt.Errorf("%d requests so far", len(reqs))
+		}
+		return nil
+	})
+	return reqs
 }
 
 // Connects returns the CONNECT targets and absolute URL hosts that the

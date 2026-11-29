@@ -1,3 +1,5 @@
+//go:build unix
+
 package netstack
 
 import (
@@ -7,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/netip"
 	"strings"
@@ -20,7 +23,6 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/checksum"
 	"gvisor.dev/gvisor/pkg/tcpip/header"
-	"gvisor.dev/gvisor/pkg/tcpip/link/fdbased"
 	"gvisor.dev/gvisor/pkg/tcpip/network/arp"
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	tstack "gvisor.dev/gvisor/pkg/tcpip/stack"
@@ -33,11 +35,36 @@ import (
 
 var guestMAC = tcpip.LinkAddress("\x02\x00\x00\x00\x00\x02")
 
-// harness runs a Stack on one end of a socket pair. The other end is the
-// guest side: a second gVisor stack, or raw frames.
+// forEachLink runs test as a subtest for each link in testLinks.
+func forEachLink(t *testing.T, test func(t *testing.T, link LinkKind)) {
+	for _, link := range testLinks {
+		t.Run(link.String(), func(t *testing.T) { test(t, link) })
+	}
+}
+
+// socketPair makes a pair of connected Unix sockets of the given type with
+// large buffers, as a TAP queue has: a full socket buffer drops frames, and
+// TCP then waits for its retransmission timer.
+func socketPair(t testing.TB, typ int) [2]int {
+	t.Helper()
+	fds, err := unix.Socketpair(unix.AF_UNIX, typ, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fd := range fds {
+		unix.CloseOnExec(fd)
+		setTestBuffers(fd)
+	}
+	return [2]int{fds[0], fds[1]}
+}
+
+// harness runs a Stack on one end of a SOCK_DGRAM socket pair. The other
+// end is the guest side: a second gVisor stack on the same kind of link, or
+// raw frames.
 type harness struct {
 	t       *testing.T
 	st      *Stack
+	link    LinkKind
 	guestFD int
 	sess    atomic.Pointer[helperproto.Session]
 	headers chan helperproto.StreamHeader
@@ -45,23 +72,17 @@ type harness struct {
 	done    chan error
 }
 
-func newHarness(t *testing.T) *harness {
+func newHarness(t *testing.T, link LinkKind) *harness {
 	t.Helper()
-	fds, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_SEQPACKET|unix.SOCK_CLOEXEC, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Large buffers, as a TAP queue has: a full socket buffer drops
-	// frames, and TCP then waits for its retransmission timer.
-	for _, fd := range fds {
-		for _, opt := range [][2]int{{unix.SO_SNDBUFFORCE, unix.SO_SNDBUF}, {unix.SO_RCVBUFFORCE, unix.SO_RCVBUF}} {
-			if err := unix.SetsockoptInt(fd, unix.SOL_SOCKET, opt[0], 8<<20); err != nil {
-				_ = unix.SetsockoptInt(fd, unix.SOL_SOCKET, opt[1], 8<<20) // No root: up to the system limit.
-			}
-		}
-	}
-	h := &harness{t: t, guestFD: fds[1], headers: make(chan helperproto.StreamHeader, 100), done: make(chan error, 1)}
-	st, err := New(Options{TapFD: fds[0], Session: func() *helperproto.Session { return h.sess.Load() }})
+	return newHarnessOn(t, link, unix.SOCK_DGRAM)
+}
+
+// newHarnessOn is newHarness on a socket pair of type typ.
+func newHarnessOn(t *testing.T, link LinkKind, typ int) *harness {
+	t.Helper()
+	fds := socketPair(t, typ)
+	h := &harness{t: t, link: link, guestFD: fds[1], headers: make(chan helperproto.StreamHeader, 100), done: make(chan error, 1)}
+	st, err := New(Options{TapFD: fds[0], Link: link, Session: func() *helperproto.Session { return h.sess.Load() }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +147,21 @@ func (h *harness) connect(serve func(helperproto.StreamHeader, net.Conn)) {
 	}()
 }
 
+// newGuestLink makes the link of the guest stack on fd: the same kind of
+// link as the stack under test.
+func newGuestLink(t *testing.T, link LinkKind, fd int) tstack.LinkEndpoint {
+	t.Helper()
+	if link == LinkFDBased {
+		return newFDGuestLink(t, fd)
+	}
+	var dropped atomic.Uint64
+	l, err := newDgramLink(fd, netconf.MTU, guestMAC, &dropped, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l.endpoint()
+}
+
 // guestStack makes a gVisor stack with the guest address on the guest end.
 func (h *harness) guestStack() *tstack.Stack {
 	h.t.Helper()
@@ -133,11 +169,7 @@ func (h *harness) guestStack() *tstack.Stack {
 		NetworkProtocols:   []tstack.NetworkProtocolFactory{ipv4.NewProtocol, arp.NewProtocol},
 		TransportProtocols: []tstack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
-	link, err := fdbased.New(&fdbased.Options{FDs: []int{h.guestFD}, MTU: netconf.MTU, EthernetHeader: true, Address: guestMAC})
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	if e := gs.CreateNIC(1, link); e != nil {
+	if e := gs.CreateNIC(1, newGuestLink(h.t, h.link, h.guestFD)); e != nil {
 		h.t.Fatal(e)
 	}
 	if e := gs.AddProtocolAddress(1, tcpip.ProtocolAddress{
@@ -197,8 +229,10 @@ func echoDaemon(hdr helperproto.StreamHeader, c net.Conn) {
 	}
 }
 
-func TestTCPFlow(t *testing.T) {
-	h := newHarness(t)
+func TestTCPFlow(t *testing.T) { forEachLink(t, testTCPFlow) }
+
+func testTCPFlow(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(echoDaemon)
 	gs := h.guestStack()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -229,8 +263,10 @@ func TestTCPFlow(t *testing.T) {
 	h.waitStats("tcp flow", func(s Stats) bool { return s.TCPFlows == 1 })
 }
 
-func TestTCPLargeTransfer(t *testing.T) {
-	h := newHarness(t)
+func TestTCPLargeTransfer(t *testing.T) { forEachLink(t, testTCPLargeTransfer) }
+
+func testTCPLargeTransfer(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(func(hdr helperproto.StreamHeader, c net.Conn) {
 		defer c.Close()
 		_, _ = io.Copy(c, c) // Echo until the guest half-closes.
@@ -258,8 +294,10 @@ func TestTCPLargeTransfer(t *testing.T) {
 	}
 }
 
-func TestTCPResetWithoutSession(t *testing.T) {
-	h := newHarness(t)
+func TestTCPResetWithoutSession(t *testing.T) { forEachLink(t, testTCPResetWithoutSession) }
+
+func testTCPResetWithoutSession(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	gs := h.guestStack()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -269,8 +307,10 @@ func TestTCPResetWithoutSession(t *testing.T) {
 	}
 }
 
-func TestTCPResetWhenOpenFails(t *testing.T) {
-	h := newHarness(t)
+func TestTCPResetWhenOpenFails(t *testing.T) { forEachLink(t, testTCPResetWhenOpenFails) }
+
+func testTCPResetWhenOpenFails(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(echoDaemon)
 	h.sess.Load().Close() // The session is closed, so Open fails.
 	gs := h.guestStack()
@@ -283,7 +323,11 @@ func TestTCPResetWhenOpenFails(t *testing.T) {
 }
 
 func TestDaemonCloseEndsGuestConnection(t *testing.T) {
-	h := newHarness(t)
+	forEachLink(t, testDaemonCloseEndsGuestConnection)
+}
+
+func testDaemonCloseEndsGuestConnection(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(func(hdr helperproto.StreamHeader, c net.Conn) {
 		_, _ = c.Write([]byte("bye"))
 		c.Close()
@@ -307,8 +351,10 @@ func TestDaemonCloseEndsGuestConnection(t *testing.T) {
 	}
 }
 
-func TestDNSOverUDP(t *testing.T) {
-	h := newHarness(t)
+func TestDNSOverUDP(t *testing.T) { forEachLink(t, testDNSOverUDP) }
+
+func testDNSOverUDP(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(echoDaemon)
 	gs := h.guestStack()
 	c, err := gonet.DialUDP(gs, nil, ptr(fullAddr("8.8.8.8:53")), ipv4.ProtocolNumber)
@@ -346,8 +392,10 @@ func TestDNSOverUDP(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
-func TestDNSOverTCP(t *testing.T) {
-	h := newHarness(t)
+func TestDNSOverTCP(t *testing.T) { forEachLink(t, testDNSOverTCP) }
+
+func testDNSOverTCP(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(echoDaemon)
 	gs := h.guestStack()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -382,8 +430,10 @@ func TestDNSOverTCP(t *testing.T) {
 	}
 }
 
-func TestUDPOtherPortDropped(t *testing.T) {
-	h := newHarness(t)
+func TestUDPOtherPortDropped(t *testing.T) { forEachLink(t, testUDPOtherPortDropped) }
+
+func testUDPOtherPortDropped(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(echoDaemon)
 	gs := h.guestStack()
 	c, err := gonet.DialUDP(gs, nil, ptr(fullAddr("1.2.3.4:443")), ipv4.ProtocolNumber)
@@ -443,8 +493,8 @@ func (h *harness) readFrames(d time.Duration) [][]byte {
 		if err != nil && !errors.Is(err, unix.EINTR) {
 			h.t.Fatal(err)
 		}
-		if n == 0 {
-			continue
+		if n <= 0 {
+			continue // Poll gives -1 with EINTR. A Read then would wait.
 		}
 		m, err := unix.Read(h.guestFD, buf)
 		if err != nil {
@@ -455,8 +505,10 @@ func (h *harness) readFrames(d time.Duration) [][]byte {
 	return out
 }
 
-func TestRawDrops(t *testing.T) {
-	h := newHarness(t)
+func TestRawDrops(t *testing.T) { forEachLink(t, testRawDrops) }
+
+func testRawDrops(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(echoDaemon)
 	guest, other := netconf.GuestIP, netip.MustParseAddr("8.8.8.8")
 	send := func(f []byte) {
@@ -501,10 +553,62 @@ func TestNewChecks(t *testing.T) {
 	if _, err := New(Options{TapFD: 3, Session: sess, MTU: 100}); err == nil {
 		t.Error("bad MTU accepted")
 	}
+	if _, err := New(Options{TapFD: 3, Session: sess, Link: LinkKind(99)}); err == nil {
+		t.Error("unknown link kind accepted")
+	}
+	if _, err := New(Options{TapFD: 3, Session: sess, Link: LinkFDBased}); (err == nil) != fdLinkSupported {
+		t.Errorf("fdbased link: %v, want an error only without Linux", err)
+	}
+
+	// The datagram link checks the socket.
+	dgram := socketPair(t, unix.SOCK_DGRAM)
+	defer unix.Close(dgram[0])
+	defer unix.Close(dgram[1])
+	if _, err := New(Options{TapFD: dgram[0], Session: sess, Link: LinkDgram}); err != nil {
+		t.Errorf("SOCK_DGRAM socket: %v", err)
+	}
+	stream, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(stream[0])
+	defer unix.Close(stream[1])
+	if _, err := New(Options{TapFD: stream[0], Session: sess, Link: LinkDgram}); err == nil {
+		t.Error("SOCK_STREAM socket accepted")
+	}
+	var pipe [2]int
+	if err := unix.Pipe(pipe[:]); err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(pipe[0])
+	defer unix.Close(pipe[1])
+	if _, err := New(Options{TapFD: pipe[0], Session: sess, Link: LinkDgram}); err == nil {
+		t.Error("pipe accepted")
+	}
+	// A send buffer that cannot hold one frame of the MTU.
+	small := socketPair(t, unix.SOCK_DGRAM)
+	defer unix.Close(small[0])
+	defer unix.Close(small[1])
+	if err := unix.SetsockoptInt(small[0], unix.SOL_SOCKET, unix.SO_SNDBUF, 8192); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(Options{TapFD: small[0], Session: sess, Link: LinkDgram, MTU: 65535}); err == nil || !strings.Contains(err.Error(), "SO_SNDBUF") {
+		t.Errorf("small send buffer: %v", err)
+	}
 }
 
-func TestRunTwice(t *testing.T) {
-	h := newHarness(t)
+func TestLinkKindString(t *testing.T) {
+	for k, want := range map[LinkKind]string{LinkAuto: "auto", LinkFDBased: "fdbased", LinkDgram: "dgram", 7: "unknown"} {
+		if got := k.String(); got != want {
+			t.Errorf("LinkKind(%d) = %q, want %q", int(k), got, want)
+		}
+	}
+}
+
+func TestRunTwice(t *testing.T) { forEachLink(t, testRunTwice) }
+
+func testRunTwice(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	// Wait until the first Run has started.
 	deadline := time.Now().Add(5 * time.Second)
 	for !h.st.impl.started.Load() && time.Now().Before(deadline) {
@@ -572,8 +676,10 @@ func FuzzReadDNSTCPMessage(f *testing.F) {
 }
 
 // TestManyFlows checks that concurrent flows and the end of Run do not race.
-func TestManyFlows(t *testing.T) {
-	h := newHarness(t)
+func TestManyFlows(t *testing.T) { forEachLink(t, testManyFlows) }
+
+func testManyFlows(t *testing.T, link LinkKind) {
+	h := newHarness(t, link)
 	h.connect(echoDaemon)
 	gs := h.guestStack()
 	var wg sync.WaitGroup

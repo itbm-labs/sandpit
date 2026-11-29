@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -74,120 +73,6 @@ func TestNewNeedsPaths(t *testing.T) {
 	d := testDriver(t)
 	if d.Name() != "gvisor" {
 		t.Fatalf("Name = %q", d.Name())
-	}
-}
-
-func TestParsePID(t *testing.T) {
-	tests := []struct {
-		in   string
-		want int
-		ok   bool
-	}{
-		{"1234\n", 1234, true},
-		{"1234", 1234, true},
-		{"2", 2, true},
-		{"1", 0, false},
-		{"0", 0, false},
-		{"", 0, false},
-		{"\n", 0, false},
-		{"-5", 0, false},
-		{"12 34", 0, false},
-		{"1234\n\n", 0, false},
-		{"99999999999", 0, false},
-		{"0x10", 0, false},
-		{"+12", 0, false},
-	}
-	for _, tt := range tests {
-		got, err := parsePID([]byte(tt.in))
-		if (err == nil) != tt.ok || got != tt.want {
-			t.Errorf("parsePID(%q) = %d, %v; want %d, ok %v", tt.in, got, err, tt.want, tt.ok)
-		}
-	}
-}
-
-func FuzzParsePID(f *testing.F) {
-	for _, s := range []string{"1234\n", "1", "", "99999999999", "0012\n"} {
-		f.Add([]byte(s))
-	}
-	f.Fuzz(func(t *testing.T, data []byte) {
-		pid, err := parsePID(data)
-		if err != nil {
-			return
-		}
-		if pid <= 1 {
-			t.Fatalf("parsePID(%q) = %d", data, pid)
-		}
-		if strconv.Itoa(pid) != strings.TrimLeft(strings.TrimSuffix(string(data), "\n"), "0") {
-			t.Fatalf("parsePID(%q) = %d does not match", data, pid)
-		}
-	})
-}
-
-func TestReadPIDFile(t *testing.T) {
-	dir := t.TempDir()
-	good := filepath.Join(dir, "good")
-	if err := os.WriteFile(good, []byte("4321\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if pid, mt, err := readPIDFile(good); err != nil || pid != 4321 || mt.IsZero() {
-		t.Fatalf("readPIDFile = %d, %v, %v", pid, mt, err)
-	}
-	link := filepath.Join(dir, "link")
-	if err := os.Symlink(good, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := readPIDFile(link); err == nil {
-		t.Error("readPIDFile followed a symbolic link")
-	}
-	big := filepath.Join(dir, "big")
-	if err := os.WriteFile(big, []byte(strings.Repeat("1", 64)), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := readPIDFile(big); err == nil {
-		t.Error("readPIDFile read a large file")
-	}
-	if _, _, err := readPIDFile(filepath.Join(dir, "none")); err == nil {
-		t.Error("readPIDFile read a missing file")
-	}
-}
-
-func TestIsHelper(t *testing.T) {
-	cfg := filepath.Join(t.TempDir(), "vmm.json")
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(exe)
-	cmd.Args = []string{"sandpit-vmm", "gvisor", "--config", cfg}
-	cmd.Env = append(os.Environ(), "GVISOR_TEST_SLEEP=1")
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-	}()
-	pid := cmd.Process.Pid
-	deadline := time.Now().Add(5 * time.Second)
-	for !isHelper(pid, cfg) {
-		if time.Now().After(deadline) {
-			t.Fatal("isHelper does not find the fake helper")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if isHelper(pid, cfg+".other") {
-		t.Error("isHelper accepted another config file")
-	}
-	if isHelper(os.Getpid(), cfg) {
-		t.Error("isHelper accepted the test process")
-	}
-	if isHelper(1, cfg) || isHelper(0, cfg) || isHelper(-1, cfg) {
-		t.Error("isHelper accepted PID 1 or less")
-	}
-	_ = cmd.Process.Kill()
-	_ = cmd.Wait()
-	if isHelper(pid, cfg) {
-		t.Error("isHelper accepted a stopped process")
 	}
 }
 
@@ -375,6 +260,27 @@ func TestPrepareAndGuestFiles(t *testing.T) {
 	if g.SandboxID != testID || g.Name != "box" || g.Hostname != "box" || !g.Docker || g.AgentUID != 1000 {
 		t.Errorf("guest config = %+v", g)
 	}
+	// The driver sets the Docker flags of gVisor. The spec keeps its own.
+	if want := []string{"--iptables=false", "--ip6tables=false", "--mtu=1500"}; !slices.Equal(g.DockerArgs, want) ||
+		!g.DockerSNAT || !g.DockerLegacyIPTables {
+		t.Errorf("Docker config = %q, SNAT %v, legacy iptables %v", g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables)
+	}
+	if spec.Guest.DockerArgs != nil || spec.Guest.DockerSNAT {
+		t.Errorf("writeGuestFiles changed the spec: %+v", spec.Guest)
+	}
+	noDocker := *spec
+	noDocker.Docker = false
+	if err := writeGuestFiles(gf, &noDocker); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = os.ReadFile(filepath.Join(gf, vmmconf.GuestConfigFile))
+	g = guestproto.Config{}
+	if err := json.Unmarshal(raw, &g); err != nil || g.Docker || g.DockerArgs != nil || g.DockerSNAT || g.DockerLegacyIPTables {
+		t.Errorf("guest config with no Docker = %+v (%v)", g, err)
+	}
+	if err := writeGuestFiles(gf, spec); err != nil {
+		t.Fatal(err)
+	}
 	if b, _ := os.ReadFile(filepath.Join(gf, vmmconf.ResolvConfFile)); string(b) != "nameserver 192.168.127.1\n" {
 		t.Errorf("resolv.conf = %q", b)
 	}
@@ -536,57 +442,6 @@ func TestParseDiskUsage(t *testing.T) {
 		} else if len(err.Error()) > 120 {
 			t.Errorf("parseDiskUsage(%q): the error is too long: %v", out, err)
 		}
-	}
-}
-
-func TestDialUnixNoFollow(t *testing.T) {
-	dir, err := os.MkdirTemp("", "dial-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer os.RemoveAll(dir)
-	sock := filepath.Join(dir, "s.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	go func() {
-		for {
-			c, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			_, _ = c.Write([]byte("hi"))
-			c.Close()
-		}
-	}()
-	ctx := context.Background()
-	c, err := dialUnixNoFollow(ctx, sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	buf := make([]byte, 2)
-	if _, err := c.Read(buf); err != nil || string(buf) != "hi" {
-		t.Fatalf("read %q, %v", buf, err)
-	}
-	c.Close()
-	link := filepath.Join(dir, "link")
-	if err := os.Symlink(sock, link); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dialUnixNoFollow(ctx, link); err == nil {
-		t.Error("dialUnixNoFollow followed a link")
-	}
-	file := filepath.Join(dir, "file")
-	if err := os.WriteFile(file, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := dialUnixNoFollow(ctx, file); err == nil {
-		t.Error("dialUnixNoFollow accepted a file")
-	}
-	if _, err := dialUnixNoFollow(ctx, filepath.Join(dir, "none")); err == nil {
-		t.Error("dialUnixNoFollow accepted a missing file")
 	}
 }
 

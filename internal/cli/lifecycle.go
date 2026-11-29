@@ -33,23 +33,30 @@ type createFlags struct {
 	env      []string
 	detach   bool
 	noStart  bool
+	// The SSH agent forwarding (see sshAgentRequest).
+	sshAgent   bool
+	sshKeys    []string
+	sshConfirm bool
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree"}
+var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm"}
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
-	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct or mountless (clone and review come later)")
+	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless or clone (review comes later)")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
-	fs.StringVar(&f.backend, "backend", "", "backend (default from the settings)")
+	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz or microvm (default from the settings)")
 	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
 	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
 	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
+	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
+	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
+	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
 }
 
 // looksLikePath tells if a run argument is a path and not an agent name.
@@ -158,15 +165,23 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	req := api.SandboxCreate{Agent: agent}
 	switch f.mode {
 	case "":
-	case "direct", "mountless":
+	case "direct", "mountless", "clone":
 		m := api.WorkspaceMode(f.mode)
 		req.Mode = &m
-	case "clone":
-		return req, phase("Clone mode", 2)
 	case "review":
 		return req, phase("Review mode", 3)
 	default:
-		return req, usagef(cmd, "unknown --mode %q: use direct or mountless", f.mode)
+		return req, usagef(cmd, "unknown --mode %q: use direct, mountless or clone", f.mode)
+	}
+	if f.mode == "clone" {
+		// The clone is on the sandbox disk: the host repository stays
+		// as it is.
+		if f.worktree != "" {
+			return req, usagef(cmd, "--worktree does not work with --mode clone; make the worktree with git worktree add and give its folder as PATH")
+		}
+		if len(f.shadows) > 0 {
+			return req, usagef(cmd, "--shadow does not work with --mode clone; the clone is on the sandbox disk")
+		}
 	}
 	if f.mode == "mountless" {
 		if len(paths) > 0 {
@@ -248,6 +263,11 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
+	ssh, err := a.sshAgentRequest(cmd, f)
+	if err != nil {
+		return req, err
+	}
+	req.SshAgent = ssh
 	var res api.Resources
 	set := false
 	if f.cpus < 0 {
@@ -299,6 +319,12 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 		if err == nil && req.Agent != "" && sb.Agent != req.Agent {
 			return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists for the agent %s, not %s", sb.Name, sb.Agent, req.Agent), hint: "Use another --name."}
 		}
+		if err == nil && req.Mode != nil && sb.Mode != *req.Mode {
+			// For example, a sandbox in direct mode can write the host
+			// repository, and a sandbox in clone mode cannot.
+			return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists in the mode %s, not %s", sb.Name, clean(string(sb.Mode)), *req.Mode),
+				hint: "Use another --name. The mode is fixed when the sandbox is made."}
+		}
 		return sb, err
 	}
 	if req.Worktree != nil {
@@ -316,6 +342,9 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 	var found []api.Sandbox
 	for _, sb := range list {
 		if req.Agent != "" && sb.Agent != req.Agent {
+			continue
+		}
+		if req.Mode != nil && sb.Mode != *req.Mode {
 			continue
 		}
 		if req.Workspace == nil {
@@ -343,8 +372,13 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 	}
 }
 
-// createSandbox makes a sandbox, waits for it and shows its warnings.
+// createSandbox makes a sandbox, waits for it and shows its warnings. It
+// first builds the official agent template that the sandbox needs, when
+// the host does not have it (see ensureOfficial).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	if err := a.ensureOfficial(ctx, c, req); err != nil {
+		return nil, err
+	}
 	what := "Creating the sandbox"
 	if req.Name != nil {
 		what = "Creating sandbox " + *req.Name
@@ -368,7 +402,20 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		}
 	}
 	a.showWarnings(sb)
+	if sb.Clone != nil {
+		a.cloneNotes(sb)
+	}
 	return sb, nil
+}
+
+// cloneNotes tells how to fetch the work of a new sandbox in clone mode,
+// and warns when Git cannot find the remote helper.
+func (a *app) cloneNotes(sb *api.Sandbox) {
+	cl := sb.Clone
+	if _, err := a.probes.lookPath(GitRemoteHelper); err != nil {
+		a.warnf("%s is not on your PATH, so git fetch %s does not work. Install it with sandpit, or run: sandpit doctor", GitRemoteHelper, clean(cl.Remote))
+	}
+	a.infof("To get the commits of the sandbox, run: git -C %s fetch %s", clean(cl.Source), clean(cl.Remote))
 }
 
 func (a *app) showWarnings(sb *api.Sandbox) {
@@ -381,6 +428,7 @@ func (a *app) showWarnings(sb *api.Sandbox) {
 }
 
 // ensureRunning starts a sandbox that does not run.
+// It warns about each published port that the daemon cannot open.
 func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandbox) (*api.Sandbox, error) {
 	var err error
 	if sb.State == api.SandboxStateCreating || sb.State == api.SandboxStateStarting || sb.State == api.SandboxStateStopping {
@@ -390,6 +438,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 	}
 	switch sb.State {
 	case api.SandboxStateRunning:
+		a.warnFailedPorts(sb)
 		return sb, nil
 	case api.SandboxStateStopped, api.SandboxStateError:
 		a.infof("Starting sandbox %s...", clean(sb.Name))
@@ -405,6 +454,7 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		} else if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
 			return nil, err
 		}
+		a.warnFailedPorts(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
 		msg := fmt.Sprintf("sandbox %s is %s", sb.Name, sb.State)
@@ -478,12 +528,20 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The backend of a new sandbox comes from --backend, else from the backend
+setting. microvm is the microVM backend of the host: libkrun on Linux and
+vz on macOS. auto selects the microVM backend when it works on the host.
+Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
+doctor to see which backends work.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
-  sandpit run claude --worktree feature-x -- --model opus`,
+  sandpit run claude --mode clone
+  sandpit run claude --worktree feature-x -- --model opus
+  sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			agent, paths := "", pre
@@ -693,6 +751,15 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	t.row("Mode:", string(sb.Mode))
 	t.row("Workspace:", str(sb.Workspace))
 	t.row("Workdir:", str(sb.Workdir))
+	if cl := sb.Clone; cl != nil {
+		state := "not made yet (the first start makes it)"
+		if cl.Ready {
+			state = "ready"
+		}
+		t.row("Clone:", clean(cl.Path)+", "+state)
+		t.row("Clone source:", clean(cl.Source))
+		t.row("Git remote:", clean(cl.Remote)+" (fetch with: git -C "+clean(cl.Source)+" fetch "+clean(cl.Remote)+")")
+	}
 	t.row("Backend:", sb.Backend)
 	tpl := sb.Template.Ref
 	if d := str(sb.Template.Digest); d != "" {
@@ -713,6 +780,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	if sb.DiskUsageBytes != nil {
 		t.row("Disk usage:", humanSize(*sb.DiskUsageBytes))
 	}
+	if sb.MemoryUsageBytes != nil {
+		t.row("Memory:", humanSize(*sb.MemoryUsageBytes)+" in use")
+	}
 	for _, m := range sb.Mounts {
 		mode := "rw"
 		if m.ReadOnly != nil && *m.ReadOnly {
@@ -722,6 +792,10 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	}
 	for _, s := range strs(sb.Shadows) {
 		t.row("Shadow:", s)
+	}
+	portRows(t, sb)
+	if sb.SshAgent != nil {
+		t.row("SSH agent:", sshAgentText(sb.SshAgent))
 	}
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))
 	t.row("Limited:", strings.Join(strs(sb.Limited), ", "))
@@ -793,6 +867,7 @@ sandpit attach NAME to connect to it.`,
 				if !a.jsonOut() {
 					fmt.Fprintln(a.out, clean(name))
 				}
+				a.warnFailedPorts(op.Sandbox)
 				return nil
 			})
 			if a.jsonOut() {
@@ -854,9 +929,16 @@ func (a *app) stopCmd() *cobra.Command {
 func (a *app) rmCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
-		Use:               "rm NAME...",
-		Aliases:           []string{"remove"},
-		Short:             "Remove sandboxes and their disks",
+		Use:     "rm NAME...",
+		Aliases: []string{"remove"},
+		Short:   "Remove sandboxes and their disks",
+		Long: `Rm removes sandboxes, their disks, their sandbox rules and their sandbox
+secrets. A running sandbox needs --force.
+
+For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
+the host repository, but only when its URL is still sandpit::NAME. Commits
+that you did not fetch are lost with the disk. Fetch them first:
+git fetch sandpit-NAME`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -897,7 +979,17 @@ func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, 
 		}
 		return nil, err
 	}
-	return a.waitOp(ctx, c, op.Id, "remove "+name)
+	if op, err = a.waitOp(ctx, c, op.Id, "remove "+name); err != nil {
+		return nil, err
+	}
+	if op.Sandbox != nil {
+		// A remove that succeeds shows only its warnings, for example a
+		// Git remote that stays.
+		for _, w := range strs(op.Sandbox.Warnings) {
+			a.warnf("%s", oneLine(w))
+		}
+	}
+	return op, nil
 }
 
 func (a *app) pruneCmd() *cobra.Command {

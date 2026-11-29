@@ -79,6 +79,26 @@ func gatewayGoroutines() []string {
 	return out
 }
 
+// waitHarnessServe waits until the Serve goroutine of the session of
+// newHarness runs gateway code. Until then, gatewayGoroutines does not
+// count it, because its only frames are in the test files.
+func waitHarnessServe(t *testing.T) {
+	t.Helper()
+	const creator = "created by github.com/itbm/sandpit/internal/gateway.(*harness).startSession"
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		for _, g := range gatewayGoroutines() {
+			if strings.Contains(g, creator) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the Serve goroutine of the harness does not run gateway code")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // waitGoroutines waits until no more than n goroutines run gateway code.
 func waitGoroutines(t *testing.T, n int) {
 	t.Helper()
@@ -133,6 +153,11 @@ func TestServeEndsWithOpenStreams(t *testing.T) {
 	h.upstreamTLS(ipAllowed, http.HandlerFunc(echo), "allowed.example")
 	h.upstreamTLS(ipAnthropic, http.HandlerFunc(echo), "api.anthropic.com")
 	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
+	// The session of newHarness stays until the end of the test, so base
+	// must count its Serve goroutine. On a busy host, that goroutine can
+	// start to run gateway code after the count. Then the count after the
+	// end of the second Serve is one more than base.
+	waitHarnessServe(t)
 	base := len(gatewayGoroutines())
 	cancel, done := h.serveSession()
 

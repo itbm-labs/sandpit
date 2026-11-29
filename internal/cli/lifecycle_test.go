@@ -20,7 +20,7 @@ func TestRunCreateBody(t *testing.T) {
 	ref := h.workspace("ref")
 	h.mustRun(0, "run", "claude", ws, extra, "--name", "box", "--mode", "direct",
 		"--mount", ref+":/ref:ro", "--shadow", "node_modules", "--shadow", "dist",
-		"--template", "ghcr.io/sandpit/claude-code:1", "--backend", "gvisor",
+		"--template", "registry.example.com/team/claude-code:1", "--backend", "gvisor",
 		"--cpus", "2", "--memory", "4GiB", "--disk", "10g", "--env", "A=1", "-e", "B=x=y",
 		"--worktree", "feature-x", "--detach", "--", "--model", "opus")
 	var got map[string]any
@@ -30,7 +30,7 @@ func TestRunCreateBody(t *testing.T) {
 		"name":       "box",
 		"workspace":  ws,
 		"mode":       "direct",
-		"template":   "ghcr.io/sandpit/claude-code:1",
+		"template":   "registry.example.com/team/claude-code:1",
 		"backend":    "gvisor",
 		"worktree":   "feature-x",
 		"shadows":    []any{"node_modules", "dist"},
@@ -143,7 +143,7 @@ func TestRunAttachExitCode(t *testing.T) {
 		t.Fatalf("raw %d restored %d", h.term.raw, h.term.restored)
 	}
 	// A failed create gives exit 125 and the hint.
-	hint := "sandpit template pull ghcr.io/sandpit/codex:1"
+	hint := "sandpit template pull registry.example.com/team/codex:1"
 	h.srv.Lock()
 	h.srv.FailCreate = &api.Error{Code: "unavailable", Message: "cannot pull the template", Hint: &hint}
 	h.srv.Unlock()
@@ -274,14 +274,9 @@ func TestPhaseErrors(t *testing.T) {
 		args []string
 		msg  string
 	}{
-		{[]string{"run", "claude", "--mode", "clone"}, "Clone mode comes in phase 2 of the Sandpit roadmap."},
 		{[]string{"create", "claude", "--mode", "review"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		{[]string{"port", "publish", "box", "8080:3000"}, "Port publishing comes in phase 2 of the Sandpit roadmap."},
-		{[]string{"port", "ls", "box"}, "Port publishing comes in phase 2"},
-		{[]string{"port", "rm", "box", "8080"}, "Port publishing comes in phase 2"},
 		{[]string{"diff", "box"}, "Review mode comes in phase 3"},
 		{[]string{"apply", "box"}, "Review mode comes in phase 3"},
-		{[]string{"secret", "set-custom", "x", "--host", "a.com"}, "Custom secrets for one host comes in phase 2"},
 		{[]string{"secret", "login", "openai"}, "OAuth login comes in phase 3"},
 		{[]string{"template", "save", "box", "t"}, "Saving a sandbox as a template comes in phase 3"},
 		{[]string{"kit", "add", "x"}, "Kit support comes in phase 4"},
@@ -386,6 +381,146 @@ func TestCompletionOfNames(t *testing.T) {
 // fakeDaemonEnv makes the test binary a fake sandpitd that waits for a
 // signal (TestDaemonStopPIDFile).
 const fakeDaemonEnv = "SANDPIT_CLI_TEST_FAKE_DAEMON"
+
+// TestRunCloneMode checks the create body of --mode clone, the flags that
+// clone mode refuses, and that run does not use a sandbox of another mode
+// for the same workspace.
+func TestRunCloneMode(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("repo")
+	h.srv.AddSandbox(api.Sandbox{Name: "direct-box", Agent: "claude", Workspace: &ws, Mode: api.Direct, State: api.SandboxStateStopped})
+	// No --name: run looks for a sandbox of the workspace and the agent,
+	// and finds only one in another mode.
+	h.mustRun(0, "run", "claude", ws, "--mode", "clone", "-d")
+	var got api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &got)
+	if got.Mode == nil || *got.Mode != api.Clone || got.Workspace == nil || *got.Workspace != ws || got.Worktree != nil || got.Shadows != nil {
+		t.Fatalf("clone body = %+v", got)
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/direct-box/start")); n != 0 {
+		t.Errorf("run --mode clone started the sandbox in direct mode")
+	}
+	// --name of a sandbox in another mode.
+	if code := h.run("run", "claude", ws, "--mode", "clone", "--name", "direct-box", "-d"); code == 0 ||
+		!strings.Contains(h.errs(), "sandbox direct-box exists in the mode direct, not clone") {
+		t.Errorf("run --name of a sandbox in direct mode: exit %d, stderr %q", code, h.errs())
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/direct-box/start")); n != 0 {
+		t.Errorf("run --mode clone --name started the sandbox in direct mode")
+	}
+	for _, args := range [][]string{
+		{"run", "claude", ws, "--mode", "clone", "--worktree", "feature-x"},
+		{"create", "claude", ws, "--mode", "clone", "--shadow", "node_modules"},
+		{"create", "claude", "--mode", "bogus"},
+	} {
+		if code := h.run(args...); code != 125 {
+			t.Errorf("%v: exit %d, stderr %q", args, code, h.errs())
+		}
+	}
+	if !strings.Contains(h.errs(), "use direct, mountless or clone") {
+		t.Errorf("bad mode: stderr %q", h.errs())
+	}
+}
+
+// TestCloneNotes checks the fetch hint after a create in clone mode, and
+// the warning when git cannot find git-remote-sandpit.
+func TestCloneNotes(t *testing.T) {
+	h := newHarness(t)
+	sb := &api.Sandbox{Name: "cl", Clone: &api.CloneInfo{Source: "/src/repo", Remote: "sandpit-cl", Path: "/src/repo"}}
+	a := newApp(h.deps())
+	found := false
+	a.probes.lookPath = func(name string) (string, error) {
+		if name == GitRemoteHelper && found {
+			return "/usr/bin/" + name, nil
+		}
+		return "", os.ErrNotExist
+	}
+	a.cloneNotes(sb)
+	if e := h.errs(); !strings.Contains(e, "git-remote-sandpit is not on your PATH") || !strings.Contains(e, "git -C /src/repo fetch sandpit-cl") {
+		t.Errorf("stderr = %q", e)
+	}
+	h.stderr.mu.Lock()
+	h.stderr.buf.Reset()
+	h.stderr.mu.Unlock()
+	found = true
+	a.cloneNotes(sb)
+	if e := h.errs(); strings.Contains(e, "Warning") || !strings.Contains(e, "fetch sandpit-cl") {
+		t.Errorf("stderr with the helper = %q", e)
+	}
+}
+
+// TestInspectClone checks the clone rows of inspect.
+func TestInspectClone(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("repo")
+	h.srv.AddSandbox(api.Sandbox{Name: "cl", Agent: "claude", Workspace: &ws, Mode: api.Clone, State: api.SandboxStateStopped,
+		Clone: &api.CloneInfo{Source: ws, Remote: "sandpit-cl", Path: ws}})
+	h.mustRun(0, "inspect", "cl")
+	for _, want := range []string{
+		"Clone:", ws + ", not made yet",
+		"Clone source:", "Git remote:", "sandpit-cl (fetch with: git -C " + ws + " fetch sandpit-cl)",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("inspect has no %q:\n%s", want, h.out())
+		}
+	}
+}
+
+// TestDoctorGit checks the doctor checks of git and git-remote-sandpit:
+// they warn, and never fail.
+func TestDoctorGit(t *testing.T) {
+	h := newHarness(t)
+	host := newFakeHost(t)
+	p := host.probes(t)
+	h.probes = p
+	h.mustRun(0, "doctor")
+	for _, want := range []string{
+		"warn  git              git is not in PATH",
+		"Hint: Install Git",
+		"warn  git helper       git-remote-sandpit is not in PATH",
+		"Hint: Install Sandpit from a release package or with make install, or add the link: ln -s $(command -v sandpit)",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+
+	host.mu.Lock()
+	host.stats["/usr/bin/git"] = true
+	host.stats["/usr/bin/"+GitRemoteHelper] = true
+	host.run = func(name string, args ...string) (string, error) {
+		if name == "/usr/bin/git" {
+			return "git version 2.47.3\n", nil
+		}
+		return "", os.ErrNotExist
+	}
+	host.mu.Unlock()
+	links := map[string]string{"/usr/bin/" + GitRemoteHelper: "/opt/sandpit/sandpit", "/usr/bin/sandpit": "/opt/sandpit/sandpit"}
+	p.evalSymlinks = func(s string) (string, error) {
+		if r, ok := links[s]; ok {
+			return r, nil
+		}
+		return s, nil
+	}
+	p.executable = func() (string, error) { return "/usr/bin/sandpit", nil }
+	h.mustRun(0, "doctor")
+	for _, want := range []string{
+		"ok    git              /usr/bin/git (git version 2.47.3)",
+		"ok    git helper       /usr/bin/git-remote-sandpit, a link to /usr/bin/sandpit",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+
+	// A helper of another sandpit.
+	links["/usr/bin/"+GitRemoteHelper] = "/old/sandpit"
+	h.mustRun(0, "doctor")
+	if !strings.Contains(h.out(), "warn  git helper       git-remote-sandpit at /usr/bin/git-remote-sandpit is not this sandpit (/usr/bin/sandpit)") ||
+		!strings.Contains(h.out(), "Hint: Make it a link to this sandpit: ln -sf /usr/bin/sandpit /usr/bin/git-remote-sandpit") {
+		t.Errorf("doctor output:\n%s", h.out())
+	}
+}
 
 func TestMain(m *testing.M) {
 	if os.Getenv(fakeDaemonEnv) == "1" {

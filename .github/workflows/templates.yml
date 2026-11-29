@@ -1,12 +1,29 @@
-# Builds the official Sandpit templates for linux/amd64 and linux/arm64,
-# pushes them to ghcr.io/sandpit and signs them with cosign (keyless,
-# Sigstore). The base template comes first, then the agent templates on the
-# exact digest of the new base image.
+# Builds the official Sandpit templates for linux/amd64 and linux/arm64.
 #
-# The workflow runs each week, so that the templates get security fixes, and
-# on changes in templates/. A pull request builds all the images with
-# templates/docker-bake.hcl, each agent template on the base image of the
-# same run, and does not push or sign them.
+# Only the base template is published. The workflow pushes it to
+# ghcr.io/sandpit and signs it with cosign (keyless, Sigstore). The agent
+# templates are not published: each user builds them from the Dockerfiles
+# in templates/, FROM the published base image. This workflow builds the
+# agent templates only to check the Dockerfiles. It does not push or sign
+# them.
+#
+# The workflow runs each week, so that the base template gets security
+# fixes and the agents job checks the agent Dockerfiles on the new base
+# image. It also runs on changes in templates/.
+#   - A pull request builds all the templates with templates/docker-bake.hcl,
+#     each agent template on the base target of the same run. It does not
+#     push or sign an image.
+#   - On main, on the schedule and on a manual run, the base job builds,
+#     pushes and signs the base image. The agents job then builds each agent
+#     template with templates/docker-bake.hcl on the exact digest of the new
+#     base image, as a first use of Sandpit does.
+#   - On all events, the smoke job builds the base template and each agent
+#     template for linux/amd64 with templates/docker-bake.hcl. It writes the
+#     agent image to a Docker archive and runs the agent smoke test
+#     (TestAgentSmoke in test/e2e) on it: the agent starts, shows its
+#     version and sends a prompt with a fake secret to a fake API host.
+#     The job does not push or sign an image, and the test does not connect
+#     to the real API hosts.
 #
 # Set-up:
 #   - The push needs write access to the packages of the "sandpit" GitHub
@@ -117,69 +134,135 @@ jobs:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes --recursive "${REGISTRY}/base@${DIGEST}"
 
+  # Builds each agent template FROM the base image that the base job
+  # pushed, and does not push it. The matrix lists all the agent templates
+  # in templates/docker-bake.hcl (a test in internal/agents checks this).
   agents:
-    name: Build ${{ matrix.template }}
+    name: Check ${{ matrix.template }}
     needs: base
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
       contents: read
-      packages: write
-      id-token: write
+      packages: read
     strategy:
       fail-fast: false
       matrix:
-        template: [claude-code, codex, gemini]
+        template: [claude-code, codex, copilot, gemini, kiro, opencode]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Image tags and base image
-        id: tags
+      - name: Base image
+        id: base
         env:
-          TEMPLATE: ${{ matrix.template }}
           BASE_DIGEST: ${{ needs.base.outputs.digest }}
         run: |
           if [ -z "$BASE_DIGEST" ]; then
             echo "::error::The base job gave no image digest."
             exit 1
           fi
-          date="$(date -u +%Y%m%d)"
-          echo "tags=${REGISTRY}/${TEMPLATE}:${TEMPLATE_VERSION},${REGISTRY}/${TEMPLATE}:${TEMPLATE_VERSION}-${date}" >> "$GITHUB_OUTPUT"
-          echo "base=${REGISTRY}/base@${BASE_DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "image=${REGISTRY}/base@${BASE_DIGEST}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # The login lets the job pull a base image that is not public, for
+      # example in a fork.
       - name: Log in to the registry
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ vars.GHCR_USER || github.actor }}
           password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
-      - name: Build and push
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: templates/${{ matrix.template }}
-          platforms: ${{ env.PLATFORMS }}
-          push: ${{ github.event_name != 'pull_request' }}
-          pull: true
-          no-cache: ${{ github.event_name == 'schedule' }}
-          build-args: |
-            BASE_IMAGE=${{ steps.tags.outputs.base }}
-          tags: ${{ steps.tags.outputs.tags }}
-          labels: |
-            org.opencontainers.image.revision=${{ github.sha }}
-          provenance: mode=max
-          sbom: true
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name != 'pull_request'
-        with:
-          cosign-release: v3.1.6
-      - name: Sign
-        if: github.event_name != 'pull_request'
+      # The context "sandpit-base" replaces the base target of the bake
+      # file, so the job does not build the base again. Bake reads
+      # PLATFORMS from the environment. The image stays in the build cache.
+      - name: Build
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
           TEMPLATE: ${{ matrix.template }}
-        run: cosign sign --yes --recursive "${REGISTRY}/${TEMPLATE}@${DIGEST}"
+          BASE: ${{ steps.base.outputs.image }}
+        run: |
+          docker buildx bake --progress plain --pull --file templates/docker-bake.hcl \
+            --set "${TEMPLATE}.contexts.sandpit-base=docker-image://${BASE}" "${TEMPLATE}"
+
+  # Builds the base template and one agent template, and runs the agent
+  # smoke test on the agent image. The matrix lists all the agent templates
+  # in templates/docker-bake.hcl (a test in internal/agents checks this).
+  # "agent" is the agent name when it is not the name of the template
+  # folder. The job does not push or sign an image.
+  smoke:
+    name: Smoke test ${{ matrix.template }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        template: [claude-code, codex, copilot, gemini, kiro, opencode]
+        include:
+          - template: claude-code
+            agent: claude
+    env:
+      # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
+      PLATFORMS: linux/amd64
+    steps:
+      # The base image is large. Remove tools that the job does not use, to
+      # get disk space for the build cache, the archive and the test daemon.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Bake builds the base target and then the agent target on it. The
+      # docker output writes the agent image to a Docker archive, and does
+      # not load it into Docker. The image name gives the archive a tag, as
+      # docker save does. The prune removes the build cache, because the
+      # test needs the disk space.
+      - name: Build
+        env:
+          TEMPLATE: ${{ matrix.template }}
+        run: |
+          docker buildx bake --progress plain --pull --provenance=false --file templates/docker-bake.hcl \
+            --set "${TEMPLATE}.output=type=docker,name=sandpit-smoke/${TEMPLATE}:ci,dest=${RUNNER_TEMP}/${TEMPLATE}.tar" "${TEMPLATE}"
+          ls -l "${RUNNER_TEMP}/${TEMPLATE}.tar"
+          docker buildx prune --all --force
+          df -h /
+      # The next steps prepare the host for rootless sandboxes, as the e2e
+      # job in ci.yml does.
+      - name: Install newuidmap and newgidmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends uidmap
+      - name: Give the runner user subordinate IDs
+        run: |
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+      - name: Permit unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Install gVisor runsc
+        run: |
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          arch="$(go env GOARCH)"
+          echo "$RUNNER_TEMP/gvisor/$arch" >> "$GITHUB_PATH"
+          echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
+      # The test gives the agent fake secrets. A test proxy answers the
+      # requests to the API hosts, so the agent makes no real API call.
+      - name: Smoke test
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          AGENT: ${{ matrix.agent || matrix.template }}
+          # A missing runsc fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
+        run: |
+          export SANDPIT_E2E_AGENT_TEMPLATES="${AGENT}=docker-archive:${RUNNER_TEMP}/${TEMPLATE}.tar"
+          make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run TestAgentSmoke"

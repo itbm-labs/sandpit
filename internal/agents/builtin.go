@@ -8,6 +8,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	officialtemplates "github.com/itbm/sandpit/templates"
 )
 
 // Label names. They are the same as the constants of package templates,
@@ -30,72 +32,136 @@ func ShellCommand() []string {
 	return []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1 && exec bash -l; exec sh -l"}
 }
 
+// officialRef returns the derived name of an official agent template for
+// the default base image of the build. The daemon uses the name for the
+// base image of its settings instead (see TemplateFor).
+func officialRef(name string) string {
+	ref, err := officialtemplates.RefFor(name, officialtemplates.DefaultBaseImage())
+	if err != nil {
+		// The inputs are embedded and the default base is checked at
+		// init, so this is a defect of the build.
+		panic("agents: " + err.Error())
+	}
+	return ref
+}
+
+// builtins is the table of the built-in adapters. Set available to true
+// only when this version of Sandpit supports the agent. The Template of an
+// agent with an official agent template is the derived name of that
+// template; the shell agent uses the base image.
 var builtins = []Agent{
 	{
 		Name:        "claude",
 		Description: "Claude Code, the coding agent of Anthropic",
-		Template:    "ghcr.io/sandpit/claude-code:1",
+		Template:    officialRef("claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
-		Services:    []string{"anthropic", "github"},
+		Services:    []string{"anthropic", "aws", "github"},
 		Rules:       []string{"api.anthropic.com:443"},
 		// The template turns off the auto-updater and the telemetry, so
 		// that the agent needs only its API host. IS_SANDBOX tells Claude
 		// Code that it runs in a sandbox, so that it accepts
 		// --dangerously-skip-permissions when the agent is root (a root
-		// daemon with a workspace that root owns).
-		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
-		Phase: 1,
+		// daemon with a workspace that root owns). The aws service is for
+		// Amazon Bedrock: the user sets CLAUDE_CODE_USE_BEDROCK=1 and
+		// AWS_REGION with --env.
+		Env:       map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
+		Phase:     1,
+		available: true,
 	},
 	{
 		Name:        "codex",
 		Description: "Codex CLI, the coding agent of OpenAI",
-		Template:    "ghcr.io/sandpit/codex:1",
+		Template:    officialRef("codex"),
 		Command:     []string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
 		Services:    []string{"openai", "github"},
 		Rules:       []string{"api.openai.com:443"},
 		Phase:       1,
+		available:   true,
 	},
 	{
 		Name:        "gemini",
 		Description: "Gemini CLI, the coding agent of Google",
-		Template:    "ghcr.io/sandpit/gemini:1",
+		Template:    officialRef("gemini"),
 		Command:     []string{"gemini", "--yolo"},
 		Services:    []string{"google", "github"},
 		Rules:       []string{"generativelanguage.googleapis.com:443"},
 		Phase:       1,
+		available:   true,
 	},
 	{
 		Name:        "shell",
 		Description: "A login shell with no agent: Bash, or sh when the template has no Bash",
-		Template:    "ghcr.io/sandpit/base:1",
+		Template:    officialtemplates.DefaultBaseImage(),
 		Command:     ShellCommand(),
 		Services:    []string{"github"},
 		Rules:       []string{},
 		Phase:       1,
+		available:   true,
 	},
 	{
 		Name:        "copilot",
 		Description: "GitHub Copilot CLI",
-		Command:     []string{"copilot", "--allow-all-tools"},
-		Services:    []string{"github"},
-		Rules:       []string{"api.githubcopilot.com:443", "*.githubcopilot.com:443"},
-		Phase:       2,
+		Template:    officialRef("copilot"),
+		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
+		// The github service is for gh and Git. Copilot CLI reads its own
+		// token, COPILOT_GITHUB_TOKEN, before GH_TOKEN. Both services bind
+		// api.github.com; the proxy selects the owner of each request (see
+		// package credentials). A request with no placeholder gets the
+		// secret of the first service in this order that has a secret.
+		Services: []string{"github", "copilot"},
+		Rules:    []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
+		// --yolo allows all tools, paths and URLs. COPILOT_ALLOW_ALL=true
+		// also trusts the working folder, so that the folder-trust prompt
+		// does not appear. The template turns off the auto-updater and the
+		// telemetry; the variables do the same for a copilot command that
+		// the user starts in the sandbox.
+		Env: map[string]string{
+			"COPILOT_ALLOW_ALL":          "true",
+			"COPILOT_AUTO_UPDATE":        "false",
+			"COPILOT_TELEMETRY_DISABLED": "true",
+		},
+		Phase:     2,
+		available: true,
 	},
 	{
 		Name:        "opencode",
 		Description: "OpenCode, an open-source coding agent",
+		Template:    officialRef("opencode"),
 		Command:     []string{"opencode"},
-		Services:    []string{"anthropic", "openai", "google", "github"},
-		Rules:       []string{"opencode.ai:443", "models.dev:443"},
-		Phase:       2,
+		// The model providers that OpenCode reads from the environment,
+		// and github for gh and Git. The managed configuration of the
+		// template allows all tools and turns off session sharing.
+		Services: []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		// The model catalogue (models.opencode.ai), opencode.ai and the
+		// API hosts of the model providers. As for claude, the Bedrock
+		// hosts come from the policy presets.
+		Rules: []string{
+			"models.opencode.ai:443", "opencode.ai:443",
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+		},
+		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
+		Phase:     2,
+		available: true,
 	},
 	{
 		Name:        "kiro",
 		Description: "Kiro CLI, the coding agent of AWS",
+		Template:    officialRef("kiro"),
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
-		Services:    []string{"github"},
-		Rules:       []string{},
-		Phase:       2,
+		Services:    []string{"kiro", "github"},
+		// The hosts of the kiro service. The sign-in and telemetry hosts
+		// are not in the rules.
+		Rules: []string{
+			"q.us-east-1.amazonaws.com:443", "q.eu-central-1.amazonaws.com:443",
+			"runtime.us-east-1.kiro.dev:443", "runtime.eu-central-1.kiro.dev:443",
+			"management.us-east-1.kiro.dev:443", "management.eu-central-1.kiro.dev:443",
+		},
+		// The root-owned default settings of the template turn off the
+		// auto-updater and the telemetry.
+		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		Phase:     2,
+		available: true,
 	},
 }
 
@@ -233,4 +299,21 @@ func validEnvName(s string) bool {
 		}
 	}
 	return true
+}
+
+// TemplateFor returns the default template of the agent for the base image
+// base, which the daemon gets from templates.base_image: the derived name
+// of the official agent template of the agent for base, or base for an
+// agent that uses the base image. For any other agent it returns Template.
+func (a Agent) TemplateFor(base string) string {
+	def := officialtemplates.DefaultBaseImage()
+	if a.Template == def {
+		return officialtemplates.BaseImage(base)
+	}
+	if tmpl, _, ok := officialtemplates.ParseRef(a.Template); ok && officialtemplates.IsCurrent(a.Template, def) {
+		if ref, err := officialtemplates.RefFor(tmpl, officialtemplates.BaseImage(base)); err == nil {
+			return ref
+		}
+	}
+	return a.Template
 }
