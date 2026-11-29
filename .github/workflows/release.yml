@@ -85,8 +85,10 @@ jobs:
           echo "DARWIN_OUT=$out" >> "$GITHUB_ENV"
           ldflags="-s -w -buildid= -X github.com/itbm/sandpit/internal/version.Version=$version -X github.com/itbm/sandpit/internal/version.Commit=$commit"
           mkdir -p "$out/lib/sandpit/guest/arm64" "$RUNNER_TEMP/guest"
-          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit ./cmd/sandpitd
-          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit-vmm
+          # sandpitd needs cgo on macOS for the FSEvents source of the file
+          # events. sandpit-vmm needs cgo for Virtualization.framework.
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit
+          CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpitd ./cmd/sandpit-vmm
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "$ldflags" -o "$out/" ./cmd/sandpit-init
           ln -sf sandpit "$out/git-remote-sandpit"
           tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-arm64.tar.gz" -C "$RUNNER_TEMP/guest"

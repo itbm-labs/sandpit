@@ -35,7 +35,8 @@ GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 
 # sandpit, sandpitd and sandpit-init are static: CGO_ENABLED=0.
 # sandpit-init runs as PID 1 in the guest, so it must not need a dynamic
-# loader. sandpit-vmm is the only cgo build (CGO_ENABLED=1), because it
+# loader. The guest is always Linux, so the build makes sandpit-init for
+# Linux also on a macOS host. sandpit-vmm is the only cgo build (CGO_ENABLED=1), because it
 # calls C libraries such as libpsx. It may need only the C library
 # (VMM_LIBS) and the dynamic loader of the C library. To build it for
 # another architecture, set CC to a C cross compiler for that
@@ -128,7 +129,8 @@ help:
 ## build: build all binaries and the git-remote-sandpit link into bin/.
 build:
 	@mkdir -p $(BIN_DIR)
-	$(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ $(addprefix ./cmd/,$(STATIC_BINS))
+	$(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/sandpit ./cmd/sandpitd
+	GOOS=linux $(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/sandpit-init
 	CGO_ENABLED=1 $(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/$(VMM_BIN)
 	ln -sf sandpit $(BIN_DIR)/$(GIT_REMOTE_LINK)
 	@$(MAKE) --no-print-directory check-static

@@ -229,7 +229,14 @@ func parseProbe(out []byte) (vmmconf.KrunProbeResult, error) {
 	if len(out) > maxProbeOutput {
 		return r, fmt.Errorf("the helper test gave %d bytes of output; the limit is %d", len(out), maxProbeOutput)
 	}
-	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(out)))
+	// The result must be a JSON object. The decoder takes "null" as a
+	// zero result, and a zero result has no problems, so the check would
+	// pass with no test.
+	out = bytes.TrimSpace(out)
+	if len(out) == 0 || out[0] != '{' {
+		return vmmconf.KrunProbeResult{}, errors.New("the helper test gave output that is not a JSON result")
+	}
+	dec := json.NewDecoder(bytes.NewReader(out))
 	if err := dec.Decode(&r); err != nil {
 		return vmmconf.KrunProbeResult{}, errors.New("the helper test gave output that is not a JSON result")
 	}

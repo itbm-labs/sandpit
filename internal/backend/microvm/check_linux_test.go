@@ -190,6 +190,8 @@ func TestParseProbe(t *testing.T) {
 		{"\n {\"jail\":\"x\",\"landlock_abi\":0}\n", vmmconf.KrunProbeResult{Jail: "x"}, ""},
 		{``, vmmconf.KrunProbeResult{}, "not a JSON result"},
 		{`[1]`, vmmconf.KrunProbeResult{}, "not a JSON result"},
+		{`null`, vmmconf.KrunProbeResult{}, "not a JSON result"},
+		{" null\n", vmmconf.KrunProbeResult{}, "not a JSON result"},
 		{`{"landlock_abi":1}{"landlock_abi":2}`, vmmconf.KrunProbeResult{}, "more than one"},
 		{`{"landlock_abi":-1}`, vmmconf.KrunProbeResult{}, "bad Landlock ABI"},
 		{`{"landlock_abi":5000}`, vmmconf.KrunProbeResult{}, "bad Landlock ABI"},
@@ -209,7 +211,7 @@ func TestParseProbe(t *testing.T) {
 }
 
 func FuzzParseProbe(f *testing.F) {
-	for _, s := range []string{`{"landlock_abi":5}`, `{"kvm":"x","libkrun":"y","config":"z","jail":"w","landlock_abi":0}`, `{}{}`, `{"landlock_abi":-3}`, "\x00\xff",
+	for _, s := range []string{`{"landlock_abi":5}`, `{"kvm":"x","libkrun":"y","config":"z","jail":"w","landlock_abi":0}`, `{}{}`, `{"landlock_abi":-3}`, "\x00\xff", "null",
 		"{\"kvm\":\"\xff‮\u0085\",\"landlock_abi\":1}"} {
 		f.Add([]byte(s))
 	}
