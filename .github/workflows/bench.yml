@@ -1,0 +1,167 @@
+# Runs the end-to-end benchmarks (make bench) on gVisor and on libkrun, and
+# uploads the results. docs/design/benchmark.md gives the method and tells
+# how to compare two results with benchstat.
+#
+# The workflow runs once a week and when a maintainer starts it. It does not
+# run for pull requests or pushes, so it never blocks a merge. The numbers
+# of a hosted runner change from run to run, because other jobs share the
+# hardware. Compare the results of one run, or of many runs.
+#
+# Both jobs use ubuntu-26.04, because the KVM smoke test of guest.yml uses
+# it for libkrun. Both run the benchmarks as root: as root, the daemon puts
+# a gVisor sandbox in its own cgroup and measures its memory there.
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: Benchmarks
+
+on:
+  schedule:
+    # Each Monday at 03:17 UTC.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: auto
+  # The number of runs of each benchmark.
+  BENCH_COUNT: "10"
+  # The name of the host in the result files: bench/<backend>-github.txt.
+  BENCH_HOST: github
+  # The template of the benchmark sandboxes, pinned by digest, so that each
+  # run uses the same image. It is the linux/amd64 image of alpine:3.22:
+  # Sandpit pulls a template by the digest of the image of one platform,
+  # not by the digest of the image index. Change it by hand.
+  SANDPIT_E2E_TEMPLATE: alpine:3.22@sha256:9db2934886712d877c932e07249c75a59e6ca27adfbccc05261987a17bef2d63
+  # Must be the same as GUEST_CACHE_VERSION in guest.yml.
+  GUEST_CACHE_VERSION: "1"
+
+jobs:
+  gvisor:
+    name: Benchmarks (gVisor)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The benchmarks run as root, and root writes to the Go caches. The
+      # job does not save these caches.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install gVisor runsc
+        run: |
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          arch="$(go env GOARCH)"
+          echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
+
+      # sudo -E keeps the SANDPIT_E2E_* and BENCH_* variables. sudo changes
+      # PATH, so the step gives PATH again for the go command.
+      - name: make bench
+        env:
+          # A missing runsc fails the run. Without it, the benchmarks skip.
+          SANDPIT_E2E_REQUIRE: "1"
+        run: |
+          sudo -E env "PATH=$PATH" make bench BENCH_BACKEND=gvisor \
+            BENCH_COUNT="$BENCH_COUNT" BENCH_HOST="$BENCH_HOST" BENCH_FLAGS='-timeout 170m'
+
+      - name: Show the results in the job summary
+        if: ${{ !cancelled() }}
+        run: |
+          for f in "bench/gvisor-$BENCH_HOST.txt" "bench/gvisor-$BENCH_HOST.txt.part"; do
+            if [ -f "$f" ]; then
+              { echo "### $f"; echo '```'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      # A failed run keeps its output in bench/<backend>-github.txt.part.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bench-gvisor
+          path: bench/
+          if-no-files-found: warn
+          retention-days: 90
+
+  # Builds the guest artefacts, or gets them from the cache of guest.yml.
+  # It also runs the KVM smoke test.
+  guest:
+    name: Guest artefacts
+    uses: ./.github/workflows/guest.yml
+
+  libkrun:
+    name: Benchmarks (libkrun)
+    needs: guest
+    # The job needs only the amd64 artefacts, so a failed Arm64 build or a
+    # failed smoke test does not stop it. When the amd64 build fails, the
+    # cache restore fails.
+    if: ${{ !cancelled() }}
+    # The daemon gets the libkrun backend in a later change. Until then, and
+    # while the backend is new, a failure of this job does not fail the run.
+    continue-on-error: true
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      # The key must be the key of the amd64 build job of guest.yml.
+      - name: Restore the guest artefacts
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: guest-out/amd64
+          key: guest-${{ env.GUEST_CACHE_VERSION }}-ubuntu-26.04-amd64-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', '.github/workflows/guest.yml') }}
+          fail-on-cache-miss: true
+
+      # The daemon finds the files of a package install in /usr/lib/sandpit.
+      - name: Install the guest artefacts
+        run: |
+          cd guest-out/amd64
+          sha256sum -c SHA256SUMS
+          sudo install -D -m 0644 libkrun.so.1 /usr/lib/sandpit/libkrun.so.1
+          sudo install -D -m 0644 libkrunfw.so.5 /usr/lib/sandpit/libkrunfw.so.5
+          sudo install -D -m 0755 mke2fs /usr/lib/sandpit/guest/amd64/mke2fs
+          ls -l /dev/kvm
+
+      - name: make bench
+        env:
+          # A missing /dev/kvm fails the run. Without it, the benchmarks
+          # skip.
+          SANDPIT_E2E_REQUIRE: "1"
+          CGO_ENABLED: "1"
+        run: |
+          sudo -E env "PATH=$PATH" make bench BENCH_BACKEND=libkrun \
+            BENCH_COUNT="$BENCH_COUNT" BENCH_HOST="$BENCH_HOST" BENCH_FLAGS='-timeout 170m'
+
+      - name: Show the results in the job summary
+        if: ${{ !cancelled() }}
+        run: |
+          for f in "bench/libkrun-$BENCH_HOST.txt" "bench/libkrun-$BENCH_HOST.txt.part"; do
+            if [ -f "$f" ]; then
+              { echo "### $f"; echo '```'; cat "$f"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: bench-libkrun
+          path: bench/
+          if-no-files-found: warn
+          retention-days: 90

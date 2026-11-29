@@ -712,10 +712,41 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 		sb.Services = sb.Creds.Services(m.sec)
 	}
 	if sb.State == StateRunning {
+		// The two calls go to different processes, so they run at the
+		// same time.
+		mem := make(chan int64, 1)
+		go func() { mem <- m.memoryUsage(ctx, e) }()
 		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
+		sb.MemoryUsage = <-mem
 	}
 	sb.PortStatus = m.portStatus(e)
 	return sb, nil
+}
+
+// maxMemoryUsage is the largest memory value of a helper that the manager
+// accepts, 1 PiB. A larger value is not real.
+const maxMemoryUsage = 1 << 50
+
+// memoryUsage returns the bytes of memory that a running sandbox uses on
+// the host, from the helper (OpStats), or 0 when the helper cannot tell.
+func (m *manager) memoryUsage(ctx context.Context, e *entry) int64 {
+	rt, xerr := m.guestRuntime(e)
+	if xerr != nil {
+		return 0
+	}
+	resp, ok := rt.helperStats(ctx)
+	if !ok {
+		return 0
+	}
+	switch resp.MemorySource {
+	case helperproto.MemorySourceCgroup, helperproto.MemorySourcePSS, helperproto.MemorySourceRSS:
+	default:
+		return 0
+	}
+	if resp.MemoryBytes <= 0 || resp.MemoryBytes > maxMemoryUsage {
+		return 0
+	}
+	return resp.MemoryBytes
 }
 
 func (m *manager) lookupCopy(key string) (*Sandbox, error) {

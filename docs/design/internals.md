@@ -56,8 +56,8 @@ yet:
   (only the tests do), and the daemon makes no base disk.
 - No sandbox boots in a microVM yet. Only the KVM smoke test of
   `.github/workflows/guest.yml` boots the guest kernel, with a test init.
-- The API does not fill `BackendInfo.kind`, `Template.base_disk_bytes` and
-  `Sandbox.memory_usage_bytes` yet. The gVisor helper reports no memory.
+- The API does not fill `BackendInfo.kind` and `Template.base_disk_bytes`
+  yet.
 
 The macOS backend (Virtualization.framework, `vz`) and the FSEvents source
 for file events on macOS are not in the code. `fsevents.New` returns
@@ -285,6 +285,18 @@ the runsc state in the same way.
   the sandbox with a stop timeout of 1 second, and a start above the limit
   fails (`checkDisk`). The overlay upper folder has no size of its own, so
   the guest can go above the limit by what it writes before the stop.
+- Memory: `OpStats` of the gVisor helper reports `MemoryBytes`. Before its
+  jail, the helper opens the memory counter of the cgroup of the sandbox:
+  `memory.current` on cgroup v2, `memory.usage_in_bytes` on cgroup v1. It
+  uses only a cgroup that belongs to this sandbox alone: `/sandpit/<id>`
+  (root), or the scope `sandpit-<id>-<helper pid>.scope` (rootless). The
+  source is then `cgroup`. Else it adds the PSS of the runsc sandbox and
+  gofer processes from `smaps_rollup`, with the source `pss`. This value is
+  lower. `GET /v1/sandboxes/{id}` asks the helper on its current session,
+  at the same time as the agent status call, and waits at most 2 seconds.
+  The manager accepts only the sources `cgroup`, `pss` and `rss`, and a
+  value above 0 and not above 1 PiB. The list does not ask the helpers.
+  See [benchmark.md](benchmark.md#memory-measurement).
 
 ## Network addresses
 

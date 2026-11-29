@@ -560,9 +560,12 @@ func TestCloneResumeAfterRestart(t *testing.T) {
 		t.Fatalf("state after the restart: %s", sb.State)
 	}
 	cd.release(0)
-	eventually(t, "the clone is ready", func() bool {
+	// The manager sets the state and Clone.Ready before it starts the
+	// agent, so the test also waits for the exec start of the agent.
+	eventually(t, "the clone is ready and the agent starts", func() bool {
 		sb := te.get("cl")
-		return sb.State == StateRunning && sb.Clone.Ready
+		return sb.State == StateRunning && sb.Clone.Ready &&
+			countOf(execStarts(te.drv.guest(sb.ID)), guestproto.AgentExecID) > 0
 	})
 	starts := execStarts(te.drv.guest(te.get("cl").ID))
 	if countOf(starts, cloneExecID) != 1 || countOf(starts, guestproto.AgentExecID) != 1 {

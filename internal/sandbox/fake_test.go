@@ -65,6 +65,9 @@ type fakeDriver struct {
 	diskCalls atomic.Int32
 	// helperDials and guestDials count the dials.
 	helperDials, guestDials atomic.Int32
+	// control answers the control requests of the fake helper, as
+	// serveControl does. Nil answers each request with OK.
+	control func(id string, req helperproto.ControlRequest) helperproto.ControlResponse
 }
 
 type fakeBox struct {
@@ -251,9 +254,41 @@ func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) 
 		d.mu.Unlock()
 		if !running {
 			sess.Close()
+			return
 		}
+		d.serveControl(id, sess)
 	}()
 	return c1, nil
+}
+
+// serveControl answers the control requests of the daemon on a fake helper
+// session, as the real helper does, until the session ends.
+func (d *fakeDriver) serveControl(id string, sess *helperproto.Session) {
+	for {
+		hdr, st, err := sess.Accept()
+		if err != nil {
+			return
+		}
+		if hdr.Type != helperproto.TypeControl {
+			st.Close()
+			continue
+		}
+		go func() {
+			defer st.Close()
+			var req helperproto.ControlRequest
+			if helperproto.ReadJSON(st, &req) != nil {
+				return
+			}
+			d.mu.Lock()
+			f := d.control
+			d.mu.Unlock()
+			resp := helperproto.ControlResponse{OK: true}
+			if f != nil {
+				resp = f(id, req)
+			}
+			_ = helperproto.WriteJSON(st, resp)
+		}()
+	}
 }
 
 func (d *fakeDriver) DialGuest(_ context.Context, id string) (net.Conn, error) {

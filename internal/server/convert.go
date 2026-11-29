@@ -39,6 +39,10 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
+	if sb.MemoryUsage > 0 {
+		mu := sb.MemoryUsage
+		out.MemoryUsageBytes = &mu
+	}
 	if a := sb.AgentSession; a != nil {
 		out.AgentSession = &api.AgentSession{ExecId: a.ID, Running: a.Running, ExitCode: copyInt(a.ExitCode)}
 	}

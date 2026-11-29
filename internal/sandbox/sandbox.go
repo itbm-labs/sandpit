@@ -221,6 +221,11 @@ type Sandbox struct {
 	Clone *CloneState `json:"clone,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
+	// MemoryUsage is filled by Get when the sandbox runs: the bytes of
+	// memory that the sandbox uses on the host, as the helper measures
+	// them (helperproto.ControlResponse.MemoryBytes). Zero means that the
+	// daemon cannot measure it.
+	MemoryUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
@@ -455,12 +460,14 @@ func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operatio
 }
 
 // Get returns a copy of a sandbox. It fills DiskUsage, Services and
-// AgentSession, so it can measure the disk and call the guest.
+// AgentSession, and MemoryUsage, so it can measure the disk and call the
+// guest and the helper.
 func (m *Manager) Get(ctx context.Context, key string) (*Sandbox, error) { return m.impl.get(ctx, key) }
 
 // Lookup returns a copy of a sandbox by ID or name, from the memory of the
 // manager. It does not measure the disk and does not call the guest, so it
-// is fast. The copy has no DiskUsage, Services or AgentSession.
+// is fast. The copy has no DiskUsage, MemoryUsage, Services or
+// AgentSession.
 func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCopy(key) }
 
 // List returns copies of the sandboxes, sorted by name.

@@ -181,6 +181,21 @@ A sandbox object has these fields, and others:
 | `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). |
 | `ssh_agent` | `{"enabled": false}` with no forwarding. Else `enabled`, `keys` and `confirm`. |
 | `services` | The credential services with a placeholder in the sandbox. |
+| `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. Only `GET /v1/sandboxes/{id}` sets it, not the list. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
+
+The helper of the sandbox measures `memory_usage_bytes`. On gVisor, it
+uses one of these sources:
+
+- The memory counter of the cgroup of the sandbox, when the sandbox has its
+  own cgroup. This is the case when the daemon runs as root, or rootless
+  with a systemd user scope for each sandbox.
+- Else, the sum of the proportional set sizes (PSS) of the runsc sandbox
+  and gofer processes. This value is lower: it does not count the kernel
+  memory of the sandbox, or the page cache of the host for its files.
+
+The value includes the page cache of the guest. The daemon waits at most
+2 seconds for the helper. When the helper does not answer in time, the
+field is not there.
 
 ## Published ports
 

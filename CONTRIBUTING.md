@@ -301,7 +301,7 @@ These are the fuzz targets of phase 2:
 | Package | Fuzz targets |
 | --- | --- |
 | `internal/approvals` | `FuzzSignatureText` |
-| `internal/backend/helperproc` | `FuzzParsePID` |
+| `internal/backend/helperproc` | `FuzzCleanLogTail`, `FuzzParsePID` |
 | `internal/backend/microvm` | `FuzzCleanLogTail`, `FuzzParseProbe` |
 | `internal/cli` | `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzParsePortSpec`, `FuzzStoreManifest` |
 | `internal/credentials` | `FuzzParseAWSSecret`, `FuzzPrepareAWS`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzSigV4Canonical` |
@@ -313,14 +313,18 @@ These are the fuzz targets of phase 2:
 | `internal/sandbox` | `FuzzForwardErrorText`, `FuzzGuestLimited`, `FuzzParseStatePorts`, `FuzzReadExecOutput`, `FuzzSSHAgentConn` |
 | `internal/server` | `FuzzPutCustomSecret` |
 | `internal/sshagent` | `FuzzAgentFrame`, `FuzzParseSignData`, `FuzzSessionBind` |
-| `internal/vmm` | `FuzzLineLog` |
+| `internal/vmm` | `FuzzLineLog`, `FuzzParseCgroupBytes`, `FuzzParseProcCgroup`, `FuzzParsePss` |
 | `internal/vmm/vmspec` | `FuzzParse` |
 
 ### Benchmarks
 
-The benchmarks measure the start of a sandbox, exec, file operations and
-memory on one backend. They use the end-to-end harness, so they need the
-same tools and variables as the end-to-end tests.
+The benchmarks are in `test/e2e/bench_test.go`, with the build tags `e2e`
+and `bench`. They measure the start of a sandbox, exec, file operations,
+the time until the guest sees a change of the host, the replay of host file
+events, and memory, on one backend. They use the end-to-end harness, so
+they need the same tools and variables as the end-to-end tests.
+[docs/design/benchmark.md](docs/design/benchmark.md) gives the method and
+the results.
 
 1. Set the variables of the end-to-end tests, for example
    `SANDPIT_E2E_RUNSC`.
@@ -345,8 +349,20 @@ folder. The output goes to a `.part` file first. Only a run that passes and
 gives at least one benchmark result replaces the result file. A run in
 which all benchmarks skip, for example with no `runsc`, fails.
 
-To compare two result files, give both files to `benchstat` (from
-`golang.org/x/perf`).
+The file workload is `test/e2e/testdata/fsbench`. The benchmarks also run
+it on the host, for the host baseline. On a host that is not Linux, they
+build it for the host with `go`. On gVisor, run the benchmarks as root to
+measure the memory with the cgroup of each sandbox (see
+[Memory measurement](docs/design/benchmark.md#memory-measurement)).
+
+Before the first result, the benchmarks write configuration lines, for
+example `sandpit-backend: gvisor`. To compare two result files, give both
+files to `benchstat` (from `golang.org/x/perf`). To compare two backends,
+put the backends in the columns:
+
+```console
+$ benchstat -table "" -col sandpit-backend gvisor-host.txt libkrun-host.txt
+```
 
 ### Generated code
 

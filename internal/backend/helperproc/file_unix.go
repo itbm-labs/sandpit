@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -89,6 +91,48 @@ func LogTail(p string, maxBytes int) string {
 		return ""
 	}
 	return "\nthe end of " + p + ":\n" + s
+}
+
+// CleanLogTail is LogTail for an error message: it makes each line safe
+// to show. It replaces control characters, bidi controls, line and
+// paragraph separators and bad UTF-8 with spaces, removes the spaces at the
+// ends of each line, and cuts each line to at most maxLine bytes. Empty
+// lines go. Each line of the result starts with a new line. The log holds
+// guest output and the raw text of other programs, for example a panic of
+// runsc or libkrun, so put CleanLogTail, not LogTail, into an error.
+func CleanLogTail(p string, maxBytes, maxLine int) string {
+	s := LogTail(p, maxBytes)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	for line := range strings.SplitSeq(s, "\n") {
+		if c := cleanLine(line, maxLine); c != "" {
+			b.WriteByte('\n')
+			b.WriteString(c)
+		}
+	}
+	return b.String()
+}
+
+// cleanLine makes one line of a log safe to show (see CleanLogTail). It
+// cuts the line to at most max bytes and then adds "..." to show the cut.
+func cleanLine(s string, max int) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, size := utf8.DecodeRuneInString(s)
+		s = s[size:]
+		if r == utf8.RuneError && size <= 1 || unicode.IsControl(r) || r == '\u2028' || r == '\u2029' ||
+			unicode.Is(unicode.Bidi_Control, r) {
+			r = ' '
+		}
+		if b.Len()+utf8.RuneLen(r) > max {
+			b.WriteString("...")
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // openNoFollow opens p for reading. It refuses a symbolic link, and does

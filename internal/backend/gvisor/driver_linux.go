@@ -35,6 +35,9 @@ var (
 	killTimeout        = 10 * time.Second
 	defaultStopTimeout = 10 * time.Second
 	logTailBytes       = 4 << 10
+	// maxLogLine is the longest line of the helper log in an error, in
+	// bytes.
+	maxLogLine = 1024
 )
 
 // helperCommand is the subcommand of sandpit-vmm that runs the helper of a
@@ -459,7 +462,7 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	c, err := d.startHelper(vmmPath, cfgPath, plan, logf, place)
 	logf.Close()
 	if err != nil {
-		return fmt.Errorf("start the helper: %w%s", err, helperproc.LogTail(logPath, logTailBytes))
+		return fmt.Errorf("start the helper: %w%s", err, helperproc.CleanLogTail(logPath, logTailBytes, maxLogLine))
 	}
 	d.mu.Lock()
 	c.limitsApplied = &applied
@@ -471,7 +474,7 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		case <-time.After(killTimeout):
 		}
 		d.cleanupStopped(spec.ID, run)
-		return fmt.Errorf("start sandbox %s: %w%s", spec.ID, err, helperproc.LogTail(logPath, logTailBytes))
+		return fmt.Errorf("start sandbox %s: %w%s", spec.ID, err, helperproc.CleanLogTail(logPath, logTailBytes, maxLogLine))
 	}
 	return nil
 }

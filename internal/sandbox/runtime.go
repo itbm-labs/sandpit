@@ -30,7 +30,8 @@ const (
 	guestDialTimeout = 10 * time.Second
 	// lookupTimeout limits a process lookup for an approval prompt.
 	lookupTimeout = 2 * time.Second
-	// statusTimeout limits the agent status call of Get.
+	// statusTimeout limits the agent status call and the helper stats call
+	// of Get.
 	statusTimeout = 2 * time.Second
 	// guestLimitedTimeout limits the health call that reads the limited
 	// features of the guest after a start.
@@ -80,6 +81,14 @@ type runtime struct {
 	// ssh is the SSH agent forwarding, or nil when the sandbox does not
 	// forward the SSH agent.
 	ssh *sshRun
+
+	// hmu guards hsess, the current helper session, or nil. The helper
+	// keeps one session, and a new session replaces the old one, so the
+	// helper calls of the daemon go on this session. hmu also guards
+	// stats, the stats call that is in progress, or nil.
+	hmu   sync.Mutex
+	hsess *helperproto.Session
+	stats *statsCall
 
 	sessOnce sync.Once
 	stopOnce sync.Once
@@ -395,10 +404,71 @@ func (rt *runtime) serveHelper() bool {
 		return false
 	}
 	m.log.Debug("helper session started", "sandbox", rt.name, "helper_pid", hello.HelperPID)
+	rt.hmu.Lock()
+	rt.hsess = sess
+	rt.hmu.Unlock()
+	defer func() {
+		rt.hmu.Lock()
+		if rt.hsess == sess {
+			rt.hsess = nil
+		}
+		rt.hmu.Unlock()
+	}()
 	if err := m.gw.Serve(rt.ctx, rt.gsb, sess); err != nil && rt.ctx.Err() == nil {
 		m.log.Debug("helper session ended", "sandbox", rt.name, "err", err)
 	}
 	return true
+}
+
+// statsCall is one stats call to the helper. done is closed when the call
+// ends; resp and ok are then set.
+type statsCall struct {
+	done chan struct{}
+	resp helperproto.ControlResponse
+	ok   bool
+}
+
+// helperStats asks the helper for its counters (OpStats) on the current
+// helper session. It returns false when there is no session, or when the
+// call fails or takes more than statusTimeout. The answer comes from the
+// helper, so the caller checks the values.
+//
+// At most one call goes to the helper at a time. A caller that comes while
+// a call is in progress waits for the answer of that call. Thus a helper
+// that does not answer does not collect a stream and a goroutine for each
+// Get.
+func (rt *runtime) helperStats(ctx context.Context) (helperproto.ControlResponse, bool) {
+	rt.hmu.Lock()
+	sess, c := rt.hsess, rt.stats
+	if sess == nil {
+		rt.hmu.Unlock()
+		return helperproto.ControlResponse{}, false
+	}
+	if c == nil {
+		c = &statsCall{done: make(chan struct{})}
+		rt.stats = c
+		// The control call has its own time limit, so the call can end
+		// after the wait of the callers.
+		go func() {
+			resp, err := sess.Control(helperproto.ControlRequest{Op: helperproto.OpStats})
+			c.resp, c.ok = resp, err == nil && resp.OK
+			rt.hmu.Lock()
+			rt.stats = nil
+			rt.hmu.Unlock()
+			close(c.done)
+		}()
+	}
+	rt.hmu.Unlock()
+	t := time.NewTimer(statusTimeout)
+	defer t.Stop()
+	select {
+	case <-c.done:
+		return c.resp, c.ok
+	case <-t.C:
+	case <-ctx.Done():
+	case <-rt.ctx.Done():
+	}
+	return helperproto.ControlResponse{}, false
 }
 
 // runtimeEnded marks a sandbox as stopped when its helper is gone and no

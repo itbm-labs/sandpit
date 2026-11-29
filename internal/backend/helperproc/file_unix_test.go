@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -188,4 +190,73 @@ func TestLogTailCut(t *testing.T) {
 	if got := LogTail(filepath.Join(dir, "none"), 4<<10); got != "" {
 		t.Errorf("LogTail of a missing log = %q", got)
 	}
+}
+
+// TestCleanLogTail checks that CleanLogTail removes control characters,
+// bidi controls and bad UTF-8, cuts long lines, and drops empty lines.
+func TestCleanLogTail(t *testing.T) {
+	dir := t.TempDir()
+	log := filepath.Join(dir, "vmm.log")
+	data := "guest\x1b[31m red\r\n\n\t \nbidi ‮ txt more\nbad \xff byte\n" +
+		strings.Repeat("x", 1500) + "\nthread 'main' panicked at src/lib.rs:1:1\n"
+	if err := os.WriteFile(log, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := "\nthe end of " + log + ":\nguest [31m red\nbidi   txt more\nbad   byte\n" +
+		strings.Repeat("x", 1024) + "...\nthread 'main' panicked at src/lib.rs:1:1"
+	if got := CleanLogTail(log, 4<<10, 1024); got != want {
+		t.Errorf("CleanLogTail = %q, want %q", got, want)
+	}
+	for _, r := range CleanLogTail(log, 4<<10, 1024) {
+		if r != '\n' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == utf8.RuneError) {
+			t.Fatalf("CleanLogTail kept %U", r)
+		}
+	}
+	if got := CleanLogTail(filepath.Join(dir, "missing.log"), 4<<10, 1024); got != "" {
+		t.Errorf("CleanLogTail of a missing log = %q", got)
+	}
+}
+
+// FuzzCleanLogTail checks that each line of CleanLogTail is valid UTF-8,
+// has no control characters, bidi controls or line separators, has no
+// spaces at its ends, and is at most maxLine bytes plus the "..." of a cut.
+func FuzzCleanLogTail(f *testing.F) {
+	for _, s := range []string{"", "line\n\nline", "\x1b[2J\x07‮\xff\xfe ", strings.Repeat("é", 700) + "\n"} {
+		f.Add(s, 1024)
+	}
+	f.Add("abc", 0)
+	dir := f.TempDir()
+	f.Fuzz(func(t *testing.T, data string, maxLine int) {
+		if maxLine < 0 || maxLine > 4096 {
+			return
+		}
+		log := filepath.Join(dir, "vmm.log")
+		if err := os.WriteFile(log, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got := CleanLogTail(log, 4<<10, maxLine)
+		if !utf8.ValidString(got) {
+			t.Fatalf("CleanLogTail of %q is not valid UTF-8: %q", data, got)
+		}
+		for i, line := range strings.Split(got, "\n") {
+			if i == 0 {
+				if line != "" {
+					t.Fatalf("CleanLogTail of %q does not start with a new line: %q", data, got)
+				}
+				continue
+			}
+			if line == "" || line != strings.TrimSpace(line) {
+				t.Fatalf("CleanLogTail of %q has the line %q", data, line)
+			}
+			// The first line names the log, which the cut does not cover.
+			if i > 1 && len(line) > maxLine+len("...") {
+				t.Fatalf("CleanLogTail of %q has a line of %d bytes, more than %d", data, len(line), maxLine)
+			}
+			for _, r := range line {
+				if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) || r == ' ' || r == ' ' {
+					t.Fatalf("CleanLogTail of %q has the character %U", data, r)
+				}
+			}
+		}
+	})
 }
