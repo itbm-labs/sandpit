@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -51,6 +52,9 @@ type probes struct {
 	// sshDiscover finds the SSH agent socket of the host. When it is nil,
 	// doctor uses sshagent.Discover.
 	sshDiscover func(configured string) (sshagent.Socket, error)
+	// goos is the operating system of the host, as runtime.GOOS. When it
+	// is empty, doctor runs the checks of Linux.
+	goos string
 }
 
 func defaultProbes() *probes {
@@ -83,6 +87,7 @@ func defaultProbes() *probes {
 		},
 		evalSymlinks: filepath.EvalSymlinks,
 		gid:          os.Getgid,
+		goos:         runtime.GOOS,
 	}
 }
 
@@ -123,6 +128,11 @@ On Linux, the backend auto selects libkrun when it works, else gVisor.
 On macOS, the daemon has only the vz backend. Doctor fails when the
 daemon does not have the default backend, for example the backend
 setting vz on Linux.
+
+On macOS, doctor does not do the checks of runsc, newuidmap, newgidmap,
+the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
+checks are for the Linux backends. The "backend vz" line shows if the vz
+backend works.
 
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
@@ -176,6 +186,16 @@ the hint tells you to set ssh_agent.socket in settings.yaml.`,
 func (a *app) runChecks(ctx context.Context) []check {
 	p := a.probes
 	var out []check
+	if p.goos == "darwin" {
+		// On macOS, the daemon has only the vz backend. The checks of
+		// gVisor, the user namespaces and /dev/kvm are for Linux, so
+		// doctor does not run them. The backend vz line of the daemon
+		// tells if the vz backend works.
+		out = append(out, check{Name: "host", Status: checkInfo,
+			Message: "macOS: the daemon has only the vz backend. The line \"backend vz\" tells if it works."})
+		out = append(out, a.checkGit(), a.checkGitHelper())
+		return append(out, a.checkDaemon(ctx)...)
+	}
 	root := p.uid() == 0
 	out = append(out, a.checkRunsc())
 	for _, h := range []string{"newuidmap", "newgidmap"} {
@@ -603,6 +623,9 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 		// (--user, systemd 256 and later). The host key of older versions
 		// needs root.
 		sc.Hint = "Run a Secret Service (for example gnome-keyring) to use the keychain, or install systemd 256 or later for systemd-creds --user."
+		if a.probes.goos == "darwin" {
+			sc.Hint = "The daemon cannot use the login keychain. Unlock the login keychain, then restart the daemon."
+		}
 	default:
 		sc.Status, sc.Message = checkInfo, info.SecretStore
 	}

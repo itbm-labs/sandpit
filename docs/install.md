@@ -120,10 +120,11 @@ The daemon finds `Image` in the folder of `sandpitd`, then in
 `guest/arm64/mke2fs` of the same folder. The setting `microvm.kernel_path`
 selects another kernel. The kernel must be an uncompressed arm64 kernel.
 
-On macOS, `sandpit doctor` also runs the checks of the gVisor backend:
-`runsc`, `newuidmap`, `newgidmap`, `/etc/subuid` and `/etc/subgid`. These
-checks fail on macOS. Look at the lines `daemon` and `backend vz`, and
-at the line `default backend` when doctor shows it.
+On macOS, `sandpit doctor` does not do the checks of the Linux backends:
+`runsc`, `newuidmap`, `newgidmap`, `/etc/subuid`, `/etc/subgid`, the user
+namespaces, AppArmor and `/dev/kvm`. It shows the line `host` in their
+place. Look at the lines `daemon` and `backend vz`, and at the line
+`default backend` when doctor shows it.
 
 To check the helper without the daemon, run its probe. The probe checks
 the entitlement, validates a test VM and applies the Seatbelt profile. It

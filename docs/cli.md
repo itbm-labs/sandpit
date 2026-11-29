@@ -1270,6 +1270,11 @@ On macOS, the daemon has only the vz backend. Doctor fails when the
 daemon does not have the default backend, for example the backend
 setting vz on Linux.
 
+On macOS, doctor does not do the checks of runsc, newuidmap, newgidmap,
+the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
+checks are for the Linux backends. The "backend vz" line shows if the vz
+backend works.
+
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a

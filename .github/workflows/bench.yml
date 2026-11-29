@@ -106,8 +106,8 @@ jobs:
     # failed smoke test does not stop it. When the amd64 build fails, the
     # cache restore fails.
     if: ${{ !cancelled() }}
-    # The daemon gets the libkrun backend in a later change. Until then, and
-    # while the backend is new, a failure of this job does not fail the run.
+    # The libkrun backend is new. While it is new, a failure of this job
+    # does not fail the run.
     continue-on-error: true
     runs-on: ubuntu-26.04
     timeout-minutes: 180

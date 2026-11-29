@@ -177,3 +177,49 @@ func TestDoctorDefaultBackendMissing(t *testing.T) {
 		t.Errorf("doctor output has a default backend line:\n%s", h.out())
 	}
 }
+
+// TestDoctorMacOS checks that doctor on macOS does not do the checks of
+// the Linux backends. A Mac has no runsc, no ID helpers, no subordinate
+// IDs and no /dev/kvm, so these checks would always fail there.
+func TestDoctorMacOS(t *testing.T) {
+	h := newHarness(t)
+	host := newFakeHost(t)
+	host.mu.Lock()
+	host.files = map[string]string{}
+	host.stats = map[string]bool{"/usr/bin/git": true}
+	host.mu.Unlock()
+	microvm := api.BackendInfoKindMicrovm
+	h.srv.Lock()
+	h.srv.Info.DefaultBackend = "vz"
+	h.srv.Info.Backends = []api.BackendInfo{{Name: "vz", Kind: &microvm, Available: true}}
+	h.srv.Unlock()
+
+	// The same host gives failures with the checks of Linux.
+	h.probes = host.probes(t)
+	if code := h.run("doctor"); code != 1 {
+		t.Errorf("linux checks on a host with no runsc: exit %d\n%s", code, h.out())
+	}
+
+	h.probes = host.probes(t)
+	h.probes.goos = "darwin"
+	h.mustRun(0, "doctor")
+	for _, want := range []string{
+		"info  host",
+		"macOS: the daemon has only the vz backend.",
+		"ok    daemon",
+		"ok    backend vz",
+		"Hint: The daemon cannot use the login keychain.",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+	for _, name := range []string{"runsc", "newuidmap", "newgidmap", "subuid", "subgid", "user namespaces", "apparmor", "/dev/kvm"} {
+		if strings.Contains(h.out(), "  "+name+" ") {
+			t.Errorf("doctor on macOS has the Linux check %q:\n%s", name, h.out())
+		}
+	}
+	if strings.Contains(h.out(), "gnome-keyring") {
+		t.Errorf("doctor on macOS gives the Linux secret store hint:\n%s", h.out())
+	}
+}

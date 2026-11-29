@@ -70,9 +70,10 @@ and later.
 
 ### Build on macOS
 
-`make build` works only on Linux: `sandpit-init` builds only for Linux,
-and `make check-static` reads ELF headers. On a Mac, build the programs
-with `go build`, as in
+`make build` is for Linux. It builds `sandpit-init` for Linux on each
+host, but it builds `sandpitd` with `CGO_ENABLED=0`. On macOS, such a
+`sandpitd` has no FSEvents source for the file event replay. On a Mac,
+build the programs with `go build`, as in
 [Build the vz backend from source](docs/install.md#build-the-vz-backend-from-source):
 
 - `sandpit` with `CGO_ENABLED=0`.
@@ -575,14 +576,13 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 2. macOS tarball: this job is off. The repository variable
    `SANDPIT_RELEASE_DARWIN=true` turns it on. The project publishes no
    macOS files until `e2e-vz.yml` has passed once on a Mac with Apple
-   silicon. Keep the job off until then. Before the first release with
-   macOS files, add `github.com/Code-Hex/vz/v3` and
-   `github.com/Code-Hex/go-infinity-channel` (both MIT) to `NOTICE`: the
-   darwin build of `sandpit-vmm` links them. Also change the job to build
-   `sandpitd` with `CGO_ENABLED=1`. The job builds it with `CGO_ENABLED=0`
-   now, and such a `sandpitd` gives no file event replay on macOS (see
-   [Build on macOS](#build-on-macos)). The job signs with a Developer
-   ID only when the secrets `APPLE_DEVELOPER_ID_P12`,
+   silicon. Keep the job off until then. The job builds `sandpitd` and
+   `sandpit-vmm` with `CGO_ENABLED=1` (see
+   [Build on macOS](#build-on-macos)). `NOTICE` lists
+   `github.com/Code-Hex/vz/v3` and `github.com/Code-Hex/go-infinity-channel`
+   (both MIT), because the darwin build of `sandpit-vmm` links them. When
+   the macOS modules change, update this list. The job signs with a
+   Developer ID only when the secrets `APPLE_DEVELOPER_ID_P12`,
    `APPLE_DEVELOPER_ID_PASSWORD` and `APPLE_DEVELOPER_ID_NAME` exist. It
    notarises only when `APPLE_NOTARY_KEY`, `APPLE_NOTARY_KEY_ID` and
    `APPLE_NOTARY_ISSUER` also exist. Without them, it signs ad hoc.

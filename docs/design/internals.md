@@ -1100,11 +1100,10 @@ The macOS layout puts `sandpit`, `sandpitd`, `sandpit-vmm`, `sandpit-init`
 and `git-remote-sandpit` in one folder, the kernel in `lib/sandpit/Image`
 and `mke2fs` in `lib/sandpit/guest/arm64/mke2fs`. The `darwin` job of
 `release.yml` makes this tarball, but it is off (repository variable
-`SANDPIT_RELEASE_DARWIN`) until `e2e-vz.yml` passes. `NOTICE` must list
-Code-Hex/vz and Code-Hex/go-infinity-channel (both MIT) before a release
-ships macOS files. The job also builds `sandpitd` with `CGO_ENABLED=0`, so
-it must change to a cgo build first: else the release has no FSEvents
-source.
+`SANDPIT_RELEASE_DARWIN`) until `e2e-vz.yml` passes. The job builds
+`sandpitd` and `sandpit-vmm` with cgo, so the release has the FSEvents
+source. `NOTICE` lists Code-Hex/vz and Code-Hex/go-infinity-channel (both
+MIT), which the darwin build of `sandpit-vmm` links.
 
 ## Execs
 
