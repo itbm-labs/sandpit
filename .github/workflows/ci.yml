@@ -1,5 +1,10 @@
-# CI of Sandpit: format, vet, unit tests, fuzz, build, end-to-end tests and
-# a check of the generated API code.
+# CI of Sandpit: format, vet, unit tests, fuzz, build, end-to-end tests on
+# gVisor and on libkrun, and a check of the generated API code.
+#
+# The libkrun end-to-end tests need the guest artefacts. The guest job
+# calls guest.yml, which builds them or takes them from its cache, and
+# which also runs the KVM smoke test. A change of the inputs of guest.yml
+# (packaging/guest) thus gives new artefacts for the tests of the same run.
 #
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 
@@ -171,3 +176,107 @@ jobs:
           # does not skip.
           SANDPIT_TEST_REQUIRE_IPV6: "1"
         run: make e2e
+
+  # Builds the guest artefacts of the microVM backends, or takes them from
+  # the cache of guest.yml.
+  guest:
+    name: Guest artefacts
+    uses: ./.github/workflows/guest.yml
+
+  e2e-libkrun:
+    name: End-to-end tests (libkrun)
+    needs: guest
+    # The job needs only the amd64 artefacts, so a failed Arm64 build or a
+    # failed smoke test does not stop it. When the amd64 build fails, the
+    # download fails.
+    if: ${{ !cancelled() }}
+    # The kvm-smoke job of guest.yml uses the same runner image, which has
+    # /dev/kvm.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-guest-linux-amd64
+          path: ${{ runner.temp }}/guest-download
+
+      # The daemon finds the files of a package install in /usr/lib/sandpit,
+      # and sandpit-vmm and sandpit-init next to sandpitd in bin.
+      - name: Install the guest artefacts
+        run: |
+          set -eu
+          guest="$RUNNER_TEMP/guest"
+          mkdir -p "$guest"
+          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-amd64.tar.gz" -C "$guest" --no-same-owner
+          (cd "$guest" && sha256sum -c SHA256SUMS)
+          sudo install -D -m 0644 "$guest/libkrun.so.1" /usr/lib/sandpit/libkrun.so.1
+          sudo install -D -m 0644 "$guest/libkrunfw.so.5" /usr/lib/sandpit/libkrunfw.so.5
+          sudo install -D -m 0755 "$guest/mke2fs" /usr/lib/sandpit/guest/amd64/mke2fs
+          ls -lR /usr/lib/sandpit
+
+      # The runner user is not in the kvm group. A udev rule gives all users
+      # read and write access to /dev/kvm, as in the kvm-smoke job.
+      - name: Give the runner user access to /dev/kvm
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-sandpit-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      # The tests run as the runner user. The daemon starts the helper of
+      # each microVM in new user and network namespaces.
+      - name: Permit unprivileged user namespaces
+        # Ubuntu restricts unprivileged user namespaces with AppArmor. The
+        # test binaries are in temporary folders, so a path-based AppArmor
+        # profile cannot cover them. CI turns the restriction off.
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+
+      # The daemon also has the gVisor backend, and sandpit doctor checks
+      # runsc, newuidmap, newgidmap and the subordinate IDs on each host.
+      # The job installs them, as on a usual host with both backends.
+      - name: Install newuidmap and newgidmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends uidmap
+      - name: Give the runner user subordinate IDs
+        run: |
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+      - name: Install gVisor runsc
+        run: |
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          arch="$(go env GOARCH)"
+          echo "$RUNNER_TEMP/gvisor/$arch" >> "$GITHUB_PATH"
+          echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
+
+      - name: make e2e
+        env:
+          # All test sandboxes are microVMs of the libkrun backend.
+          SANDPIT_E2E_BACKEND: libkrun
+          # A missing /dev/kvm fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
+          # The runners and the guest kernel have IPv6. A test that needs
+          # IPv6 fails here, and does not skip.
+          SANDPIT_TEST_REQUIRE_IPV6: "1"
+        # Each sandbox boots a VM, and each new daemon makes the base disks
+        # of its templates in a builder VM, so the run takes longer than
+        # the gVisor run.
+        run: make e2e E2E_FLAGS='-v -count=1 -timeout 100m'
+
+      # The kernel log tells about KVM errors, and about the system calls
+      # that the seccomp filter of a helper refused when it logs them.
+      - name: Show the end of the kernel log
+        if: ${{ failure() }}
+        run: sudo dmesg | tail -n 200

@@ -1,8 +1,8 @@
 # Install Sandpit
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
-backend, and start the daemon. Sandpit runs on Linux hosts. The release
-files for macOS come later (see [macOS](#macos)).
+and libkrun backends, and start the daemon. Sandpit runs on Linux hosts.
+The release files for macOS come later (see [macOS](#macos)).
 
 ## Requirements
 
@@ -10,7 +10,7 @@ files for macOS come later (see [macOS](#macos)).
 | --- | --- |
 | Operating system | Linux on x86-64 (amd64) or Arm64 (aarch64). |
 | Landlock | Recommended: Linux 5.13 or later with `landlock` in the list of security modules. Without it, `sandpit doctor` shows `helper-jail` as a limited feature. |
-| Virtualisation | Not necessary for the gVisor backend. It uses the systrap platform, which needs no KVM. The microVM backends, which come later, need `/dev/kvm`. |
+| Virtualisation | Not necessary for the gVisor backend. It uses the systrap platform, which needs no KVM. The libkrun backend needs `/dev/kvm`, and your user must be able to open it for reading and writing. See [Prepare the host for the libkrun backend](#prepare-the-host-for-the-libkrun-backend). |
 | gVisor | `runsc`. The `.deb` and `.rpm` packages contain it. |
 | User namespaces | The `newuidmap` and `newgidmap` helpers: package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora and RHEL. |
 | Subordinate IDs | A range of at least 65536 IDs for your user in `/etc/subuid` and `/etc/subgid`. |
@@ -103,8 +103,10 @@ package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 The tarball has the four binaries in one folder, and the link
 `git-remote-sandpit` to `sandpit`. The daemon finds `sandpit-vmm` and
 `sandpit-init` next to its own binary. The files of the libkrun backend are
-in the `lib/sandpit` folder of the tarball. The libkrun backend looks for
-them in `/usr/lib/sandpit`. The tarball does not contain `runsc`.
+in the `lib/sandpit` folder of the tarball. For the folders where the
+daemon looks for them, see
+[The files of the libkrun backend](#the-files-of-the-libkrun-backend). The
+tarball does not contain `runsc`.
 
 1. Download `sandpit_0.1.0_linux_amd64.tar.gz` (or `_arm64`) and verify it.
    See [Verify a release](#verify-a-release).
@@ -203,9 +205,10 @@ when `cp` changes them.
    ```
 
    This command also installs `libkrun.so.1` and `libkrunfw.so.5` in
-   `/usr/lib/sandpit`, and `mke2fs` in `/usr/lib/sandpit/guest/<arch>`.
-   Keep the default `LIBDIR`. The libkrun backend looks for these files
-   only in `/usr/lib/sandpit`.
+   `LIBDIR` (default `/usr/lib/sandpit`), and `mke2fs` in
+   `LIBDIR/guest/<arch>`. For the folders where the daemon looks for these
+   files, see
+   [The files of the libkrun backend](#the-files-of-the-libkrun-backend).
 
 6. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
 7. Start the daemon. See [Start the daemon](#start-the-daemon).
@@ -307,8 +310,11 @@ this.
 
 Ubuntu 23.10 and later restrict unprivileged user namespaces with the
 sysctl `kernel.apparmor_restrict_unprivileged_userns`. The gVisor backend
-needs user namespaces. An AppArmor profile permits them for `sandpitd`,
-`sandpit-vmm` and `runsc`. The profile does not confine these programs.
+needs user namespaces. The libkrun backend of a daemon that does not run as
+root also needs them: the daemon starts the helper of each microVM in new
+user and network namespaces. An AppArmor profile permits them for
+`sandpitd`, `sandpit-vmm` and `runsc`. The profile does not confine these
+programs.
 
 The `.deb` package installs and loads the profile when the host has
 AppArmor 4.0 or later. For a tarball or a source install, install the
@@ -332,6 +338,63 @@ profile yourself:
 
 Do not turn off the restriction for the full host. The profile is the safer
 solution.
+
+## Prepare the host for the libkrun backend
+
+The libkrun backend runs each sandbox in a microVM with its own Linux
+kernel. The backend `auto` selects it when it works on the host. The
+backend needs `/dev/kvm`, the files of the libkrun backend, and on Ubuntu
+the AppArmor profile (see [AppArmor on Ubuntu](#apparmor-on-ubuntu)).
+
+1. Make sure that the host has `/dev/kvm`:
+
+   ```console
+   $ ls -l /dev/kvm
+   ```
+
+   If the file does not exist, turn on hardware virtualisation in the
+   firmware of the host. In a virtual machine, turn on nested
+   virtualisation. Then load the module `kvm_intel` or `kvm_amd`.
+
+2. Add your user to the `kvm` group:
+
+   ```console
+   $ sudo usermod -aG kvm "$(id -un)"
+   ```
+
+3. Log out and log in again. With lingering on (see
+   [Start the daemon](#start-the-daemon)), restart the host. The systemd
+   user manager keeps the old groups until it stops.
+4. Run `sandpit doctor`. The line `backend libkrun` must show `available`.
+   The line `libkrun` shows the library and the guest kernel that the
+   daemon uses.
+
+### The files of the libkrun backend
+
+| File | Use |
+| --- | --- |
+| `sandpit-vmm` | The helper of each microVM. It loads libkrun. |
+| `sandpit-init` | The guest agent. It is PID 1 in each microVM. |
+| `libkrun.so.1` | libkrun, the virtual machine monitor. |
+| `libkrunfw.so.5` | The guest kernel, in a library for libkrun. |
+| `guest/<arch>/mke2fs` | A static `mke2fs`. Each microVM uses it to make the file system of its disk at its first start. |
+
+The daemon finds `sandpit-vmm` and `sandpit-init` next to its own binary,
+then in `PATH`, then in the folder of the libraries.
+
+The daemon looks for `libkrun.so.1` in these folders, and uses the first
+folder that has it:
+
+1. The folder of `sandpitd`.
+2. `lib/sandpit` in the folder of `sandpitd`, as in the tarball.
+3. `../lib/sandpit` from the folder of `sandpitd`, for example
+   `~/.local/lib/sandpit` for `~/.local/bin/sandpitd`.
+4. `/usr/lib/sandpit`, as in the packages.
+
+The daemon uses `libkrunfw.so.5` and `guest/<arch>/mke2fs` of the same
+folder. For a development build, the settings `microvm.libkrun_path` and
+`microvm.kernel_path` give other libraries. See
+[Configuration](configuration.md#keys).
 
 ## Start the daemon
 
@@ -401,7 +464,9 @@ The command checks these items:
   capabilities of `newuidmap` and `newgidmap`,
 - the AppArmor restriction of user namespaces, and the Sandpit AppArmor
   profile,
-- access to `/dev/kvm`, for the microVM backends of phase 2,
+- access to `/dev/kvm`, for the libkrun backend. When the libkrun backend
+  works, the line `libkrun` shows the library and the guest kernel that the
+  daemon uses,
 - `git` and the Git remote helper `git-remote-sandpit`, for clone mode.
   A missing item gives a warning, not a failure,
 - the daemon, its backends and their resource limits,

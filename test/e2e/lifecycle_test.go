@@ -73,7 +73,7 @@ func TestLifecycle(t *testing.T) {
 		t.Errorf("ls has no header:\n%s", r.Stdout)
 	}
 	row := tableRow(r.Stdout, name)
-	if len(row) < 6 || row[1] != "shell" || row[2] != "running" || row[3] != "direct" || row[4] != ws || row[5] != "gvisor" {
+	if len(row) < 6 || row[1] != "shell" || row[2] != "running" || row[3] != "direct" || row[4] != ws || row[5] != Backend() {
 		t.Errorf("ls row of %s: %q\n%s", name, row, r.Stdout)
 	}
 	if out := d.MustRun(t, "ls", "-q").Stdout; !slices.Contains(strings.Fields(out), name) {
@@ -84,7 +84,7 @@ func TestLifecycle(t *testing.T) {
 		t.Fatalf("ls --format json has no %s", name)
 	}
 	if sb.Agent != "shell" || sb.State != api.SandboxStateRunning || sb.Mode != api.Direct ||
-		sb.Workspace == nil || *sb.Workspace != ws || sb.Backend != "gvisor" || len(sb.Id) != 12 {
+		sb.Workspace == nil || *sb.Workspace != ws || sb.Backend != Backend() || len(sb.Id) != 12 {
 		t.Errorf("ls JSON of %s: %+v", name, sb)
 	}
 	if sb.Workdir == nil || *sb.Workdir != ws {

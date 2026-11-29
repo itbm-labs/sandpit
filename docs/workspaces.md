@@ -1,9 +1,9 @@
 # Workspaces
 
 This page explains how a sandbox sees your host files: the workspace modes
-(clone mode included), extra mounts, file ownership, the protection of Git
-paths, linked worktrees, shadow folders, file copy, the workspace warnings
-and file watchers.
+(clone mode included), extra mounts, the folders of a microVM, file
+ownership, the protection of Git paths, linked worktrees, shadow folders,
+file copy, the workspace warnings and file watchers.
 
 ## Workspace modes
 
@@ -161,15 +161,40 @@ before you remove the sandbox.
 The first workspace folder is the primary one. The agent starts there.
 `SRC` is a host path and `DST` is an absolute path in the sandbox.
 
+## Folders in a microVM
+
+On the libkrun backend, each sandbox is a virtual machine with its own
+kernel. The host folders go into the virtual machine with virtio-fs:
+
+- The workspace and each extra folder are at the same paths as on the
+  gVisor backend.
+- A folder that you mount with `:ro` is also read-only in the virtual
+  machine.
+- The shadow folders are on the disk of the sandbox, as on the gVisor
+  backend.
+- When Docker Engine is on, its data is in `/var/lib/docker` on the disk of
+  the sandbox. A create refuses a mount or a shadow folder at
+  `/var/lib/docker` or at a folder that contains it.
+- The disk of the sandbox has the size of the disk limit. When the disk is
+  full, programs in the sandbox get the error "No space left on device".
+  The sandbox continues to run. Remove files in the sandbox to make space.
+
 ## File ownership
 
 The `agent` user in the sandbox has the UID of your host user. Files that
 the agent makes in the workspace belong to you on the host.
 
-Files that root makes in the sandbox (for example with `sudo`) belong to a
-subordinate ID of your user on the host. Your user cannot change these
-files on the host. Use `sudo chown` in the sandbox, or change them on the
-host with `sudo`.
+On the gVisor backend, files that root makes in the sandbox (for example
+with `sudo`) belong to a subordinate ID of your user on the host. Your user
+cannot change these files on the host. Use `sudo chown` in the sandbox, or
+change them on the host with `sudo`.
+
+On the libkrun backend, when the daemon runs as your user, the helper
+process of each sandbox has only your user ID on the host. Thus the files
+that root and `agent` make in the workspace belong to your user on the
+host. The helper cannot change to the ID of another guest user or group.
+Thus a write in the workspace by another guest user, or by a process with
+another group ID, gives the error "Operation not permitted".
 
 A daemon that runs as root gives the sandbox no user namespace. Root in
 the sandbox then makes files that belong to root on the host, in the

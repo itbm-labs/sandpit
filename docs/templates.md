@@ -12,9 +12,17 @@ Podman or Buildah, and keep it in any OCI registry.
 1. The daemon pulls the template on the host for Linux and the host
    architecture. It uses the Docker credential helpers of the host for
    private registries.
-2. The daemon unpacks the image one time. All sandboxes of the template
-   share the unpacked files, read-only.
+2. The daemon prepares the image one time for the backend:
+   - For the gVisor backend, the daemon unpacks the image. All gVisor
+     sandboxes of the template share the unpacked files, read-only.
+   - For the libkrun backend, a builder VM writes the image to a base
+     disk. All libkrun sandboxes of the template share the base disk,
+     read-only. See [Base disks](#base-disks).
 3. Each sandbox writes its changes to its own disk.
+
+A pull prepares the image for the default backend. A sandbox of the other
+backend prepares it at its first start. The start then shows "building the
+base disk" or "unpacking N layers".
 
 The daemon pulls a template the first time that a sandbox needs it. A
 sandbox keeps the template digest that it started with. To get a new
@@ -281,6 +289,8 @@ version, and the builder sandbox does not have the image.
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Show the disk use | `sandpit df` |
 
+`sandpit df` counts the base disks in the disk use of the templates.
+
 When you pull a tag again and it points to a new image, the old template
 loses the tag. The daemon removes it at once if no sandbox uses it. Else it
 stays, with its digest as its reference, and the daemon removes it when the
@@ -294,6 +304,24 @@ template that has a tag stays until you remove it with `sandpit template rm`.
 | `registry.example.com/team/tools:2` | A registry. The default registry is `docker.io`, and the default tag is `latest`. |
 | `oci-layout:/path/to/layout[:tag]` | An OCI image layout folder. |
 | `docker-archive:/path/to/image.tar` | A tar file from `docker save`. |
+
+### Base disks
+
+The libkrun backend keeps one base disk for each template image, in
+`<data>/templates/disks/` (see
+[Configuration](configuration.md#files)).
+
+- A builder VM makes the base disk. It has 1 CPU, 512 MiB of memory and no
+  network card. The daemon sends the layers of the image into the builder
+  VM, and the guest unpacks them there. The host does not unpack them.
+- The base disk is an ext4 disk file of 2 GiB plus 4 times the compressed
+  size of the layers. It is a sparse file, so it uses host disk space only
+  for its data.
+- The file has mode 0444. Each microVM of the template opens it read-only.
+- `sandpit template ls --format json` shows the disk space of the base
+  disk as `base_disk_bytes`. The `SIZE` column does not include it.
+- `sandpit template rm` removes the base disk with the template. A template
+  that a sandbox uses stays.
 
 ## Make a custom template
 
@@ -347,7 +375,8 @@ $ sandpit template build -t claude-pg:1 .
   records each tag of the archive as a template name, so a build cannot
   replace another template.
 - Docker in a gVisor sandbox is limited, so some builds can fail with this
-  command.
+  command. On the libkrun backend, the builder sandbox runs the full Docker
+  Engine.
 
 `sandpit template save`, which makes a template from the changes on a
 sandbox disk, comes in phase 3.
