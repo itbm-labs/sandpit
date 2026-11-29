@@ -50,10 +50,11 @@ func errPhase(feature string, phase int) *Error {
 var hostOS = goruntime.GOOS
 
 // NoBackendError returns the error for a host with no sandbox backend, by
-// the operating system name (runtime.GOOS). The backends for macOS and
-// Windows come in later phases of the roadmap, so these systems get a
-// not_implemented error. NoBackendError returns nil for Linux, which has
-// the gVisor backend.
+// the operating system name (runtime.GOOS). This version has no backend
+// for macOS and Windows: the Virtualization.framework backend (vz) is not
+// in this version yet, and the OpenVMM backend comes in phase 3 of the
+// roadmap. These systems get a not_implemented error. NoBackendError
+// returns nil for Linux, which has the gVisor and libkrun backends.
 func NoBackendError(goos string) *Error {
 	switch goos {
 	case "linux":
@@ -64,6 +65,28 @@ func NoBackendError(goos string) *Error {
 		return errPhase("The OpenVMM backend", 3)
 	}
 	return newError(CodeUnavailable, "Use Linux, macOS or Windows.", "Sandpit has no sandbox backend for %s", cleanText(goos, 64))
+}
+
+// backendOSError returns the error for a backend that the operating
+// system goos (runtime.GOOS) cannot run, or nil. The vz backend needs
+// macOS. The gVisor and libkrun backends need Linux. The error has the
+// code unavailable, as for a backend that does not work on the host.
+func backendOSError(name, goos string) *Error {
+	switch {
+	case name == backendVZ && goos != "darwin":
+		hint := "Use the backend auto."
+		if goos == "linux" {
+			hint = "On Linux, use the backend auto, libkrun or gvisor."
+		}
+		return newError(CodeUnavailable, hint, "the vz backend (Virtualization.framework) needs macOS")
+	case (name == backendLibkrun || name == backendGVisor) && goos != "linux":
+		hint := "Use the backend auto."
+		if goos == "darwin" {
+			hint = "On macOS, use the backend auto or vz."
+		}
+		return newError(CodeUnavailable, hint, "the %s backend needs Linux", name)
+	}
+	return nil
 }
 
 // asError converts err to an *Error. Known errors of other packages get

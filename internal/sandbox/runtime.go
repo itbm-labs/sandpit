@@ -192,7 +192,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
-	n := 5
+	n := 4
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -200,12 +200,20 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if rt.ssh != nil {
 		n++
 	}
+	// A driver with a disk device of the size of the limit applies the
+	// disk limit itself: the guest gets ENOSPC, and the sandbox runs on.
+	watchDisk := !deviceDiskLimit(drv)
+	if watchDisk {
+		n++
+	}
 	m.rtWG.Add(n)
 	rt.wg.Add(n)
 	m.mu.Unlock()
 
 	rt.goRun(rt.helperLoop)
-	rt.goRun(func() { rt.diskLoop(sb.Resources.DiskBytes) })
+	if watchDisk {
+		rt.goRun(func() { rt.diskLoop(sb.Resources.DiskBytes) })
+	}
 	if guard != nil {
 		rt.goRun(func() {
 			defer close(guard.done)
@@ -670,7 +678,8 @@ func (rt *runtime) processLookup(ctx context.Context, port uint16) *approvals.Pr
 // diskInterval, and more often when the disk nears its limit
 // (nextDiskCheck). When the disk uses more than its limit, it sends a
 // disk-limit alert and stops the sandbox, so that the guest cannot fill
-// the host file system. A start above the limit fails (checkDisk).
+// the host file system. A start above the limit fails (checkDisk). A
+// sandbox of a DeviceDiskLimit driver has no diskLoop (deviceDiskLimit).
 func (rt *runtime) diskLoop(limit int64) {
 	m := rt.m
 	floor := min(m.diskInterval, diskMinInterval)
@@ -710,6 +719,18 @@ func (rt *runtime) diskLoop(limit int64) {
 		prev, prevAt = n, now
 		wait = nextDiskCheck(m.diskInterval, floor, limit, n, rate)
 	}
+}
+
+// deviceDiskLimit tells if drv applies the disk limit itself
+// (backend.DeviceDiskLimit): the read-write disk of the sandbox is a
+// device of the size of the limit, and the guest gets ENOSPC when it is
+// full. The manager then does not stop the sandbox at the limit, and does
+// not refuse its start: DiskUsage counts the blocks of the disk file on
+// the host, and the metadata of the file system can make the count a
+// little larger than the limit.
+func deviceDiskLimit(drv backend.Driver) bool {
+	d, ok := drv.(backend.DeviceDiskLimit)
+	return ok && d.DeviceDiskLimit()
 }
 
 // nextDiskCheck returns the wait before the next disk check of a running

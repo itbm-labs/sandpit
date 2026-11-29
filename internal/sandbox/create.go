@@ -175,6 +175,13 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
 	missing := m.checkOfficial(tplRef, s.BaseImage())
+	// A mount over the Docker folder of a microVM guest also stops only a
+	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
+	// that exists.
+	var dockerDirErr *Error
+	if docker && usesBaseDisk(drv) {
+		dockerDirErr = checkDockerDir(mounts, shadows)
+	}
 
 	// Find the sandbox for the same workspace and agent, or add a new one.
 	m.mu.Lock()
@@ -209,6 +216,10 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if missing != nil {
 		m.mu.Unlock()
 		return nil, missing
+	}
+	if dockerDirErr != nil {
+		m.mu.Unlock()
+		return nil, dockerDirErr
 	}
 	name := req.Name
 	if name == "" {
@@ -515,29 +526,21 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pro
 // can accept a connection and then send nothing. When e is not nil, a
 // forced remove of e stops the pull, because the operation that pulls
 // holds the operation lock of e.
+//
+// The pull makes the artefact that the backend of e starts a sandbox from
+// (pullOptions).
 func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(string)) (*templates.Template, error) {
 	if xerr := refuseOfficialPull(ref, m.settings().BaseImage()); xerr != nil {
 		return nil, xerr
 	}
-	cctx, cancelCause := context.WithCancelCause(ctx)
-	defer cancelCause(nil)
+	cctx, done, ok := m.stopOnRemove(ctx, e)
+	if !ok {
+		return nil, newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
+	}
+	defer done()
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)
 	defer cancel()
-	if e != nil {
-		m.mu.Lock()
-		if e.removeWanted {
-			m.mu.Unlock()
-			return nil, newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
-		}
-		e.cancelPull = cancelCause
-		m.mu.Unlock()
-		defer func() {
-			m.mu.Lock()
-			e.cancelPull = nil
-			m.mu.Unlock()
-		}()
-	}
-	t, err := m.tpl.Pull(pctx, ref, progress)
+	t, err := m.tpl.PullWith(pctx, ref, m.pullOptions(ctx, e), progress)
 	if err == nil {
 		return t, nil
 	}
@@ -572,6 +575,126 @@ func pullError(ref string, err error) *Error {
 		return &Error{Code: CodeForbidden, Message: msg, Hint: "Log in to the registry with the Docker credential helper of the host, then try again."}
 	}
 	return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
+}
+
+// stopOnRemove returns a context that a forced remove of e ends with the
+// cause errPullRemoved, and a function that releases it. The caller runs a
+// long step of an operation that holds the operation lock of e, for
+// example a pull, so that a forced remove does not wait for that step.
+// With e nil, the context ends only with ctx. ok is false when a forced
+// remove of e waits already.
+func (m *manager) stopOnRemove(ctx context.Context, e *entry) (_ context.Context, done func(), ok bool) {
+	cctx, cancelCause := context.WithCancelCause(ctx)
+	if e == nil {
+		return cctx, func() { cancelCause(nil) }, true
+	}
+	m.mu.Lock()
+	if e.removeWanted {
+		m.mu.Unlock()
+		cancelCause(nil)
+		return nil, nil, false
+	}
+	e.cancelPull = cancelCause
+	m.mu.Unlock()
+	return cctx, func() {
+		m.mu.Lock()
+		e.cancelPull = nil
+		m.mu.Unlock()
+		cancelCause(nil)
+	}, true
+}
+
+// usesBaseDisk tells if drv starts a sandbox from the base disk of the
+// template (backend.DiskImager), and not from the unpacked root file
+// system.
+func usesBaseDisk(drv backend.Driver) bool {
+	d, ok := drv.(backend.DiskImager)
+	return ok && d.UsesBaseDisk()
+}
+
+// diskBuilder returns drv as the builder of base disks, when drv starts a
+// sandbox from a base disk and can make one.
+func diskBuilder(drv backend.Driver) (templates.DiskBuilder, bool) {
+	if !usesBaseDisk(drv) {
+		return nil, false
+	}
+	b, ok := drv.(templates.DiskBuilder)
+	return b, ok
+}
+
+// pullOptions returns the artefacts of a pull for the sandbox e. A backend
+// that starts a sandbox from a base disk gets only the base disk: the
+// driver makes it, and the host does not unpack the layers. The other
+// backends get the unpacked root file system. With e nil (a template
+// pull), the default backend decides.
+func (m *manager) pullOptions(ctx context.Context, e *entry) templates.PullOptions {
+	var name string
+	if e != nil {
+		m.mu.Lock()
+		name = e.sb.Backend
+		m.mu.Unlock()
+	} else {
+		name = m.defaultBackend(ctx)
+	}
+	if b, ok := diskBuilder(m.drivers[name]); ok {
+		return templates.PullOptions{NoRootfs: true, Disk: b}
+	}
+	return templates.PullOptions{}
+}
+
+// templateArtefact returns tpl with the artefact that drv starts the
+// sandbox e from. A driver that uses a base disk gets the base disk:
+// templates.Store.EnsureDisk makes it with the driver when the store has
+// none. The other drivers get the unpacked root file system:
+// templates.Store.EnsureRootfs unpacks it when the store has none, for
+// example for a template that a microVM backend pulled. A forced remove
+// of e stops the work. The caller holds the operation lock of e.
+func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Driver, tpl *templates.Template, progress func(string)) (*templates.Template, error) {
+	disk := usesBaseDisk(drv)
+	if disk && tpl.BaseDisk != "" || !disk && tpl.RootfsDir != "" {
+		return tpl, nil
+	}
+	var b templates.DiskBuilder
+	what := "the root file system"
+	if disk {
+		what = "the base disk"
+		var ok bool
+		if b, ok = diskBuilder(drv); !ok {
+			return nil, newError(CodeInternal, "", "the %s backend cannot make the base disk of the template %s", drv.Name(), tpl.ID)
+		}
+	}
+	cctx, done, ok := m.stopOnRemove(ctx, e)
+	if !ok {
+		return nil, newError(CodeUnavailable, "", "%s of the template %s was not made: %v", what, tpl.ID, errPullRemoved)
+	}
+	defer done()
+	var t *templates.Template
+	var err error
+	if disk {
+		t, err = m.tpl.EnsureDisk(cctx, tpl.Digest, b, progress)
+	} else {
+		t, err = m.tpl.EnsureRootfs(cctx, tpl.Digest, progress)
+	}
+	switch {
+	case err == nil:
+		return t, nil
+	case ctx.Err() != nil:
+		return nil, asError(ctx.Err(), CodeUnavailable)
+	case errors.Is(context.Cause(cctx), errPullRemoved):
+		return nil, newError(CodeUnavailable, "", "%s of the template %s was not made: %v", what, tpl.ID, errPullRemoved)
+	case errors.Is(err, templates.ErrNotFound):
+		return nil, asError(err, CodeInternal)
+	}
+	return nil, newError(CodeInternal, "Run: sandpit doctor",
+		"cannot make %s of the template %s: %s", what, tpl.ID, cleanText(err.Error(), maxErrText))
+}
+
+// setBaseDisk gives spec the base disk of tpl when drv starts a sandbox
+// from a base disk. The other drivers get no base disk.
+func setBaseDisk(spec *backend.Spec, drv backend.Driver, tpl *templates.Template) {
+	if usesBaseDisk(drv) {
+		spec.Image.BaseDisk = tpl.BaseDisk
+	}
 }
 
 // templateWorkdir returns the workdir of a mountless sandbox: the WORKDIR
@@ -691,26 +814,103 @@ func resolveMode(req CreateRequest) (Mode, *Error) {
 	return "", errInvalid(hint, "unknown workspace mode %q", cleanText(string(req.Mode), 64))
 }
 
-// resolveBackend finds the driver of a backend and checks that it works.
-func (m *manager) resolveBackend(ctx context.Context, name string, s config.Settings) (string, backend.Driver, backend.Check, *Error) {
+// The names of the built-in backends.
+const (
+	backendGVisor  = "gvisor"
+	backendLibkrun = "libkrun"
+	backendVZ      = "vz"
+)
+
+// autoBackends are the backends that the value auto selects from, in this
+// order. The microVM backends come first, because each microVM has its own
+// guest kernel.
+var autoBackends = []string{backendLibkrun, backendVZ, backendGVisor}
+
+// microVMBackend returns the backend that the value microvm names on the
+// operating system goos (runtime.GOOS): vz on macOS, libkrun on the other
+// systems.
+func microVMBackend(goos string) string {
+	if goos == "darwin" {
+		return backendVZ
+	}
+	return backendLibkrun
+}
+
+// backendName returns the backend of a create: the backend of the request
+// (name), else the backend setting. It replaces the value auto with the
+// backend that autoBackend selects, and the aliases microvm and krun with
+// the name of a driver. Other names stay as they are.
+func (m *manager) backendName(ctx context.Context, name string, s config.Settings) string {
 	if name == "" {
 		name = s.Backend
 	}
 	switch name {
 	case "", "auto":
-		name = "gvisor"
-	case "krun", "libkrun", "microvm":
-		return "", nil, backend.Check{}, errPhase("The libkrun microVM backend", 2)
-	case "vz":
-		return "", nil, backend.Check{}, errPhase("The Virtualization.framework backend", 2)
-	case "openvmm":
+		return m.autoBackend(ctx)
+	case "microvm":
+		return microVMBackend(hostOS)
+	case "krun":
+		return backendLibkrun
+	}
+	return name
+}
+
+// autoBackend returns the backend that the value auto selects: the first
+// backend of autoBackends that the daemon has and whose check passes. It
+// uses the cached checks (checkDriver). When no backend passes, it
+// returns gvisor when the daemon has it, else the first backend of
+// autoBackends that the daemon has, else gvisor. The error of the create
+// then tells why that backend does not work.
+func (m *manager) autoBackend(ctx context.Context) string {
+	for _, name := range autoBackends {
+		if drv := m.drivers[name]; drv != nil && m.checkDriver(ctx, drv).Available {
+			return name
+		}
+	}
+	if m.drivers[backendGVisor] != nil {
+		return backendGVisor
+	}
+	for _, name := range autoBackends {
+		if m.drivers[name] != nil {
+			return name
+		}
+	}
+	return backendGVisor
+}
+
+// defaultBackend returns the backend that a create with no backend gets
+// now: the backend setting, with auto and the aliases replaced
+// (backendName). The backend does not have to work on this host.
+func (m *manager) defaultBackend(ctx context.Context) string {
+	return m.backendName(ctx, "", m.settings())
+}
+
+// DefaultBackend returns the backend that a create with no backend gets
+// now. The value auto of the backend setting selects the first backend of
+// libkrun, vz and gvisor that the daemon has and that works on this host.
+// It uses the cached availability checks of the manager. The value
+// microvm selects the microVM backend of the host: libkrun on Linux, vz
+// on macOS. When no backend works, DefaultBackend returns gvisor (or the
+// microVM backend on a host with no gVisor backend), and a create gives
+// the reason. ctx limits a check that is not in the cache.
+func (m *Manager) DefaultBackend(ctx context.Context) string { return m.impl.defaultBackend(ctx) }
+
+// resolveBackend finds the driver of a backend and checks that it works.
+func (m *manager) resolveBackend(ctx context.Context, name string, s config.Settings) (string, backend.Driver, backend.Check, *Error) {
+	name = m.backendName(ctx, name, s)
+	if name == "openvmm" {
 		return "", nil, backend.Check{}, errPhase("The OpenVMM backend", 3)
 	}
 	drv := m.drivers[name]
-	if drv == nil && name == "gvisor" && len(m.drivers) == 0 {
-		// gVisor works only on Linux. The backends of the other systems
-		// come in a later phase.
+	if drv == nil && len(m.drivers) == 0 && (name == backendGVisor || name == microVMBackend(hostOS)) {
+		// This version has no backend for the system of the host: gVisor
+		// and libkrun work only on Linux.
 		if xerr := NoBackendError(hostOS); xerr != nil {
+			return "", nil, backend.Check{}, xerr
+		}
+	}
+	if drv == nil {
+		if xerr := backendOSError(name, hostOS); xerr != nil {
 			return "", nil, backend.Check{}, xerr
 		}
 	}
@@ -951,6 +1151,30 @@ func (m *manager) checkProtected(real string) *Error {
 		if within(d, real) {
 			return newError(CodeForbidden, "Use a folder that does not hold "+d+".",
 				"the folder %s holds the Sandpit folder %s, which a sandbox must not see", real, d)
+		}
+	}
+	return nil
+}
+
+// guestDockerDir is the Docker folder of a microVM guest. Stage 0 mounts
+// the dockerd data of the read-write disk there, before the shares.
+const guestDockerDir = "/var/lib/docker"
+
+// checkDockerDir refuses a mount or a shadow folder at or over the Docker
+// folder of a microVM guest. The mount would hide the Docker folder, and
+// the guest refuses such a boot configuration (guestproto.ParseBootConfig).
+// The caller checks only a sandbox of a backend that uses a base disk and
+// that has the Docker Engine.
+func checkDockerDir(mounts []backend.Mount, shadows []string) *Error {
+	const hint = "Use another guest path, or turn off the Docker Engine with docker: false in settings.yaml."
+	for _, mt := range mounts {
+		if within(guestDockerDir, mt.Destination) {
+			return errInvalid(hint, "the mount at %s would hide the Docker folder %s of the sandbox", mt.Destination, guestDockerDir)
+		}
+	}
+	for _, p := range shadows {
+		if within(guestDockerDir, p) {
+			return errInvalid(hint, "the shadow folder %s would hide the Docker folder %s of the sandbox", p, guestDockerDir)
 		}
 	}
 	return nil

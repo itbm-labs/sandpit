@@ -304,9 +304,7 @@ func TestPhaseErrors(t *testing.T) {
 		want string
 	}{
 		{CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "krun"}, "The libkrun microVM backend comes in phase 2 of the Sandpit roadmap."},
-		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "libkrun"}, "The libkrun microVM backend comes in phase 2 of the Sandpit roadmap."},
-		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "vz"}, "The Virtualization.framework backend comes in phase 2 of the Sandpit roadmap."},
+		// The microVM backends are no phase errors (TestBackendSelection).
 		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "openvmm"}, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
 		{CreateRequest{Agent: "future", Workspace: ws}, "The future agent comes in phase 3 of the Sandpit roadmap."},
 	}

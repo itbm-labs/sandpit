@@ -115,6 +115,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if err != nil {
 		return fail(err)
 	}
+	if tpl, err = m.templateArtefact(ctx, e, drv, tpl, progress); err != nil {
+		return fail(err)
+	}
 	if m.ensureServices(e, tpl) {
 		sb, ag = m.snapshot(e)
 	}
@@ -122,6 +125,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		sb, ag = m.snapshot(e)
 	}
 	spec := m.buildSpec(ctx, sb, ag, tpl)
+	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
 	}
@@ -270,10 +274,11 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 }
 
 // checkDisk refuses a start when the disk of the sandbox uses more than its
-// limit.
+// limit. A driver that applies the limit itself (deviceDiskLimit) has no
+// check.
 func (m *manager) checkDisk(ctx context.Context, e *entry, drv backend.Driver, sb *Sandbox) *Error {
 	limit := sb.Resources.DiskBytes
-	if limit <= 0 {
+	if limit <= 0 || deviceDiskLimit(drv) {
 		return nil
 	}
 	n := m.measure(ctx, e, drv, sb.ID)

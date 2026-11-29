@@ -1,0 +1,179 @@
+package cli
+
+import (
+	"io/fs"
+	"strings"
+	"testing"
+
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// TestInspectMemory checks the Memory row of inspect: shown when the
+// daemon gives memory_usage_bytes, absent otherwise.
+func TestInspectMemory(t *testing.T) {
+	h := newHarness(t)
+	ws := h.workspace("w")
+	mem := int64(300 << 20)
+	h.srv.AddSandbox(api.Sandbox{Name: "mem", Agent: "claude", Workspace: &ws, Mode: api.Direct, State: api.SandboxStateRunning, MemoryUsageBytes: &mem})
+	h.srv.AddSandbox(api.Sandbox{Name: "nomem", Agent: "claude", Workspace: &ws, Mode: api.Direct, State: api.SandboxStateStopped})
+	h.mustRun(0, "inspect", "mem")
+	if !strings.Contains(h.out(), "Memory:") || !strings.Contains(h.out(), "300.0 MiB in use") {
+		t.Errorf("inspect has no memory row:\n%s", h.out())
+	}
+	h.mustRun(0, "inspect", "nomem")
+	if strings.Contains(h.out(), "Memory:") {
+		t.Errorf("inspect has a memory row with no value:\n%s", h.out())
+	}
+}
+
+// TestDoctorLibkrun checks the doctor lines of the libkrun backend and of
+// /dev/kvm.
+func TestDoctorLibkrun(t *testing.T) {
+	h := newHarness(t)
+	host := newFakeHost(t)
+	h.probes = host.probes(t)
+	microvm, gvisor := api.BackendInfoKindMicrovm, api.BackendInfoKindGvisor
+	reason := "/dev/kvm does not exist, so this host cannot run microVMs"
+
+	// Not the default backend: an info line with a hint, and no failure.
+	h.srv.Lock()
+	h.srv.Info.DefaultBackend = "gvisor"
+	h.srv.Info.Backends = []api.BackendInfo{
+		{Name: "gvisor", Kind: &gvisor, Available: true},
+		{Name: "libkrun", Kind: &microvm, Reason: &reason},
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "doctor")
+	for _, want := range []string{
+		"info  backend libkrun  not available: " + reason,
+		"Hint: The backend auto selects this microVM backend when it works.",
+		"info  /dev/kvm         present and usable. The libkrun backend uses it.",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+	if strings.Contains(h.out(), "phase 2") {
+		t.Errorf("doctor output names phase 2:\n%s", h.out())
+	}
+
+	// The default backend fails.
+	h.srv.Lock()
+	h.srv.Info.DefaultBackend = "libkrun"
+	h.srv.Unlock()
+	if code := h.run("doctor"); code != 1 {
+		t.Errorf("doctor with a default backend that does not work: exit %d", code)
+	}
+	for _, want := range []string{
+		"fail  backend libkrun  not available: " + reason,
+		"Hint: Correct the problems, or set backend: auto in settings.yaml to use another backend.",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+
+	// An available backend shows its files and the reasons of its
+	// limited features.
+	h.srv.Lock()
+	h.srv.Info.Backends = []api.BackendInfo{{Name: "libkrun", Kind: &microvm, Available: true, Limited: &[]string{"helper-jail"},
+		Details: &map[string]string{
+			"libkrun":   "/usr/lib/sandpit/libkrun.so.1",
+			"libkrunfw": "/usr/lib/sandpit/libkrunfw.so.5",
+			"landlock":  "not available: only seccomp restricts the helper of a sandbox",
+		}}}
+	h.srv.Unlock()
+	h.mustRun(0, "doctor")
+	for _, want := range []string{
+		"warn  backend libkrun  available; these features work only partly: helper-jail",
+		"Hint: Landlock: not available: only seccomp restricts the helper of a sandbox.",
+		"ok    libkrun          /usr/lib/sandpit/libkrun.so.1; guest kernel /usr/lib/sandpit/libkrunfw.so.5",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+
+	// /dev/kvm is missing, or this user cannot open it.
+	host.mu.Lock()
+	delete(host.stats, "/dev/kvm")
+	host.mu.Unlock()
+	h.probes = host.probes(t)
+	h.mustRun(0, "doctor")
+	for _, want := range []string{
+		"info  /dev/kvm         not present. The gVisor backend does not need it; the libkrun backend needs it.",
+		"Hint: To use the libkrun backend, turn on hardware virtualisation",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+	host.mu.Lock()
+	host.stats["/dev/kvm"] = true
+	host.mu.Unlock()
+	p := host.probes(t)
+	p.openRW = func(string) error { return fs.ErrPermission }
+	h.probes = p
+	h.mustRun(0, "doctor")
+	for _, want := range []string{
+		"info  /dev/kvm         present, but this user cannot open it. The libkrun backend needs it.",
+		"Hint: Add the user to the kvm group: sudo usermod -aG kvm user",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+}
+
+// TestIsMicroVM checks the kind of a backend of an earlier daemon, which
+// gives no kind.
+func TestIsMicroVM(t *testing.T) {
+	gvisor := api.BackendInfoKindGvisor
+	for _, tc := range []struct {
+		b    api.BackendInfo
+		want bool
+	}{
+		{api.BackendInfo{Name: "libkrun"}, true},
+		{api.BackendInfo{Name: "vz"}, true},
+		{api.BackendInfo{Name: "gvisor"}, false},
+		{api.BackendInfo{Name: "libkrun", Kind: &gvisor}, false},
+	} {
+		if got := isMicroVM(tc.b); got != tc.want {
+			t.Errorf("isMicroVM(%+v) = %v", tc.b, got)
+		}
+	}
+}
+
+// TestDoctorDefaultBackendMissing checks the doctor line of a default
+// backend that the daemon does not have, for example the setting vz on
+// Linux.
+func TestDoctorDefaultBackendMissing(t *testing.T) {
+	h := newHarness(t)
+	h.probes = newFakeHost(t).probes(t)
+	gvisor := api.BackendInfoKindGvisor
+	h.srv.Lock()
+	h.srv.Info.DefaultBackend = "vz"
+	h.srv.Info.Backends = []api.BackendInfo{{Name: "gvisor", Kind: &gvisor, Available: true}}
+	h.srv.Unlock()
+	if code := h.run("doctor"); code != 1 {
+		t.Errorf("doctor with a default backend that the daemon does not have: exit %d", code)
+	}
+	for _, want := range []string{
+		"fail  default backend",
+		"the daemon has no backend vz on this host",
+		"Hint: Set backend: auto in settings.yaml",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("doctor output has no %q:\n%s", want, h.out())
+		}
+	}
+
+	// A default backend of the daemon gets no extra line.
+	h.srv.Lock()
+	h.srv.Info.DefaultBackend = "gvisor"
+	h.srv.Unlock()
+	h.mustRun(0, "doctor")
+	if strings.Contains(h.out(), "default backend") {
+		t.Errorf("doctor output has a default backend line:\n%s", h.out())
+	}
+}

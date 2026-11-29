@@ -150,7 +150,12 @@ func TestRun(t *testing.T) {
 		t.Fatalf("info %d %v", resp.StatusCode, err)
 	}
 	resp.Body.Close()
-	if info.SecretStore == "" || info.SecretStore == secrets.BackendKeychain || info.DefaultBackend != "gvisor" || info.Pid != os.Getpid() || len(info.Backends) != 1 {
+	// The daemon lists each backend of this OS (makeDrivers).
+	drivers, err := makeDrivers(p, config.Defaults, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.SecretStore == "" || info.SecretStore == secrets.BackendKeychain || info.DefaultBackend != "gvisor" || info.Pid != os.Getpid() || len(info.Backends) != len(drivers) {
 		t.Errorf("info %+v", info)
 	}
 
@@ -371,8 +376,8 @@ func TestHelpers(t *testing.T) {
 	if got := redactURL("https://user:pw@hooks.example.com/check?token=abc"); got != "https://hooks.example.com/check" {
 		t.Errorf("redactURL = %q", got)
 	}
-	if defaultBackend(config.Settings{Backend: "auto"}, map[string]backend.Driver{}) != "gvisor" {
-		t.Error("default backend")
+	if _, ok := unpacker(map[string]backend.Driver{}).(noUnpacker); !ok {
+		t.Error("the unpacker of a host with no backend")
 	}
 
 	// Upstream proxy: the settings win over the environment.

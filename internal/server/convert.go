@@ -197,7 +197,7 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		l := maps.Clone(t.Config.Labels)
 		labels = &l
 	}
-	return api.Template{
+	out := api.Template{
 		Id:        t.ID,
 		Ref:       t.Ref,
 		Digest:    t.Digest,
@@ -208,6 +208,29 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		Labels:    labels,
 		InUse:     ti.InUse,
 	}
+	// Only a template with a base disk has base_disk_bytes.
+	if t.BaseDisk != "" {
+		n := t.BaseDiskBytes
+		out.BaseDiskBytes = &n
+	}
+	return out
+}
+
+// backendKinds are the isolation types of the built-in backends.
+var backendKinds = map[string]api.BackendInfoKind{
+	"gvisor":  api.BackendInfoKindGvisor,
+	"libkrun": api.BackendInfoKindMicrovm,
+	"vz":      api.BackendInfoKindMicrovm,
+}
+
+// apiBackendKind returns the isolation type of the backend name for
+// BackendInfo.kind, or nil for a backend of unknown type.
+func apiBackendKind(name string) *api.BackendInfoKind {
+	k, ok := backendKinds[name]
+	if !ok {
+		return nil
+	}
+	return &k
 }
 
 func apiRule(r policy.Rule) api.PolicyRule {

@@ -311,7 +311,7 @@ func (s *server) backendChecks(ctx context.Context) []api.BackendInfo {
 		go func() {
 			defer wg.Done()
 			c := s.opts.Drivers[n].Check(ctx)
-			bi := api.BackendInfo{Name: n, Available: c.Available, Reason: ptrIf(c.Reason), Limited: slicePtr(c.Limited)}
+			bi := api.BackendInfo{Name: n, Kind: apiBackendKind(n), Available: c.Available, Reason: ptrIf(c.Reason), Limited: slicePtr(c.Limited)}
 			if len(c.Details) > 0 {
 				d := make(map[string]string, len(c.Details))
 				for k, v := range c.Details {
@@ -360,6 +360,16 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	// The probe runs while the backends are checked.
 	sshInfo := make(chan sshagent.Info, 1)
 	go func() { sshInfo <- s.sshAgentInfo(r.Context()) }()
+	// The default backend can need a backend check that is not in the
+	// cache of the manager. It also runs while the backends are checked.
+	defBackend := make(chan string, 1)
+	go func() {
+		if s.opts.DefaultBackend == nil {
+			defBackend <- ""
+			return
+		}
+		defBackend <- s.opts.DefaultBackend()
+	}()
 	info := api.SystemInfo{
 		Version:        version.Version,
 		Commit:         ptrIf(version.Commit),
@@ -387,9 +397,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 			"sandboxes":  p.SandboxesDir(),
 		},
 	}
-	if s.opts.DefaultBackend != nil {
-		info.DefaultBackend = s.opts.DefaultBackend()
-	}
+	info.DefaultBackend = <-defBackend
 	if s.mgr != nil {
 		info.SandboxesTotal, info.SandboxesRunning = s.mgr.Counts()
 	}

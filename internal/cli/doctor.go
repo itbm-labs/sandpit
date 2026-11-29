@@ -115,6 +115,14 @@ git-remote-sandpit, the daemon, the backends, the resource limits, the
 secret store and the SSH agent of the host. Each check shows ok, warn,
 fail or info, and a hint. Doctor returns exit code 1 when a check fails.
 
+The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
+and the guest tools of the Sandpit release. The daemon checks them, and
+the "backend libkrun" line shows the result. A backend that is not the
+default backend and does not work gives an info line, not a failure.
+The backend auto selects libkrun when it works, else gVisor. Doctor
+fails when the daemon does not have the default backend, for example
+the backend setting vz on Linux.
+
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
@@ -368,19 +376,79 @@ func (a *app) checkAppArmor(root bool) (check, bool) {
 	return c, true
 }
 
+// checkKVM checks the KVM device that the libkrun backend needs. The
+// gVisor backend does not need it, so the check is only information. The
+// backend rows of the daemon tell if the libkrun backend works.
 func (a *app) checkKVM() check {
 	c := check{Name: "/dev/kvm", Status: checkInfo}
 	if _, err := a.probes.stat("/dev/kvm"); err != nil {
-		c.Message = "not present. The gVisor backend does not need it; the microVM backend of phase 2 does."
+		c.Message = "not present. The gVisor backend does not need it; the libkrun backend needs it."
+		c.Hint = "To use the libkrun backend, turn on hardware virtualisation (in a VM: nested virtualisation), and load the kvm module (kvm_intel or kvm_amd)."
 		return c
 	}
 	if err := a.probes.openRW("/dev/kvm"); err != nil {
-		c.Message = "present, but this user cannot open it. The microVM backend of phase 2 needs it."
+		c.Message = "present, but this user cannot open it. The libkrun backend needs it."
 		c.Hint = "Add the user to the kvm group: sudo usermod -aG kvm " + a.probes.username()
 		return c
 	}
-	c.Message = "present and usable. The microVM backend of phase 2 uses it."
+	c.Message = "present and usable. The libkrun backend uses it."
 	return c
+}
+
+// isMicroVM tells if b is a microVM backend. A daemon of an earlier
+// version gives no kind; then the name decides.
+func isMicroVM(b api.BackendInfo) bool {
+	if b.Kind != nil {
+		return *b.Kind == api.BackendInfoKindMicrovm
+	}
+	return b.Name == "libkrun" || b.Name == "vz"
+}
+
+// limitedHint returns the explanations of the limited features of a
+// backend that the daemon gives in the details, or "".
+func limitedHint(b api.BackendInfo) string {
+	if b.Details == nil {
+		return ""
+	}
+	details := *b.Details
+	var out []string
+	for _, f := range []struct{ feature, key, prefix string }{
+		{"file-ownership", "file_ownership", "File ownership: "},
+		{"helper-jail", "landlock", "Landlock: "},
+	} {
+		if v := details[f.key]; v != "" && slices.Contains(strs(b.Limited), f.feature) {
+			out = append(out, f.prefix+clean(v)+".")
+		}
+	}
+	return strings.Join(out, " ")
+}
+
+// checkDefaultBackend returns a failed check when the default backend is
+// not a backend of the daemon, for example the setting vz on Linux. Each
+// create with no backend then fails. It returns false when the daemon has
+// the default backend: its backend line tells if it works.
+func checkDefaultBackend(info *api.SystemInfo) (check, bool) {
+	def := info.DefaultBackend
+	if def == "" || slices.ContainsFunc(info.Backends, func(b api.BackendInfo) bool { return b.Name == def }) {
+		return check{}, false
+	}
+	return check{Name: "default backend", Status: checkFail, Message: "the daemon has no backend " + clean(def) + " on this host",
+		Hint: "Set backend: auto in settings.yaml, or give a backend of the daemon to run and create with --backend."}, true
+}
+
+// checkMicroVMFiles returns the check of the files of an available libkrun
+// backend: the libkrun library and the guest kernel (libkrunfw) that the
+// daemon found. It returns false when the daemon does not tell.
+func checkMicroVMFiles(b api.BackendInfo) (check, bool) {
+	if b.Details == nil || b.Name != "libkrun" {
+		return check{}, false
+	}
+	details := *b.Details
+	lib, fw := details["libkrun"], details["libkrunfw"]
+	if lib == "" || fw == "" {
+		return check{}, false
+	}
+	return check{Name: "libkrun", Status: checkOK, Message: clean(lib) + "; guest kernel " + clean(fw)}, true
 }
 
 // checkGit checks that git is on the host. Only clone mode needs it, so a
@@ -496,18 +564,31 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			bc.Status, bc.Message = checkOK, "available"
 			if l := strs(b.Limited); len(l) > 0 {
 				bc.Status, bc.Message = checkWarn, "available; these features work only partly: "+strings.Join(l, ", ")
+				bc.Hint = limitedHint(b)
 			}
 		case b.Name == info.DefaultBackend:
 			bc.Status, bc.Message = checkFail, "not available: "+str(b.Reason)
+			if isMicroVM(b) {
+				bc.Hint = "Correct the problems, or set backend: auto in settings.yaml to use another backend."
+			}
 		default:
 			bc.Status, bc.Message = checkInfo, "not available: "+str(b.Reason)
+			if isMicroVM(b) {
+				bc.Hint = "The backend auto selects this microVM backend when it works."
+			}
 		}
 		out = append(out, bc)
 		if b.Available {
+			if fc, ok := checkMicroVMFiles(b); ok {
+				out = append(out, fc)
+			}
 			if lc, ok := checkLimits(b); ok {
 				out = append(out, lc)
 			}
 		}
+	}
+	if c, ok := checkDefaultBackend(info); ok {
+		out = append(out, c)
 	}
 	sc := check{Name: "secret store"}
 	switch info.SecretStore {

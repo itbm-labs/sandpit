@@ -48,7 +48,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
-	fs.StringVar(&f.backend, "backend", "", "backend (default from the settings)")
+	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz or microvm (default from the settings)")
 	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
@@ -528,6 +528,12 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The backend of a new sandbox comes from --backend, else from the backend
+setting. microvm is the microVM backend of the host: libkrun on Linux and
+vz on macOS. auto selects the microVM backend when it works on the host,
+else gvisor. A sandbox keeps its backend. Run sandpit doctor to see which
+backends work.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
@@ -773,6 +779,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	t.row("Resources:", strings.Join(res, ", "))
 	if sb.DiskUsageBytes != nil {
 		t.row("Disk usage:", humanSize(*sb.DiskUsageBytes))
+	}
+	if sb.MemoryUsageBytes != nil {
+		t.row("Memory:", humanSize(*sb.MemoryUsageBytes)+" in use")
 	}
 	for _, m := range sb.Mounts {
 		mode := "rw"

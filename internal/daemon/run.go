@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -57,6 +58,10 @@ const (
 	defaultApprovalTimeout = 30 * time.Second
 	// maxUpstreamCAFile is the largest upstream CA file.
 	maxUpstreamCAFile = 4 << 20
+	// defaultBackendTimeout limits a backend check that the default
+	// backend of the system information needs and that the manager does
+	// not have in its cache.
+	defaultBackendTimeout = 5 * time.Second
 )
 
 // Hooks for tests. They are the real functions in the daemon.
@@ -240,7 +245,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, err
 	}
-	tmpl, err := templates.Open(p.TemplatesDir(), unpacker(d.drivers, d.live.Get))
+	tmpl, err := templates.Open(p.TemplatesDir(), unpacker(d.drivers))
 	if err != nil {
 		return nil, fmt.Errorf("open the template store: %w", err)
 	}
@@ -320,7 +325,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Settings:       d.live,
 		Paths:          p,
 		Drivers:        d.drivers,
-		DefaultBackend: func() string { return defaultBackend(d.live.Get(), d.drivers) },
+		DefaultBackend: defaultBackend(d.manager),
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,
@@ -524,17 +529,17 @@ func checkEnvProxy(env func(*url.URL) (*url.URL, error)) error {
 	return nil
 }
 
-// defaultBackend returns the backend of a new sandbox.
-func defaultBackend(s config.Settings, drivers map[string]backend.Driver) string {
-	if s.Backend != "" && s.Backend != "auto" {
-		return s.Backend
+// defaultBackend returns the function that gives the backend of a new
+// sandbox for the system information (sandbox.Manager.DefaultBackend). The
+// value auto selects a backend by the cached checks of the manager. The
+// function keeps mgr, because close sets daemon.manager to nil while a
+// request can still run.
+func defaultBackend(mgr *sandbox.Manager) func() string {
+	return func() string {
+		ctx, cancel := context.WithTimeout(context.Background(), defaultBackendTimeout)
+		defer cancel()
+		return mgr.DefaultBackend(ctx)
 	}
-	for _, name := range []string{"gvisor"} {
-		if drivers[name] != nil {
-			return name
-		}
-	}
-	return "gvisor"
 }
 
 // noUnpacker is the template unpacker on a host with no backend.
@@ -544,13 +549,21 @@ func (noUnpacker) UnpackLayers(context.Context, []string, string) error {
 	return errNoBackend
 }
 
-// unpacker returns the unpacker of the default driver.
-func unpacker(drivers map[string]backend.Driver, settings func() config.Settings) templates.Unpacker {
-	if d := drivers[defaultBackend(settings(), drivers)]; d != nil {
+// unpacker returns the template unpacker: the gVisor driver, else the
+// first driver by name that starts a sandbox from an unpacked root file
+// system. A driver that starts a sandbox from a base disk
+// (backend.DiskImager) never unpacks layers on the host: its UnpackLayers
+// always fails, and the store makes its base disk with a builder VM.
+func unpacker(drivers map[string]backend.Driver) templates.Unpacker {
+	if d := drivers["gvisor"]; d != nil {
 		return d
 	}
-	for _, d := range drivers {
-		return d
+	names := slices.Sorted(maps.Keys(drivers))
+	for _, n := range names {
+		d := drivers[n]
+		if di, ok := d.(backend.DiskImager); d != nil && (!ok || !di.UsesBaseDisk()) {
+			return d
+		}
 	}
 	return noUnpacker{}
 }

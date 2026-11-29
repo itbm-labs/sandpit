@@ -12,8 +12,18 @@
 // # Backends
 //
 // A create uses the backend of the request, else the backend setting. The
-// value auto selects gvisor. The values libkrun, microvm and vz give a
-// "comes in phase 2" error, because the daemon has no microVM driver yet.
+// value auto selects the first backend of libkrun, vz and gvisor that the
+// daemon has and whose cached check passes. The value microvm is libkrun
+// on Linux and vz on macOS. The sandbox keeps its backend.
+//
+// A driver that implements backend.DiskImager starts a sandbox from the
+// base disk of the template: a pull for it makes only the base disk
+// (templates.PullOptions), and a start makes the base disk when the store
+// has none (templates.Store.EnsureDisk). A start on another driver
+// unpacks the root file system when the store has none
+// (templates.Store.EnsureRootfs). The manager does not stop a sandbox of
+// a backend.DeviceDiskLimit driver at its disk limit: the guest gets
+// ENOSPC, and the sandbox runs on.
 //
 // # Official agent templates
 //

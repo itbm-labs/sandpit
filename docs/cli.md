@@ -69,7 +69,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz or microvm (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
@@ -165,6 +165,12 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The backend of a new sandbox comes from --backend, else from the backend
+setting. microvm is the microVM backend of the host: libkrun on Linux and
+vz on macOS. auto selects the microVM backend when it works on the host,
+else gvisor. A sandbox keeps its backend. Run sandpit doctor to see which
+backends work.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.
 
@@ -172,7 +178,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz or microvm (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -1254,6 +1260,14 @@ Ubuntu AppArmor restriction, /dev/kvm, Git and the Git remote helper
 git-remote-sandpit, the daemon, the backends, the resource limits, the
 secret store and the SSH agent of the host. Each check shows ok, warn,
 fail or info, and a hint. Doctor returns exit code 1 when a check fails.
+
+The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
+and the guest tools of the Sandpit release. The daemon checks them, and
+the "backend libkrun" line shows the result. A backend that is not the
+default backend and does not work gives an info line, not a failure.
+The backend auto selects libkrun when it works, else gVisor. Doctor
+fails when the daemon does not have the default backend, for example
+the backend setting vz on Linux.
 
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and

@@ -139,7 +139,7 @@ func TestPhaseGating(t *testing.T) {
 		{[]string{"diff", "some-sandbox"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
 		{[]string{"tui"}, "comes in phase 4 of the Sandpit roadmap."},
 		// The daemon refuses the backend: the error comes from the API.
-		{[]string{"create", "shell", ws, "--template", Template(), "--backend", "microvm", "--name", UniqueName("mv")}, "comes in phase 2 of the Sandpit roadmap."},
+		{[]string{"create", "shell", ws, "--template", Template(), "--backend", "openvmm", "--name", UniqueName("mv")}, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
 	} {
 		r := d.Run(t, tc.args...)
 		if r.Code != 125 || !strings.Contains(r.Stderr, tc.want) {
@@ -152,13 +152,13 @@ func TestPhaseGating(t *testing.T) {
 	}
 
 	// The API gives the code not_implemented.
-	be := "microvm"
+	be := "openvmm"
 	_, err := d.Client().CreateSandbox(Context(t), api.SandboxCreate{Agent: "shell", Workspace: &ws, Backend: &be})
 	if !client.IsNotImplemented(err) {
-		t.Fatalf("CreateSandbox with the microvm backend: want not_implemented, got %v", err)
+		t.Fatalf("CreateSandbox with the openvmm backend: want not_implemented, got %v", err)
 	}
 	var ae *client.Error
-	if !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, "comes in phase 2 of the Sandpit roadmap.") {
+	if !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, "comes in phase 3 of the Sandpit roadmap.") {
 		t.Errorf("CreateSandbox error: %#v", err)
 	}
 }
