@@ -19,6 +19,11 @@
 // --ip6tables=false and --mtu, and it asks the guest agent for a source NAT
 // rule and the legacy iptables programs (Config.DockerSNAT and
 // Config.DockerLegacyIPTables).
+//
+// The disk of a sandbox is the upper layer of an overlay over the template
+// root file system. For a template save, the driver writes the upper layer
+// of a stopped sandbox as one image layer (backend.ChangeExporter). With no
+// root, "sandpit-vmm export" reads it in the outer user namespace.
 package gvisor
 
 import (

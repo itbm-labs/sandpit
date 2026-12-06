@@ -11,5 +11,6 @@ func runKrun([]string) int      { return fail(errLinux) }
 func runUnpack([]string) int    { return fail(errLinux) }
 func runRemove([]string) int    { return fail(errLinux) }
 func runDiskUsage([]string) int { return fail(errLinux) }
+func runExport([]string) int    { return fail(errLinux) }
 func runProbe([]string) int     { return fail(errLinux) }
 func runConnect([]string) int   { return fail(errLinux) }

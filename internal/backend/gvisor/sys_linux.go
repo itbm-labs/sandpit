@@ -15,10 +15,13 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm/sandpit/internal/backend/helperproc"
+	"github.com/itbm/sandpit/internal/overlay"
 	"github.com/itbm/sandpit/internal/templates/unpack"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/internal/vmm/diskusage"
@@ -35,6 +38,7 @@ type launchOptions struct {
 	newNet bool
 	// plan.Rootless adds a new user namespace with the outer maps.
 	plan           userns.Plan
+	stdin          io.Reader
 	stdout, stderr io.Writer
 	setsid         bool
 	// extraFiles are given to the child from file descriptor 4 on.
@@ -43,6 +47,10 @@ type launchOptions struct {
 	// (after the user namespace maps). An error stops the child.
 	beforeRelease func(pid int) error
 }
+
+// writeMappings writes the outer user namespace maps of a child. Tests
+// change it.
+var writeMappings = func(plan userns.Plan, pid int) error { return plan.WriteMappings(pid) }
 
 // launch starts sandpit-vmm with the namespace protocol of package vmmconf:
 // it starts the child in new namespaces, writes the user namespace maps
@@ -55,6 +63,7 @@ func launch(vmmPath string, o launchOptions) (*exec.Cmd, error) {
 	cmd := exec.Command(vmmPath, o.args...)
 	cmd.Env = append(append([]string(nil), childEnv...), vmmconf.EnvSync+"=1")
 	cmd.Dir = "/"
+	cmd.Stdin = o.stdin
 	cmd.Stdout = o.stdout
 	cmd.Stderr = o.stderr
 	cmd.ExtraFiles = append([]*os.File{r}, o.extraFiles...)
@@ -76,7 +85,7 @@ func launch(vmmPath string, o launchOptions) (*exec.Cmd, error) {
 	}
 	r.Close()
 	if o.plan.Rootless {
-		if err := o.plan.WriteMappings(cmd.Process.Pid); err != nil {
+		if err := writeMappings(o.plan, cmd.Process.Pid); err != nil {
 			w.Close()
 			_ = cmd.Process.Kill()
 			_ = cmd.Wait()
@@ -139,6 +148,235 @@ func runVMMOpts(ctx context.Context, vmmPath string, o launchOptions) ([]byte, e
 		return nil, fmt.Errorf("sandpit-vmm %s: %w", args[0], err)
 	}
 	return stdout.Bytes(), nil
+}
+
+// streamIO are the streams of a sandpit-vmm command that runVMMStream
+// runs.
+type streamIO struct {
+	// stdin is the standard input. Nil means no input.
+	stdin io.Reader
+	// stdout gets the standard output as it comes.
+	stdout io.Writer
+	// files are given to the command from file descriptor 4 on.
+	files []*os.File
+}
+
+// maxStreamStderr is the largest part of the standard error output of a
+// streaming command that the driver keeps.
+const maxStreamStderr = 64 << 10
+
+// runVMMStream runs a sandpit-vmm command that streams data, for example
+// export. It runs the command as the user of plan: in a new user namespace
+// with the outer maps when plan is rootless, otherwise as this process,
+// with no new network namespace. It copies the standard output to s.stdout
+// as it comes, and returns when the command has ended and all output is
+// copied. It kills the command when ctx ends. When the command fails, the
+// error is a *vmmError with the exit code and the standard error output.
+func runVMMStream(ctx context.Context, vmmPath string, plan userns.Plan, s streamIO, args ...string) error {
+	if len(args) == 0 {
+		return errors.New("no sandpit-vmm command to run")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd, err := launch(vmmPath, launchOptions{
+		args:       args,
+		plan:       plan,
+		stdin:      s.stdin,
+		stdout:     s.stdout,
+		stderr:     &limitedBuffer{buf: &stderr, max: maxStreamStderr},
+		extraFiles: s.files,
+	})
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		<-done
+		return ctx.Err()
+	}
+	if err == nil {
+		return nil
+	}
+	ve := &vmmError{cmd: args[0], code: -1, msg: cleanText(stderr.String(), maxStreamStderr), err: err}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		ve.code = exit.ExitCode()
+	}
+	return ve
+}
+
+// vmmError is the error of a sandpit-vmm command that failed.
+type vmmError struct {
+	cmd string
+	// code is the exit code, or -1 when the command did not exit.
+	code int
+	// msg is the standard error output, cleaned.
+	msg string
+	err error
+}
+
+func (e *vmmError) Error() string {
+	if e.msg != "" {
+		return fmt.Sprintf("sandpit-vmm %s: %v: %s", e.cmd, e.err, e.msg)
+	}
+	return fmt.Sprintf("sandpit-vmm %s: %v", e.cmd, e.err)
+}
+
+func (e *vmmError) Unwrap() error { return e.err }
+
+// The exit codes of "sandpit-vmm export" for the errors that the driver
+// must tell apart. Package vmm has the same values.
+const (
+	exitExportRedirect = 3
+	exitExportLimit    = 4
+)
+
+// maxExportStats is the largest JSON text of the counts of "sandpit-vmm
+// export" that the driver reads.
+const maxExportStats = 4 << 20
+
+// exportWithVMM writes the layer of the upper layer folder upper to w with
+// "sandpit-vmm export", as the user of plan. It turns the exit codes of
+// the command back into overlay.ErrRedirect and overlay.ErrLimit. The
+// owners map with plan.HostToGuest, so o.MapOwner is not used.
+func (d *driver) exportWithVMM(ctx context.Context, plan userns.Plan, upper string, o overlay.LayerOptions, w io.Writer) (overlay.LayerStats, error) {
+	vmmPath, err := findBinary("sandpit-vmm", d.opts.VMMPath)
+	if err != nil {
+		return overlay.LayerStats{}, err
+	}
+	pj, err := json.Marshal(plan)
+	if err != nil {
+		return overlay.LayerStats{}, err
+	}
+	// The pipe of the counts is file descriptor 4 of the command.
+	args := []string{"export", "--src=" + upper, "--plan=" + string(pj), "--stats-fd=4"}
+	if o.UserXattr {
+		args = append(args, "--userxattr")
+	}
+	if o.MaxBytes > 0 {
+		args = append(args, "--max-bytes="+strconv.FormatInt(o.MaxBytes, 10))
+	}
+	if o.MaxEntries > 0 {
+		args = append(args, "--max-entries="+strconv.FormatInt(o.MaxEntries, 10))
+	}
+	for _, p := range o.Exclude {
+		args = append(args, "--exclude="+p)
+	}
+	r, pw, err := os.Pipe()
+	if err != nil {
+		return overlay.LayerStats{}, err
+	}
+	type result struct {
+		data []byte
+		err  error
+	}
+	got := make(chan result, 1)
+	go func() {
+		data, err := io.ReadAll(io.LimitReader(r, maxExportStats+1))
+		// Read the rest, so that the command never waits on a full pipe.
+		_, _ = io.Copy(io.Discard, r)
+		r.Close()
+		got <- result{data, err}
+	}()
+	out := &countWriter{w: w}
+	err = runVMMStream(ctx, vmmPath, plan, streamIO{stdout: out, files: []*os.File{pw}}, args...)
+	pw.Close()
+	res := <-got
+	if out.err != nil {
+		// The reader of the layer stopped first, so the command got a
+		// broken pipe. The error of w tells why.
+		return overlay.LayerStats{Bytes: out.n}, out.err
+	}
+	if err != nil {
+		return overlay.LayerStats{Bytes: out.n}, exportError(err)
+	}
+	if res.err != nil {
+		return overlay.LayerStats{}, fmt.Errorf("read the counts of sandpit-vmm export: %w", res.err)
+	}
+	var st overlay.LayerStats
+	if len(res.data) > maxExportStats || json.Unmarshal(res.data, &st) != nil || st.Entries < 0 || len(st.Skipped) > overlay.MaxSkipped {
+		return overlay.LayerStats{}, errors.New("sandpit-vmm export gave bad counts")
+	}
+	// The driver counts the bytes that it got.
+	st.Bytes = out.n
+	return st, nil
+}
+
+// exportError turns the error of "sandpit-vmm export" with an exit code of
+// overlay.ErrRedirect or overlay.ErrLimit into an error that matches it.
+func exportError(err error) error {
+	var ve *vmmError
+	if !errors.As(err, &ve) {
+		return err
+	}
+	var kind error
+	switch ve.code {
+	case exitExportRedirect:
+		kind = overlay.ErrRedirect
+	case exitExportLimit:
+		kind = overlay.ErrLimit
+	default:
+		return err
+	}
+	msg := strings.TrimSpace(strings.TrimPrefix(ve.msg, "sandpit-vmm:"))
+	if msg == "" {
+		msg = kind.Error()
+	}
+	return &kindError{msg: msg, kind: kind}
+}
+
+// kindError is an error with its own text that matches the error kind.
+type kindError struct {
+	msg  string
+	kind error
+}
+
+func (e *kindError) Error() string { return e.msg }
+func (e *kindError) Unwrap() error { return e.kind }
+
+// countWriter counts the bytes that it writes to w, and keeps the first
+// error of w.
+type countWriter struct {
+	w   io.Writer
+	n   int64
+	err error
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	c.n += int64(n)
+	if err != nil && c.err == nil {
+		c.err = err
+	}
+	return n, err
+}
+
+// cleanText makes text from sandpit-vmm, which can hold paths from the
+// guest, safe to show: it replaces control characters, bidi controls, line
+// and paragraph separators and bad UTF-8 with spaces. It cuts the text to
+// at most max bytes and then adds "..." to show the cut.
+func cleanText(s string, max int) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, size := utf8.DecodeRuneInString(s)
+		s = s[size:]
+		if r == utf8.RuneError && size <= 1 || unicode.IsControl(r) || r == '\u2028' || r == '\u2029' ||
+			unicode.Is(unicode.Bidi_Control, r) {
+			r = ' '
+		}
+		if b.Len()+utf8.RuneLen(r) > max {
+			b.WriteString("...")
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // dialAgent connects to the guest agent socket at p. With root, it

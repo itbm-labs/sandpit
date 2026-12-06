@@ -14,6 +14,8 @@
 //   - Prune removes the entries that apply copied to the host, or that the
 //     user discarded, before the overlay is mounted again.
 //   - MountOptions gives the mount options of the review overlay.
+//   - WriteLayer writes the upper layer as an uncompressed OCI image layer
+//     (a tar stream) for a template save.
 //
 // The functions that touch files work only on Linux. On other systems they
 // return an error.
@@ -44,7 +46,10 @@
 // untrusted.
 package overlay
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // EntryType is the type of an entry of the upper layer. The values are the
 // same as the entry types of guestproto.ReviewEntry.
@@ -142,3 +147,51 @@ type ReviewOptions struct {
 	// off.
 	HashBudget int64
 }
+
+// LayerOptions are the options of WriteLayer.
+type LayerOptions struct {
+	// Exclude holds paths that WriteLayer leaves out, with all entries
+	// under them, as for WalkOptions.Exclude. The upper layer of a root
+	// file system is the root folder of the guest, so a guest path such
+	// as "/home/agent/.cache" works.
+	Exclude []string
+	// MapOwner maps the owner of an entry to the owner in the layer. When
+	// it returns false, WriteLayer stops with an error. Nil keeps the
+	// owners of the upper layer.
+	MapOwner func(uid, gid int) (int, int, bool)
+	// UserXattr selects the "user.overlay." attributes, as for Walk.
+	UserXattr bool
+	// MaxBytes is the largest size of the tar stream in bytes. Zero or
+	// less means no limit.
+	MaxBytes int64
+	// MaxEntries is the largest number of tar entries. WriteLayer also
+	// reads at most this number of entries of the upper layer. Zero or
+	// less means no limit.
+	MaxEntries int64
+}
+
+// LayerStats is the result of WriteLayer.
+type LayerStats struct {
+	// Entries is the number of tar entries that WriteLayer wrote.
+	Entries int64 `json:"entries"`
+	// Bytes is the size of the tar stream in bytes.
+	Bytes int64 `json:"bytes"`
+	// Skipped holds the paths of the entries that an image layer cannot
+	// hold, relative to the upper layer: sockets, devices, and names that
+	// start with ".wh.". It holds at most MaxSkipped paths. The paths
+	// come from the sandbox and are untrusted.
+	Skipped []string `json:"skipped,omitempty"`
+}
+
+// MaxSkipped is the largest number of paths in LayerStats.Skipped.
+const MaxSkipped = 100
+
+var (
+	// ErrRedirect tells that the upper layer has a redirect or a metacopy
+	// attribute. A layer cannot hold such an entry, because its data or
+	// its name is in the lower layer.
+	ErrRedirect = errors.New("this kernel renamed a template folder; Sandpit cannot save it")
+	// ErrLimit tells that the layer is larger than LayerOptions.MaxBytes
+	// or LayerOptions.MaxEntries.
+	ErrLimit = errors.New("the changes are larger than the limit of a layer")
+)

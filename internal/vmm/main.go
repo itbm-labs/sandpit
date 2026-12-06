@@ -22,6 +22,11 @@ Commands:
   rm -- <dir>...                      remove sandbox folders
   du -- <dir>                         print the bytes that a folder uses on
                                       the disk
+  export --src <dir> --plan <json> [--userxattr] [--exclude <path>]...
+         [--max-bytes <n>] [--max-entries <n>] [--stats-fd <n>]
+                                      write the changes of a stopped gVisor
+                                      sandbox as an image layer (tar) to
+                                      standard output
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
   probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>
                                       check KVM, libkrun and the jail of the
@@ -52,6 +57,8 @@ func main(args []string) int {
 		return runRemove(args[1:])
 	case "du":
 		return runDiskUsage(args[1:])
+	case "export":
+		return runExport(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "connect":

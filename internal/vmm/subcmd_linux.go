@@ -1,6 +1,7 @@
 package vmm
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,11 +11,13 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
+	"github.com/itbm/sandpit/internal/overlay"
 	"github.com/itbm/sandpit/internal/templates/unpack"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/internal/vmm/diskusage"
@@ -75,6 +78,96 @@ func UnpackLayers(ctx context.Context, plan userns.Plan, layers []string, dst st
 			return fmt.Errorf("set owner of %s: %w", dst, err)
 		}
 	}
+	return nil
+}
+
+// The exit codes of "sandpit-vmm export" for the errors that the driver
+// must tell apart. Package backend/gvisor has the same values.
+const (
+	exitExportRedirect = 3
+	exitExportLimit    = 4
+)
+
+// exportBuffer is the size of the buffer on the standard output of
+// "sandpit-vmm export".
+const exportBuffer = 256 << 10
+
+// runExport writes the changes of a stopped gVisor sandbox, its upper
+// layer, as one uncompressed OCI layer to standard output. The driver
+// starts it in the outer user namespace when the daemon has no root: there
+// it has the rights of root over the files of all the IDs of the sandbox,
+// and the plan maps the owners back to guest IDs. It never follows a
+// symbolic link. With --stats-fd, it writes the counts (overlay.LayerStats)
+// as JSON to that file descriptor at the end.
+func runExport(args []string) int {
+	fs := flag.NewFlagSet("export", flag.ContinueOnError)
+	src := fs.String("src", "", "the upper layer folder of the sandbox")
+	planJSON := fs.String("plan", "", "the user namespace plan as JSON")
+	userXattr := fs.Bool("userxattr", false, "read the user.overlay. attributes")
+	maxBytes := fs.Int64("max-bytes", 0, "the largest size of the tar stream in bytes (0: no limit)")
+	maxEntries := fs.Int64("max-entries", 0, "the largest number of tar entries (0: no limit)")
+	statsFD := fs.Int("stats-fd", -1, "the file descriptor for the counts")
+	var exclude listFlag
+	fs.Var(&exclude, "exclude", "a guest path to leave out, with all entries under it (repeatable)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *src == "" || *planJSON == "" || fs.NArg() != 0 || *statsFD != -1 && *statsFD < 3 {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm export --src <dir> --plan <json> [--userxattr] [--exclude <path>]...\n"+
+			"       [--max-bytes <n>] [--max-entries <n>] [--stats-fd <n>]")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	var plan userns.Plan
+	if err := json.Unmarshal([]byte(*planJSON), &plan); err != nil {
+		return fail(fmt.Errorf("bad plan: %w", err))
+	}
+	if err := checkAbs(*src); err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	out := bufio.NewWriterSize(os.Stdout, exportBuffer)
+	st, err := overlay.WriteLayer(ctx, *src, overlay.LayerOptions{
+		Exclude:    exclude,
+		MapOwner:   plan.HostToGuest,
+		UserXattr:  *userXattr,
+		MaxBytes:   *maxBytes,
+		MaxEntries: *maxEntries,
+	}, out)
+	if err == nil {
+		err = out.Flush()
+	}
+	switch {
+	case errors.Is(err, overlay.ErrRedirect):
+		fail(err)
+		return exitExportRedirect
+	case errors.Is(err, overlay.ErrLimit):
+		fail(err)
+		return exitExportLimit
+	case err != nil:
+		return fail(err)
+	}
+	if *statsFD >= 0 {
+		f := os.NewFile(uintptr(*statsFD), "stats")
+		err := json.NewEncoder(f).Encode(st)
+		f.Close()
+		if err != nil {
+			return fail(fmt.Errorf("write the counts: %w", err))
+		}
+	}
+	return 0
+}
+
+// listFlag is a flag that can come more than once.
+type listFlag []string
+
+func (l *listFlag) String() string { return strings.Join(*l, ",") }
+
+func (l *listFlag) Set(v string) error {
+	*l = append(*l, v)
 	return nil
 }
 

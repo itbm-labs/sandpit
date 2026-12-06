@@ -39,3 +39,9 @@ func ReviewTar(ctx context.Context, upper string, paths []string, userXattr bool
 func Prune(upper string, lowerFD int, list []guestproto.ReviewPrune, userXattr bool) (int, error) {
 	return 0, errUnsupported
 }
+
+// WriteLayer writes an upper layer as an image layer. It works only on
+// Linux.
+func WriteLayer(ctx context.Context, upper string, o LayerOptions, w io.Writer) (LayerStats, error) {
+	return LayerStats{}, errUnsupported
+}

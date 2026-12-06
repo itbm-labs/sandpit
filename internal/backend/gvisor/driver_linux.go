@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -23,6 +24,7 @@ import (
 	"github.com/itbm/sandpit/internal/gateway/netconf"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/overlay"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/internal/vmm/vmmconf"
 )
@@ -847,6 +849,72 @@ func (d *driver) DiskUsage(ctx context.Context, id string) (int64, error) {
 		return 0, err
 	}
 	return d.measureTree(ctx, data)
+}
+
+// ExportChanges writes the changes of the stopped sandbox id to its root
+// file system to w as one OCI layer: an uncompressed tar stream of the upper
+// layer of the root overlay (overlay.WriteLayer). It implements
+// backend.ChangeExporter.
+//
+// It refuses a running sandbox. It holds the lock of the sandbox while it
+// writes, so the sandbox cannot start during the export. With root, it
+// reads the upper layer in this process, with the "trusted.overlay."
+// attributes. With no root, "sandpit-vmm export" reads it in the outer user
+// namespace, where it has the rights of root over the files of all the IDs
+// of the sandbox, with the "user.overlay." attributes. The owners in the
+// layer are guest IDs (userns.Plan.HostToGuest). The paths in
+// ExportStats.Skipped are guest paths.
+func (d *driver) ExportChanges(ctx context.Context, id string, o backend.ExportOptions, w io.Writer) (backend.ExportStats, error) {
+	if _, _, err := d.dirs(id); err != nil {
+		return backend.ExportStats{}, err
+	}
+	plan, err := userns.NewPlan()
+	if err != nil {
+		return backend.ExportStats{}, err
+	}
+	return d.exportChanges(ctx, id, o, w, plan)
+}
+
+// exportChanges is ExportChanges with the plan of the daemon user. A
+// rootless plan uses sandpit-vmm, a root plan this process.
+func (d *driver) exportChanges(ctx context.Context, id string, o backend.ExportOptions, w io.Writer, plan userns.Plan) (backend.ExportStats, error) {
+	data, _, err := d.dirs(id)
+	if err != nil {
+		return backend.ExportStats{}, err
+	}
+	unlock := d.lock(id)
+	defer unlock()
+	if st, _ := d.status(id); st.State == backend.StateRunning {
+		return backend.ExportStats{}, fmt.Errorf("sandbox %s is running; stop it before the export", id)
+	}
+	upper := filepath.Join(data, vmmconf.UpperDir)
+	fi, err := os.Lstat(upper)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return backend.ExportStats{}, fmt.Errorf("sandbox %s has no disk", id)
+	case err != nil:
+		return backend.ExportStats{}, err
+	case !fi.IsDir():
+		return backend.ExportStats{}, fmt.Errorf("the disk of sandbox %s is not a folder", id)
+	}
+	lo := overlay.LayerOptions{
+		Exclude:    o.Exclude,
+		MapOwner:   plan.HostToGuest,
+		UserXattr:  plan.Rootless,
+		MaxBytes:   o.MaxBytes,
+		MaxEntries: o.MaxEntries,
+	}
+	var st overlay.LayerStats
+	if plan.Rootless {
+		st, err = d.exportWithVMM(ctx, plan, upper, lo, w)
+	} else {
+		st, err = overlay.WriteLayer(ctx, upper, lo, w)
+	}
+	out := backend.ExportStats{Entries: st.Entries, Bytes: st.Bytes}
+	for _, p := range st.Skipped {
+		out.Skipped = append(out.Skipped, "/"+p)
+	}
+	return out, err
 }
 
 func (d *driver) UnpackLayers(ctx context.Context, layers []string, dst string) error {

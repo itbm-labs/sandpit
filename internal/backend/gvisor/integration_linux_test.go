@@ -1,6 +1,8 @@
 package gvisor
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -527,6 +529,8 @@ func TestIntegration(t *testing.T) {
 			t.Errorf("guest processes: %q", out)
 		}
 		g.sh("", "mkdir -p /persist && echo p1 > /persist/file")
+		// Changes for the export after the stop.
+		g.sh("", fmt.Sprintf("rm /bin/cal && mkdir -p /opt/x && echo o > /opt/x/f && chown %d:%d /opt/x/f", agentUID, agentGID))
 	})
 	if mode := cgroupMode(); !rootless && mode != "" {
 		f := filepath.Join(cgroupRoot, "sandpit", id, "memory.max")
@@ -591,6 +595,7 @@ func TestIntegration(t *testing.T) {
 	if err := d.Stop(ctx, id, time.Second); err != nil {
 		t.Errorf("Stop of a stopped sandbox: %v", err)
 	}
+	t.Run("export", func(t *testing.T) { checkExport(t, d, id, agentUID) })
 
 	// The second start keeps the files of the overlay.
 	if err := d.Start(ctx, spec); err != nil {
@@ -629,6 +634,33 @@ func TestIntegration(t *testing.T) {
 		if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("Remove left %s: %v", p, err)
 		}
+	}
+}
+
+// checkExport exports the changes of the stopped sandbox id and checks the
+// changes of the "files" subtest in the layer.
+func checkExport(t *testing.T, d *driver, id string, agentUID int) {
+	var buf bytes.Buffer
+	st, err := d.ExportChanges(context.Background(), id, backend.ExportOptions{Exclude: []string{"/persist/none"}}, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, order := readLayer(t, buf.Bytes())
+	t.Logf("the layer has %d entries, %d bytes: %q", st.Entries, st.Bytes, order)
+	if st.Entries != int64(len(order)) || st.Bytes != int64(buf.Len()) {
+		t.Errorf("stats = %+v", st)
+	}
+	if e, ok := got["bin/.wh.cal"]; !ok || e.typ != tar.TypeReg {
+		t.Error("the layer has no whiteout of /bin/cal")
+	}
+	if e := got["persist/file"]; e.data != "p1\n" || e.uid != 0 || e.gid != 0 {
+		t.Errorf("persist/file: %+v", e)
+	}
+	if e := got["opt/x/f"]; e.data != "o\n" || e.uid != agentUID {
+		t.Errorf("opt/x/f: %+v, want the owner %d", e, agentUID)
+	}
+	if _, ok := got["bin/cal"]; ok {
+		t.Error("the layer has the deleted file")
 	}
 }
 
