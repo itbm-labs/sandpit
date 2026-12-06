@@ -28,7 +28,9 @@
 #   1. Download libkrunfw and its kernel source, and check them against
 #      packaging/guest/VERSIONS.
 #   2. Merge packaging/guest/sandpit.config over the libkrunfw
-#      configuration, and check that each option has its value.
+#      configuration, and check that each option has its value. The
+#      options in PINNED must be in sandpit.config. The script checks this
+#      before step 1.
 #   3. Run contrib/check-config.sh of the Moby project on the result. The
 #      script stops when an option that Docker Engine needs is missing.
 #   4. Build the kernel and libkrunfw with the libkrunfw Makefile.
@@ -70,6 +72,32 @@ WORKDIR=$(cd "$WORKDIR" && pwd)
 DOWNLOADS=${DOWNLOADS:-$WORKDIR/downloads}
 
 load_versions
+
+# Other Sandpit code needs these options. sandpit.config must give each
+# line for all architectures (with no "#amd64 " or "#arm64 " prefix), and
+# step 2 checks each value in the final .config:
+#
+#   CONFIG_TUN=y                     sandpit-init makes a TAP device for
+#                                    the network over vsock (OpenVMM on
+#                                    Windows).
+#   CONFIG_OVERLAY_FS_REDIRECT_DIR   off: by default, the overlay writes no
+#                                    redirect entries in an upper layer.
+#   CONFIG_OVERLAY_FS_METACOPY       off: by default, the overlay writes no
+#                                    metacopy entries in an upper layer.
+#
+# Review mode and "sandpit template save" read the upper layer. They need
+# entries that hold all of their data. The root overlay of a microVM gives
+# no redirect_dir or metacopy mount option, so it uses these defaults.
+PINNED=(
+	"CONFIG_TUN=y"
+	"# CONFIG_OVERLAY_FS_REDIRECT_DIR is not set"
+	"# CONFIG_OVERLAY_FS_METACOPY is not set"
+)
+for line in "${PINNED[@]}"; do
+	grep -qxF -- "$line" "$GUEST_DIR/sandpit.config" ||
+		die "sandpit.config must have the line \"$line\" for all architectures"
+done
+
 need_tools curl tar gzip sha256sum awk sed make gcc flex bison bc python3 readelf
 # The libkrunfw Makefile runs bin2cbundle.py at the end of the long build.
 # Check its Python module now.
@@ -146,30 +174,46 @@ log "merge sandpit.config over config-libkrunfw_$KARCH"
 kmake -C "$KSRC" olddefconfig >>"$BUILD/merge.log" 2>&1 ||
 	{ tail -n 30 "$BUILD/merge.log" >&2; die "make olddefconfig failed"; }
 
-# Each option of the fragment must have its value in the final .config.
-# Kconfig drops an option when its dependencies are not met.
-bad=0
-while IFS= read -r line; do
+# check_option LINE CONFIG returns 1 and prints the problem when the
+# configuration file CONFIG does not have the value of LINE. LINE is
+# "CONFIG_X=value" or "# CONFIG_X is not set". An option that is off can be
+# missing from CONFIG: Kconfig does not write an option when its
+# dependencies are not met. The function ignores other lines.
+check_option() {
+	local line=$1 config=$2 sym got
 	case "$line" in
 	CONFIG_*=*)
-		if ! grep -qxF -- "$line" "$KSRC/.config"; then
-			sym=${line%%=*}
-			got=$(grep -E "^(# )?${sym}[= ]" "$KSRC/.config" || echo "(not in .config)")
-			echo "$PROG: sandpit.config wants $line, the result is $got" >&2
-			bad=1
-		fi
+		grep -qxF -- "$line" "$config" && return 0
+		sym=${line%%=*}
+		got=$(grep -E "^(# )?${sym}[= ]" "$config" || echo "(not in .config)")
+		echo "$PROG: sandpit.config wants $line, the result is $got" >&2
+		return 1
 		;;
 	"# CONFIG_"*" is not set")
 		sym=${line#\# }
 		sym=${sym%% *}
-		if grep -q "^$sym=" "$KSRC/.config"; then
-			echo "$PROG: sandpit.config wants $sym off, the result is $(grep "^$sym=" "$KSRC/.config")" >&2
-			bad=1
-		fi
+		grep -q "^$sym=" "$config" || return 0
+		echo "$PROG: sandpit.config wants $sym off, the result is $(grep "^$sym=" "$config")" >&2
+		return 1
 		;;
 	esac
+	return 0
+}
+
+# Each option of the fragment must have its value in the final .config.
+# Kconfig drops an option when its dependencies are not met.
+bad=0
+while IFS= read -r line; do
+	check_option "$line" "$KSRC/.config" || bad=1
 done <"$FRAGMENT"
 [ "$bad" = 0 ] || die "the kernel configuration does not have all the options of sandpit.config"
+# The fragment holds the pinned options, so the loop above checked them
+# already. This second check makes sure that a change of the loop cannot
+# skip them.
+for line in "${PINNED[@]}"; do
+	check_option "$line" "$KSRC/.config" || die "the kernel configuration does not have the pinned option \"$line\""
+done
+log "the pinned options have their values: CONFIG_TUN=y, CONFIG_OVERLAY_FS_REDIRECT_DIR off, CONFIG_OVERLAY_FS_METACOPY off"
 cp "$KSRC/.config" "$OUTDIR/kernel.config"
 log "wrote $OUTDIR/kernel.config"
 
