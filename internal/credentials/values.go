@@ -1,6 +1,7 @@
 package credentials
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"slices"
@@ -12,10 +13,11 @@ import (
 // events and audit records.
 const Redacted = "[redacted]"
 
-// values reads the bindings of the sandbox and their secrets. On a store
+// values reads the bindings of the sandbox and their secrets. With
+// refresh, it refreshes the OAuth records that expire soon. On a store
 // error, it returns the error and Values that know no value.
-func (i *Injector) values(sb *Sandbox) (*Values, error) {
-	vals, err := i.load(sb)
+func (i *Injector) values(ctx context.Context, sb *Sandbox, refresh bool) (*Values, error) {
+	vals, err := i.load(ctx, sb, refresh)
 	if err != nil {
 		return &Values{err: err}, err
 	}
@@ -33,7 +35,7 @@ func (i *Injector) values(sb *Sandbox) (*Values, error) {
 func (v *Values) redactNeedles() []string {
 	var out []string
 	for _, x := range v.vals {
-		out = append(out, x.b.placeholders()...)
+		out = append(out, x.placeholders()...)
 		for _, p := range x.parts {
 			if len(p.real) >= minRealLen {
 				out = append(out, p.real)
@@ -82,7 +84,7 @@ func (i *Injector) redact(sb *Sandbox, s string) string {
 	if s == "" {
 		return s
 	}
-	v, _ := i.values(sb)
+	v, _ := i.values(context.Background(), sb, false)
 	return v.redact(s)
 }
 

@@ -24,6 +24,13 @@
 //   - State: the placeholders that each sandbox got, in a file of the state
 //     folder. It keeps the current generation and the 2 earlier
 //     generations of each sandbox and service. It holds no real token.
+//   - Refresher: the token refresh on the host. It refreshes a record of
+//     the secret store shortly before its access token expires. For each
+//     record, it makes at most one upstream refresh at a time and at most
+//     one in each 30 seconds. It writes the new record only when the
+//     stored record still has the refresh token that it sent. When the
+//     provider refuses the refresh token, it marks the record with
+//     NeedsLogin and sends an alert.
 //   - GuestTokens, BrowserRequest, BrowserResult, Redirector, LoginMethod,
 //     HostLogin and LoginResult: the types that the sandbox manager, the
 //     gateway and the API server share with this package.
