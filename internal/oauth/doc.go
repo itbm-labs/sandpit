@@ -31,6 +31,14 @@
 //     stored record still has the refresh token that it sent. When the
 //     provider refuses the refresh token, it marks the record with
 //     NeedsLogin and sends an alert.
+//   - ParseBrowserURL, Provider.MatchAuthorize and Decide: the checks of a
+//     URL from the BROWSER shim of a sandbox. ParseBrowserURL takes only
+//     https URLs on port 443 with an ASCII host, and makes the canonical
+//     form that the daemon opens. MatchAuthorize tells if a URL is a login
+//     URL of a provider. Decide applies a rate limit (BrowserLimiter), the
+//     network policy of the sandbox as for an HTTP GET request, and the
+//     earlier answers of browser approvals (BrowserGrants). It opens
+//     nothing and asks nothing: the caller does that.
 //   - GuestTokens, BrowserRequest, BrowserResult, Redirector, LoginMethod,
 //     HostLogin and LoginResult: the types that the sandbox manager, the
 //     gateway and the API server share with this package.
@@ -39,6 +47,7 @@
 // input, refuse duplicate keys and refuse bad UTF-8. No error text or log
 // value of this package contains a token, a code, a PKCE verifier or a
 // state value. The fmt output of Token, TokenRequest and TokenResponse also
-// has none of them. HostLogin.AuthorizeURL and BrowserRequest.URL have the
-// state value of a login: show them only to the user.
+// has none of them. HostLogin.AuthorizeURL, BrowserRequest.URL and
+// BrowserDecision.URL have the state value of a login: show them only to
+// the user.
 package oauth

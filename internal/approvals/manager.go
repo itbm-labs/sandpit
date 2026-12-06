@@ -25,7 +25,8 @@ const (
 )
 
 // maxProcessText limits each text field of untrusted data from the guest:
-// the process data and the signature data.
+// the process data, the signature data and the host of a browser
+// approval.
 const maxProcessText = 256
 
 // ErrInvalidAnswer is returned for an answer with an unknown decision or
@@ -49,9 +50,9 @@ type manager struct {
 	// byID holds the approvals that wait.
 	byID map[string]*entry
 	// byKey joins network requests for the same sandbox, host and port.
-	// Signature approvals are not in it.
+	// Signature and browser approvals are not in it.
 	byKey map[string]*entry
-	// perSandbox counts the approvals of both kinds that wait for each
+	// perSandbox counts the approvals of all kinds that wait for each
 	// sandbox.
 	perSandbox map[string]int
 }
@@ -59,14 +60,15 @@ type manager struct {
 // entry is one approval and the callers that wait for it.
 type entry struct {
 	p Pending
-	// key is the key in byKey, or "" for a signature approval.
+	// key is the key in byKey, or "" for a signature or browser approval.
 	key   string
 	timer *time.Timer
 	// done is closed when the approval has a result.
 	done   chan struct{}
 	action policy.Action
 	ruleID string
-	// scope is the scope of the answer of a signature approval.
+	// scope is the scope of the answer of a signature or browser
+	// approval.
 	scope string
 }
 
@@ -112,7 +114,7 @@ func (m *manager) ask(ctx context.Context, req Request) (policy.Action, string) 
 		// allow must not add a network rule for it.
 		return policy.Deny, policy.RuleApprovalDenied
 	}
-	req.Kind, req.SSH = KindNetwork, nil
+	req.Kind, req.SSH, req.Browser = KindNetwork, nil, nil
 	key := req.Sandbox + "\x00" + dest + "\x00" + strconv.Itoa(int(req.Port))
 
 	m.mu.Lock()
@@ -156,8 +158,13 @@ func (m *manager) askSignature(ctx context.Context, req Request) (bool, string, 
 	}
 	// Only the sandbox, the process and the signature data count. A
 	// signature approval has no host and no port.
-	req = Request{Kind: KindSSHSign, Sandbox: req.Sandbox, Process: req.Process, SSH: req.SSH}
+	return m.askAlone(ctx, Request{Kind: KindSSHSign, Sandbox: req.Sandbox, Process: req.Process, SSH: req.SSH})
+}
 
+// askAlone makes an approval that no other request joins, for a signature
+// or a browser request, and holds the caller until it is done. The caller
+// has checked req.
+func (m *manager) askAlone(ctx context.Context, req Request) (bool, string, error) {
 	m.mu.Lock()
 	if m.perSandbox[req.Sandbox] >= m.opts.MaxPendingPerSandbox {
 		m.mu.Unlock()
@@ -177,7 +184,7 @@ func (m *manager) askSignature(ctx context.Context, req Request) (bool, string, 
 	case <-e.done:
 		return signResult(e)
 	case <-ctx.Done():
-		// No rule can come from a signature approval, and no other request
+		// No rule can come from such an approval, and no other request
 		// joins it. So it ends with the caller.
 		m.mu.Lock()
 		ok := m.finish(e, policy.Deny, "", StateExpired)
@@ -193,8 +200,8 @@ func (m *manager) askSignature(ctx context.Context, req Request) (bool, string, 
 	}
 }
 
-// signResult returns the result of a signature approval that is done: an
-// answer or the timeout. The timeout is a deny.
+// signResult returns the result of a signature or browser approval that is
+// done: an answer or the timeout. The timeout is a deny.
 func signResult(e *entry) (bool, string, error) {
 	if e.action != policy.Allow {
 		return false, ScopeOnce, nil
@@ -230,8 +237,12 @@ func (m *manager) newEntry(req Request, key string) (*entry, error) {
 	if req.IP.IsValid() {
 		p.IP = req.IP.WithZone("").Unmap().String()
 	}
-	if kind == KindSSHSign {
+	switch kind {
+	case KindSSHSign:
 		p.SSH = cleanSSH(req.SSH)
+	case KindBrowser:
+		// AskBrowser has checked the URL. It is never cut.
+		p.Browser = copyBrowser(req.Browser)
 	}
 	p.Warning = warning(p)
 	e := &entry{p: p, key: key, done: make(chan struct{})}
@@ -259,8 +270,11 @@ func (m *manager) newID() (string, error) {
 }
 
 func warning(p Pending) string {
-	if p.Kind == KindSSHSign {
+	switch p.Kind {
+	case KindSSHSign:
 		return signWarning(p.SSH)
+	case KindBrowser:
+		return browserWarning(p.Browser)
 	}
 	if p.Host == "" {
 		return warnNoHost + " " + fmt.Sprintf(warnScope, p.IP, p.Port)
@@ -377,6 +391,7 @@ func copyPending(p Pending) Pending {
 		s := *p.SSH
 		p.SSH = &s
 	}
+	p.Browser = copyBrowser(p.Browser)
 	return p
 }
 
@@ -409,7 +424,7 @@ func (m *manager) answer(id string, a Answer) (Pending, error) {
 		m.mu.Unlock()
 		return Pending{}, ErrNotFound
 	}
-	if e.p.Kind == KindSSHSign {
+	if e.p.Kind == KindSSHSign || e.p.Kind == KindBrowser {
 		p, err := m.answerSignature(e, a.Decision, scope)
 		m.mu.Unlock()
 		if err != nil {
@@ -437,12 +452,16 @@ func (m *manager) answer(id string, a Answer) (Pending, error) {
 	return p, nil
 }
 
-// answerSignature answers a signature approval. The caller holds m.mu, and
-// has checked the decision and the scope as for a network approval. A
-// signature approval adds no rule, so "always" is not valid.
+// answerSignature answers a signature or browser approval. The caller
+// holds m.mu, and has checked the decision and the scope as for a network
+// approval. Such an approval adds no rule, so "always" is not valid.
 func (m *manager) answerSignature(e *entry, decision policy.Action, scope string) (Pending, error) {
 	if scope == ScopeAlways {
-		return Pending{}, fmt.Errorf("%w: a signature approval takes the scope once or sandbox, not always", ErrInvalidAnswer)
+		what := "a signature"
+		if e.p.Kind == KindBrowser {
+			what = "a browser"
+		}
+		return Pending{}, fmt.Errorf("%w: %s approval takes the scope once or sandbox, not always", ErrInvalidAnswer, what)
 	}
 	action, st := policy.Deny, StateDenied
 	if decision == policy.Allow {
