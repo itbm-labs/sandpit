@@ -132,6 +132,8 @@ type manager struct {
 	signConfirmer func(sandbox string) sshagent.Confirmer
 	// fsrc is Options.FileEvents (fsevents.go), or nil.
 	fsrc fsevents.Source
+	// oauth is Options.OAuth (oauthfiles.go), or nil.
+	oauth OAuthHooks
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -203,6 +205,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		log:            opts.Logger,
 		signConfirmer:  opts.SignConfirmer,
 		fsrc:           opts.FileEvents,
+		oauth:          opts.OAuth,
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},

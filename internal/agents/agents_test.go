@@ -60,17 +60,20 @@ func TestBuiltin(t *testing.T) {
 		Template:    mustRef(t, "claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "aws", "github"},
-		Rules:       []string{"api.anthropic.com:443"},
+		Rules:       []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:       1,
+		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
 		available:   true,
 	}
-	if !reflect.DeepEqual(claude, wantClaude) {
+	if !sameAgent(claude, wantClaude) {
 		t.Errorf("claude = %+v", claude)
 	}
 	codex, _ := Lookup("codex")
 	if codex.Template != mustRef(t, "codex") || !reflect.DeepEqual(codex.Command, []string{"codex", "--dangerously-bypass-approvals-and-sandbox"}) ||
-		!reflect.DeepEqual(codex.Services, []string{"openai", "github"}) || !reflect.DeepEqual(codex.Rules, []string{"api.openai.com:443"}) {
+		!reflect.DeepEqual(codex.Services, []string{"openai", "github"}) ||
+		!reflect.DeepEqual(codex.Rules, []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"}) ||
+		!sameAgent(Agent{OAuth: codex.OAuth}, Agent{OAuth: &OAuth{Service: "openai", Files: codexFiles}}) {
 		t.Errorf("codex = %+v", codex)
 	}
 	gemini, _ := Lookup("gemini")
@@ -154,6 +157,27 @@ func TestBuiltin(t *testing.T) {
 	if Builtin()[0].Rules[0] == "x" {
 		t.Error("Builtin returns shared slices")
 	}
+	claude.OAuth.Service = "evil"
+	if again, _ := Lookup("claude"); again.OAuth.Service != "anthropic" {
+		t.Error("Lookup returns a shared OAuth adapter")
+	}
+	for _, a := range all {
+		if (a.OAuth != nil) != (a.Name == "claude" || a.Name == "codex") {
+			t.Errorf("%s: OAuth adapter %v", a.Name, a.OAuth)
+		}
+	}
+}
+
+// sameAgent tells if two adapters are equal. reflect.DeepEqual is false
+// for two func values that are not nil, so the OAuth adapters compare by
+// their service and by the address of their Files function.
+func sameAgent(a, b Agent) bool {
+	oa, ob := a.OAuth, b.OAuth
+	a.OAuth, b.OAuth = nil, nil
+	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
+		return false
+	}
+	return oa == nil || (oa.Service == ob.Service && reflect.ValueOf(oa.Files).Pointer() == reflect.ValueOf(ob.Files).Pointer())
 }
 
 func TestWithLabels(t *testing.T) {
@@ -164,7 +188,7 @@ func TestWithLabels(t *testing.T) {
 		check  func(t *testing.T, a Agent)
 	}{
 		{"none", nil, func(t *testing.T, a Agent) {
-			if !reflect.DeepEqual(a, base) {
+			if !sameAgent(a, base) {
 				t.Errorf("changed: %+v", a)
 			}
 		}},
@@ -209,7 +233,7 @@ func TestWithLabels(t *testing.T) {
 			"io.sandpit.agent.rules":    `["bad host"]`,
 			"io.sandpit.agent.env":      `{"1BAD": "x"}`,
 		}, func(t *testing.T, a Agent) {
-			if !reflect.DeepEqual(a, base) {
+			if !sameAgent(a, base) {
 				t.Errorf("invalid labels were applied: %+v", a)
 			}
 		}},
@@ -218,7 +242,7 @@ func TestWithLabels(t *testing.T) {
 			"io.sandpit.agent.env":     `{"A": 1}`,
 			"io.sandpit.agent.rules":   `null`,
 		}, func(t *testing.T, a Agent) {
-			if !reflect.DeepEqual(a, base) {
+			if !sameAgent(a, base) {
 				t.Errorf("broken labels were applied: %+v", a)
 			}
 		}},
@@ -226,7 +250,7 @@ func TestWithLabels(t *testing.T) {
 			"io.sandpit.agent.command": `["a\u0000b"]`,
 			"io.sandpit.agent.env":     `{"A": "x\u0000"}`,
 		}, func(t *testing.T, a Agent) {
-			if !reflect.DeepEqual(a, base) {
+			if !sameAgent(a, base) {
 				t.Errorf("NUL labels were applied: %+v", a)
 			}
 		}},
@@ -286,7 +310,7 @@ func FuzzWithLabels(f *testing.F) {
 				t.Fatalf("invalid env %q=%q", k, v)
 			}
 		}
-		if again, _ := Lookup("claude"); !reflect.DeepEqual(again, base) {
+		if again, _ := Lookup("claude"); !sameAgent(again, base) {
 			t.Fatal("WithLabels changed the built-in adapter")
 		}
 	})

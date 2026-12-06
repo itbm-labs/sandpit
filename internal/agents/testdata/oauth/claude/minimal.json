@@ -1,0 +1,25 @@
+[
+  {
+    "path": ".claude/.credentials.json",
+    "mode": "0600",
+    "marker": "sandpit_placeholders",
+    "merge": {
+      "claudeAiOauth": {
+        "accessToken": "sk-ant-oat01-sandpitOnlyAccessOnlyAccessOnlyAccessOnlyAcce",
+        "refreshToken": null,
+        "expiresAt": null,
+        "scopes": [
+          "user:profile",
+          "user:inference",
+          "user:sessions:claude_code",
+          "user:mcp_servers",
+          "user:file_upload",
+          "user:plugins"
+        ],
+        "subscriptionType": null,
+        "rateLimitTier": null,
+        "sandpit_placeholders": true
+      }
+    }
+  }
+]

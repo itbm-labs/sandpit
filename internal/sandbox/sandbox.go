@@ -78,6 +78,23 @@
 // file_events settings of its start. When the watch gets to its cap, the
 // sandbox gets the limited feature LimitedFileEvents.
 //
+// # OAuth logins
+//
+// The daemon keeps the real tokens of the OAuth login of an agent on the
+// host (Options.OAuth, package oauth). The guest gets placeholder tokens.
+// At each start, the manager gets the placeholders of the sandbox for the
+// OAuth service of its agent adapter, when the sandbox binds that service.
+// The adapter makes the credential files of the agent
+// (agents.Agent.AgentFiles). They go to the guest in
+// guestproto.Config.Files, and the guest agent writes them before the
+// agent starts. PushAgentFiles sends them to a running sandbox. When the
+// setting oauth.browser_shim is on, the guest gets the BROWSER shim
+// (guestproto.Config.Browser) and BROWSER=guestproto.BrowserShim, before
+// the adapter and user variables. Remove forgets the placeholders of the
+// sandbox. With no OAuth hooks, a sandbox gets no agent files and no
+// BROWSER shim. No log line, event or error contains a placeholder or the
+// data of an agent file.
+//
 // # Clone mode
 //
 // In clone mode (ModeClone), the workspace must be the top folder of a Git
@@ -434,6 +451,11 @@ type Options struct {
 	// FileEventsStart). Give one Source for the daemon, and close it after
 	// Close of the Manager. Nil means no replay.
 	FileEvents fsevents.Source
+	// OAuth connects the manager to the OAuth logins of the daemon: the
+	// placeholder tokens for the agent files, the BROWSER shim, and the
+	// placeholders to forget at Remove. Nil means no OAuth logins: no
+	// sandbox gets agent files or the BROWSER shim.
+	OAuth OAuthHooks
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
@@ -516,6 +538,20 @@ func (m *Manager) CopyFrom(ctx context.Context, key, path string, followLinks bo
 // CopyTo extracts a tar stream into the folder path of a running sandbox.
 func (m *Manager) CopyTo(ctx context.Context, key, path string, tar io.Reader) error {
 	return m.impl.copyTo(ctx, key, path, tar)
+}
+
+// PushAgentFiles sends the credential files of the OAuth adapter of the
+// agent to a running sandbox, for example after a login. key is an ID or
+// a name. The guest agent merges the files into the home folder of the
+// agent user (guestproto.OpAgentFiles). It waits while another operation
+// of the sandbox runs. A sandbox that does not run, or that has no OAuth
+// login, gets nothing, and the result is nil.
+func (m *Manager) PushAgentFiles(ctx context.Context, key string) error {
+	e, xerr := m.impl.lookup(key)
+	if xerr != nil {
+		return xerr
+	}
+	return m.impl.pushAgentFiles(ctx, e)
 }
 
 // PullTemplate starts a template pull operation.

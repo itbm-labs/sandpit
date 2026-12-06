@@ -1,0 +1,19 @@
+[
+  {
+    "path": ".codex/auth.json",
+    "mode": "0600",
+    "marker": "sandpit_placeholders",
+    "merge": {
+      "OPENAI_API_KEY": null,
+      "auth_mode": "chatgpt",
+      "last_refresh": "1970-01-01T00:00:00Z",
+      "tokens": {
+        "id_token": "eyJhbGciOiJSUzI1NiJ9.eyJlbWFpbCI6InVzZXJAZXhhbXBsZS5jb20ifQ.sandpitIdentityIdentityIdentityIdentityIdent",
+        "access_token": "eyJhbGciOiJSUzI1NiJ9.eyJleHAiOjE3OTk5OTk5OTl9.sandpitAccessAccessAccessAccessAccessAccessAcc",
+        "refresh_token": "sandpitRefreshRefreshRefreshRefreshRefreshRefr",
+        "account_id": "acct-0001",
+        "sandpit_placeholders": true
+      }
+    }
+  }
+]

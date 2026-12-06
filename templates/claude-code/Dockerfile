@@ -36,10 +36,14 @@ RUN set -eux; \
     grep -qF "${CLAUDE_CODE_VERSION}" "${tmp}/version"; \
     rm -rf "${tmp}"
 
+# The rules allow the API host, and the hosts of the subscription login
+# (OAuth): the authorize host claude.com and the token hosts
+# platform.claude.com and console.anthropic.com. The daemon keeps the real
+# tokens of a login on the host.
 LABEL io.sandpit.agent.name="claude" \
       io.sandpit.agent.command='["claude","--dangerously-skip-permissions"]' \
       io.sandpit.agent.services='["anthropic","aws","github"]' \
-      io.sandpit.agent.rules='["api.anthropic.com:443"]' \
+      io.sandpit.agent.rules='["api.anthropic.com:443","claude.com:443","platform.claude.com:443","console.anthropic.com:443"]' \
       io.sandpit.agent.env='{"DISABLE_AUTOUPDATER":"1","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}' \
       org.opencontainers.image.title="Sandpit template for Claude Code" \
       org.opencontainers.image.description="Claude Code on the Sandpit base template" \

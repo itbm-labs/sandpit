@@ -1,0 +1,19 @@
+[
+  {
+    "path": ".codex/auth.json",
+    "mode": "0600",
+    "marker": "sandpit_placeholders",
+    "merge": {
+      "OPENAI_API_KEY": null,
+      "auth_mode": "chatgpt",
+      "last_refresh": "1970-01-01T00:00:00Z",
+      "tokens": {
+        "id_token": "eyJhbGciOiJub25lIn0.e30.sandpitOnlyIdentityOnlyIdentityOnlyIdentityO",
+        "access_token": "eyJhbGciOiJub25lIn0.e30.sandpitOnlyAccessOnlyAccessOnlyAccessOnlyAcce",
+        "refresh_token": "",
+        "account_id": null,
+        "sandpit_placeholders": true
+      }
+    }
+  }
+]

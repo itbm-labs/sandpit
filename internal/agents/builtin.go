@@ -56,7 +56,11 @@ var builtins = []Agent{
 		Template:    officialRef("claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "aws", "github"},
-		Rules:       []string{"api.anthropic.com:443"},
+		// The API host, then the authorize and token hosts of the
+		// anthropic OAuth provider, so that a login in the sandbox works.
+		// console.anthropic.com is the token host of earlier versions of
+		// Claude Code.
+		Rules: []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
 		// The template turns off the auto-updater and the telemetry, so
 		// that the agent needs only its API host. IS_SANDBOX tells Claude
 		// Code that it runs in a sandbox, so that it accepts
@@ -66,6 +70,7 @@ var builtins = []Agent{
 		// AWS_REGION with --env.
 		Env:       map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:     1,
+		OAuth:     &OAuth{Service: "anthropic", Files: claudeFiles},
 		available: true,
 	},
 	{
@@ -74,9 +79,13 @@ var builtins = []Agent{
 		Template:    officialRef("codex"),
 		Command:     []string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
 		Services:    []string{"openai", "github"},
-		Rules:       []string{"api.openai.com:443"},
-		Phase:       1,
-		available:   true,
+		// The API host of an API key, then the authorize and token host
+		// and the API host of the openai OAuth provider (a ChatGPT
+		// login).
+		Rules:     []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"},
+		Phase:     1,
+		OAuth:     &OAuth{Service: "openai", Files: codexFiles},
+		available: true,
 	},
 	{
 		Name:        "gemini",
@@ -191,6 +200,10 @@ func (a Agent) clone() Agent {
 	a.Services = slices.Clone(a.Services)
 	a.Rules = slices.Clone(a.Rules)
 	a.Env = maps.Clone(a.Env)
+	if a.OAuth != nil {
+		o := *a.OAuth
+		a.OAuth = &o
+	}
 	return a
 }
 

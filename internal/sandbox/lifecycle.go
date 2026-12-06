@@ -125,6 +125,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		sb, ag = m.snapshot(e)
 	}
 	spec := m.buildSpec(ctx, sb, ag, tpl)
+	// The agent files only at a start: GuestTokens can refresh a token,
+	// and Prepare at a create does not need the files.
+	spec.Guest.Files = m.startFiles(sb)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
@@ -352,6 +355,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	}
 	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
 	user, home, uid, gid := m.agentIdentity(sb)
+	browser := m.browserShim()
 	// In clone mode, the agent starts after the clone (finishClone).
 	autostart := !needsClone(sb)
 	return &backend.Spec{
@@ -377,12 +381,13 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
-			Env:            guestEnv(sb, ag, m.sec, m.custom),
+			Env:            guestEnv(sb, ag, m.sec, m.custom, browser),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
 			Sudo:           true,
 			SSHAgent:       sshForwarding(sb),
+			Browser:        browser,
 		},
 		CACertPEM:  slices.Clone(m.caPEM),
 		DataDir:    data,
@@ -419,11 +424,13 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
 // variables, the credential placeholders (of the services, then of the
-// custom secrets), the adapter environment, the user environment, then
-// SANDPIT and SANDPIT_SANDBOX. A later value wins. With SSH agent
-// forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and the user
-// environment cannot change it.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup) map[string]string {
+// custom secrets), BROWSER, the adapter environment, the user environment,
+// then SANDPIT and SANDPIT_SANDBOX. A later value wins. BROWSER is
+// guestproto.BrowserShim when browser is true (the BROWSER shim of the
+// guest is on), so the adapter or the user can give another value. With
+// SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
+// the user environment cannot change it.
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
@@ -432,6 +439,9 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	env["no_proxy"] = netconf.NoProxy
 	if sb.Creds != nil {
 		maps.Copy(env, sb.Creds.EnvWith(store, custom))
+	}
+	if browser {
+		env["BROWSER"] = guestproto.BrowserShim
 	}
 	maps.Copy(env, ag.Env)
 	maps.Copy(env, sb.Env)
@@ -711,6 +721,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	if err := m.removeSecrets(sb.Name); err != nil {
 		return nil, fail("cannot remove the secrets of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
+	// The OAuth placeholders go with the secrets, so that a new sandbox
+	// with the same name never gets them.
+	m.forgetOAuth(sb.Name)
 	// The remote of the host repository stays when its URL changed, with
 	// a warning.
 	warnings := m.removeRemoteWarnings(sb)
