@@ -23,8 +23,10 @@
 //     microVM.
 //  4. Run the boot steps: install the Sandpit CA certificate, make or
 //     change the agent user so that it has the host UID, make the working
-//     folder, write the Git identity, and make the SSH agent socket
-//     (guestproto.SSHAgentSocket) when Config.SSHAgent is set.
+//     folder, write the Git identity, make the SSH agent socket
+//     (guestproto.SSHAgentSocket) when Config.SSHAgent is set, start the
+//     BROWSER shim (guestproto.BrowserShim) when Config.Browser is set,
+//     and write the agent files of Config.Files (agentfiles.go).
 //  5. Start the agent in a PTY when Config.AgentAutostart is set.
 //
 // An error in a boot step goes to the log, and the other steps still run.
@@ -40,6 +42,10 @@
 //     address of the guest. Then it carries the data in forward frames.
 //   - OpSSHAgentAccept (sshagent.go) gives the next guest connection to
 //     the SSH agent socket to the daemon.
+//   - OpBrowserAccept (browser.go) gives the next URL of the BROWSER shim
+//     to the daemon, and gives the result of the daemon to the shim.
+//   - OpAgentFiles (agentfiles.go) merges JSON keys into the agent files
+//     in the home folder of the agent user.
 //   - OpFSEvents (fsreplay.go) replays batches of host file events, so
 //     that file watchers in the guest see the host changes.
 //   - OpDiskBuild (diskbuild.go) unpacks the image layers into the new
