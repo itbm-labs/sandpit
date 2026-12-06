@@ -1,0 +1,215 @@
+package service
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// fakeLaunchd is launchd for tests, for the user 501.
+type fakeLaunchd struct {
+	mu       sync.Mutex
+	plist    string
+	loaded   bool
+	running  bool
+	disabled bool
+	oldForm  bool // print-disabled of macOS 10.15 (=> true)
+}
+
+const testTarget = "gui/501/" + LaunchdLabel
+
+func (f *fakeLaunchd) run(line string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fail := errors.New("exit status 1")
+	switch line {
+	case "launchctl print " + testTarget:
+		if !f.loaded {
+			return "Could not find service \"" + LaunchdLabel + "\" in domain for user gui: 501\n", errors.New("exit status 113")
+		}
+		state := "not running"
+		if f.running {
+			state = "running"
+		}
+		return testTarget + " = {\n\tactive count = 1\n\tpath = " + f.plist + "\n\ttype = LaunchAgent\n\tstate = " + state +
+			"\n\n\tendpoints = {\n\t}\n\tproperties = runatload | keepalive\n}\n", nil
+	case "launchctl bootstrap gui/501 " + f.plist:
+		if f.disabled {
+			return "Bootstrap failed: 5: Input/output error\n", errors.New("exit status 5")
+		}
+		if !exists(f.plist) {
+			return "Bootstrap failed: 2: No such file or directory\n", errors.New("exit status 2")
+		}
+		f.loaded, f.running = true, true
+		return "", nil
+	case "launchctl kickstart " + testTarget:
+		if !f.loaded {
+			return "Could not find service\n", errors.New("exit status 113")
+		}
+		f.running = true
+		return "", nil
+	case "launchctl bootout " + testTarget:
+		f.loaded, f.running = false, false
+		return "", nil
+	case "launchctl enable " + testTarget:
+		f.disabled = false
+		return "", nil
+	case "launchctl print-disabled gui/501":
+		value := "enabled"
+		switch {
+		case f.disabled && f.oldForm:
+			value = "true"
+		case f.disabled:
+			value = "disabled"
+		case f.oldForm:
+			value = "false"
+		}
+		return "disabled services = {\n\t\"com.apple.Siri.agent\" => disabled\n\t\"" + LaunchdLabel + "\" => " + value + "\n}\n", nil
+	}
+	return "unknown command", fail
+}
+
+func newFakeLaunchd(t *testing.T) (*launchdManager, *fakeLaunchd, *fakeRunner) {
+	t.Helper()
+	fl := &fakeLaunchd{}
+	r := &fakeRunner{fn: fl.run}
+	o := testOptions(t, r)
+	o.UID = 501
+	o.DaemonPath = "/Applications/Sandpit.app/Contents/MacOS/sandpitd"
+	m := newLaunchd(o).(*launchdManager)
+	fl.plist = m.plistPath()
+	return m, fl, r
+}
+
+func TestLaunchdLifecycle(t *testing.T) {
+	asUser(t, 501)
+	m, fl, r := newFakeLaunchd(t)
+	ctx := t.Context()
+	if m.Kind() != KindLaunchd || !strings.HasSuffix(fl.plist, "/Library/LaunchAgents/io.github.itbm.sandpit.sandpitd.plist") {
+		t.Fatalf("kind %s, plist %s", m.Kind(), fl.plist)
+	}
+	if err := m.Start(ctx); !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("Start before Install: %v", err)
+	}
+	st, err := m.Status(ctx)
+	if err != nil || st.Installed || st.Enabled || st.Running || st.Path != fl.plist {
+		t.Errorf("status before Install: %+v, %v", st, err)
+	}
+
+	fl.disabled = true
+	if err := m.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want, _ := LaunchdPlist(LaunchdLabel, m.o.DaemonPath, m.o.LogDir)
+	if data, err := os.ReadFile(fl.plist); err != nil || string(data) != string(want) {
+		t.Fatalf("plist = %q (%v)", data, err)
+	}
+	if mode(t, fl.plist) != 0o644 || mode(t, m.o.LogDir) != 0o700 || mode(t, m.o.logFile()) != 0o600 {
+		t.Errorf("plist mode %v, log folder mode %v, log mode %v", mode(t, fl.plist), mode(t, m.o.LogDir), mode(t, m.o.logFile()))
+	}
+	// Install does not start the daemon, and undoes a "launchctl disable".
+	if fl.loaded || fl.disabled || !r.has("launchctl enable "+testTarget) {
+		t.Errorf("after Install: loaded %v, disabled %v, %q", fl.loaded, fl.disabled, r.commands())
+	}
+	if st, _ = m.Status(ctx); !st.Installed || !st.Enabled || st.Running {
+		t.Errorf("status after Install: %+v", st)
+	}
+
+	r.reset()
+	if err := m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !r.has("launchctl bootstrap gui/501 "+fl.plist) || !r.has("launchctl kickstart "+testTarget) {
+		t.Errorf("Start: %q", r.commands())
+	}
+	if st, _ = m.Status(ctx); !st.Running {
+		t.Errorf("status after Start: %+v", st)
+	}
+
+	// The agent is loaded, but the daemon stopped: Start only kicks it.
+	fl.running = false
+	r.reset()
+	if err := m.Start(ctx); err != nil || r.has("launchctl bootstrap gui/501 "+fl.plist) || !fl.running {
+		t.Errorf("Start of a loaded agent: %v, %q", err, r.commands())
+	}
+
+	if err := m.Stop(ctx); err != nil || fl.loaded {
+		t.Errorf("Stop: %v, loaded %v", err, fl.loaded)
+	}
+	if st, _ = m.Status(ctx); st.Running || !st.Installed {
+		t.Errorf("status after Stop: %+v", st)
+	}
+	// Stop of an agent that is not loaded does nothing.
+	r.reset()
+	if err := m.Stop(ctx); err != nil || r.has("launchctl bootout "+testTarget) {
+		t.Errorf("second Stop: %v, %q", err, r.commands())
+	}
+
+	if err := m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Uninstall(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if exists(fl.plist) || fl.loaded {
+		t.Errorf("after Uninstall: plist %v, loaded %v", exists(fl.plist), fl.loaded)
+	}
+	if err := m.Uninstall(ctx); err != nil {
+		t.Errorf("second Uninstall: %v", err)
+	}
+}
+
+func TestLaunchdStatusDisabled(t *testing.T) {
+	asUser(t, 501)
+	m, fl, _ := newFakeLaunchd(t)
+	if err := m.Install(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, old := range []bool{false, true} {
+		fl.disabled, fl.oldForm = true, old
+		st, _ := m.Status(t.Context())
+		if !st.Installed || st.Enabled || !strings.Contains(st.Detail, "disabled") {
+			t.Errorf("old form %v: status %+v", old, st)
+		}
+		fl.disabled = false
+		if st, _ = m.Status(t.Context()); !st.Enabled || st.Detail != "" {
+			t.Errorf("old form %v, enabled: status %+v", old, st)
+		}
+	}
+	// A disabled agent cannot load.
+	fl.disabled = true
+	if err := m.Start(t.Context()); err == nil || !strings.Contains(err.Error(), "launchctl bootstrap gui/501 ") || !strings.Contains(err.Error(), "Input/output error") {
+		t.Errorf("Start of a disabled agent: %v", err)
+	}
+}
+
+func TestLaunchdParsers(t *testing.T) {
+	out := "disabled services = {\n\t\"" + LaunchdLabel + ".x\" => disabled\n\t\"x" + LaunchdLabel + "\" => disabled\n}\n"
+	if launchdDisabled(out, LaunchdLabel) {
+		t.Error("a label with the same start counts")
+	}
+	if !launchdDisabled("\t\""+LaunchdLabel+"\" => true\n", LaunchdLabel) || launchdDisabled("\""+LaunchdLabel+"\" => false", LaunchdLabel) {
+		t.Error("the old form is not read")
+	}
+	if launchdDisabled("", LaunchdLabel) || launchdRunning("") || launchdRunning("state = not running\n") {
+		t.Error("empty output")
+	}
+	if !launchdRunning("x = {\n\tstate = running\n}") {
+		t.Error("running is not read")
+	}
+}
+
+func TestLaunchdInstallRefusals(t *testing.T) {
+	m, fl, r := newFakeLaunchd(t)
+	asUser(t, 0)
+	if err := m.Install(t.Context()); !errors.Is(err, ErrRoot) || exists(fl.plist) || len(r.commands()) != 0 {
+		t.Errorf("Install as root: %v, %q", err, r.commands())
+	}
+	asUser(t, 501)
+	m.o.DaemonPath = "Sandpit.app/sandpitd"
+	if err := m.Install(t.Context()); err == nil || exists(fl.plist) {
+		t.Errorf("Install with a relative path: %v", err)
+	}
+}

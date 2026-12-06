@@ -5,15 +5,19 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/itbm/sandpit/internal/service"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client/clienttest"
@@ -336,7 +340,7 @@ func TestDaemonStartStopSystemd(t *testing.T) {
 	var srv *clienttest.Server
 	host.run = func(name string, args ...string) (string, error) {
 		switch strings.Join(args, " ") {
-		case "--user cat sandpitd.service", "--user is-active --quiet sandpitd":
+		case "--user show --property=Version", "--user cat sandpitd.service", "--user is-active --quiet sandpitd":
 			return "", nil
 		case "--user start sandpitd":
 			s, err := clienttest.StartAt(sock)
@@ -394,6 +398,201 @@ func TestDaemonStartStopSystemd(t *testing.T) {
 	h.probes = host.probes(t)
 	if code := h.run("daemon", "start"); code != 125 || !strings.Contains(h.errs(), "Failed to start sandpitd.service") {
 		t.Errorf("systemctl fails: exit %d, %q", code, h.errs())
+	}
+}
+
+// fakeService is a per-user service for the tests of daemon start and
+// stop. Start runs a fake daemon at sock, and Stop closes it. For the kind
+// startup, Stop and Status use the Options of the CLI, as the real Manager
+// does.
+type fakeService struct {
+	t         *testing.T
+	kind      service.Kind
+	installed bool
+	running   bool
+	sock      string
+	srv       *clienttest.Server
+	opts      service.Options
+	calls     []string
+	startErr  error
+}
+
+func (f *fakeService) Kind() service.Kind { return f.kind }
+
+func (f *fakeService) Install(context.Context) error {
+	f.calls = append(f.calls, "install")
+	return nil
+}
+
+func (f *fakeService) Uninstall(context.Context) error {
+	f.calls = append(f.calls, "uninstall")
+	return nil
+}
+
+func (f *fakeService) Start(context.Context) error {
+	f.calls = append(f.calls, "start")
+	if f.startErr != nil {
+		return f.startErr
+	}
+	s, err := clienttest.StartAt(f.sock)
+	if err != nil {
+		return err
+	}
+	f.t.Cleanup(s.Close)
+	f.srv, f.running = s, true
+	return nil
+}
+
+func (f *fakeService) Stop(ctx context.Context) error {
+	f.calls = append(f.calls, "stop")
+	if f.kind == service.KindStartup {
+		return f.opts.Stop(ctx)
+	}
+	f.srv.Close()
+	f.running = false
+	return nil
+}
+
+func (f *fakeService) Status(ctx context.Context) (service.Status, error) {
+	running := f.running
+	if f.kind == service.KindStartup {
+		running = f.opts.Running(ctx)
+	}
+	return service.Status{Kind: f.kind, Installed: f.installed, Running: running}, nil
+}
+
+// useService makes the CLI use f as the per-user service.
+func useService(t *testing.T, f *fakeService) {
+	t.Helper()
+	old := newServiceManager
+	newServiceManager = func(o service.Options) (service.Manager, error) {
+		f.opts = o
+		return f, nil
+	}
+	t.Cleanup(func() { newServiceManager = old })
+}
+
+func TestDaemonStartStopLaunchd(t *testing.T) {
+	h := newHarness(t)
+	sock := noSocket(t, h)
+	h.probes = newFakeHost(t).probes(t)
+	f := &fakeService{t: t, kind: service.KindLaunchd, installed: true, sock: sock}
+	useService(t, f)
+
+	h.mustRun(0, "daemon", "start")
+	if !strings.Contains(h.errs(), "Starting io.github.itbm.sandpit.sandpitd with launchd...") || !strings.Contains(h.errs(), "The daemon runs.") {
+		t.Errorf("start: %q", h.errs())
+	}
+	if f.opts.LogDir != h.paths.StateDir || f.opts.UID != 1000 || f.opts.Run == nil || f.opts.Stop == nil || f.opts.Running == nil {
+		t.Errorf("options: %+v", f.opts)
+	}
+	h.mustRun(0, "daemon", "stop")
+	if !strings.Contains(h.errs(), "The daemon is stopped.") || strings.Join(f.calls, ",") != "start,stop" {
+		t.Errorf("stop: %q, calls %q", h.errs(), f.calls)
+	}
+
+	// The agent cannot load.
+	f.startErr = errors.New("launchctl bootstrap gui/1000 /x.plist failed: Bootstrap failed: 5: Input/output error")
+	if code := h.run("daemon", "start"); code != 125 || !strings.Contains(h.errs(), "Bootstrap failed: 5") || !strings.Contains(h.errs(), "Hint: Look at the log: sandpit daemon logs --tail 20") {
+		t.Errorf("start error: exit %d, %q", code, h.errs())
+	}
+
+	// With no agent, start runs sandpitd itself.
+	f.installed, f.startErr, f.calls = false, nil, nil
+	if code := h.run("daemon", "start"); code != 125 || !strings.Contains(h.errs(), "cannot find sandpitd") || len(f.calls) != 0 {
+		t.Errorf("start with no agent: exit %d, %q, calls %q", code, h.errs(), f.calls)
+	}
+	// An agent that does not run the daemon: stop does not use it.
+	f.installed = true
+	h.mustRun(0, "daemon", "stop")
+	if !strings.Contains(h.errs(), "The daemon does not run.") || len(f.calls) != 0 {
+		t.Errorf("stop of an agent that does not run: %q, calls %q", h.errs(), f.calls)
+	}
+}
+
+// TestDaemonStopStartupEntry checks that stop asks a daemon of the Windows
+// start-up entry to stop over the API, one time, and uses the PID file
+// when the daemon does not have the call.
+func TestDaemonStopStartupEntry(t *testing.T) {
+	h := newHarness(t)
+	sock := noSocket(t, h)
+	h.probes = newFakeHost(t).probes(t)
+	srv, err := clienttest.StartAt(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(srv.Close)
+	f := &fakeService{t: t, kind: service.KindStartup, installed: true, sock: sock}
+	useService(t, f)
+
+	h.mustRun(0, "daemon", "start")
+	if !strings.Contains(h.errs(), "The daemon runs already.") || len(f.calls) != 0 {
+		t.Errorf("start: %q, calls %q", h.errs(), f.calls)
+	}
+	// The fake daemon answers 501 to the shutdown call, and there is no
+	// PID file.
+	h.mustRun(0, "daemon", "stop")
+	if n := len(srv.RequestsTo("POST", "/v1/system/shutdown")); n != 1 || strings.Join(f.calls, ",") != "stop" {
+		t.Errorf("%d shutdown calls, service calls %q", n, f.calls)
+	}
+	if !strings.Contains(h.errs(), "The daemon does not run.") {
+		t.Errorf("stop: %q", h.errs())
+	}
+}
+
+// shutdownServer is a daemon that has the shutdown call of the API. It
+// answers code to the call; with 202 it then stops answering.
+func shutdownServer(t *testing.T, sock string, code int) *atomic.Int32 {
+	t.Helper()
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/system/health", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	mux.HandleFunc("POST /v1/system/shutdown", func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
+		if code != http.StatusAccepted {
+			_, _ = w.Write([]byte(`{"code":"not_found","message":"no such route"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"status":"stopping"}`))
+		w.(http.Flusher).Flush()
+		// The daemon stops: it closes the listener and all connections.
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			_ = srv.Close()
+		}()
+	})
+	srv.Handler = mux
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return &calls
+}
+
+func TestDaemonStopShutdownAPI(t *testing.T) {
+	h := newHarness(t)
+	sock := noSocket(t, h)
+	h.probes = newFakeHost(t).probes(t)
+	calls := shutdownServer(t, sock, http.StatusAccepted)
+	h.mustRun(0, "daemon", "stop")
+	if !strings.Contains(h.errs(), "The daemon is stopped.") || calls.Load() != 1 {
+		t.Errorf("stop: %q, %d shutdown calls", h.errs(), calls.Load())
+	}
+
+	// An older daemon answers 404: stop uses the PID file.
+	sock = noSocket(t, h)
+	calls = shutdownServer(t, sock, http.StatusNotFound)
+	h.mustRun(0, "daemon", "stop")
+	if !strings.Contains(h.errs(), "The daemon does not run.") || calls.Load() != 1 {
+		t.Errorf("stop of an older daemon: %q, %d shutdown calls", h.errs(), calls.Load())
 	}
 }
 

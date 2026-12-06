@@ -1207,10 +1207,22 @@ Start the daemon.
 sandpit daemon start [flags]
 ```
 
-Start starts sandpitd. If the systemd user unit sandpitd.service exists,
-start uses "systemctl --user start sandpitd". Else it starts sandpitd in the
-background, with its output in the daemon log. Start waits until the daemon
-answers.
+Start starts sandpitd. When the per-user service of the daemon is
+installed, start uses the service manager:
+
+  - Linux: the systemd user unit sandpitd.service, with
+    "systemctl --user start sandpitd".
+  - macOS: the launchd agent io.github.itbm.sandpit.sandpitd in
+    ~/Library/LaunchAgents, with "launchctl bootstrap" and "launchctl
+    kickstart".
+
+Else start runs sandpitd in the background, with its output in the daemon
+log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
+at login, so start also runs sandpitd in the background. Start waits until
+the daemon answers.
+
+The desktop app installs the service. A package or "make install" can also
+install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
@@ -1237,6 +1249,14 @@ Stop the daemon (the sandboxes keep running).
 ```text
 sandpit daemon stop
 ```
+
+Stop stops sandpitd. The sandboxes keep running, and the next daemon
+finds them again.
+
+When systemd or launchd runs the daemon as a per-user service, stop uses
+the service manager. Else stop asks the daemon to stop over the API. A
+daemon that does not have this call gets a signal: stop finds its process
+in the PID file of the runtime folder.
 
 ### sandpit df
 

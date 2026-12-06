@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm/sandpit/internal/service"
 	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -36,15 +38,87 @@ func healthy(ctx context.Context, c *client.Client) bool {
 	return err == nil
 }
 
-const unitName = "sandpitd.service"
+// newServiceManager makes the Manager of the per-user service of the
+// daemon. Tests replace it.
+var newServiceManager = service.New
 
-// hasUserUnit tells if systemd knows the user unit of the daemon.
-func (a *app) hasUserUnit() bool {
-	if _, err := a.probes.lookPath("systemctl"); err != nil {
-		return false
+// daemonService returns the per-user service of the daemon and its state.
+// ok is false when the CLI cannot read the state. Then start and stop
+// manage the daemon process directly.
+func (a *app) daemonService(ctx context.Context, c *client.Client) (m service.Manager, st service.Status, ok bool) {
+	p, err := a.d.Paths()
+	if err != nil {
+		return nil, st, false
 	}
-	_, err := a.probes.run("systemctl", "--user", "cat", unitName)
-	return err == nil
+	bin, _ := a.daemonBinary()
+	m, err = newServiceManager(service.Options{
+		DaemonPath: bin,
+		LogDir:     p.StateDir,
+		UID:        a.probes.uid(),
+		Run: service.RunnerFunc(func(_ context.Context, name string, args ...string) (string, error) {
+			return a.probes.run(name, args...)
+		}),
+		LookPath: a.probes.lookPath,
+		Stop:     func(ctx context.Context) error { return shutdownDaemon(ctx, c) },
+		Running:  func(ctx context.Context) bool { return healthy(ctx, c) },
+	})
+	if err != nil {
+		return nil, st, false
+	}
+	if st, err = m.Status(ctx); err != nil {
+		return nil, st, false
+	}
+	return m, st, true
+}
+
+// serviceManaged tells if a service manager runs the daemon of this kind
+// of service. The Windows start-up entry runs the daemon only at login, so
+// start runs it in the background, as with no service.
+func serviceManaged(k service.Kind) bool { return k == service.KindSystemd || k == service.KindLaunchd }
+
+// serviceName is the name of the service for the user.
+func serviceName(k service.Kind) string {
+	if k == service.KindLaunchd {
+		return service.LaunchdLabel
+	}
+	return service.UnitName
+}
+
+// shutdownDaemon asks the daemon to stop with the shutdown call of the
+// API. It returns an error that wraps errors.ErrUnsupported when the
+// daemon does not have the call (HTTP 404, 405 or 501).
+func shutdownDaemon(ctx context.Context, c *client.Client) error {
+	err := c.ShutdownDaemon(ctx)
+	var e *client.Error
+	if errors.As(err, &e) && (e.Code == client.CodeNotImplemented || e.Status == http.StatusNotFound ||
+		e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented) {
+		return fmt.Errorf("the daemon has no shutdown call: %w", errors.ErrUnsupported)
+	}
+	return err
+}
+
+// waitStopped waits until the daemon does not answer. It returns false
+// when the daemon still answers after d.
+func waitStopped(ctx context.Context, c *client.Client, d time.Duration) bool {
+	deadline := time.Now().Add(d)
+	for healthy(ctx, c) {
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return true
+}
+
+// daemonExe is the file name of the daemon.
+func daemonExe() string {
+	if runtime.GOOS == "windows" {
+		return "sandpitd.exe"
+	}
+	return "sandpitd"
 }
 
 // daemonBinary finds sandpitd: next to the CLI binary, then in PATH.
@@ -53,8 +127,8 @@ func (a *app) daemonBinary() (string, error) {
 		if r, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = r
 		}
-		p := filepath.Join(filepath.Dir(exe), "sandpitd")
-		if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+		p := filepath.Join(filepath.Dir(exe), daemonExe())
+		if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
 			return p, nil
 		}
 	}
@@ -87,10 +161,22 @@ func (a *app) daemonStartCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "start",
 		Short: "Start the daemon",
-		Long: `Start starts sandpitd. If the systemd user unit sandpitd.service exists,
-start uses "systemctl --user start sandpitd". Else it starts sandpitd in the
-background, with its output in the daemon log. Start waits until the daemon
-answers.
+		Long: `Start starts sandpitd. When the per-user service of the daemon is
+installed, start uses the service manager:
+
+  - Linux: the systemd user unit sandpitd.service, with
+    "systemctl --user start sandpitd".
+  - macOS: the launchd agent io.github.itbm.sandpit.sandpitd in
+    ~/Library/LaunchAgents, with "launchctl bootstrap" and "launchctl
+    kickstart".
+
+Else start runs sandpitd in the background, with its output in the daemon
+log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
+at login, so start also runs sandpitd in the background. Start waits until
+the daemon answers.
+
+The desktop app installs the service. A package or "make install" can also
+install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
@@ -111,10 +197,14 @@ SANDPIT_HOST.`,
 			}
 			exited := make(chan error, 1)
 			var logPath string
-			if a.hasUserUnit() {
-				a.infof("Starting %s with systemd...", unitName)
-				if out, err := a.probes.run("systemctl", "--user", "start", "sandpitd"); err != nil {
-					return &sandpitError{msg: "systemctl --user start sandpitd failed: " + strings.TrimSpace(out), hint: "journalctl --user -u sandpitd"}
+			if m, st, ok := a.daemonService(ctx, c); ok && st.Installed && serviceManaged(st.Kind) {
+				a.infof("Starting %s with %s...", serviceName(st.Kind), st.Kind)
+				if err := m.Start(ctx); err != nil {
+					hint := "Look at the log: sandpit daemon logs --tail 20"
+					if st.Kind == service.KindSystemd {
+						hint = "journalctl --user -u sandpitd"
+					}
+					return &sandpitError{msg: err.Error(), hint: hint}
 				}
 			} else {
 				bin, err := a.daemonBinary()
@@ -178,7 +268,14 @@ func (a *app) daemonStopCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "stop",
 		Short: "Stop the daemon (the sandboxes keep running)",
-		Args:  noArgs,
+		Long: `Stop stops sandpitd. The sandboxes keep running, and the next daemon
+finds them again.
+
+When systemd or launchd runs the daemon as a per-user service, stop uses
+the service manager. Else stop asks the daemon to stop over the API. A
+daemon that does not have this call gets a signal: stop finds its process
+in the PID file of the runtime folder.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -187,11 +284,28 @@ func (a *app) daemonStopCmd() *cobra.Command {
 			if err := a.localDaemon(cmd, c); err != nil {
 				return err
 			}
-			if a.hasUserUnit() {
-				if _, err := a.probes.run("systemctl", "--user", "is-active", "--quiet", "sandpitd"); err == nil {
-					if out, err := a.probes.run("systemctl", "--user", "stop", "sandpitd"); err != nil {
-						return &sandpitError{msg: "systemctl --user stop sandpitd failed: " + strings.TrimSpace(out)}
+			ctx := cmd.Context()
+			triedAPI := false
+			if m, st, ok := a.daemonService(ctx, c); ok && st.Installed && st.Running {
+				// For the Windows start-up entry, Stop is the shutdown
+				// call of the API.
+				triedAPI = !serviceManaged(st.Kind)
+				err := m.Stop(ctx)
+				switch {
+				case err == nil:
+					if waitStopped(ctx, c, 15*time.Second) {
+						a.infof("The daemon is stopped.")
+						return nil
 					}
+					// Another daemon answers at the socket. Stop it below.
+				case !errors.Is(err, errors.ErrUnsupported):
+					return &sandpitError{msg: err.Error()}
+				}
+			}
+			if !triedAPI && healthy(ctx, c) {
+				// A daemon that does not have the shutdown call gets the
+				// signal below.
+				if err := shutdownDaemon(ctx, c); err == nil && waitStopped(ctx, c, 15*time.Second) {
 					a.infof("The daemon is stopped.")
 					return nil
 				}
