@@ -124,6 +124,15 @@ func (s *server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		s.writeError(w, r, invalid("hosts must have at least one host pattern"))
 		return
 	}
+	switch src := deref(body.Source); src {
+	case "", api.PolicyRuleCreateSourceUser:
+	case api.PolicyRuleCreateSourceEnv:
+		s.writeError(w, r, phaseError("The env rule source", 3))
+		return
+	default:
+		s.writeError(w, r, invalid("source must be user or env, not %q", src))
+		return
+	}
 	rule := policy.Rule{
 		Action:  policy.Action(body.Decision),
 		Kind:    policy.Kind(body.Kind),

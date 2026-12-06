@@ -397,8 +397,9 @@ type idempotencyKeyCtx struct{}
 
 // WithIdempotencyKey returns a context that sets the Idempotency-Key header
 // of each POST that uses this context, or a context made from it:
-// CreateSandbox, StartSandbox, StopSandbox, CreateExec, CreatePolicyRule
-// and PullTemplate. For 24 hours, the daemon answers the same key, method
+// CreateSandbox, StartSandbox, StopSandbox, CreateExec, CreatePolicyRule,
+// PullTemplate, ApplySandboxChanges, StartSecretLogin, SubmitOperationCode,
+// SaveTemplate and ShutdownDaemon. For 24 hours, the daemon answers the same key, method
 // and path again with the first response, and it refuses the key for
 // another request. So make a new context with a new key for each
 // operation, and use the same key only to send the operation again after a

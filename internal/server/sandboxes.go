@@ -41,6 +41,13 @@ func (s *server) writeOperation(w http.ResponseWriter, op *sandbox.Operation) {
 }
 
 func (s *server) ListSandboxes(w http.ResponseWriter, r *http.Request, params api.ListSandboxesParams) {
+	// Sandbox labels are not available yet. A filter by label must never
+	// give the list of all sandboxes, so refuse it. The usage parameter
+	// only makes the list slower, so ignore it.
+	if params.Label != nil {
+		s.writeError(w, r, phaseError("Sandbox labelling", 3))
+		return
+	}
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
@@ -107,6 +114,9 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 	}
 	if req.Agent == "" {
 		return req, invalid("agent is required").withHint(`Give an agent, for example {"agent": "claude"}.`)
+	}
+	if len(deref(b.Labels)) > 0 {
+		return req, phaseError("Sandbox labelling", 3)
 	}
 	switch req.Mode {
 	case "", sandbox.ModeDirect, sandbox.ModeMountless, sandbox.ModeClone:

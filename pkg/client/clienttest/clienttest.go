@@ -273,6 +273,14 @@ func writeError(w http.ResponseWriter, status int, code, msg, hint string) {
 	writeJSON(w, status, e)
 }
 
+// phaseError writes the answer of the daemon for a feature of a later
+// phase of the roadmap: 501 with the code not_implemented and the same
+// message.
+func phaseError(w http.ResponseWriter, feature string, phase int) {
+	writeError(w, http.StatusNotImplemented, "not_implemented",
+		fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, phase), "")
+}
+
 func (s *Server) nextID(prefix string) string {
 	s.idSeq++
 	return fmt.Sprintf("%s%04d", prefix, s.idSeq)
@@ -367,8 +375,13 @@ func (s *Server) publish(typ, sandbox string, data map[string]any) api.Event {
 
 // ---- Sandboxes ----
 
-// ListSandboxes implements api.ServerInterface.
+// ListSandboxes implements api.ServerInterface. As in the daemon, a filter
+// by label gives 501, and the fake ignores usage.
 func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params api.ListSandboxesParams) {
+	if params.Label != nil {
+		phaseError(w, "Sandbox labelling", 3)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []api.Sandbox{}
@@ -405,6 +418,10 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	}
 	if req.Agent == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")
+		return
+	}
+	if req.Labels != nil && len(*req.Labels) > 0 {
+		phaseError(w, "Sandbox labelling", 3)
 		return
 	}
 	s.mu.Lock()
@@ -669,8 +686,12 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
 		return
 	}
-	if len(c.Hosts) == 0 || !c.Decision.Valid() || !c.Kind.Valid() {
+	if len(c.Hosts) == 0 || !c.Decision.Valid() || !c.Kind.Valid() || (c.Source != nil && !c.Source.Valid()) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad rule", "")
+		return
+	}
+	if c.Source != nil && *c.Source == api.PolicyRuleCreateSourceEnv {
+		phaseError(w, "The env rule source", 3)
 		return
 	}
 	s.mu.Lock()
