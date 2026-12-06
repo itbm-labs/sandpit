@@ -3,7 +3,9 @@ package cli
 import "github.com/spf13/cobra"
 
 // This file has the commands of later phases. Each one gives exit code 125
-// and the message of phase.
+// and the message of phase. Some features keep their commands in a file of
+// their own (later_<feature>.go). The change that ships such a feature
+// deletes its file, and does not change this file.
 
 func laterCmd(use, short, feature string, n int) *cobra.Command {
 	return &cobra.Command{
@@ -12,23 +14,6 @@ func laterCmd(use, short, feature string, n int) *cobra.Command {
 		DisableFlagParsing: true,
 		RunE:               func(*cobra.Command, []string) error { return phase(feature, n) },
 	}
-}
-
-func (a *app) diffCmd() *cobra.Command {
-	return laterCmd("diff NAME", "Show the changes of a review-mode sandbox (phase 3)", "Review mode", 3)
-}
-
-func (a *app) applyCmd() *cobra.Command {
-	return laterCmd("apply NAME [PATH...]", "Copy the changes of a review-mode sandbox to the host (phase 3)", "Review mode", 3)
-}
-
-func (a *app) envCmd() *cobra.Command {
-	cmd := groupCmd("env", "Start and stop the sandboxes of a sandpit.yaml file (phase 3)")
-	cmd.AddCommand(
-		laterCmd("up", "Start the sandboxes of sandpit.yaml (phase 3)", "Environment files (sandpit.yaml) support", 3),
-		laterCmd("down", "Stop the sandboxes of sandpit.yaml (phase 3)", "Environment files (sandpit.yaml) support", 3),
-	)
-	return cmd
 }
 
 func (a *app) mcpCmd() *cobra.Command {

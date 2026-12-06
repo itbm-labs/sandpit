@@ -31,6 +31,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,6 +49,14 @@ var fakeNames = []string{
 	// OpenCode agents.
 	"bedrock-runtime.us-east-1.amazonaws.com", "api.individual.githubcopilot.com",
 	"q.us-east-1.amazonaws.com", "models.opencode.ai", "opencode.ai",
+	// The login, token and API hosts of the OAuth providers: Anthropic,
+	// OpenAI and Google. A test serves them with Handle.
+	"platform.claude.com", "claude.com", "console.anthropic.com", "claude.ai",
+	"auth.openai.com", "chatgpt.com",
+	"accounts.google.com", "oauth2.googleapis.com", "cloudcode-pa.googleapis.com",
+	// The registry hosts of Docker Hub and of the GitHub container
+	// registry. A test serves them with Handle.
+	"index.docker.io", "registry-1.docker.io", "auth.docker.io", "ghcr.io",
 	untrustedName,
 }
 
@@ -71,7 +80,8 @@ const untrustedName = "www.example.org"
 //     of the test environment.
 //
 // The HTTP servers answer each request with a JSON EchoResponse, and keep
-// a record of the request (see Requests and RequestsTo).
+// a record of the request (see Requests and RequestsTo). Handle sets a
+// handler of the test for one host in place of the echo handler.
 type FakeNet struct {
 	// CAFile is a PEM file with the test CA and the certificates of
 	// SANDPIT_E2E_UPSTREAM_CA. Write it to network.upstream_ca_file, so
@@ -94,6 +104,8 @@ type FakeNet struct {
 	reqs     []SeenRequest
 	connects []string
 	closers  []io.Closer
+	// handlers are the handlers that Handle set, by host name.
+	handlers map[string]http.Handler
 }
 
 // SeenRequest is the record of a request that a server of a FakeNet got.
@@ -126,6 +138,9 @@ const (
 	maxSeenBody = 64 << 10
 	// maxEchoBody is the most body that an EchoResponse has.
 	maxEchoBody = 1 << 20
+	// maxHandleBody is the most body that a handler of Handle gets. The
+	// FakeNet reads the whole body before it calls the handler.
+	maxHandleBody = 16 << 20
 )
 
 // EchoResponse is the body of each answer of the HTTP servers.
@@ -150,15 +165,16 @@ func NewFakeNet(t testing.TB) *FakeNet {
 	var tok [8]byte
 	_, _ = rand.Read(tok[:])
 	f := &FakeNet{
-		Token:  hex.EncodeToString(tok[:]),
-		names:  map[string]bool{},
-		parent: httpproxy.FromEnvironment().ProxyFunc(),
+		Token:    hex.EncodeToString(tok[:]),
+		names:    map[string]bool{},
+		parent:   httpproxy.FromEnvironment().ProxyFunc(),
+		handlers: map[string]http.Handler{},
 	}
 	for _, n := range fakeNames {
 		f.names[n] = true
 	}
 	t.Cleanup(f.close)
-	f.handler = http.HandlerFunc(f.serveEcho)
+	f.handler = http.HandlerFunc(f.route)
 	f.outbound = &http.Transport{
 		Proxy:               func(r *http.Request) (*url.URL, error) { return f.parent(r.URL) },
 		TLSHandshakeTimeout: 15 * time.Second,
@@ -206,6 +222,32 @@ func NewFakeNet(t testing.TB) *FakeNet {
 	proxyAddr := f.serve(t, &http.Server{Handler: http.HandlerFunc(f.serveProxy)}, false)
 	f.ProxyURL = "http://" + proxyAddr
 	return f
+}
+
+// Client returns an HTTP client for the test process. It sends each
+// request through the proxy of the FakeNet, and trusts the certificates of
+// CAFile. The cleanup closes its idle connections.
+func (f *FakeNet) Client(t testing.TB) *http.Client {
+	t.Helper()
+	pemData, err := os.ReadFile(f.CAFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemData) {
+		t.Fatal("the CA file of the FakeNet has no certificate")
+	}
+	proxy, err := url.Parse(f.ProxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := &http.Transport{
+		Proxy:               http.ProxyURL(proxy),
+		TLSClientConfig:     &tls.Config{RootCAs: pool},
+		TLSHandshakeTimeout: 15 * time.Second,
+	}
+	t.Cleanup(tr.CloseIdleConnections)
+	return &http.Client{Transport: tr, Timeout: 30 * time.Second}
 }
 
 // Settings returns the daemon settings that send the traffic of the
@@ -284,20 +326,74 @@ func (f *FakeNet) serveEchoTCP(t testing.TB) string {
 	return ln.Addr().String()
 }
 
-// serveEcho answers a request with an EchoResponse. The answer also has
-// the auth headers of the request in X-Echo-* headers, so that a test can
-// check that the gateway removes secrets from response headers.
-func (f *FakeNet) serveEcho(w http.ResponseWriter, r *http.Request) {
-	// Read the whole body for its size and hash, and keep its start.
-	sum := sha256.New()
-	head := &headBuffer{max: maxEchoBody}
-	size, _ := io.Copy(io.MultiWriter(sum, head), r.Body)
-	body := head.b
+// Handle makes the FakeNet send each request for host to h, in place of
+// the echo handler. Use it to serve a fake login or registry host for one
+// test. Host must be a name of fakeNames. Case is not important.
+//
+// The TLS server serves host with the certificate of the test CA, so that
+// the gateway and the guests trust it (untrustedName keeps its other CA).
+// The plain HTTP server and the absolute URLs of the proxy also go to h.
+// The FakeNet keeps a record of each request before it calls h (see
+// Requests). It reads the whole body first: h gets a body of at most
+// maxHandleBody bytes, and a larger body gets status 413.
+//
+// A nil h sets the echo handler again. Handle panics when host is not in
+// fakeNames, as http.ServeMux.Handle does for a bad pattern.
+func (f *FakeNet) Handle(host string, h http.Handler) {
+	host = strings.ToLower(host)
+	if !f.names[host] {
+		panic(fmt.Sprintf("fakenet: Handle: %q is not in fakeNames", host))
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if h == nil {
+		delete(f.handlers, host)
+		return
+	}
+	f.handlers[host] = h
+}
+
+// route sends a request to the handler of its host (see Handle), or to the
+// echo handler.
+func (f *FakeNet) route(w http.ResponseWriter, r *http.Request) {
+	host := requestHost(r)
+	f.mu.Lock()
+	h := f.handlers[host]
+	f.mu.Unlock()
+	if h == nil {
+		f.serveEcho(w, r)
+		return
+	}
+	// Read the whole body for the record, then give the same bytes to h.
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxHandleBody+1))
+	if err != nil {
+		http.Error(w, "fakenet: cannot read the request body", http.StatusBadRequest)
+		return
+	}
+	if len(body) > maxHandleBody {
+		http.Error(w, fmt.Sprintf("fakenet: the request body is larger than %d bytes", maxHandleBody), http.StatusRequestEntityTooLarge)
+		return
+	}
+	f.record(r, host, body, int64(len(body)), sha256Hex(body))
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	h.ServeHTTP(w, r)
+}
+
+// requestHost returns the Host header of r, in lower case with no port.
+func requestHost(r *http.Request) string {
 	host := strings.ToLower(r.Host)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
+	return host
+}
+
+// record keeps a record of the request r. Body is the start of the body (or
+// all of it), and size and sum are the size and the SHA-256 (lower-case
+// hex) of the whole body.
+func (f *FakeNet) record(r *http.Request, host string, body []byte, size int64, sum string) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.reqs = append(f.reqs, SeenRequest{
 		Host:       host,
 		Method:     r.Method,
@@ -308,9 +404,21 @@ func (f *FakeNet) serveEcho(w http.ResponseWriter, r *http.Request) {
 		Header:     r.Header.Clone(),
 		Body:       string(body[:min(len(body), maxSeenBody)]),
 		BodySize:   size,
-		BodySHA256: hex.EncodeToString(sum.Sum(nil)),
+		BodySHA256: sum,
 	})
-	f.mu.Unlock()
+}
+
+// serveEcho answers a request with an EchoResponse. The answer also has
+// the auth headers of the request in X-Echo-* headers, so that a test can
+// check that the gateway removes secrets from response headers.
+func (f *FakeNet) serveEcho(w http.ResponseWriter, r *http.Request) {
+	// Read the whole body for its size and hash, and keep its start.
+	sum := sha256.New()
+	head := &headBuffer{max: maxEchoBody}
+	size, _ := io.Copy(io.MultiWriter(sum, head), r.Body)
+	body := head.b
+	host := requestHost(r)
+	f.record(r, host, body, size, hex.EncodeToString(sum.Sum(nil)))
 	resp := EchoResponse{
 		Server:  echoServerName,
 		Token:   f.Token,
@@ -678,4 +786,99 @@ func randSerial(t testing.TB) *big.Int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// TestFakeNetHandle checks that Handle sends the requests for one host to
+// the handler of the test, and that the FakeNet keeps their records. It
+// needs no backend, so it runs also when the other tests skip.
+func TestFakeNetHandle(t *testing.T) {
+	f := NewFakeNet(t)
+	c := f.Client(t)
+	do := func(method, target, body string) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest(method, target, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := c.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, target, err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
+			t.Fatalf("%s %s: read the answer: %v", method, target, err)
+		}
+		return resp.StatusCode, string(b)
+	}
+
+	const host = "platform.claude.com"
+	var calls atomic.Int32
+	f.Handle("Platform.Claude.COM", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		b, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprintf(w, "handled %s %s %q tls=%v", r.Method, r.URL.Path, b, r.TLS != nil)
+	}))
+
+	// A TLS request goes to the handler with its whole body, and the
+	// FakeNet keeps the record.
+	body := "grant_type=authorization_code&code=e2e-code"
+	code, out := do(http.MethodPost, "https://"+host+"/v1/oauth/token?x=1", body)
+	if want := fmt.Sprintf("handled POST /v1/oauth/token %q tls=true", body); code != http.StatusCreated || out != want {
+		t.Errorf("handled TLS request: status %d, answer %q; want %d, %q", code, out, http.StatusCreated, want)
+	}
+	r := f.LastRequestTo(t, host)
+	switch {
+	case r.Method != http.MethodPost || r.Path != "/v1/oauth/token?x=1" || r.Query.Get("x") != "1" || !r.TLS:
+		t.Errorf("record: method %s, path %s, TLS %v", r.Method, r.Path, r.TLS)
+	case r.Body != body || r.BodySize != int64(len(body)) || r.BodySHA256 != sha256Hex([]byte(body)):
+		t.Errorf("record: body size %d, SHA-256 %s; want %d, %s", r.BodySize, r.BodySHA256, len(body), sha256Hex([]byte(body)))
+	}
+
+	// An absolute http URL at the proxy goes to the handler too.
+	code, out = do(http.MethodGet, "http://"+host+"/plain", "")
+	if want := `handled GET /plain "" tls=false`; code != http.StatusCreated || out != want {
+		t.Errorf("handled plain request: status %d, answer %q; want %q", code, out, want)
+	}
+
+	// The other names keep the echo handler.
+	if _, out := do(http.MethodGet, "https://claude.com/echo", ""); !isEcho(f, out) {
+		t.Errorf("https://claude.com: the answer does not come from the echo handler: %q", out)
+	}
+
+	// A body larger than maxHandleBody gets status 413, and the handler
+	// does not see it.
+	before := calls.Load()
+	code, _ = do(http.MethodPost, "https://"+host+"/big", strings.Repeat("a", maxHandleBody+1))
+	if code != http.StatusRequestEntityTooLarge || calls.Load() != before {
+		t.Errorf("large body: status %d, handler calls %d; want %d, 0", code, calls.Load()-before, http.StatusRequestEntityTooLarge)
+	}
+
+	// A nil handler sets the echo handler again.
+	f.Handle(host, nil)
+	if _, out := do(http.MethodGet, "https://"+host+"/again", ""); !isEcho(f, out) {
+		t.Errorf("https://%s after Handle with nil: the answer does not come from the echo handler: %q", host, out)
+	}
+
+	// A name that is not in fakeNames panics.
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("Handle of a name that is not in fakeNames did not panic")
+			}
+		}()
+		f.Handle("sandpit-e2e.invalid", http.NotFoundHandler())
+	}()
+}
+
+// isEcho tells if out is an EchoResponse of f.
+func isEcho(f *FakeNet, out string) bool {
+	_, err := f.ParseEcho(out)
+	return err == nil
 }

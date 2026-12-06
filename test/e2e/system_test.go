@@ -5,6 +5,7 @@ package e2e
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"regexp"
 	"runtime"
 	"strings"
@@ -138,41 +139,15 @@ func TestVersionWithoutDaemon(t *testing.T) {
 	}
 }
 
-// TestPhaseGating checks that features of later phases give exit code 125
-// and the roadmap message, in the CLI and in the API.
+// TestPhaseGating checks that the features of phase 4 give exit code 125
+// and the roadmap message, and that the microVM backends of phase 2 have no
+// phase error. Some features keep the test of their gate in a file of their
+// own (gate_<feature>_test.go). The change that ships such a feature
+// deletes or rewrites its file, and does not change this test.
 func TestPhaseGating(t *testing.T) {
 	d := Shared(t)
 	ws := NewWorkspace(t)
-	for _, tc := range []struct {
-		args []string
-		want string
-	}{
-		{[]string{"diff", "some-sandbox"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		{[]string{"tui"}, "comes in phase 4 of the Sandpit roadmap."},
-		{[]string{"create", "shell", ws, "--template", Template(), "--mode", "review", "--name", UniqueName("mv")}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		// The daemon refuses the backend: the error comes from the API.
-		{[]string{"create", "shell", ws, "--template", Template(), "--backend", "openvmm", "--name", UniqueName("mv")}, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
-	} {
-		r := d.Run(t, tc.args...)
-		if r.Code != 125 || !strings.Contains(r.Stderr, tc.want) {
-			t.Errorf("want exit code 125 and %q: %s", tc.want, r)
-		}
-	}
-	// No sandbox was made.
-	if out := d.MustRun(t, "ls", "-a", "-q").Stdout; strings.Contains(out, "mv-") {
-		t.Errorf("a refused create left a sandbox:\n%s", out)
-	}
-
-	// The API gives the code not_implemented.
-	be := "openvmm"
-	_, err := d.Client().CreateSandbox(Context(t), api.SandboxCreate{Agent: "shell", Workspace: &ws, Backend: &be})
-	if !client.IsNotImplemented(err) {
-		t.Fatalf("CreateSandbox with the openvmm backend: want not_implemented, got %v", err)
-	}
-	var ae *client.Error
-	if !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, "comes in phase 3 of the Sandpit roadmap.") {
-		t.Errorf("CreateSandbox error: %#v", err)
-	}
+	checkPhaseGate(t, d, "The TUI dashboard", 4, "tui")
 
 	// The microVM backends of phase 2 have no phase error. On a host where
 	// a backend works, the create makes a sandbox (not started). Else the
@@ -192,6 +167,62 @@ func TestPhaseGating(t *testing.T) {
 		}
 		if be == "vz" && runtime.GOOS == "linux" && !strings.Contains(r.Stderr, "needs macOS") {
 			t.Errorf("create with the vz backend on Linux: want the message that vz needs macOS: %s", r)
+		}
+	}
+}
+
+// checkPhaseGate runs the CLI with args. It checks that the CLI gives exit
+// code 125 and the roadmap message of feature and phase n.
+func checkPhaseGate(t *testing.T, d *Daemon, feature string, n int, args ...string) {
+	t.Helper()
+	want := fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, n)
+	if r := d.Run(t, args...); r.Code != 125 || !strings.Contains(r.Stderr, want) {
+		t.Errorf("want exit code 125 and %q: %s", want, r)
+	}
+}
+
+// checkAPIPhaseError checks that err is the error of a phase gate in the
+// API: HTTP status 501, the code not_implemented and the roadmap message of
+// feature and phase n.
+func checkAPIPhaseError(t *testing.T, err error, feature string, n int) {
+	t.Helper()
+	want := fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, n)
+	var ae *client.Error
+	if !client.IsNotImplemented(err) || !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, want) {
+		t.Errorf("want HTTP status 501, the code not_implemented and %q; got %#v", want, err)
+	}
+}
+
+// createRefused sends a create request that a phase gate must refuse, and
+// returns the error. The request does not start the sandbox. After an
+// error, createRefused checks that the daemon made no sandbox. When the
+// daemon makes the sandbox all the same, the cleanup removes it.
+func createRefused(t *testing.T, d *Daemon, req api.SandboxCreate) error {
+	t.Helper()
+	name := UniqueName("gate")
+	tmpl, start := Template(), false
+	req.Name, req.Template, req.Start = &name, &tmpl, &start
+	_, err := d.Client().CreateSandbox(Context(t), req)
+	if err == nil {
+		d.CleanupSandbox(t, name)
+	} else {
+		checkNoSandbox(t, d, name)
+	}
+	return err
+}
+
+// checkNoSandbox checks that the daemon has no sandbox with one of the
+// names. A refused create must not leave a sandbox.
+func checkNoSandbox(t *testing.T, d *Daemon, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		sb, err := d.Client().GetSandbox(Context(t), name)
+		switch {
+		case err == nil:
+			t.Errorf("a refused create left the sandbox %s (state %s)", name, sb.State)
+			d.CleanupSandbox(t, name)
+		case !client.IsNotFound(err):
+			t.Errorf("get the sandbox %s: %v", name, err)
 		}
 	}
 }
