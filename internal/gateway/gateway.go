@@ -32,6 +32,16 @@
 //     stays end to end between the guest and the server.
 //  5. Writes an audit record for each decision.
 //
+// OAuth endpoints: with Options.OAuth, the gateway gives the token, revoke
+// and blocked endpoints of the OAuth provider of each credential service
+// that the sandbox binds to the OAuth endpoints (see package oauth), after
+// the credential check of the request and before the response scrub. The
+// injector makes these hosts bound also when the binding has no secret, so
+// the gateway decrypts TLS for the first login of an agent. A guest login
+// then gives the guest placeholders, a refresh is answered on the host, and
+// a request that would make a real credential for the guest gets an error
+// answer with an audit record of the rule policy.RuleOAuthBlocked.
+//
 // DNS: the gateway answers all queries. In balanced and deny-all mode, it
 // resolves only names that an allow rule can match (policy.DNSAllowed), and
 // answers NXDOMAIN for other names. When approvals are on, a name that no
@@ -98,6 +108,7 @@ import (
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/policy"
 )
 
@@ -127,6 +138,21 @@ type PortLookup interface {
 	Lookup(ip netip.Addr, port uint16) (string, bool)
 }
 
+// OAuthEndpoints handle the OAuth endpoints of the providers of the
+// credential services that a sandbox binds. *oauth.Proxy satisfies it.
+// The methods must be safe for concurrent use.
+type OAuthEndpoints interface {
+	// Match tells if the request goes to an OAuth endpoint that RoundTrip
+	// handles. host is the host of the request with its port.
+	Match(sb *oauth.Sandbox, host string, r *http.Request) bool
+	// RoundTrip handles a request that Match accepts. next sends a
+	// request upstream, as the gateway sends other requests. A
+	// *oauth.BlockedError makes the gateway answer with its status and
+	// body, and write an audit record of the rule
+	// policy.RuleOAuthBlocked.
+	RoundTrip(r *http.Request, sb *oauth.Sandbox, host string, next func(*http.Request) (*http.Response, error)) (*http.Response, error)
+}
+
 // Options configure a Gateway.
 type Options struct {
 	Policy    *policy.Engine
@@ -154,7 +180,12 @@ type Options struct {
 	// port. For host.sandpit.internal, it checks 127.0.0.1. Nil turns the
 	// check off.
 	PublishedPorts PortLookup
-	Logger         *slog.Logger
+	// OAuth handles the OAuth endpoints in the requests that the gateway
+	// decrypts. Nil sends these requests upstream as other requests. The
+	// gateway gives OAuth only TLS requests of a sandbox with credential
+	// bindings, so it needs Injector.
+	OAuth  OAuthEndpoints
+	Logger *slog.Logger
 }
 
 // Gateway is the egress proxy. It is safe for concurrent use.

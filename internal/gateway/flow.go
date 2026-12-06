@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/policy"
 )
 
@@ -249,6 +251,30 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 	}
 	return f.g.opts.Injector != nil && f.sb.Creds != nil &&
 		f.g.opts.Injector.Bound(f.sb.Creds, net.JoinHostPort(host, strconv.Itoa(int(port))))
+}
+
+// oauthSandbox returns the sandbox for the OAuth endpoints: its name and
+// the available credential services with an OAuth provider that it binds.
+// It returns nil when the gateway has no OAuth endpoints or no credential
+// injector, or the sandbox binds no such service. With no injector, no
+// credential check runs before the endpoints and no scrub runs after them.
+func (f *flow) oauthSandbox() *oauth.Sandbox {
+	if f.g.opts.OAuth == nil || f.g.opts.Injector == nil || f.sb.Creds == nil {
+		return nil
+	}
+	var services []string
+	for _, b := range f.sb.Creds.Bindings {
+		if b.Custom || slices.Contains(services, b.Service) {
+			continue
+		}
+		if svc, ok := credentials.LookupService(b.Service); ok && svc.Available() && svc.OAuth != "" {
+			services = append(services, b.Service)
+		}
+	}
+	if len(services) == 0 {
+		return nil
+	}
+	return &oauth.Sandbox{Name: f.sb.Name, Services: services}
 }
 
 // misuse reports a blocked credential: an audit record of kind

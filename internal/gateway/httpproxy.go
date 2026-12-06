@@ -22,6 +22,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/policy"
 )
 
@@ -103,6 +104,8 @@ type reqInfo struct {
 	upSent   atomic.Int64
 	upRecv   atomic.Int64
 	upgraded atomic.Bool
+	// oauth tells that the OAuth endpoints handled the request.
+	oauth atomic.Bool
 }
 
 func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
@@ -327,7 +330,11 @@ func upgradeHasToken(v, proto string) bool {
 	return false
 }
 
-// roundTripper injects credentials, blocks misuse and scrubs responses.
+// roundTripper injects credentials, blocks misuse, gives the OAuth
+// endpoints to Options.OAuth and scrubs responses. The order is: load the
+// values (with a refresh of an OAuth record that expires soon), the
+// credential check and injection, the OAuth endpoints, the upstream
+// request, the scrub of the response.
 type roundTripper struct{ p *httpProxy }
 
 func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -343,7 +350,7 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	var vals *credentials.Values
 	if inj != nil && creds != nil {
 		var err error
-		if vals, err = inj.Load(creds); err != nil {
+		if vals, err = inj.LoadContext(req.Context(), creds); err != nil {
 			return nil, fmt.Errorf("credentials: %w", err)
 		}
 		before := req.Header.Clone()
@@ -361,6 +368,39 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Body = &misuseBody{ReadCloser: req.Body, ri: ri}
 		}
 	}
+	send := func(req *http.Request) (*http.Response, error) { return p.send(req, ri, vals) }
+	var resp *http.Response
+	var err error
+	if osb := p.oauthSandbox(ri); osb != nil && p.f.g.opts.OAuth.Match(osb, ri.credHost, req) {
+		ri.oauth.Store(true)
+		resp, err = p.f.g.opts.OAuth.RoundTrip(req, osb, ri.credHost, send)
+	} else {
+		resp, err = send(req)
+	}
+	if err != nil {
+		if m := ri.getMisuse(); m != nil {
+			return nil, m
+		}
+		return nil, err
+	}
+	if vals != nil {
+		vals.ScrubResponse(resp)
+	}
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
+			// The reverse proxy writes the 101 answer to the hijacked
+			// connection, not through the response writer.
+			ri.upgraded.Store(true)
+			resp.Body = &countRWC{ReadWriteCloser: rwc, ri: ri}
+		}
+	}
+	return resp, nil
+}
+
+// send sends a request upstream: the address check of the host, then the
+// transport. vals scrub the headers of 1xx answers; the caller scrubs the
+// final answer.
+func (p *httpProxy) send(req *http.Request, ri *reqInfo, vals *credentials.Values) (*http.Response, error) {
 	// After the credential check: the name can hold a value, and the
 	// lookup sends it to the DNS servers of the host.
 	if err := p.checkAddrs(req.Context(), ri); err != nil {
@@ -388,25 +428,18 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	if ri.h2c {
 		tr = p.h2c
 	}
-	resp, err := tr.RoundTrip(req)
-	if err != nil {
-		if m := ri.getMisuse(); m != nil {
-			return nil, m
-		}
-		return nil, err
+	return tr.RoundTrip(req)
+}
+
+// oauthSandbox returns the sandbox for the OAuth endpoints, or nil when
+// the request does not go to them: the gateway has no OAuth endpoints, the
+// request is not TLS, or the sandbox binds no service with an OAuth
+// provider.
+func (p *httpProxy) oauthSandbox(ri *reqInfo) *oauth.Sandbox {
+	if !ri.tls {
+		return nil
 	}
-	if vals != nil {
-		vals.ScrubResponse(resp)
-	}
-	if resp.StatusCode == http.StatusSwitchingProtocols {
-		if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
-			// The reverse proxy writes the 101 answer to the hijacked
-			// connection, not through the response writer.
-			ri.upgraded.Store(true)
-			resp.Body = &countRWC{ReadWriteCloser: rwc, ri: ri}
-		}
-	}
-	return resp, nil
+	return p.f.oauthSandbox()
 }
 
 // checkAddrs is for a request that the gateway dials by name. It takes the
@@ -517,6 +550,28 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 			ri.mu.Unlock()
 		}
 		writeBlocked(w, hostLabel(ri), dd.ruleID, dd.reason, false)
+		return
+	}
+	// The OAuth endpoints refuse a request that would give a real
+	// credential to the guest. The answer is a JSON error, which the
+	// agent can read, and the record has the rule of the block.
+	var be *oauth.BlockedError
+	if errors.As(err, &be) {
+		if ri != nil {
+			ri.mu.Lock()
+			ri.denied = &dialDenied{ruleID: policy.RuleOAuthBlocked, reason: be.Reason}
+			ri.mu.Unlock()
+		}
+		status := be.Status
+		if status < 400 || status > 599 {
+			status = http.StatusForbidden
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Length", strconv.Itoa(len(be.Body)))
+		w.WriteHeader(status)
+		_, _ = w.Write(be.Body)
 		return
 	}
 	// The credential injector refuses some requests with a status, for
@@ -857,7 +912,8 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rec.RuleID = ri.addrDec.RuleID
 			rec.Reason = ri.addrDec.Reason
 		}
-		if ri.denied != nil {
+		denied := ri.denied != nil
+		if denied {
 			rec.Decision = string(policy.Deny)
 			rec.RuleID = ri.denied.ruleID
 			rec.Reason = ri.denied.reason
@@ -876,6 +932,9 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		rec.BytesSent += ri.upSent.Load()
 		rec.BytesReceived = cw.n + ri.upRecv.Load()
 		rec.DurationMS = time.Since(start).Milliseconds()
+		if ri.oauth.Load() && !denied {
+			rec.Reason = cleanText(rec.Reason+" The gateway handled the OAuth endpoint, so the guest got no real token.", 1000)
+		}
 		if cw.stalled.Load() {
 			rec.Reason = cleanText(rec.Reason+fmt.Sprintf(" The guest took no data for %s, so the gateway ended the response.", guestWriteStall), 1000)
 		}
