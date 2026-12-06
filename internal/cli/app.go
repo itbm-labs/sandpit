@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
 	"time"
 
@@ -99,10 +98,10 @@ func newApp(d Deps) *app {
 		d.Terminal = newFileTerminal(d.Stdin, d.Stdout)
 	}
 	if d.Notify == nil {
-		d.Notify = signal.Notify
+		d.Notify = notifySignals
 	}
 	if d.StopNotify == nil {
-		d.StopNotify = signal.Stop
+		d.StopNotify = stopSignals
 	}
 	if d.Paths == nil {
 		d.Paths = paths.Default

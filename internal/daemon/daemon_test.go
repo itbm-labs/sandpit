@@ -283,9 +283,7 @@ func TestSIGHUPReloads(t *testing.T) {
 	if err := os.WriteFile(p.SettingsFile(), []byte("approvals:\n  enabled: true\n  timeout: 12s\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
-		t.Fatal(err)
-	}
+	raise(t, syscall.SIGHUP)
 	c := unixClient(p.Socket())
 	deadline := time.Now().Add(10 * time.Second)
 	for {

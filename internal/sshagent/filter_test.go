@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -148,9 +147,7 @@ func TestFilterKeyFileChecks(t *testing.T) {
 	dir := t.TempDir()
 	// A named pipe must not block the Filter.
 	fifo := filepath.Join(dir, "fifo.pub")
-	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	mkfifo(t, fifo)
 	done := make(chan []*agent.Key, 1)
 	go func() {
 		keys, _ := NewFilter(context.Background(), fx.upstream, Options{Keys: []string{fifo}}).List()

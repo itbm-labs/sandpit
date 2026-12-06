@@ -1,6 +1,7 @@
 // Package paths finds the folders and files that Sandpit uses on the host.
 //
-// The folders follow the XDG base directory specification:
+// On Linux and macOS, the folders follow the XDG base directory
+// specification:
 //
 //   - Config: $XDG_CONFIG_HOME/sandpit (policy.yaml, settings.yaml, ca.pem, the
 //     secret file fallback, the custom secret definitions, the trusted
@@ -13,14 +14,21 @@
 //     With no XDG_RUNTIME_DIR, /run/user/<uid>/sandpit when /run/user/<uid>
 //     is a folder of the user, else /tmp/sandpit-<uid>.
 //
+// On Windows, the folders are config, data, state and run in
+// %LOCALAPPDATA%\sandpit. The XDG variables do not apply. When the
+// sockets of a sandbox in run would be too long for an AF_UNIX socket
+// path, the runtime folder is %LOCALAPPDATA%\sp. The API is the named pipe
+// of PipeName, not a socket in the runtime folder.
+//
 // The variables SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR, SANDPIT_STATE_DIR and
-// SANDPIT_RUNTIME_DIR override each folder.
+// SANDPIT_RUNTIME_DIR override each folder on each system.
 //
 // The runtime folder holds the API socket, so it must be a folder of the
 // user that no other user can write to. /tmp is open to all users, and
 // another user can make /tmp/sandpit-<uid> first. CheckRuntimeDir refuses
 // such a folder. The daemon (Ensure) and the SDK (for the local daemon)
-// call it.
+// call it. On Windows, Ensure gives the folders that it makes, and the
+// runtime folder, an access list for the user and LocalSystem only.
 package paths
 
 import (
@@ -29,7 +37,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 )
 
 // Paths holds the base folders.
@@ -41,46 +48,7 @@ type Paths struct {
 }
 
 // Default returns the folders for the current user. It does not make them.
-func Default() (Paths, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return Paths{}, fmt.Errorf("find home folder: %w", err)
-	}
-	p := Paths{
-		ConfigDir:  pick("SANDPIT_CONFIG_DIR", "XDG_CONFIG_HOME", filepath.Join(home, ".config")),
-		DataDir:    pick("SANDPIT_DATA_DIR", "XDG_DATA_HOME", filepath.Join(home, ".local", "share")),
-		StateDir:   pick("SANDPIT_STATE_DIR", "XDG_STATE_HOME", filepath.Join(home, ".local", "state")),
-		RuntimeDir: os.Getenv("SANDPIT_RUNTIME_DIR"),
-	}
-	if p.RuntimeDir == "" {
-		if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
-			p.RuntimeDir = filepath.Join(x, "sandpit")
-		} else if d := loginRuntimeDir(); d != "" {
-			// Some SSH and su sessions do not set XDG_RUNTIME_DIR. The
-			// folder that systemd-logind makes for the user is the one
-			// that the systemd user service of the daemon uses.
-			p.RuntimeDir = filepath.Join(d, "sandpit")
-		} else {
-			p.RuntimeDir = filepath.Join(os.TempDir(), fmt.Sprintf("sandpit-%d", os.Getuid()))
-		}
-	}
-	return p, nil
-}
-
-// userRuntimeBase is the folder of the per-user runtime folders of
-// systemd-logind. Tests change it.
-var userRuntimeBase = "/run/user"
-
-// loginRuntimeDir returns /run/user/<uid> when it is a folder of this user
-// that no other user can write to, else "".
-func loginRuntimeDir() string {
-	d := filepath.Join(userRuntimeBase, strconv.Itoa(os.Getuid()))
-	fi, err := os.Lstat(d)
-	if err != nil || checkPrivateDir(d, fi) != nil {
-		return ""
-	}
-	return d
-}
+func Default() (Paths, error) { return defaultPaths() }
 
 // UnsafeDirError tells that a runtime folder is not safe to use: another
 // user can own it, or change what is in it.
@@ -93,8 +61,7 @@ func (e *UnsafeDirError) Error() string { return "runtime folder " + e.Dir + " "
 
 // Hint tells the user what to do.
 func (e *UnsafeDirError) Hint() string {
-	return "Remove " + e.Dir + ", or set XDG_RUNTIME_DIR or SANDPIT_RUNTIME_DIR to a folder that only you can write to (the daemon of a systemd user service uses /run/user/" +
-		strconv.Itoa(os.Getuid()) + "/sandpit)."
+	return "Remove " + e.Dir + ", or " + runtimeDirHint()
 }
 
 // CheckRuntimeDir checks that dir is a folder of this user, not a symbolic
@@ -112,64 +79,25 @@ func CheckRuntimeDir(dir string) error {
 	return checkPrivateDir(dir, fi)
 }
 
-// checkPrivateDir checks the file info of a runtime folder, from Lstat.
-func checkPrivateDir(dir string, fi os.FileInfo) error {
-	switch {
-	case fi.Mode()&os.ModeSymlink != 0:
-		return &UnsafeDirError{Dir: dir, Reason: "is a symbolic link"}
-	case !fi.IsDir():
-		return &UnsafeDirError{Dir: dir, Reason: "is not a folder"}
-	}
-	if uid, ok := ownerOf(fi); ok && uid != os.Getuid() {
-		return &UnsafeDirError{Dir: dir, Reason: fmt.Sprintf("belongs to another user (uid %d)", uid)}
-	}
-	if othersCanWrite(fi) {
-		return &UnsafeDirError{Dir: dir, Reason: fmt.Sprintf("can be changed by other users (mode %04o)", fi.Mode().Perm())}
-	}
-	return nil
-}
-
-func pick(override, xdg, fallback string) string {
-	if v := os.Getenv(override); v != "" {
-		return v
-	}
-	if v := os.Getenv(xdg); v != "" {
-		return filepath.Join(v, "sandpit")
-	}
-	return filepath.Join(fallback, "sandpit")
-}
-
-// Ensure makes the base folders with mode 0700. It refuses a runtime folder
-// that CheckRuntimeDir refuses: a symbolic link, a folder of another user,
-// or a folder that other users can write to.
+// Ensure makes the base folders. It refuses a runtime folder that
+// CheckRuntimeDir refuses: a symbolic link, a folder of another user, or a
+// folder that other users can write to. On Linux and macOS, a new folder
+// has mode 0700, and the runtime folder gets mode 0700. On Windows, a new
+// folder and the runtime folder get an access list for the user and
+// LocalSystem only (winsec.ProtectDir).
 func (p Paths) Ensure() error {
 	for _, d := range []string{p.ConfigDir, p.DataDir, p.StateDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		if err := makeDir(d); err != nil {
 			return fmt.Errorf("make folder %s: %w", d, err)
 		}
 	}
-	rt := filepath.Clean(p.RuntimeDir)
-	if err := os.MkdirAll(filepath.Dir(rt), 0o700); err != nil {
-		return fmt.Errorf("make folder %s: %w", filepath.Dir(rt), err)
-	}
-	// Mkdir, not MkdirAll: MkdirAll follows a symbolic link.
-	if err := os.Mkdir(rt, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("make folder %s: %w", rt, err)
-	}
-	fi, err := os.Lstat(rt)
-	if err != nil {
-		return err
-	}
-	if err := checkPrivateDir(rt, fi); err != nil {
-		return fmt.Errorf("%w; remove it, or set SANDPIT_RUNTIME_DIR to a folder that only you can write to", err)
-	}
-	// The folder is ours, and no other user can change what is in it. (In
-	// /tmp, the sticky bit keeps other users from moving it away.)
-	return os.Chmod(rt, 0o700)
+	return ensureRuntimeDir(filepath.Clean(p.RuntimeDir))
 }
 
-// Socket is the API socket of the daemon.
-func (p Paths) Socket() string { return filepath.Join(p.RuntimeDir, "sandpitd.sock") }
+// Socket is the API socket of the daemon: sandpitd.sock in the runtime
+// folder. On Windows, it is the named pipe of PipeName for the user and the
+// runtime folder.
+func (p Paths) Socket() string { return socketPath(p.RuntimeDir) }
 
 // PIDFile holds the process ID of the daemon.
 func (p Paths) PIDFile() string { return filepath.Join(p.RuntimeDir, "sandpitd.pid") }

@@ -27,6 +27,12 @@ func lockFile(f *os.File) error {
 	}
 }
 
+// openPIDFile opens the PID file at path for reading and writing, and
+// makes it when it does not exist.
+func openPIDFile(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+}
+
 // processAlive tells if a process with this ID exists.
 func processAlive(pid int) bool {
 	err := syscall.Kill(pid, 0)

@@ -114,7 +114,7 @@ func acquireInstance(p paths.Paths, log *slog.Logger) (*instance, error) {
 // hold the lock of the path.
 func lockPIDFile(pidPath, sock string) (*os.File, error) {
 	for try := 1; ; try++ {
-		f, err := os.OpenFile(pidPath, os.O_RDWR|os.O_CREATE, 0o600)
+		f, err := openPIDFile(pidPath)
 		if err != nil {
 			return nil, fmt.Errorf("open the PID file: %w", err)
 		}

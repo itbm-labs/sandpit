@@ -11,6 +11,7 @@
 #   make generate    generate pkg/api from api/openapi.yaml
 #   make docs        write docs/cli.md from the CLI code
 #   make lint        check gofmt and go vet
+#   make vet-windows run go vet for Windows on amd64 and arm64
 #   make install     install the binaries (PREFIX, DESTDIR, GUEST_DIR)
 #   make clean       remove the build output
 
@@ -87,6 +88,9 @@ GUEST_LIBS := libkrun.so.1 libkrunfw.so.5
 GUEST_TOOLS := mke2fs
 RELEASE_ARCHES := amd64 arm64
 
+# The Windows architectures that make vet-windows checks.
+WINDOWS_ARCHES := amd64 arm64
+
 # The newest glibc symbol version that the released sandpit-vmm and
 # libkrun files may need (make check-glibc). glibc 2.34 is the C library of
 # RHEL 9. Ubuntu 22.04 has 2.35 and Debian 12 has 2.36. The value "off"
@@ -119,7 +123,7 @@ BENCH_HOST ?= $(shell uname -n 2>/dev/null | cut -d. -f1)
 BENCH_OUT = $(BENCH_DIR)/$(BENCH_BACKEND)-$(or $(BENCH_HOST),host).txt
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
-	generate docs lint fmt vet install uninstall completions clean help
+	generate docs lint fmt vet vet-windows install uninstall completions clean help
 
 all: lint build test
 
@@ -266,6 +270,15 @@ fmt:
 
 vet:
 	$(GO) vet ./...
+
+## vet-windows: run go vet for Windows (amd64 and arm64) on all packages and their tests.
+# This host cannot run the Windows code, but go vet type-checks it. The
+# checks run with CGO_ENABLED=0, as the Windows builds do.
+vet-windows:
+	@for a in $(WINDOWS_ARCHES); do \
+		echo "GOOS=windows GOARCH=$$a $(GO) vet ./..."; \
+		GOOS=windows GOARCH=$$a $(GO) vet ./... || exit 1; \
+	done
 
 ## completions: write the shell completion files to bin/completions.
 completions:

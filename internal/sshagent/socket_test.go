@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -340,7 +339,7 @@ func TestPeerOfAnotherUser(t *testing.T) {
 
 	cmd := exec.Command(bin)
 	cmd.Env = append(os.Environ(), helperEnv+"="+p)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: uint32(uid), Gid: uint32(gid)}}
+	runAs(t, cmd, uid, gid)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
