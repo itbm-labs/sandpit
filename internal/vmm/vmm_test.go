@@ -158,6 +158,24 @@ func TestBuildSpecRootless(t *testing.T) {
 			t.Errorf("the SSH agent folder is mounted at index %d, not between /run/sandpit and the workspace", i)
 		}
 	}
+	// The folder of the BROWSER shim is a small tmpfs of gVisor too.
+	// Programs of the agent user must reach the socket and run the shim,
+	// so its mode is 755.
+	if i, ok := idx[guestproto.BrowserSocketDir]; !ok {
+		t.Errorf("no %s mount", guestproto.BrowserSocketDir)
+	} else {
+		m := s.Mounts[i]
+		want := []string{"nosuid", "nodev", "noexec", "mode=755", "size=64k"}
+		if m.Type != "tmpfs" || m.Source != "tmpfs" || !reflect.DeepEqual(m.Options, want) {
+			t.Errorf("mount %s = %+v", guestproto.BrowserSocketDir, m)
+		}
+		if i < idx["/run/sandpit"] || i > idx["/home/me/app"] {
+			t.Errorf("the BROWSER folder is mounted at index %d, not between /run/sandpit and the workspace", i)
+		}
+	}
+	if _, ok := idx[guestproto.ReviewDir]; ok {
+		t.Errorf("a sandbox in direct mode has a mount at %s", guestproto.ReviewDir)
+	}
 	if !slices.Contains(s.Process.Capabilities.Bounding, "CAP_SYS_ADMIN") {
 		t.Error("capabilities are missing")
 	}

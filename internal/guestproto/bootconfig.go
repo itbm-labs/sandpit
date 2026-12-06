@@ -57,9 +57,11 @@ func BootShareDirs() []string { return []string{"dev", "proc", "sys", "mnt"} }
 
 // bootSystemPaths are the guest paths that a share, a shadow folder and
 // the Docker folder must not cover, and must not be in. Stage 0 or the
-// guest agent mounts their own file systems there. The list is the list of
-// system paths of the daemon, with the SSH agent folder.
-var bootSystemPaths = []string{"/proc", "/sys", "/dev", GuestDir, "/run/sandpit", SSHAgentSocketDir, "/etc/resolv.conf", "/etc/hosts"}
+// guest agent mounts their own file systems there, or makes their own
+// folders. The list is the list of system paths of the daemon, with the
+// SSH agent, BROWSER and review folders. Only the review share of
+// BootConfig.Review is in ReviewDir, at ReviewLowerDir.
+var bootSystemPaths = []string{"/proc", "/sys", "/dev", GuestDir, "/run/sandpit", SSHAgentSocketDir, BrowserSocketDir, ReviewDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // ParseBootConfig reads a BootConfig from JSON and validates it. It refuses
 // a file larger than MaxBootConfig, unknown fields and data after the JSON
@@ -108,8 +110,21 @@ func (c *BootConfig) Validate() error {
 		if err := checkSerial("rw_serial", c.RWSerial); err != nil {
 			return err
 		}
-		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) {
-			return errors.New("boot configuration: a builder VM has no shares, shadow folders, Docker folder or network card")
+		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil {
+			return errors.New("boot configuration: a builder VM has no shares, shadow folders, Docker folder, network card or review overlay")
+		}
+	case BootModeExport:
+		// An export VM has one disk: the read-write disk of a stopped
+		// sandbox. It has no base disk, no shares, no network card and
+		// no Docker folder.
+		if c.BaseSerial != "" {
+			return errors.New("boot configuration: an export VM has no base_serial")
+		}
+		if err := checkSerial("rw_serial", c.RWSerial); err != nil {
+			return err
+		}
+		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil {
+			return errors.New("boot configuration: an export VM has no shares, shadow folders, Docker folder, network card or review overlay")
 		}
 	case "":
 		return errors.New("boot configuration: no mode")
@@ -133,6 +148,14 @@ func (c *BootConfig) Validate() error {
 		paths[p] = field
 		return nil
 	}
+	if c.Review != nil {
+		if err := checkTag("review.share", c.Review.Share); err != nil {
+			return err
+		}
+		if err := addPath("review.path", c.Review.Path); err != nil {
+			return err
+		}
+	}
 	tags := map[string]bool{}
 	for i, s := range c.Shares {
 		field := fmt.Sprintf("shares[%d]", i)
@@ -143,9 +166,22 @@ func (c *BootConfig) Validate() error {
 			return fmt.Errorf("boot configuration: %s.tag is not unique", field)
 		}
 		tags[s.Tag] = true
+		if c.Review != nil && s.Tag == c.Review.Share {
+			// The review share is the lower layer of the review overlay.
+			// It is the only share in ReviewDir, and the guest must not
+			// write to it.
+			if s.Path != ReviewLowerDir || !s.ReadOnly {
+				return fmt.Errorf("boot configuration: %s is the review share, but it is not read-only at %s", field, ReviewLowerDir)
+			}
+			paths[s.Path] = field + ".path"
+			continue
+		}
 		if err := addPath(field+".path", s.Path); err != nil {
 			return err
 		}
+	}
+	if c.Review != nil && !tags[c.Review.Share] {
+		return errors.New("boot configuration: review.share is not the tag of a share")
 	}
 	idx := map[int]bool{}
 	for i, s := range c.Shadows {
@@ -166,11 +202,14 @@ func (c *BootConfig) Validate() error {
 			return err
 		}
 		// Stage 0 mounts the Docker folder before the shares, so a share
-		// over it would hide it.
+		// over it would hide it. The review overlay would also hide it.
 		for i, s := range c.Shares {
 			if pathWithin(c.DockerDir, s.Path) {
 				return fmt.Errorf("boot configuration: docker_dir is in shares[%d].path", i)
 			}
+		}
+		if c.Review != nil && pathWithin(c.DockerDir, c.Review.Path) {
+			return errors.New("boot configuration: docker_dir is in review.path")
 		}
 	}
 	if err := c.Net.validate(); err != nil {
@@ -205,6 +244,23 @@ func (n NetConfig) validate() error {
 		if err != nil || len(hw) != 6 || hw[0]&1 != 0 {
 			return errors.New("boot configuration: net.mac is not a unicast MAC address")
 		}
+	}
+	switch n.Transport {
+	case "":
+	case NetTransportVsock:
+		// The guest makes the TAP device itself, so it must know the
+		// MAC address that the network stack of the helper expects.
+		if n.MAC == "" {
+			return errors.New("boot configuration: net.transport vsock needs net.mac")
+		}
+		// A frame on the vsock connection has at most MaxNetFrame bytes
+		// with the 14-byte Ethernet header, and a larger frame ends the
+		// connection.
+		if maxMTU := MaxNetFrame - 14; n.MTU > maxMTU {
+			return fmt.Errorf("boot configuration: net.mtu is larger than %d for net.transport vsock", maxMTU)
+		}
+	default:
+		return fmt.Errorf("boot configuration: unknown net.transport %q", clip(n.Transport))
 	}
 	return nil
 }

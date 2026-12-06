@@ -591,6 +591,81 @@ func TestStage0BuildOldData(t *testing.T) {
 	}
 }
 
+// Stage 0 of an export VM reads no guest configuration and finds its one
+// disk. This guest agent cannot export a layer, so stage 0 then fails, and
+// it mounts nothing more.
+func TestStage0Export(t *testing.T) {
+	bc := guestproto.BootConfig{Mode: guestproto.BootModeExport, RWSerial: guestproto.DiskSerialRW}
+	v := newFakeVM(t, bc, guestproto.Config{})
+	if err := os.Remove(filepath.Join(v.boot, bootConfigFile)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := v.s.stage0()
+	if err == nil || err.Error() != "this guest agent cannot boot an export VM" || r != nil {
+		t.Fatalf("got %+v, %v", r, err)
+	}
+	want := []string{
+		"mount proc proc B/proc nosuid,nodev,noexec -",
+		"mount sysfs sysfs B/sys nosuid,nodev,noexec -",
+		"mount devtmpfs devtmpfs B/dev nosuid mode=0755",
+	}
+	if !slices.Equal(v.rec.calls, want) {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(v.rec.calls, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A network card with the vsock transport goes to the network bridge, and
+// not to configureNet. A bridge error does not stop the boot.
+func TestBootVMNetworkTransport(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		transport string
+		want      string
+	}{
+		{"virtio-net", "", "network"},
+		{"vsock", guestproto.NetTransportVsock, "bridge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bc := sandboxBootConfig()
+			bc.Net.MAC = "02:00:00:00:00:01"
+			bc.Net.Transport = tc.transport
+			v := newFakeVM(t, bc, guestproto.Config{})
+			var called []string
+			var gotNet guestproto.NetConfig
+			code := bootVM(options{stderr: io.Discard}, v.s, vmHooks{
+				listen: func() (net.Listener, error) { return nil, errors.New("no listener") },
+				network: func(n guestproto.NetConfig) error {
+					called, gotNet = append(called, "network"), n
+					return nil
+				},
+				netBridge: func(n guestproto.NetConfig) error {
+					called, gotNet = append(called, "bridge"), n
+					return errors.New("no bridge")
+				},
+				setEnv:   func([]string) {},
+				powerOff: func() {},
+			})
+			if code != 1 {
+				t.Fatalf("bootVM returned %d", code)
+			}
+			if !slices.Equal(called, []string{tc.want}) || gotNet != bc.Net {
+				t.Fatalf("called %q with %+v", called, gotNet)
+			}
+			if tc.want == "bridge" && !strings.Contains(v.log.String(), "configure the network: no bridge") {
+				t.Fatalf("log:\n%s", v.log.String())
+			}
+		})
+	}
+}
+
+// The real network bridge of this guest agent returns an error.
+func TestStartNetBridgeStub(t *testing.T) {
+	err := startNetBridge(guestproto.NetConfig{MAC: "02:00:00:00:00:01", Transport: guestproto.NetTransportVsock})
+	if err == nil {
+		t.Fatal("no error")
+	}
+}
+
 func TestByDepth(t *testing.T) {
 	in := []string{"/a/b/c", "/x", "/a/b", "/y", "/a/b/c/d"}
 	got := byDepth(in, func(s string) string { return s })

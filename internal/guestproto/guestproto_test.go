@@ -6,10 +6,13 @@ import (
 	"io"
 	"net"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/hashicorp/yamux"
+
+	"github.com/itbm/sandpit/internal/gateway/netconf"
 )
 
 type echo struct{}
@@ -178,6 +181,77 @@ func TestJSONRoundTrip(t *testing.T) {
 	roundTrip(t, Response{OK: true, Version: Version}, `{"ok":true,"version":1}`)
 }
 
+// The types of review mode, the BROWSER shim, the agent files, the layer
+// export and the vsock network keep their JSON keys after a round trip.
+func TestJSONRoundTripNewTypes(t *testing.T) {
+	roundTrip(t, ReviewEntry{
+		Path: "src/main.go", Type: ReviewFile, Mode: 0o644, Size: 12, SHA256: "ab", Since: 1700000000000000000,
+	}, `{"path":"src/main.go","type":"file","mode":420,"size":12,"sha256":"ab","since":1700000000000000000}`)
+	roundTrip(t, ReviewEntry{Path: "a", Type: ReviewDirectory, Mode: 0o755, Opaque: true, Redirect: true},
+		`{"path":"a","type":"dir","mode":493,"opaque":true,"redirect":true}`)
+	roundTrip(t, ReviewEntry{Path: "l", Type: ReviewSymlink, Link: "../x", RawName: true},
+		`{"path":"l","type":"symlink","link":"../x","raw_name":true}`)
+	roundTrip(t, ReviewBatch{Entries: []ReviewEntry{{Path: "w", Type: ReviewWhiteout}}, Done: true, Truncated: true},
+		`{"entries":[{"path":"w","type":"whiteout"}],"done":true,"truncated":true}`)
+	roundTrip(t, ReviewBatch{Entries: []ReviewEntry{{Path: "o", Type: ReviewOther}}},
+		`{"entries":[{"path":"o","type":"other"}]}`)
+	roundTrip(t, ReviewConfig{Path: "/home/me/app", Upper: ReviewUpperDir, UserXattr: true},
+		`{"path":"/home/me/app","upper":"/run/sandpit-review/upper","user_xattr":true}`)
+	roundTrip(t, ReviewPrune{Path: "a/b", Type: ReviewFile, SHA256: "cd"}, `{"path":"a/b","type":"file","sha256":"cd"}`)
+	roundTrip(t, ReviewPrune{Path: "l", Type: ReviewSymlink, Link: "t"}, `{"path":"l","type":"symlink","link":"t"}`)
+	roundTrip(t, BootReview{Share: "m0", Path: "/home/me/app"}, `{"share":"m0","path":"/home/me/app"}`)
+
+	roundTrip(t, BrowserOpen{URL: "https://example.com/login", PID: 7, Command: "claude", User: "agent"},
+		`{"url":"https://example.com/login","pid":7,"command":"claude","user":"agent"}`)
+	roundTrip(t, BrowserResult{Opened: true}, `{"opened":true}`)
+	roundTrip(t, BrowserResult{Message: "Open this URL in a browser on the host"},
+		`{"opened":false,"message":"Open this URL in a browser on the host"}`)
+	roundTrip(t, AgentFile{
+		Path:      ".claude/.credentials.json",
+		Merge:     map[string]json.RawMessage{"claudeAiOauth": json.RawMessage(`{"a":1}`)},
+		KeepIfSet: true,
+		Marker:    "sandpit",
+		Mode:      0o600,
+	}, `{"path":".claude/.credentials.json","merge":{"claudeAiOauth":{"a":1}},"keep_if_set":true,"marker":"sandpit","mode":384}`)
+
+	roundTrip(t, LayerEnd{OK: true, Entries: 3, Bytes: 4096}, `{"ok":true,"entries":3,"bytes":4096}`)
+	roundTrip(t, LayerEnd{Error: "disk full"}, `{"ok":false,"error":"disk full","entries":0,"bytes":0}`)
+
+	roundTrip(t, NetConfig{MAC: "02:00:00:00:00:01", Address: "192.168.127.2/30", Gateway: "192.168.127.1", Transport: NetTransportVsock},
+		`{"mac":"02:00:00:00:00:01","address":"192.168.127.2/30","gateway":"192.168.127.1","mtu":0,"transport":"vsock"}`)
+
+	roundTrip(t, Request{Op: OpReviewGet, Paths: []string{"a", "b/c"}}, `{"op":"review.get","paths":["a","b/c"]}`)
+	roundTrip(t, Request{Op: OpReviewList}, `{"op":"review.list"}`)
+	roundTrip(t, Request{Op: OpBrowserAccept}, `{"op":"browser.accept"}`)
+	roundTrip(t, Request{Op: OpAgentFiles, Files: []AgentFile{{Path: ".codex/auth.json", Merge: map[string]json.RawMessage{"k": json.RawMessage(`"v"`)}}}},
+		`{"op":"agent.files","files":[{"path":".codex/auth.json","merge":{"k":"v"}}]}`)
+	roundTrip(t, Request{Op: OpLayerExport, Exclude: []string{"/home/me/app"}}, `{"op":"layer.export","exclude":["/home/me/app"]}`)
+
+	roundTrip(t, Config{
+		SandboxID:      "s1",
+		Review:         &ReviewConfig{Path: "/w", Upper: ReviewUpperDir},
+		Browser:        true,
+		Files:          []AgentFile{{Path: "f", Merge: map[string]json.RawMessage{"k": json.RawMessage(`1`)}}},
+		RegistryMirror: "http://registry.sandpit.internal:5000",
+	}, `{"sandbox_id":"s1","name":"","hostname":"","agent_user":"","agent_uid":0,"agent_gid":0,"agent_home":"",`+
+		`"workdir":"","agent_command":null,"agent_autostart":false,"env":null,"docker":false,"sudo":false,`+
+		`"ssh_agent":false,"docker_snat":false,"docker_legacy_iptables":false,`+
+		`"review":{"path":"/w","upper":"/run/sandpit-review/upper"},"browser":true,`+
+		`"files":[{"path":"f","merge":{"k":1}}],"registry_mirror":"http://registry.sandpit.internal:5000"}`)
+
+	// A config with no new fields has no new keys, so that its JSON does
+	// not change.
+	b, err := json.Marshal(Config{SandboxID: "s1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"review", "browser", "files", "registry_mirror"} {
+		if bytes.Contains(b, []byte(`"`+k+`"`)) {
+			t.Errorf("the JSON of an empty config has the key %q: %s", k, b)
+		}
+	}
+}
+
 // The new Config fields have snake_case keys, and an older config with no
 // such keys still parses.
 func TestConfigFields(t *testing.T) {
@@ -236,6 +310,29 @@ func TestWireValues(t *testing.T) {
 		{FSRename, "rename"},
 		{FSAttrib, "attrib"},
 		{FSOverflow, "overflow"},
+		{OpReviewList, "review.list"},
+		{OpReviewGet, "review.get"},
+		{FeatureReview, "review"},
+		{ReviewDir, "/run/sandpit-review"},
+		{ReviewUpperDir, "/run/sandpit-review/upper"},
+		{ReviewLowerDir, "/run/sandpit-review/lower"},
+		{ReviewPruneName, "review-prune.json"},
+		{ReviewFile, "file"},
+		{ReviewDirectory, "dir"},
+		{ReviewSymlink, "symlink"},
+		{ReviewWhiteout, "whiteout"},
+		{ReviewOther, "other"},
+		{OpBrowserAccept, "browser.accept"},
+		{FeatureBrowser, "browser"},
+		{OpAgentFiles, "agent.files"},
+		{FeatureAgentFiles, "agent-files"},
+		{BrowserSocketDir, "/run/sandpit-browser"},
+		{BrowserSocket, "/run/sandpit-browser/browser.sock"},
+		{BrowserShim, "/run/sandpit-browser/sandpit-browser"},
+		{BootModeExport, "export"},
+		{OpLayerExport, "layer.export"},
+		{FeatureLayerExport, "layer-export"},
+		{NetTransportVsock, "vsock"},
 	} {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)
@@ -247,6 +344,68 @@ func TestWireValues(t *testing.T) {
 	}
 	if MaxFwdData+1 > MaxFrame {
 		t.Error("a FrameFwdData frame with MaxFwdData bytes is larger than MaxFrame")
+	}
+	if MaxReviewEntries != 200000 || MaxReviewBatch != 1024 || MaxReviewPath != 4096 || MaxReviewName != 255 ||
+		MaxReviewGetPaths != 4096 || MaxReviewPrune != 200000 || MaxReviewHashBytes != 16<<30 {
+		t.Error("a review limit changed")
+	}
+	if MaxBrowserURL != 8<<10 || MaxAgentFiles != 8 || MaxAgentFileSize != 64<<10 || MaxAgentFilePath != 256 {
+		t.Error("a BROWSER or agent file limit changed")
+	}
+	if FrameLayerData != 32 || FrameLayerEnd != 33 || MaxLayerData != 256<<10 || MaxLayerData+1 > MaxFrame {
+		t.Error("a layer export value changed, or a FrameLayerData frame is larger than MaxFrame")
+	}
+	if NetVsockPort != 1025 || MaxNetFrame != 1514 {
+		t.Error("a vsock network value changed")
+	}
+	if DefaultAgentUID != 1000 || DefaultAgentGID != 1000 {
+		t.Error("the default agent UID or GID changed")
+	}
+	// The frame types of the streams are all different.
+	types := map[byte]string{}
+	for name, typ := range map[string]byte{
+		"FrameStdin": FrameStdin, "FrameStdout": FrameStdout, "FrameStderr": FrameStderr, "FrameResize": FrameResize,
+		"FrameExit": FrameExit, "FrameCloseStdin": FrameCloseStdin, "FrameSignal": FrameSignal,
+		"FrameFwdData": FrameFwdData, "FrameFwdCloseWrite": FrameFwdCloseWrite,
+		"FrameLayerData": FrameLayerData, "FrameLayerEnd": FrameLayerEnd,
+	} {
+		if other, ok := types[typ]; ok {
+			t.Errorf("%s and %s have the same frame type %d", name, other, typ)
+		}
+		types[typ] = name
+	}
+}
+
+// MaxNetFrame is the MTU of the guest link and the Ethernet header. The
+// package does not import netconf, so this test checks the value.
+func TestMaxNetFrame(t *testing.T) {
+	if MaxNetFrame != netconf.MTU+14 {
+		t.Fatalf("MaxNetFrame is %d, want netconf.MTU+14 = %d", MaxNetFrame, netconf.MTU+14)
+	}
+}
+
+// Each new guest folder is a system path of the boot configuration, and
+// the folders do not cover each other or an older system path.
+func TestNewGuestFolders(t *testing.T) {
+	for _, p := range []string{BrowserSocketDir, ReviewDir} {
+		if !slices.Contains(bootSystemPaths, p) {
+			t.Errorf("%s is not a system path of the boot configuration", p)
+		}
+		for _, sp := range bootSystemPaths {
+			if sp != p && (pathWithin(p, sp) || pathWithin(sp, p)) {
+				t.Errorf("%s and the system path %s cover each other", p, sp)
+			}
+		}
+	}
+	for _, p := range []string{BrowserSocket, BrowserShim} {
+		if !pathWithin(p, BrowserSocketDir) {
+			t.Errorf("%s is not in %s", p, BrowserSocketDir)
+		}
+	}
+	for _, p := range []string{ReviewUpperDir, ReviewLowerDir} {
+		if !pathWithin(p, ReviewDir) {
+			t.Errorf("%s is not in %s", p, ReviewDir)
+		}
 	}
 }
 
@@ -297,5 +456,11 @@ func FuzzReadTyped(f *testing.F) {
 		_ = ReadJSON(bytes.NewReader(b), &conn)
 		var ack FSAck
 		_ = ReadJSON(bytes.NewReader(b), &ack)
+		var open BrowserOpen
+		_ = ReadJSON(bytes.NewReader(b), &open)
+		var batch ReviewBatch
+		_ = ReadJSON(bytes.NewReader(b), &batch)
+		var end LayerEnd
+		_ = ReadJSON(bytes.NewReader(b), &end)
 	})
 }

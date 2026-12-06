@@ -334,6 +334,10 @@ const (
 	OpStop         = "sandbox.stop"
 	OpRemove       = "sandbox.remove"
 	OpTemplatePull = "template.pull"
+	// OpSecretLogin is an OAuth login on the host.
+	OpSecretLogin = "secret.login"
+	// OpTemplateSave saves a sandbox as a template.
+	OpTemplateSave = "template.save"
 )
 
 // Operation is a long operation.

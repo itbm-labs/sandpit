@@ -159,9 +159,10 @@ const (
 
 // systemPaths are the guest paths that a share or a shadow folder must not
 // cover and must not be in. Stage 0 or the guest agent mounts their own
-// file systems there. It is the list of guestproto.ParseBootConfig, with
-// the SSH agent folder.
-var systemPaths = []string{"/proc", "/sys", "/dev", guestproto.GuestDir, "/run/sandpit", guestproto.SSHAgentSocketDir, "/etc/resolv.conf", "/etc/hosts"}
+// file systems there, or makes their own folders. It is the list of
+// guestproto.ParseBootConfig, with the SSH agent, BROWSER and review
+// folders.
+var systemPaths = []string{"/proc", "/sys", "/dev", guestproto.GuestDir, "/run/sandpit", guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // errWrongHelper tells that the helper socket belongs to another helper:
 // another sandbox, or another kind of helper. Start does not wait for it.

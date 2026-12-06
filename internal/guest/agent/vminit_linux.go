@@ -42,6 +42,14 @@ package agent
 // one disk and mounts it on /mnt/target. It does not change the root.
 // sandpit-init then serves only guestproto.OpDiskBuild (diskbuild.go).
 //
+// Stage 0 of an export VM (guestproto.BootModeExport) is in
+// vminit_export_linux.go. sandpit-init then serves only
+// guestproto.OpLayerExport (layerexport.go).
+//
+// When the network card sends its frames over vsock
+// (guestproto.NetTransportVsock), startNetBridge (netbridge_linux.go)
+// configures the network in place of configureNet.
+//
 // sandpit-init must not end as PID 1 of a VM, because the kernel then
 // stops with an error. At the end, and after an error of stage 0, it
 // writes the file system data to the disks and powers the VM off.
@@ -121,10 +129,11 @@ func runVM(o options, args []string) int {
 		log.printf("ignored %d arguments from the kernel command line", len(args))
 	}
 	return bootVM(o, newVMBoot(log, "/"), vmHooks{
-		listen:   func() (net.Listener, error) { return listenVsock(guestproto.VsockPort) },
-		network:  configureNet,
-		setEnv:   replaceEnv,
-		powerOff: func() { powerOff(log) },
+		listen:    func() (net.Listener, error) { return listenVsock(guestproto.VsockPort) },
+		network:   configureNet,
+		netBridge: startNetBridge,
+		setEnv:    replaceEnv,
+		powerOff:  func() { powerOff(log) },
 	})
 }
 
@@ -134,6 +143,9 @@ type vmHooks struct {
 	listen func() (net.Listener, error)
 	// network configures the network card.
 	network func(guestproto.NetConfig) error
+	// netBridge configures the network for Ethernet frames over vsock
+	// (guestproto.NetTransportVsock), in place of network.
+	netBridge func(guestproto.NetConfig) error
 	// setEnv replaces the environment of the process.
 	setEnv func([]string)
 	// powerOff powers the VM off. In a VM, it does not return.
@@ -149,7 +161,13 @@ func bootVM(o options, s *vmBoot, h vmHooks) int {
 		return 1
 	}
 	h.setEnv(r.env)
-	if err := h.network(r.net); err != nil {
+	network := h.network
+	if r.net.Transport == guestproto.NetTransportVsock {
+		network = h.netBridge
+	}
+	if network == nil {
+		s.log.printf("configure the network: no network bridge for the transport %s", r.net.Transport)
+	} else if err := network(r.net); err != nil {
 		// The agent still serves exec calls, so that the problem can be
 		// examined.
 		s.log.printf("configure the network: %v", err)
@@ -164,7 +182,8 @@ func bootVM(o options, s *vmBoot, h vmHooks) int {
 	o.vm = true
 	o.listener = ln
 	o.build = r.build
-	if r.build == nil {
+	o.export = r.export
+	if r.build == nil && r.export == nil {
 		o.root = sysRoot(s.root)
 		o.configPath = s.rootPath(guestproto.ConfigPath)
 	} else {
@@ -275,8 +294,10 @@ type bootFiles struct {
 type vmReady struct {
 	// build is the target disk of a builder VM. It is nil for a sandbox.
 	build *buildTarget
-	env   []string
-	net   guestproto.NetConfig
+	// export is the disk of an export VM. It is nil for a sandbox.
+	export *exportTarget
+	env    []string
+	net    guestproto.NetConfig
 }
 
 func newVMBoot(log *logger, boot string) *vmBoot {
@@ -335,6 +356,13 @@ func (s *vmBoot) stage0() (*vmReady, error) {
 		}
 		return &vmReady{build: t}, nil
 	}
+	if s.cfg.Mode == guestproto.BootModeExport {
+		t, err := s.stageExport(disks[s.cfg.RWSerial])
+		if err != nil {
+			return nil, err
+		}
+		return &vmReady{export: t}, nil
+	}
 	if err := s.stageSandbox(disks[s.cfg.BaseSerial], disks[s.cfg.RWSerial]); err != nil {
 		return nil, err
 	}
@@ -350,7 +378,8 @@ func (s *vmBoot) readBoot() error {
 	if s.cfg, err = guestproto.ParseBootConfig(data); err != nil {
 		return err
 	}
-	if s.cfg.Mode == guestproto.BootModeBuild {
+	if s.cfg.Mode == guestproto.BootModeBuild || s.cfg.Mode == guestproto.BootModeExport {
+		// A builder VM and an export VM have no guest configuration.
 		return nil
 	}
 	if s.files.config, err = readFileMax(s.bootPath(bootConfigFile), maxGuestConfig); err != nil {

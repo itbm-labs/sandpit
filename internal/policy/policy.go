@@ -76,6 +76,9 @@ const (
 	SourceTemplate Source = "template"
 	SourceApproval Source = "approval"
 	SourceOrg      Source = "org"
+	// SourceEnv is a rule of an environment file (sandpit.yaml). Such a
+	// rule must have a sandbox scope.
+	SourceEnv Source = "env"
 )
 
 // Built-in rule IDs for decisions that no explicit rule made.
@@ -92,6 +95,10 @@ const (
 	// RulePublishedPort denies a connection from a sandbox to the host
 	// address of a published port.
 	RulePublishedPort = "builtin:published-port"
+	// RuleOAuthBlocked is the rule ID of a request to an OAuth endpoint
+	// that the gateway blocks, for example an endpoint that makes an API
+	// key or a token exchange that the host does.
+	RuleOAuthBlocked = "builtin:oauth-blocked"
 )
 
 // Rule is one policy rule.

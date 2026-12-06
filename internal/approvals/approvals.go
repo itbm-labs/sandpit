@@ -62,6 +62,10 @@ const (
 	KindNetwork = "network"
 	// KindSSHSign is a signature with a forwarded SSH key.
 	KindSSHSign = "ssh-sign"
+	// KindBrowser is a URL from the BROWSER shim of a sandbox that is not
+	// a login URL of a known provider. Its answer scope is "once" or
+	// "sandbox".
+	KindBrowser = "browser"
 )
 
 // Approval states.

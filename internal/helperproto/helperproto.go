@@ -10,8 +10,9 @@
 // writes a HelloAck, each as a frame. Then both sides run a yamux session on
 // the connection. The daemon is the yamux client and the helper is the yamux
 // server. The Hello names the features of the helper. The Hello of a
-// microVM helper also has FeatureVM and the Backend "libkrun" (Linux) or
-// "vz" (macOS). The microVM driver refuses a helper with another Backend.
+// microVM helper also has FeatureVM and the Backend "libkrun" (Linux),
+// "vz" (macOS) or "openvmm" (Windows). The microVM driver refuses a helper
+// with another Backend.
 //
 // Streams:
 //
@@ -61,9 +62,9 @@ type Hello struct {
 	// of the protocol to the features that the caller gives, for example
 	// FeatureVM.
 	Features []string `json:"features,omitempty"`
-	// Backend is the kind of helper: "gvisor", "libkrun" or "vz". An
-	// older gVisor helper sends no Backend. The daemon refuses a helper
-	// whose Backend is not the backend of the sandbox.
+	// Backend is the kind of helper: "gvisor", "libkrun", "vz" or
+	// "openvmm". An older gVisor helper sends no Backend. The daemon
+	// refuses a helper whose Backend is not the backend of the sandbox.
 	Backend string `json:"backend,omitempty"`
 }
 
@@ -138,6 +139,13 @@ type ControlResponse struct {
 	// MemorySource tells how the helper measured MemoryBytes:
 	// MemorySourceCgroup, MemorySourcePSS or MemorySourceRSS.
 	MemorySource string `json:"memory_source,omitempty"`
+	// CPUNanos is the CPU time in nanoseconds that the sandbox used on
+	// the host since it started, for OpStats. Zero means that the helper
+	// does not know it. An older helper does not send it.
+	CPUNanos int64 `json:"cpu_nanos,omitempty"`
+	// CPUSource tells how the helper measured CPUNanos: CPUSourceCgroup,
+	// CPUSourceProc or CPUSourceRusage.
+	CPUSource string `json:"cpu_source,omitempty"`
 }
 
 // Sources of ControlResponse.MemoryBytes.
@@ -149,6 +157,18 @@ const (
 	MemorySourcePSS = "pss"
 	// MemorySourceRSS is the resident set size of the helper process.
 	MemorySourceRSS = "rss"
+)
+
+// Sources of ControlResponse.CPUNanos.
+const (
+	// CPUSourceCgroup is the CPU time of the cgroup of the sandbox.
+	CPUSourceCgroup = "cgroup"
+	// CPUSourceProc is the sum of the user and system times of the
+	// sandbox processes in /proc.
+	CPUSourceProc = "proc"
+	// CPUSourceRusage is the resource use of the helper process, which
+	// runs the virtual CPUs of a microVM.
+	CPUSourceRusage = "rusage"
 )
 
 // WriteFrame writes one frame.

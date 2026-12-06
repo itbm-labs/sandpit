@@ -1,10 +1,10 @@
 // Package backend defines the isolation backend interface.
 //
 // A backend starts one jailed helper process and one guest for each sandbox.
-// Phase 1 has the gVisor backend for Linux hosts. Phase 2 adds the microVM
-// backends (libkrun on KVM and Virtualization.framework on macOS), and
-// phase 3 adds OpenVMM on Windows. Built-in drivers implement Driver; other
-// drivers come as gRPC plug-ins in a later phase.
+// The backends are gvisor (gVisor on Linux hosts), libkrun (a microVM on
+// KVM), vz (a microVM with Virtualization.framework on macOS) and openvmm
+// (a microVM with OpenVMM on Windows). Built-in drivers implement Driver;
+// other drivers come as gRPC plug-ins in a later phase.
 //
 // A driver can also implement optional interfaces:
 //
@@ -12,15 +12,20 @@
 //     template (Image.BaseDisk), not from an unpacked root file system.
 //   - DeviceDiskLimit: the size of the disk device is the disk limit. The
 //     guest gets ENOSPC at the limit, and the sandbox continues to run.
+//   - ChangeExporter: the driver writes the changes of a stopped sandbox
+//     to its root file system as one OCI layer.
+//   - ReviewReader: the driver reads the upper layer of the review
+//     overlay of a stopped sandbox.
 //
 // The microVM driver (package backend/microvm, the backends libkrun and vz)
-// implements both. It also implements templates.DiskBuilder: it makes the
-// base disks of the templates.
+// implements DiskImager and DeviceDiskLimit. It also implements
+// templates.DiskBuilder: it makes the base disks of the templates.
 package backend
 
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"time"
 
@@ -35,6 +40,10 @@ type Mount struct {
 	Source      string `json:"source"`
 	Destination string `json:"destination"`
 	ReadOnly    bool   `json:"read_only,omitempty"`
+	// Review tells that the mount is the lower layer of the review
+	// overlay at Destination. Only Mounts[0] of a sandbox in review mode
+	// has it, and it is also ReadOnly.
+	Review bool `json:"review,omitempty"`
 }
 
 // Shadow puts a sandbox-local folder over a guest path.
@@ -88,6 +97,10 @@ type Spec struct {
 	RuntimeDir string `json:"runtime_dir"`
 	// Docker turns on Docker Engine support in the guest.
 	Docker bool `json:"docker"`
+	// ReviewPrune is the prune list of the review overlay (see
+	// guestproto.ReviewPrune). The backend applies it to the upper layer
+	// before it mounts the overlay.
+	ReviewPrune []guestproto.ReviewPrune `json:"review_prune,omitempty"`
 }
 
 // Check is the result of an availability check.
@@ -174,6 +187,54 @@ type DiskImager interface {
 	// UsesBaseDisk tells that Start needs Image.BaseDisk. A DiskImager
 	// returns true.
 	UsesBaseDisk() bool
+}
+
+// ExportOptions are the options of ChangeExporter.ExportChanges.
+type ExportOptions struct {
+	// Exclude are the guest paths to leave out of the layer, for example
+	// the workspace path.
+	Exclude []string
+	// MaxBytes is the largest size of the tar stream. Zero means no limit.
+	MaxBytes int64
+	// MaxEntries is the largest number of tar entries. Zero means no
+	// limit.
+	MaxEntries int64
+}
+
+// ExportStats is the result of ChangeExporter.ExportChanges.
+type ExportStats struct {
+	// Entries is the number of tar entries of the layer.
+	Entries int64
+	// Bytes is the number of bytes of the tar stream.
+	Bytes int64
+	// Skipped are the paths that the export left out, for example a
+	// socket. They come from the sandbox and are untrusted.
+	Skipped []string
+}
+
+// ChangeExporter is an optional interface of a Driver. A driver that
+// implements it writes the changes of a stopped sandbox to its root file
+// system as one OCI layer (an uncompressed tar stream). The daemon parses
+// the layer again before it makes a template of it.
+type ChangeExporter interface {
+	// ExportChanges writes the layer of the sandbox id to w. It refuses a
+	// running sandbox.
+	ExportChanges(ctx context.Context, id string, o ExportOptions, w io.Writer) (ExportStats, error)
+}
+
+// ReviewReader is an optional interface of a Driver. A driver that
+// implements it reads the upper layer of the review overlay of a stopped
+// sandbox, with the same limits as the guest agent. The data comes from
+// the sandbox and is untrusted.
+type ReviewReader interface {
+	// ReviewList writes the entries of the upper layer to w as
+	// guestproto.ReviewBatch frames, as the guest agent does for
+	// guestproto.OpReviewList. It refuses a running sandbox.
+	ReviewList(ctx context.Context, id string, w io.Writer) error
+	// ReviewGet writes a tar stream of the named entries of the upper
+	// layer to w, as the guest agent does for guestproto.OpReviewGet. It
+	// refuses a running sandbox.
+	ReviewGet(ctx context.Context, id string, paths []string, w io.Writer) error
 }
 
 // DeviceDiskLimit is an optional interface of a Driver. A driver that

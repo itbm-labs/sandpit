@@ -35,8 +35,21 @@
 //     disk. It does not wait for the end of the stream. After an error, the
 //     guest writes the second Response frame at once, and then reads and
 //     discards the rest of the stream.
+//   - OpReviewList and OpReviewGet: the upper layer of the review overlay
+//     (see review.go). OpReviewList writes ReviewBatch frames, and
+//     OpReviewGet writes a tar stream of the entries of Request.Paths.
+//   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
+//     browser.go). The guest writes one BrowserOpen frame, and the daemon
+//     answers with one BrowserResult frame.
+//   - OpAgentFiles: the guest writes the agent files of Request.Files and
+//     answers with one Response frame.
+//   - OpLayerExport: only an export VM serves it (see layer.go). After an
+//     OK Response frame, the guest writes the layer in FrameLayerData
+//     frames and ends with one FrameLayerEnd frame.
 //
-// OpPortForward, OpSSHAgentAccept, OpFSEvents and OpDiskBuild are optional.
+// OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
+// OpReviewGet, OpBrowserAccept, OpAgentFiles and OpLayerExport are
+// optional.
 // The hello and health answers list the optional operations that the guest
 // agent supports in Response.Features, for example FeaturePortForward. The
 // daemon uses an operation only when its feature is in that list. An older
@@ -182,6 +195,15 @@ const (
 	DiskSerialRW = "sandpit-rw"
 )
 
+// The default UID and GID of the agent user. The daemon sends them on a
+// host that has no Unix user IDs, for example Windows. When Config has no
+// agent UID, sandpit-init uses DefaultAgentUID. When Config has no agent
+// GID, sandpit-init uses the agent UID.
+const (
+	DefaultAgentUID = 1000
+	DefaultAgentGID = 1000
+)
+
 // Config is the guest configuration. The backend writes it to ConfigPath
 // as JSON before the guest starts.
 type Config struct {
@@ -220,6 +242,20 @@ type Config struct {
 	DockerSNAT bool `json:"docker_snat"`
 	// DockerLegacyIPTables makes dockerd use the legacy iptables programs.
 	DockerLegacyIPTables bool `json:"docker_legacy_iptables"`
+	// Review turns on review mode: the workspace is an overlay, and the
+	// guest agent serves OpReviewList and OpReviewGet. Nil is direct
+	// mode.
+	Review *ReviewConfig `json:"review,omitempty"`
+	// Browser turns on the BROWSER shim at BrowserShim and its socket at
+	// BrowserSocket.
+	Browser bool `json:"browser,omitempty"`
+	// Files are the agent files that the guest agent writes before the
+	// agent starts. They have at most MaxAgentFiles items.
+	Files []AgentFile `json:"files,omitempty"`
+	// RegistryMirror is the URL of the registry mirror of the gateway, for
+	// example "http://registry.sandpit.internal:5000". Empty means no
+	// mirror.
+	RegistryMirror string `json:"registry_mirror,omitempty"`
 }
 
 // Request is the first frame of a stream.
@@ -259,6 +295,19 @@ type Request struct {
 	// Disk build fields. Layers are the layers that the daemon writes after
 	// the Response, in this sequence.
 	Layers []Layer `json:"layers,omitempty"`
+
+	// Review fields. Paths are the entries of an OpReviewGet request,
+	// relative to the workspace. They have at most MaxReviewGetPaths
+	// items.
+	Paths []string `json:"paths,omitempty"`
+
+	// Agent file fields. Files are the agent files of an OpAgentFiles
+	// request. They have at most MaxAgentFiles items.
+	Files []AgentFile `json:"files,omitempty"`
+
+	// Layer export fields. Exclude are the guest paths that an
+	// OpLayerExport request leaves out of the layer.
+	Exclude []string `json:"exclude,omitempty"`
 }
 
 // Response is the answer of the guest.
@@ -372,14 +421,15 @@ type FSAck struct {
 // JSON to BootConfigPath in the boot share. Stage 0 of sandpit-init reads
 // it before the root file system is ready.
 type BootConfig struct {
-	// Mode is BootModeSandbox or BootModeBuild.
+	// Mode is BootModeSandbox, BootModeBuild or BootModeExport.
 	Mode string `json:"mode"`
 	// BaseSerial is the serial of the read-only base disk, normally
 	// DiskSerialBase.
 	BaseSerial string `json:"base_serial"`
 	// RWSerial is the serial of the read-write disk, normally DiskSerialRW.
 	// A builder VM has one disk, the new base disk: RWSerial gives its
-	// serial, and BaseSerial is empty.
+	// serial, and BaseSerial is empty. An export VM also has one disk, the
+	// read-write disk of the sandbox.
 	RWSerial string `json:"rw_serial"`
 	// Shares are the virtio-fs shares that stage 0 mounts.
 	Shares []Share `json:"shares"`
@@ -395,6 +445,8 @@ type BootConfig struct {
 	// gives it to the guest processes, as the process environment of the
 	// OCI spec does in the gVisor backend.
 	Env []string `json:"env,omitempty"`
+	// Review is the review overlay of the workspace. Nil is direct mode.
+	Review *BootReview `json:"review,omitempty"`
 }
 
 // Share is one virtio-fs share of a microVM.
@@ -425,6 +477,10 @@ type NetConfig struct {
 	Gateway string `json:"gateway"`
 	// MTU is the MTU of the card.
 	MTU int `json:"mtu"`
+	// Transport is empty for a virtio-net card, or NetTransportVsock for
+	// Ethernet frames over vsock port NetVsockPort (see netframe.go). The
+	// vsock transport needs a MAC.
+	Transport string `json:"transport,omitempty"`
 }
 
 // WriteFrame writes a length-prefixed frame.
