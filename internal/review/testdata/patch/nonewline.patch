@@ -1,0 +1,17 @@
+diff --git a/m.txt b/m.txt
+--- a/m.txt
++++ b/m.txt
+@@ -1,2 +1,2 @@
+ x
+-y
+\ No newline at end of file
++y
+diff --git a/n.txt b/n.txt
+--- a/n.txt
++++ b/n.txt
+@@ -1,2 +1,2 @@
+ a
+-b
+\ No newline at end of file
++c
+\ No newline at end of file

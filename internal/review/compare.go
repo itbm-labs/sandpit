@@ -1,0 +1,1204 @@
+package review
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/itbm/sandpit/internal/guestproto"
+)
+
+// CompareOptions are the options of Compare.
+type CompareOptions struct {
+	// Root is the host workspace. Compare needs it.
+	Root *os.Root
+	// State is the review state of the sandbox. It can be nil.
+	State *State
+	// Skip holds paths that Compare ignores, with all entries under them:
+	// the shadow folders and the mount points under the workspace. A path
+	// is relative to the workspace; a leading or trailing "/" is removed.
+	Skip []string
+	// Paths selects the changes at these paths or under these folders.
+	// With no paths, Compare gives all changes. Each path is relative to
+	// the workspace and must pass guestproto.CleanReviewPath after the
+	// removal of a trailing "/". The path "." selects all changes.
+	Paths []string
+	// MaxHostWalk is the largest number of host entries that Compare
+	// reads under the host folders that the sandbox removed. Zero or less
+	// means guestproto.MaxReviewEntries.
+	MaxHostWalk int
+	// Skew is the time skew of the conflict check. Zero or less means
+	// DefaultSkew.
+	Skew time.Duration
+	// Truncated tells that the guest list stopped at
+	// guestproto.MaxReviewEntries (guestproto.ReviewBatch.Truncated).
+	Truncated bool
+}
+
+// hostModes tells that the host keeps Unix permission bits. Windows does
+// not, so Compare ignores the modes there.
+var hostModes = runtime.GOOS != "windows"
+
+// windowsNames tells that the host has the name rules of Windows. The host
+// cannot have an entry with a name that these rules do not allow, so
+// Compare does not look for one, and refuses the change.
+var windowsNames = runtime.GOOS == "windows"
+
+// maxWarnings is the largest number of warnings of one kind in a Diff.
+const maxWarnings = 10
+
+// readDirBatch is the number of names that Compare reads from a host folder
+// at a time.
+const readDirBatch = 1024
+
+// maxReadDir is the largest number of names that Compare reads from one host
+// folder. It is a variable for the tests.
+var maxReadDir = guestproto.MaxReviewEntries
+
+// maxLinkHops is the largest number of symbolic links that the check of a
+// link target follows.
+const maxLinkHops = 40
+
+// The conflict reasons.
+const (
+	conflictHostChanged = "the host file changed after the sandbox read it"
+	conflictHostNew     = "the host has a new file at this path"
+	conflictAfterApply  = "the host file changed after the last apply"
+)
+
+// The refusal reasons.
+const (
+	refusedGit      = "apply never writes a path in .git"
+	refusedRawName  = "the name is not valid UTF-8 or has a backslash"
+	refusedRedirect = "the overlay keeps the data of this entry in another place"
+	refusedInRedir  = "a parent folder has an overlay redirect"
+	refusedOther    = "the sandbox entry is not a file, a folder or a symbolic link"
+	refusedLinkAbs  = "the link target is an absolute path"
+	refusedLinkDots = `the link target has ".." after a name`
+	refusedLinkOut  = "the link points out of the workspace"
+	refusedLinkHops = "the link target goes through too many symbolic links"
+	refusedLinkVia  = "the link target goes through a symbolic link that points out of the workspace"
+	refusedLinkRaw  = "the link target goes through a symbolic link with a name that is not valid UTF-8"
+	refusedHostName = "the host cannot have a file with this name"
+)
+
+// Compare compares the upper entries of a sandbox in review mode with the
+// host workspace o.Root. The entries come from the guest (OpReviewList) or
+// from the upper layer of a stopped sandbox, in any order.
+//
+// Compare checks each entry with guestproto.CheckReviewEntry. It refuses
+// more than guestproto.MaxReviewEntries entries, two entries with one path,
+// and an entry whose parent folder is not in the list as a folder. A bad
+// entry fails the whole diff.
+//
+// Compare reads the host through o.Root. It never follows a symbolic link
+// in a parent folder: a path under a host link is not on the host. It
+// hashes host files with SHA-256, at most MaxHostHashBytes for one call.
+// It does not change the host, the entries or o.State.
+//
+// The package doc tells which changes are in conflict, and which are
+// refused.
+func Compare(ctx context.Context, entries []guestproto.ReviewEntry, o CompareOptions) (*Diff, error) {
+	if o.Root == nil {
+		return nil, errors.New("compare needs the host workspace")
+	}
+	if len(entries) > guestproto.MaxReviewEntries {
+		return nil, fmt.Errorf("the sandbox listed %d entries, more than %d", len(entries), guestproto.MaxReviewEntries)
+	}
+	skip, err := cleanPaths(o.Skip, true)
+	if err != nil {
+		return nil, fmt.Errorf("skip path: %w", err)
+	}
+	paths, err := cleanPaths(o.Paths, false)
+	if err != nil {
+		return nil, fmt.Errorf("path: %w", err)
+	}
+	c := &comparer{
+		ctx:      ctx,
+		state:    o.State,
+		skip:     skip,
+		paths:    paths,
+		maxWalk:  o.MaxHostWalk,
+		skew:     o.Skew,
+		ents:     make(map[string]*guestproto.ReviewEntry, len(entries)),
+		info:     make(map[string]entryInfo, len(entries)),
+		linkMemo: map[string]string{},
+		h:        newHostFS(ctx, o.Root),
+		d: &Diff{
+			filtered:      len(paths) > 0,
+			listTruncated: o.Truncated,
+		},
+	}
+	if c.maxWalk <= 0 {
+		c.maxWalk = guestproto.MaxReviewEntries
+	}
+	if c.skew <= 0 {
+		c.skew = DefaultSkew
+	}
+	sorted, err := c.load(entries)
+	if err != nil {
+		return nil, err
+	}
+	for i, e := range sorted {
+		if i%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		if err := c.entry(e); err != nil {
+			return nil, err
+		}
+	}
+	return c.finish(), nil
+}
+
+// cleanPaths checks and cleans the paths of CompareOptions.Skip or
+// CompareOptions.Paths. A skip path loses a leading "/". Both lose a
+// trailing "/". The path "." in Paths selects all changes, so cleanPaths
+// then gives no paths.
+func cleanPaths(in []string, skip bool) ([]string, error) {
+	var out []string
+	for i, p := range in {
+		if skip {
+			p = strings.TrimLeft(p, "/")
+		}
+		p = strings.TrimRight(p, "/")
+		if !skip && p == "." {
+			return nil, nil
+		}
+		if _, err := guestproto.CleanReviewPath(p); err != nil {
+			return nil, fmt.Errorf("%d: %w", i, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// entryInfo holds what Compare knows about an upper entry from its parents.
+type entryInfo struct {
+	// raw tells that the entry or a parent has RawName.
+	raw bool
+	// badName tells that the host cannot have the entry, because its name
+	// or the name of a parent is not valid on the host (windowsNames).
+	badName bool
+	// inRedirect tells that a parent folder has a redirect.
+	inRedirect bool
+	// hideLower tells that a folder hides all host entries under it that
+	// the upper layer does not have: the folder or a parent is opaque.
+	hideLower bool
+	// skipped tells that the entry is under a skip path.
+	skipped bool
+}
+
+// pending is a change with the data of the conflict check.
+type pending struct {
+	c Change
+	// host is the host entry, or nil.
+	host fs.FileInfo
+	// since is the ReviewEntry.Since of the upper entry that makes the
+	// change.
+	since int64
+	// info is the entryInfo of that upper entry.
+	info entryInfo
+}
+
+// comparer is the state of one Compare call.
+type comparer struct {
+	ctx     context.Context
+	state   *State
+	skip    []string
+	paths   []string
+	maxWalk int
+	skew    time.Duration
+
+	ents map[string]*guestproto.ReviewEntry
+	info map[string]entryInfo
+	h    *hostFS
+	d    *Diff
+
+	pending  []pending
+	walked   int
+	linkMemo map[string]string
+
+	walkTruncated  bool
+	dirTruncated   bool
+	bigDirs        []string
+	badHostNames   []string
+	unreadable     []string
+	unreadableDirs []string
+}
+
+// load checks the entries, and gives them sorted by path, with each folder
+// before the entries under it. It fills c.ents and c.info.
+func (c *comparer) load(entries []guestproto.ReviewEntry) ([]*guestproto.ReviewEntry, error) {
+	entries = slices.Clone(entries)
+	sorted := make([]*guestproto.ReviewEntry, 0, len(entries))
+	for i := range entries {
+		e := &entries[i]
+		if err := guestproto.CheckReviewEntry(*e); err != nil {
+			return nil, fmt.Errorf("sandbox entry %d: %w", i, err)
+		}
+		if _, ok := c.ents[e.Path]; ok {
+			return nil, fmt.Errorf("the sandbox listed the path %s two times (a name that is not valid UTF-8 can look like another name)", quote(e.Path))
+		}
+		c.ents[e.Path] = e
+		sorted = append(sorted, e)
+	}
+	slices.SortFunc(sorted, func(a, b *guestproto.ReviewEntry) int {
+		return strings.Compare(pathKey(a.Path), pathKey(b.Path))
+	})
+	c.d.entries = make(map[string]guestproto.ReviewEntry, len(sorted))
+	for _, e := range sorted {
+		c.d.entries[e.Path] = *e
+		var pi entryInfo
+		if parent := parentPath(e.Path); parent != "" {
+			pe, ok := c.ents[parent]
+			if !ok || pe.Type != guestproto.ReviewDirectory {
+				return nil, fmt.Errorf("the sandbox listed %s, but not its parent folder", quote(e.Path))
+			}
+			pi = c.info[parent]
+			pi.inRedirect = pi.inRedirect || pe.Redirect
+		}
+		in := entryInfo{
+			raw:        pi.raw || e.RawName,
+			badName:    pi.badName || windowsNames && badWindowsName(baseName(e.Path)),
+			inRedirect: pi.inRedirect,
+			skipped:    pi.skipped || c.isSkip(e.Path),
+		}
+		if e.Type == guestproto.ReviewDirectory {
+			in.hideLower = pi.hideLower || e.Opaque
+		}
+		c.info[e.Path] = in
+	}
+	return sorted, nil
+}
+
+// isSkip tells if p is a skip path or under one.
+func (c *comparer) isSkip(p string) bool {
+	for _, s := range c.skip {
+		if under(p, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// selected tells if the change at p is in CompareOptions.Paths.
+func (c *comparer) selected(p string) bool {
+	if len(c.paths) == 0 {
+		return true
+	}
+	for _, f := range c.paths {
+		if under(p, f) {
+			return true
+		}
+	}
+	return false
+}
+
+// relevant tells if p or an entry under p can be in CompareOptions.Paths.
+func (c *comparer) relevant(p string) bool {
+	if c.selected(p) {
+		return true
+	}
+	for _, f := range c.paths {
+		if under(f, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// add records a change.
+func (c *comparer) add(p pending) {
+	c.pending = append(c.pending, p)
+}
+
+// entry compares one upper entry with the host.
+func (c *comparer) entry(e *guestproto.ReviewEntry) error {
+	in := c.info[e.Path]
+	if in.skipped || !c.relevant(e.Path) {
+		return nil
+	}
+	p := e.Path
+	newSide := entrySide(e)
+	if in.raw {
+		// The path is not the real name, so the host entry at the path is
+		// not the entry of the sandbox.
+		kind := KindAdded
+		if e.Type == guestproto.ReviewWhiteout {
+			kind = KindDeleted
+		}
+		c.add(pending{c: Change{Path: p, Kind: kind, New: newSide, entry: e, src: p}, since: e.Since, info: in})
+		return nil
+	}
+	if in.badName {
+		// The host cannot have an entry at the path, and the host file
+		// system refuses to look for one. A whiteout thus removes
+		// nothing, and another entry is new.
+		if e.Type == guestproto.ReviewWhiteout {
+			c.hide(p)
+			return nil
+		}
+		c.add(pending{c: Change{Path: p, Kind: KindAdded, New: newSide, entry: e, src: p}, since: e.Since, info: in})
+		return nil
+	}
+	fi, err := c.h.lstat(p)
+	if err != nil {
+		return err
+	}
+	var old *Side
+	if fi != nil {
+		if old, err = c.hostSide(p, fi); err != nil {
+			return err
+		}
+	}
+	base := pending{c: Change{Path: p, Old: old, New: newSide, entry: e, src: p}, host: fi, since: e.Since, info: in}
+	switch {
+	case e.Type == guestproto.ReviewWhiteout:
+		if old == nil {
+			c.hide(p)
+			return nil
+		}
+		base.c.Kind = KindDeleted
+		c.add(base)
+		if old.Type == TypeDir && !in.inRedirect {
+			return c.deleteTree(p, p, e.Since, in)
+		}
+		return nil
+	case old == nil:
+		base.c.Kind = KindAdded
+		c.add(base)
+	case old.Type != newSide.Type:
+		base.c.Kind = KindTypeChanged
+		c.add(base)
+		if old.Type == TypeDir && !in.inRedirect {
+			return c.deleteTree(p, p, e.Since, in)
+		}
+		return nil
+	case sameSide(old, newSide):
+		c.hide(p)
+	default:
+		base.c.Kind = KindModified
+		c.add(base)
+	}
+	if e.Type == guestproto.ReviewDirectory && in.hideLower && !in.inRedirect && !e.Redirect &&
+		old != nil && old.Type == TypeDir {
+		return c.deleteChildren(p, e.Since, in)
+	}
+	return nil
+}
+
+// hide counts an upper entry that is the same as the host entry.
+func (c *comparer) hide(p string) {
+	if c.selected(p) {
+		c.d.Hidden++
+	}
+}
+
+// sameSide tells if the host side and the sandbox side of one type are the
+// same.
+func sameSide(old, new *Side) bool {
+	modes := !hostModes || old.Mode == new.Mode
+	switch new.Type {
+	case TypeFile:
+		return modes && old.Size == new.Size && new.SHA256 != "" && old.SHA256 == new.SHA256
+	case TypeDir:
+		return modes
+	case TypeSymlink:
+		return old.Link == new.Link
+	}
+	return false
+}
+
+// deleteChildren adds a deletion for each host entry under the folder dir
+// that the upper layer does not have. The upper folder dir hides these
+// entries.
+func (c *comparer) deleteChildren(dir string, since int64, in entryInfo) error {
+	names, err := c.readDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		q := joinPath(dir, name)
+		if _, ok := c.ents[q]; ok {
+			continue
+		}
+		if err := c.deleteOne(q, dir, since, in); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deleteTree adds a deletion for each host entry under the host folder dir.
+// src is the upper entry that removes them.
+func (c *comparer) deleteTree(dir, src string, since int64, in entryInfo) error {
+	names, err := c.readDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		if err := c.deleteOne(joinPath(dir, name), src, since, in); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// readDir gives the names of the host folder dir, sorted. When the daemon
+// cannot read the folder, readDir gives no names and records a warning, so
+// one folder that the daemon cannot read does not stop the diff. When the
+// folder has too many names, readDir gives a part of them and marks the
+// diff as truncated.
+func (c *comparer) readDir(dir string) ([]string, error) {
+	names, truncated, err := c.h.readDir(dir)
+	if errors.Is(err, fs.ErrPermission) {
+		if len(c.unreadableDirs) < maxWarnings {
+			c.unreadableDirs = append(c.unreadableDirs, quote(dir))
+		}
+		return nil, nil
+	}
+	if truncated {
+		c.dirTruncated = true
+		if len(c.bigDirs) < maxWarnings {
+			c.bigDirs = append(c.bigDirs, quote(dir))
+		}
+	}
+	return names, err
+}
+
+// deleteOne adds a deletion for the host entry q, and for each host entry
+// under it.
+func (c *comparer) deleteOne(q, src string, since int64, in entryInfo) error {
+	if c.isSkip(q) || !c.relevant(q) {
+		return nil
+	}
+	if _, err := guestproto.CleanReviewPath(q); err != nil {
+		if len(c.badHostNames) < maxWarnings {
+			c.badHostNames = append(c.badHostNames, quote(q))
+		}
+		return nil
+	}
+	if c.walked >= c.maxWalk {
+		c.walkTruncated = true
+		return nil
+	}
+	c.walked++
+	if c.walked%256 == 0 {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
+	}
+	fi, err := c.h.lstatIn(q)
+	if err != nil || fi == nil {
+		return err
+	}
+	old, err := c.hostSide(q, fi)
+	if err != nil {
+		return err
+	}
+	c.add(pending{c: Change{Path: q, Kind: KindDeleted, Old: old, src: src}, host: fi, since: since, info: in})
+	if fi.IsDir() {
+		return c.deleteTree(q, src, since, in)
+	}
+	return nil
+}
+
+// joinPath joins a relative folder and a name.
+func joinPath(dir, name string) string {
+	if dir == "" {
+		return name
+	}
+	return dir + "/" + name
+}
+
+// hostSide gives the side of the host entry p with the information fi. It
+// hashes a file while the hash budget lasts.
+func (c *comparer) hostSide(p string, fi fs.FileInfo) (*Side, error) {
+	m := fi.Mode()
+	switch {
+	case m.IsRegular():
+		s := &Side{Type: TypeFile, Mode: modeBits(m), Size: fi.Size()}
+		sum, err := c.h.hash(p, fi)
+		if errors.Is(err, fs.ErrPermission) {
+			if len(c.unreadable) < maxWarnings {
+				c.unreadable = append(c.unreadable, quote(p))
+			}
+			return s, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		s.SHA256 = sum
+		return s, nil
+	case m.IsDir():
+		return &Side{Type: TypeDir, Mode: modeBits(m)}, nil
+	case m&fs.ModeSymlink != 0:
+		link, err := c.h.readlink(p)
+		if err != nil {
+			return nil, err
+		}
+		return &Side{Type: TypeSymlink, Link: link}, nil
+	}
+	return &Side{Type: TypeOther, Mode: modeBits(m)}, nil
+}
+
+// finish computes the conflicts, the refusals, the notes and the digests,
+// applies the path filter and State.Discarded, and gives the Diff.
+func (c *comparer) finish() *Diff {
+	d := c.d
+	for i := range c.pending {
+		p := &c.pending[i]
+		ch := &p.c
+		if !c.selected(ch.Path) {
+			continue
+		}
+		if c.discarded(ch) {
+			d.Discarded++
+			continue
+		}
+		ch.OldDigest = sideDigest(ch.Old)
+		ch.NewDigest = sideDigest(ch.New)
+		ch.Refused = c.refusal(p)
+		if !p.info.raw {
+			ch.Conflict = c.conflict(p)
+		}
+		ch.Notes = notes(ch)
+		ch.Binary = ch.New != nil && ch.New.Type == TypeFile && ch.New.Size > DefaultMaxFileBytes ||
+			ch.Old != nil && ch.Old.Type == TypeFile && ch.Old.Size > DefaultMaxFileBytes
+		d.Changes = append(d.Changes, *ch)
+	}
+	slices.SortStableFunc(d.Changes, func(a, b Change) int {
+		return strings.Compare(pathKey(a.Path), pathKey(b.Path))
+	})
+	if d.listTruncated {
+		d.Truncated = true
+		d.Warnings = append(d.Warnings, fmt.Sprintf("The sandbox has more than %d entries, so the list of changes is not complete. Name the paths to see the other changes.", guestproto.MaxReviewEntries))
+	}
+	if c.walkTruncated {
+		d.Truncated = true
+		d.Warnings = append(d.Warnings, fmt.Sprintf("The sandbox removed more than %d host entries, so the list of changes is not complete. Name the paths to see the other changes.", c.maxWalk))
+	}
+	if c.dirTruncated {
+		d.Truncated = true
+		for _, q := range c.bigDirs {
+			d.Warnings = append(d.Warnings, fmt.Sprintf("The host folder %s has more than %d entries, so the list of changes is not complete.", q, maxReadDir))
+		}
+	}
+	for _, q := range c.badHostNames {
+		d.Warnings = append(d.Warnings, fmt.Sprintf("The host entry %s has a name that review mode cannot show, so the diff does not show its removal.", q))
+	}
+	for _, q := range c.unreadable {
+		d.Warnings = append(d.Warnings, fmt.Sprintf("The daemon cannot read the host file %s.", q))
+	}
+	for _, q := range c.unreadableDirs {
+		d.Warnings = append(d.Warnings, fmt.Sprintf("The daemon cannot read the host folder %s, so the diff does not show the removal of the entries in it.", q))
+	}
+	return d
+}
+
+// discarded tells if State.Discarded hides the change ch: it has a record
+// of the upper entry that makes the change, and the entry is still the
+// same.
+func (c *comparer) discarded(ch *Change) bool {
+	if c.state == nil {
+		return false
+	}
+	r, ok := c.state.Discarded[ch.src]
+	return ok && r.matches(c.ents[ch.src])
+}
+
+// conflict gives the conflict reason of a change, or "".
+func (c *comparer) conflict(p *pending) string {
+	ch := &p.c
+	if c.state != nil {
+		if r, ok := c.state.Applied[ch.Path]; ok {
+			if ch.OldDigest == r.Host {
+				return ""
+			}
+			if r.Host == DigestAbsent {
+				return conflictHostNew
+			}
+			return conflictAfterApply
+		}
+	}
+	if p.host == nil {
+		return ""
+	}
+	if changeTime(p.host).After(time.Unix(0, p.since).Add(c.skew)) {
+		return conflictHostChanged
+	}
+	return ""
+}
+
+// refusal gives the refusal reason of a change, or "".
+func (c *comparer) refusal(p *pending) string {
+	ch := &p.c
+	switch {
+	case gitPath(ch.Path):
+		return refusedGit
+	case p.info.raw:
+		return refusedRawName
+	case p.info.badName:
+		return refusedHostName
+	case p.info.inRedirect:
+		return refusedInRedir
+	case ch.entry != nil && ch.entry.Redirect:
+		return refusedRedirect
+	case ch.New == nil:
+		return ""
+	case ch.New.Type == TypeOther:
+		return refusedOther
+	case ch.New.Type == TypeSymlink:
+		return c.linkRefusal(ch.Path, ch.New.Link)
+	}
+	return ""
+}
+
+// notes gives the notes of a change.
+func notes(ch *Change) []string {
+	n := ch.New
+	if n == nil {
+		return nil
+	}
+	var out []string
+	o := ch.Old
+	if hostModes && o != nil && o.Type == n.Type && (n.Type == TypeFile || n.Type == TypeDir) && o.Mode != n.Mode {
+		out = append(out, NoteMode)
+	}
+	if n.Type == TypeFile && n.Mode&0o111 != 0 {
+		var oldX fs.FileMode
+		known := true
+		if o != nil && o.Type == TypeFile {
+			oldX = o.Mode & 0o111
+			known = hostModes
+		}
+		if known && n.Mode&0o111&^oldX != 0 {
+			out = append(out, NoteExecutable)
+		}
+	}
+	if n.Mode&(fs.ModeSetuid|fs.ModeSetgid) != 0 {
+		out = append(out, NoteSetuidDropped)
+	}
+	if hostCode(ch.Path) {
+		out = append(out, NoteHostCode)
+	}
+	if n.Type == TypeFile && n.Size > DefaultMaxFileBytes {
+		out = append(out, NoteLarge)
+	}
+	return out
+}
+
+// hostCodeFiles are the names of files that host tools run or read as
+// configuration. The match ignores case.
+var hostCodeFiles = []string{".envrc", ".npmrc", "makefile", "gnumakefile", "package.json"}
+
+// hostCodeDirs are the names of folders with files that host tools run.
+// The match ignores case.
+var hostCodeDirs = []string{".husky", ".githooks", ".vscode", ".idea", ".devcontainer"}
+
+// hostCode tells if host tools can run the file at p, or read it as
+// configuration.
+func hostCode(p string) bool {
+	els := strings.Split(p, "/")
+	for i, el := range els {
+		for _, d := range hostCodeDirs {
+			if strings.EqualFold(el, d) {
+				return true
+			}
+		}
+		if i < len(els)-1 {
+			continue
+		}
+		for _, f := range hostCodeFiles {
+			if strings.EqualFold(el, f) {
+				return true
+			}
+		}
+		if len(el) >= len(".yarnrc") && strings.EqualFold(el[:len(".yarnrc")], ".yarnrc") {
+			return true
+		}
+	}
+	return false
+}
+
+// gitPath tells if a name of p is ".git", in any case, or a name that a
+// host can read as ".git": "git~1" and other short names of Windows, a name
+// with dots or spaces after it, or a name with an NTFS stream (":"). It
+// also ignores the code points that HFS+ ignores in names. Git refuses the
+// same names.
+func gitPath(p string) bool {
+	for _, el := range strings.Split(p, "/") {
+		if gitName(el) {
+			return true
+		}
+	}
+	return false
+}
+
+// gitName tells if one name is a name of a Git folder (see gitPath).
+func gitName(el string) bool {
+	el = strings.Map(func(r rune) rune {
+		switch {
+		case r >= 0x200c && r <= 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x206a && r <= 0x206f, r == 0xfeff:
+			return -1
+		}
+		return r
+	}, el)
+	if i := strings.IndexByte(el, ':'); i >= 0 {
+		el = el[:i]
+	}
+	el = strings.TrimRight(el, ". ")
+	if strings.EqualFold(el, ".git") {
+		return true
+	}
+	// Windows short names: "GIT~1", "GIT~2" and so on, and "GI7EBA~1" and
+	// so on, which NTFS can give to ".git" when "GIT~1" is in use.
+	for _, prefix := range []string{"git~", "gi7eba~"} {
+		if len(el) > len(prefix) && strings.EqualFold(el[:len(prefix)], prefix) {
+			return allDigits(el[len(prefix):])
+		}
+	}
+	return false
+}
+
+// allDigits tells if s has only the digits 0 to 9.
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// baseName gives the last name of a relative path.
+func baseName(p string) string {
+	return p[strings.LastIndexByte(p, '/')+1:]
+}
+
+// badWindowsPath tells if a name of the relative path p is a name that
+// Windows does not allow (see badWindowsName).
+func badWindowsPath(p string) bool {
+	for _, el := range strings.Split(p, "/") {
+		if badWindowsName(el) {
+			return true
+		}
+	}
+	return false
+}
+
+// badWindowsName tells if Windows does not allow the name el: it has a
+// control character or one of < > : " | ? *, it ends with a dot or a space,
+// or it is a device name such as "CON", "NUL", "COM1" or "LPT1". A device
+// name with an extension (for example "NUL.txt") is a bad name too, because
+// older versions of Windows open the device for it.
+func badWindowsName(el string) bool {
+	if el == "" || strings.ContainsAny(el, `<>:"|?*\`) || strings.HasSuffix(el, ".") || strings.HasSuffix(el, " ") {
+		return true
+	}
+	for i := 0; i < len(el); i++ {
+		if el[i] < 0x20 {
+			return true
+		}
+	}
+	base, _, _ := strings.Cut(el, ".")
+	base = strings.TrimRight(base, " ")
+	switch strings.ToUpper(base) {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return true
+	}
+	if len(base) >= 4 {
+		switch strings.ToUpper(base[:3]) {
+		case "COM", "LPT":
+			switch base[3:] {
+			case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "¹", "²", "³":
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// linkRefusal gives the refusal reason of a symbolic link at p with the
+// target t, or "". The target must be relative, can have ".." names only at
+// its start, and must stay in the workspace. Then linkRefusal resolves the
+// target in the view of the host after the apply (the upper entries over
+// the host). The target must not go through a symbolic link that points
+// out of the workspace.
+func (c *comparer) linkRefusal(p, t string) string {
+	if r, ok := c.linkMemo[p]; ok {
+		return r
+	}
+	r := c.checkLink(p, t)
+	c.linkMemo[p] = r
+	return r
+}
+
+// checkLink does the work of linkRefusal.
+func (c *comparer) checkLink(p, t string) string {
+	if r := lexicalLink(p, t); r != "" {
+		return r
+	}
+	cur := splitNames(parentPath(p))
+	todo := splitNames(t)
+	hops := 0
+	for len(todo) > 0 {
+		el := todo[0]
+		todo = todo[1:]
+		if el == ".." {
+			if len(cur) == 0 {
+				return refusedLinkOut
+			}
+			cur = cur[:len(cur)-1]
+			continue
+		}
+		cur = append(cur, el)
+		q := strings.Join(cur, "/")
+		kind, link, raw := c.merged(q)
+		switch kind {
+		case TypeDir:
+			continue
+		case TypeSymlink:
+			if raw {
+				return refusedLinkRaw
+			}
+			hops++
+			if hops > maxLinkHops {
+				return refusedLinkHops
+			}
+			if lexicalAbs(link) {
+				return refusedLinkVia
+			}
+			cur = cur[:len(cur)-1]
+			todo = append(splitNames(link), todo...)
+			continue
+		}
+		// No entry, or an entry that is not a folder: the target ends
+		// here.
+		return ""
+	}
+	return ""
+}
+
+// lexicalLink checks the form of a link target t of a link at p. It gives
+// a refusal reason, or "".
+func lexicalLink(p, t string) string {
+	if lexicalAbs(t) {
+		return refusedLinkAbs
+	}
+	els := splitNames(t)
+	up := 0
+	for up < len(els) && els[up] == ".." {
+		up++
+	}
+	if slices.Contains(els[up:], "..") {
+		return refusedLinkDots
+	}
+	resolved := path.Join(parentPath(p), path.Clean(t))
+	if resolved == ".." || strings.HasPrefix(resolved, "../") || path.IsAbs(resolved) {
+		return refusedLinkOut
+	}
+	return ""
+}
+
+// lexicalAbs tells if a link target is absolute on the guest or on the
+// host, or has a backslash.
+func lexicalAbs(t string) bool {
+	return t == "" || strings.HasPrefix(t, "/") || strings.ContainsRune(t, '\\') ||
+		filepath.IsAbs(t) || filepath.VolumeName(t) != ""
+}
+
+// splitNames splits a path into its names, without empty names and ".".
+func splitNames(p string) []string {
+	var out []string
+	for _, el := range strings.Split(p, "/") {
+		if el != "" && el != "." {
+			out = append(out, el)
+		}
+	}
+	return out
+}
+
+// merged gives the type of the entry q in the view of the host after an
+// apply of all changes: the upper entry, else the host entry. It gives ""
+// when there is no entry. For a symbolic link, it gives the target, and
+// tells if the upper entry has RawName.
+func (c *comparer) merged(q string) (kind, link string, raw bool) {
+	if e, ok := c.ents[q]; ok && !c.info[q].skipped {
+		switch e.Type {
+		case guestproto.ReviewDirectory:
+			return TypeDir, "", false
+		case guestproto.ReviewSymlink:
+			return TypeSymlink, e.Link, c.info[q].raw
+		case guestproto.ReviewWhiteout:
+			return "", "", false
+		}
+		return TypeFile, "", false
+	}
+	if windowsNames && badWindowsPath(q) {
+		// The host cannot have the entry.
+		return "", "", false
+	}
+	// A host entry under an opaque upper folder is not in the view.
+	for a := parentPath(q); a != ""; a = parentPath(a) {
+		if _, ok := c.ents[a]; ok {
+			if c.info[a].hideLower {
+				return "", "", false
+			}
+			break
+		}
+	}
+	fi, err := c.h.lstat(q)
+	if err != nil || fi == nil {
+		return "", "", false
+	}
+	switch m := fi.Mode(); {
+	case m.IsDir():
+		return TypeDir, "", false
+	case m&fs.ModeSymlink != 0:
+		link, err := c.h.readlink(q)
+		if err != nil {
+			// The check cannot see the target, so it refuses the link.
+			return TypeSymlink, "/", false
+		}
+		return TypeSymlink, link, false
+	}
+	return TypeFile, "", false
+}
+
+// hostFS reads the host workspace through an os.Root. It never follows a
+// symbolic link in a parent folder.
+type hostFS struct {
+	ctx    context.Context
+	root   *os.Root
+	dirs   map[string]bool
+	budget int64
+}
+
+// newHostFS gives a hostFS for root.
+func newHostFS(ctx context.Context, root *os.Root) *hostFS {
+	return &hostFS{ctx: ctx, root: root, dirs: map[string]bool{"": true}, budget: MaxHostHashBytes}
+}
+
+// osPath converts a relative path to the form of os.Root.
+func osPath(p string) string {
+	if p == "" {
+		return "."
+	}
+	return filepath.FromSlash(p)
+}
+
+// isDir tells if the host has a real folder at p, with real folders as
+// parents. A symbolic link is not a real folder.
+func (h *hostFS) isDir(p string) (bool, error) {
+	if ok, seen := h.dirs[p]; seen {
+		return ok, nil
+	}
+	ok, err := h.isDir(parentPath(p))
+	if err != nil || !ok {
+		h.dirs[p] = false
+		return false, err
+	}
+	fi, err := h.root.Lstat(osPath(p))
+	switch {
+	case notExist(err):
+		ok = false
+	case err != nil:
+		return false, hostError("stat", p, err)
+	default:
+		ok = fi.IsDir()
+	}
+	h.dirs[p] = ok
+	return ok, nil
+}
+
+// lstat gives the host entry at p. It gives nil when the host has no entry
+// at p, or a parent of p is not a real folder.
+func (h *hostFS) lstat(p string) (fs.FileInfo, error) {
+	ok, err := h.isDir(parentPath(p))
+	if err != nil || !ok {
+		return nil, err
+	}
+	return h.lstatIn(p)
+}
+
+// lstatIn gives the host entry at p, whose parent is a real folder. It
+// gives nil when the host has no entry at p.
+func (h *hostFS) lstatIn(p string) (fs.FileInfo, error) {
+	fi, err := h.root.Lstat(osPath(p))
+	if notExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, hostError("stat", p, err)
+	}
+	return fi, nil
+}
+
+// readlink gives the target of the host link p.
+func (h *hostFS) readlink(p string) (string, error) {
+	link, err := h.root.Readlink(osPath(p))
+	if err != nil {
+		return "", hostError("read the link", p, err)
+	}
+	return filepath.ToSlash(link), nil
+}
+
+// readDir gives the names of the host folder p, sorted. p must be a real
+// folder. It gives at most maxReadDir names. When the folder has more
+// names, readDir gives the first ones that it reads, and truncated is true.
+func (h *hostFS) readDir(p string) (names []string, truncated bool, err error) {
+	f, err := h.root.Open(osPath(p))
+	if notExist(err) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, hostError("open", p, err)
+	}
+	defer f.Close()
+	for {
+		if err := h.ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		batch, err := f.ReadDir(readDirBatch)
+		for _, de := range batch {
+			if len(names) == maxReadDir {
+				truncated = true
+				break
+			}
+			names = append(names, de.Name())
+		}
+		if truncated || errors.Is(err, io.EOF) || len(batch) == 0 {
+			break
+		}
+		if err != nil {
+			return nil, false, hostError("read the folder", p, err)
+		}
+	}
+	slices.Sort(names)
+	return names, truncated, nil
+}
+
+// hash gives the hex SHA-256 of the host file p with the information fi.
+// It gives "" when the hash budget has ended, or when the file changed
+// while hash read it.
+func (h *hostFS) hash(p string, fi fs.FileInfo) (string, error) {
+	if fi.Size() > h.budget {
+		return "", nil
+	}
+	h.budget -= fi.Size()
+	f, err := h.root.OpenFile(osPath(p), os.O_RDONLY, 0)
+	if notExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", hostError("open", p, err)
+	}
+	defer f.Close()
+	cur, err := f.Stat()
+	if err != nil {
+		return "", hostError("stat", p, err)
+	}
+	if !os.SameFile(fi, cur) || !cur.Mode().IsRegular() {
+		return "", nil
+	}
+	sum := sha256.New()
+	n, err := copyCtx(h.ctx, sum, f, fi.Size()+1)
+	if err != nil {
+		return "", hostError("read", p, err)
+	}
+	if n != fi.Size() {
+		return "", nil
+	}
+	return hex.EncodeToString(sum.Sum(nil)), nil
+}
+
+// readHost reads the host file p, at most max bytes. It gives the content,
+// or nil and false when the file is larger than max, is not a regular file
+// now, or the daemon cannot read it.
+func (h *hostFS) readHost(p string, max int64) ([]byte, bool, error) {
+	ok, err := h.isDir(parentPath(p))
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	fi, err := h.lstatIn(p)
+	if err != nil || fi == nil || !fi.Mode().IsRegular() || fi.Size() > max {
+		return nil, false, err
+	}
+	f, err := h.root.OpenFile(osPath(p), os.O_RDONLY, 0)
+	if errors.Is(err, fs.ErrPermission) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, hostError("open", p, err)
+	}
+	defer f.Close()
+	cur, err := f.Stat()
+	if err != nil {
+		return nil, false, hostError("stat", p, err)
+	}
+	if !os.SameFile(fi, cur) || !cur.Mode().IsRegular() {
+		return nil, false, nil
+	}
+	var b bytes.Buffer
+	n, err := copyCtx(h.ctx, &b, f, max+1)
+	if err != nil {
+		return nil, false, hostError("read", p, err)
+	}
+	if n > max {
+		return nil, false, nil
+	}
+	return b.Bytes(), true, nil
+}
+
+// copyChunk is the size of each read of copyCtx.
+const copyChunk = 256 << 10
+
+// copyCtx copies at most n bytes from r to w. It stops at the end of r, and
+// when ctx ends. It gives the number of bytes that it copied.
+func copyCtx(ctx context.Context, w io.Writer, r io.Reader, n int64) (int64, error) {
+	var done int64
+	for done < n {
+		if err := ctx.Err(); err != nil {
+			return done, err
+		}
+		c, err := io.CopyN(w, r, min(n-done, copyChunk))
+		done += c
+		if errors.Is(err, io.EOF) {
+			return done, nil
+		}
+		if err != nil {
+			return done, err
+		}
+	}
+	return done, nil
+}
+
+// notExist tells if err means that the entry does not exist.
+func notExist(err error) bool {
+	return err != nil && errors.Is(err, fs.ErrNotExist)
+}
+
+// hostError gives an error of a host operation on the path p. It does not
+// quote the path of the workspace.
+func hostError(op, p string, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
+	return fmt.Errorf("%s %s in the host workspace: %w", op, quote(p), err)
+}
