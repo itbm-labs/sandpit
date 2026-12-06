@@ -3,10 +3,12 @@
 // The folders follow the XDG base directory specification:
 //
 //   - Config: $XDG_CONFIG_HOME/sandpit (policy.yaml, settings.yaml, ca.pem, the
-//     secret file fallback, the custom secret definitions).
+//     secret file fallback, the custom secret definitions, the trusted
+//     environment files, the settings of the desktop app).
 //   - Data: $XDG_DATA_HOME/sandpit (templates, template base disks, sandbox
-//     disks).
-//   - State: $XDG_STATE_HOME/sandpit (audit log, daemon log).
+//     disks, the cache of the registry mirror).
+//   - State: $XDG_STATE_HOME/sandpit (audit log, daemon log, OAuth
+//     placeholders).
 //   - Runtime: $XDG_RUNTIME_DIR/sandpit (API socket, helper and guest sockets).
 //     With no XDG_RUNTIME_DIR, /run/user/<uid>/sandpit when /run/user/<uid>
 //     is a folder of the user, else /tmp/sandpit-<uid>.
@@ -237,3 +239,24 @@ func (p Paths) DaemonLog() string { return filepath.Join(p.StateDir, "sandpitd.l
 
 // HooksDir holds lifecycle hook scripts that the user adds.
 func (p Paths) HooksDir() string { return filepath.Join(p.ConfigDir, "hooks") }
+
+// OAuthStateFile holds the OAuth placeholders that the daemon gave to the
+// guests: the current and the earlier placeholders of each sandbox and
+// service. It holds no tokens; the tokens stay in the secret store. The
+// file has mode 0600.
+func (p Paths) OAuthStateFile() string {
+	return filepath.Join(p.StateDir, "oauth-placeholders.json")
+}
+
+// MirrorDir holds the cache of the registry mirror: the image manifests
+// and blobs, which the mirror finds by their digests.
+func (p Paths) MirrorDir() string { return filepath.Join(p.DataDir, "mirror") }
+
+// EnvTrustFile holds the environment files (sandpit.yaml) that the user
+// trusts: the absolute path and the SHA-256 digest of each file. The file
+// has mode 0600.
+func (p Paths) EnvTrustFile() string { return filepath.Join(p.ConfigDir, "env-trust.json") }
+
+// DesktopSettingsFile holds the settings of the desktop app. The daemon
+// does not read it.
+func (p Paths) DesktopSettingsFile() string { return filepath.Join(p.ConfigDir, "desktop.yaml") }

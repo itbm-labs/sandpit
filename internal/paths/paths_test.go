@@ -246,3 +246,59 @@ func TestPhase2PathsDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestOAuthMirrorEnvDesktopPaths(t *testing.T) {
+	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/s/", RuntimeDir: "/r"}
+	for _, tc := range []struct{ name, got, want string }{
+		{"OAuthStateFile", p.OAuthStateFile(), "/s/oauth-placeholders.json"},
+		{"MirrorDir", p.MirrorDir(), "/d/mirror"},
+		{"EnvTrustFile", p.EnvTrustFile(), "/c/env-trust.json"},
+		{"DesktopSettingsFile", p.DesktopSettingsFile(), "/c/desktop.yaml"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+// The new files follow the folders of Default: the XDG variables, then
+// the SANDPIT_*_DIR overrides.
+func TestOAuthMirrorEnvDesktopPathsDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"SANDPIT_CONFIG_DIR", "SANDPIT_DATA_DIR", "SANDPIT_STATE_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
+		t.Setenv(k, "")
+	}
+	for _, tc := range []struct {
+		env                          map[string]string
+		oauth, mirror, env2, desktop string
+	}{
+		{nil, filepath.Join(home, ".local/state/sandpit/oauth-placeholders.json"), filepath.Join(home, ".local/share/sandpit/mirror"),
+			filepath.Join(home, ".config/sandpit/env-trust.json"), filepath.Join(home, ".config/sandpit/desktop.yaml")},
+		{map[string]string{"XDG_CONFIG_HOME": "/xc", "XDG_DATA_HOME": "/xd", "XDG_STATE_HOME": "/xs"},
+			"/xs/sandpit/oauth-placeholders.json", "/xd/sandpit/mirror", "/xc/sandpit/env-trust.json", "/xc/sandpit/desktop.yaml"},
+		{map[string]string{"XDG_STATE_HOME": "/xs", "SANDPIT_CONFIG_DIR": "/sc", "SANDPIT_DATA_DIR": "/sd", "SANDPIT_STATE_DIR": "/ss"},
+			"/ss/oauth-placeholders.json", "/sd/mirror", "/sc/env-trust.json", "/sc/desktop.yaml"},
+	} {
+		for k, v := range tc.env {
+			t.Setenv(k, v)
+		}
+		p, err := Default()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []struct{ name, got, want string }{
+			{"OAuthStateFile", p.OAuthStateFile(), tc.oauth},
+			{"MirrorDir", p.MirrorDir(), tc.mirror},
+			{"EnvTrustFile", p.EnvTrustFile(), tc.env2},
+			{"DesktopSettingsFile", p.DesktopSettingsFile(), tc.desktop},
+		} {
+			if f.got != f.want {
+				t.Errorf("%v: %s = %q, want %q", tc.env, f.name, f.got, f.want)
+			}
+		}
+		for k := range tc.env {
+			t.Setenv(k, "")
+		}
+	}
+}

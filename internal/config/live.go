@@ -1,9 +1,11 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,18 +22,25 @@ import (
 //   - At once. The daemon reads backend each time it makes a sandbox, and
 //     ssh_agent.socket each time it connects to the host SSH agent. It
 //     reads templates.base_image each time it makes a sandbox with the
-//     default template of an agent.
-//   - At the next start of a sandbox. The backend reads microvm.libkrun_path
-//     and microvm.kernel_path when it starts a sandbox. The daemon reads
-//     file_events.enabled and file_events.max_watches when a sandbox
-//     starts. A running sandbox keeps the values of its start.
+//     default template of an agent. It reads oauth.open_command each time
+//     it opens a login URL on the host. The registry mirror reads
+//     mirror.max_size and mirror.host_credentials each time it uses them.
+//   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
+//     microvm.kernel_path, microvm.openvmm_path and
+//     microvm.windows_appcontainer when it starts a sandbox. The daemon
+//     reads file_events.enabled, file_events.max_watches,
+//     oauth.browser_shim and mirror.enabled when a sandbox starts. A
+//     running sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks and network.upstream_ca_file) only when it starts.
+//
+// SetApprovals and SetDefaults change the file and reload it. They keep
+// the comments and the other keys of the file.
 type Live struct {
 	path string
-	// wmu orders Reload and SetApprovals: each holds it from the read of
-	// the file to the update of cur, so that a reload cannot put back the
-	// settings of a file that SetApprovals changed since.
+	// wmu orders Reload, SetApprovals and SetDefaults: each holds it from
+	// the read of the file to the update of cur, so that a reload cannot
+	// put back the settings of a file that a writer changed since.
 	wmu sync.Mutex
 	// mu guards cur. Get takes only mu, so it does not wait for file I/O.
 	mu  sync.RWMutex
@@ -74,6 +83,97 @@ func (l *Live) Reload() error {
 // keeps the comments and the other keys of the file. It does not change a
 // file with an error: the error is a *FileError.
 func (l *Live) SetApprovals(enabled bool, timeout time.Duration) error {
+	return l.write(func(root *yaml.Node) error {
+		v := mapValue(root, "approvals")
+		if v.Kind != yaml.MappingNode {
+			*v = emptyMap(v)
+		}
+		setScalar(v, "enabled", fmt.Sprint(enabled), "!!bool")
+		setScalar(v, "timeout", timeout.String(), "!!str")
+		return nil
+	})
+}
+
+// SetDefaults writes the default backend and the default resources of new
+// sandboxes to the file, and reloads it. An empty backend keeps the backend
+// key of the file. A nil r keeps the resources keys of the file. Else
+// SetDefaults writes all three resources keys: memory and disk as sizes,
+// for example "4GiB". A zero value removes its key, so the default of the
+// host applies. With an empty backend and a nil r, SetDefaults only
+// reloads the file.
+//
+// SetDefaults keeps the comments and the other keys of the file. It
+// refuses an unknown backend and negative resources, and it does not
+// write a file that Load would refuse. It does not change a file with an
+// error: the error is a *FileError. A change applies to new sandboxes.
+func (l *Live) SetDefaults(backend string, r *Resources) error {
+	if err := validateBackend(backend); err != nil {
+		return err
+	}
+	if r != nil {
+		if err := validateResources(*r); err != nil {
+			return err
+		}
+	}
+	if backend == "" && r == nil {
+		// Nothing to change: do not write the file again, but reload it.
+		return l.Reload()
+	}
+	return l.write(func(root *yaml.Node) error {
+		if backend != "" {
+			setScalar(root, "backend", backend, "!!str")
+		}
+		if r == nil {
+			return nil
+		}
+		v := mapValue(root, "resources")
+		if v.Kind != yaml.MappingNode {
+			*v = emptyMap(v)
+		}
+		// Set the keys first, and then remove the zero keys, so that the
+		// comments of a removed key can move to a key that stays.
+		var zero []string
+		for _, f := range []struct {
+			key string
+			v   int64
+			sz  bool
+		}{{"cpus", int64(r.CPUs), false}, {"memory", int64(r.Memory), true}, {"disk", int64(r.Disk), true}} {
+			switch {
+			case f.v == 0:
+				zero = append(zero, f.key)
+			case f.sz:
+				val, tag := formatSize(f.v), "!!str"
+				if strings.TrimLeft(val, "0123456789") == "" {
+					tag = "!!int"
+				}
+				setScalar(v, f.key, val, tag)
+			default:
+				setScalar(v, f.key, strconv.FormatInt(f.v, 10), "!!int")
+			}
+		}
+		left := ""
+		for _, k := range zero {
+			left = joinComments(left, deleteKey(v, k))
+		}
+		if len(v.Content) > 0 {
+			return nil
+		}
+		// No resources key stays: remove the empty map too. (The YAML
+		// encoder can write "{}" after a comment on a line of its own,
+		// which is not valid YAML.)
+		if k := mapKey(root, "resources"); k != nil {
+			k.HeadComment = joinComments(k.HeadComment, left)
+		}
+		if left = deleteKey(root, "resources"); left != "" {
+			root.HeadComment = joinComments(root.HeadComment, left)
+		}
+		return nil
+	})
+}
+
+// write changes the file with edit and reloads it, for SetApprovals and
+// SetDefaults.
+func (l *Live) write(edit func(root *yaml.Node) error) error {
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
 	// A file with an error stays as it is. After a write, the next load
@@ -81,7 +181,7 @@ func (l *Live) SetApprovals(enabled bool, timeout time.Duration) error {
 	if _, err := Load(l.path); err != nil {
 		return err
 	}
-	if err := updateApprovals(l.path, enabled, timeout); err != nil {
+	if err := updateFile(l.path, edit); err != nil {
 		return err
 	}
 	s, err := Load(l.path)
@@ -92,7 +192,12 @@ func (l *Live) SetApprovals(enabled bool, timeout time.Duration) error {
 	return nil
 }
 
-func updateApprovals(path string, enabled bool, timeout time.Duration) error {
+// updateFile changes the YAML file at path with edit. The root that edit
+// gets is the top-level map of the file. updateFile keeps the comments and
+// the other keys of the file. It writes the new file only when Load
+// accepts its content: first to a temporary file in the same folder, and
+// then it renames that file. An error in the old file is a *FileError.
+func updateFile(path string, edit func(root *yaml.Node) error) error {
 	var doc yaml.Node
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -103,9 +208,6 @@ func updateApprovals(path string, enabled bool, timeout time.Duration) error {
 			return &FileError{Path: path, Err: err}
 		}
 	}
-	appr := &yaml.Node{Kind: yaml.MappingNode}
-	setScalar(appr, "enabled", fmt.Sprint(enabled), "!!bool")
-	setScalar(appr, "timeout", timeout.String(), "!!str")
 	var out []byte
 	switch {
 	case doc.Kind == 0:
@@ -113,8 +215,10 @@ func updateApprovals(path string, enabled bool, timeout time.Duration) error {
 		// the YAML parser drops. Keep the text, and add the new keys
 		// after it.
 		root := &yaml.Node{Kind: yaml.MappingNode}
-		*mapValue(root, "approvals") = *appr
-		b, err := yaml.Marshal(root)
+		if err := edit(root); err != nil {
+			return err
+		}
+		b, err := marshalYAML(root)
 		if err != nil {
 			return err
 		}
@@ -151,15 +255,21 @@ func updateApprovals(path string, enabled bool, timeout time.Duration) error {
 		if root.Kind != yaml.MappingNode {
 			return &FileError{Path: path, Err: errors.New("the top level is not a map")}
 		}
-		v := mapValue(root, "approvals")
-		if v.Kind != yaml.MappingNode {
-			*v = yaml.Node{Kind: yaml.MappingNode}
-		}
-		setScalar(v, "enabled", fmt.Sprint(enabled), "!!bool")
-		setScalar(v, "timeout", timeout.String(), "!!str")
-		if out, err = yaml.Marshal(&doc); err != nil {
+		if err := edit(root); err != nil {
 			return err
 		}
+		if out, err = marshalYAML(&doc); err != nil {
+			return err
+		}
+	}
+	// Do not write a file that the daemon cannot read: the next start of
+	// the daemon would fail.
+	s := Defaults()
+	if err := yaml.Unmarshal(out, &s); err != nil {
+		return fmt.Errorf("the new settings file is not valid: %w", err)
+	}
+	if err := s.Validate(); err != nil {
+		return fmt.Errorf("the new settings file is not valid: %w", err)
 	}
 	tmp := path + ".tmp"
 	if err := os.WriteFile(tmp, out, 0o600); err != nil {
@@ -186,7 +296,76 @@ func mapValue(m *yaml.Node, key string) *yaml.Node {
 	return v
 }
 
+// setScalar sets key in m to a scalar value, and keeps the comments of the
+// old value.
 func setScalar(m *yaml.Node, key, value, tag string) {
 	v := mapValue(m, key)
-	*v = yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value}
+	*v = yaml.Node{Kind: yaml.ScalarNode, Tag: tag, Value: value, HeadComment: v.HeadComment, LineComment: v.LineComment, FootComment: v.FootComment}
+}
+
+// emptyMap returns an empty map with the comments of n.
+func emptyMap(n *yaml.Node) yaml.Node {
+	return yaml.Node{Kind: yaml.MappingNode, HeadComment: n.HeadComment, LineComment: n.LineComment, FootComment: n.FootComment}
+}
+
+// mapKey returns the key node of key in m, or nil.
+func mapKey(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i]
+		}
+	}
+	return nil
+}
+
+// deleteKey removes key from the map m. The comments of the removed entry
+// move to the next key of m, or to the key before it when it was the last
+// key. When m has no other key, deleteKey returns the comments.
+func deleteKey(m *yaml.Node, key string) string {
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k, v := m.Content[i], m.Content[i+1]
+		if k.Value != key {
+			continue
+		}
+		c := joinComments(k.HeadComment, k.LineComment, v.HeadComment, v.LineComment, v.FootComment, k.FootComment)
+		m.Content = append(m.Content[:i:i], m.Content[i+2:]...)
+		switch {
+		case c == "":
+		case i < len(m.Content):
+			m.Content[i].HeadComment = joinComments(c, m.Content[i].HeadComment)
+		case i > 0:
+			m.Content[i-2].HeadComment = joinComments(m.Content[i-2].HeadComment, c)
+		default:
+			return c
+		}
+		return ""
+	}
+	return ""
+}
+
+// joinComments joins comment texts of the YAML parser, one after the
+// other.
+func joinComments(c ...string) string {
+	var out []string
+	for _, s := range c {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// marshalYAML writes a YAML node with an indent of two spaces, as in the
+// examples of the documentation.
+func marshalYAML(n *yaml.Node) ([]byte, error) {
+	var b bytes.Buffer
+	e := yaml.NewEncoder(&b)
+	e.SetIndent(2)
+	if err := e.Encode(n); err != nil {
+		return nil, err
+	}
+	if err := e.Close(); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
 }
