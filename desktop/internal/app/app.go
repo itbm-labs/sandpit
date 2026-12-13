@@ -135,6 +135,12 @@ func Run(cfg Config) error {
 	}
 	opts := Options(set)
 	logger := opts.Logger
+	// Only a test build (tag desktope2e) has a test hook. It can change
+	// the options, and it gets the app before the app runs.
+	var hookApp func(*application.App)
+	if testHook != nil {
+		hookApp = testHook(&opts, logger)
+	}
 	// On Linux, the tray icon needs a tray host on the session bus, and
 	// the single instance lock needs the session bus.
 	hasTray := tray.Available()
@@ -353,8 +359,16 @@ func Run(cfg Config) error {
 			go w.closeNote()
 		}
 	})
+	if hookApp != nil {
+		hookApp(app)
+	}
 	return app.Run()
 }
+
+// testHook installs the test hook of the end-to-end tests. It is nil,
+// except in a build with the tag desktope2e (e2ehook.go). Release builds
+// never have that tag (make desktop-check-release).
+var testHook func(opts *application.Options, logger *slog.Logger) func(*application.App)
 
 // newUpdater makes the updater of the app and connects it to the
 // UpdateService. It returns nil when the updater cannot start.
