@@ -1,4 +1,4 @@
-# Release of Sandpit. A tag v* starts this workflow. It has three jobs:
+# Release of Sandpit. A tag v* starts this workflow. It has five jobs:
 #
 #   1. guest: .github/workflows/guest.yml builds the guest artefacts of
 #      the microVM backends for amd64 and arm64, or gets them from its
@@ -10,12 +10,27 @@
 #      ID only when the Apple signing secrets exist, and it notarises only
 #      when the Apple notary secrets also exist. Without them, it signs ad
 #      hoc.
-#   3. release: GoReleaser builds the tarballs and the .deb and .rpm
+#   3. openvmm: packaging/windows/build-openvmm.ps1 builds openvmm.exe for
+#      amd64 and arm64 from the OpenVMM source that
+#      packaging/guest/VERSIONS pins.
+#   4. windows: the MSI installers for amd64 and arm64
+#      (packaging/windows/sandpit.wxs) and the winget manifests
+#      (scripts/winget-manifest.sh). The openvmm and windows jobs are off.
+#      The maintainers publish no Windows files until the openvmm backend
+#      is ready. Then they set the repository variable
+#      SANDPIT_RELEASE_WINDOWS to "true". The job signs the programs and
+#      the installers with Authenticode only when the secrets
+#      SANDPIT_WINDOWS_CERT_PFX (the PFX file in base64) and
+#      SANDPIT_WINDOWS_CERT_PASSWORD exist. Without them, the files have
+#      no signature, and the job shows a warning. The repository variable
+#      SANDPIT_WINDOWS_TIMESTAMP_URL can change the time-stamp service.
+#   5. release: GoReleaser builds the tarballs and the .deb and .rpm
 #      packages with the guest artefacts, writes checksums.txt and the
 #      SBOMs, signs checksums.txt with cosign (keyless, Sigstore), and
 #      publishes a GitHub release. The release also has the GPL source
 #      archive of the guest artefacts (packaging/guest/build-source.sh),
-#      and the macOS tarball when the darwin job ran.
+#      the macOS tarball when the darwin job ran, and the Windows
+#      installers and winget manifests when the windows job ran.
 #
 # The release job runs in an Ubuntu 22.04 container, pinned by digest.
 # sandpit-vmm is a cgo build, and it needs the glibc version of the build
@@ -187,12 +202,366 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  openvmm:
+    name: openvmm.exe (${{ matrix.arch }})
+    # Off until the openvmm backend is ready (see the top of this file).
+    if: vars.SANDPIT_RELEASE_WINDOWS == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        # The x64 runner builds both programs. The Arm64 build uses the
+        # MSVC Arm64 build tools of the runner image.
+        arch: [amd64, arm64]
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The script checks the SHA-256 of the OpenVMM archive and of protoc
+      # against packaging/guest/VERSIONS, and cargo checks each crate
+      # against Cargo.lock. The job uses no cache.
+      - name: Build openvmm.exe
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          ./packaging/windows/build-openvmm.ps1 -Arch $env:ARCH `
+            -OutDir (Join-Path $env:RUNNER_TEMP 'openvmm') `
+            -WorkDir (Join-Path $env:RUNNER_TEMP 'ovmm')
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-openvmm-windows-${{ matrix.arch }}
+          path: ${{ runner.temp }}/openvmm/
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Windows installers
+    needs: [guest, openvmm]
+    # Off until the openvmm backend is ready (see the top of this file).
+    if: vars.SANDPIT_RELEASE_WINDOWS == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # A step cannot use secrets in "if", so this variable tells the steps
+      # if the signing secrets exist.
+      HAVE_WINDOWS_CERT: ${{ secrets.SANDPIT_WINDOWS_CERT_PFX != '' && secrets.SANDPIT_WINDOWS_CERT_PASSWORD != '' }}
+      # The RFC 3161 time-stamp service of the Authenticode signatures. The
+      # service signs its answer, so the time stamp does not depend on TLS.
+      TIMESTAMP_URL: ${{ vars.SANDPIT_WINDOWS_TIMESTAMP_URL || 'http://timestamp.digicert.com' }}
+      WIX_VERSION: 5.0.2
+    steps:
+      # Git for Windows changes LF to CRLF in a checkout. The shell script
+      # scripts/winget-manifest.sh needs LF.
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The lowest version that desktop/frontend/package.json permits.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.22.2
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sandpit-guest-linux-*
+          path: ${{ runner.temp }}/guest-download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sandpit-openvmm-windows-*
+          path: ${{ runner.temp }}/openvmm-download
+
+      # The front end is the same for both architectures. No package of
+      # package-lock.json needs an install script on Windows.
+      - name: Build the front end of the desktop app
+        working-directory: desktop/frontend
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+
+      # The layout of the files is the layout of the installation (see
+      # packaging/windows/sandpit.wxs): bin, lib\guest\<arch> and licenses.
+      - name: Build and collect the files
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-StrictMode -Version 3.0
+
+          # Test-Sha256Sum checks each file of SHA256SUMS in a folder.
+          function Test-Sha256Sum([string] $Dir) {
+            $sums = Join-Path $Dir 'SHA256SUMS'
+            $lines = @([System.IO.File]::ReadAllLines($sums) | Where-Object { $_ -ne '' })
+            if ($lines.Count -eq 0) { throw "$sums is empty" }
+            foreach ($line in $lines) {
+              if ($line -cnotmatch '^([0-9a-f]{64}) [ *]([A-Za-z0-9._+-]+)$') {
+                throw "$sums has a line that is not in the format of sha256sum"
+              }
+              $want = $Matches[1]
+              $name = $Matches[2]
+              if ($name -eq '.' -or $name -eq '..') { throw "$sums names a folder" }
+              $got = (Get-FileHash -LiteralPath (Join-Path $Dir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($got -cne $want) { throw "the SHA-256 of $name in $Dir does not agree with SHA256SUMS" }
+            }
+          }
+
+          # An MSI version has three numbers: the first two are at most
+          # 255, the third is at most 65535. A pre-release gets the version
+          # of its final release.
+          $version = $env:GITHUB_REF_NAME -replace '^v', ''
+          if ($version -cnotmatch '^([0-9]{1,5})\.([0-9]{1,5})\.([0-9]{1,5})(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$') {
+            throw "the tag $env:GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH with an optional pre-release part"
+          }
+          $numbers = @([int] $Matches[1], [int] $Matches[2], [int] $Matches[3])
+          if ($numbers[0] -gt 255 -or $numbers[1] -gt 255 -or $numbers[2] -gt 65535) {
+            throw "the version $version is too large for an MSI version"
+          }
+          $msiVersion = $numbers -join '.'
+          $commit = (git rev-parse HEAD).Substring(0, 12)
+          $ldflags = "-s -w -buildid= -X github.com/itbm/sandpit/internal/version.Version=$version -X github.com/itbm/sandpit/internal/version.Commit=$commit"
+
+          # The licence page of the installer needs RTF. LICENSE is ASCII
+          # text, so the conversion escapes only \, { and }.
+          $text = [System.IO.File]::ReadAllText((Join-Path $PWD 'LICENSE'))
+          if ($text -match '[^\x09\x0A\x0D\x20-\x7E]') { throw 'LICENSE has a character that is not ASCII' }
+          $body = $text -replace '\\', '\\' -replace '\{', '\{' -replace '\}', '\}' -replace "`t", '\tab ' -replace '\r?\n', "\par`r`n"
+          $rtf = Join-Path $env:RUNNER_TEMP 'LICENSE.rtf'
+          [System.IO.File]::WriteAllText($rtf, "{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0\fmodern Consolas;}}\f0\fs16`r`n$body}`r`n", [System.Text.Encoding]::ASCII)
+
+          $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+          $env:CGO_ENABLED = '0'
+          foreach ($arch in 'amd64', 'arm64') {
+            $stage = Join-Path $env:RUNNER_TEMP "stage\$arch"
+            $bin = Join-Path $stage 'bin'
+            $guestDir = Join-Path $stage "lib\guest\$arch"
+            $licenses = Join-Path $stage 'licenses'
+            New-Item -ItemType Directory -Force -Path $bin, $guestDir, $licenses | Out-Null
+
+            $env:GOOS = 'windows'
+            $env:GOARCH = $arch
+            go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+            go -C desktop build -trimpath -tags production -ldflags "$ldflags -H windowsgui" -o (Join-Path $bin 'sandpit-desktop.exe') .
+            # The Git remote helper is a copy of the CLI. Windows lets
+            # only some users make symbolic links.
+            Copy-Item -LiteralPath (Join-Path $bin 'sandpit.exe') -Destination (Join-Path $bin 'git-remote-sandpit.exe')
+            $env:GOOS = 'linux'
+            go build -trimpath -ldflags $ldflags -o (Join-Path $guestDir 'sandpit-init') ./cmd/sandpit-init
+
+            # The guest kernel and mke2fs from the guest artefacts.
+            $kernel = if ($arch -eq 'amd64') { 'vmlinux' } else { 'Image' }
+            $unpack = Join-Path $env:RUNNER_TEMP "guest\$arch"
+            New-Item -ItemType Directory -Force -Path $unpack | Out-Null
+            & $tar -xzf (Join-Path $env:RUNNER_TEMP "guest-download\sandpit-guest-linux-$arch\sandpit-guest-linux-$arch.tar.gz") -C $unpack
+            Test-Sha256Sum $unpack
+            Copy-Item -LiteralPath (Join-Path $unpack $kernel), (Join-Path $unpack 'mke2fs') -Destination $guestDir
+
+            # openvmm.exe and its licences from the openvmm job.
+            $ovmm = Join-Path $env:RUNNER_TEMP "openvmm-download\sandpit-openvmm-windows-$arch"
+            Test-Sha256Sum $ovmm
+            Copy-Item -LiteralPath (Join-Path $ovmm 'openvmm.exe') -Destination $bin
+            Copy-Item -LiteralPath (Join-Path $ovmm 'openvmm-LICENSE.txt'), (Join-Path $ovmm 'openvmm-third-party.txt') -Destination $licenses
+            Copy-Item -LiteralPath LICENSE -Destination (Join-Path $licenses 'LICENSE.txt')
+            Copy-Item -LiteralPath NOTICE -Destination (Join-Path $licenses 'NOTICE.txt')
+            Copy-Item -LiteralPath packaging\windows\guest-source.txt -Destination $licenses
+          }
+          New-Item -ItemType Directory -Force -Path (Join-Path $env:RUNNER_TEMP 'dist') | Out-Null
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "SANDPIT_VERSION=$version", "SANDPIT_MSI_VERSION=$msiVersion", "SANDPIT_LICENSE_RTF=$rtf"
+
+      - name: Install WiX
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool install --global wix --version $env:WIX_VERSION
+          $tools = Join-Path $env:USERPROFILE '.dotnet\tools'
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $tools
+          $wix = Join-Path $tools 'wix.exe'
+          & $wix extension add --global "WixToolset.UI.wixext/$env:WIX_VERSION"
+          & $wix extension add --global "WixToolset.Util.wixext/$env:WIX_VERSION"
+          & $wix --version
+
+      # The certificate goes into the certificate store of the runner user,
+      # and the password stays in this process. A later step removes the
+      # certificate and its private key.
+      - name: Import the signing certificate
+        if: env.HAVE_WINDOWS_CERT == 'true'
+        env:
+          PFX: ${{ secrets.SANDPIT_WINDOWS_CERT_PFX }}
+          PFX_PASSWORD: ${{ secrets.SANDPIT_WINDOWS_CERT_PASSWORD }}
+        run: |
+          Set-StrictMode -Version 3.0
+          $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $signtool = Get-ChildItem -LiteralPath $kits -Directory |
+            Where-Object { $_.Name -match '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' } |
+            Sort-Object { [version] $_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+          if (-not $signtool) { throw 'signtool.exe of the Windows SDK is not on the runner' }
+
+          $x509 = 'System.Security.Cryptography.X509Certificates'
+          $flags = "$x509.X509KeyStorageFlags" -as [type]
+          $certs = New-Object "$x509.X509Certificate2Collection"
+          $certs.Import([Convert]::FromBase64String($env:PFX), $env:PFX_PASSWORD, $flags::UserKeySet -bor $flags::PersistKeySet)
+          $keyed = @($certs | Where-Object { $_.HasPrivateKey })
+          if ($keyed.Count -ne 1) { throw 'SANDPIT_WINDOWS_CERT_PFX must hold exactly one certificate with a private key' }
+          # Write the thumbprint first, so that the removal step finds the
+          # certificate also when this step fails later.
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "SIGNTOOL=$signtool", "SIGN_THUMBPRINT=$($keyed[0].Thumbprint)"
+          $my = New-Object "$x509.X509Store" 'My', 'CurrentUser'
+          $my.Open('ReadWrite')
+          $my.Add($keyed[0])
+          $my.Close()
+          # The other certificates of the PFX are the chain. signtool adds
+          # them to the signature.
+          $added = @()
+          $ca = New-Object "$x509.X509Store" 'CA', 'CurrentUser'
+          $ca.Open('ReadWrite')
+          foreach ($c in $certs) {
+            if ($c.HasPrivateKey) { continue }
+            if ($ca.Certificates.Find('FindByThumbprint', $c.Thumbprint, $false).Count -eq 0) {
+              $ca.Add($c)
+              $added += $c.Thumbprint
+              Add-Content -LiteralPath $env:GITHUB_ENV -Value "SIGN_CA_THUMBPRINTS=$($added -join ',')"
+            }
+          }
+          $ca.Close()
+          Write-Output "Signing certificate: $($keyed[0].Subject), valid until $($keyed[0].NotAfter.ToString('yyyy-MM-dd'))"
+
+      - name: No signing secrets
+        if: env.HAVE_WINDOWS_CERT != 'true'
+        run: |
+          Write-Output '::warning::No Windows signing secrets: the programs and the installers have no Authenticode signature.'
+
+      # signtool signs the programs before WiX puts them into the
+      # installers, then it signs the installers.
+      - name: Build the installers
+        run: |
+          Set-StrictMode -Version 3.0
+
+          function Invoke-Sign([string[]] $Files) {
+            if ($env:HAVE_WINDOWS_CERT -ne 'true') { return }
+            for ($i = 1; ; $i++) {
+              & $env:SIGNTOOL sign /fd SHA256 /sha1 $env:SIGN_THUMBPRINT /s My /tr $env:TIMESTAMP_URL /td SHA256 `
+                /d Sandpit /du https://github.com/itbm/sandpit @Files
+              if ($LASTEXITCODE -eq 0) { break }
+              # The time-stamp service fails sometimes. Try again.
+              if ($i -ge 3) { throw "signtool sign failed with exit code $LASTEXITCODE" }
+              Start-Sleep -Seconds (20 * $i)
+            }
+            & $env:SIGNTOOL verify /pa /q @Files
+            if ($LASTEXITCODE -ne 0) { throw "signtool verify failed with exit code $LASTEXITCODE" }
+          }
+
+          # Get-MsiProperty reads a value of the Property table of an MSI.
+          function Get-MsiProperty([string] $Path, [string] $Name) {
+            $installer = New-Object -ComObject WindowsInstaller.Installer
+            $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Path, 0))
+            $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT Value FROM Property WHERE Property = '$Name'"))
+            [void] $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $null)
+            $record = $view.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $view, $null)
+            if ($null -eq $record) { throw "$Path has no property $Name" }
+            $value = $record.GetType().InvokeMember('StringData', 'GetProperty', $null, $record, 1)
+            [void] $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, $null)
+            foreach ($o in $record, $view, $db, $installer) {
+              [void] [System.Runtime.InteropServices.Marshal]::ReleaseComObject($o)
+            }
+            return $value
+          }
+
+          $arches = 'amd64', 'arm64'
+          Invoke-Sign @($arches | ForEach-Object {
+            Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP "stage\$_\bin") -Filter *.exe -File
+          } | ForEach-Object { $_.FullName })
+
+          $msis = @{}
+          foreach ($arch in $arches) {
+            $wixArch = if ($arch -eq 'amd64') { 'x64' } else { 'arm64' }
+            $msi = Join-Path $env:RUNNER_TEMP "dist\sandpit_$($env:SANDPIT_VERSION)_windows_$arch.msi"
+            wix build -arch $wixArch `
+              -ext "WixToolset.UI.wixext/$env:WIX_VERSION" -ext "WixToolset.Util.wixext/$env:WIX_VERSION" `
+              -d "Version=$env:SANDPIT_MSI_VERSION" -d "SourceDir=$(Join-Path $env:RUNNER_TEMP "stage\$arch")" `
+              -d "LicenseRtf=$env:SANDPIT_LICENSE_RTF" -pdbtype none -o $msi packaging\windows\sandpit.wxs
+            if ($LASTEXITCODE -ne 0) { throw "wix build failed for $arch with exit code $LASTEXITCODE" }
+            $msis[$arch] = $msi
+          }
+          Invoke-Sign @($msis.Values)
+
+          # winget needs the ProductCode of each MSI. WiX makes a new one
+          # for each build.
+          foreach ($arch in $arches) {
+            $code = Get-MsiProperty $msis[$arch] 'ProductCode'
+            if ($code -cnotmatch '^\{[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\}$') {
+              throw "the ProductCode of the $arch MSI is not a GUID"
+            }
+            Add-Content -LiteralPath $env:GITHUB_ENV -Value "$($arch.ToUpperInvariant())_PRODUCT_CODE=$code"
+          }
+          Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'dist') | Format-Table Name, Length
+
+      - name: Remove the signing certificate
+        if: always() && env.HAVE_WINDOWS_CERT == 'true'
+        run: |
+          if ($env:SIGN_THUMBPRINT) {
+            Remove-Item -LiteralPath "Cert:\CurrentUser\My\$env:SIGN_THUMBPRINT" -DeleteKey
+          }
+          foreach ($t in @("$env:SIGN_CA_THUMBPRINTS" -split ',' | Where-Object { $_ })) {
+            Remove-Item -LiteralPath "Cert:\CurrentUser\CA\$t"
+          }
+
+      # The manifests point at the MSIs of this release. To send them to
+      # winget, see scripts/winget-manifest.sh.
+      - name: Write the winget manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(cygpath -u "$RUNNER_TEMP")"
+          sh scripts/winget-manifest.sh -v "$SANDPIT_VERSION" \
+            -f "amd64=$tmp/dist/sandpit_${SANDPIT_VERSION}_windows_amd64.msi" \
+            -f "arm64=$tmp/dist/sandpit_${SANDPIT_VERSION}_windows_arm64.msi" \
+            -p "amd64=$AMD64_PRODUCT_CODE" -p "arm64=$ARM64_PRODUCT_CODE" \
+            "$tmp/winget"
+
+      - name: Check and pack the winget manifests
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'winget'
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget validate --manifest $dir
+            # 0x8A150028: the manifests are valid, with warnings.
+            if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne -1978335192) {
+              throw "winget validate failed with exit code $LASTEXITCODE"
+            }
+          } else {
+            Write-Output '::warning::winget is not on the runner, so the job did not validate the winget manifests.'
+          }
+          Compress-Archive -Path (Join-Path $dir '*.yaml') `
+            -DestinationPath (Join-Path $env:RUNNER_TEMP "dist\sandpit_$($env:SANDPIT_VERSION)_windows_winget.zip")
+          exit 0
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-windows
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error
+          retention-days: 7
+
   release:
     name: GoReleaser
-    needs: [guest, darwin]
-    # Run when the guest artefacts are ready, and the darwin job passed or
-    # did not run.
-    if: ${{ !cancelled() && needs.guest.result == 'success' && (needs.darwin.result == 'success' || needs.darwin.result == 'skipped') }}
+    needs: [guest, darwin, openvmm, windows]
+    # Run when the guest artefacts are ready, the darwin job passed or did
+    # not run, and the windows job passed or did not run. When openvmm
+    # fails, the windows job does not run, so the release stops too.
+    if: ${{ !cancelled() && needs.guest.result == 'success' && (needs.darwin.result == 'success' || needs.darwin.result == 'skipped') && (needs.windows.result == 'success' || (needs.windows.result == 'skipped' && needs.openvmm.result == 'skipped')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     container:
@@ -273,6 +642,21 @@ jobs:
           set -eu
           mkdir -p "$SANDPIT_GUEST_DIR/darwin"
           cp "$HOME"/sandpit-darwin-download/sandpit_*_darwin_arm64.tar.gz "$SANDPIT_GUEST_DIR/darwin/"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.windows.result == 'success'
+        with:
+          name: sandpit-windows
+          path: ~/sandpit-windows-download
+      - name: Add the Windows installers
+        if: needs.windows.result == 'success'
+        run: |
+          set -eu
+          mkdir -p "$SANDPIT_GUEST_DIR/windows"
+          cp "$HOME"/sandpit-windows-download/sandpit_*_windows_amd64.msi \
+            "$HOME"/sandpit-windows-download/sandpit_*_windows_arm64.msi \
+            "$HOME"/sandpit-windows-download/sandpit_*_windows_winget.zip \
+            "$SANDPIT_GUEST_DIR/windows/"
 
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:

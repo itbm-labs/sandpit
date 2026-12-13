@@ -29,7 +29,7 @@ load_versions() {
 		key=${line%%=*}
 		value=${line#*=}
 		[[ "$line" == *=* ]] || die "VERSIONS line $n is not KEY=VALUE"
-		[[ "$key" =~ ^(LIBKRUN|LIBKRUNFW|KERNEL|E2FSPROGS|MOBY|CHECK_CONFIG|RUST)_[A-Z0-9_]+$ ]] ||
+		[[ "$key" =~ ^(LIBKRUN|LIBKRUNFW|KERNEL|E2FSPROGS|MOBY|CHECK_CONFIG|RUST|OPENVMM|PROTOC)_[A-Z0-9_]+$ ]] ||
 			die "VERSIONS line $n has a bad key"
 		[[ "$value" =~ ^[A-Za-z0-9._:/@+-]*$ ]] || die "VERSIONS line $n has a bad value"
 		printf -v "$key" '%s' "$value"

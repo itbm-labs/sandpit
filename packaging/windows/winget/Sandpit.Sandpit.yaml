@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.10.0.schema.json
+#
+# The template of the winget version manifest of Sandpit.
+# scripts/winget-manifest.sh replaces each name in double braces.
+PackageIdentifier: Sandpit.Sandpit
+PackageVersion: "{{VERSION}}"
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.10.0

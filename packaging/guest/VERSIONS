@@ -51,5 +51,32 @@ MOBY_COMMIT=54cd494d0b39abfc7a958fcc876f706271f8b909
 CHECK_CONFIG_URL=https://raw.githubusercontent.com/moby/moby/54cd494d0b39abfc7a958fcc876f706271f8b909/contrib/check-config.sh
 CHECK_CONFIG_SHA256=07dd6666c6f1edb3c8f6e534aeb0926683967e4dca358c4e7df53582713f7f4d
 
-# The Rust toolchain that CI uses to build libkrun.
+# The Rust toolchain that CI uses to build libkrun and openvmm.exe.
+# OpenVMM 0.5.0 needs Rust 1.97 or later.
 RUST_VERSION=1.97.0
+
+# OpenVMM: the virtual machine monitor of the openvmm backend on Windows
+# (MIT). packaging/windows/build-openvmm.ps1 builds openvmm.exe from the
+# tag archive. OPENVMM_COMMIT is the commit of the tag. The Cargo.lock
+# file in the archive pins each Rust crate with its SHA-256, and the build
+# uses it with --locked. Before you change the version, make sure that
+# the arguments of internal/vmm/openvmm (args.go) still work.
+OPENVMM_VERSION=0.5.0
+OPENVMM_REPO=microsoft/openvmm
+OPENVMM_TAG=openvmm-v0.5.0
+OPENVMM_COMMIT=17e787252c9f17fdfe24b3508446f6d9b49ccbbf
+OPENVMM_SHA256=dc2d6f06d0c1a1f7d120f1488a9397dfa5a8df28b2b1b71d924241939752e625
+
+# The cargo features of the openvmm package. Put a plus sign (+) between
+# two features. The build turns off the default features, so openvmm.exe
+# has only the WHP hypervisor backend: no NAT network backend (consomme),
+# no gdb stub, no disk from an HTTP URL and no SQLite disk layer.
+OPENVMM_FEATURES=virt_whp
+
+# protoc of the Protocol Buffers project (BSD-3-Clause). The OpenVMM build
+# needs it to compile its .proto files. OpenVMM names this version in
+# flowey/flowey_lib_hvlite/src/_jobs/cfg_versions.rs. PROTOC_WIN64_SHA256
+# is the SHA-256 of protoc-<version>-win64.zip of the GitHub release. The
+# x64 program also builds openvmm.exe for Arm64.
+PROTOC_VERSION=27.1
+PROTOC_WIN64_SHA256=da531c51ccd1290d8d34821f0ce4e219c7fbaa6f9825f5a3fb092a9d03fe6206

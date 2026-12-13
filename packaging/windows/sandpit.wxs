@@ -1,0 +1,280 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows installer of Sandpit (WiX Toolset v5).
+
+  The installer is per-machine. It needs administrator rights one time and
+  installs into %ProgramFiles%\Sandpit:
+
+    bin\sandpit.exe              The CLI. The installer adds bin to PATH.
+    bin\git-remote-sandpit.exe   A copy of sandpit.exe: the Git remote
+                                 helper of clone mode.
+    bin\sandpitd.exe             The daemon.
+    bin\sandpit-vmm.exe          The helper process of each sandbox.
+    bin\openvmm.exe              The virtual machine monitor.
+    bin\sandpit-desktop.exe      The desktop app (feature Desktop).
+    lib\guest\<arch>\            The guest kernel (vmlinux on x64, Image on
+                                 Arm64), sandpit-init and mke2fs.
+    licenses\                    The licences and the note about the GPL
+                                 source code.
+
+  The daemon finds sandpit-vmm.exe and openvmm.exe next to sandpitd.exe,
+  and the guest files in ..\lib. Keep the files under Program Files: an
+  AppContainer jail (microvm.windows_appcontainer) can read only folders
+  that all application packages can read.
+
+  The installer does not write the start-up entry of the daemon. Each user
+  gets the entry (HKCU Run value "Sandpit Daemon") when the app or the CLI
+  starts the daemon for the first time.
+
+  Features:
+
+    Core      The CLI, the daemon and the openvmm backend. Always installed.
+    Desktop   The desktop app and its Start menu shortcut. It needs the
+              Microsoft Edge WebView2 Runtime. The installer stops with an
+              error when the runtime is not installed.
+    WHP       Turns on the Windows feature HypervisorPlatform with DISM,
+              when WinHvPlatform.dll is not in System32. Windows must
+              restart before the openvmm backend can use it. A removal of
+              the feature does not turn HypervisorPlatform off.
+
+  To leave out a feature in a silent install, give the other features with
+  ADDLOCAL, for example: msiexec /i sandpit.msi ADDLOCAL=Core,WHP /quiet
+
+  The release workflow (.github/workflows/release.yml) builds the installer
+  with these variables:
+
+    -arch x64 or -arch arm64
+    -d Version=MAJOR.MINOR.PATCH    The version without a pre-release part.
+    -d SourceDir=FOLDER             The folder with bin, lib and licenses.
+    -d LicenseRtf=FILE              The Apache 2.0 licence as RTF.
+    -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext
+
+  For example:
+
+    wix build -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext
+      -d Version=1.2.3 -d SourceDir=C:\stage\amd64 -d LicenseRtf=C:\stage\LICENSE.rtf
+      -o sandpit_1.2.3_windows_amd64.msi packaging\windows\sandpit.wxs
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <?ifndef Version ?>
+    <?error Give the product version with -d Version=MAJOR.MINOR.PATCH ?>
+  <?endif?>
+  <?ifndef SourceDir ?>
+    <?error Give the folder of the files with -d SourceDir=FOLDER ?>
+  <?endif?>
+  <?ifndef LicenseRtf ?>
+    <?error Give the licence in RTF with -d LicenseRtf=FILE ?>
+  <?endif?>
+
+  <?if $(sys.BUILDARCH) = x64 ?>
+    <?define GuestArch = amd64 ?>
+    <?define Kernel = vmlinux ?>
+  <?elseif $(sys.BUILDARCH) = arm64 ?>
+    <?define GuestArch = arm64 ?>
+    <?define Kernel = Image ?>
+  <?else?>
+    <?error Sandpit has an installer for x64 and Arm64 only: give -arch x64 or -arch arm64 ?>
+  <?endif?>
+
+  <Package Name="Sandpit"
+           Manufacturer="The Sandpit Authors"
+           Version="$(var.Version)"
+           UpgradeCode="D8FB7DBF-BD37-4A29-81C1-7D768EEEE0D0"
+           Language="1033"
+           Scope="perMachine"
+           Compressed="yes"
+           InstallerVersion="500">
+
+    <SummaryInformation Description="Sandpit $(var.Version) for Windows ($(sys.BUILDARCH))"
+                        Manufacturer="The Sandpit Authors" />
+
+    <!-- A pre-release and its final release have the same MSI version,
+         so an upgrade to the same version is permitted. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Sandpit is installed. Remove it before you install this version." />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- Windows 10 version 2004 (build 19041) or later. The openvmm backend
+         needs the Windows Hypervisor Platform and AF_UNIX sockets. -->
+    <Launch Condition="Installed OR WindowsBuildNumber &gt;= 19041"
+            Message="Sandpit needs Windows 10 version 2004 or later, or Windows 11." />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/itbm/sandpit" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/itbm/sandpit/blob/main/docs/install.md" />
+
+    <!-- A running sandbox holds sandpit-vmm.exe and openvmm.exe open. The
+         Restart Manager shows the programs that use the files, but it must
+         not stop them, because a stop ends the sandboxes. Windows then
+         replaces the files at the next restart. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
+
+    <!-- The Microsoft Edge WebView2 Runtime. Its version is in the value
+         pv. A value of 0.0.0.0 means that the runtime is not installed. -->
+    <Property Id="WEBVIEW2_MACHINE32" Secure="yes">
+      <RegistrySearch Id="WebView2Machine32" Root="HKLM"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" Bitness="always32" />
+    </Property>
+    <Property Id="WEBVIEW2_MACHINE64" Secure="yes">
+      <RegistrySearch Id="WebView2Machine64" Root="HKLM"
+                      Key="SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="WEBVIEW2_USER" Secure="yes">
+      <RegistrySearch Id="WebView2User" Root="HKCU"
+                      Key="Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+                      Name="pv" Type="raw" />
+    </Property>
+    <SetProperty Id="WEBVIEW2_FOUND" Value="1" After="AppSearch" Sequence="both"
+                 Condition="(WEBVIEW2_MACHINE32 AND WEBVIEW2_MACHINE32 &lt;&gt; &quot;0.0.0.0&quot;) OR (WEBVIEW2_MACHINE64 AND WEBVIEW2_MACHINE64 &lt;&gt; &quot;0.0.0.0&quot;) OR (WEBVIEW2_USER AND WEBVIEW2_USER &lt;&gt; &quot;0.0.0.0&quot;)" />
+
+    <!-- WinHvPlatform.dll is in System32 when the Windows feature
+         HypervisorPlatform is on. -->
+    <Property Id="WHP_DLL" Secure="yes">
+      <DirectorySearch Id="WhpSystemFolder" Path="[System64Folder]" Depth="0">
+        <FileSearch Id="WhpDll" Name="WinHvPlatform.dll" />
+      </DirectorySearch>
+    </Property>
+
+    <!-- Type 19 custom action: show the message and stop the install. -->
+    <CustomAction Id="NoWebView2"
+                  Error="The Sandpit app needs the Microsoft Edge WebView2 Runtime. Install the runtime from https://developer.microsoft.com/microsoft-edge/webview2/ and run this installer again, or clear the feature Sandpit app." />
+
+    <!-- Turn on HypervisorPlatform. DISM gives the exit code 3010 when
+         Windows must restart, and the quiet execution of WiX takes each
+         exit code other than 0 as an error. So cmd.exe changes 3010 to 0.
+         The custom action runs as LocalSystem, with no impersonation. -->
+    <SetProperty Id="EnableWHP" Sequence="execute" Before="EnableWHP"
+                 Value="&quot;[System64Folder]cmd.exe&quot; /d /s /c &quot;&quot;[System64Folder]dism.exe&quot; /online /enable-feature /featurename:HypervisorPlatform /all /norestart /quiet &amp; if errorlevel 3010 if not errorlevel 3011 exit /b 0&quot;" />
+    <CustomAction Id="EnableWHP"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)"
+                  DllEntry="WixQuietExec"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="check" />
+
+    <InstallExecuteSequence>
+      <Custom Action="NoWebView2" After="CostFinalize"
+              Condition="(&amp;Desktop = 3) AND NOT (!Desktop = 3) AND NOT WEBVIEW2_FOUND" />
+      <Custom Action="EnableWHP" Before="InstallFinalize"
+              Condition="(&amp;WHP = 3) AND NOT (!WHP = 3) AND NOT WHP_DLL" />
+      <ScheduleReboot After="InstallFinalize"
+                      Condition="(&amp;WHP = 3) AND NOT (!WHP = 3) AND NOT WHP_DLL" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="Sandpit">
+        <Directory Id="BinFolder" Name="bin" />
+        <Directory Id="LibFolder" Name="lib">
+          <Directory Id="GuestFolder" Name="guest">
+            <Directory Id="GuestArchFolder" Name="$(var.GuestArch)" />
+          </Directory>
+        </Directory>
+        <Directory Id="LicensesFolder" Name="licenses" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <ComponentGroup Id="CoreFiles" Directory="BinFolder">
+      <Component>
+        <File Id="SandpitExe" Source="$(var.SourceDir)\bin\sandpit.exe" KeyPath="yes" />
+        <!-- The CLI in PATH for all users. -->
+        <Environment Id="SandpitPath" Name="PATH" Value="[BinFolder]" Part="last"
+                     Action="set" System="yes" Permanent="no" />
+      </Component>
+      <Component>
+        <File Id="GitRemoteSandpitExe" Source="$(var.SourceDir)\bin\git-remote-sandpit.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="SandpitdExe" Source="$(var.SourceDir)\bin\sandpitd.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="SandpitVmmExe" Source="$(var.SourceDir)\bin\sandpit-vmm.exe" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="OpenVMMExe" Source="$(var.SourceDir)\bin\openvmm.exe" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="GuestFiles" Directory="GuestArchFolder">
+      <Component>
+        <File Id="GuestKernel" Source="$(var.SourceDir)\lib\guest\$(var.GuestArch)\$(var.Kernel)" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="GuestInit" Source="$(var.SourceDir)\lib\guest\$(var.GuestArch)\sandpit-init" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="GuestMke2fs" Source="$(var.SourceDir)\lib\guest\$(var.GuestArch)\mke2fs" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="LicenceFiles" Directory="LicensesFolder">
+      <Component>
+        <File Id="LicenseTxt" Source="$(var.SourceDir)\licenses\LICENSE.txt" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="NoticeTxt" Source="$(var.SourceDir)\licenses\NOTICE.txt" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="OpenVMMLicenseTxt" Source="$(var.SourceDir)\licenses\openvmm-LICENSE.txt" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="OpenVMMThirdPartyTxt" Source="$(var.SourceDir)\licenses\openvmm-third-party.txt" KeyPath="yes" />
+      </Component>
+      <Component>
+        <File Id="GuestSourceTxt" Source="$(var.SourceDir)\licenses\guest-source.txt" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <ComponentGroup Id="DesktopFiles">
+      <!-- The Start menu shortcut is in the component of the program, so
+           the program is the key path. The installer is per-machine, so
+           the shortcut goes into the Start menu of all users. -->
+      <Component Directory="BinFolder">
+        <File Id="SandpitDesktopExe" Source="$(var.SourceDir)\bin\sandpit-desktop.exe" KeyPath="yes">
+          <Shortcut Id="SandpitDesktopStartMenu"
+                    Directory="ProgramMenuFolder"
+                    Name="Sandpit"
+                    Description="Sandboxes for coding agents"
+                    WorkingDirectory="BinFolder"
+                    Advertise="no" />
+        </File>
+      </Component>
+    </ComponentGroup>
+
+    <!-- The feature WHP needs a component, so that Windows Installer
+         records whether the feature is installed. -->
+    <Component Id="WhpFeatureMarker" Directory="INSTALLFOLDER"
+               Guid="732455E4-B37E-4815-BEF4-E18FCFFEE39F">
+      <RegistryValue Root="HKLM" Key="SOFTWARE\Sandpit\Installer" Name="HypervisorPlatformFeature"
+                     Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Feature Id="Core" Title="Sandpit"
+             Description="The sandpit command, the daemon and the openvmm backend."
+             Level="1" AllowAbsent="no" AllowAdvertise="no" Display="expand">
+      <ComponentGroupRef Id="CoreFiles" />
+      <ComponentGroupRef Id="GuestFiles" />
+      <ComponentGroupRef Id="LicenceFiles" />
+
+      <Feature Id="Desktop" Title="Sandpit app"
+               Description="The desktop app and a Start menu shortcut. The app needs the Microsoft Edge WebView2 Runtime."
+               Level="1" AllowAdvertise="no">
+        <ComponentGroupRef Id="DesktopFiles" />
+      </Feature>
+
+      <Feature Id="WHP" Title="Windows Hypervisor Platform"
+               Description="Turns on the Windows Hypervisor Platform, which the sandboxes need. Windows must restart one time."
+               Level="1" AllowAdvertise="no">
+        <ComponentRef Id="WhpFeatureMarker" />
+      </Feature>
+    </Feature>
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <ui:WixUI Id="WixUI_FeatureTree" />
+    <UIRef Id="WixUI_ErrorProgressText" />
+  </Package>
+</Wix>
