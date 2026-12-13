@@ -7,6 +7,7 @@ import "./DaemonSection.tsx";
 import "./DefaultsSection.tsx";
 import "./ApprovalsSection.tsx";
 import "./AppSection.tsx";
+import "./Updates.tsx";
 import "./LogSection.tsx";
 import "./DoctorSection.tsx";
 

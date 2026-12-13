@@ -938,15 +938,97 @@ service("AppService", {
   },
 });
 
-// UpdateService comes with the updater of the app. Its mock is here, so
-// that the Updates part of the Settings screen runs in the mock.
+// UpdateService: the updater of the app. The mock follows the rules of
+// package update. Install shows no dialog: the mock takes the answer
+// Install. Then the state goes through downloading, verifying and
+// installing to ready, one step for each opDelay.
+function updateStatus() {
+  const u = state.update;
+  if (!u.enabled) {
+    return { ...u, state: "off", channel: state.prefs.update_channel, can_install: false };
+  }
+  // An install that the user started goes on when the channel is off.
+  if (state.prefs.update_channel === "off" && !["downloading", "verifying", "installing", "ready"].includes(u.state)) {
+    return {
+      ...u,
+      state: "off",
+      channel: "off",
+      message: "The update channel is off, so the app does not look for updates. To look for updates, select the stable or the beta channel.",
+    };
+  }
+  return { ...u, channel: state.prefs.update_channel };
+}
+
+function updateRules(): void {
+  if (!state.update.enabled) {
+    throw new MockError("not_implemented", "this build has no release key, so updates are off", "Install new versions in the same way that you installed this one.");
+  }
+  if (state.prefs.update_channel === "off") {
+    throw new MockError("conflict", "updates are off", "Select the stable or the beta update channel in Settings, App.");
+  }
+  if (["checking", "downloading", "verifying", "installing"].includes(state.update.state)) {
+    throw new MockError("conflict", "a check or a download of an update runs");
+  }
+  if (state.update.state === "ready") {
+    throw new MockError("conflict", "an update is ready; restart the app to use it");
+  }
+}
+
+function installStep(steps: Array<() => void>): void {
+  const next = steps.shift();
+  if (!next) {
+    return;
+  }
+  later(state.opDelay, () => {
+    next();
+    installStep(steps);
+  });
+}
+
 service("UpdateService", {
-  State: () => state.update,
-  Check: () => state.update,
-  Install: () => {
-    throw new MockError("conflict", "no update is available");
+  State: () => updateStatus(),
+  Check: () => {
+    updateRules();
+    const u = state.update;
+    u.checked_at = now();
+    u.message = undefined;
+    u.state = u.release ? "available" : "up-to-date";
+    return updateStatus();
   },
-  Restart: () => undefined,
+  Install: () => {
+    updateRules();
+    const u = state.update;
+    if (!u.can_install) {
+      throw new MockError(
+        "forbidden",
+        "the app cannot replace its own files; install the new version in the same way as this one",
+        "Download the new version from https://github.com/itbm/sandpit/releases",
+      );
+    }
+    if (!u.release || (u.state !== "available" && u.state !== "error")) {
+      throw new MockError("conflict", "no update is available; check for updates first");
+    }
+    const total = u.release.size;
+    u.message = undefined;
+    u.state = "downloading";
+    u.progress = { written: 0, total };
+    installStep([
+      () => (u.progress = { written: Math.floor(total / 2), total }),
+      () => (u.progress = { written: total, total }),
+      () => (u.state = "verifying"),
+      () => (u.state = "installing"),
+      () => {
+        u.state = "ready";
+        u.progress = undefined;
+      },
+    ]);
+    return updateStatus();
+  },
+  Restart: () => {
+    if (state.update.state !== "ready") {
+      throw new MockError("conflict", "no update is ready; install the update first");
+    }
+  },
 });
 
 function scenarioFromURL(): Scenario {

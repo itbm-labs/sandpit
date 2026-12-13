@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/desktop/internal/security"
 	"github.com/itbm/sandpit/desktop/internal/services"
 	"github.com/itbm/sandpit/desktop/internal/tray"
+	"github.com/itbm/sandpit/desktop/internal/update"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -33,8 +34,8 @@ func TestOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := Options(set)
-	if len(o.Services) != 9 {
-		t.Errorf("the app binds %d services, want 9", len(o.Services))
+	if len(o.Services) != 10 {
+		t.Errorf("the app binds %d services, want 10", len(o.Services))
 	}
 	if o.MarshalError == nil || o.Assets.Handler == nil || !o.Assets.DisableLogging {
 		t.Errorf("options = %+v", o)
@@ -213,5 +214,61 @@ func TestLoggerHidesCallArguments(t *testing.T) {
 	}
 	if !strings.Contains(out, "connected to the daemon") {
 		t.Errorf("the log lost another record:\n%s", out)
+	}
+}
+
+// recordNotifier is a notify.Notifier that records the notifications.
+type recordNotifier struct {
+	sent   []notify.Notification
+	action func(id, action string)
+}
+
+func (n *recordNotifier) Send(x notify.Notification) error {
+	n.sent = append(n.sent, x)
+	return nil
+}
+func (n *recordNotifier) Remove(string) error                 { return nil }
+func (n *recordNotifier) OnAction(fn func(id, action string)) { n.action = fn }
+func (n *recordNotifier) Markup() bool                        { return true }
+func (n *recordNotifier) Close() error                        { return nil }
+
+func TestRoutedNotifier(t *testing.T) {
+	inner := &recordNotifier{}
+	updates := 0
+	r := &routedNotifier{Notifier: inner, onUpdate: func() { updates++ }}
+	var queue []string
+	r.OnAction(func(id, action string) { queue = append(queue, id+" "+action) })
+	inner.action(updateNotificationID, notify.ActionDefault)
+	inner.action(updateNotificationID, notify.ActionDeny)
+	inner.action("approval-ap-1", notify.ActionAllowOnce)
+	if updates != 1 || len(queue) != 1 || queue[0] != "approval-ap-1 "+notify.ActionAllowOnce {
+		t.Errorf("updates %d, queue %q", updates, queue)
+	}
+	if err := r.Send(updateNotification(update.Release{Version: "1.5.0"}, r.Markup())); err != nil {
+		t.Fatal(err)
+	}
+	n := inner.sent[0]
+	if n.ID != updateNotificationID || n.Title == "" || len(n.Actions) != 0 ||
+		n.Body != "Sandpit 1.5.0 is available. To install it, open Settings, then Updates." {
+		t.Errorf("notification = %+v", n)
+	}
+	if err := services.CheckRoute(updatesRoute); err != nil {
+		t.Errorf("route %s: %v", updatesRoute, err)
+	}
+}
+
+func TestNeedDaemonRestart(t *testing.T) {
+	for _, c := range []struct {
+		st   services.DaemonState
+		want bool
+	}{
+		{services.DaemonState{Connected: true, Version: "1.4.0"}, true},
+		{services.DaemonState{Connected: true, Version: "1.5.0"}, false},
+		{services.DaemonState{Connected: true}, false},
+		{services.DaemonState{Version: "1.4.0"}, false},
+	} {
+		if got := needDaemonRestart(c.st, "1.5.0"); got != c.want {
+			t.Errorf("needDaemonRestart(%+v) = %v, want %v", c.st, got, c.want)
+		}
 	}
 }

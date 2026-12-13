@@ -10,6 +10,7 @@ import * as SecretService from "./secretservice.js";
 import * as SystemService from "./systemservice.js";
 import * as TemplateService from "./templateservice.js";
 import * as TerminalService from "./terminalservice.js";
+import * as UpdateService from "./updateservice.js";
 export {
     AppService,
     ApprovalService,
@@ -19,7 +20,8 @@ export {
     SecretService,
     SystemService,
     TemplateService,
-    TerminalService
+    TerminalService,
+    UpdateService
 };
 
 export type {

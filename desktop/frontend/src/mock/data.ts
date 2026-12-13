@@ -3,7 +3,7 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest.
 
-import type { api, ApprovalItem, doctor, logs, prefs } from "../lib/services.ts";
+import type { api, ApprovalItem, doctor, logs, prefs, update } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
@@ -44,7 +44,11 @@ export interface MockState {
   patches: Record<string, string>;
   ports: Record<string, api.Port[]>;
   execs: Record<string, { sandbox: string; kind: string }>;
-  update: { channel: string; current: string; latest: string; available: boolean; enabled: boolean; message: string };
+  /**
+   * update is the state of the updater (UpdateService.State). The mock
+   * takes the channel from prefs.
+   */
+  update: update.Status;
   /** opDelay is the time in milliseconds until an operation ends. */
   opDelay: number;
   nextID: number;
@@ -287,7 +291,22 @@ export function demoState(now: number): MockState {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },
     execs: {},
-    update: { channel: "stable", current: "0.3.0", latest: "0.3.0", available: false, enabled: false, message: "This build has no update key, so updates are off." },
+    update: {
+      enabled: true,
+      state: "available",
+      channel: "stable",
+      current: "0.3.0",
+      release: {
+        version: "0.4.0",
+        channel: "stable",
+        notes: "Sandpit 0.4.0\n\n- The app can install its own updates.\n- The Settings screen has an Updates part.",
+        published_at: iso(now, 60 * 24 * 2),
+        size: 48 * MiB,
+      },
+      can_install: true,
+      checked_at: iso(now, 30),
+      releases_url: "https://github.com/itbm/sandpit/releases",
+    },
     opDelay: 400,
     nextID: 100,
   };
@@ -386,6 +405,15 @@ export function xssState(now: number): MockState {
   ];
   s.patches[b.id] = `+++ b/x\n+${probes.iframe}\n+${probes.script}\n+${probes.bidi}\n`;
   s.info.version = probes.img;
+  s.update = {
+    ...s.update,
+    current: probes.script,
+    message: probes.iframe,
+    release: { version: probes.img, channel: probes.svg, notes: probeText + "\n" + probes.control, published_at: probes.bidi, size: 1 },
+    can_install: false,
+    install_note: probes.bidi,
+    releases_url: probes.link,
+  };
   return s;
 }
 

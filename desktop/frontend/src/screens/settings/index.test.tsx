@@ -20,7 +20,7 @@ describe("Settings screen", () => {
   it("shows the tabs and the first part", async () => {
     renderPart();
     const tabs = screen.getAllByRole("link").map((a) => a.textContent);
-    expect(tabs).toEqual(["Daemon", "Defaults", "Approvals", "App", "Daemon log", "Doctor"]);
+    expect(tabs).toEqual(["Daemon", "Defaults", "Approvals", "App", "Updates", "Daemon log", "Doctor"]);
     expect(screen.getByTestId("settings-tab-daemon").getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("settings-tab-log").getAttribute("href")).toBe("#/settings/log");
     expect(await screen.findByTestId("settings-daemon")).toBeTruthy();

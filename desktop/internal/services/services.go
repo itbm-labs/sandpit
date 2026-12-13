@@ -130,6 +130,7 @@ type Set struct {
 	System   *SystemService
 	Prefs    *PrefsService
 	App      *AppService
+	Update   *UpdateService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
@@ -155,6 +156,7 @@ func New(d Deps) (*Set, error) {
 		System:   &SystemService{d: &d},
 		Prefs:    &PrefsService{d: &d},
 		App:      &AppService{d: &d},
+		Update:   &UpdateService{d: &d},
 		Execs:    d.Execs,
 	}, nil
 }

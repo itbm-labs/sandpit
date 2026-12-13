@@ -5,7 +5,8 @@
 // It also wires the tray icon (package tray), the approval window and
 // the approval queue (package approvalui), and the notifications
 // (package notify on Linux, the Wails notifications service on macOS and
-// Windows).
+// Windows). It connects the updater of package update to the Wails
+// updater, and asks to restart the daemon after an update on macOS.
 // With package main, it is the only package that imports Wails. The other
 // packages take small interfaces, so that their tests need no GTK.
 package app
@@ -37,6 +38,8 @@ import (
 	"github.com/itbm/sandpit/desktop/internal/security"
 	"github.com/itbm/sandpit/desktop/internal/services"
 	"github.com/itbm/sandpit/desktop/internal/tray"
+	"github.com/itbm/sandpit/desktop/internal/update"
+	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -61,7 +64,17 @@ const (
 	// can only deny, for example a browser request: the user must see its
 	// full URL in the approval window before an allow.
 	notificationDenyCategory = "sandpit-deny"
+	// updateNotificationID is the ID of the notification that tells that
+	// an update is available.
+	updateNotificationID = "update-available"
+	// updatesRoute is the route of the Updates part of the Settings
+	// screen.
+	updatesRoute = "/settings/updates"
 )
+
+// daemonWait is the longest time that the app waits for the daemon after
+// an update, before it asks to restart the daemon.
+const daemonWait = 30 * time.Second
 
 // trayWait is the longest time that the app waits for its tray icon to
 // start.
@@ -171,6 +184,18 @@ func Run(cfg Config) error {
 		wn = &wailsNotifier{svc: notifications.New()}
 		notifier = wn
 	}
+	// A click on the update notification shows the Updates part of the
+	// Settings screen. The actions of the other notifications go to the
+	// approval queue.
+	if notifier != nil {
+		notifier = &routedNotifier{Notifier: notifier, onUpdate: func() {
+			go func() { _ = w.ShowMain(updatesRoute) }()
+		}}
+	}
+
+	// The updater. It looks for new versions only when the build has a
+	// release key and the update channel is not off.
+	upd := newUpdater(ctx, app, set, cfg, notifier, logger)
 
 	// The tray icon. It starts when the app starts, with the title, the
 	// icon and the tooltip that it has now.
@@ -285,6 +310,10 @@ func Run(cfg Config) error {
 			if trayCtl != nil {
 				go startTray(ctx, app, trayCtl, logger)
 			}
+			if upd != nil {
+				go upd.Run(ctx)
+				go afterUpdate(ctx, upd, set, w, cfg.Version, logger)
+			}
 		})
 	})
 	// On macOS, a click on the Dock icon shows the main window.
@@ -325,6 +354,112 @@ func Run(cfg Config) error {
 		}
 	})
 	return app.Run()
+}
+
+// newUpdater makes the updater of the app and connects it to the
+// UpdateService. It returns nil when the updater cannot start.
+func newUpdater(ctx context.Context, app *application.App, set *services.Set, cfg Config, notifier notify.Notifier, logger *slog.Logger) *update.Manager {
+	key, err := update.BuildKey()
+	if err != nil && !errors.Is(err, update.ErrNoKey) {
+		logger.Warn("The release key of this build is not valid, so updates are off.")
+	}
+	stateDir := ""
+	if p, err := paths.Default(); err == nil {
+		stateDir = p.StateDir
+	}
+	upd, err := update.New(update.Options{
+		Engine:    app.Updater,
+		Version:   cfg.Version,
+		PublicKey: key,
+		Channel:   func() string { return set.Prefs.Get(ctx).Prefs.UpdateChannel },
+		StateDir:  stateDir,
+		OnAvailable: func(r update.Release) {
+			if notifier != nil && set.Prefs.Get(ctx).Prefs.Notifications {
+				_ = notifier.Send(updateNotification(r, notifier.Markup()))
+			}
+		},
+		Logger: logger,
+	})
+	if err != nil {
+		logger.Warn("The updater cannot start.", "error", security.CleanText(err.Error(), 300))
+		return nil
+	}
+	services.UseUpdater(set.Update, upd)
+	return upd
+}
+
+// updateNotification is the notification that tells that an update is
+// available.
+func updateNotification(r update.Release, markup bool) notify.Notification {
+	return notify.Notification{
+		ID:    updateNotificationID,
+		Title: "Sandpit update",
+		Body:  notify.Text("Sandpit "+r.Version+" is available. To install it, open Settings, then Updates.", 300, markup),
+	}
+}
+
+// routedNotifier sends a click on the update notification to onUpdate,
+// and the other actions to the function of OnAction.
+type routedNotifier struct {
+	notify.Notifier
+	onUpdate func()
+}
+
+// OnAction sets the function that gets the actions of the other
+// notifications.
+func (r *routedNotifier) OnAction(fn func(id, action string)) {
+	r.Notifier.OnAction(func(id, action string) {
+		if id == updateNotificationID {
+			if action == notify.ActionDefault {
+				r.onUpdate()
+			}
+			return
+		}
+		if fn != nil {
+			fn(id, action)
+		}
+	})
+}
+
+// afterUpdate runs at the first start of the app after an update. On
+// macOS, the app bundle holds the daemon, so the update also changed the
+// program of the daemon, but the daemon that runs is the old one. The app
+// asks the user to restart the daemon. The sandboxes keep running.
+func afterUpdate(ctx context.Context, upd *update.Manager, set *services.Set, dialogs services.Dialogs, version string, logger *slog.Logger) {
+	from, ok := upd.AfterUpdate()
+	if !ok || runtime.GOOS != "darwin" {
+		return
+	}
+	deadline := time.Now().Add(daemonWait)
+	st := set.System.State(ctx)
+	for !st.Connected && time.Now().Before(deadline) {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+		st = set.System.State(ctx)
+	}
+	if !needDaemonRestart(st, version) {
+		return
+	}
+	yes, err := dialogs.Confirm(ctx, "Restart the daemon",
+		fmt.Sprintf("Sandpit was updated from version %s to %s. The daemon still runs version %s. "+
+			"Restart the daemon now to use the new version? The sandboxes keep running.",
+			from, version, security.CleanText(st.Version, update.MaxVersion)),
+		"Restart the daemon")
+	if err != nil || !yes {
+		return
+	}
+	if _, err := set.System.RestartDaemon(ctx); err != nil {
+		logger.Info("The app cannot restart the daemon.", "error", security.CleanText(services.AsError(err).Message, 300))
+	}
+}
+
+// needDaemonRestart tells if the daemon that runs has another version than
+// the app.
+func needDaemonRestart(st services.DaemonState, version string) bool {
+	return st.Connected && st.Version != "" && st.Version != version
 }
 
 // startTray starts the tray controller when the tray icon is ready. The
@@ -370,6 +505,7 @@ func Options(set *services.Set) application.Options {
 			application.NewService(set.System),
 			application.NewService(set.Prefs),
 			application.NewService(set.App),
+			application.NewService(set.Update),
 		},
 		MarshalError: services.MarshalError,
 		// Info and higher only: Wails logs the arguments of each call at

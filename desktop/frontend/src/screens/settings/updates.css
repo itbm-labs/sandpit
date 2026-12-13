@@ -1,0 +1,23 @@
+/* Styles of the Updates part of the Settings screen. */
+
+.updates-progress {
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+
+.updates-progress progress {
+  flex: 1;
+  max-width: 420px;
+}
+
+.updates-notes {
+  max-height: 320px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 8px 10px;
+  margin: 8px 0;
+}
