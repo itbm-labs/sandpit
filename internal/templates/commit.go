@@ -169,6 +169,25 @@ func (s *store) commit(ctx context.Context, o CommitOptions, progress func(strin
 // reference.
 func (s *store) commitBlobs(ctx context.Context, o CommitOptions, ref, createdBy string, base *Template,
 	bmf *v1.Manifest, bcfg *v1.ConfigFile, emit func(string)) (*Template, []string, error) {
+	// The layer streams for as long as the export runs, up to hours. It
+	// goes to a temporary file with no lock of the blobs, so that a
+	// removal, a GC or a pull does not wait for the export. GC keeps the
+	// temporary layer files while layerWrites is not zero. The lease of
+	// Commit keeps the blobs of the base.
+	s.mu.Lock()
+	s.layerWrites++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.layerWrites--
+		s.mu.Unlock()
+	}()
+	emit("writing the layer")
+	lb, tmp, err := s.stageLayer(ctx, o.Layer)
+	if err != nil {
+		return nil, nil, fmt.Errorf("write the layer: %w", err)
+	}
+
 	// The new blobs have no record until the end. GC removes the blobs
 	// that no record uses, so it must not run until then.
 	s.blobMu.RLock()
@@ -178,10 +197,7 @@ func (s *store) commitBlobs(ctx context.Context, o CommitOptions, ref, createdBy
 			s.blobMu.RUnlock()
 		}
 	}()
-
-	emit("writing the layer")
-	lb, err := s.writeLayerBlob(ctx, o.Layer)
-	if err != nil {
+	if err := s.linkLayer(lb, tmp); err != nil {
 		return nil, nil, fmt.Errorf("write the layer: %w", err)
 	}
 	emit(fmt.Sprintf("wrote the layer (%s, %s compressed)", formatBytes(lb.raw), formatBytes(lb.size)))
@@ -462,25 +478,30 @@ func (s *store) readBlobVerified(h v1.Hash, max int64) ([]byte, error) {
 	return b, nil
 }
 
-// writeLayerBlob gzips the tar stream r into a blob of the store. It hashes
-// the gzip bytes and the tar bytes, and reads at most maxBlobSize tar
-// bytes. s.blobMu must be held for reading.
-func (s *store) writeLayerBlob(ctx context.Context, r io.Reader) (layerBlob, error) {
+// layerTmpPrefix starts the name of the temporary file of stageLayer.
+const layerTmpPrefix = "layer" + tmpSuffix + "-"
+
+// stageLayer gzips the tar stream r into a temporary file in the blob
+// folder, and returns the digests and the path of the file. It hashes the
+// gzip bytes and the tar bytes, and reads at most maxBlobSize tar bytes.
+// It needs no lock of the blobs, but the caller must count the write in
+// layerWrites until linkLayer, so that GC keeps the file.
+func (s *store) stageLayer(ctx context.Context, r io.Reader) (layerBlob, string, error) {
 	dir := filepath.Join(s.layoutPath, "blobs", "sha256")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return layerBlob{}, err
+		return layerBlob{}, "", err
 	}
-	f, err := os.CreateTemp(dir, "layer"+tmpSuffix+"-*")
+	f, err := os.CreateTemp(dir, layerTmpPrefix+"*")
 	if err != nil {
-		return layerBlob{}, err
+		return layerBlob{}, "", err
 	}
 	tmp := f.Name()
-	closed, renamed := false, false
+	closed, ok := false, false
 	defer func() {
 		if !closed {
 			f.Close()
 		}
-		if !renamed {
+		if !ok {
 			_ = os.Remove(tmp)
 		}
 	}()
@@ -488,45 +509,54 @@ func (s *store) writeLayerBlob(ctx context.Context, r io.Reader) (layerBlob, err
 	zc := &countWriter{}
 	zw, err := gzip.NewWriterLevel(io.MultiWriter(f, zh, zc), commitLevel)
 	if err != nil {
-		return layerBlob{}, err
+		return layerBlob{}, "", err
 	}
 	n, err := io.Copy(io.MultiWriter(zw, dh), ctxReader{ctx, io.LimitReader(r, maxBlobSize+1)})
 	if err != nil {
-		return layerBlob{}, err
+		return layerBlob{}, "", err
 	}
 	if n > maxBlobSize {
-		return layerBlob{}, fmt.Errorf("the layer is larger than %s", formatBytes(maxBlobSize))
+		return layerBlob{}, "", fmt.Errorf("the layer is larger than %s", formatBytes(maxBlobSize))
 	}
 	if err := zw.Close(); err != nil {
-		return layerBlob{}, err
+		return layerBlob{}, "", err
 	}
 	if err := f.Sync(); err != nil {
-		return layerBlob{}, err
+		return layerBlob{}, "", err
 	}
-	// Close the file before the rename: Windows cannot rename an open
-	// file.
+	// Close the file before the rename of linkLayer: Windows cannot
+	// rename an open file.
 	closed = true
 	if err := f.Close(); err != nil {
-		return layerBlob{}, err
+		return layerBlob{}, "", err
 	}
-	lb := layerBlob{
+	ok = true
+	return layerBlob{
 		digest: v1.Hash{Algorithm: "sha256", Hex: hex.EncodeToString(zh.Sum(nil))},
 		diffID: v1.Hash{Algorithm: "sha256", Hex: hex.EncodeToString(dh.Sum(nil))},
 		size:   zc.n,
 		raw:    n,
-	}
+	}, tmp, nil
+}
+
+// linkLayer gives the temporary file tmp of stageLayer the digest name of
+// the layer, or removes it when the store has the layer. s.blobMu must be
+// held for reading.
+func (s *store) linkLayer(lb layerBlob, tmp string) error {
+	dir := filepath.Dir(tmp)
 	dst := filepath.Join(dir, lb.digest.Hex)
 	if fi, err := os.Lstat(dst); err == nil && fi.Mode().IsRegular() && fi.Size() == lb.size {
 		// The store has this layer.
-		return lb, nil
+		_ = os.Remove(tmp)
+		return nil
 	}
 	// os.CreateTemp made the file with mode 0600.
 	if err := os.Rename(tmp, dst); err != nil {
-		return layerBlob{}, err
+		_ = os.Remove(tmp)
+		return err
 	}
-	renamed = true
 	syncDir(dir)
-	return lb, nil
+	return nil
 }
 
 // countWriter counts the bytes that it gets.

@@ -66,7 +66,9 @@ type store struct {
 	// EnsureRootfs hold it for reading while they write, Remove and GC
 	// hold it for writing. A disk build of EnsureDisk does not hold it: a
 	// lease keeps its template and blobs, and diskBuilds keeps its
-	// temporary file.
+	// temporary file. A commit holds it for reading only from the link
+	// of its layer to its record: layerWrites keeps the temporary file of
+	// the layer.
 	blobMu sync.RWMutex
 
 	// mu protects the fields below and the index files.
@@ -86,6 +88,10 @@ type store struct {
 	// diskBuilds counts the disk builds that write a temporary file, by
 	// digest hex. GC keeps the temporary files of these builds.
 	diskBuilds map[string]int
+	// layerWrites counts the commits that write the temporary file of a
+	// layer with no lock of the blobs (stageLayer). While it is not
+	// zero, GC keeps the temporary layer files.
+	layerWrites int
 }
 
 func open(dir string, u Unpacker) (*Store, error) {
@@ -678,8 +684,13 @@ func (s *store) removeUnreferencedBlobs() int64 {
 		}
 		dir := filepath.Join(s.layoutPath, "blobs", alg.Name())
 		files, _ := os.ReadDir(dir)
+		// After the read of the folder: a commit counts its layer write
+		// before it makes the temporary file.
+		s.mu.Lock()
+		writing := s.layerWrites > 0
+		s.mu.Unlock()
 		for _, f := range files {
-			if used[alg.Name()+":"+f.Name()] {
+			if used[alg.Name()+":"+f.Name()] || writing && strings.HasPrefix(f.Name(), layerTmpPrefix) {
 				continue
 			}
 			p := filepath.Join(dir, f.Name())

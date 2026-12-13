@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
@@ -530,6 +531,84 @@ func TestCommitErrors(t *testing.T) {
 	bmf, _ := baseImg.Manifest()
 	if len(entries) != 2+len(bmf.Layers) {
 		t.Errorf("blobs after GC = %d, want %d", len(entries), 2+len(bmf.Layers))
+	}
+}
+
+// TestCommitNoBlobLock checks that a removal and a GC do not wait for the
+// layer of a commit, and that GC keeps the temporary file of the layer.
+func TestCommitNoBlobLock(t *testing.T) {
+	s, _, dir := openStore(t)
+	baseImg, _ := randomBase(t, 1)
+	base := pullLayout(t, s, map[string]v1.Image{"base": baseImg}, "base")
+	otherImg, _ := randomBase(t, 1)
+	other := pullLayout(t, s, map[string]v1.Image{"other": otherImg}, "other")
+
+	layer := layerTar(t, "etc/saved.txt", "saved")
+	pr, pw := io.Pipe()
+	defer pw.Close()
+	type result struct {
+		t   *Template
+		err error
+	}
+	done := make(chan result, 1)
+	writing := make(chan struct{})
+	var once sync.Once
+	go func() {
+		tmpl, err := s.Commit(context.Background(), CommitOptions{Base: base.ID, Ref: "my-template:1", Layer: pr}, func(l string) {
+			if l == "writing the layer" {
+				once.Do(func() { close(writing) })
+			}
+		})
+		done <- result{tmpl, err}
+	}()
+	<-writing
+	// The first half of the layer: the temporary file exists.
+	if _, err := pw.Write(layer[:len(layer)/2]); err != nil {
+		t.Fatal(err)
+	}
+
+	ops := make(chan error, 1)
+	go func() {
+		if err := s.Remove(other.ID, nil); err != nil {
+			ops <- err
+			return
+		}
+		_, err := s.GC(func(string) bool { return true })
+		ops <- err
+	}()
+	select {
+	case err := <-ops:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		pw.CloseWithError(errors.New("the test stopped the layer"))
+		t.Fatal("the removal and the GC waited for the layer of the commit")
+	}
+	tmps := 0
+	entries, _ := os.ReadDir(filepath.Join(dir, "layout", "blobs", "sha256"))
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), layerTmpPrefix) {
+			tmps++
+		}
+	}
+	if tmps != 1 {
+		t.Errorf("temporary layer files after GC = %d, want 1", tmps)
+	}
+
+	if _, err := pw.Write(layer[len(layer)/2:]); err != nil {
+		t.Fatal(err)
+	}
+	pw.Close()
+	res := <-done
+	if res.err != nil {
+		t.Fatal(res.err)
+	}
+	if err := checkImage(storeImage(t, dir, res.t.Digest)); err != nil {
+		t.Errorf("the saved image is not valid: %v", err)
+	}
+	if _, err := s.Get(other.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the removed template stays: %v", err)
 	}
 }
 
