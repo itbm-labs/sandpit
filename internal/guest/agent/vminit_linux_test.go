@@ -658,14 +658,6 @@ func TestBootVMNetworkTransport(t *testing.T) {
 	}
 }
 
-// The real network bridge of this guest agent returns an error.
-func TestStartNetBridgeStub(t *testing.T) {
-	err := startNetBridge(guestproto.NetConfig{MAC: "02:00:00:00:00:01", Transport: guestproto.NetTransportVsock})
-	if err == nil {
-		t.Fatal("no error")
-	}
-}
-
 func TestByDepth(t *testing.T) {
 	in := []string{"/a/b/c", "/x", "/a/b", "/y", "/a/b/c/d"}
 	got := byDepth(in, func(s string) string { return s })

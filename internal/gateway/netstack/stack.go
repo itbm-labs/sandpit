@@ -24,6 +24,7 @@ import (
 	"gvisor.dev/gvisor/pkg/waiter"
 
 	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
 )
 
@@ -69,10 +70,12 @@ type stack struct {
 	opts Options
 	log  *slog.Logger
 	mtu  uint32
-	link LinkKind // LinkFDBased or LinkDgram, never LinkAuto.
+	link LinkKind // LinkFDBased, LinkDgram or LinkStream, never LinkAuto.
 
 	// dgram is the datagram link while the stack uses one. Tests use it.
 	dgram *dgramLink
+	// stream is the stream link of LinkStream, from New on.
+	stream *streamLink
 
 	started atomic.Bool
 
@@ -109,7 +112,20 @@ func (s *stack) enter() bool {
 func (s *stack) leave() { s.wg.Done() }
 
 func newStack(opts Options) (*Stack, error) {
-	if opts.TapFD < 0 {
+	st, err := makeStack(opts)
+	if err != nil && opts.Link == LinkStream && opts.Conn != nil {
+		// The stack owns the connection of the stream link.
+		opts.Conn.Close()
+	}
+	return st, err
+}
+
+func makeStack(opts Options) (*Stack, error) {
+	link := opts.Link
+	if link == LinkAuto {
+		link = defaultLink
+	}
+	if link != LinkStream && opts.TapFD < 0 {
 		return nil, fmt.Errorf("netstack: bad link file descriptor %d", opts.TapFD)
 	}
 	if opts.Session == nil {
@@ -122,10 +138,6 @@ func newStack(opts Options) (*Stack, error) {
 	if mtu < 576 || mtu > 65535 {
 		return nil, fmt.Errorf("netstack: bad MTU %d", mtu)
 	}
-	link := opts.Link
-	if link == LinkAuto {
-		link = defaultLink
-	}
 	switch link {
 	case LinkFDBased:
 		if !fdLinkSupported {
@@ -135,6 +147,12 @@ func newStack(opts Options) (*Stack, error) {
 		if err := checkDgramFD(opts.TapFD, uint32(mtu)); err != nil {
 			return nil, err
 		}
+	case LinkStream:
+		// A frame on the connection has at most guestproto.MaxNetFrame
+		// bytes with the Ethernet header.
+		if maxMTU := guestproto.MaxNetFrame - header.EthernetMinimumSize; mtu > maxMTU {
+			return nil, fmt.Errorf("netstack: the MTU %d is larger than %d, the largest MTU of the stream link", mtu, maxMTU)
+		}
 	default:
 		return nil, fmt.Errorf("netstack: unknown link kind %d", int(opts.Link))
 	}
@@ -142,13 +160,28 @@ func newStack(opts Options) (*Stack, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Stack{impl: &stack{
+	s := &stack{
 		opts:   opts,
 		log:    log,
 		mtu:    uint32(mtu),
 		link:   link,
 		dnsSem: make(chan struct{}, maxDNSInFlight),
-	}}, nil
+	}
+	if link == LinkStream {
+		mac, err := net.ParseMAC(netconf.GatewayMAC)
+		if err != nil {
+			return nil, err
+		}
+		s.stream = newStreamLink(s.mtu, tcpip.LinkAddress(mac), &s.linkDropped, log)
+		if opts.Conn != nil {
+			if err := s.stream.attach(opts.Conn); err != nil {
+				return nil, err
+			}
+			// The stream link owns the connection now.
+			s.opts.Conn = nil
+		}
+	}
+	return &Stack{impl: s}, nil
 }
 
 func (s *stack) stats() Stats {
@@ -168,6 +201,9 @@ func (s *stack) run(ctx context.Context) error {
 	}
 	ts, err := s.build()
 	if err != nil {
+		if s.stream != nil {
+			s.stream.Close()
+		}
 		return err
 	}
 	<-ctx.Done()
@@ -179,6 +215,12 @@ func (s *stack) run(ctx context.Context) error {
 	ts.Close()
 	s.wg.Wait()
 	ts.Wait()
+	// ts.Wait removes the NIC and closes its link endpoint. The stream link
+	// owns its connection, so make sure that it is closed when Run
+	// returns. A second Close does nothing.
+	if s.stream != nil {
+		s.stream.Close()
+	}
 	return nil
 }
 
@@ -250,8 +292,13 @@ func (s *stack) build() (*tstack.Stack, error) {
 // newLink makes the link endpoint on the file descriptor of the guest link.
 // The endpoint reads and writes whole Ethernet frames. The NIC starts it.
 func (s *stack) newLink(mac tcpip.LinkAddress) (tstack.LinkEndpoint, error) {
-	if s.link == LinkFDBased {
+	switch s.link {
+	case LinkFDBased:
 		return newFDLink(s.opts.TapFD, s.mtu, mac)
+	case LinkStream:
+		// newStack made the stream link, so that AttachConn works before
+		// Run.
+		return s.stream.endpoint(), nil
 	}
 	l, err := newDgramLink(s.opts.TapFD, s.mtu, mac, &s.linkDropped, s.log)
 	if err != nil {
