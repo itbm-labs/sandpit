@@ -22,8 +22,12 @@
 #     agent image to a Docker archive and runs the agent smoke test
 #     (TestAgentSmoke in test/e2e) on it: the agent starts, shows its
 #     version and sends a prompt with a fake secret to a fake API host.
-#     The job does not push or sign an image, and the test does not connect
-#     to the real API hosts.
+#     For claude-code and codex, the job also runs the agent OAuth test
+#     (TestAgentOAuth in test/e2e): the host logs in to a fake OAuth
+#     provider, the agent gets placeholder tokens, and the call of the
+#     agent gets to the fake API host with the token of the login. The job
+#     does not push or sign an image, and the tests do not connect to the
+#     real API hosts or OAuth providers.
 #
 # Set-up:
 #   - The push needs write access to the packages of the "sandpit" GitHub
@@ -186,8 +190,10 @@ jobs:
             --set "${TEMPLATE}.contexts.sandpit-base=docker-image://${BASE}" "${TEMPLATE}"
 
   # Builds the base template and one agent template, and runs the agent
-  # smoke test on the agent image. The matrix lists all the agent templates
-  # in templates/docker-bake.hcl (a test in internal/agents checks this).
+  # smoke test and the agent OAuth test on the agent image. The OAuth test
+  # skips for an agent that has no OAuth login in Sandpit. The matrix lists
+  # all the agent templates in templates/docker-bake.hcl (a test in
+  # internal/agents checks this).
   # "agent" is the agent name when it is not the name of the template
   # folder. The job does not push or sign an image.
   smoke:
@@ -255,8 +261,9 @@ jobs:
           arch="$(go env GOARCH)"
           echo "$RUNNER_TEMP/gvisor/$arch" >> "$GITHUB_PATH"
           echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
-      # The test gives the agent fake secrets. A test proxy answers the
-      # requests to the API hosts, so the agent makes no real API call.
+      # The tests give the agent fake secrets and fake OAuth tokens. A test
+      # proxy answers the requests to the API hosts and the OAuth
+      # providers, so the agent makes no real API call.
       - name: Smoke test
         env:
           TEMPLATE: ${{ matrix.template }}
@@ -265,4 +272,4 @@ jobs:
           SANDPIT_E2E_REQUIRE: "1"
         run: |
           export SANDPIT_E2E_AGENT_TEMPLATES="${AGENT}=docker-archive:${RUNNER_TEMP}/${TEMPLATE}.tar"
-          make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run TestAgentSmoke"
+          make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run 'TestAgentSmoke|TestAgentOAuth'"

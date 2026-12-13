@@ -12,6 +12,7 @@
 #   make docs        write docs/cli.md from the CLI code
 #   make lint        check gofmt and go vet
 #   make vet-windows run go vet for Windows on amd64 and arm64
+#   make actionlint  check the GitHub workflows with actionlint
 #   make install     install the binaries (PREFIX, DESTDIR, GUEST_DIR)
 #   make clean       remove the build output
 #
@@ -98,6 +99,15 @@ RELEASE_ARCHES := amd64 arm64
 # The Windows architectures that make vet-windows checks.
 WINDOWS_ARCHES := amd64 arm64
 
+# make actionlint checks the files in .github/workflows. ACTIONLINT runs
+# actionlint at ACTIONLINT_VERSION. actionlint also runs shellcheck on the
+# run scripts when shellcheck is in PATH. This version of actionlint does
+# not know the ubuntu-26.04 runner labels, so ACTIONLINT_FLAGS ignores
+# that one error. Remove the flag when a new version knows these labels.
+ACTIONLINT_VERSION ?= v1.7.12
+ACTIONLINT ?= $(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+ACTIONLINT_FLAGS ?= -ignore 'label "ubuntu-26\.04(-arm)?" is unknown'
+
 # The newest glibc symbol version that the released sandpit-vmm and
 # libkrun files may need (make check-glibc). glibc 2.34 is the C library of
 # RHEL 9. Ubuntu 22.04 has 2.35 and Debian 12 has 2.36. The value "off"
@@ -147,7 +157,7 @@ BENCH_HOST ?= $(shell uname -n 2>/dev/null | cut -d. -f1)
 BENCH_OUT = $(BENCH_DIR)/$(BENCH_BACKEND)-$(or $(BENCH_HOST),host).txt
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
-	generate docs lint fmt vet vet-windows install uninstall completions clean help \
+	generate docs lint fmt vet vet-windows actionlint install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e
 
 all: lint build test
@@ -313,6 +323,10 @@ vet-windows:
 		echo "GOOS=windows GOARCH=$$a $(GO) vet ./..."; \
 		GOOS=windows GOARCH=$$a $(GO) vet ./... || exit 1; \
 	done
+
+## actionlint: check the GitHub workflows with actionlint (ACTIONLINT_VERSION).
+actionlint:
+	$(ACTIONLINT) $(ACTIONLINT_FLAGS)
 
 ## desktop: build the desktop app into bin/sandpit-desktop (GTK=3 builds with GTK 3).
 # Without make desktop-frontend first, the app shows a page that tells you
