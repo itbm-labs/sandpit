@@ -8,7 +8,8 @@ import (
 )
 
 // Tests replace these to keep away from the real keychain and from
-// systemd-creds.
+// systemd-creds. On Windows, dpapi_windows.go sets findCryptersFn to the
+// DPAPI check.
 var (
 	probeKeychainFn = probeKeychain
 	findCryptersFn  = findCrypters
@@ -51,7 +52,7 @@ func open(opts Options) (Store, error) {
 		}
 		// The keychain held no secrets, so nothing is lost.
 		return openFileStore(opts.FilePath, idx, findCryptersFn())
-	case BackendFile, BackendFileSDCreds:
+	case BackendFile, BackendFileSDCreds, BackendFileDPAPI:
 		if fileExists(opts.FilePath) {
 			return openFileStore(opts.FilePath, idx, findCryptersFn())
 		}

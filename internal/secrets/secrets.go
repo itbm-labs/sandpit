@@ -4,7 +4,16 @@
 // Windows and Secret Service on Linux. On headless Linux (no Secret Service
 // on the session bus), the fallback is a mode-0600 file under
 // $XDG_CONFIG_HOME/sandpit, encrypted with systemd-creds when the host has
-// it. The daemon never reads secrets from the shell environment.
+// it. On Windows, when Credential Manager does not work (for example in an
+// OpenSSH logon), the fallback file is encrypted with DPAPI for the user
+// (BackendFileDPAPI). The daemon never reads secrets from the shell
+// environment.
+//
+// A keychain item holds at most 1800 bytes of a value. The keychain backend
+// splits a larger value into parts and keeps a header with the SHA-256 of
+// the value in the main item, so that values up to MaxValueSize fit in each
+// keychain. A write is safe if it stops: until the header is written, a
+// read gets the old value.
 //
 // The keychain has no list operation, so the store also keeps an index file
 // with scopes and names only, never values.
@@ -29,7 +38,8 @@ const (
 	BackendKeychain    = "keychain"
 	BackendFile        = "file"
 	BackendFileSDCreds = "file+systemd-creds"
-	BackendMemory      = "memory" // tests only
+	BackendFileDPAPI   = "file+dpapi" // Windows: the file, encrypted with DPAPI for the user
+	BackendMemory      = "memory"     // tests only
 )
 
 // ErrNotFound is returned when a secret does not exist.
@@ -65,7 +75,9 @@ type Options struct {
 	Backend string
 }
 
-// Open returns the keychain store when it works, else the file store.
+// Open returns the keychain store when it works, else the file store. The
+// file store encrypts the file with systemd-creds on Linux and with DPAPI on
+// Windows, when they work.
 func Open(opts Options) (Store, error) { return open(opts) }
 
 // NewMemory returns a store in memory, for tests.

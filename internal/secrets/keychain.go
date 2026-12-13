@@ -39,31 +39,255 @@ var (
 // in the keychain. The proxy asks for missing secrets often.
 const keychainNegativeTTL = time.Minute
 
-// keychainBackend keeps each secret as one keychain item, with service
-// "sandpit" and user "<scope>/<name>".
+// keychainBackend keeps each secret in the keychain, with service
+// "sandpit" and user "<scope>/<name>". A value with an encoded form of more
+// than chunkSize bytes goes in parts (see chunks.go).
 type keychainBackend struct{}
 
 func (keychainBackend) name() string { return BackendKeychain }
 
+// maxChunkReads is how many times get reads a chunked value when a write
+// changes it during the read.
+const maxChunkReads = 5
+
 func (keychainBackend) get(k key) ([]byte, error) {
+	user := k.String()
+	var last string
+	var lastErr error
+	for range maxChunkReads {
+		s, err := keychainRead(user)
+		if errors.Is(err, ErrNotFound) {
+			return nil, ErrNotFound
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read secret %s from the keychain: %w", k, err)
+		}
+		if !isChunkHeader(s) {
+			if len(s) > maxEncodedLen {
+				return nil, fmt.Errorf("read secret %s from the keychain: the item is larger than %d bytes", k, maxEncodedLen)
+			}
+			return decodeKeychainValue(s)
+		}
+		if lastErr != nil && s == last {
+			// The header did not change, so no write replaced the
+			// parts: they are damaged.
+			break
+		}
+		h, err := parseChunkHeader(s)
+		if err != nil {
+			return nil, fmt.Errorf("read secret %s from the keychain: %w", k, err)
+		}
+		enc, err := readChunks(k, h)
+		if err == nil {
+			return decodeKeychainValue(enc)
+		}
+		if !errors.Is(err, errChunkDamaged) {
+			return nil, fmt.Errorf("read secret %s from the keychain: %w", k, err)
+		}
+		// A write can replace the parts during the read. Read the
+		// header again.
+		last, lastErr = s, err
+	}
+	return nil, fmt.Errorf("read secret %s from the keychain: %w", k, lastErr)
+}
+
+// readChunks reads and joins the parts that h names. A missing part gives
+// errChunkDamaged.
+func readChunks(k key, h chunkHeader) (string, error) {
+	parts := make([]string, 0, h.n)
+	for i := range h.n {
+		p, err := keychainRead(partUser(k, h.gen, i))
+		if errors.Is(err, ErrNotFound) {
+			return "", errChunkDamaged
+		}
+		if err != nil {
+			return "", err
+		}
+		if len(p) > chunkSize {
+			return "", errChunkDamaged
+		}
+		parts = append(parts, p)
+	}
+	return joinChunks(h, parts)
+}
+
+// currentHeader reads the main item of k. ok is false when the item does
+// not exist, holds a single value or has a bad header.
+func currentHeader(k key) (h chunkHeader, ok bool, err error) {
+	s, err := keychainRead(k.String())
+	if errors.Is(err, ErrNotFound) {
+		return h, false, nil
+	}
+	if err != nil {
+		return h, false, err
+	}
+	if !isChunkHeader(s) {
+		return h, false, nil
+	}
+	h, err = parseChunkHeader(s)
+	return h, err == nil, nil
+}
+
+// set writes the value. For a chunked value, it writes the parts, then the
+// header, then deletes the parts of the old value. Until the header is
+// written, a read gets the old value. The store serialises set and del.
+func (keychainBackend) set(k key, value []byte, _ time.Time) error {
+	enc := encodeKeychainValue(value)
+	// The current header tells which generation the new parts must not
+	// use, and which old parts to delete after the write.
+	old, hasOld, err := currentHeader(k)
+	if err != nil {
+		return fmt.Errorf("read the keychain before the write: %w", err)
+	}
+	if len(enc) <= chunkSize {
+		if err := keychainWrite(k.String(), enc); err != nil {
+			return err
+		}
+		// The new value is in place. Errors of the clean-up do not
+		// change it, so the clean-up ignores them.
+		if hasOld {
+			dropOldParts(k, old)
+			_ = dropParts(k, nextGen(old.gen), 0, 0)
+		} else {
+			_ = dropParts(k, 1, 0, 0)
+		}
+		return nil
+	}
+	parts := splitChunks(enc)
+	if len(parts) > maxChunks {
+		return errors.New("the value is too large for the keychain")
+	}
+	gen := uint64(1)
+	if hasOld {
+		gen = nextGen(old.gen)
+	}
+	// After an error, the parts that are written stay. No header names
+	// them, and the next write or delete of the secret removes them.
+	for i, p := range parts {
+		if err := keychainWrite(partUser(k, gen, i), p); err != nil {
+			return err
+		}
+	}
+	if err := keychainWrite(k.String(), newChunkHeader(enc, gen, len(parts)).String()); err != nil {
+		return err
+	}
+	// The new value is in place. Remove the old parts, and the parts
+	// after the last new part that an earlier write with the same
+	// generation left. Errors do not change the value.
+	if hasOld {
+		dropOldParts(k, old)
+	}
+	_ = dropParts(k, gen, len(parts), len(parts))
+	return nil
+}
+
+// dropOldParts removes the parts that the old header h names, and the
+// parts of the generation before it that a clean-up that stopped left.
+// It ignores errors, because the new value is already in place.
+func dropOldParts(k key, h chunkHeader) {
+	_ = dropParts(k, h.gen, 0, h.n)
+	_ = dropParts(k, prevGen(h.gen), 0, 0)
+}
+
+// del deletes the parts first and the main item last. If a part delete
+// fails, the header stays, so a new delete finds the parts again.
+func (keychainBackend) del(k key) error {
+	s, err := keychainRead(k.String())
+	if errors.Is(err, ErrNotFound) {
+		// A first write that stopped before its header can leave parts
+		// of generation 1. Remove them too.
+		if err := dropParts(k, 1, 0, 0); err != nil {
+			return fmt.Errorf("delete from the keychain: %w", err)
+		}
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("delete from the keychain: %w", err)
+	}
+	// With no header, a write that stopped before its header left parts
+	// of generation 1.
+	gens := []uint64{1}
+	known := 0
+	if isChunkHeader(s) {
+		if h, err := parseChunkHeader(s); err == nil {
+			// The parts of the header, then the parts of a write that
+			// stopped before its header, then the parts of a clean-up
+			// that stopped.
+			gens = []uint64{h.gen, nextGen(h.gen), prevGen(h.gen)}
+			known = h.n
+		}
+	}
+	for i, gen := range gens {
+		n := 0
+		if i == 0 {
+			n = known
+		}
+		if err := dropParts(k, gen, 0, n); err != nil {
+			return fmt.Errorf("delete from the keychain: %w", err)
+		}
+	}
+	if err := keychainRemove(k.String()); err != nil {
+		if errors.Is(err, ErrNotFound) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("delete from the keychain: %w", err)
+	}
+	return nil
+}
+
+// dropParts deletes the parts of generation gen of k, from part from on.
+// known is the number of parts that a header names, or 0. A write puts the
+// parts in order, so dropParts first reads the parts from part known on,
+// up to the first missing part, to find the last part. Then it deletes the
+// parts from the last one down to part from. A missing part is not an
+// error. Because of this order, a drop that stops leaves parts from part
+// from on with no gap, and a new drop finds all of them. dropParts stops
+// at maxChunks and at the first other error.
+func dropParts(k key, gen uint64, from, known int) error {
+	end := min(max(from, known), maxChunks)
+	for end < maxChunks {
+		_, err := keychainRead(partUser(k, gen, end))
+		if errors.Is(err, ErrNotFound) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		end++
+	}
+	for i := end - 1; i >= from; i-- {
+		if err := keychainRemove(partUser(k, gen, i)); err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (keychainBackend) entries() ([]Entry, bool, error) { return nil, false, nil }
+
+// keychainRead reads one keychain item. It returns ErrNotFound when the
+// item does not exist.
+func keychainRead(user string) (string, error) {
 	var s string
 	err := withTimeout(keychainReadTimeout, func() (err error) {
-		s, err = keyringGet(keychainService, k.String())
+		s, err = keyringGet(keychainService, user)
 		return err
 	})
 	if errors.Is(err, keyring.ErrNotFound) {
-		return nil, ErrNotFound
+		return "", ErrNotFound
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read secret %s from the keychain: %w", k, err)
+		// After a timeout, the call can still write s. Do not read it.
+		return "", err
 	}
-	return decodeKeychainValue(s)
+	return s, nil
 }
 
-func (keychainBackend) set(k key, value []byte, _ time.Time) error {
-	s := encodeKeychainValue(value)
+// keychainWrite writes one keychain item. The error never contains the
+// value.
+func keychainWrite(user, value string) error {
 	err := withTimeout(keychainWriteTimeout, func() error {
-		return keyringSet(keychainService, k.String(), s)
+		return keyringSet(keychainService, user, value)
 	})
 	if errors.Is(err, keyring.ErrSetDataTooBig) {
 		return errors.New("the value is too large for the keychain")
@@ -74,24 +298,24 @@ func (keychainBackend) set(k key, value []byte, _ time.Time) error {
 	return nil
 }
 
-func (keychainBackend) del(k key) error {
+// keychainRemove deletes one keychain item. It returns ErrNotFound when
+// the item does not exist.
+func keychainRemove(user string) error {
 	err := withTimeout(keychainWriteTimeout, func() error {
-		return keyringDelete(keychainService, k.String())
+		return keyringDelete(keychainService, user)
 	})
 	if errors.Is(err, keyring.ErrNotFound) {
 		return ErrNotFound
 	}
-	if err != nil {
-		return fmt.Errorf("delete from the keychain: %w", err)
-	}
-	return nil
+	return err
 }
 
-func (keychainBackend) entries() ([]Entry, bool, error) { return nil, false, nil }
-
+// encodeKeychainValue returns the text form of a value. Text that is not
+// valid UTF-8, has a NUL or starts with a prefix of this package goes in
+// base64, so that a read can tell the forms apart.
 func encodeKeychainValue(v []byte) string {
 	s := string(v)
-	if utf8.ValidString(s) && !strings.ContainsRune(s, 0) && !strings.HasPrefix(s, b64Prefix) {
+	if utf8.ValidString(s) && !strings.ContainsRune(s, 0) && !strings.HasPrefix(s, b64Prefix) && !isChunkHeader(s) {
 		return s
 	}
 	return b64Prefix + base64.StdEncoding.EncodeToString(v)
