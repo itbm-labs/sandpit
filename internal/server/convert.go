@@ -341,6 +341,7 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 var backendKinds = map[string]api.BackendInfoKind{
 	"gvisor":  api.BackendInfoKindGvisor,
 	"libkrun": api.BackendInfoKindMicrovm,
+	"openvmm": api.BackendInfoKindMicrovm,
 	"vz":      api.BackendInfoKindMicrovm,
 }
 
