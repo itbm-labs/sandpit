@@ -1,16 +1,23 @@
 package cli
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net/url"
+	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/hostopen"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -23,7 +30,11 @@ func (a *app) secretCmd() *cobra.Command {
 	cmd.Long = `Secret manages the credentials of the sandboxes. The daemon keeps each
 secret in the OS keychain (or in an encrypted file on a headless host). The
 proxy writes the secret into the requests to the bound hosts. A sandbox sees
-only a placeholder. No command shows a secret value.`
+only a placeholder. No command shows a secret value.
+
+For a service with an OAuth login, for example a Claude or ChatGPT
+subscription, "sandpit secret login" runs the login on the host. The tokens
+stay on the host.`
 	cmd.AddCommand(a.secretSetCmd(), a.secretSetCustomCmd(), a.secretLsCmd(), a.secretRmCmd(), a.secretLoginCmd(), a.secretImportEnvCmd(), a.servicesCmd())
 	return cmd
 }
@@ -82,9 +93,10 @@ func (a *app) secretSetCmd() *cobra.Command {
 	var (
 		sandbox   string
 		fromStdin bool
+		oauth     bool
 	)
 	cmd := &cobra.Command{
-		Use:   "set SERVICE [--sandbox NAME] [--value-stdin]",
+		Use:   "set SERVICE [--sandbox NAME] [--value-stdin | --oauth]",
 		Short: "Set the secret of a service",
 		Long: `Set stores the secret of a built-in service, for example anthropic, in the
 keychain. In a terminal, set asks for the value with no echo. Else it reads
@@ -100,9 +112,14 @@ reads the key as JSON in the credential_process format of the AWS CLI.
 
 For a custom secret that exists, set changes only the value. The host and
 the variables stay the same. To make a custom secret, use
-"sandpit secret set-custom".`,
+"sandpit secret set-custom".
+
+With --oauth, set takes no value. It runs an OAuth login on the host with
+the default method, as "sandpit secret login SERVICE" does. For the other
+options of a login, use "sandpit secret login".`,
 		Example: `  sandpit secret set anthropic
   sandpit secret set github --sandbox claude-my-app
+  sandpit secret set openai --oauth
   pass show openai | sandpit secret set openai --value-stdin
   aws configure export-credentials --format process | sandpit secret set aws --value-stdin`,
 		Args: func(cmd *cobra.Command, args []string) error {
@@ -116,6 +133,12 @@ the variables stay the same. To make a custom secret, use
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if oauth {
+				if fromStdin {
+					return usagef(cmd, "--oauth runs a login and takes no value, so do not give --value-stdin with it")
+				}
+				return a.oauthLogin(cmd, name, loginOpts{sandbox: sandbox, timeout: defaultLoginTimeout})
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
@@ -138,6 +161,7 @@ the variables stay the same. To make a custom secret, use
 	}
 	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
 	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the value from stdin")
+	cmd.Flags().BoolVar(&oauth, "oauth", false, "run an OAuth login on the host in place of a value (see: sandpit secret login)")
 	return cmd
 }
 
@@ -382,13 +406,468 @@ func (a *app) customWarnings(ctx context.Context, c *client.Client, s *api.Secre
 	}
 }
 
+// Limits and defaults of an OAuth login on the host.
+const (
+	// defaultLoginTimeout is the default of secret login --timeout. The
+	// daemon also stops a browser or manual login after 10 minutes, and a
+	// device login at the time limit of the provider.
+	defaultLoginTimeout = 10 * time.Minute
+	// loginStartTimeout limits the call that starts a login. The daemon
+	// answers when the loopback listener or the device code is ready.
+	loginStartTimeout = 2 * time.Minute
+	// loginCancelTimeout limits the call that cancels a login after
+	// Ctrl-C, after the --timeout or after an error of the CLI.
+	loginCancelTimeout = 10 * time.Second
+	// maxLoginCode is the longest code of a manual login. The daemon
+	// takes at most 4096 bytes.
+	maxLoginCode = 4096
+	// maxCodeTries is how many times the CLI asks for the code of a
+	// manual login in a terminal, when the code is not valid.
+	maxCodeTries = 3
+)
+
+// errNoCode tells that stdin ended before the code of a manual login.
+var errNoCode = &cmdError{
+	msg:  "stdin has no code: a manual login reads the code from stdin when stdin is not a terminal",
+	hint: "Write the code that the page of the provider shows to stdin, or run the command in a terminal.",
+}
+
+// loginOpts are the options of an OAuth login on the host.
+type loginOpts struct {
+	sandbox   string
+	method    string
+	noBrowser bool
+	timeout   time.Duration
+}
+
 func (a *app) secretLoginCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:                "login SERVICE",
-		Short:              "Log in with OAuth on the host (phase 3)",
-		DisableFlagParsing: true,
-		RunE:               func(*cobra.Command, []string) error { return phase("OAuth login", 3) },
+	o := loginOpts{timeout: defaultLoginTimeout}
+	cmd := &cobra.Command{
+		Use:   "login SERVICE [--sandbox NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m]",
+		Short: "Log in to a service with OAuth on the host",
+		Long: `Login runs an OAuth login of a service on the host, for example with your
+Claude or ChatGPT subscription. The daemon keeps the tokens in the secret
+store. A sandbox gets only placeholder tokens. The daemon refreshes the
+tokens on the host. The LOGIN column of "sandpit services" shows the
+services that have a login, and their methods.
+
+The methods are:
+
+  - browser: login opens the page of the provider in a browser on this
+    computer. After the sign-in, the page sends the browser to a loopback
+    address of the daemon.
+  - manual: you open the page of the provider, and after the sign-in the
+    page shows a code. Login asks for the code with no echo. When stdin is
+    not a terminal, login reads the code from the first line of stdin.
+  - device: you open a page of the provider on any computer, and type the
+    code that login shows.
+
+The default method is browser. In an SSH session, and on Linux with no
+DISPLAY and no WAYLAND_DISPLAY, the default is the manual or the device
+method of the service, because these methods need no browser on this
+computer. With --no-browser, login shows the URL and does not open it.
+
+The scope is global, or one sandbox with --sandbox. A login replaces the
+secret of the service in that scope, also an API key. Running sandboxes
+that use the login get its agent files at once. Other sandboxes get them at
+their next start.
+
+Login waits until the login is complete, at most for the time of
+--timeout. With --timeout 0, only the time limit of the daemon applies.
+Ctrl-C cancels the login. With --format json, login writes the operation
+of the login as one JSON line when the login starts, and again when the
+login is complete.`,
+		Example: `  sandpit secret login anthropic
+  sandpit secret login openai --method device
+  sandpit secret login anthropic --sandbox claude-my-app --method manual`,
+		Args: exactArgs(1, "one SERVICE name"),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.oauthLogin(cmd, args[0], o)
+		},
 	}
+	cmd.Flags().StringVar(&o.sandbox, "sandbox", "", "scope: one sandbox (default: global)")
+	cmd.Flags().StringVar(&o.method, "method", "", "the method: browser, manual or device (default: browser, or the method that needs no browser on this computer)")
+	cmd.Flags().BoolVar(&o.noBrowser, "no-browser", false, "show the URL, and do not open a browser")
+	cmd.Flags().DurationVar(&o.timeout, "timeout", o.timeout, "the longest time to wait for the login; 0 means the time limit of the daemon")
+	return cmd
+}
+
+// oauthLogin runs the OAuth login of a service on the host: it starts the
+// login operation, tells the user what to do, gives the code of a manual
+// login to the daemon, and waits for the end of the login. Ctrl-C and the
+// timeout cancel the login on the daemon. No output and no error has the
+// code.
+func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error {
+	if o.method != "" && !api.SecretLoginMethod(o.method).Valid() {
+		return usagef(cmd, "unknown --method %q: use browser, manual or device", o.method)
+	}
+	if o.timeout < 0 {
+		return usagef(cmd, "--timeout must be 0 or more")
+	}
+	c, err := a.client()
+	if err != nil {
+		return err
+	}
+	ctx, stop := a.signalContext(cmd.Context())
+	defer stop()
+
+	noDisplay := headless(a.d.Getenv, runtime.GOOS)
+	method := api.SecretLoginMethod(o.method)
+	if method == "" {
+		method = defaultLoginMethod(a.loginMethods(ctx, c, service), noDisplay)
+	}
+	if method == api.SecretLoginMethodManual && a.noInput && a.term.StdinIsTerminal() {
+		return &cmdError{
+			msg:  "a manual login needs the code that the page of the provider shows, and --no-input does not let the CLI ask for it",
+			hint: "Run the command without --no-input, write the code to stdin, or use another method (see: sandpit services).",
+		}
+	}
+	scope := secretScope(o.sandbox)
+
+	// The start is short, and Ctrl-C does not stop it: the CLI needs the
+	// ID of the operation to cancel the login on the daemon.
+	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), loginStartTimeout)
+	op, err := c.StartSecretLogin(sctx, scope, service, api.SecretLoginRequest{Method: method})
+	scancel()
+	if err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		a.cancelLogin(ctx, c, op.Id)
+		return errLoginCancelled
+	}
+	if op.Login == nil {
+		a.cancelLogin(ctx, c, op.Id)
+		return &sandpitError{msg: "the daemon did not return the data of the login"}
+	}
+	if a.jsonOut() {
+		if err := a.printJSONLine(op); err != nil {
+			a.cancelLogin(ctx, c, op.Id)
+			return err
+		}
+	}
+
+	wctx := ctx
+	var deadline time.Time
+	if o.timeout > 0 {
+		var cancel context.CancelFunc
+		wctx, cancel = context.WithTimeout(ctx, o.timeout)
+		defer cancel()
+		deadline, _ = wctx.Deadline()
+	}
+	if e := op.Login.ExpiresAt; e != nil && (deadline.IsZero() || e.Before(deadline)) {
+		deadline = *e
+	}
+	final, err := a.runLogin(wctx, c, op, service, deadline, !o.noBrowser && !noDisplay)
+	if err != nil {
+		if final == nil || final.FinishedAt == nil {
+			a.cancelLogin(ctx, c, op.Id)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return errLoginCancelled
+		case wctx.Err() != nil:
+			return &cmdError{
+				msg:  fmt.Sprintf("the login did not complete in %s", o.timeout),
+				hint: fmt.Sprintf("Start the login again: sandpit secret login %s. To wait longer, give --timeout, for example --timeout 15m.", service),
+			}
+		}
+		return err
+	}
+	if a.jsonOut() {
+		return a.printJSONLine(final)
+	}
+	msg := fmt.Sprintf("Secret %s is set for %s with an OAuth login", service, scope)
+	if l := final.Login; l != nil && str(l.AccountEmail) != "" {
+		msg += " (account " + str(l.AccountEmail) + ")"
+	}
+	if _, err := fmt.Fprintln(a.out, clean(msg)+"."); err != nil {
+		return err
+	}
+	a.infof("The tokens stay on the host. Running sandboxes that use the login get its agent files now. Other sandboxes get them at their next start.")
+	return nil
+}
+
+// errLoginCancelled is the error of a login that Ctrl-C cancelled.
+var errLoginCancelled = &cmdError{msg: "the login was cancelled"}
+
+// runLogin tells the user what to do for a login that started, gives the
+// code of a manual login and waits for the end of the login. With open,
+// it opens the URL of the login in a browser. It returns the last state of
+// the operation that it knows, which can be nil, and the error.
+func (a *app) runLogin(ctx context.Context, c *client.Client, op *api.Operation, service string, deadline time.Time, open bool) (*api.Operation, error) {
+	l := op.Login
+	if err := a.showLoginSteps(ctx, c, service, l, deadline, open); err != nil {
+		return nil, err
+	}
+	if l.Method == api.SecretLoginMethodManual {
+		if err := a.sendLoginCode(ctx, c, op.Id); err != nil {
+			return nil, err
+		}
+	}
+	return c.Wait(ctx, op.Id)
+}
+
+// showLoginSteps tells the user what to do for the login l, on stderr. It
+// opens the URL of the login in a browser when open is true. The texts
+// come from the daemon and the provider, so they go through clean.
+func (a *app) showLoginSteps(ctx context.Context, c *client.Client, service string, l *api.SecretLogin, deadline time.Time, open bool) error {
+	w := a.errOut
+	link := str(l.AuthorizeUrl)
+	if l.Method == api.SecretLoginMethodDevice {
+		link = str(l.VerificationUri)
+		if str(l.UserCode) == "" {
+			link = ""
+		}
+	}
+	if link == "" {
+		return &sandpitError{msg: "the daemon did not return the URL of the login"}
+	}
+	switch l.Method {
+	case api.SecretLoginMethodDevice:
+		fmt.Fprintf(w, "To log in to %s, open this page in a browser on any computer:\n\n  %s\n\nType this code on the page: %s\n", clean(service), oneLine(link), oneLine(str(l.UserCode)))
+	case api.SecretLoginMethodManual:
+		fmt.Fprintf(w, "To log in to %s, open this URL in a browser:\n\n  %s\n\nAfter the sign-in, the page shows a code. Copy all of the code.\n", clean(service), oneLine(link))
+	default:
+		fmt.Fprintf(w, "To log in to %s, open this URL in a browser on this computer:\n\n  %s\n\n", clean(service), oneLine(link))
+	}
+	switch {
+	case open:
+		if err := a.openLoginURL(ctx, c, link); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			fmt.Fprintf(w, "Sandpit could not open a browser (%s). Open the URL yourself.\n", oneLine(err.Error()))
+		} else {
+			fmt.Fprintln(w, "Sandpit opened the URL in your browser.")
+		}
+	case l.Method == api.SecretLoginMethodBrowser && headless(a.d.Getenv, runtime.GOOS):
+		fmt.Fprintf(w, "After the sign-in, the browser must open %s on this computer. In an SSH session, use another method (see: sandpit services).\n", oneLine(str(l.RedirectUri)))
+	}
+	if l.Method != api.SecretLoginMethodManual {
+		until := ""
+		if !deadline.IsZero() {
+			until = " until " + deadline.Local().Format("15:04:05")
+		}
+		fmt.Fprintf(w, "Waiting for the login%s. Press Ctrl-C to cancel.\n", until)
+	}
+	return nil
+}
+
+// sendLoginCode reads the code of a manual login and gives it to the
+// operation opID. In a terminal, it asks for the code with no echo, and
+// asks again when the code is not valid. Else it reads one line of stdin.
+// The code goes only to the daemon.
+func (a *app) sendLoginCode(ctx context.Context, c *client.Client, opID string) error {
+	interactive := a.term.StdinIsTerminal()
+	for try := 1; ; try++ {
+		code, err := a.readLoginCode(ctx, interactive)
+		if err == nil {
+			_, err = c.SubmitOperationCode(ctx, opID, string(code))
+			wipe(code)
+			if err == nil {
+				return nil
+			}
+		}
+		var ae *client.Error
+		var ce *cmdError
+		again := errors.As(err, &ae) && ae.Code == client.CodeInvalid ||
+			errors.As(err, &ce) && ce != errNoCode
+		if !interactive || !again || try >= maxCodeTries || ctx.Err() != nil {
+			return err
+		}
+		a.warnf("%s", oneLine(apiMessage(err)))
+	}
+}
+
+// readLoginCode reads the code of a manual login: from the terminal with
+// no echo when interactive is true, else one line of stdin. The read runs
+// in a goroutine, so that Ctrl-C and the timeout stop the wait. The code
+// has no white space around it, and has 1 to maxLoginCode bytes.
+func (a *app) readLoginCode(ctx context.Context, interactive bool) ([]byte, error) {
+	type result struct {
+		b   []byte
+		err error
+	}
+	ch := make(chan result, 1)
+	var restore func() error
+	if interactive {
+		fmt.Fprint(a.errOut, "Code (no echo): ")
+		// MakeRaw keeps the mode of the terminal. ReadPassword changes
+		// the mode while it reads, and sets it back only when it returns.
+		// When Ctrl-C stops the wait first, restore sets the mode back, so
+		// that the terminal shows what the user types after the command.
+		if r, err := a.term.MakeRaw(); err == nil {
+			restore = r
+		}
+		go func() {
+			b, err := a.term.ReadPassword()
+			ch <- result{b, err}
+		}()
+	} else {
+		go func() {
+			b, err := a.readCodeLine()
+			ch <- result{b, err}
+		}()
+	}
+	var r result
+	select {
+	case r = <-ch:
+	case <-ctx.Done():
+		r.err = ctx.Err()
+	}
+	if restore != nil {
+		_ = restore()
+	}
+	if interactive {
+		fmt.Fprintln(a.errOut)
+	}
+	if r.err != nil {
+		wipe(r.b)
+		var ce *cmdError
+		switch {
+		case ctx.Err() != nil:
+			return nil, ctx.Err()
+		case errors.Is(r.err, io.EOF):
+			return nil, errNoCode
+		case errors.As(r.err, &ce):
+			return nil, r.err
+		}
+		return nil, &cmdError{msg: "read the code: " + r.err.Error()}
+	}
+	code := bytes.TrimSpace(r.b)
+	switch {
+	case len(code) == 0:
+		wipe(r.b)
+		return nil, &cmdError{msg: "the code is empty"}
+	case len(code) > maxLoginCode:
+		wipe(r.b)
+		return nil, &cmdError{msg: fmt.Sprintf("the code is longer than %d bytes", maxLoginCode)}
+	}
+	return code, nil
+}
+
+// readCodeLine reads one line of stdin, of at most maxLoginCode bytes and
+// a line end. It returns io.EOF when stdin ends before the first byte.
+func (a *app) readCodeLine() ([]byte, error) {
+	if a.lines == nil {
+		a.lines = bufio.NewReader(a.stdin)
+	}
+	var b []byte
+	for {
+		ch, err := a.lines.ReadByte()
+		switch {
+		case err != nil && errors.Is(err, io.EOF) && len(b) > 0:
+			return b, nil
+		case err != nil:
+			return b, err
+		case ch == '\n':
+			return b, nil
+		case len(b) > maxLoginCode:
+			// Too long: drop the rest of the line.
+			wipe(b)
+			for ch != '\n' && err == nil {
+				ch, err = a.lines.ReadByte()
+			}
+			return nil, &cmdError{msg: fmt.Sprintf("the code is longer than %d bytes", maxLoginCode)}
+		}
+		b = append(b, ch)
+	}
+}
+
+// cancelLogin cancels the login operation opID on the daemon, also after
+// Ctrl-C. It ignores an error, for example for a login that has ended.
+func (a *app) cancelLogin(ctx context.Context, c *client.Client, opID string) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), loginCancelTimeout)
+	defer cancel()
+	if _, err := c.CancelOperation(cctx, opID); err == nil {
+		a.infof("Sandpit cancelled the login on the daemon.")
+	}
+}
+
+// loginMethods returns the login methods of the service from the daemon,
+// or nil when the daemon does not list them. The daemon checks the
+// service and the method when the login starts.
+func (a *app) loginMethods(ctx context.Context, c *client.Client, service string) []api.SecretLoginMethod {
+	list, err := c.ListServices(ctx)
+	if err != nil {
+		return nil
+	}
+	for _, s := range list {
+		if s.Name == service && s.LoginMethods != nil {
+			return *s.LoginMethods
+		}
+	}
+	return nil
+}
+
+// defaultLoginMethod returns the method of a login when the user gives
+// none: browser, or with noDisplay the first of manual and device that the
+// service has. A service with no browser login gets its first method.
+func defaultLoginMethod(methods []api.SecretLoginMethod, noDisplay bool) api.SecretLoginMethod {
+	if noDisplay {
+		for _, m := range []api.SecretLoginMethod{api.SecretLoginMethodManual, api.SecretLoginMethodDevice} {
+			if slices.Contains(methods, m) {
+				return m
+			}
+		}
+	}
+	if len(methods) == 0 || slices.Contains(methods, api.SecretLoginMethodBrowser) {
+		return api.SecretLoginMethodBrowser
+	}
+	return methods[0]
+}
+
+// headless tells if the CLI runs where it cannot show a browser: in an SSH
+// session, or on Linux and the other Unix systems (not macOS) with no
+// DISPLAY and no WAYLAND_DISPLAY. goos is a value of runtime.GOOS.
+func headless(getenv func(string) string, goos string) bool {
+	for _, v := range []string{"SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"} {
+		if getenv(v) != "" {
+			return true
+		}
+	}
+	switch goos {
+	case "darwin", "ios", "windows", "android", "js", "wasip1", "plan9":
+		return false
+	}
+	return getenv("DISPLAY") == "" && getenv("WAYLAND_DISPLAY") == ""
+}
+
+// openLoginURL opens the URL of a login in the browser of this computer,
+// with the oauth.open_command setting of the daemon, else with the BROWSER
+// variable or the program of the system (see package hostopen). The URL
+// must be an https URL. No error has the query of the URL.
+func (a *app) openLoginURL(ctx context.Context, c *client.Client, link string) error {
+	u, err := url.Parse(link)
+	if err != nil {
+		return errors.New("the URL is not valid")
+	}
+	return hostopen.Opener{Command: a.openCommand(ctx, c), Getenv: a.d.Getenv}.Open(ctx, u)
+}
+
+// openCommand returns the oauth.open_command setting of the daemon. The
+// CLI and the daemon are on the same host, so the CLI opens a login URL
+// with the same program as the daemon. When the CLI cannot read the
+// settings, it warns and returns nil.
+func (a *app) openCommand(ctx context.Context, c *client.Client) []string {
+	file := ""
+	if info, err := c.SystemInfo(ctx); err == nil {
+		file = info.Paths["settings"]
+	}
+	if file == "" {
+		p, err := a.d.Paths()
+		if err != nil {
+			return nil
+		}
+		file = p.SettingsFile()
+	}
+	s, err := config.Load(file)
+	if err != nil {
+		a.warnf("cannot read the settings %s: %s. The CLI opens the URL with the BROWSER variable or the program of the system.", clean(file), oneLine(err.Error()))
+		return nil
+	}
+	return s.OAuth.OpenCommand
 }
 
 func (a *app) secretLsCmd() *cobra.Command {
@@ -396,7 +875,15 @@ func (a *app) secretLsCmd() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List secret names and scopes (never values)",
-		Args:    noArgs,
+		Long: `Ls lists the secrets: the names, the scopes, the kinds, the guest variables
+and the hosts, never the values. The KIND column shows service, custom, or
+oauth for the OAuth login of a service (sandpit secret login).
+
+For an OAuth login, the EXPIRES column tells when the access token expires.
+The daemon refreshes the token on the host when a sandbox uses it, so an
+expired token is not an error. "login needed" tells that the refresh
+failed: log in again with "sandpit secret login".`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -415,17 +902,52 @@ func (a *app) secretLsCmd() *cobra.Command {
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "SCOPE", "KIND", "VARIABLES", "HOSTS", "STORE", "UPDATED")
+			t := newTable(a.out, "NAME", "SCOPE", "KIND", "VARIABLES", "HOSTS", "STORE", "UPDATED", "EXPIRES")
 			for _, s := range list {
 				updated := ""
 				if s.UpdatedAt != nil {
 					updated = ago(*s.UpdatedAt)
 				}
-				t.row(s.Name, s.Scope, string(s.Kind), join(s.Env), join(s.Hosts), str(s.Store), updated)
+				kind := string(s.Kind)
+				if s.Oauth != nil {
+					kind = "oauth"
+				}
+				t.row(s.Name, s.Scope, kind, join(s.Env), join(s.Hosts), str(s.Store), updated, oauthExpires(s.Oauth))
 			}
 			return t.flush()
 		},
 	}
+}
+
+// oauthExpires tells when the access token of an OAuth login expires, for
+// the EXPIRES column of secret ls. It is empty for another secret.
+func oauthExpires(o *api.SecretOAuth) string {
+	switch {
+	case o == nil:
+		return ""
+	case o.NeedsLogin:
+		return "login needed"
+	case o.ExpiresAt == nil:
+		return ""
+	}
+	return until(*o.ExpiresAt)
+}
+
+// until tells how long it is until t, for example "in 5 hours". A time
+// that has passed gives "expired".
+func until(t time.Time) string {
+	d := time.Until(t)
+	switch {
+	case d <= 0:
+		return "expired"
+	case d < time.Minute:
+		return "in less than 1 minute"
+	case d < time.Hour:
+		return "in " + plural(int(d/time.Minute), "minute")
+	case d < 48*time.Hour:
+		return "in " + plural(int(d/time.Hour), "hour")
+	}
+	return "in " + plural(int(d/(24*time.Hour)), "day")
 }
 
 func (a *app) secretRmCmd() *cobra.Command {
@@ -435,7 +957,11 @@ func (a *app) secretRmCmd() *cobra.Command {
 		Aliases: []string{"remove"},
 		Short:   "Remove secrets",
 		Long: `Rm removes the secrets of services and custom secrets from the store. For a
-custom secret, rm also removes the definition: the host and the variables.`,
+custom secret, rm also removes the definition: the host and the variables.
+
+For an OAuth login, rm removes the tokens from the host. For openai, the
+daemon also tells the provider to revoke the tokens. The daemon tries this
+for at most 15 seconds, and removes the tokens also when it fails.`,
 		Args: minArgs(1, "one or more secret names"),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := a.client()
@@ -544,7 +1070,11 @@ func (a *app) servicesCmd() *cobra.Command {
 		Long: `Services lists the built-in credential services of the daemon. The PHASE
 column shows the roadmap phase of each service. The AVAILABLE column shows
 "yes" for a service that you can use now. It shows "later" for a service
-that comes in a later phase. You cannot set a secret for that service yet.`,
+that comes in a later phase. You cannot set a secret for that service yet.
+
+The LOGIN column shows the methods of the OAuth login of a service, for
+"sandpit secret login". A service with no methods takes only an API key or
+a token.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -564,13 +1094,19 @@ that comes in a later phase. You cannot set a secret for that service yet.`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "VARIABLES", "HOSTS", "INJECTION", "PHASE", "AVAILABLE")
+			t := newTable(a.out, "NAME", "VARIABLES", "HOSTS", "INJECTION", "PHASE", "AVAILABLE", "LOGIN")
 			for _, s := range list {
 				avail := "later"
 				if serviceAvailable(s) {
 					avail = "yes"
 				}
-				t.row(s.Name, strings.Join(s.Env, ","), strings.Join(s.Hosts, ","), str(s.Injection), fmt.Sprint(s.Phase), avail)
+				var login []string
+				if s.LoginMethods != nil {
+					for _, m := range *s.LoginMethods {
+						login = append(login, string(m))
+					}
+				}
+				t.row(s.Name, strings.Join(s.Env, ","), strings.Join(s.Hosts, ","), str(s.Injection), fmt.Sprint(s.Phase), avail, strings.Join(login, ","))
 			}
 			return t.flush()
 		},

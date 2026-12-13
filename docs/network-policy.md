@@ -143,6 +143,24 @@ of the agent or from the labels of its template. They apply only to the
 sandboxes of that agent, also with `deny-all`. The daemon does not write
 them to the policy file.
 
+| Agent | Agent rules |
+| --- | --- |
+| `claude` | `api.anthropic.com:443`, `claude.com:443`, `platform.claude.com:443`, `console.anthropic.com:443` |
+| `codex` | `api.openai.com:443`, `auth.openai.com:443`, `chatgpt.com:443` |
+| `gemini` | `generativelanguage.googleapis.com:443` |
+| `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
+| `opencode` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of its model providers |
+| `kiro` | The hosts of the `kiro` service. See [Kiro CLI](credentials.md#kiro-cli). |
+| `shell` | None |
+
+The rules of `claude` and `codex` include the login and token hosts of
+their OAuth provider, so that an
+[OAuth login](credentials.md#oauth-logins) works. Codex sends its requests
+to `chatgpt.com` with a ChatGPT login. A sandbox keeps the agent rules of
+its create. A sandbox that you made with an earlier version of Sandpit has
+only the API host, for example `api.anthropic.com:443`. To get the new
+rules, make the sandbox again, or add the rules for the sandbox.
+
 `sandpit policy rm` cannot remove an agent rule, because the daemon sets the
 agent rules again at each start. To block a host of an agent rule, add a
 deny rule for the sandbox, for example
@@ -483,8 +501,8 @@ The API refuses a deny with the scope `sandbox` or `always`.
 By default, a sandbox with SSH agent forwarding asks for an approval
 before each signature, also when `approvals.enabled` is `false`. A sandbox
 that you make with `--ssh-confirm=false` does not ask. `sandpit approvals`
-shows these requests with the kind `ssh-sign`. The other requests have the
-kind `network`.
+shows these requests with the kind `ssh-sign`. Connections have the kind
+`network`.
 
 - For a signature, the scope `sandbox` allows the key until the sandbox
   stops, and adds no rule. The scope `always` is not valid.
@@ -496,6 +514,42 @@ kind `network`.
   sends an `ssh.signature` event.
 
 See [Approve signatures](credentials.md#approve-signatures).
+
+### Approvals of URLs
+
+A program in the sandbox can open a URL with the browser shim of Sandpit,
+for example for an OAuth login. The daemon then decides if it opens the
+URL in a browser on the host. See
+[Log in in the sandbox](credentials.md#log-in-in-the-sandbox).
+
+1. The daemon refuses a URL that is not `https`, has a port other than
+   443, has user information or a fragment, has a host that is not ASCII,
+   or has more than 8192 bytes.
+2. The network policy of the sandbox decides as for an HTTP `GET` request
+   to the host and the path of the URL. A deny rule always wins.
+3. A login URL of a service of the sandbox opens when a rule allows its
+   host.
+4. A URL to a host that you allowed for the sandbox before opens.
+5. With `approvals.enabled: true`, each other URL waits for your answer.
+   With approvals off, the URL does not open.
+
+`sandpit approvals` shows these requests with the kind `browser`. The
+`TARGET` column shows the URL. A long URL is cut in the table, and the full
+URL follows on its own line. Read the full URL before you allow it, because
+the URL comes from the sandbox.
+
+- `sandpit approve ID` opens this URL only. With `--scope sandbox`, later
+  URLs to the same host from that sandbox open with no question until the
+  sandbox stops. The scope `always` is not valid. A URL approval adds no
+  rule.
+- `sandpit deny ID` refuses this URL only. The next URL asks again.
+- With no answer before the timeout, the URL does not open.
+- A sandbox can send at most 5 URLs in each minute. The daemon handles at
+  most 2 URLs of one sandbox at the same time.
+- URLs and connections count in the same limit of 5 approvals that wait
+  for each sandbox.
+- The event stream sends an `oauth.browser` event with the decision for
+  each URL. Above the rate limit, it sends one event in each minute.
 
 ## Decision hooks
 

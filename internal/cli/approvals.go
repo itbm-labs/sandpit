@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -18,7 +19,7 @@ func (a *app) approvalsCmd() *cobra.Command {
 	var follow bool
 	cmd := &cobra.Command{
 		Use:   "approvals",
-		Short: "List the connections and SSH signatures that wait for approval",
+		Short: "List the connections, SSH signatures and URLs that wait for approval",
 		Long: `Approvals lists the requests that wait for an answer. Answer them with
 "sandpit approve ID" or "sandpit deny ID". With --follow, approvals shows
 new requests as they come.
@@ -30,6 +31,11 @@ The KIND column tells the type of each request:
   - ssh-sign: a sandbox with SSH agent forwarding asks for a signature.
     TARGET is the key and what the signature is for. The guest supplies
     the purpose, so do not trust it fully.
+  - browser: a program in the sandbox wants to open a URL in the browser of
+    the host, and the URL is not a login URL that the daemon opens with no
+    question. TARGET is the URL. The table cuts a long URL, and shows the
+    full URL under the table. The URL comes from the sandbox: allow it only
+    when you expect it.
 
 With --format json and --follow, each line is one approval object, for the
 list and for the new requests and answers. Its state tells a request
@@ -75,6 +81,12 @@ list and for the new requests and answers. Its state tells a request
 				if err := t.flush(); err != nil {
 					return err
 				}
+				// The user must see the full URL that an allow opens.
+				for _, ap := range list {
+					if u := approvalTarget(ap); isBrowser(ap) && cutText(u, maxTableURL) != u {
+						fmt.Fprintf(a.out, "Full URL of %s: %s\n", clean(ap.Id), oneLine(u))
+					}
+				}
 			}
 			if !follow {
 				return nil
@@ -106,8 +118,11 @@ list and for the new requests and answers. Its state tells a request
 					_ = a.printJSONLine(ap)
 				case ev.Type == "approval.requested":
 					what := approvalTarget(ap)
-					if isSSHSign(ap) {
+					switch {
+					case isSSHSign(ap):
 						what = "a signature with " + sshSignTarget(ap.Ssh, true)
+					case isBrowser(ap):
+						what = "to open " + what + " in the browser of the host"
 					}
 					fmt.Fprintf(a.out, "Request %s: %s wants %s (expires %s). Answer: sandpit approve %s\n",
 						clean(ap.Id), clean(ap.Sandbox), oneLine(what), ap.ExpiresAt.Local().Format("15:04:05"), clean(ap.Id))
@@ -137,7 +152,25 @@ func approvalRow(ap api.Approval) []string {
 	if expires > 0 {
 		exp = "in " + expires.String()
 	}
-	return []string{ap.Id, approvalKind(ap), ap.Sandbox, oneLine(approvalTarget(ap)), oneLine(proc), exp, oneLine(str(ap.Warning))}
+	target := approvalTarget(ap)
+	if isBrowser(ap) {
+		target = cutText(target, maxTableURL)
+	}
+	return []string{ap.Id, approvalKind(ap), ap.Sandbox, oneLine(target), oneLine(proc), exp, oneLine(str(ap.Warning))}
+}
+
+// maxTableURL is the longest URL in runes that the approvals table shows.
+// The command shows a longer URL in full under the table.
+const maxTableURL = 80
+
+// cutText returns s with at most n runes. A text that it cuts ends with
+// "...".
+func cutText(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n-3]) + "..."
 }
 
 // Purposes of a signature, as the daemon reports them in ssh.purpose. They
@@ -160,13 +193,21 @@ func isSSHSign(ap api.Approval) bool {
 	return approvalKind(ap) == string(api.ApprovalKindSSHSign)
 }
 
+func isBrowser(ap api.Approval) bool {
+	return approvalKind(ap) == string(api.ApprovalKindBrowser)
+}
+
 // approvalTarget returns what an approval is for, in short. For a network
 // approval, it is "host:port", or the IP address when the host is not
 // known. For a signature, it is the key and the purpose, for example
-// "SSH key me@laptop for login as git".
+// "SSH key me@laptop for login as git". For a browser approval, it is the
+// full URL. The URL comes from the guest, so print it through oneLine.
 func approvalTarget(ap api.Approval) string {
 	if isSSHSign(ap) {
 		return sshSignTarget(ap.Ssh, false)
+	}
+	if isBrowser(ap) {
+		return browserTarget(ap)
 	}
 	host := ap.Host
 	if host == "" {
@@ -179,6 +220,23 @@ func approvalTarget(ap api.Approval) string {
 	// part of the address.
 	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	return net.JoinHostPort(host, strconv.Itoa(ap.Port))
+}
+
+// browserTarget returns the URL of a browser approval. When the daemon
+// sends no URL, it is the host and the path.
+func browserTarget(ap api.Approval) string {
+	if b := ap.Browser; b != nil {
+		if b.Url != "" {
+			return b.Url
+		}
+		if b.Host != "" {
+			return "https://" + b.Host + b.Path
+		}
+	}
+	if ap.Host != "" {
+		return "https://" + ap.Host
+	}
+	return "an unknown URL"
 }
 
 // sshSignTarget returns the key and the purpose of a signature. With full,
@@ -239,24 +297,31 @@ func (a *app) answerCmd(decision api.ApprovalAnswerDecision) *cobra.Command {
 	deny := decision == api.ApprovalAnswerDecisionDeny
 	cmd := &cobra.Command{
 		Use:   "approve ID [--scope once|sandbox|always]",
-		Short: "Allow a connection or an SSH signature that waits for approval",
+		Short: "Allow a connection, an SSH signature or a URL that waits for approval",
 		Long: `For a connection (kind network), the scope "once" allows this connection
 only. "sandbox" also adds an allow rule for the sandbox, and "always" adds a
 global allow rule.
 
 For an SSH signature (kind ssh-sign), "once" allows this signature only.
 "sandbox" allows all signatures with this key until the sandbox stops. It
-adds no rule. The scope "always" is not valid for a signature.`,
+adds no rule. The scope "always" is not valid for a signature.
+
+For a URL (kind browser), the daemon opens the URL in the browser of the
+host. "once" opens this URL only. "sandbox" also opens the later URLs of
+the sandbox to the same host with no question, until the sandbox stops. It
+adds no rule. The scope "always" is not valid for a URL.`,
 		Args: exactArgs(1, "one approval ID"),
 	}
 	if deny {
-		cmd.Use, cmd.Short = "deny ID", "Deny a connection or an SSH signature that waits for approval"
+		cmd.Use, cmd.Short = "deny ID", "Deny a connection, an SSH signature or a URL that waits for approval"
 		cmd.Long = `Deny blocks this connection only, and adds no rule. A later connection to
 the same host asks again. To block a host for longer, add a deny rule with
 sandpit policy deny.
 
 For an SSH signature, deny refuses this signature only. The next signature
-with the key asks again.`
+with the key asks again.
+
+For a URL, deny refuses to open this URL only. The next URL asks again.`
 	}
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		sc := api.ApprovalAnswerScope(scope)
@@ -278,8 +343,11 @@ with the key asks again.`
 			a.warnf("%s", oneLine(w))
 		}
 		what := approvalTarget(*ap)
-		if isSSHSign(*ap) {
+		switch {
+		case isSSHSign(*ap):
 			what = "the signature with " + sshSignText(ap.Ssh, true)
+		case isBrowser(*ap):
+			what = "the URL " + what
 		}
 		if deny {
 			_, err = fmt.Fprintf(a.out, "Denied %s for %s.\n", oneLine(what), clean(ap.Sandbox))

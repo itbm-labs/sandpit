@@ -452,7 +452,7 @@ $ echo data | sandpit exec -i claude-my-app -- wc -c
 
 ### sandpit approvals
 
-List the connections and SSH signatures that wait for approval.
+List the connections, SSH signatures and URLs that wait for approval.
 
 ```text
 sandpit approvals [flags]
@@ -469,6 +469,11 @@ The KIND column tells the type of each request:
   - ssh-sign: a sandbox with SSH agent forwarding asks for a signature.
     TARGET is the key and what the signature is for. The guest supplies
     the purpose, so do not trust it fully.
+  - browser: a program in the sandbox wants to open a URL in the browser of
+    the host, and the URL is not a login URL that the daemon opens with no
+    question. TARGET is the URL. The table cuts a long URL, and shows the
+    full URL under the table. The URL comes from the sandbox: allow it only
+    when you expect it.
 
 With --format json and --follow, each line is one approval object, for the
 list and for the new requests and answers. Its state tells a request
@@ -482,7 +487,7 @@ Options:
 
 ### sandpit approve
 
-Allow a connection or an SSH signature that waits for approval.
+Allow a connection, an SSH signature or a URL that waits for approval.
 
 ```text
 sandpit approve ID [--scope once|sandbox|always] [flags]
@@ -496,6 +501,11 @@ For an SSH signature (kind ssh-sign), "once" allows this signature only.
 "sandbox" allows all signatures with this key until the sandbox stops. It
 adds no rule. The scope "always" is not valid for a signature.
 
+For a URL (kind browser), the daemon opens the URL in the browser of the
+host. "once" opens this URL only. "sandbox" also opens the later URLs of
+the sandbox to the same host with no question, until the sandbox stops. It
+adds no rule. The scope "always" is not valid for a URL.
+
 Options:
 
 | Option | Description |
@@ -504,7 +514,7 @@ Options:
 
 ### sandpit deny
 
-Deny a connection or an SSH signature that waits for approval.
+Deny a connection, an SSH signature or a URL that waits for approval.
 
 ```text
 sandpit deny ID
@@ -516,6 +526,8 @@ sandpit policy deny.
 
 For an SSH signature, deny refuses this signature only. The next signature
 with the key asks again.
+
+For a URL, deny refuses to open this URL only. The next URL asks again.
 
 ### sandpit policy
 
@@ -810,6 +822,10 @@ secret in the OS keychain (or in an encrypted file on a headless host). The
 proxy writes the secret into the requests to the bound hosts. A sandbox sees
 only a placeholder. No command shows a secret value.
 
+For a service with an OAuth login, for example a Claude or ChatGPT
+subscription, "sandpit secret login" runs the login on the host. The tokens
+stay on the host.
+
 ### sandpit secret import-env
 
 Copy an environment variable of this shell into the secret store.
@@ -844,10 +860,60 @@ $ sandpit secret import-env AWS_ACCESS_KEY_ID
 
 ### sandpit secret login
 
-Log in with OAuth on the host (phase 3).
+Log in to a service with OAuth on the host.
 
 ```text
-sandpit secret login SERVICE
+sandpit secret login SERVICE [--sandbox NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m] [flags]
+```
+
+Login runs an OAuth login of a service on the host, for example with your
+Claude or ChatGPT subscription. The daemon keeps the tokens in the secret
+store. A sandbox gets only placeholder tokens. The daemon refreshes the
+tokens on the host. The LOGIN column of "sandpit services" shows the
+services that have a login, and their methods.
+
+The methods are:
+
+  - browser: login opens the page of the provider in a browser on this
+    computer. After the sign-in, the page sends the browser to a loopback
+    address of the daemon.
+  - manual: you open the page of the provider, and after the sign-in the
+    page shows a code. Login asks for the code with no echo. When stdin is
+    not a terminal, login reads the code from the first line of stdin.
+  - device: you open a page of the provider on any computer, and type the
+    code that login shows.
+
+The default method is browser. In an SSH session, and on Linux with no
+DISPLAY and no WAYLAND_DISPLAY, the default is the manual or the device
+method of the service, because these methods need no browser on this
+computer. With --no-browser, login shows the URL and does not open it.
+
+The scope is global, or one sandbox with --sandbox. A login replaces the
+secret of the service in that scope, also an API key. Running sandboxes
+that use the login get its agent files at once. Other sandboxes get them at
+their next start.
+
+Login waits until the login is complete, at most for the time of
+--timeout. With --timeout 0, only the time limit of the daemon applies.
+Ctrl-C cancels the login. With --format json, login writes the operation
+of the login as one JSON line when the login starts, and again when the
+login is complete.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--method STRING` | The method: browser, manual or device (default: browser, or the method that needs no browser on this computer). |
+| `--no-browser` | Show the URL, and do not open a browser. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--timeout DURATION` | The longest time to wait for the login; 0 means the time limit of the daemon. The default is `10m0s`. |
+
+Examples:
+
+```console
+$ sandpit secret login anthropic
+$ sandpit secret login openai --method device
+$ sandpit secret login anthropic --sandbox claude-my-app --method manual
 ```
 
 ### sandpit secret ls
@@ -859,6 +925,15 @@ sandpit secret ls
 ```
 
 Aliases: `list`.
+
+Ls lists the secrets: the names, the scopes, the kinds, the guest variables
+and the hosts, never the values. The KIND column shows service, custom, or
+oauth for the OAuth login of a service (sandpit secret login).
+
+For an OAuth login, the EXPIRES column tells when the access token expires.
+The daemon refreshes the token on the host when a sandbox uses it, so an
+expired token is not an error. "login needed" tells that the refresh
+failed: log in again with "sandpit secret login".
 
 ### sandpit secret rm
 
@@ -872,6 +947,10 @@ Aliases: `remove`.
 
 Rm removes the secrets of services and custom secrets from the store. For a
 custom secret, rm also removes the definition: the host and the variables.
+
+For an OAuth login, rm removes the tokens from the host. For openai, the
+daemon also tells the provider to revoke the tokens. The daemon tries this
+for at most 15 seconds, and removes the tokens also when it fails.
 
 Options:
 
@@ -892,12 +971,16 @@ column shows the roadmap phase of each service. The AVAILABLE column shows
 "yes" for a service that you can use now. It shows "later" for a service
 that comes in a later phase. You cannot set a secret for that service yet.
 
+The LOGIN column shows the methods of the OAuth login of a service, for
+"sandpit secret login". A service with no methods takes only an API key or
+a token.
+
 ### sandpit secret set
 
 Set the secret of a service.
 
 ```text
-sandpit secret set SERVICE [--sandbox NAME] [--value-stdin] [flags]
+sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --oauth] [flags]
 ```
 
 Set stores the secret of a built-in service, for example anthropic, in the
@@ -916,10 +999,15 @@ For a custom secret that exists, set changes only the value. The host and
 the variables stay the same. To make a custom secret, use
 "sandpit secret set-custom".
 
+With --oauth, set takes no value. It runs an OAuth login on the host with
+the default method, as "sandpit secret login SERVICE" does. For the other
+options of a login, use "sandpit secret login".
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--oauth` | Run an OAuth login on the host in place of a value (see: sandpit secret login). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
 
@@ -928,6 +1016,7 @@ Examples:
 ```console
 $ sandpit secret set anthropic
 $ sandpit secret set github --sandbox claude-my-app
+$ sandpit secret set openai --oauth
 $ pass show openai | sandpit secret set openai --value-stdin
 $ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
 ```
@@ -995,6 +1084,10 @@ Services lists the built-in credential services of the daemon. The PHASE
 column shows the roadmap phase of each service. The AVAILABLE column shows
 "yes" for a service that you can use now. It shows "later" for a service
 that comes in a later phase. You cannot set a secret for that service yet.
+
+The LOGIN column shows the methods of the OAuth login of a service, for
+"sandpit secret login". A service with no methods takes only an API key or
+a token.
 
 ## Templates and kits
 

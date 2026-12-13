@@ -34,7 +34,7 @@ func TestServicesAvailable(t *testing.T) {
 	for _, l := range lines[1:] {
 		f := strings.Fields(l)
 		w, ok := want[f[0]]
-		if !ok || len(f) != 6 || f[4] != w[0] || f[5] != w[1] {
+		if !ok || len(f) != 7 || f[4] != w[0] || f[5] != w[1] {
 			t.Errorf("row %q, want phase %s and %s", l, w[0], w[1])
 		}
 	}

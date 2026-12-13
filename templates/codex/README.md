@@ -12,6 +12,16 @@ $ sandpit secret set openai
 $ sandpit run codex
 ```
 
+To use your ChatGPT account in place of an API key, log in on the host
+before the first run:
+
+```console
+$ sandpit secret login openai
+$ sandpit run codex
+```
+
+See [OAuth logins](../../docs/credentials.md#oauth-logins).
+
 ## Labels
 
 | Label | Value |
@@ -19,16 +29,18 @@ $ sandpit run codex
 | `io.sandpit.agent.name` | `codex` |
 | `io.sandpit.agent.command` | `["codex","--dangerously-bypass-approvals-and-sandbox"]` |
 | `io.sandpit.agent.services` | `["openai","github"]` |
-| `io.sandpit.agent.rules` | `["api.openai.com:443"]` |
+| `io.sandpit.agent.rules` | `["api.openai.com:443","auth.openai.com:443","chatgpt.com:443"]` |
 
 - Codex runs with no approval prompts and with its own sandbox off, because
   the Sandpit sandbox is the isolation boundary.
 - The sandbox gets placeholders for `OPENAI_API_KEY`, `GH_TOKEN` and
   `GITHUB_TOKEN` when you have set these secrets. The real values stay on
   the host.
-- The sandbox allows `api.openai.com:443` in all policy presets.
-- ChatGPT sign-in (OAuth) comes in phase 3. Until then, the template uses
-  an API key.
+- With an OAuth login, the sandbox gets placeholder tokens in
+  `~/.codex/auth.json`. The real tokens stay on the host.
+- The sandbox allows `api.openai.com:443`, `auth.openai.com:443` and
+  `chatgpt.com:443` in all policy presets. Codex sends its requests to
+  `chatgpt.com` with a ChatGPT login.
 
 ## Build
 
