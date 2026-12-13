@@ -29,7 +29,9 @@ package agent
 //     mount the shares in the sequence of their path depth (for example
 //     /run/sandbox/source, then the workspace), and then bind shadow/<n>
 //     of the read-write disk on each shadow folder. In a share, a mount
-//     point must not be a symbolic link or be under one.
+//     point must not be a symbolic link or be under one. In review mode
+//     (BootConfig.Review), the review overlay takes the place of the
+//     workspace share in this sequence (see below).
 //  8. Copy config.json and ca.pem of the boot share into a tmpfs on
 //     /.sandpit, with resolv.conf and hosts. Make /.sandpit read-only, and
 //     bind resolv.conf and hosts on /etc/resolv.conf and /etc/hosts.
@@ -37,6 +39,31 @@ package agent
 // Then sandpit-init sets the image environment of BootConfig.Env,
 // configures the network card (netcfg_linux.go), listens on vsock port
 // guestproto.VsockPort (vsock_linux.go), and runs as in the gVisor backend.
+//
+// In review mode, the host workspace is the read-only review share. It is
+// the lower layer of an overlay, and the writes of the sandbox go to the
+// upper layer on the read-write disk. Step 7 then does these steps:
+//
+//  1. Make guestproto.ReviewDir (mode 0700), and mount the review share at
+//     guestproto.ReviewLowerDir before the other shares.
+//  2. At the depth of BootReview.Path in the sequence of the shares, make
+//     review/upper and review/work on the read-write disk. A new upper
+//     folder gets the owner and the mode of the root of the lower layer.
+//  3. Remove the entries of the prune list (guestproto.ReviewPruneName in
+//     the boot share) from the upper layer with overlay.Prune.
+//  4. Mount the overlay at BootReview.Path with overlay.MountOptions and
+//     the "trusted.overlay." attributes.
+//  5. Bind review/upper read-only at guestproto.ReviewUpperDir for the
+//     guest agent (review.go).
+//
+// The shares in the workspace come after the overlay, and the shadow
+// folders come after all shares. Thus their mount points are in the merged
+// view (in the upper layer), never in the host workspace. The unmount of
+// the read-write disk from /.sandpit does not stop the overlay, because
+// overlayfs keeps its own reference to the upper folder. A bad prune list
+// or a failed prune does not stop the boot: stage 0 logs the problem, and
+// the upper layer keeps its entries, so that the user can still see the
+// changes.
 //
 // Stage 0 of a builder VM makes an ext4 file system with no journal on its
 // one disk and mounts it on /mnt/target. It does not change the root.
@@ -75,6 +102,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/overlay"
 )
 
 // Names in the boot share. The daemon writes them (see guestproto).
@@ -283,6 +311,9 @@ type vmBoot struct {
 	files bootFiles
 	// uid and gid are the owner of a new shadow folder: the agent user.
 	uid, gid int
+	// prune is the prune list of the review overlay. It is nil when the
+	// sandbox is not in review mode, or when no entry is to be pruned.
+	prune []guestproto.ReviewPrune
 }
 
 // bootFiles are the files of the boot share that stage 0 copies.
@@ -403,7 +434,28 @@ func (s *vmBoot) readBoot() error {
 		}
 		*f.dst = data
 	}
+	if s.cfg.Review != nil {
+		// The boot share leaves the mount tree at the switch of the
+		// root, so stage 0 reads the prune list now.
+		s.prune = s.readPrune()
+	}
 	return nil
+}
+
+// readPrune reads the prune list of the review overlay from the boot share,
+// with the limits of guestproto.ReadReviewPrune. A missing list prunes no
+// entries. A bad list is logged and prunes no entries: the sandbox then
+// starts with all its changes, so that the user can still see them.
+func (s *vmBoot) readPrune() []guestproto.ReviewPrune {
+	list, err := guestproto.ReadReviewPrune(s.bootPath(guestproto.ReviewPruneName))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		s.log.printf("stage 0: read the prune list of the review overlay: %v; stage 0 prunes no entries", err)
+		return nil
+	}
+	return list
 }
 
 // agentOwner returns the UID and GID of the agent user, with the defaults
@@ -765,10 +817,11 @@ func (s *vmBoot) makeDevLinks() {
 }
 
 // mountData mounts the data folders: /run, the Docker folder, the shares
-// and the shadow folders, in that sequence. The Docker folder and the
-// shadow folders are on the read-write disk. Stage 0 mounts that disk on
-// /.sandpit for a short time to bind them, before /.sandpit gets its own
-// tmpfs. No other process runs yet.
+// (with the review overlay in review mode) and the shadow folders, in that
+// sequence. The Docker folder, the shadow folders and the upper layer of
+// the review overlay are on the read-write disk. Stage 0 mounts that disk
+// on /.sandpit for a short time to bind them, before /.sandpit gets its
+// own tmpfs. No other process runs yet.
 func (s *vmBoot) mountData(rwDisk string) error {
 	cfg := s.cfg
 	run := s.rootPath("/run")
@@ -779,7 +832,7 @@ func (s *vmBoot) mountData(rwDisk string) error {
 		return err
 	}
 	tmp := s.rootPath(guestproto.GuestDir)
-	needRW := cfg.DockerDir != "" || len(cfg.Shadows) > 0
+	needRW := cfg.DockerDir != "" || len(cfg.Shadows) > 0 || cfg.Review != nil
 	if needRW {
 		if err := os.MkdirAll(tmp, 0o755); err != nil {
 			return err
@@ -801,7 +854,24 @@ func (s *vmBoot) mountData(rwDisk string) error {
 			return err
 		}
 	}
-	for _, sh := range byDepth(cfg.Shares, func(sh guestproto.Share) string { return sh.Path }) {
+	if cfg.Review != nil {
+		// Only root can see the lower and the upper layer.
+		dir := s.rootPath(guestproto.ReviewDir)
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			return err
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			return err
+		}
+	}
+	for _, m := range s.dataMounts() {
+		if m.review {
+			if err := s.mountReview(tmp); err != nil {
+				return err
+			}
+			continue
+		}
+		sh := m.share
 		dst := s.rootPath(sh.Path)
 		if err := s.mountPoint(sh.Path); err != nil {
 			return err
@@ -843,30 +913,167 @@ func (s *vmBoot) mountData(rwDisk string) error {
 	return nil
 }
 
+// dataMount is one mount of mountData: a share, or the review overlay.
+type dataMount struct {
+	path string
+	// share is the share. It is not set for the review overlay.
+	share guestproto.Share
+	// review tells that the mount is the review overlay at path.
+	review bool
+}
+
+// dataMounts returns the shares and the review overlay in the sequence of
+// their mounts. The review share comes first, because the review overlay
+// needs it. The others follow in the sequence of their path depth, so that
+// a folder is mounted before the folders in it.
+func (s *vmBoot) dataMounts() []dataMount {
+	rc := s.cfg.Review
+	var first, rest []dataMount
+	for _, sh := range s.cfg.Shares {
+		m := dataMount{path: sh.Path, share: sh}
+		if rc != nil && sh.Tag == rc.Share {
+			first = append(first, m)
+			continue
+		}
+		rest = append(rest, m)
+	}
+	if rc != nil {
+		rest = append(rest, dataMount{path: rc.Path, review: true})
+	}
+	return append(first, byDepth(rest, func(m dataMount) string { return m.path })...)
+}
+
+// mountReview mounts the review overlay at BootReview.Path. The lower layer
+// is the review share at guestproto.ReviewLowerDir. The upper and the work
+// folder are review/upper and review/work on the read-write disk, which is
+// now mounted at rw. See the comment at the top of this file.
+func (s *vmBoot) mountReview(rw string) error {
+	rc := s.cfg.Review
+	lower, err := unix.Open(s.rootPath(guestproto.ReviewLowerDir), unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return fmt.Errorf("open the lower layer of the review overlay: %w", err)
+	}
+	defer unix.Close(lower)
+	upper, work, err := s.makeReviewDirs(rw, lower)
+	if err != nil {
+		return err
+	}
+	if len(s.prune) > 0 {
+		n, err := overlay.Prune(upper, lower, s.prune, false)
+		if err != nil {
+			s.log.printf("stage 0: prune the review overlay: %v; %d of %d entries were removed", err, n, len(s.prune))
+		} else {
+			s.log.printf("stage 0: pruned %d of %d entries of the review overlay", n, len(s.prune))
+		}
+	}
+	if err := s.mountPoint(rc.Path); err != nil {
+		return err
+	}
+	opts := overlay.MountOptions(lower, upper, work, false)
+	if err := s.mnt("overlay", s.rootPath(rc.Path), "overlay", unix.MS_NOSUID|unix.MS_NODEV, opts); err != nil {
+		return err
+	}
+	view := s.rootPath(guestproto.ReviewUpperDir)
+	if err := mkdirNew(view, 0o700); err != nil {
+		return err
+	}
+	return s.bind(upper, view, true)
+}
+
+// makeReviewDirs makes review/, review/upper and review/work on the
+// read-write disk at rw when they do not exist, and returns the upper and
+// the work folder. A new upper folder gets the owner and the mode of the
+// root folder of the lower layer, because the root folder of the overlay
+// shows them. An entry there that is not a folder, for example a symbolic
+// link, is an error.
+func (s *vmBoot) makeReviewDirs(rw string, lower int) (string, string, error) {
+	dir := filepath.Join(rw, "review")
+	upper, work := filepath.Join(dir, "upper"), filepath.Join(dir, "work")
+	if err := rwDiskDir(dir, 0o700); err != nil {
+		return "", "", err
+	}
+	if _, err := os.Lstat(upper); errors.Is(err, fs.ErrNotExist) {
+		var st unix.Stat_t
+		if err := unix.Fstat(lower, &st); err != nil {
+			return "", "", fmt.Errorf("stat the lower layer of the review overlay: %w", err)
+		}
+		mode := st.Mode & 0o7777
+		if err := unix.Mkdir(upper, mode); err != nil {
+			return "", "", &fs.PathError{Op: "mkdir", Path: upper, Err: err}
+		}
+		if err := s.sys.chown(upper, int(st.Uid), int(st.Gid)); err != nil {
+			return "", "", err
+		}
+		if err := unix.Chmod(upper, mode); err != nil {
+			return "", "", &fs.PathError{Op: "chmod", Path: upper, Err: err}
+		}
+	}
+	if err := rwDiskDir(upper, 0o755); err != nil {
+		return "", "", err
+	}
+	if err := rwDiskDir(work, 0o700); err != nil {
+		return "", "", err
+	}
+	return upper, work, nil
+}
+
+// rwDiskDir makes the folder p with mode perm when it does not exist. An
+// entry p that is not a folder, for example a symbolic link, is an error.
+func rwDiskDir(p string, perm fs.FileMode) error {
+	if err := mkdirNew(p, perm); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s on the read-write disk is not a folder", p)
+	}
+	return nil
+}
+
 // mountPoint makes the folder of a share or a shadow folder at the guest
 // path p. When p is in a share, the folders under the share come from the
 // workspace, and the workspace is untrusted. A symbolic link there could
 // move the mount to another guest path, so mountPoint refuses a link and a
 // file there. The gVisor backend also refuses a link out of the workspace.
-// The folders that are not in a share come from the template.
+// The merged view of the review overlay is the workspace too, so it counts
+// as a share. The folders that are not in a share come from the template.
 func (s *vmBoot) mountPoint(p string) error {
 	share := ""
-	for _, sh := range s.cfg.Shares {
-		if strings.HasPrefix(p, sh.Path+"/") && len(sh.Path) > len(share) {
-			share = sh.Path
+	within := func(base string) {
+		if strings.HasPrefix(p, base+"/") && len(base) > len(share) {
+			share = base
 		}
+	}
+	for _, sh := range s.cfg.Shares {
+		within(sh.Path)
+	}
+	if s.cfg.Review != nil {
+		within(s.cfg.Review.Path)
 	}
 	if share == "" {
 		return os.MkdirAll(s.rootPath(p), 0o755)
 	}
+	// A new folder in the merged view goes into the upper layer. It gets
+	// the owner of its parent folder, so that the agent user can still
+	// write next to the mount point, as in the host workspace.
+	inReview := s.cfg.Review != nil && share == s.cfg.Review.Path
 	dir := s.rootPath(share)
 	for _, name := range strings.Split(strings.TrimPrefix(p, share+"/"), "/") {
+		parent := dir
 		dir = filepath.Join(dir, name)
 		fi, err := os.Lstat(dir)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
 			if err := os.Mkdir(dir, 0o755); err != nil {
 				return err
+			}
+			if inReview {
+				if err := s.chownLike(dir, parent); err != nil {
+					return err
+				}
 			}
 		case err != nil:
 			return err
@@ -875,6 +1082,19 @@ func (s *vmBoot) mountPoint(p string) error {
 		}
 	}
 	return nil
+}
+
+// chownLike gives the folder p the owner of the folder ref.
+func (s *vmBoot) chownLike(p, ref string) error {
+	fi, err := os.Lstat(ref)
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil
+	}
+	return s.sys.chown(p, int(st.Uid), int(st.Gid))
 }
 
 // mkdirNew makes a folder with mode perm when it does not exist.

@@ -32,6 +32,17 @@
 // mnt. Each mount of the Spec becomes a virtio-fs share. The shadow
 // folders are on the read-write disk.
 //
+// In review mode, Mounts[0] has Review set. Its share is read-only on the
+// host side too, so the guest cannot write to the host workspace. The guest
+// mounts the share at guestproto.ReviewLowerDir, and stage 0 of
+// sandpit-init mounts an overlay at the destination of the mount: the share
+// is the lower layer, and review/upper on the read-write disk is the upper
+// layer (guestproto.BootReview). The driver writes the prune list
+// (Spec.ReviewPrune) into the boot share as guestproto.ReviewPruneName, and
+// sets Config.Review for the guest agent. The upper layer is in the disk
+// image, so the driver cannot read it when the sandbox is stopped: it does
+// not implement backend.ReviewReader.
+//
 // The guest agent listens on vsock port guestproto.VsockPort. Each
 // connection to the agent socket in the runtime folder goes to that port.
 // On Linux, libkrun makes this socket; on macOS, the vz helper makes it.
@@ -303,6 +314,21 @@ func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
 			return "", "", fmt.Errorf("%s has the same guest path as %s", what, other)
 		}
 		seen[m.Destination] = what
+		if m.Review {
+			// The guest needs the lower layer of the review overlay as
+			// a read-only share, and has one review overlay at most.
+			if i != 0 {
+				return "", "", fmt.Errorf("%s: only the first mount can be the lower layer of the review overlay", what)
+			}
+			if !m.ReadOnly {
+				return "", "", fmt.Errorf("%s is the lower layer of the review overlay, so it must be read-only", what)
+			}
+		}
+	}
+	if len(spec.ReviewPrune) > 0 {
+		if _, ok := reviewMount(spec); !ok {
+			return "", "", errors.New("the sandbox has a prune list but no review overlay")
+		}
 	}
 	for i, s := range spec.Shadows {
 		what := fmt.Sprintf("shadow folder %d (%s)", i, s.GuestPath)
@@ -423,9 +449,22 @@ func diskBytes(n int64) int64 {
 // shareTag returns the virtio-fs tag of mount i.
 func shareTag(i int) string { return shareTagPrefix + strconv.Itoa(i) }
 
+// reviewMount returns the mount of spec that is the lower layer of the
+// review overlay. checkSpec makes sure that only Mounts[0] can be one.
+func reviewMount(spec *backend.Spec) (backend.Mount, bool) {
+	for _, m := range spec.Mounts {
+		if m.Review {
+			return m, true
+		}
+	}
+	return backend.Mount{}, false
+}
+
 // bootConfig returns the boot configuration of the sandbox of spec. Each
 // mount is a share with the tag of its index, and each shadow folder is
-// shadow/<index> on the read-write disk.
+// shadow/<index> on the read-write disk. The share of a review mount is
+// read-only at guestproto.ReviewLowerDir, and BootConfig.Review puts the
+// overlay at the destination of the mount.
 func bootConfig(spec *backend.Spec) *guestproto.BootConfig {
 	b := &guestproto.BootConfig{
 		Mode:       guestproto.BootModeSandbox,
@@ -445,7 +484,12 @@ func bootConfig(spec *backend.Spec) *guestproto.BootConfig {
 		b.DockerDir = dockerDir
 	}
 	for i, m := range spec.Mounts {
-		b.Shares = append(b.Shares, guestproto.Share{Tag: shareTag(i), Path: m.Destination, ReadOnly: m.ReadOnly})
+		sh := guestproto.Share{Tag: shareTag(i), Path: m.Destination, ReadOnly: m.ReadOnly}
+		if m.Review {
+			sh.Path, sh.ReadOnly = guestproto.ReviewLowerDir, true
+			b.Review = &guestproto.BootReview{Share: sh.Tag, Path: m.Destination}
+		}
+		b.Shares = append(b.Shares, sh)
 	}
 	for i, s := range spec.Shadows {
 		b.Shadows = append(b.Shadows, guestproto.Shadow{Index: i, GuestPath: s.GuestPath})
@@ -456,7 +500,8 @@ func bootConfig(spec *backend.Spec) *guestproto.BootConfig {
 // guestConfig returns config.json of the sandbox of spec. The guest runs a
 // full dockerd with its own netfilter rules on the read-write disk, so the
 // driver adds no dockerd arguments, no source NAT rule and no legacy
-// iptables programs.
+// iptables programs. The review mount gives Config.Review: stage 0 mounts
+// the overlay with "trusted.overlay." attributes, so UserXattr is false.
 func guestConfig(spec *backend.Spec) guestproto.Config {
 	g := spec.Guest
 	if g.SandboxID == "" {
@@ -472,6 +517,10 @@ func guestConfig(spec *backend.Spec) guestproto.Config {
 	g.DockerArgs = slices.Clone(g.DockerArgs)
 	g.DockerSNAT = false
 	g.DockerLegacyIPTables = false
+	g.Review = nil
+	if m, ok := reviewMount(spec); ok {
+		g.Review = &guestproto.ReviewConfig{Path: m.Destination, Upper: guestproto.ReviewUpperDir}
+	}
 	return g
 }
 
@@ -497,19 +546,29 @@ type bootFile struct {
 
 // writeSandboxShare writes the boot share of a sandbox into dir: the boot
 // configuration, the guest config, the CA certificate, resolv.conf, hosts
-// and mke2fs.
+// and mke2fs. In review mode, it also writes the prune list
+// (guestproto.ReviewPruneName), an empty JSON array when the spec has no
+// items.
 func writeSandboxShare(dir string, spec *backend.Spec, boot *guestproto.BootConfig, mke2fs string) error {
 	g := guestConfig(spec)
 	cfg, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
 		return err
 	}
-	return writeBootShare(dir, boot, mke2fs, []bootFile{
+	files := []bootFile{
 		{vmmconf.GuestConfigFile, append(cfg, '\n')},
 		{vmmconf.CACertFile, spec.CACertPEM},
 		{vmmconf.ResolvConfFile, []byte("nameserver " + netconf.GatewayIP.String() + "\n")},
 		{vmmconf.HostsFile, []byte(hostsFile(spec.Name, g.Hostname))},
-	})
+	}
+	if _, ok := reviewMount(spec); ok {
+		prune, err := guestproto.MarshalReviewPrune(spec.ReviewPrune)
+		if err != nil {
+			return fmt.Errorf("the prune list of the review overlay: %w", err)
+		}
+		files = append(files, bootFile{guestproto.ReviewPruneName, prune})
+	}
+	return writeBootShare(dir, boot, mke2fs, files)
 }
 
 // writeBootShare writes a boot share into the folder dir: the boot
@@ -558,7 +617,9 @@ func writeBootShare(dir string, boot *guestproto.BootConfig, mke2fs string, file
 // in another share, in the host folder of that share, when it does not
 // exist. Otherwise the guest would make it through virtio-fs, with a guest
 // owner. The folders of the shares are untrusted, so the driver refuses a
-// symbolic link or a file on the path, as stage 0 does.
+// symbolic link or a file on the path, as stage 0 does. The driver never
+// writes to the host folder of a review mount: stage 0 makes those mount
+// points in the merged view of the overlay, so in the upper layer.
 func makeMountPoints(spec *backend.Spec) error {
 	targets := make([]string, 0, len(spec.Mounts)+len(spec.Shadows))
 	for _, m := range spec.Mounts {
@@ -577,6 +638,9 @@ func makeMountPoints(spec *backend.Spec) error {
 		}
 		if best == nil {
 			continue // Not in a share: the folder comes from the template.
+		}
+		if best.Review {
+			continue // In the review overlay: stage 0 makes the folder.
 		}
 		rel := strings.TrimPrefix(p, best.Destination+"/")
 		if err := mkdirInRoot(best.Source, rel); err != nil {
