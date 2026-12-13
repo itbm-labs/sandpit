@@ -87,6 +87,11 @@ func compileRule(r Rule, idPrefix string) (*cRule, error) {
 	}
 	switch c.Source {
 	case SourceUser, SourceApproval, SourceTemplate, SourcePreset:
+	case SourceEnv:
+		// An environment file sets the rules of its own sandboxes only.
+		if c.Sandbox == "" {
+			return nil, fmt.Errorf("a rule with the source env must have a sandbox")
+		}
 	case SourceOrg:
 		return nil, fmt.Errorf("organisation rules come in phase 4 of the Sandpit roadmap")
 	default:
@@ -176,6 +181,13 @@ func compileRule(r Rule, idPrefix string) (*cRule, error) {
 	b.WriteString(strings.Join(canonPaths, ","))
 	b.WriteString("\nsandbox: ")
 	b.WriteString(c.Sandbox)
+	if c.Source == SourceEnv {
+		// An env rule gets its own ID, so that the rules of an
+		// environment file never take the ID of a user rule with the
+		// same text. The text of the other rules stays as it was, so
+		// that their IDs do not change.
+		b.WriteString("\nsource: env")
+	}
 	c.canon = b.String()
 	sum := sha256.Sum256([]byte(c.canon))
 	computed := idPrefix + hex.EncodeToString(sum[:4])

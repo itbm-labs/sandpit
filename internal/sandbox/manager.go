@@ -856,6 +856,9 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		if f.Workspace != "" && !sameWorkspace(e.sb, wsClean, wsReal) {
 			continue
 		}
+		if !matchLabels(e.sb, f.Labels) {
+			continue
+		}
 		es = append(es, e)
 	}
 	m.mu.Unlock()
@@ -874,6 +877,17 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// matchLabels tells if a sandbox has all the labels of a filter, each with
+// the same value. An empty filter matches all sandboxes.
+func matchLabels(sb *Sandbox, filter map[string]string) bool {
+	for k, v := range filter {
+		if got, ok := sb.Labels[k]; !ok || got != v {
+			return false
+		}
+	}
+	return true
 }
 
 // sameWorkspace tells if a sandbox has the workspace with the clean path or

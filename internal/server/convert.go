@@ -68,6 +68,10 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if sb.Mode == sandbox.ModeReview {
 		out.Review = apiReviewInfo(sb.Review)
 	}
+	if len(sb.Labels) > 0 {
+		l := maps.Clone(sb.Labels)
+		out.Labels = &l
+	}
 	return out
 }
 

@@ -128,6 +128,11 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 		return nil, agentState{}, err
 	}
 	sb.Ports = ports
+	labels, xerr := checkLabels(sb.Labels)
+	if xerr != nil {
+		return nil, agentState{}, fmt.Errorf("the labels are not valid: %s", xerr.Message)
+	}
+	sb.Labels = labels
 	if sb.SSHAgent != nil {
 		c, err := sb.SSHAgent.Check()
 		if err != nil {
@@ -223,6 +228,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Ports = slices.Clone(sb.Ports)
 	c.PortStatus = slices.Clone(sb.PortStatus)
 	c.SSHAgent = cloneSSHAgent(sb.SSHAgent)
+	c.Labels = maps.Clone(sb.Labels)
 	if sb.Clone != nil {
 		cl := *sb.Clone
 		c.Clone = &cl

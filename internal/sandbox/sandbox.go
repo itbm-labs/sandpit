@@ -199,6 +199,21 @@
 // than the disk usage of the sandbox plus 1 GiB in the templates folder
 // gives CodeUnavailable. CancelOperation stops a save: the export stops,
 // and the store removes the part of the layer that it wrote.
+//
+// # Labels
+//
+// A sandbox can have labels (Sandbox.Labels), for example the labels
+// io.sandpit.env.file and io.sandpit.env.key that "sandpit env up" sets to
+// find the sandboxes of an environment file. The create sets the labels,
+// and they are fixed from then on. CheckLabels gives the rules: at most
+// MaxLabels labels, a key of 1 to MaxLabelKey lower-case letters, digits,
+// ".", "_", "/" and "-" that starts and ends with a letter or a digit, and
+// a value of at most MaxLabelValue bytes of printable text. A create that
+// finds the sandbox for the same workspace and agent, or the sandbox with
+// the same name, uses that sandbox only when the request has no labels or
+// the same labels. Other labels give CodeConflict. The manager keeps the
+// labels in the state file. List with ListFilter.Labels returns only the
+// sandboxes that have all the labels of the filter.
 package sandbox
 
 import (
@@ -346,6 +361,9 @@ type Sandbox struct {
 	// PortStatus is filled by Get, List and the start and stop
 	// operations: the live state of each port of Ports, in the same order.
 	PortStatus []PortStatus `json:"-"`
+	// Labels are the labels of the sandbox (see CheckLabels). The create
+	// sets them, and they are fixed from then on. Nil means no labels.
+	Labels map[string]string `json:"labels,omitempty"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -393,6 +411,10 @@ type CreateRequest struct {
 	// workspace and agent exists, an SSHAgent that is not nil must be the
 	// same as the settings of that sandbox.
 	SSHAgent *SSHAgentConfig
+	// Labels are the labels of the new sandbox. The create checks them
+	// with CheckLabels. When the request finds a sandbox that exists, Labels
+	// that are not empty must be the same as the labels of that sandbox.
+	Labels map[string]string
 }
 
 // SSHAgentConfig is the SSH agent forwarding of a sandbox. The settings
@@ -423,6 +445,9 @@ type ListFilter struct {
 	// slower: List asks at most 8 helpers at the same time, and waits up
 	// to 2 seconds for each.
 	Usage bool
+	// Labels selects the sandboxes that have all these labels, each with
+	// the same value. Empty selects all sandboxes.
+	Labels map[string]string
 }
 
 // OpState is the state of an operation.

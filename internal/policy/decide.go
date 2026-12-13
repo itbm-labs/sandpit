@@ -96,8 +96,9 @@ func (t *target) String() string {
 	return host + ":" + strconv.Itoa(int(t.port))
 }
 
-// eachRule calls fn for each rule that applies to the sandbox: the user and
-// approval rules, the template rules of the sandbox, then the preset rules.
+// eachRule calls fn for each rule that applies to the sandbox: the user,
+// approval and env rules, the template rules of the sandbox, then the
+// preset rules.
 // It stops when fn returns false.
 func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 	for _, r := range st.file {
@@ -122,7 +123,8 @@ func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 }
 
 // rank orders rules that match with the same specificity: a sandbox rule
-// before a global rule, then user, approval, template and preset rules.
+// before a global rule, then user, env, approval, template and preset
+// rules.
 func rank(r *cRule) int {
 	n := 0
 	if r.Sandbox != "" {
@@ -130,6 +132,8 @@ func rank(r *cRule) int {
 	}
 	switch r.Source {
 	case SourceUser:
+		n += 4
+	case SourceEnv:
 		n += 3
 	case SourceApproval:
 		n += 2

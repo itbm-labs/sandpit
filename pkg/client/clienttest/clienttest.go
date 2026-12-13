@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -24,6 +25,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/itbm/sandpit/internal/templates/imageref"
 	"github.com/itbm/sandpit/pkg/api"
@@ -412,13 +415,30 @@ func (s *Server) publish(typ, sandbox string, data map[string]any) api.Event {
 
 // ---- Sandboxes ----
 
-// ListSandboxes implements api.ServerInterface. As in the daemon, a filter
-// by label gives 501. With usage=true, the fake sets cpu_usage_ns of the
-// running sandboxes from CPUUsage.
+// ListSandboxes implements api.ServerInterface. As in the daemon, each
+// label parameter is key=value, and a sandbox must have all of them. With
+// usage=true, the fake sets cpu_usage_ns of the running sandboxes from
+// CPUUsage.
 func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params api.ListSandboxesParams) {
+	var filter [][2]string
 	if params.Label != nil {
-		phaseError(w, "Sandbox labelling", 3)
-		return
+		if len(*params.Label) > maxLabels {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("too many label filters: %d (the limit is %d)", len(*params.Label), maxLabels), "")
+			return
+		}
+		for _, item := range *params.Label {
+			k, v, ok := strings.Cut(item, "=")
+			if !ok || k == "" {
+				writeError(w, http.StatusBadRequest, "invalid_argument", "a label filter must be key=value",
+					"Give each label as key=value, for example label=io.sandpit.env.key=web.")
+				return
+			}
+			if msg := checkLabel(k, v); msg != "" {
+				writeError(w, http.StatusBadRequest, "invalid_argument", msg, "")
+				return
+			}
+			filter = append(filter, [2]string{k, v})
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -430,6 +450,9 @@ func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params ap
 		if params.Agent != nil && sb.Agent != *params.Agent {
 			continue
 		}
+		if !hasLabels(sb, filter) {
+			continue
+		}
 		if params.Usage != nil && *params.Usage {
 			out = append(out, s.withCPUUsage(sb))
 		} else {
@@ -438,6 +461,47 @@ func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params ap
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	writeJSON(w, http.StatusOK, out)
+}
+
+// Label limits of the daemon (sandbox.CheckLabels).
+const (
+	maxLabels     = 32
+	maxLabelKey   = 128
+	maxLabelValue = 512
+)
+
+// checkLabel checks a label with the rules of the daemon, and returns an
+// error message or "".
+func checkLabel(k, v string) string {
+	ok := k != "" && len(k) <= maxLabelKey
+	alnum := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+	for i := 0; ok && i < len(k); i++ {
+		c := k[i]
+		edge := i == 0 || i == len(k)-1
+		ok = alnum(c) || !edge && (c == '.' || c == '_' || c == '/' || c == '-')
+	}
+	switch {
+	case !ok:
+		return fmt.Sprintf("bad label key %q", k)
+	case len(v) > maxLabelValue:
+		return fmt.Sprintf("the value of the label %s is longer than %d bytes", k, maxLabelValue)
+	case !utf8.ValidString(v) || strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0:
+		return fmt.Sprintf("the value of the label %s is not printable text", k)
+	}
+	return ""
+}
+
+// hasLabels tells if a sandbox has all the labels of a filter.
+func hasLabels(sb *api.Sandbox, filter [][2]string) bool {
+	for _, l := range filter {
+		if sb.Labels == nil {
+			return false
+		}
+		if v, ok := (*sb.Labels)[l[0]]; !ok || v != l[1] {
+			return false
+		}
+	}
+	return true
 }
 
 // sameFolder tells if two host paths are the same folder, as the daemon
@@ -462,9 +526,20 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")
 		return
 	}
+	var labels *map[string]string
 	if req.Labels != nil && len(*req.Labels) > 0 {
-		phaseError(w, "Sandbox labelling", 3)
-		return
+		if len(*req.Labels) > maxLabels {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("too many labels: %d (the limit is %d)", len(*req.Labels), maxLabels), "")
+			return
+		}
+		for _, k := range slices.Sorted(maps.Keys(*req.Labels)) {
+			if msg := checkLabel(k, (*req.Labels)[k]); msg != "" {
+				writeError(w, http.StatusBadRequest, "invalid_argument", msg, "")
+				return
+			}
+		}
+		l := maps.Clone(*req.Labels)
+		labels = &l
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -482,6 +557,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		State:     api.SandboxStateCreating,
 		Shadows:   req.Shadows,
 		Warnings:  &[]string{},
+		Labels:    labels,
 	}
 	if req.Mode != nil {
 		sb.Mode = *req.Mode
@@ -757,9 +833,14 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad rule", "")
 		return
 	}
+	source := api.PolicyRuleSourceUser
 	if c.Source != nil && *c.Source == api.PolicyRuleCreateSourceEnv {
-		phaseError(w, "The env rule source", 3)
-		return
+		// As in the daemon, a rule of an environment file needs a sandbox.
+		if c.Sandbox == nil || *c.Sandbox == "" {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "a rule with the source env must have a sandbox", "")
+			return
+		}
+		source = api.PolicyRuleSourceEnv
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -771,7 +852,7 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		Methods:  c.Methods,
 		Paths:    c.Paths,
 		Sandbox:  c.Sandbox,
-		Source:   api.PolicyRuleSourceUser,
+		Source:   source,
 	}
 	s.Rules = append(s.Rules, rule)
 	writeJSON(w, http.StatusCreated, rule)

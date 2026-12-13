@@ -596,7 +596,7 @@ func (a *app) policyResetCmd() *cobra.Command {
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !force {
-				if err := a.confirm("Remove all user and approval rules, global and for each sandbox, and set the balanced preset?", "sandpit policy reset -f"); err != nil {
+				if err := a.confirm("Remove all user, approval and env rules, global and for each sandbox, and set the balanced preset?", "sandpit policy reset -f"); err != nil {
 					return err
 				}
 			}
@@ -615,8 +615,8 @@ func (a *app) policyResetCmd() *cobra.Command {
 	return cmd
 }
 
-// resetPolicy removes the user rules of all scopes and sets the balanced
-// preset.
+// resetPolicy removes the user, approval and env rules of all scopes and
+// sets the balanced preset. The template rules stay.
 func resetPolicy(ctx context.Context, c *client.Client) error {
 	rules, err := c.ListPolicyRules(ctx, nil)
 	if err != nil {
@@ -624,7 +624,7 @@ func resetPolicy(ctx context.Context, c *client.Client) error {
 	}
 	scopes := map[string]bool{}
 	for _, r := range rules {
-		if s := str(r.Sandbox); s != "" && (r.Source == api.PolicyRuleSourceUser || r.Source == api.PolicyRuleSourceApproval) {
+		if s := str(r.Sandbox); s != "" && (r.Source == api.PolicyRuleSourceUser || r.Source == api.PolicyRuleSourceApproval || r.Source == api.PolicyRuleSourceEnv) {
 			scopes[s] = true
 		}
 	}

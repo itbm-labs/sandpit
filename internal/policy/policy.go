@@ -124,8 +124,9 @@ type Rule struct {
 
 // File is the policy file. Its YAML form is the format in the package
 // documentation: each rule has "allow: <kind>" or "deny: <kind>", and an
-// optional "id". The engine writes only user rules and approval rules to the
-// file. An approval rule has the key "source: approval"; a rule with no
+// optional "id". The engine writes only user, approval and env rules to the
+// file. An approval rule has the key "source: approval", and a rule of an
+// environment file has the key "source: env" and a sandbox. A rule with no
 // source key is a user rule.
 type File struct {
 	Default Preset `yaml:"default"`
@@ -274,19 +275,20 @@ func (e *Engine) Rules(sandbox string, includePreset bool) []Rule {
 	return e.impl.rules(sandbox, includePreset)
 }
 
-// AddRule validates a rule, gives it an ID and adds it. A user or approval
-// rule goes to the policy file. It refuses a rule with the opposite decision
-// for the same kind, hosts and scope; remove the old rule first.
+// AddRule validates a rule, gives it an ID and adds it. A user, approval or
+// env rule goes to the policy file. A rule with the source SourceEnv must
+// have a sandbox. It refuses a rule with the opposite decision for the same
+// kind, hosts and scope; remove the old rule first.
 func (e *Engine) AddRule(r Rule) (Rule, error) { return e.impl.addRule(r) }
 
-// RemoveRule removes a user or approval rule by ID. It refuses a template
+// RemoveRule removes a user, approval or env rule by ID. It refuses a template
 // rule and a preset rule with ErrInvalid: the sandbox manager sets the
 // template rules again at each daemon start, so a deny rule is the lasting
 // way to block their hosts.
 func (e *Engine) RemoveRule(id string) error { return e.impl.removeRule(id) }
 
-// RemoveScope removes all user and approval rules of a scope. An empty
-// sandbox removes all global user rules.
+// RemoveScope removes all user, approval and env rules of a scope. An
+// empty sandbox removes all global user and approval rules.
 func (e *Engine) RemoveScope(sandbox string) error { return e.impl.removeScope(sandbox) }
 
 // SetTemplateRules replaces the template rules of a sandbox. These rules are

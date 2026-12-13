@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
@@ -96,6 +98,10 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		return nil, xerr
 	}
 	sshCfg, xerr := checkSSHRequest(req.SSHAgent)
+	if xerr != nil {
+		return nil, xerr
+	}
+	labels, xerr := checkLabels(req.Labels)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -218,6 +224,11 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		// The labels are also fixed at create.
+		if xerr := checkReuseLabels(reuse.sb, labels); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		start := req.Start
@@ -261,6 +272,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		GitDirs:   gitDirs,
 		Docker:    &docker,
 		SSHAgent:  sshCfg,
+		Labels:    labels,
 	}
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
@@ -1047,6 +1059,109 @@ func checkArgs(args []string) ([]string, *Error) {
 		}
 	}
 	return slices.Clone(args), nil
+}
+
+// Limits of the labels of a sandbox (see CheckLabels).
+const (
+	// MaxLabels is the largest number of labels of a sandbox.
+	MaxLabels = 32
+	// MaxLabelKey is the longest label key in bytes.
+	MaxLabelKey = 128
+	// MaxLabelValue is the longest label value in bytes.
+	MaxLabelValue = 512
+)
+
+// CheckLabels checks the labels of a sandbox, or the labels of a list
+// filter. These are the rules:
+//   - at most MaxLabels labels;
+//   - a key has 1 to MaxLabelKey bytes: lower-case ASCII letters, digits,
+//     ".", "_", "/" and "-", and it starts and ends with a letter or a
+//     digit;
+//   - a value has at most MaxLabelValue bytes of printable UTF-8 text: no
+//     control character, no format character (for example a bidi control)
+//     and no space other than U+0020. An empty value is allowed.
+//
+// The error is an *Error with CodeInvalid. It names the key, never the
+// value.
+func CheckLabels(labels map[string]string) error {
+	if _, xerr := checkLabels(labels); xerr != nil {
+		return xerr
+	}
+	return nil
+}
+
+// checkLabels checks labels with the rules of CheckLabels and returns a
+// copy. No labels give nil.
+func checkLabels(labels map[string]string) (map[string]string, *Error) {
+	if len(labels) == 0 {
+		return nil, nil
+	}
+	if len(labels) > MaxLabels {
+		return nil, errInvalid("", "too many labels: %d (the limit is %d)", len(labels), MaxLabels)
+	}
+	// Check the keys in order, so that the error is the same each time.
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		if !validLabelKey(k) {
+			return nil, errInvalid(fmt.Sprintf("A label key has 1 to %d lower-case letters, digits, '.', '_', '/' and '-', and starts and ends with a letter or a digit. For example: io.sandpit.env.key", MaxLabelKey),
+				"bad label key %q", cleanText(k, 64))
+		}
+		v := labels[k]
+		if len(v) > MaxLabelValue {
+			return nil, errInvalid("", "the value of the label %s is longer than %d bytes", k, MaxLabelValue)
+		}
+		if !printableText(v) {
+			return nil, errInvalid("Use printable text with no control characters, tabs or line breaks.",
+				"the value of the label %s is not printable text", k)
+		}
+	}
+	return maps.Clone(labels), nil
+}
+
+// validLabelKey tells if k is a valid label key:
+// ^[a-z0-9]([a-z0-9._/-]{0,126}[a-z0-9])?$.
+func validLabelKey(k string) bool {
+	if k == "" || len(k) > MaxLabelKey {
+		return false
+	}
+	alnum := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+	if !alnum(k[0]) || !alnum(k[len(k)-1]) {
+		return false
+	}
+	for i := 1; i < len(k)-1; i++ {
+		c := k[i]
+		if !alnum(c) && c != '.' && c != '_' && c != '/' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// printableText tells if s is valid UTF-8 and has only printable runes
+// (unicode.IsPrint): letters, marks, numbers, punctuation, symbols and the
+// ASCII space.
+func printableText(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkReuseLabels checks the labels of a create request against the
+// sandbox that the request finds. Labels that are not empty must be the
+// same as the labels of the sandbox, because the labels are fixed at
+// create.
+func checkReuseLabels(sb *Sandbox, want map[string]string) *Error {
+	if len(want) == 0 || maps.Equal(sb.Labels, want) {
+		return nil
+	}
+	return newError(CodeConflict,
+		"The labels are fixed at create. Remove the sandbox (sandpit rm "+sb.Name+") and make it again, or give another name.",
+		"sandbox %s exists with other labels", sb.Name)
 }
 
 // inspectWorkspace checks a workspace path and resolves it.
