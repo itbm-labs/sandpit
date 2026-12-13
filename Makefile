@@ -14,6 +14,13 @@
 #   make vet-windows run go vet for Windows on amd64 and arm64
 #   make install     install the binaries (PREFIX, DESTDIR, GUEST_DIR)
 #   make clean       remove the build output
+#
+# Desktop app (the nested module in desktop/):
+#   make desktop          build bin/sandpit-desktop (GTK=3 for GTK 3)
+#   make desktop-frontend build the web front end (needs npm)
+#   make desktop-bindings generate the TypeScript bindings of the services
+#   make desktop-test     run go vet, the unit tests and the fuzz targets
+#   make desktop-e2e      run the end-to-end tests under Xvfb
 
 SHELL := /bin/sh
 .DEFAULT_GOAL := build
@@ -109,6 +116,23 @@ install_file = install -m $(1) $(2) $(dir $(3)).$(notdir $(3)).new && mv -f $(di
 FUZZTIME ?= 10s
 E2E_FLAGS ?= -v -count=1 -timeout 30m
 
+# The desktop app is the nested Go module in desktop/. It uses Wails v3 and
+# needs cgo. On Linux, it needs GTK 4 and WebKitGTK 6.0. GTK=3 builds with
+# GTK 3 and WebKit2GTK 4.1 instead. The production tag turns off the
+# developer tools of the web view. DESKTOP_FUZZTIME is the time for each
+# fuzz target of make desktop-test. WAILS3 runs the Wails command-line
+# tool, which generates the bindings. NPM builds the front end.
+DESKTOP_DIR := desktop
+DESKTOP_BIN := sandpit-desktop
+GTK ?= 4
+DESKTOP_TAGS := production$(if $(filter 3,$(GTK)), gtk3)
+DESKTOP_GOOS = $(shell $(GO) env GOOS 2>/dev/null)
+DESKTOP_EXE = $(shell $(GO) env GOEXE 2>/dev/null)
+DESKTOP_LDFLAGS = $(LDFLAGS)$(if $(filter windows,$(DESKTOP_GOOS)), -H windowsgui)
+DESKTOP_FUZZTIME ?= 5s
+WAILS3 ?= $(GO) run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+NPM ?= npm
+
 # The benchmarks (make bench). BENCH_BACKEND sets SANDPIT_E2E_BACKEND.
 # BENCH_COUNT is the number of runs of each benchmark. BENCH_PATTERN
 # selects the benchmarks (a go test -bench pattern). BENCH_FLAGS adds
@@ -123,7 +147,8 @@ BENCH_HOST ?= $(shell uname -n 2>/dev/null | cut -d. -f1)
 BENCH_OUT = $(BENCH_DIR)/$(BENCH_BACKEND)-$(or $(BENCH_HOST),host).txt
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
-	generate docs lint fmt vet vet-windows install uninstall completions clean help
+	generate docs lint fmt vet vet-windows install uninstall completions clean help \
+	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e
 
 all: lint build test
 
@@ -262,8 +287,17 @@ docs:
 ## lint: check the format and run go vet.
 lint: fmt vet
 
+# fmt checks the Go files that Git knows: the tracked files and the new
+# files that .gitignore does not ignore. So it skips the Go files in
+# desktop/frontend/node_modules. Outside a Git work tree, it checks all Go
+# files except node_modules.
 fmt:
-	@out="$$(gofmt -l .)"; \
+	@files="$$(git ls-files -co --exclude-standard -- '*.go' 2>/dev/null)" || files=""; \
+	if [ -z "$$files" ]; then \
+		files="$$(find . -name '*.go' -not -path '*/node_modules/*' -not -path './.git/*')"; \
+	fi; \
+	out="$$(printf '%s\n' "$$files" | while read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | \
+		xargs gofmt -l)"; \
 	if [ -n "$$out" ]; then \
 		echo "These files need gofmt:"; echo "$$out"; exit 1; \
 	fi
@@ -279,6 +313,44 @@ vet-windows:
 		echo "GOOS=windows GOARCH=$$a $(GO) vet ./..."; \
 		GOOS=windows GOARCH=$$a $(GO) vet ./... || exit 1; \
 	done
+
+## desktop: build the desktop app into bin/sandpit-desktop (GTK=3 builds with GTK 3).
+# Without make desktop-frontend first, the app shows a page that tells you
+# to build the front end.
+desktop: export CGO_ENABLED := 1
+desktop:
+	@mkdir -p $(BIN_DIR)
+	cd $(DESKTOP_DIR) && $(GO) build -trimpath -tags '$(DESKTOP_TAGS)' -ldflags '$(DESKTOP_LDFLAGS)' \
+		-o ../$(BIN_DIR)/$(DESKTOP_BIN)$(DESKTOP_EXE) .
+
+## desktop-frontend: build the web front end of the desktop app into desktop/frontend/dist (needs Node.js and npm).
+desktop-frontend:
+	@[ -f $(DESKTOP_DIR)/frontend/package.json ] || { \
+		echo "error: $(DESKTOP_DIR)/frontend/package.json does not exist, so there is no front end to build" >&2; exit 1; }
+	cd $(DESKTOP_DIR)/frontend && $(NPM) ci && $(NPM) run build
+
+## desktop-bindings: generate the TypeScript bindings of the bound services into desktop/frontend/src/bindings.
+# The generator reads the services that package app binds, and the events
+# that it registers. Commit the result.
+desktop-bindings: export CGO_ENABLED := 1
+desktop-bindings:
+	cd $(DESKTOP_DIR) && $(WAILS3) generate bindings -ts -i -d frontend/src/bindings .
+
+## desktop-test: run go vet, the unit tests with the race detector and the fuzz targets (DESKTOP_FUZZTIME) of the desktop module.
+desktop-test: export CGO_ENABLED := 1
+desktop-test:
+	cd $(DESKTOP_DIR) && $(GO) vet ./...
+	cd $(DESKTOP_DIR) && $(GO) test -race ./...
+	FUZZTIME=$(DESKTOP_FUZZTIME) GO=$(GO) sh scripts/fuzz.sh $$(grep -rlE --include='*_test.go' \
+		--exclude-dir=node_modules '^func Fuzz[A-Za-z0-9_]*\(' $(DESKTOP_DIR) | grep -v '^$(DESKTOP_DIR)/test/e2e/' | \
+		xargs -n1 dirname | sort -u)
+
+## desktop-e2e: run the end-to-end tests of the desktop app under Xvfb (build tag desktope2e).
+desktop-e2e: export CGO_ENABLED := 1
+desktop-e2e: desktop
+	@[ -d $(DESKTOP_DIR)/test/e2e ] || { \
+		echo "error: $(DESKTOP_DIR)/test/e2e does not exist, so there are no desktop end-to-end tests" >&2; exit 1; }
+	cd $(DESKTOP_DIR) && $(GO) test -tags desktope2e $(E2E_FLAGS) ./test/e2e/...
 
 ## completions: write the shell completion files to bin/completions.
 completions:

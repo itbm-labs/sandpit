@@ -5,3 +5,11 @@
 *.out
 coverage.txt
 /test/e2e/.cache/
+
+# The nested desktop module: Go workspaces, the npm packages and the
+# built front end. dist/.gitkeep stays, because the Go build embeds dist/.
+go.work
+go.work.sum
+/desktop/frontend/node_modules/
+/desktop/frontend/dist/*
+!/desktop/frontend/dist/.gitkeep
