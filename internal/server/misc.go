@@ -61,9 +61,14 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 	if a.Decision == policy.Deny && a.Scope != approvals.ScopeOnce {
 		// A deny adds no rule, so a lasting scope would promise a block
 		// that does not exist.
-		if s.approvalKind(id) == approvals.KindSSHSign {
+		switch s.approvalKind(id) {
+		case approvals.KindSSHSign:
 			s.writeError(w, r, invalid("a deny answers this signature only, so its scope must be once, not %q", a.Scope).
 				withHint("The next signature with this key asks again."))
+			return
+		case approvals.KindBrowser:
+			s.writeError(w, r, invalid("a deny answers this URL only, so its scope must be once, not %q", a.Scope).
+				withHint("The next URL to this host from the sandbox asks again."))
 			return
 		}
 		s.writeError(w, r, invalid("a deny answers this connection only, so its scope must be once, not %q", a.Scope).
@@ -86,6 +91,14 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 			if a.Scope == approvals.ScopeAlways {
 				s.writeError(w, r, invalid("an ssh-sign approval takes the scope once or sandbox, not always").
 					withHint(`To allow this key until the sandbox stops, answer with the scope "sandbox".`))
+				return
+			}
+		case approvals.KindBrowser:
+			// A browser answer adds no rule. "sandbox" allows the host of
+			// the URL until the sandbox stops, and nothing lasts longer.
+			if a.Scope == approvals.ScopeAlways {
+				s.writeError(w, r, invalid("a browser approval takes the scope once or sandbox, not always").
+					withHint(`To allow URLs to this host until the sandbox stops, answer with the scope "sandbox".`))
 				return
 			}
 		default:

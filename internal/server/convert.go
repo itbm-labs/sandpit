@@ -304,6 +304,11 @@ func apiApproval(p approvals.Pending) api.Approval {
 			ServerHostKey:  ptrIf(sg.ServerHostKey),
 		}
 	}
+	if b := p.Browser; b != nil {
+		// The URL is the full URL that the daemon opens after an allow. The
+		// user must see it to decide.
+		out.Browser = &api.BrowserApproval{Url: b.URL, Host: b.Host, Path: b.Path, Login: b.Login}
+	}
 	return out
 }
 

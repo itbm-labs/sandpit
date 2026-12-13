@@ -43,8 +43,9 @@ const (
 
 // runtime holds the sessions of a running sandbox: the helper session loop
 // with the gateway, the guest agent client, the Git guard, the disk check,
-// the published ports (ports.go), the SSH agent forwarding (sshagent.go)
-// and the replay of host file events (fsevents.go).
+// the published ports (ports.go), the SSH agent forwarding (sshagent.go),
+// the replay of host file events (fsevents.go), and the BROWSER shim and
+// the redirect forwards of OAuth logins (browser.go).
 type runtime struct {
 	m    *manager
 	e    *entry
@@ -81,6 +82,13 @@ type runtime struct {
 	// ssh is the SSH agent forwarding, or nil when the sandbox does not
 	// forward the SSH agent.
 	ssh *sshRun
+
+	// rmu guards redirects, the open redirect forwards of the OAuth logins
+	// of the guest (browser.go), and rclosed, which is true after the end
+	// of the sessions.
+	rmu       sync.Mutex
+	redirects map[*redirect]struct{}
+	rclosed   bool
 
 	// hmu guards hsess, the current helper session, or nil. The helper
 	// keeps one session, and a new session replaces the old one, so the
@@ -200,6 +208,9 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if rt.ssh != nil {
 		n++
 	}
+	if m.oauth != nil {
+		n++
+	}
 	// A driver with a disk device of the size of the limit applies the
 	// disk limit itself: the guest gets ENOSPC, and the sandbox runs on.
 	watchDisk := !deviceDiskLimit(drv)
@@ -224,6 +235,9 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	}
 	if rt.ssh != nil {
 		rt.goRun(rt.sshLoop)
+	}
+	if m.oauth != nil {
+		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
 	limitedDone := make(chan struct{})
@@ -307,9 +321,10 @@ func (rt *runtime) goRun(f func()) {
 }
 
 // stopSessions ends the helper session loop, the disk check, the guest
-// clients, the published ports, the SSH agent connections and the replay
-// of host file events. It removes the SSH signature grants. The Git guard
-// keeps running.
+// clients, the published ports, the redirect forwards of OAuth logins, the
+// SSH agent connections, the BROWSER calls and the replay of host file
+// events. It removes the SSH signature grants, and tells the OAuth hooks
+// (OAuthStopHook). The Git guard keeps running.
 func (rt *runtime) stopSessions() {
 	rt.sessOnce.Do(func() {
 		rt.cancel()
@@ -329,6 +344,8 @@ func (rt *runtime) stopSessions() {
 		}
 		rt.fmu.Unlock()
 		rt.closePorts()
+		rt.closeRedirects()
+		rt.oauthStopped()
 	})
 }
 

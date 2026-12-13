@@ -31,7 +31,10 @@
 // same mapping again is not an error. Release and ReleaseAll remove
 // mappings. Lookup tells the gateway that a guest connection goes to a
 // published listener, so that the gateway can refuse it. This keeps the
-// sandboxes apart.
+// sandboxes apart. ReserveTransient holds a host address for a mapping
+// that the daemon does not save, for example the redirect port of an
+// OAuth login in a sandbox. A transient mapping never joins another
+// mapping, and its release func removes it.
 //
 // # Forwarder
 //
@@ -56,7 +59,8 @@
 //
 // # Limits
 //
-//   - MaxMappings (32) mappings for each sandbox.
+//   - MaxMappings (32) mappings for each sandbox, and MaxTransient (4)
+//     transient mappings in addition.
 //   - MaxConns (256) open connections for each sandbox. The Forwarder
 //     accepts a connection over the limit and resets it at once. It
 //     writes a warning at most one time in 10 seconds.

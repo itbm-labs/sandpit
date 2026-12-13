@@ -43,6 +43,12 @@
 //     HostLogin and LoginResult: the types that the sandbox manager, the
 //     gateway and the API server share with this package.
 //
+// Manager joins these parts for the daemon. It holds the State, the
+// Refresher and the Proxy of the gateway. It gives the sandbox manager the
+// placeholders and handles the URLs of the BROWSER shim: it opens a login
+// URL on the host, and first opens the redirect forward of the login in
+// the sandbox (see guestlogin.go).
+//
 // All data from a guest is untrusted. The parsers set a size limit on each
 // input, refuse duplicate keys and refuse bad UTF-8. No error text or log
 // value of this package contains a token, a code, a PKCE verifier or a

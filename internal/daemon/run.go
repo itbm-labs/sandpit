@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +33,7 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/policy"
@@ -281,12 +284,45 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// refuses guest connections to them, so that there is no route
 	// between sandboxes.
 	ports := portfwd.NewRegistry()
+
+	// The OAuth logins of the agents. The real tokens stay on the host:
+	// the guests get placeholders, and the gateway puts the real tokens
+	// in the requests. The refresh requests use the upstream proxy and
+	// the upstream CA of the gateway. The OAuth manager needs the sandbox
+	// manager for the redirect forwards and the agent files, and the
+	// daemon makes the sandbox manager later, so link connects them.
+	ostate, err := oauth.OpenState(p.OAuthStateFile())
+	if err != nil {
+		return nil, fmt.Errorf("open the OAuth placeholders: %w; move the file away to start the daemon, and the sandboxes get new placeholders at their next start", err)
+	}
+	link := &sandboxLink{}
+	om, err := oauth.NewManager(oauth.Options{
+		Store:      d.store,
+		State:      ostate,
+		HTTPClient: oauthClient(proxy, roots),
+		Bus:        d.bus,
+		Policy:     d.policy,
+		Approvals:  d.appr,
+		Settings:   d.live.Get,
+		Redirector: link,
+		AgentFiles: link.pushAgentFiles,
+		Logger:     log.With("part", "oauth"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the OAuth manager: %w", err)
+	}
+
 	gw, err := newGateway(gateway.Options{
-		Policy:          d.policy,
-		Approvals:       d.appr,
-		Audit:           d.audit,
-		Bus:             d.bus,
-		Injector:        credentials.NewInjectorWith(d.store, custom),
+		Policy:    d.policy,
+		Approvals: d.appr,
+		Audit:     d.audit,
+		Bus:       d.bus,
+		Injector: credentials.NewInjectorOptions(credentials.InjectorOptions{
+			Store:  d.store,
+			Custom: custom,
+			OAuth:  om.InjectorHooks(),
+		}),
+		OAuth:           om.Proxy(),
 		CA:              authority,
 		UpstreamProxy:   proxy,
 		UpstreamRootCAs: roots,
@@ -324,10 +360,14 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		SignConfirmer: d.appr.SignConfirmer,
 		// The host file events of sandboxes in direct mode.
 		FileEvents: d.fsrc,
+		// The placeholders and agent files of the OAuth logins, and the
+		// BROWSER shim.
+		OAuth: om,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
 	}
+	link.set(d.manager)
 
 	d.handler, err = server.New(server.Options{
 		Manager:        d.manager,
@@ -431,6 +471,50 @@ func redactURL(s string) string {
 	u.RawQuery = ""
 	u.Fragment = ""
 	return u.String()
+}
+
+// oauthClient returns the HTTP client of the OAuth refresh requests. It
+// uses the upstream proxy and the upstream roots of the gateway, so that a
+// refresh works where the gateway works.
+func oauthClient(proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return &http.Client{Transport: tr}
+}
+
+// errNoSandboxManager tells that the OAuth manager needs the sandbox
+// manager before the daemon made it.
+var errNoSandboxManager = errors.New("the sandbox manager is not ready")
+
+// sandboxLink gives the OAuth manager the sandbox manager, which the daemon
+// makes after the OAuth manager. Before set, it opens no redirect forward
+// and sends no agent files.
+type sandboxLink struct {
+	m atomic.Pointer[sandbox.Manager]
+}
+
+// set gives the link the sandbox manager.
+func (l *sandboxLink) set(m *sandbox.Manager) { l.m.Store(m) }
+
+// OpenRedirect implements oauth.Redirector with
+// sandbox.Manager.OpenRedirect.
+func (l *sandboxLink) OpenRedirect(ctx context.Context, sb string, port uint16, v6 bool) (func(), error) {
+	m := l.m.Load()
+	if m == nil {
+		return nil, errNoSandboxManager
+	}
+	return m.OpenRedirect(ctx, sb, port, v6)
+}
+
+// pushAgentFiles sends the agent files of the sandbox to its guest
+// (sandbox.Manager.PushAgentFiles).
+func (l *sandboxLink) pushAgentFiles(ctx context.Context, sb string) error {
+	m := l.m.Load()
+	if m == nil {
+		return errNoSandboxManager
+	}
+	return m.PushAgentFiles(ctx, sb)
 }
 
 // upstreamRoots returns the system roots and the certificates of the
