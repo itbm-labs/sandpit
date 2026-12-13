@@ -320,6 +320,10 @@ func TestHostsFile(t *testing.T) {
 	if !strings.Contains(h, "192.168.127.2\tbox\n") {
 		t.Errorf("hosts:\n%s", h)
 	}
+	// The registry mirror is a name of the gateway.
+	if !strings.Contains(h, "192.168.127.1\tgateway.sandpit.internal registry.sandpit.internal\n") {
+		t.Errorf("hosts:\n%s", h)
+	}
 }
 
 func TestMakeShadowMountPoints(t *testing.T) {

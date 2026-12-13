@@ -3,13 +3,18 @@
 package agent
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -92,9 +97,10 @@ type dockerd struct {
 // setupDocker prepares Docker if it is on. sandpit-init runs it before it
 // listens, so that each hello and health answer has its result in
 // Response.Limited. It removes the state of a dockerd of an earlier boot,
-// prepares the network of the Docker containers, and makes the socket for
-// the lazy start of dockerd. The dockerd arguments come only from
-// Config.DockerArgs: the backend sets them.
+// prepares the network of the Docker containers, sets up the registry
+// mirror, and makes the socket for the lazy start of dockerd. The dockerd
+// arguments come from Config.DockerArgs, which the backend sets, and from
+// the mirror step (see configureMirror).
 func (a *agent) setupDocker() {
 	if !a.cfg.Docker {
 		return
@@ -112,12 +118,14 @@ func (a *agent) setupDocker() {
 		return
 	}
 	a.cleanDockerState()
+	args := slices.Clone(a.cfg.DockerArgs)
+	args = append(args, a.configureMirror(args)...)
 	d := &dockerd{
 		a:        a,
 		sock:     a.opts.dockerSock,
 		logPath:  a.opts.dockerLog,
 		shell:    shell,
-		args:     slices.Clone(a.cfg.DockerArgs),
+		args:     args,
 		binDir:   a.prepareDockerNetwork(),
 		gid:      a.sys.lookupGroupID("docker"),
 		stop:     make(chan struct{}),
@@ -130,6 +138,299 @@ func (a *agent) setupDocker() {
 	a.docker = d
 	go d.loop()
 	a.log.printf("dockerd starts on the first use of %s", d.sock)
+}
+
+// Guest paths and limits of the registry mirror set-up.
+const (
+	// mirrorHostsDir holds the registry host configuration of Docker Engine
+	// (containerd image store) for all registries.
+	mirrorHostsDir = "/etc/docker/certs.d/_default"
+	// mirrorHostsName is the name of the host configuration file.
+	mirrorHostsName = "hosts.toml"
+	// mirrorMarker is the first line of a hosts.toml file that sandpit-init
+	// wrote. The agent changes or removes only a file with this line.
+	// Template save removes it too.
+	mirrorMarker = "# written by sandpit-init"
+	// mirrorTemp is the name of the temporary file of a hosts.toml write.
+	mirrorTemp = ".hosts.toml.sandpit-tmp"
+	// dockerConfigFile is the default configuration file of dockerd.
+	dockerConfigFile = "/etc/docker/daemon.json"
+	// maxDockerConfig is the largest dockerd configuration file that the
+	// agent reads.
+	maxDockerConfig = 1 << 20
+	// maxHostsFile is the most that the agent reads of a hosts.toml file.
+	maxHostsFile = 64 << 10
+)
+
+// configureMirror sets up the registry mirror of the gateway for dockerd,
+// when Config.RegistryMirror is set. args are the dockerd arguments of the
+// backend. It returns the dockerd arguments to add:
+//
+//   - It writes mirrorHostsDir/hosts.toml with mirrorMarker as its first
+//     line. With the containerd image store, Docker Engine then sends the
+//     pulls of all registries to the mirror first, and pulls from the
+//     registry itself when the mirror does not have an image. It keeps a
+//     hosts.toml without the marker: the template set it up itself.
+//   - It adds --registry-mirror (for Docker Hub with the classic image
+//     store) and --insecure-registry (the mirror uses plain HTTP on the
+//     private link), unless the dockerd configuration file sets
+//     registry-mirrors or insecure-registries. dockerd refuses to start
+//     when a flag and the file set the same option.
+//
+// With no mirror, it removes a hosts.toml with the marker of an earlier
+// boot. All work goes through an os.Root of the guest root, and it never
+// writes through a symbolic link.
+func (a *agent) configureMirror(args []string) []string {
+	root, err := os.OpenRoot(a.sys.path("/"))
+	if err != nil {
+		a.log.printf("set up the registry mirror: %v", err)
+		return nil
+	}
+	defer root.Close()
+	if a.cfg.RegistryMirror == "" {
+		a.removeMirrorHosts(root)
+		return nil
+	}
+	u, err := parseMirrorURL(a.cfg.RegistryMirror)
+	if err != nil {
+		a.log.printf("the registry mirror is off: %v", err)
+		a.removeMirrorHosts(root)
+		return nil
+	}
+	a.writeMirrorHosts(root, u)
+	cfgPath := dockerConfigPath(args)
+	keys, err := dockerConfigKeys(root, cfgPath)
+	if err != nil {
+		a.log.printf("read %s: %v; dockerd gets no registry mirror flags", cfgPath, err)
+		return nil
+	}
+	var add []string
+	if flag := "--registry-mirror=" + u.String(); keys["registry-mirrors"] {
+		a.log.printf("%s sets registry-mirrors, so dockerd gets no --registry-mirror flag", cfgPath)
+	} else if !slices.Contains(args, flag) {
+		add = append(add, flag)
+	}
+	if u.Scheme == "http" {
+		if flag := "--insecure-registry=" + u.Host; keys["insecure-registries"] {
+			a.log.printf("%s sets insecure-registries, so dockerd gets no --insecure-registry flag; "+
+				"add %s to it for pulls through the registry mirror", cfgPath, u.Host)
+		} else if !slices.Contains(args, flag) {
+			add = append(add, flag)
+		}
+	}
+	return add
+}
+
+// parseMirrorURL checks the URL of the registry mirror. It must be an http
+// or https URL with a host name in lower case, an optional port, and no
+// path, user, query or fragment. Thus it is safe in a TOML key and in a
+// dockerd flag.
+func parseMirrorURL(s string) (*url.URL, error) {
+	u, err := url.Parse(s)
+	if err != nil {
+		return nil, errors.New("the mirror URL is not valid")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, errors.New("the mirror URL must use http or https")
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || (u.Path != "" && u.Path != "/") {
+		return nil, errors.New("the mirror URL must have only a scheme, a host and a port")
+	}
+	host, port := u.Hostname(), u.Port()
+	hostPort := host
+	if port != "" {
+		hostPort += ":" + port
+	}
+	if host == "" || len(host) > 253 || u.Host != hostPort {
+		return nil, errors.New("the mirror URL has no valid host")
+	}
+	for _, c := range host {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '.' && c != '-' {
+			return nil, errors.New("the mirror URL has no valid host")
+		}
+	}
+	if port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return nil, errors.New("the mirror URL has no valid port")
+		}
+	}
+	return &url.URL{Scheme: u.Scheme, Host: u.Host}, nil
+}
+
+// mirrorHostsTOML returns the hosts.toml file for the mirror at u.
+func mirrorHostsTOML(u *url.URL) []byte {
+	return []byte(mirrorMarker + "\n" +
+		"# Docker Engine sends image pulls for all registries to the Sandpit\n" +
+		"# registry mirror first. When the mirror does not have an image, Docker\n" +
+		"# Engine pulls it from the registry itself.\n" +
+		"[host.\"" + u.Scheme + "://" + u.Host + "\"]\n" +
+		"  capabilities = [\"pull\", \"resolve\"]\n")
+}
+
+// mirrorHostsState is the state of an existing hosts.toml file.
+type mirrorHostsState int
+
+const (
+	hostsAbsent  mirrorHostsState = iota // no file
+	hostsMarked                          // a regular file that starts with mirrorMarker
+	hostsForeign                         // any other file, folder or link
+)
+
+// readMirrorHosts returns the state and the content of the hosts.toml file
+// in dir. It does not follow a symbolic link.
+func readMirrorHosts(dir *os.Root) (mirrorHostsState, []byte) {
+	fi, err := dir.Lstat(mirrorHostsName)
+	if errors.Is(err, fs.ErrNotExist) {
+		return hostsAbsent, nil
+	}
+	if err != nil || !fi.Mode().IsRegular() {
+		return hostsForeign, nil
+	}
+	f, err := dir.OpenFile(mirrorHostsName, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return hostsForeign, nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxHostsFile+1))
+	if err != nil || len(data) > maxHostsFile || !bytes.HasPrefix(data, []byte(mirrorMarker+"\n")) {
+		return hostsForeign, nil
+	}
+	return hostsMarked, data
+}
+
+// writeMirrorHosts writes the hosts.toml file of the mirror at u. It keeps
+// a file without the marker.
+func (a *agent) writeMirrorHosts(root *os.Root, u *url.URL) {
+	where := mirrorHostsDir + "/" + mirrorHostsName
+	rel := strings.TrimPrefix(mirrorHostsDir, "/")
+	if err := mkdirReal(root, rel); err != nil {
+		a.log.printf("write %s: %v; Docker Engine uses the registry mirror only for Docker Hub", where, err)
+		return
+	}
+	dir, err := root.OpenRoot(rel)
+	if err != nil {
+		a.log.printf("write %s: %v; Docker Engine uses the registry mirror only for Docker Hub", where, err)
+		return
+	}
+	defer dir.Close()
+	want := mirrorHostsTOML(u)
+	switch state, data := readMirrorHosts(dir); {
+	case state == hostsForeign:
+		a.log.printf("kept %s of the template: it does not start with %q, so Docker Engine uses the registry mirror only for Docker Hub", where, mirrorMarker)
+		return
+	case state == hostsMarked && bytes.Equal(data, want):
+		return
+	}
+	if err := replaceFile(dir, mirrorHostsName, want); err != nil {
+		a.log.printf("write %s: %v; Docker Engine uses the registry mirror only for Docker Hub", where, err)
+		return
+	}
+	a.log.printf("Docker Engine sends image pulls to the registry mirror %s (%s)", u.Host, where)
+}
+
+// removeMirrorHosts removes a hosts.toml file with the marker, when the
+// mirror is off. It keeps all other files.
+func (a *agent) removeMirrorHosts(root *os.Root) {
+	rel := strings.TrimPrefix(mirrorHostsDir, "/")
+	if _, err := realDir(root, rel); err != nil {
+		return
+	}
+	dir, err := root.OpenRoot(rel)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	if state, _ := readMirrorHosts(dir); state != hostsMarked {
+		return
+	}
+	if err := dir.Remove(mirrorHostsName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		a.log.printf("remove %s/%s: %v", mirrorHostsDir, mirrorHostsName, err)
+		return
+	}
+	a.log.printf("the registry mirror is off: removed %s/%s", mirrorHostsDir, mirrorHostsName)
+}
+
+// replaceFile writes data to name in dir with mode 0644: it writes a new
+// temporary file, then renames it over name. The rename replaces a link
+// and never writes through one.
+func replaceFile(dir *os.Root, name string, data []byte) error {
+	if err := dir.Remove(mirrorTemp); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := dir.OpenFile(mirrorTemp, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o644)
+	if err != nil {
+		return err
+	}
+	_, werr := f.Write(data)
+	if err := f.Chmod(0o644); werr == nil {
+		werr = err
+	}
+	if err := f.Close(); werr == nil {
+		werr = err
+	}
+	if werr == nil {
+		werr = dir.Rename(mirrorTemp, name)
+	}
+	if werr != nil {
+		_ = dir.Remove(mirrorTemp)
+	}
+	return werr
+}
+
+// dockerConfigPath returns the guest path of the dockerd configuration
+// file: the value of --config-file in args, or dockerConfigFile.
+func dockerConfigPath(args []string) string {
+	p := dockerConfigFile
+	for i := 0; i < len(args); i++ {
+		switch v, ok := strings.CutPrefix(args[i], "--config-file="); {
+		case ok:
+			p = v
+		case args[i] == "--config-file" && i+1 < len(args):
+			p = args[i+1]
+			i++
+		}
+	}
+	return p
+}
+
+// dockerConfigKeys returns the top-level keys of the dockerd configuration
+// file at the guest path p. A file that does not exist has no keys. A file
+// that is too large, or that is not a JSON object, gives an error.
+func dockerConfigKeys(root *os.Root, p string) (map[string]bool, error) {
+	if !path.IsAbs(p) {
+		return nil, errors.New("the path is not absolute")
+	}
+	rel := strings.TrimPrefix(path.Clean(p), "/")
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]bool{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil {
+		return nil, err
+	} else if !fi.Mode().IsRegular() {
+		return nil, errors.New("it is not a regular file")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxDockerConfig+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxDockerConfig {
+		return nil, fmt.Errorf("it is larger than %d bytes", maxDockerConfig)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(data, &m); err != nil || m == nil {
+		return nil, errors.New("it is not a JSON object")
+	}
+	keys := make(map[string]bool, len(m))
+	for k := range m {
+		keys[k] = true
+	}
+	return keys, nil
 }
 
 // cleanDockerState removes the pid file and the state folders of a dockerd

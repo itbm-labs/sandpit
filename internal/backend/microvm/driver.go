@@ -545,8 +545,10 @@ func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 // guestConfig returns config.json of the sandbox of spec. The guest runs a
 // full dockerd with its own netfilter rules on the read-write disk, so the
 // driver adds no dockerd arguments, no source NAT rule and no legacy
-// iptables programs. The review mount gives Config.Review: stage 0 mounts
-// the overlay with "trusted.overlay." attributes, so UserXattr is false.
+// iptables programs. The guest agent adds only the flags of the registry
+// mirror (Config.RegistryMirror). The review mount gives Config.Review:
+// stage 0 mounts the overlay with "trusted.overlay." attributes, so
+// UserXattr is false.
 func guestConfig(spec *backend.Spec) guestproto.Config {
 	g := spec.Guest
 	if g.SandboxID == "" {
@@ -569,11 +571,13 @@ func guestConfig(spec *backend.Spec) guestproto.Config {
 	return g
 }
 
+// hostsFile returns /etc/hosts of the guest. The registry mirror name
+// (netconf.MirrorName) is a name of the gateway.
 func hostsFile(name, hostname string) string {
 	var b strings.Builder
 	b.WriteString("127.0.0.1\tlocalhost\n")
 	b.WriteString("::1\tlocalhost ip6-localhost ip6-loopback\n")
-	b.WriteString(netconf.GatewayIP.String() + "\t" + netconf.GatewayName + "\n")
+	b.WriteString(netconf.GatewayIP.String() + "\t" + netconf.GatewayName + " " + netconf.MirrorName + "\n")
 	b.WriteString(netconf.HostServicesIP.String() + "\t" + netconf.HostName + "\n")
 	names := name
 	if hostname != "" && hostname != name {

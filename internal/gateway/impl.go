@@ -245,6 +245,11 @@ accept:
 	open.closeAll()
 	wg.Wait()
 	g.flushDrops(sb, st)
+	if g.opts.Mirror != nil {
+		// The sandbox stopped: the mirror forgets its tag cache and the
+		// repositories that its policy allowed.
+		g.opts.Mirror.Forget(sb.Name)
+	}
 	return err
 }
 
@@ -357,6 +362,12 @@ func (f *flow) handleTCP(conn net.Conn) {
 		})
 	case ip == netconf.GatewayIP && dst.Port() == netconf.ProxyPort:
 		f.serveForward(conn)
+	case ip == netconf.GatewayIP && dst.Port() == netconf.MirrorPort:
+		if d, ok := f.mirrorOff(netconf.MirrorPort, true); !ok {
+			f.denyConn(audit.PathTCP, netconf.MirrorName, ip, dst.Port(), d)
+			return
+		}
+		f.serveMirror(conn)
 	case ip == netconf.HostServicesIP:
 		f.serveHostService(conn, dst.Port())
 	case netconf.GuestPrefix.Contains(ip):

@@ -53,11 +53,30 @@
 // records, because the guest has no IPv6 route; an AAAA query for an allowed
 // name gets an empty answer. It records each answer in the DNS map of the
 // sandbox. gateway.sandpit.internal and host.sandpit.internal resolve to
-// netconf.GatewayIP and netconf.HostServicesIP.
+// netconf.GatewayIP and netconf.HostServicesIP, and
+// registry.sandpit.internal resolves to netconf.GatewayIP.
 //
 // Host services: a connection to netconf.HostServicesIP:PORT goes to
 // localhost:PORT on the host only when a rule allows
 // host.sandpit.internal:PORT.
+//
+// Registry mirror: with Options.Mirror, the gateway serves the registry
+// mirror (see package mirror) with plain HTTP/1.1 at
+// registry.sandpit.internal:5000 (netconf.MirrorName and
+// netconf.MirrorPort). The name resolves to netconf.GatewayIP. An
+// absolute-form request and a CONNECT tunnel for the name on the forward
+// proxy go to the mirror too. For each request of the mirror to a
+// registry, also for each redirect and each token request, the gateway
+// asks the policy of the sandbox for the host and the port (path type
+// "mirror"), and checks the HTTP rules of the host. A host that the policy
+// refuses makes the mirror answer 403 DENIED. The gateway dials the
+// registry as it dials other upstreams (dialUpstream), but never adds
+// credentials: the mirror adds the registry credentials of the host user
+// itself. The gateway writes one audit record for each guest request. A
+// request that the mirror answered with no request to a registry has the
+// rule ID "builtin:mirror", and the rate limit of denied records applies
+// to it. With no mirror, a connection to the mirror is denied with
+// policy.RuleGateway.
 //
 // Published ports: a published port forwards a host address into a
 // sandbox. The gateway refuses each upstream connection to the host
@@ -73,8 +92,9 @@
 // The helper drops them and counts them. QUIC clients then use TCP.
 //
 // The sandbox network: a TCP connection to netconf.GatewayIP on a port
-// other than netconf.ProxyPort, or to another address of
-// netconf.GuestPrefix, is denied with the rule ID policy.RuleGateway.
+// other than netconf.ProxyPort and (with a mirror) netconf.MirrorPort, or
+// to another address of netconf.GuestPrefix, is denied with the rule ID
+// policy.RuleGateway.
 //
 // Limits: each sandbox can have at most MaxStreams streams and MaxStreams
 // upstream connections at a time. The gateway closes extra streams and
@@ -108,6 +128,7 @@ import (
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/policy"
 )
@@ -184,7 +205,11 @@ type Options struct {
 	// decrypts. Nil sends these requests upstream as other requests. The
 	// gateway gives OAuth only TLS requests of a sandbox with credential
 	// bindings, so it needs Injector.
-	OAuth  OAuthEndpoints
+	OAuth OAuthEndpoints
+	// Mirror is the registry mirror that the gateway serves at
+	// netconf.MirrorName:netconf.MirrorPort. Nil turns the mirror off: the
+	// gateway then denies connections to it with policy.RuleGateway.
+	Mirror *mirror.Mirror
 	Logger *slog.Logger
 }
 

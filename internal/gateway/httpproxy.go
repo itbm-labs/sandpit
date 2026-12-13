@@ -834,6 +834,10 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.handleConnect(w, r)
 		return
 	}
+	if p.pt != nil && p.pt.proxy && r.URL.IsAbs() && isMirrorHost(r.URL.Host) {
+		f.serveMirrorForward(w, r)
+		return
+	}
 	start := time.Now()
 	pt := audit.PathIntercepted
 	if p.pt != nil {

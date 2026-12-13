@@ -4,6 +4,7 @@ package agent
 
 import (
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -136,7 +137,8 @@ func TestDockerLazyStart(t *testing.T) {
 	if vals["listen_fds"] != "1" {
 		t.Fatalf("bad LISTEN_FDS: %q", vals)
 	}
-	// The arguments come only from the config: the agent adds no flags.
+	// With no registry mirror, the arguments come only from the config:
+	// the agent adds no flags.
 	if vals["args"] != "-H fd:// --storage-driver=vfs" {
 		t.Fatalf("bad args %q", vals["args"])
 	}
@@ -426,5 +428,233 @@ func TestWithPathFirst(t *testing.T) {
 	}
 	if got := withPathFirst([]string{"A=1"}, "/x"); !slices.Equal(got, []string{"A=1", "PATH=/x:" + defaultPath}) {
 		t.Errorf("withPathFirst with no PATH = %q", got)
+	}
+}
+
+const testMirrorURL = "http://registry.sandpit.internal:5000"
+
+// mirrorAgent returns an agent with a test root and the registry mirror
+// URL in its config.
+func mirrorAgent(t *testing.T, mirrorURL string) (*agent, sysRoot, *testWriter) {
+	t.Helper()
+	root := sysRoot(t.TempDir())
+	log := &testWriter{}
+	return &agent{sys: root, log: newLogger(log), cfg: guestproto.Config{RegistryMirror: mirrorURL}}, root, log
+}
+
+const mirrorHostsPath = mirrorHostsDir + "/" + mirrorHostsName
+
+// A guest with Docker and the mirror writes hosts.toml before the agent
+// listens, and dockerd gets the mirror flags after the flags of the
+// backend.
+func TestDockerMirror(t *testing.T) {
+	cfg := guestproto.Config{DockerArgs: []string{"--mtu=1500"}, RegistryMirror: testMirrorURL}
+	g := startDockerGuest(t, cfg, nil)
+	want := mirrorMarker + "\n" +
+		"# Docker Engine sends image pulls for all registries to the Sandpit\n" +
+		"# registry mirror first. When the mirror does not have an image, Docker\n" +
+		"# Engine pulls it from the registry itself.\n" +
+		"[host.\"http://registry.sandpit.internal:5000\"]\n" +
+		"  capabilities = [\"pull\", \"resolve\"]\n"
+	if got := readTestFile(t, g.agent.sys.path(mirrorHostsPath)); got != want {
+		t.Errorf("hosts.toml:\n%s\nwant:\n%s", got, want)
+	}
+	if fi, err := os.Stat(g.agent.sys.path(mirrorHostsPath)); err != nil || fi.Mode().Perm() != 0o644 {
+		t.Errorf("hosts.toml mode %v (%v), want 0644", fi.Mode(), err)
+	}
+	g.waitSocket()
+	vals := g.startDockerd()
+	if want := "-H fd:// --mtu=1500 --registry-mirror=http://registry.sandpit.internal:5000 --insecure-registry=registry.sandpit.internal:5000"; vals["args"] != want {
+		t.Errorf("args %q, want %q", vals["args"], want)
+	}
+}
+
+// hosts.toml cases: a new file, a file of an earlier boot, a file of the
+// template, links, and the mirror turned off.
+func TestConfigureMirrorHosts(t *testing.T) {
+	marked := mirrorMarker + "\n[host.\"http://old.example:5000\"]\n"
+	template := "[host.\"https://mirror.corp.example\"]\n  capabilities = [\"pull\"]\n"
+	cases := []struct {
+		name  string
+		url   string
+		setup func(t *testing.T, root sysRoot, outside string)
+		// want is the content of hosts.toml after the step, or "" when
+		// the file must not exist.
+		want string
+		// log must be in the log.
+		log string
+		// outside, when set, is the content that the file outside the
+		// root must keep.
+		outside string
+	}{
+		{name: "new file", url: testMirrorURL, want: string(mirrorHostsTOML(&url.URL{Scheme: "http", Host: "registry.sandpit.internal:5000"})), log: "sends image pulls to the registry mirror"},
+		{name: "file of an earlier boot", url: testMirrorURL,
+			setup: func(t *testing.T, root sysRoot, _ string) {
+				writeTestFile(t, root.path(mirrorHostsPath), marked, 0o600)
+			},
+			want: string(mirrorHostsTOML(&url.URL{Scheme: "http", Host: "registry.sandpit.internal:5000"}))},
+		{name: "file of the template", url: testMirrorURL,
+			setup: func(t *testing.T, root sysRoot, _ string) {
+				writeTestFile(t, root.path(mirrorHostsPath), template, 0o644)
+			},
+			want: template, log: "kept " + mirrorHostsPath + " of the template"},
+		{name: "marker not on the first line", url: testMirrorURL,
+			setup: func(t *testing.T, root sysRoot, _ string) {
+				writeTestFile(t, root.path(mirrorHostsPath), "# x\n"+marked, 0o644)
+			},
+			want: "# x\n" + marked, log: "kept"},
+		{name: "file is a link", url: testMirrorURL,
+			setup: func(t *testing.T, root sysRoot, outside string) {
+				writeTestFile(t, filepath.Join(outside, "hosts.toml"), marked, 0o644)
+				if err := os.MkdirAll(root.path(mirrorHostsDir), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(filepath.Join(outside, "hosts.toml"), root.path(mirrorHostsPath)); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want: marked, log: "kept", outside: marked},
+		{name: "folder is a link", url: testMirrorURL,
+			setup: func(t *testing.T, root sysRoot, outside string) {
+				if err := os.MkdirAll(root.path("/etc"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, root.path("/etc/docker")); err != nil {
+					t.Fatal(err)
+				}
+			},
+			log: "is not a folder"},
+		{name: "mirror off removes the file of an earlier boot", url: "",
+			setup: func(t *testing.T, root sysRoot, _ string) {
+				writeTestFile(t, root.path(mirrorHostsPath), marked, 0o644)
+			},
+			log: "removed " + mirrorHostsPath},
+		{name: "mirror off keeps the file of the template", url: "",
+			setup: func(t *testing.T, root sysRoot, _ string) {
+				writeTestFile(t, root.path(mirrorHostsPath), template, 0o644)
+			},
+			want: template},
+		{name: "bad URL", url: "http://registry.sandpit.internal:5000/x",
+			setup: func(t *testing.T, root sysRoot, _ string) {
+				writeTestFile(t, root.path(mirrorHostsPath), marked, 0o644)
+			},
+			log: "the registry mirror is off"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, root, log := mirrorAgent(t, tc.url)
+			outside := t.TempDir()
+			if tc.setup != nil {
+				tc.setup(t, root, outside)
+			}
+			a.configureMirror(nil)
+			if tc.want == "" {
+				if _, err := os.Lstat(root.path(mirrorHostsPath)); err == nil {
+					t.Errorf("%s exists:\n%s", mirrorHostsPath, readTestFile(t, root.path(mirrorHostsPath)))
+				}
+			} else {
+				got, err := os.ReadFile(root.path(mirrorHostsPath))
+				if err != nil || string(got) != tc.want {
+					t.Errorf("hosts.toml = %q (%v), want %q", got, err, tc.want)
+				}
+			}
+			if tc.outside != "" {
+				if got := readTestFile(t, filepath.Join(outside, "hosts.toml")); got != tc.outside {
+					t.Errorf("the file outside the root changed: %q", got)
+				}
+			}
+			if entries, _ := os.ReadDir(outside); tc.outside == "" && len(entries) != 0 {
+				t.Errorf("the step wrote outside the root: %v", entries)
+			}
+			if tc.log != "" && !strings.Contains(log.String(), tc.log) {
+				t.Errorf("the log does not have %q:\n%s", tc.log, log.String())
+			}
+			if root.exists(mirrorHostsDir + "/" + mirrorTemp) {
+				t.Error("the temporary file is still there")
+			}
+		})
+	}
+}
+
+// The mirror flags of dockerd, with and without a dockerd configuration
+// file.
+func TestConfigureMirrorFlags(t *testing.T) {
+	const (
+		mirrorFlag   = "--registry-mirror=http://registry.sandpit.internal:5000"
+		insecureFlag = "--insecure-registry=registry.sandpit.internal:5000"
+	)
+	cases := []struct {
+		name   string
+		url    string
+		args   []string
+		config map[string]string // guest path to content
+		want   []string
+		log    string
+	}{
+		{name: "no file", url: testMirrorURL, want: []string{mirrorFlag, insecureFlag}},
+		{name: "other keys", url: testMirrorURL, config: map[string]string{dockerConfigFile: `{"debug": true}`}, want: []string{mirrorFlag, insecureFlag}},
+		{name: "file sets registry-mirrors", url: testMirrorURL,
+			config: map[string]string{dockerConfigFile: `{"registry-mirrors": ["https://m.example"]}`},
+			want:   []string{insecureFlag}, log: "sets registry-mirrors"},
+		{name: "file sets insecure-registries", url: testMirrorURL,
+			config: map[string]string{dockerConfigFile: `{"insecure-registries": ["r.example:5000"]}`},
+			want:   []string{mirrorFlag}, log: "sets insecure-registries"},
+		{name: "file sets both", url: testMirrorURL,
+			config: map[string]string{dockerConfigFile: `{"registry-mirrors": [], "insecure-registries": []}`}},
+		{name: "file is not JSON", url: testMirrorURL, config: map[string]string{dockerConfigFile: `{`}, log: "not a JSON object"},
+		{name: "file is too large", url: testMirrorURL,
+			config: map[string]string{dockerConfigFile: `{"a": "` + strings.Repeat("x", maxDockerConfig) + `"}`}, log: "larger than"},
+		{name: "config-file flag", url: testMirrorURL, args: []string{"--config-file=/srv/dockerd.json"},
+			config: map[string]string{
+				dockerConfigFile:    `{"registry-mirrors": [], "insecure-registries": []}`,
+				"/srv/dockerd.json": `{"registry-mirrors": []}`,
+			},
+			want: []string{insecureFlag}},
+		{name: "config-file flag with a separate value", url: testMirrorURL, args: []string{"--config-file", "/srv/dockerd.json"},
+			config: map[string]string{"/srv/dockerd.json": `{"insecure-registries": []}`},
+			want:   []string{mirrorFlag}},
+		{name: "flags already there", url: testMirrorURL, args: []string{mirrorFlag, insecureFlag}},
+		{name: "https mirror", url: "https://mirror.example", want: []string{"--registry-mirror=https://mirror.example"}},
+		{name: "no mirror", url: ""},
+		{name: "bad URL", url: "ftp://registry.sandpit.internal:5000", log: "the registry mirror is off"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a, root, log := mirrorAgent(t, tc.url)
+			for p, content := range tc.config {
+				writeTestFile(t, root.path(p), content, 0o644)
+			}
+			got := a.configureMirror(tc.args)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("flags %q, want %q", got, tc.want)
+			}
+			if tc.log != "" && !strings.Contains(log.String(), tc.log) {
+				t.Errorf("the log does not have %q:\n%s", tc.log, log.String())
+			}
+		})
+	}
+}
+
+func TestParseMirrorURL(t *testing.T) {
+	good := map[string]string{
+		"http://registry.sandpit.internal:5000":  "http://registry.sandpit.internal:5000",
+		"http://registry.sandpit.internal:5000/": "http://registry.sandpit.internal:5000",
+		"https://mirror.example":                 "https://mirror.example",
+	}
+	for in, want := range good {
+		u, err := parseMirrorURL(in)
+		if err != nil || u.String() != want {
+			t.Errorf("parseMirrorURL(%q) = %v, %v; want %s", in, u, err, want)
+		}
+	}
+	for _, in := range []string{
+		"", "registry.sandpit.internal:5000", "ftp://r.example", "http://", "http://R.example",
+		"http://user@r.example", "http://r.example/v2", "http://r.example?x=1", "http://r.example#f",
+		"http://r.example:", "http://r.example:0", "http://r.example:65536", "http://r.example:050",
+		"http://[::1]:5000", "http://r\".example", "http://r.example:5000\n[host]",
+	} {
+		if u, err := parseMirrorURL(in); err == nil {
+			t.Errorf("parseMirrorURL(%q) = %v, want an error", in, u)
+		}
 	}
 }

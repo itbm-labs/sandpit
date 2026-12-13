@@ -383,7 +383,8 @@ func TestBootShare(t *testing.T) {
 			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
 		}
 	}
-	if hosts, _ := os.ReadFile(filepath.Join(dir, vmmconf.HostsFile)); !strings.Contains(string(hosts), "192.168.127.2\ttest-box\n") {
+	if hosts, _ := os.ReadFile(filepath.Join(dir, vmmconf.HostsFile)); !strings.Contains(string(hosts), "192.168.127.2\ttest-box\n") ||
+		!strings.Contains(string(hosts), "192.168.127.1\tgateway.sandpit.internal registry.sandpit.internal\n") {
 		t.Errorf("hosts = %q", hosts)
 	}
 	if fi, err := os.Stat(filepath.Join(dir, "bin", "mke2fs")); err != nil || fi.Mode().Perm() != 0o755 {

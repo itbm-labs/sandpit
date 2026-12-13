@@ -245,12 +245,12 @@ type guestFile struct {
 // writeGuestFiles writes the guest-files folder: the guest config, the CA
 // certificate, resolv.conf, hosts and the mount point of sandpit-init.
 // With Docker, the config also has the dockerd arguments of this backend,
-// the source NAT rule and the legacy iptables programs: the guest agent
-// sets no Docker flags of its own. In review mode, the config has
-// Config.Review with the "user.overlay." attributes, and the folder has the
-// prune list (guestproto.ReviewPruneName), an empty JSON array when the
-// spec has no items. The helper reads the prune list before it mounts the
-// overlay.
+// the source NAT rule and the legacy iptables programs. The guest agent
+// adds only the flags of the registry mirror (Config.RegistryMirror). In
+// review mode, the config has Config.Review with the "user.overlay."
+// attributes, and the folder has the prune list
+// (guestproto.ReviewPruneName), an empty JSON array when the spec has no
+// items. The helper reads the prune list before it mounts the overlay.
 func writeGuestFiles(dir string, spec *backend.Spec) error {
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 		return err
@@ -313,11 +313,13 @@ func writeGuestFiles(dir string, spec *backend.Spec) error {
 	return f.Close()
 }
 
+// hostsFile returns /etc/hosts of the guest. The registry mirror name
+// (netconf.MirrorName) is a name of the gateway.
 func hostsFile(name, hostname string) string {
 	var b strings.Builder
 	b.WriteString("127.0.0.1\tlocalhost\n")
 	b.WriteString("::1\tlocalhost ip6-localhost ip6-loopback\n")
-	b.WriteString(netconf.GatewayIP.String() + "\t" + netconf.GatewayName + "\n")
+	b.WriteString(netconf.GatewayIP.String() + "\t" + netconf.GatewayName + " " + netconf.MirrorName + "\n")
 	b.WriteString(netconf.HostServicesIP.String() + "\t" + netconf.HostName + "\n")
 	names := name
 	if hostname != "" && hostname != name {
