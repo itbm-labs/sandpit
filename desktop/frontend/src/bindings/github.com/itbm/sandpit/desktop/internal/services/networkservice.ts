@@ -33,7 +33,10 @@ export function Check(req: api$0.PolicyCheckRequest): $CancellablePromise<api$0.
 }
 
 /**
- * Log returns network decision records.
+ * Log returns network decision records. The sandbox can be a sandbox ID or
+ * a name. The records name the sandbox by its name, so Log asks the daemon
+ * for the name of the sandbox first. When the daemon does not know the
+ * sandbox, Log uses the value as it is.
  */
 export function Log(p: api$0.GetPolicyLogParams): $CancellablePromise<api$0.NetworkRecord[] | null> {
     return $Call.ByID(2116815055, p);

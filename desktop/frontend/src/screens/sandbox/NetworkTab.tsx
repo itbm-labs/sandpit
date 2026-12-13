@@ -1,0 +1,246 @@
+// The Network tab: the last network decisions of the sandbox, then each
+// new decision as it comes. Allow and Deny on a row add a network rule for
+// the exact host and port of the row, or for its address and port when the
+// row has no host name. A row button never makes a wildcard rule.
+//
+// The hosts, paths and reasons come from the guest and the daemon, so they
+// show only through <Untrusted>.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ErrorNote } from "../../components/ErrorNote.tsx";
+import { Untrusted } from "../../components/Untrusted.tsx";
+import { attempt } from "../../lib/call.ts";
+import type { AppError } from "../../lib/errors.ts";
+import { EventTypes, useEvents } from "../../lib/events.ts";
+import { href } from "../../lib/router.ts";
+import { type api, NetworkService } from "../../lib/services.ts";
+import { cleanText, Limits } from "../../lib/text.ts";
+import { isOfSandbox, LogLimit, MaxRows, newestFirst, prependRecord, recordFromEvent, recordRule, type RuleScope, ruleTarget } from "./model.ts";
+
+export interface NetworkTabProps {
+  sandbox: api.Sandbox;
+}
+
+type Filter = "all" | "allow" | "deny";
+
+function recordKey(r: api.NetworkRecord): string {
+  return [r.time, r.host, r.ip ?? "", r.port, r.decision, r.rule_id, r.method ?? "", r.path ?? ""].join("\u0000");
+}
+
+function timeText(iso: string): string {
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) {
+    return "";
+  }
+  return new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+
+function details(r: api.NetworkRecord): string {
+  const parts: string[] = [];
+  if (r.method || r.path) {
+    parts.push([r.method ?? "", r.path ?? ""].filter(Boolean).join(" "));
+  }
+  if (r.status) {
+    parts.push(String(r.status));
+  }
+  if (r.reason) {
+    parts.push(r.reason);
+  }
+  return parts.join(" · ");
+}
+
+export function NetworkTab({ sandbox }: NetworkTabProps) {
+  const [rows, setRows] = useState<api.NetworkRecord[] | null>(null);
+  const [error, setError] = useState<AppError | null>(null);
+  const [filter, setFilter] = useState<Filter>("all");
+  const [scope, setScope] = useState<RuleScope>("sandbox");
+  const [busy, setBusy] = useState("");
+  const [made, setMade] = useState<{ decision: string; hosts: string[]; scope: RuleScope } | null>(null);
+  const [failure, setFailure] = useState<AppError | null>(null);
+  const live = useRef<api.NetworkRecord[]>([]);
+  const sandboxID = sandbox.id;
+
+  const load = useCallback(async () => {
+    live.current = [];
+    const r = await attempt(NetworkService.Log({ sandbox: sandboxID, limit: LogLimit }));
+    if (r.error) {
+      setError(r.error);
+      return;
+    }
+    // Keep the live rows that came while the log loaded.
+    const seen = new Set<string>();
+    const all = [...live.current, ...(r.value ?? [])].filter((x) => {
+      const k = recordKey(x);
+      if (seen.has(k)) {
+        return false;
+      }
+      seen.add(k);
+      return true;
+    });
+    setRows(newestFirst(all));
+    setError(null);
+  }, [sandboxID]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEvents(
+    { types: [EventTypes.networkDecision] },
+    (ev) => {
+      if (!isOfSandbox(ev, sandbox)) {
+        return;
+      }
+      const rec = recordFromEvent(ev);
+      if (!rec) {
+        return;
+      }
+      live.current = [rec, ...live.current].slice(0, MaxRows);
+      setRows((rs) => prependRecord(rs ?? [], rec));
+    },
+    () => void load(),
+  );
+
+  const shown = useMemo(() => (rows ?? []).filter((r) => filter === "all" || r.decision === filter), [rows, filter]);
+
+  const makeRule = async (r: api.NetworkRecord, decision: "allow" | "deny", key: string) => {
+    setBusy(key);
+    setFailure(null);
+    setMade(null);
+    const res = await attempt(NetworkService.RuleForRecord(recordRule(sandbox, r, decision, scope)));
+    setBusy("");
+    if (res.error) {
+      setFailure(res.error);
+      return;
+    }
+    setMade({ decision, hosts: res.value?.hosts ?? [], scope });
+  };
+
+  return (
+    <div className="network-tab" data-testid="network-tab">
+      <div className="tab-toolbar">
+        <label className="row">
+          <span className="label">Show</span>
+          <select className="input" value={filter} onChange={(e) => setFilter(e.target.value as Filter)} data-testid="network-filter">
+            <option value="all">All decisions</option>
+            <option value="allow">Allowed</option>
+            <option value="deny">Denied</option>
+          </select>
+        </label>
+        <label className="row">
+          <span className="label">New rules apply to</span>
+          <select className="input" value={scope} onChange={(e) => setScope(e.target.value === "global" ? "global" : "sandbox")} data-testid="rule-scope">
+            <option value="sandbox">This sandbox</option>
+            <option value="global">All sandboxes</option>
+          </select>
+        </label>
+        <button type="button" className="btn small" onClick={() => void load()}>
+          Refresh
+        </button>
+        <span className="muted">
+          The list shows the last {LogLimit} decisions, then new ones as they come. Manage all rules on the{" "}
+          <a href={href("/policy")}>Network policy</a> screen.
+        </span>
+      </div>
+      {error ? <ErrorNote error={error} title="Cannot load the network decisions" /> : null}
+      {failure ? <ErrorNote error={failure} title="Cannot add the rule" onDismiss={() => setFailure(null)} /> : null}
+      {made ? (
+        <div className="note info" role="status" data-testid="rule-made">
+          <p>
+            Sandpit added a rule that {made.decision === "allow" ? "allows" : "denies"}{" "}
+            <Untrusted value={made.hosts.join(", ")} max={Limits.path} className="mono" /> for{" "}
+            {made.scope === "sandbox" ? "this sandbox" : "all sandboxes"}.
+          </p>
+          <button type="button" className="btn small" onClick={() => setMade(null)} aria-label="Close the note">
+            Close
+          </button>
+        </div>
+      ) : null}
+      <div className="table-wrap">
+        <table className="table" data-testid="network-table">
+          <thead>
+            <tr>
+              <th scope="col">Time</th>
+              <th scope="col">Destination</th>
+              <th scope="col">Decision</th>
+              <th scope="col">Path</th>
+              <th scope="col">Rule</th>
+              <th scope="col">Details</th>
+              <th scope="col" className="num">
+                <span className="muted">Rule for this row</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map((r, i) => {
+              const key = `${recordKey(r)}\u0000${i}`;
+              const target = ruleTarget(r);
+              const label = cleanText(target, 120);
+              const canRule = target !== "" && busy === "";
+              return (
+                <tr key={key} data-testid="network-row" data-decision={r.decision}>
+                  <td className="nowrap">{timeText(r.time)}</td>
+                  <td>
+                    <span className="cell-clip mono">
+                      <Untrusted value={r.host || r.ip || ""} max={Limits.short} />
+                      {r.port ? `:${r.port}` : ""}
+                    </span>
+                  </td>
+                  <td className="nowrap">
+                    <span className={`badge ${r.decision === "allow" ? "ok" : "bad"}`}>{r.decision === "allow" ? "Allowed" : "Denied"}</span>
+                  </td>
+                  <td className="nowrap">
+                    <span className="cell-clip narrow">
+                      <Untrusted value={r.path_type} max={20} />
+                    </span>
+                  </td>
+                  <td>
+                    <span className="cell-clip narrow mono">
+                      <Untrusted value={r.rule_id} max={Limits.short} />
+                    </span>
+                  </td>
+                  <td>
+                    <span className="cell-clip">
+                      <Untrusted value={details(r)} max={Limits.message} />
+                    </span>
+                  </td>
+                  <td>
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={!canRule}
+                        onClick={() => void makeRule(r, "allow", key)}
+                        aria-label={`Allow ${label}`}
+                        title={target ? `Add a rule that allows ${label}` : "The row has no host and no address"}
+                      >
+                        Allow
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small danger"
+                        disabled={!canRule}
+                        onClick={() => void makeRule(r, "deny", key)}
+                        aria-label={`Deny ${label}`}
+                        title={target ? `Add a rule that denies ${label}` : "The row has no host and no address"}
+                      >
+                        Deny
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+            {shown.length === 0 ? (
+              <tr>
+                <td colSpan={7} className="empty" data-testid="network-empty">
+                  {rows === null ? "Loading…" : "The sandbox has no network decisions in the log."}
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}

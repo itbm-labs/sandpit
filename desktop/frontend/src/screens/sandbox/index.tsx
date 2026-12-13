@@ -1,0 +1,288 @@
+// The Sandbox detail screen: the header with the name and the state of one
+// sandbox, and the tabs Terminal, Network, Changes and Settings. The
+// Changes tab shows only for a sandbox in review mode. The screen loads the
+// sandbox every 5 seconds while it shows, and at once after an event about
+// the sandbox.
+//
+// The route gives the sandbox ID or its name. The links of the tabs always
+// use the ID that the daemon gives back.
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
+import { ErrorNote } from "../../components/ErrorNote.tsx";
+import { Page } from "../../components/Page.tsx";
+import { StateBadge } from "../../components/StateBadge.tsx";
+import { Untrusted } from "../../components/Untrusted.tsx";
+import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
+import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
+import { EventTypes, useEvents } from "../../lib/events.ts";
+import { usePoll } from "../../lib/poll.ts";
+import { href, navigate, pathFor } from "../../lib/router.ts";
+import { type api, SandboxService } from "../../lib/services.ts";
+import { cleanText } from "../../lib/text.ts";
+import type { SandboxTab, ScreenProps } from "../../routes.tsx";
+import { DiffTab } from "./DiffTab.tsx";
+import { canStart, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
+import { NetworkTab } from "./NetworkTab.tsx";
+import { SettingsTab } from "./SettingsTab.tsx";
+import { TerminalTab } from "./TerminalTab.tsx";
+import "./sandbox.css";
+
+interface Failure {
+  title: string;
+  error: AppError;
+}
+
+const modeNames: Record<string, string> = {
+  direct: "direct workspace",
+  mountless: "no workspace",
+  clone: "clone",
+  review: "review mode",
+};
+
+function Subtitle({ sandbox: sb, busy }: { sandbox: api.Sandbox; busy: string }) {
+  const mode = typeof sb.mode === "string" && Object.hasOwn(modeNames, sb.mode) ? modeNames[sb.mode] : "";
+  return (
+    <span className="sandbox-sub" data-testid="sandbox-subtitle">
+      <StateBadge state={sb.state} detail={sb.error} /> <Untrusted value={sb.agent} max={64} />
+      {mode ? ` · ${mode}` : ""} · <Untrusted value={sb.backend} max={64} />
+      {busy ? <span className="muted"> · {busy}…</span> : null}
+    </span>
+  );
+}
+
+function SandboxDetail({ params }: ScreenProps) {
+  const key = params.id ?? "";
+  const tabParam = params.tab;
+  const daemon = useDaemon();
+  const [sb, setSb] = useState<api.Sandbox | null>(null);
+  const [loadError, setLoadError] = useState<AppError | null>(null);
+  const [gone, setGone] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const [diffSupported, setDiffSupported] = useState(true);
+  const [terminalSeen, setTerminalSeen] = useState(false);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      if (key === "") {
+        setGone(true);
+        return;
+      }
+      try {
+        const p = SandboxService.Get(key);
+        const got = await (signal ? p.cancelOn(signal) : p);
+        if (signal?.aborted) {
+          return;
+        }
+        if (!got) {
+          setGone(true);
+          setSb(null);
+          return;
+        }
+        setSb(got);
+        setGone(false);
+        setLoadError(null);
+      } catch (err) {
+        if (signal?.aborted) {
+          return;
+        }
+        const e = toAppError(err);
+        if (e.code === Codes.notFound) {
+          setGone(true);
+          setSb(null);
+          return;
+        }
+        setLoadError(e);
+        if (e.code === Codes.unavailable) {
+          void checkDaemon();
+        }
+      }
+    },
+    [key],
+  );
+
+  const refresh = usePoll(load, PollInterval, !gone && (!daemon.known || daemon.connected));
+  useEvents(
+    { types: [EventTypes.sandboxState, EventTypes.operation, EventTypes.review] },
+    (ev) => {
+      const target = typeof ev.data.target === "string" ? ev.data.target : "";
+      const mine = sb ? isOfSandbox(ev, sb) || target === sb.id || target === sb.name : ev.sandbox === key || target === key;
+      if (mine) {
+        refresh();
+      }
+    },
+    refresh,
+  );
+
+  const tab: SandboxTab | null = tabParam === undefined ? "terminal" : isTab(tabParam) ? tabParam : null;
+  useEffect(() => {
+    if (tab === "terminal") {
+      setTerminalSeen(true);
+    }
+  }, [tab]);
+
+  // runOp runs an action that returns an operation and waits for its end.
+  // It returns true when the operation succeeded.
+  const runOp = async (label: string, title: string, call: () => PromiseLike<api.Operation | null>): Promise<boolean> => {
+    setFailure(null);
+    setBusy(label);
+    try {
+      const op = await call();
+      refresh();
+      if (op?.id) {
+        await SandboxService.Wait(op.id);
+      }
+      return true;
+    } catch (err) {
+      if (live.current) {
+        setFailure({ title, error: toAppError(err) });
+      }
+      return false;
+    } finally {
+      if (live.current) {
+        setBusy("");
+        refresh();
+      }
+    }
+  };
+
+  const start = () => {
+    if (sb) {
+      void runOp("Starting", "Cannot start the sandbox", () => SandboxService.Start(sb.id));
+    }
+  };
+  const stop = () => {
+    if (sb) {
+      void runOp("Stopping", "Cannot stop the sandbox", () => SandboxService.Stop(sb.id));
+    }
+  };
+  const confirmRemove = async () => {
+    const target = sb;
+    setRemoving(false);
+    if (!target) {
+      return;
+    }
+    const force = isRunning(target) || target.state === ("starting" as api.SandboxState);
+    const ok = await runOp("Removing", "Cannot remove the sandbox", () => SandboxService.Remove(target.id, force));
+    if (ok && live.current) {
+      navigate("/sandboxes");
+    }
+  };
+
+  // Until the first answer of the daemon, the screen takes it as up.
+  const connected = !daemon.known || daemon.connected;
+  const actionBusy = busy !== "" || !connected;
+  const title = sb ? cleanText(sb.name, 64) || "Sandbox" : "Sandbox";
+  const tabs = visibleTabs(sb, diffSupported);
+
+  return (
+    <Page
+      title={title}
+      testId="screen-sandbox"
+      subtitle={sb ? <Subtitle sandbox={sb} busy={busy} /> : gone ? "" : "Loading the sandbox…"}
+      actions={
+        <>
+          <a className="btn" href={href("/sandboxes")}>
+            All sandboxes
+          </a>
+          {sb && isRunning(sb) ? (
+            <button type="button" className="btn" onClick={stop} disabled={actionBusy} data-testid="header-stop">
+              Stop
+            </button>
+          ) : null}
+          {sb && canStart(sb) ? (
+            <button type="button" className="btn primary" onClick={start} disabled={actionBusy} data-testid="header-start">
+              Start
+            </button>
+          ) : null}
+        </>
+      }
+    >
+      {gone ? (
+        <div className="note info" role="status" data-testid="sandbox-gone">
+          <div>
+            <p>The sandbox is not there any more.</p>
+            <p className="hint">
+              It was removed, or the name or the ID is not known. Go back to <a href={href("/sandboxes")}>Sandboxes</a>.
+            </p>
+          </div>
+        </div>
+      ) : null}
+      {loadError && connected ? <ErrorNote error={loadError} title="Cannot load the sandbox" /> : null}
+      {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
+      {sb ? (
+        <>
+          <nav className="tabs" aria-label="Views of the sandbox" data-testid="sandbox-tabs">
+            {tabs.map((t) => (
+              <a
+                key={t}
+                className="tab"
+                href={href(pathFor("/sandboxes/:id/:tab", { id: sb.id, tab: t }))}
+                aria-current={t === tab ? "page" : undefined}
+                data-testid={`tab-${t}`}
+              >
+                {tabLabels[t]}
+                {t === "diff" && sb.review?.pending ? <span className="nav-badge">{sb.review.pending}</span> : null}
+              </a>
+            ))}
+          </nav>
+          {tab === null ? (
+            <div className="note info" data-testid="unknown-tab">
+              <p>
+                This view is not known. Open the <a href={href(pathFor("/sandboxes/:id/:tab", { id: sb.id, tab: "terminal" }))}>Terminal</a>.
+              </p>
+            </div>
+          ) : null}
+          {terminalSeen ? (
+            <div hidden={tab !== "terminal"} className="tab-panel">
+              <TerminalTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} />
+            </div>
+          ) : null}
+          {tab === "network" ? <NetworkTab key={sb.id} sandbox={sb} /> : null}
+          {tab === "diff" && isReview(sb) && diffSupported ? <DiffTab key={sb.id} sandbox={sb} onUnsupported={() => setDiffSupported(false)} /> : null}
+          {tab === "diff" && !isReview(sb) ? (
+            <div className="note info" data-testid="diff-not-review">
+              <p>The Changes view is only for a sandbox in review mode. This sandbox writes to the workspace directly.</p>
+            </div>
+          ) : null}
+          {tab === "diff" && isReview(sb) && !diffSupported ? (
+            <div className="note info" data-testid="diff-unsupported">
+              <p>This version of the daemon cannot show the changes.</p>
+            </div>
+          ) : null}
+          {tab === "settings" ? (
+            <SettingsTab key={sb.id} sandbox={sb} busy={actionBusy ? busy || "Waiting" : ""} onStart={start} onStop={stop} onRemove={() => setRemoving(true)} />
+          ) : null}
+        </>
+      ) : null}
+      {removing && sb ? (
+        <ConfirmDialog title="Remove the sandbox?" confirmLabel="Remove" danger onConfirm={() => void confirmRemove()} onCancel={() => setRemoving(false)}>
+          <p>
+            Sandpit removes the sandbox{" "}
+            <strong>
+              <Untrusted value={sb.name} max={64} />
+            </strong>{" "}
+            and its disk.
+            {isRunning(sb) ? " The sandbox runs now. Sandpit stops it first." : ""}
+          </p>
+          {isReview(sb) ? <p className="muted">The changes that you did not apply go away with the sandbox.</p> : null}
+          {sb.mode === ("direct" as api.WorkspaceMode) ? <p className="muted">The files in the workspace folder on the host stay.</p> : null}
+        </ConfirmDialog>
+      ) : null}
+    </Page>
+  );
+}
+
+export default function SandboxScreen(props: ScreenProps) {
+  // A new sandbox in the route starts with a new state.
+  return <SandboxDetail key={props.params.id ?? ""} {...props} />;
+}

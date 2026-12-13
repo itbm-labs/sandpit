@@ -91,8 +91,26 @@ func (s *NetworkService) Check(ctx context.Context, req api.PolicyCheckRequest) 
 	return s.d.Client.CheckPolicy(ctx, req)
 }
 
-// Log returns network decision records.
+// maxLogLimit is the largest number of records that Log asks for. The
+// daemon has the same limit.
+const maxLogLimit = 10000
+
+// Log returns network decision records. The sandbox can be a sandbox ID or
+// a name. The records name the sandbox by its name, so Log asks the daemon
+// for the name of the sandbox first. When the daemon does not know the
+// sandbox, Log uses the value as it is.
 func (s *NetworkService) Log(ctx context.Context, p api.GetPolicyLogParams) ([]api.NetworkRecord, error) {
+	if p.Limit != nil && (*p.Limit < 0 || *p.Limit > maxLogLimit) {
+		return nil, invalidf("the limit must be from 0 to %d", maxLogLimit)
+	}
+	if p.Sandbox != nil && *p.Sandbox != "" {
+		if err := checkID("sandbox", *p.Sandbox); err != nil {
+			return nil, err
+		}
+		if sb, err := s.d.Client.GetSandbox(ctx, *p.Sandbox); err == nil && sb != nil && sb.Name != "" {
+			p.Sandbox = ptr(sb.Name)
+		}
+	}
 	return s.d.Client.PolicyLog(ctx, &p)
 }
 

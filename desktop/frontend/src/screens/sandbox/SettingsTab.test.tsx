@@ -1,0 +1,181 @@
+// The Settings tab and the "Save as template" dialog against the mock
+// services.
+
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import type { api } from "../../lib/services.ts";
+import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
+import { probes } from "../../mock/probes.ts";
+import { MaxExcludes, parseExcludes } from "./SaveTemplateDialog.tsx";
+import { SettingsTab } from "./SettingsTab.tsx";
+
+function sandbox(id: string): api.Sandbox {
+  const sb = mockState().sandboxes.find((s) => s.id === id);
+  if (!sb) {
+    throw new Error(`no sandbox ${id}`);
+  }
+  return JSON.parse(JSON.stringify(sb)) as api.Sandbox;
+}
+
+function renderTab(id = "sb-7f3a9c", handlers: Partial<{ onStart: () => void; onStop: () => void; onRemove: () => void }> = {}) {
+  return render(
+    <SettingsTab
+      sandbox={sandbox(id)}
+      busy=""
+      onStart={handlers.onStart ?? (() => undefined)}
+      onStop={handlers.onStop ?? (() => undefined)}
+      onRemove={handlers.onRemove ?? (() => undefined)}
+    />,
+  );
+}
+
+describe("Settings tab", () => {
+  it("shows the details of the sandbox", () => {
+    renderTab();
+    const details = screen.getByTestId("sandbox-details");
+    expect(details.textContent).toContain("claude-sandpit");
+    expect(details.textContent).toContain("sb-7f3a9c");
+    expect(details.textContent).toContain("/home/dev/src/sandpit");
+    expect(details.textContent).toContain("4 CPUs, 8.00 GiB memory, 64.0 GiB disk");
+  });
+
+  it("lists, publishes and removes ports", async () => {
+    renderTab();
+    await waitFor(() => expect(screen.getAllByTestId("port-row").length).toBe(1));
+    expect(screen.getByTestId("port-row").textContent).toContain("127.0.0.1:3000");
+    fireEvent.change(screen.getByLabelText("Guest port"), { target: { value: "8080" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await waitFor(() => expect(screen.getAllByTestId("port-row").length).toBe(2));
+    expect(mockCalls("SandboxService.PublishPort").map((c) => c.args)).toEqual([
+      ["sb-7f3a9c", { guest_port: 8080, host_port: 8080, protocol: "tcp", host_ip: "127.0.0.1" }],
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove port 3000" }));
+    await waitFor(() => expect(screen.getAllByTestId("port-row").length).toBe(1));
+    expect(mockCalls("SandboxService.UnpublishPort").map((c) => c.args)).toEqual([["sb-7f3a9c", "127.0.0.1", 3000]]);
+  });
+
+  it("warns before it publishes a port on an address that is not a loopback address", async () => {
+    renderTab();
+    expect(screen.queryByTestId("port-open-warning")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Host address"), { target: { value: "0.0.0.0" } });
+    expect(screen.getByTestId("port-open-warning")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Host address"), { target: { value: "not an address" } });
+    fireEvent.change(screen.getByLabelText("Guest port"), { target: { value: "80" } });
+    expect((screen.getByRole("button", { name: "Publish" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Guest port"), { target: { value: "99999" } });
+    fireEvent.change(screen.getByLabelText("Host address"), { target: { value: "127.0.0.1" } });
+    expect(screen.getByText("The guest port must be from 1 to 65535.")).toBeTruthy();
+  });
+
+  it("lists the rules of the sandbox and removes one", async () => {
+    renderTab();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-rule").length).toBe(1));
+    const row = screen.getByTestId("sandbox-rule");
+    expect(row.textContent).toContain("pypi.org");
+    expect(row.textContent).toContain("Approval");
+    fireEvent.click(within(row).getByRole("button", { name: "Remove the rule rule-5" }));
+    await waitFor(() => expect(screen.queryAllByTestId("sandbox-rule").length).toBe(0));
+    expect(mockCalls("NetworkService.RemoveRule").map((c) => c.args)).toEqual([["rule-5"]]);
+  });
+
+  it("does not offer to remove a rule of the template", async () => {
+    mockState().rules.push({
+      id: "t-1",
+      kind: "network" as api.RuleKind,
+      decision: "allow" as api.RuleDecision,
+      hosts: ["registry.example.com"],
+      sandbox: "claude-sandpit",
+      source: "template" as api.PolicyRuleSource,
+    });
+    renderTab();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-rule").length).toBe(2));
+    const button = screen.getByRole("button", { name: "Remove the rule t-1" }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    expect(button.title).toContain("template");
+  });
+
+  it("lists the secrets of the sandbox scope, with no values", async () => {
+    mockState().secrets.push({ scope: "claude-sandpit", name: "deploy-token", kind: "custom" as api.SecretKind, env: ["DEPLOY_TOKEN"], hosts: ["deploy.example.com"] });
+    renderTab();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-secret").length).toBe(1));
+    expect(screen.getByTestId("sandbox-secret").textContent).toContain("deploy-token");
+    expect(screen.getByTestId("sandbox-secret").textContent).toContain("DEPLOY_TOKEN");
+    expect(screen.getByTestId("sandbox-services").textContent).toContain("anthropic, github");
+  });
+
+  it("runs Stop and Remove through the screen", () => {
+    const onStop = vi.fn();
+    const onRemove = vi.fn();
+    renderTab("sb-7f3a9c", { onStop, onRemove });
+    fireEvent.click(screen.getByTestId("settings-stop"));
+    fireEvent.click(screen.getByTestId("settings-remove"));
+    expect(onStop).toHaveBeenCalledTimes(1);
+    expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers Start for a stopped sandbox", () => {
+    const onStart = vi.fn();
+    renderTab("sb-c4e512", { onStart });
+    fireEvent.click(screen.getByTestId("settings-start"));
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves the sandbox as a template and waits for the end", async () => {
+    renderTab("sb-c4e512");
+    fireEvent.click(screen.getByTestId("save-template-button"));
+    const dialog = screen.getByTestId("save-template");
+    const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText("Template reference"), { target: { value: "docs-base:1" } });
+    fireEvent.click(within(dialog).getByLabelText("Also save the workspace"));
+    fireEvent.change(within(dialog).getByLabelText("Paths to leave out (optional)"), { target: { value: "/home/agent/.cache\n\n/tmp/x\n" } });
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.getByTestId("save-done").textContent).toContain("docs-base:1"));
+    expect(mockCalls("TemplateService.Save").map((c) => c.args)).toEqual([
+      [{ sandbox: "sb-c4e512", ref: "docs-base:1", include_workspace: true, exclude: ["/home/agent/.cache", "/tmp/x"] }],
+    ]);
+    expect(mockCalls("SandboxService.Wait").length).toBe(1);
+    expect(mockState().templates.some((t) => t.ref === "docs-base:1")).toBe(true);
+  });
+
+  it("offers to stop a running sandbox for the save, and not to save its direct workspace", () => {
+    renderTab("sb-7f3a9c");
+    fireEvent.click(screen.getByTestId("save-template-button"));
+    const dialog = screen.getByTestId("save-template");
+    const stop = within(dialog).getByLabelText("Stop the sandbox for the save, then start it again") as HTMLInputElement;
+    // The daemon refuses to save a running sandbox that it cannot stop.
+    expect(stop.checked).toBe(true);
+    expect(within(dialog).queryByTestId("save-needs-stop")).toBeNull();
+    fireEvent.click(stop);
+    expect(within(dialog).getByTestId("save-needs-stop")).toBeTruthy();
+    expect(within(dialog).queryByLabelText("Also save the workspace")).toBeNull();
+  });
+
+  it("shows the texts of the xss scenario as text", async () => {
+    resetMock("xss", { opDelay: 0 });
+    const { container } = renderTab("sb-7f3a9c");
+    await waitFor(() => expect(screen.getAllByTestId("port-row").length).toBe(1));
+    expect(screen.getByTestId("sandbox-details").textContent).toContain(probes.img);
+    expect(container.querySelector("img, iframe, script, svg")).toBeNull();
+  });
+});
+
+describe("parseExcludes", () => {
+  it("takes absolute paths, one on each line", () => {
+    expect(parseExcludes(" /a \n\n/b/c\n")).toEqual({ paths: ["/a", "/b/c"], error: "" });
+    expect(parseExcludes("")).toEqual({ paths: [], error: "" });
+  });
+
+  it("takes paths in the home folder of the agent", () => {
+    expect(parseExcludes("~/.cache\n/var/tmp")).toEqual({ paths: ["~/.cache", "/var/tmp"], error: "" });
+  });
+
+  it("refuses relative paths, unsafe characters and too many paths", () => {
+    expect(parseExcludes("relative/path").error).not.toBe("");
+    for (const bad of ["/", "~/", "~", "~user/x", "/a/../b", "/a//b", "/a/", "~/./x", "~/.."]) {
+      expect(parseExcludes(bad).error, bad).not.toBe("");
+    }
+    expect(parseExcludes("/a\u202Eb").error).not.toBe("");
+    expect(parseExcludes(Array.from({ length: MaxExcludes + 1 }, (_, i) => `/p${i}`).join("\n")).error).not.toBe("");
+  });
+});

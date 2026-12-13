@@ -1,0 +1,256 @@
+/* Styles of the Sandbox detail screen and its tabs. */
+
+.sandbox-sub {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Tabs */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-weight: 550;
+}
+
+.tab:hover {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.tab[aria-current="page"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.tab-panel[hidden] {
+  display: none;
+}
+
+.tab-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.tab-toolbar .label,
+.settings-section .label {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+/* Terminal */
+
+.terminal-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.terminal-box {
+  height: clamp(320px, calc(100vh - 290px), 2000px);
+  min-height: 320px;
+  background: #11151c;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 6px;
+  overflow: hidden;
+}
+
+.terminal-status,
+.terminal-title {
+  font-size: 13px;
+}
+
+.terminal-title {
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Network and Changes */
+
+/* The Settings screen of the app has its own .settings-tab class (the
+   links of its parts), so the Settings tab of a sandbox uses
+   .sandbox-settings. */
+.network-tab,
+.diff-tab,
+.sandbox-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cell-clip.wide {
+  max-width: clamp(160px, 32vw, 520px);
+}
+
+.sub {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.add-count {
+  color: var(--ok);
+}
+
+.del-count {
+  color: var(--danger);
+}
+
+.plain-list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.patch-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.patch-view h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+pre.patch {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 60vh;
+  overflow: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.45;
+  tab-size: 4;
+  white-space: pre;
+}
+
+.pl {
+  display: block;
+  min-height: 1.45em;
+}
+
+.pl.add {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.pl.del {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.pl.hunk {
+  color: var(--accent);
+}
+
+.pl.meta {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+/* Settings */
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-section h2 {
+  margin: 6px 0 0;
+  font-size: 16px;
+}
+
+.settings-section > p {
+  margin: 0;
+}
+
+.details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 18px;
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.details dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.details dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.input.narrow {
+  width: 8ch;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.field-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: 13px;
+}
+
+textarea.input {
+  font: inherit;
+  resize: vertical;
+  min-height: 4em;
+}
+
+textarea.input.mono {
+  font-family: var(--mono);
+}
