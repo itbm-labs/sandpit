@@ -434,7 +434,7 @@ func TestRunCloneMode(t *testing.T) {
 			t.Errorf("%v: exit %d, stderr %q", args, code, h.errs())
 		}
 	}
-	if !strings.Contains(h.errs(), "use direct, mountless or clone") {
+	if !strings.Contains(h.errs(), "use direct, mountless, clone or review") {
 		t.Errorf("bad mode: stderr %q", h.errs())
 	}
 }

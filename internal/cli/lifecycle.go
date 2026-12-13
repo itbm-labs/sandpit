@@ -44,7 +44,7 @@ var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
-	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless or clone (review comes later)")
+	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless, clone or review")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
@@ -165,13 +165,11 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	req := api.SandboxCreate{Agent: agent}
 	switch f.mode {
 	case "":
-	case "direct", "mountless", "clone":
+	case "direct", "mountless", "clone", "review":
 		m := api.WorkspaceMode(f.mode)
 		req.Mode = &m
-	case "review":
-		return req, phase("Review mode", 3)
 	default:
-		return req, usagef(cmd, "unknown --mode %q: use direct, mountless or clone", f.mode)
+		return req, usagef(cmd, "unknown --mode %q: use direct, mountless, clone or review", f.mode)
 	}
 	if f.mode == "clone" {
 		// The clone is on the sandbox disk: the host repository stays
@@ -211,6 +209,11 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		req.Workspace = &p
 		var mounts []api.Mount
 		for _, extra := range paths[min(1, len(paths)):] {
+			if f.mode == "review" {
+				// The daemon refuses an extra mount that is not read-only
+				// in review mode.
+				return req, usagef(cmd, "a sandbox in review mode can have only read-only extra mounts: use --mount %s:ro in place of the PATH %s", extra, extra)
+			}
 			ep, err := a.absPath(extra)
 			if err != nil {
 				return req, err
@@ -223,6 +226,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		mm, err := a.parseMount(cmd, m)
 		if err != nil {
 			return req, err
+		}
+		if f.mode == "review" && (mm.ReadOnly == nil || !*mm.ReadOnly) {
+			return req, usagef(cmd, "bad --mount %q: a sandbox in review mode can have only read-only extra mounts; add :ro", m)
 		}
 		if req.Mounts == nil {
 			req.Mounts = &[]api.Mount{}
@@ -500,7 +506,13 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if isTerm {
 		a.infof("Attached to %s. Press Ctrl-P Ctrl-Q to detach.", clean(sb.Name))
 	}
-	return a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
+	err = a.attachExec(ctx, c, x, attachOpts{name: sb.Name, agent: true, tty: true, stdin: true, detachKeys: true, closeStdin: !isTerm})
+	var ex *exitError
+	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
+		// The attach ended: the agent exited, or the user detached.
+		a.reviewHint(ctx, c, sb.Name)
+	}
+	return err
 }
 
 func (a *app) printSandbox(sb *api.Sandbox, verb string) error {
@@ -528,6 +540,11 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+In review mode (--mode review), the writes of the sandbox go to an overlay,
+and the host folder does not change. See the changes with sandpit diff NAME.
+Copy them to the host with sandpit apply NAME. Extra mounts must be
+read-only.
+
 The backend of a new sandbox comes from --backend, else from the backend
 setting. microvm is the microVM backend of the host: libkrun on Linux and
 vz on macOS. auto selects the microVM backend when it works on the host.
@@ -540,6 +557,7 @@ terminal closes. Run returns the exit code of the agent.`,
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
   sandpit run claude --mode clone
+  sandpit run claude --mode review
   sandpit run claude --worktree feature-x -- --model opus
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub`,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -604,7 +622,15 @@ func (a *app) createCmd() *cobra.Command {
 		Use:   "create AGENT [PATH...] [-- AGENT_ARGS...]",
 		Short: "Create a sandbox and do not attach",
 		Long: `Create makes a sandbox for a folder (default: the current folder) and an
-agent, and starts it. If the sandbox exists, create returns it.`,
+agent, and starts it. If the sandbox exists, create returns it.
+
+The mode of the workspace is fixed when create makes the sandbox. In review
+mode (--mode review), the writes of the sandbox go to an overlay, and the
+host folder does not change. See the changes with sandpit diff NAME. Copy
+them to the host with sandpit apply NAME. Extra mounts must be read-only.`,
+		Example: `  sandpit create claude
+  sandpit create codex ~/src/api --mode clone
+  sandpit create claude --mode review --shadow node_modules`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			if len(pre) == 0 || looksLikePath(pre[0]) {
@@ -785,10 +811,16 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	}
 	for _, m := range sb.Mounts {
 		mode := "rw"
-		if m.ReadOnly != nil && *m.ReadOnly {
+		switch {
+		case m.Review != nil && *m.Review:
+			mode = "review"
+		case m.ReadOnly != nil && *m.ReadOnly:
 			mode = "ro"
 		}
 		t.row("Mount:", fmt.Sprintf("%s -> %s (%s)", m.Source, m.Destination, mode))
+	}
+	if r := sb.Review; r != nil {
+		t.row("Review:", reviewText(sb.Name, r))
 	}
 	for _, s := range strs(sb.Shadows) {
 		t.row("Shadow:", s)
@@ -938,7 +970,11 @@ secrets. A running sandbox needs --force.
 For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
 the host repository, but only when its URL is still sandpit::NAME. Commits
 that you did not fetch are lost with the disk. Fetch them first:
-git fetch sandpit-NAME`,
+git fetch sandpit-NAME
+
+For a sandbox in review mode, rm asks first when the sandbox has changes
+that you did not apply. The changes are lost with the disk. The count comes
+from the last check of the changes: a diff, an apply or a stop.`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -948,6 +984,11 @@ git fetch sandpit-NAME`,
 			}
 			ops := []api.Operation{}
 			err = a.each(args, func(name string) error {
+				if !force {
+					if err := a.confirmPending(cmd.Context(), c, name); err != nil {
+						return err
+					}
+				}
 				op, err := a.removeSandbox(cmd.Context(), c, name, force)
 				if err != nil {
 					return err
@@ -966,8 +1007,50 @@ git fetch sandpit-NAME`,
 			return err
 		},
 	}
-	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first")
+	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about changes that are not applied")
 	return cmd
+}
+
+// confirmPending asks before the remove of a sandbox in review mode that
+// has changes that are not applied. It asks only when a remove with no
+// --force can work, so not for a running sandbox: the daemon refuses its
+// remove.
+func (a *app) confirmPending(ctx context.Context, c *client.Client, name string) error {
+	sb, err := c.GetSandbox(ctx, name)
+	if err != nil {
+		return err
+	}
+	if sb.Review == nil || sb.Review.Pending <= 0 || sb.State == api.SandboxStateRunning {
+		return nil
+	}
+	q := fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", clean(sb.Name), plural(sb.Review.Pending, "change"))
+	return a.confirm(q, "sandpit rm -f "+name)
+}
+
+// reviewText returns the Review row of inspect: the number of changes that
+// are not applied at the last check, and the times of the last check and
+// the last apply.
+func reviewText(name string, r *api.ReviewInfo) string {
+	if r.CheckedAt == nil {
+		return "no check of the changes yet (see them with: sandpit diff " + name + ")"
+	}
+	s := plural(r.Pending, "change") + " not applied (checked " + clock(*r.CheckedAt)
+	if r.AppliedAt != nil {
+		s += ", last apply " + clock(*r.AppliedAt)
+	}
+	return s + ")"
+}
+
+// clock formats a time for a status row: the time of day for a time of
+// today, else the date and the time.
+func clock(t time.Time) string {
+	l := t.Local()
+	y, m, d := l.Date()
+	ny, nm, nd := time.Now().Local().Date()
+	if y == ny && m == nm && d == nd {
+		return l.Format("15:04")
+	}
+	return l.Format("2006-01-02 15:04")
 }
 
 func (a *app) removeSandbox(ctx context.Context, c *client.Client, name string, force bool) (*api.Operation, error) {
@@ -997,7 +1080,10 @@ func (a *app) pruneCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "prune",
 		Short: "Remove all stopped sandboxes",
-		Args:  noArgs,
+		Long: `Prune removes all stopped sandboxes and their disks. It asks first. The
+question gives the number of changes of review mode that are not applied:
+these changes are lost with the disks.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -1008,9 +1094,13 @@ func (a *app) pruneCmd() *cobra.Command {
 				return err
 			}
 			var names []string
+			pending := map[string]int{}
 			for _, sb := range list {
 				if sb.State == api.SandboxStateStopped {
 					names = append(names, sb.Name)
+					if sb.Review != nil && sb.Review.Pending > 0 {
+						pending[sb.Name] = sb.Review.Pending
+					}
 				}
 			}
 			sort.Strings(names)
@@ -1027,6 +1117,17 @@ func (a *app) pruneCmd() *cobra.Command {
 					noun = "sandbox"
 				}
 				q := fmt.Sprintf("Remove %d stopped %s and their disks (%s)?", len(names), noun, clean(strings.Join(names, ", ")))
+				if len(pending) > 0 {
+					total, counts := 0, []string{}
+					for _, n := range names {
+						if p := pending[n]; p > 0 {
+							total += p
+							counts = append(counts, fmt.Sprintf("%s: %d", n, p))
+						}
+					}
+					q = fmt.Sprintf("Remove %d stopped %s and their disks (%s), and lose %s of review mode that you did not apply (%s)?",
+						len(names), noun, clean(strings.Join(names, ", ")), plural(total, "change"), clean(strings.Join(counts, ", ")))
+				}
 				if err := a.confirm(q, "sandpit prune -f"); err != nil {
 					return err
 				}

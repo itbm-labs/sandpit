@@ -65,6 +65,11 @@ sandpit create AGENT [PATH...] [-- AGENT_ARGS...] [flags]
 Create makes a sandbox for a folder (default: the current folder) and an
 agent, and starts it. If the sandbox exists, create returns it.
 
+The mode of the workspace is fixed when create makes the sandbox. In review
+mode (--mode review), the writes of the sandbox go to an overlay, and the
+host folder does not change. See the changes with sandpit diff NAME. Copy
+them to the host with sandpit apply NAME. Extra mounts must be read-only.
+
 Options:
 
 | Option | Description |
@@ -74,7 +79,7 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--memory STRING` | Memory limit, for example 4GiB. |
-| `--mode STRING` | Workspace mode: direct, mountless or clone (review comes later). |
+| `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-start` | Create the sandbox but do not start it. |
@@ -84,6 +89,14 @@ Options:
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
 | `--template STRING` | Template image (default from the agent). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
+
+Examples:
+
+```console
+$ sandpit create claude
+$ sandpit create codex ~/src/api --mode clone
+$ sandpit create claude --mode review --shadow node_modules
+```
 
 ### sandpit inspect
 
@@ -119,6 +132,10 @@ Remove all stopped sandboxes.
 sandpit prune [flags]
 ```
 
+Prune removes all stopped sandboxes and their disks. It asks first. The
+question gives the number of changes of review mode that are not applied:
+these changes are lost with the disks.
+
 Options:
 
 | Option | Description |
@@ -143,11 +160,15 @@ the host repository, but only when its URL is still sandpit::NAME. Commits
 that you did not fetch are lost with the disk. Fetch them first:
 git fetch sandpit-NAME
 
+For a sandbox in review mode, rm asks first when the sandbox has changes
+that you did not apply. The changes are lost with the disk. The count comes
+from the last check of the changes: a diff, an apply or a stop.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-f, --force` | Stop a running sandbox first. |
+| `-f, --force` | Stop a running sandbox first, and do not ask about changes that are not applied. |
 
 ### sandpit run
 
@@ -164,6 +185,11 @@ A sandbox is keyed by its workspace path and its agent. If a sandbox exists
 for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
+
+In review mode (--mode review), the writes of the sandbox go to an overlay,
+and the host folder does not change. See the changes with sandpit diff NAME.
+Copy them to the host with sandpit apply NAME. Extra mounts must be
+read-only.
 
 The backend of a new sandbox comes from --backend, else from the backend
 setting. microvm is the microVM backend of the host: libkrun on Linux and
@@ -184,7 +210,7 @@ Options:
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--memory STRING` | Memory limit, for example 4GiB. |
-| `--mode STRING` | Workspace mode: direct, mountless or clone (review comes later). |
+| `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
@@ -201,6 +227,7 @@ $ sandpit run claude
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
+$ sandpit run claude --mode review
 $ sandpit run claude --worktree feature-x -- --model opus
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 ```
@@ -234,10 +261,57 @@ Options:
 
 ### sandpit apply
 
-Copy the changes of a review-mode sandbox to the host (phase 3).
+Copy the changes of a sandbox in review mode to the host.
 
 ```text
-sandpit apply NAME [PATH...]
+sandpit apply NAME [PATH...] [flags]
+```
+
+Apply copies the changes of a sandbox in review mode to the host workspace.
+A PATH selects a change, or all the changes in a folder. A PATH is relative
+to the workspace, or an absolute path in the workspace. With no PATH, apply
+copies all changes. It then shows the number of changes and asks first.
+
+Apply writes nothing when a change is in conflict with the host, for
+example when the host file changed after the sandbox read it. Examine the
+change with sandpit diff. Then use --overwrite to write over the host
+version.
+
+Apply never copies these changes, and shows them as refused: a symbolic link
+that points out of the workspace, a device or a FIFO, a name that is not
+valid UTF-8, and a path in a .git folder. To get Git commits out of a
+sandbox, use clone mode.
+
+With --discard, apply removes the selected changes from the diff, and does
+not copy them. The next start of the sandbox removes them from the sandbox,
+so that the sandbox sees the host files again.
+
+With -i, apply asks about each change: y copies it, n skips it, d shows its
+patch and q stops. Apply then copies only the changes that you accepted.
+Apply copies a change of a folder only when you accept all the changes in
+the folder.
+
+Apply exits with code 1 when a change is refused or in conflict.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--discard` | Discard the selected changes, and do not copy them. |
+| `-n, --dry-run` | Show what apply would do, and write nothing. |
+| `-f, --force` | Do not ask for a confirmation. |
+| `-i, --interactive` | Ask about each change. |
+| `--overwrite` | Copy also the changes that are in conflict with the host. |
+
+Examples:
+
+```console
+$ sandpit apply claude-my-app
+$ sandpit apply claude-my-app src/main.go docs/
+$ sandpit apply claude-my-app --dry-run
+$ sandpit apply claude-my-app README.md --overwrite
+$ sandpit apply claude-my-app build/ --discard
+$ sandpit apply claude-my-app -i
 ```
 
 ### sandpit cp
@@ -284,10 +358,59 @@ $ sandpit cp claude-my-app:/var/log - > logs.tar
 
 ### sandpit diff
 
-Show the changes of a review-mode sandbox (phase 3).
+Show the changes of a sandbox in review mode.
 
 ```text
-sandpit diff NAME
+sandpit diff NAME [PATH...] [flags]
+```
+
+Diff shows the changes of a sandbox in review mode. In review mode, the
+writes of the sandbox go to an overlay, and the host workspace does not
+change. Diff compares the overlay with the host workspace as it is now.
+
+With no PATH, diff shows all changes. A PATH is relative to the workspace,
+or an absolute path in the workspace. A folder selects all the changes in
+it.
+
+The default output is a patch in the format of git diff. You can give the
+patch to git apply. The patch comes from the sandbox, so it is untrusted.
+On a terminal, and with colour, diff shows each control character as an
+escape sequence, for example \x1b. To a file or a pipe with no colour, diff
+writes the bytes of the patch with no change.
+
+The other outputs:
+
+  - --stat: the number of changed lines of each file, and a summary line.
+  - --name-only: only the paths. -q gives the same output.
+  - --name-status: a letter for the kind of each change (A added, M
+    modified, D deleted, T type changed), a mark (! in conflict with the
+    host, x refused) and the path.
+  - --format json: the list of changes, with the digests that apply uses.
+
+Diff puts a path that has a special character in double quotes, as Git
+does. A change in conflict with the host, and a change that apply refuses,
+get a warning on stderr.
+
+Diff needs a running sandbox. For the gvisor backend, diff also works on a
+stopped sandbox.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--color STRING` | Colour the patch and the --stat output: auto, always or never (auto: only on a terminal, and only when NO_COLOR is empty and TERM is not dumb). The default is `auto`. |
+| `--name-only` | Show only the paths of the changes (the same as -q). |
+| `--name-status` | Show the kind, a conflict mark and the path of each change. |
+| `--stat` | Show the number of changed lines of each file, and a summary line. |
+| `-U, --unified N` | Number of context lines in the patch, from 0 to 100. The default is `3`. |
+
+Examples:
+
+```console
+$ sandpit diff claude-my-app
+$ sandpit diff claude-my-app --stat
+$ sandpit diff claude-my-app src/ README.md
+$ sandpit diff claude-my-app > changes.patch
 ```
 
 ### sandpit exec
