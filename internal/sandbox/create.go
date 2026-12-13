@@ -497,6 +497,11 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 		}
 	}
 	_ = m.setTemplateRules(name, nil)
+	// As in doRemove, the OAuth placeholders go before the secrets: a
+	// client can start a host login for a sandbox that is being created,
+	// and Forget cancels it, so that a new sandbox with the same name
+	// never gets its record.
+	m.forgetOAuth(name)
 	if err := m.removeSecrets(name); err != nil {
 		m.log.Warn("cannot remove the secrets of a sandbox whose create failed", "sandbox", name, "err", err)
 	}

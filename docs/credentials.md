@@ -286,7 +286,8 @@ $ sandpit secret set github --sandbox claude-my-app
 
 A secret has a scope: `global`, or the name of a sandbox. A sandbox secret
 wins over a global secret. `sandpit rm NAME` removes the sandbox secrets and
-the sandbox custom secrets of that sandbox.
+the sandbox custom secrets of that sandbox. It also cancels the OAuth logins
+on the host for that sandbox. A create that fails does the same.
 
 ## List and remove secrets
 

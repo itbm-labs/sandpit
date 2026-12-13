@@ -541,6 +541,24 @@ func TestOAuthRemoveForgets(t *testing.T) {
 	}
 }
 
+// TestOAuthRollbackForgets checks that a failed create forgets the OAuth
+// logins of the sandbox name, as Remove does.
+func TestOAuthRollbackForgets(t *testing.T) {
+	f := newFakeOAuth()
+	te := newTestEnv(t, withOAuth(f))
+	op, err := te.m.Create(bg, CreateRequest{Agent: "claude", Name: "app", Workspace: workspaceDir(t, "app"),
+		Template: "oci-layout:" + te.layout + ":missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := te.wait(op); o.State != OpFailed {
+		t.Fatalf("op %+v", o)
+	}
+	if got := f.forgotten(); !slices.Equal(got, []string{"app"}) {
+		t.Errorf("forgot %q, want app", got)
+	}
+}
+
 // TestOAuthLogs checks that the log of a start and a push has no
 // placeholder.
 func TestOAuthLogs(t *testing.T) {

@@ -46,7 +46,8 @@ type OAuthHooks interface {
 	// with the BROWSER shim, and opens it on the host when the checks
 	// pass. The URL and the process come from the guest.
 	HandleBrowser(ctx context.Context, r oauth.BrowserRequest) oauth.BrowserResult
-	// Forget removes the placeholders of the sandbox. Remove calls it.
+	// Forget removes the placeholders of the sandbox. Remove and a failed
+	// create call it.
 	Forget(sandbox string)
 }
 
