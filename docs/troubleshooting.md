@@ -16,6 +16,7 @@ $ sandpit doctor
 | Start errors of the daemon | `journalctl --user -u sandpitd` |
 | Helper log of a sandbox | `$XDG_RUNTIME_DIR/sandpit/sb/<id>/vmm.log` |
 | Policy log | `sandpit policy log`, or `~/.local/state/sandpit/audit.jsonl` |
+| Daemon log on Windows | `sandpit daemon logs`, or `%LOCALAPPDATA%\sandpit\state\sandpitd.log` |
 
 `sandpit inspect NAME` shows the ID, the state, the error, the warnings and
 the limited features of a sandbox.
@@ -272,6 +273,99 @@ disk limit of its create.
 2. To get a larger disk, remove the sandbox with `sandpit rm NAME`, and
    make a new sandbox with a larger `--disk`.
 
+## The openvmm backend does not work on Windows
+
+On Windows, the daemon has only the openvmm backend. When it does not
+work, no sandbox can start. Run `sandpit doctor`, and read the lines
+`whp`, `backend openvmm`, `openvmm`, `guest kernel` and `jail`. See
+[Check the host on Windows](install.md#check-the-host-on-windows).
+
+### The Windows Hypervisor Platform is off
+
+| Message of `sandpit doctor` | What to do |
+| --- | --- |
+| "the Windows Hypervisor Platform is not installed" | Turn on the Windows feature "Windows Hypervisor Platform". Then restart Windows. See [Turn on the Windows Hypervisor Platform](install.md#turn-on-the-windows-hypervisor-platform). |
+| "the Windows Hypervisor Platform is installed, but the hypervisor does not run" | Turn on the virtualisation support of the processor (Intel VT-x or AMD-V) in the firmware settings. Then restart Windows. In a virtual machine, turn on nested virtualisation. |
+
+To turn on the feature in PowerShell as an administrator:
+
+```console
+> Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
+```
+
+The hint of the line `backend openvmm` is "Correct the problems. The
+daemon has no other backend on Windows."
+
+### A socket path is too long
+
+The sockets of a sandbox are Unix sockets in the runtime folder. A Unix
+socket path on Windows has at most 107 bytes. The socket of the guest
+agent has at most 103 bytes. A long user name or a long
+`%LOCALAPPDATA%` path can make the paths too long. The error is, for
+example, "the runtime folder ... is too long: the socket path ... has more
+than 107 bytes, which is too long for a Unix socket".
+
+The default runtime folder is `%LOCALAPPDATA%\sandpit\run`, or the shorter
+`%LOCALAPPDATA%\sp`. When the path is still too long:
+
+1. Select a short path of a folder that does not exist yet, for example
+   `C:\sp`. The daemon makes the folder with an access list for your user
+   and LocalSystem only. It refuses a folder that exists and that other
+   accounts can write to.
+2. Set `SANDPIT_RUNTIME_DIR` to this path, for your user:
+
+   ```console
+   > [Environment]::SetEnvironmentVariable('SANDPIT_RUNTIME_DIR', 'C:\sp', 'User')
+   ```
+
+3. Open a new terminal, then restart the daemon:
+
+   ```console
+   > sandpit daemon stop
+   > sandpit daemon start
+   ```
+
+The CLI must use the same runtime folder as the daemon, because the name of
+the API pipe comes from it.
+
+### A folder has a comma in its path
+
+OpenVMM cannot use a path with a comma, a semicolon or an equals sign.
+
+- When the data folder or the runtime folder has one of these characters,
+  the backend does not work. Set `SANDPIT_DATA_DIR` or
+  `SANDPIT_RUNTIME_DIR` to another folder.
+- When a workspace or a mount has a comma in its path, the create gives
+  the hint "Use a folder with no comma in its path." Move the folder, or
+  use a link to it with no comma.
+
+### The disk of a sandbox cannot be made
+
+The disk of a sandbox is a sparse file. The error "the file system cannot
+make sparse files" tells that the data folder is not on an NTFS or ReFS
+drive. Set `SANDPIT_DATA_DIR` to a folder on such a drive.
+
+### Another process owns the named pipe
+
+The error "another process ... owns the named pipe ..." tells that a
+daemon already runs, or that another program made the pipe first. Stop the
+other daemon with `sandpit daemon stop`. When the error names a process
+that is not `sandpitd.exe`, stop that process. Then start the daemon again.
+
+### Smart App Control blocks a program
+
+Smart App Control of Windows 11 can block a program that has no trusted
+signature. The release programs and `openvmm.exe` have an Authenticode
+signature when the release had a code signing certificate. A program that
+you built yourself, for example `openvmm.exe` from source, has no
+signature.
+
+- When `sandpit doctor` shows that `openvmm.exe` or `sandpit-vmm.exe`
+  cannot start, check if Windows blocked the program.
+- Use the signed programs of a release, or sign your own build with your
+  code signing certificate.
+- Set `microvm.openvmm_path` only to a program that Windows lets run.
+
 ## A rootless sandbox has no resource limits
 
 `sandpit doctor` shows `resource_limits: not enforced`, and `sandpit
@@ -482,6 +576,78 @@ of this file.
 The key in the sandbox is always a placeholder, for example
 `sk-ant-sandpit-...`. This is correct. The gateway writes the real key into
 each request to the host of the service.
+
+## An OAuth login needs a new login
+
+The daemon refreshes the tokens of an OAuth login on the host. When the
+provider refuses the refresh, the login needs a new login:
+
+- The alert `oauth-needs-login` says "The OAuth login of service SERVICE
+  (scope SCOPE) has expired, and Sandpit cannot refresh it. Log in again
+  with: sandpit secret login SERVICE".
+- The `EXPIRES` column of `sandpit secret ls` shows "login needed".
+- Requests to the API host of the service get no token. The daemon log
+  says "the OAuth record of service SERVICE is not valid, so the gateway
+  writes no token; log in again".
+
+Log in again. For a login in the scope of a sandbox, add `--sandbox`:
+
+```console
+$ sandpit secret login anthropic
+$ sandpit secret login anthropic --sandbox claude-my-app
+```
+
+A running sandbox gets the new placeholders at once. See
+[Token refresh](credentials.md#token-refresh).
+
+## A login URL does not open in the browser
+
+### No browser opens
+
+For a login on the host, the CLI opens the browser. When it cannot, it
+writes "Sandpit could not open a browser (...). Open the URL yourself."
+Copy the URL into a browser on the same computer.
+
+For a URL from a sandbox, the daemon opens the browser. When it cannot,
+the browser shim writes "Sandpit could not open a browser on the host.
+Open this URL in a browser on the host." and the URL to stderr in the
+sandbox.
+
+| Cause | What to do |
+| --- | --- |
+| The daemon has no `DISPLAY` or `WAYLAND_DISPLAY`, for example a systemd user service that started before your desktop session. | Give the variables to the systemd user manager, then restart the daemon: `systemctl --user import-environment DISPLAY WAYLAND_DISPLAY` and `systemctl --user restart sandpitd`. |
+| No program can open the URL. The daemon log says "no program on the host could open the URL". | Set `oauth.open_command` to the absolute path of your browser. See [OAuth and the browser shim](configuration.md#oauth-and-the-browser-shim). |
+| The `BROWSER` variable of the daemon has an entry with a space or `%s`, for example a path in `C:\Program Files`. The daemon skips such an entry. | Set `oauth.open_command`. |
+| On Windows, the program is a `.bat` or `.cmd` file. The error says that the program must be a `.exe` or `.com` file. | Set `oauth.open_command` to a `.exe` program. |
+| The sandbox started with `oauth.browser_shim: false`. | Set `oauth.browser_shim: true`, then stop and start the sandbox. |
+
+In an SSH session, or on Linux with no `DISPLAY` and no `WAYLAND_DISPLAY`,
+`sandpit secret login` uses the manual or the device login by default. Then
+it opens no browser.
+
+### The port of the login is in use
+
+Some logins use a fixed loopback port for the redirect of the browser.
+
+- For a login on the host, the error is "the loopback port of the login is
+  in use on the host: port 1455 or 1457; stop the program that uses the
+  port, or log in with another method". The `openai` login uses these
+  ports. A Codex login that runs on the host is often the cause. Stop that
+  program, or use `--method device`.
+- For a login in a sandbox, the shim writes "Sandpit did not open the
+  login URL, because it could not forward the login redirect to the
+  sandbox: the host port N is in use, or the sandbox cannot forward it
+  now". Stop the program that uses port N on the host. A sandbox can have
+  at most 2 open redirect forwards. Wait until a forward closes, or stop
+  and start the sandbox.
+
+The `anthropic` and `google` logins on the host use a free port.
+
+### The URL needs an approval
+
+A URL from a sandbox that is not a login URL of a service of the sandbox
+needs an approval. With approvals off, it does not open. See
+[Approvals of URLs](network-policy.md#approvals-of-urls).
 
 ## A custom secret does not reach the server
 
@@ -718,6 +884,176 @@ The daemon replays host file events in sandboxes in direct mode. See
 - On macOS, `sandpitd` must be a cgo build. A `sandpitd` built with
   `CGO_ENABLED=0` gives no replay. See
   [Build the vz backend from source](install.md#build-the-vz-backend-from-source).
+
+## A rename fails in review mode
+
+In review mode, a rename of a folder that the host has fails with the
+error "Invalid cross-device link" (`EXDEV`). The folder is in the lower
+layer of the overlay, and the kernel does not move it to the upper layer.
+
+- Most tools, for example `mv`, then copy the folder and remove the old
+  folder. The diff shows the removal of the old folder and each entry of
+  the new folder.
+- A tool that does not copy fails. Copy the folder yourself, then remove
+  the old folder.
+
+See [Limits of review mode](workspaces.md#limits-of-review-mode).
+
+## Review mode refuses a change
+
+`sandpit diff` marks a refused change with `x`, and apply never copies it.
+The JSON output gives the reason. See
+[Apply the changes](workspaces.md#apply-the-changes).
+
+| Reason | What to do |
+| --- | --- |
+| "the overlay keeps the data of this entry in another place" or "a parent folder has an overlay redirect" | The kernel renamed a folder of the host in the overlay (an overlay redirect). Sandpit turns off this feature, so only a kernel that does not obey the setting does this. Copy the files in the sandbox to a new folder, and discard the refused change. |
+| A path with a `.git` name | Apply never writes Git metadata. Commit in the sandbox and use clone mode, or apply the files and commit on the host. |
+| A link out of the workspace, a FIFO, a socket or a device file | Discard the change. |
+
+To remove a refused change from the diff, discard it:
+
+```console
+$ sandpit apply NAME PATH --discard
+```
+
+## A template save stops
+
+### The save finds secret material
+
+The error names the files and the kind of material, for example:
+
+```console
+Error: the disk of sandbox my-sandbox has secret material in 1 file: /home/agent/.config/tool/token (placeholder of the github service)
+Hint: Remove these files in the sandbox, or exclude them with --exclude PATH.
+```
+
+1. Examine each file. The error never shows a value.
+2. Remove the file in the sandbox, or exclude it:
+
+   ```console
+   $ sandpit template save my-sandbox my-template:1 --exclude '~/.config/tool'
+   ```
+
+3. Save again.
+
+The save stops with exit code 125, and the daemon records no template. See
+[Secret material](templates.md#secret-material).
+
+### The save finds a renamed folder
+
+The error "cannot save sandbox NAME: PATH: this kernel renamed a template
+folder; Sandpit cannot save it" tells that the upper layer has an overlay
+redirect. Sandpit turns off this overlay feature, so only a kernel that
+does not obey the setting does this.
+
+1. In the sandbox, copy the folder to a new path, and remove the old path.
+2. Or exclude the path with `--exclude PATH`.
+3. Save again.
+
+## The registry mirror is not available
+
+When the cache of the mirror does not open at the start of the daemon, the
+mirror is off. Sandboxes then pull images from the registries themselves.
+
+- The daemon log says "the registry mirror is off, because its cache does
+  not open; sandboxes pull images from the registries themselves". The log
+  record also has the cause.
+- The line `mirror` of `sandpit doctor` shows "not available".
+
+To correct the problem:
+
+1. Read the cause in the daemon log:
+
+   ```console
+   $ sandpit daemon logs
+   ```
+
+2. Correct the cause. For example, free disk space, or correct the owner
+   and the mode of `<data>/mirror/`.
+3. Restart the daemon.
+
+Other lines of `sandpit doctor`:
+
+| Line | Meaning |
+| --- | --- |
+| `mirror: on at URL; cache X of Y` | The mirror works. |
+| `mirror: off` | `mirror.enabled` is `false`. |
+| `mirror: on at URL; no cache` | `mirror.max_size` is `0`. The mirror keeps nothing. |
+
+A pull that fails with `DENIED` is a policy problem, not a mirror problem.
+See [The mirror and the network policy](templates.md#the-mirror-and-the-network-policy).
+
+## The guest agent of a sandbox is old
+
+A sandbox keeps the guest agent of its start. After an update of Sandpit,
+a running sandbox does not have a new feature until it starts again.
+
+| Message | What to do |
+| --- | --- |
+| "the guest agent of sandbox NAME cannot read the changes of review mode" | Stop the sandbox, and start it again. |
+| "the guest agent of sandbox NAME cannot write agent files" | Stop the sandbox, and start it again. The next start writes the files. |
+| "the guest agent of the export VM cannot export layers; install sandpit-init of the same release as the daemon" | Install the `sandpit-init` of the same release as the daemon. A package or a tarball of one release has the correct file. |
+| A program in the sandbox cannot open a URL with the browser shim | Stop the sandbox, and start it again. Also check that `oauth.browser_shim` is `true`. |
+
+To restart a sandbox:
+
+```console
+$ sandpit stop NAME
+$ sandpit start NAME
+```
+
+For the messages of SSH agent forwarding and file events, see
+[SSH agent forwarding does not work](#ssh-agent-forwarding-does-not-work)
+and [A file watcher misses changes on the host](#a-file-watcher-misses-changes-on-the-host).
+
+## A secret cannot be read
+
+| Message | What to do |
+| --- | --- |
+| "the parts of the keychain item are missing or damaged" | A long secret value is in parts in the keychain, and a part is missing or changed. Remove the secret with `sandpit secret rm NAME`, then set it again. |
+| "the secret file is encrypted with DPAPI, but DPAPI cannot decrypt it for this Windows user and logon session" | The daemon does not start. Start it in a session where you signed in to Windows with your password. See [The secret store on Windows](credentials.md#the-secret-store-on-windows). |
+
+## sandpit env up stops
+
+| Message | What to do |
+| --- | --- |
+| "the custom secret NAME of the entry KEY needs a value" | Run `sandpit env up` in a terminal, so that it can ask for the value. `--yes` does not give secret values. |
+| "... remove that rule first" | A rule of yours has the other decision for a host of the file. Remove your rule with `sandpit policy rm ID`, or change the file. |
+
+See [Correct problems](environment-files.md#correct-problems) in the page
+about environment files.
+
+## The desktop app does not work
+
+See also [Correct problems](desktop.md#correct-problems) in the page about
+the desktop app.
+
+### The window is empty or white on Linux
+
+The DMA-BUF renderer of WebKitGTK can fail with some graphics drivers.
+Start the app with this variable:
+
+```console
+$ WEBKIT_DISABLE_DMABUF_RENDERER=1 sandpit-desktop
+```
+
+### The app fails with a long runtime folder
+
+The bus proxy of WebKitGTK makes a socket in `XDG_RUNTIME_DIR`. A socket
+path has at most 107 bytes on Linux. With a long `XDG_RUNTIME_DIR`, the bus
+proxy fails, and the app does not work. Start the app with a short
+`XDG_RUNTIME_DIR`, for example the default `/run/user/<uid>`.
+
+### The tray icon does not show
+
+The tray icon needs a StatusNotifierWatcher on the session bus. GNOME has
+none by default. Install the GNOME extension "AppIndicator and
+KStatusNotifierItem Support". See
+[GNOME and the tray icon](desktop.md#gnome-and-the-tray-icon).
+
+With no tray, the app shows the approvals in the approval window, in the
+Approvals view and in the notifications.
 
 ## A fetch from a sandbox in clone mode fails
 

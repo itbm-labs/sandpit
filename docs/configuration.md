@@ -1,12 +1,14 @@
 # Configuration
 
-This page describes `settings.yaml`, the settings file of the daemon, and
-the files and folders that Sandpit uses on the host. The network policy is
-in a different file; see [Network policy](network-policy.md).
+This page describes `settings.yaml`, the settings file of the daemon,
+`desktop.yaml`, the settings file of the desktop app, and the files and
+folders that Sandpit uses on the host. The network policy is in a different
+file; see [Network policy](network-policy.md).
 
 ## The settings file
 
-The settings are in `~/.config/sandpit/settings.yaml`.
+The settings are in `~/.config/sandpit/settings.yaml`. On Windows, they
+are in `%LOCALAPPDATA%\sandpit\config\settings.yaml`.
 
 - If the file does not exist, the daemon uses the defaults.
 - A key that the file does not set keeps its default value.
@@ -19,6 +21,17 @@ After you change the file, tell the daemon to read it again:
 ```console
 $ systemctl --user reload sandpitd
 ```
+
+With no systemd user service, for example on macOS or Windows, restart the
+daemon. Windows has no signal for a reload.
+
+```console
+$ sandpit daemon stop
+$ sandpit daemon start
+```
+
+The desktop app and the API can change some settings with no reload. See
+[Change the settings from the desktop app or the API](#change-the-settings-from-the-desktop-app-or-the-api).
 
 The resource limits apply to new sandboxes. A sandbox keeps the limits that
 it was made with. A rootless daemon on the gVisor backend applies the CPU,
@@ -89,10 +102,10 @@ mirror:
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. `auto` selects the first backend that works on the host: `libkrun`, then `vz`, then `gvisor`. When no backend works, `auto` selects `gvisor`, and the error of the create tells why `gvisor` does not work. The daemon keeps the result of the check of a backend for 10 minutes when the backend works, and for 15 seconds when it does not. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS. On Linux, `vz` gives an error. On macOS, `gvisor` and `libkrun` give an error. The releases have no macOS files yet (see [macOS](install.md#macos)). A sandbox keeps the backend of its create, so a change applies only to new sandboxes. The OpenVMM backend (`openvmm`) comes in phase 3. The settings file accepts it, but a create with it gives an error. |
+| `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz`, `microvm` or `openvmm`. `auto` selects the first backend that works on the host: `libkrun`, then `vz`, then `openvmm`, then `gvisor`. When no backend works, `auto` selects `gvisor` when the daemon has it, else the first backend of the daemon. The error of the create then tells why that backend does not work. The daemon keeps the result of the check of a backend for 10 minutes when the backend works, and for 15 seconds when it does not. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS, `openvmm` on Windows. On Linux, `vz` and `openvmm` give an error. On macOS, `gvisor`, `libkrun` and `openvmm` give an error. On Windows, `gvisor`, `libkrun` and `vz` give an error. The releases have no macOS or Windows files yet (see [macOS](install.md#macos) and [Windows](install.md#windows)). A sandbox keeps the backend of its create, so a change applies only to new sandboxes. |
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
 | `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. |
-| `resources.disk` | `64GiB` | The disk limit of a new sandbox. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. On the microVM backends (`libkrun` and `vz`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
+| `resources.disk` | `64GiB` | The disk limit of a new sandbox. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
@@ -100,9 +113,9 @@ mirror:
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
 | `microvm.libkrun_path` | empty | The libkrun library, for development builds only. Empty means `libkrun.so.1` of the Sandpit release. See [The files of the libkrun backend](install.md#the-files-of-the-libkrun-backend) for the folders that the daemon examines. Give an absolute path. A change applies at the next start of a sandbox. |
-| `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, or an uncompressed kernel `Image` on macOS. Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
-| `microvm.openvmm_path` | empty | The `openvmm.exe` program of the OpenVMM backend on Windows. Empty means the `openvmm.exe` of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
-| `microvm.windows_appcontainer` | `false` | Run the processes of the OpenVMM backend in an AppContainer, in addition to the restricted token and the job object. This key applies only on Windows. A change applies at the next start of a sandbox. |
+| `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, an uncompressed kernel `Image` on macOS, or on Windows an uncompressed kernel (`vmlinux` on x64, `Image` on Arm64). Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
+| `microvm.openvmm_path` | empty | The `openvmm.exe` program of the OpenVMM backend on Windows. Empty means the `openvmm.exe` of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. See [The OpenVMM backend](#the-openvmm-backend). |
+| `microvm.windows_appcontainer` | `false` | Run the processes of the OpenVMM backend in an AppContainer, in addition to the restricted token and the job object. This key applies only on Windows. A change applies at the next start of a sandbox. See [The OpenVMM backend](#the-openvmm-backend). |
 | `hooks.create` | empty | Executables that run when a sandbox is made. |
 | `hooks.start` | empty | Executables that run when a sandbox starts. |
 | `hooks.stop` | empty | Executables that run when a sandbox stops. |
@@ -114,11 +127,11 @@ mirror:
 | `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. A change applies at the next start of a sandbox. A running sandbox keeps the value of its start, also when the daemon restarts. See [File watchers](workspaces.md#file-watchers). |
 | `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. The daemon also watches at most a quarter of the host limit `fs.inotify.max_user_watches` for each sandbox. Above the lower number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. This key does not apply on macOS. See [Large workspaces](workspaces.md#large-workspaces). |
 | `templates.base_image` | `ghcr.io/sandpit/base:1` | The base image: the template of the `shell` agent and of the builder sandbox, and the base of the [official agent templates](templates.md#official-templates). Give a registry reference. The reference is part of the name of each official agent template, so a change gives new names, and the next use of each agent builds its template again. The daemon and the CLI read this key. A change has an effect at once for new sandboxes. |
-| `oauth.browser_shim` | `true` | Set `BROWSER` in each sandbox to the Sandpit browser shim, `/run/sandpit-browser/sandpit-browser`. The shim sends each URL that a program in the sandbox opens to the daemon. The daemon checks the URL and the network policy of the sandbox. Then it opens the URL in a browser on the host. A change applies at the next start of a sandbox. |
-| `oauth.open_command` | empty | The host command that opens a login URL, for example `["/usr/bin/firefox", "--new-window"]`. The first item is an absolute path. The daemon adds the URL as the last argument, and runs the command with no shell. Empty means the first program that works of `$BROWSER`, `xdg-open`, `open` and `rundll32`. A change has an effect at once. |
-| `mirror.enabled` | `true` | Turn on the pull-through registry mirror for Docker Engine in each sandbox. The mirror keeps the image layers in a cache on the host, so the next pull of the same image is fast. A change applies at the next start of a sandbox. |
-| `mirror.max_size` | `20GiB` | The maximum size of the cache of the registry mirror: `0`, or at least `1GiB`. `0` turns the cache off. The mirror then gets each pull from the registry and keeps nothing. A change has an effect at once. |
-| `mirror.host_credentials` | `true` | Let the registry mirror use your registry credentials on the host. Then a sandbox can pull the private images that you can pull on the host, with no registry secret in the sandbox. A change has an effect at once. |
+| `oauth.browser_shim` | `true` | Set `BROWSER` in each sandbox to the Sandpit browser shim, `/run/sandpit-browser/sandpit-browser`. The shim sends each URL that a program in the sandbox opens to the daemon. The daemon checks the URL and the network policy of the sandbox. Then it opens the URL in a browser on the host. A change applies at the next start of a sandbox. See [OAuth and the browser shim](#oauth-and-the-browser-shim). |
+| `oauth.open_command` | empty | The host command that opens a URL, for example `["/usr/bin/firefox", "--new-window"]`. The first item is an absolute path. The daemon adds the URL as the last argument, and runs the command with no shell. Empty means the first program that works of `$BROWSER`, `xdg-open`, `open` and `rundll32`. On Windows, the program must be a `.exe` or `.com` file. A change has an effect at once. See [OAuth and the browser shim](#oauth-and-the-browser-shim). |
+| `mirror.enabled` | `true` | Turn on the pull-through registry mirror for Docker Engine in each sandbox. The mirror keeps the image layers in a cache on the host, so the next pull of the same image is fast. A change applies at the next start of a sandbox. See [The registry mirror](#the-registry-mirror). |
+| `mirror.max_size` | `20GiB` | The maximum size of the cache of the registry mirror: `0`, or at least `1GiB`. `0` turns the cache off. The mirror then gets each pull from the registry and keeps nothing. A change has an effect at once for new downloads. See [The registry mirror](#the-registry-mirror). |
+| `mirror.host_credentials` | `true` | Let the registry mirror use your registry credentials on the host. Then a sandbox can pull the private images that you can pull on the host, with no registry secret in the sandbox. A change has an effect at once. See [The registry mirror](#the-registry-mirror). |
 
 ### Sizes and durations
 
@@ -127,6 +140,125 @@ mirror:
   the same as `4GiB`.
 - A duration is a number of seconds, or a number with a unit: `30s`, `2m`
   or `1h`.
+
+### OAuth and the browser shim
+
+The `oauth` keys control how a URL from a sandbox, or a login URL of the
+CLI, opens on the host. See
+[Log in in the sandbox](credentials.md#log-in-in-the-sandbox) and
+[Approvals of URLs](network-policy.md#approvals-of-urls).
+
+- With `oauth.browser_shim: true`, each sandbox that starts gets the
+  variable `BROWSER=/run/sandpit-browser/sandpit-browser`. A sandbox that
+  started with the shim off gets no `BROWSER` variable from Sandpit. A
+  program in it cannot open a URL on the host. A change applies at the
+  next start of a sandbox.
+- The daemon uses `oauth.open_command` for each URL from the browser shim.
+  `sandpit secret login` also reads `oauth.open_command` from the settings
+  file, and uses it for the login URL on the host.
+- Give the command as a list. The first item is the absolute path of the
+  program. The other items are arguments. The daemon adds the URL as the
+  last argument, as one item, and runs the command with no shell. So `~`,
+  variables and quotes have no special meaning.
+- A program works when it ends with the exit status 0, or when it still
+  runs after a short time. When `oauth.open_command` is set, the daemon
+  uses only this command.
+- When `oauth.open_command` is empty, the daemon tries each program of its
+  `BROWSER` variable, then the program of the system: `xdg-open` on Linux,
+  `/usr/bin/open` on macOS, and `rundll32 url.dll,FileProtocolHandler` on
+  Windows. The separator of the `BROWSER` list is `:` on Linux and macOS,
+  and `;` on Windows. The daemon skips an entry with a space or `%s`, and
+  a relative path with a folder. So it skips a path in
+  `C:\Program Files`. Use `oauth.open_command` for such a program.
+- On Windows, the program must be a `.exe` or `.com` file. Windows runs a
+  `.bat` or `.cmd` file with `cmd.exe`, and `cmd.exe` reads characters of
+  the URL as commands. The settings file accepts such a file, but the open
+  of a URL then fails.
+
+A command that does not start with an absolute path is an error:
+
+```console
+oauth.open_command must start with an absolute path, not "firefox"; the daemon runs the command with no shell and does not expand ~ or variables
+```
+
+Example for Linux:
+
+```yaml
+oauth:
+  open_command: ["/usr/bin/firefox", "--new-window"]
+```
+
+Example for Windows:
+
+```yaml
+oauth:
+  open_command: ['C:\Program Files\Mozilla Firefox\firefox.exe', '-new-window']
+```
+
+### The registry mirror
+
+The `mirror` keys control the pull-through registry mirror of Docker
+Engine in the sandboxes. See [Registry mirror](templates.md#registry-mirror).
+
+- `mirror.enabled` applies at the next start of a sandbox. A running
+  sandbox keeps the value of its start. A sandbox that started with the
+  mirror off cannot reach the mirror, and pulls from the registries itself.
+- `mirror.max_size` is `0`, or at least `1GiB`. A smaller value gives the
+  error "mirror.max_size must be 0 or at least 1GiB, not 512MiB". A
+  smaller maximum applies at the next write to the cache, or at the hourly
+  check of the cache. With `0`, the mirror keeps nothing, and the hourly
+  check removes the cache.
+- `mirror.host_credentials` applies at once. With `false`, the mirror sends
+  no registry credentials. A pull of a private image then needs a registry
+  login in the sandbox. See
+  [Private images and host credentials](templates.md#private-images-and-host-credentials).
+
+`sandpit doctor` and `sandpit system info` show the state of the mirror.
+When its cache does not open at the start of the daemon, the mirror is
+off. See
+[The registry mirror is not available](troubleshooting.md#the-registry-mirror-is-not-available).
+
+### The OpenVMM backend
+
+The `microvm.openvmm_path` and `microvm.windows_appcontainer` keys apply
+only on Windows. See
+[The openvmm backend on Windows](security.md#the-openvmm-backend-on-windows).
+
+- Leave `microvm.openvmm_path` empty to use the `openvmm.exe` of the
+  installer, in `%ProgramFiles%\Sandpit\bin`. Set it only for a build of
+  OpenVMM that you made yourself. A value that is not an absolute path
+  gives the error "microvm.openvmm_path must be an absolute path".
+- `microvm.kernel_path` also applies on Windows. Empty means the kernel in
+  `%ProgramFiles%\Sandpit\lib\guest\<arch>`.
+- With `microvm.windows_appcontainer: true`, the helper and `openvmm.exe`
+  run in an AppContainer with no capabilities. The AppContainer can read
+  only the folders that all application packages can read, for example
+  `%ProgramFiles%`. So an `openvmm_path` or a `kernel_path` in your user
+  folder does not work in this mode.
+- The builder VM of the agent templates and the export VM of
+  `sandpit template save` never use the AppContainer.
+- The data folder and the runtime folder must not have a comma, a
+  semicolon or an equals sign in their paths, because OpenVMM cannot use
+  them. A shared host folder must not have a comma in its path.
+- The disk of a sandbox is a sparse file. The data folder must be on an
+  NTFS or ReFS drive.
+
+### Change the settings from the desktop app or the API
+
+The desktop app changes the default backend and the default resources in
+**Settings** > **Defaults**. It uses `PUT /v1/system/settings` of the API.
+
+- The daemon writes the change to `settings.yaml`, and keeps the comments
+  and the other keys of the file.
+- The change applies at once to the sandboxes that you make after it. No
+  reload is necessary.
+- A resource value of `0` removes its key from the file, so the default of
+  the host applies.
+- When `settings.yaml` has an error, the daemon does not change the file.
+  The answer is an error with the hint "Fix the error in the settings
+  file, then try again."
+
+The other keys of `settings.yaml` change only in the file.
 
 ### Lifecycle hooks
 
@@ -177,7 +309,7 @@ these variables.
 
 ## Files and folders
 
-Sandpit follows the XDG base directory specification.
+On Linux and macOS, Sandpit follows the XDG base directory specification.
 
 | Folder | Default | Contents |
 | --- | --- | --- |
@@ -202,6 +334,29 @@ and state folders. A second daemon with the same folders, for example a
 daemon that a shell with another `XDG_RUNTIME_DIR` starts, does not start.
 Its error names the socket of the running daemon.
 
+### Folders on Windows
+
+On Windows, the folders are in `%LOCALAPPDATA%\sandpit`. Sandpit does not
+read the XDG variables there.
+
+| Folder | Default |
+| --- | --- |
+| Config | `%LOCALAPPDATA%\sandpit\config` |
+| Data | `%LOCALAPPDATA%\sandpit\data` |
+| State | `%LOCALAPPDATA%\sandpit\state` |
+| Runtime | `%LOCALAPPDATA%\sandpit\run`, or `%LOCALAPPDATA%\sp` when the sockets of a sandbox in `sandpit\run` would be too long |
+
+- The daemon gives each new folder an access list for your user and
+  LocalSystem only.
+- The daemon does not start when the runtime folder is a symbolic link or
+  a junction, belongs to another user, or another account can write to it.
+- The API is a named pipe, not a socket file. See
+  [Start the daemon on Windows](install.md#start-the-daemon-on-windows).
+- A socket path on Windows has at most 107 bytes. When the path of
+  `%LOCALAPPDATA%` is long, set `SANDPIT_RUNTIME_DIR` to a short path, for
+  example `C:\sp`. See
+  [A socket path is too long](troubleshooting.md#a-socket-path-is-too-long).
+
 ### Files
 
 | File | Contents |
@@ -213,7 +368,7 @@ Its error names the socket of the running daemon.
 | `<config>/secrets-index.json` | The names and scopes of the secrets, with no values. |
 | `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the host, the variables and the prefix of each one. Mode 0600. See [Custom secrets](credentials.md#custom-secrets). |
 | `<config>/env-trust.json` | The environment files (`sandpit.yaml`) that you trust: the absolute path and the SHA-256 digest of each file. Mode 0600. |
-| `<config>/desktop.yaml` | The settings of the desktop app. The daemon does not read this file. |
+| `<config>/desktop.yaml` | The settings of the desktop app. The daemon does not read this file. See [The settings of the desktop app](#the-settings-of-the-desktop-app). |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
 | `<data>/templates/` | The pulled templates: an OCI image layout, and the unpacked files for the gVisor backend. |
 | `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image, `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image. All sandboxes of a template share its base disk. See [Base disks](templates.md#base-disks). |
@@ -264,6 +419,35 @@ Keep the runtime folder path short. Unix socket paths must be shorter than
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file that the end-to-end tests write to `network.upstream_ca_file`, for a TLS proxy on the test host. For contributors only. |
 | `SANDPIT_E2E_TEMPLATE` | The template of the end-to-end test sandboxes. The default is `alpine:3.22`. For contributors only. |
 | `SANDPIT_E2E_BIN` | The folder with the binaries for the end-to-end tests. The default is the `bin` folder of the repository. For contributors only. |
+
+## The settings of the desktop app
+
+The desktop app keeps its own settings in `<config>/desktop.yaml`. The
+daemon does not read this file. Change the settings in the app, in
+**Settings** > **App**. The app writes the file.
+
+```yaml
+# Preferences of the Sandpit desktop app. The app writes this file.
+update_channel: stable
+editor: code
+notifications: true
+start_at_login: false
+close_to_tray: true
+```
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `update_channel` | `stable` | The releases that the app looks for: `stable`, `beta` or `off`. See [Updates](desktop.md#updates). |
+| `editor` | empty | The editor of **Open in editor**: `code`, `cursor`, `zed`, `subl`, `idea` or `goland`, or the absolute path of one of these programs, with no arguments. Empty means the first of `code`, `cursor`, `zed` and `subl` in `PATH`. In the app, this is **Editor for “Open in editor”**. |
+| `notifications` | `true` | Show native notifications for approvals and alerts. In the app, this is **Show notifications for approvals and alerts**. |
+| `start_at_login` | `false` | Start the app when you log in. In the app, this is **Start the app when I log in**. This key does not start the daemon. See [Start the daemon at login](desktop.md#start-the-daemon-at-login). |
+| `close_to_tray` | `true` | Keep the app running in the tray when you close the main window. In the app, this is **Keep the app in the tray when I close the window**. |
+
+- A key that the file does not have gets its default.
+- The file can have at most 64 KiB. The app writes it with mode 0600, to a
+  temporary file first, then renames it.
+- When the file has a bad value, the app uses the defaults and shows the
+  problem in **Settings** > **App**. Select **Save** to write a new file.
 
 ## Daemon options
 

@@ -4,7 +4,8 @@ This page tells you how to install Sandpit, prepare the host for the gVisor
 and libkrun backends, and start the daemon. The releases are for Linux
 hosts. The code also has the vz backend for macOS and the openvmm backend
 for Windows. The releases have no macOS or Windows files yet (see
-[macOS](#macos) and [Windows](#windows)).
+[macOS](#macos) and [Windows](#windows)). The optional desktop app has its
+own packages (see [Install the desktop app](#install-the-desktop-app)).
 
 ## Requirements
 
@@ -19,6 +20,7 @@ for Windows. The releases have no macOS or Windows files yet (see
 | Service manager | A systemd user session is recommended. Without it, use `sandpit daemon start`. |
 | Keychain | Optional: a Secret Service provider, such as GNOME Keyring or KeePassXC. Without it, Sandpit uses a file. See [Credentials](credentials.md#secret-store). |
 | Git | Optional: `git` on the host, for [clone mode](workspaces.md#clone-mode). Clone mode also needs the Git remote helper `git-remote-sandpit` in `PATH`. The packages, the tarball and `make install` have it. |
+| Desktop app | Optional: GTK 4 and WebKitGTK 6.0, for example on Ubuntu 24.04 or Fedora 40 and later. See [Install the desktop app](#install-the-desktop-app). |
 
 The daemon runs as your user, not as root. You need `sudo` only to install
 the package and to add subordinate IDs.
@@ -854,7 +856,10 @@ The command checks these items:
 - the secret store (the keychain, or the file fallback),
 - the SSH agent of the host: the socket that the daemon forwards to
   sandboxes, where the daemon found it, and the public keys of the agent.
-  See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+  See [SSH agent forwarding](credentials.md#ssh-agent-forwarding),
+- the registry mirror: on or off, its address, and the size of its cache.
+  A mirror that is on in the settings but does not work gives a warning.
+  See [Registry mirror](templates.md#registry-mirror).
 
 For each problem, it shows a hint. For the lines on Windows, see
 [Check the host on Windows](#check-the-host-on-windows).
@@ -877,6 +882,43 @@ happens once for each Sandpit version.
 
 To change an agent template, see
 [Customise an agent template](templates.md#customise-an-agent-template).
+
+## Install the desktop app
+
+The desktop app is optional. It is a client of the daemon, as the CLI is.
+It shows the sandboxes, the network policy, the secrets and the templates,
+and it asks you to approve connections. For the steps and the screens,
+see [The desktop app](desktop.md).
+
+The app is in the code, but the releases have no desktop files yet. The
+project publishes them when the app is ready.
+
+| System | Release files | Requirements |
+| --- | --- | --- |
+| Debian and Ubuntu | `sandpit-desktop_<version>_<arch>.deb` | The `sandpit` package of the same version, glibc 2.34 or later, `libgtk-4-1` and `libwebkitgtk-6.0-4`. Ubuntu 24.04 and later have them. Ubuntu 22.04 does not have WebKitGTK 6.0. |
+| Fedora | The `sandpit-desktop` `.rpm` package | The `sandpit` package of the same version, GTK 4 and WebKitGTK 6.0. Fedora 40 and later have them. RHEL 9 does not have WebKitGTK 6.0. |
+| Other Linux distributions | `sandpit-desktop_<version>_linux_<arch>.tar.gz`, for your user only | The CLI and the daemon of the same release, GTK 4 and WebKitGTK 6.0. |
+| macOS | `Sandpit_<version>_darwin_arm64.dmg` with `Sandpit.app` | macOS 13 or later on Apple silicon. The app bundle holds the CLI and the daemon. |
+| Windows | The feature "Sandpit app" of the MSI installer | The Microsoft Edge WebView2 Runtime. See [Install with the installer](#install-with-the-installer). |
+
+The `.deb` and `.rpm` packages install these files:
+
+| Path | Contents |
+| --- | --- |
+| `/usr/bin/sandpit-desktop` | The app. |
+| `/usr/share/applications/io.github.itbm.sandpit.desktop.desktop` | The menu entry. |
+| `/usr/share/metainfo/io.github.itbm.sandpit.desktop.metainfo.xml` | The description for software centres. |
+| `/usr/share/icons/hicolor/*/apps/` | The icons. |
+
+To install the package on Debian or Ubuntu, install the `sandpit` package
+first. Then install the app package of the same version:
+
+```console
+$ sudo apt install ./sandpit-desktop_<version>_amd64.deb
+```
+
+The app keeps its settings in `<config>/desktop.yaml`. See
+[The settings of the desktop app](configuration.md#the-settings-of-the-desktop-app).
 
 ## Verify a release
 
@@ -970,13 +1012,16 @@ On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
    $ systemctl --user disable --now sandpitd
    ```
 
-5. Remove the package:
+5. Remove the packages. The desktop app package needs the `sandpit`
+   package, so remove the app first:
 
    ```console
+   $ sudo apt remove sandpit-desktop
    $ sudo apt remove sandpit
    ```
 
-   On Fedora or RHEL, use `sudo dnf remove sandpit`. For a tarball
+   On Fedora or RHEL, use `sudo dnf remove sandpit-desktop` and
+   `sudo dnf remove sandpit`. For a tarball
    install or a source install, see
    [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
 
