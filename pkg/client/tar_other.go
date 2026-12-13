@@ -1,4 +1,4 @@
-//go:build !unix
+//go:build !unix && !windows
 
 package client
 
@@ -8,3 +8,6 @@ const (
 	openNonblock = 0
 	openNoFollow = 0
 )
+
+// setupOS sets no extra rules for ExtractTar on this OS.
+func setupOS(*extractor) {}

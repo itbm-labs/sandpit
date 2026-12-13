@@ -12,6 +12,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 // Default limits of ExtractTar.
@@ -76,6 +79,18 @@ func (e *UnsafeEntryError) Error() string {
 //     the stream;
 //   - stops at the size limits.
 //
+// On Windows, ExtractTar also refuses:
+//
+//   - names that Windows cannot keep (see checkWindowsName): names that
+//     end with a dot or a space, device names such as CON, NUL and COM1,
+//     names with a colon (an alternate data stream) or another character
+//     that Windows does not allow, and names that are not valid UTF-8;
+//   - a name that differs from an earlier name of the stream only in
+//     case, because Windows would write both to one file;
+//   - a link that this process or the file system cannot make, for
+//     example a symbolic link with no Developer Mode. OnRefused can skip
+//     such an entry.
+//
 // With an empty ExtractOptions.Rename, the stream can write any name in
 // dst. For a stream from a sandbox, set Rename to the expected top name.
 //
@@ -101,6 +116,12 @@ func ExtractTar(r io.Reader, dst string, opts ExtractOptions) error {
 // open the parent with os.OpenRoot and the target folder with
 // Root.OpenRoot, which does not follow a link out of the parent.
 func ExtractTarRoot(r io.Reader, dst *os.Root, opts ExtractOptions) error {
+	return extractTarRoot(r, dst, opts, setupOS)
+}
+
+// extractTarRoot is ExtractTarRoot. setup sets the rules of the OS on the
+// extractor before the first entry (setupOS, or the rules of a test).
+func extractTarRoot(r io.Reader, dst *os.Root, opts ExtractOptions, setup func(*extractor)) error {
 	if err := checkRename(opts.Rename); err != nil {
 		return err
 	}
@@ -113,7 +134,9 @@ func ExtractTarRoot(r io.Reader, dst *os.Root, opts ExtractOptions) error {
 		links:    map[string]bool{},
 		dirs:     map[string]bool{},
 		made:     map[string]bool{},
+		folded:   map[string]string{},
 	}
+	setup(x)
 	if x.maxBytes == 0 {
 		x.maxBytes = DefaultMaxBytes
 	}
@@ -152,6 +175,18 @@ type extractor struct {
 	dirs     map[string]bool // folders that this stream made or used
 	made     map[string]bool // folders that this stream made
 	dirMeta  []dirMeta
+
+	// winNames turns on the rules of Windows names: checkWindowsName, and
+	// no two names that differ only in case. setupOS sets it on Windows.
+	winNames bool
+	folded   map[string]string // foldName of each name -> the name, with winNames
+	// linkRefusal, when set, tells if the error of a link is a link that
+	// this process or the file system cannot make, and gives the reason.
+	// ExtractTar then refuses the entry.
+	linkRefusal func(err error) (string, bool)
+	// fixLinks, when set, runs after the last entry, before finish sets
+	// the modes of the folders.
+	fixLinks func() error
 }
 
 func (x *extractor) run(tr *tar.Reader) error {
@@ -254,6 +289,17 @@ func (x *extractor) entry(tr *tar.Reader, hdr *tar.Header) error {
 	rel, err := x.target(hdr.Name)
 	if err != nil {
 		return refuse(hdr.Name, "%v", err)
+	}
+	if x.winNames && rel != "." {
+		// Check the path that the entry writes, after the rename. With
+		// Rename set, the top name of the stream is not written, and the
+		// name of Rename is.
+		if err := checkWindowsName(rel); err != nil {
+			return refuse(hdr.Name, "%v", err)
+		}
+		if err := x.checkCase(rel); err != nil {
+			return refuse(hdr.Name, "%v", err)
+		}
 	}
 	switch hdr.Typeflag {
 	case tar.TypeDir:
@@ -492,6 +538,12 @@ func (x *extractor) symlink(hdr *tar.Header, rel string) error {
 	if err != nil {
 		return refuse(hdr.Name, "%v", err)
 	}
+	if x.winNames && checkWindowsName(target) != nil {
+		// The reason does not give the target: an error never holds the
+		// text of a link target.
+		return refuse(hdr.Name, "the link target has a name that Windows cannot keep, for example a device name, "+
+			"a name with a colon or another character that Windows does not allow, or a name that ends with a dot or a space")
+	}
 	if err := x.parents(hdr.Name, rel); err != nil {
 		return err
 	}
@@ -499,6 +551,9 @@ func (x *extractor) symlink(hdr *tar.Header, rel string) error {
 		return err
 	}
 	if err := x.root.Symlink(target, rel); err != nil {
+		if reason, ok := x.refusedLink(err); ok {
+			return refuse(hdr.Name, "%s", reason)
+		}
 		return fmt.Errorf("make link %s: %w", rel, err)
 	}
 	x.links[rel] = true
@@ -530,6 +585,9 @@ func (x *extractor) hardlink(hdr *tar.Header, rel string) error {
 		return err
 	}
 	if err := x.root.Link(target, rel); err != nil {
+		if reason, ok := x.refusedLink(err); ok {
+			return refuse(hdr.Name, "%s", reason)
+		}
 		return fmt.Errorf("make hard link %s: %w", rel, err)
 	}
 	x.files[rel] = true
@@ -539,6 +597,11 @@ func (x *extractor) hardlink(hdr *tar.Header, rel string) error {
 // finish sets the folder modes and times, deepest first, after all entries
 // are written.
 func (x *extractor) finish() error {
+	if x.fixLinks != nil {
+		if err := x.fixLinks(); err != nil {
+			return err
+		}
+	}
 	for i := len(x.dirMeta) - 1; i >= 0; i-- {
 		d := x.dirMeta[i]
 		fi, err := x.root.Lstat(d.name)
@@ -553,6 +616,122 @@ func (x *extractor) finish() error {
 		}
 	}
 	return nil
+}
+
+// refusedLink tells if err is a link that this process or the file system
+// cannot make, and gives the reason.
+func (x *extractor) refusedLink(err error) (string, bool) {
+	if x.linkRefusal == nil {
+		return "", false
+	}
+	return x.linkRefusal(err)
+}
+
+// maxWindowsName is the longest name element on Windows, in UTF-16 code
+// units.
+const maxWindowsName = 255
+
+// windowsDevices are the device names of Windows. Windows opens the device
+// for such a name in any folder, also with an extension.
+var windowsDevices = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true, "CONIN$": true, "CONOUT$": true,
+	"COM0": true, "COM1": true, "COM2": true, "COM3": true, "COM4": true,
+	"COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"COM\u00b9": true, "COM\u00b2": true, "COM\u00b3": true,
+	"LPT0": true, "LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true,
+	"LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+	"LPT\u00b9": true, "LPT\u00b2": true, "LPT\u00b3": true,
+}
+
+// checkWindowsName checks each element of the slash path name for the
+// rules of Windows names. The elements "", "." and ".." are not checked.
+// It refuses an element that:
+//
+//   - is not valid UTF-8, because Windows would keep another name;
+//   - has a control character, or one of < > " | ? * \;
+//   - has a colon, which names an alternate data stream on Windows;
+//   - ends with a dot or a space, because Windows removes them;
+//   - is a device name, such as CON, NUL, COM1 or LPT1, also with an
+//     extension ("nul.txt") or with spaces before the extension;
+//   - is longer than 255 UTF-16 code units.
+//
+// The rules are portable, so that the tests run on each system.
+// ExtractTar uses them only on Windows.
+func checkWindowsName(name string) error {
+	for _, el := range strings.Split(name, "/") {
+		if el == "" || el == "." || el == ".." {
+			continue
+		}
+		if err := checkWindowsElem(el); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkWindowsElem checks one name element for checkWindowsName.
+func checkWindowsElem(el string) error {
+	if !utf8.ValidString(el) {
+		return errors.New("a name is not valid UTF-8, so Windows cannot keep it")
+	}
+	units := 0
+	for _, r := range el {
+		switch {
+		case r < 0x20 || r == 0x7f:
+			return fmt.Errorf("the name %q has a control character, which Windows does not allow", el)
+		case r == ':':
+			return fmt.Errorf("the name %q has a colon, which names an alternate data stream on Windows", el)
+		case strings.ContainsRune(`<>"|?*\`, r):
+			return fmt.Errorf("the name %q has the character %q, which Windows does not allow", el, r)
+		}
+		units += utf16.RuneLen(r)
+	}
+	if last := el[len(el)-1]; last == '.' || last == ' ' {
+		return fmt.Errorf("the name %q ends with a dot or a space, which Windows removes", el)
+	}
+	base, _, _ := strings.Cut(el, ".")
+	if windowsDevices[strings.ToUpper(strings.TrimRight(base, " "))] {
+		return fmt.Errorf("the name %q is a device name on Windows", el)
+	}
+	if units > maxWindowsName {
+		return fmt.Errorf("the name %q is longer than %d characters, the limit of Windows", el, maxWindowsName)
+	}
+	return nil
+}
+
+// checkCase refuses the path rel, or a folder of it, when it differs from
+// an earlier path of the stream only in case. Windows would write both
+// paths to one file or folder.
+func (x *extractor) checkCase(rel string) error {
+	p := ""
+	for _, el := range strings.Split(rel, "/") {
+		if p == "" {
+			p = el
+		} else {
+			p = p + "/" + el
+		}
+		k := foldName(p)
+		if prev, ok := x.folded[k]; ok && prev != p {
+			return fmt.Errorf("%q differs from the earlier name %q only in case, and Windows cannot keep both", p, prev)
+		}
+		x.folded[k] = p
+	}
+	return nil
+}
+
+// foldName returns a form of s in which two texts that differ only in case
+// are the same: each character becomes the smallest character of its case
+// folding orbit. Two texts have the same form when strings.EqualFold tells
+// true for them. Windows folds fewer characters, so the rule can refuse
+// more names than Windows needs, but never fewer.
+func foldName(s string) string {
+	return strings.Map(func(r rune) rune {
+		m := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			m = min(m, f)
+		}
+		return m
+	}, s)
 }
 
 // TarOptions configure WriteTar.

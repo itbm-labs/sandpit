@@ -10,3 +10,6 @@ const (
 	openNonblock = syscall.O_NONBLOCK
 	openNoFollow = syscall.O_NOFOLLOW
 )
+
+// setupOS sets no extra rules for ExtractTar on this OS.
+func setupOS(*extractor) {}

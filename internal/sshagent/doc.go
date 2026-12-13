@@ -34,6 +34,22 @@
 // puts in place. Root can read the keys of each user, so a root agent
 // process passes.
 //
+// # Windows
+//
+// On Windows, the list starts with the named pipe of the OpenSSH agent,
+// \\.\pipe\openssh-ssh-agent (OpenSSHPipe). The ssh_agent.socket setting
+// can also name a pipe (\\.\pipe\NAME). Windows has no user IDs, so a
+// socket path fails the checks. For each connection to a pipe, the process
+// that serves the pipe must run as the daemon user, with a token that is
+// not restricted, not in an AppContainer, and of Medium integrity or
+// higher. The other accepted process is the ssh-agent service of
+// Windows: it runs as LocalSystem, and its program is
+// %SystemRoot%\System32\OpenSSH\ssh-agent.exe. When the daemon may not
+// read the token of the process, the service manager must show that the
+// process is the running ssh-agent service with this account and this
+// program. Windows reads no public key files for a key selection, so
+// select keys by fingerprint or comment.
+//
 // # Filter
 //
 // The daemon opens one connection to the host agent for each guest

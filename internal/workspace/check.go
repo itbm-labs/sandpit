@@ -187,7 +187,7 @@ func hardLinkWarning(ctx context.Context, abs, root string, shadows []string, li
 			return nil
 		}
 		fi, err := d.Info()
-		if err != nil || linkCount(fi) <= 1 {
+		if err != nil || pathLinkCount(p, fi) <= 1 {
 			return nil
 		}
 		linked++
