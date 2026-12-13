@@ -76,7 +76,8 @@ func checkReviewMounts(extra []backend.Mount) *Error {
 // that git status and git diff work in the guest. git commit then fails,
 // and a warning tells the user to commit on the host.
 func (m *manager) reviewMounts(ws workspace.Info) ([]backend.Mount, []string, *Error) {
-	mounts := []backend.Mount{{Source: ws.RealPath, Destination: ws.Path, ReadOnly: true, Review: true}}
+	gws := guestPath(ws.Path)
+	mounts := []backend.Mount{{Source: ws.RealPath, Destination: gws, ReadOnly: true, Review: true}}
 	var warnings []string
 	common, trusted := trustedCommonDir(ws)
 	if !trusted {
@@ -89,9 +90,9 @@ func (m *manager) reviewMounts(ws workspace.Info) ([]backend.Mount, []string, *E
 			if xerr := m.checkProtected(real); xerr != nil {
 				return nil, nil, xerr
 			}
-			dst := filepath.Clean(common)
+			dst := guestPath(common)
 			// A mount over the workspace would hide the review overlay.
-			if checkDestination(dst) == nil && !within(dst, ws.Path) && !within(ws.Path, dst) {
+			if checkDestination(dst) == nil && !within(dst, gws) && !within(gws, dst) {
 				mounts = append(mounts, backend.Mount{Source: real, Destination: dst, ReadOnly: true})
 				warnings = append(warnings, fmt.Sprintf("The workspace is a linked Git worktree. The sandbox can read the main Git directory %s, "+
 					"but git commit does not work in review mode. Apply the changes, then commit on the host.", dst))
@@ -212,7 +213,7 @@ func checkReviewSandbox(sb *Sandbox) error {
 		}
 		return nil
 	}
-	if !isAbsClean(sb.Workspace) {
+	if !isHostAbsClean(sb.Workspace) {
 		return errors.New("a sandbox in review mode needs an absolute workspace path")
 	}
 	if len(sb.Mounts) == 0 || !sb.Mounts[0].Review {
@@ -222,7 +223,7 @@ func checkReviewSandbox(sb *Sandbox) error {
 		switch {
 		case !mt.ReadOnly:
 			return errors.New("a sandbox in review mode has a mount that the guest can write")
-		case mt.Review && (i != 0 || mt.Destination != sb.Workspace):
+		case mt.Review && (i != 0 || mt.Destination != guestPath(sb.Workspace)):
 			return errors.New("the review mount of a sandbox is not the workspace")
 		}
 	}

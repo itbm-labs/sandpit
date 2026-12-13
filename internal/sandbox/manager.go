@@ -20,6 +20,7 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
@@ -227,11 +228,10 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		hookTimeout:    defaultHookTimeout,
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
-		uid:            os.Getuid(),
-		gid:            os.Getgid(),
 		gitIdentity:    workspace.GitIdentity,
 		createWorktree: workspace.CreateWorktree,
 	}
+	m.uid, m.gid = hostIDs(hostOS)
 	if m.settings == nil {
 		m.settings = config.Defaults
 	}
@@ -996,7 +996,8 @@ func (m *manager) diskUsage(ctx context.Context) (int64, []Usage) {
 }
 
 // within tells if p is base or a path in base. Both paths are clean and
-// absolute.
+// absolute. On Windows, filepath.Rel gives a relative path with
+// backslashes, also for two slash paths of the guest.
 func within(p, base string) bool {
 	if p == base {
 		return true
@@ -1005,7 +1006,20 @@ func within(p, base string) bool {
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, "../") && rel != "."
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "."
+}
+
+// hostIDs returns the user and group IDs of the guest agent on the host
+// system goos (runtime.GOOS). On Unix, they are the IDs of the user of the
+// daemon, so that the files that the agent makes in a workspace belong to
+// that user on the host. Windows has no such IDs (os.Getuid returns -1),
+// so the agent gets guestproto.DefaultAgentUID and DefaultAgentGID: the
+// openvmm backend shows the files of each share with these IDs.
+func hostIDs(goos string) (uid, gid int) {
+	if goos == "windows" {
+		return guestproto.DefaultAgentUID, guestproto.DefaultAgentGID
+	}
+	return os.Getuid(), os.Getgid()
 }
 
 // checkDriver returns the cached availability check of a driver. The check

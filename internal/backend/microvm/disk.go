@@ -1,4 +1,4 @@
-//go:build unix
+//go:build unix || windows
 
 package microvm
 
@@ -9,7 +9,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/templates"
@@ -24,14 +23,15 @@ import (
 
 // makeDisk makes the read-write disk p: a new sparse file of size bytes
 // with mode 0600. The file has no allocated blocks, so it reads as zeros,
-// and the guest makes its file system on the first boot. When p exists,
-// makeDisk does not change it, so a start never removes the data of a
-// sandbox. A symbolic link or another file type at p is an error.
+// and the guest makes its file system on the first boot. On Windows, the
+// file gets the sparse mark of NTFS before it gets its size. When p
+// exists, makeDisk does not change it, so a start never removes the data
+// of a sandbox. A symbolic link or another file type at p is an error.
 func makeDisk(p string, size int64) error {
 	if size <= 0 || size%512 != 0 {
 		return fmt.Errorf("bad disk size %d", size)
 	}
-	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o600)
+	f, err := createNoFollow(p)
 	if errors.Is(err, fs.ErrExist) {
 		fi, err := os.Lstat(p)
 		if err != nil {
@@ -44,6 +44,11 @@ func makeDisk(p string, size int64) error {
 	}
 	if err != nil {
 		return err
+	}
+	if err := setSparse(f); err != nil {
+		f.Close()
+		os.Remove(p)
+		return fmt.Errorf("make the disk %s a sparse file: %w", p, err)
 	}
 	// Truncate sets the length and allocates no blocks: the file is
 	// sparse.
@@ -60,7 +65,7 @@ func makeDisk(p string, size int64) error {
 }
 
 // diskUsage returns the disk space that the file p uses on the host: its
-// allocated blocks, st_blocks x 512. A missing file uses no space.
+// allocated blocks (see allocatedBytes). A missing file uses no space.
 func diskUsage(p string) (int64, error) {
 	fi, err := os.Lstat(p)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -72,11 +77,7 @@ func diskUsage(p string) (int64, error) {
 	if !fi.Mode().IsRegular() {
 		return 0, fmt.Errorf("the disk %s is not a regular file", p)
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return fi.Size(), nil
-	}
-	return int64(st.Blocks) * 512, nil
+	return allocatedBytes(p, fi)
 }
 
 // checkBuildTarget checks the target file of a disk build: an absolute,
@@ -127,7 +128,7 @@ func openLayers(layers []templates.Layer) ([]*os.File, []guestproto.Layer, error
 		if l.Size < 0 {
 			return fail(fmt.Errorf("layer %d has a negative size", i+1))
 		}
-		f, err := os.OpenFile(l.Path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		f, err := openNoFollow(l.Path)
 		if err != nil {
 			return fail(fmt.Errorf("layer %d: %w", i+1, err))
 		}

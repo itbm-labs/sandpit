@@ -1,12 +1,15 @@
-//go:build unix
+//go:build unix || windows
 
 // Package microvm is the microVM backend: each sandbox is one virtual
 // machine with its own guest kernel. On Linux, the virtual machine monitor
 // (VMM) is libkrun on KVM (the backend libkrun). On macOS, it is
 // Virtualization.framework (the backend vz): the helper is "sandpit-vmm vz
 // --config vmm.json" with a Seatbelt profile, and it boots the guest
-// kernel of the release (LibDir/Image). The rest of the driver is the same
-// on both systems.
+// kernel of the release (LibDir/Image). On Windows, it is OpenVMM on the
+// Windows Hypervisor Platform (the backend openvmm): the helper is
+// "sandpit-vmm openvmm --config vmm.json" in a job object with a
+// restricted token, and it starts openvmm.exe (see package vmm/openvmm and
+// proc_windows.go). The rest of the driver is the same on all systems.
 //
 // Each sandbox has one jailed helper process. On Linux, it is "sandpit-vmm
 // krun --config vmm.json" in an empty network namespace. The helper holds
@@ -69,7 +72,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -94,17 +96,24 @@ const Name = "libkrun"
 // Virtualization.framework.
 const NameVZ = "vz"
 
+// NameOpenVMM is the backend name of the driver on Windows, where the VMM
+// is OpenVMM.
+const NameOpenVMM = "openvmm"
+
 // Options configure the driver.
 type Options struct {
 	Paths paths.Paths
 	// Settings returns the current settings. The driver reads
-	// microvm.libkrun_path and microvm.kernel_path.
+	// microvm.libkrun_path and microvm.kernel_path, and on Windows also
+	// microvm.openvmm_path and microvm.windows_appcontainer.
 	Settings func() config.Settings
 	// VMMPath is the sandpit-vmm binary. Empty means the binary next to the
-	// running executable, then PATH, then /usr/lib/sandpit/sandpit-vmm.
+	// running executable, then PATH, then /usr/lib/sandpit/sandpit-vmm. On
+	// Windows, the name is sandpit-vmm.exe, and the last place is LibDir.
 	VMMPath string
 	// InitPath is the static sandpit-init binary for the guest. Empty means
-	// the same search as VMMPath.
+	// the same search as VMMPath. On Windows, the last place is
+	// <LibDir>\guest\<arch>.
 	InitPath string
 	// LibDir is the folder of the VMM libraries and of the guest tools of
 	// the release. Empty means /usr/lib/sandpit.
@@ -226,6 +235,22 @@ func (c *child) kill() bool {
 	}
 }
 
+// helperProc is a helper process that startHelperProcess started.
+type helperProc struct {
+	pid int
+	// wait waits for the end of the process and frees its resources.
+	wait func() error
+}
+
+// helperJail are the settings of the jail of one helper that are not in
+// vmm.json. Only Windows uses them (see proc_windows.go): the memory of
+// the guest gives the memory limit of the job object, and appContainer is
+// the AppContainer profile of the sandbox, or empty for none.
+type helperJail struct {
+	memoryMiB    int
+	appContainer string
+}
+
 func newDriver(opts Options) (*driver, error) {
 	if opts.Paths.DataDir == "" || opts.Paths.RuntimeDir == "" {
 		return nil, errors.New("microvm: the data and runtime folders are not set")
@@ -301,8 +326,12 @@ func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
 	seen := map[string]string{}
 	for i, m := range spec.Mounts {
 		what := fmt.Sprintf("mount %d (%s to %s)", i, m.Source, m.Destination)
-		if !filepath.IsAbs(m.Source) || !isAbsClean(m.Destination) || m.Destination == "/" {
+		if !filepath.IsAbs(m.Source) || !guestAbsClean(m.Destination) || m.Destination == "/" {
 			return "", "", fmt.Errorf("%s needs absolute paths, and the destination cannot be /", what)
+		}
+		if helperKind == vmmconf.KindOpenVMM && strings.ContainsRune(m.Source, ',') {
+			// OpenVMM splits the value of --virtio-fs at each comma.
+			return "", "", fmt.Errorf("%s: the %s backend cannot share a folder with a comma in its path", what, backendName)
 		}
 		if err := checkGuestPath(m.Destination); err != nil {
 			return "", "", fmt.Errorf("%s: %w", what, err)
@@ -332,7 +361,7 @@ func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
 	}
 	for i, s := range spec.Shadows {
 		what := fmt.Sprintf("shadow folder %d (%s)", i, s.GuestPath)
-		if !isAbsClean(s.GuestPath) || s.GuestPath == "/" {
+		if !guestAbsClean(s.GuestPath) || s.GuestPath == "/" {
 			return "", "", fmt.Errorf("%s: bad guest path", what)
 		}
 		if err := checkGuestPath(s.GuestPath); err != nil {
@@ -364,7 +393,13 @@ func within(p, base string) bool {
 	return p == base || strings.HasPrefix(p, base+"/")
 }
 
+// isAbsClean tells if the host path p is absolute and clean.
 func isAbsClean(p string) bool { return filepath.IsAbs(p) && filepath.Clean(p) == p }
+
+// guestAbsClean tells if the guest path p is an absolute and clean slash
+// path. The guest is Linux on each host, so the rules of package path
+// apply, also on Windows.
+func guestAbsClean(p string) bool { return path.IsAbs(p) && path.Clean(p) == p }
 
 // validName accepts the sandbox names of the manager: 1 to 63 letters,
 // digits, hyphens and periods. The name becomes the guest host name.
@@ -460,12 +495,19 @@ func reviewMount(spec *backend.Spec) (backend.Mount, bool) {
 	return backend.Mount{}, false
 }
 
-// bootConfig returns the boot configuration of the sandbox of spec. Each
-// mount is a share with the tag of its index, and each shadow folder is
-// shadow/<index> on the read-write disk. The share of a review mount is
-// read-only at guestproto.ReviewLowerDir, and BootConfig.Review puts the
-// overlay at the destination of the mount.
-func bootConfig(spec *backend.Spec) *guestproto.BootConfig {
+// bootConfig returns the boot configuration of the sandbox of spec for the
+// helper of this system (see bootConfigFor).
+func bootConfig(spec *backend.Spec) *guestproto.BootConfig { return bootConfigFor(spec, helperKind) }
+
+// bootConfigFor returns the boot configuration of the sandbox of spec for
+// a helper of the kind kind. Each mount is a share with the tag of its
+// index, and each shadow folder is shadow/<index> on the read-write disk.
+// The share of a review mount is read-only at guestproto.ReviewLowerDir,
+// and BootConfig.Review puts the overlay at the destination of the mount.
+// OpenVMM gives the guest no network card, so for vmmconf.KindOpenVMM the
+// network goes over vsock (guestproto.NetTransportVsock): sandpit-init
+// makes the network card as a TAP device.
+func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 	b := &guestproto.BootConfig{
 		Mode:       guestproto.BootModeSandbox,
 		BaseSerial: guestproto.DiskSerialBase,
@@ -479,6 +521,9 @@ func bootConfig(spec *backend.Spec) *guestproto.BootConfig {
 			MTU:     netconf.MTU,
 		},
 		Env: slices.Clone(spec.Image.Env),
+	}
+	if kind == vmmconf.KindOpenVMM {
+		b.Net.Transport = guestproto.NetTransportVsock
 	}
 	if spec.Docker {
 		b.DockerDir = dockerDir
@@ -658,7 +703,7 @@ func mkdirInRoot(base, rel string) error {
 	if err != nil {
 		return err
 	}
-	st, _ := fi.Sys().(*syscall.Stat_t)
+	uid, gid, owned := fileOwner(fi)
 	root, err := os.OpenRoot(base)
 	if err != nil {
 		return err
@@ -666,13 +711,13 @@ func mkdirInRoot(base, rel string) error {
 	defer root.Close()
 	cur := ""
 	for _, part := range strings.Split(rel, "/") {
-		cur = path.Join(cur, part)
+		cur = filepath.Join(cur, part)
 		err := root.Mkdir(cur, 0o755)
 		switch {
 		case err == nil:
-			if os.Geteuid() == 0 && st != nil {
+			if os.Geteuid() == 0 && owned {
 				// A root daemon gives the folder the owner of the share.
-				if err := root.Lchown(cur, int(st.Uid), int(st.Gid)); err != nil {
+				if err := root.Lchown(cur, uid, gid); err != nil {
 					return err
 				}
 			}
@@ -718,10 +763,10 @@ type tools struct {
 func (d *driver) findTools() (tools, error) {
 	var t tools
 	var err error
-	if t.vmm, err = findBinary("sandpit-vmm", d.opts.VMMPath, d.libDir()); err != nil {
+	if t.vmm, err = findBinary(vmmProgram, d.opts.VMMPath, d.libDir()); err != nil {
 		return t, err
 	}
-	if t.init, err = findBinary("sandpit-init", d.opts.InitPath, d.libDir()); err != nil {
+	if t.init, err = findBinary("sandpit-init", d.opts.InitPath, d.initDir()); err != nil {
 		return t, err
 	}
 	if t.mke2fs, err = d.findMke2fs(); err != nil {
@@ -777,7 +822,7 @@ func realExecutable(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if fi, err := os.Stat(real); err != nil || fi.Mode()&0o111 == 0 {
+	if fi, err := os.Stat(real); err != nil || !executable(fi) {
 		return "", fmt.Errorf("%s is not an executable file", real)
 	}
 	return real, nil
@@ -913,12 +958,16 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if err := cfg.Write(cfgPath); err != nil {
 		return fmt.Errorf("write %s: %w", cfgPath, err)
 	}
+	jail, err := d.prepareJail(spec.ID, data, run, vm)
+	if err != nil {
+		return fmt.Errorf("prepare the jail of the helper: %w", err)
+	}
 	logPath := filepath.Join(run, vmmconf.LogFile)
 	logf, err := vmmconf.CreateLog(root, vmmconf.LogFile)
 	if err != nil {
 		return fmt.Errorf("make %s: %w", logPath, err)
 	}
-	c, err := d.startHelper(spec.ID, t.vmm, cfgPath, logf, false)
+	c, err := d.startHelper(spec.ID, t.vmm, cfgPath, logf, false, jail)
 	logf.Close()
 	if err != nil {
 		return fmt.Errorf("start the helper: %w%s", err, logTail(logPath))
@@ -939,22 +988,23 @@ func hostname(spec *backend.Spec) string {
 }
 
 // startHelper starts "sandpit-vmm <helperCommand> --config cfgPath" (krun
-// on Linux, vz on macOS) and keeps it as a child, so that the driver reaps
-// it. With build, the helper is a builder VM: it dies with the daemon, and
-// the driver does not list it as the helper of a sandbox.
-func (d *driver) startHelper(id, vmmPath, cfgPath string, logf *os.File, build bool) (*child, error) {
-	cmd, err := startProcess(vmmPath, []string{helperCommand, "--config", cfgPath}, logf, build)
+// on Linux, vz on macOS, openvmm on Windows) in the jail jail, and keeps
+// it as a child, so that the driver reaps it. With build, the helper is a
+// builder VM: it dies with the daemon, and the driver does not list it as
+// the helper of a sandbox.
+func (d *driver) startHelper(id, vmmPath, cfgPath string, logf *os.File, build bool, jail helperJail) (*child, error) {
+	p, err := startHelperProcess(vmmPath, []string{helperCommand, "--config", cfgPath}, logf, build, jail)
 	if err != nil {
 		return nil, err
 	}
-	c := &child{pid: cmd.Process.Pid, done: make(chan struct{})}
+	c := &child{pid: p.pid, done: make(chan struct{})}
 	if !build {
 		d.mu.Lock()
 		d.children[id] = c
 		d.mu.Unlock()
 	}
 	go func() {
-		c.err = cmd.Wait()
+		c.err = p.wait()
 		close(c.done)
 		if build {
 			return
@@ -1225,6 +1275,9 @@ func (d *driver) Remove(ctx context.Context, id string) error {
 	if st, _ := d.status(id); st.State == backend.StateRunning {
 		return fmt.Errorf("sandbox %s still runs; stop it first", id)
 	}
+	if err := d.removeJail(id, data); err != nil {
+		return fmt.Errorf("remove sandbox %s: %w", id, err)
+	}
 	for _, p := range []string{data, run} {
 		if err := os.RemoveAll(p); err != nil {
 			return fmt.Errorf("remove sandbox %s: %w", id, err)
@@ -1287,8 +1340,8 @@ func (d *driver) DialGuest(ctx context.Context, id string) (net.Conn, error) {
 }
 
 // DiskUsage returns the disk space that the read-write disk uses on the
-// host: the allocated blocks of the sparse file (st_blocks x 512). The
-// host never reads the disk image.
+// host: the allocated blocks of the sparse file (st_blocks x 512 on Unix,
+// the allocated clusters on Windows). The host never reads the disk image.
 func (d *driver) DiskUsage(ctx context.Context, id string) (int64, error) {
 	data, _, err := d.dirs(id)
 	if err != nil {

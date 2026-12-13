@@ -3,24 +3,40 @@
 package e2e
 
 import (
+	"errors"
+	"net/http"
+	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
 )
 
-// TestOpenVMMGate checks that the daemon refuses the openvmm backend with
-// the roadmap message, in the CLI (exit code 125) and in the API (code
-// not_implemented). The change that adds the OpenVMM driver rewrites this
-// test for the hosts that are not Windows.
-func TestOpenVMMGate(t *testing.T) {
+// TestOpenVMMNeedsWindows checks that a daemon that does not run on
+// Windows refuses the openvmm backend with a clear error: in the CLI (exit
+// code 125) and in the API (HTTP status 503 and the code unavailable). The
+// error is not a roadmap message, and the daemon makes no sandbox.
+func TestOpenVMMNeedsWindows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the openvmm backend works on Windows")
+	}
 	d := Shared(t)
 	ws := NewWorkspace(t)
 	name := UniqueName("ov")
-	// The daemon refuses the backend: the error comes from the API.
-	checkPhaseGate(t, d, "The OpenVMM backend", 3,
-		"create", "shell", ws, "--template", Template(), "--backend", "openvmm", "--name", name)
+	const want = "the openvmm backend needs Windows"
+	r := d.Run(t, "create", "shell", ws, "--template", Template(), "--backend", "openvmm", "--name", name)
+	if r.Code != 125 || !strings.Contains(r.Stderr, want) || strings.Contains(r.Stderr, "Sandpit roadmap") {
+		t.Errorf("want exit code 125 and %q with no roadmap message: %s", want, r)
+	}
 	be := "openvmm"
 	err := createRefused(t, d, api.SandboxCreate{Agent: "shell", Workspace: &ws, Backend: &be})
-	checkAPIPhaseError(t, err, "The OpenVMM backend", 3)
+	var ae *client.Error
+	if !errors.As(err, &ae) || ae.Status != http.StatusServiceUnavailable || ae.Code != client.CodeUnavailable || ae.Message != want {
+		t.Fatalf("want HTTP status 503, the code unavailable and %q; got %#v", want, err)
+	}
+	if runtime.GOOS == "linux" && !strings.Contains(ae.Hint, "On Linux") {
+		t.Errorf("the hint does not name the backends of Linux: %q", ae.Hint)
+	}
 	checkNoSandbox(t, d, name)
 }

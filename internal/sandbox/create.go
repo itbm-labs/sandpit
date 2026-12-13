@@ -172,6 +172,11 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if xerr != nil {
 		return nil, xerr
 	}
+	if beName == backendOpenVMM {
+		if xerr := checkOpenVMMMounts(mounts); xerr != nil {
+			return nil, xerr
+		}
+	}
 	docker := s.DockerEnabled()
 	limited := slices.Clone(chk.Limited)
 	if !docker {
@@ -261,10 +266,10 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}
 	if mode == ModeDirect || mode == ModeClone || mode == ModeReview {
-		sb.Workdir = ws.Path
+		sb.Workdir = guestPath(ws.Path)
 	}
 	if mode == ModeClone {
-		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: ws.Path}
+		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: guestPath(ws.Path)}
 	}
 	if mode == ModeReview {
 		sb.Review = &review.State{}
@@ -367,8 +372,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if p.mode == ModeDirect || p.mode == ModeReview {
 		progress("checking the workspace")
 		var rel []string
+		gws := guestPath(p.ws.Path)
 		for _, s := range p.shadows {
-			rel = append(rel, strings.TrimPrefix(s, p.ws.Path+"/"))
+			rel = append(rel, strings.TrimPrefix(s, gws+"/"))
 		}
 		for _, w := range checkWorkspace(ctx, p.mode, p.ws.Path, rel) {
 			msg := cleanText(w.Message, maxErrText)
@@ -836,19 +842,23 @@ const (
 	backendGVisor  = "gvisor"
 	backendLibkrun = "libkrun"
 	backendVZ      = "vz"
+	backendOpenVMM = "openvmm"
 )
 
 // autoBackends are the backends that the value auto selects from, in this
 // order. The microVM backends come first, because each microVM has its own
 // guest kernel.
-var autoBackends = []string{backendLibkrun, backendVZ, backendGVisor}
+var autoBackends = []string{backendLibkrun, backendVZ, backendOpenVMM, backendGVisor}
 
 // microVMBackend returns the backend that the value microvm names on the
-// operating system goos (runtime.GOOS): vz on macOS, libkrun on the other
-// systems.
+// operating system goos (runtime.GOOS): vz on macOS, openvmm on Windows,
+// libkrun on the other systems.
 func microVMBackend(goos string) string {
-	if goos == "darwin" {
+	switch goos {
+	case "darwin":
 		return backendVZ
+	case "windows":
+		return backendOpenVMM
 	}
 	return backendLibkrun
 }
@@ -904,24 +914,22 @@ func (m *manager) defaultBackend(ctx context.Context) string {
 
 // DefaultBackend returns the backend that a create with no backend gets
 // now. The value auto of the backend setting selects the first backend of
-// libkrun, vz and gvisor that the daemon has and that works on this host.
-// It uses the cached availability checks of the manager. The value
-// microvm selects the microVM backend of the host: libkrun on Linux, vz
-// on macOS. When no backend works, DefaultBackend returns gvisor (or the
-// microVM backend on a host with no gVisor backend), and a create gives
-// the reason. ctx limits a check that is not in the cache.
+// libkrun, vz, openvmm and gvisor that the daemon has and that works on
+// this host. It uses the cached availability checks of the manager. The
+// value microvm selects the microVM backend of the host: libkrun on Linux,
+// vz on macOS, openvmm on Windows. When no backend works, DefaultBackend
+// returns gvisor (or the microVM backend on a host with no gVisor
+// backend), and a create gives the reason. ctx limits a check that is not
+// in the cache.
 func (m *Manager) DefaultBackend(ctx context.Context) string { return m.impl.defaultBackend(ctx) }
 
 // resolveBackend finds the driver of a backend and checks that it works.
 func (m *manager) resolveBackend(ctx context.Context, name string, s config.Settings) (string, backend.Driver, backend.Check, *Error) {
 	name = m.backendName(ctx, name, s)
-	if name == "openvmm" {
-		return "", nil, backend.Check{}, errPhase("The OpenVMM backend", 3)
-	}
 	drv := m.drivers[name]
 	if drv == nil && len(m.drivers) == 0 && (name == backendGVisor || name == microVMBackend(hostOS)) {
-		// This version has no backend for the system of the host: gVisor
-		// and libkrun work only on Linux.
+		// This version has no backend for the system of the host, for
+		// example FreeBSD.
 		if xerr := NoBackendError(hostOS); xerr != nil {
 			return "", nil, backend.Check{}, xerr
 		}
@@ -1053,7 +1061,11 @@ func (m *manager) inspectWorkspace(p string) (workspace.Info, *Error) {
 	if err != nil {
 		return workspace.Info{}, errInvalid("Give a folder that exists.", "%s", cleanText(err.Error(), maxErrText))
 	}
-	if xerr := checkDestination(info.Path); xerr != nil {
+	g, err := workspace.GuestPathFor(hostOS, info.Path)
+	if err != nil {
+		return workspace.Info{}, errInvalid("Use a folder on a local drive as the workspace.", "%s", cleanText(err.Error(), maxErrText))
+	}
+	if xerr := checkDestination(g); xerr != nil {
 		return workspace.Info{}, errInvalid("Use another folder as the workspace.", "the workspace %s would cover a system folder of the sandbox", info.Path)
 	}
 	if xerr := m.checkProtected(info.RealPath); xerr != nil {
@@ -1121,7 +1133,8 @@ func (m *manager) precheckWorktree(req CreateRequest, agent string, mode Mode, r
 	}
 	ws := workspace.Info{Path: p, RealPath: p, WorkTree: p, CommonDir: common,
 		GitDir: filepath.Join(common, "worktrees", filepath.Base(p))}
-	if xerr := checkDestination(ws.Path); xerr != nil {
+	gws := guestPath(ws.Path)
+	if xerr := checkDestination(gws); xerr != nil {
 		return errInvalid("Use another folder as the workspace.", "the worktree %s would cover a system folder of the sandbox", ws.Path)
 	}
 	if xerr := m.checkProtected(ws.RealPath); xerr != nil {
@@ -1130,12 +1143,12 @@ func (m *manager) precheckWorktree(req CreateRequest, agent string, mode Mode, r
 	if _, xerr := resolveShadows(req.Shadows, ws); xerr != nil {
 		return xerr
 	}
-	dsts := []string{ws.Path}
+	dsts := []string{gws}
 	if real, err := filepath.EvalSymlinks(common); err == nil && !within(real, ws.RealPath) {
 		if xerr := m.checkProtected(real); xerr != nil {
 			return xerr
 		}
-		if dst := filepath.Clean(common); checkDestination(dst) == nil && !within(dst, ws.Path) {
+		if dst := guestPath(common); checkDestination(dst) == nil && !within(dst, gws) {
 			dsts = append(dsts, dst)
 		}
 	}
@@ -1193,6 +1206,36 @@ func checkDockerDir(mounts []backend.Mount, shadows []string) *Error {
 	for _, p := range shadows {
 		if within(guestDockerDir, p) {
 			return errInvalid(hint, "the shadow folder %s would hide the Docker folder %s of the sandbox", p, guestDockerDir)
+		}
+	}
+	return nil
+}
+
+// guestPath returns the path at which the guest sees the host folder p
+// (workspace.GuestPathFor for the host system). On Linux and macOS, it is
+// the clean form of p. On Windows, C:\Users\me\src gives /c/Users/me/src.
+// It returns "" for a folder that has no guest path, for example a
+// network share on Windows: checkDestination refuses "".
+func guestPath(p string) string {
+	g, err := workspace.GuestPathFor(hostOS, p)
+	if err != nil {
+		return ""
+	}
+	return g
+}
+
+// isHostAbsClean tells if the host path p is absolute and clean. On Linux
+// and macOS, it is isAbsClean. On Windows, p is a path such as C:\x.
+func isHostAbsClean(p string) bool {
+	return p != "" && filepath.IsAbs(p) && filepath.Clean(p) == p
+}
+
+// checkOpenVMMMounts refuses a host folder that the openvmm backend cannot
+// share: OpenVMM splits the value of its --virtio-fs option at each comma.
+func checkOpenVMMMounts(mounts []backend.Mount) *Error {
+	for _, mt := range mounts {
+		if strings.ContainsRune(mt.Source, ',') {
+			return errInvalid("Use a folder with no comma in its path.", "the openvmm backend cannot share the folder %s, because its path has a comma", mt.Source)
 		}
 	}
 	return nil
@@ -1271,7 +1314,8 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 		}
 	}
 	if mode == ModeDirect {
-		mounts = append(mounts, backend.Mount{Source: ws.RealPath, Destination: ws.Path})
+		gws := guestPath(ws.Path)
+		mounts = append(mounts, backend.Mount{Source: ws.RealPath, Destination: gws})
 		var trusted bool
 		if common, trusted = trustedCommonDir(ws); !trusted {
 			m.log.Warn("the Git files of a workspace name a main Git directory that is not trusted",
@@ -1283,8 +1327,8 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 				if xerr := m.checkProtected(real); xerr != nil {
 					return nil, nil, nil, xerr
 				}
-				dst := filepath.Clean(common)
-				if checkDestination(dst) == nil && !within(dst, ws.Path) {
+				dst := guestPath(common)
+				if checkDestination(dst) == nil && !within(dst, gws) {
 					mounts = append(mounts, backend.Mount{Source: real, Destination: dst})
 					warnings = append(warnings, fmt.Sprintf("The workspace is a linked Git worktree, so the sandbox can also change the main Git directory %s.", dst))
 				}
@@ -1347,23 +1391,34 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 }
 
 // resolveShadows returns the guest paths of the shadow folders, sorted, so
-// that a parent folder comes before its subfolders.
+// that a parent folder comes before its subfolders. A shadow folder is a
+// path relative to the workspace, a guest path in the workspace, or a host
+// path in the workspace. On Windows, a relative path can have
+// backslashes.
 func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
 	var out []string
+	gws := guestPath(ws.Path)
 	for _, s := range in {
 		if s == "" || strings.IndexByte(s, 0) >= 0 {
 			return nil, errInvalid("Give a path in the workspace, for example node_modules.", "bad shadow folder %q", cleanText(s, 256))
 		}
 		var guest string
-		c := path.Clean(s)
+		c := path.Clean(filepath.ToSlash(s))
+		h := filepath.Clean(s)
 		switch {
-		case path.IsAbs(c) && within(c, ws.Path) && c != ws.Path:
+		case gws != "" && path.IsAbs(c) && strings.HasPrefix(c, gws+"/"):
+			// A guest path. The guest is Linux, so the compare is case
+			// sensitive, also on Windows, where within is not.
 			guest = c
-		case path.IsAbs(c) && within(c, ws.RealPath) && c != ws.RealPath:
-			rel, _ := filepath.Rel(ws.RealPath, c)
-			guest = path.Join(ws.Path, filepath.ToSlash(rel))
-		case !path.IsAbs(c) && c != "." && c != ".." && !strings.HasPrefix(c, "../"):
-			guest = path.Join(ws.Path, c)
+		case gws != "" && filepath.IsAbs(h) && within(h, ws.RealPath) && h != ws.RealPath:
+			rel, _ := filepath.Rel(ws.RealPath, h)
+			guest = path.Join(gws, filepath.ToSlash(rel))
+		case gws != "" && filepath.IsAbs(h) && within(h, ws.Path) && h != ws.Path:
+			rel, _ := filepath.Rel(ws.Path, h)
+			guest = path.Join(gws, filepath.ToSlash(rel))
+		case gws != "" && !path.IsAbs(c) && !filepath.IsAbs(h) && filepath.VolumeName(h) == "" &&
+			c != "." && c != ".." && !strings.HasPrefix(c, "../"):
+			guest = path.Join(gws, c)
 		default:
 			return nil, errInvalid("Give a path in the workspace, for example node_modules.",
 				"the shadow folder %q is not in the workspace %s", cleanText(s, 256), ws.Path)

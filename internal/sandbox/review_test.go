@@ -583,9 +583,9 @@ func TestStopTimeoutZeroKills(t *testing.T) {
 	}
 }
 
-// A host with no backend gives the phase error of its system. macOS has
-// the vz backend, so a daemon there with no driver tells which backend
-// works on macOS.
+// A daemon with no driver tells which backend works on its system: macOS
+// has the vz backend, and Windows has the openvmm backend. A system with
+// no backend gets an unavailable error.
 func TestNoBackendOnOtherSystems(t *testing.T) {
 	te := newTestEnv(t)
 	te.m.Close()
@@ -598,7 +598,7 @@ func TestNoBackendOnOtherSystems(t *testing.T) {
 		goos, code, msg string
 	}{
 		{"darwin", CodeUnavailable, "the gvisor backend needs Linux"},
-		{"windows", CodeNotImplemented, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
+		{"windows", CodeUnavailable, "the gvisor backend needs Linux"},
 		{"linux", CodeInvalid, `unknown backend "gvisor"`},
 	} {
 		hostOS = tc.goos
@@ -607,19 +607,19 @@ func TestNoBackendOnOtherSystems(t *testing.T) {
 			t.Fatalf("%s: %q", tc.goos, e.Message)
 		}
 	}
-	// A pull with the unpacker of such a host gives the same error.
-	err := pullError("x", fmt.Errorf("pull x: unpack: %w", NoBackendError("windows")))
-	if err.Code != CodeNotImplemented || !strings.HasSuffix(err.Message, "comes in phase 3 of the Sandpit roadmap.") {
+	// A pull with the unpacker of a host with no backend tells why.
+	err := pullError("x", fmt.Errorf("pull x: unpack: %w", NoBackendError("plan9")))
+	if err.Code != CodeUnavailable || !strings.Contains(err.Message, "Sandpit has no sandbox backend for plan9") {
 		t.Fatalf("pull error %+v", err)
 	}
-	if NoBackendError("linux") != nil || NoBackendError("darwin") != nil {
-		t.Fatal("linux or darwin has no backend")
+	if NoBackendError("linux") != nil || NoBackendError("darwin") != nil || NoBackendError("windows") != nil {
+		t.Fatal("linux, darwin or windows has no backend")
 	}
 	if e := NoBackendError("plan9"); e == nil || e.Code != CodeUnavailable {
 		t.Fatalf("plan9: %+v", e)
 	}
 	var xerr *Error
-	if !errors.As(error(NoBackendError("windows")), &xerr) {
+	if !errors.As(error(NoBackendError("plan9")), &xerr) {
 		t.Fatal("not an *Error")
 	}
 }

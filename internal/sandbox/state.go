@@ -90,7 +90,7 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	default:
 		return nil, agentState{}, fmt.Errorf("unknown workspace mode %q", cleanText(string(sb.Mode), 40))
 	}
-	if sb.Mode == ModeDirect && !isAbsClean(sb.Workspace) {
+	if sb.Mode == ModeDirect && !isHostAbsClean(sb.Workspace) {
 		return nil, agentState{}, errors.New("a direct-mount sandbox needs an absolute workspace path")
 	}
 	if err := checkCloneState(sb); err != nil {

@@ -303,8 +303,8 @@ func TestPhaseErrors(t *testing.T) {
 		req  CreateRequest
 		want string
 	}{
-		// The microVM backends are no phase errors (TestBackendSelection).
-		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "openvmm"}, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
+		// The microVM backends are no phase errors (TestBackendSelection,
+		// TestOpenVMMBackend).
 		{CreateRequest{Agent: "future", Workspace: ws}, "The future agent comes in phase 3 of the Sandpit roadmap."},
 	}
 	for _, c := range cases {
