@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"slices"
 	"time"
@@ -16,6 +17,12 @@ type opFunc func(ctx context.Context, opID string) (*Sandbox, *templates.Templat
 
 // runOp starts an operation in a goroutine and returns its first state.
 // sandbox is the sandbox name for the events, or "".
+//
+// fn gets the context of the operation. It ends at Close, and when
+// CancelOperation cancels the operation (hostops.go). When fn returns an
+// error after a cancel, the operation fails with errOpCancelled. When fn
+// returns nil after a cancel, the operation succeeds: the cancel came too
+// late to stop its work.
 func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, error) {
 	m.mu.Lock()
 	if m.closed {
@@ -27,29 +34,41 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 
 	now := time.Now().UTC()
 	op := &Operation{ID: "op-" + randHex(8), Kind: kind, Target: target, State: OpPending, CreatedAt: now}
+	ctx, cancel := context.WithCancelCause(m.ctx)
 	m.opMu.Lock()
 	m.pruneOpsLocked(now)
 	m.ops[op.ID] = op
+	m.opCancels[op.ID] = cancel
 	first := copyOp(op)
 	m.opMu.Unlock()
 	m.publishOp(sandbox, copyOp(first))
 
 	go func() {
 		defer m.wg.Done()
+		defer cancel(nil)
 		if m.opHook != nil {
 			m.opHook(kind, target, op.ID)
 		}
 		m.setOp(op.ID, sandbox, func(o *Operation) { o.State = OpRunning })
-		sb, tpl, err := fn(m.ctx, op.ID)
+		sb, tpl, err := fn(ctx, op.ID)
 		m.setOp(op.ID, sandbox, func(o *Operation) {
+			// setOp holds opMu, and CancelOperation cancels under opMu.
+			// So a cancel either comes before this point and counts, or
+			// finds the operation ended.
+			delete(m.opCancels, o.ID)
 			o.FinishedAt = time.Now().UTC()
 			o.Sandbox = publicSandbox(sb)
 			o.Template = cloneTemplate(tpl)
-			if err != nil {
+			switch {
+			case err != nil && errors.Is(context.Cause(ctx), errOpCancelled):
+				o.State = OpFailed
+				o.Err = cancelledError()
+				m.log.Info("operation cancelled", "op", o.ID, "kind", o.Kind, "target", o.Target)
+			case err != nil:
 				o.State = OpFailed
 				o.Err = asError(err, CodeInternal)
 				m.log.Info("operation failed", "op", o.ID, "kind", o.Kind, "target", o.Target, "err", o.Err.Message)
-			} else {
+			default:
 				o.State = OpSucceeded
 			}
 		})
@@ -132,6 +151,10 @@ func copyOp(op *Operation) *Operation {
 	}
 	c.Sandbox = cloneSandbox(op.Sandbox)
 	c.Template = cloneTemplate(op.Template)
+	if op.Login != nil {
+		l := *op.Login
+		c.Login = &l
+	}
 	return &c
 }
 

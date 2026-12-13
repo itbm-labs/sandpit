@@ -250,6 +250,8 @@ type fakeManager struct {
 	gets, lookups int
 	// review holds the data of review mode (diff_test.go).
 	review fakeReview
+	// host holds the host operations (login_test.go).
+	host fakeHostOps
 }
 
 type fakePut struct {

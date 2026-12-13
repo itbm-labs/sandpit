@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/sandbox"
@@ -48,9 +49,23 @@ type sandboxManager interface {
 	Diff(ctx context.Context, key string, o sandbox.DiffOptions) (*review.Diff, error)
 	Patch(ctx context.Context, key string, o sandbox.PatchOptions) (io.ReadCloser, error)
 	Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error)
+	RunHostOp(kind, target string, fn func(ctx context.Context, op *sandbox.Operation) error) (*sandbox.Operation, error)
+	CancelOperation(id string) (*sandbox.Operation, error)
+	SetOperationLogin(id string, l *oauth.HostLogin) error
+	PushOAuthFiles(ctx context.Context, scope, service string) error
 }
 
 var _ sandboxManager = (*sandbox.Manager)(nil)
+
+// loginManager is the part of *oauth.Manager that the server uses for the
+// OAuth logins on the host. Tests replace it with a fake.
+type loginManager interface {
+	StartHostLoginWith(ctx context.Context, scope, service string, method oauth.LoginMethod, o oauth.HostLoginOptions) (*oauth.HostLogin, <-chan oauth.LoginResult, error)
+	SubmitCode(id, code string) error
+	RemoveRecord(ctx context.Context, scope, service string) error
+}
+
+var _ loginManager = (*oauth.Manager)(nil)
 
 // Default intervals.
 const (
@@ -65,7 +80,10 @@ type server struct {
 	opts Options
 	// mgr is nil when Options.Manager is nil. The sandbox endpoints then
 	// answer 503.
-	mgr       sandboxManager
+	mgr sandboxManager
+	// logins is nil when Options.OAuth is nil. The login endpoints then
+	// answer 503.
+	logins    loginManager
 	log       *slog.Logger
 	idem      *idemCache
 	injector  *credentials.Injector
@@ -121,6 +139,9 @@ func build(opts Options) (*server, error) {
 	}
 	if opts.Manager != nil {
 		s.mgr = opts.Manager
+	}
+	if opts.OAuth != nil {
+		s.logins = opts.OAuth
 	}
 	return s, nil
 }

@@ -7,6 +7,8 @@ import (
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/review"
@@ -295,6 +297,9 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		sb := apiSandbox(op.Sandbox)
 		out.Sandbox = &sb
 	}
+	if op.Login != nil {
+		out.Login = apiSecretLogin(op.Login)
+	}
 	if t := op.Template; t != nil {
 		info := sandbox.TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]}
 		if s.mgr != nil {
@@ -309,6 +314,57 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		out.Template = &at
 	}
 	return out
+}
+
+// apiSecretLogin converts the OAuth login of a secret.login operation to
+// the API model. The model has no token. Its authorize URL has the state
+// value of the login, because the user must open it.
+func apiSecretLogin(l *oauth.HostLogin) *api.SecretLogin {
+	return &api.SecretLogin{
+		Method:          api.SecretLoginMethod(l.Method),
+		Scope:           l.Scope,
+		Service:         l.Service,
+		AuthorizeUrl:    ptrIf(l.AuthorizeURL),
+		RedirectUri:     ptrIf(l.RedirectURI),
+		UserCode:        ptrIf(l.UserCode),
+		VerificationUri: ptrIf(l.VerificationURI),
+		ExpiresAt:       timePtr(l.ExpiresAt),
+		AccountEmail:    ptrIf(l.AccountEmail),
+	}
+}
+
+// apiSecretOAuth converts an OAuth record to the API model. The model has
+// no token.
+func apiSecretOAuth(t oauth.Token) *api.SecretOAuth {
+	origin := api.SecretOAuthOriginHost
+	if t.Origin == oauth.OriginSandbox {
+		origin = api.SecretOAuthOriginSandbox
+	}
+	return &api.SecretOAuth{
+		Provider:     t.Provider,
+		ExpiresAt:    timePtr(t.ExpiresAt),
+		RefreshedAt:  timePtr(t.RefreshedAt),
+		AccountEmail: ptrIf(t.Account.Email),
+		Origin:       origin,
+		NeedsLogin:   t.NeedsLogin,
+	}
+}
+
+// apiLoginMethods returns the methods of the OAuth logins on the host of a
+// service, or nil when the service has no OAuth provider.
+func apiLoginMethods(svc credentials.Service) *[]api.SecretLoginMethod {
+	if svc.OAuth == "" {
+		return nil
+	}
+	p, ok := oauth.LookupProvider(svc.OAuth)
+	if !ok {
+		return nil
+	}
+	var out []api.SecretLoginMethod
+	for _, m := range p.LoginMethods() {
+		out = append(out, api.SecretLoginMethod(m))
+	}
+	return slicePtr(out)
 }
 
 func apiTemplate(ti sandbox.TemplateInfo) api.Template {

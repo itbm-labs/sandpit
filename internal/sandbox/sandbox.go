@@ -7,7 +7,10 @@
 // after a daemon restart.
 //
 // Long operations (create, start, stop, remove, template pull) run in the
-// background. They return an Operation at once.
+// background. They return an Operation at once. RunHostOp runs a long
+// operation that belongs to no sandbox, for example an OAuth login on the
+// host (OpSecretLogin). CancelOperation cancels an operation of the kind
+// OpSecretLogin that has not ended.
 //
 // # Backends
 //
@@ -95,6 +98,10 @@
 // BROWSER shim. No log line, event or error contains a placeholder or the
 // data of an agent file.
 //
+// The API server runs an OAuth login on the host in a host operation
+// (RunHostOp with OpSecretLogin). After a login, PushOAuthFiles sends the
+// new agent files to the running sandboxes that use the login.
+//
 // # Review mode
 //
 // In review mode (ModeReview), the host workspace is the read-only lower
@@ -176,6 +183,7 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -421,6 +429,13 @@ type Operation struct {
 	Template   *templates.Template `json:"template,omitempty"`
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
+	// Login is the OAuth login on the host of an operation of the kind
+	// OpSecretLogin, or nil. The function of RunHostOp sets it with
+	// SetOperationLogin. Its AuthorizeURL has the state value of the
+	// login, and its UserCode is the code of a device login. So Login is
+	// not in the JSON form of the operation, and an operation event never
+	// shows it. Only the API answers of the operation show it.
+	Login *oauth.HostLogin `json:"-"`
 }
 
 // ExecRequest is the input of Exec.

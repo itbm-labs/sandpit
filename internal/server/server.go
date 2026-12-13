@@ -34,6 +34,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/sandbox"
@@ -62,6 +63,11 @@ type Options struct {
 	// /v1/system/shutdown calls it after it writes the answer. It must
 	// not block. With nil, the endpoint answers 503 unavailable.
 	Shutdown func()
+	// OAuth runs the OAuth logins on the host (POST
+	// /v1/secrets/{scope}/{name}/login), and revokes an OAuth record that
+	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login
+	// endpoints answer 503 unavailable.
+	OAuth *oauth.Manager
 }
 
 // New returns the HTTP handler of the API.

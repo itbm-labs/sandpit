@@ -63,6 +63,9 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// FailLogin, if set, makes the OAuth logins on the host fail with this
+	// error at their end. See login.go for the login rules.
+	FailLogin *api.Error
 	// FailPublish, if set, makes POST /v1/sandboxes/{id}/ports of a sandbox
 	// that exists fail with this error. The HTTP status comes from the
 	// code, as in the daemon. See ports.go for the port rules.
@@ -123,6 +126,8 @@ type Server struct {
 	// reviews holds the review mode data of sandboxes by name or ID (see
 	// SetReview in review.go).
 	reviews map[string]*reviewData
+	// logins holds the OAuth logins on the host (login.go).
+	logins loginState
 
 	// DropEventsAfter closes an event stream after this number of events,
 	// once for each value. Zero turns it off.
@@ -190,8 +195,10 @@ func StartAt(socket string) (*Server, error) {
 			Approvals:     api.ApprovalSettings{Enabled: false, TimeoutSeconds: 30},
 		},
 		Services: []api.Service{
-			{Name: "anthropic", Env: []string{"ANTHROPIC_API_KEY"}, Hosts: []string{"api.anthropic.com"}, Injection: ptr("anthropic"), Phase: 1},
-			{Name: "openai", Env: []string{"OPENAI_API_KEY"}, Hosts: []string{"api.openai.com"}, Injection: ptr("bearer"), Phase: 1},
+			{Name: "anthropic", Env: []string{"ANTHROPIC_API_KEY"}, Hosts: []string{"api.anthropic.com"}, Injection: ptr("anthropic"), Phase: 1,
+				LoginMethods: &[]api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodManual}},
+			{Name: "openai", Env: []string{"OPENAI_API_KEY"}, Hosts: []string{"api.openai.com"}, Injection: ptr("bearer"), Phase: 1,
+				LoginMethods: &[]api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodDevice}},
 			{Name: "github", Env: []string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: []string{"api.github.com", "github.com"}, Injection: ptr("bearer"), Phase: 1},
 		},
 		Info: api.SystemInfo{
@@ -608,7 +615,8 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 }
 
 // GetOperation implements api.ServerInterface. An operation finishes after
-// OpPolls polls.
+// OpPolls polls. A manual OAuth login finishes only after its code (see
+// login.go).
 func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -617,7 +625,7 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 		notFound(w, "operation", id)
 		return
 	}
-	if op.State == api.OperationStatePending || op.State == api.OperationStateRunning {
+	if (op.State == api.OperationStatePending || op.State == api.OperationStateRunning) && !s.loginWaits(op) {
 		s.opSeen[id]++
 		if s.opSeen[id] > s.OpPolls {
 			op.State = api.OperationStateSucceeded

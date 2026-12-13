@@ -10,6 +10,7 @@ import (
 
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm/sandpit/pkg/client/clienttest"
 )
 
 func TestRuleForRecord(t *testing.T) {
@@ -168,7 +169,8 @@ func TestSecretService(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.srv.Lock()
-	e.srv.Services = []api.Service{{Name: "anthropic", Hosts: []string{"api.anthropic.com"}, Env: []string{"ANTHROPIC_API_KEY"}}}
+	e.srv.Services = []api.Service{{Name: "anthropic", Hosts: []string{"api.anthropic.com"}, Env: []string{"ANTHROPIC_API_KEY"},
+		LoginMethods: &[]api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodManual}}}
 	e.srv.Unlock()
 
 	const value = "sk-test-0123456789"
@@ -204,22 +206,38 @@ func TestSecretService(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// OAuth logins come in a later package: the daemon answers 501.
-	if _, err := e.set.Secret.Login(ctx, "global", "anthropic", "browser"); errCode(err) != CodeNotImplemented {
-		t.Errorf("Login = %v", err)
+	// OAuth logins on the host.
+	op, err := e.set.Secret.Login(ctx, "global", "anthropic", "browser")
+	if err != nil || op.Kind != api.OperationKindSecretLogin || op.Login == nil || op.Login.AuthorizeUrl == nil {
+		t.Errorf("Login = %+v, %v", op, err)
 	}
 	if _, err := e.set.Secret.Login(ctx, "global", "anthropic", "magic"); errCode(err) != CodeInvalid {
 		t.Errorf("Login with a bad method = %v", err)
 	}
-	_, err = e.set.Secret.SubmitLoginCode(ctx, "op1", "code-123456")
-	if errCode(err) != CodeNotImplemented || strings.Contains(err.Error(), "code-123456") {
-		t.Errorf("SubmitLoginCode = %v", err)
+	_, err = e.set.Secret.SubmitLoginCode(ctx, "op1", "code-123456#x")
+	if errCode(err) != CodeNotFound || strings.Contains(err.Error(), "code-123456") {
+		t.Errorf("SubmitLoginCode of an unknown operation = %v", err)
 	}
 	if _, err := e.set.Secret.SubmitLoginCode(ctx, "op1", ""); errCode(err) != CodeInvalid {
 		t.Errorf("SubmitLoginCode with no code = %v", err)
 	}
-	if _, err := e.set.Secret.CancelLogin(ctx, "op1"); errCode(err) != CodeNotImplemented {
+	manual, err := e.set.Secret.Login(ctx, "global", "anthropic", "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = e.set.Secret.SubmitLoginCode(ctx, manual.Id, "code-123456#other-state")
+	if errCode(err) != CodeInvalid || strings.Contains(err.Error(), "code-123456") {
+		t.Errorf("SubmitLoginCode with the state of another login = %v", err)
+	}
+	if _, err := e.set.Secret.CancelLogin(ctx, manual.Id); err != nil {
 		t.Errorf("CancelLogin = %v", err)
+	}
+	if _, err := e.set.Secret.CancelLogin(ctx, manual.Id); errCode(err) != CodeConflict {
+		t.Errorf("CancelLogin of an ended login = %v", err)
+	}
+	_, err = e.set.Secret.SubmitLoginCode(ctx, manual.Id, "code-123456#"+clienttest.LoginState(manual.Id))
+	if errCode(err) != CodeConflict || strings.Contains(err.Error(), "code-123456") {
+		t.Errorf("SubmitLoginCode of a cancelled login = %v", err)
 	}
 }
 

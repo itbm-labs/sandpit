@@ -386,6 +386,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// POST /v1/system/shutdown stops the daemon as SIGTERM does.
 		// Windows has no SIGTERM.
 		Shutdown: d.requestStop,
+		// The OAuth logins on the host (secret login) and the revoke of
+		// an OAuth record at secret rm.
+		OAuth: om,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)

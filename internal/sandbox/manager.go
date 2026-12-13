@@ -168,6 +168,9 @@ type manager struct {
 
 	opMu sync.Mutex
 	ops  map[string]*Operation
+	// opCancels holds the cancel function of the context of each
+	// operation that runs, by operation ID (hostops.go). Guarded by opMu.
+	opCancels map[string]context.CancelCauseFunc
 
 	checkMu sync.Mutex
 	checks  map[string]*checkState
@@ -221,6 +224,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},
+		opCancels:      map[string]context.CancelCauseFunc{},
 		checks:         map[string]*checkState{},
 		startTimeout:   defaultStartTimeout,
 		pullTimeout:    defaultPullTimeout,
