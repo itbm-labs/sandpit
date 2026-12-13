@@ -93,11 +93,30 @@ describe("Changes tab", () => {
     await changeRows(3);
     fireEvent.click(screen.getByRole("button", { name: "Show the patch of src/app.ts" }));
     const pre = await screen.findByTestId("patch");
-    expect(mockCalls("SandboxService.Patch").map((c) => c.args)).toEqual([[review, ["src/app.ts"], -1]]);
+    // The patch names the digests that the tab showed, so the daemon
+    // shows only the content that an apply of the same change writes.
+    const shown = (mockState().diffs[review].changes ?? []).find((c) => c.path === "src/app.ts");
+    const seen = [{ path: "src/app.ts", old_digest: shown?.old_digest, new_digest: shown?.new_digest }];
+    expect(mockCalls("SandboxService.PatchSeen").map((c) => c.args)).toEqual([[review, ["src/app.ts"], seen, -1]]);
+    expect(mockCalls("SandboxService.Patch")).toEqual([]);
     expect(pre.tagName).toBe("PRE");
     const lines = Array.from(pre.querySelectorAll(".pl"));
     expect(lines.map((l) => l.className)).toEqual(["pl meta", "pl meta", "pl hunk", "pl ctx", "pl del", "pl add", "pl add"]);
     expect(pre.textContent).toContain("+const port = 8080;");
+  });
+
+  it("shows no patch when the sandbox changed the file after the list", async () => {
+    render(<DiffTab sandbox={sandbox(review)} onUnsupported={() => undefined} />);
+    await changeRows(3);
+    // The daemon now has another file at src/app.ts. The tab still shows
+    // the list that it loaded.
+    const d = mockState().diffs[review];
+    const changes = (d.changes ?? []).map((c) => (c.path === "src/app.ts" ? { ...c, new_digest: `sha256:${"9".repeat(64)}` } : c));
+    mockState().diffs[review] = { ...d, changes };
+    fireEvent.click(screen.getByRole("button", { name: "Show the patch of src/app.ts" }));
+    expect(await screen.findByText(/Cannot load the patch/)).toBeTruthy();
+    expect(screen.getByText(/not the changes of the diff that you saw/)).toBeTruthy();
+    expect(screen.queryByTestId("patch")).toBeNull();
   });
 
   it("loads the changes again after a review event of the sandbox", async () => {

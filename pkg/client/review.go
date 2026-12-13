@@ -32,6 +32,13 @@ type PatchOptions struct {
 	// Context is the number of context lines around each change, from 0
 	// to 100. Nil means the default of the daemon, 3 lines.
 	Context *int
+	// Expect holds the digests of the changes that you saw, from the
+	// ReviewDiff of SandboxDiff. With items, the call uses POST, and the
+	// daemon gives a conflict when the changes of the patch are not
+	// exactly these changes. Send the same items in the expect list of
+	// ApplySandboxChanges: the apply then writes only the content that
+	// the patch showed.
+	Expect []api.ReviewExpect
 }
 
 // SandboxDiff lists the changes of a sandbox in review mode. opts can be
@@ -70,18 +77,34 @@ func (c *Client) SandboxDiff(ctx context.Context, sandbox string, opts *DiffOpti
 // The patch comes from the guest. Before you show it on a terminal, escape
 // the control characters.
 func (c *Client) SandboxPatch(ctx context.Context, sandbox string, opts *PatchOptions) (io.ReadCloser, error) {
-	params := &api.GetSandboxPatchParams{}
-	if opts != nil {
+	var resp *http.Response
+	var err error
+	if opts != nil && len(opts.Expect) > 0 {
+		ex := slices.Clone(opts.Expect)
+		body := api.ReviewPatch{Expect: &ex}
 		if len(opts.Paths) > 0 {
 			p := slices.Clone(opts.Paths)
-			params.Path = &p
+			body.Paths = &p
 		}
 		if opts.Context != nil {
 			n := *opts.Context
-			params.Context = &n
+			body.Context = &n
 		}
+		resp, err = c.api.PostSandboxPatch(ctx, sandbox, body)
+	} else {
+		params := &api.GetSandboxPatchParams{}
+		if opts != nil {
+			if len(opts.Paths) > 0 {
+				p := slices.Clone(opts.Paths)
+				params.Path = &p
+			}
+			if opts.Context != nil {
+				n := *opts.Context
+				params.Context = &n
+			}
+		}
+		resp, err = c.api.GetSandboxPatch(ctx, sandbox, params)
 	}
-	resp, err := c.api.GetSandboxPatch(ctx, sandbox, params)
 	if err != nil {
 		return nil, c.transportErr(err)
 	}

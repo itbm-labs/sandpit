@@ -440,6 +440,105 @@ func TestApplyExpect(t *testing.T) {
 	checkItems(t, res, map[string]string{"b.txt": "write applied"})
 }
 
+// TestApplyExpectNoDigest checks that Apply refuses a file with no SHA-256
+// from the guest when the client sent an Expect item for it. With no
+// digest, the guest can send other content at each read, so the content
+// that the client saw is not tied to the content that Apply writes.
+func TestApplyExpectNoDigest(t *testing.T) {
+	needUnix(t)
+	setup := func() (*host, *upper) {
+		h := newHost(t).file("a.txt", "host\n", 0o644)
+		u := newUpper().file("b.txt", "b\n", 0o644).add(guestproto.ReviewEntry{
+			Path: "a.txt", Type: guestproto.ReviewFile, Mode: 0o644, Size: 6, Since: future,
+		})
+		u.data["a.txt"] = "guest\n"
+		return h, u
+	}
+	h, u := setup()
+	d := compare(t, h, u, CompareOptions{})
+	c := byPath(d)["a.txt"]
+	if c.NewDigest != "" {
+		t.Fatalf("new digest %q, want none", c.NewDigest)
+	}
+	// The client sends the digests that it saw: the new digest is empty.
+	// The guest sends other content of the same size at the apply.
+	f := &fetcher{u: u, change: func(p, data string) string {
+		if p == "a.txt" {
+			return "evil!\n"
+		}
+		return data
+	}}
+	req := ApplyRequest{Expect: []Expect{
+		{Path: "a.txt", OldDigest: c.OldDigest, NewDigest: c.NewDigest},
+		{Path: "b.txt", OldDigest: DigestAbsent, NewDigest: "sha256:" + sha("b\n")},
+	}}
+	res, err := Apply(context.Background(), d, h.root, f, req, applyOpts(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkCounts(t, res)
+	checkItems(t, res, map[string]string{"a.txt": "write refused", "b.txt": "write applied"})
+	if it := itemOf(t, res, "a.txt"); it.Reason != refusedNoDigest {
+		t.Errorf("reason %q", it.Reason)
+	}
+	if h.read("a.txt") != "host\n" {
+		t.Error("apply wrote a file that it cannot tie to the diff that the client saw")
+	}
+
+	// With no Expect item, the request names no content that the client
+	// saw, so Apply writes the file as it is now.
+	h, u = setup()
+	res, _ = runApply(t, h, u, ApplyRequest{Paths: []string{"a.txt"}}, nil)
+	checkItems(t, res, map[string]string{"a.txt": "write applied"})
+	if h.read("a.txt") != "guest\n" {
+		t.Errorf("a.txt = %q", h.read("a.txt"))
+	}
+}
+
+// TestCheckSeen checks the check of a patch against the changes that the
+// client saw.
+func TestCheckSeen(t *testing.T) {
+	needUnix(t)
+	h := newHost(t).file("a.txt", "host\n", 0o644).file("gone.txt", "x\n", 0o644)
+	u := newUpper().file("a.txt", "guest\n", 0o644).file("b.txt", "b\n", 0o644).whiteout("gone.txt")
+	d := compare(t, h, u, CompareOptions{})
+	seen := func() []Expect {
+		var ex []Expect
+		for _, c := range d.Changes {
+			ex = append(ex, Expect{Path: c.Path, OldDigest: c.OldDigest, NewDigest: c.NewDigest})
+		}
+		return ex
+	}
+	if err := CheckSeen(d, seen()); err != nil {
+		t.Fatalf("the changes that the client saw: %v", err)
+	}
+	if err := CheckSeen(d, nil); err != nil {
+		t.Fatalf("no expect items: %v", err)
+	}
+	other := "sha256:" + sha("other")
+	for name, edit := range map[string]func([]Expect) []Expect{
+		"new digest": func(ex []Expect) []Expect { ex[0].NewDigest = other; return ex },
+		"old digest": func(ex []Expect) []Expect { ex[0].OldDigest = other; return ex },
+		"empty digest": func(ex []Expect) []Expect {
+			ex[0].NewDigest = ""
+			return ex
+		},
+		"change not seen": func(ex []Expect) []Expect { return ex[1:] },
+		"change gone": func(ex []Expect) []Expect {
+			return append(ex, Expect{Path: "c.txt", OldDigest: DigestAbsent, NewDigest: other})
+		},
+	} {
+		err := CheckSeen(d, edit(seen()))
+		if !errors.Is(err, ErrNotSeen) {
+			t.Errorf("%s: error %v, want ErrNotSeen", name, err)
+		}
+	}
+	err := CheckSeen(d, []Expect{{Path: "../x"}})
+	if !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("a bad path: error %v, want ErrInvalidRequest", err)
+	}
+}
+
 func TestApplyDiscard(t *testing.T) {
 	needUnix(t)
 	h := newHost(t).file("a", "host\n", 0o644).file("d/x", "x\n", 0o644).file("d/y", "y\n", 0o644)

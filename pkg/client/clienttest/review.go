@@ -38,6 +38,10 @@ import (
 //     checked_at).
 //   - GET diff/patch gives the sections of the patch whose "diff --git"
 //     line names a selected path, or all of the patch with no paths.
+//     POST diff/patch takes the paths and the context in the body. With
+//     expect items, each selected change must have an item with the same
+//     digests, and each item must name a selected change; else the fake
+//     gives 409 conflict and no patch, as the daemon does.
 //   - POST apply plans each selected change as the daemon does: refused
 //     changes are refused, conflicts and expect digests that are not the
 //     digests of the change block all writes unless overwrite is true,
@@ -288,7 +292,39 @@ func (s *Server) GetSandboxDiff(w http.ResponseWriter, _ *http.Request, id api.S
 
 // GetSandboxPatch implements api.ServerInterface.
 func (s *Server) GetSandboxPatch(w http.ResponseWriter, _ *http.Request, id api.SandboxID, params api.GetSandboxPatchParams) {
-	if c := params.Context; c != nil && (*c < 0 || *c > maxReviewContext) {
+	s.writePatch(w, id, params.Path, params.Context, nil)
+}
+
+// PostSandboxPatch implements api.ServerInterface.
+func (s *Server) PostSandboxPatch(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
+	var req api.ReviewPatch
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxApplyBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			writeError(w, http.StatusRequestEntityTooLarge, "invalid_argument",
+				fmt.Sprintf("the request body is larger than %d bytes", maxApplyBody), "")
+			return
+		}
+		writeError(w, http.StatusBadRequest, "invalid_argument", "bad JSON body: "+err.Error(), "")
+		return
+	}
+	var expect []api.ReviewExpect
+	if req.Expect != nil {
+		expect = *req.Expect
+	}
+	if len(expect) > maxReviewPaths {
+		writeError(w, http.StatusBadRequest, "invalid_argument",
+			fmt.Sprintf("the expect list is not valid: it has %d items, more than %d", len(expect), maxReviewPaths), "")
+		return
+	}
+	s.writePatch(w, id, req.Paths, req.Context, expect)
+}
+
+// writePatch writes the patch of a GET or a POST diff/patch.
+func (s *Server) writePatch(w http.ResponseWriter, id api.SandboxID, reqPaths *[]string, contextLines *int, expect []api.ReviewExpect) {
+	if c := contextLines; c != nil && (*c < 0 || *c > maxReviewContext) {
 		writeError(w, http.StatusBadRequest, "invalid_argument",
 			fmt.Sprintf("context must be from 0 to %d, not %d", maxReviewContext, *c), "")
 		return
@@ -300,8 +336,8 @@ func (s *Server) GetSandboxPatch(w http.ResponseWriter, _ *http.Request, id api.
 		return
 	}
 	var in []string
-	if params.Path != nil {
-		in = *params.Path
+	if reqPaths != nil {
+		in = *reqPaths
 	}
 	paths, ok := reviewPaths(w, sb, in)
 	if !ok {
@@ -309,15 +345,63 @@ func (s *Server) GetSandboxPatch(w http.ResponseWriter, _ *http.Request, id api.
 		return
 	}
 	var patch string
+	var changes []api.ReviewChange
 	if rd := s.reviewOf(sb); rd != nil {
 		patch = filterPatch(rd.patch, paths)
+		changes = rd.diff.Changes
 	}
+	name := sb.Name
 	s.mu.Unlock()
+	if msg := checkSeen(changes, paths, expect); msg != "" {
+		writeError(w, http.StatusConflict, "conflict", msg,
+			"The sandbox changed the files. Load the changes again: sandpit diff "+name)
+		return
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/x-diff; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, patch)
+}
+
+// checkSeen checks the selected changes against the expect items, as
+// review.CheckSeen does in the daemon. It returns the error message, or
+// "" when the changes are the changes of expect. With no expect items, it
+// checks nothing.
+func checkSeen(changes []api.ReviewChange, paths []string, expect []api.ReviewExpect) string {
+	if len(expect) == 0 {
+		return ""
+	}
+	const prefix = "the changes are not the changes of the diff that you saw: "
+	left := make(map[string]api.ReviewExpect, len(expect))
+	for _, e := range expect {
+		left[e.Path] = e
+	}
+	deref := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	for _, c := range changes {
+		if _, ok := selectedBy(c.Path, paths); !ok {
+			continue
+		}
+		e, ok := left[c.Path]
+		if !ok {
+			return prefix + fmt.Sprintf("the change %q is not in that diff", c.Path)
+		}
+		if deref(e.OldDigest) != deref(c.OldDigest) || deref(e.NewDigest) != deref(c.NewDigest) {
+			return prefix + fmt.Sprintf("the change %q is not the same now", c.Path)
+		}
+		delete(left, c.Path)
+	}
+	for _, e := range expect {
+		if _, ok := left[e.Path]; ok {
+			return prefix + fmt.Sprintf("the change %q is not in the diff now", e.Path)
+		}
+	}
+	return ""
 }
 
 // filterPatch returns the file sections of a patch whose "diff --git"

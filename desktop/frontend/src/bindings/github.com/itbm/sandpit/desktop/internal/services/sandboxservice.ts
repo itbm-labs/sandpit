@@ -84,6 +84,17 @@ export function Patch(id: string, paths: string[] | null, contextLines: number):
 }
 
 /**
+ * PatchSeen is Patch for the changes that the app showed. expect holds
+ * their digests, from Diff: the daemon refuses the patch when the changes
+ * are not these changes any more (CodeConflict). Send the same digests in
+ * the expect list of Apply, so that the apply writes only the content
+ * that the patch showed.
+ */
+export function PatchSeen(id: string, paths: string[] | null, expect: api$0.ReviewExpect[] | null, contextLines: number): $CancellablePromise<$models.PatchText | null> {
+    return $Call.ByID(1736878099, id, paths, expect, contextLines);
+}
+
+/**
  * Ports returns the published ports of a sandbox.
  */
 export function Ports(id: string): $CancellablePromise<api$0.Port[] | null> {

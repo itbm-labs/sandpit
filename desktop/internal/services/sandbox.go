@@ -18,6 +18,10 @@ const MaxPatch = 8 << 20
 // maxDiffPaths is the most paths of a Diff or Patch call.
 const maxDiffPaths = 4096
 
+// maxSeenItems is the largest number of expect items of PatchSeen: the
+// limit of the daemon (review.MaxApplyPaths).
+const maxSeenItems = 100000
+
 // SandboxRow is one row of the Sandboxes screen.
 type SandboxRow struct {
 	// Sandbox is the sandbox as the daemon reports it.
@@ -207,13 +211,30 @@ func (s *SandboxService) Diff(ctx context.Context, id string, paths []string, st
 // negative number gives the default of the daemon. The patch is at most
 // 8 MiB.
 func (s *SandboxService) Patch(ctx context.Context, id string, paths []string, contextLines int) (*PatchText, error) {
+	return s.patch(ctx, id, paths, nil, contextLines)
+}
+
+// PatchSeen is Patch for the changes that the app showed. expect holds
+// their digests, from Diff: the daemon refuses the patch when the changes
+// are not these changes any more (CodeConflict). Send the same digests in
+// the expect list of Apply, so that the apply writes only the content
+// that the patch showed.
+func (s *SandboxService) PatchSeen(ctx context.Context, id string, paths []string, expect []api.ReviewExpect, contextLines int) (*PatchText, error) {
+	if len(expect) > maxSeenItems {
+		return nil, invalidf("at most %d expect items", maxSeenItems)
+	}
+	return s.patch(ctx, id, paths, expect, contextLines)
+}
+
+// patch is Patch with the expect items.
+func (s *SandboxService) patch(ctx context.Context, id string, paths []string, expect []api.ReviewExpect, contextLines int) (*PatchText, error) {
 	if err := checkID("sandbox", id); err != nil {
 		return nil, err
 	}
 	if len(paths) > maxDiffPaths {
 		return nil, invalidf("at most %d paths", maxDiffPaths)
 	}
-	opts := &client.PatchOptions{Paths: paths}
+	opts := &client.PatchOptions{Paths: paths, Expect: expect}
 	if contextLines > 100 {
 		return nil, invalidf("the number of context lines must be from 0 to 100")
 	}

@@ -921,6 +921,8 @@ func reviewError(name, what string, err error) *Error {
 		return errInvalid("", "%s", msg)
 	case errors.Is(err, review.ErrNoChange):
 		return errInvalid("See the changes with: sandpit diff "+name, "%s", msg)
+	case errors.Is(err, review.ErrNotSeen):
+		return newError(CodeConflict, "The sandbox changed the files. Load the changes again: sandpit diff "+name, "%s", msg)
 	case errors.Is(err, review.ErrTruncated):
 		return errInvalid("Name the paths to apply.", "%s", msg)
 	case errors.Is(err, review.ErrPatchLimit):
@@ -982,6 +984,9 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 	if xerr != nil {
 		return nil, xerr
 	}
+	if err := review.CheckApplyRequest(review.ApplyRequest{Expect: o.Expect}); err != nil {
+		return nil, reviewError(sb.Name, "check the changes", err)
+	}
 	r, xerr := m.openReview(ctx, e, false, false)
 	if xerr != nil {
 		return nil, xerr
@@ -992,6 +997,14 @@ func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.Rea
 		return nil, xerr
 	}
 	m.observeReview(e, d, r.base)
+	// The patch reads the guest again. With the digests that the client
+	// saw, the patch shows only those changes: the tar stream must match
+	// the SHA-256 of the list, and the list must match the digests. An
+	// apply with the same digests then writes the content of the patch.
+	if err := review.CheckSeen(d, o.Expect); err != nil {
+		r.close()
+		return nil, reviewError(sb.Name, "check the changes", err)
+	}
 	pctx, cancel := context.WithCancel(ctx)
 	pr, pw := io.Pipe()
 	ps := &pipeStream{PipeReader: pr, cancel: cancel, done: make(chan struct{})}

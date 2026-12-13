@@ -171,7 +171,10 @@ tabs:
   the row, for this sandbox or for all sandboxes.
 - **Changes**: only for a sandbox in review mode. The tab lists the changes
   in the review copy of the workspace. Select the changes, then show their
-  patch, apply them to your workspace, or discard them.
+  patch, apply them to your workspace, or discard them. The patch and the
+  apply send the digests of the list, so the apply writes only the
+  content that the patch showed. When the sandbox changed a file after
+  the list, the patch fails. Select **Refresh** to load the list again.
 - **Settings**: the details of the sandbox, its published ports, its rules
   and its secrets.
 

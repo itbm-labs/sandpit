@@ -321,6 +321,13 @@ only when you apply a change. See [Review mode](workspaces.md#review-mode).
   `--overwrite`. So apply never writes a version that you did not see.
   When the list of changes is too large to send, the CLI warns, and apply
   uses the changes of the sandbox at the time of the apply.
+- The `d` answer of `sandpit apply -i` and the patch of the desktop app
+  send the same digests. The daemon reads the sandbox again for the
+  patch, and refuses it when a change is not the change of the digests.
+  So the sandbox cannot show you one file and then apply another.
+- With the digests, apply refuses a file that has no SHA-256 from the
+  sandbox, because it cannot check the content. Give the path of such a
+  file to apply it.
 - The JSON output marks changes that need care: `host-code`, `executable`,
   `setuid-dropped`, `mode` and `large`.
 

@@ -122,6 +122,51 @@ func TestSandboxPatch(t *testing.T) {
 	}
 }
 
+// TestSandboxPatchExpect checks that a patch with expect items uses POST
+// with the items, and that the daemon refuses a patch of changes that are
+// not the changes of the items.
+func TestSandboxPatchExpect(t *testing.T) {
+	c, srv := reviewFake(t)
+	ctx := context.Background()
+	d, err := c.SandboxDiff(ctx, "box", &DiffOptions{Paths: []string{"a.go"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := d.Changes[0]
+	seen := []api.ReviewExpect{{Path: ch.Path, OldDigest: ch.OldDigest, NewDigest: ch.NewDigest}}
+	rc, err := c.SandboxPatch(ctx, "box", &PatchOptions{Paths: []string{"a.go"}, Expect: seen})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(got) != "diff --git a/a.go b/a.go\n+package a\n" {
+		t.Errorf("patch %q", got)
+	}
+	if n := len(srv.RequestsTo("GET", "/v1/sandboxes/box/diff/patch")); n != 0 {
+		t.Errorf("%d GET requests, want none", n)
+	}
+	reqs := srv.RequestsTo("POST", "/v1/sandboxes/box/diff/patch")
+	if len(reqs) != 1 {
+		t.Fatalf("%d POST requests, want 1", len(reqs))
+	}
+	var body api.ReviewPatch
+	if err := json.Unmarshal(reqs[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Paths == nil || !reflect.DeepEqual(*body.Paths, []string{"a.go"}) || body.Expect == nil || !reflect.DeepEqual(*body.Expect, seen) {
+		t.Errorf("body %s", reqs[0].Body)
+	}
+
+	// The sandbox changed the file after the diff.
+	seen[0].NewDigest = ptr("sha256:" + strings.Repeat("9", 64))
+	rc, err = c.SandboxPatch(ctx, "box", &PatchOptions{Paths: []string{"a.go"}, Expect: seen})
+	var e *Error
+	if rc != nil || !errors.As(err, &e) || e.Code != CodeConflict {
+		t.Errorf("patch of a changed file: %v", err)
+	}
+}
+
 func TestApplySandboxChanges(t *testing.T) {
 	c, srv := reviewFake(t)
 	ctx := context.Background()

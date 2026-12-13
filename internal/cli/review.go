@@ -807,6 +807,18 @@ func (a *app) setSeen(req *api.ReviewApply, changes []api.ReviewChange, paths []
 	}
 }
 
+// seenUnder returns the expect items of the changes at the path p and in
+// the folder p: the digests that the user saw.
+func seenUnder(changes []api.ReviewChange, p string) []api.ReviewExpect {
+	var ex []api.ReviewExpect
+	for _, ch := range changes {
+		if ch.Path == p || strings.HasPrefix(ch.Path, p+"/") {
+			ex = append(ex, api.ReviewExpect{Path: ch.Path, OldDigest: ch.OldDigest, NewDigest: ch.NewDigest})
+		}
+	}
+	return ex
+}
+
 // inFolderOf tells if a parent folder of the relative path p is in set.
 func inFolderOf(p string, set map[string]bool) bool {
 	for q := path.Dir(p); q != "." && q != "/"; q = path.Dir(q) {
@@ -884,7 +896,11 @@ func (a *app) chooseChanges(ctx context.Context, c *client.Client, name string, 
 				quit = true
 				break ask
 			case "d", "diff":
-				if err := a.showPatch(ctx, c, name, &client.PatchOptions{Paths: []string{ch.Path}}, a.useColor("auto")); err != nil {
+				// The patch reads the sandbox again. The digests of the
+				// diff tie it to the apply: the daemon shows only these
+				// changes, and the apply writes only these changes.
+				po := &client.PatchOptions{Paths: []string{ch.Path}, Expect: seenUnder(d.Changes, ch.Path)}
+				if err := a.showPatch(ctx, c, name, po, a.useColor("auto")); err != nil {
 					return nil, err
 				}
 			default:

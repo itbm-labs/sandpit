@@ -22,7 +22,9 @@ import (
 //
 //   - GET /v1/sandboxes/{id}/diff lists the changes (sandbox.Manager.Diff).
 //   - GET /v1/sandboxes/{id}/diff/patch streams the changes as a patch in
-//     the format of git diff (sandbox.Manager.Patch).
+//     the format of git diff (sandbox.Manager.Patch). POST does the same
+//     with the options in the body, and can name the digests of the
+//     changes that the client saw (expect).
 //   - POST /v1/sandboxes/{id}/apply copies the selected changes to the
 //     host, or discards them (sandbox.Manager.Apply).
 //
@@ -32,18 +34,20 @@ import (
 // so they are untrusted data. The server sends them as data, and never
 // logs them.
 
-// maxApplyBody is the largest body of POST /v1/sandboxes/{id}/apply. A
-// ReviewApply can name review.MaxApplyPaths paths and as many expect
-// items, so it can be larger than maxJSONBody.
+// maxApplyBody is the largest body of POST /v1/sandboxes/{id}/apply and
+// POST /v1/sandboxes/{id}/diff/patch. A ReviewApply can name
+// review.MaxApplyPaths paths and as many expect items, so it can be larger
+// than maxJSONBody.
 const maxApplyBody = 8 << 20
 
 // patchContentType is the media type of a patch.
 const patchContentType = "text/x-diff; charset=utf-8"
 
 // bodyLimit returns the largest request body that the server reads into
-// memory for r: maxApplyBody for POST /v1/sandboxes/{id}/apply, else
-// maxJSONBody. The idempotency middleware uses it before the router, so
-// it matches the escaped path, as the router does.
+// memory for r: maxApplyBody for POST /v1/sandboxes/{id}/apply and POST
+// /v1/sandboxes/{id}/diff/patch, else maxJSONBody. The idempotency
+// middleware uses it before the router, so it matches the escaped path,
+// as the router does.
 func bodyLimit(r *http.Request) int64 {
 	if r.Method == http.MethodPost && isApplyPath(r.URL.EscapedPath()) {
 		return maxApplyBody
@@ -51,14 +55,15 @@ func bodyLimit(r *http.Request) int64 {
 	return maxJSONBody
 }
 
-// isApplyPath tells if p is the escaped path /v1/sandboxes/{id}/apply.
+// isApplyPath tells if p is the escaped path /v1/sandboxes/{id}/apply or
+// /v1/sandboxes/{id}/diff/patch.
 func isApplyPath(p string) bool {
 	rest, ok := strings.CutPrefix(p, "/v1/sandboxes/")
 	if !ok {
 		return false
 	}
 	id, tail, ok := strings.Cut(rest, "/")
-	return ok && id != "" && tail == "apply"
+	return ok && id != "" && (tail == "apply" || tail == "diff/patch")
 }
 
 // GetSandboxDiff implements api.ServerInterface.
@@ -83,19 +88,38 @@ func (s *server) GetSandboxDiff(w http.ResponseWriter, r *http.Request, id api.S
 // status is sent, the server breaks the connection, so that the client
 // does not take a cut patch for a complete one.
 func (s *server) GetSandboxPatch(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.GetSandboxPatchParams) {
+	s.writePatch(w, r, id, params.Path, params.Context, nil)
+}
+
+// PostSandboxPatch implements api.ServerInterface. It is GetSandboxPatch
+// with the options in the body, and the expect items of the client: the
+// manager then checks that the changes are the changes that the client
+// saw (review.CheckSeen).
+func (s *server) PostSandboxPatch(w http.ResponseWriter, r *http.Request, id api.SandboxID) {
+	var body api.ReviewPatch
+	if err := decodeJSONLimit(w, r, &body, maxApplyBody); err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	s.writePatch(w, r, id, body.Paths, body.Context, expectList(body.Expect))
+}
+
+// writePatch writes the patch of the paths with the context lines (nil
+// means review.DefaultContext) and the expect items.
+func (s *server) writePatch(w http.ResponseWriter, r *http.Request, id api.SandboxID, paths *[]string, contextLines *int, expect []review.Expect) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
 	lines := review.DefaultContext
-	if params.Context != nil {
-		lines = *params.Context
+	if contextLines != nil {
+		lines = *contextLines
 		if lines < 0 || lines > review.MaxContext {
 			s.writeError(w, r, invalid("context must be from 0 to %d, not %d", review.MaxContext, lines))
 			return
 		}
 	}
-	rc, err := m.Patch(r.Context(), id, sandbox.PatchOptions{Paths: deref(params.Path), Context: lines})
+	rc, err := m.Patch(r.Context(), id, sandbox.PatchOptions{Paths: deref(paths), Context: lines, Expect: expect})
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -194,13 +218,21 @@ func applyRequest(b api.ReviewApply) review.ApplyRequest {
 		DryRun:    deref(b.DryRun),
 		Overwrite: deref(b.Overwrite),
 	}
-	if b.Expect != nil {
-		req.Expect = make([]review.Expect, 0, len(*b.Expect))
-		for _, e := range *b.Expect {
-			req.Expect = append(req.Expect, review.Expect{Path: e.Path, OldDigest: deref(e.OldDigest), NewDigest: deref(e.NewDigest)})
-		}
-	}
+	req.Expect = expectList(b.Expect)
 	return req
+}
+
+// expectList converts the expect items of a request. The manager checks
+// them (review.CheckApplyRequest).
+func expectList(in *[]api.ReviewExpect) []review.Expect {
+	if in == nil {
+		return nil
+	}
+	out := make([]review.Expect, 0, len(*in))
+	for _, e := range *in {
+		out = append(out, review.Expect{Path: e.Path, OldDigest: deref(e.OldDigest), NewDigest: deref(e.NewDigest)})
+	}
+	return out
 }
 
 // reviewTarget returns the name and the host workspace of a sandbox for

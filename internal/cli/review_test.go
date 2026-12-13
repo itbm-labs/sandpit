@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -733,8 +734,26 @@ func TestApplyInteractive(t *testing.T) {
 	if !strings.HasPrefix(out, colorMeta+"diff --git a/README.md b/README.md") || strings.Contains(out, "a/old.txt") || len(rawControls(out)) > 0 {
 		t.Errorf("stdout = %q", out)
 	}
-	if q := queryOf(t, h, "GET", "/v1/sandboxes/box/diff/patch"); !reflect.DeepEqual(q["path"], []string{"README.md"}) {
-		t.Errorf("patch query = %v", q)
+	// The patch request names the digests of the diff that the user saw,
+	// the same digests as the apply, so that the daemon shows only the
+	// content that the apply writes.
+	if n := len(h.srv.RequestsTo("GET", "/v1/sandboxes/box/diff/patch")); n != 0 {
+		t.Errorf("%d GET patch requests, want none", n)
+	}
+	preqs := h.srv.RequestsTo("POST", "/v1/sandboxes/box/diff/patch")
+	if len(preqs) != 1 {
+		t.Fatalf("%d POST patch requests, want 1", len(preqs))
+	}
+	var pbody api.ReviewPatch
+	if err := json.Unmarshal(preqs[0].Body, &pbody); err != nil {
+		t.Fatal(err)
+	}
+	wantSeen := []api.ReviewExpect{{Path: "README.md", OldDigest: ptr("sha256:aa"), NewDigest: ptr("sha256:bb")}}
+	if pbody.Paths == nil || !reflect.DeepEqual(*pbody.Paths, []string{"README.md"}) || pbody.Expect == nil || !reflect.DeepEqual(*pbody.Expect, wantSeen) {
+		t.Errorf("patch body = %s", preqs[0].Body)
+	}
+	if !slices.ContainsFunc(*req.Expect, func(e api.ReviewExpect) bool { return reflect.DeepEqual(e, wantSeen[0]) }) {
+		t.Errorf("the apply has other digests than the patch: %+v", *req.Expect)
 	}
 
 	// No to src/main.go: the folder src is not accepted. q stops.

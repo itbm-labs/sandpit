@@ -508,6 +508,55 @@ func TestReviewReuseKey(t *testing.T) {
 	}
 }
 
+// seenOf returns the expect items of the changes of d: the digests that a
+// client saw.
+func seenOf(d *review.Diff) []review.Expect {
+	var ex []review.Expect
+	for _, c := range d.Changes {
+		ex = append(ex, review.Expect{Path: c.Path, OldDigest: c.OldDigest, NewDigest: c.NewDigest})
+	}
+	return ex
+}
+
+// TestReviewPatchExpect checks that a patch with the digests of a diff
+// shows only the changes of that diff. The guest reads again for the
+// patch, so a change of the sandbox after the diff gives a conflict and no
+// patch: the user never sees content that an apply with the same digests
+// does not write.
+func TestReviewPatchExpect(t *testing.T) {
+	te := newTestEnv(t)
+	sb, _, u := reviewBox(te, "proj")
+	u.file("a.txt", "hello\nworld\n")
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{Paths: []string{"a.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := seenOf(d)
+	p := readPatch(t, te, sb.Name, PatchOptions{Paths: []string{"a.txt"}, Expect: seen})
+	if !strings.Contains(p, "+world") {
+		t.Fatalf("patch:\n%s", p)
+	}
+
+	// The sandbox changes the file after the diff.
+	u.file("a.txt", "hello\nother\n")
+	_, err = te.m.Patch(bg, sb.Name, PatchOptions{Paths: []string{"a.txt"}, Expect: seen})
+	if e := wantCode(t, err, CodeConflict); !strings.Contains(e.Message, `"a.txt"`) {
+		t.Errorf("message %q", e.Message)
+	}
+	// A change that the client did not see.
+	u.file("new.txt", "new\n")
+	_, err = te.m.Patch(bg, sb.Name, PatchOptions{Expect: seen})
+	wantCode(t, err, CodeConflict)
+	// A bad expect list.
+	_, err = te.m.Patch(bg, sb.Name, PatchOptions{Expect: []review.Expect{{Path: "../x"}}})
+	wantCode(t, err, CodeInvalid)
+	// With no expect items, the patch shows the changes of now.
+	p = readPatch(t, te, sb.Name, PatchOptions{Paths: []string{"a.txt"}})
+	if !strings.Contains(p, "+other") {
+		t.Fatalf("patch:\n%s", p)
+	}
+}
+
 func TestReviewDiffPatchApply(t *testing.T) {
 	te := newTestEnv(t)
 	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeReview}})

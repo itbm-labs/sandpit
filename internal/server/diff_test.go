@@ -288,6 +288,44 @@ func TestReviewPatch(t *testing.T) {
 	h.expectError(http.StatusNotFound, "not_found", "GET", "/v1/sandboxes/nope/diff/patch", nil)
 }
 
+// POST diff/patch takes the options in the body, and gives the expect
+// items to the manager.
+func TestReviewPatchPost(t *testing.T) {
+	h := newHarness(t)
+	m := h.withFakeManager()
+	reviewBox(m)
+	m.review.patch = []byte("diff --git a/a.go b/a.go\n")
+	body := map[string]any{
+		"paths":   []string{"a.go"},
+		"context": 1,
+		"expect":  []map[string]any{{"path": "a.go", "old_digest": "absent", "new_digest": "sha256:" + strings.Repeat("ab", 32)}},
+	}
+	resp, got := h.do("POST", "/v1/sandboxes/box/diff/patch", body)
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(got, m.review.patch) {
+		t.Fatalf("patch %d %q", resp.StatusCode, got)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/x-diff; charset=utf-8" {
+		t.Errorf("Content-Type %q", ct)
+	}
+	h.expect(http.StatusOK, "POST", "/v1/sandboxes/box/diff/patch", map[string]any{}, nil)
+	want := []sandbox.PatchOptions{
+		{Paths: []string{"a.go"}, Context: 1, Expect: []review.Expect{{Path: "a.go", OldDigest: "absent", NewDigest: "sha256:" + strings.Repeat("ab", 32)}}},
+		{Context: review.DefaultContext},
+	}
+	if !reflect.DeepEqual(m.review.patches, want) {
+		t.Errorf("Patch options %+v, want %+v", m.review.patches, want)
+	}
+	h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/sandboxes/box/diff/patch", map[string]any{"context": 101})
+	h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/sandboxes/box/diff/patch", map[string]any{"other": 1})
+	m.mu.Lock()
+	m.errs["Patch"] = &sandbox.Error{Code: sandbox.CodeConflict, Message: "the changes are not the changes of the diff that you saw"}
+	m.mu.Unlock()
+	h.expectError(http.StatusConflict, "conflict", "POST", "/v1/sandboxes/box/diff/patch", body)
+	if len(m.review.patches) != 2 {
+		t.Errorf("Patch called %d times, want 2", len(m.review.patches))
+	}
+}
+
 // A patch that fails after the status breaks the connection, so the
 // client never takes a cut patch for a complete one. The log tells the
 // error, and never the patch content.
@@ -524,6 +562,9 @@ func TestBodyLimit(t *testing.T) {
 		{"POST", "/v1/sandboxes/box/exec", maxJSONBody},
 		{"POST", "/v1/sandboxes/apply", maxJSONBody},
 		{"POST", "/v2/sandboxes/box/apply", maxJSONBody},
+		{"POST", "/v1/sandboxes/box/diff/patch", maxApplyBody},
+		{"GET", "/v1/sandboxes/box/diff/patch", maxJSONBody},
+		{"POST", "/v1/sandboxes/box/diff", maxJSONBody},
 	} {
 		r, err := http.NewRequest(c.method, "http://sandpitd"+c.target, nil)
 		if err != nil {

@@ -2,7 +2,10 @@
 // sandbox made and that the host workspace does not have yet. The user
 // selects changes, and applies them to the workspace or discards them.
 // Each apply sends the digests that the tab showed (expect), so the
-// daemon refuses a change that is not the same any more.
+// daemon refuses a change that is not the same any more. The patch sends
+// the same digests: the daemon reads the sandbox again for the patch, and
+// refuses it when the changes are not the changes of the list. So the
+// patch shows the content that an apply of the same selection writes.
 //
 // The paths and the patch come from the guest. The file list shows them
 // through <Untrusted>, and the patch is a <pre> of text nodes: one cleaned
@@ -21,6 +24,7 @@ import { cleanText, Limits } from "../../lib/text.ts";
 import {
   applyRequest,
   applySummary,
+  expectFor,
   isOfSandbox,
   kindLabel,
   kindStyles,
@@ -112,6 +116,8 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
     const d = r.value ?? null;
     setDiff(d);
     setError(null);
+    // A patch belongs to the digests of the list that it came from.
+    setPatch(null);
     const paths = new Set((d?.changes ?? []).map((c) => c.path));
     setSelected((sel) => sel.filter((p) => paths.has(p)));
   }, [sandboxID]);
@@ -119,7 +125,8 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
   const showPatch = useCallback(
     async (paths: string[]) => {
       setPatchError(null);
-      const r = await attempt(SandboxService.Patch(sandboxID, paths.length > 0 ? paths : null, -1));
+      const seen = expectFor(diff?.changes ?? [], paths);
+      const r = await attempt(SandboxService.PatchSeen(sandboxID, paths.length > 0 ? paths : null, seen, -1));
       if (r.error) {
         setPatch(null);
         setPatchError(r.error);
@@ -127,7 +134,7 @@ export function DiffTab({ sandbox, onUnsupported }: DiffTabProps) {
       }
       setPatch({ paths, text: r.value?.text ?? "", truncated: !!r.value?.truncated });
     },
-    [sandboxID],
+    [sandboxID, diff],
   );
 
   useEffect(() => {

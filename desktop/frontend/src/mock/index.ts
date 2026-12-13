@@ -319,6 +319,32 @@ service("SandboxService", {
     }
     return { text: p, truncated: false };
   },
+  PatchSeen: (id: string, paths: string[] | null, expect: api.ReviewExpect[] | null) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const p = state.patches[sb.id];
+    const d = state.diffs[sb.id];
+    if (p === undefined || !d) {
+      throw new MockError("invalid_argument", `the sandbox "${sb.name}" is not in review mode`);
+    }
+    // As the daemon: each selected change must have an expect item with
+    // the same digests, and each item must name a selected change.
+    const sel = (path: string) => !paths || paths.length === 0 || paths.some((q) => path === q || path.startsWith(`${q}/`));
+    const left = new Map((expect ?? []).map((e) => [e.path, e]));
+    if (left.size > 0) {
+      for (const c of (d.changes ?? []).filter((c) => sel(c.path))) {
+        const e = left.get(c.path);
+        if (!e || (e.old_digest ?? "") !== (c.old_digest ?? "") || (e.new_digest ?? "") !== (c.new_digest ?? "")) {
+          throw new MockError("conflict", "the changes are not the changes of the diff that you saw", "Load the changes again.");
+        }
+        left.delete(c.path);
+      }
+      if (left.size > 0) {
+        throw new MockError("conflict", "the changes are not the changes of the diff that you saw", "Load the changes again.");
+      }
+    }
+    return { text: p, truncated: false };
+  },
   Apply: (id: string, req: api.ReviewApply) => {
     needDaemon();
     const sb = findSandbox(id);

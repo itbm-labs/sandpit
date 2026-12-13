@@ -729,6 +729,13 @@ type PatchOptions struct {
 	// Context is the number of context lines around each change, from 0
 	// to review.MaxContext. The API default is review.DefaultContext.
 	Context int
+	// Expect holds the digests of the changes that the client saw, in the
+	// form of review.ApplyRequest.Expect. With expect items, Patch first
+	// checks that the changes are exactly these changes
+	// (review.CheckSeen). The guest tar stream must then match the
+	// SHA-256 of these digests, so the patch shows the content that an
+	// apply with the same expect items writes.
+	Expect []review.Expect
 }
 
 // Diff compares the changes of a sandbox in review mode with the host
@@ -756,7 +763,8 @@ func (m *Manager) Diff(ctx context.Context, key string, o DiffOptions) (*review.
 // the rest of the patch streams, and a Read of the stream returns an error
 // that stops the patch, for example review.ErrPatchLimit. The caller
 // closes the stream, and ctx must stay valid until then. The patch is
-// guest data.
+// guest data. With o.Expect, a change that is not a change of o.Expect
+// gives CodeConflict, and there is no patch.
 func (m *Manager) Patch(ctx context.Context, key string, o PatchOptions) (io.ReadCloser, error) {
 	return m.impl.patch(ctx, key, o)
 }

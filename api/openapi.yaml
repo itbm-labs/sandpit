@@ -363,6 +363,32 @@ paths:
             text/x-diff; charset=utf-8:
               schema: {type: string}
         default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [files]
+      operationId: postSandboxPatch
+      summary: Get the patch of the changes that the client saw.
+      description: |
+        The same as `GET`, with the options in the body. With `expect`,
+        the daemon first checks that the changes are exactly the changes
+        of `expect`, with the digests that `GET /v1/sandboxes/{id}/diff`
+        gave. Else the answer is `conflict`, and there is no patch. The
+        guest reads the files again for the patch, and the daemon checks
+        the files against these digests. So when you send the same
+        `expect` items to `POST /v1/sandboxes/{id}/apply`, the apply
+        writes only the content that the patch showed. The largest
+        request body is 8 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReviewPatch"}
+      responses:
+        "200":
+          description: The patch, as UTF-8 text.
+          content:
+            text/x-diff; charset=utf-8:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
   /v1/sandboxes/{id}/apply:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -1981,6 +2007,25 @@ components:
         path: {type: string}
         old_digest: {type: string}
         new_digest: {type: string}
+    ReviewPatch:
+      type: object
+      properties:
+        paths:
+          type: array
+          maxItems: 100000
+          description: Show only the changes at these paths, or in these folders, relative to the workspace or absolute in the workspace. Empty means all changes.
+          items: {type: string}
+        context:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 3
+          description: The number of context lines around each change.
+        expect:
+          type: array
+          maxItems: 100000
+          description: The digests of the changes that the client saw. With items, each change of the patch must be one of them, with the same digests.
+          items: {$ref: "#/components/schemas/ReviewExpect"}
     ReviewApply:
       type: object
       properties:

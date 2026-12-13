@@ -176,6 +176,7 @@ const (
 	refusedCaseUpper     = "the sandbox has %s, and the host does not tell the two names apart, because it ignores case"
 	refusedDiscardPart   = "this change comes from %s; discard that path to discard it"
 	refusedDiscardHash   = "the sandbox did not give the SHA-256 of the entry, so discard cannot identify it"
+	refusedNoDigest      = "the sandbox did not give the SHA-256 of the file, so apply cannot check that it is the file of the diff that you saw"
 	keepOpaque           = "the diff hides the change, but the next start does not undo it, because the sandbox removed and made again the folder %s"
 	keepRedirect         = "the diff hides the change, but the next start does not undo it, because the overlay keeps the data of %s in another place"
 	keepRawName          = "the diff hides the change, but the next start does not undo it, because the name is not valid UTF-8 or has a backslash"
@@ -231,6 +232,51 @@ func CheckApplyRequest(req ApplyRequest) error {
 	return nil
 }
 
+// ErrNotSeen is the error of CheckSeen: the changes are not the changes
+// that the client saw.
+var ErrNotSeen = errors.New("the changes are not the changes of the diff that you saw")
+
+// CheckSeen checks that the changes of d are the changes that the client
+// saw: each change of d has an item in expect with the same digests, and
+// each item of expect has a change in d. Each digest must be equal, also
+// an empty one. A patch with expect items uses it, so that the patch shows
+// only the changes that an apply with the same expect items writes: the
+// guest tar stream of the patch must match the SHA-256 of the list. With
+// no expect items, CheckSeen checks nothing. A bad expect list gives an
+// error that wraps ErrInvalidRequest; another error wraps ErrNotSeen.
+func CheckSeen(d *Diff, expect []Expect) error {
+	if len(expect) == 0 {
+		return nil
+	}
+	if d == nil {
+		return errors.New("check the changes: there is no diff")
+	}
+	if err := CheckApplyRequest(ApplyRequest{Expect: expect}); err != nil {
+		return err
+	}
+	left := make(map[string]Expect, len(expect))
+	for _, e := range expect {
+		left[e.Path] = e
+	}
+	for i := range d.Changes {
+		c := &d.Changes[i]
+		e, ok := left[c.Path]
+		if !ok {
+			return fmt.Errorf("%w: the change %s is not in that diff", ErrNotSeen, quote(c.Path))
+		}
+		if e.OldDigest != c.OldDigest || e.NewDigest != c.NewDigest {
+			return fmt.Errorf("%w: the change %s is not the same now", ErrNotSeen, quote(c.Path))
+		}
+		delete(left, c.Path)
+	}
+	for _, e := range expect {
+		if _, ok := left[e.Path]; ok {
+			return fmt.Errorf("%w: the change %s is not in the diff now", ErrNotSeen, quote(e.Path))
+		}
+	}
+	return nil
+}
+
 // validDigest tells if s has the form of a digest of a change, or is
 // empty.
 func validDigest(s string) bool {
@@ -258,6 +304,9 @@ func validDigest(s string) bool {
 // Phase 1 plans an item for each selected change, and changes nothing:
 //
 //   - A refused change (Change.Refused) is never applied.
+//   - A change with an Expect item is refused when its sandbox side is a
+//     file with no SHA-256 (Change.NewDigest is empty): Apply cannot check
+//     that the content is the content that the client saw.
 //   - A change is in conflict when Change.Conflict is set, or when its
 //     Expect item has other digests. When a change is in conflict and
 //     req.Overwrite is false, Apply writes nothing: all other items are
@@ -658,6 +707,10 @@ func (a *applier) add(c *Change, auto, synth bool) *item {
 	switch {
 	case newChanged:
 		it.conflict(conflictNewChanged, true)
+	case hasExpect && c.New != nil && c.New.Type == TypeFile && c.NewDigest == "":
+		// With no SHA-256 from the guest, nothing ties the content that
+		// the client saw to the content that Apply gets now.
+		it.refuse(refusedNoDigest)
 	case c.Conflict != "":
 		it.conflict(c.Conflict, false)
 	case hasExpect && e.OldDigest != "" && e.OldDigest != c.OldDigest:

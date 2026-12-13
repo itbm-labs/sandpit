@@ -280,6 +280,23 @@ Apply shows one line for each change, for example
 `applied   write    src/main.go`. It exits with code 1 when a change is
 refused or in conflict with the host.
 
+When apply asks about the changes, it sends the digests of the changes
+that it showed. The `d` answer of `--interactive` sends the same digests
+with its request for the patch. The sandbox can change a file between two
+reads, so the daemon checks the files against these digests:
+
+- When a file is not the file of the digests, the `d` answer fails with
+  "the changes are not the changes of the diff that you saw", and apply
+  writes nothing. When the file changes after your answer, the change is
+  in conflict, and apply writes nothing. Run the command again.
+- When the sandbox gave no SHA-256 of a file, apply refuses the file,
+  because it cannot check the file. The guest agent hashes at most 16 GiB
+  of files for one list, so only a very large diff has such files. To
+  apply such a file, give its PATH: `sandpit apply NAME PATH`.
+
+Thus apply writes only the content that you saw. The Changes tab of the
+desktop app works the same way.
+
 Apply checks each change again before it writes:
 
 - It writes each file to a temporary name in the target folder. It checks

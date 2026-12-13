@@ -286,6 +286,27 @@ func TestReview(t *testing.T) {
 	if _, err := e.set.Sandbox.Patch(ctx, "r1", nil, 101); errCode(err) != CodeInvalid {
 		t.Errorf("Patch with 101 context lines = %v", err)
 	}
+	// PatchSeen sends the digests that the app showed. A change of the
+	// sandbox after the diff gives a conflict and no patch.
+	e.srv.SetReview("rev", api.ReviewDiff{Changes: []api.ReviewChange{
+		{Path: "b.go", Kind: api.ReviewChangeKindAdded, New: &api.ReviewSide{Type: api.ReviewSideTypeFile},
+			OldDigest: ptr("absent"), NewDigest: ptr("sha256:" + strings.Repeat("1", 64))},
+	}}, "diff --git a/b.go b/b.go\n+package b\n")
+	seen := []api.ReviewExpect{{Path: "b.go", OldDigest: ptr("absent"), NewDigest: ptr("sha256:" + strings.Repeat("1", 64))}}
+	p, err = e.set.Sandbox.PatchSeen(ctx, "r1", []string{"b.go"}, seen, -1)
+	if err != nil || p.Text != "diff --git a/b.go b/b.go\n+package b\n" {
+		t.Errorf("PatchSeen = %+v, %v", p, err)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes/r1/diff/patch")); n != 1 {
+		t.Errorf("%d POST patch requests, want 1", n)
+	}
+	seen[0].NewDigest = ptr("sha256:" + strings.Repeat("2", 64))
+	if _, err := e.set.Sandbox.PatchSeen(ctx, "r1", []string{"b.go"}, seen, -1); errCode(err) != CodeConflict {
+		t.Errorf("PatchSeen of a changed file = %v", err)
+	}
+	if _, err := e.set.Sandbox.PatchSeen(ctx, "r1", nil, make([]api.ReviewExpect, maxSeenItems+1), -1); errCode(err) != CodeInvalid {
+		t.Errorf("PatchSeen with too many expect items = %v", err)
+	}
 	if _, err := e.set.Sandbox.Diff(ctx, "r1", make([]string, maxDiffPaths+1), false); errCode(err) != CodeInvalid {
 		t.Errorf("Diff with too many paths = %v", err)
 	}

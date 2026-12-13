@@ -194,6 +194,18 @@ describe("review", () => {
     ]);
   });
 
+  it("sends the digests of the changes in a selected folder", () => {
+    const tree: api.ReviewChange[] = [
+      { path: "src", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "dir" },
+      { path: "src/x.ts", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "sha256:5" },
+      { path: "srcx", kind: "added" as api.ReviewChangeKind, old_digest: "absent", new_digest: "sha256:6" },
+    ];
+    expect(expectFor(tree, ["src"])).toEqual([
+      { path: "src", old_digest: "absent", new_digest: "dir" },
+      { path: "src/x.ts", old_digest: "absent", new_digest: "sha256:5" },
+    ]);
+  });
+
   it("makes the apply and the discard requests", () => {
     expect(applyRequest(changes, ["b.txt"])).toEqual({ paths: ["b.txt"], expect: [{ path: "b.txt", new_digest: "sha256:3" }] });
     expect(applyRequest(changes, ["b.txt"], { discard: true })).toMatchObject({ discard: true });

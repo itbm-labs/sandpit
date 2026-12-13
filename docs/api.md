@@ -316,6 +316,7 @@ workspace changes only when you apply the changes. See
 | --- | --- |
 | List the changes | `GET /v1/sandboxes/{id}/diff` (filters: `path`; and `stat`) |
 | Get the changes as a patch | `GET /v1/sandboxes/{id}/diff/patch` (filters: `path`; and `context`) |
+| Get the patch of the changes that you saw | `POST /v1/sandboxes/{id}/diff/patch` |
 | Apply or discard changes | `POST /v1/sandboxes/{id}/apply` |
 
 List the changes, with the number of added and deleted lines:
@@ -379,7 +380,20 @@ $ curl --unix-socket "$SOCK" -X POST \
 - One apply writes at most 64 GiB of file data.
 - `expect` lists the digests that the client saw, for each path:
   `{"path": "README.md", "old_digest": "...", "new_digest": "..."}`. When
-  a digest is not the digest now, the change is in conflict.
+  a digest is not the digest now, the change is in conflict. When the
+  sandbox file of a change with an `expect` item has no SHA-256 digest,
+  apply refuses the change, because it cannot check that the file is the
+  file that you saw. The guest agent hashes at most 16 GiB of files for
+  one list, so a very large diff can have files with no digest. Apply
+  such a file with its path and no `expect` item.
+- `POST /v1/sandboxes/{id}/diff/patch` takes `paths`, `context` and
+  `expect` in the body, at most 8 MiB. With `expect`, each change of the
+  patch must have an `expect` item with the same digests, and each item
+  must name a change of the patch. Else the answer is `409 conflict`, and
+  there is no patch. The guest reads the files again for the patch, and
+  the daemon checks each file against its digest. Send the same `expect`
+  items to apply: the apply then writes only the content that the patch
+  showed. `sandpit apply -i` and the desktop app do this.
 - `discard` removes the selected changes from the diff, and does not copy
   them. The next start of the sandbox removes them from the overlay.
 - When the diff is truncated, an apply of all changes needs `paths`.
@@ -391,6 +405,7 @@ Errors:
 | The sandbox is not in review mode. | `400 invalid_argument` |
 | A path that is not valid, or a `context` out of range. | `400 invalid_argument` |
 | A stopped sandbox on a microVM backend. A stopped gVisor sandbox works. | `409 conflict`, with the hint "Start the sandbox: sandpit start NAME" |
+| A patch with `expect`, and the changes are not the changes of `expect`. | `409 conflict`. Get the diff again. |
 | The guest agent of the sandbox does not have review mode. | `503 unavailable`. Stop and start the sandbox. |
 
 ## Published ports

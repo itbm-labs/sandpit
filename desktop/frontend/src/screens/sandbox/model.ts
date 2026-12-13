@@ -208,14 +208,14 @@ export function noteLabel(note: unknown): string {
 }
 
 /**
- * expectFor returns the expect items of ReviewApply for the selected
- * changes: the digests that the app showed. The daemon refuses a change
- * whose digests are not the same any more.
+ * expectFor returns the expect items of ReviewApply and of PatchSeen for
+ * the selected changes: the digests that the app showed. A selected
+ * folder selects the changes in it too, so they get items as well. The
+ * daemon refuses a change whose digests are not the same any more.
  */
 export function expectFor(changes: readonly api.ReviewChange[], paths: readonly string[]): api.ReviewExpect[] {
-  const want = new Set(paths);
   return changes
-    .filter((c) => want.has(c.path))
+    .filter((c) => paths.some((p) => c.path === p || c.path.startsWith(`${p}/`)))
     .map((c) => {
       const e: api.ReviewExpect = { path: c.path };
       if (c.old_digest) {
