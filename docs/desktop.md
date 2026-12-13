@@ -196,10 +196,20 @@ to change the preset and to add or remove rules. See
 
 ### Secrets, Templates and Settings
 
-- **Secrets** lists the secrets and their hosts. The app never shows a
-  secret value. See [credentials.md](credentials.md).
-- **Templates** lists the templates, and pulls and removes them. See
-  [templates.md](templates.md).
+- **Secrets** lists the services, the custom secrets and the secrets of
+  one sandbox, with their hosts. Use **Set key** to set the key of a
+  service, **Add a custom secret** to give a key to one host, and
+  **Remove** to remove a secret. Use **Sign in** to log in to a service
+  with OAuth, with the browser, manual or device method. The app never
+  shows a secret value. See [credentials.md](credentials.md) and
+  [OAuth logins](credentials.md#oauth-logins).
+- **Templates** lists the templates and the saved templates. Use **Pull a
+  template** and **Build a template** to get a template, and **Remove** to
+  remove one. Use **Save a sandbox** to save a sandbox as a template. You
+  can stop a running sandbox first, leave out paths, and also save the
+  workspace of a sandbox in mountless or clone mode. You can cancel a save
+  or a build. See [templates.md](templates.md) and
+  [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
 - **Settings** has the settings of the daemon and of the app, the daemon
   log and the results of `sandpit doctor`.
 
