@@ -263,12 +263,30 @@ func TestOAuthFileValues(t *testing.T) {
 		t.Errorf("claudeAiOauth = %+v", c)
 	}
 	var acct struct {
-		OAuthAccount map[string]string `json:"oauthAccount"`
+		OAuthAccount map[string]any `json:"oauthAccount"`
 	}
 	decodeMerge(t, files, ".claude.json", &acct)
 	if acct.OAuthAccount["accountUuid"] != claudeFull.Account.ID || acct.OAuthAccount["emailAddress"] != claudeFull.Account.Email ||
 		acct.OAuthAccount["organizationName"] != claudeFull.Account.OrgName {
 		t.Errorf("oauthAccount = %v", acct.OAuthAccount)
+	}
+	// The account has the marker, and the file is not KeepIfSet. A
+	// template layer can hold the account of an earlier login in
+	// ~/.claude.json, and a new login must replace that account. An
+	// account that Claude Code wrote has no marker, so it stays.
+	for _, f := range files {
+		if f.Path != ".claude.json" {
+			continue
+		}
+		if f.KeepIfSet || f.Marker != agents.FileMarker {
+			t.Errorf(".claude.json: KeepIfSet %v, marker %q; want no KeepIfSet and the marker %q", f.KeepIfSet, f.Marker, agents.FileMarker)
+		}
+		var marked struct {
+			OAuthAccount map[string]any `json:"oauthAccount"`
+		}
+		if err := json.Unmarshal(f.Merge["oauthAccount"], &marked.OAuthAccount); err != nil || marked.OAuthAccount[agents.FileMarker] != true {
+			t.Errorf("oauthAccount has no %s=true: %s", agents.FileMarker, f.Merge["oauthAccount"])
+		}
 	}
 
 	// With no scopes, the file has the scopes of a refresh of Claude

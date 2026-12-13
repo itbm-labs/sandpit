@@ -507,6 +507,10 @@ The state paths of the agents:
 - The daemon removes the Sandpit CA from the CA bundles, the host Git
   identity from the `.gitconfig` files, and the registry mirror file
   `/etc/docker/certs.d/_default/hosts.toml` that `sandpit-init` wrote.
+- The template can keep the key `oauthAccount` of `~/.claude.json`, because
+  the file also holds other settings of Claude Code. When Sandpit wrote the
+  account, a sandbox made from the template gets the account of its own
+  login. The guest agent replaces the account at each start.
 
 ### Secret material
 

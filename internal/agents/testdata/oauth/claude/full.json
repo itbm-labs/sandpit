@@ -1,13 +1,14 @@
 [
   {
     "path": ".claude.json",
-    "keep_if_set": true,
+    "marker": "sandpit_placeholders",
     "merge": {
       "oauthAccount": {
         "accountUuid": "00000000-0000-4000-8000-000000000001",
         "emailAddress": "user@example.com",
         "organizationUuid": "00000000-0000-4000-8000-000000000002",
-        "organizationName": "Example \u003cOrg\u003e \u0026 Co"
+        "organizationName": "Example \u003cOrg\u003e \u0026 Co",
+        "sandpit_placeholders": true
       }
     }
   },

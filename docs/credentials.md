@@ -499,7 +499,7 @@ of its agent. The real tokens never go into the sandbox.
 
 | Agent | Files |
 | --- | --- |
-| `claude` | `~/.claude/.credentials.json` (mode 0600), and the key `oauthAccount` in `~/.claude.json` when the file does not have this key |
+| `claude` | `~/.claude/.credentials.json` (mode 0600), and the key `oauthAccount` in `~/.claude.json` |
 | `codex` | `~/.codex/auth.json` (mode 0600) |
 | `gemini` | `~/.gemini/oauth_creds.json` (mode 0600), the auth type `oauth-personal` in `~/.gemini/settings.json`, and the account in `~/.gemini/google_accounts.json` |
 

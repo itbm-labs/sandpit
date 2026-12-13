@@ -198,12 +198,16 @@ type claudeAccount struct {
 	EmailAddress     string `json:"emailAddress,omitempty"`
 	OrganizationUUID string `json:"organizationUuid,omitempty"`
 	OrganizationName string `json:"organizationName,omitempty"`
+	// Marker is the key FileMarker.
+	Marker bool `json:"sandpit_placeholders"`
 }
 
 // claudeFiles is the Files function of the claude adapter. The credentials
 // file has mode 0600, as Claude Code writes it. The account goes into
-// ~/.claude.json only when that file has no account yet (KeepIfSet), and
-// only when the login has an account ID or an email address.
+// ~/.claude.json only when the login has an account ID or an email
+// address. The account has the marker, so the guest agent replaces an
+// account that Sandpit wrote, also one that a template layer holds from
+// an earlier login, and keeps an account that Claude Code wrote.
 func claudeFiles(t GuestTokens) ([]GuestFile, error) {
 	if t.Access == "" {
 		return nil, errNoAccess
@@ -237,8 +241,9 @@ func claudeFiles(t GuestTokens) ([]GuestFile, error) {
 				EmailAddress:     a.Email,
 				OrganizationUUID: a.OrgID,
 				OrganizationName: a.OrgName,
+				Marker:           true,
 			})},
-			KeepIfSet: true,
+			Marker: FileMarker,
 		})
 	}
 	return files, nil
