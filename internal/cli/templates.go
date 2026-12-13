@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -152,15 +153,214 @@ func (a *app) templateRmCmd() *cobra.Command {
 	}
 }
 
+// saveOpts are the options of template save.
+type saveOpts struct {
+	stop             bool
+	includeWorkspace bool
+	exclude          []string
+}
+
+const (
+	// saveStartTimeout limits the call that starts a template save. The
+	// daemon only checks the request before it answers.
+	saveStartTimeout = 30 * time.Second
+	// saveCancelTimeout limits the call that cancels a template save
+	// after Ctrl-C.
+	saveCancelTimeout = 10 * time.Second
+	// saveCancelWait limits the wait for the end of a cancelled template
+	// save. The end can include the start of the sandbox.
+	saveCancelWait = 2 * time.Minute
+)
+
+// errSaveCancelled is the error of a template save that Ctrl-C cancelled.
+var errSaveCancelled = &cmdError{msg: "the template save was cancelled"}
+
 func (a *app) templateSaveCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:                "save NAME TEMPLATE",
-		Short:              "Save a sandbox as a template (phase 3)",
-		DisableFlagParsing: true,
-		RunE: func(*cobra.Command, []string) error {
-			return phase("Saving a sandbox as a template", 3)
+	var o saveOpts
+	cmd := &cobra.Command{
+		Use:   "save [--stop] [--exclude PATH]... [--include-workspace] NAME TEMPLATE",
+		Short: "Save a sandbox as a template",
+		Long: `Save makes a new template from the changes on the disk of sandbox NAME.
+TEMPLATE is the name of the new template, for example my-template:1. The
+new template has the layers of the template of the sandbox and one new
+layer with the changes. Save shows the progress and waits until the
+template is ready. A TEMPLATE name that another template has moves to the
+new template.
+
+Save needs a stopped sandbox. With --stop, save stops a running sandbox
+first, and starts it again after the save.
+
+The new layer does not include these paths: the files that Sandpit writes
+in the sandbox, the shell history files, the state and login files of the
+agent, the mounts and the workspace. With --include-workspace, the layer
+includes the workspace of a sandbox in mountless or clone mode. Each
+--exclude PATH leaves out one more guest path. A PATH starts with / or
+with ~/, the home folder of the agent user. Put quotes around a ~/ path, so
+that your shell does not change it. In review mode, the changes that you
+did not apply never go into the template.
+
+Before the template is ready, the daemon examines the new layer for secret
+material: the placeholders and the secret values of the sandbox, the
+placeholders of other sandboxes and the OAuth placeholders. When the
+daemon finds secret material, save stops and names the files. Remove the
+files in the sandbox, or exclude them with --exclude PATH. Then save again.
+
+Press Ctrl-C to cancel the save. The daemon then stops the save. When save
+stopped the sandbox, the daemon starts it again.`,
+		Example: `  sandpit template save claude-my-app my-claude:1
+  sandpit template save --stop claude-my-app my-claude:1
+  sandpit template save claude-my-app my-claude:2 --exclude '~/.cache' --exclude /var/cache/apt
+  sandpit run claude --template my-claude:1`,
+		Args:              exactArgs(2, "a sandbox NAME and a TEMPLATE name"),
+		ValidArgsFunction: a.completeFirstSandbox,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return a.saveTemplate(cmd, args[0], args[1], o)
 		},
 	}
+	fs := cmd.Flags()
+	fs.BoolVar(&o.stop, "stop", false, "stop a running sandbox first, and start it again after the save")
+	fs.StringArrayVar(&o.exclude, "exclude", nil, "guest PATH to leave out of the template, absolute or ~/... (repeatable)")
+	fs.BoolVar(&o.includeWorkspace, "include-workspace", false, "also save the workspace (mountless and clone mode only)")
+	return cmd
+}
+
+// saveTemplate starts the template save of sandbox name as ref, waits for
+// its end and shows the result. Ctrl-C cancels the save on the daemon.
+func (a *app) saveTemplate(cmd *cobra.Command, name, ref string, o saveOpts) error {
+	if strings.TrimSpace(name) == "" || strings.TrimSpace(ref) == "" {
+		return usagef(cmd, "%s takes a sandbox NAME and a TEMPLATE name, and neither can be empty", cmd.CommandPath())
+	}
+	c, err := a.client()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := a.signalContext(cmd.Context())
+	defer cancel()
+
+	req := api.TemplateSave{Sandbox: name, Ref: ref}
+	if o.stop {
+		req.Stop = ptr(true)
+	}
+	if o.includeWorkspace {
+		req.IncludeWorkspace = ptr(true)
+	}
+	if len(o.exclude) > 0 {
+		ex := o.exclude
+		req.Exclude = &ex
+	}
+	// The warnings of the sandbox before the save. The result shows only
+	// the warnings that the save adds. A sandbox that the CLI cannot read
+	// here gives its error at the start of the save.
+	var before []string
+	if sb, err := c.GetSandbox(ctx, name); err == nil {
+		before = strs(sb.Warnings)
+	}
+	if ctx.Err() != nil {
+		return errSaveCancelled
+	}
+
+	a.infof("Saving sandbox %s as %s...", clean(name), clean(ref))
+	// The start is short, and Ctrl-C does not stop it: the CLI needs the
+	// ID of the operation to cancel the save on the daemon.
+	sctx, scancel := context.WithTimeout(context.WithoutCancel(ctx), saveStartTimeout)
+	op, err := c.SaveTemplate(sctx, req)
+	scancel()
+	if err != nil {
+		return err
+	}
+	final := op
+	if ctx.Err() == nil {
+		final, err = a.waitOp(ctx, c, op.Id, "save")
+	}
+	if ctx.Err() != nil {
+		final, err = a.cancelSave(ctx, c, op.Id)
+	}
+	if final != nil {
+		a.showSaveWarnings(final, before)
+	}
+	if err != nil {
+		return err
+	}
+	return a.printSaved(final, ref)
+}
+
+// cancelSave cancels the template save opID on the daemon after Ctrl-C.
+// Then it waits for the end of the save, so that the user knows when the
+// sandbox runs again. A second Ctrl-C stops the wait. It returns the last
+// state of the operation that it knows, which can be nil. The error is
+// nil only when the save completed before the cancel.
+func (a *app) cancelSave(ctx context.Context, c *client.Client, opID string) (*api.Operation, error) {
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveCancelTimeout)
+	_, err := c.CancelOperation(cctx, opID)
+	cancel()
+	if err != nil && !client.IsConflict(err) {
+		// A conflict tells that the save has ended. The wait below then
+		// gets its result.
+		return nil, &cmdError{
+			msg:  "cannot cancel the template save: " + oneLine(apiMessage(err)),
+			hint: "The save continues on the daemon. Look for the new template with: sandpit template ls",
+		}
+	}
+	a.infof("Cancelling the template save. Press Ctrl-C again to stop the wait.")
+	wctx, wcancel := a.signalContext(context.WithoutCancel(ctx))
+	defer wcancel()
+	wctx, tcancel := context.WithTimeout(wctx, saveCancelWait)
+	defer tcancel()
+	final, err := a.waitOp(wctx, c, opID, "save")
+	switch {
+	case err == nil:
+		a.infof("The save completed before the cancel.")
+		return final, nil
+	case wctx.Err() != nil:
+		return final, &cmdError{msg: errSaveCancelled.msg, hint: "The daemon stops the save. When the save stopped the sandbox, the daemon starts it again."}
+	case isCancelled(final):
+		return final, errSaveCancelled
+	}
+	return final, err
+}
+
+// isCancelled tells if op failed because a client cancelled it. The API
+// gives a cancelled operation the code conflict and the message "the
+// operation was cancelled".
+func isCancelled(op *api.Operation) bool {
+	return op != nil && op.State == api.OperationStateFailed && op.Error != nil &&
+		op.Error.Code == client.CodeConflict && op.Error.Message == "the operation was cancelled"
+}
+
+// showSaveWarnings shows the warnings that the template save op adds to
+// the sandbox: the warnings of the sandbox that are not in before. For
+// example, the template cannot hold sockets, or the sandbox did not start
+// again.
+func (a *app) showSaveWarnings(op *api.Operation, before []string) {
+	if op.Sandbox == nil {
+		return
+	}
+	for _, w := range strs(op.Sandbox.Warnings) {
+		if !slices.Contains(before, w) {
+			a.warnf("%s", oneLine(w))
+		}
+	}
+}
+
+// printSaved shows the result of template save. ref is the TEMPLATE name
+// that the user gave.
+func (a *app) printSaved(op *api.Operation, ref string) error {
+	t := op.Template
+	switch {
+	case a.jsonOut() && t != nil:
+		return a.printJSON(t)
+	case a.jsonOut():
+		return a.printJSON(op)
+	case a.quiet:
+		_, err := fmt.Fprintln(a.out, clean(ref))
+		return err
+	}
+	if t == nil {
+		_, err := fmt.Fprintf(a.out, "Saved %s.\n", clean(ref))
+		return err
+	}
+	_, err := fmt.Fprintf(a.out, "Saved %s (template %s, %s, %s).\n", clean(ref), clean(t.Id), clean(t.Digest), humanSize(t.SizeBytes))
+	return err
 }
 
 func (a *app) kitCmd() *cobra.Command {

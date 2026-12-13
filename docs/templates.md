@@ -286,6 +286,7 @@ version, and the builder sandbox does not have the image.
 | List the templates on the host | `sandpit template ls` |
 | Pull a template | `sandpit template pull ghcr.io/sandpit/base:1` |
 | Build an official agent template | `sandpit template build --official claude-code` |
+| Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
 | Show the disk use | `sandpit df` |
 
@@ -378,8 +379,9 @@ $ sandpit template build -t claude-pg:1 .
   command. On the microVM backends, the builder sandbox runs the full
   Docker Engine.
 
-`sandpit template save`, which makes a template from the changes on a
-sandbox disk, comes in phase 3.
+To make a template from the changes on the disk of a sandbox, use
+`sandpit template save`. See
+[Save a sandbox as a template](#save-a-sandbox-as-a-template).
 
 ### Rules for a custom template
 
@@ -410,6 +412,143 @@ Then tell the daemon to read the settings again:
 $ systemctl --user reload sandpitd
 ```
 
+## Save a sandbox as a template
+
+`sandpit template save` makes a new template from the changes on the disk
+of a sandbox. Use it to keep the tools that you installed in a sandbox, for
+example system packages or the configuration of a tool, for new sandboxes.
+
+```console
+$ sandpit template save --stop claude-my-app my-claude:1
+Saving sandbox claude-my-app as my-claude:1...
+save: stopping the sandbox
+save: exporting the changes of the sandbox
+save: starting the sandbox
+Saved my-claude:1 (template 4b1d9e0c7a2f, sha256:4b1d9e0c7a2f…, 212.4 MiB).
+$ sandpit run claude --template my-claude:1
+```
+
+The new template has the layers of the template of the sandbox and one new
+layer. The new layer has the files that the sandbox added, changed or
+removed on its root file system. The command waits until the template is
+ready. It shows the progress on stderr.
+
+- The sandbox must be stopped. With `--stop`, the command stops a running
+  sandbox first, and starts it again after the save. The sandbox starts
+  again also when the save fails or when you cancel it. When the start
+  fails, the command shows a warning, and the new template stays.
+- Without `--stop`, a running sandbox gives the error
+  `sandbox NAME is running` and the hint `Stop it first, or use --stop.`
+- `TEMPLATE` is a registry reference with a tag, for example
+  `my-claude:1`, or with no tag. It cannot have a digest, and it cannot
+  be the name of an official template or of the base template. When
+  another template has the name, the name moves to the new template, as for
+  a pull.
+- The new template keeps the labels of the template of the sandbox, so it
+  has the same agent, command and rules. It also gets the labels
+  `org.opencontainers.image.base.name` and
+  `org.opencontainers.image.base.digest`, which name the template of the
+  sandbox.
+- `--format json` shows the new template. `-q` shows only the name.
+- Press Ctrl-C to cancel the save. The daemon stops the export and removes
+  the part of the layer that it wrote. When the save stopped the sandbox,
+  the daemon starts it again. Press Ctrl-C again to stop the wait for that
+  start. The API cancels a save with `DELETE /v1/operations/{id}`.
+
+The save works on all backends. The gVisor backend reads the changes of
+the sandbox on the host. A microVM backend (`libkrun`, `vz` and `openvmm`)
+starts an export VM with the disk of the sandbox: 1 CPU, 512 MiB of memory,
+no network card and no shared folders. The guest in the export VM writes the
+changes, and the daemon reads them as untrusted data.
+
+### What a saved template does not have
+
+The new layer never has these paths:
+
+| Paths | Why |
+| --- | --- |
+| `/proc`, `/sys`, `/dev`, `/run`, `/var/run`, `/tmp`, `/var/tmp` | Mount points and temporary files. |
+| `/.sandpit`, `/etc/hosts`, `/etc/resolv.conf`, `/etc/hostname`, `/var/lib/sandpit`, the Sandpit CA files and the other files that `sandpit-init` writes | `sandpit-init` writes them again at each start. |
+| `/var/lib/docker` | The Docker images, containers and volumes of the sandbox. |
+| Shell and tool history files, for example `.bash_history`, `.zsh_history`, `.python_history` and `.viminfo`, in the home folders | They can hold commands with secret values. |
+| The state of the agent | The sessions, the logs and the login files of the agent (see the next table). |
+| The mounts | They are host folders, not the disk of the sandbox. |
+| The [shadow folders](workspaces.md#shadow-folders) | They belong to the workspace. |
+| The workspace in mountless and clone mode | Use `--include-workspace` to save it. |
+| The paths of the label `io.sandpit.save.exclude` of the template | The template can name more paths. |
+| Each path of `--exclude` | At most 64 paths. |
+
+The state paths of the agents:
+
+| Agent | Paths |
+| --- | --- |
+| `claude` | `~/.claude/projects`, `~/.claude/todos`, `~/.claude/shell-snapshots`, `~/.claude/statsig`, `~/.claude/.credentials.json` |
+| `codex` | `~/.codex/sessions`, `~/.codex/log`, `~/.codex/history.jsonl`, `~/.codex/auth.json` |
+| `gemini` | `~/.gemini/tmp`, `~/.gemini/oauth_creds.json` |
+
+- An `--exclude` path is an absolute guest path, for example
+  `/var/cache/apt`, or a path that starts with `~/`. A `~/` path applies to
+  the home folder of the agent user, to the home folder of the user that
+  runs the agent and to `/root`. Put quotes around a `~/` path, so that
+  your shell does not change it:
+
+  ```console
+  $ sandpit template save my-sandbox my-template:1 --exclude '~/.cache' --exclude /var/cache/apt
+  ```
+
+- In review mode, the changes that you did not apply never go into the
+  template. They are on the upper layer of the review overlay, not on the
+  root file system, and the workspace path is excluded. The changes stay in
+  the review of the sandbox. See [Review mode](workspaces.md#review-mode).
+- `--include-workspace` works only for a sandbox in mountless or clone mode.
+  In the other modes, the workspace is a host folder.
+- A template cannot hold sockets and devices. The command shows a warning
+  with the number of these entries and some of their paths.
+- The daemon removes the Sandpit CA from the CA bundles, the host Git
+  identity from the `.gitconfig` files, and the registry mirror file
+  `/etc/docker/certs.d/_default/hosts.toml` that `sandpit-init` wrote.
+
+### Secret material
+
+Before the template is ready, the daemon reads each file, link target,
+name and extended attribute of the new layer, and looks for secret
+material:
+
+1. The placeholders of the sandbox.
+2. The secret values that the sandbox uses, of the sandbox scope and of the
+   global scope, when they have 8 bytes or more. For an OAuth login, the
+   tokens. For an AWS key, each part of the key.
+3. The placeholders of all sandboxes.
+4. The OAuth placeholders of the daemon.
+
+When the daemon finds secret material, the save stops, and the daemon
+records no template. The error names at most 20 files and the kind of
+material in each file. It never shows a value:
+
+```console
+$ sandpit template save my-sandbox my-template:1
+Error: the disk of sandbox my-sandbox has secret material in 1 file: /home/agent/.config/tool/token (placeholder of the github service)
+Hint: Remove these files in the sandbox, or exclude them with --exclude PATH.
+```
+
+Remove the files in the sandbox, or exclude them with `--exclude`. Then save
+again.
+
+### Limits of a save
+
+- A save has a time limit of 3 hours, with the stop and the start of the
+  sandbox. On a microVM backend, the export VM has a limit of 2 hours.
+- The new layer can have at most 2,000,000 entries. Its size can be at most
+  the disk limit of the sandbox, or 64 GiB when that is smaller.
+- The templates folder must have free disk space for the disk use of the
+  sandbox, plus 1 GiB.
+- The save stops when the upper layer has an overlay redirect or metacopy
+  entry, for example a folder of the template that the kernel renamed. The
+  error names the path. Sandpit turns off these overlay features, so this
+  happens only with a kernel that does not obey the setting.
+- On a microVM backend, the export accepts at most 1024 exclusions. Each
+  `~/` path counts once for each home folder.
+
 ## Labels
 
 OCI labels of a template tell Sandpit how to start the agent. The labels
@@ -424,6 +563,7 @@ template of an agent. A label with a value that is not valid has no effect.
 | `io.sandpit.agent.rules` | A JSON array of [host patterns](network-policy.md#host-patterns) | Hosts that the sandbox allows by default. It replaces the rules of the adapter. |
 | `io.sandpit.agent.env` | A JSON object of strings | Environment variables of the agent. They are added to the variables of the adapter. |
 | `io.sandpit.template.version` | A string, for example `"1"` | The version of the template format. |
+| `io.sandpit.save.exclude` | A JSON array of guest paths, absolute or `~/...` | More paths that `sandpit template save` leaves out of a template of this image. A saved template keeps the label of its base. See [Save a sandbox as a template](#save-a-sandbox-as-a-template). |
 
 The labels of the official Claude Code template:
 
@@ -431,7 +571,7 @@ The labels of the official Claude Code template:
 LABEL io.sandpit.agent.name="claude" \
       io.sandpit.agent.command='["claude","--dangerously-skip-permissions"]' \
       io.sandpit.agent.services='["anthropic","aws","github"]' \
-      io.sandpit.agent.rules='["api.anthropic.com:443"]' \
+      io.sandpit.agent.rules='["api.anthropic.com:443","claude.com:443","platform.claude.com:443","console.anthropic.com:443"]' \
       io.sandpit.agent.env='{"DISABLE_AUTOUPDATER":"1","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}' \
       io.sandpit.template.version="1"
 ```
@@ -440,8 +580,8 @@ The labels of the official templates:
 
 | Template | Command | Services | Rules |
 | --- | --- | --- | --- |
-| `claude-code` | `claude --dangerously-skip-permissions` | `anthropic`, `aws`, `github` | `api.anthropic.com:443` |
-| `codex` | `codex --dangerously-bypass-approvals-and-sandbox` | `openai`, `github` | `api.openai.com:443` |
+| `claude-code` | `claude --dangerously-skip-permissions` | `anthropic`, `aws`, `github` | `api.anthropic.com:443`, `claude.com:443`, `platform.claude.com:443`, `console.anthropic.com:443` |
+| `codex` | `codex --dangerously-bypass-approvals-and-sandbox` | `openai`, `github` | `api.openai.com:443`, `auth.openai.com:443`, `chatgpt.com:443` |
 | `gemini` | `gemini --yolo` | `google`, `github` | `generativelanguage.googleapis.com:443` |
 | `copilot` | `copilot --yolo --no-auto-update --disable-client-telemetry` | `github`, `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
 | `opencode` | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of the model providers on port 443 |

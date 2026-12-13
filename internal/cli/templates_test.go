@@ -2,10 +2,12 @@ package cli
 
 import (
 	"archive/tar"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -280,4 +282,210 @@ func TestTemplatePullLsRm(t *testing.T) {
 	if _, err := url.ParseQuery(reqs[0].Query); err != nil {
 		t.Error(err)
 	}
+}
+
+// saveOps returns the template save operations of the fake, by ID.
+func saveOps(h *harness) []api.Operation {
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	var out []api.Operation
+	for _, op := range h.srv.Operations {
+		if op.Kind == api.OperationKindTemplateSave {
+			out = append(out, *op)
+		}
+	}
+	slices.SortFunc(out, func(a, b api.Operation) int { return strings.Compare(a.Id, b.Id) })
+	return out
+}
+
+// saves returns the template save requests that the fake accepted.
+func saves(h *harness) []api.TemplateSave {
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	return slices.Clone(h.srv.Saves)
+}
+
+func TestTemplateSave(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped,
+		Template: api.TemplateRef{Ref: "docker.io/library/alpine:3.22", Digest: ptr("sha256:" + strings.Repeat("ab", 32))}})
+	h.mustRun(0, "template", "save", "box", "my-template:1")
+	want := "Saved my-template:1 (template 0000000000" // the ID of the fake
+	if out := h.out(); !strings.HasPrefix(out, want) || !strings.HasSuffix(out, ", sha256:"+strings.Repeat("cd", 32)+", 2.0 MiB).\n") {
+		t.Errorf("output = %q", out)
+	}
+	if errs := h.errs(); !strings.Contains(errs, "Saving sandbox box as my-template:1...") || !strings.Contains(errs, "save: step 1") {
+		t.Errorf("stderr = %q", errs)
+	}
+	// The request has only the fields that the user set.
+	reqs := h.srv.RequestsTo("POST", "/v1/templates/save")
+	if len(reqs) != 1 || strings.TrimSpace(string(reqs[0].Body)) != `{"ref":"my-template:1","sandbox":"box"}` {
+		t.Fatalf("save requests = %+v", reqs)
+	}
+	if reqs[0].Header.Get("Idempotency-Key") == "" {
+		t.Error("the save has no Idempotency-Key")
+	}
+	h.srv.Lock()
+	var found bool
+	for _, tp := range h.srv.Templates {
+		found = found || tp.Ref == "docker.io/library/my-template:1"
+	}
+	h.srv.Unlock()
+	if !found {
+		t.Error("the new template is not in the template list")
+	}
+
+	// The flags, -q and a running sandbox with --stop.
+	h.srv.AddSandbox(api.Sandbox{Name: "clean", Agent: "shell", Mode: api.Mountless})
+	h.mustRun(0, "-q", "template", "save", "--stop", "--include-workspace", "--exclude", "~/.cache", "--exclude=/var/cache/apt", "clean", "tools:2")
+	if h.out() != "tools:2\n" {
+		t.Errorf("-q output = %q", h.out())
+	}
+	if strings.Contains(h.errs(), "Saving") || strings.Contains(h.errs(), "step 1") {
+		t.Errorf("-q shows the progress: %q", h.errs())
+	}
+	got := saves(h)
+	if len(got) != 2 {
+		t.Fatalf("saves = %+v", got)
+	}
+	s := got[1]
+	if s.Sandbox != "clean" || s.Ref != "tools:2" || s.Stop == nil || !*s.Stop || s.IncludeWorkspace == nil || !*s.IncludeWorkspace ||
+		s.Exclude == nil || !slices.Equal(*s.Exclude, []string{"~/.cache", "/var/cache/apt"}) {
+		t.Errorf("save request = %+v", s)
+	}
+
+	// --format json shows the new template.
+	h.mustRun(0, "--format", "json", "template", "save", "box", "my-template:2")
+	var tpl api.Template
+	if err := json.Unmarshal([]byte(h.out()), &tpl); err != nil || tpl.Ref != "docker.io/library/my-template:2" || tpl.Digest == "" {
+		t.Errorf("json output = %q (%v)", h.out(), err)
+	}
+}
+
+func TestTemplateSaveErrors(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})
+	h.srv.AddSandbox(api.Sandbox{Name: "direct", Agent: "shell", State: api.SandboxStateStopped})
+
+	// A running sandbox without --stop: the daemon refuses the save.
+	if code := h.run("template", "save", "box", "my-template:1"); code != exitSandpit ||
+		!strings.Contains(h.errs(), "Error: sandbox box is running") || !strings.Contains(h.errs(), "Hint: Stop it first, or use --stop.") {
+		t.Errorf("running: exit %d, %q", code, h.errs())
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"template", "save", "nope", "t:1"}, "nope"},
+		{[]string{"template", "save", "direct", "t:1", "--include-workspace"}, "Only a sandbox in mountless or clone mode"},
+		{[]string{"template", "save", "direct", "t:1", "--exclude", "relative/path"}, "bad path to exclude"},
+		{[]string{"template", "save", "direct", "sandpit.invalid/claude-code:1"}, "official template"},
+		{[]string{"template", "save", "direct", "t@sha256:" + strings.Repeat("a", 64)}, "must not have a digest"},
+	} {
+		if code := h.run(tc.args...); code != exitSandpit || !strings.Contains(h.errs(), tc.want) {
+			t.Errorf("%q: exit %d, %q", tc.args, code, h.errs())
+		}
+	}
+	// Usage errors: the CLI sends no save.
+	for _, args := range [][]string{
+		{"template", "save"},
+		{"template", "save", "box"},
+		{"template", "save", "box", "t:1", "more"},
+		{"template", "save", "", "t:1"},
+		{"template", "save", "box", " "},
+		{"template", "save", "--nope", "box", "t:1"},
+	} {
+		if code := h.run(args...); code != exitSandpit || !strings.Contains(h.errs(), "--help") {
+			t.Errorf("%q: exit %d, %q", args, code, h.errs())
+		}
+	}
+	if n := len(saves(h)); n != 0 {
+		t.Errorf("%d saves after refused requests", n)
+	}
+
+	// The operation fails: the error and its hint show, and no
+	// template is made.
+	h.srv.Lock()
+	h.srv.FailSave = &api.Error{Code: "conflict", Message: "the disk of sandbox direct has secret material in 1 file: /home/agent/token.txt (placeholder of the github service)",
+		Hint: ptr("Remove these files in the sandbox, or exclude them with --exclude PATH.")}
+	before := len(h.srv.Templates)
+	h.srv.Unlock()
+	if code := h.run("template", "save", "direct", "t:1"); code != exitSandpit ||
+		!strings.Contains(h.errs(), "Error: the disk of sandbox direct has secret material in 1 file: /home/agent/token.txt (placeholder of the github service)") ||
+		!strings.Contains(h.errs(), "Hint: Remove these files in the sandbox, or exclude them with --exclude PATH.") {
+		t.Errorf("failed save: exit %d, %q", code, h.errs())
+	}
+	if h.out() != "" {
+		t.Errorf("failed save: stdout %q", h.out())
+	}
+	h.srv.Lock()
+	after := len(h.srv.Templates)
+	h.srv.Unlock()
+	if after != before {
+		t.Errorf("a failed save made a template")
+	}
+}
+
+// The result shows only the warnings that the save adds to the sandbox.
+func TestTemplateSaveWarnings(t *testing.T) {
+	h := newHarness(t)
+	sb := h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped, Warnings: &[]string{"an old warning"}})
+	h.srv.Lock()
+	h.srv.OpPolls = 1 << 30
+	h.srv.Unlock()
+	done := make(chan int, 1)
+	go func() { done <- h.run("template", "save", "box", "t:1") }()
+	waitUntil(t, "the save starts", func() bool { return len(saveOps(h)) == 1 })
+	h.srv.Lock()
+	s := h.srv.Sandboxes[sb.Id]
+	s.Warnings = &[]string{"an old warning", "The template does not have 1 entry that a template cannot hold, for example sockets and devices: /run/x.sock.\nsecond line"}
+	h.srv.OpPolls = 1
+	h.srv.Unlock()
+	if code := <-done; code != 0 {
+		t.Fatalf("exit %d, %q", code, h.errs())
+	}
+	errs := h.errs()
+	if strings.Contains(errs, "an old warning") {
+		t.Errorf("the save shows an old warning: %q", errs)
+	}
+	if !strings.Contains(errs, `Warning: The template does not have 1 entry that a template cannot hold, for example sockets and devices: /run/x.sock.\nsecond line`) {
+		t.Errorf("the save does not show its warning on one line: %q", errs)
+	}
+}
+
+// Ctrl-C cancels the save on the daemon.
+func TestTemplateSaveCancel(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: api.SandboxStateStopped})
+	h.srv.Lock()
+	h.srv.OpPolls = 1 << 30
+	h.srv.Unlock()
+	done := make(chan int, 1)
+	go func() { done <- h.run("template", "save", "box", "t:1") }()
+	waitUntil(t, "the wait for the save", func() bool {
+		ops := saveOps(h)
+		return len(ops) == 1 && ops[0].State == api.OperationStateRunning
+	})
+	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
+	if code := <-done; code != 1 || !strings.Contains(h.errs(), "Error: the template save was cancelled") ||
+		!strings.Contains(h.errs(), "Cancelling the template save.") {
+		t.Errorf("exit %d, %q", code, h.errs())
+	}
+	ops := saveOps(h)
+	if len(ops) != 1 || ops[0].State != api.OperationStateFailed || !isCancelled(&ops[0]) {
+		t.Fatalf("operations = %+v", ops)
+	}
+	if n := cancels(h, ops[0].Id); n != 1 {
+		t.Errorf("%d cancels", n)
+	}
+	if h.out() != "" {
+		t.Errorf("stdout = %q", h.out())
+	}
+	h.srv.Lock()
+	for _, tp := range h.srv.Templates {
+		if tp.Ref == "docker.io/library/t:1" {
+			t.Errorf("a cancelled save made a template")
+		}
+	}
+	h.srv.Unlock()
 }

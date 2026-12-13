@@ -1192,10 +1192,55 @@ Aliases: `remove`.
 
 ### sandpit template save
 
-Save a sandbox as a template (phase 3).
+Save a sandbox as a template.
 
 ```text
-sandpit template save NAME TEMPLATE
+sandpit template save [--stop] [--exclude PATH]... [--include-workspace] NAME TEMPLATE [flags]
+```
+
+Save makes a new template from the changes on the disk of sandbox NAME.
+TEMPLATE is the name of the new template, for example my-template:1. The
+new template has the layers of the template of the sandbox and one new
+layer with the changes. Save shows the progress and waits until the
+template is ready. A TEMPLATE name that another template has moves to the
+new template.
+
+Save needs a stopped sandbox. With --stop, save stops a running sandbox
+first, and starts it again after the save.
+
+The new layer does not include these paths: the files that Sandpit writes
+in the sandbox, the shell history files, the state and login files of the
+agent, the mounts and the workspace. With --include-workspace, the layer
+includes the workspace of a sandbox in mountless or clone mode. Each
+--exclude PATH leaves out one more guest path. A PATH starts with / or
+with ~/, the home folder of the agent user. Put quotes around a ~/ path, so
+that your shell does not change it. In review mode, the changes that you
+did not apply never go into the template.
+
+Before the template is ready, the daemon examines the new layer for secret
+material: the placeholders and the secret values of the sandbox, the
+placeholders of other sandboxes and the OAuth placeholders. When the
+daemon finds secret material, save stops and names the files. Remove the
+files in the sandbox, or exclude them with --exclude PATH. Then save again.
+
+Press Ctrl-C to cancel the save. The daemon then stops the save. When save
+stopped the sandbox, the daemon starts it again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--exclude STRING` | Guest PATH to leave out of the template, absolute or ~/... (repeatable). |
+| `--include-workspace` | Also save the workspace (mountless and clone mode only). |
+| `--stop` | Stop a running sandbox first, and start it again after the save. |
+
+Examples:
+
+```console
+$ sandpit template save claude-my-app my-claude:1
+$ sandpit template save --stop claude-my-app my-claude:1
+$ sandpit template save claude-my-app my-claude:2 --exclude '~/.cache' --exclude /var/cache/apt
+$ sandpit run claude --template my-claude:1
 ```
 
 ## Projects and integrations
