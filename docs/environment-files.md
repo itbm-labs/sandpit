@@ -272,7 +272,9 @@ remove the sandbox (`sandpit rm -f NAME`) and run `env up` again.
 
 When a step before the setup fails, for example a network rule or the
 start, `env up` removes the new sandbox again. So the next `env up` runs
-the setup.
+the setup. When you press Ctrl-C during the create, the daemon continues
+the create. `env up` waits for the end of the create, for at most 5
+minutes, and then removes the new sandbox.
 
 The output of the setup lines comes from the guest. The CLI writes it to
 stderr, and escapes the control characters in it.
@@ -298,6 +300,10 @@ that you accepted (see [Configuration](configuration.md)):
   asks again.
 - When a real path changes after the plan, `env up` refuses to create the
   sandbox: "make the plan again and examine it".
+- The daemon reads the symbolic links again when it creates the sandbox.
+  So after the create, `env up` compares the host folders of the new
+  sandbox with the real paths of the plan. When they are not the same,
+  `env up` removes the new sandbox and stops with the same message.
 - The store has mode 0600 in a folder with mode 0700. Each change replaces
   it atomically. It keeps at most 1024 files, and removes the oldest.
 - When the store is not valid, is larger than 4 MiB, or other users can

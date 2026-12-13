@@ -512,6 +512,19 @@ func hasLabels(sb *api.Sandbox, filter [][2]string) bool {
 	return true
 }
 
+// cloneSourceDir is the guest path of the workspace of a sandbox in clone
+// mode, as in the daemon.
+const cloneSourceDir = "/run/sandbox/source"
+
+// realPath returns p with no symbolic links when p exists, else the clean
+// path.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
 // sameFolder tells if two host paths are the same folder, as the daemon
 // does for the workspace filter: the same path, or the same real path.
 func sameFolder(a, b string) bool {
@@ -572,10 +585,23 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	} else if req.Workspace == nil {
 		sb.Mode = api.Mountless
 	}
+	if req.Workspace != nil && sb.Mode != api.Mountless {
+		// As in the daemon, the first mount is the workspace, with its
+		// real path as the source.
+		ws := api.Mount{Source: realPath(*req.Workspace), Destination: filepath.ToSlash(filepath.Clean(*req.Workspace))}
+		switch sb.Mode {
+		case api.Review:
+			ws.ReadOnly, ws.Review = ptr(true), ptr(true)
+		case api.Clone:
+			ws.Destination, ws.ReadOnly = cloneSourceDir, ptr(true)
+		}
+		sb.Mounts = append(sb.Mounts, ws)
+	}
 	if req.Mounts != nil {
-		// As in the daemon, a create request cannot set the review flag
-		// of a mount.
+		// As in the daemon, the source of a mount is its real path, and a
+		// create request cannot set the review flag of a mount.
 		for _, mt := range *req.Mounts {
+			mt.Source = realPath(mt.Source)
 			mt.Review = nil
 			sb.Mounts = append(sb.Mounts, mt)
 		}

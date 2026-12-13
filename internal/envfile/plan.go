@@ -284,10 +284,14 @@ func NewPlan(ctx context.Context, c *client.Client, f *File, keys []string) (*Pl
 	if err != nil {
 		return nil, err
 	}
-	p := &Plan{File: f, Digest: f.trustDigest()}
+	// One read of the symbolic links gives the digest, the sensitive
+	// items and the paths that Apply checks. So the user accepts the
+	// paths that Apply uses.
+	paths := f.allHostPaths()
+	p := &Plan{File: f, Digest: f.digestOf(paths)}
 	var errs []error
 	for _, s := range specs {
-		it, err := planItem(ctx, c, f, s, services, secrets)
+		it, err := planItem(ctx, c, f, s, paths[s.Key], services, secrets)
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -300,12 +304,14 @@ func NewPlan(ctx context.Context, c *client.Client, f *File, keys []string) (*Pl
 	return p, nil
 }
 
-func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, services []api.Service, secrets []api.Secret) (*Item, error) {
+// planItem plans the entry s. real are the real host paths of its
+// workspace and mount sources (hostPaths).
+func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []string, services []api.Service, secrets []api.Secret) (*Item, error) {
 	req, err := f.request(s)
 	if err != nil {
 		return nil, err
 	}
-	it := &Item{Key: s.Key, Spec: s, Request: req, Sensitive: f.sensitive(s, req), realPaths: requestPaths(req)}
+	it := &Item{Key: s.Key, Spec: s, Request: req, Sensitive: f.sensitive(s, req, real), realPaths: real}
 	if s.Mode == "mountless" && s.Workspace != "" {
 		it.Warnings = append(it.Warnings, "a mountless sandbox has no workspace, so env up ignores the workspace of the entry")
 	}
@@ -532,14 +538,25 @@ func requestPaths(req api.SandboxCreate) []string {
 	return out
 }
 
-// trustDigest returns Plan.Digest: the SHA-256 digest of File.Digest and
-// of the real host paths of the workspaces and the mount sources of all
-// entries.
-func (f *File) trustDigest() string {
+// allHostPaths returns the hostPaths of all entries, by key.
+func (f *File) allHostPaths() map[string][]string {
 	paths := make(map[string][]string, len(f.Sandboxes))
 	for i := range f.Sandboxes {
 		paths[f.Sandboxes[i].Key] = f.hostPaths(&f.Sandboxes[i])
 	}
+	return paths
+}
+
+// trustDigest returns Plan.Digest: the SHA-256 digest of File.Digest and
+// of the real host paths of the workspaces and the mount sources of all
+// entries.
+func (f *File) trustDigest() string {
+	return f.digestOf(f.allHostPaths())
+}
+
+// digestOf returns the trust digest of the file with paths, the result of
+// allHostPaths.
+func (f *File) digestOf(paths map[string][]string) string {
 	b, err := json.Marshal(struct {
 		File  string              `json:"file"`
 		Paths map[string][]string `json:"paths"`
@@ -559,16 +576,24 @@ func within(p, dir string) bool {
 }
 
 // sensitive returns the parts of an entry that widen what the sandbox can
-// do.
-func (f *File) sensitive(s *Spec, req api.SandboxCreate) []string {
+// do. real are the real host paths of the workspace and the mount sources
+// of req, in the order of requestPaths.
+func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string {
 	var out []string
 	dir := realPath(f.Dir)
-	if req.Workspace != nil && !within(realPath(*req.Workspace), dir) {
+	n := 0
+	// outside tells if the next path of real is outside dir. A missing
+	// path is outside.
+	outside := func() bool {
+		n++
+		return n > len(real) || !within(real[n-1], dir)
+	}
+	if req.Workspace != nil && outside() {
 		out = append(out, fmt.Sprintf("the workspace %s is outside the folder of the file", cleanText(*req.Workspace, 1024)))
 	}
 	if req.Mounts != nil {
 		for _, m := range *req.Mounts {
-			if within(realPath(m.Source), dir) {
+			if !outside() {
 				continue
 			}
 			access := "with write access"

@@ -243,7 +243,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 	if action == "" {
 		action = ResultCreated
 	}
-	sb, err := a.create(ctx, it)
+	sb, err := a.create(ctx, it, &ri)
 	if err != nil {
 		return ri, err
 	}
@@ -326,8 +326,16 @@ func (a *applier) startAgent(ctx context.Context, key string, sb *api.Sandbox, r
 	return nil
 }
 
-// create creates the sandbox of an item, stopped, and returns it.
-func (a *applier) create(ctx context.Context, it *Item) (*api.Sandbox, error) {
+// createWait limits the wait for the end of a create after Apply stopped
+// to wait for it, for example after Ctrl-C. Then Apply removes the new
+// sandbox.
+const createWait = 5 * time.Minute
+
+// create creates the sandbox of an item, stopped, and returns it. When it
+// cannot return the new sandbox, or when the daemon shares other host
+// folders than the plan, it removes the new sandbox again. So the next
+// Apply creates it again and runs the setup.
+func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sandbox, error) {
 	if err := checkPaths(it); err != nil {
 		return nil, err
 	}
@@ -341,9 +349,32 @@ func (a *applier) create(ctx context.Context, it *Item) (*api.Sandbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	if op, err = a.c.Wait(ctx, op.Id); err != nil {
+	done, err := a.c.Wait(ctx, op.Id)
+	if err != nil {
+		if done != nil && done.State == api.OperationStateFailed {
+			// The daemon removed the sandbox again.
+			return nil, err
+		}
+		// Ctrl-C or a failed poll: the daemon continues the create.
+		if done == nil {
+			done = op
+		}
+		a.discard(ctx, it.Key, done, ri)
 		return nil, err
 	}
+	sb, err := a.newSandbox(ctx, done)
+	if err == nil {
+		err = checkCreated(it, sb)
+	}
+	if err != nil {
+		a.discard(ctx, it.Key, done, ri)
+		return nil, err
+	}
+	return sb, nil
+}
+
+// newSandbox returns the sandbox of a create operation that succeeded.
+func (a *applier) newSandbox(ctx context.Context, op *api.Operation) (*api.Sandbox, error) {
 	if op.Sandbox != nil {
 		return op.Sandbox, nil
 	}
@@ -351,6 +382,45 @@ func (a *applier) create(ctx context.Context, it *Item) (*api.Sandbox, error) {
 		return nil, errors.New("the daemon did not return the new sandbox")
 	}
 	return a.c.GetSandbox(ctx, *op.Target)
+}
+
+// discard removes the sandbox of the create operation op, also when ctx is
+// cancelled. When op did not end, discard first waits for its end, for at
+// most createWait. When the sandbox stays, it adds a warning to ri.
+func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri *ResultItem) {
+	name := ""
+	switch {
+	case op.Sandbox != nil:
+		name = op.Sandbox.Name
+	case op.Target != nil:
+		name = *op.Target
+	}
+	if op.State != api.OperationStateSucceeded {
+		a.out.Progress(key, "Waiting for the end of the create, to remove the new sandbox")
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createWait)
+		done, err := a.c.Wait(wctx, op.Id)
+		cancel()
+		switch {
+		case done != nil && done.State == api.OperationStateFailed:
+			// The daemon removed the sandbox.
+			return
+		case err != nil:
+			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays, and the next env up does not run its setup lines. Remove it (sandpit rm -f "+
+				cleanText(name, 128)+"): "+cleanText(err.Error(), 512))
+			return
+		case done.Sandbox != nil:
+			name = done.Sandbox.Name
+		}
+	}
+	if name == "" {
+		return
+	}
+	a.out.Progress(key, "Removing the new sandbox "+cleanText(name, 128)+", because it is not complete")
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if err := a.remove(rctx, name); err != nil {
+		a.warn(ri, "cannot remove the new sandbox "+cleanText(name, 128)+": "+cleanText(err.Error(), 512))
+	}
 }
 
 // checkPaths refuses a create when the real host path of the workspace or
@@ -362,6 +432,39 @@ func checkPaths(it *Item) error {
 		return nil
 	}
 	return errors.New("the workspace or a mount source of the entry is now another folder, because a symbolic link changed after the plan. " +
+		"Make the plan again and examine it")
+}
+
+// checkCreated refuses a new sandbox when the real host path of its
+// workspace or of a mount source is not the path of the plan. The daemon
+// resolves the symbolic links of the request again, and an agent can
+// change a link after checkPaths. The first mount of a sandbox with a
+// workspace is the workspace, and its source is the real path.
+func checkCreated(it *Item, sb *api.Sandbox) error {
+	if it.realPaths == nil {
+		return nil
+	}
+	var have []string
+	if it.Request.Workspace != nil {
+		src := ""
+		if len(sb.Mounts) > 0 {
+			src = sb.Mounts[0].Source
+		}
+		have = append(have, src)
+	}
+	if it.Request.Mounts != nil {
+		for _, m := range *it.Request.Mounts {
+			src := ""
+			if i := slices.IndexFunc(sb.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination }); i >= 0 {
+				src = sb.Mounts[i].Source
+			}
+			have = append(have, src)
+		}
+	}
+	if slices.Equal(have, it.realPaths) {
+		return nil
+	}
+	return errors.New("the workspace or a mount source of the new sandbox is another folder than in the plan, because a symbolic link changed during the create. " +
 		"Make the plan again and examine it")
 }
 

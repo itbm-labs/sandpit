@@ -594,6 +594,52 @@ func TestPlanDigestLinks(t *testing.T) {
 	}
 }
 
+// TestApplyLinkDuringCreate checks that Apply removes a new sandbox when
+// the daemon resolves a symbolic link that an agent changed after
+// checkPaths, and that the error tells it.
+func TestApplyLinkDuringCreate(t *testing.T) {
+	for _, tc := range []struct{ name, entry string }{
+		{"mount", "mounts: [{source: cache, target: /cache}]"},
+		{"workspace", "workspace: cache"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEnv(t)
+			dir := filepath.Join(e.dir, "cache")
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    "+tc.entry+"\n")
+			p := e.plan(t, f)
+			if hasText(p.Item("web").Sensitive, "outside") {
+				t.Fatalf("sensitive %q", p.Item("web").Sensitive)
+			}
+			// The agent swaps the folder for a link to a folder outside,
+			// after checkPaths and before the daemon reads the path.
+			outside := t.TempDir()
+			swap := func(context.Context, api.SandboxCreate) error {
+				if err := os.Rename(dir, dir+".old"); err != nil {
+					return err
+				}
+				return os.Symlink(outside, dir)
+			}
+			out := &fakeOutput{}
+			res, err := Apply(context.Background(), e.c, p, ApplyOptions{BeforeCreate: swap, Output: out})
+			if err == nil || !strings.Contains(err.Error(), "a symbolic link changed during the create") {
+				t.Fatalf("Apply: %v", err)
+			}
+			if len(res.Items) != 1 || res.Items[0].Action != ResultFailed || res.Items[0].Sandbox != nil {
+				t.Fatalf("result %+v", res.Items)
+			}
+			if list, err := e.c.ListSandboxes(context.Background(), nil); err != nil || len(list) != 0 {
+				t.Fatalf("sandboxes %+v, %v", list, err)
+			}
+			if !strings.Contains(out.text(), "Removing the new sandbox") {
+				t.Fatalf("output %q", out.text())
+			}
+		})
+	}
+}
+
 func TestPlanSensitiveKeyFile(t *testing.T) {
 	e := newTestEnv(t)
 	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    ssh_agent: {keys: [\"./deploy.pub\", \"SHA256:abc\", \"me@laptop\"]}\n")

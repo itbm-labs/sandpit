@@ -52,7 +52,8 @@ func FuzzLoad(f *testing.F) {
 				}
 			}
 			// The plan texts of an accepted entry are safe for a terminal.
-			for _, x := range file.sensitive(s, apiRequestForFuzz(file, s)) {
+			req := apiRequestForFuzz(file, s)
+			for _, x := range file.sensitive(s, req, requestPaths(req)) {
 				checkSafe(t, x)
 			}
 		}

@@ -1285,6 +1285,10 @@ export interface Sandbox {
      * does not fail.
      */
     "mode": WorkspaceMode;
+
+    /**
+     * Mounts The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace.
+     */
     "mounts": Mount[] | null;
     "name": string;
 

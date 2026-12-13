@@ -6,12 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
 	"github.com/itbm/sandpit/pkg/client/clienttest"
 )
 
@@ -319,6 +323,75 @@ func TestApplyUndo(t *testing.T) {
 		t.Fatalf("second Apply = %+v, %v", res.Items, err)
 	}
 	if got := rec.list(); len(got) != 2 {
+		t.Fatalf("commands %q", got)
+	}
+}
+
+// hookTransport sends the requests to the socket of the fake daemon, and
+// calls after when a request got an answer.
+type hookTransport struct {
+	rt    http.RoundTripper
+	after func(*http.Request)
+}
+
+func (h *hookTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := h.rt.RoundTrip(r)
+	if err == nil {
+		h.after(r)
+	}
+	return resp, err
+}
+
+// TestApplyCreateInterrupted checks that Ctrl-C during the wait for a
+// create removes the new sandbox after the create ends, so that the next
+// Apply creates it again and runs the setup.
+func TestApplyCreateInterrupted(t *testing.T) {
+	e := newTestEnv(t)
+	rec := e.recorder(t)
+	e.srv.Lock()
+	e.srv.OpPolls = 3
+	e.srv.Unlock()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// The user presses Ctrl-C when the daemon accepted the create.
+	rt := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", e.srv.Socket)
+	}}
+	defer rt.CloseIdleConnections()
+	hc := &http.Client{Transport: &hookTransport{rt: rt, after: func(r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/v1/sandboxes" {
+			cancel()
+		}
+	}}}
+	c, err := client.New(e.srv.Host(), client.WithHTTPClient(hc), client.WithPollInterval(time.Millisecond, 10*time.Millisecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    setup: [\"npm ci\"]\n")
+	out := &fakeOutput{}
+	res, err := Apply(ctx, c, e.plan(t, f), ApplyOptions{Output: out})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Apply: %v", err)
+	}
+	if len(res.Items) != 1 || res.Items[0].Action != ResultFailed || len(res.Items[0].Warnings) != 0 {
+		t.Fatalf("result %+v", res.Items)
+	}
+	e.srv.Lock()
+	n := len(e.srv.Sandboxes)
+	e.srv.OpPolls = 1
+	e.srv.Unlock()
+	if n != 0 {
+		t.Fatalf("%d sandboxes stay; output %q", n, out.text())
+	}
+	if text := out.text(); !strings.Contains(text, "Waiting for the end of the create") || !strings.Contains(text, "Removing the new sandbox") {
+		t.Fatalf("output %q", text)
+	}
+	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
+	if err != nil || res.Items[0].Action != ResultCreated || res.Items[0].Setup != 1 {
+		t.Fatalf("second Apply = %+v, %v", res.Items, err)
+	}
+	if got := rec.list(); len(got) != 1 {
 		t.Fatalf("commands %q", got)
 	}
 }

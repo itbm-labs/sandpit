@@ -345,8 +345,9 @@ func TestReviewFakeRules(t *testing.T) {
 		t.Errorf("diff of a folder path with a slash at the end: %v", err)
 	}
 
-	// A sandbox made in review mode has a review summary, and a create
-	// request cannot set the review flag of a mount.
+	// A sandbox made in review mode has a review summary, its first mount
+	// is the workspace as the review layer, and a create request cannot
+	// set the review flag of a mount.
 	ws, mode := "/home/u/rev", api.Review
 	op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Name: ptr("made"), Workspace: &ws, Mode: &mode,
 		Mounts: &[]api.Mount{{Source: "/data", Destination: "/data", ReadOnly: ptr(true), Review: ptr(true)}}})
@@ -360,7 +361,8 @@ func TestReviewFakeRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sb.Review == nil || sb.Review.Pending != 0 || len(sb.Mounts) != 1 || sb.Mounts[0].Review != nil {
+	if sb.Review == nil || sb.Review.Pending != 0 || len(sb.Mounts) != 2 || sb.Mounts[0].Source != ws || sb.Mounts[0].Review == nil || !*sb.Mounts[0].Review ||
+		sb.Mounts[1].Source != "/data" || sb.Mounts[1].Review != nil {
 		t.Errorf("sandbox made in review mode: review %+v, mounts %+v", sb.Review, sb.Mounts)
 	}
 }
