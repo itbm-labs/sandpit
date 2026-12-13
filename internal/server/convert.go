@@ -39,6 +39,10 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
+	if sb.CPUUsage > 0 {
+		cu := sb.CPUUsage
+		out.CpuUsageNs = &cu
+	}
 	if sb.MemoryUsage > 0 {
 		mu := sb.MemoryUsage
 		out.MemoryUsageBytes = &mu

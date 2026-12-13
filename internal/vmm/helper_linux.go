@@ -73,6 +73,9 @@ type helper struct {
 	// mem measures the memory of the sandbox for OpStats. The helper opens
 	// its files before the jail (see openMemStat).
 	mem *memStat
+	// cpu measures the CPU time of the sandbox for OpStats. The helper
+	// opens its files before the jail (see openCPUStat).
+	cpu *cpuStat
 
 	stack *netstack.Stack
 
@@ -175,13 +178,20 @@ func (h *helper) run() error {
 		return err
 	}
 	// After the jail, Landlock refuses to open the files of the memory
-	// measurement, so the helper opens them now.
+	// and CPU measurements, so the helper opens them now.
 	h.mem = openMemStat(hostMemPaths, c.SandboxID, int(h.guestPID.Load()), h.goferPID)
 	defer h.mem.close()
 	if h.mem.source == "" {
 		h.log.Warn("the helper cannot measure the memory of the sandbox")
 	} else {
 		h.log.Info("memory measurement", "source", h.mem.source, "of", h.mem.where)
+	}
+	h.cpu = openCPUStat(hostMemPaths, c.SandboxID, int(h.guestPID.Load()), h.goferPID)
+	defer h.cpu.close()
+	if h.cpu.source == "" {
+		h.log.Warn("the helper cannot measure the CPU time of the sandbox")
+	} else {
+		h.log.Info("CPU measurement", "source", h.cpu.source, "of", h.cpu.where)
 	}
 	// A helper of a root daemon has root on the host, so it needs Landlock.
 	abi, err := applyJail([]string{c.RuntimeDir}, !c.Plan.Rootless)
@@ -575,6 +585,9 @@ func (h *helper) control(req helperproto.ControlRequest) helperproto.ControlResp
 		if n, ok := h.mem.read(); ok {
 			resp.MemoryBytes, resp.MemorySource = n, h.mem.source
 		}
+		if n, ok := h.cpu.read(); ok {
+			resp.CPUNanos, resp.CPUSource = n, h.cpu.source
+		}
 		return resp
 	case helperproto.OpShutdown:
 		timeout := time.Duration(req.TimeoutMS) * time.Millisecond
@@ -626,13 +639,14 @@ const maxMemFile = 16 << 10
 // maxCgroupPath is the longest cgroup path that the helper accepts.
 const maxCgroupPath = 4096
 
-// memPaths are the kernel folders of the memory measurement. Tests use
-// other folders.
+// memPaths are the kernel folders of the memory and CPU measurements.
+// Tests use other folders.
 type memPaths struct {
 	// proc is the proc file system, usually /proc.
 	proc string
 	// cgroup is the cgroup file system, usually /sys/fs/cgroup. On cgroup
-	// v1, the memory controller is in its memory folder.
+	// v1, each controller is in its own folder, for example memory and
+	// cpuacct.
 	cgroup string
 	// fsType returns "v2" for a folder on a cgroup v2 file system, "v1"
 	// for a folder on a cgroup v1 file system, and "" for other folders.
@@ -694,35 +708,8 @@ func openMemStat(p memPaths, id string, sandboxPID, goferPID int) *memStat {
 // cgroup belongs to the sandbox id (ownCgroup). It returns nil when it
 // cannot.
 func openCgroupMem(p memPaths, id string, pid int) *memStat {
-	data, err := readKernelFile(filepath.Join(p.proc, strconv.Itoa(pid), "cgroup"))
-	if err != nil {
-		return nil
-	}
-	// On cgroup v1, the cgroup folder is usually a tmpfs with a folder
-	// for each hierarchy.
-	var root, file, cg string
-	var ok bool
-	if v1 := filepath.Join(p.cgroup, "memory"); p.fsType(p.cgroup) == "v2" {
-		root, file = p.cgroup, "memory.current"
-		cg, ok = parseProcCgroup(data, "")
-	} else if p.fsType(v1) == "v1" {
-		root, file = v1, "memory.usage_in_bytes"
-		cg, ok = parseProcCgroup(data, "memory")
-	} else {
-		return nil
-	}
-	if !ok || !ownCgroup(cg, id) {
-		return nil
-	}
-	// The cgroup path comes from the kernel. The root still keeps the
-	// open in the cgroup file system.
-	r, err := os.OpenRoot(root)
-	if err != nil {
-		return nil
-	}
-	defer r.Close()
-	f, err := r.Open(strings.TrimPrefix(cg, "/") + "/" + file)
-	if err != nil {
+	f, cg, _ := openOwnCgroupFile(p, id, pid, "memory", "memory.current", "memory.usage_in_bytes")
+	if f == nil {
 		return nil
 	}
 	m := &memStat{source: helperproto.MemorySourceCgroup, where: cg, files: []*os.File{f}, buf: make([]byte, maxMemFile)}
@@ -731,6 +718,47 @@ func openCgroupMem(p memPaths, id string, pid int) *memStat {
 		return nil
 	}
 	return m
+}
+
+// openOwnCgroupFile opens a file of the cgroup of pid, when that cgroup
+// belongs to the sandbox id (ownCgroup). On cgroup v2, the file is v2File
+// in the cgroup. On cgroup v1, it is v1File in the cgroup of the hierarchy
+// that has the controller, below the folder of that controller. It
+// returns the file, the cgroup path and true for cgroup v2. The file is
+// nil when it cannot open it.
+func openOwnCgroupFile(p memPaths, id string, pid int, controller, v2File, v1File string) (*os.File, string, bool) {
+	data, err := readKernelFile(filepath.Join(p.proc, strconv.Itoa(pid), "cgroup"))
+	if err != nil {
+		return nil, "", false
+	}
+	// On cgroup v1, the cgroup folder is usually a tmpfs with a folder
+	// for each hierarchy.
+	var root, file, cg string
+	var ok, v2 bool
+	if v1 := filepath.Join(p.cgroup, controller); p.fsType(p.cgroup) == "v2" {
+		root, file, v2 = p.cgroup, v2File, true
+		cg, ok = parseProcCgroup(data, "")
+	} else if p.fsType(v1) == "v1" {
+		root, file = v1, v1File
+		cg, ok = parseProcCgroup(data, controller)
+	} else {
+		return nil, "", false
+	}
+	if !ok || !ownCgroup(cg, id) {
+		return nil, "", false
+	}
+	// The cgroup path comes from the kernel. The root still keeps the
+	// open in the cgroup file system.
+	r, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, "", false
+	}
+	defer r.Close()
+	f, err := r.Open(strings.TrimPrefix(cg, "/") + "/" + file)
+	if err != nil {
+		return nil, "", false
+	}
+	return f, cg, v2
 }
 
 // openPSSMem opens the smaps_rollup files of the processes. It returns nil

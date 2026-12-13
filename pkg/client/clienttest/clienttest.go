@@ -105,6 +105,19 @@ type Server struct {
 	Pulls []string
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
+	// Settings are the daemon settings of GET and PUT
+	// /v1/system/settings.
+	Settings api.DaemonSettings
+	// FailSettings, if set, makes PUT /v1/system/settings with good values
+	// fail with this error. The HTTP status comes from the code, as in the
+	// daemon. For example, the daemon answers conflict when the settings
+	// file has an error.
+	FailSettings *api.Error
+	// CPUUsage holds the CPU time in nanoseconds of running sandboxes, by
+	// sandbox ID or name. The fake sets cpu_usage_ns from it in GET
+	// /v1/sandboxes/{id}, and in GET /v1/sandboxes with usage=true, as the
+	// daemon does. A sandbox that has cpu_usage_ns keeps its value.
+	CPUUsage map[string]int64
 	// Requests records all requests.
 	Requests []Request
 
@@ -189,6 +202,8 @@ func StartAt(socket string) (*Server, error) {
 			Approvals:      api.ApprovalSettings{TimeoutSeconds: 30},
 			SecretStore:    "file",
 		},
+		Settings: defaultSettings(),
+		CPUUsage: map[string]int64{},
 	}
 	s.CustomSecrets = map[string]api.CustomSecretSpec{}
 	ln, err := net.Listen("unix", s.Socket)
@@ -376,7 +391,8 @@ func (s *Server) publish(typ, sandbox string, data map[string]any) api.Event {
 // ---- Sandboxes ----
 
 // ListSandboxes implements api.ServerInterface. As in the daemon, a filter
-// by label gives 501, and the fake ignores usage.
+// by label gives 501. With usage=true, the fake sets cpu_usage_ns of the
+// running sandboxes from CPUUsage.
 func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params api.ListSandboxesParams) {
 	if params.Label != nil {
 		phaseError(w, "Sandbox labelling", 3)
@@ -392,7 +408,11 @@ func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params ap
 		if params.Agent != nil && sb.Agent != *params.Agent {
 			continue
 		}
-		out = append(out, *sb)
+		if params.Usage != nil && *params.Usage {
+			out = append(out, s.withCPUUsage(sb))
+		} else {
+			out = append(out, *sb)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	writeJSON(w, http.StatusOK, out)
@@ -491,7 +511,22 @@ func (s *Server) GetSandbox(w http.ResponseWriter, _ *http.Request, id string) {
 		notFound(w, "sandbox", id)
 		return
 	}
-	writeJSON(w, http.StatusOK, sb)
+	writeJSON(w, http.StatusOK, s.withCPUUsage(sb))
+}
+
+// withCPUUsage returns a copy of a sandbox. When the sandbox runs and has
+// no cpu_usage_ns, the copy gets the value of CPUUsage for its ID or name.
+func (s *Server) withCPUUsage(sb *api.Sandbox) api.Sandbox {
+	c := *sb
+	if c.State != api.SandboxStateRunning || c.CpuUsageNs != nil {
+		return c
+	}
+	if v, ok := s.CPUUsage[c.Id]; ok {
+		c.CpuUsageNs = ptr(v)
+	} else if v, ok := s.CPUUsage[c.Name]; ok {
+		c.CpuUsageNs = ptr(v)
+	}
+	return c
 }
 
 // DeleteSandbox implements api.ServerInterface.

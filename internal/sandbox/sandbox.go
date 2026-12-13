@@ -248,11 +248,17 @@ type Sandbox struct {
 	Clone *CloneState `json:"clone,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
-	// MemoryUsage is filled by Get when the sandbox runs: the bytes of
-	// memory that the sandbox uses on the host, as the helper measures
-	// them (helperproto.ControlResponse.MemoryBytes). Zero means that the
-	// daemon cannot measure it.
+	// MemoryUsage is filled by Get, and by List with Usage, when the
+	// sandbox runs: the bytes of memory that the sandbox uses on the host,
+	// as the helper measures them (helperproto.ControlResponse.MemoryBytes).
+	// Zero means that the daemon cannot measure it.
 	MemoryUsage int64 `json:"-"`
+	// CPUUsage is filled by Get, and by List with Usage, when the sandbox
+	// runs: the CPU time in nanoseconds that the sandbox used on the host
+	// since its start, as the helper measures it
+	// (helperproto.ControlResponse.CPUNanos). Zero means that the daemon
+	// cannot measure it, for example on the vz backend.
+	CPUUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
@@ -331,6 +337,11 @@ func (c SSHAgentConfig) Confirms() bool { return c.Confirm == nil || *c.Confirm 
 type ListFilter struct {
 	Workspace string
 	Agent     string
+	// Usage makes List ask the helper of each running sandbox for its
+	// memory and CPU use (MemoryUsage and CPUUsage). This makes List
+	// slower: List asks at most 8 helpers at the same time, and waits up
+	// to 2 seconds for each.
+	Usage bool
 }
 
 // OpState is the state of an operation.
@@ -496,17 +507,20 @@ func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operatio
 }
 
 // Get returns a copy of a sandbox. It fills DiskUsage, Services and
-// AgentSession, and MemoryUsage, so it can measure the disk and call the
-// guest and the helper.
+// AgentSession, and MemoryUsage and CPUUsage, so it can measure the disk
+// and call the guest and the helper.
 func (m *Manager) Get(ctx context.Context, key string) (*Sandbox, error) { return m.impl.get(ctx, key) }
 
 // Lookup returns a copy of a sandbox by ID or name, from the memory of the
 // manager. It does not measure the disk and does not call the guest, so it
-// is fast. The copy has no DiskUsage, MemoryUsage, Services or
+// is fast. The copy has no DiskUsage, MemoryUsage, CPUUsage, Services or
 // AgentSession.
 func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCopy(key) }
 
-// List returns copies of the sandboxes, sorted by name.
+// List returns copies of the sandboxes, sorted by name. It fills
+// DiskUsage (the last measurement), Services and PortStatus. With
+// f.Usage, it also fills MemoryUsage and CPUUsage of the running
+// sandboxes.
 func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.impl.list(ctx, f) }
 
 // Operation returns an operation. Finished operations stay for 1 hour.

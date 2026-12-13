@@ -351,7 +351,8 @@ func TestKrunHelperFakeRun(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	if err != nil || !resp.OK || resp.OtherDropped != 1 || resp.MemorySource != helperproto.MemorySourceRSS || resp.MemoryBytes < 1<<20 {
+	if err != nil || !resp.OK || resp.OtherDropped != 1 || resp.MemorySource != helperproto.MemorySourceRSS || resp.MemoryBytes < 1<<20 ||
+		resp.CPUSource != helperproto.CPUSourceRusage || resp.CPUNanos <= 0 {
 		t.Errorf("stats %+v %v", resp, err)
 	}
 	resp, err = sess.Control(helperproto.ControlRequest{Op: "bad"})

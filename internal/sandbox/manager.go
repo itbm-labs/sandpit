@@ -717,10 +717,15 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if sb.State == StateRunning {
 		// The two calls go to different processes, so they run at the
 		// same time.
-		mem := make(chan int64, 1)
-		go func() { mem <- m.memoryUsage(ctx, e) }()
+		type usage struct{ mem, cpu int64 }
+		u := make(chan usage, 1)
+		go func() {
+			mem, cpu := m.helperUsage(ctx, e)
+			u <- usage{mem, cpu}
+		}()
 		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
-		sb.MemoryUsage = <-mem
+		got := <-u
+		sb.MemoryUsage, sb.CPUUsage = got.mem, got.cpu
 	}
 	sb.PortStatus = m.portStatus(e)
 	return sb, nil
@@ -730,26 +735,68 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 // accepts, 1 PiB. A larger value is not real.
 const maxMemoryUsage = 1 << 50
 
+// maxCPUUsage is the largest CPU time of a helper that the manager accepts,
+// in nanoseconds (about 146 years). A larger value is not real.
+const maxCPUUsage = 1 << 62
+
 // memoryUsage returns the bytes of memory that a running sandbox uses on
 // the host, from the helper (OpStats), or 0 when the helper cannot tell.
 func (m *manager) memoryUsage(ctx context.Context, e *entry) int64 {
+	mem, _ := m.helperUsage(ctx, e)
+	return mem
+}
+
+// helperUsage asks the helper of a running sandbox for its counters
+// (OpStats), and returns the bytes of memory that the sandbox uses on the
+// host and the CPU time in nanoseconds that it used. A value is 0 when the
+// helper cannot tell. The answer comes from the helper, so helperUsage
+// accepts only a known source and a value that can be real.
+func (m *manager) helperUsage(ctx context.Context, e *entry) (mem, cpu int64) {
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
-		return 0
+		return 0, 0
 	}
 	resp, ok := rt.helperStats(ctx)
 	if !ok {
-		return 0
+		return 0, 0
 	}
 	switch resp.MemorySource {
 	case helperproto.MemorySourceCgroup, helperproto.MemorySourcePSS, helperproto.MemorySourceRSS:
-	default:
-		return 0
+		if resp.MemoryBytes > 0 && resp.MemoryBytes <= maxMemoryUsage {
+			mem = resp.MemoryBytes
+		}
 	}
-	if resp.MemoryBytes <= 0 || resp.MemoryBytes > maxMemoryUsage {
-		return 0
+	switch resp.CPUSource {
+	case helperproto.CPUSourceCgroup, helperproto.CPUSourceProc, helperproto.CPUSourceRusage:
+		if resp.CPUNanos > 0 && resp.CPUNanos <= maxCPUUsage {
+			cpu = resp.CPUNanos
+		}
 	}
-	return resp.MemoryBytes
+	return mem, cpu
+}
+
+// maxUsageCalls is the largest number of helpers that List with Usage asks
+// at the same time.
+const maxUsageCalls = 8
+
+// listUsage fills MemoryUsage and CPUUsage of the running sandboxes in out.
+// out[i] is the copy of es[i]. It asks at most maxUsageCalls helpers at the
+// same time, and each call waits up to statusTimeout (see helperStats).
+func (m *manager) listUsage(ctx context.Context, es []*entry, out []*Sandbox) {
+	sem := make(chan struct{}, maxUsageCalls)
+	var wg sync.WaitGroup
+	for i, sb := range out {
+		if sb.State != StateRunning {
+			continue
+		}
+		e := es[i]
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			sb.MemoryUsage, sb.CPUUsage = m.helperUsage(ctx, e)
+		})
+	}
+	wg.Wait()
 }
 
 func (m *manager) lookupCopy(key string) (*Sandbox, error) {
@@ -793,6 +840,9 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		}
 		sb.PortStatus = m.portStatus(e)
 		out = append(out, sb)
+	}
+	if f.Usage {
+		m.listUsage(ctx, es, out)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out

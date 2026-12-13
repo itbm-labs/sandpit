@@ -42,8 +42,7 @@ func (s *server) writeOperation(w http.ResponseWriter, op *sandbox.Operation) {
 
 func (s *server) ListSandboxes(w http.ResponseWriter, r *http.Request, params api.ListSandboxesParams) {
 	// Sandbox labels are not available yet. A filter by label must never
-	// give the list of all sandboxes, so refuse it. The usage parameter
-	// only makes the list slower, so ignore it.
+	// give the list of all sandboxes, so refuse it.
 	if params.Label != nil {
 		s.writeError(w, r, phaseError("Sandbox labelling", 3))
 		return
@@ -52,7 +51,7 @@ func (s *server) ListSandboxes(w http.ResponseWriter, r *http.Request, params ap
 	if !ok {
 		return
 	}
-	f := sandbox.ListFilter{Workspace: deref(params.Workspace), Agent: deref(params.Agent)}
+	f := sandbox.ListFilter{Workspace: deref(params.Workspace), Agent: deref(params.Agent), Usage: deref(params.Usage)}
 	if f.Workspace != "" {
 		if !filepath.IsAbs(f.Workspace) {
 			s.writeError(w, r, invalid("the workspace filter must be an absolute path"))
