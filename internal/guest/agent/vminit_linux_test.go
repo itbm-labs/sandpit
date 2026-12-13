@@ -817,8 +817,9 @@ func TestStage0BuildOldData(t *testing.T) {
 }
 
 // Stage 0 of an export VM reads no guest configuration and finds its one
-// disk. This guest agent cannot export a layer, so stage 0 then fails, and
-// it mounts nothing more.
+// disk. The disk of the test is all zero, so it has no file system: stage 0
+// mounts only the staging tmpfs, and the layer has no entries. See
+// vminit_export_linux_test.go for the other cases.
 func TestStage0Export(t *testing.T) {
 	bc := guestproto.BootConfig{Mode: guestproto.BootModeExport, RWSerial: guestproto.DiskSerialRW}
 	v := newFakeVM(t, bc, guestproto.Config{})
@@ -826,13 +827,17 @@ func TestStage0Export(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, err := v.s.stage0()
-	if err == nil || err.Error() != "this guest agent cannot boot an export VM" || r != nil {
+	if err != nil || r.export == nil || r.export.dir != filepath.Join(v.boot, "mnt/source") || r.build != nil || r.env != nil {
 		t.Fatalf("got %+v, %v", r, err)
+	}
+	if upper, err := r.export.upper(); upper != "" || err != nil {
+		t.Errorf("the empty disk has the upper layer %q, %v", upper, err)
 	}
 	want := []string{
 		"mount proc proc B/proc nosuid,nodev,noexec -",
 		"mount sysfs sysfs B/sys nosuid,nodev,noexec -",
 		"mount devtmpfs devtmpfs B/dev nosuid mode=0755",
+		"mount tmpfs tmpfs B/mnt nosuid,nodev mode=0700",
 	}
 	if !slices.Equal(v.rec.calls, want) {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(v.rec.calls, "\n"), strings.Join(want, "\n"))
