@@ -442,9 +442,9 @@ changes that the stopped sandboxes lose.
 - On the `gvisor` backend, a FIFO that the sandbox makes stays in the
   memory of gVisor. It does not show in the diff, and the stop removes it.
 - Hard links in the sandbox become separate files on the host.
-- The diff lists at most 200000 entries of the upper layer. A diff of a
-  sandbox with more entries shows a warning, and an apply of all changes
-  needs PATHs.
+- The diff lists at most 200000 entries of the upper layer, with at most
+  32 MiB of paths and link targets. A diff of a sandbox with more entries
+  shows a warning, and an apply of all changes needs PATHs.
 - The patch shows a file larger than 8 MiB as a binary file. A patch has
   at most 256 MiB. For more changes, give PATHs, or use `--stat`.
 

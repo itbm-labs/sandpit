@@ -47,6 +47,14 @@ const (
 	// guestproto.OpReviewGet request. The request is one frame of at most
 	// guestproto.MaxFrame bytes, and its other fields are short.
 	reviewGetBudget = guestproto.MaxFrame - 16<<10
+	// maxReviewListBytes is the largest sum of the lengths of the paths
+	// and the link targets of one list. The manager keeps the list in
+	// memory, and the diff and its JSON answer hold the text again. With
+	// no limit, a list of guestproto.MaxReviewEntries entries with long
+	// paths and long link targets would hold gigabytes. At this limit,
+	// the manager stops the list and marks it as truncated, as the guest
+	// agent does at guestproto.MaxReviewEntries entries.
+	maxReviewListBytes = 32 << 20
 	// reviewPathHint is the hint of an error about a path of a request.
 	reviewPathHint = "Give a path relative to the workspace, or an absolute path in the workspace."
 )
@@ -447,7 +455,8 @@ func (g *guestReview) list(ctx context.Context) ([]guestproto.ReviewEntry, bool,
 	}
 	cs := newCtxStream(ctx, st)
 	defer cs.Close()
-	return readReviewList(cs)
+	entries, truncated, _, err := readReviewList(cs, maxReviewListBytes)
+	return entries, truncated, err
 }
 
 // Fetch gets the tar stream of the paths. A request is one frame, so a
@@ -500,8 +509,8 @@ func (s *readerReview) list(ctx context.Context) ([]guestproto.ReviewEntry, bool
 		pw.CloseWithError(err)
 		errc <- err
 	}()
-	entries, truncated, err := readReviewList(pr)
-	if err == nil {
+	entries, truncated, cut, err := readReviewList(pr, maxReviewListBytes)
+	if err == nil && !cut {
 		if _, end := guestproto.ReadReviewBatch(pr); !errors.Is(end, io.EOF) {
 			err = errors.New("the list of changes has data after its last batch")
 		}
@@ -555,26 +564,36 @@ func (s *pipeStream) Close() error {
 // readReviewList reads the guestproto.ReviewBatch frames of a list until
 // its last batch. The frames are untrusted data: ReadReviewBatch checks
 // each entry, and readReviewList refuses more than
-// guestproto.MaxReviewEntries entries.
-func readReviewList(r io.Reader) ([]guestproto.ReviewEntry, bool, error) {
+// guestproto.MaxReviewEntries entries. When the paths and the link targets
+// of the entries pass maxBytes bytes, readReviewList stops before the
+// entry that passes the limit, and returns the list as truncated. cut then
+// tells that it did not read to the last batch.
+func readReviewList(r io.Reader, maxBytes int) (entries []guestproto.ReviewEntry, truncated, cut bool, err error) {
 	var out []guestproto.ReviewEntry
+	size := 0
 	for n := 0; ; n++ {
 		if n > guestproto.MaxReviewEntries {
-			return nil, false, errors.New("the list of changes has too many batches")
+			return nil, false, false, errors.New("the list of changes has too many batches")
 		}
 		b, err := guestproto.ReadReviewBatch(r)
 		if errors.Is(err, io.EOF) {
-			return nil, false, errors.New("the list of changes ended before its last batch")
+			return nil, false, false, errors.New("the list of changes ended before its last batch")
 		}
 		if err != nil {
-			return nil, false, fmt.Errorf("read the list of changes: %w", err)
+			return nil, false, false, fmt.Errorf("read the list of changes: %w", err)
 		}
 		if len(b.Entries) > guestproto.MaxReviewEntries-len(out) {
-			return nil, false, fmt.Errorf("the list of changes has more than %d entries", guestproto.MaxReviewEntries)
+			return nil, false, false, fmt.Errorf("the list of changes has more than %d entries", guestproto.MaxReviewEntries)
+		}
+		for i := range b.Entries {
+			size += len(b.Entries[i].Path) + len(b.Entries[i].Link)
+			if size > maxBytes {
+				return append(out, b.Entries[:i]...), true, true, nil
+			}
 		}
 		out = append(out, b.Entries...)
 		if b.Done {
-			return out, b.Truncated, nil
+			return out, b.Truncated, false, nil
 		}
 	}
 }

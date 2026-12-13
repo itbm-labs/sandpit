@@ -1217,15 +1217,36 @@ func TestReviewReadList(t *testing.T) {
 	guestproto.WriteReviewBatch(&b, []guestproto.ReviewEntry{e}, false, false)
 	e.Path = "b"
 	guestproto.WriteReviewBatch(&b, []guestproto.ReviewEntry{e}, true, true)
-	got, truncated, err := readReviewList(&b)
-	if err != nil || !truncated || len(got) != 2 {
-		t.Fatalf("%v %v %+v", err, truncated, got)
+	got, truncated, cut, err := readReviewList(&b, maxReviewListBytes)
+	if err != nil || !truncated || cut || len(got) != 2 {
+		t.Fatalf("%v %v %v %+v", err, truncated, cut, got)
 	}
-	if _, _, err := readReviewList(bytes.NewReader(nil)); err == nil {
+	if _, _, _, err := readReviewList(bytes.NewReader(nil), maxReviewListBytes); err == nil {
 		t.Fatal("an empty stream")
 	}
-	if _, _, err := readReviewList(strings.NewReader("\x00\x00\x00\x02{]")); err == nil {
+	if _, _, _, err := readReviewList(strings.NewReader("\x00\x00\x00\x02{]"), maxReviewListBytes); err == nil {
 		t.Fatal("a bad frame")
+	}
+
+	// The paths and the link targets have a byte limit: the list stops
+	// before the entry that passes it, and is truncated. A guest cannot
+	// make the daemon hold gigabytes of text.
+	b.Reset()
+	long := strings.Repeat("x", 200)
+	for i := 0; i < 3; i++ {
+		var batch []guestproto.ReviewEntry
+		for j := 0; j < 10; j++ {
+			batch = append(batch, guestproto.ReviewEntry{Path: fmt.Sprintf("d%d/l%d", i, j), Type: guestproto.ReviewSymlink, Mode: 0o777, Link: long})
+		}
+		guestproto.WriteReviewBatch(&b, batch, i == 2, false)
+	}
+	per := len("d0/l0") + len(long)
+	got, truncated, cut, err = readReviewList(&b, 15*per)
+	if err != nil || !truncated || !cut || len(got) != 15 {
+		t.Fatalf("over the byte limit: %v %v %v %d entries, want 15", err, truncated, cut, len(got))
+	}
+	if maxReviewListBytes > 64<<20 {
+		t.Errorf("the byte limit %d is too large", maxReviewListBytes)
 	}
 
 	// The driver list refuses data after the last batch.
@@ -1254,6 +1275,53 @@ func (trailingReader) ReviewList(_ context.Context, _ string, w io.Writer) error
 
 func (trailingReader) ReviewGet(context.Context, string, []string, io.Writer) error {
 	return errors.New("no get")
+}
+
+// bigReader writes a list whose paths pass maxReviewListBytes, and then
+// more batches.
+type bigReader struct{}
+
+func (bigReader) ReviewList(ctx context.Context, _ string, w io.Writer) error {
+	name := strings.Repeat("n", 250)
+	dir := strings.TrimSuffix(strings.Repeat(name+"/", 15), "/")
+	var batch []guestproto.ReviewEntry
+	for i := 0; i*len(dir) < 2*maxReviewListBytes; i++ {
+		batch = append(batch, guestproto.ReviewEntry{Path: fmt.Sprintf("%s/f%d", dir, i), Type: guestproto.ReviewFile, Mode: 0o644})
+		if len(batch) == 200 {
+			n, err := guestproto.WriteReviewBatch(w, batch, false, false)
+			if err != nil {
+				return err
+			}
+			batch = batch[n:]
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
+	_, err := guestproto.WriteReviewBatch(w, batch, true, false)
+	return err
+}
+
+func (bigReader) ReviewGet(context.Context, string, []string, io.Writer) error {
+	return errors.New("no get")
+}
+
+// TestReviewListByteLimit checks that the driver list stops at
+// maxReviewListBytes: the list is truncated, and the rest of the stream
+// is not an error.
+func TestReviewListByteLimit(t *testing.T) {
+	r := &readerReview{r: bigReader{}, id: "x"}
+	entries, truncated, err := r.list(bg)
+	if err != nil || !truncated {
+		t.Fatalf("list: %v, truncated %v", err, truncated)
+	}
+	size := 0
+	for _, e := range entries {
+		size += len(e.Path) + len(e.Link)
+	}
+	if size > maxReviewListBytes || size < maxReviewListBytes-2*guestproto.MaxReviewPath {
+		t.Errorf("the list has %d bytes of paths, want close to %d", size, maxReviewListBytes)
+	}
 }
 
 // failingReader fails before the last batch.
