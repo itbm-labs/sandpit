@@ -273,6 +273,17 @@ export interface Error {
 }
 
 /**
+ * Event defines model for Event.
+ */
+export interface Event {
+    "data": { [_ in string]?: any } | null;
+    "sandbox"?: string | null;
+    "seq": number;
+    "time": string;
+    "type": string;
+}
+
+/**
  * GetPolicyLogParams defines parameters for GetPolicyLog.
  */
 export interface GetPolicyLogParams {

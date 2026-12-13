@@ -13,3 +13,13 @@ import "../github.com/wailsapp/wails/v3/internal/eventcreate.js";
  */
 export const SandpitBuild = "sandpit:build";
 
+/**
+ * Name of the custom event "sandpit:daemon".
+ */
+export const SandpitDaemon = "sandpit:daemon";
+
+/**
+ * Name of the custom event "sandpit:events".
+ */
+export const SandpitEvents = "sandpit:events";
+

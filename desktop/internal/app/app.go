@@ -1,7 +1,9 @@
 // Package app wires the desktop app with Wails: the bound services, the
-// main window, the native dialogs and the start at login. With package
-// main, it is the only package that imports Wails. The other packages take
-// small interfaces, so that their tests need no GTK.
+// main window, the native dialogs, the start at login, the event
+// forwarder and the attach stream of package bridge, and the security
+// parts of package security (the asset middleware and the log filter).
+// With package main, it is the only package that imports Wails. The other
+// packages take small interfaces, so that their tests need no GTK.
 package app
 
 import (
@@ -9,15 +11,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 
 	"github.com/itbm/sandpit/desktop/frontend"
+	"github.com/itbm/sandpit/desktop/internal/bridge"
+	"github.com/itbm/sandpit/desktop/internal/security"
 	"github.com/itbm/sandpit/desktop/internal/services"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -37,6 +44,10 @@ const (
 // user.
 const dialogWait = 10 * time.Minute
 
+// forwarderStopWait is the longest time that the shutdown waits for the
+// event forwarder to send its last batch and stop.
+const forwarderStopWait = 2 * time.Second
+
 // Config is the configuration of a run of the app.
 type Config struct {
 	// Host is the daemon host (--host). Empty: the local daemon of this
@@ -53,6 +64,8 @@ type Config struct {
 func init() {
 	// Wails needs the data type of each event before the app starts.
 	application.RegisterEvent[services.BuildEvent](services.EventBuild)
+	application.RegisterEvent[bridge.EventBatch](bridge.EventEvents)
+	application.RegisterEvent[services.DaemonState](bridge.EventDaemon)
 }
 
 // Run starts the app and returns when it ends.
@@ -75,8 +88,43 @@ func Run(cfg Config) error {
 	if err != nil {
 		return err
 	}
-	app := application.New(Options(set))
+	opts := Options(set)
+	app := application.New(opts)
 	w.setApp(app)
+
+	// The attach stream connects the terminals of the page to command
+	// sessions. It accepts only the sessions of set.Execs.
+	attach := bridge.NewAttachHandler(c, set.Execs, opts.Logger)
+	app.HandleStream(services.StreamAttach, func(sc *application.StreamConn) { attach.Serve(sc) })
+
+	// The forwarder sends the events of the daemon to the page. It starts
+	// with the app and stops at shutdown.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	fwd := bridge.NewForwarder(c, w, opts.Logger)
+	fwdDone := make(chan struct{})
+	var startOnce sync.Once
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		startOnce.Do(func() {
+			go func() {
+				defer close(fwdDone)
+				fwd.Run(ctx)
+			}()
+		})
+	})
+	app.OnShutdown(func() {
+		cancel()
+		// The shutdown tasks run on the main thread. Wait only a short
+		// time: a subscriber of the forwarder that waits for the main
+		// thread must not block the shutdown. When the forwarder did not
+		// start, do not wait.
+		startOnce.Do(func() { close(fwdDone) })
+		select {
+		case <-fwdDone:
+		case <-time.After(forwarderStopWait):
+		}
+	})
+
 	w.setMain(app.Window.NewWithOptions(MainWindowOptions(cfg.Hidden)))
 	return app.Run()
 }
@@ -100,10 +148,16 @@ func Options(set *services.Set) application.Options {
 		},
 		MarshalError: services.MarshalError,
 		// Info and higher only: Wails logs the arguments of each call at
-		// the debug level, and an argument can be a secret value.
+		// the debug level, and an argument can be a secret value. The log
+		// handler also drops these records at all levels.
 		LogLevel: slog.LevelInfo,
+		Logger:   NewLogger(os.Stderr),
 		Assets: application.AssetOptions{
-			Handler:        AssetHandler(),
+			Handler: AssetHandler(),
+			// The middleware sets the Content-Security-Policy, refuses
+			// frames and lets through only the runtime calls that the
+			// app uses.
+			Middleware:     security.Middleware,
 			DisableLogging: true,
 		},
 		Linux: application.LinuxOptions{
@@ -111,6 +165,13 @@ func Options(set *services.Set) application.Options {
 			ApplicationID: AppID,
 		},
 	}
+}
+
+// NewLogger returns the logger of the app. It writes text records of the
+// level info and higher to w, through the log filter of package security:
+// the Wails records about bound calls and runtime calls never reach w.
+func NewLogger(w io.Writer) *slog.Logger {
+	return slog.New(security.NewLogHandler(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelInfo})))
 }
 
 // AssetHandler serves the built front end, or the placeholder page when

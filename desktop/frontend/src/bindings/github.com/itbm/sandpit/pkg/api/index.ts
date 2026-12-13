@@ -41,6 +41,7 @@ export type {
     DaemonSettingsUpdate,
     DiskUsage,
     Error,
+    Event,
     GetPolicyLogParams,
     MirrorInfo,
     Mount,

@@ -7,12 +7,17 @@ import type { Events } from "@wailsio/runtime";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import type * as bridge$0 from "../../../../itbm/sandpit/desktop/internal/bridge/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import type * as services$0 from "../../../../itbm/sandpit/desktop/internal/services/models.js";
 
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
             "sandpit:build": services$0.BuildEvent;
+            "sandpit:daemon": services$0.DaemonState;
+            "sandpit:events": bridge$0.EventBatch;
         }
     }
 }
