@@ -1,18 +1,18 @@
 # Workspaces
 
 This page explains how a sandbox sees your host files: the workspace modes
-(clone mode included), extra mounts, the folders of a microVM, file
-ownership, the protection of Git paths, linked worktrees, shadow folders,
-file copy, the workspace warnings and file watchers.
+(clone mode and review mode included), extra mounts, the folders of a
+microVM, file ownership, the protection of Git paths, linked worktrees,
+shadow folders, file copy, the workspace warnings and file watchers.
 
 ## Workspace modes
 
-| Mode | How it works | The agent writes to host files | Phase |
-| --- | --- | --- | --- |
-| `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. | Yes, in the workspace only | Phase 1 |
-| `mountless` | No host files. The agent works in the template working folder, `/home/agent/workspace`, on the sandbox disk. | No | Phase 1 |
-| `clone` | The host repository is read-only at `/run/sandbox/source`. The agent works in a private clone. The host gets a `sandpit-<name>` Git remote. | No | Phase 2 |
-| `review` | The host folder is the read-only lower layer of an overlay. `sandpit diff` shows the changes, and `sandpit apply` copies them to the host. | Only after `apply` | Phase 3 |
+| Mode | How it works | The agent writes to host files |
+| --- | --- | --- |
+| `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. | Yes, in the workspace only |
+| `mountless` | No host files. The agent works in the template working folder, `/home/agent/workspace`, on the sandbox disk. | No |
+| `clone` | The host repository is read-only at `/run/sandbox/source`. The agent works in a private clone. The host gets a `sandpit-<name>` Git remote. | No |
+| `review` | The host folder is the read-only lower layer of an overlay. `sandpit diff` shows the changes, and `sandpit apply` copies them to the host. See [Review mode](#review-mode). | Only after `apply` |
 
 The mode is fixed when you make the sandbox. To change the mode, remove the
 sandbox and make a new one.
@@ -142,6 +142,293 @@ changed the URL, the remote stays, and `sandpit rm` shows a warning.
 Commits that you did not fetch are lost with the sandbox disk. Fetch them
 before you remove the sandbox.
 
+### Review mode
+
+In review mode, the agent cannot change your host files. The writes of the
+sandbox go to an overlay on the sandbox disk. You examine the changes with
+`sandpit diff`. Then you copy the changes that you accept to the host with
+`sandpit apply`. Use review mode for an agent or a task that you do not
+trust yet.
+
+```console
+$ cd ~/src/my-app
+$ sandpit run claude --mode review --shadow node_modules
+```
+
+- The sandbox sees the workspace at the same absolute path, as in direct
+  mode. The agent starts in this folder.
+- The host workspace is the read-only lower layer of the overlay. The
+  writes of the sandbox go to the upper layer. The host workspace changes
+  only when you run `sandpit apply`.
+- The sandbox sees the host changes of the files that it did not change.
+  A file that the sandbox changed shows the version of the sandbox.
+- Extra folders must be read-only. Give them with `--mount SRC:DST:ro`.
+  The create refuses an extra folder that the sandbox can write, because
+  only `sandpit apply` writes to the host.
+- `--shadow` and `--worktree` work. Put dependency and build folders in
+  [shadow folders](#shadow-folders), so that they do not show in the diff.
+- The sandbox cannot write the Git files of the host, so Sandpit does not
+  watch them (see [Protected Git paths](#protected-git-paths)). Apply
+  never writes a path in `.git`.
+- The workspace check of the create looks only for a network folder (see
+  [Workspace warnings](#workspace-warnings)).
+
+#### The overlay on each backend
+
+| Backend | Who makes the overlay | Upper layer |
+| --- | --- | --- |
+| `gvisor` | The helper process of the sandbox (`sandpit-vmm`) mounts the overlay on the host before gVisor starts. gVisor then sees the merged view at the workspace path. | `<data>/sandboxes/<id>/review/upper` on the host |
+| `libkrun`, `vz` | The guest agent mounts the overlay in the guest kernel at the start of the virtual machine. The workspace comes into the virtual machine with virtio-fs. The host side of virtio-fs also refuses writes to it. | The `review/upper` folder on the disk of the sandbox |
+
+In both cases, the sandbox sees the upper layer read-only at
+`/run/sandpit-review/upper`. Only root in the sandbox can read this folder.
+The guest agent reads the changes there and sends them to the daemon. The
+daemon compares them with the host workspace.
+
+#### See the changes
+
+A change is an entry of the sandbox that is not the same as the host entry
+now. A file that the sandbox copied with no change is not a change. The
+removal of a host folder is a removal of each entry in it.
+
+1. Show the changes as a patch:
+
+   ```console
+   $ sandpit diff claude-my-app
+   ```
+
+2. Show the number of changed lines of each file:
+
+   ```console
+   $ sandpit diff claude-my-app --stat
+   ```
+
+3. Show the changes of some files and folders only:
+
+   ```console
+   $ sandpit diff claude-my-app src/ README.md
+   ```
+
+A PATH is relative to the workspace, not to the current folder. You can
+also give an absolute path in the workspace. A folder selects all the
+changes in it.
+
+| Option | Output |
+| --- | --- |
+| (none) | A patch in the format of `git diff`. |
+| `--stat` | The number of changed lines of each file, and a summary line. |
+| `--name-only`, or the global `-q` | Only the paths. |
+| `--name-status` | A letter for the kind of each change (`A` added, `M` modified, `D` deleted, `T` type changed), a mark (`!` in conflict with the host, `x` refused) and the path. |
+| `--format json` | The list of changes, with their digests and notes. |
+| `-U N` | The patch with N lines of context, from 0 to 100. The default is 3. |
+| `--color auto\|always\|never` | Colour for the patch and the `--stat` output. `auto` gives colour only on a terminal, when `NO_COLOR` is empty and `TERM` is not `dumb`. |
+
+A path with a special character is in double quotes, with C escapes, as
+Git shows it. The patch comes from the sandbox, so it is untrusted data. On
+a terminal, and with colour, `sandpit diff` shows each control character
+as an escape sequence, for example `\x1b`. Thus the sandbox cannot send
+commands to your terminal. To a file or a pipe with no colour, the patch
+keeps its bytes, so that `git apply` can read it:
+
+```console
+$ sandpit diff claude-my-app > changes.patch
+$ git apply --stat changes.patch
+```
+
+In the JSON output, a change can have notes. Examine a change with notes
+with care before you apply it:
+
+| Note | Meaning |
+| --- | --- |
+| `mode` | The permission bits changed. |
+| `executable` | The change adds an execute bit to a file. |
+| `setuid-dropped` | The sandbox file has the set-user-ID or set-group-ID bit. Apply removes these bits. |
+| `host-code` | Host tools can run the file, for example `Makefile`, `package.json`, `.envrc`, `.npmrc` or a file in `.vscode/`, `.githooks/` or `.devcontainer/`. |
+| `large` | The file is larger than 8 MiB. The patch shows it as a binary file. |
+
+#### Apply the changes
+
+1. Examine the changes:
+
+   ```console
+   $ sandpit diff claude-my-app
+   ```
+
+2. Apply some changes:
+
+   ```console
+   $ sandpit apply claude-my-app src/main.go docs/
+   ```
+
+3. Or apply all changes. Apply shows the number of changes and asks first:
+
+   ```console
+   $ sandpit apply claude-my-app
+   ```
+
+| Option | What it does |
+| --- | --- |
+| `-n`, `--dry-run` | Shows what apply would do. Apply writes nothing. |
+| `-f`, `--force` | Does not ask for a confirmation. Without a terminal, or with `--no-input`, an apply of all changes needs `-f`. |
+| `-i`, `--interactive` | Asks about each change: `y` applies it, `n` skips it, `d` shows its patch and `q` stops. |
+| `--overwrite` | Applies also the changes that are in conflict with the host. |
+| `--discard` | Discards the selected changes, and does not copy them. See [Discard changes](#discard-changes). |
+
+Apply shows one line for each change, for example
+`applied   write    src/main.go`. It exits with code 1 when a change is
+refused or in conflict with the host.
+
+Apply checks each change again before it writes:
+
+- It writes each file to a temporary name in the target folder. It checks
+  the SHA-256 of the data against the list of the sandbox. Then it renames
+  the file over the target. Thus a host file is never half written.
+- It never writes through a symbolic link, and each parent folder must be
+  a real folder on the host.
+- It removes the set-user-ID, set-group-ID and sticky bits.
+- It removes a host folder only when it removes each entry in the folder.
+  When the host folder has an entry that the diff does not show, the
+  change is in conflict.
+- When the daemon runs as root, the new entries get the owner of the
+  workspace folder.
+- On a host that ignores the case of names (macOS and Windows), it
+  refuses a name that the host cannot tell from another name.
+
+Apply never copies a refused change. `sandpit diff` shows a warning for
+each refused change. Apply refuses:
+
+- a symbolic link with an absolute target, or with a target out of the
+  workspace,
+- a FIFO, a socket or a device file,
+- a name that is not valid UTF-8 or that has a backslash,
+- each path with a `.git` name, so that apply never writes Git metadata,
+  hooks or configuration,
+- an entry that the overlay keeps in another place (an overlay redirect).
+
+To remove a refused change from the diff, discard it.
+
+After an apply, the sandbox still has its version of the files. A later
+diff does not show them, because they are the same as the host files.
+
+#### Conflicts with the host
+
+A change is in conflict with the host when the host entry changed after the
+sandbox read it:
+
+- The change time of the host entry is later than the time of the sandbox
+  version, with a tolerance of 2 seconds. The reason is "the host file
+  changed after the sandbox read it".
+- For a path that apply wrote before, the host entry is not the version
+  that apply wrote. The reason is "the host file changed after the last
+  apply". When apply removed the host entry, the reason is "the host has a
+  new file at this path". Without this check, a later apply would undo
+  your host change.
+
+When a selected change is in conflict, apply writes nothing. To continue:
+
+1. Examine the change. The old side of the patch is the host version now:
+
+   ```console
+   $ sandpit diff claude-my-app README.md
+   ```
+
+2. Apply the other changes, by their PATHs:
+
+   ```console
+   $ sandpit apply claude-my-app src/
+   ```
+
+3. To write the sandbox version over the host version, add `--overwrite`:
+
+   ```console
+   $ sandpit apply claude-my-app README.md --overwrite
+   ```
+
+The conflict check uses times from the sandbox. A wrong time can hide a
+conflict, but it cannot change the patch: the patch always shows the real
+host content.
+
+#### Discard changes
+
+A change that you do not want stays in the overlay until you discard it.
+
+```console
+$ sandpit apply claude-my-app build/ --discard
+```
+
+- The discarded changes leave the diff at once. The host workspace does not
+  change.
+- The sandbox keeps its version of the files until its next start.
+- An apply of all changes with `--discard` asks first, as for an apply.
+
+#### What the next start removes
+
+At each start, before the sandbox sees the overlay, Sandpit removes from
+the upper layer each entry that you applied or discarded. It removes an
+entry only when the entry is still the same. The type, the SHA-256 of a
+file and the target of a link must not change. An entry that the sandbox
+changed again stays.
+
+After the start, the sandbox sees the host version of these files again,
+also the host changes that you make later.
+
+#### Review a stopped sandbox
+
+- On the `gvisor` backend, `sandpit diff` and `sandpit apply` also work on
+  a stopped sandbox. The daemon reads the upper layer on the host. A start
+  of the sandbox waits until they end.
+- On the `libkrun` and `vz` backends, the upper layer is in the disk image
+  of the sandbox. `sandpit diff` and `sandpit apply` then give an error.
+  Start the sandbox first:
+
+  ```console
+  $ sandpit start claude-my-app
+  ```
+
+`sandpit stop` counts the changes before it stops the sandbox, for at most
+10 seconds. A stop with `-t 0` does not count them. `sandpit inspect` shows
+the count of the last check, for example
+`Review: 3 changes not applied (checked 10:42)`. A diff, an apply and a
+stop are checks.
+
+When a `sandpit run` session of a sandbox in review mode ends, the command
+shows the number of changes. It also shows the commands to see and apply
+them.
+
+#### Remove a sandbox in review mode
+
+The changes that you did not apply are lost with the sandbox disk.
+`sandpit rm` asks first when the last check found such changes. `sandpit rm
+-f` does not ask. The question of `sandpit prune` gives the number of
+changes that the stopped sandboxes lose.
+
+#### Limits of review mode
+
+- A rename of a folder that the host has fails with the error "Invalid
+  cross-device link" (`EXDEV`). Most tools then copy the folder and remove
+  the old folder, as `mv` does. The diff then shows the removal of the old
+  folder and each entry of the new folder.
+- Sandpit does not replay host file events in review mode. Programs in the
+  sandbox see the host changes of the files that the sandbox did not
+  change. But they get no inotify events for these changes.
+- The sandbox can have only read-only extra folders.
+- Apply never writes a path in `.git`. Commits that the agent makes in the
+  sandbox stay in the sandbox. To get the commits of the agent, use
+  [clone mode](#clone-mode). Or apply the changes, then commit on the host.
+- For a [linked worktree](#linked-worktrees), the sandbox can read the main
+  Git directory, so `git status` and `git diff` work. `git commit` fails.
+  The create shows a warning.
+- The `libkrun` and `vz` backends cannot show the changes of a stopped
+  sandbox. Start the sandbox first.
+- On the `gvisor` backend, a FIFO that the sandbox makes stays in the
+  memory of gVisor. It does not show in the diff, and the stop removes it.
+- Hard links in the sandbox become separate files on the host.
+- The diff lists at most 200000 entries of the upper layer. A diff of a
+  sandbox with more entries shows a warning, and an apply of all changes
+  needs PATHs.
+- The patch shows a file larger than 8 MiB as a binary file. A patch has
+  at most 256 MiB. For more changes, give PATHs, or use `--stat`.
+
 ## Extra folders
 
 1. Give more folders after the first one. Each folder is in the sandbox at
@@ -233,6 +520,11 @@ makes the mount at `/run/sandbox/source` read-only, and root in the
 sandbox cannot change it. So only the Git repositories in read-write extra
 mounts are watched.
 
+In review mode, the daemon does not watch Git directories. The sandbox
+writes only to the overlay, and its extra folders are read-only. Apply is
+the only writer to the host workspace, and it never writes a path in
+`.git`. See [Review mode](#review-mode).
+
 What the daemon does:
 
 - It takes a snapshot of the hooks when the sandbox starts. It restores
@@ -289,6 +581,10 @@ you run them on the host.
 When the workspace is a linked Git worktree, Sandpit also mounts the main
 Git directory of the repository at its own path. Git then works in the
 sandbox. The Git path protection also covers the main Git directory.
+
+In review mode, the main Git directory is read-only. `git status` and
+`git diff` work in the sandbox, but `git commit` fails, and the create
+shows a warning. Apply the changes, then commit on the host.
 
 ## Make a worktree for a parallel agent
 
@@ -386,6 +682,9 @@ When you make a sandbox, the daemon checks the workspace and shows warnings.
 The check looks at up to 50000 files. It skips `.git` and the shadow
 folders.
 
+In review mode, the check looks only for a network folder. The sandbox
+cannot write the host files, so a hard link in the workspace is no risk.
+
 ## File watchers
 
 Programs in the sandbox that watch files get events for the changes that
@@ -394,7 +693,9 @@ watch mode. The sandbox does not get these events from the host itself.
 Thus the daemon watches the host folders, and the guest agent replays each
 host change in the sandbox.
 
-The replay works for a sandbox in direct mode:
+The replay works only for a sandbox in direct mode. A sandbox in review
+mode gets no replay (see [Limits of review mode](#limits-of-review-mode)).
+In direct mode:
 
 - The daemon watches the workspace and the extra folders that the sandbox
   can write.
