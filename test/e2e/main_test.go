@@ -14,21 +14,29 @@
 // The tests read these environment variables:
 //
 //   - SANDPIT_E2E_BACKEND: the backend of the test sandboxes: gvisor (the
-//     default), libkrun or vz. The value microvm selects libkrun on Linux
-//     and vz on macOS. The harness writes it to the backend setting. A test
-//     for one backend only calls requireBackend.
+//     default), libkrun, vz or openvmm. The value microvm selects libkrun
+//     on Linux, vz on macOS and openvmm on Windows. The harness writes it
+//     to the backend setting. A test for one backend only calls
+//     requireBackend.
 //   - SANDPIT_E2E_RUNSC: the runsc binary. The default is runsc in PATH.
 //     With no runsc, each test of the gvisor backend skips. A value that is
 //     not an executable file counts as no runsc.
 //   - SANDPIT_E2E_REQUIRE: when it is 1, a missing backend (runsc for
-//     gvisor, /dev/kvm for libkrun) is a failure and not a skip. CI sets it.
+//     gvisor, /dev/kvm for libkrun, the Windows Hypervisor Platform for
+//     openvmm) is a failure and not a skip. CI sets it.
 //   - SANDPIT_E2E_UPSTREAM_CA: a PEM file with the CA certificates of a TLS
 //     proxy between the host and the internet. The harness writes it to
 //     network.upstream_ca_file.
 //   - SANDPIT_E2E_TEMPLATE: the template of the test sandboxes. The default
 //     is alpine:3.22.
 //   - SANDPIT_E2E_BIN: the folder with sandpit, sandpitd, sandpit-vmm and
-//     sandpit-init. The default is the bin folder of the repository.
+//     sandpit-init. The default is the bin folder of the repository. On
+//     Windows, the programs have the .exe suffix, and the folder does not
+//     need sandpit-init: the daemon also finds it in lib\guest\<arch>
+//     next to the folder (see the openvmm backend).
+//   - SANDPIT_E2E_OPENVMM: the openvmm.exe program of the openvmm backend
+//     on Windows. The harness writes it to microvm.openvmm_path. When it
+//     is not set, the daemon finds openvmm.exe next to sandpitd.exe.
 //   - SANDPIT_E2E_<NAME>: a built copy of the program in testdata/<name>,
 //     for example SANDPIT_E2E_EUID, SANDPIT_E2E_PORTSRV,
 //     SANDPIT_E2E_SSHAGENT and SANDPIT_E2E_FSBENCH. When it is not set,
@@ -47,6 +55,14 @@
 // SANDPIT_STATE_DIR and SANDPIT_RUNTIME_DIR). Most tests share one daemon
 // (Shared). A test that stops or restarts a daemon makes its own daemon
 // (NewDaemon).
+//
+// The harness also runs on Windows with the openvmm backend. There, the
+// SDK and the CLI connect to the named pipe of each daemon, a stop of the
+// daemon uses POST /v1/system/shutdown (Windows has no SIGTERM), and a
+// reload restarts the daemon (Windows has no SIGHUP). Each daemon keeps
+// its secrets in a file in its own folders, not in the Credential Manager
+// of the user. The harness has no pseudo terminal on Windows, so the
+// tests that need one skip there (see StartTerm).
 package e2e
 
 import (
@@ -64,9 +80,25 @@ import (
 // its BusyBox has sh, wget and nslookup.
 const defaultTemplate = "alpine:3.22"
 
-// binaries are the programs that the harness needs in the bin folder. The
-// daemon finds sandpit-vmm and sandpit-init next to sandpitd.
-var binaries = []string{"sandpit", "sandpitd", "sandpit-vmm", "sandpit-init"}
+// binaries are the programs that the harness needs in the bin folder,
+// with the suffix of programFile. The daemon finds sandpit-vmm and
+// sandpit-init next to sandpitd. sandpit-init is a Linux program for the
+// guest. On Windows, the daemon also finds it in lib\guest\<arch>, so the
+// harness does not need it in the bin folder there.
+var binaries = hostBinaries(runtime.GOOS)
+
+// hostBinaries returns the file names of binaries for the operating
+// system goos.
+func hostBinaries(goos string) []string {
+	if goos == "windows" {
+		return []string{"sandpit.exe", "sandpitd.exe", "sandpit-vmm.exe"}
+	}
+	return []string{"sandpit", "sandpitd", "sandpit-vmm", "sandpit-init"}
+}
+
+// programFile returns the file name of the host program name: name with
+// the .exe suffix on Windows.
+func programFile(name string) string { return name + exeSuffix }
 
 // suite is the configuration of the test run. TestMain sets it.
 var suite struct {
@@ -79,6 +111,9 @@ var suite struct {
 	runsc string
 	// upstreamCA is the PEM file for network.upstream_ca_file, or empty.
 	upstreamCA string
+	// openvmm is the file for microvm.openvmm_path (SANDPIT_E2E_OPENVMM),
+	// or empty.
+	openvmm string
 	// template is the template reference of the test sandboxes.
 	template string
 	// root tells if the tests run as root.
@@ -152,6 +187,16 @@ func setup() error {
 		}
 		suite.upstreamCA = abs
 	}
+	if exe := os.Getenv("SANDPIT_E2E_OPENVMM"); exe != "" {
+		abs, err := filepath.Abs(exe)
+		if err != nil {
+			return fmt.Errorf("SANDPIT_E2E_OPENVMM: %w", err)
+		}
+		if fi, err := os.Stat(abs); err != nil || !fi.Mode().IsRegular() {
+			return fmt.Errorf("SANDPIT_E2E_OPENVMM (%s) is not a file", exe)
+		}
+		suite.openvmm = abs
+	}
 	if suite.tmp, err = os.MkdirTemp("", "sandpit-e2e-run-"); err != nil {
 		return err
 	}
@@ -179,7 +224,7 @@ func findRunsc() (path, why string) {
 		if err != nil {
 			return "", fmt.Sprintf("SANDPIT_E2E_RUNSC is %q: %v", p, err)
 		}
-		if !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
+		if !isExecutableFile(fi) {
 			return "", fmt.Sprintf("SANDPIT_E2E_RUNSC is %q, which is not an executable file", abs)
 		}
 		return abs, ""
@@ -215,7 +260,7 @@ func findBinDir() (string, error) {
 	var missing []string
 	for _, b := range binaries {
 		fi, err := os.Stat(filepath.Join(abs, b))
-		if err != nil || !fi.Mode().IsRegular() || fi.Mode()&0o111 == 0 {
+		if err != nil || !isExecutableFile(fi) {
 			missing = append(missing, b)
 		}
 	}

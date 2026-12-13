@@ -88,7 +88,7 @@ func TestRootModeLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil {
+	if err := killProcessGroup(pid); err != nil {
 		t.Fatal(err)
 	}
 	if left := waitNoProcesses(d.Paths.SandboxRuntimeDir(sb.Id)+"/", processTimeout); len(left) > 0 {

@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/itbm/sandpit/pkg/api"
@@ -20,8 +19,7 @@ func fileOwner(t testing.TB, path string) (int, int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st := fi.Sys().(*syscall.Stat_t)
-	return int(st.Uid), int(st.Gid)
+	return fileOwnerIDs(fi)
 }
 
 func TestWorkspaceDirect(t *testing.T) {

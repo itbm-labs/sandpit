@@ -909,6 +909,54 @@ when the agent of your shell is not the agent that the daemon uses. When
 the daemon cannot connect to the agent of the host, it closes the guest
 connection.
 
+### The SSH agent of the host on Windows
+
+On Windows, the daemon uses named pipes, not Unix sockets. With no
+`ssh_agent.socket` setting, it uses the pipe of the OpenSSH agent of
+Windows, `\\.\pipe\openssh-ssh-agent`. It does not look for other pipes,
+for example the pipe of Pageant. Another agent, for example 1Password, can
+serve the OpenSSH pipe. To use another pipe, put its name in
+`ssh_agent.socket`, for example `\\.\pipe\my-agent`.
+
+To use the OpenSSH agent of Windows:
+
+1. Open PowerShell as an administrator.
+2. Set the agent service to start automatically:
+
+   ```console
+   > Set-Service -Name ssh-agent -StartupType Automatic
+   ```
+
+3. Start the service:
+
+   ```console
+   > Start-Service ssh-agent
+   ```
+
+4. In a usual terminal, add your key to the agent:
+
+   ```console
+   > ssh-add $env:USERPROFILE\.ssh\id_ed25519
+   ```
+
+The daemon checks the process that serves the pipe for each connection.
+It accepts these processes:
+
+- a process of the daemon user, with a token that is not restricted, not
+  in an AppContainer, and of Medium integrity or higher;
+- the `ssh-agent` service of Windows. It runs as LocalSystem, and its
+  program must be `%SystemRoot%\System32\OpenSSH\ssh-agent.exe`. An
+  OpenSSH agent from another folder, for example Program Files, does not
+  pass.
+
+The daemon usually cannot read the token of a process that runs with
+administrator rights. Thus it refuses an agent of your user that runs
+with administrator rights. Start the agent in a usual terminal.
+
+Windows has no user IDs, so the daemon does not read public key files. To
+select keys for a sandbox, give the fingerprint or the comment of each
+key, not a file. See [Select the keys](#select-the-keys).
+
 ### Limits and risks
 
 - The daemon serves at most 8 guest connections to the agent at the same
@@ -964,7 +1012,8 @@ and `GET /v1/system/info` show the store that the daemon uses.
 
 - The keychain has no list operation. The daemon also keeps
   `~/.config/sandpit/secrets-index.json` with the names and the scopes of
-  the secrets, with no values.
+  the secrets, with no values. On Windows, this file is in
+  `%LOCALAPPDATA%\sandpit\config`.
 - The private key of the Sandpit CA is also in the store, in the scope
   `system`. `sandpit secret ls` does not show it.
 - On a headless server, the store is a file. Protect the home folder of the
@@ -972,6 +1021,33 @@ and `GET /v1/system/info` show the store that the daemon uses.
 
 Credential helpers for 1Password, Vault and cloud secret managers come in
 phase 4.
+
+### The secret store on Windows
+
+On Windows, the daemon uses these stores:
+
+| Store | When | Where |
+| --- | --- | --- |
+| `keychain` | The Windows Credential Manager works in the logon session of the daemon. | Your Credential Manager, as generic credentials with the names `sandpit:<scope>/<name>`. |
+| `file+dpapi` | The Credential Manager did not work when the daemon selected the store, and DPAPI works for your user. An example is an OpenSSH logon with a key, where Windows has no password for the session. | `%LOCALAPPDATA%\sandpit\config\secrets.json`, encrypted with the data protection API (DPAPI) of Windows for your user. |
+| `file` | Neither the Credential Manager nor DPAPI worked when the daemon selected the store. | `%LOCALAPPDATA%\sandpit\config\secrets.json`. The file is not encrypted. |
+
+- One Credential Manager item holds at most 2560 bytes, and a secret value
+  can have 64 KiB. Sandpit stores a long value in parts of at most 1800
+  bytes. The main item then holds a header, and the parts have the names
+  `sandpit:<scope>/<name>#<generation>.<part>`. Do not change or remove
+  these items yourself.
+- The daemon keeps the store that it selected first. When it uses the
+  secret file, it keeps the file also in a later session where the
+  Credential Manager works. When DPAPI works in that session, the daemon
+  encrypts a file that is not encrypted.
+- A file that DPAPI encrypted in a logon with a password cannot be
+  decrypted in a logon with a key. The daemon then does not start, and its
+  log says "the secret file is encrypted with DPAPI, but DPAPI cannot
+  decrypt it". Start the daemon in a session where you signed in to
+  Windows with your password.
+- The secret file has no access list of its own. It is in your profile
+  folder, which only you, the administrators and LocalSystem can read.
 
 ## Features of later phases
 

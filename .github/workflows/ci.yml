@@ -1,12 +1,17 @@
 # CI of Sandpit: format, vet, unit tests, fuzz, build, end-to-end tests on
-# gVisor and on libkrun, the macOS build, and a check of the generated API
-# code.
+# gVisor and on libkrun, the macOS and Windows builds, and a check of the
+# generated API code.
 #
 # The macos job builds the macOS programs, runs the unit tests of the vz
 # backend, signs sandpit-vmm ad hoc with the virtualisation entitlement,
 # and runs the probe of the helper. The GitHub macOS runners are virtual
 # machines with no nested virtualisation, so the job cannot boot a VM.
 # e2e-vz.yml boots the vz backend on a self-hosted runner.
+#
+# The windows job builds the Windows programs on x64 and Arm64, and runs
+# the unit tests of the Windows code. The GitHub Windows runners have no
+# Windows Hypervisor Platform, so the job cannot boot a VM.
+# e2e-openvmm.yml boots the openvmm backend on a self-hosted runner.
 #
 # The libkrun end-to-end tests need the guest artefacts. The guest job
 # calls guest.yml, which builds them or takes them from its cache, and
@@ -48,6 +53,10 @@ jobs:
         run: make fmt
       - name: go vet
         run: make vet
+      # go vet type-checks the Windows code and its tests for amd64 and
+      # arm64.
+      - name: go vet (Windows)
+        run: make vet-windows
       - name: make generate gives no diff
         run: |
           make generate
@@ -234,6 +243,15 @@ jobs:
             ./internal/helperproto/... ./internal/guestproto/...
           go test -race -count=1 -run '^(TestMakeDrivers|TestReleaseLibDir)$' ./internal/daemon/
 
+      # The tests write items to the login keychain of the runner user and
+      # remove them. A value larger than one keychain item goes into
+      # chunks. The time limit stops a test that waits for a dialog.
+      - name: Tests with the real keychain
+        timeout-minutes: 10
+        env:
+          SANDPIT_TEST_KEYCHAIN: "1"
+        run: go test -count=1 -v -run '^TestRealKeychain' ./internal/secrets/
+
       # The other unit tests were written for Linux. This step shows their
       # result on macOS, and does not fail the job. The time limit of the
       # step stops a test that waits for a Linux feature before the time
@@ -243,6 +261,100 @@ jobs:
         timeout-minutes: 20
         env:
           CGO_ENABLED: "1"
+        run: go test -count=1 ./...
+
+  windows:
+    name: Windows (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      # The release builds the Windows programs without cgo. The tests run
+      # without the race detector: it needs cgo, and windows/arm64 has no
+      # race detector.
+      CGO_ENABLED: "0"
+    steps:
+      # Git for Windows changes LF to CRLF in a checkout. The golden files
+      # of the tests need LF.
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: go vet
+        run: go vet ./...
+
+      # The programs of the Windows release. The Git remote helper is a
+      # copy of the CLI, as in the installer.
+      - name: Build
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-StrictMode -Version 3.0
+          go build -trimpath -o bin/ ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+          Copy-Item -LiteralPath bin\sandpit.exe -Destination bin\git-remote-sandpit.exe
+          foreach ($exe in 'sandpit.exe', 'sandpitd.exe', 'sandpit-vmm.exe') {
+            $info = go version -m (Join-Path bin $exe)
+            if (-not ($info -match "^\s*build\s+GOARCH=$env:ARCH$")) {
+              throw "bin\$exe is not a Windows $env:ARCH program"
+            }
+          }
+          Get-ChildItem bin
+
+      # The packages with Windows code. The tests of the daemon and the CLI
+      # were written for Linux, so the step selects the Windows tests.
+      - name: Unit tests of the Windows code
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          go test -count=1 `
+            ./internal/winsec/... ./internal/winjail/... ./internal/peercred/... `
+            ./internal/paths/... ./internal/secrets/... ./internal/fsevents/... `
+            ./internal/backend/microvm/... ./internal/backend/helperproc/... `
+            ./internal/vmm/openvmm/... ./internal/vmm/diskusage/... `
+            ./internal/workspace/... ./internal/sshagent/... ./internal/review/... `
+            ./pkg/client/...
+          go test -count=1 -run '^(TestMakeDrivers|TestReleaseLibDirWindows|TestDenyRestricted|TestPipe[A-Za-z]*|TestShutdownOverAPI)$' ./internal/daemon/
+          go test -count=1 -run '^(TestShutdown[A-Za-z]*|TestSystemInfoUser)$' ./internal/server/
+          go test -count=1 -run '^(TestWindows[A-Za-z]*|TestCheckHypervisor|TestSameFileContent|TestIsMicroVMOpenVMM)$' ./internal/cli/
+
+      # The tests use the Credential Manager of the runner user. They skip
+      # when the logon session of the runner has no Credential Manager.
+      - name: Tests with the real Credential Manager
+        env:
+          SANDPIT_TEST_KEYCHAIN: "1"
+        run: go test -count=1 -v -run '^TestRealKeychain' ./internal/secrets/
+
+      # Doctor checks the Windows Hypervisor Platform, Git and the Git
+      # remote helper. No daemon runs, so the daemon check fails. This step
+      # shows the result and does not fail the job.
+      - name: sandpit doctor (information only)
+        continue-on-error: true
+        run: |
+          $env:PATH = (Join-Path $PWD 'bin') + [System.IO.Path]::PathSeparator + $env:PATH
+          sandpit doctor
+
+      # The other unit tests were written for Linux. This step shows their
+      # result on Windows, and does not fail the job. The time limit of the
+      # step stops a test that waits for a Linux feature before the time
+      # limit of the job stops the job.
+      - name: All unit tests (information only)
+        continue-on-error: true
+        timeout-minutes: 20
         run: go test -count=1 ./...
 
   e2e:

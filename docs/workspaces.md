@@ -2,8 +2,9 @@
 
 This page explains how a sandbox sees your host files: the workspace modes
 (clone mode and review mode included), extra mounts, the folders of a
-microVM, file ownership, the protection of Git paths, linked worktrees,
-shadow folders, file copy, the workspace warnings and file watchers.
+microVM, workspaces on Windows, file ownership, the protection of Git
+paths, linked worktrees, shadow folders, file copy, the workspace warnings
+and file watchers.
 
 ## Workspace modes
 
@@ -156,7 +157,8 @@ $ sandpit run claude --mode review --shadow node_modules
 ```
 
 - The sandbox sees the workspace at the same absolute path, as in direct
-  mode. The agent starts in this folder.
+  mode. On Windows, it sees the [guest path](#workspaces-on-windows) of
+  the workspace. The agent starts in this folder.
 - The host workspace is the read-only lower layer of the overlay. The
   writes of the sandbox go to the upper layer. The host workspace changes
   only when you run `sandpit apply`.
@@ -178,7 +180,7 @@ $ sandpit run claude --mode review --shadow node_modules
 | Backend | Who makes the overlay | Upper layer |
 | --- | --- | --- |
 | `gvisor` | The helper process of the sandbox (`sandpit-vmm`) mounts the overlay on the host before gVisor starts. gVisor then sees the merged view at the workspace path. | `<data>/sandboxes/<id>/review/upper` on the host |
-| `libkrun`, `vz` | The guest agent mounts the overlay in the guest kernel at the start of the virtual machine. The workspace comes into the virtual machine with virtio-fs. The host side of virtio-fs also refuses writes to it. | The `review/upper` folder on the disk of the sandbox |
+| `libkrun`, `vz`, `openvmm` | The guest agent mounts the overlay in the guest kernel at the start of the virtual machine. The workspace comes into the virtual machine with virtio-fs. The host side of virtio-fs also refuses writes to it. | The `review/upper` folder on the disk of the sandbox |
 
 In both cases, the sandbox sees the upper layer read-only at
 `/run/sandpit-review/upper`. Only root in the sandbox can read this folder.
@@ -377,8 +379,8 @@ also the host changes that you make later.
 - On the `gvisor` backend, `sandpit diff` and `sandpit apply` also work on
   a stopped sandbox. The daemon reads the upper layer on the host. A start
   of the sandbox waits until they end.
-- On the `libkrun` and `vz` backends, the upper layer is in the disk image
-  of the sandbox. `sandpit diff` and `sandpit apply` then give an error.
+- On the `libkrun`, `vz` and `openvmm` backends, the upper layer is in the
+  disk image of the sandbox. `sandpit diff` and `sandpit apply` then give an error.
   Start the sandbox first:
 
   ```console
@@ -418,8 +420,8 @@ changes that the stopped sandboxes lose.
 - For a [linked worktree](#linked-worktrees), the sandbox can read the main
   Git directory, so `git status` and `git diff` work. `git commit` fails.
   The create shows a warning.
-- The `libkrun` and `vz` backends cannot show the changes of a stopped
-  sandbox. Start the sandbox first.
+- The `libkrun`, `vz` and `openvmm` backends cannot show the changes of a
+  stopped sandbox. Start the sandbox first.
 - On the `gvisor` backend, a FIFO that the sandbox makes stays in the
   memory of gVisor. It does not show in the diff, and the stop removes it.
 - Hard links in the sandbox become separate files on the host.
@@ -450,12 +452,13 @@ The first workspace folder is the primary one. The agent starts there.
 
 ## Folders in a microVM
 
-On the microVM backends (`libkrun` and `vz`), each sandbox is a virtual
-machine with its own kernel. The host folders go into the virtual machine
-with virtio-fs:
+On the microVM backends (`libkrun`, `vz` and `openvmm`), each sandbox is a
+virtual machine with its own kernel. The host folders go into the virtual
+machine with virtio-fs:
 
 - The workspace and each extra folder are at the same paths as on the
-  gVisor backend.
+  gVisor backend. On Windows, they are at their guest paths (see
+  [Workspaces on Windows](#workspaces-on-windows)).
 - A microVM can share only folders. A mount of one file gives an error at
   the start.
 - A folder that you mount with `:ro` is also read-only in the virtual
@@ -471,6 +474,55 @@ with virtio-fs:
 - On macOS, a process of Virtualization.framework reads the shared
   folders. macOS can ask you for permission when a workspace is in
   Documents, Desktop, Downloads or iCloud Drive.
+
+## Workspaces on Windows
+
+On Windows, the openvmm backend shares each host folder with virtio-fs. A
+Windows path cannot be a Linux path, so the sandbox sees each folder at a
+guest path:
+
+- The guest path has the form of Git Bash. For example,
+  `C:\Users\me\src\app` is `/c/Users/me/src/app` in the sandbox. The drive
+  letter is in lower case.
+- A workspace or an extra folder must be on a drive with a letter. Sandpit
+  refuses a network path (`\\server\share\...`), a device path
+  (`\\?\...` or `\\.\...`) and a path with an alternate data stream (a
+  colon after the drive).
+- Paths in error messages and logs of the sandbox are guest paths.
+
+A file with no Linux owner, for example a file that a Windows program
+made, belongs to the agent user in the sandbox. The share keeps the Linux
+mode and owner that the sandbox sets in NTFS extended attributes. Thus an
+executable bit that the sandbox sets stays. Windows programs do not use
+it.
+
+NTFS ignores the case of names. Sandpit compares host paths without case
+too. Sandpit does not find a folder in which you turned on case
+sensitivity (`fsutil file setCaseSensitiveInfo`). Do not use such a folder
+as a workspace.
+
+A copy from a sandbox (`sandpit cp`) and an apply of review mode
+(`sandpit apply`) refuse names that Windows cannot keep:
+
+- names with a control character or with one of `< > : " | ? * \`,
+- names that end with a dot or a space, because Windows removes them,
+- device names, such as `CON`, `NUL`, `COM1` or `LPT1`, also with an
+  extension, such as `nul.txt`,
+- names longer than 255 characters,
+- two names that differ only in case. This rule can refuse two names that
+  NTFS can keep apart.
+
+In review mode, the diff shows a change with such a name as refused. NTFS
+does not keep Linux modes, so the diff ignores a change of the mode, and
+an apply sets no mode.
+
+Windows lets a program make symbolic links only in Developer Mode or with
+the right to make symbolic links (`SeCreateSymbolicLinkPrivilege`).
+Without it, `sandpit cp` refuses a symbolic link, and `sandpit apply`
+cannot make one. Turn on Developer Mode in the Windows settings when you
+need links.
+
+For the file events on Windows, see [File watchers](#file-watchers).
 
 ## File ownership
 
@@ -744,6 +796,18 @@ On macOS, the daemon gets the host changes from FSEvents:
 - On a file system that keeps the modification time to the second, for
   example HFS+, the daemon can miss a host write in the same second as a
   replay.
+
+On Windows, the daemon gets the host changes with `ReadDirectoryChangesW`:
+
+- The daemon opens one handle for each folder that it watches. The handle
+  gives the changes of the folder and of all its subfolders. Thus the
+  setting `file_events.max_watches` does not apply, and the sandbox does
+  not get the `file-events` limitation.
+- While the daemon watches a folder, Windows does not let you rename or
+  move a parent folder of it. Stop the sandbox first.
+- Windows can give a change with the short name (8.3 name) of a file, for
+  example `LONGFI~1.TXT`. The daemon does not change a short name to the
+  long name, so the sandbox can miss that change.
 
 ### Turn off the replay
 

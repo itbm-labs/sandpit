@@ -1540,10 +1540,11 @@ sandpit doctor
 
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, Git and the Git remote helper
-git-remote-sandpit, the daemon, the backends, the resource limits, the
-secret store and the SSH agent of the host. Each check shows ok, warn,
-fail or info, and a hint. Doctor returns exit code 1 when a check fails.
+Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
+Git and the Git remote helper git-remote-sandpit, the daemon, the
+backends, the resource limits, the secret store and the SSH agent of the
+host. Each check shows ok, warn, fail or info, and a hint. Doctor returns
+exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -1558,6 +1559,16 @@ On macOS, doctor does not do the checks of runsc, newuidmap, newgidmap,
 the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
 checks are for the Linux backends. The "backend vz" line shows if the vz
 backend works.
+
+On Windows, the daemon has only the openvmm backend: OpenVMM on the
+Windows Hypervisor Platform (WHP). Doctor does not do the checks of the
+Linux backends there. The "whp" line shows if the hypervisor runs. The
+"backend openvmm" line shows if the daemon can boot a test VM in the jail
+of a helper. The "openvmm", "guest kernel" and "jail" lines show the
+openvmm.exe program, the guest kernel and the jail that the daemon uses.
+The "pipe" line shows the named pipe of the daemon and the user of the
+daemon. The release puts git-remote-sandpit.exe next to sandpit.exe as a
+copy, because Windows has no symbolic links for all users.
 
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and

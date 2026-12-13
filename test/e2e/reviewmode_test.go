@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -61,8 +60,8 @@ func snapshotTree(t testing.TB, root string) map[string]hostEntry {
 		if err != nil {
 			return err
 		}
-		st := fi.Sys().(*syscall.Stat_t)
-		e := hostEntry{mode: fi.Mode(), uid: int(st.Uid), gid: int(st.Gid)}
+		uid, gid := fileOwnerIDs(fi)
+		e := hostEntry{mode: fi.Mode(), uid: uid, gid: gid}
 		switch {
 		case fi.Mode().IsRegular():
 			b, err := os.ReadFile(p)
