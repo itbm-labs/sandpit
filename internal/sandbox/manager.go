@@ -24,6 +24,7 @@ import (
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
@@ -109,10 +110,20 @@ type entry struct {
 	// portsMu serialises the changes of the published ports and of their
 	// listeners (ports.go). Take it before manager.mu.
 	portsMu sync.Mutex
+
+	// review is the review state of a sandbox in review mode, with the
+	// records of the applied and the discarded changes (reviewmode.go), or
+	// nil. It is guarded by manager.mu, and nobody changes the State that
+	// it points to: a change makes a new State (updateReview).
+	review *review.State
+	// reviewLock serialises the changes of the review state and of its
+	// file. It has a capacity of one. Take it after the operation lock
+	// and before manager.mu.
+	reviewLock chan struct{}
 }
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
-	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
+	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
 }
 
 type manager struct {
@@ -331,6 +342,9 @@ func (m *manager) load(ctx context.Context) error {
 		}
 		m.reservePorts(sb)
 		e := newEntry(sb, ag)
+		if sb.Mode == ModeReview {
+			m.loadReview(e)
+		}
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
 		if migrate {
@@ -849,9 +863,10 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 }
 
 // sameWorkspace tells if a sandbox has the workspace with the clean path or
-// the real path. Only a sandbox in direct or clone mode has a workspace.
+// the real path. Only a sandbox in direct, clone or review mode has a
+// workspace.
 func sameWorkspace(sb *Sandbox, clean, real string) bool {
-	if (sb.Mode != ModeDirect && sb.Mode != ModeClone) || sb.Workspace == "" {
+	if !hasWorkspace(sb.Mode) || sb.Workspace == "" {
 		return false
 	}
 	if sb.Workspace == clean {

@@ -388,11 +388,13 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Sudo:           true,
 			SSHAgent:       sshForwarding(sb),
 			Browser:        browser,
+			Review:         reviewConfig(sb),
 		},
-		CACertPEM:  slices.Clone(m.caPEM),
-		DataDir:    data,
-		RuntimeDir: m.paths.SandboxRuntimeDir(sb.ID),
-		Docker:     docker,
+		ReviewPrune: m.reviewPrune(sb),
+		CACertPEM:   slices.Clone(m.caPEM),
+		DataDir:     data,
+		RuntimeDir:  m.paths.SandboxRuntimeDir(sb.ID),
+		Docker:      docker,
 	}
 }
 
@@ -404,12 +406,13 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 // workspace. (The agent user has sudo in the guest, so this gives it no new
 // power.) A mountless sandbox of a root daemon gets the default agent user.
 // In clone mode, the owner of the host repository runs the agent, so that
-// git in the guest can read the repository.
+// git in the guest can read the repository. In review mode, the owner of
+// the workspace runs the agent, as in direct mode.
 func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 	if m.uid != 0 {
 		return agentUser, agentHome, m.uid, m.gid
 	}
-	if (sb.Mode != ModeDirect && sb.Mode != ModeClone) || len(sb.Mounts) == 0 {
+	if !hasWorkspace(sb.Mode) || len(sb.Mounts) == 0 {
 		return agentUser, agentHome, 0, 0 // the guest agent picks its default UID
 	}
 	ouid, ogid, ok := fileOwner(sb.Mounts[0].Source)
@@ -494,6 +497,10 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		defer waitDone()
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
+		}
+		if timeout > 0 {
+			// A stop with a timeout of 0 kills the guest at once.
+			m.reviewAtStop(ctx, e)
 		}
 		err := m.doStop(ctx, e, timeout)
 		sb, _ := m.snapshot(e)
@@ -660,6 +667,13 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		return nil, newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
 			"sandbox %s is running", sb.Name)
 	}
+	// No change of the review state may write its file while the folders
+	// of the sandbox go (reviewmode.go). Only a short step of a diff can
+	// hold the lock, because the remove holds the operation lock.
+	if err := lockReview(ctx, e); err != nil {
+		return nil, asError(err, CodeUnavailable)
+	}
+	defer unlockReview(e)
 	m.setState(e, StateRemoving, "")
 	failHint := func(hint, format string, args ...any) error {
 		xerr := newError(CodeInternal, hint, format, args...)
@@ -727,6 +741,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// The remote of the host repository stays when its URL changed, with
 	// a warning.
 	warnings := m.removeRemoteWarnings(sb)
+	if w := reviewRemoveWarning(sb); w != "" {
+		warnings = append(warnings, w)
+	}
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {
 			return nil, fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))

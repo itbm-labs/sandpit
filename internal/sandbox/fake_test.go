@@ -144,6 +144,10 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	b.running = true
 	b.startedAt = time.Now()
 	b.guest.reset()
+	if spec.Guest.Review != nil {
+		// As a backend does before it mounts the review overlay.
+		b.guest.upper.prune(spec.ReviewPrune)
+	}
 	d.starts[spec.ID]++
 	d.specs[spec.ID] = *spec
 	return nil
@@ -384,6 +388,10 @@ type fakeGuest struct {
 	// browser serves the OpBrowserAccept calls. The calls need
 	// guestproto.FeatureBrowser in features.
 	browser *fakeBrowser
+	// upper is the upper layer of the review overlay. It serves the
+	// OpReviewList and OpReviewGet calls, which need
+	// guestproto.FeatureReview in features (reviewmode_test.go).
+	upper *fakeUpper
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -462,6 +470,7 @@ func newFakeGuest() *fakeGuest {
 	g := &fakeGuest{
 		features: []string{guestproto.FeaturePortForward},
 		browser:  &fakeBrowser{frames: make(chan []byte, 64), results: make(chan browserAnswer, 64)},
+		upper:    newFakeUpper(),
 	}
 	g.reset()
 	return g
@@ -638,6 +647,15 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.browser.serve(st)
+	case guestproto.OpReviewList, guestproto.OpReviewGet:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeatureReview)
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		g.upper.serve(req, st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:
@@ -705,6 +723,9 @@ type testEnv struct {
 	tpl    *templates.Store
 	paths  paths.Paths
 	layout string
+	// rr, when it is not nil, is the driver of the manager in place of
+	// drv: drv with backend.ReviewReader (withReviewReader).
+	rr *reviewDriver
 
 	smu      sync.Mutex
 	settings config.Settings
@@ -826,10 +847,14 @@ func newTestEnv(t *testing.T, opts ...envOpt) *testEnv {
 }
 
 func (te *testEnv) options() Options {
+	var drv backend.Driver = te.drv
+	if te.rr != nil {
+		drv = te.rr
+	}
 	return Options{
 		Paths:     te.paths,
 		Settings:  te.getSettings,
-		Drivers:   map[string]backend.Driver{"gvisor": te.drv},
+		Drivers:   map[string]backend.Driver{"gvisor": drv},
 		Templates: te.tpl,
 		Policy:    te.pol,
 		Secrets:   te.sec,

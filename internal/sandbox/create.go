@@ -22,6 +22,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
@@ -117,16 +118,21 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if xerr != nil {
 		return nil, xerr
 	}
+	if mode == ModeReview {
+		if xerr := checkReviewMounts(extra); xerr != nil {
+			return nil, xerr
+		}
+	}
 	if len(req.Shadows) > maxShadows {
 		return nil, errInvalid("", "too many shadow folders: %d (the limit is %d)", len(req.Shadows), maxShadows)
 	}
 	if len(req.Shadows) > 0 && mode == ModeClone {
 		return nil, errInvalid("Shadow folders work only in the mode direct. The clone is on the sandbox disk.", "a sandbox in clone mode cannot have shadow folders")
 	}
-	if len(req.Shadows) > 0 && mode != ModeDirect {
+	if len(req.Shadows) > 0 && mode != ModeDirect && mode != ModeReview {
 		return nil, errInvalid("Shadow folders are paths in the workspace.", "a mountless sandbox cannot have shadow folders")
 	}
-	if req.Worktree != "" && mode != ModeDirect {
+	if req.Worktree != "" && mode != ModeDirect && mode != ModeReview {
 		return nil, errInvalid("Give the repository as the workspace.", "--worktree needs a workspace")
 	}
 	beName, drv, chk, xerr := m.resolveBackend(ctx, req.Backend, s)
@@ -141,7 +147,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			return nil, xerr
 		}
 	}
-	if mode == ModeDirect {
+	if mode == ModeDirect || mode == ModeReview {
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
 			return nil, xerr
 		}
@@ -153,7 +159,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
-			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, ws, extra); xerr != nil {
+			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
 				return nil, xerr
 			}
 		}
@@ -254,13 +260,19 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}
-	if mode == ModeDirect || mode == ModeClone {
+	if mode == ModeDirect || mode == ModeClone || mode == ModeReview {
 		sb.Workdir = ws.Path
 	}
 	if mode == ModeClone {
 		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: ws.Path}
 	}
+	if mode == ModeReview {
+		sb.Review = &review.State{}
+	}
 	e := newEntry(sb, agentState{})
+	if mode == ModeReview {
+		e.review = &review.State{}
+	}
 	// The create holds the operation lock from the start, so that another
 	// create for the same workspace waits for it and never sees the
 	// creating state. Nobody else has the new entry, so this does not wait.
@@ -352,13 +364,13 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if w := copilotSecretWarning(m.sec, name, services); w != "" {
 		warnings = append(warnings, w)
 	}
-	if p.mode == ModeDirect {
+	if p.mode == ModeDirect || p.mode == ModeReview {
 		progress("checking the workspace")
 		var rel []string
 		for _, s := range p.shadows {
 			rel = append(rel, strings.TrimPrefix(s, p.ws.Path+"/"))
 		}
-		for _, w := range workspace.Check(ctx, p.ws.Path, rel, 0) {
+		for _, w := range checkWorkspace(ctx, p.mode, p.ws.Path, rel) {
 			msg := cleanText(w.Message, maxErrText)
 			warnings = append(warnings, msg)
 			m.alert(name, w.Kind, msg, map[string]string{"sandbox": name, "workspace": p.ws.Path})
@@ -780,7 +792,7 @@ func lookupAgent(name string) (agents.Agent, *Error) {
 }
 
 func resolveMode(req CreateRequest) (Mode, *Error) {
-	const hint = "Use the mode direct, mountless or clone."
+	const hint = "Use the mode direct, mountless, clone or review."
 	switch req.Mode {
 	case "":
 		if req.Workspace != "" || req.Worktree != "" {
@@ -810,7 +822,11 @@ func resolveMode(req CreateRequest) (Mode, *Error) {
 		}
 		return ModeClone, nil
 	case ModeReview:
-		return "", errPhase("Review mode", 3)
+		if req.Workspace == "" {
+			return "", errInvalid("Give a workspace folder. Review mode shows the changes of the sandbox to the files of that folder.",
+				"a sandbox in review mode needs a workspace")
+		}
+		return ModeReview, nil
 	}
 	return "", errInvalid(hint, "unknown workspace mode %q", cleanText(string(req.Mode), 64))
 }
@@ -1050,7 +1066,7 @@ func (m *manager) inspectWorkspace(p string) (workspace.Info, *Error) {
 // the workspace. Before it runs git, it checks the repository
 // configuration, and it checks the request with the folder that the
 // worktree gets, so that a refused create leaves no worktree and no branch.
-func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent string, repo workspace.Info, extra []backend.Mount) (workspace.Info, *Error) {
+func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent string, mode Mode, repo workspace.Info, extra []backend.Mount) (workspace.Info, *Error) {
 	branch := req.Worktree
 	const hint = "Check the branch name and the repository."
 	if !plausibleBranch(branch) {
@@ -1059,7 +1075,7 @@ func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent str
 	if xerr := checkWorktreeRepo(repo); xerr != nil {
 		return workspace.Info{}, xerr
 	}
-	if xerr := m.precheckWorktree(req, agent, repo, extra); xerr != nil {
+	if xerr := m.precheckWorktree(req, agent, mode, repo, extra); xerr != nil {
 		return workspace.Info{}, xerr
 	}
 	wctx, cancel := context.WithTimeout(ctx, worktreeLimit)
@@ -1095,8 +1111,9 @@ func plausibleBranch(b string) bool {
 
 // precheckWorktree checks a create request with the folder that its new
 // worktree gets: the guest paths, the Sandpit folders, the shadow folders,
-// the guest paths of the mounts and the name.
-func (m *manager) precheckWorktree(req CreateRequest, agent string, repo workspace.Info, extra []backend.Mount) *Error {
+// the guest paths of the mounts and the name. mode is ModeDirect or
+// ModeReview.
+func (m *manager) precheckWorktree(req CreateRequest, agent string, mode Mode, repo workspace.Info, extra []backend.Mount) *Error {
 	p := predictWorktree(repo, req.Worktree)
 	common := repo.CommonDir
 	if common == "" {
@@ -1133,7 +1150,7 @@ func (m *manager) precheckWorktree(req CreateRequest, agent string, repo workspa
 		return errClosed()
 	}
 	if req.Name != "" {
-		if _, xerr := m.checkNameLocked(req.Name, agent, ModeDirect, ws); xerr != nil {
+		if _, xerr := m.checkNameLocked(req.Name, agent, mode, ws); xerr != nil {
 			return xerr
 		}
 	}
@@ -1241,6 +1258,8 @@ func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
 // extra mounts. It also returns the Git directories to watch. In clone
 // mode, the workspace and the main Git directory are read-only, the
 // workspace is at cloneSourceDir, and the Git guard does not watch them.
+// In review mode, the workspace is the lower layer of the review overlay
+// (reviewMounts), and the Git guard watches nothing.
 func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Mount) ([]backend.Mount, []string, []string, *Error) {
 	mounts := []backend.Mount{}
 	var warnings []string
@@ -1275,6 +1294,12 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 			warnings = append(warnings, fmt.Sprintf("The workspace is a subfolder of the Git work tree %s, so Git does not work in the sandbox. Use %s as the workspace.", ws.WorkTree, ws.WorkTree))
 		}
 	}
+	if mode == ModeReview {
+		var xerr *Error
+		if mounts, warnings, xerr = m.reviewMounts(ws); xerr != nil {
+			return nil, nil, nil, xerr
+		}
+	}
 	for i, mt := range extra {
 		for _, prev := range mounts {
 			if prev.Destination == mt.Destination {
@@ -1299,6 +1324,11 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 				return
 			}
 		}
+	}
+	if mode == ModeReview {
+		// All mounts are read-only, so the guest cannot change a host
+		// Git directory.
+		return mounts, nil, warnings, nil
 	}
 	if mode == ModeDirect {
 		add(ws.GitDir)
@@ -1347,13 +1377,13 @@ func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
 	return out, nil
 }
 
-// sameKey tells if a sandbox has the same workspace key: the same
-// workspace for a sandbox in direct or clone mode, or no workspace.
+// sameKey tells if a sandbox has the same workspace key: the same mode,
+// and the same workspace for a sandbox in direct, clone or review mode.
 func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 	if sb.Mode != mode {
 		return false
 	}
-	if mode != ModeDirect && mode != ModeClone {
+	if !hasWorkspace(mode) {
 		return true
 	}
 	return sameWorkspace(sb, ws.Path, ws.RealPath)

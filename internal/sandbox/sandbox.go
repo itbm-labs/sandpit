@@ -95,6 +95,40 @@
 // BROWSER shim. No log line, event or error contains a placeholder or the
 // data of an agent file.
 //
+// # Review mode
+//
+// In review mode (ModeReview), the host workspace is the read-only lower
+// layer of an overlay in the sandbox. The writes of the guest go to the
+// upper layer on the sandbox disk, and the host files do not change. The
+// mount of the workspace has ReadOnly and Review set, and the backend makes
+// the overlay. Extra mounts must be read-only, and shadow folders and
+// Worktree are allowed. For a linked worktree, the guest also gets the main
+// Git folder read-only at its own path, so that git status and git diff
+// work. git commit then fails in the guest, and the create gives a
+// warning. The Git guard watches no folder, because the guest cannot write
+// a host folder. The manager does not replay host file events in review
+// mode, because a replay would copy each file to the upper layer.
+//
+// Diff compares the upper layer with the host workspace (package review).
+// Patch writes the changes as a patch, and Apply copies the selected
+// changes to the host or discards them. The upper layer comes from the
+// guest agent of a running sandbox (guestproto.OpReviewList and
+// guestproto.OpReviewGet, feature guestproto.FeatureReview), or from the
+// driver of a stopped sandbox that implements backend.ReviewReader (the
+// gVisor backend). Apply holds the operation lock of the sandbox, so a
+// start, a stop or a remove waits for it. Each apply or discard sends an
+// events.TypeReview event.
+//
+// The review state (review.State) records the applied and the discarded
+// changes. The manager keeps these records in the file review-state.json
+// in the data folder of the sandbox, and gives them to the backend as the
+// prune list of the next start (backend.Spec.ReviewPrune). The state file
+// keeps only the summary (Sandbox.Review): the number of changes at the
+// last check, and the times of the last check and the last apply. Diff,
+// Apply and a stop update the summary. A stop with a timeout lists the
+// changes one time, for at most 10 seconds, before it stops the guest.
+// Remove gives a warning when changes were not applied at the last check.
+//
 // # Clone mode
 //
 // In clone mode (ModeClone), the workspace must be the top folder of a Git
@@ -145,6 +179,7 @@ import (
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
@@ -173,13 +208,12 @@ func (e *Error) Error() string { return e.Message }
 // Mode is the workspace mode. It is fixed at create time.
 type Mode string
 
-// Modes. ModeDirect, ModeMountless and ModeClone are available.
-// ModeReview comes in phase 3.
+// Modes. All four modes are available.
 const (
 	ModeDirect    Mode = "direct"
 	ModeMountless Mode = "mountless"
 	ModeClone     Mode = "clone"
-	ModeReview    Mode = "review" // phase 3
+	ModeReview    Mode = "review"
 )
 
 // State is the state of a sandbox.
@@ -246,6 +280,12 @@ type Sandbox struct {
 	// Clone is the clone of a sandbox in clone mode, and nil in the other
 	// modes.
 	Clone *CloneState `json:"clone,omitempty"`
+	// Review is the summary of the review state of a sandbox in review
+	// mode, and nil in the other modes. It has only Pending, CheckedAt and
+	// AppliedAt. The manager keeps the records of the applied and the
+	// discarded changes in another file (see the package documentation),
+	// so Applied and Discarded are always nil here.
+	Review *review.State `json:"review,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
 	// MemoryUsage is filled by Get, and by List with Usage, when the
@@ -294,7 +334,8 @@ type CreateRequest struct {
 	Workspace string
 	// Mode is optional: direct when Workspace is set, else mountless.
 	// ModeClone needs a Workspace that is the top folder of a Git
-	// repository, and no Shadows and no Worktree.
+	// repository, and no Shadows and no Worktree. ModeReview needs a
+	// Workspace, and accepts only read-only Mounts.
 	Mode      Mode
 	Template  string
 	Backend   string
@@ -566,6 +607,75 @@ func (m *Manager) PushAgentFiles(ctx context.Context, key string) error {
 		return xerr
 	}
 	return m.impl.pushAgentFiles(ctx, e)
+}
+
+// DiffOptions are the options of Diff.
+type DiffOptions struct {
+	// Paths selects the changes at these paths or under these folders.
+	// With no paths, Diff gives all changes. A path is relative to the
+	// workspace, or an absolute path in the workspace (the guest path or
+	// the real host path). The path "." selects all changes.
+	Paths []string
+	// Stat also counts the added and deleted lines of each change
+	// (review.Stat). This reads the content of the changed files.
+	Stat bool
+}
+
+// PatchOptions are the options of Patch.
+type PatchOptions struct {
+	// Paths selects the changes, as DiffOptions.Paths does.
+	Paths []string
+	// Context is the number of context lines around each change, from 0
+	// to review.MaxContext. The API default is review.DefaultContext.
+	Context int
+}
+
+// Diff compares the changes of a sandbox in review mode with the host
+// workspace, and returns them. key is an ID or a name. A running sandbox
+// needs a guest agent with guestproto.FeatureReview. A stopped sandbox
+// needs a backend that can read its upper layer (backend.ReviewReader).
+// Diff updates the summary of the review state when it compares all
+// changes (Sandbox.Review).
+//
+// The error codes: CodeInvalid for a sandbox in another mode or a bad
+// path; CodeConflict for a stopped sandbox whose backend cannot read the
+// upper layer, and while an operation changes the state of the sandbox;
+// CodeUnavailable when the guest agent cannot list the changes. The paths
+// and link targets of the result come from the guest, so show them only in
+// an escaped form.
+func (m *Manager) Diff(ctx context.Context, key string, o DiffOptions) (*review.Diff, error) {
+	return m.impl.diff(ctx, key, o)
+}
+
+// Patch writes the changes of a sandbox in review mode as a patch in the
+// format of "git diff" (review.WritePatch). key is an ID or a name. Patch
+// compares the changes first, so the errors of Diff come before the body.
+// Patch also reads the first 4 MiB of the patch before it returns, so the
+// error of a patch of up to 4 MiB also comes before the body. After that,
+// the rest of the patch streams, and a Read of the stream returns an error
+// that stops the patch, for example review.ErrPatchLimit. The caller
+// closes the stream, and ctx must stay valid until then. The patch is
+// guest data.
+func (m *Manager) Patch(ctx context.Context, key string, o PatchOptions) (io.ReadCloser, error) {
+	return m.impl.patch(ctx, key, o)
+}
+
+// Apply copies the selected changes of a sandbox in review mode to the
+// host workspace, or discards them (review.Apply). key is an ID or a name.
+// Apply holds the operation lock of the sandbox, so a start, a stop and a
+// remove wait for it. It records the applied and the discarded changes in
+// the review state, and sends an events.TypeReview event after each apply
+// or discard that is not a dry run. A path of req.Paths has the forms of
+// DiffOptions.Paths.
+//
+// The result lists each change, also the refused changes and the
+// conflicts. When an I/O error stops the apply, Apply returns the result
+// and the error: the result tells what Apply did. The error codes are as
+// for Diff, and also CodeInvalid for a request that review.CheckApplyRequest
+// refuses, for a path that selects no change, and for an apply of all
+// changes when the list of the changes is not complete.
+func (m *Manager) Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error) {
+	return m.impl.apply(ctx, key, req)
 }
 
 // PullTemplate starts a template pull operation.

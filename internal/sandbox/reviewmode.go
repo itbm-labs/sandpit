@@ -1,0 +1,1138 @@
+package sandbox
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/review"
+	"github.com/itbm/sandpit/internal/workspace"
+)
+
+// Review mode: the create rules, the review state, and the Diff, Patch and
+// Apply calls. See the package documentation.
+
+const (
+	// reviewStateFile is the file of the review state of a sandbox in
+	// review mode, in the data folder of the sandbox. It holds the records
+	// of the applied and the discarded changes, which can be too large for
+	// the state file.
+	reviewStateFile = "review-state.json"
+	// reviewStateVersion is the version of the format of reviewStateFile.
+	reviewStateVersion = 1
+	// maxReviewStateFile limits the size of a review state file that the
+	// manager reads.
+	maxReviewStateFile = 256 << 20
+	// reviewStopTimeout limits the check of the changes before a stop.
+	reviewStopTimeout = 10 * time.Second
+	// patchBuffer is the part of a patch that Patch reads before it
+	// returns, so that an error in this part comes before the body.
+	patchBuffer = 4 << 20
+	// reviewGetBudget is the largest JSON size of the paths of one
+	// guestproto.OpReviewGet request. The request is one frame of at most
+	// guestproto.MaxFrame bytes, and its other fields are short.
+	reviewGetBudget = guestproto.MaxFrame - 16<<10
+	// reviewPathHint is the hint of an error about a path of a request.
+	reviewPathHint = "Give a path relative to the workspace, or an absolute path in the workspace."
+)
+
+// hasWorkspace tells if a sandbox in the mode has a host workspace: direct,
+// clone and review mode do.
+func hasWorkspace(mode Mode) bool {
+	return mode == ModeDirect || mode == ModeClone || mode == ModeReview
+}
+
+// checkReviewMounts refuses an extra mount that the guest can write. In
+// review mode, only apply writes to the host.
+func checkReviewMounts(extra []backend.Mount) *Error {
+	for i, mt := range extra {
+		if !mt.ReadOnly {
+			return errInvalid("Add :ro to the mount, or use the mode direct.",
+				"mount %d: a sandbox in review mode can have only read-only extra mounts", i+1)
+		}
+	}
+	return nil
+}
+
+// reviewMounts returns the mounts of a sandbox in review mode, before the
+// extra mounts, and the warnings of the create. The workspace is the
+// read-only lower layer of the review overlay, at its own path. For a
+// linked worktree, the main Git directory is read-only at its own path, so
+// that git status and git diff work in the guest. git commit then fails,
+// and a warning tells the user to commit on the host.
+func (m *manager) reviewMounts(ws workspace.Info) ([]backend.Mount, []string, *Error) {
+	mounts := []backend.Mount{{Source: ws.RealPath, Destination: ws.Path, ReadOnly: true, Review: true}}
+	var warnings []string
+	common, trusted := trustedCommonDir(ws)
+	if !trusted {
+		m.log.Warn("the Git files of a workspace name a main Git directory that is not trusted",
+			"workspace", ws.Path, "common_dir", ws.CommonDir)
+		warnings = append(warnings, forgedCommonDirWarning(ws))
+	}
+	if common != "" {
+		if real, err := filepath.EvalSymlinks(common); err == nil && !within(real, ws.RealPath) {
+			if xerr := m.checkProtected(real); xerr != nil {
+				return nil, nil, xerr
+			}
+			dst := filepath.Clean(common)
+			// A mount over the workspace would hide the review overlay.
+			if checkDestination(dst) == nil && !within(dst, ws.Path) && !within(ws.Path, dst) {
+				mounts = append(mounts, backend.Mount{Source: real, Destination: dst, ReadOnly: true})
+				warnings = append(warnings, fmt.Sprintf("The workspace is a linked Git worktree. The sandbox can read the main Git directory %s, "+
+					"but git commit does not work in review mode. Apply the changes, then commit on the host.", dst))
+			}
+		}
+	}
+	if ws.WorkTree != "" && ws.WorkTree != ws.RealPath {
+		warnings = append(warnings, fmt.Sprintf("The workspace is a subfolder of the Git work tree %s, so Git does not work in the sandbox. Use %s as the workspace.", ws.WorkTree, ws.WorkTree))
+	}
+	return mounts, warnings, nil
+}
+
+// checkWorkspace returns the warnings of the workspace of a new sandbox in
+// direct or review mode (workspace.Check). In review mode, it keeps only
+// the warning about a network folder, and reads only one file: the guest
+// cannot write the host files, so a hard link in the workspace is no risk.
+func checkWorkspace(ctx context.Context, mode Mode, path string, shadows []string) []workspace.Warning {
+	if mode != ModeReview {
+		return workspace.Check(ctx, path, shadows, 0)
+	}
+	var out []workspace.Warning
+	for _, w := range workspace.Check(ctx, path, shadows, 1) {
+		if w.Kind == events.AlertNetworkFolder {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// reviewMount returns the mount of a sandbox in review mode that is the
+// lower layer of the review overlay: the workspace.
+func reviewMount(sb *Sandbox) (backend.Mount, bool) {
+	if sb.Mode != ModeReview {
+		return backend.Mount{}, false
+	}
+	for _, mt := range sb.Mounts {
+		if mt.Review {
+			return mt, true
+		}
+	}
+	return backend.Mount{}, false
+}
+
+// checkReviewMode returns the review mount of sb, or the error for a
+// sandbox that is not in review mode.
+func checkReviewMode(sb *Sandbox) (backend.Mount, *Error) {
+	if sb.Mode != ModeReview {
+		return backend.Mount{}, errInvalid("Make a sandbox with --mode review to see and apply its changes.",
+			"sandbox %s is not in review mode", sb.Name)
+	}
+	mt, ok := reviewMount(sb)
+	if !ok {
+		return backend.Mount{}, newError(CodeInternal, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again.",
+			"sandbox %s has no review mount", sb.Name)
+	}
+	return mt, nil
+}
+
+// reviewConfig returns guestproto.Config.Review of a sandbox in review
+// mode, or nil. The gVisor helper mounts the overlay with "user.overlay."
+// attributes, also as root, so UserXattr is true for the gvisor backend.
+// The microVM drivers set their own value.
+func reviewConfig(sb *Sandbox) *guestproto.ReviewConfig {
+	mt, ok := reviewMount(sb)
+	if !ok {
+		return nil
+	}
+	return &guestproto.ReviewConfig{Path: mt.Destination, Upper: guestproto.ReviewUpperDir, UserXattr: sb.Backend == backendGVisor}
+}
+
+// reviewPrune returns the prune list of the next start of a sandbox in
+// review mode: the records of the applied and the discarded changes
+// (review.State.PruneList).
+func (m *manager) reviewPrune(sb *Sandbox) []guestproto.ReviewPrune {
+	if _, ok := reviewMount(sb); !ok {
+		return nil
+	}
+	m.mu.Lock()
+	var st *review.State
+	if e := m.byID[sb.ID]; e != nil {
+		st = e.review
+	}
+	m.mu.Unlock()
+	return st.PruneList()
+}
+
+// reviewRemoveWarning returns the warning of a remove of a sandbox in
+// review mode with changes that were not applied at the last check, or "".
+func reviewRemoveWarning(sb *Sandbox) string {
+	if sb.Mode != ModeReview || sb.Review == nil || sb.Review.Pending <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("At the last check, sandbox %s had %s in review mode that you did not apply. The remove deleted them with the sandbox disk.",
+		sb.Name, countChanges(sb.Review.Pending))
+}
+
+// countChanges returns "1 change" or "N changes".
+func countChanges(n int) string {
+	if n == 1 {
+		return "1 change"
+	}
+	return fmt.Sprintf("%d changes", n)
+}
+
+// checkReviewSandbox checks the review fields of a state file: only a
+// sandbox in review mode has a review state and a review mount. Its first
+// mount is the review mount: the read-only workspace. All its mounts are
+// read-only.
+func checkReviewSandbox(sb *Sandbox) error {
+	if sb.Mode != ModeReview {
+		if sb.Review != nil {
+			return errors.New("a sandbox that is not in review mode has a review state")
+		}
+		for _, mt := range sb.Mounts {
+			if mt.Review {
+				return errors.New("a sandbox that is not in review mode has a review mount")
+			}
+		}
+		return nil
+	}
+	if !isAbsClean(sb.Workspace) {
+		return errors.New("a sandbox in review mode needs an absolute workspace path")
+	}
+	if len(sb.Mounts) == 0 || !sb.Mounts[0].Review {
+		return errors.New("a sandbox in review mode needs the workspace as its first mount")
+	}
+	for i, mt := range sb.Mounts {
+		switch {
+		case !mt.ReadOnly:
+			return errors.New("a sandbox in review mode has a mount that the guest can write")
+		case mt.Review && (i != 0 || mt.Destination != sb.Workspace):
+			return errors.New("the review mount of a sandbox is not the workspace")
+		}
+	}
+	if sb.Review != nil && sb.Review.Pending < 0 {
+		return errors.New("the review state has a negative number of changes")
+	}
+	return nil
+}
+
+// The review state.
+
+// reviewStateData is the format of reviewStateFile.
+type reviewStateData struct {
+	Version int           `json:"version"`
+	State   *review.State `json:"state"`
+}
+
+// reviewSummary returns the summary of st for Sandbox.Review: a State
+// with no records.
+func reviewSummary(st *review.State) *review.State {
+	if st == nil {
+		return &review.State{}
+	}
+	return &review.State{Pending: st.Pending, CheckedAt: st.CheckedAt, AppliedAt: st.AppliedAt}
+}
+
+// loadReview reads the review state file of a loaded sandbox in review
+// mode into e.review, and sets the summary in e.sb.Review. The file is
+// written before the state file, so its summary wins. A file that is
+// missing or not valid gives a state with no records and the summary of
+// the state file. The caller is load, before other goroutines see e.
+func (m *manager) loadReview(e *entry) {
+	sb := e.sb
+	st, err := readReviewState(m.paths.SandboxDataDir(sb.ID))
+	if err != nil {
+		if !errors.Is(err, fs.ErrNotExist) {
+			m.log.Warn("cannot read the review state of a sandbox; the records of the applied and the discarded changes are lost",
+				"sandbox", sb.Name, "err", err)
+		}
+		st = reviewSummary(sb.Review)
+	}
+	e.review = st
+	sb.Review = reviewSummary(st)
+}
+
+// readReviewState reads and checks the review state file in the data
+// folder dir. It returns an error that wraps fs.ErrNotExist when the file
+// does not exist.
+func readReviewState(dir string) (*review.State, error) {
+	f, err := os.Open(filepath.Join(dir, reviewStateFile))
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxReviewStateFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxReviewStateFile {
+		return nil, errors.New("the review state file is too large")
+	}
+	return parseReviewState(data)
+}
+
+// parseReviewState reads and checks the data of a review state file.
+func parseReviewState(data []byte) (*review.State, error) {
+	var d reviewStateData
+	if err := json.Unmarshal(data, &d); err != nil {
+		return nil, fmt.Errorf("bad review state file: %w", err)
+	}
+	if d.Version != reviewStateVersion {
+		return nil, fmt.Errorf("review state file version %d is not supported", d.Version)
+	}
+	if err := checkReviewState(d.State); err != nil {
+		return nil, err
+	}
+	return d.State, nil
+}
+
+// checkReviewState checks a review state from a file.
+func checkReviewState(st *review.State) error {
+	if st == nil {
+		return errors.New("the review state file has no state")
+	}
+	if st.Pending < 0 {
+		return errors.New("the review state has a negative number of changes")
+	}
+	for _, recs := range []map[string]review.Record{st.Applied, st.Discarded} {
+		for p := range recs {
+			if q, err := guestproto.CleanReviewPath(p); err != nil || q != p {
+				return errors.New("the review state has a record with a path that is not valid")
+			}
+		}
+	}
+	return nil
+}
+
+// saveReview writes the review state file of the sandbox id. It does not
+// make the data folder: a sandbox that was removed gets no file.
+func (m *manager) saveReview(id string, st *review.State) error {
+	data, err := json.Marshal(reviewStateData{Version: reviewStateVersion, State: st})
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
+}
+
+// reviewState returns the review state of e. Nobody changes it: copy it
+// with Clone before a change.
+func (m *manager) reviewState(e *entry) *review.State {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return e.review
+}
+
+// lockReview takes the review lock of e.
+func lockReview(ctx context.Context, e *entry) error {
+	select {
+	case e.reviewLock <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func unlockReview(e *entry) { <-e.reviewLock }
+
+// updateReview makes st the review state of e when it is not the same as
+// old, the state that st is a copy of. It writes the review state file,
+// then the state file. st must not change after the call. The caller holds
+// the review lock of e.
+func (m *manager) updateReview(e *entry, old, st *review.State) {
+	if sameReview(old, st) {
+		return
+	}
+	m.mu.Lock()
+	if e.gone || e.sb.Mode != ModeReview {
+		m.mu.Unlock()
+		return
+	}
+	e.review = st
+	e.sb.Review = reviewSummary(st)
+	id, name := e.sb.ID, e.sb.Name
+	m.mu.Unlock()
+	if err := m.saveReview(id, st); err != nil {
+		m.log.Warn("cannot write the review state of a sandbox", "sandbox", name, "err", err)
+	}
+	if err := m.save(e); err != nil {
+		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
+	}
+}
+
+// sameReview tells if the state b, a changed copy of a, is still the same.
+// Observe only removes records, and Apply only adds records and sets
+// AppliedAt, so the sizes of the record maps tell a change.
+func sameReview(a, b *review.State) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Pending == b.Pending && a.CheckedAt.Equal(b.CheckedAt) && a.AppliedAt.Equal(b.AppliedAt) &&
+		len(a.Applied) == len(b.Applied) && len(a.Discarded) == len(b.Discarded)
+}
+
+// observeReview updates the review state of e after a Compare that gave d
+// (review.State.Observe). base is the review state that the Compare used.
+// The update is not part of the result of a diff, so observeReview does
+// not wait for the review lock: while an apply holds the lock, the apply
+// updates the state itself. When an apply or a discard changed the state
+// after the Compare started, d does not show what it did, so
+// observeReview does nothing.
+func (m *manager) observeReview(e *entry, d *review.Diff, base *review.State) {
+	select {
+	case e.reviewLock <- struct{}{}:
+	default:
+		return
+	}
+	defer unlockReview(e)
+	old := m.reviewState(e)
+	if !appliedAt(old).Equal(appliedAt(base)) {
+		return
+	}
+	st := old.Clone()
+	if st == nil {
+		st = &review.State{}
+	}
+	st.Observe(d, time.Now().UTC())
+	m.updateReview(e, old, st)
+}
+
+// appliedAt returns the time of the last apply or discard of st, or the
+// zero time.
+func appliedAt(st *review.State) time.Time {
+	if st == nil {
+		return time.Time{}
+	}
+	return st.AppliedAt
+}
+
+// The upper layer.
+
+// reviewSource reads the upper layer of a sandbox in review mode. All data
+// that it gives is untrusted.
+type reviewSource interface {
+	review.Fetcher
+	// list returns the entries of the upper layer, and tells if the list
+	// stopped at guestproto.MaxReviewEntries.
+	list(ctx context.Context) ([]guestproto.ReviewEntry, bool, error)
+}
+
+// guestReview reads the upper layer of a running sandbox from its guest
+// agent (guestproto.OpReviewList and guestproto.OpReviewGet).
+type guestReview struct {
+	rt   *runtime
+	name string
+}
+
+func (g *guestReview) list(ctx context.Context) ([]guestproto.ReviewEntry, bool, error) {
+	st, resp, err := g.rt.stream(ctx, guestproto.Request{Op: guestproto.OpReviewList})
+	if err != nil {
+		return nil, false, reviewCallError(g.name, "list the changes", resp, err)
+	}
+	cs := newCtxStream(ctx, st)
+	defer cs.Close()
+	return readReviewList(cs)
+}
+
+// Fetch gets the tar stream of the paths. A request is one frame, so a
+// long list of long paths goes in more than one request, and Fetch joins
+// their tar streams (joinTars).
+func (g *guestReview) Fetch(ctx context.Context, paths []string) (io.ReadCloser, error) {
+	groups := splitReviewGet(paths)
+	if len(groups) == 1 {
+		return g.get(ctx, groups[0])
+	}
+	return joinTars(ctx, groups, g.get), nil
+}
+
+// get sends one guestproto.OpReviewGet request, and returns its tar
+// stream.
+func (g *guestReview) get(ctx context.Context, paths []string) (io.ReadCloser, error) {
+	st, resp, err := g.rt.stream(ctx, guestproto.Request{Op: guestproto.OpReviewGet, Paths: paths})
+	if err != nil {
+		return nil, reviewCallError(g.name, "read the changed files", resp, err)
+	}
+	return newCtxStream(ctx, st), nil
+}
+
+// reviewCallError maps the error of a review call to the guest agent. The
+// request of the manager is valid, so a refusal of the guest tells that it
+// cannot read the upper layer now: CodeUnavailable. The text of the guest
+// is untrusted, so it is cleaned.
+func reviewCallError(name, what string, resp guestproto.Response, err error) *Error {
+	if !resp.OK && resp.Error != "" {
+		return newError(CodeUnavailable, "Check the sandbox: sandpit inspect "+name,
+			"sandbox %s cannot %s: %s", name, what, cleanText(resp.Error, maxErrText))
+	}
+	return guestError(name, err)
+}
+
+// readerReview reads the upper layer of a stopped sandbox with its driver
+// (backend.ReviewReader).
+type readerReview struct {
+	r  backend.ReviewReader
+	id string
+}
+
+func (s *readerReview) list(ctx context.Context) ([]guestproto.ReviewEntry, bool, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	pr, pw := io.Pipe()
+	errc := make(chan error, 1)
+	go func() {
+		err := s.r.ReviewList(ctx, s.id, pw)
+		pw.CloseWithError(err)
+		errc <- err
+	}()
+	entries, truncated, err := readReviewList(pr)
+	if err == nil {
+		if _, end := guestproto.ReadReviewBatch(pr); !errors.Is(end, io.EOF) {
+			err = errors.New("the list of changes has data after its last batch")
+		}
+	}
+	// The close stops a write of the driver after an error of the read,
+	// and the cancel stops a driver that does not write now. After a list
+	// with no error, the driver has already returned, because the pipe
+	// gave io.EOF.
+	pr.Close()
+	cancel()
+	werr := <-errc
+	if err != nil && werr != nil && !errors.Is(werr, io.ErrClosedPipe) && !errors.Is(werr, context.Canceled) {
+		// The error of the driver tells why the list ended.
+		err = werr
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	return entries, truncated, nil
+}
+
+func (s *readerReview) Fetch(ctx context.Context, paths []string) (io.ReadCloser, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	pr, pw := io.Pipe()
+	ps := &pipeStream{PipeReader: pr, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(ps.done)
+		pw.CloseWithError(s.r.ReviewGet(ctx, s.id, paths, pw))
+	}()
+	return ps, nil
+}
+
+// pipeStream is the read side of a pipe that a goroutine writes. Close
+// stops the goroutine and waits for its end.
+type pipeStream struct {
+	*io.PipeReader
+	cancel context.CancelFunc
+	done   chan struct{}
+	once   sync.Once
+}
+
+func (s *pipeStream) Close() error {
+	s.once.Do(func() {
+		s.cancel()
+		s.PipeReader.Close()
+		<-s.done
+	})
+	return nil
+}
+
+// readReviewList reads the guestproto.ReviewBatch frames of a list until
+// its last batch. The frames are untrusted data: ReadReviewBatch checks
+// each entry, and readReviewList refuses more than
+// guestproto.MaxReviewEntries entries.
+func readReviewList(r io.Reader) ([]guestproto.ReviewEntry, bool, error) {
+	var out []guestproto.ReviewEntry
+	for n := 0; ; n++ {
+		if n > guestproto.MaxReviewEntries {
+			return nil, false, errors.New("the list of changes has too many batches")
+		}
+		b, err := guestproto.ReadReviewBatch(r)
+		if errors.Is(err, io.EOF) {
+			return nil, false, errors.New("the list of changes ended before its last batch")
+		}
+		if err != nil {
+			return nil, false, fmt.Errorf("read the list of changes: %w", err)
+		}
+		if len(b.Entries) > guestproto.MaxReviewEntries-len(out) {
+			return nil, false, fmt.Errorf("the list of changes has more than %d entries", guestproto.MaxReviewEntries)
+		}
+		out = append(out, b.Entries...)
+		if b.Done {
+			return out, b.Truncated, nil
+		}
+	}
+}
+
+// splitReviewGet splits the paths of a fetch into groups, so that the
+// guestproto.OpReviewGet request of each group fits in one frame. It keeps
+// the order of the paths.
+func splitReviewGet(paths []string) [][]string {
+	var groups [][]string
+	start, size := 0, 0
+	for i, p := range paths {
+		b, _ := json.Marshal(p)
+		n := len(b) + 1 // and a comma
+		if i > start && size+n > reviewGetBudget {
+			groups = append(groups, paths[start:i])
+			start, size = i, 0
+		}
+		size += n
+	}
+	return append(groups, paths[start:])
+}
+
+// joinTars gets the tar streams of the groups of paths one after the
+// other, and writes their entries as one tar stream. The entries come from
+// the guest: the reader of the result checks them (review.Fetcher). Close
+// of the result stops the work.
+func joinTars(ctx context.Context, groups [][]string, get func(context.Context, []string) (io.ReadCloser, error)) io.ReadCloser {
+	ctx, cancel := context.WithCancel(ctx)
+	pr, pw := io.Pipe()
+	ps := &pipeStream{PipeReader: pr, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(ps.done)
+		tw := tar.NewWriter(pw)
+		err := func() error {
+			for _, g := range groups {
+				if err := copyTar(ctx, tw, g, get); err != nil {
+					return err
+				}
+			}
+			return tw.Close()
+		}()
+		pw.CloseWithError(err)
+	}()
+	return ps
+}
+
+// copyTar writes the entries of the tar stream of paths to tw: the name,
+// the type, the mode, the link target, and the content of a file.
+func copyTar(ctx context.Context, tw *tar.Writer, paths []string, get func(context.Context, []string) (io.ReadCloser, error)) error {
+	rc, err := get(ctx, paths)
+	if err != nil {
+		return err
+	}
+	defer rc.Close()
+	tr := tar.NewReader(rc)
+	for n := 0; ; n++ {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if n >= len(paths) {
+			return fmt.Errorf("the sandbox sent more than %d entries", len(paths))
+		}
+		h := &tar.Header{Name: hdr.Name, Typeflag: hdr.Typeflag, Mode: hdr.Mode, Linkname: hdr.Linkname}
+		if hdr.Typeflag == tar.TypeReg {
+			h.Size = hdr.Size
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if h.Size > 0 {
+			if _, err := io.Copy(tw, tr); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// A review run.
+
+// reviewRun is one read of the upper layer of a sandbox in review mode,
+// with the host workspace.
+type reviewRun struct {
+	m    *manager
+	e    *entry
+	sb   *Sandbox
+	root *os.Root
+	src  reviewSource
+	skip []string
+	// base is the review state that the last compare used.
+	base *review.State
+	// unlock releases the operation lock that openReview took for a
+	// stopped sandbox, or is nil.
+	unlock func()
+	once   sync.Once
+}
+
+// close closes the workspace and releases the operation lock that the run
+// took.
+func (r *reviewRun) close() {
+	r.once.Do(func() {
+		r.root.Close()
+		if r.unlock != nil {
+			r.unlock()
+		}
+	})
+}
+
+// openReview opens the upper layer and the host workspace of the sandbox
+// e. The upper layer comes from the guest agent of a running sandbox, or
+// from the driver of a stopped sandbox (backend.ReviewReader). For a
+// stopped sandbox, the run holds the operation lock of e until close, so
+// that no start changes the upper layer, unless the caller holds the lock
+// (locked). With running, openReview refuses a sandbox that does not run.
+// The caller closes the run.
+func (m *manager) openReview(ctx context.Context, e *entry, locked, running bool) (*reviewRun, *Error) {
+	var unlock func()
+	fail := func(xerr *Error) (*reviewRun, *Error) {
+		if unlock != nil {
+			unlock()
+		}
+		return nil, xerr
+	}
+	for {
+		m.mu.Lock()
+		if e.gone {
+			name := e.sb.Name
+			m.mu.Unlock()
+			return fail(newError(CodeNotFound, "", "sandbox %s was removed", name))
+		}
+		sb := cloneSandbox(e.sb)
+		rt := e.rt
+		m.mu.Unlock()
+		mt, xerr := checkReviewMode(sb)
+		if xerr != nil {
+			return fail(xerr)
+		}
+		if sb.State == StateRunning && rt != nil {
+			// The guest agent reads the upper layer of a running
+			// sandbox, so the run needs no lock.
+			if unlock != nil {
+				unlock()
+				unlock = nil
+			}
+			src, xerr := guestSource(ctx, rt, sb.Name)
+			if xerr != nil {
+				return nil, xerr
+			}
+			return m.newReviewRun(e, sb, mt, src, nil)
+		}
+		switch {
+		case running:
+			return fail(errNotRunning(sb.Name))
+		case sb.State != StateStopped && sb.State != StateError:
+			return fail(newError(CodeConflict, "Wait for the operation of the sandbox, then try again.",
+				"sandbox %s is %s", sb.Name, sb.State))
+		}
+		rr, ok := m.drivers[sb.Backend].(backend.ReviewReader)
+		if !ok {
+			return fail(newError(CodeConflict, "Start the sandbox: sandpit start "+sb.Name,
+				"sandbox %s is not running, and the %s backend cannot read the changes of a stopped sandbox", sb.Name, sb.Backend))
+		}
+		if locked || unlock != nil {
+			return m.newReviewRun(e, sb, mt, &readerReview{r: rr, id: sb.ID}, unlock)
+		}
+		if err := lockEntry(ctx, e); err != nil {
+			return nil, asError(err, CodeUnavailable)
+		}
+		unlock = func() { unlockEntry(e) }
+		// The state can change while openReview waits for the lock, so
+		// look at it again.
+	}
+}
+
+// guestSource returns the reader of the upper layer of a running sandbox.
+// The guest agent must list guestproto.FeatureReview.
+func guestSource(ctx context.Context, rt *runtime, name string) (reviewSource, *Error) {
+	features, err := rt.guestFeatures(ctx)
+	if errors.Is(err, errGuestChanged) {
+		features, err = rt.guestFeatures(ctx)
+	}
+	if err != nil {
+		return nil, guestError(name, err)
+	}
+	if !slices.Contains(features, guestproto.FeatureReview) {
+		return nil, newError(CodeUnavailable, "Stop the sandbox and start it again, so that it gets the current guest agent: sandpit stop "+name+", then sandpit start "+name,
+			"the guest agent of sandbox %s cannot read the changes of review mode", name)
+	}
+	return &guestReview{rt: rt, name: name}, nil
+}
+
+// newReviewRun opens the host workspace for a run. On an error, it runs
+// unlock.
+func (m *manager) newReviewRun(e *entry, sb *Sandbox, mt backend.Mount, src reviewSource, unlock func()) (*reviewRun, *Error) {
+	root, xerr := m.openWorkspace(sb, mt)
+	if xerr != nil {
+		if unlock != nil {
+			unlock()
+		}
+		return nil, xerr
+	}
+	return &reviewRun{m: m, e: e, sb: sb, root: root, src: src, skip: reviewSkip(sb, mt), unlock: unlock}, nil
+}
+
+// openWorkspace opens the host workspace of a sandbox in review mode, the
+// source of its review mount. As checkSources does at a start, it refuses a
+// workspace that is not the same real path as at create, or that is now in
+// a Sandpit folder.
+func (m *manager) openWorkspace(sb *Sandbox, mt backend.Mount) (*os.Root, *Error) {
+	hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again."
+	real, err := filepath.EvalSymlinks(mt.Source)
+	if err != nil {
+		return nil, newError(CodeConflict, hint, "the workspace %s of sandbox %s does not exist any more", mt.Source, sb.Name)
+	}
+	if real != mt.Source {
+		m.log.Warn("a workspace changed into a symbolic link; the review call is refused", "sandbox", sb.Name, "source", mt.Source, "real", real)
+		return nil, newError(CodeForbidden, hint, "the workspace %s of sandbox %s is now a symbolic link to %s", mt.Source, sb.Name, real)
+	}
+	if xerr := m.checkProtected(real); xerr != nil {
+		return nil, xerr
+	}
+	root, err := os.OpenRoot(mt.Source)
+	if err != nil {
+		return nil, newError(CodeInternal, "", "cannot open the workspace %s of sandbox %s: %s", mt.Source, sb.Name, cleanText(err.Error(), maxErrText))
+	}
+	return root, nil
+}
+
+// reviewSkip returns the paths that a diff ignores, relative to the
+// workspace: the shadow folders and the guest paths of the other mounts in
+// the workspace. The backend makes their mount points in the upper layer.
+func reviewSkip(sb *Sandbox, mt backend.Mount) []string {
+	prefix := mt.Destination + "/"
+	var out []string
+	add := func(p string) {
+		if rel, ok := strings.CutPrefix(p, prefix); ok && rel != "" {
+			out = append(out, rel)
+		}
+	}
+	for _, s := range sb.Shadows {
+		add(s)
+	}
+	for _, o := range sb.Mounts {
+		if !o.Review {
+			add(o.Destination)
+		}
+	}
+	return out
+}
+
+// reviewPaths converts the paths of a request to paths relative to the
+// workspace (review.CompareOptions.Paths). A path is relative, or an
+// absolute path in the workspace: the guest path or the real host path.
+func reviewPaths(mt backend.Mount, in []string) ([]string, *Error) {
+	if len(in) > review.MaxApplyPaths {
+		return nil, errInvalid("Name fewer paths.", "too many paths: %d (the limit is %d)", len(in), review.MaxApplyPaths)
+	}
+	if len(in) == 0 {
+		return nil, nil
+	}
+	bases := []string{mt.Destination, filepath.ToSlash(mt.Source)}
+	out := make([]string, 0, len(in))
+	for i, p := range in {
+		if p == "" || strings.IndexByte(p, 0) >= 0 {
+			return nil, errInvalid(reviewPathHint, "path %d is empty or has a NUL byte", i+1)
+		}
+		if path.IsAbs(p) || filepath.IsAbs(p) {
+			// filepath.IsAbs finds a host path of Windows, for example
+			// C:\proj\a.txt.
+			rel, ok := "", false
+			c := path.Clean(filepath.ToSlash(p))
+			for _, base := range bases {
+				if c == base {
+					rel, ok = ".", true
+					break
+				}
+				if r, found := strings.CutPrefix(c, base+"/"); found {
+					rel, ok = r, true
+					break
+				}
+			}
+			if !ok {
+				return nil, errInvalid(reviewPathHint, "the path %q is not in the workspace %s", cleanText(p, 256), mt.Destination)
+			}
+			p = rel
+		}
+		if q := strings.TrimRight(p, "/"); q != "." {
+			if _, err := guestproto.CleanReviewPath(q); err != nil {
+				return nil, errInvalid(reviewPathHint, "path %d: %s", i+1, cleanText(err.Error(), maxErrText))
+			}
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// compare lists the upper layer and compares it with the host workspace.
+// paths are paths of reviewPaths. compare reads the review state of the
+// sandbox, and does not change it. It keeps that state in r.base.
+func (r *reviewRun) compare(ctx context.Context, paths []string) (*review.Diff, *Error) {
+	r.base = r.m.reviewState(r.e)
+	entries, truncated, err := r.src.list(ctx)
+	if err != nil {
+		return nil, r.fail(ctx, "list the changes", err)
+	}
+	d, err := review.Compare(ctx, entries, review.CompareOptions{
+		Root:      r.root,
+		State:     r.base,
+		Skip:      r.skip,
+		Paths:     paths,
+		Truncated: truncated,
+	})
+	if err != nil {
+		return nil, r.fail(ctx, "compare the changes", err)
+	}
+	return d, nil
+}
+
+// fail maps an error of the step what of the run.
+func (r *reviewRun) fail(ctx context.Context, what string, err error) *Error {
+	if ctx.Err() != nil {
+		return asError(ctx.Err(), CodeUnavailable)
+	}
+	return reviewError(r.sb.Name, what, err)
+}
+
+// reviewError maps an error of the review engine or of the reader of the
+// upper layer. what tells the step, for example "compare the changes". The
+// errors of package review quote paths in an escaped form, and never hold
+// file content or link targets.
+func reviewError(name, what string, err error) *Error {
+	var xerr *Error
+	if errors.As(err, &xerr) {
+		return xerr
+	}
+	msg := cleanText(err.Error(), maxErrText)
+	switch {
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return asError(err, CodeUnavailable)
+	case errors.Is(err, review.ErrInvalidRequest):
+		return errInvalid("", "%s", msg)
+	case errors.Is(err, review.ErrNoChange):
+		return errInvalid("See the changes with: sandpit diff "+name, "%s", msg)
+	case errors.Is(err, review.ErrTruncated):
+		return errInvalid("Name the paths to apply.", "%s", msg)
+	case errors.Is(err, review.ErrPatchLimit):
+		return errInvalid("Name fewer paths, or show only the list of changes: sandpit diff --stat "+name,
+			"the patch of sandbox %s is larger than %d MiB", name, review.DefaultMaxPatchBytes>>20)
+	}
+	return newError(CodeInternal, "Try again. The agent can change files while Sandpit reads them.",
+		"cannot %s of sandbox %s: %s", what, name, msg)
+}
+
+// The calls.
+
+func (m *manager) diff(ctx context.Context, key string, o DiffOptions) (*review.Diff, error) {
+	e, xerr := m.lookup(key)
+	if xerr != nil {
+		return nil, xerr
+	}
+	sb, _ := m.snapshot(e)
+	mt, xerr := checkReviewMode(sb)
+	if xerr != nil {
+		return nil, xerr
+	}
+	paths, xerr := reviewPaths(mt, o.Paths)
+	if xerr != nil {
+		return nil, xerr
+	}
+	r, xerr := m.openReview(ctx, e, false, false)
+	if xerr != nil {
+		return nil, xerr
+	}
+	defer r.close()
+	d, xerr := r.compare(ctx, paths)
+	if xerr != nil {
+		return nil, xerr
+	}
+	m.observeReview(e, d, r.base)
+	if o.Stat {
+		if err := review.Stat(ctx, d, r.root, r.src, review.PatchOptions{}); err != nil {
+			return nil, r.fail(ctx, "count the changed lines", err)
+		}
+	}
+	return d, nil
+}
+
+func (m *manager) patch(ctx context.Context, key string, o PatchOptions) (io.ReadCloser, error) {
+	e, xerr := m.lookup(key)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if o.Context < 0 || o.Context > review.MaxContext {
+		return nil, errInvalid("", "the number of context lines must be from 0 to %d", review.MaxContext)
+	}
+	sb, _ := m.snapshot(e)
+	mt, xerr := checkReviewMode(sb)
+	if xerr != nil {
+		return nil, xerr
+	}
+	paths, xerr := reviewPaths(mt, o.Paths)
+	if xerr != nil {
+		return nil, xerr
+	}
+	r, xerr := m.openReview(ctx, e, false, false)
+	if xerr != nil {
+		return nil, xerr
+	}
+	d, xerr := r.compare(ctx, paths)
+	if xerr != nil {
+		r.close()
+		return nil, xerr
+	}
+	m.observeReview(e, d, r.base)
+	pctx, cancel := context.WithCancel(ctx)
+	pr, pw := io.Pipe()
+	ps := &pipeStream{PipeReader: pr, cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(ps.done)
+		// The run ends with the patch: a stopped sandbox keeps its
+		// operation lock until then.
+		defer r.close()
+		var err error
+		if werr := review.WritePatch(pctx, pw, d, r.root, r.src, review.PatchOptions{Context: o.Context}); werr != nil {
+			err = r.fail(pctx, "write the patch", werr)
+		}
+		pw.CloseWithError(err)
+	}()
+	var head bytes.Buffer
+	if _, err := head.ReadFrom(io.LimitReader(pr, patchBuffer)); err != nil {
+		ps.Close()
+		return nil, asError(err, CodeInternal)
+	}
+	if head.Len() < patchBuffer {
+		// The whole patch is in head.
+		ps.Close()
+		return io.NopCloser(&head), nil
+	}
+	return &patchStream{Reader: io.MultiReader(&head, pr), ps: ps}, nil
+}
+
+// patchStream is a patch that is larger than patchBuffer: the first part,
+// then the rest from the pipe of WritePatch.
+type patchStream struct {
+	io.Reader
+	ps *pipeStream
+}
+
+func (s *patchStream) Close() error { return s.ps.Close() }
+
+func (m *manager) apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error) {
+	e, xerr := m.lookup(key)
+	if xerr != nil {
+		return nil, xerr
+	}
+	sb, _ := m.snapshot(e)
+	mt, xerr := checkReviewMode(sb)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if req.Paths, xerr = reviewPaths(mt, req.Paths); xerr != nil {
+		return nil, xerr
+	}
+	if err := review.CheckApplyRequest(req); err != nil {
+		return nil, reviewError(sb.Name, "apply the changes", err)
+	}
+	if err := lockEntry(ctx, e); err != nil {
+		return nil, asError(err, CodeUnavailable)
+	}
+	defer unlockEntry(e)
+	if xerr := m.checkGone(e); xerr != nil {
+		return nil, xerr
+	}
+	r, xerr := m.openReview(ctx, e, true, false)
+	if xerr != nil {
+		return nil, xerr
+	}
+	defer r.close()
+	if err := lockReview(ctx, e); err != nil {
+		return nil, asError(err, CodeUnavailable)
+	}
+	defer unlockReview(e)
+	// Apply needs a diff with no paths or with exactly the paths of the
+	// request.
+	d, xerr := r.compare(ctx, req.Paths)
+	if xerr != nil {
+		return nil, xerr
+	}
+	old := m.reviewState(e)
+	st := old.Clone()
+	if st == nil {
+		st = &review.State{}
+	}
+	now := time.Now().UTC()
+	st.Observe(d, now)
+	res, err := review.Apply(ctx, d, r.root, r.src, req, review.ApplyOptions{
+		State: st,
+		Now:   func() time.Time { return time.Now().UTC() },
+	})
+	// After an error, st still has the records of the items that Apply
+	// did. A record of an apply can replace a record of the same path, so
+	// write the state after each apply that did something.
+	if res != nil && res.Applied > 0 && !req.DryRun {
+		old = nil
+	}
+	m.updateReview(e, old, st)
+	if res != nil && !req.DryRun {
+		m.log.Info("applied the review changes of a sandbox", "sandbox", sb.Name, "discard", req.Discard,
+			"applied", res.Applied, "refused", res.Refused, "conflicts", res.Conflicts)
+		m.publishReview(sb.Name, req.Discard, res)
+	}
+	if err != nil {
+		xerr := r.fail(ctx, "apply the changes", err)
+		if res == nil {
+			return nil, xerr
+		}
+		return res, xerr
+	}
+	return res, nil
+}
+
+// publishReview sends the events.TypeReview event of an apply or a
+// discard.
+func (m *manager) publishReview(name string, discard bool, res *review.ApplyResult) {
+	if m.bus == nil {
+		return
+	}
+	ev := events.Review{Sandbox: name, Action: events.ReviewActionApply, Applied: res.Applied, Refused: res.Refused, Conflicts: res.Conflicts}
+	if discard {
+		ev.Action, ev.Applied, ev.Discarded = events.ReviewActionDiscard, 0, res.Applied
+	}
+	m.bus.Publish(events.Event{Type: events.TypeReview, Sandbox: name, Data: ev})
+}
+
+// reviewAtStop updates the summary of the review state of a running
+// sandbox in review mode before a stop, so that inspect and remove show
+// the number of changes while the sandbox is stopped. It lists the changes
+// one time, for at most reviewStopTimeout, and gives up on an error. The
+// caller holds the operation lock of e.
+func (m *manager) reviewAtStop(ctx context.Context, e *entry) {
+	sb, _ := m.snapshot(e)
+	if sb.Mode != ModeReview || sb.State != StateRunning {
+		return
+	}
+	cctx, cancel := context.WithTimeout(ctx, reviewStopTimeout)
+	defer cancel()
+	r, xerr := m.openReview(cctx, e, true, true)
+	if xerr != nil {
+		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
+		return
+	}
+	defer r.close()
+	d, xerr := r.compare(cctx, nil)
+	if xerr != nil {
+		m.log.Info("cannot count the review changes of a sandbox before its stop", "sandbox", sb.Name, "err", xerr.Message)
+		return
+	}
+	m.observeReview(e, d, r.base)
+}

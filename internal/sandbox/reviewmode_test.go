@@ -1,0 +1,1357 @@
+package sandbox
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/review"
+)
+
+// fakeUpper is the upper layer of a fake review overlay. Its entries are
+// as the guest agent lists them, and data holds the content of the files.
+type fakeUpper struct {
+	mu      sync.Mutex
+	entries map[string]guestproto.ReviewEntry
+	data    map[string][]byte
+	// listFail, when it is not empty, is the error answer of each list of
+	// the guest. cut ends each list before its last batch. truncated sets
+	// ReviewBatch.Truncated in the last batch.
+	listFail  string
+	cut       bool
+	truncated bool
+	// lists counts the lists. gets holds the paths of each get. prunes
+	// holds the prune list of each start.
+	lists  int
+	gets   [][]string
+	prunes [][]guestproto.ReviewPrune
+}
+
+func newFakeUpper() *fakeUpper {
+	return &fakeUpper{entries: map[string]guestproto.ReviewEntry{}, data: map[string][]byte{}}
+}
+
+// put adds the entry e with its content. As the overlay does, it also adds
+// a folder entry for each parent folder that the upper layer does not
+// have. An entry with no Since came into the upper layer now.
+func (u *fakeUpper) put(e guestproto.ReviewEntry, data []byte) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	now := time.Now().UnixNano()
+	if e.Since == 0 {
+		e.Since = now
+	}
+	for dir := path.Dir(e.Path); dir != "."; dir = path.Dir(dir) {
+		if _, ok := u.entries[dir]; !ok {
+			u.entries[dir] = guestproto.ReviewEntry{Path: dir, Type: guestproto.ReviewDirectory, Mode: 0o755, Since: now}
+		}
+	}
+	u.entries[e.Path] = e
+	u.data[e.Path] = data
+}
+
+// file adds a file that came into the upper layer now.
+func (u *fakeUpper) file(p, body string) { u.fileAt(p, body, 0) }
+
+// fileAt adds a file that came into the upper layer at since, in Unix
+// nanoseconds.
+func (u *fakeUpper) fileAt(p, body string, since int64) {
+	sum := sha256.Sum256([]byte(body))
+	u.put(guestproto.ReviewEntry{
+		Path: p, Type: guestproto.ReviewFile, Mode: 0o644, Size: int64(len(body)),
+		SHA256: hex.EncodeToString(sum[:]), Since: since,
+	}, []byte(body))
+}
+
+// whiteout adds a whiteout: the sandbox removed the host entry.
+func (u *fakeUpper) whiteout(p string) {
+	u.put(guestproto.ReviewEntry{Path: p, Type: guestproto.ReviewWhiteout}, nil)
+}
+
+func (u *fakeUpper) has(p string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	_, ok := u.entries[p]
+	return ok
+}
+
+func (u *fakeUpper) set(f func(u *fakeUpper)) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	f(u)
+}
+
+func (u *fakeUpper) counts() (lists, gets int) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.lists, len(u.gets)
+}
+
+// list returns the entries, sorted by path.
+func (u *fakeUpper) list() []guestproto.ReviewEntry {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	out := make([]guestproto.ReviewEntry, 0, len(u.entries))
+	for _, e := range u.entries {
+		out = append(out, e)
+	}
+	slices.SortFunc(out, func(a, b guestproto.ReviewEntry) int { return strings.Compare(a.Path, b.Path) })
+	return out
+}
+
+// writeList writes the list as the guest agent does: ReviewBatch frames
+// until the last batch.
+func (u *fakeUpper) writeList(w io.Writer) error {
+	u.mu.Lock()
+	u.lists++
+	cut, truncated := u.cut, u.truncated
+	u.mu.Unlock()
+	rest := u.list()
+	if cut {
+		// One batch that is not the last one, then the end of the stream.
+		_, err := guestproto.WriteReviewBatch(w, rest[:min(1, len(rest))], false, false)
+		return err
+	}
+	for {
+		n, err := guestproto.WriteReviewBatch(w, rest, true, truncated)
+		if err != nil {
+			return err
+		}
+		rest = rest[n:]
+		if len(rest) == 0 {
+			return nil
+		}
+		if n == 0 {
+			return errors.New("an entry does not fit in a batch")
+		}
+	}
+}
+
+// writeTar writes the tar stream of the entries at paths as the guest
+// agent does.
+func (u *fakeUpper) writeTar(w io.Writer, paths []string) error {
+	u.mu.Lock()
+	u.gets = append(u.gets, slices.Clone(paths))
+	u.mu.Unlock()
+	tw := tar.NewWriter(w)
+	for _, p := range paths {
+		u.mu.Lock()
+		e, ok := u.entries[p]
+		data := u.data[p]
+		u.mu.Unlock()
+		if !ok {
+			return fmt.Errorf("no upper entry %s", p)
+		}
+		h := &tar.Header{Name: p, Mode: int64(e.Mode)}
+		switch e.Type {
+		case guestproto.ReviewFile:
+			h.Typeflag, h.Size = tar.TypeReg, int64(len(data))
+		case guestproto.ReviewDirectory:
+			h.Typeflag, h.Name = tar.TypeDir, p+"/"
+		case guestproto.ReviewSymlink:
+			h.Typeflag, h.Linkname = tar.TypeSymlink, e.Link
+		default:
+			return fmt.Errorf("the upper entry %s has no content", p)
+		}
+		if err := tw.WriteHeader(h); err != nil {
+			return err
+		}
+		if _, err := tw.Write(data); err != nil {
+			return err
+		}
+	}
+	return tw.Close()
+}
+
+// serve handles an OpReviewList or OpReviewGet call of the fake guest.
+func (u *fakeUpper) serve(req guestproto.Request, st net.Conn) {
+	u.mu.Lock()
+	failText := u.listFail
+	u.mu.Unlock()
+	if req.Op == guestproto.OpReviewList && failText != "" {
+		_ = guestproto.WriteJSON(st, guestproto.Response{Error: failText})
+		return
+	}
+	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
+		return
+	}
+	if req.Op == guestproto.OpReviewList {
+		_ = u.writeList(st)
+		return
+	}
+	_ = u.writeTar(st, req.Paths)
+}
+
+// prune applies a prune list as a backend does before it mounts the
+// overlay: it removes each upper entry that is still the same. It removes
+// a folder only when the folder has no entries.
+func (u *fakeUpper) prune(list []guestproto.ReviewPrune) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.prunes = append(u.prunes, slices.Clone(list))
+	items := slices.Clone(list)
+	// The entries under a folder come before the folder.
+	slices.SortFunc(items, func(a, b guestproto.ReviewPrune) int { return strings.Compare(b.Path, a.Path) })
+	for _, it := range items {
+		e, ok := u.entries[it.Path]
+		if !ok || e.Type != it.Type || e.SHA256 != it.SHA256 || e.Link != it.Link {
+			continue
+		}
+		if e.Type == guestproto.ReviewDirectory && u.hasChildLocked(it.Path) {
+			continue
+		}
+		delete(u.entries, it.Path)
+		delete(u.data, it.Path)
+	}
+}
+
+func (u *fakeUpper) hasChildLocked(dir string) bool {
+	for p := range u.entries {
+		if strings.HasPrefix(p, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewDriver is the fake driver with backend.ReviewReader. It reads the
+// upper layer of the fake guest of a stopped sandbox.
+type reviewDriver struct {
+	*fakeDriver
+	lists, gets atomic.Int32
+}
+
+var _ backend.ReviewReader = (*reviewDriver)(nil)
+
+func (d *reviewDriver) stoppedUpper(id string) (*fakeUpper, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	b := d.boxes[id]
+	switch {
+	case b == nil:
+		return nil, fmt.Errorf("no sandbox %s", id)
+	case b.running:
+		return nil, errors.New("the sandbox runs")
+	}
+	return b.guest.upper, nil
+}
+
+func (d *reviewDriver) ReviewList(_ context.Context, id string, w io.Writer) error {
+	u, err := d.stoppedUpper(id)
+	if err != nil {
+		return err
+	}
+	d.lists.Add(1)
+	return u.writeList(w)
+}
+
+func (d *reviewDriver) ReviewGet(_ context.Context, id string, paths []string, w io.Writer) error {
+	u, err := d.stoppedUpper(id)
+	if err != nil {
+		return err
+	}
+	d.gets.Add(1)
+	return u.writeTar(w, paths)
+}
+
+// withReviewReader gives the manager the fake driver with
+// backend.ReviewReader.
+func withReviewReader(te *testEnv, o *Options) {
+	te.rr = &reviewDriver{fakeDriver: te.drv}
+	o.Drivers = map[string]backend.Driver{"gvisor": te.rr}
+}
+
+var reviewFeatures = []string{guestproto.FeaturePortForward, guestproto.FeatureReview}
+
+func writeText(t *testing.T, p, s string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readText(t *testing.T, p string) string {
+	t.Helper()
+	b, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// reviewBox makes a sandbox in review mode on a new workspace with the
+// files a.txt and b.txt, and starts it with a guest that lists the
+// features. It returns the sandbox, the workspace and the upper layer of
+// the guest.
+func reviewBox(te *testEnv, name string, features ...string) (*Sandbox, string, *fakeUpper) {
+	te.t.Helper()
+	ws := workspaceDir(te.t, name)
+	writeText(te.t, filepath.Join(ws, "a.txt"), "hello\n")
+	writeText(te.t, filepath.Join(ws, "b.txt"), "old\n")
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview})
+	g := te.drv.guest(sb.ID)
+	if features == nil {
+		features = reviewFeatures
+	}
+	g.setForward(features, nil)
+	te.mustOp(te.m.Start(bg, sb.Name))
+	return te.get(sb.Name), ws, g.upper
+}
+
+func changePaths(d *review.Diff) []string {
+	var out []string
+	for _, c := range d.Changes {
+		out = append(out, c.Path)
+	}
+	return out
+}
+
+func findChange(d *review.Diff, p string) *review.Change {
+	for i := range d.Changes {
+		if d.Changes[i].Path == p {
+			return &d.Changes[i]
+		}
+	}
+	return nil
+}
+
+// reviewEvents returns the data of the review events that ch has now or
+// gets within wait.
+func reviewEvents(ch <-chan events.Event, wait time.Duration) []events.Review {
+	var out []events.Review
+	timeout := time.After(wait)
+	for {
+		select {
+		case ev := <-ch:
+			if r, ok := ev.Data.(events.Review); ok {
+				out = append(out, r)
+			}
+		case <-timeout:
+			return out
+		}
+	}
+}
+
+func (te *testEnv) reviewRecords(id string) *review.State {
+	te.t.Helper()
+	te.mi.mu.Lock()
+	e := te.mi.byID[id]
+	te.mi.mu.Unlock()
+	if e == nil {
+		te.t.Fatalf("no sandbox %s", id)
+	}
+	return te.mi.reviewState(e)
+}
+
+func readPatch(t *testing.T, te *testEnv, key string, o PatchOptions) string {
+	t.Helper()
+	rc, err := te.m.Patch(bg, key, o)
+	if err != nil {
+		t.Fatalf("patch: %v", err)
+	}
+	defer rc.Close()
+	b, err := io.ReadAll(rc)
+	if err != nil {
+		t.Fatalf("read the patch: %v", err)
+	}
+	return string(b)
+}
+
+func TestReviewCreateRules(t *testing.T) {
+	te := newTestEnv(t)
+	_, err := te.m.Create(bg, CreateRequest{Agent: "claude", Mode: ModeReview})
+	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Message, "needs a workspace") {
+		t.Errorf("message %q", e.Message)
+	}
+	ws := workspaceDir(t, "proj")
+	other := workspaceDir(t, "other")
+	_, err = te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview,
+		Mounts: []backend.Mount{{Source: other, Destination: "/data"}}})
+	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Message, "only read-only extra mounts") || !strings.Contains(e.Hint, ":ro") {
+		t.Errorf("error %+v", e)
+	}
+	_, err = te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Mode: "bogus"})
+	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Hint, "review") {
+		t.Errorf("hint %q", e.Hint)
+	}
+	if total, _ := te.m.Counts(); total != 0 {
+		t.Fatalf("%d sandboxes", total)
+	}
+
+	// A read-only extra mount in the workspace and a shadow folder are
+	// allowed. The diff ignores both paths.
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview, Shadows: []string{"node_modules"},
+		Mounts: []backend.Mount{{Source: other, Destination: ws + "/data", ReadOnly: true}}})
+	real, _ := filepath.EvalSymlinks(ws)
+	if sb.Mode != ModeReview || len(sb.Mounts) != 2 || sb.Mounts[0] != (backend.Mount{Source: real, Destination: ws, ReadOnly: true, Review: true}) {
+		t.Fatalf("mounts %+v", sb.Mounts)
+	}
+	if !sb.Mounts[1].ReadOnly || sb.Mounts[1].Review {
+		t.Fatalf("extra mount %+v", sb.Mounts[1])
+	}
+	if len(sb.GitDirs) != 0 || sb.Workdir != ws || sb.Workspace != ws {
+		t.Fatalf("git dirs %v, workdir %q, workspace %q", sb.GitDirs, sb.Workdir, sb.Workspace)
+	}
+	if sb.Review == nil || sb.Review.Pending != 0 || sb.Review.Applied != nil {
+		t.Fatalf("review state %+v", sb.Review)
+	}
+	g := te.drv.guest(sb.ID)
+	g.setForward(reviewFeatures, nil)
+	te.mustOp(te.m.Start(bg, sb.Name))
+	spec := te.drv.spec(sb.ID)
+	want := guestproto.ReviewConfig{Path: ws, Upper: guestproto.ReviewUpperDir, UserXattr: true}
+	if spec.Guest.Review == nil || *spec.Guest.Review != want {
+		t.Fatalf("guest review config %+v", spec.Guest.Review)
+	}
+	if spec.ReviewPrune != nil {
+		t.Fatalf("prune list %+v", spec.ReviewPrune)
+	}
+	g.upper.file("node_modules/x.js", "x\n")
+	g.upper.put(guestproto.ReviewEntry{Path: "data", Type: guestproto.ReviewDirectory, Mode: 0o755}, nil)
+	g.upper.file("new.txt", "new\n")
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(d); !slices.Equal(got, []string{"new.txt"}) {
+		t.Fatalf("changes %v", got)
+	}
+
+	// A sandbox in another mode gets no review configuration.
+	direct := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "direct")})
+	te.mustOp(te.m.Start(bg, direct.Name))
+	if spec := te.drv.spec(direct.ID); spec.Guest.Review != nil || spec.ReviewPrune != nil || direct.Review != nil {
+		t.Fatalf("direct sandbox: %+v %+v %+v", spec.Guest.Review, spec.ReviewPrune, direct.Review)
+	}
+}
+
+func TestReviewLinkedWorktree(t *testing.T) {
+	te := newTestEnv(t)
+	repo, wt := makeLinkedWorktree(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: wt, Mode: ModeReview})
+	common := filepath.Join(repo, ".git")
+	if len(sb.Mounts) != 2 || !sb.Mounts[0].Review || sb.Mounts[1] != (backend.Mount{Source: common, Destination: common, ReadOnly: true}) {
+		t.Fatalf("mounts %+v", sb.Mounts)
+	}
+	if len(sb.GitDirs) != 0 {
+		t.Fatalf("git dirs %v", sb.GitDirs)
+	}
+	if !slices.ContainsFunc(sb.Warnings, func(w string) bool {
+		return strings.Contains(w, "git commit does not work in review mode") && strings.Contains(w, common)
+	}) {
+		t.Fatalf("warnings %v", sb.Warnings)
+	}
+
+	// --worktree in review mode.
+	repo2 := gitRepo(t, "app")
+	sb2 := te.create(CreateRequest{Agent: "claude", Workspace: repo2, Mode: ModeReview, Worktree: "feature-r"})
+	wt2 := repo2 + ".worktrees/feature-r"
+	if sb2.Mode != ModeReview || sb2.Workspace != wt2 || sb2.Name != "claude-feature-r" {
+		t.Fatalf("sandbox %+v", sb2)
+	}
+	if len(sb2.Mounts) != 2 || !sb2.Mounts[0].Review || sb2.Mounts[0].Destination != wt2 ||
+		sb2.Mounts[1].Destination != filepath.Join(repo2, ".git") || !sb2.Mounts[1].ReadOnly {
+		t.Fatalf("mounts %+v", sb2.Mounts)
+	}
+	if _, err := os.Stat(filepath.Join(wt2, "a.txt")); err != nil {
+		t.Fatal(err)
+	}
+	// The same worktree again: the same sandbox.
+	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: repo2, Mode: ModeReview, Worktree: "feature-r"})); o.Sandbox.ID != sb2.ID {
+		t.Fatal("no reuse for the same worktree")
+	}
+}
+
+func TestReviewReuseKey(t *testing.T) {
+	te := newTestEnv(t)
+	ws := workspaceDir(t, "proj")
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview})
+	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview})); o.Sandbox.ID != sb.ID {
+		t.Fatal("no reuse in review mode")
+	}
+	// Direct mode on the same workspace is another sandbox.
+	direct := te.create(CreateRequest{Agent: "claude", Workspace: ws})
+	if direct.ID == sb.ID || direct.Mode != ModeDirect {
+		t.Fatalf("direct sandbox %+v", direct)
+	}
+	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeDirect})); o.Sandbox.ID != direct.ID {
+		t.Fatal("no reuse in direct mode")
+	}
+	// The name of the sandbox in review mode, in another mode.
+	_, err := te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Name: sb.Name})
+	wantCode(t, err, CodeConflict)
+	// The name in review mode for the same workspace: the same sandbox.
+	if o := te.mustOp(te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview, Name: sb.Name})); o.Sandbox.ID != sb.ID {
+		t.Fatal("no reuse by name")
+	}
+}
+
+func TestReviewDiffPatchApply(t *testing.T) {
+	te := newTestEnv(t)
+	ch, cancel := te.bus.Subscribe(events.Filter{Types: []string{events.TypeReview}})
+	defer cancel()
+	sb, ws, u := reviewBox(te, "proj")
+	u.file("a.txt", "hello\nworld\n")
+	u.file("src/new.go", "package main\n")
+	u.whiteout("b.txt")
+
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(d); !slices.Equal(got, []string{"a.txt", "b.txt", "src", "src/new.go"}) {
+		t.Fatalf("changes %v", got)
+	}
+	for p, k := range map[string]review.Kind{"a.txt": review.KindModified, "b.txt": review.KindDeleted, "src/new.go": review.KindAdded} {
+		if c := findChange(d, p); c.Kind != k {
+			t.Errorf("%s: kind %s, want %s", p, c.Kind, k)
+		}
+	}
+	got := te.get(sb.Name).Review
+	if got == nil || got.Pending != 4 || got.CheckedAt.IsZero() || got.Applied != nil {
+		t.Fatalf("review summary %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(te.paths.SandboxDataDir(sb.ID), reviewStateFile)); err != nil {
+		t.Fatalf("review state file: %v", err)
+	}
+
+	// A path filter, with an absolute path, and the line counts.
+	d, err = te.m.Diff(bg, sb.Name, DiffOptions{Paths: []string{ws + "/src/"}, Stat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(d); !slices.Equal(got, []string{"src", "src/new.go"}) {
+		t.Fatalf("filtered changes %v", got)
+	}
+	if c := findChange(d, "src/new.go"); c.LinesAdded != 1 {
+		t.Errorf("lines added %d", c.LinesAdded)
+	}
+	if got := te.get(sb.Name).Review.Pending; got != 4 {
+		t.Errorf("a filtered diff changed the pending count to %d", got)
+	}
+
+	// The patch.
+	p := readPatch(t, te, sb.Name, PatchOptions{Context: review.DefaultContext})
+	for _, want := range []string{"diff --git a/a.txt b/a.txt", "+world", "+package main", "deleted file"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("the patch has no %q:\n%s", want, p)
+		}
+	}
+	p = readPatch(t, te, sb.Name, PatchOptions{Paths: []string{"a.txt"}})
+	if !strings.Contains(p, "+world") || strings.Contains(p, "new.go") {
+		t.Errorf("filtered patch:\n%s", p)
+	}
+
+	// A dry run changes nothing.
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"a.txt"}, DryRun: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.DryRun || res.Applied != 1 || readText(t, filepath.Join(ws, "a.txt")) != "hello\n" {
+		t.Fatalf("dry run %+v", res)
+	}
+	if evs := reviewEvents(ch, 100*time.Millisecond); len(evs) != 0 {
+		t.Fatalf("events of a dry run %+v", evs)
+	}
+
+	// Apply one change.
+	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{ws + "/a.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || readText(t, filepath.Join(ws, "a.txt")) != "hello\nworld\n" {
+		t.Fatalf("apply %+v", res)
+	}
+	if evs := reviewEvents(ch, 200*time.Millisecond); len(evs) != 1 || evs[0] != (events.Review{Sandbox: sb.Name, Action: events.ReviewActionApply, Applied: 1}) {
+		t.Fatalf("events %+v", evs)
+	}
+	got = te.get(sb.Name).Review
+	if got.Pending != 3 || got.AppliedAt.IsZero() {
+		t.Fatalf("review summary %+v", got)
+	}
+	if _, ok := te.reviewRecords(sb.ID).Applied["a.txt"]; !ok {
+		t.Fatal("no record of the applied change")
+	}
+
+	// Discard one change.
+	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"b.txt"}, Discard: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || readText(t, filepath.Join(ws, "b.txt")) != "old\n" {
+		t.Fatalf("discard %+v", res)
+	}
+	if evs := reviewEvents(ch, 200*time.Millisecond); len(evs) != 1 || evs[0] != (events.Review{Sandbox: sb.Name, Action: events.ReviewActionDiscard, Discarded: 1}) {
+		t.Fatalf("events %+v", evs)
+	}
+	d, err = te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(d); !slices.Equal(got, []string{"src", "src/new.go"}) || d.Discarded != 1 {
+		t.Fatalf("changes %v, discarded %d", got, d.Discarded)
+	}
+	if got := te.get(sb.Name).Review.Pending; got != 2 {
+		t.Errorf("pending %d", got)
+	}
+
+	// A conflict: the host file changed after the sandbox read it.
+	writeText(t, filepath.Join(ws, "c.txt"), "host\n")
+	u.fileAt("c.txt", "sandbox\n", time.Now().Add(-time.Hour).UnixNano())
+	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"c.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Conflicts != 1 || res.Applied != 0 || readText(t, filepath.Join(ws, "c.txt")) != "host\n" {
+		t.Fatalf("conflict %+v", res)
+	}
+	if evs := reviewEvents(ch, 200*time.Millisecond); len(evs) != 1 || evs[0].Conflicts != 1 || evs[0].Applied != 0 {
+		t.Fatalf("events %+v", evs)
+	}
+	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"c.txt"}, Overwrite: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || readText(t, filepath.Join(ws, "c.txt")) != "sandbox\n" {
+		t.Fatalf("overwrite %+v", res)
+	}
+
+	// A path that selects no change.
+	_, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"nothing.txt"}})
+	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Message, "no change") {
+		t.Errorf("message %q", e.Message)
+	}
+
+	// The next start gets the prune list, and the next diff forgets the
+	// records of the entries that left the upper layer.
+	te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
+	te.mustOp(te.m.Start(bg, sb.Name))
+	var pruned []string
+	for _, it := range te.drv.spec(sb.ID).ReviewPrune {
+		pruned = append(pruned, it.Path)
+	}
+	if !slices.Equal(pruned, []string{"a.txt", "b.txt", "c.txt"}) {
+		t.Fatalf("prune list %v", pruned)
+	}
+	if u.has("a.txt") || u.has("b.txt") || u.has("c.txt") || !u.has("src/new.go") {
+		t.Fatalf("upper layer after the prune: %+v", u.list())
+	}
+	d, err = te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(d); !slices.Equal(got, []string{"src", "src/new.go"}) {
+		t.Fatalf("changes %v", got)
+	}
+	if st := te.reviewRecords(sb.ID); len(st.Applied) != 0 || len(st.Discarded) != 0 {
+		t.Fatalf("records after the prune %+v", st)
+	}
+
+	// Apply all changes.
+	res, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 2 || readText(t, filepath.Join(ws, "src", "new.go")) != "package main\n" {
+		t.Fatalf("apply all %+v", res)
+	}
+	if got := te.get(sb.Name).Review.Pending; got != 0 {
+		t.Errorf("pending %d", got)
+	}
+}
+
+func TestReviewStopped(t *testing.T) {
+	te := newTestEnv(t, withReviewReader)
+	sb, ws, u := reviewBox(te, "proj")
+	u.file("a.txt", "hello\nworld\n")
+	te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
+	guestLists, _ := u.counts()
+	if guestLists != 1 {
+		t.Fatalf("%d lists before the stop", guestLists)
+	}
+
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{Stat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := changePaths(d); !slices.Equal(got, []string{"a.txt"}) {
+		t.Fatalf("changes %v", got)
+	}
+	if te.rr.lists.Load() != 1 || te.rr.gets.Load() == 0 {
+		t.Fatalf("driver lists %d, gets %d", te.rr.lists.Load(), te.rr.gets.Load())
+	}
+	p := readPatch(t, te, sb.Name, PatchOptions{})
+	if !strings.Contains(p, "+world") {
+		t.Fatalf("patch:\n%s", p)
+	}
+	res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Applied != 1 || readText(t, filepath.Join(ws, "a.txt")) != "hello\nworld\n" {
+		t.Fatalf("apply %+v", res)
+	}
+	if got := te.get(sb.Name); got.State != StateStopped || got.Review.Pending != 0 {
+		t.Fatalf("sandbox %s, review %+v", got.State, got.Review)
+	}
+	if guestLists2, _ := u.counts(); guestLists2 != guestLists+3 {
+		// The driver lists use the same fake upper layer: one for each of
+		// the diff, the patch and the apply.
+		t.Fatalf("%d lists", guestLists2)
+	}
+	if len(te.drv.guest(sb.ID).ops(guestproto.OpReviewList)) != 1 {
+		t.Fatal("a guest call while the sandbox was stopped")
+	}
+	te.mustOp(te.m.Start(bg, sb.Name))
+	if prune := te.drv.spec(sb.ID).ReviewPrune; len(prune) != 1 || prune[0].Path != "a.txt" {
+		t.Fatalf("prune list %+v", prune)
+	}
+}
+
+func TestReviewStoppedNoReader(t *testing.T) {
+	te := newTestEnv(t)
+	sb, _, u := reviewBox(te, "proj")
+	u.file("a.txt", "hello\nworld\n")
+	te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
+	_, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if e := wantCode(t, err, CodeConflict); !strings.Contains(e.Hint, "sandpit start "+sb.Name) || !strings.Contains(e.Message, "cannot read the changes of a stopped sandbox") {
+		t.Errorf("error %+v", e)
+	}
+	_, err = te.m.Patch(bg, sb.Name, PatchOptions{})
+	wantCode(t, err, CodeConflict)
+	_, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	wantCode(t, err, CodeConflict)
+	// The summary of the stop stays.
+	if got := te.get(sb.Name).Review; got.Pending != 1 {
+		t.Fatalf("review summary %+v", got)
+	}
+}
+
+func TestReviewErrors(t *testing.T) {
+	te := newTestEnv(t)
+	_, err := te.m.Diff(bg, "nobody", DiffOptions{})
+	wantCode(t, err, CodeNotFound)
+
+	direct := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "direct")})
+	_, err = te.m.Diff(bg, direct.Name, DiffOptions{})
+	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Message, "not in review mode") || !strings.Contains(e.Hint, "--mode review") {
+		t.Errorf("error %+v", e)
+	}
+	_, err = te.m.Patch(bg, direct.Name, PatchOptions{})
+	wantCode(t, err, CodeInvalid)
+	_, err = te.m.Apply(bg, direct.Name, review.ApplyRequest{})
+	wantCode(t, err, CodeInvalid)
+
+	// An old guest agent with no review feature.
+	old, _, _ := reviewBox(te, "old", guestproto.FeaturePortForward)
+	_, err = te.m.Diff(bg, old.Name, DiffOptions{})
+	if e := wantCode(t, err, CodeUnavailable); !strings.Contains(e.Hint, "sandpit stop "+old.Name) {
+		t.Errorf("error %+v", e)
+	}
+
+	sb, ws, u := reviewBox(te, "proj")
+	u.file("a.txt", "hello\nworld\n")
+	for _, p := range []string{"", "../x", "a/../../x", "/elsewhere/x", ws + "/../x", "a\x00b", ws + "x/y"} {
+		_, err = te.m.Diff(bg, sb.Name, DiffOptions{Paths: []string{p}})
+		wantCode(t, err, CodeInvalid)
+		_, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{p}})
+		wantCode(t, err, CodeInvalid)
+	}
+	_, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: make([]string, review.MaxApplyPaths+1)})
+	wantCode(t, err, CodeInvalid)
+	for _, n := range []int{-1, review.MaxContext + 1} {
+		_, err = te.m.Patch(bg, sb.Name, PatchOptions{Context: n})
+		wantCode(t, err, CodeInvalid)
+	}
+	// "." and the workspace select all changes.
+	for _, p := range []string{".", ws, ws + "/"} {
+		d, err := te.m.Diff(bg, sb.Name, DiffOptions{Paths: []string{p}})
+		if err != nil || len(d.Changes) != 1 {
+			t.Fatalf("path %q: %v %+v", p, err, d)
+		}
+	}
+
+	// The guest refuses the list. Its text is cleaned.
+	u.set(func(u *fakeUpper) { u.listFail = "no upper layer\x1b[2J" })
+	_, err = te.m.Diff(bg, sb.Name, DiffOptions{})
+	if e := wantCode(t, err, CodeUnavailable); strings.Contains(e.Message, "\x1b") || !strings.Contains(e.Message, "no upper layer") {
+		t.Errorf("message %q", e.Message)
+	}
+	// The list ends before its last batch.
+	u.set(func(u *fakeUpper) { u.listFail, u.cut = "", true })
+	_, err = te.m.Diff(bg, sb.Name, DiffOptions{})
+	if e := wantCode(t, err, CodeInternal); !strings.Contains(e.Message, "list the changes") {
+		t.Errorf("message %q", e.Message)
+	}
+	// A list that is not complete: apply needs the paths.
+	u.set(func(u *fakeUpper) { u.cut, u.truncated = false, true })
+	d, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil || !d.Truncated {
+		t.Fatalf("truncated diff: %v %+v", err, d)
+	}
+	_, err = te.m.Apply(bg, sb.Name, review.ApplyRequest{})
+	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Hint, "Name the paths") {
+		t.Errorf("error %+v", e)
+	}
+	if res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"a.txt"}}); err != nil || res.Applied != 1 {
+		t.Fatalf("apply with a path: %v %+v", err, res)
+	}
+	// A cancelled context.
+	ctx, cancelCtx := context.WithCancel(bg)
+	cancelCtx()
+	_, err = te.m.Diff(ctx, sb.Name, DiffOptions{})
+	wantCode(t, err, CodeUnavailable)
+}
+
+func TestReviewPendingAtStopAndRemove(t *testing.T) {
+	te := newTestEnv(t)
+	sb, _, u := reviewBox(te, "proj")
+	u.file("a.txt", "hello\nworld\n")
+	u.file("new.txt", "new\n")
+
+	// A stop with a timeout of 0 lists nothing.
+	te.mustOp(te.m.Stop(bg, sb.Name, 0))
+	if lists, _ := u.counts(); lists != 0 {
+		t.Fatalf("%d lists", lists)
+	}
+	if got := te.get(sb.Name).Review; got.Pending != 0 {
+		t.Fatalf("review summary %+v", got)
+	}
+	te.mustOp(te.m.Start(bg, sb.Name))
+	te.mustOp(te.m.Stop(bg, sb.Name, time.Second))
+	if lists, _ := u.counts(); lists != 1 {
+		t.Fatalf("%d lists", lists)
+	}
+	got := te.get(sb.Name).Review
+	if got.Pending != 2 || got.CheckedAt.IsZero() {
+		t.Fatalf("review summary %+v", got)
+	}
+
+	op := te.mustOp(te.m.Remove(bg, sb.Name, false))
+	want := "At the last check, sandbox " + sb.Name + " had 2 changes in review mode that you did not apply."
+	if op.Sandbox == nil || !slices.ContainsFunc(op.Sandbox.Warnings, func(w string) bool { return strings.HasPrefix(w, want) }) {
+		t.Fatalf("remove operation %+v", op.Sandbox)
+	}
+	if _, err := os.Stat(te.paths.SandboxDataDir(sb.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the data folder stays: %v", err)
+	}
+
+	// No warning with no changes.
+	sb2, _, _ := reviewBox(te, "clean")
+	te.mustOp(te.m.Stop(bg, sb2.Name, time.Second))
+	op = te.mustOp(te.m.Remove(bg, sb2.Name, false))
+	if op.Sandbox != nil && slices.ContainsFunc(op.Sandbox.Warnings, func(w string) bool { return strings.Contains(w, "review mode") }) {
+		t.Fatalf("warnings %v", op.Sandbox.Warnings)
+	}
+	if w := reviewRemoveWarning(&Sandbox{Name: "x", Mode: ModeReview, Review: &review.State{Pending: 1}}); !strings.Contains(w, "had 1 change in") {
+		t.Errorf("warning %q", w)
+	}
+}
+
+func TestReviewStateRoundTrip(t *testing.T) {
+	te := newTestEnv(t)
+	sb, ws, u := reviewBox(te, "proj")
+	u.file("a.txt", "hello\nworld\n")
+	u.file("new.txt", "new\n")
+	if _, err := te.m.Diff(bg, sb.Name, DiffOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"a.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	before := te.get(sb.Name).Review
+	te.mustOp(te.m.Stop(bg, sb.Name, 0))
+
+	// The state file has only the summary.
+	data, err := os.ReadFile(filepath.Join(te.paths.SandboxDataDir(sb.ID), stateFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f stateFile
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatal(err)
+	}
+	if f.Sandbox.Review == nil || f.Sandbox.Review.Pending != 1 || f.Sandbox.Review.Applied != nil || bytes.Contains(data, []byte(`"applied"`)) {
+		t.Fatalf("state file review %+v", f.Sandbox.Review)
+	}
+
+	te.reopen()
+	after := te.get(sb.Name).Review
+	if after.Pending != before.Pending || !after.AppliedAt.Equal(before.AppliedAt) || !after.CheckedAt.Equal(before.CheckedAt) || after.Applied != nil {
+		t.Fatalf("summary after reopen %+v, before %+v", after, before)
+	}
+	if _, ok := te.reviewRecords(sb.ID).Applied["a.txt"]; !ok {
+		t.Fatal("the records are lost")
+	}
+	te.drv.guest(sb.ID).setForward(reviewFeatures, nil)
+	te.mustOp(te.m.Start(bg, sb.Name))
+	if prune := te.drv.spec(sb.ID).ReviewPrune; len(prune) != 1 || prune[0].Path != "a.txt" || prune[0].Type != guestproto.ReviewFile {
+		t.Fatalf("prune list %+v", prune)
+	}
+	te.mustOp(te.m.Stop(bg, sb.Name, 0))
+
+	// A review state file that is not valid: the summary of the state
+	// file stays, and the records are lost.
+	writeText(t, filepath.Join(te.paths.SandboxDataDir(sb.ID), reviewStateFile), "{bad")
+	te.reopen()
+	if got := te.get(sb.Name); got.Review == nil || got.Review.Pending != before.Pending || got.Mode != ModeReview || got.Workspace != ws {
+		t.Fatalf("sandbox after a bad review file %+v", got)
+	}
+	if st := te.reviewRecords(sb.ID); len(st.Applied) != 0 {
+		t.Fatalf("records %+v", st)
+	}
+
+	// The checks of the state file.
+	base := f
+	cases := []struct {
+		name string
+		edit func(sb *Sandbox)
+	}{
+		{"writable review mount", func(sb *Sandbox) { sb.Mounts[0].ReadOnly = false }},
+		{"writable extra mount", func(sb *Sandbox) {
+			sb.Mounts = append(sb.Mounts, backend.Mount{Source: "/tmp", Destination: "/data"})
+		}},
+		{"review mount not first", func(sb *Sandbox) {
+			sb.Mounts = append([]backend.Mount{{Source: "/tmp", Destination: "/data", ReadOnly: true}}, sb.Mounts...)
+		}},
+		{"no review mount", func(sb *Sandbox) { sb.Mounts[0].Review = false }},
+		{"review mount at another path", func(sb *Sandbox) { sb.Mounts[0].Destination = "/elsewhere" }},
+		{"negative pending", func(sb *Sandbox) { sb.Review = &review.State{Pending: -1} }},
+		{"direct mode with a review state", func(sb *Sandbox) { sb.Mode = ModeDirect; sb.Mounts[0].Review = false }},
+		{"direct mode with a review mount", func(sb *Sandbox) { sb.Mode = ModeDirect; sb.Review = nil }},
+	}
+	encode := func(edit func(*Sandbox)) []byte {
+		c := cloneSandbox(base.Sandbox)
+		if edit != nil {
+			edit(c)
+		}
+		b, err := json.Marshal(stateFile{Version: base.Version, Sandbox: c, Agent: base.Agent})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if _, _, err := parseState(encode(nil), sb.ID); err != nil {
+		t.Fatalf("the state file: %v", err)
+	}
+	for _, c := range cases {
+		if _, _, err := parseState(encode(c.edit), sb.ID); err == nil {
+			t.Errorf("%s: no error", c.name)
+		}
+	}
+}
+
+func TestReviewStateFile(t *testing.T) {
+	st := &review.State{
+		Applied:   map[string]review.Record{"a.txt": {Type: guestproto.ReviewFile, Guest: "sha256:" + strings.Repeat("a", 64)}},
+		Discarded: map[string]review.Record{"b": {Type: guestproto.ReviewWhiteout}},
+		Pending:   3,
+	}
+	data, err := json.Marshal(reviewStateData{Version: reviewStateVersion, State: st})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parseReviewState(data)
+	if err != nil || got.Pending != 3 || len(got.Applied) != 1 || len(got.Discarded) != 1 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	for _, bad := range []string{
+		`{bad`,
+		`{"version":2,"state":{}}`,
+		`{"version":1}`,
+		`{"version":1,"state":{"pending":-1}}`,
+		`{"version":1,"state":{"applied":{"../x":{"type":"file"}}}}`,
+		`{"version":1,"state":{"discarded":{"a//b":{"type":"file"}}}}`,
+	} {
+		if _, err := parseReviewState([]byte(bad)); err == nil {
+			t.Errorf("%s: no error", bad)
+		}
+	}
+	dir := t.TempDir()
+	if _, err := readReviewState(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file: %v", err)
+	}
+}
+
+func TestReviewPaths(t *testing.T) {
+	mt := backend.Mount{Source: "/real/proj", Destination: "/home/u/proj", ReadOnly: true, Review: true}
+	got, xerr := reviewPaths(mt, []string{"a.txt", "/home/u/proj/src/", "/real/proj/b", "/home/u/proj", ".", "dir/"})
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	if want := []string{"a.txt", "src", "b", ".", ".", "dir/"}; !slices.Equal(got, want) {
+		t.Fatalf("paths %q, want %q", got, want)
+	}
+	if got, xerr := reviewPaths(mt, nil); xerr != nil || got != nil {
+		t.Fatalf("no paths: %v %v", got, xerr)
+	}
+	for _, bad := range []string{"", "/home/u/projx/a", "/home/u", "../a", "a/../b", "a\x00", "/real/proj/../x"} {
+		if _, xerr := reviewPaths(mt, []string{bad}); xerr == nil || xerr.Code != CodeInvalid {
+			t.Errorf("%q: %v", bad, xerr)
+		}
+	}
+}
+
+func TestReviewMountRules(t *testing.T) {
+	if xerr := checkReviewMounts([]backend.Mount{{Source: "/a", Destination: "/a", ReadOnly: true}}); xerr != nil {
+		t.Fatal(xerr)
+	}
+	if xerr := checkReviewMounts([]backend.Mount{{Source: "/a", Destination: "/a", ReadOnly: true}, {Source: "/b", Destination: "/b"}}); xerr == nil || !strings.HasPrefix(xerr.Message, "mount 2:") {
+		t.Fatalf("error %v", xerr)
+	}
+	sb := &Sandbox{Mode: ModeReview, Backend: "libkrun", Mounts: []backend.Mount{{Source: "/r", Destination: "/w", ReadOnly: true, Review: true}}}
+	if c := reviewConfig(sb); c == nil || c.UserXattr || c.Path != "/w" {
+		t.Fatalf("config %+v", c)
+	}
+	sb.Shadows = []string{"/w/node_modules", "/other"}
+	sb.Mounts = append(sb.Mounts, backend.Mount{Source: "/d", Destination: "/w/data", ReadOnly: true}, backend.Mount{Source: "/e", Destination: "/e", ReadOnly: true})
+	if got := reviewSkip(sb, sb.Mounts[0]); !slices.Equal(got, []string{"node_modules", "data"}) {
+		t.Fatalf("skip %v", got)
+	}
+}
+
+func TestReviewSplitGet(t *testing.T) {
+	long := strings.Repeat(strings.Repeat("d", 200)+"/", 18)
+	var paths []string
+	for i := range 400 {
+		paths = append(paths, fmt.Sprintf("%sf%03d", long, i))
+	}
+	groups := splitReviewGet(paths)
+	if len(groups) < 2 {
+		t.Fatalf("%d groups", len(groups))
+	}
+	if joined := slices.Concat(groups...); !slices.Equal(joined, paths) {
+		t.Fatal("the groups do not keep the paths")
+	}
+	for i, g := range groups {
+		b, _ := json.Marshal(guestproto.Request{Op: guestproto.OpReviewGet, Paths: g})
+		if len(b) > guestproto.MaxFrame {
+			t.Fatalf("group %d: a request of %d bytes", i, len(b))
+		}
+	}
+	if g := splitReviewGet([]string{"a"}); len(g) != 1 || !slices.Equal(g[0], []string{"a"}) {
+		t.Fatalf("groups %v", g)
+	}
+
+	// A fetch of a running sandbox sends one request for each group, and
+	// gives one tar stream.
+	te := newTestEnv(t)
+	sb, _, u := reviewBox(te, "proj")
+	for _, p := range paths {
+		u.file(p, "body of "+p[len(p)-4:])
+	}
+	te.mi.mu.Lock()
+	rt := te.mi.byID[sb.ID].rt
+	te.mi.mu.Unlock()
+	g := &guestReview{rt: rt, name: sb.Name}
+	rc, err := g.Fetch(bg, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := tar.NewReader(rc)
+	for i := 0; ; i++ {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			if i != len(paths) {
+				t.Fatalf("%d entries", i)
+			}
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(tr)
+		if h.Name != paths[i] || string(body) != "body of "+paths[i][len(paths[i])-4:] {
+			t.Fatalf("entry %d: %q %q", i, h.Name, body)
+		}
+	}
+	rc.Close()
+	if n := len(te.drv.guest(sb.ID).ops(guestproto.OpReviewGet)); n != len(groups) {
+		t.Fatalf("%d get requests, want %d", n, len(groups))
+	}
+}
+
+func TestReviewJoinTars(t *testing.T) {
+	u := newFakeUpper()
+	u.file("a", "aa")
+	u.file("b", "bb")
+	u.put(guestproto.ReviewEntry{Path: "d", Type: guestproto.ReviewDirectory, Mode: 0o755}, nil)
+	u.put(guestproto.ReviewEntry{Path: "l", Type: guestproto.ReviewSymlink, Link: "a"}, nil)
+	get := func(_ context.Context, paths []string) (io.ReadCloser, error) {
+		var b bytes.Buffer
+		if err := u.writeTar(&b, paths); err != nil {
+			return nil, err
+		}
+		return io.NopCloser(&b), nil
+	}
+	rc := joinTars(bg, [][]string{{"a", "d"}, {"l", "b"}}, get)
+	var names []string
+	tr := tar.NewReader(rc)
+	for {
+		h, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, h.Name)
+		if h.Name == "l" && (h.Typeflag != tar.TypeSymlink || h.Linkname != "a") {
+			t.Fatalf("link %+v", h)
+		}
+	}
+	rc.Close()
+	if !slices.Equal(names, []string{"a", "d/", "l", "b"}) {
+		t.Fatalf("names %v", names)
+	}
+
+	// An error of a get, and a stream with more entries than paths.
+	failing := func(ctx context.Context, paths []string) (io.ReadCloser, error) {
+		if paths[0] == "b" {
+			return nil, errors.New("the get failed")
+		}
+		return get(ctx, paths)
+	}
+	rc = joinTars(bg, [][]string{{"a"}, {"b"}}, failing)
+	if _, err := io.ReadAll(rc); err == nil || !strings.Contains(err.Error(), "the get failed") {
+		t.Fatalf("error %v", err)
+	}
+	rc.Close()
+	extra := func(ctx context.Context, _ []string) (io.ReadCloser, error) { return get(ctx, []string{"a", "b"}) }
+	rc = joinTars(bg, [][]string{{"a"}}, extra)
+	if _, err := io.ReadAll(rc); err == nil || !strings.Contains(err.Error(), "more than 1 entries") {
+		t.Fatalf("error %v", err)
+	}
+	rc.Close()
+
+	// A close before the end stops the work.
+	block := make(chan struct{})
+	slow := func(ctx context.Context, _ []string) (io.ReadCloser, error) {
+		<-ctx.Done()
+		close(block)
+		return nil, ctx.Err()
+	}
+	rc = joinTars(bg, [][]string{{"a"}}, slow)
+	rc.Close()
+	select {
+	case <-block:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the close did not stop the get")
+	}
+}
+
+func TestReviewReadList(t *testing.T) {
+	var b bytes.Buffer
+	e := guestproto.ReviewEntry{Path: "a", Type: guestproto.ReviewFile, Mode: 0o644}
+	guestproto.WriteReviewBatch(&b, []guestproto.ReviewEntry{e}, false, false)
+	e.Path = "b"
+	guestproto.WriteReviewBatch(&b, []guestproto.ReviewEntry{e}, true, true)
+	got, truncated, err := readReviewList(&b)
+	if err != nil || !truncated || len(got) != 2 {
+		t.Fatalf("%v %v %+v", err, truncated, got)
+	}
+	if _, _, err := readReviewList(bytes.NewReader(nil)); err == nil {
+		t.Fatal("an empty stream")
+	}
+	if _, _, err := readReviewList(strings.NewReader("\x00\x00\x00\x02{]")); err == nil {
+		t.Fatal("a bad frame")
+	}
+
+	// The driver list refuses data after the last batch.
+	r := &readerReview{r: trailingReader{}, id: "x"}
+	if _, _, err := r.list(bg); err == nil || !strings.Contains(err.Error(), "after its last batch") {
+		t.Fatalf("error %v", err)
+	}
+	// The error of the driver tells why the list ended.
+	r = &readerReview{r: failingReader{}, id: "x"}
+	if _, _, err := r.list(bg); err == nil || !strings.Contains(err.Error(), "the driver failed") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+// trailingReader writes a list with a batch after its last batch.
+type trailingReader struct{}
+
+func (trailingReader) ReviewList(_ context.Context, _ string, w io.Writer) error {
+	for range 2 {
+		if _, err := guestproto.WriteReviewBatch(w, nil, true, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (trailingReader) ReviewGet(context.Context, string, []string, io.Writer) error {
+	return errors.New("no get")
+}
+
+// failingReader fails before the last batch.
+type failingReader struct{}
+
+func (failingReader) ReviewList(_ context.Context, _ string, w io.Writer) error {
+	if _, err := guestproto.WriteReviewBatch(w, nil, false, false); err != nil {
+		return err
+	}
+	return errors.New("the driver failed")
+}
+
+func (failingReader) ReviewGet(context.Context, string, []string, io.Writer) error {
+	return errors.New("no get")
+}
+
+// A large patch streams after its first part.
+func TestReviewLargePatch(t *testing.T) {
+	te := newTestEnv(t)
+	sb, _, u := reviewBox(te, "proj")
+	line := strings.Repeat("x", 99) + "\n"
+	for i := range 6 {
+		u.file(fmt.Sprintf("big%d.txt", i), strings.Repeat(line, 9000))
+	}
+	rc, err := te.m.Patch(bg, sb.Name, PatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rc.(*patchStream); !ok {
+		t.Fatalf("a patch of 5 MiB is a %T", rc)
+	}
+	n, err := io.Copy(io.Discard, rc)
+	rc.Close()
+	if err != nil || n < patchBuffer {
+		t.Fatalf("%d bytes: %v", n, err)
+	}
+	// A close before the end stops the patch.
+	rc, err = te.m.Patch(bg, sb.Name, PatchOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc.Close()
+}
+
+// The review lock: a remove waits for a change of the review state.
+func TestReviewRemoveWaitsForStateWrite(t *testing.T) {
+	te := newTestEnv(t)
+	sb, _, _ := reviewBox(te, "proj")
+	te.mustOp(te.m.Stop(bg, sb.Name, 0))
+	te.mi.mu.Lock()
+	e := te.mi.byID[sb.ID]
+	te.mi.mu.Unlock()
+	if err := lockReview(bg, e); err != nil {
+		t.Fatal(err)
+	}
+	op, err := te.m.Remove(bg, sb.Name, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if o, _ := te.m.Operation(op.ID); o.State == OpSucceeded {
+		t.Fatal("the remove did not wait for the review lock")
+	}
+	unlockReview(e)
+	if o := te.wait(op); o.State != OpSucceeded {
+		t.Fatalf("remove %+v", o.Err)
+	}
+	// A change of the review state after the remove writes no file.
+	te.mi.updateReview(e, nil, &review.State{Pending: 1})
+	if _, err := os.Stat(te.paths.SandboxDataDir(sb.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("data folder: %v", err)
+	}
+}
+
+// A diff does not wait for the review lock that an apply holds, and an old
+// diff does not change the state after an apply.
+func TestReviewObserveSkips(t *testing.T) {
+	te := newTestEnv(t)
+	sb, _, u := reviewBox(te, "proj")
+	u.file("new.txt", "new\n")
+	te.mi.mu.Lock()
+	e := te.mi.byID[sb.ID]
+	te.mi.mu.Unlock()
+	if err := lockReview(bg, e); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := te.m.Diff(bg, sb.Name, DiffOptions{})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the diff waits for the review lock")
+	}
+	unlockReview(e)
+	if got := te.get(sb.Name).Review; !got.CheckedAt.IsZero() || got.Pending != 0 {
+		t.Fatalf("a diff changed the state while the lock was held: %+v", got)
+	}
+
+	base := te.reviewRecords(sb.ID)
+	if _, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"new.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	after := te.reviewRecords(sb.ID)
+	if _, ok := after.Applied["new.txt"]; !ok {
+		t.Fatalf("records %+v", after)
+	}
+	// The diff of an empty list would drop the record.
+	te.mi.observeReview(e, &review.Diff{}, base)
+	if te.reviewRecords(sb.ID) != after {
+		t.Fatal("an old diff changed the state after an apply")
+	}
+	te.mi.observeReview(e, &review.Diff{}, after)
+	if st := te.reviewRecords(sb.ID); len(st.Applied) != 0 {
+		t.Fatalf("records %+v", st)
+	}
+}
+
+func FuzzReviewState(f *testing.F) {
+	f.Add([]byte(`{"version":1,"state":{"applied":{"a.txt":{"type":"file","guest":"sha256:` + strings.Repeat("a", 64) + `"}},"pending":2}}`))
+	f.Add([]byte(`{"version":1,"state":{"discarded":{"d/e":{"type":"symlink","link":"../x"}}}}`))
+	f.Add([]byte(`{"version":1,"state":{}}`))
+	f.Add([]byte(`{}`))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		st, err := parseReviewState(data)
+		if err != nil {
+			return
+		}
+		if st == nil || st.Pending < 0 {
+			t.Fatalf("state %+v", st)
+		}
+		for _, it := range st.PruneList() {
+			if err := guestproto.CheckReviewPrune(it); err != nil {
+				t.Fatalf("prune item %+v: %v", it, err)
+			}
+		}
+		b, err := json.Marshal(reviewStateData{Version: reviewStateVersion, State: st})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := parseReviewState(b); err != nil {
+			t.Fatalf("round trip: %v", err)
+		}
+	})
+}
