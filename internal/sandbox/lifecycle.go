@@ -732,12 +732,15 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		}
 		_ = m.setTemplateRules(sb.Name, nil)
 	}
+	// The OAuth placeholders go with the secrets, so that a new sandbox
+	// with the same name never gets them. They go before the secrets:
+	// Forget cancels the host logins of the scope and waits for a login
+	// that is saving its record, so that removeSecrets deletes that
+	// record too.
+	m.forgetOAuth(sb.Name)
 	if err := m.removeSecrets(sb.Name); err != nil {
 		return nil, fail("cannot remove the secrets of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
-	// The OAuth placeholders go with the secrets, so that a new sandbox
-	// with the same name never gets them.
-	m.forgetOAuth(sb.Name)
 	// The remote of the host repository stays when its URL changed, with
 	// a warning.
 	warnings := m.removeRemoteWarnings(sb)
