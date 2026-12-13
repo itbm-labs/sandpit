@@ -39,6 +39,19 @@
 //     network policy of the sandbox as for an HTTP GET request, and the
 //     earlier answers of browser approvals (BrowserGrants). It opens
 //     nothing and asks nothing: the caller does that.
+//   - Proxy: the OAuth endpoints of the providers in the gateway (see
+//     proxy.go). A code exchange of the agent client goes to the
+//     provider. The proxy keeps the real tokens in the secret scope of the
+//     sandbox, and gives the guest new placeholders. The host answers a
+//     refresh that has a refresh placeholder: the proxy refreshes the
+//     record with the Refresher when it expires within
+//     GuestRefreshMargin. A guest refresh token never goes to the
+//     provider. A token exchange and a blocked endpoint get a
+//     *BlockedError, which the gateway sends to the guest with the rule ID
+//     policy.RuleOAuthBlocked. A revoke gets a local answer, and the proxy
+//     forgets the placeholders of the service in the sandbox. The proxy
+//     reads at most MaxTokenRequest bytes of a request and
+//     MaxTokenResponse bytes of an answer.
 //   - GuestTokens, BrowserRequest, BrowserResult, Redirector, LoginMethod,
 //     HostLogin and LoginResult: the types that the sandbox manager, the
 //     gateway and the API server share with this package.

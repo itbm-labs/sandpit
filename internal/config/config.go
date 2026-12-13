@@ -218,8 +218,9 @@ type MicroVM struct {
 	// LibkrunPath is the libkrun library. It is for development builds
 	// only.
 	LibkrunPath string `yaml:"libkrun_path,omitempty" json:"libkrun_path,omitempty"`
-	// KernelPath is the guest kernel: libkrunfw.so.5 on Linux, or an
-	// uncompressed kernel Image on macOS.
+	// KernelPath is the guest kernel: libkrunfw.so.5 on Linux, an
+	// uncompressed kernel Image on macOS, or on Windows an uncompressed
+	// vmlinux (x64) or Image (Arm64).
 	KernelPath string `yaml:"kernel_path,omitempty" json:"kernel_path,omitempty"`
 	// OpenVMMPath is the openvmm.exe program of the OpenVMM backend on
 	// Windows.

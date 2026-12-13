@@ -83,7 +83,9 @@ https://www.kernel.org/
 
 The Linux packages and tarballs contain libkrunfw.so.5 in /usr/lib/sandpit.
 This library holds the guest kernel of the microVM backends. A macOS
-tarball contains the same kernel as the file Image.
+tarball and Sandpit.app contain the same kernel as the file Image. The
+Windows installers contain the same kernel in lib\guest\<arch>: the file
+vmlinux on x64 and the file Image on Arm64.
 
   - The Linux kernel: GNU General Public License version 2 only, with the
     Linux syscall note (GPL-2.0-only WITH Linux-syscall-note). Copyright
@@ -106,7 +108,8 @@ https://e2fsprogs.sourceforge.net/
 Copyright Theodore Ts'o and others
 
 The Linux packages and tarballs contain a static mke2fs program in
-/usr/lib/sandpit/guest/<arch>/mke2fs. It runs in the guest of a microVM and
+/usr/lib/sandpit/guest/<arch>/mke2fs. The macOS files and the Windows
+installers contain the same program. It runs in the guest of a microVM and
 makes the file system of the sandbox disk. It contains these parts of
 e2fsprogs:
 
@@ -184,6 +187,23 @@ COPYRIGHT file of musl tells.
   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 -------------------------------------------------------------------------------
+OpenVMM
+https://github.com/microsoft/openvmm
+Copyright (c) Microsoft Corporation
+Licensed under the MIT licence (the text is in the "Go modules" part below).
+
+The Windows installers contain openvmm.exe, the virtual machine monitor of
+the openvmm backend, in the bin folder. Sandpit builds it from the pinned
+source of packaging/guest/VERSIONS (OpenVMM 0.5.0), with no changes. The
+installers also contain these files in the licenses folder:
+
+  - openvmm-LICENSE.txt: the MIT licence of OpenVMM.
+  - openvmm-third-party.txt: the licence files of the Rust crates that
+    openvmm.exe contains.
+  - guest-source.txt: where to get the source code of the GPL parts of the
+    guest (the Linux kernel and mke2fs).
+
+-------------------------------------------------------------------------------
 Go modules
 
 The Sandpit binaries are Go programs. They contain the Go standard library
@@ -204,7 +224,74 @@ these modules, which use the MIT licence:
 - github.com/Code-Hex/vz/v3, Copyright (c) 2025 codehex
 - github.com/Code-Hex/go-infinity-channel, Copyright (c) 2023 codehex
 
-The MIT licence of these modules:
+On Windows, sandpit, sandpitd and sandpit-vmm contain the Go module
+github.com/Microsoft/go-winio (MIT, Copyright (c) 2015 Microsoft). It
+gives the named pipe of the daemon API.
+
+internal/review/udiff.go is a changed copy of src/internal/diff/diff.go of
+the Go project (BSD-3-Clause, Copyright 2022 The Go Authors). The file
+keeps the full licence text of the original file.
+
+The desktop app (sandpit-desktop) is a Go program of the module in the
+desktop folder. It contains the Go modules that desktop/go.mod lists. These
+modules are not in the main module:
+
+  - github.com/wailsapp/wails/v3 (Wails), MIT, Copyright (c) 2018-Present
+    Lea Anthony
+  - github.com/ebitengine/purego, Apache License 2.0, Copyright 2022 The
+    Ebitengine Authors. Parts of it come from Go (BSD-3-Clause, Copyright
+    The Go Authors).
+  - github.com/go-ole/go-ole (Windows), MIT, Copyright (c) 2013-2017
+    Yasuhiro Matsumoto
+  - git.sr.ht/~jackmordaunt/go-toast/v2 (Windows), Unlicense or MIT, at
+    your choice, Copyright (c) 2023 Jack Mordaunt
+
+The desktop app also contains its web front end. The front end contains
+these npm packages, all under the MIT licence:
+
+  - @wailsio/runtime 3.1.0 (part of Wails), Copyright (c) 2018-Present
+    Lea Anthony. It contains code of nanoid (MIT, Copyright 2017 Andrey
+    Sitnik), of is-callable (MIT, Copyright (c) 2015 Jordan Harband) and
+    of htmx (BSD-2-Clause, Copyright (c) 2020 Big Sky Software).
+  - @xterm/xterm 6.0.0 (xterm.js), Copyright (c) 2017-2019 The xterm.js
+    authors, Copyright (c) 2014-2016 SourceLair Private Company, Copyright
+    (c) 2012-2013 Christopher Jeffrey
+  - @xterm/addon-fit 0.11.0, Copyright (c) 2019 The xterm.js authors
+  - react 19.3.1, react-dom 19.3.1 and scheduler 0.28.0 (React), Copyright
+    (c) Meta Platforms, Inc. and affiliates
+
+The build tool of the front end (Vite, MIT) can add small helper code to
+the front end. desktop/frontend/package-lock.json lists the versions of
+all npm packages.
+
+The BSD-2-Clause licence of the htmx code:
+
+  Redistribution and use in source and binary forms, with or without
+  modification, are permitted provided that the following conditions are
+  met:
+
+  1. Redistributions of source code must retain the above copyright
+     notice, this list of conditions and the following disclaimer.
+
+  2. Redistributions in binary form must reproduce the above copyright
+     notice, this list of conditions and the following disclaimer in the
+     documentation and/or other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+  "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+  LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A
+  PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+  HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+  SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED
+  TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+  PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+  LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+  NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+The MIT licence of the modules, packages and programs above that use it
+(OpenVMM, vz, go-infinity-channel, go-winio, Wails, go-ole, go-toast, the
+npm packages):
 
   Permission is hereby granted, free of charge, to any person obtaining a
   copy of this software and associated documentation files (the

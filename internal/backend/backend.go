@@ -17,9 +17,11 @@
 //   - ReviewReader: the driver reads the upper layer of the review
 //     overlay of a stopped sandbox.
 //
-// The microVM driver (package backend/microvm, the backends libkrun and vz)
-// implements DiskImager and DeviceDiskLimit. It also implements
-// templates.DiskBuilder: it makes the base disks of the templates.
+// The microVM driver (package backend/microvm, the backends libkrun, vz
+// and openvmm) implements DiskImager, DeviceDiskLimit and ChangeExporter
+// (with an export VM). It also implements templates.DiskBuilder: it makes
+// the base disks of the templates. The gVisor driver implements
+// ChangeExporter and ReviewReader.
 package backend
 
 import (

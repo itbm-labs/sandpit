@@ -5,10 +5,12 @@ import "encoding/json"
 // The BROWSER shim and the agent files.
 //
 // When Config.Browser is set, the guest agent listens on BrowserSocket and
-// makes the shim BrowserShim, a symbolic link to sandpit-init. The guest
-// gets BROWSER=BrowserShim. When a guest program opens a URL, the shim
-// sends the URL to the guest agent, and the guest agent gives it to the
-// daemon on an OpBrowserAccept stream:
+// makes the shim BrowserShim: a symbolic link to sandpit-init in the gVisor
+// backend, and a copy of sandpit-init (mode 0755) in a microVM, where the
+// boot share is gone after stage 0. The guest gets BROWSER=BrowserShim.
+// When a guest program opens a URL, the shim sends the URL to the guest
+// agent, and the guest agent gives it to the daemon on an OpBrowserAccept
+// stream:
 //
 //   - OpBrowserAccept: the guest answers at once. When the shim connects,
 //     the guest writes one BrowserOpen frame. The daemon checks the URL
@@ -44,8 +46,9 @@ const (
 const (
 	BrowserSocketDir = "/run/sandpit-browser"
 	BrowserSocket    = BrowserSocketDir + "/browser.sock"
-	// BrowserShim is a symbolic link to sandpit-init. sandpit-init runs as
-	// the shim when its program name is the base name of BrowserShim.
+	// BrowserShim is a symbolic link to sandpit-init, or a copy of it in a
+	// microVM. sandpit-init runs as the shim when its program name is the
+	// base name of BrowserShim.
 	BrowserShim = BrowserSocketDir + "/sandpit-browser"
 )
 

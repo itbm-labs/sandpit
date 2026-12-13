@@ -16,9 +16,10 @@
 // # Backends
 //
 // A create uses the backend of the request, else the backend setting. The
-// value auto selects the first backend of libkrun, vz and gvisor that the
-// daemon has and whose cached check passes. The value microvm is libkrun
-// on Linux and vz on macOS. The sandbox keeps its backend.
+// value auto selects the first backend of libkrun, vz, openvmm and gvisor
+// that the daemon has and whose cached check passes. The value microvm is
+// libkrun on Linux, vz on macOS and openvmm on Windows. The sandbox keeps
+// its backend.
 //
 // A driver that implements backend.DiskImager starts a sandbox from the
 // base disk of the template: a pull for it makes only the base disk
