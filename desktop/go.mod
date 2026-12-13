@@ -4,6 +4,10 @@ go 1.27.3
 
 toolchain go1.27.4
 
+// The npm packages of the front end can hold Go files. They are not part
+// of this module.
+ignore ./frontend/node_modules
+
 require (
 	github.com/itbm/sandpit v0.0.0-00010101000000-000000000000
 	github.com/wailsapp/wails/v3 v3.1.0

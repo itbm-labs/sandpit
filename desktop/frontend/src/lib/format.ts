@@ -1,0 +1,79 @@
+// Formats of numbers and times for the screens.
+
+const units = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
+
+/** formatBytes formats a size in bytes with binary units, for example 1.5 GiB. */
+export function formatBytes(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n) || n < 0) {
+    return "";
+  }
+  let v = n;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  if (i === 0) {
+    return `${Math.round(v)} B`;
+  }
+  return `${v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toFixed(2)} ${units[i]}`;
+}
+
+/** formatPercent formats a percentage, for example 12.5 %. */
+export function formatPercent(p: number | null | undefined): string {
+  if (p === null || p === undefined || !Number.isFinite(p)) {
+    return "";
+  }
+  const v = Math.min(Math.max(p, 0), 100000);
+  return `${v >= 10 ? v.toFixed(0) : v.toFixed(1)} %`;
+}
+
+/**
+ * formatAge formats the time from an RFC 3339 time to now, for example
+ * "5 min". It returns "" for a time that is not valid.
+ */
+export function formatAge(iso: string | null | undefined, now: number = Date.now()): string {
+  if (!iso) {
+    return "";
+  }
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) {
+    return "";
+  }
+  const s = Math.max(0, Math.floor((now - t) / 1000));
+  if (s < 60) {
+    return `${s} s`;
+  }
+  const m = Math.floor(s / 60);
+  if (m < 60) {
+    return `${m} min`;
+  }
+  const h = Math.floor(m / 60);
+  if (h < 48) {
+    return `${h} h`;
+  }
+  return `${Math.floor(h / 24)} d`;
+}
+
+/** formatTime formats an RFC 3339 time in the local time zone. */
+export function formatTime(iso: string | null | undefined): string {
+  if (!iso) {
+    return "";
+  }
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) {
+    return "";
+  }
+  return new Date(t).toLocaleString("en-GB", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+/** plural returns "1 sandbox" or "2 sandboxes". */
+export function plural(n: number, one: string, many: string): string {
+  return `${n} ${n === 1 ? one : many}`;
+}

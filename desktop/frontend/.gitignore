@@ -1,0 +1,5 @@
+# Output of the mock build, Vitest and Playwright. The root .gitignore
+# already ignores node_modules/ and dist/.
+/dist-mock/
+/test-results/
+/playwright-report/
