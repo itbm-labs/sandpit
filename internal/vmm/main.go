@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/itbm/sandpit/internal/vmm/openvmm"
 	"github.com/itbm/sandpit/internal/vmm/vz"
 )
 
@@ -17,6 +18,8 @@ Commands:
   vz --config <vmm.json>              run the helper of one
                                       Virtualization.framework microVM
                                       (macOS)
+  openvmm --config <vmm.json>         run the helper of one OpenVMM microVM
+                                      (Windows)
   unpack --dst <dir> --plan <json> -- <layer>...
                                       unpack image layers with guest owners
   rm -- <dir>...                      remove sandbox folders
@@ -35,6 +38,10 @@ Commands:
                                       check Virtualization.framework, the
                                       entitlement, a test VM and the
                                       Seatbelt profile (macOS)
+  openvmm --probe --dir <dir> --kernel <file> --openvmm <file>
+                                      check the Windows Hypervisor Platform,
+                                      openvmm.exe, a test boot and the jail
+                                      of the probe (Windows)
   connect --path <socket>             connect to a Unix socket and send the
                                       connection on file descriptor 4
 `
@@ -51,6 +58,8 @@ func main(args []string) int {
 		return runKrun(args[1:])
 	case "vz":
 		return vz.Main(args[1:])
+	case "openvmm":
+		return openvmm.Main(args[1:])
 	case "unpack":
 		return runUnpack(args[1:])
 	case "rm":

@@ -8,6 +8,9 @@
 //     on Linux. The file has a VM section (see VM).
 //   - KindVZ: "sandpit-vmm vz", the helper of one Virtualization.framework
 //     microVM on macOS. The file has a VM section with the guest kernel.
+//   - KindOpenVMM: "sandpit-vmm openvmm", the helper of one OpenVMM microVM
+//     on Windows. The file has a VM section with the guest kernel and the
+//     path of openvmm.exe.
 //
 // The file names in the runtime folder of a sandbox are also here, so that
 // the driver and the helper use the same names.
@@ -57,6 +60,14 @@ const (
 	RunscDir    = "runsc"
 	BundleDir   = "bundle"
 	RootfsDir   = "rootfs"
+)
+
+// Names in GuestDir of an OpenVMM microVM. openvmm.exe listens on them:
+// ConsoleSocket is the guest console (--virtio-console listen=), and
+// VsockSocket is the hybrid vsock socket (--virtio-vsock-path).
+const (
+	ConsoleSocket = "console.sock"
+	VsockSocket   = "vsock.sock"
 )
 
 // Names in the data folder of a sandbox (<data>/sandboxes/<id>).
@@ -146,11 +157,12 @@ type Config struct {
 	AgentGID int `json:"agent_gid"`
 	// MTU is the MTU of the guest link. 0 means netconf.MTU.
 	MTU int `json:"mtu,omitempty"`
-	// Kind is the kind of helper: KindGVisor, KindLibkrun or KindVZ.
-	// Empty means KindGVisor, so that a vmm.json of phase 1 stays valid.
+	// Kind is the kind of helper: KindGVisor, KindLibkrun, KindVZ or
+	// KindOpenVMM. Empty means KindGVisor, so that a vmm.json of phase 1
+	// stays valid.
 	Kind string `json:"kind,omitempty"`
-	// VM is the microVM of a KindLibkrun or KindVZ helper. A gVisor
-	// helper has no VM section.
+	// VM is the microVM of a KindLibkrun, KindVZ or KindOpenVMM helper. A
+	// gVisor helper has no VM section.
 	VM *VM `json:"vm,omitempty"`
 }
 
@@ -198,8 +210,10 @@ func (c *Config) Validate() error {
 		return c.validateLibkrun()
 	case KindVZ:
 		return c.validateVZ()
+	case KindOpenVMM:
+		return c.validateOpenVMM()
 	default:
-		return fmt.Errorf("unknown helper kind %q; use %q, %q or %q", c.Kind, KindGVisor, KindLibkrun, KindVZ)
+		return fmt.Errorf("unknown helper kind %q; use %q, %q, %q or %q", c.Kind, KindGVisor, KindLibkrun, KindVZ, KindOpenVMM)
 	}
 }
 

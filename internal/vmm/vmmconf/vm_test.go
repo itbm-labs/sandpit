@@ -288,3 +288,145 @@ func TestVZProbeResultOK(t *testing.T) {
 		}
 	}
 }
+
+// shortRoot returns a short absolute folder for configurations that the
+// test only validates: Validate does not open files, and a temporary
+// folder on Windows is too long for the socket paths of an openvmm
+// helper.
+func shortRoot() string {
+	return filepath.VolumeName(os.TempDir()) + string(filepath.Separator) + "sp"
+}
+
+// sampleOpenVMM returns the configuration of an openvmm helper. All paths
+// are in dir, so that they are absolute on each system.
+func sampleOpenVMM(dir string) *Config {
+	c := sampleKrun(dir)
+	c.Kind = KindOpenVMM
+	c.InitPath = filepath.Join(dir, "lib", "sandpit-init")
+	c.VM.Libkrun, c.VM.Libkrunfw = "", ""
+	c.VM.Kernel = filepath.Join(dir, "lib", "guest", "vmlinux")
+	c.VM.OpenVMM = filepath.Join(dir, "lib", "openvmm.exe")
+	c.VM.Shares = []vmspec.Share{{Tag: "m0", Path: filepath.Join(dir, "src", "app")}}
+	return c
+}
+
+func TestOpenVMMRoundTrip(t *testing.T) {
+	c := sampleOpenVMM(shortRoot())
+	p := filepath.Join(t.TempDir(), ConfigFile)
+	if err := c.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil || !strings.Contains(string(data), `"openvmm": `) || !strings.Contains(string(data), `"kind": "openvmm"`) {
+		t.Errorf("vmm.json %s %v", data, err)
+	}
+	got, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, c) {
+		t.Fatalf("round trip:\n got %+v\nwant %+v", got.VM, c.VM)
+	}
+	// The network card is a vsock stream: no descriptor, even when the
+	// caller gives one.
+	vm, err := got.VMSpec(7, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vm.Kernel != c.VM.Kernel || vm.Libkrun != "" || vm.InitPath != c.InitPath || vm.Net == nil ||
+		!vm.Net.Stream || vm.Net.FD != 0 || vm.Net.Path != "" || vm.Net.MAC != c.VM.MAC ||
+		vm.Agent.Port != guestproto.VsockPort || vm.Agent.Socket != c.AgentSocketPath() {
+		t.Errorf("vm %+v net %+v", vm, vm.Net)
+	}
+	// A builder VM has no network card.
+	c.VM.MAC = ""
+	if vm, err := c.VMSpec(0, 0); err != nil || vm.Net != nil {
+		t.Errorf("builder VM: %+v %v", vm, err)
+	}
+}
+
+func TestValidateOpenVMM(t *testing.T) {
+	dir := shortRoot()
+	tests := []struct {
+		name   string
+		change func(*Config)
+		want   string
+	}{
+		{"no vm", func(c *Config) { c.VM = nil }, "openvmm helper needs a vm section"},
+		{"no kernel", func(c *Config) { c.VM.Kernel = "" }, "vm.kernel"},
+		{"relative kernel", func(c *Config) { c.VM.Kernel = "vmlinux" }, "vm.kernel"},
+		{"no openvmm", func(c *Config) { c.VM.OpenVMM = "" }, "vm.openvmm"},
+		{"relative openvmm", func(c *Config) { c.VM.OpenVMM = "openvmm.exe" }, "vm.openvmm"},
+		{"libkrun", func(c *Config) { c.VM.Libkrun = c.InitPath }, "libkrun helper"},
+		{"libkrunfw", func(c *Config) { c.VM.Libkrunfw = c.InitPath }, "libkrun helper"},
+		{"seccomp log", func(c *Config) { c.VM.SeccompLog = true }, "seccomp"},
+		{"runsc", func(c *Config) { c.Runsc.Platform = "systrap" }, "gVisor helper"},
+		{"lower dir", func(c *Config) { c.LowerDir = c.DataDir }, "gVisor helper"},
+		{"mounts", func(c *Config) { c.Mounts = sample(dir).Mounts }, "vm.shares"},
+		{"small mtu", func(c *Config) { c.MTU = 500 }, "MTU"},
+		{"large mtu", func(c *Config) { c.MTU = 9000 }, "MTU"},
+		{"long host name", func(c *Config) { c.Hostname = strings.Repeat("a", 64) }, "host name"},
+		{"no init", func(c *Config) { c.InitPath = "" }, "init_path"},
+		{"agent", func(c *Config) { c.AgentGID = -1 }, "agent"},
+		{"cpus", func(c *Config) { c.VM.CPUs = 0 }, "CPUs"},
+		{"share comma", func(c *Config) { c.VM.Shares[0].Path = filepath.Join(dir, "a,b") }, "comma"},
+		{"disk comma", func(c *Config) { c.VM.Disks[0].Path = filepath.Join(dir, "a,b.img") }, "comma"},
+		{"disk semicolon", func(c *Config) { c.VM.Disks[1].Path = filepath.Join(dir, "a;direct") }, "semicolon"},
+		{"boot comma", func(c *Config) { c.VM.BootDir = filepath.Join(dir, "guest,files") }, "comma"},
+		{"runtime comma", func(c *Config) { c.RuntimeDir = filepath.Join(dir, "r,un") }, "comma"},
+		{"runtime equals sign", func(c *Config) { c.RuntimeDir = filepath.Join(dir, "r=un") }, "equals sign"},
+		{"long socket", func(c *Config) {
+			c.RuntimeDir = filepath.Join(dir, strings.Repeat("r", OpenVMMMaxSocketPath-len(dir)-len("/guest/vsock.sock")))
+		}, "too long for a Unix socket on Windows"},
+		{"bad MAC", func(c *Config) { c.VM.MAC = "5A:94:EF:E4:0C:DE" }, "MAC"},
+	}
+	for _, tt := range tests {
+		c := sampleOpenVMM(dir)
+		tt.change(c)
+		err := c.Validate()
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+	good := []func(*Config){
+		func(*Config) {},
+		// A builder VM has no host name, no network card and one disk.
+		func(c *Config) { c.Hostname, c.VM.MAC, c.VM.Shares, c.VM.Disks = "", "", nil, c.VM.Disks[1:] },
+		func(c *Config) { c.MTU = 1500 },
+		func(c *Config) { c.MTU = 576 },
+		// The kernel and openvmm.exe are separate arguments, so a comma
+		// in their paths is not a problem.
+		func(c *Config) { c.VM.Kernel = filepath.Join(dir, "a,b", "vmlinux") },
+	}
+	for i, change := range good {
+		c := sampleOpenVMM(dir)
+		change(c)
+		if err := c.Validate(); err != nil {
+			t.Errorf("good config %d: %v", i, err)
+		}
+	}
+	// The other kinds refuse vm.openvmm. The paths of the samples are
+	// absolute on each system, so that only vm.openvmm is wrong.
+	krun, vz := sampleKrun(dir), sampleVZ(dir)
+	krun.VM.Libkrun, krun.VM.Libkrunfw = filepath.Join(dir, "libkrun.so.1"), filepath.Join(dir, "libkrunfw.so.5")
+	vz.VM.Kernel = filepath.Join(dir, "Image")
+	for _, c := range []*Config{krun, vz} {
+		c.InitPath = filepath.Join(dir, "sandpit-init")
+		c.VM.Shares[0].Path = filepath.Join(dir, "app")
+		c.VM.OpenVMM = filepath.Join(dir, "openvmm.exe")
+		if err := c.Validate(); err == nil || !strings.Contains(err.Error(), "vm.openvmm") {
+			t.Errorf("%s with vm.openvmm: %v", c.Kind, err)
+		}
+	}
+}
+
+func TestOpenVMMProbeResultOK(t *testing.T) {
+	if !(OpenVMMProbeResult{Version: "openvmm 0.5.0"}).OK() {
+		t.Error("a good result is not OK")
+	}
+	for _, r := range []OpenVMMProbeResult{{WHP: "x"}, {OpenVMM: "x"}, {Boot: "x"}, {Jail: "x"}} {
+		if r.OK() {
+			t.Errorf("%+v is OK", r)
+		}
+	}
+}
