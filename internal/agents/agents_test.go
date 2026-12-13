@@ -2,8 +2,10 @@ package agents
 
 import (
 	"encoding/json"
+	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -64,7 +66,11 @@ func TestBuiltin(t *testing.T) {
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:       1,
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
-		available:   true,
+		StatePaths: []string{
+			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
+			"~/.claude/statsig", "~/.claude/.credentials.json",
+		},
+		available: true,
 	}
 	if !sameAgent(claude, wantClaude) {
 		t.Errorf("claude = %+v", claude)
@@ -355,5 +361,40 @@ func TestTemplateFor(t *testing.T) {
 	old := Agent{Name: "claude", Template: "sandpit.invalid/claude-code:0123456789ab"}
 	if old.TemplateFor(base) != old.Template {
 		t.Errorf("old name: TemplateFor = %q", old.TemplateFor(base))
+	}
+}
+
+// Each state path is absolute or starts with "~/", and is clean. The
+// credential files of the OAuth adapters are state paths, so that a
+// template save leaves them out. Lookup returns a copy.
+func TestStatePaths(t *testing.T) {
+	for _, a := range Builtin() {
+		for _, p := range a.StatePaths {
+			rest, home := strings.CutPrefix(p, "~/")
+			if !home && !strings.HasPrefix(p, "/") {
+				t.Errorf("%s: state path %q is not absolute and does not start with ~/", a.Name, p)
+				continue
+			}
+			if home && (rest == "" || path.Clean(rest) != rest || strings.HasPrefix(rest, "../") || rest == "..") {
+				t.Errorf("%s: state path %q is not clean", a.Name, p)
+			}
+			if !home && (p == "/" || path.Clean(p) != p) {
+				t.Errorf("%s: state path %q is not clean", a.Name, p)
+			}
+		}
+	}
+	for name, want := range map[string]string{
+		"claude": "~/.claude/.credentials.json",
+		"codex":  "~/.codex/auth.json",
+	} {
+		a, _ := Lookup(name)
+		if !slices.Contains(a.StatePaths, want) {
+			t.Errorf("%s: state paths %q, want %q in them", name, a.StatePaths, want)
+		}
+	}
+	a, _ := Lookup("claude")
+	a.StatePaths[0] = "/changed"
+	if again, _ := Lookup("claude"); again.StatePaths[0] == "/changed" {
+		t.Error("Lookup did not copy the state paths")
 	}
 }

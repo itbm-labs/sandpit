@@ -290,9 +290,12 @@ func TestTemplateService(t *testing.T) {
 			t.Errorf("Pull(%q) = %v", ref, err)
 		}
 	}
-	// Saving a sandbox as a template comes in a later package.
-	if _, err := e.set.Template.Save(ctx, api.TemplateSave{}); errCode(err) != CodeNotImplemented {
+	// The fake daemon checks a save as the daemon does.
+	if _, err := e.set.Template.Save(ctx, api.TemplateSave{}); errCode(err) != CodeInvalid {
 		t.Errorf("Save = %v", err)
+	}
+	if _, err := e.set.Template.Save(ctx, api.TemplateSave{Sandbox: "nosuch", Ref: "my-template:1"}); errCode(err) != CodeNotFound {
+		t.Errorf("Save of an unknown sandbox = %v", err)
 	}
 }
 

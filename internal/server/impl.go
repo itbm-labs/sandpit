@@ -39,6 +39,7 @@ type sandboxManager interface {
 	CopyFrom(ctx context.Context, key, path string, followLinks bool) (io.ReadCloser, error)
 	CopyTo(ctx context.Context, key, path string, tar io.Reader) error
 	PullTemplate(ctx context.Context, ref string) (*sandbox.Operation, error)
+	SaveTemplate(ctx context.Context, req sandbox.SaveRequest) (*sandbox.Operation, error)
 	Templates() []sandbox.TemplateInfo
 	RemoveTemplate(key string) error
 	DiskUsage(ctx context.Context) (int64, []sandbox.Usage)

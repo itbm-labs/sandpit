@@ -325,7 +325,7 @@ func (s *server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 }
 
 // CancelOperation implements api.ServerInterface. Only an operation of the
-// kind secret.login that has not ended can be cancelled.
+// kind secret.login or template.save that has not ended can be cancelled.
 func (s *server) CancelOperation(w http.ResponseWriter, r *http.Request, id string) {
 	mgr, ok := s.manager(w, r)
 	if !ok {

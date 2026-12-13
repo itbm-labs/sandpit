@@ -363,6 +363,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The placeholders and agent files of the OAuth logins, and the
 		// BROWSER shim.
 		OAuth: om,
+		// A template save looks for the OAuth placeholders of all
+		// sandboxes in the files of a sandbox.
+		OAuthPlaceholders: ostate.KnownAll,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)

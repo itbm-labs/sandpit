@@ -45,6 +45,12 @@ type Agent struct {
 	Env map[string]string `json:"env,omitempty"`
 	// Phase is the roadmap phase that supports the agent.
 	Phase int `json:"phase"`
+	// StatePaths are the guest paths of the agent state, for example the
+	// session history and the credential files. A template save leaves
+	// them out of the template. A path is absolute, or it starts with
+	// "~/", which is the home folder of the agent user. The template
+	// labels do not change them.
+	StatePaths []string `json:"state_paths,omitempty"`
 	// OAuth is the OAuth adapter, or nil when the agent has no
 	// subscription login that Sandpit supports. The template labels do
 	// not change it. See AgentFiles.

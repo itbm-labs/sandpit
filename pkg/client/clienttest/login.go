@@ -30,7 +30,8 @@ import (
 //     login completes after OpPolls polls. Any other operation gives 409.
 //   - DELETE /v1/operations/{id} cancels a login that has not ended: the
 //     operation fails with the code conflict and the message "the
-//     operation was cancelled". Any other operation gives 409.
+//     operation was cancelled". It cancels a template save in the same
+//     way (templatesave.go). Any other operation gives 409.
 //
 // A login that completes sets the secret entry of the scope and the
 // service, with an oauth field of the origin host. With FailLogin, the
@@ -249,8 +250,8 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 	writeJSON(w, http.StatusOK, op)
 }
 
-// CancelOperation implements api.ServerInterface. Only a login that has
-// not ended can be cancelled.
+// CancelOperation implements api.ServerInterface. Only a login or a
+// template save (templatesave.go) that has not ended can be cancelled.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -262,9 +263,9 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	case op.FinishedAt != nil || (op.State != api.OperationStatePending && op.State != api.OperationStateRunning):
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("operation %s has ended, so it cannot be cancelled", id), "")
 		return
-	case op.Kind != api.OperationKindSecretLogin:
+	case op.Kind != api.OperationKindSecretLogin && op.Kind != api.OperationKindTemplateSave:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
-			"Only an OAuth login (secret.login) can be cancelled.")
+			"Only an OAuth login (secret.login) or a template save (template.save) can be cancelled.")
 		return
 	}
 	answer := *op

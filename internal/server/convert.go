@@ -316,6 +316,20 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 	return out
 }
 
+// saveRequest converts the request body of SaveTemplate.
+func saveRequest(body api.TemplateSave) sandbox.SaveRequest {
+	req := sandbox.SaveRequest{
+		Sandbox:          strings.TrimSpace(body.Sandbox),
+		Ref:              strings.TrimSpace(body.Ref),
+		Stop:             deref(body.Stop),
+		IncludeWorkspace: deref(body.IncludeWorkspace),
+	}
+	if body.Exclude != nil {
+		req.Exclude = append([]string(nil), (*body.Exclude)...)
+	}
+	return req
+}
+
 // apiSecretLogin converts the OAuth login of a secret.login operation to
 // the API model. The model has no token. Its authorize URL has the state
 // value of the login, because the user must open it.

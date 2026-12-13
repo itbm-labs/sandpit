@@ -22,8 +22,9 @@ import (
 // each change of state sends an operation event, and Close cancels it.
 //
 // CancelOperation cancels an operation that has not ended, when its kind
-// is in cancelKinds. The context of the operation then ends with the
-// cause errOpCancelled. When the work returns an error, the operation ends
+// is in cancelKinds: an OAuth login on the host (OpSecretLogin) or a
+// template save (OpTemplateSave). The context of the operation then ends
+// with the cause errOpCancelled. When the work returns an error, the operation ends
 // in the state failed, with the code CodeConflict and the message "the
 // operation was cancelled". When the work completes in spite of the
 // cancel, for example a login that saves its record at that moment, the
@@ -46,7 +47,7 @@ var hostKinds = map[string]bool{OpSecretLogin: true, OpTemplateSave: true}
 
 // cancelKinds are the kinds of the operations that CancelOperation
 // cancels.
-var cancelKinds = map[string]bool{OpSecretLogin: true}
+var cancelKinds = map[string]bool{OpSecretLogin: true, OpTemplateSave: true}
 
 // maxPushes is the largest number of sandboxes that PushOAuthFiles sends
 // the agent files to at the same time.
@@ -73,7 +74,9 @@ func (m *Manager) RunHostOp(kind, target string, fn func(ctx context.Context, op
 
 // CancelOperation cancels an operation that has not ended, and returns its
 // state. The operation ends soon after: see RunHostOp. Only an operation
-// of the kind OpSecretLogin can be cancelled.
+// of the kind OpSecretLogin or OpTemplateSave can be cancelled. A cancelled
+// template save stops the export, and the template store removes the part
+// of the layer that it wrote.
 //
 // The error codes: CodeNotFound for an unknown operation; CodeConflict for
 // an operation that has ended, and for an operation of another kind.
@@ -138,7 +141,7 @@ func (m *manager) cancelOperation(id string) (*Operation, error) {
 	}
 	cancel := m.opCancels[id]
 	if !cancelKinds[op.Kind] || cancel == nil {
-		return nil, newError(CodeConflict, "Only an OAuth login (secret.login) can be cancelled.",
+		return nil, newError(CodeConflict, "Only an OAuth login (secret.login) or a template save (template.save) can be cancelled.",
 			"an operation of the kind %s cannot be cancelled", op.Kind)
 	}
 	// Under opMu: the end of the operation (runOp) sees the cause, or

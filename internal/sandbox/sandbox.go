@@ -6,11 +6,12 @@
 // <data>/sandboxes/<id>/sandbox.json, and finds running sandboxes again
 // after a daemon restart.
 //
-// Long operations (create, start, stop, remove, template pull) run in the
-// background. They return an Operation at once. RunHostOp runs a long
-// operation that belongs to no sandbox, for example an OAuth login on the
-// host (OpSecretLogin). CancelOperation cancels an operation of the kind
-// OpSecretLogin that has not ended.
+// Long operations (create, start, stop, remove, template pull, template
+// save) run in the background. They return an Operation at once.
+// RunHostOp runs a long operation that belongs to no sandbox, for example
+// an OAuth login on the host (OpSecretLogin). CancelOperation cancels an
+// operation of the kind OpSecretLogin or OpTemplateSave that has not
+// ended.
 //
 // # Backends
 //
@@ -167,6 +168,37 @@
 // changes the config of a host repository, the Git guard of each running
 // sandbox takes the sums of that config again, so that the change gives no
 // alert after a restart of the daemon.
+//
+// # Template save
+//
+// SaveTemplate makes a new template from a stopped sandbox: the template of
+// the sandbox, plus one layer with the changes of the sandbox to its root
+// file system (operation OpTemplateSave). The driver must implement
+// backend.ChangeExporter. A running sandbox gives CodeConflict, unless
+// SaveRequest.Stop is set: the manager then stops the sandbox first and
+// starts it again after the save. A restart that fails is a warning of the
+// operation; the new template stays.
+//
+// The layer leaves out these paths: the files that Sandpit writes in the
+// guest, the shell history files in the home folders, the mounts, the
+// shadow folders, the state paths of the agent adapter
+// (agents.Agent.StatePaths), the paths of the template label
+// templates.LabelSaveExclude and the paths of the request. In mountless
+// and clone mode, the workspace on the sandbox disk is also left out,
+// unless SaveRequest.IncludeWorkspace is set. In review mode, the changes
+// that wait for a review are never in the template: they are on the upper
+// layer of the review overlay, not on the root file system, and the
+// workspace path is left out.
+//
+// Package savelayer reads the layer from the driver again. It removes the
+// Sandpit CA and the host Git identity, and scans each entry for the
+// placeholders and the secret values of the sandbox, for the placeholders
+// of all sandboxes and for the OAuth placeholders of the daemon. A finding
+// makes the save fail with CodeConflict. The error names at most 20 paths
+// and the kind of each finding, never a value. A free disk space of less
+// than the disk usage of the sandbox plus 1 GiB in the templates folder
+// gives CodeUnavailable. CancelOperation stops a save: the export stops,
+// and the store removes the part of the layer that it wrote.
 package sandbox
 
 import (
@@ -523,6 +555,11 @@ type Options struct {
 	// placeholders to forget at Remove. Nil means no OAuth logins: no
 	// sandbox gets agent files or the BROWSER shim.
 	OAuth OAuthHooks
+	// OAuthPlaceholders returns each OAuth placeholder that the daemon
+	// gave to a sandbox, of all sandboxes (oauth.State.KnownAll). A
+	// template save refuses a layer that holds one of them. Nil means
+	// only the placeholders of the saved sandbox (OAuth).
+	OAuthPlaceholders func() []string
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
@@ -696,6 +733,45 @@ func (m *Manager) Apply(ctx context.Context, key string, req review.ApplyRequest
 // PullTemplate starts a template pull operation.
 func (m *Manager) PullTemplate(ctx context.Context, ref string) (*Operation, error) {
 	return m.impl.pullTemplate(ctx, ref)
+}
+
+// SaveRequest is the request of SaveTemplate.
+type SaveRequest struct {
+	// Sandbox is the name or the ID of the sandbox.
+	Sandbox string
+	// Ref is the reference of the new template, for example
+	// "my-template:1". It must be a registry reference with no digest,
+	// and not the name of an official template.
+	Ref string
+	// Stop stops a running sandbox first, and starts it again after the
+	// save.
+	Stop bool
+	// IncludeWorkspace also saves the workspace on the sandbox disk. Only
+	// a sandbox in mountless or clone mode can use it.
+	IncludeWorkspace bool
+	// Exclude are more guest paths to leave out of the template. Each
+	// path is absolute or starts with "~/", the home folder of the agent
+	// user. At most 64 paths.
+	Exclude []string
+}
+
+// SaveTemplate starts an operation of the kind OpTemplateSave, which saves
+// a sandbox as a template (see the section Template save of the package
+// documentation). Its Target is the normalised reference of the new
+// template. When it succeeds, Operation.Template is the new template, and
+// Operation.Sandbox is the sandbox, with a warning for the entries that
+// the template cannot hold and for a restart that failed.
+//
+// The error codes before the operation starts: CodeInvalid for a bad
+// request, CodeNotFound for an unknown sandbox, CodeNotImplemented for a
+// backend that cannot export the changes of a sandbox, CodeConflict for a
+// running sandbox without Stop and for a sandbox that is being created or
+// removed, and CodeUnavailable when the template store or the backend is
+// not available. The operation fails with CodeConflict when the layer has
+// secret material, or when it is larger than a limit or not valid. It
+// fails with CodeUnavailable when the disk has too little free space.
+func (m *Manager) SaveTemplate(ctx context.Context, req SaveRequest) (*Operation, error) {
+	return m.impl.saveTemplate(ctx, req)
 }
 
 // Templates returns the templates and their use.

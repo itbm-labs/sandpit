@@ -146,6 +146,8 @@ type manager struct {
 	fsrc fsevents.Source
 	// oauth is Options.OAuth (oauthfiles.go), or nil.
 	oauth OAuthHooks
+	// oauthAll is Options.OAuthPlaceholders (save.go), or nil.
+	oauthAll func() []string
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -194,6 +196,11 @@ type manager struct {
 	// portListen, when it is not nil, opens the listeners of the
 	// published ports (portfwd.Options.Listen).
 	portListen func(ctx context.Context, network, address string) (net.Listener, error)
+	// saveTimeout limits a template save (save.go).
+	saveTimeout time.Duration
+	// diskFree returns the free disk space of the file system of a
+	// folder (save.go).
+	diskFree func(dir string) (int64, error)
 }
 
 func newManager(ctx context.Context, opts Options) (*Manager, error) {
@@ -221,6 +228,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		signConfirmer:  opts.SignConfirmer,
 		fsrc:           opts.FileEvents,
 		oauth:          opts.OAuth,
+		oauthAll:       opts.OAuthPlaceholders,
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},
@@ -234,6 +242,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		backoffMax:     5 * time.Second,
 		gitIdentity:    workspace.GitIdentity,
 		createWorktree: workspace.CreateWorktree,
+		saveTimeout:    defaultSaveTimeout,
+		diskFree:       diskFree,
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	if m.settings == nil {

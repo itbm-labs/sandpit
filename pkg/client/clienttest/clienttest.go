@@ -106,6 +106,12 @@ type Server struct {
 	Templates []api.Template
 	// Pulls records the references of template pulls.
 	Pulls []string
+	// Saves records the template saves that the fake accepted (see
+	// templatesave.go).
+	Saves []api.TemplateSave
+	// FailSave, if set, makes the template save operations fail with this
+	// error at their end.
+	FailSave *api.Error
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
 	// Settings are the daemon settings of GET and PUT

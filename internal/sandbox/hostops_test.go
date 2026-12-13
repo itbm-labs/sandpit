@@ -141,21 +141,18 @@ func TestCancelOperation(t *testing.T) {
 	// An unknown operation.
 	wantCode(t, cancelErr(te, "op-nosuch"), CodeNotFound)
 
-	// Another kind cannot be cancelled.
-	release := make(chan struct{})
+	// A template save can be cancelled too.
 	save, err := te.m.RunHostOp(OpTemplateSave, "box", func(ctx context.Context, op *Operation) error {
-		<-release
-		return nil
+		<-ctx.Done()
+		return context.Cause(ctx)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := wantCode(t, cancelErr(te, save.ID), CodeConflict)
-	if !strings.Contains(e.Hint, "secret.login") {
-		t.Errorf("hint %q", e.Hint)
+	if _, err := te.m.CancelOperation(save.ID); err != nil {
+		t.Fatalf("cancel of a template save: %v", err)
 	}
-	close(release)
-	if end := waitEnd(t, te, save.ID); end.State != OpSucceeded {
+	if end := waitEnd(t, te, save.ID); end.State != OpFailed || end.Err == nil || end.Err.Message != "the operation was cancelled" {
 		t.Errorf("the template.save operation %+v", end)
 	}
 
@@ -164,7 +161,11 @@ func TestCancelOperation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantCode(t, cancelErr(te, create.ID), CodeConflict)
+	// The create can end first: then the error tells that.
+	e := wantCode(t, cancelErr(te, create.ID), CodeConflict)
+	if !strings.Contains(e.Message, "has ended") && (!strings.Contains(e.Hint, "secret.login") || !strings.Contains(e.Hint, "template.save")) {
+		t.Errorf("hint %q", e.Hint)
+	}
 	if end := waitEnd(t, te, create.ID); end.State != OpSucceeded {
 		t.Errorf("the create operation %+v, error %+v", end, end.Err)
 	}
