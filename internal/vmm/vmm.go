@@ -8,7 +8,10 @@
 //     executes itself again so that it is root in the new namespace.
 //  2. Makes the TAP device and gives it the guest address and route.
 //  3. Mounts the overlay root file system of the sandbox (template rootfs as
-//     the lower layer, the sandbox disk as the upper layer).
+//     the lower layer, the sandbox disk as the upper layer). In review mode,
+//     it also prunes and mounts the review overlay of the workspace (the
+//     host workspace as the lower layer, <data>/review/upper as the upper
+//     layer), and runsc binds its merged view at the workspace path.
 //  4. Writes the OCI bundle and starts runsc with the systrap platform.
 //  5. Listens on helper.sock, applies Landlock and seccomp to itself, and
 //     runs the user-space network stack on the TAP device.
@@ -25,8 +28,9 @@
 // thread to libkrun. The microVM driver starts this mode for each sandbox of
 // the backend libkrun and for each builder VM of a base disk.
 //
-// The other commands are unpack, rm, du, export, probe (also probe --krun)
-// and connect. Run "sandpit-vmm help" for their arguments.
+// The other commands are unpack, rm, du, export, review-list, review-get,
+// probe (also probe --krun) and connect. Run "sandpit-vmm help" for their
+// arguments.
 //
 // The helper has no secrets and no outbound network.
 //

@@ -9,6 +9,12 @@
 // at the same absolute path as on the host. The host-to-guest channel is a
 // Unix socket.
 //
+// In review mode, the helper mounts an overlay on the host: the workspace
+// is the lower layer, and <data>/review/upper is the upper layer. The guest
+// sees the merged view at the workspace path, and the host workspace does
+// not change. The driver reads the upper layer of a stopped sandbox
+// (backend.ReviewReader); see review_linux.go.
+//
 // The daemon runs as the user. With no root, it makes a user namespace and a
 // network namespace, as rootlesskit does. This needs the newuidmap and
 // newgidmap helpers and a subordinate ID range of the user.

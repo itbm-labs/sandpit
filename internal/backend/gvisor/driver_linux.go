@@ -156,6 +156,12 @@ func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
 		if !filepath.IsAbs(m.Source) || !filepath.IsAbs(m.Destination) || filepath.Clean(m.Destination) != m.Destination || m.Destination == "/" {
 			return "", "", fmt.Errorf("mount %d (%s to %s) needs absolute paths, and the destination cannot be /", i, m.Source, m.Destination)
 		}
+		if err := checkReviewMount(i, m); err != nil {
+			return "", "", err
+		}
+	}
+	if _, ok := reviewMount(spec); !ok && len(spec.ReviewPrune) > 0 {
+		return "", "", errors.New("the sandbox has a prune list but no review overlay")
 	}
 	for i, s := range spec.Shadows {
 		if !filepath.IsAbs(s.GuestPath) || filepath.Clean(s.GuestPath) != s.GuestPath || s.GuestPath == "/" {
@@ -203,6 +209,11 @@ func prepareData(data string, spec *backend.Spec) error {
 	if spec.Docker {
 		dirs = append(dirs, vmmconf.DockerDir)
 	}
+	if _, ok := reviewMount(spec); ok {
+		dirs = append(dirs, vmmconf.ReviewDir,
+			filepath.Join(vmmconf.ReviewDir, vmmconf.UpperDir),
+			filepath.Join(vmmconf.ReviewDir, vmmconf.WorkDir))
+	}
 	for _, d := range dirs {
 		if err := os.Mkdir(filepath.Join(data, d), 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 			return err
@@ -225,11 +236,21 @@ func dockerArgs() []string {
 	return []string{"--iptables=false", "--ip6tables=false", "--mtu=" + strconv.Itoa(netconf.MTU)}
 }
 
+// guestFile is one file of the guest-files folder.
+type guestFile struct {
+	name string
+	data []byte
+}
+
 // writeGuestFiles writes the guest-files folder: the guest config, the CA
 // certificate, resolv.conf, hosts and the mount point of sandpit-init.
 // With Docker, the config also has the dockerd arguments of this backend,
 // the source NAT rule and the legacy iptables programs: the guest agent
-// sets no Docker flags of its own.
+// sets no Docker flags of its own. In review mode, the config has
+// Config.Review with the "user.overlay." attributes, and the folder has the
+// prune list (guestproto.ReviewPruneName), an empty JSON array when the
+// spec has no items. The helper reads the prune list before it mounts the
+// overlay.
 func writeGuestFiles(dir string, spec *backend.Spec) error {
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 		return err
@@ -252,18 +273,30 @@ func writeGuestFiles(dir string, spec *backend.Spec) error {
 		g.DockerSNAT = true
 		g.DockerLegacyIPTables = true
 	}
+	g.Review = nil
+	m, review := reviewMount(spec)
+	if review {
+		g.Review = &guestproto.ReviewConfig{Path: m.Destination, Upper: guestproto.ReviewUpperDir, UserXattr: true}
+	}
 	cfg, err := json.MarshalIndent(g, "", "  ")
 	if err != nil {
 		return err
 	}
-	files := []struct {
-		name string
-		data []byte
-	}{
+	files := []guestFile{
 		{vmmconf.GuestConfigFile, append(cfg, '\n')},
 		{vmmconf.CACertFile, spec.CACertPEM},
 		{vmmconf.ResolvConfFile, []byte("nameserver " + netconf.GatewayIP.String() + "\n")},
 		{vmmconf.HostsFile, []byte(hostsFile(spec.Name, g.Hostname))},
+	}
+	prunePath := filepath.Join(dir, guestproto.ReviewPruneName)
+	if review {
+		prune, err := guestproto.MarshalReviewPrune(spec.ReviewPrune)
+		if err != nil {
+			return fmt.Errorf("the prune list of the review overlay: %w", err)
+		}
+		files = append(files, guestFile{guestproto.ReviewPruneName, prune})
+	} else if err := os.Remove(prunePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
 	for _, f := range files {
 		if err := vmmconf.WriteFileAtomic(filepath.Join(dir, f.name), f.data, 0o644); err != nil {
@@ -297,7 +330,9 @@ func hostsFile(name, hostname string) string {
 // makeShadowMountPoints makes the folder of each shadow folder in the host
 // workspace when it does not exist. Otherwise runsc would make it through
 // the gofer, with a guest owner. The workspace content is untrusted, so
-// os.Root refuses links that lead out of the workspace.
+// os.Root refuses links that lead out of the workspace. The driver never
+// writes to the host folder of a review mount: runsc makes those mount
+// points in the merged view of the overlay, so in the upper layer.
 func makeShadowMountPoints(spec *backend.Spec) error {
 	for _, s := range spec.Shadows {
 		var best *backend.Mount
@@ -309,6 +344,9 @@ func makeShadowMountPoints(spec *backend.Spec) error {
 		}
 		if best == nil {
 			continue // In the root file system: runsc makes it in the overlay.
+		}
+		if best.Review {
+			continue // In the review overlay: runsc makes it in the upper layer.
 		}
 		rel := strings.TrimPrefix(s.GuestPath, best.Destination+"/")
 		if err := mkdirInRoot(best.Source, rel); err != nil {
@@ -370,8 +408,12 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		return fmt.Errorf("the template root file system %q is not a folder", spec.Image.RootfsDir)
 	}
 	for _, m := range spec.Mounts {
-		if _, err := os.Stat(m.Source); err != nil {
+		fi, err := os.Stat(m.Source)
+		if err != nil {
 			return fmt.Errorf("mount source %s: %w", m.Source, err)
+		}
+		if m.Review && !fi.IsDir() {
+			return fmt.Errorf("the workspace %s of the review overlay is not a folder", m.Source)
 		}
 	}
 	runsc, err := d.findRunsc()
@@ -426,6 +468,9 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	if hostname == "" {
 		hostname = spec.Name
 	}
+	// The helper mounts the review overlay, so the review mount goes from
+	// the mounts to the review section.
+	mounts, review := splitReviewMount(spec)
 	cfg := &vmmconf.Config{
 		Version:    vmmconf.Version,
 		SandboxID:  spec.ID,
@@ -436,7 +481,8 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		InitPath:   initPath,
 		Runsc:      vmmconf.Runsc{Path: runsc, Platform: platform(settings), ExtraFlags: settings.Runsc.ExtraFlags},
 		Plan:       plan,
-		Mounts:     spec.Mounts,
+		Mounts:     mounts,
+		Review:     review,
 		Shadows:    spec.Shadows,
 		Docker:     spec.Docker,
 		Resources:  spec.Resources,

@@ -46,3 +46,11 @@ func (driver) RemoveTree(context.Context, string) error { return errNeedsLinux }
 func (driver) ExportChanges(context.Context, string, backend.ExportOptions, io.Writer) (backend.ExportStats, error) {
 	return backend.ExportStats{}, errNeedsLinux
 }
+
+// ReviewList writes the entries of the review overlay of a stopped sandbox.
+// It needs Linux.
+func (driver) ReviewList(context.Context, string, io.Writer) error { return errNeedsLinux }
+
+// ReviewGet writes a tar stream of entries of the review overlay of a
+// stopped sandbox. It needs Linux.
+func (driver) ReviewGet(context.Context, string, []string, io.Writer) error { return errNeedsLinux }

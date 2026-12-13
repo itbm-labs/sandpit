@@ -25,6 +25,7 @@ import (
 	"strings"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/userns"
 )
 
@@ -78,6 +79,12 @@ const (
 	ShadowDir     = "shadow"
 	GuestFilesDir = "guest-files"
 )
+
+// ReviewDir is the folder of the review overlay of a gVisor sandbox. In
+// the data folder, ReviewDir/UpperDir is the upper layer and
+// ReviewDir/WorkDir is the work folder of overlayfs. In the runtime folder,
+// ReviewDir is the mount point of the merged view.
+const ReviewDir = "review"
 
 // PidsLimit is the process limit of a sandbox: the pids limit of runsc with
 // root, and the TasksMax of the systemd scope of a rootless sandbox.
@@ -164,6 +171,24 @@ type Config struct {
 	// VM is the microVM of a KindLibkrun, KindVZ or KindOpenVMM helper. A
 	// gVisor helper has no VM section.
 	VM *VM `json:"vm,omitempty"`
+	// Review is the review overlay of the workspace. Nil means no review
+	// mode. Only a gVisor helper can have it. Mounts does not hold the
+	// workspace of a sandbox in review mode.
+	Review *Review `json:"review,omitempty"`
+}
+
+// Review is the review overlay of a gVisor sandbox. The helper mounts an
+// overlay with Lower as the lower layer and <data>/review/upper as the
+// upper layer at <runtime>/review, and runsc binds that merged view at
+// Target. The helper always mounts it with the "user.overlay." attributes
+// (userxattr), also with root, so that the guest agent can read them.
+type Review struct {
+	// Lower is the host workspace, the lower layer. The guest cannot
+	// write to it.
+	Lower string `json:"lower"`
+	// Target is the guest path of the merged view, normally the same path
+	// as the workspace on the host.
+	Target string `json:"target"`
 }
 
 // Path returns the name in the runtime folder.
@@ -202,6 +227,9 @@ func (c *Config) Validate() error {
 	}
 	if !ValidID(c.SandboxID) {
 		return fmt.Errorf("bad sandbox ID %q", c.SandboxID)
+	}
+	if c.Review != nil && c.Kind != "" && c.Kind != KindGVisor {
+		return fmt.Errorf("a %s helper has no review section", c.Kind)
 	}
 	switch c.Kind {
 	case "", KindGVisor:
@@ -271,6 +299,42 @@ func (c *Config) validateGVisor() error {
 	}
 	if c.AgentUID < 0 || c.AgentGID < 0 {
 		return errors.New("negative agent ID")
+	}
+	return c.validateReview()
+}
+
+// validateReview checks the review section of a gVisor helper.
+func (c *Config) validateReview() error {
+	r := c.Review
+	if r == nil {
+		return nil
+	}
+	if err := absClean("review.lower", r.Lower); err != nil {
+		return err
+	}
+	if err := absClean("review.target", r.Target); err != nil {
+		return err
+	}
+	if r.Lower == "/" {
+		return errors.New("review.lower cannot be /")
+	}
+	if r.Target == "/" {
+		return errors.New("review.target cannot be /")
+	}
+	if strings.ContainsRune(r.Lower, 0) || strings.ContainsRune(r.Target, 0) {
+		return errors.New("a review path has a NUL byte")
+	}
+	if r.Target == guestproto.ReviewDir || strings.HasPrefix(r.Target, guestproto.ReviewDir+"/") ||
+		strings.HasPrefix(guestproto.ReviewDir, r.Target+"/") {
+		return fmt.Errorf("review.target %q covers the review folder %s of the guest", r.Target, guestproto.ReviewDir)
+	}
+	for i, m := range c.Mounts {
+		if m.Destination == r.Target {
+			return fmt.Errorf("mounts[%d] has the guest path of the review overlay %s", i, r.Target)
+		}
+		if m.Review {
+			return fmt.Errorf("mounts[%d] is a review mount; the review section takes its place", i)
+		}
 	}
 	return nil
 }

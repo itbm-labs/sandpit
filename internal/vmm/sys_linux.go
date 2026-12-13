@@ -140,6 +140,23 @@ func isEmptyDir(dir string) (bool, error) {
 	return false, err
 }
 
+// ensureDir makes dir with mode perm if it does not exist. An entry at dir
+// that is not a folder, for example a symbolic link, is an error. It never
+// follows a symbolic link at dir.
+func ensureDir(dir string, perm os.FileMode) error {
+	if err := os.Mkdir(dir, perm); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	return nil
+}
+
 // ensureOwnedDir makes dir if it does not exist and, when it is empty,
 // gives it the owner uid:gid and mode. It never follows a symbolic link at
 // dir.

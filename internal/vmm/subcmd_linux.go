@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/overlay"
 	"github.com/itbm/sandpit/internal/templates/unpack"
 	"github.com/itbm/sandpit/internal/userns"
@@ -159,6 +161,211 @@ func runExport(args []string) int {
 		}
 	}
 	return 0
+}
+
+// reviewBuffer is the size of the buffer on the standard output of
+// "sandpit-vmm review-list" and "sandpit-vmm review-get".
+const reviewBuffer = 256 << 10
+
+// maxReviewGetInput is the largest JSON path list that "sandpit-vmm
+// review-get" reads on its standard input, in bytes (about 96 MiB). Each
+// list that the driver sends fits (package backend/gvisor,
+// pathListReader): at most guestproto.MaxReviewGetPaths paths of at most
+// guestproto.MaxReviewPath bytes. JSON needs at most 6 bytes for one byte
+// of a valid path (a control character as \u00XX), and 3 more bytes for
+// the quotes and the comma of each path. The 3 last bytes are the brackets
+// and a newline. The command keeps only the paths in memory, at most 16 MiB.
+const maxReviewGetInput = guestproto.MaxReviewGetPaths*(6*guestproto.MaxReviewPath+3) + 3
+
+// runReviewList writes the entries of the upper layer of the review
+// overlay of a stopped gVisor sandbox to standard output, as
+// guestproto.ReviewBatch frames: the stream of guestproto.OpReviewList.
+// The driver starts it in the outer user namespace when the daemon has no
+// root: there it has the rights of root over the files of all the IDs of
+// the sandbox. The plan is the user namespace plan of the driver; the
+// command checks it, as the other commands do. The gVisor review overlay
+// always keeps its attributes in the "user.overlay." namespace. The command
+// never follows a symbolic link in the upper layer.
+func runReviewList(args []string) int {
+	fs := flag.NewFlagSet("review-list", flag.ContinueOnError)
+	src := fs.String("src", "", "the upper layer folder of the review overlay")
+	planJSON := fs.String("plan", "", "the user namespace plan as JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *src == "" || *planJSON == "" || fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm review-list --src <dir> --plan <json>")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	if err := checkReviewSource(*src, *planJSON); err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	out := bufio.NewWriterSize(os.Stdout, reviewBuffer)
+	err := writeReviewList(ctx, *src, out)
+	if err == nil {
+		err = out.Flush()
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+// runReviewGet reads a JSON array of paths on standard input, and writes a
+// tar stream of these entries of the upper layer of the review overlay of
+// a stopped gVisor sandbox to standard output: the stream of
+// guestproto.OpReviewGet (overlay.ReviewTar). The path list has at most
+// guestproto.MaxReviewGetPaths paths, and each path must pass
+// guestproto.CleanReviewPath. The command runs as runReviewList does, and
+// never follows a symbolic link in the upper layer.
+func runReviewGet(args []string) int {
+	fs := flag.NewFlagSet("review-get", flag.ContinueOnError)
+	src := fs.String("src", "", "the upper layer folder of the review overlay")
+	planJSON := fs.String("plan", "", "the user namespace plan as JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *src == "" || *planJSON == "" || fs.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: sandpit-vmm review-get --src <dir> --plan <json> < <path list>")
+		return 2
+	}
+	if err := enterNamespace(); err != nil {
+		return fail(err)
+	}
+	if err := checkReviewSource(*src, *planJSON); err != nil {
+		return fail(err)
+	}
+	paths, err := readReviewGetPaths(os.Stdin)
+	if err != nil {
+		return fail(err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+	out := bufio.NewWriterSize(os.Stdout, reviewBuffer)
+	err = overlay.ReviewTar(ctx, *src, paths, true, out)
+	if err == nil {
+		err = out.Flush()
+	}
+	if err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+// checkReviewSource checks the arguments of the review commands: the plan
+// must be valid JSON, and src must be an absolute clean path of a real
+// folder, not a symbolic link.
+func checkReviewSource(src, planJSON string) error {
+	var plan userns.Plan
+	if err := json.Unmarshal([]byte(planJSON), &plan); err != nil {
+		return fmt.Errorf("bad plan: %w", err)
+	}
+	if err := checkAbs(src); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("the upper layer %s is not a folder", src)
+	}
+	return nil
+}
+
+// writeReviewList writes the entries of the upper layer at upper to w as
+// guestproto.ReviewBatch frames (overlay.ReviewList with the
+// "user.overlay." attributes). The list stops at
+// guestproto.MaxReviewEntries entries, and the last batch then has
+// Truncated set. The last batch has Done set. After an error, the stream
+// has no last batch.
+func writeReviewList(ctx context.Context, upper string, w io.Writer) error {
+	var pending []guestproto.ReviewEntry
+	flush := func(done, truncated bool) error {
+		rest := pending
+		for len(rest) > 0 || done {
+			n, err := guestproto.WriteReviewBatch(w, rest, done, truncated)
+			if err != nil {
+				return err
+			}
+			rest = rest[n:]
+			if len(rest) == 0 {
+				break
+			}
+		}
+		pending = pending[:0]
+		return nil
+	}
+	truncated, err := overlay.ReviewList(ctx, upper, overlay.ReviewOptions{UserXattr: true}, func(e guestproto.ReviewEntry) error {
+		pending = append(pending, e)
+		if len(pending) < guestproto.MaxReviewBatch {
+			return nil
+		}
+		return flush(false, false)
+	})
+	if err != nil {
+		return err
+	}
+	return flush(true, truncated)
+}
+
+// errBadPathList is the error of a path list that is not a JSON array of
+// strings. It does not quote the list.
+var errBadPathList = errors.New("the path list is not a JSON array of strings")
+
+// readReviewGetPaths reads the path list of "sandpit-vmm review-get": a
+// JSON array of strings of at most maxReviewGetInput bytes. Only white
+// space can follow the array. It refuses more than
+// guestproto.MaxReviewGetPaths paths, and a path that
+// guestproto.CleanReviewPath refuses. It reads one path at a time, so it
+// stops at the first path over the limit. The errors do not quote the
+// paths.
+func readReviewGetPaths(r io.Reader) ([]string, error) {
+	lr := &io.LimitedReader{R: r, N: maxReviewGetInput + 1}
+	bad := func(err error) ([]string, error) {
+		if lr.N <= 0 {
+			return nil, fmt.Errorf("the path list has more than %d bytes", maxReviewGetInput)
+		}
+		return nil, err
+	}
+	dec := json.NewDecoder(lr)
+	tok, err := dec.Token()
+	if err != nil || tok != json.Delim('[') {
+		return bad(errBadPathList)
+	}
+	paths := []string{}
+	for dec.More() {
+		if len(paths) == guestproto.MaxReviewGetPaths {
+			return bad(fmt.Errorf("the path list has more than %d paths", guestproto.MaxReviewGetPaths))
+		}
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return bad(errBadPathList)
+		}
+		var p string
+		if len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &p) != nil {
+			return bad(errBadPathList)
+		}
+		if _, err := guestproto.CleanReviewPath(p); err != nil {
+			return bad(fmt.Errorf("path %d of the path list: %w", len(paths), err))
+		}
+		paths = append(paths, p)
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim(']') {
+		return bad(errBadPathList)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return bad(errBadPathList)
+	}
+	if lr.N <= 0 {
+		return bad(nil)
+	}
+	return paths, nil
 }
 
 // listFlag is a flag that can come more than once.

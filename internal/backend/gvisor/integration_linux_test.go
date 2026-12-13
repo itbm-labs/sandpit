@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -664,6 +667,44 @@ func checkExport(t *testing.T, d *driver, id string, agentUID int) {
 	}
 }
 
+var (
+	sandpitInitOnce sync.Once
+	sandpitInitBin  string
+	sandpitInitErr  error
+)
+
+// sandpitInitBinary returns the real guest agent (cmd/sandpit-init).
+// SANDPIT_TEST_SANDPIT_INIT gives a built binary; otherwise the test builds
+// it once with the go command.
+func sandpitInitBinary(t *testing.T) string {
+	t.Helper()
+	if p := os.Getenv("SANDPIT_TEST_SANDPIT_INIT"); p != "" {
+		return p
+	}
+	testBinaries(t)
+	sandpitInitOnce.Do(func() {
+		dir := testBinDir
+		if dir == "" {
+			if dir, sandpitInitErr = os.MkdirTemp("", "sandpit-gvisor-bin-"); sandpitInitErr != nil {
+				return
+			}
+			testBinDir = dir
+		}
+		bin := filepath.Join(dir, "sandpit-init")
+		cmd := exec.Command("go", "build", "-trimpath", "-o", bin, "github.com/itbm/sandpit/cmd/sandpit-init")
+		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+		if b, err := cmd.CombinedOutput(); err != nil {
+			sandpitInitErr = fmt.Errorf("go build sandpit-init: %w\n%s", err, b)
+			return
+		}
+		sandpitInitBin = bin
+	})
+	if sandpitInitErr != nil {
+		t.Fatal(sandpitInitErr)
+	}
+	return sandpitInitBin
+}
+
 // TestIntegrationSandpitInit boots the real guest agent (cmd/sandpit-init)
 // in gVisor: Start waits for its OpHello, an exec runs as the agent user,
 // and Stop uses OpShutdown. SANDPIT_TEST_SANDPIT_INIT gives a built binary.
@@ -671,17 +712,7 @@ func TestIntegrationSandpitInit(t *testing.T) {
 	if os.Getenv("SANDPIT_TEST_RUNSC") != "1" {
 		t.Skip("set SANDPIT_TEST_RUNSC=1 to run the gVisor integration test")
 	}
-	initBin := os.Getenv("SANDPIT_TEST_SANDPIT_INIT")
-	if initBin == "" {
-		testBinaries(t)
-		initBin = filepath.Join(testBinDir, "sandpit-init")
-		cmd := exec.Command("go", "build", "-trimpath", "-o", initBin, "github.com/itbm/sandpit/cmd/sandpit-init")
-		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-		if b, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("go build sandpit-init: %v\n%s", err, b)
-		}
-	}
-	e := newTestEnv(t, initBin)
+	e := newTestEnv(t, sandpitInitBinary(t))
 	ctx, d := e.ctx, e.d
 	ws, agentUID, agentGID := e.workspace(t)
 	id := randomID(t)
@@ -783,4 +814,271 @@ func TestIntegrationSandpitInit(t *testing.T) {
 	if time.Since(stopStart) > 8*time.Second {
 		t.Errorf("Stop took %v: the graceful stop did not work", time.Since(stopStart))
 	}
+}
+
+// snapshotTree returns the entries of the host folder dir by relative
+// path: the type, the mode and the content of files, or the target of
+// links.
+func snapshotTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	m := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, de os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, p)
+		fi, err := de.Info()
+		if err != nil {
+			return err
+		}
+		v := fi.Mode().String()
+		switch {
+		case fi.Mode().IsRegular():
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			v += " " + string(b)
+		case fi.Mode()&os.ModeSymlink != 0:
+			l, err := os.Readlink(p)
+			if err != nil {
+				return err
+			}
+			v += " -> " + l
+		}
+		m[rel] = v
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// TestIntegrationReview starts a real gVisor sandbox in review mode: the
+// guest sees the merged view of the overlay, the host workspace does not
+// change, the driver reads the upper layer of the stopped sandbox, the
+// real guest agent gives the same list, and the prune list of the next
+// start removes entries. Set SANDPIT_TEST_RUNSC=1.
+func TestIntegrationReview(t *testing.T) {
+	e := newTestEnv(t, "")
+	ctx, p, d := e.ctx, e.p, e.d
+	ws, agentUID, agentGID := e.workspace(t)
+	agent := fmt.Sprintf("%d:%d", agentUID, agentGID)
+	for name, data := range map[string]string{
+		"keep.txt": "keep\n", "mod.txt": "old\n", "del.txt": "del\n", "dir/a.txt": "a\n", "untouched.txt": "u1\n",
+	} {
+		f := filepath.Join(ws, name)
+		if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(f, []byte(data), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !e.rootless {
+		if err := filepath.WalkDir(ws, func(p string, _ os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			return os.Lchown(p, agentUID, agentGID)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	id := randomID(t)
+	data := p.SandboxDataDir(id)
+	shadowHost := filepath.Join(data, vmmconf.ShadowDir, "0")
+	spec := &backend.Spec{
+		ID:        id,
+		Name:      "review",
+		Image:     backend.Image{Ref: "busybox", RootfsDir: e.rootfs, Env: []string{"PATH=/bin:/usr/bin:/sbin:/usr/sbin"}},
+		Mounts:    []backend.Mount{{Source: ws, Destination: ws, ReadOnly: true, Review: true}},
+		Shadows:   []backend.Shadow{{GuestPath: ws + "/node_modules", HostDir: shadowHost}},
+		Guest:     guestproto.Config{AgentUser: "agent", AgentUID: agentUID, AgentGID: agentGID, AgentHome: "/home/agent", Workdir: ws},
+		CACertPEM: []byte("test-ca\n"),
+	}
+	if err := d.Prepare(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = d.Stop(ctx, id, time.Second)
+		if err := d.Remove(ctx, id); err != nil {
+			t.Errorf("Remove: %v", err)
+		}
+	})
+	startGateway(t, d, id)
+	g := dialTestGuest(t, d, id)
+	before := snapshotTree(t, ws)
+
+	// The guest changes the workspace in the merged view.
+	g.sh(agent, "cd "+ws+" && echo new > new.txt && echo changed > mod.txt && rm del.txt && "+
+		"rm -rf dir && mkdir dir && echo b > dir/b.txt && ln -s /etc/passwd link && echo s > node_modules/x")
+	if out := g.sh(agent, "cd "+ws+" && cat keep.txt mod.txt new.txt dir/b.txt && ls dir && test ! -e del.txt && echo gone"); out != "keep\nchanged\nnew\nb\nb.txt\ngone" {
+		t.Errorf("the merged view: %q", out)
+	}
+	// A host change of a file that the sandbox did not change shows in
+	// the guest.
+	if err := os.WriteFile(filepath.Join(ws, "untouched.txt"), []byte("u2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before["untouched.txt"] = snapshotTree(t, ws)["untouched.txt"]
+	if out := g.sh(agent, "cat "+ws+"/untouched.txt"); out != "u2" {
+		t.Errorf("a host change in the merged view: %q", out)
+	}
+	// Only guest root sees the upper layer, and nobody can write to it.
+	if out := g.sh("", "ls -l "+guestproto.ReviewUpperDir+"/del.txt"); !strings.HasPrefix(out, "c") {
+		t.Errorf("the whiteout in the view of the upper layer: %q", out)
+	}
+	if out := g.sh("", "cat "+guestproto.ReviewUpperDir+"/new.txt"); out != "new" {
+		t.Errorf("the view of the upper layer: %q", out)
+	}
+	if out, code := g.op("", "run", "/bin/sh", "-c", "touch "+guestproto.ReviewUpperDir+"/x"); code == 0 {
+		t.Errorf("guest root can write to the view of the upper layer: %s", out)
+	}
+	if out, code := g.op(agent, "run", "/bin/sh", "-c", "ls "+guestproto.ReviewUpperDir); code == 0 {
+		t.Errorf("the agent can read the view of the upper layer: %s", out)
+	}
+	if after := snapshotTree(t, ws); !reflect.DeepEqual(after, before) {
+		t.Errorf("the host workspace changed:\n got %v\nwant %v", after, before)
+	}
+	if b, err := os.ReadFile(filepath.Join(shadowHost, "x")); err != nil || string(b) != "s\n" {
+		t.Errorf("the shadow folder: %q, %v", b, err)
+	}
+	var sink bytes.Buffer
+	if err := d.ReviewList(ctx, id, &sink); err == nil || !strings.Contains(err.Error(), "running") {
+		t.Errorf("ReviewList of a running sandbox: %v", err)
+	}
+
+	if err := d.Stop(ctx, id, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	// The stopped reads see the upper layer that the guest wrote.
+	hostList := mustReviewList(t, d, id)
+	byPath := map[string]guestproto.ReviewEntry{}
+	for _, en := range hostList {
+		byPath[en.Path] = en
+	}
+	t.Logf("the upper layer: %+v", hostList)
+	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+	for path, want := range map[string]guestproto.ReviewEntry{
+		"new.txt":   {Type: guestproto.ReviewFile, Size: 4, SHA256: sum("new\n")},
+		"mod.txt":   {Type: guestproto.ReviewFile, Size: 8, SHA256: sum("changed\n")},
+		"del.txt":   {Type: guestproto.ReviewWhiteout},
+		"dir":       {Type: guestproto.ReviewDirectory, Opaque: true},
+		"dir/b.txt": {Type: guestproto.ReviewFile, Size: 2, SHA256: sum("b\n")},
+		"link":      {Type: guestproto.ReviewSymlink, Link: "/etc/passwd"},
+	} {
+		got, ok := byPath[path]
+		if !ok {
+			t.Errorf("the list has no %s", path)
+			continue
+		}
+		if got.Type != want.Type || got.Size != want.Size || got.SHA256 != want.SHA256 || got.Opaque != want.Opaque || got.Link != want.Link {
+			t.Errorf("%s = %+v, want %+v", path, got, want)
+		}
+	}
+	for _, path := range []string{"keep.txt", "untouched.txt", "dir/a.txt", "node_modules/x"} {
+		if _, ok := byPath[path]; ok {
+			t.Errorf("the list has %s", path)
+		}
+	}
+	tarEntries := mustReviewGet(t, d, id, []string{"mod.txt", "link", "dir", "new.txt"})
+	if got := tarNames(tarEntries); !reflect.DeepEqual(got, []string{"mod.txt", "link", "dir/", "new.txt"}) {
+		t.Errorf("the tar entries %q", got)
+	}
+	if tarEntries[0].data != "changed\n" || tarEntries[1].link != "/etc/passwd" || tarEntries[3].data != "new\n" {
+		t.Errorf("the tar data: %+v", tarEntries)
+	}
+
+	// The real guest agent gives the same list in a running sandbox.
+	drv2, err := New(Options{Paths: p, Settings: e.settings, VMMPath: e.vmm, InitPath: sandpitInitBinary(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2 := drv2.(*driver)
+	if err := d2.Start(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	startGateway(t, d2, id)
+	guestList := guestReviewList(t, d2, id)
+	if len(guestList) != len(hostList) {
+		t.Errorf("the guest agent lists %d entries, the driver %d:\n%+v", len(guestList), len(hostList), guestList)
+	}
+	for i := range min(len(guestList), len(hostList)) {
+		gl, hl := guestList[i], hostList[i]
+		gl.Since, hl.Since = 0, 0
+		if gl != hl {
+			t.Errorf("entry %d: the guest agent gives %+v, the driver %+v", i, gl, hl)
+		}
+	}
+	if err := d2.Stop(ctx, id, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+
+	// The prune list of the next start removes the entries that are still
+	// the same, and keeps a file that changed.
+	spec.ReviewPrune = []guestproto.ReviewPrune{
+		{Path: "mod.txt", Type: guestproto.ReviewFile, SHA256: sum("changed\n")},
+		{Path: "del.txt", Type: guestproto.ReviewWhiteout},
+		{Path: "new.txt", Type: guestproto.ReviewFile, SHA256: sum("other\n")},
+	}
+	if err := d.Start(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	startGateway(t, d, id)
+	g = dialTestGuest(t, d, id)
+	if out := g.sh(agent, "cd "+ws+" && cat mod.txt del.txt new.txt"); out != "old\ndel\nnew" {
+		t.Errorf("the merged view after the prune: %q", out)
+	}
+	if after := snapshotTree(t, ws); !reflect.DeepEqual(after, before) {
+		t.Errorf("the host workspace changed:\n got %v\nwant %v", after, before)
+	}
+	if err := d.Stop(ctx, id, 10*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	byPath = map[string]guestproto.ReviewEntry{}
+	for _, en := range mustReviewList(t, d, id) {
+		byPath[en.Path] = en
+	}
+	for _, path := range []string{"mod.txt", "del.txt"} {
+		if _, ok := byPath[path]; ok {
+			t.Errorf("the prune left %s", path)
+		}
+	}
+	if _, ok := byPath["new.txt"]; !ok {
+		t.Error("the prune removed a file with another SHA-256")
+	}
+}
+
+// guestReviewList calls guestproto.OpReviewList of the guest agent of the
+// running sandbox id.
+func guestReviewList(t *testing.T, d *driver, id string) []guestproto.ReviewEntry {
+	t.Helper()
+	conn, err := d.DialGuest(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, hello, err := guestproto.NewClient(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cl.Close()
+	if !slices.Contains(hello.Features, guestproto.FeatureReview) {
+		t.Fatalf("the guest agent has no review feature: %+v", hello)
+	}
+	st, _, err := cl.Stream(guestproto.Request{Op: guestproto.OpReviewList})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.SetDeadline(time.Now().Add(30 * time.Second))
+	list, err := readReviewList(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
 }

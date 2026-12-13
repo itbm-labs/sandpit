@@ -30,6 +30,16 @@ Commands:
                                       write the changes of a stopped gVisor
                                       sandbox as an image layer (tar) to
                                       standard output
+  review-list --src <dir> --plan <json>
+                                      write the entries of the review
+                                      overlay of a stopped gVisor sandbox
+                                      to standard output
+  review-get --src <dir> --plan <json>
+                                      read a JSON path list on standard
+                                      input and write these entries of the
+                                      review overlay of a stopped gVisor
+                                      sandbox as a tar stream to standard
+                                      output
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
   probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>
                                       check KVM, libkrun and the jail of the
@@ -68,6 +78,10 @@ func main(args []string) int {
 		return runDiskUsage(args[1:])
 	case "export":
 		return runExport(args[1:])
+	case "review-list":
+		return runReviewList(args[1:])
+	case "review-get":
+		return runReviewGet(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "connect":
