@@ -1,0 +1,536 @@
+package envfile
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client/clienttest"
+)
+
+// fakePrompter answers the questions of Apply and Down.
+type fakePrompter struct {
+	mu        sync.Mutex
+	yes       bool
+	value     string
+	questions []string
+	prompts   []string
+}
+
+func (p *fakePrompter) Confirm(_ context.Context, q string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.questions = append(p.questions, q)
+	return p.yes, nil
+}
+
+func (p *fakePrompter) Secret(_ context.Context, prompt string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.prompts = append(p.prompts, prompt)
+	return p.value, nil
+}
+
+// fakeOutput records the output of Apply and Down.
+type fakeOutput struct {
+	mu     sync.Mutex
+	lines  []string
+	stdout bytes.Buffer
+}
+
+func (o *fakeOutput) Progress(key, msg string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.lines = append(o.lines, key+": "+msg)
+}
+
+func (o *fakeOutput) Warn(key, msg string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.lines = append(o.lines, key+": warning: "+msg)
+}
+
+func (o *fakeOutput) SetupOutput(string) (io.Writer, io.Writer) { return &o.stdout, io.Discard }
+
+func (o *fakeOutput) text() string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return strings.Join(o.lines, "\n")
+}
+
+// execRecorder records the commands that run in the fake daemon.
+type execRecorder struct {
+	mu   sync.Mutex
+	cmds []string
+	// fail is the exit code of the command with this text.
+	fail map[string]int
+}
+
+func (r *execRecorder) run(x *clienttest.ExecIO) int {
+	cmd := strings.Join(x.Cmd, " ")
+	r.mu.Lock()
+	r.cmds = append(r.cmds, cmd)
+	code := r.fail[cmd]
+	r.mu.Unlock()
+	_, _ = io.WriteString(x.Stdout, "ran "+cmd+"\n")
+	return code
+}
+
+func (r *execRecorder) list() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.cmds)
+}
+
+const secretValue = "sk-test-0123456789abcdef"
+
+const applyFile = `version: 1
+sandboxes:
+  web:
+    agent: claude
+    name: web-dev
+    ports: ["8080:3000"]
+    network:
+      allow: [registry.npmjs.org]
+    secrets:
+      custom:
+        stripe-key: {host: api.stripe.com}
+    setup:
+      - npm ci
+      - make build
+`
+
+func (e *testEnv) recorder(t *testing.T) *execRecorder {
+	t.Helper()
+	r := &execRecorder{fail: map[string]int{}}
+	e.srv.Lock()
+	e.srv.ExecFunc = r.run
+	e.srv.Unlock()
+	return r
+}
+
+func TestApplyTwice(t *testing.T) {
+	e := newTestEnv(t)
+	rec := e.recorder(t)
+	f := e.load(t, applyFile)
+	pr := &fakePrompter{value: secretValue}
+	out := &fakeOutput{}
+	var before []api.SandboxCreate
+	opts := ApplyOptions{Prompter: pr, Output: out, BeforeCreate: func(_ context.Context, req api.SandboxCreate) error {
+		before = append(before, req)
+		return nil
+	}}
+
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 1 {
+		t.Fatalf("result %+v", res)
+	}
+	ri := res.Items[0]
+	if ri.Key != "web" || ri.Name != "web-dev" || ri.Action != ResultCreated || ri.Setup != 2 || ri.State != string(api.SandboxStateRunning) || ri.Error != "" {
+		t.Fatalf("result item %+v", ri)
+	}
+	if len(before) != 1 || str(before[0].Name) != "web-dev" {
+		t.Fatalf("BeforeCreate calls %+v", before)
+	}
+	if got := rec.list(); !slices.Equal(got, []string{"sh -c npm ci", "sh -c make build"}) {
+		t.Fatalf("commands %q", got)
+	}
+	if !strings.Contains(out.stdout.String(), "ran sh -c make build") {
+		t.Fatalf("setup output %q", out.stdout.String())
+	}
+
+	// The create request: stopped, with the labels.
+	creates := e.srv.RequestsTo("POST", "/v1/sandboxes")
+	if len(creates) != 1 {
+		t.Fatalf("%d creates", len(creates))
+	}
+	var req api.SandboxCreate
+	if err := json.Unmarshal(creates[0].Body, &req); err != nil {
+		t.Fatal(err)
+	}
+	if req.Start == nil || *req.Start || (*req.Labels)[LabelFile] != f.Path || (*req.Labels)[LabelKey] != "web" {
+		t.Fatalf("create request %s", creates[0].Body)
+	}
+
+	e.srv.Lock()
+	var sb *api.Sandbox
+	for _, s := range e.srv.Sandboxes {
+		sb = s
+	}
+	nsb := len(e.srv.Sandboxes)
+	rules := slices.Clone(e.srv.Rules)
+	value := e.srv.SecretValues["web-dev/stripe-key"]
+	_, agent := e.srv.Execs[sb.Id+".agent"]
+	e.srv.Unlock()
+	if nsb != 1 || sb.Ports == nil || len(*sb.Ports) != 1 || (*sb.Ports)[0].HostPort != 8080 {
+		t.Fatalf("sandbox %+v", sb)
+	}
+	if len(rules) != 1 || rules[0].Source != api.PolicyRuleSourceEnv || str(rules[0].Sandbox) != "web-dev" || rules[0].Hosts[0] != "registry.npmjs.org" {
+		t.Fatalf("rules %+v", rules)
+	}
+	if value != secretValue || len(pr.prompts) != 1 || !strings.Contains(pr.prompts[0], "stripe-key") {
+		t.Fatalf("secret %q, prompts %q", value, pr.prompts)
+	}
+	if !agent {
+		t.Fatal("the agent did not start")
+	}
+
+	// The second Apply finds the sandbox by its labels and changes
+	// nothing.
+	p2 := e.plan(t, f)
+	if it := p2.Item("web"); it.FoundBy != FoundByLabels || it.Action() != ActionNone {
+		t.Fatalf("second plan: %+v, action %s", it, it.Action())
+	}
+	res, err = Apply(context.Background(), e.c, p2, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultUnchanged || ri.Setup != 0 {
+		t.Fatalf("second result %+v", ri)
+	}
+	if got := rec.list(); len(got) != 2 {
+		t.Fatalf("setup ran again: %q", got)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 1 || len(before) != 1 {
+		t.Fatalf("%d creates", n)
+	}
+	if len(e.srv.RequestsTo("POST", "/v1/policy/rules")) != 1 || len(e.srv.RequestsTo("POST", "/v1/sandboxes/web-dev/ports")) != 1 {
+		t.Fatal("the second Apply changed rules or ports")
+	}
+	if len(pr.prompts) != 1 {
+		t.Fatalf("prompts %q", pr.prompts)
+	}
+
+	// No output and no result has the secret value.
+	all := out.text()
+	for _, ri := range res.Items {
+		all += ri.Error + strings.Join(ri.Warnings, "")
+	}
+	if strings.Contains(all, secretValue) || strings.Contains(strings.Join(pr.prompts, ""), secretValue) {
+		t.Fatal("the secret value is in the output")
+	}
+}
+
+func TestApplyStopped(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    network: {allow: [a.example]}\n    ports: [\"8080:3000\"]\n    setup: [\"true\"]\n")
+	e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), State: api.SandboxStateStopped, Labels: labels(f, "web"),
+		Ports: &[]api.Port{{HostIp: ptr("127.0.0.1"), HostPort: 8080, GuestPort: 4000, Protocol: ptr(api.PortProtocolTcp)}}})
+	e.srv.Lock()
+	e.srv.Rules = []api.PolicyRule{envRule("claude-x", api.RuleDecisionAllow, "old.example")}
+	e.srv.Unlock()
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultUpdated || ri.State != string(api.SandboxStateRunning) || ri.Setup != 0 {
+		t.Fatalf("result %+v", ri)
+	}
+	e.srv.Lock()
+	rules := slices.Clone(e.srv.Rules)
+	sb := *e.srv.Sandboxes[func() string {
+		for id := range e.srv.Sandboxes {
+			return id
+		}
+		return ""
+	}()]
+	e.srv.Unlock()
+	if len(rules) != 1 || rules[0].Hosts[0] != "a.example" {
+		t.Fatalf("rules %+v", rules)
+	}
+	if sb.Ports == nil || len(*sb.Ports) != 1 || (*sb.Ports)[0].GuestPort != 3000 {
+		t.Fatalf("ports %+v", sb.Ports)
+	}
+
+	// A stopped sandbox with no other change only starts.
+	e.srv.Lock()
+	for _, s := range e.srv.Sandboxes {
+		s.State = api.SandboxStateStopped
+	}
+	e.srv.Unlock()
+	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
+	if err != nil || res.Items[0].Action != ResultStarted {
+		t.Fatalf("Apply = %+v, %v", res, err)
+	}
+}
+
+func TestApplyNeedInput(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	f := e.load(t, applyFile)
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
+	if !errors.Is(err, ErrNeedInput) || !strings.Contains(err.Error(), "web: ") || !strings.Contains(err.Error(), "stripe-key") {
+		t.Fatalf("Apply: %v", err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultFailed || ri.Error == "" {
+		t.Fatalf("result %+v", ri)
+	}
+	// Apply asks before the create, so no sandbox stays.
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+		t.Fatalf("%d creates", n)
+	}
+	// A short value is refused before it goes to the daemon.
+	e2 := newTestEnv(t)
+	e2.recorder(t)
+	f2 := e2.load(t, applyFile)
+	_, err = Apply(context.Background(), e2.c, e2.plan(t, f2), ApplyOptions{Prompter: &fakePrompter{value: "short"}})
+	if err == nil || !strings.Contains(err.Error(), "at least 8 bytes") || strings.Contains(err.Error(), "short") {
+		t.Fatalf("short value: %v", err)
+	}
+}
+
+func TestApplyUndo(t *testing.T) {
+	e := newTestEnv(t)
+	rec := e.recorder(t)
+	f := e.load(t, applyFile)
+	e.srv.Lock()
+	e.srv.FailPublish = &api.Error{Code: "conflict", Message: "the host port 8080 is in use"}
+	e.srv.Unlock()
+	pr := &fakePrompter{value: secretValue}
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: pr})
+	if err == nil || !strings.Contains(err.Error(), "in use") {
+		t.Fatalf("Apply: %v", err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultFailed || ri.Sandbox != nil {
+		t.Fatalf("result %+v", ri)
+	}
+	// The new sandbox is gone, so the next Apply creates it again and
+	// runs the setup.
+	e.srv.Lock()
+	n := len(e.srv.Sandboxes)
+	e.srv.FailPublish = nil
+	e.srv.Unlock()
+	if n != 0 {
+		t.Fatalf("%d sandboxes stay", n)
+	}
+	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: pr})
+	if err != nil || res.Items[0].Action != ResultCreated || res.Items[0].Setup != 2 {
+		t.Fatalf("second Apply = %+v, %v", res.Items, err)
+	}
+	if got := rec.list(); len(got) != 2 {
+		t.Fatalf("commands %q", got)
+	}
+}
+
+func TestApplyRequiredSecret(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    secrets: {require: [github]}\n  api:\n    agent: codex\n    mode: mountless\n")
+	e.recorder(t)
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
+	if err == nil || !strings.Contains(err.Error(), "web: the required secrets github do not exist") {
+		t.Fatalf("Apply: %v", err)
+	}
+	// Apply continues with the next entry.
+	if len(res.Items) != 2 || res.Items[0].Action != ResultFailed || res.Items[1].Action != ResultCreated {
+		t.Fatalf("result %+v", res.Items)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 1 {
+		t.Fatalf("%d creates, want 1", n)
+	}
+}
+
+func TestApplySetupFails(t *testing.T) {
+	e := newTestEnv(t)
+	rec := e.recorder(t)
+	rec.fail["sh -c make build"] = 3
+	f := e.load(t, applyFile)
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{value: secretValue}})
+	if err == nil || !strings.Contains(err.Error(), "setup line 2 exited with code 3") || strings.Contains(err.Error(), "make build") {
+		t.Fatalf("Apply: %v", err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultCreated || ri.Setup != 1 || ri.Error == "" {
+		t.Fatalf("result %+v", ri)
+	}
+	// The sandbox stays, and the setup does not run again.
+	res, err = Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Prompter: &fakePrompter{value: secretValue}})
+	if err != nil || res.Items[0].Action != ResultUnchanged {
+		t.Fatalf("second Apply = %+v, %v", res.Items, err)
+	}
+	if got := rec.list(); len(got) != 2 {
+		t.Fatalf("commands %q", got)
+	}
+}
+
+func TestApplyDrift(t *testing.T) {
+	setup := func(t *testing.T) (*testEnv, *File) {
+		e := newTestEnv(t)
+		e.recorder(t)
+		f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    template: ghcr.io/sandpit/claude:2\n    setup: [\"echo hi\"]\n")
+		e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), Labels: labels(f, "web"),
+			Template: api.TemplateRef{Ref: "ghcr.io/sandpit/claude:1"}})
+		return e, f
+	}
+	t.Run("warn", func(t *testing.T) {
+		e, f := setup(t)
+		res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ri := res.Items[0]; ri.Action != ResultUnchanged || !hasText(ri.Warnings, "drift: template") {
+			t.Fatalf("result %+v", ri)
+		}
+	})
+	t.Run("recreate needs an answer", func(t *testing.T) {
+		e, f := setup(t)
+		_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true})
+		if !errors.Is(err, ErrNeedInput) {
+			t.Fatalf("Apply: %v", err)
+		}
+	})
+	t.Run("recreate declined", func(t *testing.T) {
+		e, f := setup(t)
+		pr := &fakePrompter{}
+		res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true, Prompter: pr})
+		if err != nil || len(pr.questions) != 1 || !hasText(res.Items[0].Warnings, "drift") {
+			t.Fatalf("Apply = %+v, %v; questions %q", res, err, pr.questions)
+		}
+		if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+			t.Fatalf("%d creates", n)
+		}
+	})
+	t.Run("recreate", func(t *testing.T) {
+		e, f := setup(t)
+		res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true, Yes: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ri := res.Items[0]; ri.Action != ResultRecreated || ri.Setup != 1 {
+			t.Fatalf("result %+v", ri)
+		}
+		e.srv.Lock()
+		defer e.srv.Unlock()
+		if len(e.srv.Sandboxes) != 1 {
+			t.Fatalf("%d sandboxes", len(e.srv.Sandboxes))
+		}
+		for _, sb := range e.srv.Sandboxes {
+			if sb.Template.Ref != "ghcr.io/sandpit/claude:2" {
+				t.Fatalf("template %s", sb.Template.Ref)
+			}
+		}
+	})
+}
+
+func TestApplyRecreateSecrets(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: dev\n    template: t:2\n    secrets: {custom: {tok: {host: a.example}}}\n")
+	e.srv.AddSandbox(api.Sandbox{Name: "dev", Agent: "claude", Workspace: ptr(e.dir), Labels: labels(f, "web"), Template: api.TemplateRef{Ref: "t:1"}})
+	e.srv.Lock()
+	e.srv.Secrets["dev/tok"] = api.Secret{Scope: "dev", Name: "tok", Kind: api.SecretKindCustom, Hosts: &[]string{"a.example"}, Env: &[]string{"TOK"}, Store: ptr("file")}
+	e.srv.Unlock()
+	// With no answer, the sandbox stays.
+	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true, Yes: true}); !errors.Is(err, ErrNeedInput) {
+		t.Fatalf("Apply: %v", err)
+	}
+	if n := len(e.srv.RequestsTo("DELETE", "/v1/sandboxes/dev")); n != 0 {
+		t.Fatalf("%d removals", n)
+	}
+	// The removal removes the secrets of the scope, so Apply asks for
+	// the value of each custom secret before it.
+	pr := &fakePrompter{value: secretValue}
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Recreate: true, Yes: true, Prompter: pr})
+	if err != nil || res.Items[0].Action != ResultRecreated {
+		t.Fatalf("Apply = %+v, %v", res, err)
+	}
+	if len(pr.prompts) != 1 {
+		t.Fatalf("prompts %q", pr.prompts)
+	}
+}
+
+func TestApplyBeforeCreateFails(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude}\n")
+	boom := errors.New("no template")
+	_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{BeforeCreate: func(context.Context, api.SandboxCreate) error { return boom }})
+	if !errors.Is(err, boom) {
+		t.Fatalf("Apply: %v", err)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+		t.Fatalf("%d creates", n)
+	}
+}
+
+func TestDown(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: web-dev\n  api:\n    agent: codex\n    mode: mountless\n")
+	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	res, err := Down(ctx, e.c, f, nil, DownOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Items) != 2 || res.Items[0].Key != "web" || res.Items[0].Action != ResultStopped || res.Items[1].Action != ResultStopped {
+		t.Fatalf("result %+v", res.Items)
+	}
+	res, err = Down(ctx, e.c, f, []string{"api"}, DownOptions{})
+	if err != nil || len(res.Items) != 1 || res.Items[0].Action != ResultUnchanged {
+		t.Fatalf("second Down = %+v, %v", res, err)
+	}
+	if _, err := Down(ctx, e.c, f, []string{"nope"}, DownOptions{}); err == nil {
+		t.Fatal("Down of an unknown entry")
+	}
+
+	// A removal asks one time.
+	if _, err := Down(ctx, e.c, f, nil, DownOptions{Remove: true}); !errors.Is(err, ErrNeedInput) {
+		t.Fatalf("remove with no prompter: %v", err)
+	}
+	pr := &fakePrompter{}
+	if _, err := Down(ctx, e.c, f, nil, DownOptions{Remove: true, Prompter: pr}); !errors.Is(err, ErrDeclined) {
+		t.Fatalf("remove declined: %v", err)
+	}
+	if len(pr.questions) != 1 || !strings.Contains(pr.questions[0], "web-dev") {
+		t.Fatalf("questions %q", pr.questions)
+	}
+	e.srv.Lock()
+	n := len(e.srv.Sandboxes)
+	e.srv.Unlock()
+	if n != 2 {
+		t.Fatalf("a declined removal removed sandboxes: %d stay", n)
+	}
+	pr.yes = true
+	res, err = Down(ctx, e.c, f, nil, DownOptions{Remove: true, Prompter: pr})
+	if err != nil || res.Items[0].Action != ResultRemoved || res.Items[1].Action != ResultRemoved {
+		t.Fatalf("remove = %+v, %v", res, err)
+	}
+	e.srv.Lock()
+	n = len(e.srv.Sandboxes)
+	e.srv.Unlock()
+	if n != 0 {
+		t.Fatalf("%d sandboxes stay", n)
+	}
+	res, err = Down(ctx, e.c, f, nil, DownOptions{Remove: true, Yes: true})
+	if err != nil || res.Items[0].Action != ResultMissing || res.Items[1].Action != ResultMissing {
+		t.Fatalf("Down of missing sandboxes = %+v, %v", res, err)
+	}
+}
+
+func TestDownByName(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, name: dev}\n")
+	e.srv.AddSandbox(api.Sandbox{Name: "dev", Agent: "codex"})
+	if _, err := Down(context.Background(), e.c, f, nil, DownOptions{}); err == nil || !strings.Contains(err.Error(), "exists for the agent codex") {
+		t.Fatalf("Down: %v", err)
+	}
+	e2 := newTestEnv(t)
+	f2 := e2.load(t, "version: 1\nsandboxes:\n  web: {agent: claude, name: dev}\n")
+	e2.srv.AddSandbox(api.Sandbox{Name: "dev", Agent: "claude"})
+	res, err := Down(context.Background(), e2.c, f2, nil, DownOptions{})
+	if err != nil || res.Items[0].Action != ResultStopped {
+		t.Fatalf("Down = %+v, %v", res, err)
+	}
+}

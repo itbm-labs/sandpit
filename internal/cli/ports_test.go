@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -79,7 +80,7 @@ func TestParsePortSpec(t *testing.T) {
 		{"8080:3000/tcp/tcp", "not supported", ""},
 		{"127.0.0.1/8:8080:3000", "the protocol must come last", ""},
 		{"1.2.3.4:5:6:7", "an IPv6 address must be in brackets", ""},
-		{strings.Repeat("1", maxPortSpec+1), "longer than", ""},
+		{strings.Repeat("1", portfwd.MaxSpec+1), "longer than", ""},
 	}
 	for _, tt := range bad {
 		_, err := parsePortSpec(tt.in)
@@ -91,7 +92,7 @@ func TestParsePortSpec(t *testing.T) {
 		if !strings.Contains(se.msg, tt.msg) || !strings.Contains(se.hint, tt.hint) || se.hint == "" {
 			t.Errorf("parsePortSpec(%q): error %q, hint %q; want %q and %q", tt.in, se.msg, se.hint, tt.msg, tt.hint)
 		}
-		if len(se.msg) > 4*maxPortSpec+200 {
+		if len(se.msg) > 4*portfwd.MaxSpec+200 {
 			t.Errorf("parsePortSpec(%q): the error has %d bytes", tt.in, len(se.msg))
 		}
 	}
@@ -137,42 +138,6 @@ func TestParseHostSpec(t *testing.T) {
 			t.Errorf("parseHostSpec(%q): error %q, hint %q; want %q and %q", tt.in, se.msg, se.hint, tt.msg, tt.hint)
 		}
 	}
-}
-
-// FuzzParsePortSpec checks that the spec parsers do not panic, that a
-// spec that they accept has ports from 1 to 65535, and that the normal
-// form of a spec gives the same spec again.
-func FuzzParsePortSpec(f *testing.F) {
-	for _, s := range []string{
-		"8080:3000", "127.0.0.1:8080:3000/tcp", "[::1]:8080:3000", "[::ffff:10.0.0.1]:1:2",
-		"localhost:1:2", "[fe80::1%eth0]:1:2", "8080", "[::1]:8080", "0.0.0.0:80", "::1:2:3", "1:2/udp", "[1.2.3.4]:5:6",
-	} {
-		f.Add(s)
-	}
-	f.Fuzz(func(t *testing.T, s string) {
-		check := func(name string, parse func(string) (portSpec, error), hostOnly bool) {
-			p, err := parse(s)
-			if err != nil {
-				var se *sandpitError
-				if !errors.As(err, &se) || se.msg == "" || se.hint == "" {
-					t.Fatalf("%s(%q): error %#v", name, s, err)
-				}
-				return
-			}
-			if p.hostPort == 0 || hostOnly != (p.guestPort == 0) {
-				t.Fatalf("%s(%q) = %+v", name, s, p)
-			}
-			if p.hostIP.IsValid() && (p.hostIP.Zone() != "" || p.hostIP.Is4In6() || p.hostIP.IsMulticast()) {
-				t.Fatalf("%s(%q): host address %v", name, s, p.hostIP)
-			}
-			q, err := parse(p.String())
-			if err != nil || q != p {
-				t.Fatalf("%s(%q) = %s, which parses to %+v, %v", name, s, p, q, err)
-			}
-		}
-		check("parsePortSpec", parsePortSpec, false)
-		check("parseHostSpec", parseHostSpec, true)
-	})
 }
 
 func TestPortPublish(t *testing.T) {

@@ -1,0 +1,100 @@
+package envfile
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// FuzzLoad checks that Parse never panics, that each error is an *Error
+// with text that is safe for a terminal, and that an accepted file is valid
+// and has a stable digest.
+func FuzzLoad(f *testing.F) {
+	f.Add([]byte(goodFile))
+	f.Add([]byte(applyFile))
+	f.Add([]byte(webFile))
+	f.Add([]byte("version: 1\nsandboxes:\n  web: &a {agent: claude}\n  api: *a\n"))
+	f.Add([]byte("version: 1\n---\nversion: 1\n"))
+	f.Add([]byte("version: !!binary AQ==\n"))
+	f.Add([]byte("version: 1\nsandboxes:\n  web:\n    env: {A: \"x\\u202ey\"}\n    ports: [\"0.0.0.0:80:80/tcp\", \"[::1]:81:81\"]\n"))
+	f.Add([]byte("version: 1\nsandboxes:\n  \"a\\u001bb\": {name: x}\n  \"c\": {name: x}\n"))
+	f.Add([]byte("version: 1\nsandboxes:\n  web:\n    secrets: {custom: {a.b: {host: \"h:1\", env: [A_B], prefix: \"\"}}}\n"))
+	f.Add([]byte("{version: 1, sandboxes: {web: {mounts: [{source: a, target: /a, read_only: true}], mode: review}}}\n"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		file, err := Parse("/fuzz/project/"+FileName, data)
+		if err != nil {
+			if file != nil {
+				t.Fatal("Parse returned a file and an error")
+			}
+			checkFuzzError(t, err)
+			return
+		}
+		if err := file.Validate(); err != nil {
+			t.Fatalf("Validate of an accepted file: %v", err)
+		}
+		if file.Digest() != file.Digest() {
+			t.Fatal("the digest is not stable")
+		}
+		if len(file.Sandboxes) == 0 || len(file.Sandboxes) > MaxSandboxes {
+			t.Fatalf("%d sandboxes", len(file.Sandboxes))
+		}
+		for _, k := range file.Keys() {
+			if file.Position(join("sandboxes", k)).Line == 0 {
+				t.Fatalf("no position for the entry %q", k)
+			}
+			s := file.Lookup(k)
+			for _, p := range desiredPorts(s) {
+				if _, err := p.Mapping().Validate(); err != nil {
+					t.Fatalf("accepted port %v: %v", p, err)
+				}
+			}
+			// The plan texts of an accepted entry are safe for a terminal.
+			for _, x := range file.sensitive(s, apiRequestForFuzz(file, s)) {
+				checkSafe(t, x)
+			}
+		}
+	})
+}
+
+// apiRequestForFuzz returns the create request of an entry, or an empty
+// request when the workspace does not exist.
+func apiRequestForFuzz(f *File, s *Spec) api.SandboxCreate {
+	r, _ := f.request(s)
+	return r
+}
+
+func checkFuzzError(t *testing.T, err error) {
+	t.Helper()
+	var walk func(error)
+	walk = func(e error) {
+		if j, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, x := range j.Unwrap() {
+				walk(x)
+			}
+			return
+		}
+		var fe *Error
+		if !errors.As(e, &fe) {
+			t.Fatalf("error %T %q is not an *Error", e, e)
+		}
+		if fe.Msg == "" {
+			t.Fatal("an error with no message")
+		}
+		checkSafe(t, fe.Error())
+	}
+	walk(err)
+}
+
+// checkSafe fails when s has text that can change a terminal.
+func checkSafe(t *testing.T, s string) {
+	t.Helper()
+	if !utf8.ValidString(s) {
+		t.Fatalf("text %q is not UTF-8", s)
+	}
+	if i := strings.IndexFunc(s, func(r rune) bool { return badRune(r, utf8.RuneLen(r)) }); i >= 0 {
+		t.Fatalf("text %q has a control character at byte %d", s, i)
+	}
+}
