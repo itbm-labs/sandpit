@@ -307,11 +307,17 @@ func (m *manager) runSave(ctx context.Context, opID string, e *entry, ref string
 	removing := e.removeWanted
 	m.mu.Unlock()
 	if stopped && !removing {
-		// The context of the daemon, not of the operation: a cancelled
-		// or failed save starts the sandbox again too. A sandbox that a
+		// Not the context of the operation: a cancelled or failed save
+		// starts the sandbox again too. Not m.ctx either: a daemon stop
+		// during the save cancels m.ctx, and the sandbox must run after
+		// the restart of the daemon. Close waits for the operations, so
+		// the start ends before the daemon stops. A sandbox that a
 		// forced remove waits for does not start again.
 		progress("starting the sandbox again")
-		if serr := m.doStart(m.ctx, e, opID); serr != nil {
+		sctx, scancel := context.WithTimeout(context.WithoutCancel(m.ctx), defaultStartTimeout)
+		serr := m.doStart(sctx, e, opID)
+		scancel()
+		if serr != nil {
 			msg := asError(serr, CodeInternal).Message
 			warnings = append(warnings, "The sandbox did not start again after the save: "+msg)
 			m.log.Warn("sandbox did not start again after a template save", "sandbox", sb.Name, "err", msg)

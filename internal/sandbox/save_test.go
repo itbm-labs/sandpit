@@ -570,6 +570,34 @@ func TestSaveTemplateCancel(t *testing.T) {
 	}
 }
 
+// A daemon stop during a save with Stop starts the sandbox again, so that
+// it runs after the restart of the daemon.
+func TestSaveTemplateDaemonStop(t *testing.T) {
+	te, xd := newSaveEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Name: "box", Mode: ModeMountless, Start: true})
+	xd.setLayer(reg("etc/a", strings.Repeat("a", 4096)), reg("etc/b", "b"))
+	xd.block = true
+	// As in a real backend, a start stops when its context ends.
+	te.drv.mu.Lock()
+	te.drv.startDelay = 10 * time.Millisecond
+	te.drv.mu.Unlock()
+	if _, err := te.m.SaveTemplate(context.Background(), SaveRequest{Sandbox: "box", Ref: "my-template:1", Stop: true}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-xd.started:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the export did not start")
+	}
+	te.reopen()
+	if got := te.get("box"); got.State != StateRunning {
+		t.Errorf("state after the restart %s, error %q", got.State, got.Error)
+	}
+	if n := te.drv.startCount(sb.ID); n != 2 {
+		t.Errorf("starts %d, want 2", n)
+	}
+}
+
 // A cancel during the stop does not stop the stop half way: the stop
 // completes, the save stops after it, and the sandbox starts again.
 func TestSaveTemplateCancelAtStop(t *testing.T) {

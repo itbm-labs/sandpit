@@ -435,8 +435,9 @@ ready. It shows the progress on stderr.
 
 - The sandbox must be stopped. With `--stop`, the command stops a running
   sandbox first, and starts it again after the save. The sandbox starts
-  again also when the save fails or when you cancel it. When the start
-  fails, the command shows a warning, and the new template stays.
+  again also when the save fails, when you cancel it, or when the daemon
+  stops during the save. When the start fails, the command shows a
+  warning, and the new template stays.
 - Without `--stop`, a running sandbox gives the error
   `sandbox NAME is running` and the hint `Stop it first, or use --stop.`
 - `TEMPLATE` is a registry reference with a tag, for example
