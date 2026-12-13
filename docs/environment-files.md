@@ -1,0 +1,536 @@
+# Environment files
+
+This page explains environment files (`sandpit.yaml`). An environment file
+lists the sandboxes of a project. `sandpit env up` makes and starts them,
+and `sandpit env down` stops them. The page tells how to write the file,
+how Sandpit finds it, why it asks before it applies a file, what it
+changes in a sandbox that exists, and the limits.
+
+## What an environment file does
+
+An environment file describes each sandbox of a project: the agent, the
+workspace, the template, the network rules, the published ports, the
+secrets and the commands that prepare the sandbox. Put the file in the
+folder of the project, and add it to version control. Each person in the
+team can then make the same sandboxes with one command.
+
+The file cannot do these things:
+
+- It cannot run a command on the host. The file has no key for a host
+  command, and the CLI refuses each key that it does not know, for example
+  `hooks` or `lifecycle`.
+- It cannot hold a secret value. The file names secrets. `sandpit env up`
+  asks for the values in the terminal and sends them only to the daemon.
+- It cannot give a real credential to the guest through an environment
+  variable. See [Secrets](#secrets).
+
+## Write a file and start the sandboxes
+
+1. Go to the folder of the project:
+
+   ```console
+   $ cd ~/src/my-app
+   ```
+
+2. Write `sandpit.yaml`:
+
+   ```yaml
+   version: 1
+   sandboxes:
+     web:
+       agent: claude
+       ports: ["8080:3000"]
+       network:
+         allow: [registry.npmjs.org]
+       setup:
+         - npm ci
+   ```
+
+3. Examine the plan. The command changes nothing:
+
+   ```console
+   $ sandpit env up --dry-run
+   ```
+
+4. Make and start the sandboxes. The command shows the plan again and asks
+   you to accept it:
+
+   ```console
+   $ sandpit env up
+   Plan for /home/me/src/my-app/sandpit.yaml (you did not accept this file before):
+
+   web: create a sandbox
+     - create a sandbox for the agent claude in /home/me/src/my-app
+     ! add the env rule: allow network "registry.npmjs.org"
+     - publish the port 127.0.0.1:8080 -> 3000/tcp
+     - run once in the guest: "npm ci"
+     The entry gives the sandbox these items:
+     ! network rule: allow "registry.npmjs.org"
+
+   A line that starts with ! widens what a sandbox can do. Examine these lines.
+   Apply this plan, and trust this version of the file? [y/N] y
+   web: Creating the sandbox
+   web: Adding the env rule: allow network "registry.npmjs.org"
+   web: Publishing the port 127.0.0.1:8080 -> 3000/tcp
+   web: Starting sandbox claude-my-app
+   web: Running setup line 1 of 1
+   ...
+   web: Starting the agent
+   KEY   NAME            STATE     ACTION
+   web   claude-my-app   running   created
+   ```
+
+5. Attach to the agent:
+
+   ```console
+   $ sandpit attach claude-my-app
+   ```
+
+6. At the end of the day, stop the sandboxes:
+
+   ```console
+   $ sandpit env down
+   ```
+
+## How the CLI finds the file
+
+With no `-f FILE`, the CLI looks for `sandpit.yaml` in the current folder,
+then in each parent folder. The search stops at the first of these
+folders:
+
+- a folder that has `.git` (a file or a folder), so that the search stays
+  in one Git work tree;
+- your home folder;
+- the root folder.
+
+Give another file with `-f FILE`. A relative `FILE` starts at the current
+folder. The file must be a regular file of at most 256 KiB.
+
+Relative paths in the file start at the folder of the file. A path that
+starts with `~/` starts at your home folder.
+
+## The keys of the file
+
+The file is YAML. It has two keys at the top:
+
+| Key | Value |
+| --- | --- |
+| `version` | Must be `1`. |
+| `sandboxes` | The entries: 1 to 16. Each entry is one sandbox. |
+
+The key of an entry has 1 to 31 lower-case letters, digits and hyphens,
+and starts with a letter or a digit. Use the key with `env up KEY` and
+`env down KEY`.
+
+The CLI reads the file strictly. These are errors: an unknown key, a key
+that occurs two times, a YAML alias or anchor, a value of the wrong type,
+and a second YAML document. Each error names the file, the line, the
+column and the field:
+
+```text
+Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port ...
+```
+
+### Keys of an entry
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `agent` | The agent, for example `claude` or `codex`. | The key of the entry. |
+| `name` | The sandbox name. | The daemon selects it: `<agent>-<folder>`. |
+| `workspace` | The workspace folder. | `.`, the folder of the file. |
+| `mode` | `direct`, `clone`, `mountless` or `review`. See [Workspaces](workspaces.md). | `direct` |
+| `template` | The template, for example `my-tools:1`. | The template of the agent. |
+| `backend` | `auto`, `gvisor`, `libkrun`, `vz`, `microvm` or `openvmm`. | The backend setting of the daemon. |
+| `resources` | `cpus` (0 to 1024), `memory` and `disk` (sizes such as `8GiB`). | The defaults of the daemon. |
+| `mounts` | Extra folders: a list of `{source, target, read_only}`. `source` is a host path. `target` is an absolute guest path. | None. |
+| `shadows` | Workspace paths that get a folder on the sandbox disk, for example `node_modules`. Not in clone mode. | None. |
+| `env` | Environment variables of the agent, as a map. | None. |
+| `agent_args` | Arguments of the agent, as a list. | None. |
+| `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Published ports](ports.md). | None. |
+| `network` | Network rules of the sandbox. See [Network rules](#network-rules). | None. |
+| `secrets` | Secrets of the sandbox. See [Secrets](#secrets). | None. |
+| `ssh_agent` | SSH agent forwarding: `{enabled, keys, confirm}`. | No forwarding. |
+| `setup` | Shell lines that run one time in the guest, after the create. See [Setup lines](#setup-lines). | None. |
+
+Other rules:
+
+- A mountless entry has no workspace. When it gives one, `env up` shows a
+  warning and ignores it.
+- A review entry can have only read-only mounts.
+- Two entries cannot have the same name.
+- When two entries have the same agent, workspace and mode, each one must
+  have a name.
+
+### Network rules
+
+The `network` key has three lists:
+
+```yaml
+network:
+  allow: ["api.stripe.com:443", "*.npmjs.org"]
+  deny: ["telemetry.example.com"]
+  http:
+    - hosts: [api.github.com]
+      methods: [GET]
+      paths: ["/repos/me/**"]
+    - decision: deny
+      hosts: [uploads.example.com]
+```
+
+- `allow` and `deny` are host patterns, as for `sandpit policy allow
+  network`. Each pattern becomes one network rule.
+- Each `http` item becomes one HTTP rule. `decision` is `allow` (the
+  default) or `deny`. `methods` are HTTP methods in upper case, or `ANY`.
+  Each path starts with `/`. A path has no spaces, `?`, `#`, empty
+  segments, `.` or `..`, and has `**` only as a full segment.
+- One entry cannot allow and deny the same host. Two HTTP rules with the
+  same hosts cannot have other decisions.
+
+These rules are policy rules with the source `env` and the scope of the
+sandbox. They apply to that sandbox only. `sandpit policy ls --sandbox
+NAME` shows them. See [Network policy](network-policy.md) for the order of
+the rules.
+
+`env up` removes each `env` rule of the sandbox that the file does not
+have, and adds the missing rules. It never changes a rule that you added
+with `sandpit policy`. When one of your rules has the other decision for
+the same hosts in the same scope, the daemon refuses the `env` rule:
+
+```text
+Error: web: policy rule conflict: rule r-... already denies network access to the same hosts in the same scope; remove that rule first
+```
+
+Remove your rule, or change the file. Then run `env up` again.
+
+The daemon keeps rules that mean the same as one rule, for example
+`example.com` and `Example.COM.`. `env up` adds such a rule one time.
+
+### Secrets
+
+The file never holds a secret value. The `secrets` key has two parts:
+
+```yaml
+secrets:
+  require: [anthropic, github]
+  custom:
+    stripe: {host: api.stripe.com, env: [STRIPE_API_KEY], prefix: sk_test_}
+```
+
+- `require` names secrets that must exist, in the global scope or in the
+  scope of the sandbox. Set them first with `sandpit secret set`. When a
+  required secret does not exist, `env up` does not change that sandbox.
+- `custom` defines custom secrets in the scope of the sandbox. `host` is
+  the one host that gets the value, with an optional `:port`. `env` lists
+  the guest variables that get the placeholder. With no `env`, the
+  variable is the name in upper case, with `_` for each `-` and `.`.
+  `prefix` is the start of the placeholder. See
+  [Credentials](credentials.md).
+
+`env up` asks for the value of each custom secret that is new, that
+changed, or that has no value. It asks with no echo, before it creates or
+recreates a sandbox. So when you give no answer, no sandbox is made and no
+sandbox is removed. A value must have at least 8 bytes. The value goes
+only to the daemon. `env up` never shows it and never writes it to a file.
+
+`env up` refuses an `env` variable that is a guest variable of a
+credential service (`sandpit services`) or of a custom secret, with "Use
+secrets: instead". Such a variable gets a placeholder in the guest. A
+real value in the file would reach the guest.
+
+`env up` never removes a secret. The daemon removes the secrets of the
+scope of a sandbox when it removes the sandbox.
+
+### SSH agent forwarding
+
+```yaml
+ssh_agent:
+  enabled: true
+  keys: ["SHA256:AbC..."]
+  confirm: true
+```
+
+`enabled` is `true` by default. `keys` selects the keys that the sandbox
+can use: a SHA256 fingerprint, the path of a public key file or the
+comment of a key. It needs at least one key. `confirm` asks for an
+approval before each signature, and is `true` by default. See
+[Credentials](credentials.md).
+
+Give the SHA256 fingerprint of a key, not the path of a key file in the
+folder of the project. An agent can change a file in the workspace.
+
+### Setup lines
+
+The setup lines prepare a new sandbox, for example `npm ci`. `env up`
+runs them with `sh -c` in the guest, as the agent user, in the work
+folder, one after the other. They run only after `env up` created the
+sandbox. They do not run again after a stop, a start or a change of the
+file.
+
+The first line that fails stops the setup, and `env up` exits with code
+1. The sandbox stays, and the setup does not run again. Correct the line,
+remove the sandbox (`sandpit rm -f NAME`) and run `env up` again.
+
+When a step before the setup fails, for example a network rule or the
+start, `env up` removes the new sandbox again. So the next `env up` runs
+the setup.
+
+The output of the setup lines comes from the guest. The CLI writes it to
+stderr, and escapes the control characters in it.
+
+## Trust and the plan
+
+An agent in a sandbox in direct mode can change the files of the
+workspace, also `sandpit.yaml`. A changed file can, for example, allow a
+new host or forward your SSH agent. So `env up` shows the plan and asks
+before it applies a file that is new, or that changed after you accepted
+it. Examine the plan before you accept it.
+
+The trust store `<config>/env-trust.json` keeps a digest for each file
+that you accepted (see [Configuration](configuration.md)):
+
+```json
+{"version":1,"files":{"/home/me/src/my-app/sandpit.yaml":{"sha256":"sha256:...","trusted_at":"2026-12-13T10:00:00Z"}}}
+```
+
+- The digest is of the decoded file and of the real host paths (after
+  symbolic links) of the workspaces and the mount sources. A change of a
+  comment or of the layout does not ask again. A changed symbolic link
+  asks again.
+- When a real path changes after the plan, `env up` refuses to create the
+  sandbox: "make the plan again and examine it".
+- The store has mode 0600 in a folder with mode 0700. Each change replaces
+  it atomically. It keeps at most 1024 files, and removes the oldest.
+- When the store is not valid, is larger than 4 MiB, or other users can
+  write it, `env up` trusts no file. Correct or remove the store. Then
+  accept each file again.
+
+### Sensitive items
+
+A line of the plan that starts with `!` widens what a sandbox can do.
+These are the sensitive items:
+
+- a workspace or a mount source outside the folder of the file;
+- each network rule;
+- each required secret and each custom secret;
+- SSH agent forwarding, also with `confirm: false`;
+- an SSH key file in the folder of the file;
+- a published port on an address that is not a loopback address;
+- `backend: gvisor`, which isolates the sandbox less strongly than a
+  microVM.
+
+### Questions, --yes and --no-input
+
+| Case | What `env up` does |
+| --- | --- |
+| The file is new or changed, in a terminal | Shows the plan and asks. The answer `y` applies the plan and trusts the file. |
+| The file is new or changed, with `--yes` | Shows the plan, applies it and trusts the file. |
+| The file is new or changed, with `--no-input` or with no terminal, and no `--yes` | Shows the plan on stderr and stops with exit code 125: "run: sandpit env up --yes". It changes nothing. |
+| The file is trusted | Applies the file and does not show the plan. |
+| `--dry-run` | Shows the plan and the trust state, and changes nothing. With `--format json`, the plan is JSON. |
+| A custom secret needs a value, with no terminal | Stops for that entry with exit code 125 and names the secret. `--yes` does not give secret values. |
+
+`sandpit env down` does not ask about trust. It asks one time before
+`--rm` removes the sandboxes, unless you give `--yes`.
+
+## How env up finds a sandbox
+
+`env up` gives each new sandbox two labels:
+
+| Label | Value |
+| --- | --- |
+| `io.sandpit.env.file` | The absolute path of the file. |
+| `io.sandpit.env.key` | The key of the entry. |
+
+`sandpit inspect --format json NAME` shows them. `env up` and `env down`
+find each sandbox by these labels first. A sandbox that has no labels is
+found by the name of the entry, or by its workspace, agent and mode. Then
+`env up` shows a warning: labels are fixed at create, so recreate the
+sandbox to add them. A sandbox with the labels of another entry or of
+another file is never used.
+
+## What env up changes in a sandbox that exists
+
+For a sandbox that exists, `env up` does these steps:
+
+1. It defines each custom secret that is new, that changed, or that has
+   no value.
+2. It removes the `env` rules that the file does not have, and adds the
+   missing ones.
+3. It removes a published port only when it overlaps a port of the file,
+   and publishes the missing ports. It keeps the other ports.
+4. It starts the sandbox when it is stopped.
+5. It starts the agent when it does not run.
+
+The setup lines do not run again.
+
+### Drift and --recreate
+
+Some fields are fixed when the daemon makes the sandbox. When such a
+field of the file is not the same in the sandbox, it is drift. `env up`
+shows a warning for each one, and changes nothing else for it:
+
+```text
+Warning: web: drift: shadows is none in the sandbox, and node_modules in the file. Recreate the sandbox to change it
+```
+
+These fields can drift: `name` (for a sandbox found by its labels),
+`agent`, `mode`, `workspace`, `template`, `backend`, `resources.cpus`,
+`resources.memory`, `resources.disk`, `mounts`, `shadows`,
+`ssh_agent.enabled`, `ssh_agent.keys` and `ssh_agent.confirm`. The
+backend `microvm` matches each microVM backend, and `auto` matches all
+backends. Extra mounts of the sandbox are not drift.
+
+The API does not show `env` and `agent_args`, so `env up` does not find a
+change of them. The prefix of a custom secret is not compared either.
+Recreate the sandbox to apply such a change.
+
+With `--recreate`, `env up` asks for each sandbox with drift. Then it
+removes the sandbox and creates it again, and runs the setup lines. The
+disk of the old sandbox and the changes in it are lost. `--yes` answers
+the question.
+
+```console
+$ sandpit env up --recreate
+```
+
+## Stop and remove the sandboxes
+
+`sandpit env down` stops the sandboxes of the file:
+
+```console
+$ sandpit env down
+KEY   NAME            STATE     ACTION
+web   claude-my-app   stopped   stopped
+```
+
+With `--rm`, it removes the sandboxes and their disks, after one question
+for all of them. The daemon also removes the `env` rules and the secrets
+of the scope of each sandbox. A sandbox that does not exist is not an
+error: its action is `missing`.
+
+```console
+$ sandpit env down --rm
+Remove the sandboxes claude-my-app and their disks? The changes in them are lost. [y/N] y
+```
+
+## The output
+
+The output has one row for each entry:
+
+| Column | Value |
+| --- | --- |
+| `KEY` | The key of the entry. |
+| `NAME` | The sandbox name. |
+| `STATE` | The state of the sandbox at the end, for example `running`. |
+| `ACTION` | `created`, `recreated`, `updated` (rules, ports or secrets changed), `started`, `unchanged`, `stopped`, `removed`, `missing` or `failed`. |
+
+The progress, the warnings, the questions and the output of the setup
+lines go to stderr. With `--format json`, stdout has one JSON object:
+
+```json
+{
+  "file": "/home/me/src/my-app/sandpit.yaml",
+  "items": [
+    {"key": "web", "name": "claude-my-app", "state": "running", "action": "created", "setup": 1}
+  ]
+}
+```
+
+An item can also have `warnings`, and `error` when the work for the entry
+stopped. With `--quiet`, the output has only the sandbox names.
+
+When one entry fails, `env up` continues with the next entry. At the end
+it shows the table and the errors.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | All entries are done. |
+| 1 | A setup line failed, you answered no, or you pressed Ctrl-C. |
+| 125 | A Sandpit error: the file is not valid, the file needs your answer and the CLI cannot ask, or the daemon refused a step. |
+
+## Limits
+
+| Item | Limit |
+| --- | --- |
+| Size of the file | 256 KiB |
+| YAML nesting | 32 levels |
+| Entries | 16 |
+| Setup lines of an entry | 16, each at most 4 KiB |
+| Network rules of an entry (`allow`, `deny` and `http` together) | 256 |
+| `env` variables of an entry | 64 |
+| Agent arguments of an entry | 64 |
+| Mounts of an entry | 32 |
+| Shadows of an entry | 32 |
+| Ports of an entry | 32 |
+| Required secrets, and custom secrets, of an entry | 32 each |
+| SSH keys of an entry | 16 |
+| Value of a custom secret | At least 8 bytes |
+
+A value in the file must not have control characters, bidi controls or
+line separators, so that a value cannot hide a part of the plan in a
+terminal. A setup line and an agent argument can have tabs.
+
+## Examples
+
+A web project with a database client in a second sandbox:
+
+```yaml
+version: 1
+sandboxes:
+  web:
+    agent: claude
+    name: web-dev
+    template: my-tools:1
+    resources: {cpus: 4, memory: 8GiB}
+    shadows: [node_modules]
+    env: {NODE_ENV: development}
+    ports: ["8080:3000", "127.0.0.1:9229:9229"]
+    network:
+      allow: ["registry.npmjs.org", "api.stripe.com:443"]
+      http:
+        - {hosts: [api.github.com], methods: [GET], paths: ["/repos/me/**"]}
+    secrets:
+      require: [anthropic]
+      custom:
+        stripe: {host: api.stripe.com, env: [STRIPE_API_KEY], prefix: sk_test_}
+    setup:
+      - npm ci
+  db:
+    agent: codex
+    name: db-tools
+    mode: mountless
+    mounts:
+      - {source: ../schemas, target: /work/schemas, read_only: true}
+```
+
+Start only one entry of a file in another folder:
+
+```console
+$ sandpit env up web -f ~/src/my-app/sandpit.yaml
+```
+
+Start the sandboxes in a script. The script must not ask, so accept the
+plan with `--yes`:
+
+```console
+$ sandpit env up --yes --no-input --format json
+```
+
+A script cannot give the value of a custom secret. For a new sandbox,
+`env up` asks for the value of each custom secret. So run the first
+`env up` of an entry with custom secrets in a terminal.
+
+## Correct problems
+
+| Problem | What to do |
+| --- | --- |
+| `no sandpit.yaml found` | Go to the folder of the project, or give the file with `-f FILE`. The search stops at `.git` and at your home folder. |
+| `env up must ask before it applies the environment file` | Examine the plan on stderr. Then run `sandpit env up --yes`, or run `env up` in a terminal. |
+| `the custom secret NAME of the entry KEY needs a value` | Run `env up` in a terminal, so that it can ask for the value. |
+| `the required secrets NAME do not exist` | Set the secret with `sandpit secret set NAME`. |
+| `... is a guest variable of ...; Use secrets: instead` | Remove the variable from `env`, and use `secrets:`. |
+| `policy rule conflict` | Remove your rule with the other decision (`sandpit policy rm ID`), or change the file. |
+| `setup line N exited with code C` | Correct the line. Remove the sandbox with `sandpit rm -f NAME`, and run `env up` again. |
+| `sandbox NAME belongs to the entry KEY of FILE` | Give the entry another name. |
+| `more than one sandbox has the labels of this entry` | Remove the extra sandboxes. |
+| `cannot read the trust store` | Correct or remove `<config>/env-trust.json`. Then accept each file again. |

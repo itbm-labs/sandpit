@@ -1247,26 +1247,116 @@ $ sandpit run claude --template my-claude:1
 
 ### sandpit env
 
-Start and stop the sandboxes of a sandpit.yaml file (phase 3).
+Start and stop the sandboxes of a sandpit.yaml file.
 
 ```text
 sandpit env
 ```
 
+An environment file (sandpit.yaml) lists the sandboxes of a project: the
+agent, the workspace, the template, the network rules, the ports, the
+secrets and the setup lines of each sandbox. Put the file in the folder of
+the project. Then "sandpit env up" makes and starts the sandboxes, and
+"sandpit env down" stops them.
+
+The file cannot run a command on the host and cannot hold a secret value.
+See docs/environment-files.md for the keys of the file.
+
 ### sandpit env down
 
-Stop the sandboxes of sandpit.yaml (phase 3).
+Stop the sandboxes of sandpit.yaml.
 
 ```text
-sandpit env down
+sandpit env down [KEY...] [-f FILE] [--rm] [--yes] [flags]
+```
+
+Down stops the sandboxes of an environment file. With KEYs, down works only
+on these entries. Down finds the file as up does.
+
+Down finds each sandbox by the labels that up gave it, else by the name
+of the entry. A sandbox that does not exist is not an error.
+
+With --rm, down removes the sandboxes and their disks, after one question
+for all of them. The changes in the sandboxes are lost. The daemon also
+removes the network rules and the secrets of each sandbox. With --yes,
+down asks no question.
+
+The output has one row for each entry: KEY, NAME, STATE and ACTION.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `--rm` | Remove the sandboxes and their disks, after a question. |
+| `--yes` | Do not ask before a removal. |
+
+Examples:
+
+```console
+$ sandpit env down
+$ sandpit env down web
+$ sandpit env down --rm
 ```
 
 ### sandpit env up
 
-Start the sandboxes of sandpit.yaml (phase 3).
+Create and start the sandboxes of sandpit.yaml.
 
 ```text
-sandpit env up
+sandpit env up [KEY...] [-f FILE] [--yes] [--dry-run] [--recreate] [flags]
+```
+
+Up makes the sandboxes of an environment file as the file tells, and starts
+them. Each entry of the file is one sandbox. With KEYs, up works only on
+these entries.
+
+Up looks for sandpit.yaml in the current folder, then in each parent
+folder. The search stops after the first folder that has .git, or at your
+home folder. Give another file with -f FILE.
+
+An agent in a sandbox can change the file. So up shows the plan and asks
+before it applies a file that is new, or that changed after you accepted
+it. A line of the plan that starts with ! widens what a sandbox can do.
+Examine these lines. With --yes, up accepts the plan and does not ask.
+When up cannot ask (with --no-input, or when stdin is not a terminal) and
+you did not give --yes, up stops and changes nothing. With --dry-run, up
+shows the plan and changes nothing.
+
+For a sandbox that does not exist, up creates it, defines its custom
+secrets, adds its network rules, publishes its ports and starts it. Then up
+runs the setup lines of the entry one time, and starts the agent. For a
+sandbox that exists, up changes its network rules, ports and custom
+secrets as the file tells, starts it and starts the agent. The setup lines
+do not run again.
+
+Up asks for the value of each custom secret that has no value, with no
+echo. The file never holds a secret value, and up never shows one.
+
+A create-time field of the file that is not the same in the sandbox, for
+example the template, is drift. Up shows a warning for drift. With
+--recreate, up asks, removes each sandbox with drift and creates it again.
+Its disk and the changes in it are lost.
+
+The output has one row for each entry: KEY, NAME, STATE and ACTION.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show the plan and change nothing. |
+| `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `--recreate` | Remove each sandbox with drift and create it again, after a question. |
+| `--yes` | Accept the plan and answer yes to each question; up still asks for secret values. |
+
+Examples:
+
+```console
+$ sandpit env up
+$ sandpit env up --dry-run
+$ sandpit env up web -f ~/src/app/sandpit.yaml
+$ sandpit env up --yes --format json
+$ sandpit env up --recreate
 ```
 
 ### sandpit mcp
