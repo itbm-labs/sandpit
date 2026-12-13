@@ -7,8 +7,8 @@ API to control sandboxes.
 
 ## Transport and access
 
-- The API is HTTP with JSON over a Unix socket. The default socket is
-  `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`, for example
+- On Linux and macOS, the API is HTTP with JSON over a Unix socket. The
+  default socket is `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`, for example
   `/run/user/1000/sandpit/sandpitd.sock`.
 - The socket has mode 0600. The daemon also checks the peer credentials of
   each connection. It accepts only processes of the same user, and root.
@@ -16,17 +16,60 @@ API to control sandboxes.
   send nothing to a process of another user, for example one that made
   `/tmp/sandpit-<uid>` first. A client in another language should do the
   same check (`SO_PEERCRED` on Linux).
+- On Windows, the API is HTTP with JSON over a named pipe. See
+  [The named pipe on Windows](#the-named-pipe-on-windows).
 - The daemon ignores the host name in the URL. The examples use
   `http://sandpitd`.
 - All paths start with `/v1`. A breaking change needs `/v2`.
-- No guest can reach the socket. The daemon never mounts it in a sandbox,
-  and the gateway has no route to it.
-- The CLI, the desktop app (phase 3) and the SDKs use only this API.
+- No guest can reach the socket or the pipe. The daemon never mounts it in
+  a sandbox, and the gateway has no route to it.
+- The CLI, the desktop app and the SDKs use only this API.
 
 Other processes of your user can use the API, as with the Docker socket.
 
 Remote daemons over SSH or mutual TLS, and scoped tokens (`read`, `run` and
 `admin`), come in phase 4.
+
+### The named pipe on Windows
+
+- The name of the pipe is `\\.\pipe\sandpitd-<SID>-<hash>`. `<SID>` is the
+  security identifier (SID) of your user. `<hash>` is the first 8 hex
+  digits of the SHA-256 of the runtime folder, in lower case. So two
+  daemons of one user with two runtime folders get two pipes.
+- The access list of the pipe gives access only to your user and to
+  LocalSystem. The pipe refuses connections from other computers.
+- The daemon checks the process at the other end of each connection. It
+  accepts only a process of your user that has all the access of your
+  user: its token is not restricted, it is not in an AppContainer, and its
+  integrity level is Medium or higher. So the jailed helper of a sandbox
+  cannot use the API.
+- The Go SDK and the CLI check the daemon process in the same way before
+  they send a request.
+- `curl` cannot connect to a named pipe. On Windows, use the Go SDK or
+  another HTTP client that can use a named pipe.
+
+### Select the daemon
+
+With no host, the CLI, the desktop app and the Go SDK use the local daemon
+of your user. To select another daemon, give a host: `--host` or
+`SANDPIT_HOST` for the CLI, `sandpit-desktop --host` for the desktop app,
+and the argument of `client.New` for the Go SDK.
+
+| Host | Daemon |
+| --- | --- |
+| `unix:///path/to/sandpitd.sock`, or `/path/to/sandpitd.sock` | The daemon on that Unix socket. |
+| `npipe:////./pipe/NAME`, or `npipe://./pipe/NAME` | The daemon on the named pipe `\\.\pipe\NAME`. Windows only. |
+| `ssh://...`, `tcp://...` | A remote daemon. Remote daemons come in phase 4. |
+
+- In an `npipe://` host, `NAME` must not be empty. It must not have a
+  slash, a backslash or a control character. The full name
+  `\\.\pipe\NAME` has at most 256 characters.
+- Only a pipe on this computer works.
+- On Linux and macOS, an `npipe://` host gives the error "a named pipe
+  (npipe://) works only on Windows".
+- `GET /v1/system/info` shows the address of the API in `api_address`, for
+  example `unix:///run/user/1000/sandpit/sandpitd.sock`, or
+  `npipe:////./pipe/NAME` on Windows.
 
 ## The OpenAPI file
 
@@ -96,19 +139,44 @@ when you send the request again after a network error.
   response again. For example, `POST /v1/sandboxes/{id}/ports` with the
   key of an earlier publish gives the first `201` again, also after you
   removed the port. Use a new key for each new publish.
+- A login request with the key of an earlier login gives the operation of
+  that login. It does not start a new login, which would replace the first
+  one.
 
 ### Long operations
 
-Create, start, stop and remove of a sandbox, and a template pull, are long
-operations. The daemon returns `202 Accepted` with an operation object:
+Some requests start a long operation. The daemon returns `202 Accepted`
+with an operation object:
 
 ```json
 {"id": "<operation id>", "kind": "sandbox.create", "state": "running", "created_at": "2026-11-28T10:15:02Z"}
 ```
 
+| Kind | Request | `target` |
+| --- | --- | --- |
+| `sandbox.create` | `POST /v1/sandboxes` | The sandbox ID. |
+| `sandbox.start` | `POST /v1/sandboxes/{id}/start` | The sandbox ID. |
+| `sandbox.stop` | `POST /v1/sandboxes/{id}/stop` | The sandbox ID. |
+| `sandbox.remove` | `DELETE /v1/sandboxes/{id}` | The sandbox ID. |
+| `template.pull` | `POST /v1/templates/pull` | The template reference. |
+| `template.save` | `POST /v1/templates/save` | The full reference of the new template, for example `docker.io/library/my-template:1`. |
+| `secret.login` | `POST /v1/secrets/{scope}/{name}/login` | The secret, as `<scope>/<name>`. |
+
 The `state` of an operation is `pending`, `running`, `succeeded` or
 `failed`. Poll `GET /v1/operations/{id}`, or read the `operation` events of
 the event stream. The daemon keeps a finished operation for 1 hour.
+
+- A failed operation has `error`, with the fields of an error answer.
+- When it ends, an operation has `sandbox` with the sandbox, and a
+  `template.pull` or a `template.save` has `template` with the template.
+- A `secret.login` has `login`, which tells you what to do. Only the
+  answers of the API have `login`. The `operation` events never have it.
+  See [OAuth logins](#oauth-logins).
+- `DELETE /v1/operations/{id}` cancels a `secret.login` or a
+  `template.save` that has not ended. The answer is `202` with the
+  operation. The operation then ends in the state `failed`, with the code
+  `conflict` and the message "the operation was cancelled". An operation
+  of another kind, or an operation that has ended, gives `409 conflict`.
 
 ## Sandboxes
 
@@ -123,20 +191,31 @@ $ curl --unix-socket "$SOCK" -X POST \
 ```
 
 The request accepts these fields: `agent` (required), `name`, `workspace`,
-`mode` (`direct`, `mountless` or `clone`), `template`, `backend`,
+`mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args` and `start` (default `true`). If a sandbox for the same
-workspace and agent exists, the operation returns it.
+`agent_args`, `labels` and `start` (default `true`). If a sandbox for the
+same workspace, agent and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or
   `shell`.
-- `backend` is `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. With no
-  `backend`, the daemon uses the `backend` setting. `auto` selects the
-  first backend that works on the host: `libkrun`, then `vz`, then
-  `gvisor`. `microvm` is `libkrun` on Linux and `vz` on macOS. `krun` is
-  another name for `libkrun`. A backend that does not work on the host, or
-  a backend of another operating system, gives `503 unavailable` with the
-  reason. `openvmm` gives `501 not_implemented`.
+- `backend` is `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
+  With no `backend`, the daemon uses the `backend` setting. `auto` selects
+  the first backend that works on the host: `libkrun`, then `vz`, then
+  `openvmm`, then `gvisor`. `microvm` is `libkrun` on Linux, `vz` on macOS
+  and `openvmm` on Windows. `krun` is another name for `libkrun`. A backend
+  that does not work on the host, or a backend of another operating system,
+  gives `503 unavailable` with the reason. For example, `openvmm` on Linux
+  gives "the openvmm backend needs Windows".
+- `mode: "review"` needs a `workspace`. Each entry of `mounts` must have
+  `read_only: true`, else the request gives `400 invalid_argument`. See
+  [Review mode](#review-mode).
+- `labels` are key and value pairs for tools, for example
+  `{"io.sandpit.env.key": "web"}`. A sandbox has at most 32 labels. A key
+  has 1 to 128 characters: lower-case letters, digits, `.`, `_`, `/` and
+  `-`. It starts and ends with a letter or a digit. A value has at most
+  512 bytes of printable text. The labels are fixed when the sandbox is
+  made. A request with other labels for an existing sandbox gives
+  `409 conflict`: "sandbox NAME exists with other labels".
 - `mode: "clone"` needs a `workspace` that is the top folder of a Git
   repository, and no `shadows` and no `worktree`. Otherwise the request
   gives `400 invalid_argument`. When the host repository has a remote
@@ -163,7 +242,7 @@ Other calls:
 
 | Task | Request |
 | --- | --- |
-| List sandboxes | `GET /v1/sandboxes` (filters: `workspace`, `agent`) |
+| List sandboxes | `GET /v1/sandboxes` (filters: `workspace`, `agent`, `label`; and `usage`) |
 | Get a sandbox | `GET /v1/sandboxes/{id}` (an ID or a name) |
 | Start | `POST /v1/sandboxes/{id}/start` |
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
@@ -171,6 +250,21 @@ Other calls:
 
 ```console
 $ curl --unix-socket "$SOCK" -X POST http://sandpitd/v1/sandboxes/claude-my-app/stop
+```
+
+The list accepts these query parameters:
+
+- `label=key=value` shows only the sandboxes with that label. Repeat the
+  parameter for more labels, at most 32. A sandbox must have all of them.
+  A label that is not valid gives `400 invalid_argument`, never the full
+  list.
+- `usage=true` measures the CPU and memory use of each running sandbox, in
+  `cpu_usage_ns` and `memory_usage_bytes`. The answer is then slower: the
+  daemon asks at most 8 helpers at the same time, and waits at most
+  2 seconds for each.
+
+```console
+$ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes?label=io.sandpit.env.key=web&usage=true'
 ```
 
 ### The sandbox object
@@ -186,13 +280,19 @@ A sandbox object has these fields, and others:
 | `clone` | In clone mode: `source` (the host repository), `remote` (`sandpit-<name>`), `path` (the clone in the guest) and `ready` (true when the clone is complete). |
 | `ssh_agent` | `{"enabled": false}` with no forwarding. Else `enabled`, `keys` and `confirm`. |
 | `services` | The credential services with a placeholder in the sandbox. |
-| `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. Only `GET /v1/sandboxes/{id}` sets it, not the list. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
+| `mode` | `direct`, `mountless`, `clone` or `review`. |
+| `mounts` | The folders of the host in the sandbox. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
+| `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
+| `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
+| `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
+| `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 
-The helper of the sandbox measures `memory_usage_bytes`. On libkrun, the
-value is the resident memory (RSS) of the helper process, which holds the
-memory of the guest. The vz backend gives no value, because the memory of
-the guest is in a process of Virtualization.framework. On gVisor, the
-helper uses one of these sources:
+The helper of the sandbox measures `memory_usage_bytes` and
+`cpu_usage_ns`. On libkrun, the memory is the resident memory (RSS) of the
+helper process, which holds the memory of the guest. The CPU time is the
+CPU time of the helper process. The vz and openvmm backends give no
+values. On vz, the guest runs in a process of Virtualization.framework. On
+gVisor, the helper uses one of these sources for the memory:
 
 - The memory counter of the cgroup of the sandbox, when the sandbox has its
   own cgroup. This is the case when the daemon runs as root, or rootless
@@ -201,9 +301,97 @@ helper uses one of these sources:
   and gofer processes. This value is lower: it does not count the kernel
   memory of the sandbox, or the page cache of the host for its files.
 
-The value includes the page cache of the guest. The daemon waits at most
-2 seconds for the helper. When the helper does not answer in time, the
-field is not there.
+The value includes the page cache of the guest. On gVisor, the CPU time
+comes from the cgroup of the sandbox, or else from the runsc processes.
+The daemon waits at most 2 seconds for the helper. When the helper does
+not answer in time, the fields are not there.
+
+## Review mode
+
+In review mode, the writes of the sandbox go to an overlay. The host
+workspace changes only when you apply the changes. See
+[Review mode](workspaces.md#review-mode).
+
+| Task | Request |
+| --- | --- |
+| List the changes | `GET /v1/sandboxes/{id}/diff` (filters: `path`; and `stat`) |
+| Get the changes as a patch | `GET /v1/sandboxes/{id}/diff/patch` (filters: `path`; and `context`) |
+| Apply or discard changes | `POST /v1/sandboxes/{id}/apply` |
+
+List the changes, with the number of added and deleted lines:
+
+```console
+$ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes/claude-review/diff?stat=true'
+```
+
+Get the patch of one folder:
+
+```console
+$ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes/claude-review/diff/patch?path=src/&context=5'
+```
+
+Apply two changes:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"paths": ["src/main.go", "docs/"]}' \
+    http://sandpitd/v1/sandboxes/claude-review/apply
+```
+
+- `path` selects the changes at a path, or in a folder. A path is relative
+  to the workspace, or absolute in the workspace. Repeat the parameter for
+  more paths. With no `path`, the request selects all changes.
+- The diff has `changes`, `totals`, `truncated`, `hidden` and `warnings`.
+  Each change has `path`, `kind` (`added`, `modified`, `deleted` or
+  `type_changed`), `old` (the host entry), `new` (the sandbox entry),
+  `binary`, `conflict`, `refused`, `notes`, `old_digest` and `new_digest`.
+  With `stat=true`, it also has `lines_added` and `lines_deleted`.
+- A digest is `sha256:<hex>`, of the content of a file or of the target
+  of a symbolic link. It is `dir` for a folder, `other` for another type of
+  entry, and `absent` when the entry does not exist.
+- The notes are `mode`, `executable`, `setuid-dropped`, `host-code` and
+  `large`. Examine a change with notes before you apply it.
+- The paths, the link targets and the patch come from the guest. They are
+  untrusted data. Show them only as escaped text.
+- The patch has the format of `git diff`, with the content type
+  `text/x-diff; charset=utf-8`. `context` is from 0 to 100. The default is
+  3. The patch shows a file as binary when the file has a zero byte in its
+  first 8000 bytes, or more than 8 MiB. A patch has at most 256 MiB.
+- The daemon finds the changes and reads the first 4 MiB of the patch
+  before it sends the status. So an error in this part comes as a normal
+  error answer. When a larger patch fails after the status, the daemon
+  breaks the connection. Do not use a patch that you could not read to
+  the end.
+- `POST /v1/sandboxes/{id}/apply` takes `paths` (empty means all changes,
+  at most 100000), `discard`, `dry_run`, `overwrite` and `expect`. Its
+  request body can have at most 8 MiB. The body of the other JSON requests
+  can have at most 1 MiB.
+- The answer of an apply is `200` also when changes are refused or in
+  conflict. Each item has `path`, `action` (`write`, `delete`, `mkdir`,
+  `symlink`, `chmod` or `discard`), `status` (`applied`, `planned`,
+  `skipped`, `refused` or `conflict`) and `reason`. The answer also has
+  the counts `applied`, `refused` and `conflicts`.
+- With no `overwrite`, one change in conflict stops the apply: the daemon
+  writes nothing, and the other items have the status `skipped`.
+- `dry_run` checks the changes and writes nothing. The items then have the
+  status `planned`.
+- One apply writes at most 64 GiB of file data.
+- `expect` lists the digests that the client saw, for each path:
+  `{"path": "README.md", "old_digest": "...", "new_digest": "..."}`. When
+  a digest is not the digest now, the change is in conflict.
+- `discard` removes the selected changes from the diff, and does not copy
+  them. The next start of the sandbox removes them from the overlay.
+- When the diff is truncated, an apply of all changes needs `paths`.
+
+Errors:
+
+| Case | Answer |
+| --- | --- |
+| The sandbox is not in review mode. | `400 invalid_argument` |
+| A path that is not valid, or a `context` out of range. | `400 invalid_argument` |
+| A stopped sandbox on a microVM backend. A stopped gVisor sandbox works. | `409 conflict`, with the hint "Start the sandbox: sandpit start NAME" |
+| The guest agent of the sandbox does not have review mode. | `503 unavailable`. Stop and start the sandbox. |
 
 ## Published ports
 
@@ -352,6 +540,15 @@ The result has the `decision` (`allow`, `deny` or `ask`), the `rule_id` and
 the `reason`. `intercept` is true when the gateway decrypts TLS for the host.
 With no `sandbox`, `intercept` counts the global custom secrets.
 
+Each rule has a `source`: `user`, `preset`, `template`, `approval`, `org` or
+`env`. An `env` rule comes from an environment file (`sandpit env up`). It
+always has a `sandbox`. A request for an `env` rule with no `sandbox` gives
+`400 invalid_argument`: "a rule with the source env must have a sandbox".
+See [Environment files](environment-files.md#network-rules).
+
+In the policy log, the path type `mirror` is a request of the guest to the
+registry mirror (`registry.sandpit.internal:5000`).
+
 The check uses the policy rules only. It does not know the published ports.
 For a destination that is the host address of a published port, for example
 `host.sandpit.internal:8080`, the check can give `allow`, but the gateway
@@ -377,16 +574,33 @@ No endpoint returns a secret value.
 | Set a secret | `PUT /v1/secrets/{scope}/{name}` with `{"value": "..."}` |
 | Make or replace a custom secret | `PUT /v1/secrets/{scope}/{name}` with `{"value": "...", "custom": {"host": "api.stripe.com", "env": ["STRIPE_API_KEY"], "prefix": "sk_test_"}}` |
 | Remove a secret | `DELETE /v1/secrets/{scope}/{name}` |
+| Start an OAuth login on the host | `POST /v1/secrets/{scope}/{name}/login` with `{"method": "browser"}` |
+| Give the code of a manual login | `POST /v1/operations/{id}/code` with `{"code": "..."}` |
+| Cancel a login | `DELETE /v1/operations/{id}` |
 | List the built-in services | `GET /v1/services` |
 
 The scope is `global` or a sandbox name. The name is a service name, for
 example `anthropic`, or the name of a custom secret.
 
 - `GET /v1/secrets` gives the `kind` of each secret (`service` or
-  `custom`), its `hosts` and its guest variables (`env`).
+  `custom`), its `hosts`, its guest variables (`env`) and its `store`.
+- `store` is `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on
+  Windows. See [Secret store](credentials.md#secret-store).
+- A secret of an OAuth login has `oauth`. No field of it has a token:
+  - `provider`, `account_email` and `refreshed_at`,
+  - `expires_at`: when the access token expires,
+  - `origin`: `host` for a login on the host, `sandbox` for a login of the
+    agent in the sandbox,
+  - `needs_login`: true when the tokens do not work any more.
 - `GET /v1/services` gives `available` for each service. It is `true` when
   this daemon supports the service. `phase` tells the roadmap phase that
-  added the service.
+  added the service. `login_methods` lists the OAuth login methods of the
+  service: `browser` and `manual` for `anthropic` and `google`, and
+  `browser` and `device` for `openai`. It is empty for a service with no
+  OAuth login.
+- A `DELETE` of a secret of an `openai` OAuth login also revokes the tokens
+  at the provider, for at most 15 seconds. When the revoke fails, the
+  daemon still removes the secret. The other providers get no revoke.
 - For a custom secret, `custom.host` is one host name or IP address, with
   an optional `:port`, and no `*` or `**`. `env` and `prefix` are
   optional. The value must have at least 8 bytes. See
@@ -409,6 +623,67 @@ $ printf '{"value":"%s"}' "$KEY" | curl --unix-socket "$SOCK" -X PUT \
 $ unset KEY
 ```
 
+### OAuth logins
+
+A login on the host gets OAuth tokens for a service, for example
+`anthropic`. The tokens stay on the host, in the secret store. The
+sandboxes get only placeholders. See
+[OAuth logins](credentials.md#oauth-logins).
+
+1. Start the login:
+
+   ```console
+   $ curl --unix-socket "$SOCK" -X POST \
+       -H 'Content-Type: application/json' \
+       -H "Idempotency-Key: $(uuidgen)" \
+       -d '{"method": "manual"}' \
+       http://sandpitd/v1/secrets/global/anthropic/login
+   ```
+
+2. Open `login.authorize_url` of the answer in a browser, and sign in.
+3. Give the code that the page shows:
+
+   ```console
+   $ read -rs CODE
+   $ printf '{"code":"%s"}' "$CODE" | curl --unix-socket "$SOCK" -X POST \
+       -H 'Content-Type: application/json' --data-binary @- \
+       http://sandpitd/v1/operations/OPERATION_ID/code
+   $ unset CODE
+   ```
+
+4. Poll the operation until its state is `succeeded` or `failed`.
+
+The answer is `202` with an operation of the kind `secret.login`. Its
+`login` field tells you what to do:
+
+| Method | What the client does |
+| --- | --- |
+| `browser` | Open `login.authorize_url` in a browser on the host. The provider sends the browser back to `login.redirect_uri`, a loopback address of the daemon. |
+| `manual` | Open `login.authorize_url` in any browser. Then give the code that the provider shows with `POST /v1/operations/{id}/code`. |
+| `device` | Open `login.verification_uri` in any browser, and type `login.user_code`. |
+
+- `login` also has `method`, `scope`, `service`, `expires_at` (when the
+  login stops) and, after the login, `account_email`. No field has a
+  token.
+- The `authorize_url` holds the state value of the login. So only the
+  answers of the API have `login`, and the `operation` events never have
+  it.
+- A service with no OAuth login, or a method that the service does not
+  have, gives `400 invalid_argument`.
+- A new login for the same scope and service cancels the login that still
+  waits. The daemon runs at most 16 logins on the host at the same time.
+- The daemon stops a browser or a manual login after 10 minutes, and a
+  device login after 15 minutes.
+- The code has 1 to 4096 bytes. For `anthropic`, give all the text that
+  the page shows (the code, `#` and the state value). For `google`, give
+  the code only.
+- Only a manual login that waits for a code takes a code. Another
+  operation gives `409 conflict`. A code of the wrong form gives
+  `400 invalid_argument`, and the login continues to wait.
+- The daemon never puts the code in a log, an event or an error.
+- After the login, the daemon sends the agent files with the new
+  placeholders to the running sandboxes that use the login.
+
 ## Approvals
 
 | Task | Request |
@@ -425,12 +700,21 @@ An approval has a `kind`:
   `key_comment`, `purpose` (`ssh-auth`, `sshsig` or `unknown`), `user`,
   `namespace` and `server_host_key`. The guest supplies `purpose`, `user`,
   `namespace` and `server_host_key`, so do not trust them fully.
+- `browser`: a URL that a program in the sandbox wants to open in a
+  browser on the host, and that is not a known login URL. `host` is the
+  host of the URL. `browser` has `url`, `host`, `path` and `login`. The URL
+  comes from the guest, so show it only as escaped text. See
+  [Approvals of URLs](network-policy.md#approvals-of-urls).
 
 `scope` is `once` (the default), `sandbox` or `always`:
 
 - For `network`, `sandbox` and `always` also add an allow rule.
 - For `ssh-sign`, `sandbox` allows all signatures with the key until the
   sandbox stops, and adds no rule. `always` gives `400 invalid_argument`.
+- For `browser`, `once` opens this URL only. `sandbox` also opens the
+  later URLs of the sandbox to the same host, until the sandbox stops. It
+  adds no rule. `always` gives `400 invalid_argument`: "a browser approval
+  takes the scope once or sandbox, not always".
 - A deny blocks the request only and adds no rule, so its scope must be
   `once`.
 
@@ -440,10 +724,15 @@ An approval has a `kind`:
 | --- | --- |
 | List the templates | `GET /v1/templates` |
 | Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/sandpit/base:1"}`. The daemon does not pull or build an official agent template (`sandpit.invalid/...`): the CLI builds it (see [Templates](templates.md#agent-templates-on-first-use)). |
+| Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
 | Daemon and host information | `GET /v1/system/info` |
 | Health | `GET /v1/system/health` |
 | Disk use | `GET /v1/system/df` |
+| Empty the cache of the registry mirror | `DELETE /v1/system/mirror` |
+| Get the defaults of new sandboxes | `GET /v1/system/settings` |
+| Change the defaults of new sandboxes | `PUT /v1/system/settings` |
+| Stop the daemon | `POST /v1/system/shutdown` |
 
 `GET /v1/templates` gives `size_bytes`, the disk space of the unpacked
 files of the gVisor backend, and `base_disk_bytes`, the disk space of the
@@ -456,14 +745,139 @@ base disk of the microVM backends. A template with no base disk has no
   (`microvm` or `gvisor`), `available`, `reason` (why the backend does not
   work), `limited` and `details`. The Linux daemon always lists `gvisor`
   and `libkrun`, also on a host with no `/dev/kvm`. The macOS daemon lists
-  `vz`.
+  `vz`. The Windows daemon lists `openvmm`, with the kind `microvm`.
 - `default_backend` is the backend that a create with no `backend` gets
   now. With the setting `auto`, it is the backend that `auto` selects.
 
-`GET /v1/system/info` also has `ssh_agent`: the SSH agent of the host that
-the daemon forwards to sandboxes. It has `available`, `socket`, `source`,
-`error` and `keys` (`fingerprint`, `type` and `comment` of each key). There
-is no separate SSH agent endpoint.
+`GET /v1/system/info` also has these fields:
+
+- `ssh_agent`: the SSH agent of the host that the daemon forwards to
+  sandboxes. It has `available`, `socket`, `source`, `error` and `keys`
+  (`fingerprint`, `type` and `comment` of each key). There is no separate
+  SSH agent endpoint.
+- `mirror`: the registry mirror. It has `enabled` (the setting
+  `mirror.enabled`), `url` (`http://registry.sandpit.internal:5000`),
+  `bytes` (the size of the cache), `max_bytes` (the setting
+  `mirror.max_size`) and `host_credentials` (the setting
+  `mirror.host_credentials`). The field is not there when the cache of
+  the mirror did not open when the daemon started. See
+  [Registry mirror](templates.md#registry-mirror).
+- `api_address`: the address of the API, for example
+  `unix:///run/user/1000/sandpit/sandpitd.sock`, or
+  `npipe:////./pipe/NAME` on Windows.
+- `uid`: the user ID of the daemon on Linux and macOS. On Windows, the
+  daemon has no user ID, and `user_sid` gives the SID of its user.
+
+`GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
+each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
+the registry mirror. `total_bytes` includes it.
+
+### Save a sandbox as a template
+
+`POST /v1/templates/save` makes a template from a sandbox: the template of
+the sandbox, plus one layer with the changes of the sandbox to its file
+system. See
+[Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -H "Idempotency-Key: $(uuidgen)" \
+    -d '{"sandbox": "claude-my-app", "ref": "my-claude:1", "stop": true, "exclude": ["~/.cache"]}' \
+    http://sandpitd/v1/templates/save
+```
+
+| Field | Value |
+| --- | --- |
+| `sandbox` | The sandbox ID or name. Required. |
+| `ref` | The reference of the new template, for example `my-claude:1`. Required. |
+| `stop` | `true` stops a running sandbox first, and starts it again after the save. The default is `false`. |
+| `include_workspace` | `true` also saves the workspace. Only for a sandbox in mountless or clone mode. The default is `false`. |
+| `exclude` | At most 64 guest paths to leave out. A path is absolute, or starts with `~/`. |
+
+- The answer is `202` with an operation of the kind `template.save`. When
+  the operation succeeds, it has `template` with the new template, and
+  `sandbox`.
+- A running sandbox with no `stop` gives `409 conflict`, with the hint
+  "Stop it first, or use --stop."
+- These requests give `400 invalid_argument`:
+  - a reference that is not valid, or that has a digest,
+  - an `oci-layout:` or `docker-archive:` reference,
+  - the name of an official template or of the base template,
+  - `include_workspace` for a sandbox in another mode,
+  - a bad `exclude` path.
+- When the new layer holds secret material, the operation fails with
+  `conflict`. The error names at most 20 files and the kind of material.
+  It never shows a value.
+- The daemon needs free disk space for the disk use of the sandbox and
+  1 GiB more. With less space, the operation fails with `unavailable`.
+- A save can take at most 3 hours. After that, the operation fails with
+  `unavailable`.
+- `DELETE /v1/operations/{id}` cancels the save. When the save stopped the
+  sandbox, the daemon starts it again.
+
+### The registry mirror
+
+`DELETE /v1/system/mirror` removes all data from the cache of the
+registry mirror. The answer is `200` with `freed_bytes`, the bytes that
+the daemon removed. When the daemon has no mirror, the answer is
+`503 unavailable`.
+
+```console
+$ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
+{"freed_bytes":1073741824}
+```
+
+### Daemon settings
+
+`GET /v1/system/settings` gives the defaults of new sandboxes: `backend`,
+`resources` (`cpus`, `memory_bytes` and `disk_bytes`) and `file`, the path
+of the settings file. A resource that the file does not set shows the
+default of the host.
+
+`PUT /v1/system/settings` changes the defaults:
+
+```console
+$ curl --unix-socket "$SOCK" -X PUT \
+    -H 'Content-Type: application/json' \
+    -d '{"backend": "gvisor", "resources": {"cpus": 4, "memory_bytes": 8589934592}}' \
+    http://sandpitd/v1/system/settings
+```
+
+- The daemon writes the changes to the settings file, and keeps its
+  comments. It writes a size in a form such as `8GiB`.
+- A field that the request does not have does not change. A request with
+  no fields writes nothing.
+- A resource with the value 0 removes its key from the file, so the
+  default of the host applies.
+- A change applies at once to the sandboxes that you make after it.
+- The answer is `200` with the new settings.
+
+| Value | Answer |
+| --- | --- |
+| `backend` that is not `auto`, `gvisor`, `libkrun`, `vz`, `microvm` or `openvmm` | `400 invalid_argument` |
+| `cpus` below 0 or above 256 | `400 invalid_argument` |
+| `memory_bytes` that is not 0 and is below 256 MiB | `400 invalid_argument` |
+| `disk_bytes` that is not 0 and is below 1 GiB | `400 invalid_argument` |
+| `memory_bytes` or `disk_bytes` above 1 PiB (1125899906842624 bytes) | `400 invalid_argument` |
+| A settings file that has an error | `409 conflict`, with the hint "Fix the error in the settings file, then try again." The daemon does not change the file. |
+
+### Stop the daemon
+
+`POST /v1/system/shutdown` stops the daemon, as `SIGTERM` does. The daemon
+sends the answer first: `202` with `{"status":"stopping"}`. The sandboxes
+keep running.
+
+```console
+$ curl --unix-socket "$SOCK" -X POST http://sandpitd/v1/system/shutdown
+{"status":"stopping"}
+```
+
+- When the server cannot stop the daemon, the answer is
+  `503 unavailable`.
+- `sandpit daemon stop` uses this endpoint. When the daemon does not have
+  the endpoint (`404`, `405` or `501`), the CLI stops the process in the
+  PID file. It also does this when the daemon does not stop in time.
 
 ## Events
 
@@ -492,12 +906,22 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `operation` | A long operation that changed its state. |
 | `port.state` | A published port changed its state: `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`, `state` (`listening`, `stopped`, `failed` or `removed`) and `error`. |
 | `ssh.signature` | The result of a signature request through the forwarded SSH agent: `sandbox`, `fingerprint`, `comment`, `purpose`, `decision` (`allowed`, `denied` or `failed`) and `scope`. It never has the data to sign or the signature. |
+| `review` | The daemon applied or discarded changes of a sandbox in review mode: `sandbox`, `action` (`apply` or `discard`), `applied`, `discarded`, `refused` and `conflicts`. It never has the content of a file or a link target. |
+| `oauth.browser` | What the daemon did with a URL that a program in a sandbox wanted to open in a browser on the host: `sandbox`, `decision` (`opened`, `not-opened`, `denied` or `asked`), `reason`, `host`, `path`, `login` (true for a login URL of a known provider) and `redirect_port`. `url` is there only when `decision` is `not-opened` and `login` is true, so that the desktop app can open the URL. |
+| `oauth.login` | The state of an OAuth login: `id` (the operation of a login on the host), `origin` (`host` or `sandbox`), `scope`, `service`, `state` (`started`, `succeeded`, `failed` or `cancelled`), `error` and `account_email`. |
+| `oauth.refresh` | The result of a token refresh on the host: `scope`, `service`, `ok` and `error`. |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
-the approval: `network` or `ssh-sign`.
+the approval: `network`, `ssh-sign` or `browser`.
 
 The alert kinds are `credential-misuse`, `git-hook-restored`, `git-config`,
-`hard-link`, `network-folder` and `disk-limit`.
+`hard-link`, `network-folder`, `disk-limit` and `oauth-needs-login`. An
+`oauth-needs-login` alert tells that the tokens of an OAuth login do not
+work any more. Sign in again.
+
+No event has a token, an authorisation code, a PKCE verifier, the state
+value of a login or the content of a file. The `operation` events of a
+`secret.login` do not have `login`.
 
 - The `types` parameter selects event types (comma-separated). The
   `sandbox` parameter selects the events of one sandbox.
@@ -516,8 +940,8 @@ The alert kinds are `credential-misuse`, `git-hook-restored`, `git-config`,
 
 The Go SDK is the package `github.com/itbm/sandpit/pkg/client`. The types
 of the API are in `github.com/itbm/sandpit/pkg/api`. The SDK uses the local
-socket, and it has helpers for long operations, the attach WebSocket, the
-event stream and file copy.
+socket, or the named pipe on Windows. It has helpers for long operations,
+the attach WebSocket, the event stream and file copy.
 
 ```go
 package main
@@ -534,7 +958,8 @@ import (
 func main() {
 	ctx := context.Background()
 
-	// An empty host means the local daemon of this user.
+	// An empty host means the local daemon of this user: its Unix socket,
+	// or its named pipe on Windows.
 	c, err := client.New("")
 	if err != nil {
 		log.Fatal(err)
@@ -569,11 +994,31 @@ key for each operation.
 
 The SDK has a call for each endpoint, for example `PublishPort`,
 `UnpublishPort` and `UnpublishPortAddr` for published ports, and
-`PutCustomSecret` for custom secrets.
+`PutCustomSecret` for custom secrets. These calls are for the newer
+endpoints:
+
+| Task | Call |
+| --- | --- |
+| List sandboxes with a label filter or with their use | `ListSandboxes(ctx, &api.ListSandboxesParams{Label: ..., Usage: ...})` |
+| List the changes of a review sandbox | `SandboxDiff(ctx, sandbox, &client.DiffOptions{Paths: ..., Stat: true})` |
+| Get the patch of a review sandbox | `SandboxPatch(ctx, sandbox, &client.PatchOptions{Paths: ..., Context: ...})` |
+| Apply or discard changes | `ApplySandboxChanges(ctx, sandbox, api.ReviewApply{...})` |
+| Start an OAuth login | `StartSecretLogin(ctx, scope, name, api.SecretLoginRequest{Method: api.SecretLoginMethodManual})` |
+| Give the code of a manual login | `SubmitOperationCode(ctx, operationID, code)` |
+| Cancel a login or a template save | `CancelOperation(ctx, operationID)` |
+| Save a sandbox as a template | `SaveTemplate(ctx, api.TemplateSave{...})` |
+| Empty the cache of the registry mirror | `ClearMirror(ctx)`, which returns the freed bytes |
+| Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |
+| Stop the daemon | `ShutdownDaemon(ctx)` |
+
+`SandboxPatch` returns a stream. Close it after use. When a read of the
+stream returns an error, the patch is not complete: do not use it.
 
 An API error is a `*client.Error` with the HTTP status, the code, the
 message and the hint. A `ssh://` or `tcp://` host gives
-`client.ErrRemoteHost`, because remote daemons come in phase 4.
+`client.ErrRemoteHost`, because remote daemons come in phase 4. An
+`npipe://` host works only on Windows. See
+[Select the daemon](#select-the-daemon).
 
 See the package documentation for all helpers:
 

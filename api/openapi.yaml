@@ -334,8 +334,11 @@ paths:
       summary: Get the changes of a sandbox in review mode as a patch.
       description: |
         Streams the changes as a patch in the format of `git diff`. `git
-        apply` can read it. The daemon finds the changes before it sends the
-        first byte, so an error comes as a normal error answer.
+        apply` can read it. The daemon finds the changes and reads the first
+        4 MiB of the patch before it sends the status, so an error in that
+        part comes as a normal error answer. When a larger patch fails after
+        its first 4 MiB, the daemon breaks the connection. Do not use a
+        patch that you could not read to the end.
 
         The body comes from the guest, so it is untrusted data. On a
         terminal, show control characters only in escaped form.
@@ -1613,7 +1616,7 @@ components:
           description: The guest variables that hold the placeholder of the secret.
           items: {type: string}
         updated_at: {type: string, format: date-time}
-        store: {type: string, description: "`keychain`, `file` or `file+systemd-creds`."}
+        store: {type: string, description: "`keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows."}
         oauth: {$ref: "#/components/schemas/SecretOAuth"}
     CustomSecretSpec:
       type: object

@@ -1467,7 +1467,7 @@ export interface Secret {
     "scope": string;
 
     /**
-     * Store `keychain`, `file` or `file+systemd-creds`.
+     * Store `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows.
      */
     "store"?: string | null;
     "updated_at"?: string | null;
