@@ -272,6 +272,42 @@ func TestMirrorOff(t *testing.T) {
 	}
 }
 
+// A sandbox with NoMirror (mirror.enabled was off at its start) gets the
+// deny of a gateway with no mirror, also when the gateway has a mirror.
+func TestMirrorOffForSandbox(t *testing.T) {
+	reg := newFakeRegistry()
+	noMirror := func(h *harness, _ *Options) { h.sb.NoMirror = true }
+	h := mirrorHarness(t, mirrorPolicy, openMirror(t), reg, noMirror)
+	c := h.open(netip.AddrPortFrom(netconf.GatewayIP, netconf.MirrorPort).String())
+	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_, _ = io.WriteString(c, "GET /v2/ HTTP/1.1\r\nHost: registry.sandpit.internal:5000\r\n\r\n")
+	if b, _ := io.ReadAll(c); len(b) != 0 {
+		t.Errorf("the gateway answered for a sandbox with no mirror: %q", b)
+	}
+	r := h.waitRecord("direct deny", func(r audit.Record) bool {
+		return r.Host == netconf.MirrorName && r.PathType == audit.PathTCP
+	})
+	if r.Decision != "deny" || r.RuleID != policy.RuleGateway || r.Port != netconf.MirrorPort {
+		t.Errorf("record %+v", r)
+	}
+	resp, body := get(t, h.proxyClient(), http.MethodGet, manifestURL("registry.example"), nil, nil)
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, policy.RuleGateway) {
+		t.Errorf("absolute form: %d %q", resp.StatusCode, body)
+	}
+	h.waitRecord("forward deny", func(r audit.Record) bool {
+		return r.Host == netconf.MirrorName && r.PathType == audit.PathForward && r.RuleID == policy.RuleGateway
+	})
+	reg.mu.Lock()
+	hits := len(reg.hits)
+	reg.mu.Unlock()
+	if hits != 0 {
+		t.Errorf("the registry got %d requests", hits)
+	}
+	if len(h.records(func(r audit.Record) bool { return r.PathType == audit.PathMirror })) != 0 {
+		t.Error("mirror records for a sandbox with no mirror")
+	}
+}
+
 // The mirror pulls through the gateway: the version check, a manifest by
 // tag and a blob, each with one audit record. The token request goes
 // through the policy too, and no guest header goes upstream.

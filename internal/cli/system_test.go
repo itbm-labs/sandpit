@@ -878,7 +878,8 @@ func TestSystemCommands(t *testing.T) {
 
 	h.mustRun(0, "df")
 	lines := strings.Split(strings.TrimSpace(h.out()), "\n")
-	if len(lines) != 5 || !strings.Contains(lines[1], "3.0 GiB") || !strings.Contains(lines[2], "a-box") || !strings.Contains(lines[4], "3.0 GiB") {
+	if len(lines) != 6 || !strings.Contains(lines[1], "3.0 GiB") || !strings.Contains(lines[2], "a-box") ||
+		!strings.HasPrefix(lines[4], "mirror") || !strings.Contains(lines[5], "3.0 GiB") {
 		t.Errorf("df = %q", h.out())
 	}
 	h.mustRun(0, "--format", "json", "df")

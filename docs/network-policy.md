@@ -2,8 +2,8 @@
 
 This page explains how Sandpit controls the network traffic of a sandbox:
 the presets, the rule syntax, the scopes, the order of the rules, DNS
-filtering, host services, published ports, connection limits, approvals,
-decision hooks and the policy log.
+filtering, host services, published ports, the registry mirror,
+connection limits, approvals, decision hooks and the policy log.
 
 ## How a connection goes out
 
@@ -212,8 +212,8 @@ the same kind, hosts and scope as an existing rule. Remove the old rule
 first.
 
 `sandpit policy rm --sandbox NAME` removes all your rules of one sandbox.
-`sandpit policy reset` removes all your rules and the approval rules, global
-and for each sandbox, and sets the `balanced` preset.
+`sandpit policy reset` removes all your rules, the approval rules and the env
+rules, global and for each sandbox, and sets the `balanced` preset.
 
 ### Host patterns
 
@@ -417,6 +417,36 @@ shows the decision of the rules only.
 To reach a server of the sandbox from the sandbox itself, connect to the
 guest port on `127.0.0.1`. A connection from one sandbox to a server in
 another sandbox is not possible.
+
+## Registry mirror
+
+Docker Engine in a sandbox pulls images through the registry mirror of the
+gateway at `http://registry.sandpit.internal:5000`. See
+[Registry mirror](templates.md#registry-mirror). The mirror sends its
+requests to the registries on the host, and the policy of the sandbox
+applies to each of them:
+
+- The gateway asks the policy for the host and the port of each request to
+  a registry. This applies also to a token server and to a redirect host,
+  for example the CDN of a registry. Each of these hosts needs its own
+  allow rule. The `balanced` preset allows the hosts of the public
+  container registries.
+- When the policy refuses a host, the mirror answers 403 `DENIED`, and the
+  pull fails. The deny record names the refused host and the image that
+  the mirror needed it for.
+- The private address block, the published port block, the upstream proxy
+  and the connection limits apply as for other connections.
+- The policy log has one record for each request of the guest to the
+  mirror, with the path type `mirror`. A request that went to a registry
+  has the rule of the registry host, or the first deny. A request that the
+  mirror answered itself has the rule ID `builtin:mirror`. Examples are the
+  version check (`/v2/`), data from the cache, and a request that the
+  mirror does not serve. As for DNS records and deny records, the gateway
+  writes at most 50 of these records each second for a sandbox, after a
+  burst of 500. It counts the others in a summary record.
+- The mirror is off for a sandbox when `mirror.enabled` was `false` at its
+  start, or when the cache did not open. Then the gateway denies each
+  connection to the mirror with the rule ID `builtin:gateway`.
 
 ## Connection limits
 
@@ -632,13 +662,13 @@ Each record has these fields:
 | `time` | The time of the decision. |
 | `sandbox` | The sandbox name. |
 | `host`, `ip`, `port` | The destination. |
-| `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP) or `dns`. |
+| `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP), `dns`, or `mirror` (a request to the [registry mirror](#registry-mirror)). |
 | `decision` | `allow` or `deny`. |
 | `rule_id` | The rule that made the decision, or a built-in ID. |
 | `reason` | The reason in plain words. |
 | `kind` | `network`, or `credential-misuse` for a blocked secret. |
 | `bytes_sent`, `bytes_received`, `duration_ms` | The size and the duration of the connection. |
-| `method`, `path`, `status` | The HTTP request, for intercepted requests only. |
+| `method`, `path`, `status` | The HTTP request, for intercepted requests and mirror requests only. |
 
 Built-in rule IDs:
 
@@ -654,6 +684,7 @@ Built-in rule IDs:
 | `builtin:dns-approvals` | A DNS answer with a placeholder address, because approvals are on. |
 | `builtin:stream-limit` | The sandbox reached its limit of open connections or upstream connections. |
 | `builtin:invalid-request` | The request has no valid destination, or the gateway cannot handle it, for example a `CONNECT` in HTTP/2. |
+| `builtin:mirror` | The registry mirror answered the request itself, with no request to a registry. Examples are the version check and data from the cache. |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |

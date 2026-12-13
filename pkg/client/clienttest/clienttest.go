@@ -117,6 +117,14 @@ type Server struct {
 	FailSave *api.Error
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
+	// MirrorBytes is the size of the cache of the registry mirror (see
+	// mirror.go).
+	MirrorBytes int64
+	// NoMirror makes the fake a daemon with no registry mirror (see
+	// mirror.go).
+	NoMirror bool
+	// mirrorClears counts the clears of the mirror cache.
+	mirrorClears int
 	// Settings are the daemon settings of GET and PUT
 	// /v1/system/settings.
 	Settings api.DaemonSettings
@@ -1302,6 +1310,7 @@ func (s *Server) GetSystemInfo(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	info := s.Info
+	info.Mirror = s.mirrorInfoLocked()
 	info.SandboxesTotal = len(s.Sandboxes)
 	for _, sb := range s.Sandboxes {
 		if sb.State == api.SandboxStateRunning {
@@ -1325,6 +1334,10 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	for _, sb := range s.Sandboxes {
 		du.Sandboxes = append(du.Sandboxes, api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20})
 		du.TotalBytes += 1 << 20
+	}
+	if !s.NoMirror {
+		du.MirrorBytes = ptr(s.MirrorBytes)
+		du.TotalBytes += s.MirrorBytes
 	}
 	writeJSON(w, http.StatusOK, du)
 }

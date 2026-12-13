@@ -33,6 +33,7 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
@@ -186,6 +187,9 @@ type daemon struct {
 	// fsrc is the host file watcher for the replay of file events in all
 	// sandboxes, or nil. close closes it after the manager.
 	fsrc fsevents.Source
+	// mirror is the registry mirror of the gateway, or nil when its cache
+	// does not open. close closes it after the manager.
+	mirror *mirror.Mirror
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -312,6 +316,12 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		return nil, fmt.Errorf("start the OAuth manager: %w", err)
 	}
 
+	// The registry mirror. Its cache is on the host, in the data folder.
+	// The mirror reads mirror.max_size and mirror.host_credentials each
+	// time it uses them. It uses the Docker configuration and the
+	// credential helpers of the host user, as the template pulls do.
+	d.mirror = openMirror(p, d.live.Get, log.With("part", "mirror"))
+
 	gw, err := newGateway(gateway.Options{
 		Policy:    d.policy,
 		Approvals: d.appr,
@@ -327,6 +337,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		UpstreamProxy:   proxy,
 		UpstreamRootCAs: roots,
 		PublishedPorts:  ports,
+		Mirror:          d.mirror,
 		Logger:          log.With("part", "gateway"),
 	})
 	if err != nil {
@@ -366,6 +377,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// A template save looks for the OAuth placeholders of all
 		// sandboxes in the files of a sandbox.
 		OAuthPlaceholders: ostate.KnownAll,
+		// The same mirror as the gateway: a sandbox that starts with
+		// mirror.enabled gets its address.
+		Mirror: d.mirror,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -392,6 +406,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The OAuth logins on the host (secret login) and the revoke of
 		// an OAuth record at secret rm.
 		OAuth: om,
+		// The size of the cache of the mirror (system info, df) and
+		// DELETE /v1/system/mirror.
+		Mirror: d.mirror,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -419,6 +436,14 @@ func (d *daemon) close() {
 		d.mgrClose()
 		d.mgrClose = nil
 	}
+	// After the manager: the sandboxes stop using the mirror. The cache
+	// stays on disk.
+	if d.mirror != nil {
+		if err := d.mirror.Close(); err != nil {
+			d.log.Warn("close the registry mirror", "error", err)
+		}
+		d.mirror = nil
+	}
 	// After the manager: its Close stops the watches of all sandboxes.
 	if d.fsrc != nil {
 		if err := d.fsrc.Close(); err != nil {
@@ -432,6 +457,24 @@ func (d *daemon) close() {
 		}
 		d.audit = nil
 	}
+}
+
+// openMirror opens the registry mirror with its cache in p.MirrorDir(). It
+// returns nil when the cache does not open: the daemon then runs with no
+// mirror, and Docker Engine in the sandboxes pulls from the registries
+// itself, through the policy.
+func openMirror(p paths.Paths, settings func() config.Settings, log *slog.Logger) *mirror.Mirror {
+	m, err := mirror.Open(mirror.Options{
+		Dir:             p.MirrorDir(),
+		MaxBytes:        func() int64 { return settings().MirrorMaxBytes() },
+		HostCredentials: func() bool { return settings().MirrorHostCredentials() },
+		Logger:          log,
+	})
+	if err != nil {
+		log.Warn("the registry mirror is off, because its cache does not open; sandboxes pull images from the registries themselves", "error", err)
+		return nil
+	}
+	return m
 }
 
 // fileEventSource makes the host file watcher of the daemon. It returns nil

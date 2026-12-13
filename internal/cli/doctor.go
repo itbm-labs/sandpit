@@ -128,9 +128,9 @@ func (a *app) doctorCmd() *cobra.Command {
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store and the SSH agent of the
-host. Each check shows ok, warn, fail or info, and a hint. Doctor returns
-exit code 1 when a check fails.
+backends, the resource limits, the secret store, the registry mirror and
+the SSH agent of the host. Each check shows ok, warn, fail or info, and a
+hint. Doctor returns exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -160,6 +160,11 @@ Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
+
+The "mirror" line shows if new sandboxes pull container images through
+the registry mirror of the daemon, the size of its cache, and if the
+mirror uses the registry credentials of the host. The mirror is not
+available when its cache does not open. Then the daemon log tells why.
 
 The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
@@ -864,5 +869,42 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	}
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
-	return append(out, sc, a.checkSSHAgent(ctx, info.SshAgent))
+	return append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+}
+
+// checkMirror checks the registry mirror of the daemon. m is nil when the
+// daemon has no mirror: its cache did not open, or the daemon is older.
+// A mirror that is off gives an info line, because sandboxes then pull
+// images from the registries themselves.
+func checkMirror(m *api.MirrorInfo) check {
+	c := check{Name: "mirror"}
+	switch {
+	case m == nil:
+		c.Status, c.Message = checkWarn, "not available"
+		c.Hint = "Sandboxes pull images from the registries themselves. Look for the cause in the daemon log (sandpit daemon logs), then restart the daemon."
+	case !m.Enabled:
+		c.Status, c.Message = checkInfo, "off; "+mirrorCache(m)
+		c.Hint = "Set mirror.enabled: true in settings.yaml. New sandboxes then pull images through the mirror."
+	case m.MaxBytes <= 0:
+		c.Status, c.Message = checkInfo, "on at "+m.Url+"; no cache"
+		c.Hint = "The mirror gets each image from the registry again. Set mirror.max_size in settings.yaml to keep a cache."
+	default:
+		c.Status, c.Message = checkOK, "on at "+m.Url+"; "+mirrorCache(m)
+	}
+	if m != nil {
+		if m.HostCredentials {
+			c.Message += "; uses the registry credentials of the host"
+		} else {
+			c.Message += "; uses no registry credentials"
+		}
+	}
+	return c
+}
+
+// mirrorCache describes the cache of the registry mirror.
+func mirrorCache(m *api.MirrorInfo) string {
+	if m.MaxBytes <= 0 {
+		return "no cache"
+	}
+	return fmt.Sprintf("cache %s of %s", humanSize(m.Bytes), humanSize(m.MaxBytes))
 }

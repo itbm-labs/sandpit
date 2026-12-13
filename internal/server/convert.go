@@ -7,6 +7,7 @@ import (
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
@@ -214,6 +215,19 @@ func apiSSHAgentInfo(info sshagent.Info) *api.SSHAgentInfo {
 		out.Keys = &keys
 	}
 	return out
+}
+
+// apiMirrorInfo converts the registry mirror of the daemon to the API
+// model: the mirror settings, the address of the mirror in the guest and
+// the size of its cache.
+func apiMirrorInfo(s config.Settings, url string, usage int64) *api.MirrorInfo {
+	return &api.MirrorInfo{
+		Enabled:         s.MirrorEnabled(),
+		Url:             url,
+		Bytes:           usage,
+		MaxBytes:        s.MirrorMaxBytes(),
+		HostCredentials: s.MirrorHostCredentials(),
+	}
 }
 
 // apiPort converts a published port and its live state to the API model.

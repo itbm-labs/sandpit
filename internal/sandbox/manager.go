@@ -22,6 +22,7 @@ import (
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -148,6 +149,8 @@ type manager struct {
 	oauth OAuthHooks
 	// oauthAll is Options.OAuthPlaceholders (save.go), or nil.
 	oauthAll func() []string
+	// mirror is Options.Mirror (lifecycle.go), or nil.
+	mirror *mirror.Mirror
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -229,6 +232,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		fsrc:           opts.FileEvents,
 		oauth:          opts.OAuth,
 		oauthAll:       opts.OAuthPlaceholders,
+		mirror:         opts.Mirror,
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},

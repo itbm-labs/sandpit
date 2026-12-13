@@ -75,8 +75,8 @@
 // itself. The gateway writes one audit record for each guest request. A
 // request that the mirror answered with no request to a registry has the
 // rule ID "builtin:mirror", and the rate limit of denied records applies
-// to it. With no mirror, a connection to the mirror is denied with
-// policy.RuleGateway.
+// to it. With no mirror, or for a sandbox with Sandbox.NoMirror, a
+// connection to the mirror is denied with policy.RuleGateway.
 //
 // Published ports: a published port forwards a host address into a
 // sandbox. The gateway refuses each upstream connection to the host
@@ -142,6 +142,12 @@ type Sandbox struct {
 	// ProcessLookup finds the guest process that owns a TCP source port, for
 	// approval prompts. It can be nil.
 	ProcessLookup func(ctx context.Context, srcPort uint16) *approvals.ProcessInfo
+	// NoMirror turns the registry mirror off for this sandbox, also when
+	// Options.Mirror is set. The gateway then denies connections to the
+	// mirror with policy.RuleGateway, as with no mirror. The sandbox
+	// manager sets it when mirror.enabled was off at the start of the
+	// sandbox.
+	NoMirror bool
 }
 
 // Resolver resolves host names on the host. *net.Resolver satisfies it.

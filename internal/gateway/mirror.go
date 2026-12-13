@@ -481,7 +481,7 @@ func (f *flow) connectMirror(w http.ResponseWriter, port uint16) {
 // the request.
 func (f *flow) mirrorOff(port uint16, plain bool) (policy.Decision, bool) {
 	switch {
-	case f.g.opts.Mirror == nil:
+	case f.g.opts.Mirror == nil || (f.sb != nil && f.sb.NoMirror):
 		return policy.Decision{
 			Action: policy.Deny,
 			RuleID: policy.RuleGateway,

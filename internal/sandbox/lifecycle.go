@@ -132,6 +132,12 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if err := drv.Prepare(ctx, spec); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
 	}
+	// The gateway serves the mirror to this start only when the guest
+	// config names it (startRuntime). Keep the choice before the guest
+	// runs, so that a daemon that stops during the start does not give a
+	// guest with no mirror config the mirror of an earlier start.
+	withMirror := spec.Guest.RegistryMirror != ""
+	m.update(e, func(s *Sandbox) { s.Mirror = withMirror })
 	// The Git guard takes its snapshot before the guest can change files,
 	// and keeps it as the baseline for a reconnect.
 	guard := m.startGuard(sb)
@@ -389,6 +395,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			SSHAgent:       sshForwarding(sb),
 			Browser:        browser,
 			Review:         reviewConfig(sb),
+			RegistryMirror: m.registryMirror(),
 		},
 		ReviewPrune: m.reviewPrune(sb),
 		CACertPEM:   slices.Clone(m.caPEM),
@@ -396,6 +403,16 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 		RuntimeDir:  m.paths.SandboxRuntimeDir(sb.ID),
 		Docker:      docker,
 	}
+}
+
+// registryMirror returns the address of the registry mirror for the guest
+// config of a start (guestproto.Config.RegistryMirror): netconf.MirrorURL
+// when the daemon has a mirror and mirror.enabled is on, else "".
+func (m *manager) registryMirror() string {
+	if m.mirror == nil || !m.settings().MirrorEnabled() {
+		return ""
+	}
+	return netconf.MirrorURL
 }
 
 // agentIdentity returns the user that runs the agent in the guest. The

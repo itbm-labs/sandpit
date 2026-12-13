@@ -1524,7 +1524,7 @@ process (TerminateProcess), but only when its program is sandpitd.exe.
 
 ### sandpit df
 
-Show the disk usage of templates and sandboxes.
+Show the disk usage of templates, sandboxes and the registry mirror.
 
 ```text
 sandpit df
@@ -1542,9 +1542,9 @@ Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the daemon, the
-backends, the resource limits, the secret store and the SSH agent of the
-host. Each check shows ok, warn, fail or info, and a hint. Doctor returns
-exit code 1 when a check fails.
+backends, the resource limits, the secret store, the registry mirror and
+the SSH agent of the host. Each check shows ok, warn, fail or info, and a
+hint. Doctor returns exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -1575,6 +1575,11 @@ fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
 
+The "mirror" line shows if new sandboxes pull container images through
+the registry mirror of the daemon, the size of its cache, and if the
+mirror uses the registry credentials of the host. The mirror is not
+available when its cache does not open. Then the daemon log tells why.
+
 The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
 fingerprint or a comment of a key to run or create with --ssh-key. The
@@ -1583,13 +1588,15 @@ the hint tells you to set ssh_agent.socket in settings.yaml.
 
 ### sandpit reset
 
-Remove all sandboxes and reset the policy.
+Remove all sandboxes, reset the policy and empty the registry mirror.
 
 ```text
 sandpit reset [flags]
 ```
 
-Reset removes all sandboxes and their disks, removes all user rules and sets the balanced preset. Secrets and templates stay.
+Reset removes all sandboxes and their disks. It removes your rules, the
+approval rules and the env rules, and sets the balanced preset. It also
+empties the cache of the registry mirror. Secrets and templates stay.
 
 Options:
 

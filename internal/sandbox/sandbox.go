@@ -214,6 +214,17 @@
 // the same labels. Other labels give CodeConflict. The manager keeps the
 // labels in the state file. List with ListFilter.Labels returns only the
 // sandboxes that have all the labels of the filter.
+//
+// # Registry mirror
+//
+// The daemon has one pull-through registry mirror (Options.Mirror, package
+// mirror), and the gateway serves it at netconf.MirrorURL. When the daemon
+// has a mirror and the setting mirror.enabled is on at the start of a
+// sandbox, the guest gets guestproto.Config.RegistryMirror, and Docker
+// Engine in the guest pulls images through the mirror. The sandbox keeps
+// this choice until its next start (Sandbox.Mirror), also after a restart
+// of the daemon. For a sandbox that started without the mirror, the
+// gateway denies connections to the mirror (gateway.Sandbox.NoMirror).
 package sandbox
 
 import (
@@ -230,6 +241,7 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
@@ -364,6 +376,11 @@ type Sandbox struct {
 	// Labels are the labels of the sandbox (see CheckLabels). The create
 	// sets them, and they are fixed from then on. Nil means no labels.
 	Labels map[string]string `json:"labels,omitempty"`
+	// Mirror tells that the current start of the sandbox has the registry
+	// mirror: the guest config names it, and the gateway serves it. Each
+	// start sets it from mirror.enabled. A running sandbox keeps it, also
+	// after a restart of the daemon.
+	Mirror bool `json:"mirror,omitempty"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -585,6 +602,12 @@ type Options struct {
 	// template save refuses a layer that holds one of them. Nil means
 	// only the placeholders of the saved sandbox (OAuth).
 	OAuthPlaceholders func() []string
+	// Mirror is the registry mirror of the daemon. Give the same mirror to
+	// the gateway. When mirror.enabled is on at the start of a sandbox,
+	// the guest gets the address of the mirror, and Docker Engine in the
+	// guest pulls images through it. Nil means no mirror: no sandbox gets
+	// it.
+	Mirror *mirror.Mirror
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.

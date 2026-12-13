@@ -197,7 +197,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if sb.Creds != nil {
 		creds = cloneSandbox(sb).Creds
 	}
-	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup}
+	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
 	n := 4

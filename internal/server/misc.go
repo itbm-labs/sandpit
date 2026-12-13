@@ -434,6 +434,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 		info.SandboxesTotal, info.SandboxesRunning = s.mgr.Counts()
 	}
 	info.SshAgent = apiSSHAgentInfo(<-sshInfo)
+	info.Mirror = s.mirrorInfo()
 	writeJSON(w, http.StatusOK, info)
 }
 
@@ -447,6 +448,11 @@ func (s *server) GetDiskUsage(w http.ResponseWriter, r *http.Request) {
 	for _, u := range usage {
 		out.Sandboxes = append(out.Sandboxes, api.SandboxUsage{Id: u.ID, Name: u.Name, Bytes: u.Bytes})
 		out.TotalBytes += u.Bytes
+	}
+	// The cache of the registry mirror is in the data folder too.
+	if mb := s.mirrorBytes(); mb != nil {
+		out.MirrorBytes = mb
+		out.TotalBytes += *mb
 	}
 	writeJSON(w, http.StatusOK, out)
 }

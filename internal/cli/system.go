@@ -575,7 +575,7 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 func (a *app) dfCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "df",
-		Short: "Show the disk usage of templates and sandboxes",
+		Short: "Show the disk usage of templates, sandboxes and the registry mirror",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -595,6 +595,9 @@ func (a *app) dfCmd() *cobra.Command {
 			for _, s := range du.Sandboxes {
 				t.row("sandbox", s.Name, humanSize(s.Bytes))
 			}
+			if du.MirrorBytes != nil {
+				t.row("mirror", "", humanSize(*du.MirrorBytes))
+			}
 			t.row("total", "", humanSize(du.TotalBytes))
 			return t.flush()
 		},
@@ -605,9 +608,11 @@ func (a *app) resetCmd() *cobra.Command {
 	var force bool
 	cmd := &cobra.Command{
 		Use:   "reset",
-		Short: "Remove all sandboxes and reset the policy",
-		Long:  "Reset removes all sandboxes and their disks, removes all user rules and sets the balanced preset. Secrets and templates stay.",
-		Args:  noArgs,
+		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
+		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
+approval rules and the env rules, and sets the balanced preset. It also
+empties the cache of the registry mirror. Secrets and templates stay.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -619,7 +624,7 @@ func (a *app) resetCmd() *cobra.Command {
 				return err
 			}
 			if !force {
-				q := fmt.Sprintf("Remove all %d sandboxes and their disks, and reset the policy?", len(list))
+				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror?", len(list))
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
 					return err
 				}
@@ -642,15 +647,40 @@ func (a *app) resetCmd() *cobra.Command {
 			if err := resetPolicy(ctx, c); err != nil {
 				return err
 			}
+			freed, mirrored, err := clearMirror(ctx, c)
+			if err != nil {
+				return err
+			}
 			if rmErr != nil {
 				return rmErr
 			}
-			a.infof("Removed %d sandboxes. The policy is reset.", len(names))
+			if !mirrored {
+				a.infof("Removed %d sandboxes. The policy is reset.", len(names))
+				return nil
+			}
+			a.infof("Removed %d sandboxes. The policy is reset. The cache of the registry mirror is empty (%s removed).", len(names), humanSize(freed))
 			return nil
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
 	return cmd
+}
+
+// clearMirror empties the cache of the registry mirror. It returns the
+// bytes that it removed. ok is false when the daemon has no mirror: an
+// older daemon that does not have the call (HTTP 404, 405 or 501), or a
+// mirror whose cache did not open (HTTP 503).
+func clearMirror(ctx context.Context, c *client.Client) (freed int64, ok bool, err error) {
+	freed, err = c.ClearMirror(ctx)
+	var e *client.Error
+	if errors.As(err, &e) && (e.Code == client.CodeNotImplemented || e.Code == client.CodeUnavailable ||
+		e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return freed, true, nil
 }
 
 type versionInfo struct {
@@ -764,6 +794,7 @@ func (a *app) printInfo(info *api.SystemInfo) {
 	}
 	t.row("Approvals:", appr)
 	t.row("Secret store:", info.SecretStore)
+	t.row("Registry mirror:", mirrorSummary(info.Mirror))
 	t.row("Sandboxes:", fmt.Sprintf("%d (%d running)", info.SandboxesTotal, info.SandboxesRunning))
 	keys := make([]string, 0, len(info.Paths))
 	for k := range info.Paths {
@@ -774,6 +805,24 @@ func (a *app) printInfo(info *api.SystemInfo) {
 		t.row("Path "+k+":", info.Paths[k])
 	}
 	_ = t.flush()
+}
+
+// mirrorSummary describes the registry mirror of the daemon on one line:
+// on or off, the cache and the host credentials. m is nil when the daemon
+// has no mirror.
+func mirrorSummary(m *api.MirrorInfo) string {
+	if m == nil {
+		return "not available"
+	}
+	s := "off"
+	if m.Enabled {
+		s = "on at " + m.Url
+	}
+	s += "; " + mirrorCache(m)
+	if m.HostCredentials {
+		return s + "; host credentials on"
+	}
+	return s + "; host credentials off"
 }
 
 // firstLine returns the first line of s.

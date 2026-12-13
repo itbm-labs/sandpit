@@ -34,6 +34,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
@@ -68,6 +69,11 @@ type Options struct {
 	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login
 	// endpoints answer 503 unavailable.
 	OAuth *oauth.Manager
+	// Mirror is the registry mirror of the daemon: GET /v1/system/info
+	// and GET /v1/system/df give the size of its cache, and DELETE
+	// /v1/system/mirror empties it. With nil, the system info has no
+	// mirror, and DELETE /v1/system/mirror answers 503 unavailable.
+	Mirror *mirror.Mirror
 }
 
 // New returns the HTTP handler of the API.

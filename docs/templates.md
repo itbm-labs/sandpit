@@ -549,6 +549,124 @@ again.
 - On a microVM backend, the export accepts at most 1024 exclusions. Each
   `~/` path counts once for each home folder.
 
+## Registry mirror
+
+Docker Engine in a sandbox pulls container images through the registry
+mirror of the daemon. The mirror keeps the image layers in a cache on the
+host. The next pull of the same image is then fast, also in another
+sandbox. The mirror can also use your registry credentials on the host.
+Then a sandbox can pull your private images with no registry secret in the
+sandbox.
+
+### How the mirror works
+
+- The mirror is at `http://registry.sandpit.internal:5000` in the guest.
+  The gateway serves it on the private link of the sandbox. The gateway
+  uses TLS to the registries.
+- At the start of a sandbox with Docker, `sandpit-init` writes
+  `/etc/docker/certs.d/_default/hosts.toml`. The first line of the file is
+  `# written by sandpit-init`. With the containerd image store, Docker
+  Engine sends the pulls of all registries to the mirror first.
+- `sandpit-init` also starts dockerd with `--registry-mirror` and
+  `--insecure-registry` for the mirror. With the classic image store, only
+  the pulls of Docker Hub go to the mirror.
+- When the registry does not give an image to the mirror (HTTP 401, 403
+  or 404), the mirror answers 404. Docker Engine then pulls the image from
+  the registry itself, through the policy of the sandbox. It uses the
+  registry login of the guest, if the guest has one.
+- The mirror does not keep tags. It asks the registry for the digest of
+  each tag, and keeps the answer for 30 seconds. It keeps manifests and
+  blobs by their digests, and checks each digest.
+- A sandbox gets data from the cache only after a recent request to the
+  registry. The policy of the sandbox must let the mirror reach the same
+  repository in the last 30 seconds. Thus the policy applies also to the
+  cache, and a sandbox with the `deny-all` preset cannot read the cache.
+- The mirror does not use a registry on `localhost`, a loopback or private
+  address, or a name of the sandbox network (`*.sandpit.internal`). It
+  answers 404, and Docker Engine pulls from the registry itself.
+
+### Settings of the mirror
+
+Set these keys in `settings.yaml` (see
+[Configuration](configuration.md#keys)):
+
+| Key | Default | When a change applies |
+| --- | --- | --- |
+| `mirror.enabled` | `true` | At the next start of a sandbox. A running sandbox keeps the value of its start. |
+| `mirror.max_size` | `20GiB` | At once for new downloads. `0` turns the cache off. The mirror then gets each pull from the registry, and removes the cache at its next hourly check. |
+| `mirror.host_credentials` | `true` | At once. |
+
+When the cache is full, the mirror removes the blobs that it used least
+recently, until the cache is at 90% of `mirror.max_size`. It does this
+check also once each hour, so a smaller `mirror.max_size` applies within
+an hour. The mirror also keeps 2 GiB of free disk space. When a write to
+the cache would leave less, the mirror sends the data to the guest and
+does not keep it.
+
+### The mirror and the network policy
+
+The mirror asks the policy of the sandbox for each request to a registry.
+The policy log shows these requests with the path type `mirror`. See
+[Network policy](network-policy.md#registry-mirror).
+
+- A registry can send the layers from another host, for example a CDN, and
+  it can send the mirror to a token server. Each of these hosts needs its
+  own allow rule. The `balanced` preset allows the hosts of Docker Hub,
+  GitHub Container Registry, Quay and other public registries.
+- When the policy refuses a host, the mirror answers 403 `DENIED`, and the
+  pull fails. The deny record in the policy log names the refused host.
+  Add a rule for that host, then pull again.
+
+### Manage the cache
+
+| Task | Command |
+| --- | --- |
+| Show the size of the cache | `sandpit df` (the `mirror` row) |
+| Show the settings and the size of the cache | `sandpit system info` (the `Registry mirror` line) |
+| Check the mirror | `sandpit doctor` (the `mirror` line) |
+| Empty the cache, and remove all sandboxes | `sandpit reset` |
+
+To empty only the cache, send a request to the API:
+
+```console
+$ curl --unix-socket "$XDG_RUNTIME_DIR/sandpit/sandpitd.sock" -X DELETE http://sandpitd/v1/system/mirror
+{"freed_bytes":1073741824}
+```
+
+The cache is in `<data>/mirror/` (see
+[Configuration](configuration.md#files)). When the cache does not open
+at the start of the daemon, the mirror is off, and the daemon log tells
+why. Sandboxes then pull from the registries themselves.
+
+### Your own Docker configuration
+
+- A template can set `registry-mirrors` or `insecure-registries` in
+  `/etc/docker/daemon.json`. Then `sandpit-init` does not give dockerd the
+  flag for that key. dockerd does not start when a flag and the file set
+  the same key. To use the mirror, add
+  `http://registry.sandpit.internal:5000` to `registry-mirrors` and
+  `registry.sandpit.internal:5000` to `insecure-registries`.
+- A template can have its own `/etc/docker/certs.d/_default/hosts.toml`.
+  When the first line of the file is not `# written by sandpit-init`,
+  `sandpit-init` keeps the file and does not change it.
+- When the mirror is off, `sandpit-init` removes the file that it wrote at
+  an earlier start. `sandpit template save` also removes it from the new
+  template.
+
+### Private images and host credentials
+
+With `mirror.host_credentials: true`, the mirror uses your registry
+credentials on the host. It reads the Docker `config.json` file of the user
+of the daemon, and uses its credential helpers. The file is in
+`~/.docker/`, or in the folder of `DOCKER_CONFIG`. The credentials and the
+registry tokens never go into a sandbox.
+
+Each sandbox can then pull each private image that you can pull, when the
+policy of the sandbox allows the registry. The agent in the sandbox can
+read the files of these images. To stop this, set
+`mirror.host_credentials: false`. The mirror then sends no credentials, and
+a pull of a private image needs a registry login in the guest.
+
 ## Labels
 
 OCI labels of a template tell Sandpit how to start the agent. The labels
