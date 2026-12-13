@@ -48,6 +48,10 @@ import (
 // Each case publishes an oauth.browser event. The event has the full URL
 // only for a login URL that did not open, so that the desktop app can
 // open it. The log has only the host and the path of the URL.
+//
+// The Manager also runs the logins on the host (StartHostLogin,
+// SubmitCode and Cancel; see hostlogin.go). The API server starts them
+// for "sandpit secret login" and the desktop app.
 
 // openTimeout limits the opener. The opener of package hostopen waits up
 // to hostopen.DefaultWait for each program that it tries.
@@ -121,6 +125,9 @@ type Options struct {
 	// GuestLoginGrace, for tests. Zero means the constant.
 	LoginTimeout time.Duration
 	LoginGrace   time.Duration
+	// HostLoginTimeout changes HostLoginTimeout, the time limit of a
+	// browser or manual login on the host. Zero means the constant.
+	HostLoginTimeout time.Duration
 }
 
 // Manager is the OAuth manager of the daemon (see the comment at the top
@@ -157,6 +164,21 @@ type Manager struct {
 	// BrowserRateWindow, so that a guest cannot fill the event history.
 	quietMu sync.Mutex
 	quiet   map[string]time.Time
+
+	// client sends the requests of the logins on the host. It never
+	// follows a redirect.
+	client *http.Client
+	// hostTimeout is the time limit of a browser or manual login on the
+	// host.
+	hostTimeout time.Duration
+	// pollUnit is the unit of the poll interval of a device login: one
+	// second, or less in tests.
+	pollUnit time.Duration
+	// hostMu guards hostLogins (by ID) and hostByKey (by scope and
+	// service), the logins on the host that run.
+	hostMu     sync.Mutex
+	hostLogins map[string]*hostLogin
+	hostByKey  map[recordKey]*hostLogin
 }
 
 // NewManager returns a Manager. It checks the providers, and makes the
@@ -192,6 +214,10 @@ func NewManager(o Options) (*Manager, error) {
 		loginGrace:   o.LoginGrace,
 		logins:       make(map[string]map[uint16]*guestLogin),
 		quiet:        make(map[string]time.Time),
+		hostTimeout:  o.HostLoginTimeout,
+		pollUnit:     time.Second,
+		hostLogins:   make(map[string]*hostLogin),
+		hostByKey:    make(map[recordKey]*hostLogin),
 	}
 	if m.log == nil {
 		m.log = slog.New(slog.DiscardHandler)
@@ -205,6 +231,17 @@ func NewManager(o Options) (*Manager, error) {
 	if m.loginGrace <= 0 {
 		m.loginGrace = GuestLoginGrace
 	}
+	if m.hostTimeout <= 0 {
+		m.hostTimeout = HostLoginTimeout
+	}
+	// A copy of the client, so that the redirect rule does not change the
+	// client of the caller.
+	m.client = &http.Client{Transport: http.DefaultTransport}
+	if o.HTTPClient != nil {
+		cp := *o.HTTPClient
+		m.client = &cp
+	}
+	m.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if m.opener == nil {
 		m.opener = m.hostOpen
 	}
@@ -470,11 +507,17 @@ func (m *Manager) SandboxStopped(sandbox string) {
 }
 
 // Forget removes the placeholders of the sandbox, and does all that
-// SandboxStopped does. The sandbox manager calls it when it removes the
+// SandboxStopped does. It also cancels the logins on the host for the
+// secret scope of the sandbox. A login that saves its record at that time
+// removes the record again, and Forget waits for it (see
+// forgetHostLogins). The sandbox manager calls Forget when it removes the
 // sandbox. The OAuth record of the secret scope of the sandbox stays: the
 // removal of the sandbox secrets removes it.
 func (m *Manager) Forget(sandbox string) {
 	m.SandboxStopped(sandbox)
+	if sandbox != secrets.ScopeGlobal {
+		m.forgetHostLogins(sandbox)
+	}
 	if err := m.state.Forget(sandbox); err != nil {
 		m.log.Warn("oauth: cannot forget the placeholders of the removed sandbox", "sandbox", sandbox, "error", err)
 	}

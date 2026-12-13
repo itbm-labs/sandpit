@@ -49,6 +49,14 @@
 // URL on the host, and first opens the redirect forward of the login in
 // the sandbox (see guestlogin.go).
 //
+// The Manager also runs the logins on the host (StartHostLogin, SubmitCode
+// and Cancel; see hostlogin.go). A browser login listens on a loopback
+// port of the host for the redirect of the provider. In a manual login,
+// the user copies a code from the browser. In a device login, the user
+// types a code on a page of the provider. The Manager exchanges the code
+// on the host and saves the record in the global scope or in the scope of
+// a sandbox.
+//
 // All data from a guest is untrusted. The parsers set a size limit on each
 // input, refuse duplicate keys and refuse bad UTF-8. No error text or log
 // value of this package contains a token, a code, a PKCE verifier or a
