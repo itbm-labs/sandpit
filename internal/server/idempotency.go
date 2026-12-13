@@ -190,7 +190,7 @@ func (s *server) idempotency(next http.Handler) http.Handler {
 			s.writeError(w, r, invalid("the Idempotency-Key header must be 1 to %d printable ASCII characters", maxIdemKey))
 			return
 		}
-		body, err := readBody(w, r, maxJSONBody)
+		body, err := readBody(w, r, bodyLimit(r))
 		if err != nil {
 			s.writeError(w, r, err)
 			return

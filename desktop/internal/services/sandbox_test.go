@@ -260,20 +260,28 @@ func TestSandboxPorts(t *testing.T) {
 	}
 }
 
-func TestReviewGated(t *testing.T) {
-	// Review mode comes in a later package: the daemon answers 501, and
-	// the services give not_implemented.
+func TestReview(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	e.srv.AddSandbox(api.Sandbox{Id: "r1", Name: "rev", Agent: "claude-code"})
-	if _, err := e.set.Sandbox.Diff(ctx, "r1", nil, true); errCode(err) != CodeNotImplemented {
-		t.Errorf("Diff = %v", err)
+	e.srv.AddSandbox(api.Sandbox{Id: "r1", Name: "rev", Agent: "claude-code", Mode: api.Review})
+	e.srv.AddSandbox(api.Sandbox{Id: "d1", Name: "direct", Agent: "claude-code"})
+	e.srv.SetReview("rev", api.ReviewDiff{Changes: []api.ReviewChange{
+		{Path: "a.go", Kind: api.ReviewChangeKindAdded, New: &api.ReviewSide{Type: api.ReviewSideTypeFile}},
+	}}, "diff --git a/a.go b/a.go\n+package a\n")
+	d, err := e.set.Sandbox.Diff(ctx, "r1", nil, true)
+	if err != nil || len(d.Changes) != 1 || d.Totals.Added != 1 {
+		t.Errorf("Diff = %+v, %v", d, err)
 	}
-	if _, err := e.set.Sandbox.Patch(ctx, "r1", nil, -1); errCode(err) != CodeNotImplemented {
-		t.Errorf("Patch = %v", err)
+	p, err := e.set.Sandbox.Patch(ctx, "r1", []string{"a.go"}, -1)
+	if err != nil || p.Text != "diff --git a/a.go b/a.go\n+package a\n" || p.Truncated {
+		t.Errorf("Patch = %+v, %v", p, err)
 	}
-	if _, err := e.set.Sandbox.Apply(ctx, "r1", api.ReviewApply{}); errCode(err) != CodeNotImplemented {
-		t.Errorf("Apply = %v", err)
+	res, err := e.set.Sandbox.Apply(ctx, "r1", api.ReviewApply{Paths: &[]string{"a.go"}})
+	if err != nil || res.Applied != 1 {
+		t.Errorf("Apply = %+v, %v", res, err)
+	}
+	if _, err := e.set.Sandbox.Diff(ctx, "d1", nil, false); errCode(err) != CodeInvalid {
+		t.Errorf("Diff of a sandbox in direct mode = %v", err)
 	}
 	if _, err := e.set.Sandbox.Patch(ctx, "r1", nil, 101); errCode(err) != CodeInvalid {
 		t.Errorf("Patch with 101 context lines = %v", err)

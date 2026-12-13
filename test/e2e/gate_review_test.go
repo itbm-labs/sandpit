@@ -2,15 +2,12 @@
 
 package e2e
 
-import (
-	"testing"
-
-	"github.com/itbm/sandpit/pkg/api"
-)
+import "testing"
 
 // TestReviewGate checks that review mode gives exit code 125 and the
-// roadmap message in the CLI, and the code not_implemented in the API. The
-// change that adds the review mode e2e tests deletes this file.
+// roadmap message in the CLI. The API serves review mode, but the CLI
+// gates it until the review commands come. The change that adds the
+// review mode e2e tests deletes this file.
 func TestReviewGate(t *testing.T) {
 	d := Shared(t)
 	ws := NewWorkspace(t)
@@ -22,9 +19,5 @@ func TestReviewGate(t *testing.T) {
 	} {
 		checkPhaseGate(t, d, "Review mode", 3, args...)
 	}
-	// The API refuses review mode too.
-	mode := api.Review
-	err := createRefused(t, d, api.SandboxCreate{Agent: "shell", Workspace: &ws, Mode: &mode})
-	checkAPIPhaseError(t, err, "Review mode", 3)
 	checkNoSandbox(t, d, name)
 }

@@ -118,11 +118,9 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		return req, phaseError("Sandbox labelling", 3)
 	}
 	switch req.Mode {
-	case "", sandbox.ModeDirect, sandbox.ModeMountless, sandbox.ModeClone:
-	case sandbox.ModeReview:
-		return req, phaseError("Review mode", 3)
+	case "", sandbox.ModeDirect, sandbox.ModeMountless, sandbox.ModeClone, sandbox.ModeReview:
 	default:
-		return req, invalid("mode must be direct, mountless or clone, not %q", req.Mode)
+		return req, invalid("mode must be direct, mountless, clone or review, not %q", req.Mode)
 	}
 	if req.Workspace != "" {
 		if !filepath.IsAbs(req.Workspace) {

@@ -120,6 +120,9 @@ type Server struct {
 	CPUUsage map[string]int64
 	// Requests records all requests.
 	Requests []Request
+	// reviews holds the review mode data of sandboxes by name or ID (see
+	// SetReview in review.go).
+	reviews map[string]*reviewData
 
 	// DropEventsAfter closes an event stream after this number of events,
 	// once for each value. Zero turns it off.
@@ -262,8 +265,14 @@ func (s *Server) record(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body []byte
 		if r.Body != nil && r.Header.Get("Content-Type") != "application/x-tar" {
+			// The record keeps the first 1 MiB of the body. The handler
+			// reads all of it, because some bodies are larger (an apply
+			// body can have 8 MiB).
 			body, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
-			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
 		}
 		s.mu.Lock()
 		s.Requests = append(s.Requests, Request{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body})
@@ -467,7 +476,16 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		sb.Mode = api.Mountless
 	}
 	if req.Mounts != nil {
-		sb.Mounts = *req.Mounts
+		// As in the daemon, a create request cannot set the review flag
+		// of a mount.
+		for _, mt := range *req.Mounts {
+			mt.Review = nil
+			sb.Mounts = append(sb.Mounts, mt)
+		}
+	}
+	if sb.Mode == api.Review {
+		// As in the daemon, a sandbox in review mode has a review summary.
+		sb.Review = &api.ReviewInfo{}
 	}
 	if req.Resources != nil {
 		sb.Resources = *req.Resources

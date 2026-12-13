@@ -61,8 +61,11 @@ func (c *Client) SandboxDiff(ctx context.Context, sandbox string, opts *DiffOpti
 
 // SandboxPatch returns the changes of a sandbox in review mode as a patch
 // in the format of git diff (text/x-diff). opts can be nil. The caller must
-// close the stream. The daemon finds the changes before it sends the patch,
-// so an error comes from this call, not from a read of the stream.
+// close the stream. The daemon finds the changes and reads the first 4 MiB
+// of the patch before it sends the patch, so almost all errors come from
+// this call. When a larger patch fails after that, the daemon breaks the
+// connection, and a read of the stream returns an error. Do not use a
+// patch whose read failed.
 //
 // The patch comes from the guest. Before you show it on a terminal, escape
 // the control characters.

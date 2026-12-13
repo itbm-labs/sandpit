@@ -16,6 +16,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -44,6 +45,9 @@ type sandboxManager interface {
 	Ports(ctx context.Context, key string) ([]sandbox.PortStatus, error)
 	PublishPort(ctx context.Context, key string, p portfwd.Mapping) (sandbox.PortStatus, error)
 	UnpublishPort(ctx context.Context, key string, hostIP *netip.Addr, hostPort uint16) (int, error)
+	Diff(ctx context.Context, key string, o sandbox.DiffOptions) (*review.Diff, error)
+	Patch(ctx context.Context, key string, o sandbox.PatchOptions) (io.ReadCloser, error)
+	Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error)
 }
 
 var _ sandboxManager = (*sandbox.Manager)(nil)

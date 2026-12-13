@@ -108,7 +108,6 @@ func TestCreateValidation(t *testing.T) {
 	}{
 		{map[string]any{}, 400, "invalid_argument"},
 		{map[string]any{"agent": " "}, 400, "invalid_argument"},
-		{map[string]any{"agent": "claude", "mode": "review"}, 501, "not_implemented"},
 		{map[string]any{"agent": "claude", "mode": "magic"}, 400, "invalid_argument"},
 		{map[string]any{"agent": "claude", "workspace": "relative"}, 400, "invalid_argument"},
 		{map[string]any{"agent": "claude", "resources": map[string]any{"cpus": -1}}, 400, "invalid_argument"},
@@ -117,10 +116,7 @@ func TestCreateValidation(t *testing.T) {
 		{map[string]any{"agent": "claude", "env": map[string]string{"A=B": "1"}}, 400, "invalid_argument"},
 		{map[string]any{"agent": "claude", "colour": "blue"}, 400, "invalid_argument"},
 	} {
-		e := h.expectError(c.status, c.code, "POST", "/v1/sandboxes", c.body)
-		if c.status == 501 && !strings.Contains(e.Message, "comes in phase") {
-			t.Errorf("phase error %+v", e)
-		}
+		h.expectError(c.status, c.code, "POST", "/v1/sandboxes", c.body)
 	}
 	if h.mgr.creates != 0 {
 		t.Errorf("Create was called %d times", h.mgr.creates)

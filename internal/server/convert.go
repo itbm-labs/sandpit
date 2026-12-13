@@ -9,6 +9,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
@@ -61,6 +62,110 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	out.SshAgent = apiSSHAgent(sb.SSHAgent)
 	if c := sb.Clone; c != nil {
 		out.Clone = &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready}
+	}
+	if sb.Mode == sandbox.ModeReview {
+		out.Review = apiReviewInfo(sb.Review)
+	}
+	return out
+}
+
+// apiReviewInfo converts the summary of the review state of a sandbox in
+// review mode. A sandbox with no summary yet has no pending changes.
+func apiReviewInfo(st *review.State) *api.ReviewInfo {
+	out := &api.ReviewInfo{}
+	if st != nil {
+		out.Pending = max(st.Pending, 0)
+		out.CheckedAt = timePtr(st.CheckedAt)
+		out.AppliedAt = timePtr(st.AppliedAt)
+	}
+	return out
+}
+
+// apiReviewDiff converts the changes of a sandbox in review mode. name and
+// workspace are the sandbox name and the host workspace. With stat, each
+// change that is not binary has line counts. The paths and the link
+// targets come from the guest: the API sends them as data.
+func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.ReviewDiff {
+	out := api.ReviewDiff{Sandbox: name, Workspace: workspace, Changes: []api.ReviewChange{}}
+	if d == nil {
+		return out
+	}
+	for i := range d.Changes {
+		out.Changes = append(out.Changes, apiReviewChange(&d.Changes[i], stat))
+	}
+	t := d.Totals()
+	out.Totals = api.ReviewTotals{
+		Files:        t.Files,
+		Added:        t.Added,
+		Modified:     t.Modified,
+		Deleted:      t.Deleted,
+		TypeChanged:  t.TypeChanged,
+		Conflicts:    t.Conflicts,
+		Refused:      t.Refused,
+		LinesAdded:   t.LinesAdded,
+		LinesDeleted: t.LinesDeleted,
+	}
+	out.Truncated = ptrIf(d.Truncated)
+	out.Hidden = ptrIf(max(d.Hidden, 0))
+	out.Warnings = slicePtr(d.Warnings)
+	return out
+}
+
+func apiReviewChange(c *review.Change, stat bool) api.ReviewChange {
+	out := api.ReviewChange{
+		Path:      c.Path,
+		Kind:      api.ReviewChangeKind(c.Kind),
+		Old:       apiReviewSide(c.Old),
+		New:       apiReviewSide(c.New),
+		Binary:    ptrIf(c.Binary),
+		Conflict:  ptrIf(c.Conflict),
+		Refused:   ptrIf(c.Refused),
+		Notes:     slicePtr(c.Notes),
+		OldDigest: ptrIf(c.OldDigest),
+		NewDigest: ptrIf(c.NewDigest),
+	}
+	if stat && !c.Binary {
+		out.LinesAdded = ptr(max(c.LinesAdded, 0))
+		out.LinesDeleted = ptr(max(c.LinesDeleted, 0))
+	}
+	return out
+}
+
+// apiReviewSide converts one side of a change. A symbolic link has no
+// mode, and only a file has a size.
+func apiReviewSide(s *review.Side) *api.ReviewSide {
+	if s == nil {
+		return nil
+	}
+	out := &api.ReviewSide{Type: api.ReviewSideType(s.Type), Sha256: ptrIf(s.SHA256)}
+	switch s.Type {
+	case review.TypeSymlink:
+		out.Link = ptr(s.Link)
+	case review.TypeFile:
+		out.Size = ptr(max(s.Size, 0))
+		out.Mode = ptr(int(review.UnixMode(s.Mode)))
+	default:
+		out.Mode = ptr(int(review.UnixMode(s.Mode)))
+	}
+	return out
+}
+
+// apiReviewApplyResult converts the result of an apply or a discard.
+func apiReviewApplyResult(res *review.ApplyResult) api.ReviewApplyResult {
+	out := api.ReviewApplyResult{
+		Items:     make([]api.ReviewApplyItem, 0, len(res.Items)),
+		DryRun:    res.DryRun,
+		Applied:   res.Applied,
+		Refused:   res.Refused,
+		Conflicts: res.Conflicts,
+	}
+	for _, it := range res.Items {
+		out.Items = append(out.Items, api.ReviewApplyItem{
+			Path:   it.Path,
+			Action: api.ReviewApplyItemAction(it.Action),
+			Status: api.ReviewApplyItemStatus(it.Status),
+			Reason: ptrIf(it.Reason),
+		})
 	}
 	return out
 }
@@ -138,7 +243,7 @@ func apiResources(r backend.Resources) api.Resources {
 func apiMounts(ms []backend.Mount) []api.Mount {
 	out := make([]api.Mount, 0, len(ms))
 	for _, m := range ms {
-		out = append(out, api.Mount{Source: m.Source, Destination: m.Destination, ReadOnly: ptr(m.ReadOnly)})
+		out = append(out, api.Mount{Source: m.Source, Destination: m.Destination, ReadOnly: ptr(m.ReadOnly), Review: ptrIf(m.Review)})
 	}
 	return out
 }
