@@ -39,6 +39,8 @@ const (
 	// maxParamValue is the largest value of a parameter that has no own
 	// limit.
 	maxParamValue = 4 << 10
+	// maxClientSecret is the largest client secret.
+	maxClientSecret = 256
 	// maxExpiresIn is the largest lifetime in seconds that the parsers
 	// accept: 10 years.
 	maxExpiresIn = 10 * 366 * 24 * 3600
@@ -187,6 +189,10 @@ type TokenRequest struct {
 	GrantType string `json:"grant_type"`
 	// ClientID is the client_id parameter.
 	ClientID string `json:"client_id,omitempty"`
+	// ClientSecret is the client_secret parameter. Only an installed
+	// application with a public client secret sends it (see
+	// Provider.ClientSecret).
+	ClientSecret string `json:"-"`
 	// Code, RedirectURI, CodeVerifier and State are the parameters of a
 	// code exchange. Claude Code also sends the state value.
 	Code         string `json:"-"`
@@ -241,6 +247,7 @@ var requestFields = map[string]struct {
 }{
 	"grant_type":         {256, true},
 	"client_id":          {256, true},
+	"client_secret":      {maxClientSecret, true},
 	"code":               {4096, true},
 	"redirect_uri":       {2048, true},
 	"code_verifier":      {MaxVerifierLen, true},
@@ -300,6 +307,7 @@ func ParseTokenRequest(contentType string, body []byte) (TokenRequest, error) {
 	p := r.Params
 	r.GrantType = p["grant_type"]
 	r.ClientID = p["client_id"]
+	r.ClientSecret = p["client_secret"]
 	r.Code = p["code"]
 	r.RedirectURI = p["redirect_uri"]
 	r.CodeVerifier = p["code_verifier"]
@@ -398,6 +406,7 @@ func (r TokenRequest) Encode() (contentType string, body []byte, err error) {
 	pairs := [][2]string{
 		{"grant_type", r.GrantType},
 		{"client_id", r.ClientID},
+		{"client_secret", r.ClientSecret},
 		{"code", r.Code},
 		{"redirect_uri", r.RedirectURI},
 		{"code_verifier", r.CodeVerifier},

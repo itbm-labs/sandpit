@@ -44,7 +44,9 @@ import (
 //     It takes one answer only. It shows a static page with no text of the
 //     provider.
 //   - manual: the provider shows a code in the browser, in the form
-//     CODE#STATE. The user gives it to SubmitCode.
+//     CODE#STATE. The user gives it to SubmitCode. The page of a provider
+//     with Provider.ManualCodeOnly shows only the code. The PKCE verifier
+//     binds that code to the login.
 //   - device: the provider gives a user code, and the user types it on a
 //     page of the provider. The Manager asks the provider at the interval
 //     that the provider gives, until the user types the code or the
@@ -449,6 +451,10 @@ func (m *Manager) prepareHostLogin(l *hostLogin) error {
 // and returns once the login has the code. The result channel of the
 // login tells if the code exchange worked. A code with the state value of
 // another login gives ErrStateMismatch, and the login still waits.
+//
+// For a provider with Provider.ManualCodeOnly, the text can also be the
+// code alone. The provider then checks the code with the PKCE verifier of
+// the login.
 func (m *Manager) SubmitCode(id, code string) error {
 	m.hostMu.Lock()
 	l := m.hostLogins[id]
@@ -459,13 +465,23 @@ func (m *Manager) SubmitCode(id, code string) error {
 	if l.info.Method != LoginManual {
 		return ErrNoCodeWanted
 	}
-	c, st, err := parseManualCode(code)
-	if err != nil {
-		return err
-	}
-	if !sameSecret(st, l.state) {
-		m.logMismatch(l)
-		return ErrStateMismatch
+	var c string
+	if l.prov.ManualCodeOnly && !strings.Contains(code, "#") {
+		bare, err := parseBareCode(code)
+		if err != nil {
+			return err
+		}
+		c = bare
+	} else {
+		withState, st, err := parseManualCode(code)
+		if err != nil {
+			return err
+		}
+		if !sameSecret(st, l.state) {
+			m.logMismatch(l)
+			return ErrStateMismatch
+		}
+		c = withState
 	}
 	if !l.taken.CompareAndSwap(false, true) {
 		return ErrNoCodeWanted
@@ -657,6 +673,7 @@ func (m *Manager) exchangeHostCode(l *hostLogin, code, redirectURI, verifier, st
 		Encoding:     p.TokenEncoding,
 		GrantType:    GrantAuthorizationCode,
 		ClientID:     p.ClientID,
+		ClientSecret: p.ClientSecret,
 		Code:         code,
 		RedirectURI:  redirectURI,
 		CodeVerifier: verifier,
@@ -918,6 +935,36 @@ func parseManualCode(s string) (code, state string, err error) {
 		return "", "", ErrManualCode
 	}
 	return code, state, nil
+}
+
+// errBareCode is the error of a code that parseBareCode refuses. It is
+// ErrManualCode (errors.Is), with a text that does not ask for a state
+// value.
+var errBareCode error = bareCodeError{}
+
+// bareCodeError is the type of errBareCode.
+type bareCodeError struct{}
+
+func (bareCodeError) Error() string {
+	return "the code is not valid: give the full code that the page of the provider shows"
+}
+
+// Is makes errors.Is(errBareCode, ErrManualCode) true.
+func (bareCodeError) Is(target error) bool { return target == ErrManualCode }
+
+// parseBareCode reads the code of a manual login of a provider whose page
+// shows only the code, with at most MaxManualCode bytes. Spaces and line
+// ends around it are removed. The code must be visible ASCII with no '#'.
+// The text of an error never quotes the input.
+func parseBareCode(s string) (string, error) {
+	if len(s) > MaxManualCode || !utf8.ValidString(s) {
+		return "", errBareCode
+	}
+	code := strings.TrimSpace(s)
+	if code == "" || len(code) > maxLoginCode || strings.Contains(code, "#") || !visibleASCII(code) {
+		return "", errBareCode
+	}
+	return code, nil
 }
 
 // errPortBusy tells that the loopback port cannot be used.

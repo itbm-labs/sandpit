@@ -167,6 +167,14 @@ var errStateName = errors.New("invalid sandbox or service name for the OAuth sta
 //
 // The new generation is current. On an error, the state does not change.
 func (s *State) Mint(sandbox, service string, t Token, p Provider) (GuestTokens, error) {
+	return s.mint(sandbox, service, t, p, false)
+}
+
+// mint is Mint. With keepRefresh, the new generation keeps the refresh
+// placeholder of the current generation, when it has one. A guest refresh
+// of a provider with Provider.NoRefreshRotation uses it: the agent can
+// keep its first refresh token for all of its refreshes.
+func (s *State) mint(sandbox, service string, t Token, p Provider, keepRefresh bool) (GuestTokens, error) {
 	if !secrets.ValidName(sandbox) || !secrets.ValidName(service) {
 		return GuestTokens{}, errStateName
 	}
@@ -191,6 +199,9 @@ func (s *State) Mint(sandbox, service string, t Token, p Provider) (GuestTokens,
 	defer s.mu.Unlock()
 	services := s.data[sandbox]
 	old := services[service]
+	if keepRefresh && g.Refresh != "" && len(old) > 0 && old[0].Refresh != "" {
+		g.Refresh = old[0].Refresh
+	}
 	gens := append([]generation{g}, old...)
 	if len(gens) > Generations {
 		gens = gens[:Generations]

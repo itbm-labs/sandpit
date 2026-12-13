@@ -12,6 +12,16 @@ $ sandpit secret set google
 $ sandpit run gemini
 ```
 
+To use your Google account in place of an API key, log in on the host
+before the first run:
+
+```console
+$ sandpit secret login google
+$ sandpit run gemini
+```
+
+See [OAuth logins](../../docs/credentials.md#oauth-logins).
+
 ## Labels
 
 | Label | Value |
@@ -19,20 +29,23 @@ $ sandpit run gemini
 | `io.sandpit.agent.name` | `gemini` |
 | `io.sandpit.agent.command` | `["gemini","--yolo"]` |
 | `io.sandpit.agent.services` | `["google","github"]` |
-| `io.sandpit.agent.rules` | `["generativelanguage.googleapis.com:443"]` |
+| `io.sandpit.agent.rules` | `["generativelanguage.googleapis.com:443","accounts.google.com:443","oauth2.googleapis.com:443","cloudcode-pa.googleapis.com:443"]` |
 
 - Gemini CLI runs in YOLO mode (no approval prompts), because the sandbox is
   the isolation boundary.
 - The sandbox gets placeholders for `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
   `GH_TOKEN` and `GITHUB_TOKEN` when you have set these secrets. The real
   values stay on the host.
-- The sandbox allows `generativelanguage.googleapis.com:443` in all policy
-  presets.
+- With an OAuth login, the sandbox gets placeholder tokens in
+  `~/.gemini/oauth_creds.json`, and `~/.gemini/settings.json` selects the
+  Google login. The real tokens stay on the host.
+- The sandbox allows `generativelanguage.googleapis.com:443`,
+  `accounts.google.com:443`, `oauth2.googleapis.com:443` and
+  `cloudcode-pa.googleapis.com:443` in all policy presets. Gemini CLI sends
+  its requests to `cloudcode-pa.googleapis.com` with a Google login.
 - The system settings file `/etc/gemini-cli/settings.json` turns off the
   auto-updater, the usage statistics and folder trust. Folder trust is off,
   so that Gemini CLI trusts the workspace and keeps YOLO mode.
-- Google sign-in (OAuth) comes in phase 3. Until then, the template uses
-  an API key.
 
 ## Build
 

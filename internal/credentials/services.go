@@ -88,12 +88,18 @@ var builtin = []Service{
 		available:         true,
 	},
 	{
+		// Gemini CLI. An API key binds generativelanguage.googleapis.com.
+		// An OAuth record (a login with a Google account) binds the Code
+		// Assist API cloudcode-pa.googleapis.com and oauth2.googleapis.com,
+		// which has the token endpoint and the tokeninfo endpoint. Other
+		// Google hosts that take the access token are not bound.
 		Name:              "google",
 		EnvVars:           []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
 		Hosts:             []string{"generativelanguage.googleapis.com"},
 		Inject:            []InjectRule{{Kind: InjectHeader, Header: "x-goog-api-key", QueryParam: "key"}},
 		OwnedHeaders:      []string{"x-goog-api-key"},
 		PlaceholderFormat: "AIzaSandpit%s",
+		OAuth:             "google",
 		Phase:             1,
 		available:         true,
 	},

@@ -823,8 +823,8 @@ proxy writes the secret into the requests to the bound hosts. A sandbox sees
 only a placeholder. No command shows a secret value.
 
 For a service with an OAuth login, for example a Claude or ChatGPT
-subscription, "sandpit secret login" runs the login on the host. The tokens
-stay on the host.
+subscription or a Google account, "sandpit secret login" runs the login on
+the host. The tokens stay on the host.
 
 ### sandpit secret import-env
 
@@ -867,10 +867,10 @@ sandpit secret login SERVICE [--sandbox NAME] [--method browser|manual|device] [
 ```
 
 Login runs an OAuth login of a service on the host, for example with your
-Claude or ChatGPT subscription. The daemon keeps the tokens in the secret
-store. A sandbox gets only placeholder tokens. The daemon refreshes the
-tokens on the host. The LOGIN column of "sandpit services" shows the
-services that have a login, and their methods.
+Claude or ChatGPT subscription or your Google account. The daemon keeps the
+tokens in the secret store. A sandbox gets only placeholder tokens. The
+daemon refreshes the tokens on the host. The LOGIN column of "sandpit
+services" shows the services that have a login, and their methods.
 
 The methods are:
 
@@ -914,6 +914,7 @@ Examples:
 $ sandpit secret login anthropic
 $ sandpit secret login openai --method device
 $ sandpit secret login anthropic --sandbox claude-my-app --method manual
+$ sandpit secret login google --method manual
 ```
 
 ### sandpit secret ls

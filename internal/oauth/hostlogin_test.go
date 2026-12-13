@@ -78,6 +78,7 @@ func newLoginServer(t *testing.T) *loginServer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /oauth/authorize", s.authorize)
 	mux.HandleFunc("GET /oauth/code/callback", s.manualPage)
+	mux.HandleFunc("GET /authcode", s.codeOnlyPage)
 	mux.HandleFunc("POST /v1/oauth/token", s.token)
 	mux.HandleFunc("POST /oauth/token", s.token)
 	mux.HandleFunc("POST /api/accounts/deviceauth/usercode", s.userCode)
@@ -118,6 +119,12 @@ func (s *loginServer) authorize(w http.ResponseWriter, r *http.Request) {
 // manualPage shows the code of a manual login as CODE#STATE.
 func (s *loginServer) manualPage(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, r.URL.Query().Get("code")+"#"+r.URL.Query().Get("state")+"\n")
+}
+
+// codeOnlyPage shows only the code of a manual login, as the page of
+// Google does.
+func (s *loginServer) codeOnlyPage(w http.ResponseWriter, r *http.Request) {
+	_, _ = io.WriteString(w, r.URL.Query().Get("code")+"\n")
 }
 
 func (s *loginServer) token(w http.ResponseWriter, r *http.Request) {
@@ -242,6 +249,16 @@ func (s *loginServer) anthropic() Provider {
 	return p
 }
 
+// google returns the google provider with the URLs of the fake. Its
+// manual page shows only the code.
+func (s *loginServer) google() Provider {
+	p := mustProvider(s.t, ProviderGoogle)
+	p.AuthorizeURLs = []string{s.srv.URL + "/oauth/authorize"}
+	p.TokenURLs = []string{s.srv.URL + "/oauth/token"}
+	p.ManualRedirectURL = s.srv.URL + "/authcode"
+	return p
+}
+
 // openai returns the openai provider with the URLs of the fake and the
 // fixed loopback ports.
 func (s *loginServer) openai(ports []uint16) Provider {
@@ -297,7 +314,7 @@ func newHostFixture(t *testing.T, edit func(o *Options)) *hostFixture {
 	o := Options{
 		Store:     fx.store,
 		State:     st,
-		Providers: ProviderList{fx.srv.anthropic(), fx.srv.openai(fx.ports)},
+		Providers: ProviderList{fx.srv.anthropic(), fx.srv.openai(fx.ports), fx.srv.google()},
 		Logger:    slog.New(slog.NewTextHandler(fx.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	}
 	if edit != nil {
@@ -647,6 +664,92 @@ func TestHostLoginManual(t *testing.T) {
 		t.Errorf("the code exchange has redirect %q", params["redirect_uri"])
 	}
 	fx.checkLog(t, state, verifier, plain)
+}
+
+// The manual page of google shows only the code. SubmitCode takes the code
+// alone, and still checks a state value when the text has one. The code
+// exchange has the client secret of Gemini CLI and no state value. A
+// browser login of google also sends the client secret.
+func TestHostLoginGoogle(t *testing.T) {
+	fx := newHostFixture(t, nil)
+	fx.srv.idToken = makeJWT(t, map[string]any{"email": "gemini@example.com"})
+	g := fx.srv.google()
+	hl, ch, err := fx.m.StartHostLogin(context.Background(), "box", "google", LoginManual)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := mustQuery(t, hl.AuthorizeURL)
+	if hl.RedirectURI != g.ManualRedirectURL || q.Get("redirect_uri") != hl.RedirectURI || q.Get("access_type") != "offline" || q.Has("client_secret") {
+		t.Fatalf("login %+v", hl)
+	}
+	state, verifier := fx.secretsOf(t, hl.ID)
+	status, page := browse(t, hl.AuthorizeURL)
+	code := strings.TrimSpace(page)
+	if status != http.StatusOK || code == "" || strings.Contains(code, "#") {
+		t.Fatalf("manual page %d", status)
+	}
+	cases := []struct {
+		code string
+		want error
+	}{
+		{"", ErrManualCode},
+		{"  \n", ErrManualCode},
+		{"co de", ErrManualCode},
+		{"code\x00", ErrManualCode},
+		{strings.Repeat("a", MaxManualCode+1), ErrManualCode},
+		{code + "#other-state", ErrStateMismatch},
+		{"#" + state, ErrManualCode},
+	}
+	for _, c := range cases {
+		err := fx.m.SubmitCode(hl.ID, c.code)
+		if !errors.Is(err, c.want) {
+			t.Errorf("SubmitCode(form %d bytes) = %v, want %v", len(c.code), err, c.want)
+			continue
+		}
+		checkHostClean(t, "the error", err.Error(), state, code)
+		if c.want == ErrManualCode && !strings.Contains(c.code, "#") && strings.Contains(err.Error(), "CODE#STATE") {
+			t.Errorf("the error of a code-only login asks for a state value: %v", err)
+		}
+	}
+	noResult(t, ch)
+	if err := fx.m.SubmitCode(hl.ID, "  "+code+"\r\n"); err != nil {
+		t.Fatalf("SubmitCode: %v", err)
+	}
+	res := waitResult(t, ch)
+	if res.Err != nil || res.Account.Email != "gemini@example.com" {
+		t.Fatalf("result %+v", res)
+	}
+	if tok := fx.stored(t, "box", "google"); tok.Provider != ProviderGoogle || tok.Origin != OriginHost || tok.AccessToken != hlAccess {
+		t.Errorf("record %v", tok)
+	}
+	params, enc := fx.srv.lastExchange(t)
+	if enc != EncodingForm || params["client_secret"] != g.ClientSecret || params["client_id"] != g.ClientID ||
+		params["redirect_uri"] != hl.RedirectURI {
+		t.Errorf("the code exchange: encoding %s, client secret set %v, redirect %q", enc, params["client_secret"] != "", params["redirect_uri"])
+	}
+	if _, ok := params["state"]; ok {
+		t.Error("the code exchange of google has a state value")
+	}
+	fx.checkLog(t, state, verifier, code, g.ClientSecret)
+
+	// The browser method.
+	hl, ch, err = fx.m.StartHostLogin(context.Background(), secrets.ScopeGlobal, "google", LoginBrowser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(hl.RedirectURI, "http://127.0.0.1:") || !strings.HasSuffix(hl.RedirectURI, "/oauth2callback") {
+		t.Fatalf("redirect URI %q", hl.RedirectURI)
+	}
+	if status, _ := browse(t, hl.AuthorizeURL); status != http.StatusOK {
+		t.Fatalf("the loopback page answered %d", status)
+	}
+	if res := waitResult(t, ch); res.Err != nil {
+		t.Fatalf("browser result %+v", res)
+	}
+	if params, _ := fx.srv.lastExchange(t); params["client_secret"] != g.ClientSecret || params["redirect_uri"] != hl.RedirectURI {
+		t.Errorf("the code exchange of the browser login has no client secret or the wrong redirect URI")
+	}
+	fx.checkLog(t, g.ClientSecret)
 }
 
 // A device login asks for a user code, polls at the interval of the
@@ -1391,6 +1494,25 @@ func TestParseManualCode(t *testing.T) {
 	}
 }
 
+func TestParseBareCode(t *testing.T) {
+	code, err := parseBareCode(" \t4/0Ab_c-D.e~/f\r\n")
+	if err != nil || code != "4/0Ab_c-D.e~/f" {
+		t.Fatalf("parse = %q, %v", code, err)
+	}
+	bad := []string{
+		"", " \n", "a#b", "#", "a b", "c\x00", "c\xff", "c\u202e",
+		strings.Repeat("a", MaxManualCode+1),
+		strings.Repeat("a", maxLoginCode+1),
+	}
+	for _, s := range bad {
+		if _, err := parseBareCode(s); !errors.Is(err, ErrManualCode) {
+			t.Errorf("parseBareCode(%.40q) = %v", s, err)
+		} else if strings.Contains(err.Error(), "aaa") || strings.Contains(err.Error(), "CODE#STATE") {
+			t.Errorf("the error quotes the input or asks for a state value: %v", err)
+		}
+	}
+}
+
 func TestParseDeviceAnswers(t *testing.T) {
 	d, err := parseDeviceCodeAnswer([]byte(`{"device_auth_id":"id-1","usercode":"AB-12","interval":"7","extra":{}}`))
 	if err != nil || d.ID != "id-1" || d.UserCode != "AB-12" || d.Interval != 7 {
@@ -1549,6 +1671,33 @@ func FuzzManualCode(f *testing.F) {
 		}
 		if code+"#"+state != strings.TrimSpace(s) {
 			t.Fatalf("the parts %q %q are not the input", code, state)
+		}
+	})
+}
+
+func FuzzManualCodeOnly(f *testing.F) {
+	f.Add("4/0AbCd-ef_gh")
+	f.Add("  4/0AbCd\r\n")
+	f.Add("a#b")
+	f.Add("")
+	f.Add("a b")
+	f.Add("a\x00")
+	f.Fuzz(func(t *testing.T, s string) {
+		code, err := parseBareCode(s)
+		if err != nil {
+			if !errors.Is(err, ErrManualCode) {
+				t.Fatalf("unexpected error type: %v", err)
+			}
+			return
+		}
+		if len(s) > MaxManualCode || len(code) > maxLoginCode {
+			t.Fatal("a code over the limit parsed")
+		}
+		if code == "" || !visibleASCII(code) || strings.Contains(code, "#") {
+			t.Fatalf("bad result %q", code)
+		}
+		if code != strings.TrimSpace(s) {
+			t.Fatalf("the code %q is not the input", code)
 		}
 	})
 }

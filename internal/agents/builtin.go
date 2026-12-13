@@ -102,10 +102,18 @@ var builtins = []Agent{
 		Template:    officialRef("gemini"),
 		Command:     []string{"gemini", "--yolo"},
 		Services:    []string{"google", "github"},
-		Rules:       []string{"generativelanguage.googleapis.com:443"},
-		Phase:       1,
-		// The chat history and the OAuth credential file of Gemini CLI.
-		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json"},
+		// The API host of an API key, then the authorize host, the token
+		// and tokeninfo host and the Code Assist API host of the google
+		// OAuth provider (a login with a Google account).
+		Rules: []string{
+			"generativelanguage.googleapis.com:443", "accounts.google.com:443",
+			"oauth2.googleapis.com:443", "cloudcode-pa.googleapis.com:443",
+		},
+		Phase: 1,
+		OAuth: &OAuth{Service: "google", Files: geminiFiles},
+		// The chat history, the OAuth credential file and the Google
+		// account of the login of Gemini CLI.
+		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
 		available:  true,
 	},
 	{

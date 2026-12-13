@@ -1,6 +1,6 @@
 // Package oauth keeps the OAuth logins of agents on the host.
 //
-// An agent such as Claude Code or Codex can sign in with a subscription
+// An agent such as Claude Code, Codex or Gemini CLI can sign in with an
 // account instead of an API key. The daemon keeps the real tokens on the
 // host, in the secret store. A guest gets only placeholder tokens. The
 // gateway puts the real token into each request to the API host of the
@@ -9,9 +9,9 @@
 // This package has the parts that do not need the daemon:
 //
 //   - Provider: the client ID, the endpoints, the redirect forms and the
-//     limits of each built-in provider (anthropic and openai). The values
-//     come from the pinned agent versions. Tests make their own providers
-//     with the URLs of fake servers.
+//     limits of each built-in provider (anthropic, openai and google). The
+//     values come from the pinned agent versions. Tests make their own
+//     providers with the URLs of fake servers.
 //   - Token: the OAuth record that the secret store keeps for a service
 //     and a scope. The stored form is JSON with the marker
 //     "sandpit_oauth": 1, so that IsToken can tell it from an API key.

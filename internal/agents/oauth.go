@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -298,6 +299,89 @@ func codexFiles(t GuestTokens) ([]GuestFile, error) {
 		Marker: FileMarker,
 		Mode:   0o600,
 	}}, nil
+}
+
+// Gemini CLI (@google/gemini-cli 0.71.1).
+//
+// Gemini CLI reads its Google login from ~/.gemini/oauth_creds.json: the
+// fields of a token answer of Google, and expiry_date in milliseconds since
+// the Unix epoch. It uses the login when the auth type in
+// ~/.gemini/settings.json is oauth-personal (security.auth.selectedType).
+// At the start, it checks the access token at the tokeninfo endpoint of
+// oauth2.googleapis.com, where the gateway writes the real token. It
+// refreshes the token at the token endpoint when it expires within five
+// minutes, and the gateway answers the refresh on the host. It reads the
+// account from ~/.gemini/google_accounts.json, key active. When that file
+// has no account, Gemini CLI asks www.googleapis.com for it, which Sandpit
+// does not bind.
+//
+// The values of oauth_creds.json are strings and numbers, which can have no
+// marker. So each file of Gemini CLI uses KeepIfSet: Sandpit writes a key
+// only when the file does not have it. A login that the user makes with
+// Gemini CLI in the sandbox writes its own placeholders, and Sandpit keeps
+// them. The placeholders of a sandbox stay the same from start to start, so
+// the file of an earlier start still works.
+
+// geminiScopes are the scopes of oauth_creds.json when the login has no
+// scopes: the scopes of a login of Gemini CLI.
+var geminiScopes = []string{
+	"https://www.googleapis.com/auth/cloud-platform",
+	"https://www.googleapis.com/auth/userinfo.email",
+	"https://www.googleapis.com/auth/userinfo.profile",
+}
+
+// geminiAuthType is the auth type of a Google login in the settings of
+// Gemini CLI.
+const geminiAuthType = "oauth-personal"
+
+// geminiFiles is the Files function of the gemini adapter. The credentials
+// file has mode 0600, as Gemini CLI writes it. The account goes into
+// ~/.gemini/google_accounts.json only when the login has an email address.
+func geminiFiles(t GuestTokens) ([]GuestFile, error) {
+	if t.Access == "" {
+		return nil, errNoAccess
+	}
+	scopes := t.Scopes
+	if len(scopes) == 0 {
+		scopes = geminiScopes
+	}
+	creds := map[string]json.RawMessage{
+		"access_token": rawJSON(t.Access),
+		"scope":        rawJSON(strings.Join(scopes, " ")),
+		"token_type":   rawJSON("Bearer"),
+	}
+	if t.Refresh != "" {
+		creds["refresh_token"] = rawJSON(t.Refresh)
+	}
+	if t.ID != "" {
+		creds["id_token"] = rawJSON(t.ID)
+	}
+	if !t.ExpiresAt.IsZero() {
+		creds["expiry_date"] = rawJSON(t.ExpiresAt.UnixMilli())
+	}
+	files := []GuestFile{
+		{
+			Path:      ".gemini/oauth_creds.json",
+			Merge:     creds,
+			KeepIfSet: true,
+			Mode:      0o600,
+		},
+		{
+			Path: ".gemini/settings.json",
+			Merge: map[string]json.RawMessage{"security": rawJSON(map[string]any{
+				"auth": map[string]any{"selectedType": geminiAuthType},
+			})},
+			KeepIfSet: true,
+		},
+	}
+	if t.Account.Email != "" {
+		files = append(files, GuestFile{
+			Path:      ".gemini/google_accounts.json",
+			Merge:     map[string]json.RawMessage{"active": rawJSON(t.Account.Email)},
+			KeepIfSet: true,
+		})
+	}
+	return files, nil
 }
 
 // oauthFiles calls the Files function of an adapter and returns copies of

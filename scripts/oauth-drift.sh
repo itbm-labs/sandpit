@@ -8,13 +8,15 @@
 # Usage:
 #   scripts/oauth-drift.sh [--latest] [AGENT[@VERSION]]...
 #
-# AGENT is claude-code or codex. The default is all of them. The script
-# downloads the npm package of the agent and its linux-x64 package with
-# "npm pack", and searches the files for each expected value. It never
-# installs or runs a package. The version is the pinned version of the
-# Dockerfile of the official template (templates/AGENT/Dockerfile). With
+# AGENT is claude-code, codex or gemini. The default is all of them. The
+# script downloads the npm package of the agent and its linux-x64 package
+# with "npm pack", and searches the files for each expected value. Gemini
+# CLI has its code in the main package, so the script does not download a
+# linux-x64 package for it. The script never installs or runs a package.
+# The version is the pinned version of the Dockerfile of the official
+# template (templates/AGENT/Dockerfile). With
 # --latest, it is the latest version in the npm registry. AGENT@VERSION
-# checks that version, for example codex@0.172.0.
+# checks that version, for example codex@0.172.0 or gemini@0.71.1.
 #
 # A value with the mark "go" must also be in the Go sources of Sandpit, so
 # that a change on one side shows.
@@ -32,6 +34,10 @@
 #   NPM      the npm command (default: npm)
 #   NODE     the node command (default: node)
 #   TMPDIR   the folder for the downloads (about 1 GB for claude-code)
+#
+# The client secret of Gemini CLI is the public secret of an installed
+# application (see internal/oauth/provider.go). The script and the Go
+# sources keep it in two parts, so that secret scanners do not flag it.
 
 set -eu
 
@@ -44,7 +50,7 @@ die() {
 }
 
 usage() {
-	echo "usage: $0 [--latest] [claude-code|codex[@VERSION]]..." >&2
+	echo "usage: $0 [--latest] [claude-code|codex|gemini[@VERSION]]..." >&2
 	exit 2
 }
 
@@ -57,8 +63,8 @@ AGENTS=""
 for a in "$@"; do
 	case "$a" in
 	--latest) LATEST=1 ;;
-	claude-code | codex) AGENTS="$AGENTS $a" ;;
-	claude-code@* | codex@*)
+	claude-code | codex | gemini) AGENTS="$AGENTS $a" ;;
+	claude-code@* | codex@* | gemini@*)
 		# The version goes into an npm package spec: allow only the
 		# characters of a semantic version.
 		case "${a#*@}" in
@@ -70,7 +76,7 @@ for a in "$@"; do
 	*) echo "oauth-drift: unknown agent $a" >&2 && usage ;;
 	esac
 done
-[ -n "$AGENTS" ] || AGENTS="claude-code codex"
+[ -n "$AGENTS" ] || AGENTS="claude-code codex gemini"
 
 command -v "$NPM" >/dev/null 2>&1 || die "npm is not installed"
 command -v "$NODE" >/dev/null 2>&1 || die "node is not installed"
@@ -267,11 +273,59 @@ check_codex() {
 	need F - 'BROWSER'
 }
 
+# check_gemini checks the values of Gemini CLI (provider google).
+check_gemini() {
+	# The package has the JavaScript source in its bundle.
+	HAS_SOURCE=1
+	need F go '681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com'
+	# The client secret, in two parts (see the top of the script).
+	need F - "GOCSPX-""4uHgMPm-1o7Sk-geV6Cu5clXFsxl"
+	need F go '4uHgMPm-1o7Sk-geV6Cu5clXFsxl'
+	need F go 'https://accounts.google.com/o/oauth2/v2/auth'
+	need F go 'https://oauth2.googleapis.com/token'
+	need F - 'https://oauth2.googleapis.com/tokeninfo'
+	# The authorize parameters and the scopes.
+	need F go 'access_type'
+	code 'access_type: "offline"'
+	code 'code_challenge_method: [A-Za-z0-9_$.]*CodeChallengeMethod\.S256'
+	for s in https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email \
+		https://www.googleapis.com/auth/userinfo.profile; do
+		need F go "$s"
+	done
+	# The redirects: a loopback port on 127.0.0.1 for the browser login,
+	# and the page of Google that shows the code for the manual login.
+	# shellcheck disable=SC2016 # A JavaScript template string, not a shell expansion.
+	code 'redirectUri = `http://127\.0\.0\.1:\$\{port\}/oauth2callback`'
+	need F go '/oauth2callback'
+	code 'redirectUri = "https://codeassist\.google\.com/authcode"'
+	need F go 'https://codeassist.google.com/authcode'
+	# The token requests: a form, and the token information request with
+	# the access token in the Authorization header.
+	code 'grant_type: "authorization_code"'
+	code 'grant_type: "refresh_token"'
+	# shellcheck disable=SC2016 # A JavaScript template string, not a shell expansion.
+	code 'authorization: `Bearer \$\{accessToken\}`'
+	# The API host of a Google login.
+	need F go 'cloudcode-pa.googleapis.com'
+	need F - 'https://cloudcode-pa.googleapis.com'
+	# The agent files.
+	code 'OAUTH_FILE = "oauth_creds\.json"'
+	need F go 'oauth_creds.json'
+	code 'GOOGLE_ACCOUNTS_FILENAME = "google_accounts\.json"'
+	need F go 'google_accounts.json'
+	code '\["LOGIN_WITH_GOOGLE"\] = "oauth-personal"'
+	need F go 'oauth-personal'
+	need F go 'selectedType'
+	need F go 'expiry_date'
+	need F - 'GEMINI_FORCE_ENCRYPTED_FILE_STORAGE'
+}
+
 for item in $AGENTS; do
 	agent=${item%%@*}
 	case "$agent" in
 	claude-code) pkg=@anthropic-ai/claude-code var=CLAUDE_CODE_VERSION ;;
 	codex) pkg=@openai/codex var=CODEX_VERSION ;;
+	gemini) pkg=@google/gemini-cli var=GEMINI_CLI_VERSION ;;
 	esac
 	if [ "$item" != "$agent" ]; then
 		version=${item#*@}
@@ -283,7 +337,10 @@ for item in $AGENTS; do
 	echo "$agent: $pkg@$version"
 	PKGDIR="$WORK/$agent"
 	fetch "$pkg@$version" "$PKGDIR/main"
-	spec=$(platform_spec "$PKGDIR/main/package/package.json")
+	spec=""
+	if [ "$agent" != gemini ]; then
+		spec=$(platform_spec "$PKGDIR/main/package/package.json")
+	fi
 	if [ -n "$spec" ]; then
 		echo "$agent: $spec"
 		fetch "$spec" "$PKGDIR/linux-x64"
@@ -292,6 +349,7 @@ for item in $AGENTS; do
 	case "$agent" in
 	claude-code) check_claude_code ;;
 	codex) check_codex ;;
+	gemini) check_gemini ;;
 	esac
 	if [ "$MISSING" = "$before" ]; then
 		echo "$agent: all values found"

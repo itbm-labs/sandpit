@@ -83,8 +83,13 @@ func TestBuiltin(t *testing.T) {
 		t.Errorf("codex = %+v", codex)
 	}
 	gemini, _ := Lookup("gemini")
+	wantGeminiRules := []string{
+		"generativelanguage.googleapis.com:443", "accounts.google.com:443",
+		"oauth2.googleapis.com:443", "cloudcode-pa.googleapis.com:443",
+	}
 	if gemini.Template != mustRef(t, "gemini") || !reflect.DeepEqual(gemini.Command, []string{"gemini", "--yolo"}) ||
-		!reflect.DeepEqual(gemini.Services, []string{"google", "github"}) || !reflect.DeepEqual(gemini.Rules, []string{"generativelanguage.googleapis.com:443"}) {
+		!reflect.DeepEqual(gemini.Services, []string{"google", "github"}) || !reflect.DeepEqual(gemini.Rules, wantGeminiRules) ||
+		!sameAgent(Agent{OAuth: gemini.OAuth}, Agent{OAuth: &OAuth{Service: "google", Files: geminiFiles}}) {
 		t.Errorf("gemini = %+v", gemini)
 	}
 	shell, _ := Lookup("shell")
@@ -168,7 +173,7 @@ func TestBuiltin(t *testing.T) {
 		t.Error("Lookup returns a shared OAuth adapter")
 	}
 	for _, a := range all {
-		if (a.OAuth != nil) != (a.Name == "claude" || a.Name == "codex") {
+		if (a.OAuth != nil) != (a.Name == "claude" || a.Name == "codex" || a.Name == "gemini") {
 			t.Errorf("%s: OAuth adapter %v", a.Name, a.OAuth)
 		}
 	}
@@ -383,13 +388,16 @@ func TestStatePaths(t *testing.T) {
 			}
 		}
 	}
-	for name, want := range map[string]string{
-		"claude": "~/.claude/.credentials.json",
-		"codex":  "~/.codex/auth.json",
+	for _, c := range []struct{ name, want string }{
+		{"claude", "~/.claude/.credentials.json"},
+		{"codex", "~/.codex/auth.json"},
+		{"gemini", "~/.gemini/oauth_creds.json"},
+		// The account of the Google login, which the adapter writes.
+		{"gemini", "~/.gemini/google_accounts.json"},
 	} {
-		a, _ := Lookup(name)
-		if !slices.Contains(a.StatePaths, want) {
-			t.Errorf("%s: state paths %q, want %q in them", name, a.StatePaths, want)
+		a, _ := Lookup(c.name)
+		if !slices.Contains(a.StatePaths, c.want) {
+			t.Errorf("%s: state paths %q, want %q in them", c.name, a.StatePaths, c.want)
 		}
 	}
 	a, _ := Lookup("claude")

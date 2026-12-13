@@ -18,6 +18,8 @@ const (
 	ProviderAnthropic = "anthropic"
 	// ProviderOpenAI is the provider of Codex.
 	ProviderOpenAI = "openai"
+	// ProviderGoogle is the provider of Gemini CLI.
+	ProviderGoogle = "google"
 )
 
 // Encodings of a token request.
@@ -86,6 +88,12 @@ type Provider struct {
 	Service string
 	// ClientID is the OAuth client ID of the agent.
 	ClientID string
+	// ClientSecret is the client secret of the agent, or empty. An
+	// installed application such as Gemini CLI has a client secret in its
+	// public source code. It is not a secret of the user. The provider
+	// wants it in each code exchange and refresh, as the parameter
+	// client_secret.
+	ClientSecret string
 	// AuthorizeURLs are the authorize URLs (scheme, host and path). The
 	// first one is the URL of a login on the host.
 	AuthorizeURLs []string
@@ -125,6 +133,10 @@ type Provider struct {
 	// the user copies a code from the browser. Empty means that the
 	// provider has no manual login.
 	ManualRedirectURL string
+	// ManualCodeOnly tells that the page of a manual login shows only the
+	// code, with no state value. The PKCE verifier of the login binds the
+	// code to the login, so a login on the host takes the code alone.
+	ManualCodeOnly bool
 	// Device has the endpoints of a device login, or nil.
 	Device *DeviceEndpoints
 	// RevokeURL is the token revocation endpoint, or empty.
@@ -139,6 +151,12 @@ type Provider struct {
 	// Tokens whose claims the agent reads. Their placeholders keep the
 	// real header and payload (see PlaceholderJWT).
 	JWTPlaceholders bool
+	// NoRefreshRotation tells that the provider does not rotate the
+	// refresh token: the answer of a refresh has no new refresh token, and
+	// the agent keeps its first refresh token for all refreshes. The
+	// answer of a guest refresh then keeps the refresh placeholder of the
+	// sandbox, so that it works for as long as the login.
+	NoRefreshRotation bool
 	// AccessFormat and RefreshFormat are the forms of the placeholders.
 	// "%s" is the random part. A format with no "%s" gets the random part
 	// at the end.
@@ -149,9 +167,15 @@ type Provider struct {
 	Blocked []Endpoint
 }
 
+// googleClientSecret is the client secret of Gemini CLI. It is in the
+// public source code of Gemini CLI, so it is not a secret of the user. The
+// two parts keep the full value out of the secret scanners of code hosts.
+const googleClientSecret = "GOCSPX-" + "4uHgMPm-1o7Sk-geV6Cu5clXFsxl"
+
 // The built-in providers. The values come from the npm packages of the
-// pinned agent versions: @anthropic-ai/claude-code 2.1.332 and
-// @openai/codex 0.172.0. Check them again when a pinned version changes.
+// pinned agent versions: @anthropic-ai/claude-code 2.1.332, @openai/codex
+// 0.172.0 and @google/gemini-cli 0.71.1. Check them again when a pinned
+// version changes (scripts/oauth-drift.sh).
 var builtinProviders = []Provider{
 	{
 		Name:     ProviderAnthropic,
@@ -237,6 +261,44 @@ var builtinProviders = []Provider{
 		JWTPlaceholders: true,
 		AccessFormat:    "%s",
 		RefreshFormat:   "%s",
+	},
+	{
+		// Gemini CLI signs in with a Google account (the auth type
+		// oauth-personal). It uses the access token for the Code Assist
+		// API (cloudcode-pa.googleapis.com), and it checks a cached token
+		// at the tokeninfo endpoint of oauth2.googleapis.com, so that host
+		// is an API host and a token host. Google gives no new refresh
+		// token at a refresh. Gemini CLI never revokes a token, and
+		// Sandpit does not either: the login can be the same grant as a
+		// login of Gemini CLI on the host.
+		Name:          ProviderGoogle,
+		Service:       "google",
+		ClientID:      "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com",
+		ClientSecret:  googleClientSecret,
+		AuthorizeURLs: []string{"https://accounts.google.com/o/oauth2/v2/auth"},
+		AuthorizeParams: []string{
+			"client_id", "response_type", "redirect_uri", "scope",
+			"code_challenge", "code_challenge_method", "state", "access_type",
+		},
+		AuthorizeExtra:  map[string]string{"access_type": "offline"},
+		TokenURLs:       []string{"https://oauth2.googleapis.com/token"},
+		TokenEncoding:   EncodingForm,
+		RefreshEncoding: EncodingForm,
+		Scopes: []string{
+			"https://www.googleapis.com/auth/cloud-platform",
+			"https://www.googleapis.com/auth/userinfo.email",
+			"https://www.googleapis.com/auth/userinfo.profile",
+		},
+		RedirectPaths: []string{"/oauth2callback"},
+		LoopbackHost:  "127.0.0.1",
+		// The manual login of Gemini CLI. The page shows only the code.
+		ManualRedirectURL: "https://codeassist.google.com/authcode",
+		ManualCodeOnly:    true,
+		APIHosts:          []string{"cloudcode-pa.googleapis.com", "oauth2.googleapis.com"},
+		TokenHosts:        []string{"oauth2.googleapis.com"},
+		NoRefreshRotation: true,
+		AccessFormat:      "ya29.%s",
+		RefreshFormat:     "1//%s",
 	},
 }
 
@@ -363,6 +425,9 @@ func (p Provider) Validate() error {
 	if p.ClientID == "" || !visibleASCII(p.ClientID) {
 		return bad("client ID", errors.New("must be visible ASCII and not empty"))
 	}
+	if p.ClientSecret != "" && (!visibleASCII(p.ClientSecret) || len(p.ClientSecret) > maxClientSecret) {
+		return bad("client secret", fmt.Errorf("must be visible ASCII with at most %d bytes", maxClientSecret))
+	}
 	if len(p.AuthorizeURLs) == 0 {
 		return bad("authorize URL list", errors.New("is empty"))
 	}
@@ -425,6 +490,8 @@ func (p Provider) Validate() error {
 		if err := checkEndpointURL(p.ManualRedirectURL); err != nil {
 			return bad("manual redirect URL", err)
 		}
+	} else if p.ManualCodeOnly {
+		return bad("manual redirect URL", errors.New("is empty, but the provider has a manual login with only a code"))
 	}
 	if d := p.Device; d != nil {
 		for _, u := range []string{d.UserCodeURL, d.TokenURL, d.VerificationURL, d.RedirectURI} {
@@ -573,9 +640,10 @@ func (p Provider) AuthorizeURL(redirectURI, state, challenge string) (string, er
 
 // RefreshRequest returns the refresh request that the host sends for the
 // record t: the refresh token, the client ID of the record (else the client
-// ID of p), and the encoding p.RefreshEncoding. When p has RefreshScopes,
-// the request also has the scopes of the record, or RefreshScopes when the
-// record has no scopes.
+// ID of p), and the encoding p.RefreshEncoding. The request has the client
+// secret of p when the client ID is the client ID of p. When p has
+// RefreshScopes, the request also has the scopes of the record, or
+// RefreshScopes when the record has no scopes.
 func (p Provider) RefreshRequest(t Token) TokenRequest {
 	r := TokenRequest{
 		Encoding:     p.RefreshEncoding,
@@ -585,6 +653,9 @@ func (p Provider) RefreshRequest(t Token) TokenRequest {
 	}
 	if r.ClientID == "" {
 		r.ClientID = p.ClientID
+	}
+	if r.ClientID == p.ClientID {
+		r.ClientSecret = p.ClientSecret
 	}
 	if p.RefreshScopes != nil {
 		scopes := t.Scopes

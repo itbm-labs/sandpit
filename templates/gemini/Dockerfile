@@ -55,7 +55,7 @@ RUN install -d -m 0755 /etc/gemini-cli \
 LABEL io.sandpit.agent.name="gemini" \
       io.sandpit.agent.command='["gemini","--yolo"]' \
       io.sandpit.agent.services='["google","github"]' \
-      io.sandpit.agent.rules='["generativelanguage.googleapis.com:443"]' \
+      io.sandpit.agent.rules='["generativelanguage.googleapis.com:443","accounts.google.com:443","oauth2.googleapis.com:443","cloudcode-pa.googleapis.com:443"]' \
       org.opencontainers.image.title="Sandpit template for Gemini CLI" \
       org.opencontainers.image.description="Gemini CLI on the Sandpit base template" \
       org.opencontainers.image.source="https://github.com/itbm/sandpit" \

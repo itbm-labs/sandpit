@@ -835,7 +835,8 @@ func TestLoginConversions(t *testing.T) {
 	}
 	got := methods()
 	if !slices.Equal(got["anthropic"], []api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodManual}) ||
-		!slices.Equal(got["openai"], []api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodDevice}) || len(got) != 2 {
+		!slices.Equal(got["openai"], []api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodDevice}) ||
+		!slices.Equal(got["google"], []api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodManual}) || len(got) != 3 {
 		t.Errorf("login methods %v", got)
 	}
 

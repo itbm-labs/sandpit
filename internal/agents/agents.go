@@ -13,9 +13,9 @@
 // the adapter, and its env label is a subset of the adapter environment.
 // A test checks this.
 //
-// Claude Code and Codex have an OAuth adapter (OAuth): the agent can sign
-// in with a subscription account, and the daemon keeps the real tokens on
-// the host. The adapter makes the credential files of the agent from the
+// Claude Code, Codex and Gemini CLI have an OAuth adapter (OAuth): the
+// agent can sign in with an account, and the daemon keeps the real tokens
+// on the host. The adapter makes the credential files of the agent from the
 // placeholder tokens of a sandbox (AgentFiles). The rules of such an agent
 // have each authorize, token and API host of its OAuth provider, so that a
 // login in the sandbox works with the default policy.

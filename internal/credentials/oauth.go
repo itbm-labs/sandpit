@@ -267,12 +267,14 @@ func (v value) ownsHost(host string, port uint16) bool {
 // value oauth.AnthropicBeta when the header does not have it.
 //
 // A request to a token host gets no token: the gateway answers or forwards
-// the token endpoint (see package oauth). This is also true for a record
-// that is not valid, so that the agent can log in again. A request to a
-// blocked endpoint of the provider, which would make a real credential for
-// the guest, gets no token and loses its owned headers.
+// the token endpoint (see package oauth). This is also true for a request
+// to a token endpoint on a host that is also an API host (the tokeninfo
+// host of google), and for a record that is not valid, so that the agent
+// can log in again. A request to a blocked endpoint of the provider, which
+// would make a real credential for the guest, gets no token and loses its
+// owned headers.
 func injectOAuth(r *http.Request, v value, host string, port uint16) error {
-	if !v.prov.isAPIHost(host, port) {
+	if !v.prov.isAPIHost(host, port) || v.prov.p.IsTokenURL(host, r.URL.EscapedPath()) {
 		return nil
 	}
 	if v.tokErr != nil {

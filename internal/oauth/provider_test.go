@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -10,9 +11,9 @@ import (
 )
 
 // TestBuiltinProviders checks the built-in providers against the research
-// values of the pinned agent versions (@anthropic-ai/claude-code 2.1.332
-// and @openai/codex 0.172.0). A change here needs a check of the agent
-// sources, for example with scripts/oauth-drift.sh.
+// values of the pinned agent versions (@anthropic-ai/claude-code 2.1.332,
+// @openai/codex 0.172.0 and @google/gemini-cli 0.71.1). A change here needs
+// a check of the agent sources, for example with scripts/oauth-drift.sh.
 func TestBuiltinProviders(t *testing.T) {
 	want := []Provider{
 		{
@@ -96,6 +97,36 @@ func TestBuiltinProviders(t *testing.T) {
 			AccessFormat:    "%s",
 			RefreshFormat:   "%s",
 		},
+		{
+			Name:     "google",
+			Service:  "google",
+			ClientID: "681255809395-oo8ft2oprdrnp9e3aqf6av3hmdib135j.apps.googleusercontent.com",
+			// The public client secret of Gemini CLI, in two parts.
+			ClientSecret:  "GOCSPX-" + "4uHgMPm-1o7Sk-geV6Cu5clXFsxl",
+			AuthorizeURLs: []string{"https://accounts.google.com/o/oauth2/v2/auth"},
+			AuthorizeParams: []string{
+				"client_id", "response_type", "redirect_uri", "scope",
+				"code_challenge", "code_challenge_method", "state", "access_type",
+			},
+			AuthorizeExtra:  map[string]string{"access_type": "offline"},
+			TokenURLs:       []string{"https://oauth2.googleapis.com/token"},
+			TokenEncoding:   "form",
+			RefreshEncoding: "form",
+			Scopes: []string{
+				"https://www.googleapis.com/auth/cloud-platform",
+				"https://www.googleapis.com/auth/userinfo.email",
+				"https://www.googleapis.com/auth/userinfo.profile",
+			},
+			RedirectPaths:     []string{"/oauth2callback"},
+			LoopbackHost:      "127.0.0.1",
+			ManualRedirectURL: "https://codeassist.google.com/authcode",
+			ManualCodeOnly:    true,
+			APIHosts:          []string{"cloudcode-pa.googleapis.com", "oauth2.googleapis.com"},
+			TokenHosts:        []string{"oauth2.googleapis.com"},
+			NoRefreshRotation: true,
+			AccessFormat:      "ya29.%s",
+			RefreshFormat:     "1//%s",
+		},
 	}
 	got := Providers()
 	if !reflect.DeepEqual(got, want) {
@@ -111,18 +142,26 @@ func TestBuiltinProviders(t *testing.T) {
 // rules that claude and codex have now (api.anthropic.com), and the rules
 // that the merged plan adds (section 2.6, decision 18: claude.com and
 // platform.claude.com for claude, auth.openai.com and chatgpt.com for
-// codex). The BROWSER policy check of a login URL needs the authorize
-// hosts. The token URLs after the first one are for older agent versions,
-// and the rules do not allow them.
+// codex), and the rules of a Google login for gemini (section 3.3).
+// The BROWSER policy check of a login URL needs the authorize hosts. The
+// token URLs after the first one are for older agent versions, and the
+// rules do not allow them. The manual page of Gemini CLI is a page for the
+// browser of the user: the guest never opens it, so the rules leave it
+// out.
 func TestProviderHostsInAgentRules(t *testing.T) {
 	rules := map[string][]string{
 		"anthropic": {"api.anthropic.com", "claude.com", "platform.claude.com"},
 		"openai":    {"auth.openai.com", "chatgpt.com"},
+		"google":    {"accounts.google.com", "oauth2.googleapis.com", "cloudcode-pa.googleapis.com"},
 	}
+	browserOnly := map[string]bool{"https://codeassist.google.com/authcode": true}
 	for _, p := range Providers() {
-		allowed := rules[p.Name]
+		allowed, ok := rules[p.Name]
+		if !ok {
+			t.Errorf("%s: the test has no agent rules for the provider", p.Name)
+		}
 		urls := append(slices.Clone(p.AuthorizeURLs), p.TokenURLs[0])
-		if p.ManualRedirectURL != "" {
+		if p.ManualRedirectURL != "" && !browserOnly[p.ManualRedirectURL] {
 			urls = append(urls, p.ManualRedirectURL)
 		}
 		if p.RevokeURL != "" {
@@ -172,8 +211,11 @@ func TestLookupProvider(t *testing.T) {
 	if p, ok := LookupProvider("anthropic"); !ok || p.Service != "anthropic" {
 		t.Fatalf("LookupProvider(anthropic) = %v, %v", p.Name, ok)
 	}
-	if _, ok := LookupProvider("google"); ok {
-		t.Fatal("LookupProvider(google) found a provider")
+	if p, ok := LookupProvider("google"); !ok || p.Service != "google" {
+		t.Fatalf("LookupProvider(google) = %v, %v", p.Name, ok)
+	}
+	if _, ok := LookupProvider("gitlab"); ok {
+		t.Fatal("LookupProvider(gitlab) found a provider")
 	}
 	if p, ok := ProviderForService("openai"); !ok || p.Name != "openai" {
 		t.Fatalf("ProviderForService(openai) = %v, %v", p.Name, ok)
@@ -203,6 +245,10 @@ func TestLookupProvider(t *testing.T) {
 		{"auth.openai.com", "/oauth/tokens", ""},
 		{"auth.openai.com", "/oauth/token/x", ""},
 		{"auth.openai.com", "/oauth/revoke", ""},
+		{"oauth2.googleapis.com", "/token", "google"},
+		{"oauth2.googleapis.com", "/Token/", "google"},
+		{"oauth2.googleapis.com", "/tokeninfo", ""},
+		{"cloudcode-pa.googleapis.com", "/token", ""},
 		{"api.anthropic.com", "/v1/oauth/token", ""},
 		{"evil.example", "/oauth/token", ""},
 	}
@@ -266,6 +312,55 @@ func TestLoginMethods(t *testing.T) {
 	}
 	if o.HasLoginMethod(LoginManual) || !a.HasLoginMethod(LoginManual) {
 		t.Error("HasLoginMethod is wrong")
+	}
+	g, _ := LookupProvider("google")
+	if got := g.LoginMethods(); !slices.Equal(got, []LoginMethod{LoginBrowser, LoginManual}) {
+		t.Errorf("google login methods = %v", got)
+	}
+}
+
+// TestGoogleProvider checks the parts of the google provider that the
+// other providers do not have: the client secret, the code-only manual
+// page, the host that is an API host and a token host, and the refresh
+// token that does not rotate.
+func TestGoogleProvider(t *testing.T) {
+	g, _ := LookupProvider(ProviderGoogle)
+	if got := g.RedirectURI(40123); got != "http://127.0.0.1:40123/oauth2callback" {
+		t.Errorf("RedirectURI = %q", got)
+	}
+	_, challenge := NewPKCE()
+	state := NewState()
+	for _, redirect := range []string{g.RedirectURI(40123), g.ManualRedirectURL} {
+		raw, err := g.AuthorizeURL(redirect, state, challenge)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, _ := url.Parse(raw)
+		q := u.Query()
+		if u.Host != "accounts.google.com" || u.Path != "/o/oauth2/v2/auth" || q.Get("access_type") != "offline" ||
+			q.Get("redirect_uri") != redirect || q.Get("code_challenge_method") != "S256" || q.Get("client_id") != g.ClientID {
+			t.Errorf("AuthorizeURL(%s) = %s", redirect, raw)
+		}
+		if q.Has("client_secret") {
+			t.Errorf("AuthorizeURL(%s) has the client secret", redirect)
+		}
+		for k := range q {
+			if !slices.Contains(g.AuthorizeParams, k) {
+				t.Errorf("parameter %s is not in AuthorizeParams", k)
+			}
+		}
+	}
+	if !g.IsAPIHost("oauth2.googleapis.com") || !g.IsTokenHost("oauth2.googleapis.com") || !g.IsAPIHost("cloudcode-pa.googleapis.com") {
+		t.Error("the API and token hosts of google are wrong")
+	}
+	if g.IsAPIHost("generativelanguage.googleapis.com") || g.IsAPIHost("www.googleapis.com") {
+		t.Error("google binds a host that takes an API key or that the plan leaves out")
+	}
+	if !slices.Equal(g.Hosts(), []string{"cloudcode-pa.googleapis.com", "oauth2.googleapis.com"}) {
+		t.Errorf("Hosts() = %v", g.Hosts())
+	}
+	if g.RevokeURL != "" || g.ProfileURL != "" || g.Device != nil {
+		t.Error("google must have no revoke, profile or device endpoint")
 	}
 }
 
@@ -353,6 +448,9 @@ func TestProviderValidate(t *testing.T) {
 		{"bad loopback host", func(p *Provider) { p.LoopbackHost = "example.com" }},
 		{"low port", func(p *Provider) { p.LoopbackPorts = []uint16{80} }},
 		{"http manual URL", func(p *Provider) { p.ManualRedirectURL = "http://example.com/cb" }},
+		{"code-only manual login with no URL", func(p *Provider) { p.ManualRedirectURL = ""; p.ManualCodeOnly = true }},
+		{"client secret with space", func(p *Provider) { p.ClientSecret = "a b" }},
+		{"long client secret", func(p *Provider) { p.ClientSecret = strings.Repeat("s", maxClientSecret+1) }},
 		{"device timeout", func(p *Provider) { p.Device.Timeout = 0 }},
 		{"device URL", func(p *Provider) { p.Device.TokenURL = "" }},
 		{"revoke URL", func(p *Provider) { p.RevokeURL = "javascript:x" }},
@@ -429,5 +527,25 @@ func TestRefreshRequest(t *testing.T) {
 	want := `{"grant_type":"refresh_token","client_id":"app_EMoamEEZ73f0CkXaXp7hrann","refresh_token":"r2"}`
 	if string(body) != want {
 		t.Fatalf("openai refresh body = %s", body)
+	}
+
+	// Google wants the client secret of Gemini CLI in a form, and no
+	// scope. A record of another client gets no client secret.
+	g, _ := LookupProvider("google")
+	r = g.RefreshRequest(Token{Provider: "google", AccessToken: "a", RefreshToken: "r3", Scopes: g.Scopes})
+	if r.Encoding != EncodingForm || r.ClientID != g.ClientID || r.ClientSecret != g.ClientSecret || r.Scope != "" {
+		t.Fatalf("google RefreshRequest = %+v", r)
+	}
+	ct, body, err = r.Encode()
+	if err != nil || ct != ContentTypeForm {
+		t.Fatal(err)
+	}
+	q, err := url.ParseQuery(string(body))
+	if err != nil || len(q) != 4 || q.Get("grant_type") != GrantRefreshToken || q.Get("client_id") != g.ClientID ||
+		q.Get("client_secret") != g.ClientSecret || q.Get("refresh_token") != "r3" {
+		t.Fatalf("google refresh body has the wrong parameters: %v", slices.Sorted(maps.Keys(q)))
+	}
+	if r = g.RefreshRequest(Token{Provider: "google", ClientID: "other", AccessToken: "a", RefreshToken: "r3"}); r.ClientSecret != "" {
+		t.Error("a refresh of another client got the client secret of Gemini CLI")
 	}
 }

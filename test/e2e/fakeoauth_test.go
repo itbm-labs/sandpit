@@ -32,7 +32,12 @@ const (
 	fakeCodexEmail    = "e2e-codex@example.com"
 	fakeCodexAccount  = "e2e-chatgpt-account-id"
 	fakeCodexPlan     = "plus"
+	fakeGeminiEmail   = "e2e-gemini@example.com"
 )
+
+// googleTokenInfoURL is the token information endpoint of Google. Gemini
+// CLI sends its access token there to check it.
+const googleTokenInfoURL = "https://oauth2.googleapis.com/tokeninfo"
 
 // The counters of FakeOAuth (see FakeOAuth.Count).
 const (
@@ -53,6 +58,9 @@ const (
 	countProfile = "profile"
 	// countAPI: API requests with a valid access token.
 	countAPI = "api"
+	// countTokenInfo: token information requests of Google with a valid
+	// access token.
+	countTokenInfo = "tokeninfo"
 	// countUnauthorised: API and profile requests with no valid access
 	// token.
 	countUnauthorised = "api-unauthorised"
@@ -62,26 +70,30 @@ const (
 )
 
 // FakeOAuth is a fake of the OAuth servers and the API hosts of the
-// providers anthropic and openai. It serves the hosts of the built-in
-// providers of package oauth on a FakeNet (see FakeNet.Handle), so that
-// the logins of the daemon and of the guests go to it:
+// providers anthropic, openai and google. It serves the hosts of the
+// built-in providers of package oauth on a FakeNet (see FakeNet.Handle),
+// so that the logins of the daemon and of the guests go to it:
 //
 //   - The authorize endpoints check the parameters strictly: the client
 //     ID, response_type, the S256 code challenge, the state value, the
 //     scopes, the extra parameters of the agent and the redirect URI. They
 //     answer with a redirect to the redirect URI with a new code.
-//   - The manual redirect page of anthropic shows CODE#STATE.
-//   - The token endpoints take only the encodings of the provider. A code
-//     works one time, with the same redirect URI and the right PKCE
-//     verifier. An anthropic code exchange must send the state value. A
-//     refresh rotates the tokens: the old refresh token and the old access
-//     token stop working, and a second use of the old refresh token gets
-//     invalid_grant.
+//   - The manual redirect page of anthropic shows CODE#STATE. The manual
+//     page of google is not on FakeNet: a test reads the code from the
+//     redirect.
+//   - The token endpoints take only the encodings and the client secret
+//     of the provider. A code works one time, with the same redirect URI
+//     and the right PKCE verifier. An anthropic code exchange must send
+//     the state value. A refresh rotates the tokens: the old refresh token
+//     and the old access token stop working, and a second use of the old
+//     refresh token gets invalid_grant. A google refresh gives only a new
+//     access token: the refresh token stays the same, as at Google.
 //   - The device endpoints of openai give a user code. The token poll
 //     answers 403 until the test calls ApproveDevice.
 //   - The revoke endpoint of openai ends the login of the token.
-//   - The profile endpoint and the API hosts (api.anthropic.com and
-//     chatgpt.com) take only a current access token.
+//   - The profile endpoint, the token information endpoint of google and
+//     the API hosts (api.anthropic.com, chatgpt.com, cloudcode-pa and
+//     oauth2.googleapis.com) take only a current access token.
 //
 // FakeOAuth keeps the tokens, the codes and the PKCE verifiers that it
 // saw (see Secrets), and the state values and user codes (see Shown). A
@@ -172,14 +184,17 @@ func NewFakeOAuth(t testing.TB, f *FakeNet, expiresIn int64) *FakeOAuth {
 		devices:   map[string]*fakeDevice{},
 		counts:    map[string]int{},
 	}
-	for _, name := range []string{oauth.ProviderAnthropic, oauth.ProviderOpenAI} {
+	for _, name := range []string{oauth.ProviderAnthropic, oauth.ProviderOpenAI, oauth.ProviderGoogle} {
 		p, ok := oauth.LookupProvider(name)
 		if !ok {
 			t.Fatalf("package oauth has no provider %s", name)
 		}
 		o.providers[name] = p
 	}
-	for _, h := range []string{"claude.com", "platform.claude.com", "console.anthropic.com", "auth.openai.com", "api.anthropic.com", "chatgpt.com"} {
+	for _, h := range []string{
+		"claude.com", "platform.claude.com", "console.anthropic.com", "auth.openai.com", "api.anthropic.com", "chatgpt.com",
+		"accounts.google.com", "oauth2.googleapis.com", "cloudcode-pa.googleapis.com",
+	} {
 		f.Handle(h, http.HandlerFunc(o.serve))
 	}
 	return o
@@ -292,18 +307,25 @@ func newValue(prefix string, n int) string {
 func (o *FakeOAuth) serve(w http.ResponseWriter, r *http.Request) {
 	host, path := requestHost(r), r.URL.Path
 	ant, oai := o.providers[oauth.ProviderAnthropic], o.providers[oauth.ProviderOpenAI]
+	goo := o.providers[oauth.ProviderGoogle]
 	full := "https://" + host + path
 	switch {
 	case r.Method == http.MethodGet && slices.Contains(ant.AuthorizeURLs, full):
 		o.authorize(w, r, ant)
 	case r.Method == http.MethodGet && slices.Contains(oai.AuthorizeURLs, full):
 		o.authorize(w, r, oai)
+	case r.Method == http.MethodGet && slices.Contains(goo.AuthorizeURLs, full):
+		o.authorize(w, r, goo)
 	case r.Method == http.MethodGet && full == ant.ManualRedirectURL:
 		o.manualPage(w, r)
 	case slices.Contains(ant.TokenURLs, full):
 		o.token(w, r, ant)
 	case slices.Contains(oai.TokenURLs, full):
 		o.token(w, r, oai)
+	case slices.Contains(goo.TokenURLs, full):
+		o.token(w, r, goo)
+	case full == googleTokenInfoURL:
+		o.tokenInfo(w, r, goo)
 	case full == oai.Device.UserCodeURL:
 		o.deviceCode(w, r, oai)
 	case full == oai.Device.TokenURL:
@@ -325,6 +347,8 @@ func (o *FakeOAuth) serve(w http.ResponseWriter, r *http.Request) {
 		o.api(w, r, ant, false)
 	case slices.Contains(oai.APIHosts, host):
 		o.api(w, r, oai, false)
+	case slices.Contains(goo.APIHosts, host):
+		o.api(w, r, goo, false)
 	default:
 		jsonAnswer(w, http.StatusNotFound, map[string]any{"error": "not_found"})
 	}
@@ -530,6 +554,10 @@ func (o *FakeOAuth) exchange(w http.ResponseWriter, p oauth.Provider, req oauth.
 		bad(http.StatusUnauthorized, "invalid_client", "client_id is not the client of the agent")
 		return
 	}
+	if req.ClientSecret != p.ClientSecret {
+		bad(http.StatusUnauthorized, "invalid_client", "client_secret is not the secret of the client of the agent")
+		return
+	}
 	o.mu.Lock()
 	c := o.codes[req.Code]
 	used := c != nil && c.used
@@ -564,7 +592,8 @@ func (o *FakeOAuth) exchange(w http.ResponseWriter, p oauth.Provider, req oauth.
 	jsonAnswer(w, http.StatusOK, ans)
 }
 
-// refreshTokens answers a refresh: it rotates the tokens of the login.
+// refreshTokens answers a refresh: it rotates the tokens of the login. A
+// provider with NoRefreshRotation (google) keeps the refresh token.
 func (o *FakeOAuth) refreshTokens(w http.ResponseWriter, p oauth.Provider, req oauth.TokenRequest) {
 	bad := func(status int, code, what string) {
 		o.fail(p.Name + " refresh: " + what)
@@ -576,6 +605,10 @@ func (o *FakeOAuth) refreshTokens(w http.ResponseWriter, p oauth.Provider, req o
 	}
 	if req.ClientID != p.ClientID {
 		bad(http.StatusUnauthorized, "invalid_client", "client_id is not the client of the agent")
+		return
+	}
+	if req.ClientSecret != p.ClientSecret {
+		bad(http.StatusUnauthorized, "invalid_client", "client_secret is not the secret of the client of the agent")
 		return
 	}
 	for _, s := range strings.Fields(req.Scope) {
@@ -598,11 +631,15 @@ func (o *FakeOAuth) refreshTokens(w http.ResponseWriter, p oauth.Provider, req o
 }
 
 // issueLocked gives the login l new tokens, and returns the answer of the
-// token endpoint. The old tokens of l stop working. The caller holds
-// o.mu.
+// token endpoint. The old tokens of l stop working. For a provider with
+// NoRefreshRotation, a refresh keeps the refresh token, and the answer
+// has no refresh token. The caller holds o.mu.
 func (o *FakeOAuth) issueLocked(p oauth.Provider, l *fakeLogin) map[string]any {
+	keep := p.NoRefreshRotation && l.refresh != ""
 	delete(o.access, l.access)
-	delete(o.refresh, l.refresh)
+	if !keep {
+		delete(o.refresh, l.refresh)
+	}
 	l.gen++
 	now := time.Now()
 	ans := map[string]any{
@@ -616,6 +653,23 @@ func (o *FakeOAuth) issueLocked(p oauth.Provider, l *fakeLogin) map[string]any {
 		l.refresh = newValue("sk-ant-ort01-e2e", 32)
 		ans["account"] = map[string]any{"uuid": fakeClaudeAccount, "email_address": fakeClaudeEmail}
 		ans["organization"] = map[string]any{"uuid": fakeClaudeOrg, "name": fakeClaudeOrgName}
+	case oauth.ProviderGoogle:
+		l.access = newValue("ya29.e2e", 32)
+		if !keep {
+			l.refresh = newValue("1//e2e", 32)
+		}
+		id, idSig := signJWT(map[string]any{
+			"iss":            "https://accounts.google.com",
+			"azp":            p.ClientID,
+			"aud":            p.ClientID,
+			"sub":            "e2e-google-user",
+			"email":          fakeGeminiEmail,
+			"email_verified": true,
+			"iat":            now.Unix(),
+			"exp":            now.Unix() + o.expiresIn,
+		})
+		o.secrets = append(o.secrets, id, idSig)
+		ans["id_token"] = id
 	default:
 		var sig string
 		l.access, sig = fakeJWT(p, now, o.expiresIn)
@@ -626,10 +680,13 @@ func (o *FakeOAuth) issueLocked(p oauth.Provider, l *fakeLogin) map[string]any {
 		ans["id_token"] = id
 	}
 	ans["access_token"] = l.access
-	ans["refresh_token"] = l.refresh
 	o.access[l.access] = l
-	o.refresh[l.refresh] = l
-	o.secrets = append(o.secrets, l.access, l.refresh)
+	o.secrets = append(o.secrets, l.access)
+	if !keep {
+		ans["refresh_token"] = l.refresh
+		o.refresh[l.refresh] = l
+		o.secrets = append(o.secrets, l.refresh)
+	}
 	return ans
 }
 
@@ -637,12 +694,7 @@ func (o *FakeOAuth) issueLocked(p oauth.Provider, l *fakeLogin) map[string]any {
 // reads, and its signature part. The signature is random: no one checks
 // it.
 func fakeJWT(p oauth.Provider, now time.Time, expiresIn int64) (token, sig string) {
-	enc := func(v any) string {
-		b, _ := json.Marshal(v)
-		return base64.RawURLEncoding.EncodeToString(b)
-	}
-	header := enc(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "e2e"})
-	claims := enc(map[string]any{
+	return signJWT(map[string]any{
 		"iss":   "https://auth.openai.com",
 		"aud":   []string{p.ClientID},
 		"sub":   "e2e-user",
@@ -655,10 +707,20 @@ func fakeJWT(p oauth.Provider, now time.Time, expiresIn int64) (token, sig strin
 			"chatgpt_plan_type":  fakeCodexPlan,
 		},
 	})
+}
+
+// signJWT returns a JSON Web Token with the claims, and its signature
+// part. The signature is random: no one checks it.
+func signJWT(claims map[string]any) (token, sig string) {
+	enc := func(v any) string {
+		b, _ := json.Marshal(v)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+	header := enc(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "e2e"})
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	sig = base64.RawURLEncoding.EncodeToString(b)
-	return header + "." + claims + "." + sig, sig
+	return header + "." + enc(claims) + "." + sig, sig
 }
 
 // deviceCode serves the user code endpoint of the device login.
@@ -819,4 +881,39 @@ func (o *FakeOAuth) api(w http.ResponseWriter, r *http.Request, p oauth.Provider
 		return
 	}
 	jsonAnswer(w, http.StatusOK, map[string]any{"ok": true, "provider": p.Name})
+}
+
+// tokenInfo serves the token information endpoint of google, as Gemini
+// CLI uses it: a POST with the access token in the Authorization header.
+// Only a current access token of google works.
+func (o *FakeOAuth) tokenInfo(w http.ResponseWriter, r *http.Request, p oauth.Provider) {
+	if r.Method != http.MethodPost {
+		o.fail("google tokeninfo: the method is not POST")
+		jsonAnswer(w, http.StatusMethodNotAllowed, map[string]any{"error": "invalid_request"})
+		return
+	}
+	tok, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	o.mu.Lock()
+	l := o.access[tok]
+	if !ok || l == nil || l.provider != p.Name || l.ended {
+		o.counts[countUnauthorised]++
+		o.mu.Unlock()
+		jsonAnswer(w, http.StatusBadRequest, map[string]any{"error": "invalid_token", "error_description": "Invalid Value"})
+		return
+	}
+	o.counts[countTokenInfo]++
+	o.uses = append(o.uses, fakeUse{Provider: p.Name, Login: l.n, Gen: l.gen, Host: requestHost(r), Path: r.URL.Path})
+	scopes := strings.Join(l.scopes, " ")
+	expiresIn := o.expiresIn
+	o.mu.Unlock()
+	jsonAnswer(w, http.StatusOK, map[string]any{
+		"azp":            p.ClientID,
+		"aud":            p.ClientID,
+		"sub":            "e2e-google-user",
+		"scope":          scopes,
+		"expires_in":     strconv.FormatInt(expiresIn, 10),
+		"email":          fakeGeminiEmail,
+		"email_verified": "true",
+		"access_type":    "offline",
+	})
 }

@@ -58,6 +58,16 @@ var (
 		Access: "eyJhbGciOiJub25lIn0.e30.sandpitOnlyAccessOnlyAccessOnlyAccessOnlyAcce",
 		ID:     "eyJhbGciOiJub25lIn0.e30.sandpitOnlyIdentityOnlyIdentityOnlyIdentityO",
 	}
+
+	geminiFull = agents.GuestTokens{
+		Access:    "ya29.sandpitAccessAccessAccessAccessAccessAccessAcc",
+		Refresh:   "1//sandpitRefreshRefreshRefreshRefreshRefreshRefr",
+		ID:        "sandpitIdentityIdentityIdentityIdentityIdent",
+		ExpiresAt: goldenExpiry,
+		Scopes:    []string{"https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/userinfo.email"},
+		Account:   agents.GuestAccount{Email: "user@example.com"},
+	}
+	geminiMinimal = agents.GuestTokens{Access: "ya29.sandpitOnlyAccessOnlyAccessOnlyAccessOnlyAcce"}
 )
 
 // goldenFile is the form of an agent file in a golden file.
@@ -98,6 +108,8 @@ func TestOAuthGolden(t *testing.T) {
 		{"claude", "minimal", claudeMinimal},
 		{"codex", "full", codexFull},
 		{"codex", "minimal", codexMinimal},
+		{"gemini", "full", geminiFull},
+		{"gemini", "minimal", geminiMinimal},
 	}
 	for _, tc := range tests {
 		t.Run(tc.agent+"/"+tc.name, func(t *testing.T) {
@@ -170,7 +182,7 @@ func TestOAuthFiles(t *testing.T) {
 		tk.Account.Plan = "team"
 		return tk
 	}
-	tokens := map[string]agents.GuestTokens{"claude": claudeFull, "codex": codexFull}
+	tokens := map[string]agents.GuestTokens{"claude": claudeFull, "codex": codexFull, "gemini": geminiFull}
 	for _, a := range oauthAgents(t) {
 		t.Run(a.Name, func(t *testing.T) {
 			tk, ok := tokens[a.Name]
@@ -203,7 +215,7 @@ func TestOAuthFiles(t *testing.T) {
 				if f.Marker != "" && f.Marker != agents.FileMarker {
 					t.Errorf("%s: marker %q, want %q", f.Path, f.Marker, agents.FileMarker)
 				}
-				if strings.Contains(f.Path, "credentials") || strings.HasSuffix(f.Path, "auth.json") {
+				if strings.Contains(f.Path, "credentials") || strings.Contains(f.Path, "creds") || strings.HasSuffix(f.Path, "auth.json") {
 					if f.Mode != 0o600 {
 						t.Errorf("%s: mode %#o, want 0600", f.Path, f.Mode)
 					}
@@ -300,6 +312,71 @@ func TestOAuthFileValues(t *testing.T) {
 	if _, err := time.Parse(time.RFC3339, auth.LastRefresh); err != nil {
 		t.Errorf("last_refresh %q: %v", auth.LastRefresh, err)
 	}
+
+	gemini, _ := agents.Lookup("gemini")
+	files, err = gemini.AgentFiles(geminiFull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gc struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		IDToken      string `json:"id_token"`
+		Scope        string `json:"scope"`
+		TokenType    string `json:"token_type"`
+		ExpiryDate   int64  `json:"expiry_date"`
+	}
+	decodeMerge(t, files, ".gemini/oauth_creds.json", &gc)
+	if gc.AccessToken != geminiFull.Access || gc.RefreshToken != geminiFull.Refresh || gc.IDToken != geminiFull.ID ||
+		gc.Scope != strings.Join(geminiFull.Scopes, " ") || gc.TokenType != "Bearer" || gc.ExpiryDate != goldenExpiry.UnixMilli() {
+		t.Errorf("oauth_creds.json = %+v", gc)
+	}
+	var settings struct {
+		Security struct {
+			Auth struct {
+				SelectedType string `json:"selectedType"`
+			} `json:"auth"`
+		} `json:"security"`
+	}
+	decodeMerge(t, files, ".gemini/settings.json", &settings)
+	if settings.Security.Auth.SelectedType != "oauth-personal" {
+		t.Errorf("settings.json has the auth type %q, want oauth-personal", settings.Security.Auth.SelectedType)
+	}
+	var accounts struct {
+		Active string `json:"active"`
+	}
+	decodeMerge(t, files, ".gemini/google_accounts.json", &accounts)
+	if accounts.Active != geminiFull.Account.Email {
+		t.Errorf("google_accounts.json has the account %q", accounts.Active)
+	}
+	for _, f := range files {
+		if !f.KeepIfSet || f.Marker != "" {
+			t.Errorf("%s: KeepIfSet %v, marker %q; want KeepIfSet and no marker", f.Path, f.KeepIfSet, f.Marker)
+		}
+	}
+
+	// With no scopes, the file has the scopes of a login of Gemini CLI.
+	// With no refresh token, no ID token, no expiry time and no account,
+	// the file has no such key, and there is no google_accounts.json.
+	files, err = gemini.AgentFiles(geminiMinimal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 2 {
+		t.Errorf("%d files with no account, want 2", len(files))
+	}
+	gp, _ := oauth.ProviderForService("google")
+	decodeMerge(t, files, ".gemini/oauth_creds.json", &gc)
+	if gc.Scope != strings.Join(gp.Scopes, " ") {
+		t.Errorf("default scope %q, want the scopes of the provider", gc.Scope)
+	}
+	for _, f := range files {
+		for _, k := range []string{"refresh_token", "id_token", "expiry_date"} {
+			if _, ok := f.Merge[k]; ok {
+				t.Errorf("%s has %s with no value for it", f.Path, k)
+			}
+		}
+	}
 }
 
 // decodeMerge decodes the merge keys of the file with the path into v.
@@ -326,8 +403,11 @@ func decodeMerge(t *testing.T, files []agents.GuestFile, path string, v any) {
 func TestOAuthErrors(t *testing.T) {
 	claude, _ := agents.Lookup("claude")
 	codex, _ := agents.Lookup("codex")
+	gemini, _ := agents.Lookup("gemini")
 	noAccess := claudeFull
 	noAccess.Access = ""
+	geminiNoAccess := geminiFull
+	geminiNoAccess.Access = ""
 	noID := codexFull
 	noID.ID = ""
 	tests := []struct {
@@ -337,6 +417,7 @@ func TestOAuthErrors(t *testing.T) {
 		{claude, noAccess},
 		{codex, noID},
 		{codex, agents.GuestTokens{ID: codexFull.ID}},
+		{gemini, geminiNoAccess},
 	}
 	for _, tc := range tests {
 		files, err := tc.a.AgentFiles(tc.tk)
@@ -437,10 +518,13 @@ func TestOAuthRules(t *testing.T) {
 	}
 }
 
-// providerHosts returns the hosts of all endpoints of a provider.
+// providerHosts returns the hosts of the endpoints of a provider that a
+// sandbox can reach. The manual redirect page is left out: the browser of
+// the user opens it on the host, and the guest never does. (The manual page
+// of anthropic is on a token host, which is in the list.)
 func providerHosts(t *testing.T, p oauth.Provider) []string {
 	t.Helper()
-	urls := append(append(slices.Clone(p.AuthorizeURLs), p.TokenURLs...), p.ManualRedirectURL, p.RevokeURL, p.ProfileURL)
+	urls := append(append(slices.Clone(p.AuthorizeURLs), p.TokenURLs...), p.RevokeURL, p.ProfileURL)
 	if d := p.Device; d != nil {
 		urls = append(urls, d.UserCodeURL, d.TokenURL, d.VerificationURL, d.RedirectURI)
 	}

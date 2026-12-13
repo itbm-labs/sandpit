@@ -484,7 +484,7 @@ The state paths of the agents:
 | --- | --- |
 | `claude` | `~/.claude/projects`, `~/.claude/todos`, `~/.claude/shell-snapshots`, `~/.claude/statsig`, `~/.claude/.credentials.json` |
 | `codex` | `~/.codex/sessions`, `~/.codex/log`, `~/.codex/history.jsonl`, `~/.codex/auth.json` |
-| `gemini` | `~/.gemini/tmp`, `~/.gemini/oauth_creds.json` |
+| `gemini` | `~/.gemini/tmp`, `~/.gemini/oauth_creds.json`, `~/.gemini/google_accounts.json` |
 
 - An `--exclude` path is an absolute guest path, for example
   `/var/cache/apt`, or a path that starts with `~/`. A `~/` path applies to
@@ -700,7 +700,7 @@ The labels of the official templates:
 | --- | --- | --- | --- |
 | `claude-code` | `claude --dangerously-skip-permissions` | `anthropic`, `aws`, `github` | `api.anthropic.com:443`, `claude.com:443`, `platform.claude.com:443`, `console.anthropic.com:443` |
 | `codex` | `codex --dangerously-bypass-approvals-and-sandbox` | `openai`, `github` | `api.openai.com:443`, `auth.openai.com:443`, `chatgpt.com:443` |
-| `gemini` | `gemini --yolo` | `google`, `github` | `generativelanguage.googleapis.com:443` |
+| `gemini` | `gemini --yolo` | `google`, `github` | `generativelanguage.googleapis.com:443`, `accounts.google.com:443`, `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443` |
 | `copilot` | `copilot --yolo --no-auto-update --disable-client-telemetry` | `github`, `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
 | `opencode` | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of the model providers on port 443 |
 | `kiro` | `kiro-cli chat --trust-all-tools` | `kiro`, `github` | The six hosts of the `kiro` service on port 443 |

@@ -35,12 +35,12 @@
 // The limits are 32 MiB for one body and 128 MiB for the bodies that one
 // sandbox has in the proxy at the same time. A larger body gets HTTP 413.
 //
-// The services anthropic and openai also take an OAuth record (ValueOAuth)
-// in place of an API key: the tokens of an agent login, which the daemon
-// keeps on the host (see package oauth). The guest never gets a real token
-// and gets no API key variable for such a record. The daemon gives the
-// agent placeholder tokens in its credential files instead. The proxy
-// writes "Authorization: Bearer" with the real access token for each
+// The services anthropic, openai and google also take an OAuth record
+// (ValueOAuth) in place of an API key: the tokens of an agent login, which
+// the daemon keeps on the host (see package oauth). The guest never gets a
+// real token and gets no API key variable for such a record. The daemon
+// gives the agent placeholder tokens in its credential files instead. The
+// proxy writes "Authorization: Bearer" with the real access token for each
 // request to an API host of the provider, and it refreshes the record on
 // the host shortly before the access token expires (OAuthHooks). Each
 // placeholder that the sandbox got for the login, also of an earlier

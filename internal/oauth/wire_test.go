@@ -101,6 +101,23 @@ func TestParseTokenRequestForm(t *testing.T) {
 	if err != nil || r.Scope != "a b" {
 		t.Fatalf("scope with a plus: %q, %v", r.Scope, err)
 	}
+	// The refresh of Gemini CLI has the public client secret.
+	v = url.Values{
+		"grant_type":    {"refresh_token"},
+		"client_id":     {"cid.apps.example"},
+		"client_secret": {"public-secret"},
+		"refresh_token": {"1//rt"},
+	}
+	r, err = ParseTokenRequest(ContentTypeForm, []byte(v.Encode()))
+	if err != nil || r.ClientSecret != "public-secret" || r.RefreshToken != "1//rt" {
+		t.Fatalf("refresh with a client secret: %#v, %v", r.Params, err)
+	}
+	for _, bad := range []string{"a b", strings.Repeat("s", maxClientSecret+1)} {
+		v.Set("client_secret", bad)
+		if _, err := ParseTokenRequest(ContentTypeForm, []byte(v.Encode())); !errors.Is(err, ErrInvalidValue) {
+			t.Errorf("client secret %q: got %v, want ErrInvalidValue", cleanText(bad, 20), err)
+		}
+	}
 }
 
 func TestParseTokenRequestErrors(t *testing.T) {
@@ -191,6 +208,7 @@ func TestTokenRequestEncode(t *testing.T) {
 	r := TokenRequest{
 		GrantType:    GrantAuthorizationCode,
 		ClientID:     "client",
+		ClientSecret: "public-secret",
 		Code:         "c&o=d+x%/",
 		RedirectURI:  "http://127.0.0.1:1455/auth/callback",
 		CodeVerifier: verifier,
@@ -208,7 +226,8 @@ func TestTokenRequestEncode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: parse of the encoded request: %v (%s)", enc, err, body)
 		}
-		if back.Encoding != enc || back.GrantType != r.GrantType || back.ClientID != r.ClientID || back.Code != r.Code ||
+		if back.Encoding != enc || back.GrantType != r.GrantType || back.ClientID != r.ClientID ||
+			back.ClientSecret != r.ClientSecret || back.Code != r.Code ||
 			back.RedirectURI != r.RedirectURI || back.CodeVerifier != r.CodeVerifier || back.State != r.State || back.ExpiresIn != 60 {
 			t.Fatalf("%s: round trip = %#v", enc, back.Params)
 		}
@@ -234,13 +253,13 @@ func TestTokenRequestEncode(t *testing.T) {
 
 func TestTokenRequestDoesNotShowSecrets(t *testing.T) {
 	r := TokenRequest{Encoding: EncodingJSON, GrantType: GrantRefreshToken, ClientID: "cid", Code: "CODESECRET",
-		CodeVerifier: "VERIFIERSECRET", State: "STATESECRET", RefreshToken: "REFRESHSECRET",
+		ClientSecret: "CLIENTSECRET", CodeVerifier: "VERIFIERSECRET", State: "STATESECRET", RefreshToken: "REFRESHSECRET",
 		Params: map[string]string{"refresh_token": "REFRESHSECRET"}}
 	var buf bytes.Buffer
 	slog.New(slog.NewJSONHandler(&buf, nil)).Info("x", "req", r)
 	js, _ := json.Marshal(r)
 	for _, out := range []string{fmt.Sprintf("%v %+v %#v %s", r, r, r, r), buf.String(), string(js)} {
-		for _, s := range []string{"CODESECRET", "VERIFIERSECRET", "STATESECRET", "REFRESHSECRET"} {
+		for _, s := range []string{"CODESECRET", "CLIENTSECRET", "VERIFIERSECRET", "STATESECRET", "REFRESHSECRET"} {
 			if strings.Contains(out, s) {
 				t.Fatalf("output shows a secret: %s", out)
 			}

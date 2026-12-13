@@ -3,7 +3,7 @@
 # of the pinned version.
 #
 # The workflow runs each week and on a manual run. It covers the agents
-# that have an OAuth login in Sandpit: claude-code and codex.
+# that have an OAuth login in Sandpit: claude-code, codex and gemini.
 #   - The drift job runs scripts/oauth-drift.sh --latest. The script
 #     downloads the latest npm packages, and checks that they still have
 #     the OAuth values of Sandpit: the client IDs, the endpoints, the
@@ -52,7 +52,7 @@ jobs:
       # The runner image has Node.js and npm. The script downloads the
       # packages with npm pack, and does not install or run them.
       - name: Check the latest versions
-        run: sh scripts/oauth-drift.sh --latest claude-code codex
+        run: sh scripts/oauth-drift.sh --latest claude-code codex gemini
 
   # "agent" is the agent name of the template. "package" is the npm
   # package of the agent, and "version-arg" is the build argument of the
@@ -74,6 +74,10 @@ jobs:
             agent: codex
             package: "@openai/codex"
             version-arg: CODEX_VERSION
+          - template: gemini
+            agent: gemini
+            package: "@google/gemini-cli"
+            version-arg: GEMINI_CLI_VERSION
     env:
       # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
       PLATFORMS: linux/amd64

@@ -1447,17 +1447,17 @@ func TestOAuthBrowserPolicy(t *testing.T) {
 }
 
 // TestAgentOAuth checks a login on the host with the real agents of the
-// official templates claude-code and codex: the agent reads its agent
-// files and calls its API host with the placeholder, and the API host gets
-// the real token of the login. It needs the templates in
+// official templates claude-code, codex and gemini: the agent reads its
+// agent files and calls its API host with the placeholder, and the API
+// host gets the real token of the login. It needs the templates in
 // SANDPIT_E2E_AGENT_TEMPLATES, as TestAgentSmoke does.
 func TestAgentOAuth(t *testing.T) {
 	m, err := parseAgentTemplates(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
 	if err != nil {
 		t.Fatalf("SANDPIT_E2E_AGENT_TEMPLATES: %v", err)
 	}
-	if m["claude"] == "" && m["codex"] == "" {
-		t.Skip("the test needs the real template of claude or codex: set SANDPIT_E2E_AGENT_TEMPLATES=claude=REF,codex=REF")
+	if m["claude"] == "" && m["codex"] == "" && m["gemini"] == "" {
+		t.Skip("the test needs the real template of claude, codex or gemini: set SANDPIT_E2E_AGENT_TEMPLATES=claude=REF,codex=REF,gemini=REF")
 	}
 	requireSuite(t)
 	f := NewFakeNet(t)
@@ -1472,6 +1472,7 @@ func TestAgentOAuth(t *testing.T) {
 	}{
 		{"claude", oauth.ProviderAnthropic, "api.anthropic.com", func(t *testing.T) { e.browserLogin(t, "anthropic") }},
 		{"codex", oauth.ProviderOpenAI, "chatgpt.com", func(t *testing.T) { e.deviceLogin(t) }},
+		{"gemini", oauth.ProviderGoogle, "cloudcode-pa.googleapis.com", func(t *testing.T) { e.googleLogin(t) }},
 	} {
 		t.Run(c.agent, func(t *testing.T) {
 			ref := AgentTemplate(t, c.agent)

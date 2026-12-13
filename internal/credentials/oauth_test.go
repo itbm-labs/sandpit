@@ -184,7 +184,7 @@ func (fx *oauthFixture) prepare(t *testing.T, r *http.Request, host string) {
 func TestOAuthServices(t *testing.T) {
 	for _, s := range Services() {
 		want := ""
-		if s.Name == "anthropic" || s.Name == "openai" {
+		if s.Name == "anthropic" || s.Name == "openai" || s.Name == "google" {
 			want = s.Name
 		}
 		if s.OAuth != want {
@@ -279,6 +279,78 @@ func TestOAuthPlaceholderReplacement(t *testing.T) {
 		if r.Header.Get("Anthropic-Beta") != "" || r.Header.Get("ChatGPT-Account-Id") != "acc-1" {
 			t.Errorf("codex: headers %v", r.Header)
 		}
+	}
+}
+
+// TestOAuthGoogle: a Google login of Gemini CLI. The Code Assist API and
+// the tokeninfo endpoint get the real access token. The token endpoint is
+// on the same host, and it gets no token: the gateway answers or forwards
+// it. The guest gets no API key variable, and the access placeholder must
+// not go to another Google host.
+func TestOAuthGoogle(t *testing.T) {
+	const (
+		access  = "ya29.REALGOOGLEACCESSREALGOOGLEACCESS"
+		refresh = "1//REALGOOGLEREFRESHREALGOOGLEREFRESH"
+	)
+	sb, err := NewSandbox(oauthSandbox, []string{"google", "github"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := secrets.NewMemory()
+	p, _ := oauth.LookupProvider(oauth.ProviderGoogle)
+	tok := oauth.Token{
+		Provider: oauth.ProviderGoogle, ClientID: p.ClientID, AccessToken: access, RefreshToken: refresh,
+		ExpiresAt: time.Now().Add(time.Hour), Origin: oauth.OriginHost,
+	}
+	if err := store.Set(secrets.ScopeGlobal, "google", encodeToken(t, tok)); err != nil {
+		t.Fatal(err)
+	}
+	state, err := oauth.OpenState("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gt, err := state.Mint(oauthSandbox, "google", tok, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fx := &oauthFixture{sb: sb, store: store, state: state, hooks: &stateHooks{state: state}}
+	fx.inj = NewInjectorOptions(InjectorOptions{Store: store, OAuth: fx.hooks})
+
+	if env := sb.Env(store); env["GEMINI_API_KEY"] != "" || env["GOOGLE_API_KEY"] != "" {
+		t.Errorf("an OAuth record gave API key variables: %v", env)
+	}
+	for _, u := range []string{
+		"https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+		"https://oauth2.googleapis.com/tokeninfo",
+	} {
+		r := newRequest(t, "POST", u, "{}")
+		r.Header.Set("Authorization", "Bearer "+gt.Access)
+		fx.prepare(t, r, r.URL.Host+":443")
+		if r.Header.Get("Authorization") != "Bearer "+access {
+			t.Errorf("%s: Authorization has %d characters, want Bearer and the real token", u, len(r.Header.Get("Authorization")))
+		}
+	}
+	// The refresh of the guest goes to the token endpoint with the refresh
+	// placeholder. The injector writes no token, also for another form of
+	// the path.
+	for _, path := range []string{"/token", "/Token/", "/x/../token"} {
+		body := "grant_type=refresh_token&refresh_token=" + gt.Refresh
+		r := newRequest(t, "POST", "https://oauth2.googleapis.com"+path, body)
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		fx.prepare(t, r, "oauth2.googleapis.com:443")
+		if got := r.Header.Get("Authorization"); got != "" {
+			t.Errorf("%s: the token endpoint got an Authorization header of %d characters", path, len(got))
+		}
+		if b := readBody(t, r); b != body {
+			t.Errorf("%s: the body changed", path)
+		}
+	}
+	// Other Google hosts are not bound: the access placeholder is a misuse
+	// there.
+	r := newRequest(t, "GET", "https://www.googleapis.com/oauth2/v2/userinfo", "")
+	r.Header.Set("Authorization", "Bearer "+gt.Access)
+	if m, err := fx.inj.Prepare(r, sb, "www.googleapis.com:443", true); err != nil || m == nil {
+		t.Errorf("the access placeholder at www.googleapis.com: misuse %v, error %v", m, err)
 	}
 }
 

@@ -1141,6 +1141,69 @@ func TestProxyRefreshLoop(t *testing.T) {
 	}
 }
 
+func TestProxyRefreshKeepsRefreshPlaceholder(t *testing.T) {
+	// Google does not rotate the refresh token, and the client of Gemini
+	// CLI keeps its first refresh token for all refreshes. So each guest
+	// refresh of a provider with NoRefreshRotation keeps the refresh
+	// placeholder, also after more refreshes than Generations.
+	fx := newProxyFixture(t, false)
+	google := fx.prov.Clone()
+	google.NoRefreshRotation = true
+	tok := fx.putRecord(t, secrets.ScopeGlobal, OriginHost, time.Hour)
+	g0, err := fx.state.Mint(pxSandbox, "anthropic", tok, google)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	now := time.Now()
+	clock := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	px, err := NewProxy(ProxyOptions{Refresher: fx.ref, State: fx.state, Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	px.providers["anthropic"] = google
+	refresh := func(token string) map[string]any {
+		t.Helper()
+		b, _ := json.Marshal(map[string]string{"grant_type": GrantRefreshToken, "refresh_token": token})
+		req := mustRequest(t, "POST", fx.up.srv.URL+fx.tokenPath(), ContentTypeJSON, string(b))
+		resp, err := px.RoundTrip(req, fx.sb, req.URL.Host, fx.up.next)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		if resp.StatusCode != 200 {
+			t.Fatalf("status %d: %s", resp.StatusCode, out)
+		}
+		checkClean(t, "the answer", string(out))
+		return decodeAnswer(t, string(out))
+	}
+	last := g0.Access
+	for i := range Generations + 2 {
+		mu.Lock()
+		now = now.Add(guestMintInterval)
+		mu.Unlock()
+		m := refresh(g0.Refresh)
+		if m["refresh_token"] != g0.Refresh {
+			t.Fatalf("refresh %d changed the refresh placeholder", i+1)
+		}
+		if m["access_token"] == last {
+			t.Fatalf("refresh %d did not give a new access placeholder", i+1)
+		}
+		last, _ = m["access_token"].(string)
+	}
+	if _, ok := fx.state.Lookup(pxSandbox, "anthropic", g0.Access); ok {
+		t.Error("the first access placeholder is still known after more refreshes than Generations")
+	}
+	if kind, ok := fx.state.Lookup(pxSandbox, "anthropic", g0.Refresh); !ok || kind != TokenRefresh {
+		t.Error("the first refresh placeholder is gone")
+	}
+}
+
 func TestProxyRefreshBurst(t *testing.T) {
 	// Many refresh requests at the same time make one new generation.
 	fx := newProxyFixture(t, false)

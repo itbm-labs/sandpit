@@ -147,16 +147,18 @@ them to the policy file.
 | --- | --- |
 | `claude` | `api.anthropic.com:443`, `claude.com:443`, `platform.claude.com:443`, `console.anthropic.com:443` |
 | `codex` | `api.openai.com:443`, `auth.openai.com:443`, `chatgpt.com:443` |
-| `gemini` | `generativelanguage.googleapis.com:443` |
+| `gemini` | `generativelanguage.googleapis.com:443`, `accounts.google.com:443`, `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443` |
 | `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
 | `opencode` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of its model providers |
 | `kiro` | The hosts of the `kiro` service. See [Kiro CLI](credentials.md#kiro-cli). |
 | `shell` | None |
 
-The rules of `claude` and `codex` include the login and token hosts of
-their OAuth provider, so that an
+The rules of `claude`, `codex` and `gemini` include the login and token
+hosts of their OAuth provider, so that an
 [OAuth login](credentials.md#oauth-logins) works. Codex sends its requests
-to `chatgpt.com` with a ChatGPT login. A sandbox keeps the agent rules of
+to `chatgpt.com` with a ChatGPT login. Gemini CLI sends its requests to
+`cloudcode-pa.googleapis.com` with a Google login. The rules of `gemini`
+do not include other Google hosts. A sandbox keeps the agent rules of
 its create. A sandbox that you made with an earlier version of Sandpit has
 only the API host, for example `api.anthropic.com:443`. To get the new
 rules, make the sandbox again, or add the rules for the sandbox.

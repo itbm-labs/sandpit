@@ -80,6 +80,41 @@ func TestStateMintGenerations(t *testing.T) {
 	}
 }
 
+func TestStateMintKeepRefresh(t *testing.T) {
+	s, err := OpenState("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := mustProvider(t, ProviderGoogle)
+	tok := Token{Provider: ProviderGoogle, AccessToken: "ya29.real", RefreshToken: "1//real", ExpiresAt: time.Now().Add(time.Hour)}
+	g1, err := s.mint("box", "google", tok, p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(g1.Access, "ya29."+PlaceholderMark) || !strings.HasPrefix(g1.Refresh, "1//"+PlaceholderMark) {
+		t.Fatal("the placeholders do not have the forms of google")
+	}
+	g2, err := s.mint("box", "google", tok, p, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g2.Refresh != g1.Refresh || g2.Access == g1.Access {
+		t.Error("mint with keepRefresh must keep the refresh placeholder and make a new access placeholder")
+	}
+	g3, err := s.Mint("box", "google", tok, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g3.Refresh == g1.Refresh {
+		t.Error("Mint kept the refresh placeholder")
+	}
+	// A record with no refresh token gets no refresh placeholder.
+	g4, err := s.mint("box", "google", Token{Provider: ProviderGoogle, AccessToken: "ya29.real"}, p, true)
+	if err != nil || g4.Refresh != "" {
+		t.Errorf("a record with no refresh token: refresh placeholder set %v, %v", g4.Refresh != "", err)
+	}
+}
+
 func TestStateJWTPlaceholders(t *testing.T) {
 	s, _ := OpenState("")
 	o, _ := LookupProvider("openai")

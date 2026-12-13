@@ -526,7 +526,7 @@ func (p *Proxy) refreshTokens(sandbox string, prov Provider, t Token) (GuestToke
 	if gt, ok := p.recentTokens(sandbox, prov.Service, t); ok {
 		return gt, nil
 	}
-	gt, err := p.state.Mint(sandbox, prov.Service, t, prov)
+	gt, err := p.state.mint(sandbox, prov.Service, t, prov, prov.NoRefreshRotation)
 	if err != nil {
 		return GuestTokens{}, err
 	}

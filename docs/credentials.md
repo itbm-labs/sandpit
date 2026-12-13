@@ -55,8 +55,8 @@ the services, and the `AVAILABLE` column shows `yes` for each of them. The
 `PHASE` column tells the roadmap phase that added the service. The API
 lists the services at `GET /v1/services`.
 
-The services `anthropic` and `openai` also take an OAuth login in place of
-an API key. See [OAuth logins](#oauth-logins).
+The services `anthropic`, `openai` and `google` also take an OAuth login in
+place of an API key. See [OAuth logins](#oauth-logins).
 
 An agent gets the placeholders of the services of its adapter or template.
 A sandbox gets a placeholder only for a service that has a secret in the
@@ -338,17 +338,23 @@ together. See [Amazon Bedrock](#amazon-bedrock).
 
 ## OAuth logins
 
-Claude Code and Codex can use a subscription account in place of an API
-key: a Claude account for Claude Code, and a ChatGPT account for Codex. With
-an OAuth login, the real tokens stay on the host, in the secret store. The
-sandbox gets only placeholder tokens. The gateway writes the real access
-token into the requests to the API host of the provider. The daemon
-refreshes the tokens on the host.
+Claude Code, Codex and Gemini CLI can use an account in place of an API key:
+a Claude account for Claude Code, a ChatGPT account for Codex, and a Google
+account for Gemini CLI. With an OAuth login, the real tokens stay on the
+host, in the secret store. The sandbox gets only placeholder tokens. The
+gateway writes the real access token into the requests to the API host of
+the provider. The daemon refreshes the tokens on the host.
 
 | Service | Agent | Methods on the host | API host | Token hosts |
 | --- | --- | --- | --- | --- |
 | `anthropic` | `claude` | `browser`, `manual` | `api.anthropic.com` | `platform.claude.com`, `console.anthropic.com` |
 | `openai` | `codex` | `browser`, `device` | `chatgpt.com` | `auth.openai.com` |
+| `google` | `gemini` | `browser`, `manual` | `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com` | `oauth2.googleapis.com` |
+
+For `google`, `oauth2.googleapis.com` is a token host and an API host.
+Its token endpoint gets no token. Its token information endpoint
+(`/tokeninfo`), which Gemini CLI uses to check the access token, gets the
+real token.
 
 The `LOGIN` column of `sandpit services` shows the services that have a
 login, and their methods. The other services take only a value.
@@ -390,9 +396,9 @@ A login replaces the secret of the service in its scope, also an API key.
 | `device` | You open the page of the provider on any computer. You type the code that the CLI shows. |
 
 - The default method is `browser`. In an SSH session, the default is
-  `manual` for `anthropic` and `device` for `openai`. On Linux with no
-  `DISPLAY` and no `WAYLAND_DISPLAY`, the default is also `manual` or
-  `device`.
+  `manual` for `anthropic` and `google`, and `device` for `openai`. On
+  Linux with no `DISPLAY` and no `WAYLAND_DISPLAY`, the default is also
+  `manual` or `device`.
 - To select a method, give `--method`, for example
   `sandpit secret login openai --method device`.
 - To get the URL and not open a browser, give `--no-browser`.
@@ -400,9 +406,14 @@ A login replaces the secret of the service in its scope, also an API key.
   `oauth.open_command`. When the setting is empty, the CLI uses `BROWSER`,
   `xdg-open`, `open` or `rundll32`. See [Settings](configuration.md).
 - A browser login listens on a loopback port of the host for the redirect
-  of the provider. `anthropic` uses a free port. `openai` uses port 1455,
-  or port 1457 when 1455 is in use. When both ports are in use, the login
-  fails. Stop the program that uses the port, or use the `device` method.
+  of the provider. `anthropic` and `google` use a free port. `openai` uses
+  port 1455, or port 1457 when 1455 is in use. When both ports are in use,
+  the login fails. Stop the program that uses the port, or use the `device`
+  method.
+- For a manual login of `anthropic`, the page shows the code and the state
+  value of the login. For a manual login of `google`, the page shows only
+  the code. Copy all of the text that the page shows. The PKCE verifier of
+  the login binds the code to the login.
 - For a manual login, the CLI asks for the code with no echo. In a
   terminal, it asks again after a code that is not valid, at most 3 times.
 - When stdin is not a terminal, the CLI reads the code from the first line
@@ -426,8 +437,8 @@ The API starts a login with `POST /v1/secrets/{scope}/{name}/login`. The
 ### Log in in the sandbox
 
 The agent can also log in itself in the sandbox, for example with `/login`
-in Claude Code or with `codex login` in Codex. The agent opens the login
-URL with the browser shim of Sandpit.
+in Claude Code, with `codex login` in Codex, or with `/auth` in Gemini
+CLI. The agent opens the login URL with the browser shim of Sandpit.
 
 The sandbox gets the variable
 `BROWSER=/run/sandpit-browser/sandpit-browser` when the setting
@@ -463,6 +474,24 @@ that a program in the sandbox opens to the daemon.
 In a manual or device login of the agent, you type the code in the agent.
 The gateway also does the token exchange of these logins.
 
+Gemini CLI uses its manual login in a sandbox, because the sandbox has no
+display:
+
+1. Gemini CLI shows the login URL.
+2. Open the URL in a browser on the host, and sign in.
+3. Copy the code that the page of Google shows.
+4. Paste the code in Gemini CLI.
+
+After this login, Gemini CLI asks `www.googleapis.com` for the account
+with the access placeholder. No agent rule allows that host, and the login
+does not bind it. So the network policy refuses the request. When approvals
+are on, the gateway asks you first. You can deny the request. When a rule
+allows the host, Google gets only the placeholder and refuses the request.
+The gateway never writes the real token into a request to that host.
+Gemini CLI continues, and the daemon writes the account to
+`~/.gemini/google_accounts.json`. A login on the host does not cause this
+request.
+
 ### Placeholders and agent files
 
 At each start, a sandbox gets placeholder tokens of the login in the files
@@ -472,21 +501,30 @@ of its agent. The real tokens never go into the sandbox.
 | --- | --- |
 | `claude` | `~/.claude/.credentials.json` (mode 0600), and the key `oauthAccount` in `~/.claude.json` when the file does not have this key |
 | `codex` | `~/.codex/auth.json` (mode 0600) |
+| `gemini` | `~/.gemini/oauth_creds.json` (mode 0600), the auth type `oauth-personal` in `~/.gemini/settings.json`, and the account in `~/.gemini/google_accounts.json` |
 
 - The files go to the home folder of the agent user. Sandpit does not
   follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
-- Each object that Sandpit writes has the key `"sandpit_placeholders": true`.
-  When a key holds a value that Sandpit did not write, the guest agent
-  keeps the file. An example is a login or an API key that you made in the
-  sandbox.
+- Each object that Sandpit writes for `claude` and `codex` has the key
+  `"sandpit_placeholders": true`. When a key holds a value that Sandpit did
+  not write, the guest agent keeps the file. An example is a login or an
+  API key that you made in the sandbox.
+- The files of `gemini` have no such key. Sandpit writes a key of these
+  files only when the file does not have the key. So a login that you made
+  in the sandbox stays, and an auth type that you selected in Gemini CLI
+  stays.
+- After a Google login, Gemini CLI uses the login and not the API key. To
+  use an API key again, select it with `/auth` in Gemini CLI.
 - A running sandbox gets new files at once after a login on the host. A
   stopped sandbox gets them at its next start.
-- With a login, the sandbox gets no `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`
-  variable for that service.
+- With a login, the sandbox gets no `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `GEMINI_API_KEY` or `GOOGLE_API_KEY` variable for that service.
 - The access placeholder of `anthropic` starts with
   `sk-ant-oat01-sandpit`. The placeholders of `openai` are JSON Web Tokens
   with the real header and claims and a placeholder signature. Codex can
   then read the claims, and the expiry is the same as the real token.
+- The access placeholder of `google` starts with `ya29.sandpit`, and its
+  refresh placeholder starts with `1//sandpit`.
 
 ### Token refresh
 
@@ -500,6 +538,9 @@ The daemon refreshes the tokens on the host:
 - When the agent asks for a refresh, the host answers. The daemon refreshes
   the login when it expires within 5 minutes. The agent gets new
   placeholders. A placeholder refresh token never goes to the provider.
+- For `google`, the refresh placeholder stays the same after a refresh,
+  because Gemini CLI keeps its first refresh token. Google also keeps the
+  refresh token of a login.
 - A refresh request with a refresh token that the sandbox did not get from
   Sandpit gets 400 `invalid_grant`.
 - Each refresh on the host sends an `oauth.refresh` event.
@@ -532,12 +573,16 @@ or an API key:
   agent made in the sandbox.
 - With an `openai` login, `api.openai.com` gets no token. An `openai`
   placeholder sent there is misuse.
+- With a `google` login, `generativelanguage.googleapis.com` gets no token.
+  A `google` placeholder sent there is misuse. The other Google hosts also
+  get no token.
 - Each placeholder of a login is misuse outside the API and token hosts of
   its provider. See [Misuse blocks](#misuse-blocks).
 
 ### Network rules for a login
 
-The `claude` and `codex` agents have the network rules of the login hosts.
+The `claude`, `codex` and `gemini` agents have the network rules of the
+login hosts.
 See [Agent rules](network-policy.md#agent-rules). A sandbox keeps the rules
 of its create. A sandbox that you made with an earlier version of Sandpit
 does not have these rules. Make the sandbox again, or add the rules:
@@ -545,10 +590,14 @@ does not have these rules. Make the sandbox again, or add the rules:
 ```console
 $ sandpit policy allow network claude.com:443 platform.claude.com:443 console.anthropic.com:443 --sandbox claude-my-app
 $ sandpit policy allow network auth.openai.com:443 chatgpt.com:443 --sandbox codex-my-app
+$ sandpit policy allow network accounts.google.com:443 oauth2.googleapis.com:443 cloudcode-pa.googleapis.com:443 --sandbox gemini-my-app
 ```
 
 A `codex` sandbox needs `chatgpt.com` also for a login on the host, because
-Codex sends its requests there with a ChatGPT login.
+Codex sends its requests there with a ChatGPT login. A `gemini` sandbox
+needs `cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` also for a
+login on the host, because Gemini CLI sends its requests there with a
+Google login.
 
 ### Remove a login
 
@@ -558,17 +607,20 @@ $ sandpit secret rm openai
 
 `sandpit secret rm` removes the tokens from the host. For `openai`, the
 daemon also asks the provider to revoke the tokens, for at most 15 seconds.
-It removes the tokens also when the revoke fails. `sandpit rm NAME` removes
+It removes the tokens also when the revoke fails. For `anthropic` and
+`google`, the daemon sends no revoke request. To end a Google login, remove
+the access of Gemini CLI in your Google account. `sandpit rm NAME` removes
 the logins in the scope of the sandbox.
 
 ### Limits of OAuth logins
 
-- Sandpit uses the public client IDs of Claude Code and Codex. When a
-  provider changes its login, a new version of Sandpit can be necessary.
-  Until then, use an API key.
-- Only the `claude` and `codex` agents get agent files. Other agents, for
-  example `opencode`, get no variable for a service with a login. Give such
-  a sandbox an API key in its own scope.
+- Sandpit uses the public client IDs of Claude Code, Codex and Gemini CLI,
+  and the public client secret of Gemini CLI. When a provider changes its
+  login, a new version of Sandpit can be necessary. Until then, use an API
+  key.
+- Only the `claude`, `codex` and `gemini` agents get agent files. Other
+  agents, for example `opencode`, get no variable for a service with a
+  login. Give such a sandbox an API key in its own scope.
 - The daemon refuses an access or ID token of more than 16 KiB, a refresh
   token of more than 4 KiB, and a login record of more than 64 KiB.
 - The daemon does not open a browser for a login on the host. The CLI
