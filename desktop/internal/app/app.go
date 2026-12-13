@@ -2,6 +2,10 @@
 // main window, the native dialogs, the start at login, the event
 // forwarder and the attach stream of package bridge, and the security
 // parts of package security (the asset middleware and the log filter).
+// It also wires the tray icon (package tray), the approval window and
+// the approval queue (package approvalui), and the notifications
+// (package notify on Linux, the Wails notifications service on macOS and
+// Windows).
 // With package main, it is the only package that imports Wails. The other
 // packages take small interfaces, so that their tests need no GTK.
 package app
@@ -15,17 +19,25 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
 	"github.com/itbm/sandpit/desktop/frontend"
+	"github.com/itbm/sandpit/desktop/internal/approvalui"
 	"github.com/itbm/sandpit/desktop/internal/bridge"
+	"github.com/itbm/sandpit/desktop/internal/notify"
 	"github.com/itbm/sandpit/desktop/internal/security"
 	"github.com/itbm/sandpit/desktop/internal/services"
+	"github.com/itbm/sandpit/desktop/internal/tray"
+	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
 
@@ -38,7 +50,26 @@ const (
 	ProgramName = "sandpit-desktop"
 	// MainWindow is the name of the main window.
 	MainWindow = "main"
+	// ApprovalWindow is the name of the approval window.
+	ApprovalWindow = "approval"
+	// trayLabel is the title of the tray icon.
+	trayLabel = "Sandpit"
+	// notificationCategory is the category of the approval notifications
+	// on macOS and Windows. It has the actions allow-once and deny.
+	notificationCategory = "sandpit-approval"
+	// notificationDenyCategory is the category of the notifications that
+	// can only deny, for example a browser request: the user must see its
+	// full URL in the approval window before an allow.
+	notificationDenyCategory = "sandpit-deny"
 )
+
+// trayWait is the longest time that the app waits for its tray icon to
+// start.
+const trayWait = 5 * time.Second
+
+// approvalOffset is the space in pixels between the tray icon and the
+// approval window on macOS and Windows.
+const approvalOffset = 8
 
 // dialogWait is the longest time that a confirmation dialog waits for the
 // user.
@@ -66,6 +97,7 @@ func init() {
 	application.RegisterEvent[services.BuildEvent](services.EventBuild)
 	application.RegisterEvent[bridge.EventBatch](bridge.EventEvents)
 	application.RegisterEvent[services.DaemonState](bridge.EventDaemon)
+	application.RegisterEvent[services.ApprovalQueue](services.EventApprovals)
 }
 
 // Run starts the app and returns when it ends.
@@ -89,19 +121,155 @@ func Run(cfg Config) error {
 		return err
 	}
 	opts := Options(set)
+	logger := opts.Logger
+	// On Linux, the tray icon needs a tray host on the session bus, and
+	// the single instance lock needs the session bus.
+	hasTray := tray.Available()
+	single := tray.SessionBus()
+	if single {
+		opts.SingleInstance = &application.SingleInstanceOptions{
+			UniqueID: AppID,
+			// A second start of the app shows the main window of the first
+			// one. The data of the second start is not used.
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if err := w.ShowMain(""); err != nil {
+					logger.Info("The app cannot show the main window.", "error", err)
+				}
+			},
+		}
+	}
+	// The app ends with "Quit Sandpit", or when the user closes the main
+	// window and close_to_tray is off. It does not end when its last
+	// window closes.
+	opts.Linux.DisableQuitOnLastWindowClosed = true
+	opts.Windows.DisableQuitOnLastWindowClosed = true
 	app := application.New(opts)
 	w.setApp(app)
 
 	// The attach stream connects the terminals of the page to command
 	// sessions. It accepts only the sessions of set.Execs.
-	attach := bridge.NewAttachHandler(c, set.Execs, opts.Logger)
+	attach := bridge.NewAttachHandler(c, set.Execs, logger)
 	app.HandleStream(services.StreamAttach, func(sc *application.StreamConn) { attach.Serve(sc) })
 
-	// The forwarder sends the events of the daemon to the page. It starts
-	// with the app and stops at shutdown.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	fwd := bridge.NewForwarder(c, w, opts.Logger)
+
+	// The notifications: package notify on Linux, the notifications
+	// service of Wails on macOS and Windows. The service is not bound, so
+	// the page cannot send notifications.
+	var notifier notify.Notifier
+	var wn *wailsNotifier
+	if runtime.GOOS == "linux" {
+		if single {
+			if d, err := notify.ConnectDBus(trayLabel); err == nil {
+				notifier = d
+			} else {
+				logger.Info("The app cannot send notifications.", "error", security.CleanText(err.Error(), 300))
+			}
+		}
+	} else {
+		wn = &wailsNotifier{svc: notifications.New()}
+		notifier = wn
+	}
+
+	// The tray icon. It starts when the app starts, with the title, the
+	// icon and the tooltip that it has now.
+	var trayIcon *application.SystemTray
+	if hasTray {
+		trayIcon = app.SystemTray.New()
+		trayIcon.SetTooltip(tray.Tooltip(false, 0, 0))
+		if runtime.GOOS == "darwin" {
+			// macOS shows the label next to the icon in the menu bar. The
+			// tray controller sets it to the number of running sandboxes.
+			trayIcon.SetTemplateIcon(tray.RenderTemplate(0))
+		} else {
+			trayIcon.SetLabel(trayLabel)
+			trayIcon.SetIcon(tray.Render(0, 0, false))
+			// A click on the icon shows the main window. The menu opens
+			// with the other button.
+			trayIcon.OnClick(func() { _ = w.ShowMain("") })
+		}
+	}
+
+	// The approval window and the approval queue.
+	approvalWin := app.Window.NewWithOptions(ApprovalWindowOptions())
+	var trayCtl *tray.Controller
+	queue := approvalui.New(approvalui.Options{
+		Client:   c,
+		Window:   &approvalWindow{win: approvalWin, tray: trayIcon},
+		Notifier: notifier,
+		Notifications: func() bool {
+			return set.Prefs.Get(ctx).Prefs.Notifications
+		},
+		OnChange: func(n int) {
+			if trayCtl != nil {
+				trayCtl.SetPending(n)
+			}
+		},
+		OnQueue:  func(q services.ApprovalQueue) { w.Emit(services.EventApprovals, q) },
+		ShowMain: func() { _ = w.ShowMain("/approvals") },
+		Tray:     hasTray,
+		Logger:   logger,
+	})
+	services.UseApprovalQueue(set.Approval, queue)
+	// Closing the approval window hides it. The items stay in the queue
+	// and in the Approvals view.
+	approvalWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		e.Cancel()
+		approvalWin.Hide()
+		queue.WindowHidden()
+	})
+	showApprovals := func() {
+		if !queue.ShowWindow() {
+			_ = w.ShowMain("/approvals")
+		}
+	}
+
+	if trayIcon != nil {
+		trayCtl = tray.New(tray.Options{
+			UI: &trayUI{t: trayIcon},
+			Actions: tray.Actions{
+				ShowMain:      func(route string) { _ = w.ShowMain(route) },
+				ShowApprovals: showApprovals,
+				OpenFolder: func(id string) {
+					logAction(logger, set.Sandbox.OpenFolder(ctx, id))
+				},
+				Start: func(id string) {
+					_, err := set.Sandbox.Start(ctx, id)
+					logAction(logger, err)
+				},
+				Stop: func(id string) {
+					_, err := set.Sandbox.Stop(ctx, id)
+					logAction(logger, err)
+				},
+				Quit: app.Quit,
+			},
+			List: func(ctx context.Context) ([]api.Sandbox, error) {
+				return c.ListSandboxes(ctx, nil)
+			},
+			Logger: logger,
+		})
+		app.Event.OnApplicationEvent(events.Common.ThemeChanged, func(e *application.ApplicationEvent) {
+			trayCtl.SetDark(e.Context().IsDarkMode())
+		})
+	}
+
+	// The forwarder sends the events of the daemon to the page, the
+	// approval queue and the tray. It starts with the app and stops at
+	// shutdown. Its callbacks run on its goroutine and never block.
+	fwd := bridge.NewForwarder(c, w, logger)
+	fwd.Subscribe(func(ev api.Event) {
+		queue.HandleEvent(ev)
+		if trayCtl != nil {
+			trayCtl.HandleEvent(ev)
+		}
+	})
+	fwd.OnState(func(st services.DaemonState) {
+		queue.HandleState(st.Connected)
+		if trayCtl != nil {
+			trayCtl.SetConnected(st.Connected)
+		}
+	})
 	fwdDone := make(chan struct{})
 	var startOnce sync.Once
 	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
@@ -110,7 +278,18 @@ func Run(cfg Config) error {
 				defer close(fwdDone)
 				fwd.Run(ctx)
 			}()
+			go queue.Run(ctx)
+			if wn != nil {
+				go wn.start(logger)
+			}
+			if trayCtl != nil {
+				go startTray(ctx, app, trayCtl, logger)
+			}
 		})
+	})
+	// On macOS, a click on the Dock icon shows the main window.
+	app.Event.OnApplicationEvent(events.Mac.ApplicationShouldHandleReopen, func(*application.ApplicationEvent) {
+		go func() { _ = w.ShowMain("") }()
 	})
 	app.OnShutdown(func() {
 		cancel()
@@ -123,10 +302,56 @@ func Run(cfg Config) error {
 		case <-fwdDone:
 		case <-time.After(forwarderStopWait):
 		}
+		if notifier != nil {
+			_ = notifier.Close()
+		}
 	})
 
-	w.setMain(app.Window.NewWithOptions(MainWindowOptions(cfg.Hidden)))
+	mainWin := app.Window.NewWithOptions(MainWindowOptions(cfg.Hidden))
+	w.setMain(mainWin)
+	// Closing the main window hides it when close_to_tray is on and the
+	// user can show it again: from the tray icon, or with a second start
+	// of the app. Otherwise it ends the app.
+	var noted atomic.Bool
+	mainWin.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		e.Cancel()
+		if !set.Prefs.Get(ctx).Prefs.CloseToTray || !(hasTray || single) {
+			go app.Quit()
+			return
+		}
+		mainWin.Hide()
+		if !hasTray && noted.CompareAndSwap(false, true) {
+			go w.closeNote()
+		}
+	})
 	return app.Run()
+}
+
+// startTray starts the tray controller when the tray icon is ready. The
+// Wails tray starts on a goroutine of its own when the app starts, and a
+// change of the icon before it is ready can stop the app.
+func startTray(ctx context.Context, app *application.App, ctl *tray.Controller, logger *slog.Logger) {
+	wctx, cancel := context.WithTimeout(ctx, trayWait)
+	ok := tray.WaitItem(wctx)
+	cancel()
+	if !ok {
+		logger.Warn("The tray icon did not start.")
+		return
+	}
+	// The tray starts on the main thread. This call returns after the
+	// work that waits for the main thread.
+	time.Sleep(100 * time.Millisecond)
+	application.InvokeSync(func() {})
+	ctl.SetDark(app.Env.IsDarkMode())
+	ctl.Run(ctx)
+}
+
+// logAction logs the error of a tray action. The error text comes from
+// the daemon, so it goes through security.CleanText.
+func logAction(logger *slog.Logger, err error) {
+	if err != nil {
+		logger.Info("The tray action failed.", "error", security.CleanText(services.AsError(err).Message, 300))
+	}
 }
 
 // Options returns the options of the Wails application for a set of
@@ -188,22 +413,247 @@ func AssetHandler() http.Handler {
 // clipboard reads.
 func MainWindowOptions(hidden bool) application.WebviewWindowOptions {
 	return application.WebviewWindowOptions{
-		Name:      MainWindow,
-		Title:     "Sandpit",
-		Width:     1200,
-		Height:    800,
-		MinWidth:  800,
-		MinHeight: 500,
-		URL:       "/",
-		Hidden:    hidden,
-		Permissions: map[application.PermissionType]application.Permission{
-			application.PermissionMicrophone:    application.PermissionDeny,
-			application.PermissionCamera:        application.PermissionDeny,
-			application.PermissionGeolocation:   application.PermissionDeny,
-			application.PermissionNotifications: application.PermissionDeny,
-			application.PermissionClipboardRead: application.PermissionDeny,
-		},
+		Name:        MainWindow,
+		Title:       "Sandpit",
+		Width:       1200,
+		Height:      800,
+		MinWidth:    800,
+		MinHeight:   500,
+		URL:         "/",
+		Hidden:      hidden,
+		Permissions: deniedPermissions(),
 	}
+}
+
+// ApprovalWindowOptions returns the options of the approval window. It
+// starts hidden, stays on top of the other windows, and refuses the same
+// permissions as the main window.
+func ApprovalWindowOptions() application.WebviewWindowOptions {
+	return application.WebviewWindowOptions{
+		Name:        ApprovalWindow,
+		Title:       "Sandpit approval",
+		Width:       420,
+		Height:      340,
+		MinWidth:    360,
+		MinHeight:   300,
+		URL:         "/#/approval",
+		Hidden:      true,
+		AlwaysOnTop: true,
+		Permissions: deniedPermissions(),
+	}
+}
+
+// deniedPermissions refuses the camera, the microphone, the location, web
+// notifications and clipboard reads.
+func deniedPermissions() map[application.PermissionType]application.Permission {
+	return map[application.PermissionType]application.Permission{
+		application.PermissionMicrophone:    application.PermissionDeny,
+		application.PermissionCamera:        application.PermissionDeny,
+		application.PermissionGeolocation:   application.PermissionDeny,
+		application.PermissionNotifications: application.PermissionDeny,
+		application.PermissionClipboardRead: application.PermissionDeny,
+	}
+}
+
+// approvalWindow is the approval window of package approvalui. On macOS
+// and Windows, it shows next to the tray icon. On Linux, the app cannot
+// know where the icon is, so the window shows at the centre of the screen.
+type approvalWindow struct {
+	win  *application.WebviewWindow
+	tray *application.SystemTray
+}
+
+// Show shows the window on top of the other windows. The desktop can give
+// it the keyboard focus. No button of the page has the focus and the
+// buttons stay disabled for a short time, so a key that the user meant
+// for another window cannot allow a request.
+func (a *approvalWindow) Show() {
+	placed := false
+	if a.tray != nil && (runtime.GOOS == "darwin" || runtime.GOOS == "windows") {
+		placed = a.tray.PositionWindow(a.win, approvalOffset) == nil
+	}
+	if !placed {
+		a.win.Center()
+	}
+	a.win.Show()
+}
+
+// Hide hides the window.
+func (a *approvalWindow) Hide() { a.win.Hide() }
+
+// trayUI is the tray icon of package tray, on the Wails system tray. Each
+// call waits for the main thread, so the tray controller calls it from its
+// own goroutine.
+type trayUI struct {
+	t *application.SystemTray
+}
+
+func (u *trayUI) SetIcon(png []byte, template bool) {
+	if template {
+		u.t.SetTemplateIcon(png)
+		return
+	}
+	u.t.SetIcon(png)
+}
+
+func (u *trayUI) SetTooltip(text string) { u.t.SetTooltip(text) }
+
+func (u *trayUI) SetLabel(text string) { u.t.SetLabel(text) }
+
+func (u *trayUI) SetMenu(items []tray.MenuItem) {
+	m := application.NewMenu()
+	addMenuItems(m, items)
+	u.t.SetMenu(m)
+}
+
+// addMenuItems adds the items of package tray to a Wails menu. The labels
+// are clean already (tray.MenuLabel).
+func addMenuItems(m *application.Menu, items []tray.MenuItem) {
+	for _, it := range items {
+		switch {
+		case it.Separator:
+			m.AddSeparator()
+		case len(it.Submenu) > 0:
+			addMenuItems(m.AddSubmenu(it.Label), it.Submenu)
+		default:
+			mi := m.Add(it.Label).SetEnabled(!it.Disabled)
+			if act := it.Action; act != nil {
+				mi.OnClick(func(*application.Context) { act() })
+			}
+		}
+	}
+}
+
+// errNotificationsOff is the error of a notification before the
+// notifications service is ready.
+var errNotificationsOff = errors.New("the notifications are not ready")
+
+// wailsNotifier sends the notifications of macOS and Windows with the
+// notifications service of Wails. The app starts the service itself and
+// does not bind it, so the page cannot call it.
+type wailsNotifier struct {
+	svc   *notifications.NotificationService
+	ready atomic.Bool
+
+	mu sync.Mutex
+	fn func(id, action string)
+}
+
+// start starts the service, asks for the permission on macOS, and
+// registers the category of the approval notifications. Until it ends
+// with no error, Send refuses each notification.
+func (n *wailsNotifier) start(logger *slog.Logger) {
+	fail := func(err error) {
+		logger.Info("The app cannot send notifications.", "error", security.CleanText(err.Error(), 300))
+	}
+	if err := n.svc.ServiceStartup(context.Background(), application.ServiceOptions{}); err != nil {
+		fail(err)
+		return
+	}
+	if runtime.GOOS == "darwin" {
+		ok, err := n.svc.RequestNotificationAuthorization()
+		if err == nil && !ok {
+			err = errors.New("the user does not allow notifications")
+		}
+		if err != nil {
+			fail(err)
+			return
+		}
+	}
+	for _, cat := range []notifications.NotificationCategory{
+		{ID: notificationCategory, Actions: []notifications.NotificationAction{
+			{ID: notify.ActionAllowOnce, Title: "Allow once"},
+			{ID: notify.ActionDeny, Title: "Deny", Destructive: true},
+		}},
+		{ID: notificationDenyCategory, Actions: []notifications.NotificationAction{
+			{ID: notify.ActionDeny, Title: "Deny", Destructive: true},
+		}},
+	} {
+		if err := n.svc.RegisterNotificationCategory(cat); err != nil {
+			fail(err)
+			return
+		}
+	}
+	n.svc.OnNotificationResponse(n.response)
+	n.ready.Store(true)
+}
+
+// response takes the action of the user on a notification. Only the
+// default action, allow-once and deny go to the approval queue.
+func (n *wailsNotifier) response(r notifications.NotificationResult) {
+	if r.Error != nil {
+		return
+	}
+	action := r.Response.ActionIdentifier
+	switch action {
+	case "", notifications.DefaultActionIdentifier:
+		action = notify.ActionDefault
+	case notify.ActionAllowOnce, notify.ActionDeny:
+	default:
+		return
+	}
+	n.mu.Lock()
+	fn := n.fn
+	n.mu.Unlock()
+	if fn != nil {
+		fn(r.Response.ID, action)
+	}
+}
+
+// Send sends a notification. A notification with actions uses the
+// category of the approval notifications.
+func (n *wailsNotifier) Send(x notify.Notification) error {
+	if !n.ready.Load() {
+		return errNotificationsOff
+	}
+	o := notifications.NotificationOptions{ID: x.ID, Title: x.Title, Body: x.Body}
+	if x.Urgent {
+		o.InterruptionLevel = notifications.InterruptionLevelTimeSensitive
+	}
+	if o.CategoryID = categoryFor(x.Actions); o.CategoryID != "" {
+		return n.svc.SendNotificationWithActions(o)
+	}
+	return n.svc.SendNotification(o)
+}
+
+// categoryFor returns the notification category for the actions of a
+// notification: none for no actions, the category with allow-once and
+// deny when the actions have allow-once, else the category with deny
+// only.
+func categoryFor(actions []notify.Action) string {
+	switch {
+	case len(actions) == 0:
+		return ""
+	case slices.ContainsFunc(actions, func(a notify.Action) bool { return a.ID == notify.ActionAllowOnce }):
+		return notificationCategory
+	}
+	return notificationDenyCategory
+}
+
+// Remove removes a notification.
+func (n *wailsNotifier) Remove(id string) error {
+	if !n.ready.Load() {
+		return nil
+	}
+	return n.svc.RemoveNotification(id)
+}
+
+// OnAction sets the function that gets the actions of the user.
+func (n *wailsNotifier) OnAction(fn func(id, action string)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.fn = fn
+}
+
+// Markup is false: macOS and Windows show the text as it is.
+func (n *wailsNotifier) Markup() bool { return false }
+
+// Close stops the service.
+func (n *wailsNotifier) Close() error {
+	if !n.ready.Load() {
+		return nil
+	}
+	return n.svc.ServiceShutdown()
 }
 
 // wiring gives the services the parts of Wails that they use.
@@ -322,6 +772,24 @@ func (w *wiring) ShowMain(route string) error {
 	win.Show()
 	win.Focus()
 	return nil
+}
+
+// closeNote tells the user, once in each run of the app, that the app
+// keeps running after the main window closes, because the desktop shows no
+// tray icon.
+func (w *wiring) closeNote() {
+	app, _ := w.get()
+	if app == nil {
+		return
+	}
+	dlg := app.Dialog.Question().
+		SetTitle("Sandpit keeps running").
+		SetMessage("Your desktop shows no tray icon for Sandpit. Sandpit keeps running, so that it can show approvals and notifications. To show the window again, start Sandpit again.")
+	dlg.AddButton("Quit Sandpit").OnClick(func() { go app.Quit() })
+	keep := dlg.AddButton("Keep running")
+	dlg.SetDefaultButton(keep)
+	dlg.SetCancelButton(keep)
+	dlg.Show()
 }
 
 // Enable makes the app start at login.

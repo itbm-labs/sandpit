@@ -8,7 +8,7 @@
 // calls and change the state. Select a scenario with "?mock=<name>" in the
 // URL: demo (the default), xss, empty or down.
 
-import type { api } from "../lib/services.ts";
+import type { api, ApprovalItem, ApprovalQueue } from "../lib/services.ts";
 import { type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
@@ -517,6 +517,40 @@ service("NetworkService", {
   },
 });
 
+/**
+ * approvalQueue returns the approval queue as ApprovalService.Queue does:
+ * the approvals that wait and the other items, oldest first. A browser
+ * request keeps its full URL, because the user must see it.
+ */
+function approvalQueue(): ApprovalQueue {
+  const items: ApprovalItem[] = state.approvals
+    .filter((a) => a.state === "pending")
+    .map((a) => ({
+      id: a.id,
+      kind: a.kind || "network",
+      sandbox: a.sandbox,
+      time: a.created_at,
+      window: true,
+      approval: { ...a, browser: a.browser ? { ...a.browser } : a.browser },
+    }));
+  items.push(...state.queue.items);
+  items.sort((x, y) => Date.parse(x.time) - Date.parse(y.time));
+  return { items, tray: state.queue.tray, notifications: state.queue.notifications, shown: state.queue.shown };
+}
+
+/** queueChanged sends the queue to the page, as the Go side does. */
+function queueChanged(): void {
+  emit("sandpit:approvals", approvalQueue());
+}
+
+function queueItem(id: string, kind: string): ApprovalItem {
+  const it = state.queue.items.find((i) => i.id === id && (kind === "" || i.kind === kind));
+  if (!it) {
+    throw new MockError("not_found", "no alert or login page with this ID waits");
+  }
+  return it;
+}
+
 service("ApprovalService", {
   List: () => {
     needDaemon();
@@ -531,9 +565,24 @@ service("ApprovalService", {
     if (decision === "deny" && scope !== "once" && scope !== "") {
       throw new MockError("invalid_argument", "a deny is only for once");
     }
+    if (decision === "allow" && scope === "always" && (ap.kind === "ssh-sign" || ap.kind === "browser")) {
+      throw new MockError("invalid_argument", "this request can be allowed only once or for this sandbox");
+    }
     ap.state = (decision === "allow" ? "allowed" : "denied") as api.ApprovalState;
     sendEvents([{ type: "approval.resolved", sandbox: ap.sandbox, data: { id: ap.id, decision, scope } }]);
+    queueChanged();
     return ap;
+  },
+  Queue: () => approvalQueue(),
+  Dismiss: (id: string) => {
+    const it = queueItem(id, "");
+    state.queue.items = state.queue.items.filter((i) => i !== it);
+    queueChanged();
+  },
+  OpenLogin: (id: string) => {
+    const it = queueItem(id, "login");
+    state.queue.items = state.queue.items.filter((i) => i !== it);
+    queueChanged();
   },
 });
 

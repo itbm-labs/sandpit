@@ -15,6 +15,7 @@ import type * as services$0 from "../../../../itbm/sandpit/desktop/internal/serv
 declare module "@wailsio/runtime" {
     namespace Events {
         interface CustomEvents {
+            "sandpit:approvals": services$0.ApprovalQueue;
             "sandpit:build": services$0.BuildEvent;
             "sandpit:daemon": services$0.DaemonState;
             "sandpit:events": bridge$0.EventBatch;

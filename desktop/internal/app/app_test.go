@@ -12,9 +12,12 @@ import (
 	"testing"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
+	"github.com/itbm/sandpit/desktop/internal/notify"
 	"github.com/itbm/sandpit/desktop/internal/security"
 	"github.com/itbm/sandpit/desktop/internal/services"
+	"github.com/itbm/sandpit/desktop/internal/tray"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -83,6 +86,92 @@ func TestMainWindowOptions(t *testing.T) {
 	}
 }
 
+func TestApprovalWindowOptions(t *testing.T) {
+	w := ApprovalWindowOptions()
+	if w.Name != ApprovalWindow || !w.Hidden || !w.AlwaysOnTop || w.URL != "/#/approval" ||
+		w.Width != 420 || w.Height != 340 || w.DevToolsEnabled || w.AllowSimpleEventEmit {
+		t.Errorf("window options = %+v", w)
+	}
+	for p, v := range MainWindowOptions(false).Permissions {
+		if w.Permissions[p] != v {
+			t.Errorf("permission %v = %v, want %v", p, w.Permissions[p], v)
+		}
+	}
+}
+
+func TestAddMenuItems(t *testing.T) {
+	clicked := make(chan string, 1)
+	m := application.NewMenu()
+	addMenuItems(m, []tray.MenuItem{
+		{Label: "Sandpit: 1 running", Disabled: true},
+		{Separator: true},
+		{Label: "web (running)", Submenu: []tray.MenuItem{
+			{Label: "Stop", Action: func() { clicked <- "stop" }},
+		}},
+		{Label: "Quit Sandpit", Action: func() {}},
+	})
+	if it := m.ItemAt(0); it == nil || it.Label() != "Sandpit: 1 running" || it.Enabled() {
+		t.Errorf("item 0 = %+v", it)
+	}
+	if it := m.ItemAt(1); it == nil || !it.IsSeparator() {
+		t.Errorf("item 1 is not a separator")
+	}
+	sub := m.ItemAt(2)
+	if sub == nil || !sub.IsSubmenu() || sub.GetSubmenu().FindByLabel("Stop") == nil {
+		t.Fatalf("item 2 = %+v", sub)
+	}
+	if it := m.FindByLabel("Quit Sandpit"); it == nil || !it.Enabled() {
+		t.Errorf("quit item = %+v", it)
+	}
+}
+
+func TestWailsNotifier(t *testing.T) {
+	n := &wailsNotifier{}
+	if err := n.Send(notify.Notification{ID: "approval-a", Title: "t"}); err != errNotificationsOff {
+		t.Errorf("Send before the start = %v", err)
+	}
+	if n.Markup() || n.Remove("approval-a") != nil || n.Close() != nil {
+		t.Error("the notifier before the start")
+	}
+	type rec struct{ id, action string }
+	var got []rec
+	n.OnAction(func(id, action string) { got = append(got, rec{id, action}) })
+	for _, a := range []string{notifications.DefaultActionIdentifier, "", notify.ActionAllowOnce, notify.ActionDeny, "allow-always", "reply"} {
+		n.response(notifications.NotificationResult{Response: notifications.NotificationResponse{ID: "approval-a", ActionIdentifier: a}})
+	}
+	n.response(notifications.NotificationResult{Error: errNotStarted, Response: notifications.NotificationResponse{ID: "approval-a", ActionIdentifier: notify.ActionAllowOnce}})
+	want := []rec{
+		{"approval-a", notify.ActionDefault}, {"approval-a", notify.ActionDefault},
+		{"approval-a", notify.ActionAllowOnce}, {"approval-a", notify.ActionDeny},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("actions = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("action %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestNotificationCategory(t *testing.T) {
+	allow := notify.Action{ID: notify.ActionAllowOnce, Label: "Allow once"}
+	deny := notify.Action{ID: notify.ActionDeny, Label: "Deny"}
+	for _, c := range []struct {
+		actions []notify.Action
+		want    string
+	}{
+		{nil, ""},
+		{[]notify.Action{allow, deny}, notificationCategory},
+		// A browser request can only be denied from a notification.
+		{[]notify.Action{deny}, notificationDenyCategory},
+	} {
+		if got := categoryFor(c.actions); got != c.want {
+			t.Errorf("categoryFor(%+v) = %q, want %q", c.actions, got, c.want)
+		}
+	}
+}
+
 func TestWiringBeforeStart(t *testing.T) {
 	w := &wiring{}
 	if _, err := w.Confirm(context.Background(), "t", "m", "OK"); err != errNotStarted {
@@ -101,6 +190,7 @@ func TestWiringBeforeStart(t *testing.T) {
 		t.Errorf("ShowMain with a bad route = %v", err)
 	}
 	w.Emit(services.EventBuild, services.BuildEvent{ID: "b"})
+	w.closeNote()
 }
 
 // TestLoggerHidesCallArguments checks that a call of SecretService.Set

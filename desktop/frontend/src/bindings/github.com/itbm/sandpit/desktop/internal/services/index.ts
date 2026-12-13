@@ -24,12 +24,16 @@ export {
 
 export type {
     AppInfo,
+    ApprovalAlert,
+    ApprovalItem,
+    ApprovalQueue,
     BuildEvent,
     BuildInfo,
     BuildLog,
     BuildRequest,
     DaemonState,
     EditorInfo,
+    LoginPrompt,
     PatchText,
     PrefsState,
     RecordRule,

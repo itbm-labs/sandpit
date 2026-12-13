@@ -19,6 +19,104 @@ export interface AppInfo {
 }
 
 /**
+ * ApprovalAlert is an alert of the daemon.
+ */
+export interface ApprovalAlert {
+    /**
+     * Kind is the kind of the alert, for example credential-misuse.
+     */
+    "kind": string;
+
+    /**
+     * Message tells what happened.
+     */
+    "message": string;
+
+    /**
+     * Host, Service and Where are the details of a credential-misuse
+     * alert: the host of the request, the credential service and the part
+     * of the request that held the credential.
+     */
+    "host"?: string;
+    "service"?: string;
+    "where"?: string;
+}
+
+/**
+ * ApprovalItem is one item of the approval queue. All text in it comes
+ * from the daemon or from a guest: show it only as escaped text.
+ */
+export interface ApprovalItem {
+    /**
+     * ID identifies the item. For an approval, it is the ID of the
+     * approval.
+     */
+    "id": string;
+
+    /**
+     * Kind is one of the Item constants.
+     */
+    "kind": string;
+
+    /**
+     * Sandbox is the name or the ID of the sandbox.
+     */
+    "sandbox": string;
+
+    /**
+     * Time is the time of the request or the alert.
+     */
+    "time": string;
+
+    /**
+     * Window tells that the approval window shows the item. The Approvals
+     * view of the main window shows all items.
+     */
+    "window": boolean;
+
+    /**
+     * Approval is set for the kinds network, ssh-sign and browser.
+     */
+    "approval"?: api$0.Approval | null;
+
+    /**
+     * Alert is set for the kinds credential-misuse and alert.
+     */
+    "alert"?: ApprovalAlert | null;
+
+    /**
+     * Login is set for the kind login.
+     */
+    "login"?: LoginPrompt | null;
+}
+
+/**
+ * ApprovalQueue is the state of the approval queue.
+ */
+export interface ApprovalQueue {
+    /**
+     * Items are the items, oldest first.
+     */
+    "items": ApprovalItem[] | null;
+
+    /**
+     * Tray tells that the desktop shows the tray icon of the app.
+     */
+    "tray": boolean;
+
+    /**
+     * Notifications tells that the app can send native notifications.
+     */
+    "notifications": boolean;
+
+    /**
+     * Shown counts the times that the approval window showed. When it
+     * changes, the page disables its buttons for a short time again.
+     */
+    "shown": number;
+}
+
+/**
  * BuildEvent is the data of the event "sandpit:build": new output lines
  * of a build, and its end. The lines come from the builder sandbox: show
  * them only as text.
@@ -147,6 +245,21 @@ export interface EditorInfo {
      * Available tells that the command is in PATH.
      */
     "available": boolean;
+}
+
+/**
+ * LoginPrompt is a login page of an OAuth provider that a sandbox asked
+ * to open. The app keeps the full URL, and the page gets only its host
+ * and its path.
+ */
+export interface LoginPrompt {
+    "host": string;
+    "path": string;
+
+    /**
+     * ExpiresAt is the time when the app forgets the prompt.
+     */
+    "expires_at": string;
 }
 
 /**

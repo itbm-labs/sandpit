@@ -1,0 +1,98 @@
+// The Approvals view of the main window against the mock services.
+
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+import { sendEvents, mockCalls, mockState, resetMock } from "../../mock/index.ts";
+import { startEvents } from "../../lib/events.ts";
+import { probes } from "../../mock/probes.ts";
+import { ArmDelay } from "../approval/model.ts";
+import ApprovalsScreen, { summaryOf } from "./index.tsx";
+
+const wait = { timeout: ArmDelay * 4 };
+
+function renderScreen() {
+  startEvents();
+  return render(<ApprovalsScreen params={{}} path="/approvals" />);
+}
+
+async function items(n: number): Promise<HTMLElement[]> {
+  await waitFor(() => expect(screen.queryAllByTestId("approval-item").length).toBe(n), wait);
+  return screen.queryAllByTestId("approval-item");
+}
+
+async function armed(): Promise<void> {
+  await waitFor(() => expect(document.querySelector(".approval-list")?.getAttribute("data-armed")).toBe("true"), wait);
+}
+
+describe("Approvals view", () => {
+  it("lists all items, oldest first", async () => {
+    renderScreen();
+    const list = await items(3);
+    expect(list.map((el) => el.dataset.id)).toEqual(["ap-1", "alert-41", "login-42"]);
+    expect(screen.getByText("1 approval waits. 2 alerts or login pages.")).toBeTruthy();
+    expect(screen.queryByTestId("no-tray-note")).toBeNull();
+  });
+
+  it("answers an approval after the delay, and the list follows", async () => {
+    renderScreen();
+    const [first] = await items(3);
+    const allow = within(first).getByRole("button", { name: "Allow for this sandbox" }) as HTMLButtonElement;
+    expect(allow.disabled).toBe(true);
+    await armed();
+    fireEvent.click(allow);
+    await items(2);
+    expect(mockCalls("ApprovalService.Answer").map((c) => c.args)).toEqual([["ap-1", "allow", "sandbox"]]);
+    expect(screen.getByText("No approvals wait. 2 alerts or login pages.")).toBeTruthy();
+  });
+
+  it("loads the queue again after an approval event", async () => {
+    renderScreen();
+    await items(3);
+    const st = mockState();
+    st.approvals.push({ ...st.approvals[0], id: "ap-9", created_at: new Date().toISOString() });
+    sendEvents([{ type: "approval.requested", sandbox: "sb-7f3a9c", data: { id: "ap-9" } }]);
+    const list = await items(4);
+    expect(list[list.length - 1].dataset.id).toBe("ap-9");
+  });
+
+  it("opens the network tab of the sandbox of an alert", async () => {
+    renderScreen();
+    const list = await items(3);
+    await armed();
+    fireEvent.click(within(list[1]).getByRole("button", { name: "Open network tab" }));
+    await waitFor(() => expect(window.location.hash).toBe("#/sandboxes/codex-webapp/network"));
+  });
+
+  it("shows a note when the desktop has no tray icon", async () => {
+    mockState().queue.tray = false;
+    renderScreen();
+    const note = await screen.findByTestId("no-tray-note");
+    expect(note.textContent).toContain("no tray icon");
+    expect(note.textContent).toContain("and in notifications");
+  });
+
+  it("shows the empty state", async () => {
+    resetMock("empty", { opDelay: 0 });
+    renderScreen();
+    await waitFor(() => expect(screen.getByTestId("approvals-empty")).toBeTruthy());
+  });
+
+  it("shows the probes as text", async () => {
+    resetMock("xss", { opDelay: 0 });
+    renderScreen();
+    const list = await items(5);
+    const text = list.map((el) => el.textContent).join("\n");
+    expect(text).toContain(probes.img.slice(0, 20));
+    expect(text).toContain(probes.iframe.slice(0, 20));
+    // The browser request offers no "Allow always".
+    const browser = list.find((el) => el.dataset.kind === "browser");
+    expect(browser && within(browser).queryByRole("button", { name: "Allow always" })).toBeNull();
+    expect(document.querySelector("img, iframe, script, svg")).toBeNull();
+    expect(window.__xss).toBeUndefined();
+  });
+
+  it("writes the summary", () => {
+    expect(summaryOf(0, 0)).toBe("No approvals wait.");
+    expect(summaryOf(3, 1)).toBe("3 approvals wait. 1 alert or login page.");
+  });
+});

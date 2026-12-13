@@ -3,7 +3,7 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest.
 
-import type { api, doctor, logs, prefs } from "../lib/services.ts";
+import type { api, ApprovalItem, doctor, logs, prefs } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
@@ -24,6 +24,11 @@ export interface MockState {
   rules: api.PolicyRule[];
   records: api.NetworkRecord[];
   approvals: api.Approval[];
+  /**
+   * queue is the rest of the approval queue (ApprovalService.Queue): the
+   * alerts and the login prompts. The approvals come from approvals.
+   */
+  queue: { items: ApprovalItem[]; tray: boolean; notifications: boolean; shown: number };
   secrets: api.Secret[];
   services: api.Service[];
   templates: api.Template[];
@@ -163,6 +168,35 @@ export function demoState(now: number): MockState {
         expires_at: new Date(now + 50_000).toISOString(),
       },
     ],
+    queue: {
+      items: [
+        {
+          id: "alert-41",
+          kind: "credential-misuse",
+          sandbox: "codex-webapp",
+          time: iso(now, 0.1),
+          window: true,
+          alert: {
+            kind: "credential-misuse",
+            message: "Sandpit blocked a request that sent a credential to a host outside its binding.",
+            host: "api.example.net",
+            service: "openai",
+            where: "header",
+          },
+        },
+        {
+          id: "login-42",
+          kind: "login",
+          sandbox: "claude-sandpit",
+          time: iso(now, 0.05),
+          window: true,
+          login: { host: "claude.com", path: "/cai/oauth/authorize", expires_at: new Date(now + 9 * 60_000).toISOString() },
+        },
+      ],
+      tray: true,
+      notifications: true,
+      shown: 1,
+    },
     secrets: [
       { scope: "global", name: "anthropic", kind: "service" as api.SecretKind, env: ["ANTHROPIC_API_KEY"], hosts: ["api.anthropic.com"], store: "keychain", updated_at: iso(now, 60 * 24 * 3) },
       {
@@ -266,6 +300,7 @@ export function emptyState(now: number): MockState {
   s.sandboxes = [];
   s.cpu = {};
   s.approvals = [];
+  s.queue.items = [];
   s.records = [];
   s.info.sandboxes_total = 0;
   s.info.sandboxes_running = 0;
@@ -304,6 +339,36 @@ export function xssState(now: number): MockState {
     ap.process = { pid: 1, command: probes.img, user: probes.iframe };
     ap.warning = probes.script;
   }
+  const expires = new Date(now + 50_000).toISOString();
+  s.approvals.push(
+    {
+      id: "ap-2",
+      kind: "ssh-sign" as api.ApprovalKind,
+      sandbox: probes.isolate,
+      host: "",
+      port: 0,
+      state: "pending" as api.ApprovalState,
+      created_at: iso(now, 0.15),
+      expires_at: expires,
+      ssh: { key_fingerprint: probes.img, key_comment: probes.bidi, key_type: probes.svg, purpose: probes.iframe, user: probes.script, namespace: probes.control, server_host_key: probes.zeroWidth },
+    },
+    {
+      id: "ap-3",
+      kind: "browser" as api.ApprovalKind,
+      sandbox: probes.link,
+      host: "",
+      port: 0,
+      state: "pending" as api.ApprovalState,
+      created_at: iso(now, 0.12),
+      expires_at: expires,
+      browser: { host: probes.bidi, path: probes.img, login: false, url: probes.link },
+    },
+  );
+  const [alert, login] = s.queue.items;
+  alert.sandbox = probes.img;
+  alert.alert = { kind: "credential-misuse", message: probeText, host: probes.bidi, service: probes.iframe, where: probes.script };
+  login.sandbox = probes.iframe;
+  login.login = { host: probes.bidi, path: probes.img, expires_at: login.login?.expires_at ?? expires };
   for (const sec of s.secrets) {
     sec.hosts = [probes.iframe];
     sec.env = [probes.img];
