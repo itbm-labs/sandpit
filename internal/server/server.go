@@ -58,6 +58,10 @@ type Options struct {
 	// gateway and the sandbox manager must use the same store. With nil,
 	// the API refuses to make a custom secret.
 	CustomSecrets *credentials.CustomStore
+	// Shutdown stops the daemon, as SIGTERM does. POST
+	// /v1/system/shutdown calls it after it writes the answer. It must
+	// not block. With nil, the endpoint answers 503 unavailable.
+	Shutdown func()
 }
 
 // New returns the HTTP handler of the API.

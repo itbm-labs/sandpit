@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/user"
 	"runtime"
 	"slices"
 	"sort"
@@ -355,6 +356,18 @@ func (s *server) sshAgentInfo(ctx context.Context) sshagent.Info {
 	}
 }
 
+// userSID returns the SID of the user of the daemon on Windows, where
+// os/user gives the SID as the user ID. It returns "" when the user cannot
+// be read. The user of a process does not change, so the value is read
+// one time.
+var userSID = sync.OnceValue(func() string {
+	u, err := user.Current()
+	if err != nil {
+		return ""
+	}
+	return u.Uid
+})
+
 func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	p := s.opts.Paths
 	// The probe runs while the backends are checked.
@@ -376,7 +389,6 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 		Os:             runtime.GOOS,
 		Arch:           runtime.GOARCH,
 		Pid:            ptr(os.Getpid()),
-		Uid:            ptr(os.Getuid()),
 		Backends:       s.backendChecks(r.Context()),
 		Preset:         api.Preset(s.opts.Policy.Preset()),
 		Approvals:      s.approvalSettings(),
@@ -397,6 +409,13 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 			"sandboxes":  p.SandboxesDir(),
 		},
 	}
+	// Windows has no user IDs: the user of a process is its SID.
+	if runtime.GOOS == "windows" {
+		info.UserSid = ptrIf(userSID())
+	} else {
+		info.Uid = ptr(os.Getuid())
+	}
+	info.ApiAddress = ptr(apiAddress(p.Socket()))
 	info.DefaultBackend = <-defBackend
 	if s.mgr != nil {
 		info.SandboxesTotal, info.SandboxesRunning = s.mgr.Counts()

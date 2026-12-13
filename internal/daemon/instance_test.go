@@ -45,6 +45,11 @@ func TestSecondDaemonSameFolders(t *testing.T) {
 	if !strings.Contains(err.Error(), "uses the data folder "+p.DataDir) || !strings.Contains(err.Error(), p.Socket()) {
 		t.Errorf("error %q, want the data folder and the socket of the first daemon", err)
 	}
+	// The hint names the runtime folder of the first daemon, also on
+	// Windows, where the socket is a named pipe outside that folder.
+	if !strings.Contains(err.Error(), "SANDPIT_RUNTIME_DIR="+p.RuntimeDir+",") {
+		t.Errorf("error %q, want the runtime folder %s of the first daemon", err, p.RuntimeDir)
+	}
 	if _, err := os.Stat(p2.Socket()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the second daemon made a socket: %v", err)
 	}

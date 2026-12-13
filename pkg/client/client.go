@@ -1,15 +1,18 @@
 // Package client is the Go SDK of the sandpitd API.
 //
-// The package wraps the generated client in package api. It adds the Unix
-// socket transport, typed errors, helpers for long operations, the attach
-// WebSocket, the event stream and file copy.
+// The package wraps the generated client in package api. It adds the
+// transport (a Unix socket, or a named pipe on Windows), typed errors,
+// helpers for long operations, the attach WebSocket, the event stream and
+// file copy.
 //
 // Make a client with New. An empty host selects the socket of the local
 // daemon. Each helper method returns an *Error when the daemon sends an
 // error answer. An *UnreachableError tells that the client cannot connect to
 // the daemon. The client talks only to a daemon of the same OS user (or
 // root): it checks the peer credentials of the socket, and a process of
-// another user on the socket is a *ForeignDaemonError.
+// another user on the socket is a *ForeignDaemonError. On Windows, the
+// process on the named pipe must also have all the access of the user, so
+// a jailed process of the user cannot act as the daemon.
 //
 //	c, err := client.New("")              // the default local daemon
 //	op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Workspace: &dir})
@@ -31,7 +34,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"syscall"
 	"time"
@@ -39,6 +41,7 @@ import (
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm/sandpit/internal/winsec"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -78,7 +81,8 @@ var ErrUnreachable = errors.New("the Sandpit daemon is not reachable")
 
 // UnreachableError tells that the client cannot connect to the daemon.
 type UnreachableError struct {
-	// Socket is the path of the API socket.
+	// Socket is the path of the API socket, or the name of the named pipe
+	// on Windows.
 	Socket string
 	Err    error
 }
@@ -93,8 +97,16 @@ func (e *UnreachableError) Unwrap() error { return e.Err }
 // Is matches ErrUnreachable.
 func (e *UnreachableError) Is(target error) bool { return target == ErrUnreachable }
 
+// errNoPipe tells that the named pipe of the daemon does not exist, which
+// means that no daemon listens on it. Only the dial on Windows gives it.
+var errNoPipe = errors.New("the named pipe does not exist")
+
 func causeText(err error) string {
 	switch {
+	// On Windows, syscall.ENOENT is ERROR_FILE_NOT_FOUND, which the dial
+	// of a missing pipe also gives, so check for a pipe first.
+	case errors.Is(err, errNoPipe):
+		return errNoPipe.Error()
 	case errors.Is(err, syscall.ENOENT):
 		return "the socket does not exist"
 	case errors.Is(err, syscall.ECONNREFUSED):
@@ -126,6 +138,9 @@ func hasCode(err error, code string) bool {
 
 // baseURL is the URL of the API. The transport ignores the host name.
 const baseURL = "http://sandpitd"
+
+// dialTimeout limits the connection to the daemon.
+const dialTimeout = 5 * time.Second
 
 // Client is a client of the sandpitd API. It is safe for concurrent use.
 type Client struct {
@@ -163,11 +178,13 @@ func WithPollInterval(first, longest time.Duration) Option {
 
 // New returns a client for host.
 //
-// An empty host selects the socket of the local daemon (see package paths).
-// The forms "unix:///path/to/sandpitd.sock" and "/path/to/sandpitd.sock"
-// select a socket. The forms "ssh://..." and "tcp://..." return
-// ErrRemoteHost. New does not read SANDPIT_HOST; the CLI reads it.
-// New does not connect to the daemon.
+// An empty host selects the socket of the local daemon (see package paths):
+// a Unix socket, or a named pipe on Windows. The forms
+// "unix:///path/to/sandpitd.sock" and "/path/to/sandpitd.sock" select a
+// socket. On Windows, the forms "npipe:////./pipe/NAME" and
+// "npipe://./pipe/NAME" select the named pipe \\.\pipe\NAME. The forms
+// "ssh://..." and "tcp://..." return ErrRemoteHost. New does not read
+// SANDPIT_HOST; the CLI reads it. New does not connect to the daemon.
 func New(host string, opts ...Option) (*Client, error) {
 	socket, err := SocketPath(host)
 	if err != nil {
@@ -204,7 +221,9 @@ func New(host string, opts ...Option) (*Client, error) {
 // SocketPath returns the socket path for a host value as New reads it. For
 // the local daemon (an empty host), it refuses a runtime folder that another
 // user can own or change (*paths.UnsafeDirError), for example a
-// /tmp/sandpit-<uid> that another user made first.
+// /tmp/sandpit-<uid> that another user made first. For a named pipe host
+// (Windows only), it returns the pipe name, for example
+// \\.\pipe\sandpitd-S-1-5-21-1-2-3-1001-0123abcd.
 func SocketPath(host string) (string, error) {
 	h := strings.TrimSpace(host)
 	switch {
@@ -227,41 +246,109 @@ func SocketPath(host string) (string, error) {
 		return s, nil
 	case strings.HasPrefix(h, "/"):
 		return h, nil
+	case strings.HasPrefix(h, "npipe://"):
+		name, err := parsePipeHost(h)
+		if err != nil {
+			return "", fmt.Errorf("bad host %q: %w", host, err)
+		}
+		return pipeHost(host, name)
 	}
-	return "", fmt.Errorf("bad host %q: use unix:///path, ssh://user@host or tcp://host:port", host)
+	return "", fmt.Errorf("bad host %q: use unix:///path, npipe:////./pipe/NAME (Windows), ssh://user@host or tcp://host:port", host)
+}
+
+// maxPipeName is the longest named pipe name that Windows accepts, with
+// the \\.\pipe\ part.
+const maxPipeName = 256
+
+// parsePipeHost reads a named pipe host of the local computer:
+// npipe:////./pipe/NAME (the form of Docker) or npipe://./pipe/NAME. It
+// returns the pipe name \\.\pipe\NAME. NAME must not be empty and must
+// not have a slash, a backslash or a control character. A pipe on another
+// computer is refused: the daemon refuses remote clients.
+func parsePipeHost(h string) (string, error) {
+	rest, ok := strings.CutPrefix(h, "npipe:")
+	if !ok {
+		return "", errors.New("not a named pipe host")
+	}
+	switch {
+	case strings.HasPrefix(rest, "////./pipe/"):
+		rest = strings.TrimPrefix(rest, "////./pipe/")
+	case strings.HasPrefix(rest, "//./pipe/"):
+		rest = strings.TrimPrefix(rest, "//./pipe/")
+	default:
+		return "", errors.New("use npipe:////./pipe/NAME or npipe://./pipe/NAME; only a pipe on this computer works")
+	}
+	if rest == "" {
+		return "", errors.New("the pipe name is empty")
+	}
+	for _, r := range rest {
+		if r == '/' || r == '\\' || r < 0x20 || r == 0x7f {
+			return "", errors.New("the pipe name must not have a slash, a backslash or a control character")
+		}
+	}
+	name := paths.PipePrefix + rest
+	if len(name) > maxPipeName {
+		return "", fmt.Errorf("the pipe name is longer than %d characters", maxPipeName)
+	}
+	return name, nil
 }
 
 // ForeignDaemonError tells that the process that listens on the socket is
-// another user, so it is not your daemon. The client sends it nothing.
+// another user, so it is not your daemon. On Windows, it can also be a
+// process of your user with less access, for example a jailed process. The
+// client sends it nothing.
 type ForeignDaemonError struct {
 	// UID and PID are the peer credentials of the process on the socket.
+	// UID is -1 on Windows.
 	UID int
 	PID int
+	// SID is the user SID of the process on Windows. It is empty on other
+	// systems.
+	SID string
+	// Reason tells why the process is not your daemon on Windows, for
+	// example "has a restricted token". It is empty on other systems.
+	Reason string
 }
 
 func (e *ForeignDaemonError) Error() string {
+	if e.SID != "" {
+		reason := e.Reason
+		if reason == "" {
+			reason = "belongs to another user"
+		}
+		return fmt.Sprintf("the process at the daemon address %s (SID %s, PID %d), so it is not your daemon", reason, e.SID, e.PID)
+	}
 	return fmt.Sprintf("the process on the socket is another user (uid %d, PID %d), not your daemon", e.UID, e.PID)
 }
 
 // checkDaemonPeer checks the peer credentials of the process that listens
 // on the socket: the daemon of this user, or root. A socket of another user
-// can be an impostor that takes the secrets and the commands.
+// can be an impostor that takes the secrets and the commands. On Windows,
+// the process must have the SID of this user and all the access of the
+// user (peercred.CheckSameUser).
 func checkDaemonPeer(c net.Conn) error {
 	cr, err := peercred.Get(c)
 	if err != nil {
 		return fmt.Errorf("check the owner of the daemon socket: %w", err)
 	}
-	if cr.UID != os.Getuid() && cr.UID != 0 {
-		return &ForeignDaemonError{UID: cr.UID, PID: cr.PID}
+	if err := cr.CheckSameUser(); err != nil {
+		fe := &ForeignDaemonError{UID: cr.UID, PID: cr.PID, SID: cr.SID}
+		var pe *winsec.PeerError
+		if errors.As(err, &pe) {
+			fe.Reason = pe.Reason
+		}
+		return fe
 	}
 	return nil
 }
 
+// unixTransport is the transport to the daemon: a Unix socket, or a named
+// pipe on Windows (dialDaemon). It checks the process at the other end of
+// each new connection.
 func unixTransport(socket string) *http.Transport {
-	d := &net.Dialer{Timeout: 5 * time.Second}
 	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			conn, err := d.DialContext(ctx, "unix", socket)
+			conn, err := dialDaemon(ctx, socket)
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
@@ -288,7 +375,8 @@ func (c *Client) API() *api.ClientWithResponses { return c.api }
 // HTTPClient returns the HTTP client that sends requests to the daemon.
 func (c *Client) HTTPClient() *http.Client { return c.hc }
 
-// Socket returns the path of the API socket.
+// Socket returns the path of the API socket, or the name of the named pipe
+// on Windows.
 func (c *Client) Socket() string { return c.socket }
 
 // transportErr wraps an error that has no HTTP answer.

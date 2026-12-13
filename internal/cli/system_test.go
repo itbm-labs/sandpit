@@ -511,8 +511,7 @@ func TestDaemonStartStopLaunchd(t *testing.T) {
 }
 
 // TestDaemonStopStartupEntry checks that stop asks a daemon of the Windows
-// start-up entry to stop over the API, one time, and uses the PID file
-// when the daemon does not have the call.
+// start-up entry to stop over the API, one time.
 func TestDaemonStopStartupEntry(t *testing.T) {
 	h := newHarness(t)
 	sock := noSocket(t, h)
@@ -529,14 +528,20 @@ func TestDaemonStopStartupEntry(t *testing.T) {
 	if !strings.Contains(h.errs(), "The daemon runs already.") || len(f.calls) != 0 {
 		t.Errorf("start: %q, calls %q", h.errs(), f.calls)
 	}
-	// The fake daemon answers 501 to the shutdown call, and there is no
-	// PID file.
+	// The fake daemon answers 202 to the shutdown call and stops, as the
+	// daemon does.
 	h.mustRun(0, "daemon", "stop")
 	if n := len(srv.RequestsTo("POST", "/v1/system/shutdown")); n != 1 || strings.Join(f.calls, ",") != "stop" {
 		t.Errorf("%d shutdown calls, service calls %q", n, f.calls)
 	}
-	if !strings.Contains(h.errs(), "The daemon does not run.") {
+	if !strings.Contains(h.errs(), "The daemon is stopped.") {
 		t.Errorf("stop: %q", h.errs())
+	}
+	// A second stop finds no daemon and no PID file.
+	f.calls = nil
+	h.mustRun(0, "daemon", "stop")
+	if !strings.Contains(h.errs(), "The daemon does not run.") || len(srv.RequestsTo("POST", "/v1/system/shutdown")) != 1 {
+		t.Errorf("second stop: %q", h.errs())
 	}
 }
 
@@ -593,6 +598,41 @@ func TestDaemonStopShutdownAPI(t *testing.T) {
 	h.mustRun(0, "daemon", "stop")
 	if !strings.Contains(h.errs(), "The daemon does not run.") || calls.Load() != 1 {
 		t.Errorf("stop of an older daemon: %q, %d shutdown calls", h.errs(), calls.Load())
+	}
+}
+
+// TestDaemonStopWaitsForProcess checks that a stop over the API ends only
+// after the process of the PID file ends. A daemon closes the API first,
+// and a new daemon can start only after the old process ends.
+func TestDaemonStopWaitsForProcess(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip("no sleep program")
+	}
+	h := newHarness(t)
+	sock := noSocket(t, h)
+	p := newFakeHost(t).probes(t)
+	p.readFile = os.ReadFile
+	h.probes = p
+	// The process of the "daemon" ends some time after the API stops.
+	cmd := exec.Command(sleep, "1")
+	if err := cmd.Start(); err != nil {
+		t.Skip(err)
+	}
+	waited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waited) }()
+	t.Cleanup(func() { _ = cmd.Process.Kill(); <-waited })
+	if err := os.WriteFile(h.paths.PIDFile(), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	calls := shutdownServer(t, sock, http.StatusAccepted)
+	h.mustRun(0, "daemon", "stop")
+	if !strings.Contains(h.errs(), "The daemon is stopped.") || calls.Load() != 1 {
+		t.Errorf("stop: %q, %d shutdown calls", h.errs(), calls.Load())
+	}
+	// The CLI checks the process in the same way.
+	if processAlive(cmd.Process.Pid) {
+		t.Error("stop ended before the process of the daemon ended")
 	}
 }
 
@@ -859,6 +899,16 @@ func TestSystemCommands(t *testing.T) {
 
 	h.mustRun(0, "system", "info")
 	for _, want := range []string{"Version:", "0.1.0-fake", "Default backend:", "Backend gvisor:", "Sandboxes:", "2 (1 running)", "Path socket:"} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("info has no %q: %q", want, h.out())
+		}
+	}
+	h.srv.Lock()
+	h.srv.Info.UserSid = ptr("S-1-5-21-1-2-3-1001")
+	h.srv.Info.ApiAddress = ptr("npipe:////./pipe/sandpitd-S-1-5-21-1-2-3-1001")
+	h.srv.Unlock()
+	h.mustRun(0, "system", "info")
+	for _, want := range []string{"User SID:", "S-1-5-21-1-2-3-1001", "API address:", "npipe:////./pipe/sandpitd-S-1-5-21-1-2-3-1001"} {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("info has no %q: %q", want, h.out())
 		}

@@ -113,6 +113,46 @@ func waitStopped(ctx context.Context, c *client.Client, d time.Duration) bool {
 	return true
 }
 
+// waitExited waits until the process pid ends, for at most d. A daemon
+// that stops closes the API first. It ends only after it has closed its
+// other parts and removed its PID file, and a new daemon can start only
+// then. With pid 0 (the PID is not known), it returns true at once. It
+// returns false when the process still runs after d.
+func waitExited(ctx context.Context, pid int, d time.Duration) bool {
+	if pid <= 0 {
+		return true
+	}
+	deadline := time.Now().Add(d)
+	for processAlive(pid) {
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return true
+}
+
+// daemonPID returns the process ID in the PID file of the local daemon, or
+// 0 when the file is missing or bad.
+func (a *app) daemonPID() int {
+	p, err := a.d.Paths()
+	if err != nil {
+		return 0
+	}
+	b, err := a.probes.readFile(p.PIDFile())
+	if err != nil {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 {
+		return 0
+	}
+	return pid
+}
+
 // daemonExe is the file name of the daemon.
 func daemonExe() string {
 	if runtime.GOOS == "windows" {
@@ -146,7 +186,7 @@ func (a *app) localDaemon(cmd *cobra.Command, c *client.Client) error {
 	if err != nil {
 		return err
 	}
-	if filepath.Clean(c.Socket()) == filepath.Clean(p.Socket()) {
+	if sameSocket(c.Socket(), p.Socket()) {
 		return nil
 	}
 	return &sandpitError{
@@ -154,6 +194,16 @@ func (a *app) localDaemon(cmd *cobra.Command, c *client.Client) error {
 			cmd.CommandPath(), p.Socket(), c.Socket()),
 		hint: "Remove --host and SANDPIT_HOST. To run sandpitd with another socket, set SANDPIT_RUNTIME_DIR for sandpitd and for the CLI.",
 	}
+}
+
+// sameSocket tells if a and b are the same API socket. On Windows, names
+// do not depend on case, also the names of named pipes.
+func sameSocket(a, b string) bool {
+	a, b = filepath.Clean(a), filepath.Clean(b)
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 func (a *app) daemonStartCmd() *cobra.Command {
@@ -272,9 +322,12 @@ func (a *app) daemonStopCmd() *cobra.Command {
 finds them again.
 
 When systemd or launchd runs the daemon as a per-user service, stop uses
-the service manager. Else stop asks the daemon to stop over the API. A
-daemon that does not have this call gets a signal: stop finds its process
-in the PID file of the runtime folder.`,
+the service manager. Else stop asks the daemon to stop over the API (POST
+/v1/system/shutdown), and waits until the daemon process ends. A daemon
+that does not answer, that does not have this call, or that does not end
+in 15 seconds, gets a signal: stop finds its process in the PID file of
+the runtime folder. Windows has no signal for this, so there stop ends the
+process (TerminateProcess), but only when its program is sandpitd.exe.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -285,6 +338,10 @@ in the PID file of the runtime folder.`,
 				return err
 			}
 			ctx := cmd.Context()
+			// The process of the daemon that answers now. After a stop
+			// over the API, stop waits until this process ends, so that a
+			// new daemon can start at once.
+			apiPID := a.daemonPID()
 			triedAPI := false
 			if m, st, ok := a.daemonService(ctx, c); ok && st.Installed && st.Running {
 				// For the Windows start-up entry, Stop is the shutdown
@@ -293,19 +350,20 @@ in the PID file of the runtime folder.`,
 				err := m.Stop(ctx)
 				switch {
 				case err == nil:
-					if waitStopped(ctx, c, 15*time.Second) {
+					if waitStopped(ctx, c, 15*time.Second) && waitExited(ctx, apiPID, 15*time.Second) {
 						a.infof("The daemon is stopped.")
 						return nil
 					}
-					// Another daemon answers at the socket. Stop it below.
+					// Another daemon answers at the socket, or the process
+					// of the daemon does not end. Stop it below.
 				case !errors.Is(err, errors.ErrUnsupported):
 					return &sandpitError{msg: err.Error()}
 				}
 			}
 			if !triedAPI && healthy(ctx, c) {
-				// A daemon that does not have the shutdown call gets the
-				// signal below.
-				if err := shutdownDaemon(ctx, c); err == nil && waitStopped(ctx, c, 15*time.Second) {
+				// A daemon that does not have the shutdown call, or that
+				// does not end, gets the signal below.
+				if err := shutdownDaemon(ctx, c); err == nil && waitStopped(ctx, c, 15*time.Second) && waitExited(ctx, apiPID, 15*time.Second) {
 					a.infof("The daemon is stopped.")
 					return nil
 				}
@@ -332,12 +390,17 @@ in the PID file of the runtime folder.`,
 			}
 			// A PID file can be old, and the PID can now be another
 			// process. Send the signal only to a process that is sandpitd.
-			comm, ok := a.processName(pid)
-			if !ok {
-				return &sandpitError{msg: fmt.Sprintf("cannot see if process %d of the PID file is sandpitd", pid), hint: fmt.Sprintf("Stop the daemon by hand: kill %d", pid)}
-			}
-			if !strings.HasPrefix(comm, "sandpitd") {
-				return &sandpitError{msg: fmt.Sprintf("process %d of the PID file is not sandpitd", pid), hint: "Remove the old PID file " + p.PIDFile()}
+			// On Windows, terminate checks the program itself, with the
+			// handle that ends the process, because Windows soon gives the
+			// ID of an ended process to a new process.
+			if runtime.GOOS != "windows" {
+				comm, ok := a.processName(pid)
+				if !ok {
+					return &sandpitError{msg: fmt.Sprintf("cannot see if process %d of the PID file is sandpitd", pid), hint: fmt.Sprintf("Stop the daemon by hand: kill %d", pid)}
+				}
+				if !strings.HasPrefix(comm, "sandpitd") {
+					return &sandpitError{msg: fmt.Sprintf("process %d of the PID file is not sandpitd", pid), hint: "Remove the old PID file " + p.PIDFile()}
+				}
 			}
 			if err := terminate(pid); err != nil {
 				return &sandpitError{msg: fmt.Sprintf("stop process %d: %v", pid, err)}
@@ -676,6 +739,12 @@ func (a *app) printInfo(info *api.SystemInfo) {
 	}
 	if info.Uid != nil {
 		t.row("UID:", strconv.Itoa(*info.Uid))
+	}
+	if sid := str(info.UserSid); sid != "" {
+		t.row("User SID:", sid)
+	}
+	if addr := str(info.ApiAddress); addr != "" {
+		t.row("API address:", addr)
 	}
 	t.row("Default backend:", info.DefaultBackend)
 	for _, b := range info.Backends {

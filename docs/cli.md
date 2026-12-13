@@ -38,7 +38,7 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 | Option | Description |
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
-| `--host STRING` | Daemon to connect to: unix:///path (the default is the local daemon; also SANDPIT_HOST). |
+| `--host STRING` | Daemon to connect to: unix:///path, or npipe:////./pipe/NAME on Windows (the default is the local daemon; also SANDPIT_HOST). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
 
@@ -1254,9 +1254,12 @@ Stop stops sandpitd. The sandboxes keep running, and the next daemon
 finds them again.
 
 When systemd or launchd runs the daemon as a per-user service, stop uses
-the service manager. Else stop asks the daemon to stop over the API. A
-daemon that does not have this call gets a signal: stop finds its process
-in the PID file of the runtime folder.
+the service manager. Else stop asks the daemon to stop over the API (POST
+/v1/system/shutdown), and waits until the daemon process ends. A daemon
+that does not answer, that does not have this call, or that does not end
+in 15 seconds, gets a signal: stop finds its process in the PID file of
+the runtime folder. Windows has no signal for this, so there stop ends the
+process (TerminateProcess), but only when its program is sandpitd.exe.
 
 ### sandpit df
 

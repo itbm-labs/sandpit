@@ -70,6 +70,9 @@ var (
 	newManager  = sandbox.NewManager
 	openSecrets = secrets.Open
 	newFSEvents = fsevents.New
+	// systemProxy returns the proxy function of the system settings, or
+	// nil when the system has none (see upstreamProxyOS).
+	systemProxy = upstreamProxyOS
 )
 
 func run(ctx context.Context, opts Options) (err error) {
@@ -185,11 +188,22 @@ type daemon struct {
 	started config.Settings
 	// notifySocket is NOTIFY_SOCKET of systemd, or "".
 	notifySocket string
+	// apiStop closes when a client asks the daemon to stop over the API
+	// (POST /v1/system/shutdown). requestStop closes it.
+	apiStop  chan struct{}
+	stopOnce sync.Once
+}
+
+// requestStop asks the daemon to stop, as SIGTERM does. The shutdown
+// endpoint of the API calls it. It does not block, and a second call does
+// nothing.
+func (d *daemon) requestStop() {
+	d.stopOnce.Do(func() { close(d.apiStop) })
 }
 
 // assemble opens and connects all parts of the daemon.
 func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, err error) {
-	d := &daemon{paths: p, log: log}
+	d := &daemon{paths: p, log: log, apiStop: make(chan struct{})}
 	defer func() {
 		if err != nil {
 			d.close()
@@ -329,6 +343,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,
+		// POST /v1/system/shutdown stops the daemon as SIGTERM does.
+		// Windows has no SIGTERM.
+		Shutdown: d.requestStop,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -464,12 +481,22 @@ func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
 
 // upstreamProxy returns the proxy function of the gateway: the proxy of the
 // settings when it is set, else the proxy of the daemon environment
-// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY). It reads the settings at each
+// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY), else the proxy of the system
+// settings (upstreamProxyOS, only on Windows). It reads the settings at each
 // call, so a reload changes the proxy. The gateway connects through HTTP
 // and HTTPS proxies only: upstreamProxy refuses another proxy of the
 // settings, and of the environment when the settings have no proxy.
 func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, error), error) {
-	env := httpproxy.FromEnvironment().ProxyFunc()
+	envCfg := httpproxy.FromEnvironment()
+	env := envCfg.ProxyFunc()
+	// With no proxy variables, the gateway uses the proxy of the system
+	// settings of the user, when the system has one (Windows). A daemon
+	// that the start-up entry starts at login has no proxy variables.
+	if envCfg.HTTPProxy == "" && envCfg.HTTPSProxy == "" {
+		if sys := systemProxy(); sys != nil {
+			env = sys
+		}
+	}
 	if s := settings().Network.UpstreamProxy; s != "" {
 		if _, err := parseProxyURL(s); err != nil {
 			return nil, err
@@ -575,8 +602,12 @@ func (d *daemon) serve(ctx context.Context, inst *instance, logHandler slog.Hand
 		return err
 	}
 	inst.socketMade = true
+	// The peer check refuses another user. On Windows, it also refuses a
+	// process of this user with a restricted token, an AppContainer token
+	// or an integrity level below Medium, for example the jailed helper
+	// of a sandbox.
 	pl := &peercred.Listener{Listener: ln, OnReject: func(err error) {
-		d.log.Warn("refused an API connection from another user", "error", err)
+		d.log.Warn("refused an API connection: the peer is not this user with full access", "error", err)
 	}}
 
 	baseCtx, cancelBase := context.WithCancel(context.WithoutCancel(ctx))
@@ -606,6 +637,9 @@ loop:
 		select {
 		case <-ctx.Done():
 			d.log.Info("stop requested")
+			break loop
+		case <-d.apiStop:
+			d.log.Info("stop requested over the API (POST /v1/system/shutdown)", "cause", "api")
 			break loop
 		case err := <-serveErr:
 			if !errors.Is(err, http.ErrServerClosed) {
@@ -685,20 +719,4 @@ func (d *daemon) reload() {
 	} else {
 		d.log.Info("policy reloaded", "preset", string(d.policy.Preset()))
 	}
-}
-
-// listen makes the API socket with mode 0600.
-func listen(sock string) (net.Listener, error) {
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		return nil, fmt.Errorf("listen on %s: %w", sock, err)
-	}
-	// The runtime folder has mode 0700 and the listener checks the peer, so
-	// the short time before the chmod is not a risk. No connection is
-	// accepted before the chmod.
-	if err := os.Chmod(sock, 0o600); err != nil {
-		ln.Close()
-		return nil, fmt.Errorf("set the mode of %s: %w", sock, err)
-	}
-	return ln, nil
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/sshagent"
@@ -72,6 +73,17 @@ func apiSSHAgent(c *sandbox.SSHAgentConfig) *api.SSHAgentConfig {
 	}
 	keys := append([]string{}, c.Keys...)
 	return &api.SSHAgentConfig{Enabled: ptr(true), Keys: &keys, Confirm: ptr(c.Confirms())}
+}
+
+// apiAddress converts the API socket of the daemon (paths.Paths.Socket) to
+// the form of SystemInfo.api_address, which a client can give as its host:
+// npipe:////./pipe/NAME for a named pipe on Windows, else unix:// and the
+// path of the Unix socket.
+func apiAddress(socket string) string {
+	if len(socket) > len(paths.PipePrefix) && strings.EqualFold(socket[:len(paths.PipePrefix)], paths.PipePrefix) {
+		return "npipe:////./pipe/" + socket[len(paths.PipePrefix):]
+	}
+	return "unix://" + socket
 }
 
 // apiSSHAgentInfo converts the state of the SSH agent of the host to the
