@@ -1,0 +1,137 @@
+# nfpm configuration of the Linux packages of the desktop app: the
+# sandpit-desktop .deb and .rpm packages. See https://nfpm.goreleaser.com.
+#
+# Do not run nfpm with this file directly. "make desktop-deb" and
+# "make desktop-rpm" build the app, check it, and run nfpm from the top
+# folder of the repository with these environment variables:
+#
+#   DESKTOP_PKG_ARCH     the Go architecture of the app: amd64 or arm64
+#   DESKTOP_PKG_VERSION  the version of the release, for example 1.4.0
+#   DESKTOP_PKG_BIN      the app program that make desktop built
+#   SANDPIT_DEB_VERSION  the version of the sandpit .deb package
+#   SANDPIT_RPM_VERSION  the version of the sandpit .rpm package
+#   DESKTOP_PKG_GLIBC    the oldest glibc that the app works with
+#
+# The app is only a client of the daemon, so the package needs the
+# sandpit package (the CLI and the daemon) of the same version. GoReleaser
+# makes that package (.goreleaser.yaml) with the same version rules as
+# nfpm, so the two versions agree.
+#
+# The app needs GTK 4 and WebKitGTK 6.0, for example on Ubuntu 24.04 or
+# Fedora 40 and later. make checks that the app needs no glibc newer than
+# DESKTOP_PKG_GLIBC. The .rpm package names the libraries, not the
+# packages, because Fedora and openSUSE give the libraries different
+# package names.
+#
+# The desktop entry, the AppStream metadata and the icons use the
+# application ID of the app (io.github.itbm.sandpit.desktop). dpkg and rpm
+# run the triggers of the icon cache and of the desktop database, so the
+# packages have no scripts.
+
+name: sandpit-desktop
+arch: ${DESKTOP_PKG_ARCH}
+platform: linux
+version: ${DESKTOP_PKG_VERSION}
+version_schema: semver
+section: devel
+priority: optional
+maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
+vendor: The Sandpit Authors
+homepage: https://github.com/itbm/sandpit
+license: Apache-2.0
+description: |-
+  Desktop app of Sandpit.
+  Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
+  isolated sandboxes with a deny-by-default network policy. The desktop
+  app shows the sandboxes, the network policy, the secrets and the
+  templates of the Sandpit daemon of the user. It asks the user to approve
+  network connections and SSH signatures.
+
+overrides:
+  deb:
+    depends:
+      - sandpit (= ${SANDPIT_DEB_VERSION})
+      - libc6 (>= ${DESKTOP_PKG_GLIBC})
+      - libgtk-4-1
+      - libwebkitgtk-6.0-4
+  rpm:
+    depends:
+      - sandpit = ${SANDPIT_RPM_VERSION}
+      - libc.so.6(GLIBC_${DESKTOP_PKG_GLIBC})(64bit)
+      - libgtk-4.so.1()(64bit)
+      - libwebkitgtk-6.0.so.4()(64bit)
+
+contents:
+  - src: ${DESKTOP_PKG_BIN}
+    dst: /usr/bin/sandpit-desktop
+    expand: true
+    file_info:
+      mode: 0755
+
+  # The menu entry and the metadata for software centres.
+  - src: packaging/desktop/io.github.itbm.sandpit.desktop.desktop
+    dst: /usr/share/applications/io.github.itbm.sandpit.desktop.desktop
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/io.github.itbm.sandpit.desktop.metainfo.xml
+    dst: /usr/share/metainfo/io.github.itbm.sandpit.desktop.metainfo.xml
+    file_info:
+      mode: 0644
+
+  # The icons of the app in the hicolor icon theme.
+  - src: packaging/desktop/icons/sandpit.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.itbm.sandpit.desktop.svg
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/icons/sandpit-16.png
+    dst: /usr/share/icons/hicolor/16x16/apps/io.github.itbm.sandpit.desktop.png
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/icons/sandpit-24.png
+    dst: /usr/share/icons/hicolor/24x24/apps/io.github.itbm.sandpit.desktop.png
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/icons/sandpit-32.png
+    dst: /usr/share/icons/hicolor/32x32/apps/io.github.itbm.sandpit.desktop.png
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/icons/sandpit-48.png
+    dst: /usr/share/icons/hicolor/48x48/apps/io.github.itbm.sandpit.desktop.png
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/icons/sandpit-64.png
+    dst: /usr/share/icons/hicolor/64x64/apps/io.github.itbm.sandpit.desktop.png
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/icons/sandpit-128.png
+    dst: /usr/share/icons/hicolor/128x128/apps/io.github.itbm.sandpit.desktop.png
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/icons/sandpit-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/io.github.itbm.sandpit.desktop.png
+    file_info:
+      mode: 0644
+  - src: packaging/desktop/icons/sandpit-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/io.github.itbm.sandpit.desktop.png
+    file_info:
+      mode: 0644
+
+  # Licence and notices.
+  - src: LICENSE
+    dst: /usr/share/doc/sandpit-desktop/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/sandpit-desktop/LICENSE
+    packager: rpm
+    file_info:
+      mode: 0644
+  - src: NOTICE
+    dst: /usr/share/doc/sandpit-desktop/NOTICE
+    file_info:
+      mode: 0644
+
+rpm:
+  summary: Desktop app of Sandpit
+  group: Development/Tools

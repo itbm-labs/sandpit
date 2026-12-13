@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The entitlements of the desktop app (Contents/MacOS/sandpit-desktop in
+     Sandpit.app). The app runs with the hardened runtime and with no
+     exceptions to it. The app has no App Sandbox, because it starts the
+     daemon, runs the CLI and opens the folders of the sandboxes. The web
+     view runs the scripts of the page in the processes of WebKit, so the
+     app needs no JIT entitlement. sandpit-vmm has its own entitlements
+     (vz.entitlements). -->
+<plist version="1.0">
+<dict>
+</dict>
+</plist>

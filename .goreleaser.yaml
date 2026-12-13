@@ -34,7 +34,9 @@
 #   sandpit-guest-src.tar: from packaging/guest/build-source.sh,
 #   darwin/*.tar.gz: optional, the macOS tarball of release.yml,
 #   windows/*.msi and windows/*_winget.zip: optional, the Windows
-#     installers and the winget manifests of release.yml.
+#     installers and the winget manifests of release.yml,
+#   desktop/sandpit-desktop* and desktop/Sandpit_*: optional, the desktop
+#     app packages, tarballs, update archives and disk image of release.yml.
 #
 # Local test (no publish, no signature). Put the guest artefacts in a
 # folder, or files with any content in their place, and run:
@@ -46,6 +48,13 @@
 version: 2
 
 project_name: sandpit
+
+git:
+  # The release desktop-updates of release.yml holds the update manifests
+  # of the desktop app. Its tag is never the current or the previous tag
+  # of a release.
+  ignore_tags:
+    - desktop-updates
 
 before:
   hooks:
@@ -370,6 +379,10 @@ checksum:
     # when the Windows jobs of release.yml ran.
     - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/windows/sandpit_*_windows_*.msi"
     - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/windows/sandpit_*_windows_winget.zip"
+    # The desktop app files. They exist only when the desktop jobs of
+    # release.yml ran.
+    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/sandpit-desktop*"
+    - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/desktop/Sandpit_*"
 
 sboms:
   - id: archives

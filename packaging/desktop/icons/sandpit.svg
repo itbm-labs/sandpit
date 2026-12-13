@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The icon of the Sandpit desktop app: a box of sand, as the tray icon.
+     render-icons.sh makes the PNG files from this file. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Sandpit</title>
+  <rect x="10" y="22" width="108" height="92" rx="16" ry="16" fill="#e3b55b" stroke="#333333" stroke-width="8"/>
+  <path d="M28 58 q 9 -9 18 0 t 18 0 t 18 0 t 18 0" fill="none" stroke="#a77a2c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M28 84 q 9 -9 18 0 t 18 0 t 18 0 t 18 0" fill="none" stroke="#a77a2c" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
