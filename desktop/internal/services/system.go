@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -72,9 +73,49 @@ func (s *SystemService) DaemonSettings(ctx context.Context) (*api.DaemonSettings
 
 // UpdateDaemonSettings changes the default backend and resources. Send
 // only the fields that change, so that the daemon does not write its
-// current defaults into settings.yaml.
+// current defaults into settings.yaml. A resources value of 0 selects the
+// default of the host.
 func (s *SystemService) UpdateDaemonSettings(ctx context.Context, u api.DaemonSettingsUpdate) (*api.DaemonSettings, error) {
+	if err := checkSettingsUpdate(u); err != nil {
+		return nil, err
+	}
 	return s.d.Client.UpdateDaemonSettings(ctx, u)
+}
+
+// Limits of the daemon settings, as in the daemon. The value 0 selects
+// the default of the host.
+const (
+	maxSettingsCPUs   = 256
+	minSettingsMemory = 256 << 20
+	minSettingsDisk   = 1 << 30
+	maxSettingsSize   = 1 << 50
+)
+
+// settingsBackends are the backend names that the daemon settings take.
+var settingsBackends = []string{"auto", "gvisor", "libkrun", "vz", "microvm", "openvmm"}
+
+// checkSettingsUpdate checks a change of the daemon settings before the app
+// sends it, with the rules of the daemon.
+func checkSettingsUpdate(u api.DaemonSettingsUpdate) error {
+	if u.Backend != nil && !slices.Contains(settingsBackends, *u.Backend) {
+		return invalidf("the backend must be auto, gvisor, libkrun, vz, microvm or openvmm")
+	}
+	r := u.Resources
+	if r == nil {
+		return nil
+	}
+	if r.Cpus != nil && (*r.Cpus < 0 || *r.Cpus > maxSettingsCPUs) {
+		return invalidf("the number of CPUs must be from 0 to %d", maxSettingsCPUs)
+	}
+	if r.MemoryBytes != nil && (*r.MemoryBytes < 0 || *r.MemoryBytes > maxSettingsSize ||
+		*r.MemoryBytes > 0 && *r.MemoryBytes < minSettingsMemory) {
+		return invalidf("the memory must be 0 or from 256 MiB to 1 PiB")
+	}
+	if r.DiskBytes != nil && (*r.DiskBytes < 0 || *r.DiskBytes > maxSettingsSize ||
+		*r.DiskBytes > 0 && *r.DiskBytes < minSettingsDisk) {
+		return invalidf("the disk size must be 0 or from 1 GiB to 1 PiB")
+	}
+	return nil
 }
 
 // State tells if the daemon answers.

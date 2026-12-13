@@ -128,7 +128,8 @@ export function UninstallService(): $CancellablePromise<$models.ServiceStatus | 
 /**
  * UpdateDaemonSettings changes the default backend and resources. Send
  * only the fields that change, so that the daemon does not write its
- * current defaults into settings.yaml.
+ * current defaults into settings.yaml. A resources value of 0 selects the
+ * default of the host.
  */
 export function UpdateDaemonSettings(u: api$0.DaemonSettingsUpdate): $CancellablePromise<api$0.DaemonSettings | null> {
     return $Call.ByID(919509148, u);

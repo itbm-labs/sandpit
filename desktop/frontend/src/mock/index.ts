@@ -116,6 +116,10 @@ function runOp(kind: string, target: string, steps: () => void, result: Partial<
   };
   state.operations.push(op);
   later(state.opDelay, () => {
+    if (op.finished_at) {
+      // The operation was cancelled.
+      return;
+    }
     try {
       steps();
       op.state = "succeeded" as api.OperationState;
@@ -605,6 +609,13 @@ service("SecretService", {
       throw new MockError("invalid_argument", "the value is empty");
     }
     const svc = state.services.find((s) => s.name === name);
+    const custom = state.secrets.find((s) => s.kind === "custom" && secretKey(scope, name)(s));
+    if (!svc && custom) {
+      // As in the daemon: a custom secret keeps its definition, and only
+      // the value changes.
+      custom.updated_at = now();
+      return custom;
+    }
     if (!svc) {
       throw new MockError("not_found", `service "${name}" not found`);
     }
@@ -702,9 +713,17 @@ service("TemplateService", {
     if (!ref) {
       throw new MockError("invalid_argument", "the reference is empty");
     }
-    return runOp("template.pull", ref, () => {
+    const op = runOp("template.pull", ref, () => {
       state.templates.push({ id: nextID("tpl"), ref, digest: "sha256:" + "0".repeat(12), in_use: false, pulled_at: now(), size_bytes: 512 << 20 });
     });
+    // A pull sends its progress in operation events, as the daemon does.
+    later(Math.floor(state.opDelay / 2), () => {
+      if (!op.finished_at) {
+        op.progress = "downloading layer 2 of 3";
+        sendEvents([{ type: "operation", data: { id: op.id, kind: op.kind, state: op.state, target: ref, progress: op.progress } }]);
+      }
+    });
+    return op;
   },
   Remove: (id: string) => {
     needDaemon();
@@ -720,9 +739,40 @@ service("TemplateService", {
   Save: (req: api.TemplateSave) => {
     needDaemon();
     const sb = findSandbox(req.sandbox);
-    return runOp("template.save", req.ref, () => {
-      state.templates.push({ id: nextID("tpl"), ref: req.ref, digest: "sha256:" + "1".repeat(12), agent: sb.agent, in_use: false, pulled_at: now(), size_bytes: 900 << 20 });
+    const op = runOp("template.save", req.ref, () => {
+      // As in the daemon: the operation has the sandbox, whose warnings
+      // tell what the template does not have.
+      op.sandbox = { ...sb, warnings: [...(sb.warnings ?? [])] };
+      state.templates.push({
+        id: nextID("tpl"),
+        ref: req.ref,
+        digest: "sha256:" + "1".repeat(12),
+        agent: sb.agent,
+        in_use: false,
+        pulled_at: now(),
+        size_bytes: 900 << 20,
+        labels: { "org.opencontainers.image.base.name": sb.template.ref },
+      });
     });
+    return op;
+  },
+  CancelSave: (opID: string) => {
+    needDaemon();
+    const op = state.operations.find((o) => o.id === opID);
+    if (!op) {
+      throw new MockError("not_found", `operation "${opID}" not found`);
+    }
+    if (op.kind !== "template.save") {
+      throw new MockError("conflict", `the operation "${opID}" is not a template save`);
+    }
+    if (op.finished_at) {
+      throw new MockError("conflict", "the operation has ended");
+    }
+    op.state = "failed" as api.OperationState;
+    op.error = { code: "conflict", message: "the operation was cancelled" };
+    op.finished_at = now();
+    sendEvents([{ type: "operation", data: { id: op.id, kind: op.kind, state: op.state } }]);
+    return op;
   },
   Build: (req: { context: string; dockerfile: string; tag: string; build_args: string[] | null; official: string }) => {
     if (!req.tag && !req.official) {
@@ -742,7 +792,7 @@ service("TemplateService", {
         if (last) {
           b.info.done = true;
         }
-        emit("sandpit:build", { id, lines: [line], done: last, exit_code: 0 });
+        emit("sandpit:build", { id, lines: [line], first: b.lines.length - 1, done: last, exit_code: 0 });
       });
     });
     return id;
@@ -757,7 +807,7 @@ service("TemplateService", {
       b.info.cancelled = true;
       b.info.exit_code = 130;
       b.info.error = "the build was cancelled";
-      emit("sandpit:build", { id, done: true, exit_code: 130, error: b.info.error });
+      emit("sandpit:build", { id, first: b.lines.length, done: true, exit_code: 130, error: b.info.error });
     }
   },
   Builds: () => state.builds.map((b) => b.info),

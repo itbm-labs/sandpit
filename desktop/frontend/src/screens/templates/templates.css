@@ -1,0 +1,139 @@
+/* Styles of the Templates screen and its dialogs. */
+
+.tpl-section {
+  margin-top: 20px;
+}
+
+.tpl-section h2 {
+  font-size: 16px;
+  margin: 0 0 6px;
+}
+
+.tpl-section > p {
+  margin: 0 0 10px;
+  max-width: 820px;
+}
+
+.tpl-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.tpl-form p {
+  margin: 0;
+}
+
+.tpl-problem {
+  color: var(--danger);
+}
+
+.tpl-choice {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tpl-choice legend {
+  font-weight: 600;
+  margin-bottom: 4px;
+  padding: 0;
+}
+
+.tpl-label {
+  font-weight: 600;
+}
+
+.tpl-path {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.tpl-check {
+  display: block;
+}
+
+.tpl-ops {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tpl-op {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+}
+
+.tpl-op-text {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.tpl-op-progress {
+  flex: 1;
+  min-width: 120px;
+}
+
+.tpl-selected td {
+  background: var(--hover);
+}
+
+.tpl-output {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel);
+  padding: 10px 12px;
+}
+
+.tpl-output-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.tpl-output-head h3 {
+  font-size: 14px;
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.tpl-output p {
+  margin: 0 0 6px;
+}
+
+.tpl-log {
+  margin: 0;
+  max-height: 420px;
+  min-height: 120px;
+  overflow: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tpl-warnings ul {
+  margin: 0;
+  padding-left: 18px;
+}

@@ -1,0 +1,51 @@
+// The Settings screen. Each part is a tab with the route
+// #/settings/<part>, and #/settings shows the first part. Each part module
+// registers itself (see sections.ts): this file only imports it. To add a
+// part, add one import line below, for example: import "./Updates.tsx";
+
+import "./DaemonSection.tsx";
+import "./DefaultsSection.tsx";
+import "./ApprovalsSection.tsx";
+import "./AppSection.tsx";
+import "./LogSection.tsx";
+import "./DoctorSection.tsx";
+
+import { Page } from "../../components/Page.tsx";
+import { Untrusted } from "../../components/Untrusted.tsx";
+import { href } from "../../lib/router.ts";
+import type { ScreenProps } from "../../routes.tsx";
+import { allSections, findSection } from "./sections.ts";
+import "./settings.css";
+
+export default function SettingsScreen({ params }: ScreenProps) {
+  const sections = allSections();
+  const id = params.section ?? sections[0]?.id ?? "";
+  const current = findSection(id);
+  const Part = current?.component;
+  return (
+    <Page title="Settings" testId="screen-settings">
+      <nav className="settings-tabs" aria-label="Parts of the settings">
+        {sections.map((s) => (
+          <a
+            key={s.id}
+            href={href(`/settings/${s.id}`)}
+            className={s.id === id ? "settings-tab active" : "settings-tab"}
+            aria-current={s.id === id ? "page" : undefined}
+            data-testid={`settings-tab-${s.id}`}
+          >
+            {s.title}
+          </a>
+        ))}
+      </nav>
+      {Part ? (
+        <Part key={id} />
+      ) : (
+        <div className="note warn" data-testid="settings-unknown">
+          <p>
+            The settings have no part “<Untrusted value={id} max={32} />”. Select a part above.
+          </p>
+        </div>
+      )}
+    </Page>
+  );
+}

@@ -126,6 +126,14 @@ export interface BuildEvent {
     "lines"?: string[] | null;
 
     /**
+     * First is the number of output lines of the build before Lines, so
+     * the index of the first line of Lines. The first line of a BuildLog
+     * has the index Dropped. With these indexes, a front end can join a
+     * BuildLog and the events with no line twice and no line lost.
+     */
+    "first": number;
+
+    /**
      * Done tells that the build ended.
      */
     "done": boolean;

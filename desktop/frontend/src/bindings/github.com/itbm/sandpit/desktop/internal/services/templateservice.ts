@@ -50,6 +50,15 @@ export function CancelBuild(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * CancelSave cancels a template save that did not end. It refuses an
+ * operation of another kind. The operation then fails with the code
+ * conflict.
+ */
+export function CancelSave(opID: string): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(4066085304, opID);
+}
+
+/**
  * List returns the templates.
  */
 export function List(): $CancellablePromise<api$0.Template[] | null> {
@@ -72,7 +81,8 @@ export function Remove(id: string): $CancellablePromise<void> {
 }
 
 /**
- * Save saves a sandbox as a new template. It returns the operation.
+ * Save saves a sandbox as a new template. It returns the operation; give
+ * its ID to SandboxService.Wait, or to CancelSave to stop the save.
  */
 export function Save(req: api$0.TemplateSave): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(627764846, req);

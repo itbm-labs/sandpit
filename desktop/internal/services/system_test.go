@@ -278,3 +278,38 @@ func TestLastErrorLine(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateDaemonSettingsChecks(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	res := func(r api.Resources) api.DaemonSettingsUpdate { return api.DaemonSettingsUpdate{Resources: &r} }
+	bad := []api.DaemonSettingsUpdate{
+		{Backend: ptr("docker")},
+		{Backend: ptr("")},
+		res(api.Resources{Cpus: ptr(-1)}),
+		res(api.Resources{Cpus: ptr(257)}),
+		res(api.Resources{MemoryBytes: ptr(int64(-1))}),
+		res(api.Resources{MemoryBytes: ptr(int64(255 << 20))}),
+		res(api.Resources{MemoryBytes: ptr(int64(1<<50 + 1))}),
+		res(api.Resources{DiskBytes: ptr(int64(1<<30 - 1))}),
+		res(api.Resources{DiskBytes: ptr(int64(1<<50 + 1))}),
+	}
+	for _, u := range bad {
+		if _, err := e.set.System.UpdateDaemonSettings(ctx, u); errCode(err) != CodeInvalid {
+			t.Errorf("UpdateDaemonSettings(%+v) = %v, want invalid", u, err)
+		}
+	}
+	if n := len(e.srv.RequestsTo("PUT", "/v1/system/settings")); n != 0 {
+		t.Fatalf("the daemon got %d bad changes", n)
+	}
+	// 0 selects the default of the host, and the smallest sizes pass.
+	for _, u := range []api.DaemonSettingsUpdate{
+		res(api.Resources{Cpus: ptr(0), MemoryBytes: ptr(int64(0)), DiskBytes: ptr(int64(0))}),
+		res(api.Resources{Cpus: ptr(256), MemoryBytes: ptr(int64(256 << 20)), DiskBytes: ptr(int64(1 << 30))}),
+		{Backend: ptr("auto")},
+	} {
+		if _, err := e.set.System.UpdateDaemonSettings(ctx, u); err != nil {
+			t.Errorf("UpdateDaemonSettings(%+v) = %v", u, err)
+		}
+	}
+}

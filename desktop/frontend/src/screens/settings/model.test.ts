@@ -1,0 +1,167 @@
+import { describe, expect, it } from "vitest";
+import type { api, logs } from "../../lib/services.ts";
+import {
+  appendLines,
+  backendOptions,
+  cpuText,
+  defaultsForm,
+  defaultsUpdate,
+  doctorBadge,
+  doctorSummary,
+  editorBase,
+  editorProblem,
+  GiB,
+  gibText,
+  MaxLogLines,
+  MiB,
+  parseCPUs,
+  parseSize,
+  parseTimeout,
+  passes,
+} from "./model.ts";
+import { allSections, findSection, registerSection } from "./sections.ts";
+
+const settings: api.DaemonSettings = {
+  backend: "auto",
+  file: "/home/dev/.config/sandpit/settings.yaml",
+  resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB },
+};
+
+describe("sizes", () => {
+  it("shows sizes in GiB", () => {
+    expect(gibText(8 * GiB)).toBe("8");
+    expect(gibText(1.5 * GiB)).toBe("1.5");
+    expect(gibText(GiB / 3)).toBe("0.33");
+    expect(gibText(0)).toBe("");
+    expect(gibText(null)).toBe("");
+    expect(cpuText(0)).toBe("");
+    expect(cpuText(2)).toBe("2");
+  });
+  it("reads sizes and checks the limits", () => {
+    expect(parseSize("", 256 * MiB, "memory")).toEqual({ bytes: 0, problem: "" });
+    expect(parseSize("0", 256 * MiB, "memory")).toEqual({ bytes: 0, problem: "" });
+    expect(parseSize("0.25", 256 * MiB, "memory")).toEqual({ bytes: 256 * MiB, problem: "" });
+    expect(parseSize("0.1", 256 * MiB, "memory").problem).toContain("256 MiB");
+    expect(parseSize("0.5", GiB, "disk size").problem).toContain("1 GiB");
+    expect(parseSize("2000000", GiB, "disk size").problem).toContain("1 PiB");
+    expect(parseSize("-1", GiB, "disk size").problem).not.toBe("");
+    expect(parseSize("1e3", GiB, "disk size").problem).not.toBe("");
+  });
+  it("reads CPUs", () => {
+    expect(parseCPUs("")).toEqual({ cpus: 0, problem: "" });
+    expect(parseCPUs("8")).toEqual({ cpus: 8, problem: "" });
+    expect(parseCPUs("257").problem).not.toBe("");
+    expect(parseCPUs("1.5").problem).not.toBe("");
+  });
+});
+
+describe("defaultsUpdate", () => {
+  it("sends only the changed fields", () => {
+    const f = defaultsForm(settings);
+    expect(f).toEqual({ backend: "auto", cpus: "4", memory: "8", disk: "64" });
+    expect(defaultsUpdate(settings, f)).toEqual({ update: null, problem: "" });
+    expect(defaultsUpdate(settings, { ...f, backend: "libkrun" }).update).toEqual({ backend: "libkrun" });
+    expect(defaultsUpdate(settings, { ...f, memory: "16" }).update).toEqual({ resources: { memory_bytes: 16 * GiB } });
+    expect(defaultsUpdate(settings, { ...f, cpus: "", disk: "" }).update).toEqual({ resources: { cpus: 0, disk_bytes: 0 } });
+  });
+  it("keeps a rounded size that did not change", () => {
+    const s = { ...settings, resources: { memory_bytes: GiB / 3 } };
+    expect(defaultsUpdate(s, defaultsForm(s)).update).toBeNull();
+  });
+  it("tells a problem", () => {
+    const f = defaultsForm(settings);
+    expect(defaultsUpdate(settings, { ...f, backend: "qemu" }).problem).not.toBe("");
+    expect(defaultsUpdate(settings, { ...f, cpus: "x" }).problem).not.toBe("");
+    expect(defaultsUpdate(settings, { ...f, memory: "0.1" })).toMatchObject({ update: null });
+  });
+});
+
+describe("backendOptions", () => {
+  const info = {
+    backends: [
+      { name: "gvisor", available: true },
+      { name: "vz", available: false, reason: "vz runs only on macOS" },
+    ],
+  } as api.SystemInfo;
+  it("lists the backends of the daemon with their reasons", () => {
+    const opts = backendOptions(info, "auto");
+    expect(opts.map((o) => o.value)).toEqual(["auto", "gvisor", "vz"]);
+    expect(opts[2]).toMatchObject({ available: false, reason: "vz runs only on macOS" });
+  });
+  it("keeps the current backend", () => {
+    expect(backendOptions(info, "openvmm").map((o) => o.value)).toEqual(["auto", "gvisor", "vz", "openvmm"]);
+    expect(backendOptions(null, "auto").map((o) => o.value)).toEqual(["auto"]);
+  });
+});
+
+describe("parseTimeout", () => {
+  it("takes 1 to 86400 seconds", () => {
+    expect(parseTimeout("60")).toEqual({ seconds: 60, problem: "" });
+    expect(parseTimeout("1").problem).toBe("");
+    expect(parseTimeout("86400").problem).toBe("");
+    for (const t of ["0", "86401", "", "1.5", "-3", "abc"]) {
+      expect(parseTimeout(t).problem, t).not.toBe("");
+    }
+  });
+});
+
+describe("editor", () => {
+  const names = ["code", "cursor", "zed"];
+  it("finds the command name of a path", () => {
+    expect(editorBase("/usr/local/bin/code")).toBe("code");
+    expect(editorBase("C:\\Tools\\Cursor.EXE")).toBe("cursor");
+  });
+  it("checks a program file", () => {
+    expect(editorProblem("/usr/local/bin/zed", names)).toBe("");
+    expect(editorProblem("C:\\Program Files\\Code.exe", names)).toBe("");
+    expect(editorProblem("/home/dev/src/Dockerfile", names)).toContain("code, cursor, zed");
+    expect(editorProblem("code", names)).not.toBe("");
+  });
+});
+
+describe("log", () => {
+  const line = (level: string): logs.Line => ({ level, message: level });
+  it("filters by level and keeps lines with no level", () => {
+    expect(passes(line("DEBUG"), "info")).toBe(false);
+    expect(passes(line("INFO"), "info")).toBe(true);
+    expect(passes(line("INFO"), "warn")).toBe(false);
+    expect(passes(line("WARN"), "warn")).toBe(true);
+    expect(passes(line("ERROR"), "error")).toBe(true);
+    expect(passes(line(""), "error")).toBe(true);
+    expect(passes(line("DEBUG"), "all")).toBe(true);
+  });
+  it("keeps the last lines", () => {
+    const many = Array.from({ length: MaxLogLines }, (_, i) => line(String(i)));
+    const out = appendLines(many, [line("new")]);
+    expect(out.length).toBe(MaxLogLines);
+    expect(out[out.length - 1].message).toBe("new");
+    expect(appendLines([], null)).toEqual([]);
+  });
+});
+
+describe("doctor", () => {
+  it("counts the checks", () => {
+    const checks = [
+      { name: "a", status: "ok", message: "" },
+      { name: "b", status: "warn", message: "" },
+      { name: "c", status: "fail", message: "" },
+      { name: "d", status: "info", message: "" },
+    ];
+    expect(doctorSummary(checks)).toBe("1 OK, 1 warning, 1 failed");
+    expect(doctorBadge("fail")).toBe("bad");
+    expect(doctorBadge("strange")).toBe("warn");
+  });
+});
+
+describe("sections", () => {
+  it("sorts the parts and refuses a bad id", () => {
+    const C = () => null;
+    registerSection({ id: "zz-test", title: "Last", order: 1000, component: C });
+    registerSection({ id: "aa-test", title: "First", order: -1, component: C });
+    const ids = allSections().map((s) => s.id);
+    expect(ids[0]).toBe("aa-test");
+    expect(ids[ids.length - 1]).toBe("zz-test");
+    expect(findSection("aa-test")?.title).toBe("First");
+    expect(() => registerSection({ id: "Bad/id", title: "x", order: 1, component: C })).toThrow();
+  });
+});

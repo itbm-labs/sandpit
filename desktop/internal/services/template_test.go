@@ -347,3 +347,168 @@ func TestBuildDoneEventIsLast(t *testing.T) {
 		t.Errorf("lines = %q", lines)
 	}
 }
+
+func TestTemplateSave(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.srv.AddSandbox(api.Sandbox{Id: "s1", Name: "work", Agent: "claude-code", State: api.SandboxStateStopped})
+	// The app checks the request before the daemon sees it.
+	long := strings.Repeat("a", 1025)
+	many := make([]string, 65)
+	for i := range many {
+		many[i] = fmt.Sprintf("/opt/x%d", i)
+	}
+	bad := []api.TemplateSave{
+		{Ref: "my-template:1"},
+		{Sandbox: "work\n", Ref: "my-template:1"},
+		{Sandbox: "work"},
+		{Sandbox: "work", Ref: long},
+		{Sandbox: "work", Ref: "-x"},
+		{Sandbox: "work", Ref: "Bad Ref"},
+		{Sandbox: "work", Ref: "my‮template:1"},
+		{Sandbox: "work", Ref: "my-template:1", Exclude: &many},
+		{Sandbox: "work", Ref: "my-template:1", Exclude: &[]string{""}},
+		{Sandbox: "work", Ref: "my-template:1", Exclude: &[]string{"/a\x00b"}},
+	}
+	for _, req := range bad {
+		if _, err := e.set.Template.Save(ctx, req); errCode(err) != CodeInvalid {
+			t.Errorf("Save(%+v) = %v, want invalid", req, err)
+		}
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/templates/save")); n != 0 {
+		t.Fatalf("the daemon got %d bad saves", n)
+	}
+
+	op, err := e.set.Template.Save(ctx, api.TemplateSave{Sandbox: "work", Ref: "my-template:1", Exclude: &[]string{"~/.cache"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if op.Kind != api.OperationKindTemplateSave {
+		t.Fatalf("op kind = %s", op.Kind)
+	}
+	if _, err := e.set.Sandbox.Wait(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	e.srv.Lock()
+	saves := slices.Clone(e.srv.Saves)
+	e.srv.Unlock()
+	if len(saves) != 1 || saves[0].Ref != "my-template:1" || saves[0].Sandbox != "work" {
+		t.Fatalf("Saves = %+v", saves)
+	}
+}
+
+func TestTemplateCancelSave(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	e.srv.AddSandbox(api.Sandbox{Id: "s1", Name: "work", Agent: "claude-code", State: api.SandboxStateStopped})
+	e.srv.Lock()
+	e.srv.OpPolls = 100
+	e.srv.Unlock()
+	op, err := e.set.Template.Save(ctx, api.TemplateSave{Sandbox: "work", Ref: "my-template:2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.set.Template.CancelSave(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	// The cancel ends the operation with the code conflict.
+	if _, err := e.set.Sandbox.Wait(ctx, op.Id); errCode(err) != CodeConflict {
+		t.Fatalf("Wait after CancelSave = %v, want conflict", err)
+	}
+	// A cancel of a save that ended fails.
+	if _, err := e.set.Template.CancelSave(ctx, op.Id); errCode(err) != CodeConflict {
+		t.Errorf("second CancelSave = %v, want conflict", err)
+	}
+	// CancelSave refuses an operation of another kind.
+	pull, err := e.set.Template.Pull(ctx, "ghcr.io/sandpit/codex:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.set.Template.CancelSave(ctx, pull.Id); errCode(err) != CodeConflict {
+		t.Errorf("CancelSave of a pull = %v, want conflict", err)
+	}
+	if n := len(e.srv.RequestsTo("DELETE", "/v1/operations/"+pull.Id)); n != 0 {
+		t.Errorf("the app cancelled a pull: %d requests", n)
+	}
+	for _, id := range []string{"", "a\nb"} {
+		if _, err := e.set.Template.CancelSave(ctx, id); errCode(err) != CodeInvalid {
+			t.Errorf("CancelSave(%q) = %v, want invalid", id, err)
+		}
+	}
+	if _, err := e.set.Template.CancelSave(ctx, "op-nosuch"); errCode(err) != CodeNotFound {
+		t.Errorf("CancelSave of an unknown operation = %v, want not found", err)
+	}
+}
+
+func TestBuildEventFirst(t *testing.T) {
+	em := &fakeEmitter{}
+	e := newEnv(t, func(d *Deps) { d.Emitter = em })
+	proc := newFakeProcess()
+	var out func(string)
+	e.cli.start = func(args []string, line func(string)) (Process, error) {
+		out = line
+		line("0")
+		line("1")
+		return proc, nil
+	}
+	ctx := context.Background()
+	id, err := e.set.Template.Build(ctx, BuildRequest{Official: "claude-code"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the first lines", func() bool { return len(em.buildEvents(id)) > 0 })
+	for i := 2; i < 5; i++ {
+		out(fmt.Sprint(i))
+	}
+	// A log taken now and the later events join with no line twice.
+	log, err := e.set.Template.BuildLog(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out("5")
+	proc.end(0)
+	waitFor(t, "the end of the build", func() bool {
+		return slices.ContainsFunc(em.buildEvents(id), func(ev BuildEvent) bool { return ev.Done })
+	})
+	next := 0
+	var lines []string
+	for _, ev := range em.buildEvents(id) {
+		if ev.First != next {
+			t.Fatalf("event %+v: First = %d, want %d", ev, ev.First, next)
+		}
+		next += len(ev.Lines)
+		lines = append(lines, ev.Lines...)
+	}
+	if !slices.Equal(lines, []string{"0", "1", "2", "3", "4", "5"}) {
+		t.Fatalf("lines = %q", lines)
+	}
+	joined := slices.Clone(log.Lines)
+	end := log.Dropped + len(log.Lines)
+	for _, ev := range em.buildEvents(id) {
+		if skip := end - ev.First; skip < len(ev.Lines) {
+			joined = append(joined, ev.Lines[max(skip, 0):]...)
+			end = ev.First + len(ev.Lines)
+		}
+	}
+	if !slices.Equal(joined, lines) {
+		t.Fatalf("joined = %q, want %q", joined, lines)
+	}
+}
+
+func TestBuildPendingFirst(t *testing.T) {
+	b := newBuilds(nil, nopEmitter{}, "")
+	x := &build{info: BuildInfo{ID: "build-1"}}
+	b.m[x.info.ID] = x
+	n := MaxBuildLines + 7
+	for i := range n {
+		b.addLine(x, fmt.Sprint(i))
+	}
+	if len(x.pending) != MaxBuildLines || x.pendingFirst != 7 || x.pending[0] != "7" {
+		t.Fatalf("pending = %d lines from %d (%q)", len(x.pending), x.pendingFirst, x.pending[0])
+	}
+	x.pending = nil
+	b.addLine(x, "next")
+	if x.pendingFirst != n || x.total != n+1 {
+		t.Fatalf("pendingFirst = %d, total = %d", x.pendingFirst, x.total)
+	}
+}

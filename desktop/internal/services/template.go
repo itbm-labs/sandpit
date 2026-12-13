@@ -32,6 +32,9 @@ const (
 	maxBuildLine = 4096
 	// buildFlush is how often the app sends new output lines.
 	buildFlush = 200 * time.Millisecond
+	// maxSaveExclude is the most paths that a template save leaves out,
+	// as in the API.
+	maxSaveExclude = 64
 )
 
 // buildArgKey is the form of the key of a build argument.
@@ -61,6 +64,11 @@ type BuildRequest struct {
 type BuildEvent struct {
 	ID    string   `json:"id"`
 	Lines []string `json:"lines,omitempty"`
+	// First is the number of output lines of the build before Lines, so
+	// the index of the first line of Lines. The first line of a BuildLog
+	// has the index Dropped. With these indexes, a front end can join a
+	// BuildLog and the events with no line twice and no line lost.
+	First int `json:"first"`
 	// Done tells that the build ended.
 	Done bool `json:"done"`
 	// ExitCode is the exit code of the CLI when Done is true. 0 tells
@@ -117,9 +125,55 @@ func (s *TemplateService) Remove(ctx context.Context, id string) error {
 	return s.d.Client.DeleteTemplate(ctx, id)
 }
 
-// Save saves a sandbox as a new template. It returns the operation.
+// Save saves a sandbox as a new template. It returns the operation; give
+// its ID to SandboxService.Wait, or to CancelSave to stop the save.
 func (s *TemplateService) Save(ctx context.Context, req api.TemplateSave) (*api.Operation, error) {
+	if err := checkSave(req); err != nil {
+		return nil, err
+	}
 	return s.d.Client.SaveTemplate(ctx, req)
+}
+
+// CancelSave cancels a template save that did not end. It refuses an
+// operation of another kind. The operation then fails with the code
+// conflict.
+func (s *TemplateService) CancelSave(ctx context.Context, opID string) (*api.Operation, error) {
+	if err := checkID("operation", opID); err != nil {
+		return nil, err
+	}
+	op, err := s.d.Client.GetOperation(ctx, opID)
+	if err != nil {
+		return nil, err
+	}
+	if op.Kind != api.OperationKindTemplateSave {
+		return nil, errorf(CodeConflict, "the operation %s is not a template save", quoteText(opID))
+	}
+	return s.d.Client.CancelOperation(ctx, opID)
+}
+
+// checkSave checks a template save request before the app sends it. The
+// daemon checks it again.
+func checkSave(req api.TemplateSave) error {
+	if err := checkID("sandbox", req.Sandbox); err != nil {
+		return err
+	}
+	if req.Ref == "" || len(req.Ref) > 1024 || hasControl(req.Ref) || strings.HasPrefix(req.Ref, "-") {
+		return invalidf("the template reference is not valid")
+	}
+	if _, err := imageref.Normalise(req.Ref); err != nil {
+		return invalidf("the template reference is not valid: %v", err)
+	}
+	if req.Exclude != nil {
+		if len(*req.Exclude) > maxSaveExclude {
+			return invalidf("at most %d paths to leave out", maxSaveExclude)
+		}
+		for _, p := range *req.Exclude {
+			if p == "" || len(p) > 4096 || hasControl(p) {
+				return invalidf("a path to leave out is not valid")
+			}
+		}
+	}
+	return nil
 }
 
 // Build starts a template build with the CLI ("sandpit template build").
@@ -169,7 +223,11 @@ type build struct {
 	lines   []string
 	dropped int
 	pending []string
-	proc    Process
+	// total is the number of output lines of the build. pendingFirst is
+	// the index of the first line of pending.
+	total        int
+	pendingFirst int
+	proc         Process
 }
 
 func newBuilds(cli CLI, emit Emitter, host string) *builds {
@@ -315,9 +373,14 @@ func (b *builds) addLine(x *build, line string) {
 		x.lines = append([]string(nil), x.lines[over:]...)
 		x.dropped += over
 	}
+	if len(x.pending) == 0 {
+		x.pendingFirst = x.total
+	}
+	x.total++
 	x.pending = append(x.pending, line)
-	if len(x.pending) > MaxBuildLines {
-		x.pending = x.pending[len(x.pending)-MaxBuildLines:]
+	if over := len(x.pending) - MaxBuildLines; over > 0 {
+		x.pending = x.pending[over:]
+		x.pendingFirst += over
 	}
 }
 
@@ -333,11 +396,11 @@ func (b *builds) flushLoop(x *build, stop, flushed chan struct{}) {
 			return
 		case <-t.C:
 			b.mu.Lock()
-			lines := x.pending
+			lines, first := x.pending, x.pendingFirst
 			x.pending = nil
 			b.mu.Unlock()
 			if len(lines) > 0 {
-				b.emit.Emit(EventBuild, BuildEvent{ID: x.info.ID, Lines: lines})
+				b.emit.Emit(EventBuild, BuildEvent{ID: x.info.ID, Lines: lines, First: first})
 			}
 		}
 	}
@@ -352,11 +415,14 @@ func (b *builds) finish(x *build, code int, msg string) {
 		msg = "the build was cancelled"
 	}
 	x.info.Error = msg
-	lines := x.pending
+	lines, first := x.pending, x.pendingFirst
+	if len(lines) == 0 {
+		first = x.total
+	}
 	x.pending = nil
 	b.prune()
 	b.mu.Unlock()
-	b.emit.Emit(EventBuild, BuildEvent{ID: x.info.ID, Lines: lines, Done: true, ExitCode: code, Error: msg})
+	b.emit.Emit(EventBuild, BuildEvent{ID: x.info.ID, Lines: lines, First: first, Done: true, ExitCode: code, Error: msg})
 }
 
 // prune removes the oldest finished builds over maxFinishedBuilds. The
