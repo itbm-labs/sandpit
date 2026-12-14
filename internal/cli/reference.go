@@ -25,10 +25,18 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
 - ` + "`-q`" + ` gives only the names or the IDs, for list commands.
 - ` + "`--no-input`" + ` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
-- ` + "`--host`" + ` selects the daemon. The ` + "`SANDPIT_HOST`" + ` variable does the same. Only
-  the local daemon is supported: ` + "`unix:///path`" + ` on Linux and macOS, and
-  ` + "`npipe:////./pipe/NAME`" + ` or ` + "`npipe://./pipe/NAME`" + ` on Windows. Remote daemons
-  (` + "`ssh://`" + ` and ` + "`tcp://`" + `) come in phase 4.
+- ` + "`--host`" + ` selects the daemon. The ` + "`SANDPIT_HOST`" + ` variable does the same. With
+  neither, the CLI uses the current host of ` + "`sandpit host use`" + `, else the local
+  daemon. A value is one of these:
+  - the name of a saved host (` + "`sandpit host add`" + `), or ` + "`local`" + ` for the local daemon;
+  - ` + "`ssh://[user@]host[:port][/socket]`" + `: the CLI runs ` + "`ssh`" + ` and
+    ` + "`sandpit system dial-stdio`" + ` on the server;
+  - ` + "`tcp://host:port`" + `: the TLS listener of a daemon, with a client bundle;
+  - ` + "`unix:///path`" + ` on Linux and macOS, and ` + "`npipe:////./pipe/NAME`" + ` or
+    ` + "`npipe://./pipe/NAME`" + ` on Windows: a local socket.
+- A remote daemon needs a token. ` + "`sandpit host add`" + ` keeps it in the keychain.
+  ` + "`SANDPIT_TOKEN`" + `, ` + "`SANDPIT_TLS_BUNDLE`" + ` and ` + "`SANDPIT_SSH_COMMAND`" + ` replace the
+  saved credentials and the ssh program.
 - A command for a feature of a later phase stops with exit code 125 and the
   message "<feature> comes in phase N of the Sandpit roadmap."
 

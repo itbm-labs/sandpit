@@ -170,13 +170,16 @@ func classify(err error) (code int, msg, hint string) {
 		if errors.As(err, &fd) {
 			return exitSandpit, err.Error(), "Another user made the runtime folder or the socket. Remove it, or set XDG_RUNTIME_DIR or SANDPIT_RUNTIME_DIR to a folder that only you can write to."
 		}
+		if hint, ok := remoteUnreachableHint(un); ok {
+			return exitSandpit, err.Error(), hint
+		}
 		return exitSandpit, err.Error(), "Start the daemon with: sandpit daemon start. If it runs in another session, use the same XDG_RUNTIME_DIR (or SANDPIT_RUNTIME_DIR) here."
 	case errors.As(err, &ae):
 		if ae.Code == client.CodeNotImplemented {
 			return exitSandpit, ae.Message, ae.Hint
 		}
 		// client.Error.Error adds the hint. Print the hint on its own line.
-		return exitSandpit, strings.Replace(err.Error(), ae.Error(), ae.Message, 1), ae.Hint
+		return exitSandpit, strings.Replace(err.Error(), ae.Error(), ae.Message, 1), accessHint(ae)
 	case errors.As(err, &se):
 		return exitSandpit, err.Error(), se.hint
 	case errors.As(err, &ce):
@@ -201,4 +204,43 @@ func apiMessage(err error) string {
 		return ae.Message
 	}
 	return err.Error()
+}
+
+// remoteUnreachableHint returns the hint for a remote daemon (ssh:// or
+// tcp://) that the client cannot reach. ok is false for a local daemon.
+func remoteUnreachableHint(un *client.UnreachableError) (hint string, ok bool) {
+	var se *client.SSHError
+	switch {
+	case errors.As(un, &se):
+		if h := se.Hint(); h != "" {
+			return h, true
+		}
+		if strings.Contains(se.Stderr, noDaemonMessage) {
+			return "Start the daemon on the server with: sandpit daemon start. Check that the setting remote.ssh is on there.", true
+		}
+		return "Check that you can log in with: ssh -o BatchMode=yes SERVER true, and that sandpit is in the PATH of a non-interactive SSH session on the server.", true
+	case strings.Contains(un.Error(), "cannot start the ssh program"):
+		return "Install OpenSSH, or set " + client.EnvSSHCommand + " to the path of the ssh program.", true
+	case strings.HasPrefix(un.Socket, "ssh://"):
+		return "Check the connection to the server with: ssh -o BatchMode=yes SERVER true", true
+	case strings.HasPrefix(un.Socket, "tcp://"):
+		return "Check the address and the port, and that the setting remote.tls.listen is on in the daemon. If the server has a new CA certificate, make a new client bundle there with: sandpit system tls client create NAME --scope SCOPE", true
+	}
+	return "", false
+}
+
+// accessHint returns the hint of an API error. When the daemon gives no
+// hint, it gives one for a token that the daemon does not accept (401) and
+// for a token with a scope that is too low (403).
+func accessHint(ae *client.Error) string {
+	if ae.Hint != "" {
+		return ae.Hint
+	}
+	switch {
+	case ae.Code == client.CodeUnauthenticated:
+		return "Give a valid token: save the host with sandpit host add NAME URL, or set " + client.EnvToken + ". Make a token on the server with: sandpit token create NAME --scope SCOPE"
+	case ae.Code == client.CodeForbidden && ae.Reason == client.ReasonInsufficientScope:
+		return "Use a token with a higher scope. Make one on the server with: sandpit token create NAME --scope admin (or run), then save it with: sandpit host add NAME URL --token-stdin"
+	}
+	return ""
 }

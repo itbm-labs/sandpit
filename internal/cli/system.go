@@ -186,13 +186,17 @@ func (a *app) localDaemon(cmd *cobra.Command, c *client.Client) error {
 	if err != nil {
 		return err
 	}
-	if sameSocket(c.Socket(), p.Socket()) {
+	if !c.Remote() && sameSocket(c.Socket(), p.Socket()) {
 		return nil
 	}
+	hint := "Remove --host and SANDPIT_HOST. To run sandpitd with another socket, set SANDPIT_RUNTIME_DIR for sandpitd and for the CLI."
+	if c.Remote() {
+		hint = "To manage the daemon of a server, run the command on the server. Use --host local, or remove --host and SANDPIT_HOST, for the local daemon."
+	}
 	return &sandpitError{
-		msg: fmt.Sprintf("%s manages only the local daemon at %s, not the daemon at %s (from --host or SANDPIT_HOST)",
-			cmd.CommandPath(), p.Socket(), c.Socket()),
-		hint: "Remove --host and SANDPIT_HOST. To run sandpitd with another socket, set SANDPIT_RUNTIME_DIR for sandpitd and for the CLI.",
+		msg: fmt.Sprintf("%s manages only the local daemon at %s, not the daemon at %s (from --host, SANDPIT_HOST or sandpit host use)",
+			cmd.CommandPath(), p.Socket(), daemonAddress(c)),
+		hint: hint,
 	}
 }
 
@@ -451,7 +455,14 @@ func (a *app) daemonStatusCmd() *cobra.Command {
 			if info.Pid != nil {
 				pid = strconv.Itoa(*info.Pid)
 			}
-			fmt.Fprintf(a.out, "The daemon runs: version %s, PID %s, socket %s.\n", clean(info.Version), pid, c.Socket())
+			if c.Remote() {
+				fmt.Fprintf(a.out, "The daemon runs: version %s, PID %s, host %s.\n", clean(info.Version), pid, c.Host())
+			} else {
+				fmt.Fprintf(a.out, "The daemon runs: version %s, PID %s, socket %s.\n", clean(info.Version), pid, c.Socket())
+			}
+			if ca := info.Client; ca != nil && ca.Transport != api.ClientAccessTransportLocal {
+				fmt.Fprintf(a.out, "Access: %s.\n", clean(accessText(ca)))
+			}
 			fmt.Fprintf(a.out, "Sandboxes: %d (%d running). Backend: %s. Preset: %s. Secret store: %s.\n",
 				info.SandboxesTotal, info.SandboxesRunning, clean(info.DefaultBackend), info.Preset, clean(info.SecretStore))
 			return nil
@@ -752,8 +763,21 @@ func (a *app) systemCmd() *cobra.Command {
 			a.printInfo(info)
 			return nil
 		},
-	}, a.dialStdioCmd())
+	}, a.dialStdioCmd(), a.tlsCmd())
 	return cmd
+}
+
+// accessText describes the access of the client: the scope, the transport
+// and the token or the certificate.
+func accessText(ca *api.ClientAccess) string {
+	s := string(ca.Scope) + " over " + string(ca.Transport)
+	switch {
+	case str(ca.TokenName) != "":
+		s += " (token " + str(ca.TokenName) + ")"
+	case str(ca.CertificateSubject) != "":
+		s += " (certificate " + str(ca.CertificateSubject) + ")"
+	}
+	return s
 }
 
 func (a *app) printInfo(info *api.SystemInfo) {
@@ -775,6 +799,12 @@ func (a *app) printInfo(info *api.SystemInfo) {
 	}
 	if addr := str(info.ApiAddress); addr != "" {
 		t.row("API address:", addr)
+	}
+	if id := str(info.DaemonId); id != "" {
+		t.row("Daemon ID:", id)
+	}
+	if info.Client != nil {
+		t.row("Access:", accessText(info.Client))
 	}
 	t.row("Default backend:", info.DefaultBackend)
 	for _, b := range info.Backends {

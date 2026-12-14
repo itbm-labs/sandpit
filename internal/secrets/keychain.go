@@ -11,7 +11,8 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-// keychainService is the service name of all Sandpit items in the keychain.
+// keychainService is the service name of the keychain items of the daemon
+// (DefaultService). A store with Options.Service uses that name instead.
 const keychainService = "sandpit"
 
 // b64Prefix marks a keychain value that is stored in base64, because the
@@ -39,10 +40,22 @@ var (
 // in the keychain. The proxy asks for missing secrets often.
 const keychainNegativeTTL = time.Minute
 
-// keychainBackend keeps each secret in the keychain, with service
-// "sandpit" and user "<scope>/<name>". A value with an encoded form of more
-// than chunkSize bytes goes in parts (see chunks.go).
-type keychainBackend struct{}
+// keychainBackend keeps each secret in the keychain, with the service of
+// the store ("sandpit" by default) and user "<scope>/<name>". A value with
+// an encoded form of more than chunkSize bytes goes in parts (see
+// chunks.go).
+type keychainBackend struct {
+	// service is the keychain service name. Empty means keychainService.
+	service string
+}
+
+// svc returns the keychain service name of the backend.
+func (b keychainBackend) svc() string {
+	if b.service == "" {
+		return keychainService
+	}
+	return b.service
+}
 
 func (keychainBackend) name() string { return BackendKeychain }
 
@@ -50,12 +63,12 @@ func (keychainBackend) name() string { return BackendKeychain }
 // changes it during the read.
 const maxChunkReads = 5
 
-func (keychainBackend) get(k key) ([]byte, error) {
+func (b keychainBackend) get(k key) ([]byte, error) {
 	user := k.String()
 	var last string
 	var lastErr error
 	for range maxChunkReads {
-		s, err := keychainRead(user)
+		s, err := b.read(user)
 		if errors.Is(err, ErrNotFound) {
 			return nil, ErrNotFound
 		}
@@ -77,7 +90,7 @@ func (keychainBackend) get(k key) ([]byte, error) {
 		if err != nil {
 			return nil, fmt.Errorf("read secret %s from the keychain: %w", k, err)
 		}
-		enc, err := readChunks(k, h)
+		enc, err := b.readChunks(k, h)
 		if err == nil {
 			return decodeKeychainValue(enc)
 		}
@@ -93,10 +106,10 @@ func (keychainBackend) get(k key) ([]byte, error) {
 
 // readChunks reads and joins the parts that h names. A missing part gives
 // errChunkDamaged.
-func readChunks(k key, h chunkHeader) (string, error) {
+func (b keychainBackend) readChunks(k key, h chunkHeader) (string, error) {
 	parts := make([]string, 0, h.n)
 	for i := range h.n {
-		p, err := keychainRead(partUser(k, h.gen, i))
+		p, err := b.read(partUser(k, h.gen, i))
 		if errors.Is(err, ErrNotFound) {
 			return "", errChunkDamaged
 		}
@@ -113,8 +126,8 @@ func readChunks(k key, h chunkHeader) (string, error) {
 
 // currentHeader reads the main item of k. ok is false when the item does
 // not exist, holds a single value or has a bad header.
-func currentHeader(k key) (h chunkHeader, ok bool, err error) {
-	s, err := keychainRead(k.String())
+func (b keychainBackend) currentHeader(k key) (h chunkHeader, ok bool, err error) {
+	s, err := b.read(k.String())
 	if errors.Is(err, ErrNotFound) {
 		return h, false, nil
 	}
@@ -131,25 +144,25 @@ func currentHeader(k key) (h chunkHeader, ok bool, err error) {
 // set writes the value. For a chunked value, it writes the parts, then the
 // header, then deletes the parts of the old value. Until the header is
 // written, a read gets the old value. The store serialises set and del.
-func (keychainBackend) set(k key, value []byte, _ time.Time) error {
+func (b keychainBackend) set(k key, value []byte, _ time.Time) error {
 	enc := encodeKeychainValue(value)
 	// The current header tells which generation the new parts must not
 	// use, and which old parts to delete after the write.
-	old, hasOld, err := currentHeader(k)
+	old, hasOld, err := b.currentHeader(k)
 	if err != nil {
 		return fmt.Errorf("read the keychain before the write: %w", err)
 	}
 	if len(enc) <= chunkSize {
-		if err := keychainWrite(k.String(), enc); err != nil {
+		if err := b.write(k.String(), enc); err != nil {
 			return err
 		}
 		// The new value is in place. Errors of the clean-up do not
 		// change it, so the clean-up ignores them.
 		if hasOld {
-			dropOldParts(k, old)
-			_ = dropParts(k, nextGen(old.gen), 0, 0)
+			b.dropOldParts(k, old)
+			_ = b.dropParts(k, nextGen(old.gen), 0, 0)
 		} else {
-			_ = dropParts(k, 1, 0, 0)
+			_ = b.dropParts(k, 1, 0, 0)
 		}
 		return nil
 	}
@@ -164,39 +177,39 @@ func (keychainBackend) set(k key, value []byte, _ time.Time) error {
 	// After an error, the parts that are written stay. No header names
 	// them, and the next write or delete of the secret removes them.
 	for i, p := range parts {
-		if err := keychainWrite(partUser(k, gen, i), p); err != nil {
+		if err := b.write(partUser(k, gen, i), p); err != nil {
 			return err
 		}
 	}
-	if err := keychainWrite(k.String(), newChunkHeader(enc, gen, len(parts)).String()); err != nil {
+	if err := b.write(k.String(), newChunkHeader(enc, gen, len(parts)).String()); err != nil {
 		return err
 	}
 	// The new value is in place. Remove the old parts, and the parts
 	// after the last new part that an earlier write with the same
 	// generation left. Errors do not change the value.
 	if hasOld {
-		dropOldParts(k, old)
+		b.dropOldParts(k, old)
 	}
-	_ = dropParts(k, gen, len(parts), len(parts))
+	_ = b.dropParts(k, gen, len(parts), len(parts))
 	return nil
 }
 
 // dropOldParts removes the parts that the old header h names, and the
 // parts of the generation before it that a clean-up that stopped left.
 // It ignores errors, because the new value is already in place.
-func dropOldParts(k key, h chunkHeader) {
-	_ = dropParts(k, h.gen, 0, h.n)
-	_ = dropParts(k, prevGen(h.gen), 0, 0)
+func (b keychainBackend) dropOldParts(k key, h chunkHeader) {
+	_ = b.dropParts(k, h.gen, 0, h.n)
+	_ = b.dropParts(k, prevGen(h.gen), 0, 0)
 }
 
 // del deletes the parts first and the main item last. If a part delete
 // fails, the header stays, so a new delete finds the parts again.
-func (keychainBackend) del(k key) error {
-	s, err := keychainRead(k.String())
+func (b keychainBackend) del(k key) error {
+	s, err := b.read(k.String())
 	if errors.Is(err, ErrNotFound) {
 		// A first write that stopped before its header can leave parts
 		// of generation 1. Remove them too.
-		if err := dropParts(k, 1, 0, 0); err != nil {
+		if err := b.dropParts(k, 1, 0, 0); err != nil {
 			return fmt.Errorf("delete from the keychain: %w", err)
 		}
 		return ErrNotFound
@@ -222,11 +235,11 @@ func (keychainBackend) del(k key) error {
 		if i == 0 {
 			n = known
 		}
-		if err := dropParts(k, gen, 0, n); err != nil {
+		if err := b.dropParts(k, gen, 0, n); err != nil {
 			return fmt.Errorf("delete from the keychain: %w", err)
 		}
 	}
-	if err := keychainRemove(k.String()); err != nil {
+	if err := b.remove(k.String()); err != nil {
 		if errors.Is(err, ErrNotFound) {
 			return ErrNotFound
 		}
@@ -243,10 +256,10 @@ func (keychainBackend) del(k key) error {
 // error. Because of this order, a drop that stops leaves parts from part
 // from on with no gap, and a new drop finds all of them. dropParts stops
 // at maxChunks and at the first other error.
-func dropParts(k key, gen uint64, from, known int) error {
+func (b keychainBackend) dropParts(k key, gen uint64, from, known int) error {
 	end := min(max(from, known), maxChunks)
 	for end < maxChunks {
-		_, err := keychainRead(partUser(k, gen, end))
+		_, err := b.read(partUser(k, gen, end))
 		if errors.Is(err, ErrNotFound) {
 			break
 		}
@@ -256,7 +269,7 @@ func dropParts(k key, gen uint64, from, known int) error {
 		end++
 	}
 	for i := end - 1; i >= from; i-- {
-		if err := keychainRemove(partUser(k, gen, i)); err != nil && !errors.Is(err, ErrNotFound) {
+		if err := b.remove(partUser(k, gen, i)); err != nil && !errors.Is(err, ErrNotFound) {
 			return err
 		}
 	}
@@ -265,12 +278,17 @@ func dropParts(k key, gen uint64, from, known int) error {
 
 func (keychainBackend) entries() ([]Entry, bool, error) { return nil, false, nil }
 
-// keychainRead reads one keychain item. It returns ErrNotFound when the
-// item does not exist.
-func keychainRead(user string) (string, error) {
+// keychainRead reads one keychain item of the service of the daemon. It
+// returns ErrNotFound when the item does not exist.
+func keychainRead(user string) (string, error) { return keychainBackend{}.read(user) }
+
+// read reads one keychain item of the service of b. It returns ErrNotFound
+// when the item does not exist.
+func (b keychainBackend) read(user string) (string, error) {
 	var s string
+	svc := b.svc()
 	err := withTimeout(keychainReadTimeout, func() (err error) {
-		s, err = keyringGet(keychainService, user)
+		s, err = keyringGet(svc, user)
 		return err
 	})
 	if errors.Is(err, keyring.ErrNotFound) {
@@ -283,11 +301,12 @@ func keychainRead(user string) (string, error) {
 	return s, nil
 }
 
-// keychainWrite writes one keychain item. The error never contains the
-// value.
-func keychainWrite(user, value string) error {
+// write writes one keychain item of the service of b. The error never
+// contains the value.
+func (b keychainBackend) write(user, value string) error {
+	svc := b.svc()
 	err := withTimeout(keychainWriteTimeout, func() error {
-		return keyringSet(keychainService, user, value)
+		return keyringSet(svc, user, value)
 	})
 	if errors.Is(err, keyring.ErrSetDataTooBig) {
 		return errors.New("the value is too large for the keychain")
@@ -298,11 +317,12 @@ func keychainWrite(user, value string) error {
 	return nil
 }
 
-// keychainRemove deletes one keychain item. It returns ErrNotFound when
-// the item does not exist.
-func keychainRemove(user string) error {
+// remove deletes one keychain item of the service of b. It returns
+// ErrNotFound when the item does not exist.
+func (b keychainBackend) remove(user string) error {
+	svc := b.svc()
 	err := withTimeout(keychainWriteTimeout, func() error {
-		return keyringDelete(keychainService, user)
+		return keyringDelete(svc, user)
 	})
 	if errors.Is(err, keyring.ErrNotFound) {
 		return ErrNotFound

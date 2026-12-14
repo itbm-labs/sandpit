@@ -12,10 +12,18 @@ Do not edit this page. The command `make docs` writes it from the code.
 - `-q` gives only the names or the IDs, for list commands.
 - `--no-input` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
-- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Only
-  the local daemon is supported: `unix:///path` on Linux and macOS, and
-  `npipe:////./pipe/NAME` or `npipe://./pipe/NAME` on Windows. Remote daemons
-  (`ssh://` and `tcp://`) come in phase 4.
+- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. With
+  neither, the CLI uses the current host of `sandpit host use`, else the local
+  daemon. A value is one of these:
+  - the name of a saved host (`sandpit host add`), or `local` for the local daemon;
+  - `ssh://[user@]host[:port][/socket]`: the CLI runs `ssh` and
+    `sandpit system dial-stdio` on the server;
+  - `tcp://host:port`: the TLS listener of a daemon, with a client bundle;
+  - `unix:///path` on Linux and macOS, and `npipe:////./pipe/NAME` or
+    `npipe://./pipe/NAME` on Windows: a local socket.
+- A remote daemon needs a token. `sandpit host add` keeps it in the keychain.
+  `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and `SANDPIT_SSH_COMMAND` replace the
+  saved credentials and the ssh program.
 - A command for a feature of a later phase stops with exit code 125 and the
   message "<feature> comes in phase N of the Sandpit roadmap."
 
@@ -39,7 +47,7 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 | Option | Description |
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
-| `--host STRING` | Daemon to connect to: unix:///path, or npipe:////./pipe/NAME on Windows (the default is the local daemon; also SANDPIT_HOST). |
+| `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
 
@@ -1111,6 +1119,83 @@ The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
 a token.
 
+### sandpit token
+
+Make, list and revoke the API tokens of the daemon.
+
+```text
+sandpit token
+```
+
+Token manages the API tokens of the daemon. A remote client (ssh:// or
+tcp://) needs a token for each request. The scope of a token sets what the
+client can do: read (list and inspect), run (also make and use sandboxes)
+or admin (also change the policy, the secrets and the tokens). A run token
+can use only the host folders of its roots as a workspace or a mount.
+
+The daemon keeps only a hash of each token. It shows the value only once,
+when it makes the token. All token commands need the scope admin: on the
+server, use the local daemon.
+
+### sandpit token create
+
+Make an API token and show its value once.
+
+```text
+sandpit token create NAME --scope SCOPE [--expires TIME] [--root PATH]... [flags]
+```
+
+Create makes an API token and writes its value to stdout. This is the only
+time that the daemon gives the value, so keep it now. Keep it secret: do
+not write it to a log or a shared file. A client gives it with
+SANDPIT_TOKEN, or "sandpit host add NAME URL --token-stdin" saves it in
+the keychain of the client.
+
+The name has 1 to 64 characters: a to z, 0 to 9, ".", "_" and "-". The
+default expiry is 90 days. --format json writes the token and the value as
+JSON.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--description STRING` | A text about the token, for you. |
+| `--expires STRING` | The time until the token stops, for example 12h, 30d or never (default 90d). |
+| `--root STRING` | A host folder that a run token can use as a workspace or a mount (repeat for more). |
+| `--scope STRING` | The scope of the token: read, run or admin (required). |
+
+Examples:
+
+```console
+$ sandpit token create ci --scope read --expires 30d
+$ sandpit token create laptop --scope run --root /srv/work
+```
+
+### sandpit token ls
+
+List the API tokens.
+
+```text
+sandpit token ls
+```
+
+Aliases: `list`.
+
+Ls lists the API tokens of the daemon. It never shows a token value.
+
+### sandpit token rm
+
+Revoke API tokens.
+
+```text
+sandpit token rm NAME|ID...
+```
+
+Aliases: `remove`, `revoke`.
+
+Rm revokes API tokens. A token stops at once, also for the requests that
+use it now.
+
 ## Templates and kits
 
 ### sandpit kit
@@ -1698,6 +1783,119 @@ fingerprint or a comment of a key to run or create with --ssh-key. The
 daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
 the hint tells you to set ssh_agent.socket in settings.yaml.
 
+### sandpit host
+
+Save remote daemons and select the current daemon.
+
+```text
+sandpit host
+```
+
+Host saves remote daemons with a name, so that --host NAME selects them.
+The CLI keeps the name and the URL of each host in the file hosts.yaml in
+the configuration folder. It keeps the token and the client bundle of each
+host in the keychain, never in the file.
+
+The CLI selects the daemon in this order: --host, then SANDPIT_HOST, then
+the current host of "sandpit host use". With none of them, it uses the
+local daemon. The name "local" always selects the local daemon.
+
+SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE replace the saved credentials of a
+host.
+
+### sandpit host add
+
+Save a remote daemon with its credentials.
+
+```text
+sandpit host add NAME [URL] [--scope SCOPE | --token-stdin | --bundle FILE] [flags]
+```
+
+Add saves a remote daemon with the name NAME. Then --host NAME selects it.
+Add checks the connection to the daemon.
+
+For an ssh:// URL, add makes a token on the server. It runs this command
+on the server through ssh, with your SSH key:
+
+  sandpit --host local token create TOKEN-NAME --scope SCOPE --format json
+
+The token name is the name of this computer, "-" and NAME. Add keeps the
+token in the keychain. It never shows the token. The default scope is run.
+A run token with no roots makes only sandboxes with no workspace. To give
+a token with roots, make it on the server with "sandpit token create NAME
+--scope run --root PATH", and give it to add with --token-stdin.
+--token-stdin reads the token from stdin. In a terminal, add asks for the
+token with no echo.
+
+For a tcp:// daemon, give the client bundle file of
+"sandpit system tls client create" with --bundle FILE ("-" reads stdin).
+The URL is optional: the bundle has it. On Unix, only you can have access
+to the file (mode 0600). After add, delete the file.
+
+The name has 1 to 64 characters: a to z, 0 to 9, ".", "_" and "-". It
+starts with a letter or a digit, and it is not "local".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--bundle STRING` | The client bundle file of a tcp:// daemon ("-" reads stdin). |
+| `--scope STRING` | The scope of the token that add makes over ssh: read, run or admin (default run). |
+| `--token-stdin` | Read the token of an ssh:// daemon from stdin; do not make a token on the server. |
+
+Examples:
+
+```console
+$ sandpit host add build ssh://me@build.example.com
+$ sandpit host add build ssh://me@build.example.com --scope admin
+$ ssh me@build.example.com sandpit token create laptop --scope run --root /srv/work -q | sandpit host add build ssh://me@build.example.com --token-stdin
+$ sandpit host add lab --bundle sandpit-tls-laptop.json
+```
+
+### sandpit host ls
+
+List the saved hosts.
+
+```text
+sandpit host ls
+```
+
+Aliases: `list`.
+
+Ls lists the saved hosts. The column CURRENT marks the current host of
+"sandpit host use". AUTH tells how the CLI logs in: with a token (ssh://),
+or with a client certificate and a token (tls). TOKEN is the name of the
+token on the server. Ls never shows a credential.
+
+### sandpit host rm
+
+Remove saved hosts and their credentials.
+
+```text
+sandpit host rm NAME...
+```
+
+Aliases: `remove`.
+
+Rm removes saved hosts, and their credentials from the keychain. When the
+current host goes, the local daemon becomes the current host.
+
+Rm does not revoke the token on the server. To revoke it, run this command
+on the server: sandpit token rm TOKEN (see the column TOKEN of
+"sandpit host ls").
+
+### sandpit host use
+
+Select the daemon of commands with no --host.
+
+```text
+sandpit host use NAME|local
+```
+
+Use makes a saved host the current host. Commands with no --host and no
+SANDPIT_HOST then use it. "sandpit host use local" selects the local daemon
+again.
+
 ### sandpit reset
 
 Remove all sandboxes, reset the policy and empty the registry mirror.
@@ -1726,11 +1924,37 @@ sandpit system
 
 ### sandpit system dial-stdio
 
-Connect stdin and stdout to the daemon, for remote hosts (phase 4).
+Connect stdin and stdout to the daemon, for a client over SSH.
 
 ```text
-sandpit system dial-stdio
+sandpit system dial-stdio [--socket PATH] [flags]
 ```
+
+Dial-stdio connects its stdin and its stdout to the socket of the daemon
+on this computer. A client with --host ssh://USER@SERVER runs
+"sandpit system dial-stdio" on the server through ssh, for each connection.
+You do not run this command yourself.
+
+The default socket is the remote socket of the daemon (sandpitd-remote.sock
+in the runtime folder). The daemon makes it when the setting remote.ssh is
+on, which is the default. Each request on the remote socket needs a token.
+When remote.ssh is off, dial-stdio uses the local socket of the daemon,
+which needs no token. --socket selects another socket.
+
+Dial-stdio ignores --host and SANDPIT_HOST, so a remote host cannot chain
+to another host. It connects only to a daemon of the same user, or of root.
+It refuses to run in a terminal.
+
+To let an SSH key run only this command, put this text before the key in
+~/.ssh/authorized_keys on the server:
+
+  command="sandpit system dial-stdio",restrict
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--socket STRING` | The socket of the daemon (the default is the remote socket, or the local socket when remote.ssh is off). |
 
 ### sandpit system info
 
@@ -1739,6 +1963,77 @@ Show daemon and host information.
 ```text
 sandpit system info
 ```
+
+### sandpit system tls
+
+Show the TLS listener and make client bundles.
+
+```text
+sandpit system tls
+```
+
+TLS shows the TLS listener of the daemon, and makes client bundles for it.
+A client on another computer connects to the listener with
+--host tcp://HOST:PORT, a client certificate and a token. The settings
+remote.tls.listen and remote.tls.names turn the listener on.
+
+### sandpit system tls client
+
+Make client bundles for the TLS listener.
+
+```text
+sandpit system tls client
+```
+
+### sandpit system tls client create
+
+Make a client certificate and a token in a bundle file.
+
+```text
+sandpit system tls client create NAME --scope SCOPE [--expires TIME] [--root PATH]... [-o FILE] [flags]
+```
+
+Create makes a token and a client certificate for the TLS listener of the
+daemon. It writes them, with the private key and the CA certificate of the
+daemon, to a bundle file with the mode 0600. The daemon does not keep the
+key or the token value.
+
+The default file is sandpit-tls-NAME.json in the current folder. Create
+never writes over a file. "-o -" writes the bundle to stdout.
+
+Copy the file to the client computer over a safe channel. On the client,
+run "sandpit host add HOST --bundle FILE", then delete the file on both
+computers. When the settings give your own client CA, the daemon cannot
+sign a certificate.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--expires STRING` | The time until the token stops, for example 12h, 30d or never (default 90d). |
+| `-o, --output STRING` | The bundle file (default sandpit-tls-NAME.json; "-" writes to stdout). |
+| `--root STRING` | A host folder that a run token can use as a workspace or a mount (repeat for more). |
+| `--scope STRING` | The scope of the token: read, run or admin (required). |
+
+Examples:
+
+```console
+$ sandpit system tls client create laptop --scope run --root /srv/work
+$ sandpit system tls client create ci --scope read -o ci.json
+```
+
+### sandpit system tls info
+
+Show the remote access of the daemon: the remote socket and the TLS listener.
+
+```text
+sandpit system tls info
+```
+
+Info shows the remote access of the daemon: the remote socket for clients
+over SSH, the TLS listener, its names, the SHA-256 fingerprint of the CA
+certificate and the expiry of the server certificate. Compare the
+fingerprint with the one in the client bundle.
 
 ### sandpit version
 
