@@ -236,10 +236,10 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 	}
 	name := strings.ToLower(strings.TrimSuffix(qq.Name, "."))
 	switch name {
-	case netconf.GatewayName, netconf.MirrorName:
-		// The registry mirror is a service of the gateway. Its name
-		// resolves also when the mirror is off: the gateway then denies
-		// the connection with policy.RuleGateway.
+	case netconf.GatewayName, netconf.MirrorName, netconf.MCPName:
+		// The registry mirror and the MCP gateway are services of the
+		// gateway. Their names resolve also when the service is off: the
+		// gateway then denies the connection with policy.RuleGateway.
 		if qq.Qtype == dns.TypeA {
 			resp.Answer = []dns.RR{aRecord(qq.Name, netconf.GatewayIP)}
 		}
@@ -269,6 +269,10 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 			rec.Reason = fmt.Sprintf("%s query: the name is a loopback name. No rule can allow it, so the gateway does not resolve it.", qtype)
 		case rec.RuleID == policy.RulePresetDefault:
 			rec.Reason = fmt.Sprintf("%s query: no allow rule can match the name, so the gateway does not resolve it.", qtype)
+		case rec.RuleID == policy.RuleOrgInvalid:
+			rec.Reason = fmt.Sprintf("%s query: the organisation policy is not valid or it expired, so the gateway resolves no name.", qtype)
+		case rec.RuleID == policy.RuleOrgNotAllowed:
+			rec.Reason = fmt.Sprintf("%s query: no rule of the organisation policy can match the name, so the gateway does not resolve it.", qtype)
 		default:
 			rec.Reason = fmt.Sprintf("%s query: rule %s denies the name, so the gateway does not resolve it.", qtype, rec.RuleID)
 		}
@@ -423,7 +427,30 @@ func ipRuleAllows(rules []policy.Rule, a netip.Addr) bool {
 
 // dnsRuleID finds the rule for a DNS audit record: the deny rule for all
 // ports that matches the name, or the first allow rule that can match it.
+// For a refused name, the organisation policy comes first, in the order
+// of policy.Engine.DNSAllowed: a policy that is not valid or that expired
+// gives policy.RuleOrgInvalid, a deny rule of the organisation gives its
+// ID, and the closed mode gives policy.RuleOrgNotAllowed when no allow
+// rule of the organisation can match the name.
 func (g *gw) dnsRuleID(sandbox, name string, allowed bool) string {
+	var org *policy.Org
+	if !allowed {
+		org = g.opts.Policy.Org()
+		if org != nil && (org.State == policy.OrgInvalid || org.State == policy.OrgExpired) {
+			return policy.RuleOrgInvalid
+		}
+		if org != nil && org.State != policy.OrgActive {
+			org = nil
+		}
+		if org != nil {
+			if id := denyRuleForName(org.Rules, name); id != "" {
+				return id
+			}
+			if org.Mode != policy.OrgModeOpen && len(org.DecisionHooks) == 0 && !orgCouldAllow(org.Rules, name) {
+				return policy.RuleOrgNotAllowed
+			}
+		}
+	}
 	for _, r := range g.opts.Policy.Rules(sandbox, true) {
 		if r.Kind != policy.KindNetwork {
 			continue
@@ -449,6 +476,41 @@ func (g *gw) dnsRuleID(sandbox, name string, allowed bool) string {
 	default:
 		return ruleDNSApprovals
 	}
+}
+
+// denyRuleForName returns the ID of the first network deny rule for all
+// ports that matches the name, or "".
+func denyRuleForName(rules []policy.Rule, name string) string {
+	for _, r := range rules {
+		if r.Kind != policy.KindNetwork || r.Action != policy.Deny {
+			continue
+		}
+		for _, h := range r.Hosts {
+			p, err := policy.ParsePattern(h)
+			if err == nil && !p.IsIP() && p.Port == 0 && p.MatchHost(name, 0) {
+				return r.ID
+			}
+		}
+	}
+	return ""
+}
+
+// orgCouldAllow tells if an allow rule of the organisation (network or
+// HTTP) can match the name on some port, as the closed mode of the engine
+// checks it.
+func orgCouldAllow(rules []policy.Rule, name string) bool {
+	for _, r := range rules {
+		if r.Action != policy.Allow {
+			continue
+		}
+		for _, h := range r.Hosts {
+			p, err := policy.ParsePattern(h)
+			if err == nil && !p.IsIP() && p.CouldMatchName(name) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func aRecord(name string, ip netip.Addr) dns.RR {

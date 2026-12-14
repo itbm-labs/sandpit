@@ -235,7 +235,9 @@ func (f *flow) serveHostService(conn net.Conn, port uint16) {
 
 // serveForward serves the forward proxy (gateway.sandpit.internal:3128):
 // CONNECT and absolute URLs. Requests for registry.sandpit.internal go to
-// the registry mirror (see serveMirrorForward and connectMirror).
+// the registry mirror (see serveMirrorForward and connectMirror), and
+// requests for mcp.sandpit.internal go to the MCP gateway (see
+// serveMCPForward and connectMCP).
 func (f *flow) serveForward(conn net.Conn) {
 	f.servePlain(conn, &plainTarget{pathType: audit.PathForward, proxy: true})
 }
@@ -275,6 +277,10 @@ func (f *flow) handleConnect(w http.ResponseWriter, r *http.Request) {
 	}
 	if host == netconf.MirrorName {
 		f.connectMirror(w, port)
+		return
+	}
+	if host == netconf.MCPName {
+		f.connectMCP(w, port)
 		return
 	}
 	u := &upstream{host: host, ip: literal(host), port: port, tls: true}

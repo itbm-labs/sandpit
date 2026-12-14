@@ -323,3 +323,49 @@ func newFuzzGateway(f *testing.F) *gw {
 	}
 	return g.impl
 }
+
+// A DNS query that the organisation policy refuses gets the rule of the
+// organisation in its record, not the default of the preset.
+func TestDNSOrgRuleID(t *testing.T) {
+	h := newHarness(t, "default: allow-all\n")
+	h.res.set("allowed.example", "34.100.0.60")
+	h.res.set("other.example", "34.100.0.61")
+	h.res.set("bad.example", "34.100.0.62")
+	wantRecord := func(name, ruleID, reason string) {
+		t.Helper()
+		if ans := h.query(question(name, dns.TypeA), "udp"); ans.Rcode != dns.RcodeNameError {
+			t.Fatalf("%s: %v", name, ans)
+		}
+		r := h.waitRecord(name, func(r audit.Record) bool {
+			return r.PathType == audit.PathDNS && r.Host == name && r.Decision == "deny" && r.RuleID == ruleID
+		})
+		if !strings.Contains(r.Reason, reason) {
+			t.Errorf("%s: reason %q", name, r.Reason)
+		}
+	}
+
+	if err := h.engine.SetOrg(&policy.Org{State: policy.OrgInvalid}); err != nil {
+		t.Fatal(err)
+	}
+	wantRecord("allowed.example", policy.RuleOrgInvalid, "organisation policy is not valid")
+
+	if err := h.engine.SetOrg(&policy.Org{State: policy.OrgActive, Mode: policy.OrgModeClosed, Rules: []policy.Rule{
+		{ID: "allowed", Action: policy.Allow, Kind: policy.KindNetwork, Hosts: []string{"allowed.example"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if ip, ok := h.guestLookup("allowed.example"); !ok || ip != "34.100.0.60" {
+		t.Fatalf("org allow rule: %q %v", ip, ok)
+	}
+	wantRecord("other.example", policy.RuleOrgNotAllowed, "no rule of the organisation policy")
+
+	if err := h.engine.SetOrg(&policy.Org{State: policy.OrgActive, Mode: policy.OrgModeOpen, Rules: []policy.Rule{
+		{ID: "bad", Action: policy.Deny, Kind: policy.KindNetwork, Hosts: []string{"bad.example"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	wantRecord("bad.example", "org-bad", "rule org-bad denies")
+	if ip, ok := h.guestLookup("other.example"); !ok || ip != "34.100.0.61" {
+		t.Fatalf("open mode: %q %v", ip, ok)
+	}
+}

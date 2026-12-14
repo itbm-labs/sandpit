@@ -22,19 +22,18 @@ import (
 // address and the port; the method is the same, in the same case; and each
 // clean form of the path matches one path pattern of the rule.
 //
+// As in the engine, the local HTTP allow rules of the host replace the
+// HTTP allow rules of the organisation when both apply: the engine checks
+// the rules of the organisation first, so a local rule can only narrow
+// them more (see httpAllows).
+//
 // TODO(policy): the engine needs an entry point for this, for example a
 // Request field that tells that the user approved the destination. Then
 // this copy of the match can go.
 func narrowOnce(rules []policy.Rule, req policy.Request, base policy.Decision) policy.Decision {
-	var allows []policy.Rule
-	for _, r := range rules {
-		if r.Kind != policy.KindHTTP || !hostMatches(r.Hosts, req) {
-			continue
-		}
+	allows, orgOnly, found := httpAllows(rules, req)
+	if found {
 		base.HTTPRules = true
-		if r.Action == policy.Allow {
-			allows = append(allows, r)
-		}
 	}
 	if req.Phase != policy.PhaseHTTP || len(allows) == 0 {
 		return base
@@ -49,11 +48,48 @@ func narrowOnce(rules []policy.Rule, req policy.Request, base policy.Decision) p
 	}
 	return policy.Decision{
 		Action:    policy.Deny,
-		RuleID:    policy.RuleHTTPNarrowed,
+		RuleID:    narrowedRuleID(orgOnly),
 		Reason:    fmt.Sprintf("The HTTP rules for %s do not allow %s. An approval for one connection does not change the HTTP rules.", destLabel(req), what),
 		Explicit:  true,
 		HTTPRules: true,
 	}
+}
+
+// httpAllows returns the HTTP allow rules for the host of the request, and
+// tells if any HTTP rule applies to the host. When local HTTP allow rules
+// apply, it returns only them, as the engine does: the engine applies the
+// HTTP allow rules of the organisation first, and a local rule can only
+// narrow them more. orgOnly tells that the allow rules are rules of the
+// organisation.
+func httpAllows(rules []policy.Rule, req policy.Request) (allows []policy.Rule, orgOnly, found bool) {
+	var org []policy.Rule
+	for _, r := range rules {
+		if r.Kind != policy.KindHTTP || !hostMatches(r.Hosts, req) {
+			continue
+		}
+		found = true
+		switch {
+		case r.Action != policy.Allow:
+		case r.Source == policy.SourceOrg:
+			org = append(org, r)
+		default:
+			allows = append(allows, r)
+		}
+	}
+	if len(allows) == 0 && len(org) > 0 {
+		return org, true, found
+	}
+	return allows, false, found
+}
+
+// narrowedRuleID is the rule ID of a request that the HTTP allow rules of
+// its host do not allow: the rule of the organisation when only its rules
+// apply, as in the engine.
+func narrowedRuleID(orgOnly bool) string {
+	if orgOnly {
+		return policy.RuleOrgHTTPNotAllowed
+	}
+	return policy.RuleHTTPNarrowed
 }
 
 // hostMatches tells if a host pattern matches the host or the address of

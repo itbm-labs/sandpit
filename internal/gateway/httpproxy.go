@@ -838,6 +838,10 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.serveMirrorForward(w, r)
 		return
 	}
+	if p.pt != nil && p.pt.proxy && r.URL.IsAbs() && isMCPHost(r.URL.Host) {
+		f.serveMCPForward(w, r)
+		return
+	}
 	start := time.Now()
 	pt := audit.PathIntercepted
 	if p.pt != nil {
