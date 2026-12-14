@@ -67,9 +67,22 @@ type createPlan struct {
 	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
 	// tplRef is then empty until the kits are composed.
 	kits *kitRequest
+	// move is the move import that makes the sandbox, or nil
+	// (move_import.go).
+	move *moveCreate
 }
 
 func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, error) {
+	return m.createWith(ctx, req, nil)
+}
+
+// createWith checks a create request and starts the create. mv is the move
+// import that makes the sandbox, or nil (move_import.go). With mv, the
+// sandbox gets the ID and the template of mv, the name must be free, and
+// createWith starts no operation: it returns no operation, and it sets
+// mv.e and mv.plan. The caller then holds the operation lock of mv.e, and
+// runs runCreate.
+func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCreate) (*Operation, error) {
 	m.mu.Lock()
 	closed := m.closed
 	m.mu.Unlock()
@@ -145,7 +158,10 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
 	tplRef := ""
-	if kitReq == nil {
+	if mv != nil {
+		// The import put the template in the store.
+		tplRef = mv.tplRef
+	} else if kitReq == nil {
 		ref := req.Template
 		if ref == "" {
 			ref = s.Agents[ag.Name]
@@ -236,11 +252,11 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq}
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, move: mv}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
 	var missing *Error
-	if kitReq == nil {
+	if kitReq == nil && mv == nil {
 		missing = m.checkOfficial(tplRef, s.BaseImage())
 	}
 	// A mount over the Docker folder of a microVM guest also stops only a
@@ -262,6 +278,13 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		// for the helper first.
 		m.mu.Unlock()
 		return nil, newError(CodeConflict, "Try again.", "the name %s is taken", req.Name)
+	}
+	if mv != nil {
+		// An import never uses a sandbox that exists.
+		if xerr := m.checkMoveLocked(mv, req.Name, ag.Name, mode, ws); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 	}
 	var reuse *entry
 	if req.Name != "" {
@@ -312,7 +335,12 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			return nil, xerr
 		}
 	}
-	id := m.allocIDLocked()
+	var id string
+	if mv != nil {
+		id = mv.id
+	} else {
+		id = m.allocIDLocked()
+	}
 	sb := &Sandbox{
 		ID:        id,
 		Name:      name,
@@ -359,6 +387,11 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	m.byID[id] = e
 	m.byName[name] = e
 	m.mu.Unlock()
+	if mv != nil {
+		// The import operation runs the create.
+		mv.e, mv.plan = e, plan
+		return nil, nil
+	}
 
 	op, err := m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		return m.runCreate(ctx, e, plan, opID)
@@ -438,6 +471,11 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	// The lease keeps the template until the sandbox records its digest:
 	// from then on, digestInUse reports it.
 	defer release()
+	if p.move != nil && p.move.digest != "" && tpl.Digest != p.move.digest {
+		// The reference of the template of a moved sandbox moved to
+		// another template during the import (move_import.go).
+		return fail(newError(CodeConflict, "Import the sandbox again.", "the template of sandbox %s changed during the import", name))
+	}
 	ag := p.agent
 	if p.kits == nil {
 		// The agent labels of a kit image do not apply: they could add
@@ -500,6 +538,10 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest}
 	if p.mode == ModeMountless {
 		e.sb.Workdir = templateWorkdir(tpl)
+		if p.move != nil && p.move.workdir != "" {
+			// The clone of a moved sandbox in clone mode.
+			e.sb.Workdir = p.move.workdir
+		}
 	}
 	e.sb.Creds = creds
 	e.sb.Warnings = append(e.sb.Warnings, warnings...)
@@ -510,6 +552,12 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		return fail(newError(CodeInternal, "", "cannot write the state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
 
+	if p.move != nil && p.move.disk != "" {
+		// The disk image of a moved sandbox. Prepare keeps it.
+		if err := placeMovedDisk(p.drv, id, p.move.disk); err != nil {
+			return fail(newError(CodeInternal, "", "cannot place the disk image of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
+		}
+	}
 	progress("preparing the sandbox disk")
 	sb, ags := m.snapshot(e)
 	if err := p.drv.Prepare(ctx, m.buildSpec(ctx, sb, ags, tpl)); err != nil {

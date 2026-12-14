@@ -880,6 +880,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// new one.
 	m.releasePorts(e, sb.ID, sb.Name)
 	m.publishState(sb.ID, sb.Name, stateRemoved, "")
+	// The template that the import of a moved sandbox made goes with it
+	// (move_import.go).
+	m.removeMovedTemplate(sb)
 	// The sandbox can be the last user of a template that lost its tag.
 	m.goBackground(m.pruneTemplates)
 	return warnings, nil

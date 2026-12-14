@@ -328,6 +328,9 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		m.cancel()
 		return nil, err
 	}
+	// The staging folders of the imports that a stopped daemon left
+	// (move_import.go).
+	m.cleanImportDir()
 	if m.tpl != nil {
 		m.tpl.SetInUse(m.digestInUse)
 	}
