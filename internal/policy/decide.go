@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -96,11 +97,18 @@ func (t *target) String() string {
 	return host + ":" + strconv.Itoa(int(t.port))
 }
 
-// eachRule calls fn for each rule that applies to the sandbox: the user,
-// approval and env rules, the template rules of the sandbox, then the
-// preset rules.
+// eachRule calls fn for each rule that applies to the sandbox: the
+// organisation rules, the user, approval and env rules, the template rules
+// of the sandbox, then the rules of the preset that applies.
 // It stops when fn returns false.
 func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
+	if st.org != nil {
+		for _, r := range st.org.rules {
+			if !fn(r) {
+				return
+			}
+		}
+	}
 	for _, r := range st.file {
 		if r.applies(sandbox) && !fn(r) {
 			return
@@ -113,7 +121,7 @@ func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 			}
 		}
 	}
-	if st.preset == PresetBalanced {
+	if st.effectivePreset() == PresetBalanced {
 		for _, r := range balancedPreset().rules {
 			if !fn(r) {
 				return
@@ -122,10 +130,14 @@ func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 	}
 }
 
-// rank orders rules that match with the same specificity: a sandbox rule
-// before a global rule, then user, env, approval, template and preset
-// rules.
+// rank orders rules that match with the same specificity: an organisation
+// rule first, then a sandbox rule before a global rule, then user, env,
+// approval, template and preset rules. A rank is less than 16 (see
+// bestRule).
 func rank(r *cRule) int {
+	if r.Source == SourceOrg {
+		return 15
+	}
 	n := 0
 	if r.Sandbox != "" {
 		n += 8
@@ -200,7 +212,20 @@ func (e *engine) deniedAddr(sandbox string, ip netip.Addr, port uint16) *Rule {
 	if !ip.IsValid() {
 		return nil
 	}
-	if r := e.snapshot().findDeniedAddr(sandbox, ip.WithZone("").Unmap(), port); r != nil {
+	st := e.snapshot()
+	ip = ip.WithZone("").Unmap()
+	if st.org != nil && st.org.failClosed {
+		// The organisation policy is not valid: each address is denied.
+		return &Rule{
+			ID:     RuleOrgInvalid,
+			Action: Deny,
+			Kind:   KindNetwork,
+			Hosts:  []string{ip.String()},
+			Source: SourceOrg,
+			Locked: true,
+		}
+	}
+	if r := st.findDeniedAddr(sandbox, ip, port); r != nil {
 		return ruleCopy(r)
 	}
 	return nil
@@ -220,6 +245,9 @@ func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 		return base
 	}
 	st := e.snapshot()
+	if st.org != nil && st.org.failClosed {
+		return st.org.invalidDecision(t.String())
+	}
 	var forms []string
 	if req.Phase == PhaseHTTP {
 		forms = requestPathForms(req.Path)
@@ -242,6 +270,14 @@ func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 				Rule:     ruleCopy(r),
 				Reason:   fmt.Sprintf("Rule %s denies %s: %s resolves to %s.", r.ID, describe(t.String(), &req), t.name, a),
 				Explicit: r.Source != SourcePreset,
+			}
+		}
+		// 1. The HTTP allow rules of the organisation for the name and
+		// the address.
+		if st.org != nil {
+			if d, ok := st.org.narrowHTTP(&req, &at, forms); ok {
+				d.Reason += fmt.Sprintf(" %s resolves to %s.", t.name, a)
+				return d
 			}
 		}
 		// 4. The HTTP rules of the name and of the address.
@@ -322,7 +358,14 @@ func (st *state) httpRules(sandbox string, t *target) (allows []*cRule, found bo
 	return allows, found
 }
 
-func (e *engine) approvalsOn() bool { return e.opts.Approvals != nil && e.opts.Approvals() }
+// approvalsOn tells if the proxy can ask the user. The organisation policy
+// can turn approvals off.
+func (e *engine) approvalsOn(st *state) bool {
+	if o := st.org; o != nil && (o.failClosed || o.approvalsOff) {
+		return false
+	}
+	return e.opts.Approvals != nil && e.opts.Approvals()
+}
 
 func ruleCopy(r *cRule) *Rule {
 	c := cloneRule(r.Rule)
@@ -343,12 +386,22 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 	if req.Phase == PhaseHTTP {
 		forms = requestPathForms(req.Path)
 	}
-	dest := t.String()
 
-	// 1. Locked organisation rules.
-	if d, ok := e.orgDecision(st, &req, &t); ok {
+	// 1. The organisation layer. Local rules cannot widen it.
+	d, orgHook, decided := e.orgDecision(ctx, st, &req, &t, forms)
+	if decided {
 		return d
 	}
+	d = e.decideLocal(ctx, st, &req, &t, forms, orgHook)
+	return st.orgFinal(&t, d, orgHook != nil)
+}
+
+// decideLocal runs steps 2 to 6 for a request that the organisation layer
+// lets pass. orgHook is the allow of a decision hook of the organisation,
+// or nil.
+func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *target, forms []string, orgHook *Decision) Decision {
+	req, t := *reqp, *tp
+	dest := t.String()
 
 	// 2. Deny rules. A deny rule always wins.
 	if r := st.findDeny(req.Sandbox, &t, &req, forms); r != nil {
@@ -423,7 +476,11 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 		return e.narrow(st, &req, dialTarget(&t, d), forms, d)
 	}
 
-	// 5. Decision hooks.
+	// 5. Decision hooks. A decision hook of the organisation that allowed
+	// the target in step 1 counts first, as an organisation allow rule.
+	if orgHook != nil {
+		return e.narrow(st, &req, dialTarget(&t, *orgHook), forms, *orgHook)
+	}
 	for _, h := range e.opts.Hooks {
 		a, reason := runHook(ctx, h, hookRequest(req, &t))
 		if a != Allow && a != Deny {
@@ -444,8 +501,9 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 	}
 
 	// 6. The default of the preset.
+	preset := st.effectivePreset()
 	switch {
-	case st.preset == PresetAllowAll:
+	case preset == PresetAllowAll:
 		d := Decision{
 			Action: Allow,
 			RuleID: RulePresetAllowAll,
@@ -453,7 +511,7 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 			Reason: fmt.Sprintf("The allow-all preset allows %s.", dest),
 		}
 		return e.narrow(st, &req, dialTarget(&t, d), forms, d)
-	case e.approvalsOn():
+	case e.approvalsOn(st):
 		d := Decision{
 			Action: Ask,
 			RuleID: RulePresetDefault,
@@ -467,16 +525,9 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 		return Decision{
 			Action: Deny,
 			RuleID: RulePresetDefault,
-			Reason: fmt.Sprintf("No rule allows %s, and the %s preset denies all other destinations.", dest, st.preset),
+			Reason: fmt.Sprintf("No rule allows %s, and the %s preset denies all other destinations.", dest, preset),
 		}
 	}
-}
-
-// orgDecision is the slot for the locked organisation rules of phase 4.
-// Local rules cannot widen these rules. It returns false when no locked
-// rule makes a decision.
-func (e *engine) orgDecision(*state, *Request, *target) (Decision, bool) {
-	return Decision{}, false
 }
 
 // allowDecision is the decision of a network allow rule.
@@ -512,13 +563,21 @@ func dialTarget(t *target, d Decision) *target {
 }
 
 // narrow applies the HTTP rules to a network allow. At PhaseConnection it
-// only sets HTTPRules. At PhaseHTTP, when HTTP allow rules apply to the
-// host, one of them must allow the method and the path.
+// only sets HTTPRules. At PhaseHTTP, when local HTTP allow rules apply to
+// the host, one of them must allow the method and the path. The
+// organisation layer already applied the HTTP allow rules of the
+// organisation (orgState.narrowHTTP), so a local HTTP rule can only narrow
+// them more. When only organisation HTTP allow rules apply, the decision
+// names the one that allows the request.
 func (e *engine) narrow(st *state, req *Request, t *target, forms []string, base Decision) Decision {
 	allows, found := st.httpRules(req.Sandbox, t)
 	base.HTTPRules = found
 	if req.Phase != PhaseHTTP || len(allows) == 0 {
 		return base
+	}
+	local := slices.DeleteFunc(slices.Clone(allows), func(r *cRule) bool { return r.Source == SourceOrg })
+	if len(local) > 0 {
+		allows = local
 	}
 	for _, r := range allows {
 		if r.matchRequest(req.Method, forms) {
@@ -531,6 +590,17 @@ func (e *engine) narrow(st *state, req *Request, t *target, forms []string, base
 				HTTPRules: true,
 				ByAddress: base.ByAddress,
 			}
+		}
+	}
+	if len(local) == 0 {
+		// Only organisation rules apply, and the organisation layer
+		// checks them first. This keeps the deny if it did not.
+		return Decision{
+			Action:    Deny,
+			RuleID:    RuleOrgHTTPNotAllowed,
+			Reason:    fmt.Sprintf("The HTTP rules of the organisation policy for %s do not allow %s.", t.String(), describe("this request", req)),
+			Explicit:  true,
+			HTTPRules: true,
 		}
 	}
 	return Decision{
@@ -590,6 +660,17 @@ func (e *engine) dnsAllowed(sandbox, name string) bool {
 		return false
 	}
 	st := e.snapshot()
+	if o := st.org; o != nil {
+		if o.failClosed {
+			return false
+		}
+		// In the closed mode, an organisation allow rule must be able to
+		// match the name, unless a decision hook of the organisation
+		// can allow it.
+		if o.closed && !o.nameAllowed(n) && len(o.hooks) == 0 {
+			return false
+		}
+	}
 	denied := false
 	st.eachRule(sandbox, func(r *cRule) bool {
 		if r.Action != Deny || r.Kind != KindNetwork {
@@ -606,7 +687,7 @@ func (e *engine) dnsAllowed(sandbox, name string) bool {
 	if denied {
 		return false
 	}
-	if st.preset == PresetAllowAll || e.approvalsOn() {
+	if st.effectivePreset() == PresetAllowAll || e.approvalsOn(st) {
 		return true
 	}
 	allowed := false
@@ -630,6 +711,11 @@ func (e *engine) intercept(sandbox, host string, port uint16) bool {
 	if !ok || t.gateway {
 		return false
 	}
-	_, found := e.snapshot().httpRules(sandbox, &t)
+	st := e.snapshot()
+	if st.org != nil && st.org.failClosed {
+		// The organisation layer denies each connection.
+		return false
+	}
+	_, found := st.httpRules(sandbox, &t)
 	return found
 }

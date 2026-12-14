@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/netip"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -113,5 +114,193 @@ func FuzzDecide(f *testing.F) {
 		}
 		e.DNSAllowed("my-sandbox", host)
 		e.Intercept("my-sandbox", host, port)
+	})
+}
+
+// FuzzDecideOrg checks that untrusted hosts, addresses, methods and paths
+// from a guest never pass the organisation layer, whatever the local
+// policy allows: an organisation deny rule always denies, the closed mode
+// allows only what the organisation allows, the HTTP rules of the
+// organisation narrow each request, approvals that are off never ask, and
+// a policy that is not valid denies all.
+func FuzzDecideOrg(f *testing.F) {
+	f.Add("api.anthropic.com", "", uint16(443), "GET", "/v1/messages", false, uint8(0))
+	f.Add("pastebin.com", "1.1.1.1", uint16(443), "POST", "/new", true, uint8(1))
+	f.Add("a.b.pastebin.com", "9.9.9.9", uint16(80), "", "", false, uint8(0))
+	f.Add("api.github.com", "140.82.112.5", uint16(443), "POST", "/repos/x?y", true, uint8(0))
+	f.Add("evil.example", "8.8.8.8", uint16(53), "", "", false, uint8(0))
+	f.Add("api.anthropic.com", "5.6.7.8", uint16(443), "", "", false, uint8(0))
+	f.Add("", "10.1.2.3", uint16(22), "", "", false, uint8(1))
+	f.Add("host.sandpit.internal", "192.168.127.254", uint16(8080), "GET", "/", true, uint8(0))
+	f.Add("unknown.example", "", uint16(443), "get", "%2e%2e/x", true, uint8(2))
+	f.Add("[::ffff:9.9.9.9]", "", uint16(443), "", "", false, uint8(1))
+	f.Add("mcp.example", "7.7.7.7", uint16(443), "GET", "/", true, uint8(3))
+	f.Add("localhost", "8.8.8.8", uint16(53), "", "", false, uint8(0))
+
+	const user = orgUserPolicy + `  - allow: network
+    hosts: ["0.0.0.0/0", "[::/0]", "pastebin.com:443"]
+    id: user-cidr-all
+  - allow: http
+    hosts: ["**"]
+    methods: [ANY]
+    id: user-http-all
+`
+	path := f.TempDir() + "/policy.yaml"
+	if err := writeFileAtomic(path, []byte(user)); err != nil {
+		f.Fatal(err)
+	}
+	newEngine := func(o *Org) *Engine {
+		e, err := NewEngine(Options{Path: path, Approvals: func() bool { return true }})
+		if err != nil {
+			f.Fatal(err)
+		}
+		if err := e.SetOrg(o); err != nil {
+			f.Fatal(err)
+		}
+		return e
+	}
+	closed := testOrg(OrgModeClosed)
+	closed.MaxPreset = PresetBalanced
+	open := testOrg(OrgModeOpen)
+	open.Approvals = OrgApprovalsOff
+	open.Preset = PresetDenyAll
+	invalid := testOrg(OrgModeOpen)
+	invalid.State = OrgInvalid
+	// closedOff is a closed policy with approvals off and a forced
+	// deny-all preset, and an HTTP allow rule for addresses only.
+	closedOff := testOrg(OrgModeClosed)
+	closedOff.Approvals = OrgApprovalsOff
+	closedOff.Preset = PresetDenyAll
+	closedOff.Rules = append(closedOff.Rules, Rule{ID: "ip-http", Action: Allow, Kind: KindHTTP, Hosts: []string{"7.7.7.0/24"}, Methods: []string{"GET"}})
+	orgs := []*Org{closed, open, invalid, closedOff}
+	engines := make([]*Engine, len(orgs))
+	for i, o := range orgs {
+		engines[i] = newEngine(o)
+	}
+
+	// The host patterns of the organisation rules of each policy.
+	type orgPatterns struct{ denies, allows, httpAllows []Pattern }
+	patterns := make([]orgPatterns, len(orgs))
+	for i, o := range orgs {
+		for _, r := range o.Rules {
+			for _, h := range r.Hosts {
+				p, err := ParsePattern(h)
+				if err != nil {
+					f.Fatal(err)
+				}
+				switch {
+				case r.Action == Deny && r.Kind == KindNetwork:
+					patterns[i].denies = append(patterns[i].denies, p)
+				case r.Action == Allow:
+					patterns[i].allows = append(patterns[i].allows, p)
+					if r.Kind == KindHTTP {
+						patterns[i].httpAllows = append(patterns[i].httpAllows, p)
+					}
+				}
+			}
+		}
+	}
+	matchAny := func(pats []Pattern, host string, a netip.Addr, port uint16) bool {
+		for _, p := range pats {
+			if host != "" && p.MatchHost(host, port) || a.IsValid() && p.MatchIP(a, port) {
+				return true
+			}
+		}
+		return false
+	}
+
+	f.Fuzz(func(t *testing.T, host, addr string, port uint16, method, p string, phaseHTTP bool, which uint8) {
+		mode := int(which) % len(engines)
+		e := engines[mode]
+		denies, allows, httpAllows := patterns[mode].denies, patterns[mode].allows, patterns[mode].httpAllows
+		closedMode := mode == 0 || mode == 3
+		req := Request{Sandbox: "my-sandbox", Host: host, Port: port, Method: method, Path: p}
+		if a, err := netip.ParseAddr(addr); err == nil {
+			req.IP = a
+		}
+		if phaseHTTP {
+			req.Phase = PhaseHTTP
+		}
+		d := e.Decide(context.Background(), req)
+		e.DNSAllowed("my-sandbox", host)
+		e.Intercept("my-sandbox", host, port)
+		passed := d.Action == Allow || d.Action == Ask
+
+		// The target as the engine sees it.
+		tg, ok := newTarget(req.Host, req.IP, req.Port)
+		if !ok {
+			if passed {
+				t.Fatalf("a request that is not valid passed: %+v", d)
+			}
+			return
+		}
+		if mode == 2 {
+			if passed || d.RuleID != RuleOrgInvalid && d.RuleID != RuleInvalidRequest {
+				t.Fatalf("an invalid organisation policy did not deny: %+v", d)
+			}
+			if e.DNSAllowed("my-sandbox", host) && tg.name != "" && !tg.hostServices && !tg.gateway {
+				t.Fatalf("an invalid organisation policy resolves %q", host)
+			}
+			return
+		}
+		if tg.hostServices || tg.gateway {
+			return // Built-in rules.
+		}
+
+		// An organisation deny rule always wins.
+		for _, a := range append([]netip.Addr{{}}, tg.ips...) {
+			if matchAny(denies, tg.name, a, port) && passed {
+				t.Fatalf("an organisation deny rule matches %q %s, but the decision is %+v", tg.name, a, d)
+			}
+		}
+		if mode == 1 || mode == 3 {
+			// Approvals off and a forced deny-all preset.
+			if d.Action == Ask {
+				t.Fatalf("approvals are off, but the decision asks: %+v", d)
+			}
+			if strings.HasPrefix(d.RuleID, "balanced:") || d.RuleID == RulePresetAllowAll {
+				t.Fatalf("a preset rule decided with a forced deny-all preset: %+v", d)
+			}
+		}
+		// In the closed mode, an allow, an ask and a deny that is not
+		// explicit (an implicit allow of the gateway can replace it) are
+		// only for a destination that the organisation allows: the
+		// destination that the gateway dials.
+		if closedMode && (passed || d.Action == Deny && !d.Explicit) {
+			if d.RuleID == RulePresetAllowAll {
+				t.Fatalf("the allow-all preset decided over a balanced maximum: %+v", d)
+			}
+			if d.ByAddress || tg.name == "" {
+				for _, a := range tg.ips {
+					if !matchAny(allows, "", a, port) {
+						t.Fatalf("closed mode allows the address %s: %+v", a, d)
+					}
+				}
+			} else if !matchAny(allows, tg.name, netip.Addr{}, port) {
+				t.Fatalf("closed mode allows the name %q: %+v", tg.name, d)
+			}
+		}
+		// The organisation HTTP rules allow only GET, for the host name
+		// and for each address, also an address that the guest chose.
+		if req.Phase == PhaseHTTP && passed && req.Method != "GET" {
+			for _, a := range append([]netip.Addr{{}}, tg.ips...) {
+				if matchAny(httpAllows, tg.name, a, port) {
+					t.Fatalf("an organisation HTTP rule allows %q: %+v", req.Method, d)
+				}
+			}
+		}
+
+		// The addresses that the gateway resolves for an allowed name.
+		if d.Action == Allow && !d.ByAddress && tg.name != "" {
+			for _, a := range []netip.Addr{req.IP, netip.MustParseAddr("9.9.9.7")} {
+				if !a.IsValid() {
+					continue
+				}
+				d2 := e.DecideAddrs(req, []netip.Addr{a}, d)
+				if d2.Action == Allow && matchAny(denies, "", a.Unmap(), port) {
+					t.Fatalf("DecideAddrs allows the denied address %s: %+v", a, d2)
+				}
+			}
+		}
 	})
 }
