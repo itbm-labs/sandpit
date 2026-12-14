@@ -41,7 +41,7 @@ func (c *Client) SandboxSSH(ctx context.Context, id string) (*api.SSHEndpoint, e
 // has returned, the end of ctx does not close the connection. Close the
 // connection when you are done.
 func (c *Client) DialSSH(ctx context.Context, id string) (net.Conn, error) {
-	u := "ws://sandpitd/v1/sandboxes/" + url.PathEscape(id) + "/ssh/connect"
+	u := c.wsURL("/v1/sandboxes/" + url.PathEscape(id) + "/ssh/connect")
 	hdr := http.Header{}
 	if c.userAgent != "" {
 		hdr.Set("User-Agent", c.userAgent)

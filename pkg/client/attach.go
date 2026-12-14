@@ -85,7 +85,7 @@ type Session struct {
 // to copy stdin and output. Use Wait to get the exit code. Cancel ctx or
 // call Close to end the attach; the session keeps running in the sandbox.
 func (c *Client) Attach(ctx context.Context, execID string, opts AttachOptions) (*Session, error) {
-	u := "ws://sandpitd/v1/execs/" + url.PathEscape(execID) + "/attach"
+	u := c.wsURL("/v1/execs/" + url.PathEscape(execID) + "/attach")
 	hdr := http.Header{}
 	if c.userAgent != "" {
 		hdr.Set("User-Agent", c.userAgent)

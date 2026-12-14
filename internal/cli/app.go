@@ -209,11 +209,11 @@ func (a *app) client() (*client.Client, error) {
 	if host == "" {
 		host = a.d.Getenv("SANDPIT_HOST")
 	}
+	if client.IsRemoteHost(host) {
+		return nil, phase("Remote host access (ssh:// and tcp://)", 4)
+	}
 	c, err := a.d.NewClient(host)
 	if err != nil {
-		if errors.Is(err, client.ErrRemoteHost) {
-			return nil, phase("Remote host access (ssh:// and tcp://)", 4)
-		}
 		var ud *paths.UnsafeDirError
 		if errors.As(err, &ud) {
 			return nil, &sandpitError{msg: err.Error(), hint: ud.Hint()}

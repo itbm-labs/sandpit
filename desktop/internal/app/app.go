@@ -115,6 +115,10 @@ func init() {
 
 // Run starts the app and returns when it ends.
 func Run(cfg Config) error {
+	// The app talks only to the local daemon of this user.
+	if client.IsRemoteHost(cfg.Host) {
+		return errors.New("cannot use the daemon host: the desktop app connects only to the local daemon; use a unix:// or npipe:// host, or no host")
+	}
 	c, err := client.New(cfg.Host, client.WithUserAgent("sandpit-desktop/"+cfg.Version))
 	if err != nil {
 		return fmt.Errorf("cannot use the daemon host: %w", err)

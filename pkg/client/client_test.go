@@ -42,18 +42,20 @@ func TestSocketPath(t *testing.T) {
 	}{
 		{host: "unix:///run/x.sock", want: "/run/x.sock"},
 		{host: "/run/y.sock", want: "/run/y.sock"},
-		{host: "ssh://me@server", wantErr: ErrRemoteHost},
-		{host: "tcp://server:2376", wantErr: ErrRemoteHost},
+		{host: "  /run/z.sock ", want: "/run/z.sock"},
+		{host: "ssh://me@server", wantErr: errNoLocalSocket},
+		{host: "tcp://server:2376", wantErr: errNoLocalSocket},
+		{host: "foo://server", wantErr: ErrRemoteHost},
+		{host: "server:22", wantErr: ErrRemoteHost},
 		{host: "unix://relative", wantErr: errors.New("bad")},
-		{host: "server:22", wantErr: errors.New("bad")},
 	}
 	for _, tt := range tests {
 		got, err := SocketPath(tt.host)
 		if tt.wantErr != nil {
 			if err == nil {
 				t.Errorf("SocketPath(%q) = %q, want an error", tt.host, got)
-			} else if errors.Is(tt.wantErr, ErrRemoteHost) && !errors.Is(err, ErrRemoteHost) {
-				t.Errorf("SocketPath(%q) error = %v, want ErrRemoteHost", tt.host, err)
+			} else if (tt.wantErr == ErrRemoteHost || tt.wantErr == errNoLocalSocket) && !errors.Is(err, tt.wantErr) {
+				t.Errorf("SocketPath(%q) error = %v, want %v", tt.host, err, tt.wantErr)
 			}
 			continue
 		}
@@ -65,8 +67,65 @@ func TestSocketPath(t *testing.T) {
 	if got, _ := SocketPath(""); got != "/tmp/rt/sandpitd.sock" {
 		t.Errorf("default socket = %q", got)
 	}
-	if _, err := New("ssh://x"); !errors.Is(err, ErrRemoteHost) {
-		t.Errorf("New(ssh) error = %v", err)
+	if _, err := New("gopher://x"); !errors.Is(err, ErrRemoteHost) || !strings.Contains(err.Error(), "unknown daemon host scheme") {
+		t.Errorf("New(gopher) error = %v", err)
+	}
+	// A value of an unknown form with an "@" can have a password: the
+	// error leaves the value out.
+	if _, err := New("http://me:hunter2@server"); err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("New(http with a password) error = %v", err)
+	}
+}
+
+func TestNewHosts(t *testing.T) {
+	tests := []struct {
+		host, want string
+		remote     bool
+		socket     string
+		base       string
+	}{
+		{host: "unix:///run/x.sock", want: "unix:///run/x.sock", socket: "/run/x.sock", base: "http://sandpitd"},
+		{host: "ssh://server", want: "ssh://server", remote: true, base: "http://sandpitd"},
+		{host: "ssh://me@server:2222/run/user/1000/sandpitd-remote.sock", want: "ssh://me@server:2222/run/user/1000/sandpitd-remote.sock", remote: true, base: "http://sandpitd"},
+		{host: "ssh://me@[2001:db8::1]:22/", want: "ssh://me@[2001:db8::1]:22", remote: true, base: "http://sandpitd"},
+	}
+	for _, tt := range tests {
+		c, err := New(tt.host)
+		if err != nil {
+			t.Errorf("New(%q): %v", tt.host, err)
+			continue
+		}
+		if c.Host() != tt.want || c.Remote() != tt.remote || c.Socket() != tt.socket || c.BaseURL() != tt.base {
+			t.Errorf("New(%q): host %q, remote %v, socket %q, base %q", tt.host, c.Host(), c.Remote(), c.Socket(), c.BaseURL())
+		}
+	}
+	if !IsRemoteHost(" ssh://x") || !IsRemoteHost("tcp://x:1") || IsRemoteHost("unix:///x") || IsRemoteHost("") {
+		t.Error("IsRemoteHost is wrong")
+	}
+	// A tcp:// host needs a client certificate.
+	if _, err := New("tcp://server:7443"); err == nil || !strings.Contains(err.Error(), "client certificate") {
+		t.Errorf("tcp:// with no certificate: %v", err)
+	}
+	if _, err := New("tcp://server:7443", WithHTTPClient(http.DefaultClient)); err != nil {
+		t.Errorf("tcp:// with an HTTP client: %v", err)
+	}
+}
+
+// A message from the daemon must not change the terminal: the client
+// changes the control characters, except newline and tab, to spaces.
+func TestErrorTextIsCleaned(t *testing.T) {
+	body := `{"code":"invalid_argument","message":"bad\u001b[2Jvalue\nline 2","hint":"try\u202eagain"}`
+	e := responseError(&http.Response{StatusCode: 400}, []byte(body)).(*Error)
+	if e.Message != "bad [2Jvalue\nline 2" || e.Hint != "try again" {
+		t.Errorf("message %q, hint %q", e.Message, e.Hint)
+	}
+	e = responseError(&http.Response{StatusCode: 502}, []byte("\x1b]0;title\x07"+strings.Repeat("x", 300))).(*Error)
+	if strings.ContainsAny(e.Message, "\x1b\x07") || len(e.Message) > 300 {
+		t.Errorf("plain body message %q", e.Message)
+	}
+	long := strings.Repeat("y", 10000)
+	if e := fromAPIError(&api.Error{Code: CodeInternal, Message: long}); len(e.Message) > maxMessage+3 {
+		t.Errorf("message of %d bytes", len(e.Message))
 	}
 }
 
@@ -106,7 +165,7 @@ func TestAPIError(t *testing.T) {
 	}
 	srv.AddSandbox(api.Sandbox{Name: "x", Agent: "shell"})
 	srv.Lock()
-	srv.FailPublish = &api.Error{Code: CodeNotImplemented, Message: "Port publishing comes in phase 9 of the Sandpit roadmap."}
+	srv.FailPublish = &api.Error{Code: CodeNotImplemented, Message: "Port publishing is not available in this version of Sandpit."}
 	srv.Unlock()
 	_, err = c.PublishPort(context.Background(), "x", api.Port{HostPort: 1, GuestPort: 1})
 	if !IsNotImplemented(err) {

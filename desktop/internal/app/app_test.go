@@ -272,3 +272,14 @@ func TestNeedDaemonRestart(t *testing.T) {
 		}
 	}
 }
+
+// The app talks only to the local daemon: Run refuses a remote host before
+// it makes a client or a window.
+func TestRunRefusesRemoteHost(t *testing.T) {
+	for _, host := range []string{"ssh://me@server", "tcp://server:7443"} {
+		err := Run(Config{Host: host})
+		if err == nil || !strings.Contains(err.Error(), "only to the local daemon") {
+			t.Errorf("Run(%q) error = %v", host, err)
+		}
+	}
+}
