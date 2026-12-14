@@ -362,6 +362,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Docker:    &docker,
 		SSHAgent:  sshCfg,
 		Labels:    labels,
+		NoMCP:     req.NoMCP,
 	}
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {

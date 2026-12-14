@@ -4,10 +4,13 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/itbm/sandpit/internal/agents"
+	"github.com/itbm/sandpit/internal/gateway/netconf"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/oauth"
 )
 
@@ -29,8 +32,22 @@ import (
 // guestproto.Config.Browser and BROWSER=guestproto.BrowserShim. Remove
 // calls OAuthHooks.Forget.
 //
-// No log line, event or error of this file contains a placeholder or a
-// value of an agent file.
+// MCP gateway entries. At each start of a sandbox with the MCP gateway
+// (mcpGateway), startFiles adds the files of the MCP adapter of its agent
+// (agents.Agent.MCPFiles): one entry agents.MCPEntryName with
+// netconf.MCPURL and the token of the sandbox (Sandbox.MCPToken), in the
+// configuration file of the agent. guestEnv sets the guest variables
+// agents.GuestEnvMCPURL and agents.GuestEnvMCPToken, and the start adds
+// them to the kit hooks that declare them (kitMCPEnv). With the gateway
+// off, startFiles sends the removal files of the adapter: the guest agent
+// removes an entry of Sandpit, for example from a saved template, and
+// keeps an entry of the user. The MCP files need a guest agent with
+// guestproto.FeatureAgentFiles2. At a start the guest agent is the one of
+// the daemon. pushAgentFiles leaves such files out for an older guest
+// agent of a running sandbox, with a warning.
+//
+// No log line, event or error of this file contains a placeholder, a
+// token or a value of an agent file.
 
 // OAuthHooks connect the manager to the OAuth logins of the daemon. The
 // daemon gives its oauth.Manager. The methods must be safe for concurrent
@@ -110,15 +127,79 @@ func (m *manager) agentFiles(sb *Sandbox) ([]guestproto.AgentFile, *Error) {
 }
 
 // startFiles returns the agent files for guestproto.Config.Files at a
-// start. An error goes to the log, and the sandbox starts with no agent
-// files: the agent can still use an API key or a login in the sandbox.
+// start: the files of the OAuth adapter, then the MCP files (mcpFiles).
+// An error of the OAuth files goes to the log, and the sandbox starts with
+// no OAuth files: the agent can still use an API key or a login in the
+// sandbox. MCP files that do not go with the OAuth files go to the log,
+// and the sandbox starts with no MCP files.
 func (m *manager) startFiles(sb *Sandbox) []guestproto.AgentFile {
 	files, xerr := m.agentFiles(sb)
 	if xerr != nil {
 		m.log.Warn("the sandbox starts with no agent files", "sandbox", sb.Name, "err", xerr.Message)
+		files = nil
+	}
+	mcp := m.mcpFiles(sb)
+	if len(mcp) == 0 {
+		return files
+	}
+	all := append(slices.Clip(files), mcp...)
+	if err := guestproto.ValidateAgentFiles(all); err != nil {
+		m.log.Warn("the sandbox starts with no MCP gateway entry", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
+		return files
+	}
+	return all
+}
+
+// mcpGateway tells if a start of the sandbox gets the MCP gateway entry
+// and variables: the sandbox is not a helper, the create did not turn the
+// gateway off (Sandbox.NoMCP), the sandbox has a valid token, and the
+// setting mcp.gateway is on.
+func (m *manager) mcpGateway(sb *Sandbox) bool {
+	return sb.Helper == nil && !sb.NoMCP && validMCPToken(sb.MCPToken) && m.settings().MCPGatewayEnabled()
+}
+
+// mcpFiles returns the MCP files of the agent adapter of a sandbox for a
+// start: the entry with the URL and the token when the sandbox has the
+// MCP gateway, else the removal files. A helper sandbox and an agent with
+// no MCP adapter get no files.
+func (m *manager) mcpFiles(sb *Sandbox) []guestproto.AgentFile {
+	if sb.Helper != nil {
 		return nil
 	}
-	return files
+	ag, ok := agents.Lookup(sb.Agent)
+	if !ok || ag.MCP == nil {
+		return nil
+	}
+	if m.mcpGateway(sb) {
+		return guestAgentFiles(ag.MCPFiles(netconf.MCPURL, sb.MCPToken))
+	}
+	return guestAgentFiles(ag.MCPRemovalFiles(netconf.MCPURL))
+}
+
+// mcpGuestEnv returns the guest variables of the MCP gateway of a
+// sandbox, or nil when it has no gateway (mcpGateway).
+func (m *manager) mcpGuestEnv(sb *Sandbox) map[string]string {
+	if !m.mcpGateway(sb) {
+		return nil
+	}
+	return map[string]string{agents.GuestEnvMCPURL: netconf.MCPURL, agents.GuestEnvMCPToken: sb.MCPToken}
+}
+
+// files2Only leaves out the files that need guestproto.FeatureAgentFiles2
+// (guestproto.AgentFile.NeedsFiles2) when the guest agent does not have
+// the feature. It returns the files to send and the number of files that
+// it left out.
+func files2Only(files []guestproto.AgentFile, features []string) ([]guestproto.AgentFile, int) {
+	if slices.Contains(features, guestproto.FeatureAgentFiles2) {
+		return files, 0
+	}
+	out := make([]guestproto.AgentFile, 0, len(files))
+	for _, f := range files {
+		if !f.NeedsFiles2() {
+			out = append(out, f)
+		}
+	}
+	return out, len(files) - len(out)
 }
 
 // pushAgentFiles sends the agent files of the OAuth adapter to the guest
@@ -159,6 +240,14 @@ func (m *manager) pushAgentFiles(ctx context.Context, e *entry) error {
 	if !slices.Contains(features, guestproto.FeatureAgentFiles) {
 		return newError(CodeUnavailable, "Stop and start the sandbox: the next start writes the files. Run: sandpit stop "+sb.Name+" && sandpit start "+sb.Name,
 			"the guest agent of sandbox %s cannot write agent files", sb.Name)
+	}
+	files, left := files2Only(files, features)
+	if left > 0 {
+		m.log.Warn("the guest agent of the sandbox is too old for some agent files; the next start writes them",
+			"sandbox", sb.Name, "files", left)
+	}
+	if len(files) == 0 {
+		return nil
 	}
 	resp, err := rt.call(cctx, guestproto.Request{Op: guestproto.OpAgentFiles, Files: files})
 	if err != nil && resp.Error == "" {
@@ -212,4 +301,34 @@ func guestAgentFiles(files []agents.GuestFile) []guestproto.AgentFile {
 			Format: f.Format, Under: f.Under, OwnedPrefix: f.OwnedPrefix}
 	}
 	return out
+}
+
+// kitMCPEnv adds the guest variables of the MCP gateway (mcpGuestEnv) to
+// each kit hook of tr that declares them (kits.Translation.InstallEnv and
+// StartupEnv). A kit hook gets only its declared variables, so the guest
+// variables do not reach it otherwise. A value that the hook has already
+// gets the value of the daemon.
+func kitMCPEnv(tr *kits.Translation, env map[string]string) {
+	if tr == nil || len(env) == 0 {
+		return
+	}
+	add := func(hooks []guestproto.KitHook, declared [][]string) {
+		for i := range hooks {
+			if i >= len(declared) {
+				return
+			}
+			for _, name := range declared[i] {
+				v, ok := env[name]
+				if !ok {
+					continue
+				}
+				hooks[i].Env = slices.DeleteFunc(hooks[i].Env, func(item string) bool {
+					return strings.HasPrefix(item, name+"=")
+				})
+				hooks[i].Env = append(hooks[i].Env, name+"="+v)
+			}
+		}
+	}
+	add(tr.Config.Install, tr.InstallEnv)
+	add(tr.Config.Startup, tr.StartupEnv)
 }

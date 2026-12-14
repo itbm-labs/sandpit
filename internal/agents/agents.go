@@ -55,6 +55,10 @@ type Agent struct {
 	// subscription login that Sandpit supports. The template labels do
 	// not change it. See AgentFiles.
 	OAuth *OAuth `json:"-"`
+	// MCP is the MCP adapter, or nil when the agent reads no MCP
+	// configuration file that Sandpit can write. The template labels do
+	// not change it. See MCPFiles.
+	MCP *MCPAdapter `json:"-"`
 
 	// available is true when this version of Sandpit supports the agent.
 	// Only the built-in table sets it.

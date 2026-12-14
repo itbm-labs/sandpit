@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -347,4 +349,93 @@ func FuzzBrowserOpen(f *testing.F) {
 			t.Fatalf("round trip: %+v, %v; want %+v", again, err, o)
 		}
 	})
+}
+
+// The rules of the fields of FeatureAgentFiles2.
+func TestAgentFileFiles2(t *testing.T) {
+	mcp := AgentFile{
+		Path:        ".claude.json",
+		Merge:       map[string]json.RawMessage{"mcp-gateway": json.RawMessage(`{"url":"http://mcp.sandpit.internal:8811/mcp"}`)},
+		Format:      AgentFileFormatJSON,
+		Under:       "mcpServers",
+		OwnedPrefix: "http://mcp.sandpit.internal:",
+	}
+	toml := AgentFile{
+		Path:   ".codex/config.toml",
+		Merge:  map[string]json.RawMessage{"mcp-gateway": json.RawMessage(`{"url":"u"}`), "old": json.RawMessage(`null`)},
+		Format: AgentFileFormatTOMLTable,
+		Under:  "mcp_servers",
+	}
+	for _, tc := range []struct {
+		name string
+		file AgentFile
+		mod  func(f *AgentFile)
+		ok   bool
+	}{
+		{"JSON", mcp, func(*AgentFile) {}, true},
+		{"TOML", toml, func(*AgentFile) {}, true},
+		{"dotted under", mcp, func(f *AgentFile) { f.Under = "a.b-c.D_1" }, true},
+		{"owned prefix at the top level", mcp, func(f *AgentFile) { f.Format, f.Under = "", "" }, true},
+		{"empty name in under", mcp, func(f *AgentFile) { f.Under = "a..b" }, false},
+		{"dot first in under", mcp, func(f *AgentFile) { f.Under = ".a" }, false},
+		{"dot last in under", mcp, func(f *AgentFile) { f.Under = "a." }, false},
+		{"space in under", mcp, func(f *AgentFile) { f.Under = "a b" }, false},
+		{"letter that is not ASCII in under", mcp, func(f *AgentFile) { f.Under = "é" }, false},
+		{"owned prefix and keep if set", mcp, func(f *AgentFile) { f.KeepIfSet = true }, false},
+		{"owned prefix and marker", mcp, func(f *AgentFile) { f.Marker = "sandpit" }, false},
+		{"TOML and keep if set", toml, func(f *AgentFile) { f.KeepIfSet = true }, false},
+		{"TOML and marker", toml, func(f *AgentFile) { f.Marker = "sandpit" }, false},
+		{"TOML key with a dot", toml, func(f *AgentFile) { f.Merge = map[string]json.RawMessage{"a.b": json.RawMessage(`{}`)} }, false},
+		{"TOML key with a quote", toml, func(f *AgentFile) { f.Merge = map[string]json.RawMessage{`a"`: json.RawMessage(`{}`)} }, false},
+		{"long TOML key", toml, func(f *AgentFile) {
+			f.Merge = map[string]json.RawMessage{strings.Repeat("k", maxAgentFileTOMLKey+1): json.RawMessage(`{}`)}
+		}, false},
+		{"longest TOML key", toml, func(f *AgentFile) {
+			f.Merge = map[string]json.RawMessage{strings.Repeat("k", maxAgentFileTOMLKey): json.RawMessage(`{}`)}
+		}, true},
+		{"TOML value that is a string", toml, func(f *AgentFile) { f.Merge = map[string]json.RawMessage{"k": json.RawMessage(`"top-secret"`)} }, false},
+		{"TOML value that is an array", toml, func(f *AgentFile) { f.Merge = map[string]json.RawMessage{"k": json.RawMessage(` [1]`)} }, false},
+		{"TOML value with white space", toml, func(f *AgentFile) { f.Merge = map[string]json.RawMessage{"k": json.RawMessage(" {}\n")} }, true},
+	} {
+		f := tc.file
+		f.Merge = maps.Clone(f.Merge)
+		tc.mod(&f)
+		err := f.Validate()
+		if (err == nil) != tc.ok {
+			t.Errorf("%s: Validate = %v, want ok %v", tc.name, err, tc.ok)
+		}
+		if err != nil && strings.Contains(err.Error(), "top-secret") {
+			t.Errorf("%s: the error quotes a value: %v", tc.name, err)
+		}
+	}
+
+	// Files with one path: another Under is good, the same Under or
+	// another format is not.
+	account := validAgentFile()
+	account.Path, account.Marker, account.KeepIfSet = ".claude.json", "", true
+	if err := ValidateAgentFiles([]AgentFile{account, mcp}); err != nil {
+		t.Errorf("one path with two Under values: %v", err)
+	}
+	if err := ValidateAgentFiles([]AgentFile{mcp, mcp}); err == nil || !strings.Contains(err.Error(), "same path") {
+		t.Errorf("one path with one Under: %v", err)
+	}
+	asTOML := toml
+	asTOML.Path = mcp.Path
+	if err := ValidateAgentFiles([]AgentFile{mcp, asTOML}); err == nil || !strings.Contains(err.Error(), "another format") {
+		t.Errorf("one path with two formats: %v", err)
+	}
+
+	// NeedsFiles2 and UnderPath.
+	if account.NeedsFiles2() || !mcp.NeedsFiles2() || !toml.NeedsFiles2() {
+		t.Error("NeedsFiles2 is wrong")
+	}
+	if owned := (AgentFile{OwnedPrefix: "p"}); !owned.NeedsFiles2() {
+		t.Error("an owned prefix needs FeatureAgentFiles2")
+	}
+	if p := account.UnderPath(); p != nil {
+		t.Errorf("UnderPath with no Under = %q", p)
+	}
+	if p := (AgentFile{Under: "a.b-c"}).UnderPath(); !slices.Equal(p, []string{"a", "b-c"}) {
+		t.Errorf("UnderPath = %q", p)
+	}
 }

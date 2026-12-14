@@ -468,6 +468,9 @@ func TestGuestConfig(t *testing.T) {
 		"USER_VAR":        "u",
 		"SANDPIT":         "1",
 		"SANDPIT_SANDBOX": sb.Name,
+		// The MCP gateway variables (oauthfiles.go).
+		"MCP_GATEWAY_URL":         netconf.MCPURL,
+		"MCP_SENTINEL_TOKEN_NAME": te.get(sb.ID).MCPToken,
 	}
 	if !maps.Equal(spec.Guest.Env, want) {
 		t.Fatalf("guest env:\n got %v\nwant %v", spec.Guest.Env, want)

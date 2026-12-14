@@ -465,6 +465,10 @@ type Sandbox struct {
 	// gateway. Operations and events never show it, and the API must not
 	// show it.
 	MCPToken string `json:"mcp_token,omitempty"`
+	// NoMCP turns the MCP gateway off for the sandbox: a start gives the
+	// guest no MCP gateway entry and no MCP gateway variables. The create
+	// sets it (CreateRequest.NoMCP), and it does not change after that.
+	NoMCP bool `json:"no_mcp,omitempty"`
 	// Kit is the kit part of a sandbox with kits (kits.go), or nil. The
 	// create sets it, and a recreate changes it. KitState gives the kit
 	// state.
@@ -532,6 +536,8 @@ type CreateRequest struct {
 	// KitOptions are the host values for some capability types. They need
 	// Kits. Nil means the defaults.
 	KitOptions *KitOptions
+	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
+	NoMCP bool
 
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).

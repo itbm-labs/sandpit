@@ -1,0 +1,195 @@
+#!/bin/sh
+# mcp-config-check.sh checks that each agent reads the MCP gateway entry
+# that Sandpit writes into its configuration file (see
+# internal/agents/mcp.go and internal/guest/agent/agentfiles.go).
+#
+# Usage:
+#   scripts/mcp-config-check.sh [AGENT]...
+#
+# AGENT is claude, codex, gemini, copilot or opencode. The default is all
+# of them. The script:
+#
+#   1. installs the npm package of each agent, with the pinned version of
+#      the Dockerfile of its official template (templates/<template>/
+#      Dockerfile), into a temporary folder;
+#   2. runs the Go test TestWriteMCPConfigHome, which writes a home folder
+#      for each agent with the code of the guest agent: first an MCP entry
+#      of the user, "user-docs", then the entry of Sandpit, "mcp-gateway";
+#   3. runs the MCP commands of each agent with that home folder, and
+#      checks that the agent lists both entries, with the URL of the
+#      gateway and the type of a remote server.
+#
+# The commands of the agents try to connect to the servers. The names do
+# not resolve, so each server shows as not connected. That is correct.
+# The script never logs in and sends no prompt.
+#
+# Kiro CLI has no npm package, so the script does not check it. Its entry
+# has the documented form of ~/.kiro/settings/mcp.json.
+#
+# The script runs on Linux, because the guest agent is Linux code. The
+# exit code is 0 when each agent reads both entries, 1 when a check or an
+# install fails, and 2 for a usage error.
+#
+# Environment:
+#   NPM      the npm command (default: npm)
+#   GO       the go command (default: go)
+#   TMPDIR   the folder for the packages (about 1 GB)
+#   TIMEOUT  the time limit of each agent command in seconds (default: 120)
+
+set -eu
+
+NPM="${NPM:-npm}"
+GO="${GO:-go}"
+TIMEOUT="${TIMEOUT:-120}"
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+GATEWAY_URL="http://mcp.sandpit.internal:8811/mcp"
+USER_URL="https://user-docs.invalid/mcp"
+
+usage() {
+	echo "usage: $0 [claude|codex|gemini|copilot|opencode]..." >&2
+	exit 2
+}
+
+AGENTS=""
+for a in "$@"; do
+	case "$a" in
+	claude | codex | gemini | copilot | opencode) AGENTS="$AGENTS $a" ;;
+	-h | --help) usage ;;
+	*) echo "mcp-config-check: unknown agent $a" >&2 && usage ;;
+	esac
+done
+[ -n "$AGENTS" ] || AGENTS="claude codex gemini copilot opencode"
+
+case "$TIMEOUT" in
+"" | *[!0-9]*) echo "mcp-config-check: TIMEOUT is not a number of seconds" >&2 && usage ;;
+esac
+
+# pinned_version prints the value of "ARG <name>=" in the Dockerfile of a
+# template.
+pinned_version() {
+	v=$(sed -n "s/^ARG $2=//p" "$ROOT/templates/$1/Dockerfile")
+	case "$v" in
+	"" | *[!0-9A-Za-z.+-]*)
+		echo "mcp-config-check: no pinned version $2 in templates/$1/Dockerfile" >&2
+		exit 1
+		;;
+	esac
+	echo "$v"
+}
+
+# package prints the npm package of an agent with its pinned version.
+package() {
+	case "$1" in
+	claude) echo "@anthropic-ai/claude-code@$(pinned_version claude-code CLAUDE_CODE_VERSION)" ;;
+	codex) echo "@openai/codex@$(pinned_version codex CODEX_VERSION)" ;;
+	gemini) echo "@google/gemini-cli@$(pinned_version gemini GEMINI_CLI_VERSION)" ;;
+	copilot) echo "@github/copilot@$(pinned_version copilot COPILOT_VERSION)" ;;
+	opencode) echo "opencode-ai@$(pinned_version opencode OPENCODE_VERSION)" ;;
+	esac
+}
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/sandpit-mcp-check.XXXXXX")
+trap 'rm -rf "$WORK"' EXIT INT TERM
+PREFIX="$WORK/npm"
+HOMES="$WORK/homes"
+CWD="$WORK/work"
+mkdir -p "$PREFIX" "$HOMES" "$CWD"
+
+PACKAGES=""
+for a in $AGENTS; do
+	PACKAGES="$PACKAGES $(package "$a")"
+done
+echo "mcp-config-check: installing$PACKAGES"
+# shellcheck disable=SC2086 # one word for each package
+if ! "$NPM" install --global --prefix "$PREFIX" --no-audit --no-fund --loglevel=error $PACKAGES >"$WORK/npm.log" 2>&1; then
+	cat "$WORK/npm.log" >&2
+	echo "mcp-config-check: npm install failed" >&2
+	exit 1
+fi
+
+echo "mcp-config-check: writing the agent files with the guest agent code"
+if ! (cd "$ROOT" && SANDPIT_MCP_CHECK_HOME="$HOMES" "$GO" test ./internal/guest/agent -run '^TestWriteMCPConfigHome$' -count=1 >"$WORK/go.log" 2>&1); then
+	cat "$WORK/go.log" >&2
+	echo "mcp-config-check: the Go test that writes the agent files failed" >&2
+	exit 1
+fi
+
+# The template of Gemini CLI turns folder trust off. Here the user
+# settings trust the folder of the commands, which has the same effect
+# for the MCP servers.
+if [ -d "$HOMES/gemini/.gemini" ]; then
+	printf '{"%s": "TRUST_FOLDER"}\n' "$CWD" >"$HOMES/gemini/.gemini/trustedFolders.json"
+fi
+
+# run_agent AGENT ARG... runs the command of an agent with the arguments,
+# its home folder and a clean environment, and writes the output to $OUT. The output has the token of
+# the test, so the script shows it only with the token hidden.
+OUT="$WORK/out"
+run_agent() {
+	agent=$1
+	shift
+	(cd "$CWD" && env -i PATH="$PREFIX/bin:$(dirname "$(command -v node)"):/usr/bin:/bin" \
+		HOME="$HOMES/$agent" TERM=dumb NO_COLOR=1 CI=1 \
+		DISABLE_AUTOUPDATER=1 CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+		COPILOT_AUTO_UPDATE=false COPILOT_TELEMETRY_DISABLED=true OPENCODE_DISABLE_AUTOUPDATE=1 \
+		timeout "$TIMEOUT" "$PREFIX/bin/$agent" "$@" </dev/null >"$OUT" 2>&1) || true
+}
+
+# expect checks that the last output has each text.
+FAILED=0
+expect() {
+	agent=$1
+	what=$2
+	shift 2
+	for text in "$@"; do
+		if ! grep -qF -- "$text" "$OUT"; then
+			echo "mcp-config-check: $agent: $what has no \"$text\":" >&2
+			sed 's/sandpit-mcp-[0-9a-f]*/sandpit-mcp-<token>/g' "$OUT" >&2
+			FAILED=1
+			return 1
+		fi
+	done
+	return 0
+}
+
+for a in $AGENTS; do
+	ok=1
+	case "$a" in
+	claude)
+		run_agent claude mcp get mcp-gateway
+		expect claude "claude mcp get" "Type: http" "URL: $GATEWAY_URL" "Authorization: Bearer sandpit-mcp-" || ok=0
+		run_agent claude mcp list
+		expect claude "claude mcp list" "mcp-gateway: $GATEWAY_URL (HTTP)" "user-docs: $USER_URL (HTTP)" || ok=0
+		;;
+	codex)
+		run_agent codex mcp get mcp-gateway --json
+		expect codex "codex mcp get" '"type": "streamable_http"' "\"url\": \"$GATEWAY_URL\"" '"Authorization": "Bearer sandpit-mcp-' || ok=0
+		run_agent codex mcp list
+		expect codex "codex mcp list" "mcp-gateway" "user-docs" "$USER_URL" || ok=0
+		;;
+	gemini)
+		run_agent gemini mcp list
+		expect gemini "gemini mcp list" "mcp-gateway: $GATEWAY_URL (http)" "user-docs: $USER_URL (http)" || ok=0
+		;;
+	copilot)
+		run_agent copilot mcp get mcp-gateway
+		expect copilot "copilot mcp get" "Type: http" "URL: $GATEWAY_URL" "Authorization:" "Tools: * (all)" || ok=0
+		run_agent copilot mcp list
+		expect copilot "copilot mcp list" "mcp-gateway (http)" "user-docs (http)" || ok=0
+		;;
+	opencode)
+		run_agent opencode mcp list
+		expect opencode "opencode mcp list" "mcp-gateway" "$GATEWAY_URL" "user-docs" "$USER_URL" || ok=0
+		;;
+	esac
+	if [ "$ok" = 1 ]; then
+		echo "mcp-config-check: $a ($(package "$a")): reads mcp-gateway and keeps user-docs"
+	fi
+done
+
+if [ "$FAILED" != 0 ]; then
+	echo "mcp-config-check: FAILED" >&2
+	exit 1
+fi
+echo "mcp-config-check: all agents read the MCP gateway entry"

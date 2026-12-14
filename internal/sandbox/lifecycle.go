@@ -164,6 +164,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		return fail(err)
 	}
 	if kr != nil {
+		kitMCPEnv(kr.tr, m.mcpGuestEnv(sb))
 		if err := m.startKitRun(ctx, e, kr); err != nil {
 			m.kitStopped(e)
 			return fail(err)
@@ -468,7 +469,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
-			Env:            guestEnv(sb, ag, m.sec, m.custom, browser),
+			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, m.mcpGuestEnv(sb)),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
@@ -526,13 +527,15 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
 // variables, the credential placeholders (of the services, then of the
 // custom secrets), BROWSER, the adapter environment, the user environment,
-// the secret variables of a helper sandbox (helperSecretEnv), then SANDPIT
-// and SANDPIT_SANDBOX. A later value wins. BROWSER is
+// the secret variables of a helper sandbox (helperSecretEnv), the
+// variables of the MCP gateway (mcp, see manager.mcpGuestEnv), then
+// SANDPIT and SANDPIT_SANDBOX. A later value wins, so the user
+// environment cannot change the MCP variables. BROWSER is
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
 // SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
 // the user environment cannot change it.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool) map[string]string {
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool, mcp map[string]string) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
@@ -548,6 +551,7 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	maps.Copy(env, ag.Env)
 	maps.Copy(env, sb.Env)
 	maps.Copy(env, helperSecretEnv(sb))
+	maps.Copy(env, mcp)
 	env["SANDPIT"] = "1"
 	env["SANDPIT_SANDBOX"] = sb.Name
 	if sshForwarding(sb) {

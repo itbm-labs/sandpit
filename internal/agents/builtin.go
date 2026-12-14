@@ -71,6 +71,7 @@ var builtins = []Agent{
 		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase: 1,
 		OAuth: &OAuth{Service: "anthropic", Files: claudeFiles},
+		MCP:   claudeMCP,
 		// The session history, the task lists, the shell snapshots, the
 		// feature flag cache and the credential file of Claude Code.
 		StatePaths: []string{
@@ -91,6 +92,7 @@ var builtins = []Agent{
 		Rules: []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"},
 		Phase: 1,
 		OAuth: &OAuth{Service: "openai", Files: codexFiles},
+		MCP:   codexMCP,
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
@@ -111,6 +113,7 @@ var builtins = []Agent{
 		},
 		Phase: 1,
 		OAuth: &OAuth{Service: "google", Files: geminiFiles},
+		MCP:   geminiMCP,
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
 		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
@@ -149,6 +152,7 @@ var builtins = []Agent{
 			"COPILOT_TELEMETRY_DISABLED": "true",
 		},
 		Phase:     2,
+		MCP:       copilotMCP,
 		available: true,
 	},
 	{
@@ -170,6 +174,7 @@ var builtins = []Agent{
 		},
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		Phase:     2,
+		MCP:       opencodeMCP,
 		available: true,
 	},
 	{
@@ -189,6 +194,7 @@ var builtins = []Agent{
 		// auto-updater and the telemetry.
 		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
 		Phase:     2,
+		MCP:       kiroMCP,
 		available: true,
 	},
 }
@@ -223,6 +229,10 @@ func (a Agent) clone() Agent {
 	if a.OAuth != nil {
 		o := *a.OAuth
 		a.OAuth = &o
+	}
+	if a.MCP != nil {
+		mc := *a.MCP
+		a.MCP = &mc
 	}
 	return a
 }

@@ -66,6 +66,7 @@ func TestBuiltin(t *testing.T) {
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:       1,
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
+		MCP:         claudeMCP,
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
@@ -107,9 +108,10 @@ func TestBuiltin(t *testing.T) {
 		Rules:       []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
 		Env:         map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
 		Phase:       2,
+		MCP:         copilotMCP,
 		available:   true,
 	}
-	if !reflect.DeepEqual(copilot, wantCopilot) {
+	if !sameAgent(copilot, wantCopilot) {
 		t.Errorf("copilot = %+v", copilot)
 	}
 	opencode, _ := Lookup("opencode")
@@ -126,9 +128,10 @@ func TestBuiltin(t *testing.T) {
 		},
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		Phase:     2,
+		MCP:       opencodeMCP,
 		available: true,
 	}
-	if !reflect.DeepEqual(opencode, wantOpencode) {
+	if !sameAgent(opencode, wantOpencode) {
 		t.Errorf("opencode = %+v", opencode)
 	}
 	kiro, _ := Lookup("kiro")
@@ -145,9 +148,10 @@ func TestBuiltin(t *testing.T) {
 		},
 		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
 		Phase:     2,
+		MCP:       kiroMCP,
 		available: true,
 	}
-	if !reflect.DeepEqual(kiro, wantKiro) {
+	if !sameAgent(kiro, wantKiro) {
 		t.Errorf("kiro = %+v", kiro)
 	}
 	if b, _ := json.Marshal(shell); !strings.Contains(string(b), `"rules":[]`) {
@@ -181,10 +185,16 @@ func TestBuiltin(t *testing.T) {
 
 // sameAgent tells if two adapters are equal. reflect.DeepEqual is false
 // for two func values that are not nil, so the OAuth adapters compare by
-// their service and by the address of their Files function.
+// their service and by the address of their Files function, and the MCP
+// adapters by their files.
 func sameAgent(a, b Agent) bool {
 	oa, ob := a.OAuth, b.OAuth
+	ma, mb := a.MCPFiles("http://mcp.test:1/mcp", "t"), b.MCPFiles("http://mcp.test:1/mcp", "t")
+	if (a.MCP == nil) != (b.MCP == nil) || !reflect.DeepEqual(ma, mb) {
+		return false
+	}
 	a.OAuth, b.OAuth = nil, nil
+	a.MCP, b.MCP = nil, nil
 	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
 		return false
 	}

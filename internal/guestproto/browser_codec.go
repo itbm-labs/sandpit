@@ -1,6 +1,7 @@
 package guestproto
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -25,6 +26,14 @@ import (
 //
 // The agent files go to the guest in Config.Files and Request.Files. The
 // daemon and the guest agent check them with ValidateAgentFiles.
+//
+// The fields AgentFile.Format, AgentFile.Under and AgentFile.OwnedPrefix
+// need a guest agent with FeatureAgentFiles2 (see AgentFile.NeedsFiles2).
+// Two files can have the same path when their Under is not the same, for
+// example the OAuth account and the MCP entry of ~/.claude.json. An older
+// guest agent refuses this. Thus the daemon sends such files in
+// Config.Files only to the guest agent of its own version, and in
+// Request.Files only to a guest agent with the feature.
 
 // Limits of the BrowserOpen and BrowserResult frames.
 const (
@@ -56,6 +65,9 @@ const (
 	// maxAgentFileOwnedPrefix is the longest AgentFile.OwnedPrefix in
 	// bytes.
 	maxAgentFileOwnedPrefix = 256
+	// maxAgentFileTOMLKey is the longest merge key of a TOML file in
+	// bytes.
+	maxAgentFileTOMLKey = 128
 )
 
 // Errors of the BROWSER shim URL. They do not quote the URL.
@@ -232,23 +244,52 @@ func decodeObject(b []byte, v any) error {
 
 // ValidateAgentFiles checks the agent files of Config.Files or
 // Request.Files: at most MaxAgentFiles files, each valid (see
-// AgentFile.Validate), and no two files with the same path. The errors
+// AgentFile.Validate), and no two files with the same path and the same
+// Under. Files with the same path must have the same format. The errors
 // give the index and the path, but never a value of AgentFile.Merge.
 func ValidateAgentFiles(files []AgentFile) error {
 	if len(files) > MaxAgentFiles {
 		return fmt.Errorf("agent files: %d files; the limit is %d", len(files), MaxAgentFiles)
 	}
 	seen := make(map[string]int, len(files))
+	formats := make(map[string]string, len(files))
 	for i, f := range files {
 		if err := f.Validate(); err != nil {
 			return fmt.Errorf("agent files: file %d: %w", i, err)
 		}
-		if j, ok := seen[f.Path]; ok {
+		key := f.Path + "\x00" + f.Under
+		if j, ok := seen[key]; ok {
 			return fmt.Errorf("agent files: file %d has the same path as file %d", i, j)
 		}
-		seen[f.Path] = i
+		seen[key] = i
+		format := f.Format
+		if format == "" {
+			format = AgentFileFormatJSON
+		}
+		if other, ok := formats[f.Path]; ok && other != format {
+			return fmt.Errorf("agent files: file %d has the path of another file with another format", i)
+		}
+		formats[f.Path] = format
 	}
 	return nil
+}
+
+// NeedsFiles2 tells if the guest agent needs FeatureAgentFiles2 to write
+// the file: the file sets Format, Under or OwnedPrefix. A guest agent with
+// no such feature ignores these fields and merges the keys at the top
+// level of a JSON file, so the daemon must not send it such a file.
+func (f AgentFile) NeedsFiles2() bool {
+	return f.Format != "" || f.Under != "" || f.OwnedPrefix != ""
+}
+
+// UnderPath returns the names of AgentFile.Under: the keys of the nested
+// JSON objects, or the parts of the TOML table name. It returns nil when
+// Under is empty. Use it only on a valid file.
+func (f AgentFile) UnderPath() []string {
+	if f.Under == "" {
+		return nil
+	}
+	return strings.Split(f.Under, ".")
 }
 
 // Validate checks one agent file:
@@ -265,7 +306,13 @@ func ValidateAgentFiles(files []AgentFile) error {
 //   - Format is empty, AgentFileFormatJSON or AgentFileFormatTOMLTable.
 //     A file with Under needs a Format, and a TOML file needs Under.
 //   - Under has at most 128 bytes, and OwnedPrefix at most 256 bytes,
-//     of valid UTF-8 with no control character.
+//     of valid UTF-8 with no control character. Under is one or more
+//     names with a dot between two names. A name has only ASCII letters,
+//     digits, "_" and "-".
+//   - A TOML file, and a file with OwnedPrefix, has no KeepIfSet and no
+//     Marker.
+//   - Each merge key of a TOML file is a name as in Under, with at most
+//     128 bytes. Each value of a TOML file is a JSON object or null.
 //
 // The error tells the path, but never a value of Merge.
 func (f AgentFile) Validate() error {
@@ -314,7 +361,49 @@ func (f AgentFile) Validate() error {
 	if len(f.OwnedPrefix) > maxAgentFileOwnedPrefix || !utf8.ValidString(f.OwnedPrefix) || hasControl(f.OwnedPrefix) {
 		return fmt.Errorf("%q: the owned prefix is not valid", f.Path)
 	}
+	if f.Under != "" {
+		for _, name := range strings.Split(f.Under, ".") {
+			if !isAgentFileName(name) {
+				return fmt.Errorf("%q: the merge location (under) is not names with a dot between them", f.Path)
+			}
+		}
+	}
+	if (f.Format == AgentFileFormatTOMLTable || f.OwnedPrefix != "") && (f.KeepIfSet || f.Marker != "") {
+		return fmt.Errorf("%q: keep_if_set and marker do not go with a TOML file or an owned prefix", f.Path)
+	}
+	if f.Format == AgentFileFormatTOMLTable {
+		for k, v := range f.Merge {
+			if len(k) > maxAgentFileTOMLKey || !isAgentFileName(k) {
+				return fmt.Errorf("%q: a merge key of a TOML file is not a name", f.Path)
+			}
+			if !isJSONObjectOrNull(v) {
+				return fmt.Errorf("%q: a merge value of a TOML file is not a JSON object or null", f.Path)
+			}
+		}
+	}
 	return nil
+}
+
+// isAgentFileName tells if s is a name of AgentFile.Under or a merge key
+// of a TOML file: one or more ASCII letters, digits, "_" and "-". Such a
+// name is a bare key in TOML.
+func isAgentFileName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// isJSONObjectOrNull tells if the valid JSON value v is an object or null.
+func isJSONObjectOrNull(v json.RawMessage) bool {
+	t := bytes.TrimSpace(v)
+	return (len(t) > 0 && t[0] == '{') || bytes.Equal(t, []byte("null"))
 }
 
 // checkAgentFilePath checks the form of AgentFile.Path. The error quotes

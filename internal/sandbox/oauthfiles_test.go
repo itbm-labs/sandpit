@@ -17,7 +17,9 @@ import (
 	"github.com/itbm/sandpit/internal/agents"
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/gateway/netconf"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/oauth"
 )
 
@@ -115,6 +117,18 @@ func withOAuth(f *fakeOAuth) envOpt {
 
 // wantFiles returns the agent files of an adapter for tokens, as the
 // manager sends them.
+// oauthOnly returns the files that are not MCP files: the files with no
+// field of guestproto.FeatureAgentFiles2.
+func oauthOnly(files []guestproto.AgentFile) []guestproto.AgentFile {
+	var out []guestproto.AgentFile
+	for _, f := range files {
+		if !f.NeedsFiles2() {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func wantFiles(t *testing.T, agent string, tokens oauth.GuestTokens) []guestproto.AgentFile {
 	t.Helper()
 	ag, ok := agents.Lookup(agent)
@@ -209,13 +223,16 @@ func TestOAuthStartConfig(t *testing.T) {
 	if len(want) != 2 {
 		t.Fatalf("%d files from the adapter, want 2", len(want))
 	}
-	gotJSON, _ := json.Marshal(g.Files)
+	gotJSON, _ := json.Marshal(oauthOnly(g.Files))
 	wantJSON, _ := json.Marshal(want)
 	if string(gotJSON) != string(wantJSON) {
 		t.Errorf("Config.Files =\n%s\nwant\n%s", gotJSON, wantJSON)
 	}
 	if err := guestproto.ValidateAgentFiles(g.Files); err != nil {
 		t.Error(err)
+	}
+	if len(g.Files) != 3 || g.Files[2].Under != "mcpServers" {
+		t.Errorf("the OAuth files do not come first, with the MCP file after them: %d files", len(g.Files))
 	}
 	if !slices.Contains(f.askedFor(), "claude-app/anthropic") {
 		t.Errorf("GuestTokens calls %q", f.askedFor())
@@ -227,7 +244,7 @@ func TestOAuthStartConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	var back guestproto.Config
-	if err := json.Unmarshal(b, &back); err != nil || !back.Browser || len(back.Files) != 2 || back.Files[1].Marker != agents.FileMarker {
+	if err := json.Unmarshal(b, &back); err != nil || !back.Browser || len(oauthOnly(back.Files)) != 2 || back.Files[1].Marker != agents.FileMarker {
 		t.Errorf("config JSON round trip: %v %+v", err, back.Files)
 	}
 
@@ -240,8 +257,8 @@ func TestOAuthStartConfig(t *testing.T) {
 	if g.Browser || g.Env["BROWSER"] != "" {
 		t.Errorf("shim off: Browser %v, BROWSER %q", g.Browser, g.Env["BROWSER"])
 	}
-	if len(g.Files) != 2 {
-		t.Errorf("shim off: %d files, want 2", len(g.Files))
+	if len(oauthOnly(g.Files)) != 2 {
+		t.Errorf("shim off: %d files, want 2", len(oauthOnly(g.Files)))
 	}
 	te.setSettings(func(s *config.Settings) { s.OAuth.BrowserShim = nil })
 	op, err := te.m.Create(bg, CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "web"), Start: true, Env: map[string]string{"BROWSER": "/usr/bin/true"}})
@@ -251,8 +268,8 @@ func TestOAuthStartConfig(t *testing.T) {
 		t.Errorf("user BROWSER: Browser %v, BROWSER %q", g.Browser, g.Env["BROWSER"])
 	}
 	// No login for that sandbox: no files.
-	if len(g.Files) != 0 {
-		t.Errorf("no login: files %+v", g.Files)
+	if len(oauthOnly(g.Files)) != 0 {
+		t.Errorf("no login: files %+v", oauthOnly(g.Files))
 	}
 }
 
@@ -272,8 +289,8 @@ func TestOAuthStartCodex(t *testing.T) {
 		t.Errorf("GuestTokens calls at the start: %q", calls)
 	}
 	g := te.drv.spec(sb.ID).Guest
-	if len(g.Files) != 1 || g.Files[0].Path != ".codex/auth.json" || g.Files[0].Mode != 0o600 {
-		t.Fatalf("Config.Files %+v", g.Files)
+	if files := oauthOnly(g.Files); len(files) != 1 || files[0].Path != ".codex/auth.json" || files[0].Mode != 0o600 {
+		t.Fatalf("Config.Files %+v", files)
 	}
 	var tokens struct {
 		AccessToken string `json:"access_token"`
@@ -292,8 +309,8 @@ func TestOAuthStartNoFiles(t *testing.T) {
 		te := newTestEnv(t)
 		sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "app"), Start: true})
 		g := te.drv.spec(sb.ID).Guest
-		if g.Browser || len(g.Files) != 0 {
-			t.Errorf("Browser %v, files %+v", g.Browser, g.Files)
+		if g.Browser || len(oauthOnly(g.Files)) != 0 {
+			t.Errorf("Browser %v, files %+v", g.Browser, oauthOnly(g.Files))
 		}
 		if _, ok := g.Env["BROWSER"]; ok {
 			t.Errorf("BROWSER = %q with no hooks", g.Env["BROWSER"])
@@ -331,8 +348,8 @@ func TestOAuthStartNoFiles(t *testing.T) {
 		noID.ID = ""
 		f.set("codex-app", "openai", noID)
 		sb := te.create(CreateRequest{Agent: "codex", Workspace: workspaceDir(t, "app"), Start: true})
-		if g := te.drv.spec(sb.ID).Guest; len(g.Files) != 0 {
-			t.Errorf("files %+v", g.Files)
+		if g := te.drv.spec(sb.ID).Guest; len(oauthOnly(g.Files)) != 0 {
+			t.Errorf("files %+v", oauthOnly(g.Files))
 		}
 		err := te.m.PushAgentFiles(bg, sb.Name)
 		e := wantCode(t, err, CodeInternal)
@@ -345,8 +362,8 @@ func TestOAuthStartNoFiles(t *testing.T) {
 		f.err = errors.New("the state file is broken\x1b[2J")
 		te := newTestEnv(t, withOAuth(f))
 		sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "app"), Start: true})
-		if g := te.drv.spec(sb.ID).Guest; len(g.Files) != 0 {
-			t.Errorf("files %+v", g.Files)
+		if g := te.drv.spec(sb.ID).Guest; len(oauthOnly(g.Files)) != 0 {
+			t.Errorf("files %+v", oauthOnly(g.Files))
 		}
 		e := wantCode(t, te.m.PushAgentFiles(bg, sb.Name), CodeUnavailable)
 		if strings.Contains(e.Message, "\x1b") || !strings.Contains(e.Message, "the state file is broken") {
@@ -491,8 +508,8 @@ func TestPushAgentFiles(t *testing.T) {
 		t.Errorf("%d calls to a stopped sandbox", n-before)
 	}
 	te.mustOp(te.m.Start(bg, sb.Name))
-	if g := te.drv.spec(sb.ID).Guest; len(g.Files) != 2 {
-		t.Errorf("files at the next start %+v", g.Files)
+	if g := te.drv.spec(sb.ID).Guest; len(oauthOnly(g.Files)) != 2 {
+		t.Errorf("files at the next start %+v", oauthOnly(g.Files))
 	}
 
 	// An unknown sandbox.
@@ -606,4 +623,164 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// mcpFile returns the MCP file of Config.Files, or false.
+func mcpFile(files []guestproto.AgentFile) (guestproto.AgentFile, bool) {
+	for _, f := range files {
+		if f.NeedsFiles2() {
+			return f, true
+		}
+	}
+	return guestproto.AgentFile{}, false
+}
+
+// TestMCPStart checks the MCP gateway entry and variables of a start: the
+// entry has the token of the sandbox, the variables win over the user
+// environment, and with the gateway off the start removes the entry of
+// Sandpit and sets no variables. The log has no token.
+func TestMCPStart(t *testing.T) {
+	var buf syncBuffer
+	te := newTestEnv(t, func(_ *testEnv, o *Options) {
+		o.Logger = slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	})
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "app"), Start: true,
+		Env: map[string]string{agents.GuestEnvMCPURL: "http://evil.example/", "USER_VAR": "u"}})
+	token := te.get(sb.ID).MCPToken
+	if !validMCPToken(token) {
+		t.Fatalf("token %q", token)
+	}
+	g := te.drv.spec(sb.ID).Guest
+	if g.Env[agents.GuestEnvMCPURL] != netconf.MCPURL || g.Env[agents.GuestEnvMCPToken] != token || g.Env["USER_VAR"] != "u" {
+		t.Errorf("guest variables %q=%q, %s has the token: %v", agents.GuestEnvMCPURL, g.Env[agents.GuestEnvMCPURL],
+			agents.GuestEnvMCPToken, g.Env[agents.GuestEnvMCPToken] == token)
+	}
+	f, ok := mcpFile(g.Files)
+	if !ok || f.Path != ".claude.json" || f.Under != "mcpServers" || f.OwnedPrefix != agents.MCPOwnedPrefix(netconf.MCPURL) {
+		t.Fatalf("MCP file %+v", f)
+	}
+	if entry := string(f.Merge[agents.MCPEntryName]); !strings.Contains(entry, "Bearer "+token) || !strings.Contains(entry, netconf.MCPURL) {
+		t.Errorf("the entry has not the token and the URL")
+	}
+	if err := guestproto.ValidateAgentFiles(g.Files); err != nil {
+		t.Error(err)
+	}
+
+	// The setting mcp.gateway off: the removal file and no variables.
+	te.mustOp(te.m.Stop(bg, sb.Name, 0))
+	te.setSettings(func(s *config.Settings) { off := false; s.MCP.Gateway = &off })
+	te.mustOp(te.m.Start(bg, sb.Name))
+	g = te.drv.spec(sb.ID).Guest
+	if _, ok := g.Env[agents.GuestEnvMCPToken]; ok || g.Env[agents.GuestEnvMCPURL] != "http://evil.example/" {
+		t.Errorf("gateway off: variables %q", g.Env[agents.GuestEnvMCPURL])
+	}
+	if f, ok := mcpFile(g.Files); !ok || string(f.Merge[agents.MCPEntryName]) != "null" || f.Mode != 0 {
+		t.Errorf("gateway off: MCP file %+v", f)
+	}
+	te.setSettings(func(s *config.Settings) { s.MCP.Gateway = nil })
+
+	// A sandbox that the create made with no MCP gateway.
+	no := te.create(CreateRequest{Agent: "codex", Workspace: workspaceDir(t, "no"), Start: true, NoMCP: true})
+	if !te.get(no.ID).NoMCP {
+		t.Error("the sandbox does not keep NoMCP")
+	}
+	g = te.drv.spec(no.ID).Guest
+	if _, ok := g.Env[agents.GuestEnvMCPURL]; ok {
+		t.Error("NoMCP: the guest has the MCP variables")
+	}
+	if f, ok := mcpFile(g.Files); !ok || f.Format != guestproto.AgentFileFormatTOMLTable || string(f.Merge[agents.MCPEntryName]) != "null" {
+		t.Errorf("NoMCP: MCP file %+v", f)
+	}
+
+	// The shell agent has no MCP adapter, but gets the variables.
+	sh := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "sh"), Start: true})
+	g = te.drv.spec(sh.ID).Guest
+	if _, ok := mcpFile(g.Files); ok || g.Env[agents.GuestEnvMCPToken] != te.get(sh.ID).MCPToken {
+		t.Errorf("shell: files %+v, token variable set %v", g.Files, g.Env[agents.GuestEnvMCPToken] != "")
+	}
+
+	for _, s := range []string{token, te.get(sh.ID).MCPToken} {
+		if strings.Contains(buf.String(), s) {
+			t.Errorf("the log has an MCP token:\n%s", buf.String())
+		}
+	}
+}
+
+// A helper sandbox, a sandbox with no valid token and an agent with no
+// adapter get no MCP files. MCP files that do not go with the OAuth
+// files leave the start with the OAuth files only.
+func TestMCPFiles(t *testing.T) {
+	te := newTestEnv(t)
+	token := newMCPToken()
+	for _, tc := range []struct {
+		name string
+		sb   *Sandbox
+		want bool // MCP files with the entry
+	}{
+		{"claude", &Sandbox{Name: "a", Agent: "claude", MCPToken: token}, true},
+		{"helper", &Sandbox{Name: "h", Agent: "shell", MCPToken: token, Helper: &HelperInfo{Kind: HelperKindMCP}}, false},
+		{"bad token", &Sandbox{Name: "b", Agent: "claude", MCPToken: "sandpit-mcp-x"}, false},
+		{"unknown agent", &Sandbox{Name: "u", Agent: "nosuch", MCPToken: token}, false},
+	} {
+		files := te.mi.mcpFiles(tc.sb)
+		got := len(files) == 1 && string(files[0].Merge[agents.MCPEntryName]) != "null"
+		if got != tc.want {
+			t.Errorf("%s: files %+v", tc.name, files)
+		}
+		if env := te.mi.mcpGuestEnv(tc.sb); (env != nil) != (tc.want || tc.name == "unknown agent") {
+			t.Errorf("%s: variables %v", tc.name, env != nil)
+		}
+	}
+	if files := te.mi.mcpFiles(&Sandbox{Agent: "shell", Helper: &HelperInfo{}}); files != nil {
+		t.Errorf("helper: files %+v", files)
+	}
+}
+
+func TestFiles2Only(t *testing.T) {
+	plain := guestproto.AgentFile{Path: "a.json", Merge: map[string]json.RawMessage{"k": json.RawMessage(`1`)}}
+	mcp := plain
+	mcp.Format, mcp.Under = guestproto.AgentFileFormatJSON, "x"
+	files := []guestproto.AgentFile{plain, mcp}
+	if got, left := files2Only(files, []string{guestproto.FeatureAgentFiles, guestproto.FeatureAgentFiles2}); len(got) != 2 || left != 0 {
+		t.Errorf("new guest: %d files, %d left out", len(got), left)
+	}
+	if got, left := files2Only(files, []string{guestproto.FeatureAgentFiles}); len(got) != 1 || got[0].Under != "" || left != 1 {
+		t.Errorf("old guest: %+v, %d left out", got, left)
+	}
+}
+
+// kitMCPEnv adds the MCP variables only to the hooks that declare them,
+// and replaces a value that a hook has.
+func TestKitMCPEnv(t *testing.T) {
+	tr := &kits.Translation{
+		Config: guestproto.KitConfig{
+			Install: []guestproto.KitHook{
+				{Name: "a", Env: []string{"HOME=/h", agents.GuestEnvMCPURL + "=old"}},
+				{Name: "b", Env: []string{"X=1"}},
+			},
+			Startup: []guestproto.KitHook{{Name: "c"}},
+		},
+		InstallEnv: [][]string{{"HOME", agents.GuestEnvMCPURL, agents.GuestEnvMCPToken}, {"X"}},
+		StartupEnv: [][]string{{agents.GuestEnvMCPToken}},
+	}
+	env := map[string]string{agents.GuestEnvMCPURL: netconf.MCPURL, agents.GuestEnvMCPToken: "sandpit-mcp-t"}
+	kitMCPEnv(tr, env)
+	want := [][]string{
+		{"HOME=/h", agents.GuestEnvMCPURL + "=" + netconf.MCPURL, agents.GuestEnvMCPToken + "=sandpit-mcp-t"},
+		{"X=1"},
+		{agents.GuestEnvMCPToken + "=sandpit-mcp-t"},
+	}
+	got := [][]string{tr.Config.Install[0].Env, tr.Config.Install[1].Env, tr.Config.Startup[0].Env}
+	for i := range want {
+		if !slices.Equal(got[i], want[i]) {
+			t.Errorf("hook %d: env %q, want %q", i, got[i], want[i])
+		}
+	}
+	// No gateway: no change.
+	before := slices.Clone(tr.Config.Install[1].Env)
+	kitMCPEnv(tr, nil)
+	kitMCPEnv(nil, env)
+	if !slices.Equal(tr.Config.Install[1].Env, before) {
+		t.Error("kitMCPEnv with no variables changed a hook")
+	}
 }
