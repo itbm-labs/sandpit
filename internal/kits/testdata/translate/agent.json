@@ -1,0 +1,377 @@
+{
+  "Network": {
+    "Install": {
+      "Rules": [
+        {
+          "id": "k-61f72942",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "registry.npmjs.org"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "install"
+        },
+        {
+          "id": "k-afc7a5f9",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "github.com"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "install"
+        }
+      ],
+      "HTTPOnly": null
+    },
+    "Runtime": {
+      "Rules": [
+        {
+          "id": "k-c9c9c86c",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "github.com"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        },
+        {
+          "id": "k-2831a024",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "api.github.com"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        },
+        {
+          "id": "k-4f952a00",
+          "decision": "allow",
+          "kind": "http",
+          "hosts": [
+            "api.github.com"
+          ],
+          "methods": [
+            "GET",
+            "HEAD"
+          ],
+          "paths": [
+            "/repos/**",
+            "/user"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        },
+        {
+          "id": "k-dd95968a",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "*.githubusercontent.com"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        },
+        {
+          "id": "k-1ec68bcf",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "registry.npmjs.org"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        },
+        {
+          "id": "k-a916a732",
+          "decision": "deny",
+          "kind": "network",
+          "hosts": [
+            "telemetry.example.com"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        },
+        {
+          "id": "k-56d5329d",
+          "decision": "deny",
+          "kind": "http",
+          "hosts": [
+            "github.com"
+          ],
+          "methods": [
+            "DELETE"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        }
+      ],
+      "HTTPOnly": [
+        "api.github.com"
+      ]
+    }
+  },
+  "Credentials": [
+    {
+      "Kit": "example.com/kits/agent:1",
+      "Service": "github",
+      "Phase": "install",
+      "Required": true,
+      "Name": "",
+      "Description": "",
+      "Credential": {
+        "service": "github",
+        "phase": "install",
+        "apiKey": {
+          "name": "GH_TOKEN",
+          "proxyManaged": true,
+          "inject": [
+            {
+              "domain": "github.com",
+              "header": "Authorization",
+              "format": "Bearer %s"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "Kit": "example.com/kits/agent:1",
+      "Service": "github",
+      "Phase": "runtime",
+      "Required": true,
+      "Name": "",
+      "Description": "",
+      "Credential": {
+        "service": "github",
+        "phase": "runtime",
+        "apiKey": {
+          "name": "GH_TOKEN",
+          "proxyManaged": true,
+          "inject": [
+            {
+              "domain": "github.com",
+              "header": "Authorization",
+              "format": "Bearer %s"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "Kit": "example.com/kits/toolbox:1",
+      "Service": "npm",
+      "Phase": "runtime",
+      "Required": false,
+      "Name": "",
+      "Description": "",
+      "Credential": {
+        "service": "npm",
+        "phase": "runtime",
+        "apiKey": {
+          "name": "NPM_TOKEN"
+        }
+      }
+    }
+  ],
+  "SSHAgents": [
+    {
+      "Phase": "runtime",
+      "Unrestricted": false,
+      "Sign": [
+        "git"
+      ],
+      "Authenticate": [
+        "git@github.com"
+      ],
+      "Required": true
+    }
+  ],
+  "Volumes": [
+    {
+      "Path": "/data",
+      "Size": "1.5g",
+      "SizeBytes": 1610612736,
+      "Tmpfs": false,
+      "Mode": 488,
+      "HasMode": true,
+      "Kit": "example.com/kits/agent:1",
+      "Required": true
+    }
+  ],
+  "HostMounts": [
+    {
+      "Path": "/cache",
+      "Mode": 448,
+      "HasMode": true,
+      "Kit": "example.com/kits/toolbox:1",
+      "Required": true
+    }
+  ],
+  "Ports": [
+    {
+      "Name": "http",
+      "Container": 8080,
+      "Transport": "tcp",
+      "Family": "ipv4"
+    }
+  ],
+  "HostPorts": [
+    {
+      "Host": 5432,
+      "Container": 5432,
+      "Transport": "tcp",
+      "Family": "ipv4"
+    }
+  ],
+  "Resources": {
+    "CPU": 2,
+    "MemoryBytes": 4294967296,
+    "GPU": ""
+  },
+  "Dockerd": null,
+  "Config": {
+    "image_user": true,
+    "shell": "/bin/bash",
+    "runtime_env": {
+      "IS_SANDBOX": "1",
+      "SANDBOX_ID": "0123456789ab",
+      "SANDBOX_NAME": "web",
+      "WORKSPACE_DIR": "/workspace"
+    },
+    "install": [
+      {
+        "kit": "example.com/kits/agent:1",
+        "name": "install hook 0: install the tool",
+        "argv": [
+          "sh",
+          "-c",
+          "npm install -g tool"
+        ],
+        "env": [
+          "WORKSPACE_DIR=/workspace",
+          "MODE=base"
+        ]
+      },
+      {
+        "kit": "example.com/kits/agent:1",
+        "name": "install hook 1",
+        "argv": [
+          "apt-get",
+          "update"
+        ],
+        "user": "root"
+      },
+      {
+        "kit": "example.com/kits/toolbox:1",
+        "name": "install hook 2: build the tools",
+        "argv": [
+          "sh",
+          "-c",
+          "make"
+        ]
+      }
+    ],
+    "startup": [
+      {
+        "kit": "example.com/kits/agent:1",
+        "name": "startup hook 0",
+        "argv": [
+          "sh",
+          "-c",
+          "tool serve"
+        ],
+        "env": [
+          "SANDBOX_NAME=web",
+          "IS_SANDBOX=1",
+          "SANDBOX_ID=0123456789ab"
+        ],
+        "background": true
+      }
+    ],
+    "files": [
+      {
+        "path": "/home/agent/.toolrc",
+        "content": "bW9kZT1mYXN0Cg==",
+        "mode": 384,
+        "overwrite": true
+      },
+      {
+        "path": "/etc/tool.conf",
+        "content": "eA=="
+      }
+    ],
+    "interactive": [
+      "--tui"
+    ],
+    "confine": {
+      "caps": [
+        "CAP_AUDIT_WRITE",
+        "CAP_CHOWN",
+        "CAP_DAC_OVERRIDE",
+        "CAP_FOWNER",
+        "CAP_FSETID",
+        "CAP_KILL",
+        "CAP_MKNOD",
+        "CAP_NET_BIND_SERVICE",
+        "CAP_NET_RAW",
+        "CAP_SETFCAP",
+        "CAP_SETGID",
+        "CAP_SETPCAP",
+        "CAP_SETUID",
+        "CAP_SYS_CHROOT"
+      ],
+      "seccomp": "default",
+      "pidns": "child"
+    }
+  },
+  "InstallEnv": [
+    [
+      "HOME",
+      "WORKSPACE_DIR",
+      "MODE",
+      "GH_TOKEN"
+    ],
+    null,
+    null
+  ],
+  "StartupEnv": [
+    [
+      "SANDBOX_NAME",
+      "IS_SANDBOX",
+      "SANDBOX_ID"
+    ]
+  ],
+  "Sbx": true,
+  "Privileged": false,
+  "GuestPID": false,
+  "Fuse": false,
+  "LongRunning": true,
+  "AutoRestart": false,
+  "GitIdentity": false,
+  "OpenURL": false,
+  "KitRegistry": false,
+  "Clipboard": null,
+  "DockerAuth": null,
+  "AgentContexts": null,
+  "AgentContextsV2": null,
+  "AgentSkills": null,
+  "SkillBundles": null,
+  "ACPs": null,
+  "AgentSessions": null,
+  "AgentSessionsVersion": 0,
+  "AgentInteractiveSessions": null,
+  "Other": null
+}
