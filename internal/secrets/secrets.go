@@ -22,6 +22,12 @@
 // daemon (DefaultService). Another program of Sandpit can keep its own
 // secrets apart with Options.Service and its own files. The CLI does this
 // for the credentials of remote hosts (package hostcreds).
+//
+// A HelperStore wraps a store. It gets the value of a helper secret from a
+// credential helper (package credhelper) and keeps it in memory only. The
+// reference file (LoadHelperRefs) tells which helper and key give each
+// helper secret. It has no values. The daemon gives the HelperStore to
+// each reader of secrets, so that each reader gets the helper values.
 package secrets
 
 import (
@@ -55,6 +61,10 @@ type Entry struct {
 	Scope     string    `json:"scope"`
 	Name      string    `json:"name"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Helper is the name of the credential helper that gives the value
+	// of a helper secret, or "". Only a HelperStore sets it (see
+	// HelperRef).
+	Helper string `json:"helper,omitempty"`
 }
 
 // Store keeps secrets. Implementations are safe for concurrent use. Get is
