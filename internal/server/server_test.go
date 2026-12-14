@@ -522,7 +522,8 @@ func TestSystemInfo(t *testing.T) {
 func TestRequestLog(t *testing.T) {
 	h := newHarness(t)
 	h.expect(http.StatusOK, "GET", "/v1/policy/log?sandbox=querysecret", nil, nil)
-	h.expect(http.StatusOK, "GET", "/v1/system/health", nil, nil, "Authorization", "Bearer headersecret")
+	// A bad token gives 401, and the log has no part of it.
+	h.expect(http.StatusUnauthorized, "GET", "/v1/system/health", nil, nil, "Authorization", "Bearer headersecret")
 	logs := h.logs.String()
 	if !strings.Contains(logs, `"path":"/v1/policy/log"`) || !strings.Contains(logs, `"status":200`) || !strings.Contains(logs, `"method":"GET"`) {
 		t.Errorf("no request log line: %s", logs)

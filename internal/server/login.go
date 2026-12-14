@@ -325,16 +325,28 @@ func (s *server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 }
 
 // CancelOperation implements api.ServerInterface. Only an operation of the
-// kind secret.login or template.save that has not ended can be cancelled.
+// kind secret.login, mcp.login, template.save, template.import,
+// sandbox.import or kit.pull that has not ended can be cancelled. The
+// cancel of an OAuth login (secret.login or mcp.login) needs the admin
+// scope, as the start of the login.
 func (s *server) CancelOperation(w http.ResponseWriter, r *http.Request, id string) {
 	mgr, ok := s.manager(w, r)
 	if !ok {
 		return
+	}
+	if cur, err := mgr.Operation(id); err == nil && cur != nil &&
+		(cur.Kind == sandbox.OpSecretLogin || cur.Kind == sandbox.OpMCPLogin) {
+		if e := needAdmin(r); e != nil {
+			s.writeError(w, r, e.withHint("An OAuth login needs a token with the admin scope. Use the token that started the login."))
+			return
+		}
 	}
 	op, err := mgr.CancelOperation(id)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusAccepted, s.apiOperation(op))
+	out := s.apiOperation(op)
+	s.redactOperation(r, &out)
+	writeJSON(w, http.StatusAccepted, out)
 }

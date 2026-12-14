@@ -2,12 +2,15 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -15,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -45,6 +49,7 @@ import (
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/server"
 	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm/sandpit/internal/tokens"
 	"github.com/itbm/sandpit/internal/version"
 )
 
@@ -195,6 +200,9 @@ type daemon struct {
 	// org is the organisation policy (orgpolicy.go). close stops its
 	// watcher.
 	org *orgPolicy
+	// tokens holds the API tokens, or nil when the token file does not
+	// open. close writes its last changes.
+	tokens *tokens.Store
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -413,6 +421,22 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	}
 	link.set(d.manager)
 
+	// The API tokens. A token file that does not open does not stop the
+	// daemon: the local socket needs no token, and the API refuses each
+	// token until the file is fixed.
+	var tokenStore server.TokenStore
+	if store, terr := tokens.Open(p.TokensFile(), nil); terr != nil {
+		log.Error("the token file does not open; the API refuses all API tokens", "path", p.TokensFile(), "error", terr)
+	} else {
+		// Set the interface only for a store, so that it never holds a
+		// nil pointer.
+		d.tokens, tokenStore = store, store
+	}
+	daemonID, idErr := loadDaemonID(p.DaemonIDFile(), log)
+	if idErr != nil {
+		log.Warn("the daemon has no daemon ID", "path", p.DaemonIDFile(), "error", idErr)
+	}
+
 	d.handler, err = server.New(server.Options{
 		Manager:        d.manager,
 		Policy:         d.policy,
@@ -440,11 +464,92 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		KitGrants: kitGrants,
 		// GET /v1/policy/org and POST /v1/policy/org/reload.
 		Org: d.org,
+		// The tokens of the API, and SystemInfo.daemon_id.
+		Tokens:   tokenStore,
+		DaemonID: daemonID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
 	}
 	return d, nil
+}
+
+// daemonIDDigits is the length of a daemon ID: 32 hexadecimal digits.
+const daemonIDDigits = 32
+
+// loadDaemonID returns the ID of the daemon in the file at path. When the
+// file is missing, it makes the file with a new random ID and mode 0600.
+// When the file does not hold a valid ID, it logs a warning and replaces
+// the file.
+func loadDaemonID(path string, log *slog.Logger) (string, error) {
+	id, err := readDaemonID(path)
+	switch {
+	case err == nil:
+		return id, nil
+	case errors.Is(err, fs.ErrNotExist):
+	default:
+		log.Warn("the daemon ID file is not valid; the daemon makes a new ID", "path", path, "error", err)
+		if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			return "", fmt.Errorf("remove the daemon ID file: %w", rerr)
+		}
+	}
+	var b [daemonIDDigits / 2]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("make a daemon ID: %w", err)
+	}
+	id = hex.EncodeToString(b[:])
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("make the folder of the daemon ID file: %w", err)
+	}
+	// O_EXCL: never write through a file or a link that is there now.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("make the daemon ID file: %w", err)
+	}
+	_, werr := f.WriteString(id + "\n")
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("write the daemon ID file: %w", werr)
+	}
+	return id, nil
+}
+
+// readDaemonID reads the daemon ID file at path. It reads at most 128
+// bytes, and it refuses a file that is not a regular file or that does
+// not hold 32 lower-case hexadecimal digits.
+func readDaemonID(path string) (string, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", errors.New("the daemon ID file is not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	// The file that is open must be the file that Lstat saw, not a link
+	// that took its place.
+	if ofi, err := f.Stat(); err != nil || !os.SameFile(fi, ofi) {
+		return "", errors.New("the daemon ID file changed while the daemon read it")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 128))
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	if len(id) != daemonIDDigits || strings.Trim(id, "0123456789abcdef") != "" {
+		return "", errors.New("the daemon ID file does not hold 32 hexadecimal digits")
+	}
+	return id, nil
 }
 
 // approvalTimeout returns the current approval timeout.
@@ -483,6 +588,13 @@ func (d *daemon) close() {
 		d.fsrc = nil
 	}
 	d.org.close()
+	// After the API: write the last-use times of the tokens.
+	if d.tokens != nil {
+		if err := d.tokens.Flush(); err != nil {
+			d.log.Warn("save the token file", "error", err)
+		}
+		d.tokens = nil
+	}
 	if d.audit != nil {
 		if err := d.audit.Close(); err != nil {
 			d.log.Warn("close the audit log", "error", err)
@@ -788,6 +900,9 @@ func (d *daemon) serve(ctx context.Context, inst *instance, logHandler slog.Hand
 		MaxHeaderBytes:    64 << 10,
 		ErrorLog:          slog.NewLogLogger(logHandler, slog.LevelWarn),
 		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+		// Each connection of this socket is local: a request with no
+		// token gets the admin scope.
+		ConnContext: server.ConnContext(server.TransportLocal),
 	}
 	// At a stop, end the event streams and the attach sessions, which
 	// never end by themselves.
