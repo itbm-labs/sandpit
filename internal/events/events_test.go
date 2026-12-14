@@ -2,6 +2,7 @@ package events
 
 import (
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 )
@@ -196,4 +197,121 @@ func TestKitTokenSessionEventData(t *testing.T) {
 		`{"state":"active","name":"acme-eng","serial":7}`)
 	eventJSON(t, OrgPolicyEvent{State: OrgPolicyInvalid, Error: "bad signature"},
 		`{"state":"invalid","error":"bad signature"}`)
+}
+
+func TestSubscribeBufferedDrops(t *testing.T) {
+	b := NewBus(100)
+	s := b.SubscribeBuffered(Filter{Types: []string{TypeAlert}}, 3)
+	defer s.Close()
+	if cap(s.C) != 3 {
+		t.Fatalf("buffer %d, want 3", cap(s.C))
+	}
+	var want []int64
+	for i := 0; i < 5; i++ {
+		e := b.Publish(Event{Type: TypeAlert})
+		if i < 3 {
+			want = append(want, e.Seq)
+		}
+		// Another type does not count as a drop.
+		b.Publish(Event{Type: TypeOperation})
+	}
+	if got := s.Dropped(); got != 2 {
+		t.Errorf("Dropped() = %d, want 2", got)
+	}
+	got := drain(s.C)
+	if len(got) != len(want) {
+		t.Fatalf("got %d events, want %d", len(got), len(want))
+	}
+	for i, e := range got {
+		if e.Seq != want[i] {
+			t.Errorf("event %d: seq %d, want %d (the oldest events stay)", i, e.Seq, want[i])
+		}
+	}
+	// After the receive there is space again.
+	b.Publish(Event{Type: TypeAlert})
+	if got := drain(s.C); len(got) != 1 {
+		t.Errorf("after the drain: %d events, want 1", len(got))
+	}
+	if got := s.Dropped(); got != 2 {
+		t.Errorf("Dropped() = %d after the drain, want 2", got)
+	}
+}
+
+func TestSubscribeBufferedSizes(t *testing.T) {
+	b := NewBus(10)
+	for _, tc := range []struct{ size, want int }{
+		{-1, defaultBuffer},
+		{0, defaultBuffer},
+		{1, 1},
+		{65536, 65536},
+		{MaxSubscriptionBuffer + 1, MaxSubscriptionBuffer},
+	} {
+		s := b.SubscribeBuffered(Filter{}, tc.size)
+		if got := cap(s.C); got != tc.want {
+			t.Errorf("size %d: buffer %d, want %d", tc.size, got, tc.want)
+		}
+		s.Close()
+	}
+}
+
+func TestSubscribeBufferedReplayAndClose(t *testing.T) {
+	b := NewBus(10)
+	first := b.Publish(Event{Type: TypeAlert})
+	for i := 0; i < 4; i++ {
+		b.Publish(Event{Type: TypeAlert})
+	}
+	// The replay has 4 events after the first, and 2 do not fit.
+	s := b.SubscribeBuffered(Filter{AfterSeq: first.Seq}, 2)
+	if got := s.Dropped(); got != 2 {
+		t.Errorf("Dropped() after the replay = %d, want 2", got)
+	}
+	b.Publish(Event{Type: TypeAlert})
+	if got := s.Dropped(); got != 3 {
+		t.Errorf("Dropped() = %d, want 3", got)
+	}
+	s.Close()
+	s.Close() // A second Close does nothing.
+	// The events in the buffer stay, and then the channel is closed.
+	n := 0
+	for range s.C {
+		n++
+	}
+	if n != 2 {
+		t.Errorf("got %d events after Close, want 2", n)
+	}
+	// Publish after Close does not panic and does not count.
+	b.Publish(Event{Type: TypeAlert})
+	if got := s.Dropped(); got != 3 {
+		t.Errorf("Dropped() after Close = %d, want 3", got)
+	}
+}
+
+// Publish never waits for a full subscriber, also with many publishers.
+func TestSubscribeBufferedNeverBlocks(t *testing.T) {
+	b := NewBus(10)
+	s := b.SubscribeBuffered(Filter{}, 1)
+	defer s.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		var wg sync.WaitGroup
+		for g := 0; g < 4; g++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for i := 0; i < 1000; i++ {
+					b.Publish(Event{Type: TypeAlert})
+				}
+			}()
+		}
+		wg.Wait()
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Publish blocked on a full subscription")
+	}
+	if got := s.Dropped(); got != 3999 {
+		t.Errorf("Dropped() = %d, want 3999", got)
+	}
 }

@@ -4,6 +4,7 @@ package events
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -383,6 +384,8 @@ type Bus struct {
 type sub struct {
 	f  Filter
 	ch chan Event
+	// dropped counts the events that did not fit in ch.
+	dropped atomic.Uint64
 }
 
 // NewBus returns a bus that keeps the last history events for replay.
@@ -413,6 +416,7 @@ func (b *Bus) Publish(e Event) Event {
 			select {
 			case s.ch <- e:
 			default: // The subscriber is too slow. Drop the event.
+				s.dropped.Add(1)
 			}
 		}
 	}
@@ -427,7 +431,67 @@ func (b *Bus) Alert(sandbox string, a Alert) {
 // Subscribe returns a channel of events that match f, and a function that
 // ends the subscription and closes the channel.
 func (b *Bus) Subscribe(f Filter) (<-chan Event, func()) {
-	s := &sub{f: f, ch: make(chan Event, 256)}
+	s := b.subscribe(f, defaultBuffer)
+	var once sync.Once
+	return s.ch, func() { once.Do(func() { b.unsubscribe(s) }) }
+}
+
+// Buffer sizes of a subscription.
+const (
+	// defaultBuffer is the buffer of a Subscribe channel, and of a
+	// SubscribeBuffered channel with a size of 0 or less.
+	defaultBuffer = 256
+	// MaxSubscriptionBuffer is the largest buffer of a SubscribeBuffered
+	// channel. A larger size gets this size.
+	MaxSubscriptionBuffer = 1 << 20
+)
+
+// Subscription is a subscription with a buffer of its own size, from
+// SubscribeBuffered. It counts the events that it loses.
+type Subscription struct {
+	// C gets the events that match the filter of the subscription. Close
+	// closes it.
+	C <-chan Event
+
+	b    *Bus
+	s    *sub
+	once sync.Once
+}
+
+// SubscribeBuffered returns a subscription to the events that match f,
+// with a channel buffer of size events. Use it for a consumer that must
+// know how many events it lost, for example an event sink.
+//
+// As with Subscribe, Publish never waits for the subscriber: when the
+// buffer is full, the subscription drops the event and counts it. Dropped
+// returns the count. A replay (f.AfterSeq) also drops and counts the
+// events that do not fit. A size of 0 or less gives the buffer of
+// Subscribe (256 events). A size larger than MaxSubscriptionBuffer gives
+// MaxSubscriptionBuffer.
+func (b *Bus) SubscribeBuffered(f Filter, size int) *Subscription {
+	switch {
+	case size <= 0:
+		size = defaultBuffer
+	case size > MaxSubscriptionBuffer:
+		size = MaxSubscriptionBuffer
+	}
+	s := b.subscribe(f, size)
+	return &Subscription{C: s.ch, b: b, s: s}
+}
+
+// Dropped returns the number of events that the subscription lost because
+// its buffer was full.
+func (s *Subscription) Dropped() uint64 { return s.s.dropped.Load() }
+
+// Close ends the subscription and closes C. The events that wait in C stay
+// there, and a receive gets them before it sees the close. Close is safe
+// to call more than once.
+func (s *Subscription) Close() { s.once.Do(func() { s.b.unsubscribe(s.s) }) }
+
+// subscribe adds a subscriber with a channel of size events, and copies
+// the replay of f into it.
+func (b *Bus) subscribe(f Filter, size int) *sub {
+	s := &sub{f: f, ch: make(chan Event, size)}
 	b.mu.Lock()
 	if f.AfterSeq > 0 {
 		after := f.AfterSeq
@@ -441,19 +505,21 @@ func (b *Bus) Subscribe(f Filter) (<-chan Event, func()) {
 				select {
 				case s.ch <- e:
 				default:
+					s.dropped.Add(1)
 				}
 			}
 		}
 	}
 	b.subs[s] = struct{}{}
 	b.mu.Unlock()
-	var once sync.Once
-	return s.ch, func() {
-		once.Do(func() {
-			b.mu.Lock()
-			delete(b.subs, s)
-			b.mu.Unlock()
-			close(s.ch)
-		})
-	}
+	return s
+}
+
+// unsubscribe removes a subscriber and closes its channel. The caller
+// calls it once for each subscriber.
+func (b *Bus) unsubscribe(s *sub) {
+	b.mu.Lock()
+	delete(b.subs, s)
+	b.mu.Unlock()
+	close(s.ch)
 }
