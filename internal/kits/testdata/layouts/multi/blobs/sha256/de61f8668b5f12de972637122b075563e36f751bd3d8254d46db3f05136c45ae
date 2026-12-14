@@ -1,0 +1,1 @@
+{"architecture":"amd64","os":"linux","config":{"WorkingDir":"/work"},"rootfs":{"type":"layers","diff_ids":["sha256:888e688363982c7e9aad72d898de74d46da62b936e3b49c5be4ea435f8c2138c"]}}
