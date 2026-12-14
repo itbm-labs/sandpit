@@ -1,6 +1,6 @@
 # CI of Sandpit: format, vet, unit tests, fuzz, build, end-to-end tests on
 # gVisor and on libkrun, the macOS and Windows builds, and a check of the
-# generated API code.
+# generated API code and of the generated code of the plug-in protocol.
 #
 # The macos job builds the macOS programs, runs the unit tests of the vz
 # backend, signs sandpit-vmm ad hoc with the virtualisation entitlement,
@@ -62,6 +62,23 @@ jobs:
           make generate
           git diff --exit-code -- pkg/api api
           test -z "$(git status --porcelain -- pkg/api api)"
+
+  proto-check:
+    name: Plug-in protocol and its generated code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # make generate-proto runs the buf lint and format checks first.
+      - name: make generate-proto gives no diff
+        run: |
+          make generate-proto
+          git diff --exit-code -- pkg/driverplugin
+          test -z "$(git status --porcelain -- pkg/driverplugin)"
 
   test:
     name: Unit tests (race)

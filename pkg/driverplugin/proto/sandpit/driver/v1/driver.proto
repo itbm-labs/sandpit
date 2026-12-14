@@ -1,0 +1,373 @@
+// The protocol between the Sandpit daemon and a driver plug-in.
+//
+// A driver plug-in is a separate program that gives the daemon an
+// isolation backend. The daemon starts the program with
+// hashicorp/go-plugin (handshake cookie SANDPIT_DRIVER_PLUGIN, protocol
+// version 1, plug-in name "driver") and calls DriverService over
+// gRPC. The daemon is the client.
+//
+// The service mirrors the Go interface of the built-in drivers
+// (internal/backend.Driver). The plug-in does not carry the bytes of the
+// helper protocol or of the guest agent: Endpoints gives the paths of the
+// sockets, and the daemon connects to them itself.
+//
+// Limits: a request is at most 64 MiB, and a reply or a stream message is
+// at most 1 MiB. A stream carries data in messages of at most 256 KiB.
+// Each side refuses a message above its limit. The daemon treats all text
+// from a plug-in as untrusted.
+//
+// Errors: the plug-in answers with a gRPC status. FAILED_PRECONDITION
+// means that the sandbox does not run. UNIMPLEMENTED means that the
+// plug-in does not have an optional capability. INVALID_ARGUMENT means a
+// bad request. Other codes are other errors.
+//
+// Run "make generate-proto" after a change of this file.
+
+syntax = "proto3";
+
+package sandpit.driver.v1;
+
+option go_package = "github.com/itbm/sandpit/pkg/driverplugin/internal/driverpb;driverpb";
+
+// DriverService is an isolation backend in a plug-in.
+service DriverService {
+  // Info tells the plug-in about the daemon, and returns the protocol
+  // version, the kind and the capabilities of the plug-in. The daemon
+  // calls it first, each time that it starts the plug-in.
+  rpc Info(InfoRequest) returns (InfoResponse);
+  // Check tells if the backend works on this host, and why not.
+  rpc Check(CheckRequest) returns (CheckResponse);
+  // Prepare makes the disk of a new sandbox. It is idempotent.
+  rpc Prepare(PrepareRequest) returns (PrepareResponse);
+  // Start starts the helper and the guest of a sandbox. It returns when
+  // the helper socket accepts connections and the guest agent answers.
+  // The helper and the guest keep running when the plug-in or the daemon
+  // stops.
+  rpc Start(StartRequest) returns (StartResponse);
+  // Stop asks the guest to stop, waits up to the timeout, then kills the
+  // guest and the helper.
+  rpc Stop(StopRequest) returns (StopResponse);
+  // Remove deletes the disk of a stopped sandbox.
+  rpc Remove(RemoveRequest) returns (RemoveResponse);
+  // Status returns the run status of a sandbox. It finds helpers that an
+  // earlier plug-in process started.
+  rpc Status(StatusRequest) returns (StatusResponse);
+  // Endpoints returns the helper socket and the guest agent socket of a
+  // running sandbox.
+  rpc Endpoints(EndpointsRequest) returns (EndpointsResponse);
+  // DiskUsage returns the bytes that the disk of a sandbox uses.
+  rpc DiskUsage(DiskUsageRequest) returns (DiskUsageResponse);
+  // UnpackLayers unpacks image layer blobs into a folder.
+  rpc UnpackLayers(UnpackLayersRequest) returns (UnpackLayersResponse);
+  // ExportChanges streams the changes of a stopped sandbox as one OCI
+  // layer (capability "change_export").
+  rpc ExportChanges(ExportChangesRequest) returns (stream ExportChangesResponse);
+  // ReviewList streams the entries of the upper layer of the review
+  // overlay of a stopped sandbox (capability "review_read").
+  rpc ReviewList(ReviewListRequest) returns (stream ReviewListResponse);
+  // ReviewGet streams a tar stream of entries of the upper layer of the
+  // review overlay of a stopped sandbox (capability "review_read").
+  rpc ReviewGet(ReviewGetRequest) returns (stream ReviewGetResponse);
+  // BuildDisk makes the base disk of a template (capability
+  // "disk_build").
+  rpc BuildDisk(BuildDiskRequest) returns (BuildDiskResponse);
+  // RemoveTree removes a folder that can hold files of subordinate IDs
+  // (capability "tree_remove").
+  rpc RemoveTree(RemoveTreeRequest) returns (RemoveTreeResponse);
+  // DiskFile returns the path of the disk image file of a sandbox
+  // (capability "disk_file").
+  rpc DiskFile(DiskFileRequest) returns (DiskFileResponse);
+}
+
+// InfoRequest tells the plug-in about the daemon.
+message InfoRequest {
+  // The backend name of the plug-in in the settings of the daemon. The
+  // helper of each sandbox sends it as Hello.backend.
+  string name = 1;
+  // The Sandpit version of the daemon.
+  string daemon_version = 2;
+  // The plug-in protocol version of the daemon.
+  uint32 protocol = 3;
+  // The folder that holds the data folders of the sandboxes. The data
+  // folder of a sandbox is <sandboxes_dir>/<sandbox ID>.
+  string sandboxes_dir = 4;
+  // The folder that holds the runtime folders of the sandboxes. The
+  // runtime folder of a sandbox is <runtime_dir>/<sandbox ID>.
+  string runtime_dir = 5;
+  // A folder for the files of the plug-in itself. It can be empty.
+  string state_dir = 6;
+}
+
+// InfoResponse describes the plug-in.
+message InfoResponse {
+  // The plug-in protocol version of the plug-in.
+  uint32 protocol = 1;
+  // The type of isolation, for example "microvm".
+  string kind = 2;
+  // The capabilities, for example "change_export".
+  repeated string capabilities = 3;
+  // The version of the plug-in program.
+  string version = 4;
+}
+
+// CheckRequest asks for an availability check.
+message CheckRequest {}
+
+// CheckResponse is the result of an availability check.
+message CheckResponse {
+  bool available = 1;
+  string reason = 2;
+  repeated string limited = 3;
+  map<string, string> details = 4;
+}
+
+// Spec is everything that a plug-in needs to start a sandbox.
+message Spec {
+  // The sandbox ID: 12 lower-case hex digits.
+  string id = 1;
+  // The sandbox name. It becomes the host name of the guest.
+  string name = 2;
+  Image image = 3;
+  // The workspace mounts and the extra mounts, primary first.
+  repeated Mount mounts = 4;
+  repeated Shadow shadows = 5;
+  Resources resources = 6;
+  // The guest configuration as JSON. The plug-in writes it to
+  // /.sandpit/config.json in the guest.
+  bytes guest_config_json = 7;
+  // The CA certificate of the gateway as PEM. The plug-in writes it to
+  // /.sandpit/ca.pem in the guest.
+  bytes ca_cert_pem = 8;
+  // The persistent folder of the sandbox (its disk).
+  string data_dir = 9;
+  // The runtime folder of the sandbox (sockets).
+  string runtime_dir = 10;
+  // Turn on Docker Engine support in the guest.
+  bool docker = 11;
+  // The prune list of the review overlay.
+  repeated ReviewPrune review_prune = 12;
+}
+
+// Image is the template image of a sandbox.
+message Image {
+  string ref = 1;
+  string digest = 2;
+  // The unpacked, read-only root file system of the template.
+  string rootfs_dir = 3;
+  // The image environment, KEY=VALUE.
+  repeated string env = 4;
+  // The read-only base disk of the template (capability "base_disk").
+  string base_disk = 5;
+}
+
+// Mount is a host folder in the guest.
+message Mount {
+  string source = 1;
+  string destination = 2;
+  bool read_only = 3;
+  // The mount is the lower layer of the review overlay.
+  bool review = 4;
+}
+
+// Shadow puts a sandbox-local folder over a guest path.
+message Shadow {
+  string guest_path = 1;
+  string host_dir = 2;
+}
+
+// Resources are the limits of a sandbox.
+message Resources {
+  int32 cpus = 1;
+  int64 memory_bytes = 2;
+  int64 disk_bytes = 3;
+}
+
+// ReviewPrune is one entry of the prune list of the review overlay.
+message ReviewPrune {
+  string path = 1;
+  string type = 2;
+  string sha256 = 3;
+  string link = 4;
+}
+
+// PrepareRequest asks the plug-in to make the disk of a new sandbox.
+message PrepareRequest {
+  Spec spec = 1;
+}
+
+// PrepareResponse is the answer to PrepareRequest.
+message PrepareResponse {}
+
+// StartRequest asks the plug-in to start a sandbox.
+message StartRequest {
+  Spec spec = 1;
+}
+
+// StartResponse is the answer to StartRequest.
+message StartResponse {}
+
+// StopRequest asks the plug-in to stop a sandbox.
+message StopRequest {
+  string id = 1;
+  // The time that the guest gets to stop, in milliseconds.
+  int64 timeout_ms = 2;
+}
+
+// StopResponse is the answer to StopRequest.
+message StopResponse {}
+
+// RemoveRequest asks the plug-in to delete the disk of a sandbox.
+message RemoveRequest {
+  string id = 1;
+}
+
+// RemoveResponse is the answer to RemoveRequest.
+message RemoveResponse {}
+
+// StatusRequest asks for the run status of a sandbox.
+message StatusRequest {
+  string id = 1;
+}
+
+// State is the run state of a sandbox.
+enum State {
+  STATE_UNSPECIFIED = 0;
+  STATE_RUNNING = 1;
+  STATE_STOPPED = 2;
+}
+
+// StatusResponse is the run status of a sandbox.
+message StatusResponse {
+  State state = 1;
+  int64 helper_pid = 2;
+  int64 guest_pid = 3;
+  // The start time in nanoseconds since the Unix epoch. Zero means not
+  // known.
+  int64 started_at_unix_nano = 4;
+  string message = 5;
+  // Tells if the CPU, memory and process limits apply to this run. It is
+  // not set when the plug-in does not know.
+  optional bool limits_applied = 6;
+}
+
+// EndpointsRequest asks for the sockets of a running sandbox.
+message EndpointsRequest {
+  string id = 1;
+}
+
+// EndpointsResponse gives the sockets of a running sandbox. Each path is
+// in the runtime folder of the sandbox.
+message EndpointsResponse {
+  // The helper socket (the helper protocol).
+  string helper_socket = 1;
+  // The guest agent socket (the guest protocol).
+  string guest_socket = 2;
+}
+
+// DiskUsageRequest asks for the disk use of a sandbox.
+message DiskUsageRequest {
+  string id = 1;
+}
+
+// DiskUsageResponse gives the disk use of a sandbox.
+message DiskUsageResponse {
+  int64 bytes = 1;
+}
+
+// UnpackLayersRequest asks the plug-in to unpack image layers.
+message UnpackLayersRequest {
+  // The layer blob files (tar, tar+gzip or tar+zstd), in order.
+  repeated string layers = 1;
+  // The target folder.
+  string dst = 2;
+}
+
+// UnpackLayersResponse is the answer to UnpackLayersRequest.
+message UnpackLayersResponse {}
+
+// ExportChangesRequest asks for the changes of a stopped sandbox.
+message ExportChangesRequest {
+  string id = 1;
+  // The guest paths to leave out of the layer.
+  repeated string exclude = 2;
+  // The largest size of the tar stream. Zero means no limit.
+  int64 max_bytes = 3;
+  // The largest number of tar entries. Zero means no limit.
+  int64 max_entries = 4;
+}
+
+// ExportStats are the counts of an export.
+message ExportStats {
+  int64 entries = 1;
+  int64 bytes = 2;
+  // The guest paths that the export left out.
+  repeated string skipped = 3;
+}
+
+// ExportChangesResponse is one message of the export stream: a part of
+// the tar stream, or the counts. The counts come last, also before an
+// error status.
+message ExportChangesResponse {
+  oneof part {
+    bytes data = 1;
+    ExportStats stats = 2;
+  }
+}
+
+// ReviewListRequest asks for the entries of the review overlay.
+message ReviewListRequest {
+  string id = 1;
+}
+
+// ReviewListResponse is a part of the review list stream.
+message ReviewListResponse {
+  bytes data = 1;
+}
+
+// ReviewGetRequest asks for entries of the review overlay.
+message ReviewGetRequest {
+  string id = 1;
+  // The entries, relative to the workspace.
+  repeated string paths = 2;
+}
+
+// ReviewGetResponse is a part of the tar stream of the entries.
+message ReviewGetResponse {
+  bytes data = 1;
+}
+
+// Layer is one layer blob of a template image.
+message Layer {
+  string path = 1;
+  string digest = 2;
+  string media_type = 3;
+  int64 size = 4;
+}
+
+// BuildDiskRequest asks the plug-in to make the base disk of a template.
+message BuildDiskRequest {
+  repeated Layer layers = 1;
+  // The sparse disk file to write.
+  string dst = 2;
+}
+
+// BuildDiskResponse is the answer to BuildDiskRequest.
+message BuildDiskResponse {}
+
+// RemoveTreeRequest asks the plug-in to remove a folder.
+message RemoveTreeRequest {
+  string dir = 1;
+}
+
+// RemoveTreeResponse is the answer to RemoveTreeRequest.
+message RemoveTreeResponse {}
+
+// DiskFileRequest asks for the disk image file of a sandbox.
+message DiskFileRequest {
+  string id = 1;
+}
+
+// DiskFileResponse gives the disk image file of a sandbox.
+message DiskFileResponse {
+  string path = 1;
+}

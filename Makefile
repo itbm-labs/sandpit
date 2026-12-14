@@ -9,6 +9,7 @@
 #   make bench       run the end-to-end benchmarks into bench/
 #   make check-glibc check the newest glibc version that sandpit-vmm needs
 #   make generate    generate pkg/api from api/openapi.yaml
+#   make generate-proto check the driver plug-in protocol and generate its Go code
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
 #   make lint        check gofmt and go vet
 #   make vet-windows run go vet for Windows on amd64 and arm64
@@ -112,6 +113,15 @@ WINDOWS_ARCHES := amd64 arm64
 ACTIONLINT_VERSION ?= v1.7.12
 ACTIONLINT ?= $(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 ACTIONLINT_FLAGS ?= -ignore 'label "ubuntu-26\.04(-arm)?" is unknown'
+
+# make generate-proto runs buf at BUF_VERSION. buf checks the protocol of
+# the driver plug-ins (PROTO_DIR) with its lint rules and its format, and
+# generates the Go code into pkg/driverplugin/internal/driverpb. The
+# versions of the protoc plug-ins are in $(PROTO_DIR)/buf.gen.yaml. They
+# must match the protobuf and gRPC modules of go.mod.
+BUF_VERSION ?= v1.74.0
+BUF ?= $(GO) run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+PROTO_DIR := pkg/driverplugin/proto
 
 # The newest glibc symbol version that the released sandpit-vmm and
 # libkrun files may need (make check-glibc). glibc 2.34 is the C library of
@@ -222,7 +232,7 @@ BENCH_HOST ?= $(shell uname -n 2>/dev/null | cut -d. -f1)
 BENCH_OUT = $(BENCH_DIR)/$(BENCH_BACKEND)-$(or $(BENCH_HOST),host).txt
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
-	generate docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
+	generate generate-proto docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball
 
@@ -355,6 +365,10 @@ bench: build
 ## generate: generate the Go server stubs and client from api/openapi.yaml.
 generate:
 	$(GO) generate ./api/...
+
+## generate-proto: check the driver plug-in protocol with buf (BUF_VERSION) and generate its Go code.
+generate-proto:
+	cd $(PROTO_DIR) && $(BUF) lint && $(BUF) format --diff --exit-code && $(BUF) generate
 
 ## docs: write the CLI reference (docs/cli.md) and the API token scopes (docs/api-scopes.md).
 docs:
