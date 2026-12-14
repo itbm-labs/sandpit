@@ -127,7 +127,8 @@ type Options struct {
 }
 
 // New returns the microVM driver. The driver also implements
-// backend.DiskImager, backend.DeviceDiskLimit and templates.DiskBuilder.
+// backend.DiskImager, backend.DeviceDiskLimit, backend.ChangeExporter and
+// templates.DiskBuilder.
 func New(opts Options) (backend.Driver, error) { return newDriver(opts) }
 
 var (

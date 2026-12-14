@@ -48,7 +48,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
-	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz or microvm (default from the settings)")
+	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings)")
 	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
@@ -546,9 +546,9 @@ Copy them to the host with sandpit apply NAME. Extra mounts must be
 read-only.
 
 The backend of a new sandbox comes from --backend, else from the backend
-setting. microvm is the microVM backend of the host: libkrun on Linux and
-vz on macOS. auto selects the microVM backend when it works on the host.
-Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
+setting. microvm is the microVM backend of the host: libkrun on Linux, vz
+on macOS and openvmm on Windows. auto selects the microVM backend when it
+works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the

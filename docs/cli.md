@@ -13,8 +13,9 @@ Do not edit this page. The command `make docs` writes it from the code.
 - `--no-input` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
 - `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Only
-  the local daemon (`unix:///path`) is supported. Remote daemons (`ssh://` and
-  `tcp://`) come in phase 4.
+  the local daemon is supported: `unix:///path` on Linux and macOS, and
+  `npipe:////./pipe/NAME` or `npipe://./pipe/NAME` on Windows. Remote daemons
+  (`ssh://` and `tcp://`) come in phase 4.
 - A command for a feature of a later phase stops with exit code 125 and the
   message "<feature> comes in phase N of the Sandpit roadmap."
 
@@ -74,7 +75,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend: auto, gvisor, libkrun, vz or microvm (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
@@ -192,9 +193,9 @@ Copy them to the host with sandpit apply NAME. Extra mounts must be
 read-only.
 
 The backend of a new sandbox comes from --backend, else from the backend
-setting. microvm is the microVM backend of the host: libkrun on Linux and
-vz on macOS. auto selects the microVM backend when it works on the host.
-Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
+setting. microvm is the microVM backend of the host: libkrun on Linux, vz
+on macOS and openvmm on Windows. auto selects the microVM backend when it
+works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
@@ -204,7 +205,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend: auto, gvisor, libkrun, vz or microvm (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |

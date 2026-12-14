@@ -23,8 +23,8 @@
   that all application packages can read.
 
   The installer does not write the start-up entry of the daemon. Each user
-  gets the entry (HKCU Run value "Sandpit Daemon") when the app or the CLI
-  starts the daemon for the first time.
+  gets the entry (HKCU Run value "Sandpit Daemon") when the desktop app
+  installs the service ("Start at login").
 
   Features:
 
