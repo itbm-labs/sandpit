@@ -124,6 +124,10 @@ type entry struct {
 	// file. It has a capacity of one. Take it after the operation lock
 	// and before manager.mu.
 	reviewLock chan struct{}
+
+	// helper is the use of a helper sandbox (mcphelper.go), or nil. It is
+	// guarded by manager.mu.
+	helper *helperUse
 }
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
@@ -189,6 +193,14 @@ type manager struct {
 	// org is Options.Org (create.go), or nil.
 	org func() *orgpolicy.Constraints
 
+	// helperLocks are the locks of EnsureHelper, by parent ID and server
+	// name. helperJobs are the IDs of the helpers that the helper check
+	// stops or removes. Both are guarded by mu. helperKick asks the helper
+	// loop for a check now (mcphelper.go).
+	helperLocks map[string]*keyLock
+	helperJobs  map[string]bool
+	helperKick  chan struct{}
+
 	// Values that tests change.
 	startTimeout   time.Duration
 	pullTimeout    time.Duration
@@ -213,6 +225,8 @@ type manager struct {
 	// diskFree returns the free disk space of the file system of a
 	// folder (save.go).
 	diskFree func(dir string) (int64, error)
+	// helperInterval is the interval of the helper check (mcphelper.go).
+	helperInterval time.Duration
 }
 
 func newManager(ctx context.Context, opts Options) (*Manager, error) {
@@ -257,6 +271,10 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		createWorktree: workspace.CreateWorktree,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskFree,
+		helperLocks:    map[string]*keyLock{},
+		helperJobs:     map[string]bool{},
+		helperKick:     make(chan struct{}, 1),
+		helperInterval: defaultHelperInterval,
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
@@ -314,6 +332,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	for _, d := range m.drivers {
 		m.goBackground(func() { m.checkDriver(m.ctx, d) })
 	}
+	// The helper sandboxes follow their sandboxes (mcphelper.go).
+	m.goBackground(m.helperLoop)
 	return &Manager{impl: m}, nil
 }
 

@@ -241,6 +241,50 @@
 // new sandbox is on only when the setting docker and the policy allow it,
 // and a start turns the Docker Engine and the BROWSER shim off when the
 // policy does not allow them.
+//
+// # Helper sandboxes
+//
+// A local (stdio) MCP server runs in a helper sandbox, not on the host.
+// EnsureHelper makes the helper of a server for a running sandbox (the
+// parent) at the first use, and starts it when it does not run. The name
+// is "<parent>-mcp-<server>". When that name is not valid, for example
+// because it is too long, the name is cut and gets "-" and 6 hex digits of
+// SHA-256. A helper has the labels LabelMCPParent and LabelMCPServer, and
+// Sandbox.Helper. Only EnsureHelper sets them: a create request with a
+// label key that starts with "sandpit.mcp." gives CodeInvalid, and a
+// helper cannot be the parent of a helper.
+//
+// A helper is mountless and uses the shell agent, with no agent session.
+// It has the backend of its parent, and the image of the server, else the
+// template of the shell agent. Its resources are those of the server,
+// else mcp.helper.resources, else the resources setting. It has no Docker
+// Engine, no SSH agent forwarding, no BROWSER shim and no registry mirror.
+// Its template rules are the rules of its template and the network_allow
+// patterns of the server. The rules of the parent do not apply to it. It
+// binds only the credential services and the custom secrets that the
+// secrets of the server name. Each variable of the secrets gets the
+// placeholder of its binding. The secret scope of a helper is its own
+// name, so a helper finds the secrets of the global scope, not those of
+// the scope of the parent.
+//
+// A helper stops when its parent stops, and when it had no MCP request
+// for mcp.helper.idle_timeout (0 turns this off). A request that waits for
+// an answer counts as a use for mcp.call_timeout, or for the timeout of
+// the server when that is longer. A helper goes when its parent goes. A
+// check runs every 15 seconds and after each stop and remove, so a helper
+// also follows a parent that stopped by itself or a restart of the daemon.
+// A server definition that changed gives a new helper at the next use. A
+// helper that the user removed comes back at the next use.
+//
+// StartHelperProcess runs the command of the server in a helper, with no
+// terminal (HelperProcess). The broker of package mcpgw speaks MCP with
+// the process over its standard input and output. The guest keeps a
+// process whose stream closed, so a process whose stream ends with no exit
+// code gets SIGKILL with a guest call.
+//
+// Each sandbox that is not a helper has an MCP gateway token
+// (Sandbox.MCPToken). The create makes it, and a start makes it for a
+// sandbox of an earlier version. Operations and events do not show it.
 package sandbox
 
 import (
@@ -258,6 +302,7 @@ import (
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm/sandpit/internal/mcpdef"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/orgpolicy"
@@ -411,6 +456,15 @@ type Sandbox struct {
 	// start sets it from mirror.enabled. A running sandbox keeps it, also
 	// after a restart of the daemon.
 	Mirror bool `json:"mirror,omitempty"`
+	// Helper tells that the sandbox is a helper sandbox, and which sandbox
+	// it serves (see the package documentation). Nil means that the
+	// sandbox is not a helper. It does not change after the create.
+	Helper *HelperInfo `json:"helper,omitempty"`
+	// MCPToken is the MCP gateway token of a sandbox that is not a helper:
+	// "sandpit-mcp-" and 32 hex digits. The guest sends it to the MCP
+	// gateway. Operations and events never show it, and the API must not
+	// show it.
+	MCPToken string `json:"mcp_token,omitempty"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -462,6 +516,10 @@ type CreateRequest struct {
 	// with CheckLabels. When the request finds a sandbox that exists, Labels
 	// that are not empty must be the same as the labels of that sandbox.
 	Labels map[string]string
+
+	// helper makes the request the create of a helper sandbox. Only
+	// EnsureHelper sets it (mcphelper.go).
+	helper *helperPlan
 }
 
 // SSHAgentConfig is the SSH agent forwarding of a sandbox. The settings
@@ -937,6 +995,38 @@ func (m *Manager) UnpublishPort(ctx context.Context, key string, hostIP *netip.A
 // PortRegistry returns the registry of the published ports of all
 // sandboxes: Options.PortRegistry, or the registry that the manager made.
 func (m *Manager) PortRegistry() *portfwd.Registry { return m.impl.portReg }
+
+// EnsureHelper returns the name of the helper sandbox of the stdio MCP
+// server srv for the sandbox parent (an ID or a name), and makes sure that
+// the helper runs (see the section Helper sandboxes of the package
+// documentation). It makes the helper when the parent has none for the
+// name of srv, and makes it again when the definition changed. It waits
+// for the create or the start, so it can take a long time, for example
+// for a template pull. When ctx ends first, the operation continues.
+//
+// The error codes: CodeInvalid for a definition that is not a valid stdio
+// server and for a parent that is a helper; CodeNotFound for an unknown
+// parent; CodeConflict for a parent that does not run and when the names
+// of the helper are taken; and the codes of Create and Start.
+func (m *Manager) EnsureHelper(ctx context.Context, parent string, srv mcpdef.Server) (string, error) {
+	return m.impl.ensureHelper(ctx, parent, srv)
+}
+
+// StartHelperProcess starts the command argv in the running helper
+// sandbox helper (an ID or a name), with standard input and output and no
+// terminal. The process gets the guest variables of the helper and env.
+// It runs until it ends, until Kill, or until the helper stops. Its use
+// prevents the idle stop of the helper. A sandbox that is not a helper
+// gives CodeInvalid.
+func (m *Manager) StartHelperProcess(ctx context.Context, helper string, argv []string, env map[string]string) (*HelperProcess, error) {
+	return m.impl.startHelperProcess(ctx, helper, argv, env)
+}
+
+// HelperName returns the name of the helper sandbox of the MCP server
+// server (a name, or a key "<scope>/<name>") for the sandbox with the name
+// parent: the name of the helper that exists, else "<parent>-mcp-<server>"
+// in the form that EnsureHelper gives.
+func (m *Manager) HelperName(parent, server string) string { return m.impl.helperName(parent, server) }
 
 // Close stops the background work. It does not stop the sandboxes.
 func (m *Manager) Close() error { return m.impl.close() }

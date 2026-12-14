@@ -392,6 +392,10 @@ type fakeGuest struct {
 	// OpReviewList and OpReviewGet calls, which need
 	// guestproto.FeatureReview in features (reviewmode_test.go).
 	upper *fakeUpper
+	// attach, when it is not nil, serves the stream of each OpExecAttach
+	// call after the answer (mcphelper_test.go). Nil writes one output
+	// frame and the exit code 3.
+	attach func(req guestproto.Request, st net.Conn)
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -588,6 +592,13 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true})
+		g.mu.Lock()
+		attach := g.attach
+		g.mu.Unlock()
+		if attach != nil {
+			attach(req, st)
+			return
+		}
 		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, []byte("hello from "+req.ExecID))
 		// Like sandpit-init, record the exit before the exit frame.
 		g.mu.Lock()

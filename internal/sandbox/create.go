@@ -62,6 +62,8 @@ type createPlan struct {
 	ws      workspace.Info
 	shadows []string // guest paths
 	start   bool
+	// helper is the plan of a helper sandbox, or nil (mcphelper.go).
+	helper *helperPlan
 }
 
 func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, error) {
@@ -116,6 +118,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	}
 	labels, xerr := checkLabels(req.Labels)
 	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
 		return nil, xerr
 	}
 	ref := req.Template
@@ -197,14 +202,14 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		}
 	}
 	// The Docker Engine is on when the setting and the organisation
-	// policy allow it.
-	docker := s.DockerEnabled() && oc.DockerAllowed()
+	// policy allow it. A helper sandbox has none.
+	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil
 	limited := slices.Clone(chk.Limited)
 	if !docker {
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start}
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
 	missing := m.checkOfficial(tplRef, s.BaseImage())
@@ -221,6 +226,12 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if m.closed {
 		m.mu.Unlock()
 		return nil, errClosed()
+	}
+	if req.helper != nil && m.byName[req.Name] != nil {
+		// A helper never uses a sandbox that exists: EnsureHelper looks
+		// for the helper first.
+		m.mu.Unlock()
+		return nil, newError(CodeConflict, "Try again.", "the name %s is taken", req.Name)
 	}
 	var reuse *entry
 	if req.Name != "" {
@@ -289,6 +300,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		SSHAgent:  sshCfg,
 		Labels:    labels,
 	}
+	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}
@@ -342,6 +354,8 @@ func (m *manager) checkNameLocked(name, agent string, mode Mode, ws workspace.In
 	case e.sb.Agent != agent || !sameKey(e.sb, mode, ws):
 		return nil, newError(CodeConflict, "Use another name, or remove the sandbox: sandpit rm "+name,
 			"the name %s is taken by a sandbox for another workspace or agent", name)
+	case e.sb.Helper != nil:
+		return nil, newError(CodeConflict, "Use another name.", "the name %s is taken by an MCP helper sandbox", name)
 	}
 	return e, nil
 }
@@ -379,6 +393,10 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	defer release()
 	ag := p.agent.WithLabels(tpl.Config.Labels)
 	services, skipped := availableServices(ag.Services)
+	if p.helper != nil {
+		// A helper binds only the services of the secrets of its server.
+		services, skipped = helperServices(&p.helper.info), nil
+	}
 	creds, err := credentials.NewSandbox(name, services)
 	if err != nil {
 		return fail(newError(CodeInternal, "", "cannot make the credential placeholders: %s", cleanText(err.Error(), maxErrText)))
@@ -387,9 +405,12 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	// custom secrets of the sandbox scope while the create runs. The start
 	// adds the bindings of later definitions.
 	if m.custom != nil {
-		creds.EnsureCustom(m.custom)
+		creds.EnsureCustom(m.customFor(snap.Helper))
 	}
 	var warnings []string
+	if p.helper != nil {
+		warnings = m.helperWarnings(&p.helper.info)
+	}
 	for _, s := range skipped {
 		warnings = append(warnings, fmt.Sprintf("The template asks for the credential service %q, which this Sandpit version does not support.", s))
 	}
@@ -410,6 +431,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 	}
 	rules := ag.Rules
+	if p.helper != nil {
+		rules = helperRules(rules, p.helper.allow)
+	}
 	if err := m.setTemplateRules(name, rules); err != nil {
 		warnings = append(warnings, "The network rules of the template are not valid, so the sandbox has no template rules: "+cleanText(err.Error(), maxErrText))
 		rules = nil
@@ -1601,7 +1625,7 @@ func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info) *entry {
 	var found []*entry
 	for _, e := range m.byID {
-		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) {
+		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil {
 			continue
 		}
 		found = append(found, e)

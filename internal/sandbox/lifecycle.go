@@ -131,6 +131,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if m.ensureCustom(e) {
 		sb, ag = m.snapshot(e)
 	}
+	if m.ensureMCPToken(e) {
+		sb, ag = m.snapshot(e)
+	}
 	spec := m.buildSpec(ctx, sb, ag, tpl)
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
@@ -186,18 +189,22 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 // of its agent that the sandbox has no binding for. A sandbox of an earlier
 // version can miss a service that its agent has now, or that the earlier
 // version did not support, for example aws. The services come from the
-// adapter and the labels of the template of the sandbox, as at create.
+// adapter and the labels of the template of the sandbox, as at create. A
+// helper sandbox gets only the services of the secrets of its server.
 // Existing bindings and placeholders never change. It returns true when
 // the sandbox got a binding. The caller holds the operation lock.
 func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	m.mu.Lock()
-	agentName := e.sb.Agent
+	agentName, helper := e.sb.Agent, e.sb.Helper
 	m.mu.Unlock()
 	ag, ok := agents.Lookup(agentName)
 	if !ok || tpl == nil {
 		return false
 	}
 	services, _ := availableServices(ag.WithLabels(tpl.Config.Labels).Services)
+	if helper != nil {
+		services = helperServices(helper)
+	}
 	if len(services) == 0 {
 		return false
 	}
@@ -245,7 +252,8 @@ type customStore interface {
 
 // ensureCustom gives the sandbox a credential binding for each custom
 // secret of the global scope and of the sandbox scope that the sandbox has
-// no binding for (credentials.Sandbox.EnsureCustom). It saves the state
+// no binding for (credentials.Sandbox.EnsureCustom). A helper sandbox gets
+// only the custom secrets of the secrets of its server. It saves the state
 // when a binding changed, and returns true then. The caller holds the
 // operation lock.
 func (m *manager) ensureCustom(e *entry) bool {
@@ -260,7 +268,7 @@ func (m *manager) ensureCustom(e *entry) bool {
 		if e.sb.Creds != nil {
 			creds.Bindings = slices.Clone(e.sb.Creds.Bindings)
 		}
-		if creds.EnsureCustom(m.custom) {
+		if creds.EnsureCustom(m.customFor(e.sb.Helper)) {
 			e.sb.Creds = creds
 			changed = true
 		}
@@ -371,9 +379,15 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	}
 	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
 	user, home, uid, gid := m.agentIdentity(sb)
-	browser := m.browserShim() && oc.BrowserShimAllowed()
-	// In clone mode, the agent starts after the clone (finishClone).
-	autostart := !needsClone(sb)
+	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil
+	// In clone mode, the agent starts after the clone (finishClone). A
+	// helper sandbox has no agent session.
+	autostart := !needsClone(sb) && sb.Helper == nil
+	registryMirror := m.registryMirror()
+	if sb.Helper != nil {
+		// A helper sandbox has no Docker Engine, so it needs no mirror.
+		registryMirror = ""
+	}
 	return &backend.Spec{
 		ID:   sb.ID,
 		Name: sb.Name,
@@ -405,7 +419,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			SSHAgent:       sshForwarding(sb),
 			Browser:        browser,
 			Review:         reviewConfig(sb),
-			RegistryMirror: m.registryMirror(),
+			RegistryMirror: registryMirror,
 		},
 		ReviewPrune: m.reviewPrune(sb),
 		CACertPEM:   slices.Clone(m.caPEM),
@@ -455,7 +469,8 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
 // variables, the credential placeholders (of the services, then of the
 // custom secrets), BROWSER, the adapter environment, the user environment,
-// then SANDPIT and SANDPIT_SANDBOX. A later value wins. BROWSER is
+// the secret variables of a helper sandbox (helperSecretEnv), then SANDPIT
+// and SANDPIT_SANDBOX. A later value wins. BROWSER is
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
 // SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
@@ -475,6 +490,7 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	}
 	maps.Copy(env, ag.Env)
 	maps.Copy(env, sb.Env)
+	maps.Copy(env, helperSecretEnv(sb))
 	env["SANDPIT"] = "1"
 	env["SANDPIT_SANDBOX"] = sb.Name
 	if sshForwarding(sb) {
@@ -543,6 +559,10 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 // doStop stops a sandbox. The caller holds the operation lock.
 func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) error {
 	sb, _ := m.snapshot(e)
+	// The processes of a helper sandbox end because the host stops them,
+	// and the helpers of a sandbox stop with it (mcphelper.go).
+	m.markHelperStop(e)
+	defer m.kickHelpers()
 	m.mu.Lock()
 	rt := e.rt
 	m.mu.Unlock()
@@ -701,6 +721,10 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		return nil, asError(err, CodeUnavailable)
 	}
 	defer unlockReview(e)
+	// The processes of a helper sandbox end because the host removes it,
+	// and the helpers of a sandbox go with it (mcphelper.go).
+	m.markHelperStop(e)
+	defer m.kickHelpers()
 	m.setState(e, StateRemoving, "")
 	failHint := func(hint, format string, args ...any) error {
 		xerr := newError(CodeInternal, hint, format, args...)
