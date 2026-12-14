@@ -1492,11 +1492,39 @@ sandpit move NAME HOST
 
 ### sandpit tui
 
-Open the terminal dashboard (phase 4).
+Open the terminal dashboard.
 
 ```text
-sandpit tui
+sandpit tui [flags]
 ```
+
+Tui opens a dashboard in the terminal. The dashboard shows the sandboxes
+with their state and their use of CPU and memory. The events of the daemon
+update the dashboard live. The CPU use is a percentage of the CPUs of the
+sandbox.
+
+Keys in the Sandboxes tab:
+  - Up and Down, or k and j: select a sandbox.
+  - s: start the selected sandbox.
+  - S: stop the selected sandbox.
+  - x: remove the selected sandbox. The dashboard asks first.
+
+Keys in all tabs:
+  - /: filter the rows. Enter keeps the filter, and Esc clears it.
+  - r: read the data again.
+  - ?: show all the keys.
+  - q or Ctrl-C: quit.
+
+The dashboard needs a terminal. It does not start with --no-input. Set
+NO_COLOR to a value that is not empty, or set TERM=dumb, to show the
+dashboard with no colours.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--refresh DURATION` | Time between two reads of the CPU and memory use (at least 500ms). The default is `2s`. |
+| `--sandbox STRING` | Show this sandbox first. |
 
 ## System
 

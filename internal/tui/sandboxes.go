@@ -1,0 +1,466 @@
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/key"
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/itbm/sandpit/internal/termtext"
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+func init() { registerTab(1, newSandboxesTab) }
+
+// action is an action on a sandbox.
+type action int
+
+const (
+	actStart action = iota
+	actStop
+	actRemove
+)
+
+// String returns the verb of the action, for example "start".
+func (a action) String() string {
+	switch a {
+	case actStart:
+		return "start"
+	case actStop:
+		return "stop"
+	}
+	return "remove"
+}
+
+// doing returns the text of an action that runs, for example "Starting".
+func (a action) doing() string {
+	switch a {
+	case actStart:
+		return "Starting"
+	case actStop:
+		return "Stopping"
+	}
+	return "Removing"
+}
+
+// done returns the text of an action that ended, for example "Started".
+func (a action) done() string {
+	switch a {
+	case actStart:
+		return "Started"
+	case actStop:
+		return "Stopped"
+	}
+	return "Removed"
+}
+
+// selectMsg selects a sandbox in the Sandboxes tab.
+type selectMsg struct{ sandbox string }
+
+// sandboxKeys are the keys of the Sandboxes tab.
+type sandboxKeys struct {
+	up, down, pageUp, pageDown, home, end key.Binding
+	open, attach, shell, start, stop, rm  key.Binding
+}
+
+// sandboxesTab lists the sandboxes with their state and their use of CPU
+// and memory.
+type sandboxesTab struct {
+	e *env
+	// cursor is the name of the selected sandbox, and pos is its index
+	// in the visible rows. When the sandbox goes away, the row at the
+	// same index becomes the selected row.
+	cursor string
+	pos    int
+	// offset is the index of the first row on the screen.
+	offset int
+	filter string
+	keyMap sandboxKeys
+}
+
+func newSandboxesTab(e *env) tab {
+	t := &sandboxesTab{e: e}
+	t.keyMap = sandboxKeys{
+		up:       key.NewBinding(key.WithKeys("up", "k"), key.WithHelp("↑/k", "up")),
+		down:     key.NewBinding(key.WithKeys("down", "j"), key.WithHelp("↓/j", "down")),
+		pageUp:   key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup", "page up")),
+		pageDown: key.NewBinding(key.WithKeys("pgdown"), key.WithHelp("pgdown", "page down")),
+		home:     key.NewBinding(key.WithKeys("home", "g"), key.WithHelp("g", "first")),
+		end:      key.NewBinding(key.WithKeys("end", "G"), key.WithHelp("G", "last")),
+		open:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
+		attach:   key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "attach")),
+		shell:    key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "shell")),
+		start:    key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start")),
+		stop:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "stop")),
+		rm:       key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "remove")),
+	}
+	t.keyMap.open.SetEnabled(openDetail != nil)
+	attach := attachSandbox != nil && e.o.Attach != nil
+	t.keyMap.attach.SetEnabled(attach)
+	t.keyMap.shell.SetEnabled(attach)
+	return t
+}
+
+func (t *sandboxesTab) title() string { return "Sandboxes" }
+
+func (t *sandboxesTab) init() tea.Cmd { return nil }
+
+func (t *sandboxesTab) keys() []key.Binding {
+	k := t.keyMap
+	return []key.Binding{k.up, k.down, k.open, k.attach, k.shell, k.start, k.stop, k.rm}
+}
+
+// fullKeys returns all keys of the tab for the full help, also the
+// movement keys that the short help leaves out.
+func (t *sandboxesTab) fullKeys() []key.Binding {
+	k := t.keyMap
+	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.open, k.attach, k.shell, k.start, k.stop, k.rm}
+}
+
+func (t *sandboxesTab) setFilter(text string) {
+	t.filter = text
+	t.fix()
+}
+
+// visible returns the rows that match the filter.
+func (t *sandboxesTab) visible() []row {
+	if t.filter == "" {
+		return t.e.rows
+	}
+	f := strings.ToLower(t.filter)
+	var out []row
+	for _, r := range t.e.rows {
+		sb := r.sb
+		ws := ""
+		if sb.Workspace != nil {
+			ws = *sb.Workspace
+		}
+		for _, s := range []string{sb.Name, sb.Agent, string(sb.State), sb.Backend, ws} {
+			if strings.Contains(strings.ToLower(termtext.OneLine(s, maxText)), f) {
+				out = append(out, r)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// index returns the index of the selected row in rows. rows must not be
+// empty.
+func (t *sandboxesTab) index(rows []row) int {
+	for i, r := range rows {
+		if r.sb.Name == t.cursor {
+			return i
+		}
+	}
+	return min(max(t.pos, 0), len(rows)-1)
+}
+
+// selected returns the selected row, or nil.
+func (t *sandboxesTab) selected() *row {
+	rows := t.visible()
+	if len(rows) == 0 {
+		return nil
+	}
+	r := rows[t.index(rows)]
+	return &r
+}
+
+// fix keeps the cursor on a row that exists, and on the screen.
+func (t *sandboxesTab) fix() {
+	rows := t.visible()
+	if len(rows) == 0 {
+		t.offset = 0
+		return
+	}
+	i := t.index(rows)
+	t.cursor, t.pos = rows[i].sb.Name, i
+	h := t.listHeight()
+	if i < t.offset {
+		t.offset = i
+	}
+	if i >= t.offset+h {
+		t.offset = i - h + 1
+	}
+	t.offset = max(min(t.offset, len(rows)-h), 0)
+}
+
+// listHeight is the number of rows on the screen: the body less the
+// header of the table.
+func (t *sandboxesTab) listHeight() int { return max(t.e.bodyHeight-1, 1) }
+
+// move moves the cursor by n rows.
+func (t *sandboxesTab) move(n int) {
+	rows := t.visible()
+	if len(rows) == 0 {
+		return
+	}
+	i := min(max(t.index(rows)+n, 0), len(rows)-1)
+	t.cursor = rows[i].sb.Name
+	t.fix()
+}
+
+func (t *sandboxesTab) update(msg tea.Msg) tea.Cmd {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg, sandboxesMsg, eventsMsg, actionMsg:
+		t.fix()
+		return nil
+	case selectMsg:
+		t.cursor = msg.sandbox
+		t.fix()
+		return nil
+	case tea.KeyPressMsg:
+		return t.key(msg)
+	}
+	return nil
+}
+
+func (t *sandboxesTab) key(k tea.KeyPressMsg) tea.Cmd {
+	km := t.keyMap
+	switch {
+	case key.Matches(k, km.up):
+		t.move(-1)
+	case key.Matches(k, km.down):
+		t.move(1)
+	case key.Matches(k, km.pageUp):
+		t.move(-t.listHeight())
+	case key.Matches(k, km.pageDown):
+		t.move(t.listHeight())
+	case key.Matches(k, km.home):
+		t.move(-maxRows)
+	case key.Matches(k, km.end):
+		t.move(maxRows)
+	}
+	r := t.selected()
+	if r == nil {
+		return nil
+	}
+	name := r.sb.Name
+	switch {
+	case key.Matches(k, km.open) && km.open.Enabled():
+		return openView(openDetail(t.e, name))
+	case key.Matches(k, km.attach) && km.attach.Enabled():
+		return attachSandbox(t.e, name, false)
+	case key.Matches(k, km.shell) && km.shell.Enabled():
+		return attachSandbox(t.e, name, true)
+	case key.Matches(k, km.start):
+		if r.sb.State == api.SandboxStateRunning {
+			t.e.setStatus(termtext.OneLine(name, maxText) + " is already running.")
+			return nil
+		}
+		return t.run(actStart, name)
+	case key.Matches(k, km.stop):
+		if r.sb.State == api.SandboxStateStopped {
+			t.e.setStatus(termtext.OneLine(name, maxText) + " is already stopped.")
+			return nil
+		}
+		return t.run(actStop, name)
+	case key.Matches(k, km.rm):
+		t.e.ask(t.removePrompt(r.sb))
+		return nil
+	}
+	return nil
+}
+
+// removePrompt returns the question before the remove of a sandbox.
+func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
+	name := termtext.OneLine(sb.Name, maxText)
+	lines := []string{"Sandpit removes the sandbox, its disk, its sandbox rules and its sandbox secrets."}
+	if sb.State == api.SandboxStateRunning {
+		lines = append(lines, "The sandbox is running. Sandpit stops it first.")
+	}
+	if sb.Review != nil && sb.Review.Pending > 0 {
+		lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(sb.Review.Pending, "change", "changes")))
+	}
+	if sb.Mode == api.Clone {
+		lines = append(lines, "Commits that you did not fetch from the clone are lost.")
+	}
+	return prompt{
+		question: "Remove the sandbox " + name + "?",
+		lines:    lines,
+		yesLabel: "remove",
+		yes:      t.run(actRemove, sb.Name),
+	}
+}
+
+// run returns the command of an action on a sandbox. The command waits for
+// the operation of the daemon.
+func (t *sandboxesTab) run(a action, name string) tea.Cmd {
+	c, ctx := t.e.c, t.e.ctx
+	call := func(ctx context.Context) (*api.Operation, error) {
+		switch a {
+		case actStart:
+			return c.StartSandbox(ctx, name)
+		case actStop:
+			return c.StopSandbox(ctx, name, nil)
+		}
+		// The user said yes to the question, which tells that a running
+		// sandbox stops first.
+		return c.RemoveSandbox(ctx, name, true)
+	}
+	return tea.Sequence(
+		func() tea.Msg { return statusMsg{text: a.doing() + " " + termtext.OneLine(name, maxText) + "…"} },
+		func() tea.Msg {
+			op, err := call(ctx)
+			if err == nil {
+				_, err = c.Wait(ctx, op.Id)
+			}
+			return actionMsg{verb: a, sandbox: name, err: err}
+		},
+	)
+}
+
+// Columns of the table.
+const (
+	colMarker  = 2
+	colAgent   = 12
+	colState   = 9
+	colBackend = 9
+	colCPU     = 6
+	colMemory  = 10
+	minName    = 12
+	maxName    = 32
+	minWS      = 12
+)
+
+// columns returns the widths of the name and the workspace columns for a
+// screen of w cells, and tells which other columns fit.
+type columns struct {
+	name, workspace int
+	backend, memory bool
+}
+
+func (t *sandboxesTab) columns(rows []row, w int) columns {
+	nameW := minName
+	for _, r := range rows {
+		nameW = max(nameW, width(termtext.OneLine(r.sb.Name, maxName)))
+	}
+	nameW = min(nameW, maxName)
+	c := columns{name: nameW, backend: true, memory: true}
+	fixed := func() int {
+		n := colMarker + c.name + 1 + colAgent + 1 + colState + 1 + colCPU + 1
+		if c.backend {
+			n += colBackend + 1
+		}
+		if c.memory {
+			n += colMemory + 1
+		}
+		return n
+	}
+	if w-fixed() < minWS {
+		c.backend = false
+	}
+	if w-fixed() < minWS {
+		c.memory = false
+	}
+	if w-fixed() < minWS {
+		c.name = max(minName, w-fixed()+c.name-minWS)
+	}
+	c.workspace = max(w-fixed(), 0)
+	return c
+}
+
+// line renders the cells of one row of the table.
+func (c columns) line(marker, name, agent, state, backend, cpu, memory, workspace string) []string {
+	out := []string{pad(marker, colMarker) + pad(name, c.name), pad(agent, colAgent), pad(state, colState)}
+	if c.backend {
+		out = append(out, pad(backend, colBackend))
+	}
+	out = append(out, padLeft(cpu, colCPU))
+	if c.memory {
+		out = append(out, padLeft(memory, colMemory))
+	}
+	if c.workspace > 0 {
+		out = append(out, truncateLeft(workspace, c.workspace))
+	}
+	return out
+}
+
+func (t *sandboxesTab) view(w, h int) string {
+	st := t.e.st
+	rows := t.visible()
+	c := t.columns(rows, w-1)
+	head := strings.Join(c.line("", "NAME", "AGENT", "STATE", "BACKEND", "CPU", "MEMORY", "WORKSPACE"), " ")
+	lines := []string{st.header.Render(truncate(head, w))}
+	switch {
+	case !t.e.loaded:
+		lines = append(lines, "  Loading the sandboxes…")
+	case len(t.e.rows) == 0:
+		lines = append(lines, "  No sandboxes. Start one with: sandpit run AGENT")
+	case len(rows) == 0:
+		lines = append(lines, "  No sandbox matches the filter.")
+	}
+	sel := t.index(rows)
+	end := min(t.offset+max(h-1, 0), len(rows))
+	for i := t.offset; i < end; i++ {
+		lines = append(lines, t.rowLine(rows[i], c, i == sel, w))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// rowLine renders one sandbox.
+func (t *sandboxesTab) rowLine(r row, c columns, selected bool, w int) string {
+	st := t.e.st
+	sb := r.sb
+	cpu, mem := "-", "-"
+	if r.cpu != nil {
+		cpu = fmt.Sprintf("%.1f%%", *r.cpu)
+	}
+	if sb.MemoryUsageBytes != nil && sb.State == api.SandboxStateRunning {
+		mem = humanSize(*sb.MemoryUsageBytes)
+	}
+	ws := "-"
+	if sb.Workspace != nil && *sb.Workspace != "" {
+		ws = termtext.OneLine(*sb.Workspace, maxText)
+	}
+	marker := ""
+	if selected {
+		marker = ">"
+	}
+	state := termtext.OneLine(string(sb.State), colState)
+	cells := c.line(marker, termtext.OneLine(sb.Name, maxText), termtext.OneLine(sb.Agent, maxText), state,
+		termtext.OneLine(sb.Backend, maxText), cpu, mem, ws)
+	if selected {
+		return st.selected.Render(pad(strings.Join(cells, " "), w))
+	}
+	// Colour the state cell only.
+	cells[2] = st.state(sb.State).Render(cells[2])
+	return strings.Join(cells, " ")
+}
+
+// info tells the number of sandboxes, or the error of the selected
+// sandbox.
+func (t *sandboxesTab) info() string {
+	if !t.e.loaded {
+		return ""
+	}
+	if r := t.selected(); r != nil && r.sb.State == api.SandboxStateError && r.sb.Error != nil && *r.sb.Error != "" {
+		return termtext.OneLine(r.sb.Name, maxText) + ": " + termtext.OneLine(*r.sb.Error, maxErrorText)
+	}
+	running := 0
+	for _, r := range t.e.rows {
+		if r.sb.State == api.SandboxStateRunning {
+			running++
+		}
+	}
+	s := fmt.Sprintf("%s, %d running", count(t.e.total, "sandbox", "sandboxes"), running)
+	if t.e.total > len(t.e.rows) {
+		s += fmt.Sprintf(" (the dashboard shows the first %d)", len(t.e.rows))
+	}
+	if t.filter != "" {
+		s += fmt.Sprintf(". Filter %q: %d shown", t.filter, len(t.visible()))
+	}
+	return s
+}
+
+// count returns "1 sandbox" or "N sandboxes".
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+var _ filterer = (*sandboxesTab)(nil)
