@@ -168,7 +168,8 @@ func TestKitCreate(t *testing.T) {
 // TestKitWidening recreates a kit sandbox after the tag of its kit moved
 // to a new version. The new version asks for no new permission, so the
 // recreate needs no grant and no approval, and the lock gets the new
-// digest.
+// digest. The subtest widening then moves the tag to a version with
+// network rules, which need a grant.
 func TestKitWidening(t *testing.T) {
 	d := NewDaemon(t)
 	ctx, cancel := context.WithTimeout(context.Background(), kitTestTimeout)
@@ -203,7 +204,7 @@ func TestKitWidening(t *testing.T) {
 	}
 
 	t.Run("widening", func(t *testing.T) {
-		t.Skip("no capability type that this daemon claims widens the permission surface yet, so no kit can widen it")
+		kitNetworkWidening(ctx, t, d, name, ref, dir)
 	})
 }
 
@@ -250,6 +251,6 @@ func TestKitApproval(t *testing.T) {
 	}
 
 	t.Run("asked", func(t *testing.T) {
-		t.Skip("no capability type that this daemon claims asks for a permission yet, so no kit asks for an approval")
+		kitNetworkAsked(ctx, t, d)
 	})
 }

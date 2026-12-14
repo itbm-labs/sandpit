@@ -267,7 +267,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		case isLocalhostName(name):
 			rec.RuleID = policy.RulePrivateAddress
 			rec.Reason = fmt.Sprintf("%s query: the name is a loopback name. No rule can allow it, so the gateway does not resolve it.", qtype)
-		case rec.RuleID == policy.RulePresetDefault:
+		case rec.RuleID == policy.RulePresetDefault || rec.RuleID == policy.RuleKitDefaultDeny:
 			rec.Reason = fmt.Sprintf("%s query: no allow rule can match the name, so the gateway does not resolve it.", qtype)
 		case rec.RuleID == policy.RuleOrgInvalid:
 			rec.Reason = fmt.Sprintf("%s query: the organisation policy is not valid or it expired, so the gateway resolves no name.", qtype)
@@ -409,10 +409,12 @@ func containsAddr(list []netip.Addr, a netip.Addr) bool {
 }
 
 // ipRuleAllows tells if an IP or CIDR allow rule contains the address, on
-// any port. The connection that follows gets its own decision.
+// any port. The connection that follows gets its own decision. A kit rule
+// cannot open a private address (see package policy), so it does not
+// count.
 func ipRuleAllows(rules []policy.Rule, a netip.Addr) bool {
 	for _, r := range rules {
-		if r.Action != policy.Allow || r.Kind != policy.KindNetwork {
+		if r.Action != policy.Allow || r.Kind != policy.KindNetwork || r.Source == policy.SourceKit {
 			continue
 		}
 		for _, h := range r.Hosts {
@@ -468,10 +470,15 @@ func (g *gw) dnsRuleID(sandbox, name string, allowed bool) string {
 			}
 		}
 	}
+	// The preset does not apply to a sandbox whose kits set a network
+	// policy.
+	kit := g.opts.Policy.KitPhaseOf(sandbox) != policy.KitPhaseNone
 	switch {
+	case !allowed && kit:
+		return policy.RuleKitDefaultDeny
 	case !allowed:
 		return policy.RulePresetDefault
-	case g.opts.Policy.Preset() == policy.PresetAllowAll:
+	case !kit && g.opts.Policy.Preset() == policy.PresetAllowAll:
 		return policy.RulePresetAllowAll
 	default:
 		return ruleDNSApprovals

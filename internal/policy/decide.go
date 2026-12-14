@@ -99,8 +99,9 @@ func (t *target) String() string {
 
 // eachRule calls fn for each rule that applies to the sandbox: the
 // organisation rules, the user, approval and env rules, the template rules
-// of the sandbox, then the rules of the preset that applies.
-// It stops when fn returns false.
+// of the sandbox, then the rules of the preset that applies. No preset
+// applies to a sandbox with kit rules. The kit rules are not in the list:
+// see kit.go. It stops when fn returns false.
 func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 	if st.org != nil {
 		for _, r := range st.org.rules {
@@ -121,7 +122,7 @@ func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 			}
 		}
 	}
-	if st.effectivePreset() == PresetBalanced {
+	if st.effectivePreset() == PresetBalanced && st.kitOf(sandbox) == nil {
 		for _, r := range balancedPreset().rules {
 			if !fn(r) {
 				return
@@ -228,6 +229,9 @@ func (e *engine) deniedAddr(sandbox string, ip netip.Addr, port uint16) *Rule {
 	if r := st.findDeniedAddr(sandbox, ip, port); r != nil {
 		return ruleCopy(r)
 	}
+	if r := st.kitOf(sandbox).findDeniedAddr(ip, port); r != nil {
+		return ruleCopy(r)
+	}
 	return nil
 }
 
@@ -253,6 +257,7 @@ func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 		forms = requestPathForms(req.Path)
 	}
 	out := base
+	k := st.kitOf(req.Sandbox)
 	// When the name has HTTP allow rules, base already names the rule (or
 	// the approval) that allows the request.
 	nameAllows, _ := st.httpRules(req.Sandbox, &t)
@@ -262,13 +267,18 @@ func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 			continue
 		}
 		at := target{name: t.name, ips: []netip.Addr{a}, port: t.port}
-		// 2. Deny rules. A deny rule always wins.
-		if r := st.findDeny(req.Sandbox, &at, &req, forms); r != nil {
+		// 2. Deny rules. A deny rule always wins. The kit deny rules of
+		// the current phase come next.
+		r := st.findDeny(req.Sandbox, &at, &req, forms)
+		if r == nil {
+			r = k.findDeny(&at, &req, forms)
+		}
+		if r != nil {
 			return Decision{
 				Action:   Deny,
 				RuleID:   r.ID,
 				Rule:     ruleCopy(r),
-				Reason:   fmt.Sprintf("Rule %s denies %s: %s resolves to %s.", r.ID, describe(t.String(), &req), t.name, a),
+				Reason:   fmt.Sprintf("%s denies %s: %s resolves to %s.", ruleText(r), describe(t.String(), &req), t.name, a),
 				Explicit: r.Source != SourcePreset,
 			}
 		}
@@ -286,7 +296,7 @@ func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 			d.Reason += fmt.Sprintf(" %s resolves to %s.", t.name, a)
 			return d
 		}
-		if d.HTTPRules && !out.HTTPRules {
+		if (d.HTTPRules || k.httpDenies(&at)) && !out.HTTPRules {
 			out.HTTPRules = true
 		}
 		if len(nameAllows) == 0 && d.RuleID != base.RuleID && out.RuleID == base.RuleID {
@@ -398,18 +408,26 @@ func (e *engine) decide(ctx context.Context, req Request) Decision {
 
 // decideLocal runs steps 2 to 6 for a request that the organisation layer
 // lets pass. orgHook is the allow of a decision hook of the organisation,
-// or nil.
+// or nil. For a sandbox with kit rules, the kit rules of the current phase
+// also apply, and the default deny of the kits replaces the preset (see
+// kit.go).
 func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *target, forms []string, orgHook *Decision) Decision {
 	req, t := *reqp, *tp
 	dest := t.String()
+	k := st.kitOf(req.Sandbox)
 
-	// 2. Deny rules. A deny rule always wins.
-	if r := st.findDeny(req.Sandbox, &t, &req, forms); r != nil {
+	// 2. Deny rules. A deny rule always wins. The kit deny rules of the
+	// current phase come next.
+	r := st.findDeny(req.Sandbox, &t, &req, forms)
+	if r == nil {
+		r = k.findDeny(&t, &req, forms)
+	}
+	if r != nil {
 		return Decision{
 			Action:   Deny,
 			RuleID:   r.ID,
 			Rule:     ruleCopy(r),
-			Reason:   fmt.Sprintf("Rule %s denies %s.", r.ID, describe(dest, &req)),
+			Reason:   fmt.Sprintf("%s denies %s.", ruleText(r), describe(dest, &req)),
 			Explicit: r.Source != SourcePreset,
 		}
 	}
@@ -439,7 +457,7 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 				Reason: fmt.Sprintf("Host services need a rule that allows %s:%d.", netconf.HostName, t.port),
 			}
 		}
-		return e.narrow(st, &req, &t, forms, allowDecision(r, dest))
+		return k.markHTTP(&t, e.narrow(st, &req, &t, forms, allowDecision(r, dest)))
 	}
 	if isLocalhostName(t.name) {
 		return Decision{
@@ -465,21 +483,29 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 		}
 		d := allowDecision(r, dest)
 		d.ByAddress = true
-		return e.narrow(st, &req, &t, forms, d)
+		return k.markHTTP(&t, e.narrow(st, &req, &t, forms, d))
 	}
 
-	// 4. Network allow rules, then HTTP rules.
+	// 4. Network allow rules, then HTTP rules. The kit allow rules of the
+	// current phase come first.
+	if k != nil {
+		if d, ok := e.kitAllow(st, k, &req, &t, forms); ok {
+			return d
+		}
+	}
 	if r := st.findAllow(req.Sandbox, &t); r != nil {
 		d := allowDecision(r, dest)
 		_, _, byName := r.matchBy(&t)
 		d.ByAddress = !byName
-		return e.narrow(st, &req, dialTarget(&t, d), forms, d)
+		dt := dialTarget(&t, d)
+		return k.markHTTP(dt, e.narrow(st, &req, dt, forms, d))
 	}
 
 	// 5. Decision hooks. A decision hook of the organisation that allowed
 	// the target in step 1 counts first, as an organisation allow rule.
 	if orgHook != nil {
-		return e.narrow(st, &req, dialTarget(&t, *orgHook), forms, *orgHook)
+		dt := dialTarget(&t, *orgHook)
+		return k.markHTTP(dt, e.narrow(st, &req, dt, forms, *orgHook))
 	}
 	for _, h := range e.opts.Hooks {
 		a, reason := runHook(ctx, h, hookRequest(req, &t))
@@ -497,10 +523,14 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 		if a == Deny {
 			return d
 		}
-		return e.narrow(st, &req, dialTarget(&t, d), forms, d)
+		dt := dialTarget(&t, d)
+		return k.markHTTP(dt, e.narrow(st, &req, dt, forms, d))
 	}
 
-	// 6. The default of the preset.
+	// 6. The default of the preset, or the default deny of the kits.
+	if k != nil {
+		return e.kitDefault(st, k, &req, &t)
+	}
 	preset := st.effectivePreset()
 	switch {
 	case preset == PresetAllowAll:
@@ -671,10 +701,11 @@ func (e *engine) dnsAllowed(sandbox, name string) bool {
 			return false
 		}
 	}
-	denied := false
+	k := st.kitOf(sandbox)
+	denied := k.deniesName(n)
 	st.eachRule(sandbox, func(r *cRule) bool {
-		if r.Action != Deny || r.Kind != KindNetwork {
-			return true
+		if denied || r.Action != Deny || r.Kind != KindNetwork {
+			return !denied
 		}
 		for i := range r.pats {
 			if p := &r.pats[i]; p.Port == 0 && p.matchName(n) {
@@ -687,7 +718,14 @@ func (e *engine) dnsAllowed(sandbox, name string) bool {
 	if denied {
 		return false
 	}
-	if st.effectivePreset() == PresetAllowAll || e.approvalsOn(st) {
+	switch {
+	case k != nil:
+		// The preset does not apply. The user is asked only in the
+		// runtime phase.
+		if k.allowsName(n) || k.phase == KitPhaseRuntime && e.approvalsOn(st) {
+			return true
+		}
+	case st.effectivePreset() == PresetAllowAll || e.approvalsOn(st):
 		return true
 	}
 	allowed := false
@@ -717,5 +755,10 @@ func (e *engine) intercept(sandbox, host string, port uint16) bool {
 		return false
 	}
 	_, found := st.httpRules(sandbox, &t)
+	if !found {
+		if k := st.kitOf(sandbox); k != nil {
+			found = k.httpDenies(&t) || st.kitBounded(k, sandbox, &t)
+		}
+	}
 	return found
 }

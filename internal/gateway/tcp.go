@@ -69,7 +69,7 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 			return
 		}
 		if u.dec.Action == policy.Allow && u.dec.HTTPRules {
-			u.dec = noInterception(u.label(), port)
+			u.dec = f.notHTTP(u)
 		}
 		if u.dec.Action != policy.Allow {
 			f.denyConn(audit.PathTCP, name, dst, port, u.dec)
@@ -414,7 +414,7 @@ func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn
 	default:
 		if u.dec.HTTPRules {
 			closeUp()
-			f.denyConn(audit.PathForward, u.label(), u.ip, u.port, noInterception(u.label(), u.port))
+			f.denyConn(audit.PathForward, u.label(), u.ip, u.port, f.notHTTP(u))
 			return
 		}
 		guest = guardSilent(guest, br)

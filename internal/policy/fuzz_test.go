@@ -4,8 +4,11 @@ import (
 	"context"
 	"net/netip"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/itbm/sandpit/internal/gateway/netconf"
 )
 
 func FuzzParsePattern(f *testing.F) {
@@ -78,6 +81,15 @@ func FuzzDecide(f *testing.F) {
 	f.Add("[::1]", "", uint16(80), "", "", false)
 	f.Add("host.sandpit.internal", "192.168.127.254", uint16(8080), "GET", "/", true)
 	f.Add("0x7f000001", "", uint16(80), "GET", "%2e%2e/", true)
+	// Hosts of the kit rules (see fuzzKitRules).
+	f.Add("dl.example.com", "93.184.216.34", uint16(443), "GET", "/", false)
+	f.Add("api.bounded.example", "", uint16(443), "GET", "/v1/models", true)
+	f.Add("api.bounded.example", "", uint16(443), "POST", "/v1/../admin", true)
+	f.Add("api.bounded.example", "", uint16(22), "", "", false)
+	f.Add("x.deny.kit.example", "9.9.1.1", uint16(443), "DELETE", "/", true)
+	f.Add("api.open.example", "10.9.9.9", uint16(443), "DELETE", "/x", true)
+	f.Add("telemetry.example.com", "", uint16(443), "GET", "/", false)
+	f.Add("x.example.com", "", uint16(443), "GET", "/", false)
 	path := f.TempDir() + "/policy.yaml"
 	if err := writeFileAtomic(path, []byte(decidePolicy)); err != nil {
 		f.Fatal(err)
@@ -86,6 +98,32 @@ func FuzzDecide(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
+	// ke has the same policy file and the kit rules of three sandboxes:
+	// one in the install phase, one in the runtime phase, and one in the
+	// runtime phase whose kits also allow all hosts ("**"). Approvals are
+	// on.
+	ke, err := NewEngine(Options{Path: path, Approvals: func() bool { return true }})
+	if err != nil {
+		f.Fatal(err)
+	}
+	install, runtime := fuzzKitRules()
+	wide := append(slices.Clone(runtime), Rule{Action: Allow, Kind: KindNetwork, Hosts: []string{"**"}})
+	kitPhases := map[string]KitPhase{"kit-install": KitPhaseInstall, "kit-runtime": KitPhaseRuntime, "kit-wide": KitPhaseRuntime}
+	for sb, phase := range kitPhases {
+		rt := runtime
+		if sb == "kit-wide" {
+			rt = wide
+		}
+		if err := ke.SetKitRules(sb, install, rt); err != nil {
+			f.Fatal(err)
+		}
+		if err := ke.SetKitPhase(sb, phase); err != nil {
+			f.Fatal(err)
+		}
+	}
+	kitDeny, _ := ParsePattern("**.deny.kit.example")
+	// A deny rule of the user for all sandboxes in decidePolicy.
+	userDeny, _ := ParsePattern("telemetry.example.com")
 	f.Fuzz(func(t *testing.T, host, addr string, port uint16, method, p string, phaseHTTP bool) {
 		req := Request{Sandbox: "my-sandbox", Host: host, Port: port, Method: method, Path: p}
 		if a, err := netip.ParseAddr(addr); err == nil {
@@ -114,7 +152,79 @@ func FuzzDecide(f *testing.F) {
 		}
 		e.DNSAllowed("my-sandbox", host)
 		e.Intercept("my-sandbox", host, port)
+
+		for sb, phase := range kitPhases {
+			req.Sandbox = sb
+			d := ke.Decide(context.Background(), req)
+			checkKitDecision(t, req, d, phase)
+			// The guest can send any name to the address of host
+			// services: the engine then decides for host services.
+			toHostServices := req.IP.IsValid() && req.IP.WithZone("").Unmap() == netconf.HostServicesIP
+			if phase == KitPhaseRuntime && d.Action != Deny && kitDeny.MatchHost(host, port) && !toHostServices {
+				t.Fatalf("%s: a kit deny rule matches %q, but the decision is %+v", sb, host, d)
+			}
+			if d.Action != Deny && userDeny.MatchHost(host, port) && !toHostServices {
+				t.Fatalf("%s: a deny rule of the user matches %q, but the decision is %+v", sb, host, d)
+			}
+			if !phaseHTTP && d.Action == Allow && ke.KitHTTPOnly(sb, host, port) && !d.HTTPRules {
+				t.Fatalf("%s: %q is HTTP only, but the decision has no HTTP rules: %+v", sb, host, d)
+			}
+			if req.IP.IsValid() && d.Action == Allow {
+				ke.DecideAddrs(req, []netip.Addr{req.IP}, d)
+			}
+			ke.DNSAllowed(sb, host)
+			ke.Intercept(sb, host, port)
+			if a, err := netip.ParseAddr(addr); err == nil {
+				ke.DeniedAddr(sb, a, port)
+			}
+		}
 	})
+}
+
+// fuzzKitRules are the kit rules of FuzzDecide.
+func fuzzKitRules() (install, runtime []Rule) {
+	install = []Rule{
+		{Action: Allow, Kind: KindNetwork, Hosts: []string{"dl.example.com", "*.pkg.example.com"}},
+		{Action: Deny, Kind: KindNetwork, Hosts: []string{"bad.pkg.example.com"}},
+	}
+	runtime = []Rule{
+		{Action: Allow, Kind: KindNetwork, Hosts: []string{"**.example.org", "api.open.example", "*.example.com"}},
+		{Action: Deny, Kind: KindNetwork, Hosts: []string{"**.deny.kit.example", "dl.example.com", "9.9.0.0/16"}},
+		{Action: Allow, Kind: KindNetwork, Hosts: []string{"api.bounded.example"}},
+		{Action: Allow, Kind: KindHTTP, Hosts: []string{"api.bounded.example"}, Methods: []string{"GET"}, Paths: []string{"/v1/**"}},
+		{Action: Allow, Kind: KindNetwork, Hosts: []string{"api.bounded.example:22"}},
+		{Action: Deny, Kind: KindHTTP, Hosts: []string{"api.open.example"}, Methods: []string{"DELETE"}},
+	}
+	return install, runtime
+}
+
+// checkKitDecision checks the invariants of a decision for a sandbox with
+// kit rules in the phase: the preset never applies, the user is never
+// asked during the install, a kit rule that decides is a rule of the
+// sandbox and of the phase, and only an IP or CIDR rule opens a private
+// address.
+func checkKitDecision(t *testing.T, req Request, d Decision, phase KitPhase) {
+	t.Helper()
+	switch {
+	case d.Action != Allow && d.Action != Deny && d.Action != Ask:
+		t.Fatalf("unknown action %+v", d)
+	case d.RuleID == RulePresetAllowAll || d.RuleID == RulePresetDefault || strings.HasPrefix(d.RuleID, string(PresetBalanced)+":"):
+		t.Fatalf("%s phase: the preset decided %+v", phase, d)
+	case d.Action == Ask && phase != KitPhaseRuntime:
+		t.Fatalf("%s phase: the decision asks the user: %+v", phase, d)
+	case d.Action == Ask && d.RuleID != RuleKitDefaultDeny:
+		t.Fatalf("ask with the rule %s", d.RuleID)
+	case d.RuleID == RuleKitDefaultDeny && d.Explicit:
+		t.Fatalf("the default deny of the kits is explicit: %+v", d)
+	}
+	if r := d.Rule; r != nil && r.Source == SourceKit && (r.KitPhase != phase || r.Sandbox != req.Sandbox) {
+		t.Fatalf("%s phase, sandbox %s: decision by the kit rule %+v", phase, req.Sandbox, r)
+	}
+	if d.Action == Allow && req.IP.IsValid() && IsPrivate(req.IP) && req.IP.Unmap() != ip("192.168.127.254") {
+		if d.Rule == nil || d.Rule.Source == SourceKit && d.Rule.Kind == KindNetwork {
+			t.Fatalf("private %s allowed by %s", req.IP, d.RuleID)
+		}
+	}
 }
 
 // FuzzDecideOrg checks that untrusted hosts, addresses, methods and paths

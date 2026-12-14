@@ -74,6 +74,9 @@ func allowHint(host, ruleID, reason string) string {
 	case ruleID == policy.RulePrivateAddress:
 		return "The address is in a blocked range. Only an IP or CIDR rule can allow it, for\n" +
 			"example, on the host:\n\n  sandpit policy allow network 10.1.2.3:22\n"
+	case ruleID == policy.RuleHTTPNarrowed && strings.HasPrefix(reason, "The HTTP rules of the kits "):
+		return "The kits of the sandbox allow only some HTTP requests to this host. To allow all\n" +
+			"traffic to it, run on the host:\n\n  sandpit policy allow network " + host + "\n"
 	case ruleID == policy.RuleHTTPNarrowed:
 		return "The HTTP rules of the host do not allow this request. To allow it, run on the host:\n\n" +
 			"  sandpit policy allow http " + host + " --method METHOD --path PATH\n"
@@ -83,8 +86,14 @@ func allowHint(host, ruleID, reason string) string {
 	case ruleID == ruleStreamLimit || ruleID == ruleNoInterception || ruleID == policy.RuleInvalidRequest:
 		return "See \"sandpit policy log\" for the details.\n"
 	case ruleID == "" || ruleID == policy.RulePresetDefault || ruleID == policy.RuleApprovalDenied ||
-		strings.HasPrefix(ruleID, policy.RuleHookPrefix):
+		ruleID == policy.RuleKitDefaultDeny || strings.HasPrefix(ruleID, policy.RuleHookPrefix):
 		return "To allow this host, run on the host:\n\n  sandpit policy allow network " + host + "\n"
+	case ruleID == policy.RuleKitHTTPOnly:
+		return "The kits of the sandbox allow only some HTTP requests to this host. See \"sandpit\n" +
+			"policy log\" for the details.\n"
+	case strings.HasPrefix(ruleID, "k-") && strings.Contains(reason, " of the kits "):
+		return "A network rule of the kits of the sandbox denies this request. A deny rule\n" +
+			"always wins. The rule changes only when the kits of the sandbox change.\n"
 	}
 	return "A deny rule matches this request. A deny rule always wins. To change this,\n" +
 		"remove the rule on the host:\n\n  sandpit policy rm " + ruleID + "\n"
