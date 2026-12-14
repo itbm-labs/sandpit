@@ -28,6 +28,12 @@
 #   make desktop-deb      build the app and its .deb package into bin/desktop
 #   make desktop-rpm      build the app and its .rpm package into bin/desktop
 #   make desktop-tarball  build the app and its tarballs into bin/desktop
+#
+# SDKs for TypeScript and Python (sdk/typescript and sdk/python):
+#   make sdk-fake      build bin/sandpit-sdk-fake, the fake daemon of the SDK tests
+#   make sdk-generate  generate the SDK code from api/openapi.yaml (needs npm and Python 3)
+#   make sdk-check     check the generated code and the versions, run the linters and sdk-test
+#   make sdk-test      run the SDK tests against bin/sandpit-sdk-fake
 
 SHELL := /bin/sh
 .DEFAULT_GOAL := build
@@ -231,10 +237,61 @@ BENCH_DIR := bench
 BENCH_HOST ?= $(shell uname -n 2>/dev/null | cut -d. -f1)
 BENCH_OUT = $(BENCH_DIR)/$(BENCH_BACKEND)-$(or $(BENCH_HOST),host).txt
 
+# The SDKs for TypeScript and Python. make sdk-fake builds SDK_FAKE, the
+# fake daemon of the SDK tests (test/sdkfake), for this computer. The SDK
+# tests get its absolute path in the variable SANDPIT_SDK_FAKE. The other
+# sdk-* targets skip an SDK when SDK_TS_DIR has no package.json or
+# SDK_PY_DIR has no pyproject.toml.
+#
+# make sdk-generate runs "npm run generate" in SDK_TS_DIR. It also runs
+# openapi-python-client with the configuration SDK_PY_CONFIG, which writes
+# the package SDK_PY_GENERATED. make sdk-check compares SDK_TS_GENERATED
+# and SDK_PY_GENERATED with Git, so commit the generated code. npm ci runs
+# when SDK_TS_DIR/node_modules is older than package-lock.json, with no
+# install scripts. The Python tools (openapi-python-client, pytest, ruff
+# and mypy) go into the virtual environment SDK_VENV. PYTHON makes it, and
+# pip installs SDK_PY_DIR/requirements-dev.txt and then the Python SDK
+# with its test extras. pip installs them again when one of
+# requirements-dev.txt and pyproject.toml changes.
+SDK_FAKE_EXE = $(shell GOOS= GOARCH= $(GO) env GOEXE 2>/dev/null)
+SDK_FAKE = $(BIN_DIR)/sandpit-sdk-fake$(SDK_FAKE_EXE)
+SDK_TS_DIR := sdk/typescript
+SDK_TS_GENERATED := $(SDK_TS_DIR)/src/generated
+SDK_PY_DIR := sdk/python
+SDK_PY_CONFIG := $(SDK_PY_DIR)/openapi-python-client.yaml
+SDK_PY_GENERATED := $(SDK_PY_DIR)/src/sandpit/_generated
+SDK_VENV ?= .cache/sdk-venv
+SDK_VENV_BIN = $(abspath $(SDK_VENV))/bin
+PYTHON ?= python3
+
+# sdk_npm_ci runs npm ci in SDK_TS_DIR when node_modules is older than
+# package-lock.json.
+sdk_npm_ci = if [ ! '$(SDK_TS_DIR)/node_modules/.package-lock.json' -nt '$(SDK_TS_DIR)/package-lock.json' ]; then \
+		echo "cd $(SDK_TS_DIR) && $(NPM) ci --ignore-scripts"; \
+		(cd '$(SDK_TS_DIR)' && $(NPM) ci --ignore-scripts) || exit 1; \
+	fi
+
+# sdk_venv makes or updates SDK_VENV when it is older than
+# requirements-dev.txt or pyproject.toml of SDK_PY_DIR.
+sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
+	if [ ! -f "$$stamp" ] || [ '$(SDK_PY_DIR)/requirements-dev.txt' -nt "$$stamp" ] || \
+		[ '$(SDK_PY_DIR)/pyproject.toml' -nt "$$stamp" ]; then \
+		echo "$(PYTHON) -m venv $(SDK_VENV) && pip install -r $(SDK_PY_DIR)/requirements-dev.txt && pip install -e '$(SDK_PY_DIR)[test]'"; \
+		$(PYTHON) -m venv '$(SDK_VENV)' && \
+		'$(SDK_VENV_BIN)/python' -m pip install --quiet --disable-pip-version-check -r '$(SDK_PY_DIR)/requirements-dev.txt' && \
+		'$(SDK_VENV_BIN)/python' -m pip install --quiet --disable-pip-version-check -e '$(SDK_PY_DIR)[test]' && \
+		touch "$$stamp" || exit 1; \
+	fi
+
+# sdk_clean_env removes the variables that select a daemon, so that an
+# SDK test never reaches a real daemon by mistake.
+sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
+
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
 	generate generate-proto docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
-	desktop-deb desktop-rpm desktop-tarball
+	desktop-deb desktop-rpm desktop-tarball \
+	sdk-fake sdk-generate sdk-check sdk-test
 
 all: lint build test
 
@@ -564,6 +621,76 @@ desktop-tarball: desktop
 	gzip -9n "$$out/$$name.tar" "$$out/$${name}_update.tar"; \
 	rm -rf '$(DESKTOP_STAGE)'; \
 	ls -l "$$out/$$name.tar.gz" "$$out/$${name}_update.tar.gz"
+
+## sdk-fake: build bin/sandpit-sdk-fake, the fake daemon of the SDK tests, for this computer.
+sdk-fake:
+	@mkdir -p $(BIN_DIR)
+	GOOS= GOARCH= $(GO) build $(GOFLAGS_BUILD) -o $(SDK_FAKE) ./test/sdkfake
+
+## sdk-generate: generate the code of the TypeScript and Python SDKs from api/openapi.yaml (needs npm and Python 3).
+sdk-generate:
+	@if [ -f '$(SDK_TS_DIR)/package.json' ]; then \
+		$(sdk_npm_ci); \
+		echo "cd $(SDK_TS_DIR) && $(NPM) run generate"; \
+		(cd '$(SDK_TS_DIR)' && $(NPM) run generate) || exit 1; \
+	else \
+		echo "$(SDK_TS_DIR)/package.json does not exist, so there is no TypeScript SDK to generate"; \
+	fi
+	@if [ -f '$(SDK_PY_DIR)/pyproject.toml' ]; then \
+		$(sdk_venv); \
+		echo "openapi-python-client generate --path api/openapi.yaml --config $(SDK_PY_CONFIG) --meta none --output-path $(SDK_PY_GENERATED) --overwrite"; \
+		PATH='$(SDK_VENV_BIN)':"$$PATH" openapi-python-client generate --path api/openapi.yaml \
+			--config '$(SDK_PY_CONFIG)' --meta none --output-path '$(SDK_PY_GENERATED)' --overwrite || exit 1; \
+	else \
+		echo "$(SDK_PY_DIR)/pyproject.toml does not exist, so there is no Python SDK to generate"; \
+	fi
+
+## sdk-check: run sdk-generate, check the generated code and the SDK versions, run the linters and type checks, then run sdk-test.
+# The generated code must be the same as in Git. The versions of the SDK
+# files must agree with internal/version (scripts/sdk-version.sh).
+sdk-check: sdk-generate
+	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+		paths=''; \
+		for p in '$(SDK_TS_GENERATED)' '$(SDK_PY_GENERATED)'; do [ ! -e "$$p" ] || paths="$$paths $$p"; done; \
+		if [ -n "$$paths" ]; then \
+			changed="$$(git status --porcelain --untracked-files=all -- $$paths)" || exit 1; \
+			if [ -n "$$changed" ]; then \
+				echo "error: the generated SDK code is not the same as in Git; commit the output of make sdk-generate:" >&2; \
+				printf '%s\n' "$$changed" >&2; exit 1; \
+			fi; \
+		fi; \
+	else \
+		echo "warning: this is not a Git work tree, so make sdk-check did not compare the generated SDK code" >&2; \
+	fi
+	sh scripts/sdk-version.sh --check
+	@if [ -f '$(SDK_TS_DIR)/package.json' ]; then \
+		echo "cd $(SDK_TS_DIR) && $(NPM) run typecheck && $(NPM) run lint"; \
+		(cd '$(SDK_TS_DIR)' && $(NPM) run typecheck && $(NPM) run lint) || exit 1; \
+	fi
+	@if [ -f '$(SDK_PY_DIR)/pyproject.toml' ]; then \
+		$(sdk_venv); \
+		echo "cd $(SDK_PY_DIR) && ruff check . && ruff format --check . && mypy src"; \
+		(cd '$(SDK_PY_DIR)' && '$(SDK_VENV_BIN)/python' -m ruff check . && \
+			'$(SDK_VENV_BIN)/python' -m ruff format --check . && '$(SDK_VENV_BIN)/python' -m mypy src) || exit 1; \
+	fi
+	@$(MAKE) --no-print-directory sdk-test
+
+## sdk-test: run the tests of the TypeScript and Python SDKs against bin/sandpit-sdk-fake.
+sdk-test: sdk-fake
+	@if [ -f '$(SDK_TS_DIR)/package.json' ]; then \
+		$(sdk_npm_ci); \
+		echo "cd $(SDK_TS_DIR) && $(NPM) test"; \
+		(cd '$(SDK_TS_DIR)' && $(sdk_clean_env) && SANDPIT_SDK_FAKE='$(abspath $(SDK_FAKE))' $(NPM) test) || exit 1; \
+	else \
+		echo "$(SDK_TS_DIR)/package.json does not exist, so there is no TypeScript SDK to test"; \
+	fi
+	@if [ -f '$(SDK_PY_DIR)/pyproject.toml' ]; then \
+		$(sdk_venv); \
+		echo "cd $(SDK_PY_DIR) && python -m pytest"; \
+		(cd '$(SDK_PY_DIR)' && $(sdk_clean_env) && SANDPIT_SDK_FAKE='$(abspath $(SDK_FAKE))' '$(SDK_VENV_BIN)/python' -m pytest) || exit 1; \
+	else \
+		echo "$(SDK_PY_DIR)/pyproject.toml does not exist, so there is no Python SDK to test"; \
+	fi
 
 ## completions: write the shell completion files to bin/completions.
 completions:
