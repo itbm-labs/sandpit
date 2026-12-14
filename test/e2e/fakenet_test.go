@@ -38,10 +38,12 @@ import (
 	"golang.org/x/net/http/httpproxy"
 )
 
-// fakeNames are the host names that a FakeNet serves itself. They must
-// resolve to public addresses on the host: the gateway resolves and checks
-// each name before it sends it to the upstream proxy. The IANA example
-// domains and the API hosts of the credential services always resolve.
+// fakeNames are the host names that a FakeNet serves itself. A name that a
+// guest uses through the gateway must resolve to public addresses on the
+// host: the gateway resolves and checks each name before it sends it to the
+// upstream proxy. The IANA example domains and the API hosts of the
+// credential services always resolve. The names in the reserved top-level
+// domain .test do not resolve (see fakeMCPName).
 var fakeNames = []string{
 	"example.com", "www.example.com", "example.net", "example.org",
 	"api.anthropic.com", "api.openai.com", "api.github.com", "github.com",
@@ -57,12 +59,36 @@ var fakeNames = []string{
 	// The registry hosts of Docker Hub and of the GitHub container
 	// registry. A test serves them with Handle.
 	"index.docker.io", "registry-1.docker.io", "auth.docker.io", "ghcr.io",
+	// The fake MCP server, kit token endpoint, event collectors and Vault
+	// server. A test serves them with Handle.
+	fakeMCPName, fakeKitOAuthName, fakeOTLPName, fakeSinkName, fakeVaultName,
 	untrustedName,
 }
 
 // untrustedName is a name of fakeNames whose certificate comes from a CA
 // that neither the gateway nor the guests trust.
 const untrustedName = "www.example.org"
+
+// The host names of the fake MCP server, kit token endpoint, event
+// collectors and Vault server. A test serves each one with Handle. The
+// names are in the reserved top-level domain .test, so they do not
+// resolve on the host. The gateway refuses a name that it cannot resolve,
+// so a guest cannot get to these names through the gateway. A client on
+// the host gets to them through ProxyURL or Client, because the proxy
+// serves each name of fakeNames with no lookup.
+const (
+	// fakeMCPName is the fake remote MCP server, with OAuth.
+	fakeMCPName = "mcp.example.test"
+	// fakeKitOAuthName is the fake token endpoint of a kit credential.
+	fakeKitOAuthName = "kit-oauth.example.test"
+	// fakeOTLPName is the fake OpenTelemetry collector of the event sinks.
+	fakeOTLPName = "otlp.example.test"
+	// fakeSinkName is the fake HTTP collector of the event sinks.
+	fakeSinkName = "sink.example.test"
+	// fakeVaultName is the fake Vault server of the vault credential
+	// helper.
+	fakeVaultName = "vault.example.test"
+)
 
 // FakeNet is a small copy of the internet for the network tests, so that
 // they do not depend on public servers. It has:

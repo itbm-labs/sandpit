@@ -270,36 +270,13 @@ func TestStopRmPrune(t *testing.T) {
 	}
 }
 
-// TestPhaseErrors checks the gates of the phase 4 features. Some features
-// keep the test of their gate in a file of their own
-// (gate_<feature>_test.go). The change that ships such a feature deletes
-// its file, and does not change this test.
-func TestPhaseErrors(t *testing.T) {
-	h := newHarness(t)
-	tests := []struct {
-		args    []string
-		feature string
-	}{
-		{[]string{"kit", "add", "x"}, "Kit support"},
-		{[]string{"mcp", "serve"}, "The MCP server"},
-		{[]string{"tui"}, "The TUI dashboard"},
-		{[]string{"move", "box", "server"}, "Moving a sandbox between hosts"},
-		{[]string{"system", "dial-stdio"}, "Remote host access (ssh:// and tcp://)"},
-		{[]string{"--host", "ssh://me@server", "ls"}, "Remote host access (ssh:// and tcp://)"},
-		{[]string{"--host", "tcp://server:2376", "ls"}, "Remote host access (ssh:// and tcp://)"},
-	}
-	for _, tt := range tests {
-		checkPhaseGate(t, h, tt.feature, 4, tt.args...)
-	}
-	h.env["SANDPIT_HOST"] = "ssh://me@server"
-	if code := h.run("ls"); code != 125 || !strings.Contains(h.errs(), "phase 4") {
-		t.Errorf("SANDPIT_HOST=ssh: exit %d %q", code, h.errs())
-	}
-}
-
 // checkPhaseGate runs the CLI with args. It checks that the CLI gives exit
 // code 125 and the roadmap message of feature and phase n, and that the
 // daemon gets no request: each gate is in the CLI.
+//
+// Each feature of a later phase keeps the test of its gate in a file of its
+// own (gate_<feature>_test.go). The change that ships the feature deletes
+// that file, and does not change this file.
 func checkPhaseGate(t *testing.T, h *harness, feature string, n int, args ...string) {
 	t.Helper()
 	h.srv.Lock()

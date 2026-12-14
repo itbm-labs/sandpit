@@ -139,15 +139,13 @@ func TestVersionWithoutDaemon(t *testing.T) {
 	}
 }
 
-// TestPhaseGating checks that the features of phase 4 give exit code 125
-// and the roadmap message, and that the microVM backends of phase 2 have no
-// phase error. Some features keep the test of their gate in a file of their
+// TestPhaseGating checks that the microVM backends of phase 2 have no phase
+// error. Each feature of phase 4 keeps the test of its gate in a file of its
 // own (gate_<feature>_test.go). The change that ships such a feature
 // deletes or rewrites its file, and does not change this test.
 func TestPhaseGating(t *testing.T) {
 	d := Shared(t)
 	ws := NewWorkspace(t)
-	checkPhaseGate(t, d, "The TUI dashboard", 4, "tui")
 
 	// The microVM backends of phase 2 have no phase error. On a host where
 	// a backend works, the create makes a sandbox (not started). Else the

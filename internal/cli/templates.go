@@ -363,15 +363,6 @@ func (a *app) printSaved(op *api.Operation, ref string) error {
 	return err
 }
 
-func (a *app) kitCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:                "kit",
-		Short:              "Manage kits (phase 4)",
-		DisableFlagParsing: true,
-		RunE:               func(*cobra.Command, []string) error { return phase("Kit support", 4) },
-	}
-}
-
 // buildOpts are the options of template build.
 type buildOpts struct {
 	tag        string

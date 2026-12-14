@@ -752,7 +752,7 @@ func (a *app) systemCmd() *cobra.Command {
 			a.printInfo(info)
 			return nil
 		},
-	}, laterCmd("dial-stdio", "Connect stdin and stdout to the daemon, for remote hosts (phase 4)", "Remote host access (ssh:// and tcp://)", 4))
+	}, a.dialStdioCmd())
 	return cmd
 }
 
