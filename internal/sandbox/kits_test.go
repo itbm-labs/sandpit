@@ -138,8 +138,10 @@ func writeProbeKitLayout(t *testing.T, optional bool) string {
 func (te *testEnv) setKitGuest(id string, f func(op string) guestproto.Response) *fakeGuest {
 	g := te.drv.guest(id)
 	g.mu.Lock()
-	if !slices.Contains(g.features, guestproto.FeatureKit) {
-		g.features = append(g.features, guestproto.FeatureKit)
+	for _, feat := range []string{guestproto.FeatureKit, guestproto.FeatureKitConfine} {
+		if !slices.Contains(g.features, feat) {
+			g.features = append(g.features, feat)
+		}
 	}
 	g.kit = f
 	g.mu.Unlock()

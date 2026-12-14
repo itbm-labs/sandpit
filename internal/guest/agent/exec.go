@@ -525,7 +525,7 @@ func (s *session) spawn(spec execSpec) (err error) {
 	}
 	s.readers.Add(len(pumps))
 	attr := &syscall.ProcAttr{Dir: spec.dir, Env: spec.env, Files: files, Sys: sys}
-	pid, err := s.reaper.forkExec(spec.path, spec.argv, attr, s.onExit)
+	pid, err := s.reaper.forkExecWorkload(spec.path, spec.argv, attr, s.onExit)
 	if err != nil {
 		s.readers.Add(-len(pumps))
 		return err

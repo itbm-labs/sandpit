@@ -321,7 +321,7 @@ func (a *agent) startKitHook(h guestproto.KitHook, keep int) (*kitHookProc, erro
 		Files: []uintptr{null.Fd(), w.Fd(), w.Fd()},
 		Sys:   &syscall.SysProcAttr{Setsid: true, Credential: credential(u)},
 	}
-	pid, err := a.reaper.forkExec(path, slices.Clone(h.Argv), attr, func(ws syscall.WaitStatus) {
+	pid, err := a.forkExecKit(path, slices.Clone(h.Argv), attr, func(ws syscall.WaitStatus) {
 		p.exited <- exitCode(ws)
 	})
 	w.Close()

@@ -516,6 +516,7 @@ func (m *manager) composeKits(ctx context.Context, e *entry, kr *kitRequest, ref
 		if err != nil {
 			return nil, err
 		}
+		m.backendKitClaims(ctx, sb, sel)
 		return kits.Compose(ctx, kr.refs, kits.ComposeOptions{Source: rec, Selector: sel, VerifyLayers: true})
 	}
 	progress("composing the kits")

@@ -291,6 +291,9 @@ func (m *manager) kitGuestPhases(ctx context.Context, e *entry, rt *runtime, kr 
 	}
 	switch {
 	case hasKit:
+		if err := checkKitConfine(ctx, rt, sb, cfg); err != nil {
+			return err
+		}
 		progress("starting the kits")
 		var hooks []guestproto.KitHook
 		for _, h := range cfg.Startup {
