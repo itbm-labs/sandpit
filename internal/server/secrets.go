@@ -41,6 +41,7 @@ func (s *server) apiSecret(e secrets.Entry) api.Secret {
 		t := e.UpdatedAt
 		out.UpdatedAt = &t
 	}
+	fillSecretHelper(&out, e)
 	return out
 }
 
@@ -216,6 +217,10 @@ func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string,
 		s.writeError(w, r, err)
 		return
 	}
+	if e := s.refuseHelperSecret(sc, name); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
 	if err := s.opts.Secrets.Set(sc, name, value); err != nil {
 		s.writeError(w, r, err)
 		return
@@ -250,6 +255,10 @@ func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, n
 	sc, err := s.secretScope(r, scope, true)
 	if err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	if e := s.refuseHelperSecret(sc, name); e != nil {
+		s.writeError(w, r, e)
 		return
 	}
 	s.customMu.Lock()
@@ -295,6 +304,10 @@ func (s *server) putCustomSecret(w http.ResponseWriter, r *http.Request, scope, 
 	sc, err := s.secretScope(r, scope, true)
 	if err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	if e := s.refuseHelperSecret(sc, name); e != nil {
+		s.writeError(w, r, e)
 		return
 	}
 	prefix := credentials.DefaultCustomPrefix

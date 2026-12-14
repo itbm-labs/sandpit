@@ -27,11 +27,13 @@ import (
 
 // Approvals.
 
-func (s *server) ListApprovals(w http.ResponseWriter, _ *http.Request) {
+func (s *server) ListApprovals(w http.ResponseWriter, r *http.Request) {
 	list := s.opts.Approvals.List()
 	out := make([]api.Approval, 0, len(list))
 	for _, p := range list {
-		out = append(out, apiApproval(p))
+		a := apiApproval(p)
+		s.redactApproval(r, &a)
+		out = append(out, a)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -40,6 +42,10 @@ func (s *server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 	var body api.ApprovalAnswer
 	if err := decodeJSON(w, r, &body); err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	// A kit approval has its own answer (kitgrants.go).
+	if s.answerKitApproval(w, r, id, body) {
 		return
 	}
 	a := approvals.Answer{Decision: policy.Action(body.Decision), Scope: approvals.ScopeOnce}
@@ -166,6 +172,10 @@ func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 		s.writeError(w, r, invalid("%s", err.Error()))
 		return
 	}
+	if e := s.authorizePull(r, ref); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
 	op, err := m.PullTemplate(background(r), ref)
 	if err != nil {
 		s.writeError(w, r, err)
@@ -223,6 +233,18 @@ func writeSSE(w io.Writer, e events.Event) error {
 }
 
 func (s *server) GetEvents(w http.ResponseWriter, r *http.Request, params api.GetEventsParams) {
+	if params.Format != nil {
+		switch *params.Format {
+		case api.GetEventsParamsFormatSandpit:
+		case api.GetEventsParamsFormatOcsf:
+			// The OCSF stream is in ocsf.go.
+			s.streamEventsOCSF(w, r, params)
+			return
+		default:
+			s.writeError(w, r, invalid("format must be sandpit or ocsf, not %q", *params.Format))
+			return
+		}
+	}
 	var after int64
 	if v := strings.TrimSpace(deref(params.LastEventID)); v != "" {
 		n, err := strconv.ParseInt(v, 10, 64)
@@ -271,10 +293,13 @@ func (s *server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 			if !ok {
 				return
 			}
+			last = e.Seq
+			if !s.redactEvent(r, &e) {
+				continue
+			}
 			if !write(func() error { return writeSSE(w, e) }) {
 				return
 			}
-			last = e.Seq
 		}
 		unsubscribe()
 		f.AfterSeq = last
@@ -293,6 +318,9 @@ func (s *server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 		case e, ok := <-ch:
 			if !ok {
 				return
+			}
+			if !s.redactEvent(r, &e) {
+				continue
 			}
 			if !write(func() error { return writeSSE(w, e) }) {
 				return
@@ -435,6 +463,10 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	info.SshAgent = apiSSHAgentInfo(<-sshInfo)
 	info.Mirror = s.mirrorInfo()
+	s.fillSystemInfoRemote(&info, r)
+	s.fillSystemInfoKits(&info)
+	s.fillSystemInfoMCP(&info)
+	s.fillSystemInfoOrg(&info)
 	writeJSON(w, http.StatusOK, info)
 }
 

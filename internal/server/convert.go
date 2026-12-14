@@ -73,6 +73,8 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		l := maps.Clone(sb.Labels)
 		out.Labels = &l
 	}
+	fillSandboxKit(&out, sb)
+	fillSandboxHelper(&out, sb)
 	return out
 }
 
@@ -289,7 +291,7 @@ func apiExec(x *sandbox.Exec) api.Exec {
 }
 
 func apiSandboxError(e *sandbox.Error) api.Error {
-	out := api.Error{Code: e.Code, Message: e.Message, Hint: ptrIf(e.Hint)}
+	out := api.Error{Code: e.Code, Message: e.Message, Hint: ptrIf(e.Hint), Reason: ptrIf(errorReason(e))}
 	if _, ok := statusForCode(e.Code); !ok {
 		out.Code = sandbox.CodeInternal
 	}
@@ -434,11 +436,14 @@ var backendKinds = map[string]api.BackendInfoKind{
 }
 
 // apiBackendKind returns the isolation type of the backend name for
-// BackendInfo.kind, or nil for a backend of unknown type.
+// BackendInfo.kind, or nil for a backend of unknown type. A backend that
+// is not built in can be a driver plug-in (plugins.go).
 func apiBackendKind(name string) *api.BackendInfoKind {
 	k, ok := backendKinds[name]
 	if !ok {
-		return nil
+		if k, ok = pluginBackendKind(name); !ok {
+			return nil
+		}
 	}
 	return &k
 }
@@ -457,6 +462,7 @@ func apiRule(r policy.Rule) api.PolicyRule {
 	if r.Locked {
 		out.Locked = ptr(true)
 	}
+	fillRuleExtras(&out, r)
 	return out
 }
 
@@ -503,11 +509,12 @@ func apiApproval(p approvals.Pending) api.Approval {
 		// user must see it to decide.
 		out.Browser = &api.BrowserApproval{Url: b.URL, Host: b.Host, Path: b.Path, Login: b.Login}
 	}
+	fillApprovalKit(&out, p)
 	return out
 }
 
 func apiRecord(r audit.Record) api.NetworkRecord {
-	return api.NetworkRecord{
+	out := api.NetworkRecord{
 		Time:          r.Time,
 		Sandbox:       r.Sandbox,
 		Host:          r.Host,
@@ -525,4 +532,6 @@ func apiRecord(r audit.Record) api.NetworkRecord {
 		Path:          ptrIf(r.Path),
 		Status:        ptrIf(r.Status),
 	}
+	fillRecordMCP(&out, r)
+	return out
 }

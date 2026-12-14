@@ -6,7 +6,9 @@
 //   - Idempotency: a POST with an Idempotency-Key header gets the first
 //     response again for 24 hours (key, method and path).
 //   - Errors: each error is an api.Error JSON body. sandbox.Error codes map
-//     to 400, 403, 404, 409, 501, 503 and 500.
+//     to 400, 403, 404, 409, 501, 503 and 500. The code unauthenticated
+//     gives 401. An error with an ErrorReason method also gives
+//     Error.reason.
 //   - GET /v1/execs/{id}/attach: a WebSocket (github.com/coder/websocket)
 //     that carries the frames of the OpenAPI description, bridged to the
 //     guest attach stream.
@@ -27,6 +29,7 @@ package server
 import (
 	"log/slog"
 	"net/http"
+	"sync/atomic"
 
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/audit"
@@ -74,6 +77,41 @@ type Options struct {
 	// /v1/system/mirror empties it. With nil, the system info has no
 	// mirror, and DELETE /v1/system/mirror answers 503 unavailable.
 	Mirror *mirror.Mirror
+	// The fields below are for the features of tokens.go, remote.go,
+	// kitgrants.go, mcp.go, mcplogin.go, org.go, sinks.go and
+	// plugins.go. Each type is declared in its file.
+
+	// Tokens holds the API tokens.
+	Tokens TokenStore
+	// Remote gives the remote access settings of the daemon.
+	Remote RemoteAccess
+	// KitGrants holds the kit grants.
+	KitGrants KitGrantStore
+	// MCP is the MCP gateway.
+	MCP MCPService
+	// MCPLogins runs the OAuth logins of MCP servers.
+	MCPLogins MCPLoginService
+	// Org is the organisation policy.
+	Org OrgPolicy
+	// Sinks are the event sinks.
+	Sinks SinkService
+	// Plugins lists the driver plug-ins.
+	Plugins PluginLister
+	// DaemonID is the stable ID of this daemon, for
+	// SystemInfo.daemon_id.
+	DaemonID string
+}
+
+// hookTrace receives the name of each hook that runs, when a test sets
+// it. The hooks are the functions that the feature files fill in.
+var hookTrace atomic.Pointer[func(name string)]
+
+// traceHook tells a test that the hook name runs. It does nothing when
+// no test listens.
+func traceHook(name string) {
+	if f := hookTrace.Load(); f != nil {
+		(*f)(name)
+	}
 }
 
 // New returns the HTTP handler of the API.

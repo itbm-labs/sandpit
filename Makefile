@@ -9,7 +9,7 @@
 #   make bench       run the end-to-end benchmarks into bench/
 #   make check-glibc check the newest glibc version that sandpit-vmm needs
 #   make generate    generate pkg/api from api/openapi.yaml
-#   make docs        write docs/cli.md from the CLI code
+#   make docs        write docs/cli.md and docs/api-scopes.md from the code
 #   make lint        check gofmt and go vet
 #   make vet-windows run go vet for Windows on amd64 and arm64
 #   make actionlint  check the GitHub workflows with actionlint
@@ -356,9 +356,10 @@ bench: build
 generate:
 	$(GO) generate ./api/...
 
-## docs: write the CLI reference (docs/cli.md) from the command tree.
+## docs: write the CLI reference (docs/cli.md) and the API token scopes (docs/api-scopes.md).
 docs:
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./internal/cli -run '^TestReference$$' -count=1
+	SANDPIT_UPDATE_DOCS=1 $(GO) test ./api -run '^TestScopeDoc$$' -count=1
 
 ## lint: check the format and run go vet.
 lint: fmt vet

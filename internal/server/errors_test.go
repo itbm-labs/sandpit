@@ -1,0 +1,108 @@
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+// reasonError is an error with a stable detail code, as sandbox.Error
+// with a reason.
+type reasonError struct {
+	code, reason string
+}
+
+func (e *reasonError) Error() string       { return "refused" }
+func (e *reasonError) ErrorReason() string { return e.reason }
+func (e *reasonError) Unwrap() error {
+	return &sandbox.Error{Code: e.code, Message: "the change is refused", Hint: "Ask the administrator."}
+}
+
+func writeErrorBody(t *testing.T, err error) (*httptest.ResponseRecorder, api.Error) {
+	t.Helper()
+	s := &server{log: slog.New(slog.DiscardHandler)}
+	rec := httptest.NewRecorder()
+	s.writeError(rec, httptest.NewRequest("GET", "/v1/policy", nil), err)
+	var out api.Error
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode %s: %v", rec.Body.Bytes(), err)
+	}
+	return rec, out
+}
+
+func TestErrorReason(t *testing.T) {
+	// The reason of an error with an ErrorReason method reaches the
+	// JSON body. The rest comes from the wrapped sandbox.Error.
+	rec, out := writeErrorBody(t, fmt.Errorf("remove rule: %w", &reasonError{code: sandbox.CodeForbidden, reason: "org_locked"}))
+	if rec.Code != http.StatusForbidden || out.Code != "forbidden" || deref(out.Reason) != "org_locked" ||
+		out.Message != "the change is refused" || deref(out.Hint) != "Ask the administrator." {
+		t.Errorf("status %d, body %s", rec.Code, rec.Body.Bytes())
+	}
+
+	// An API error keeps its own reason.
+	_, out = writeErrorBody(t, forbidden("this request needs the admin scope").withReason("insufficient_scope"))
+	if deref(out.Reason) != "insufficient_scope" {
+		t.Errorf("reason %v", out.Reason)
+	}
+
+	// An error with no reason has no reason field.
+	rec, out = writeErrorBody(t, notFound("no rule"))
+	if out.Reason != nil {
+		t.Errorf("reason %q", *out.Reason)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["reason"]; ok {
+		t.Errorf("body %s has a reason field", rec.Body.Bytes())
+	}
+
+	// A reason that is not a stable code is dropped, so that no free
+	// text gets into the field.
+	for _, bad := range []string{"", "Org Locked", "org-locked", "org_locked\n", string(make([]byte, 65))} {
+		_, out := writeErrorBody(t, &reasonError{code: sandbox.CodeForbidden, reason: bad})
+		if out.Reason != nil {
+			t.Errorf("reason %q gave %q", bad, *out.Reason)
+		}
+	}
+	if !validReason("kit_capability_unsupported") || validReason("a b") {
+		t.Error("validReason")
+	}
+}
+
+func TestOperationErrorReason(t *testing.T) {
+	s := &server{log: slog.New(slog.DiscardHandler)}
+	op := s.apiOperation(&sandbox.Operation{ID: "op1", Kind: sandbox.OpCreate, State: sandbox.OpFailed,
+		Err: &sandbox.Error{Code: sandbox.CodeInvalid, Message: "bad kit"}})
+	if op.Error == nil || op.Error.Code != "invalid_argument" || op.Error.Reason != nil {
+		t.Errorf("operation error %+v", op.Error)
+	}
+}
+
+func TestUnauthenticated(t *testing.T) {
+	rec, out := writeErrorBody(t, unauthenticated("the token is not valid"))
+	if rec.Code != http.StatusUnauthorized || out.Code != "unauthenticated" || out.Message != "the token is not valid" {
+		t.Errorf("status %d, body %s", rec.Code, rec.Body.Bytes())
+	}
+	if got := rec.Header().Get("WWW-Authenticate"); got != `Bearer realm="sandpit"` {
+		t.Errorf("WWW-Authenticate %q", got)
+	}
+	// A sandbox.Error with the code unauthenticated also gives 401.
+	rec, out = writeErrorBody(t, &sandbox.Error{Code: "unauthenticated", Message: "no token"})
+	if rec.Code != http.StatusUnauthorized || out.Code != "unauthenticated" {
+		t.Errorf("status %d, body %s", rec.Code, rec.Body.Bytes())
+	}
+	// Other errors have no WWW-Authenticate header.
+	rec, _ = writeErrorBody(t, errors.New("disk full"))
+	if rec.Code != http.StatusInternalServerError || rec.Header().Get("WWW-Authenticate") != "" {
+		t.Errorf("status %d, header %v", rec.Code, rec.Header())
+	}
+}

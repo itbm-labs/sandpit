@@ -62,6 +62,13 @@ func (s *server) UpdateDaemonSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	settingsMu.Lock()
 	defer settingsMu.Unlock()
+	// The values of the log line. They are not secret.
+	var attrs []any
+	// The MCP gateway settings are in mcp.go.
+	if e := s.updateSettingsMCP(body, &attrs); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
 	backend := deref(body.Backend)
 	u := body.Resources
 	if u != nil && u.Cpus == nil && u.MemoryBytes == nil && u.DiskBytes == nil {
@@ -91,21 +98,19 @@ func (s *server) UpdateDaemonSettings(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	if backend != "" || u != nil {
-		// The values are not secret.
-		var attrs []any
-		if backend != "" {
-			attrs = append(attrs, "backend", backend)
-		}
-		if u != nil && u.Cpus != nil {
-			attrs = append(attrs, "cpus", *u.Cpus)
-		}
-		if u != nil && u.MemoryBytes != nil {
-			attrs = append(attrs, "memory_bytes", *u.MemoryBytes)
-		}
-		if u != nil && u.DiskBytes != nil {
-			attrs = append(attrs, "disk_bytes", *u.DiskBytes)
-		}
+	if backend != "" {
+		attrs = append(attrs, "backend", backend)
+	}
+	if u != nil && u.Cpus != nil {
+		attrs = append(attrs, "cpus", *u.Cpus)
+	}
+	if u != nil && u.MemoryBytes != nil {
+		attrs = append(attrs, "memory_bytes", *u.MemoryBytes)
+	}
+	if u != nil && u.DiskBytes != nil {
+		attrs = append(attrs, "disk_bytes", *u.DiskBytes)
+	}
+	if len(attrs) > 0 {
 		s.log.Info("daemon settings changed", attrs...)
 	}
 	writeJSON(w, http.StatusOK, s.daemonSettings())
@@ -133,11 +138,16 @@ func (s *server) daemonSettings() api.DaemonSettings {
 			disk = int64(def.Disk)
 		}
 	}
-	return api.DaemonSettings{
+	out := api.DaemonSettings{
 		Backend:   backend,
 		Resources: api.Resources{Cpus: &cpus, MemoryBytes: &mem, DiskBytes: &disk},
 		File:      s.opts.Paths.SettingsFile(),
 	}
+	// The template settings are in templateimport.go, and the MCP
+	// gateway settings in mcp.go.
+	s.fillSettingsImport(&out)
+	s.fillSettingsMCP(&out)
+	return out
 }
 
 // checkSettingsUpdate checks the values of a settings change.
