@@ -174,6 +174,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if kr != nil {
 		cfg := kr.tr.Config
 		spec.Guest.Kit = &cfg
+		spec.Mounts = append(spec.Mounts, kitStorageMounts(kr)...)
 	}
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
@@ -861,6 +862,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	if w := reviewRemoveWarning(sb); w != "" {
 		warnings = append(warnings, w)
 	}
+	warnings = append(warnings, m.kitStorageRemoved(ctx, sb)...)
 	m.kitRemoved(e)
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {
