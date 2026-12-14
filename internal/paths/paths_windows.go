@@ -173,3 +173,26 @@ func socketPath(runtimeDir string) string {
 	}
 	return PipeName(sid, runtimeDir)
 }
+
+// remoteSocketPath is the named pipe of the remote socket
+// (RemotePipeName) for the user of this process. As in socketPath, the
+// name has "unknown" in place of a SID that cannot be read.
+func remoteSocketPath(runtimeDir string) string {
+	sid, err := winsec.CurrentUserSID()
+	if err != nil {
+		sid = "unknown"
+	}
+	return RemotePipeName(sid, runtimeDir)
+}
+
+// programDataDir returns the ProgramData folder of the computer
+// (FOLDERID_ProgramData), or "" when it cannot be read. It does not read
+// the variable ProgramData: each user can change a variable of the
+// daemon, but not the folder of the computer.
+func programDataDir() string {
+	d, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, windows.KF_FLAG_DEFAULT)
+	if err != nil || !filepath.IsAbs(d) {
+		return ""
+	}
+	return d
+}

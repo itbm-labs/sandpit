@@ -112,3 +112,30 @@ func wantUnsafeWindows(t *testing.T, err error, reason string) {
 		t.Errorf("hint %q", ue.Hint())
 	}
 }
+
+// On Windows, the remote socket is a named pipe, and the organisation
+// policy folder is in the ProgramData folder of the computer. The
+// variable ProgramData does not change it.
+func TestRemoteAndOrgPathsWindows(t *testing.T) {
+	sid, err := winsec.CurrentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Paths{ConfigDir: `D:\config`, DataDir: `D:\data`, StateDir: `D:\state`, RuntimeDir: `D:\run`}
+	if got, want := p.RemoteSocket(), RemotePipeName(sid, `D:\run`); got != want || got == p.Socket() {
+		t.Errorf("remote socket %q, want %q (API socket %q)", got, want, p.Socket())
+	}
+	if got := p.KitGrantsFile(); got != `D:\config\kit-grants.json` {
+		t.Errorf("KitGrantsFile = %q", got)
+	}
+	pd := programDataDir()
+	if !filepath.IsAbs(pd) {
+		t.Fatalf("ProgramData folder %q", pd)
+	}
+	want := filepath.Join(pd, "Sandpit", "org-policy")
+	t.Setenv("ProgramData", `D:\elsewhere`)
+	t.Setenv("SANDPIT_ORG_POLICY_DIR", "")
+	if got := OrgPolicyDir(); got != want {
+		t.Errorf("OrgPolicyDir = %q, want %q", got, want)
+	}
+}

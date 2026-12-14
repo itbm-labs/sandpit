@@ -132,6 +132,38 @@ mirror:
 | `mirror.enabled` | `true` | Turn on the pull-through registry mirror for Docker Engine in each sandbox. The mirror keeps the image layers in a cache on the host, so the next pull of the same image is fast. A change applies at the next start of a sandbox. See [The registry mirror](#the-registry-mirror). |
 | `mirror.max_size` | `20GiB` | The maximum size of the cache of the registry mirror: `0`, or at least `1GiB`. `0` turns the cache off. The mirror then gets each pull from the registry and keeps nothing. A change has an effect at once for new downloads. See [The registry mirror](#the-registry-mirror). |
 | `mirror.host_credentials` | `true` | Let the registry mirror use your registry credentials on the host. Then a sandbox can pull the private images that you can pull on the host, with no registry secret in the sandbox. A change has an effect at once. See [The registry mirror](#the-registry-mirror). |
+| `remote.ssh` | `true` | Make the remote socket, `<runtime>/sandpitd-remote.sock` (on Windows, a named pipe). A client on another host connects to it over SSH. Each request on the remote socket needs a token. A change applies at the next start of the daemon. |
+| `remote.tls.listen` | empty | The address of the TLS listener of the daemon, for example `0.0.0.0:7443`. The host part is empty (all addresses), an IP address or a DNS name. The port is from 1 to 65535. Empty means no TLS listener. The listener uses TLS 1.3, and each request needs a client certificate and a token. A change applies at the next start of the daemon. |
+| `remote.tls.names` | empty | The DNS names and IP addresses of the server certificate that the daemon makes, at most 32. Empty means the host name. A change applies at the next start of the daemon. |
+| `remote.tls.cert_file`, `remote.tls.key_file` | empty | The PEM files of your own server certificate and its private key. Set both or neither. Empty means that the daemon makes its own CA and server certificate. It writes the certificates to `<data>/remote-tls/` and keeps the private keys in the secret store. Give absolute paths. A change applies at the next start of the daemon. |
+| `remote.tls.client_ca_file` | empty | The PEM file of your own CA for client certificates. Empty means the CA of the daemon. With your own CA, the daemon cannot make client certificates. Give an absolute path. A change applies at the next start of the daemon. |
+| `mcp.gateway` | `true` | Turn on the MCP gateway in each sandbox. A change applies at the next start of a sandbox. |
+| `mcp.call_timeout` | `60s` | The longest time of one MCP request to a server, from 1 second to 10 minutes. A change has an effect at once. |
+| `mcp.max_result` | `4MiB` | The largest result of one MCP request that the gateway sends to a sandbox, from `1KiB` to `32MiB`. A change has an effect at once. |
+| `mcp.helper.resources.cpus`, `mcp.helper.resources.memory`, `mcp.helper.resources.disk` | 1 CPU, `512MiB`, the `resources.disk` value | The limits of a helper sandbox that runs a local MCP server. `0` means the value of the same key in `resources`. A change applies to new helper sandboxes. |
+| `mcp.helper.idle_timeout` | `10m` | Stop a helper sandbox that gets no MCP request for this time: `0`, or from 1 minute to 24 hours. `0` means that a helper sandbox stops only with its sandbox. A change has an effect at once. |
+| `event_sinks` | empty | The places outside the daemon that get a copy of the daemon events, at most 16. Each entry has the keys `event_sinks[].*` below. The daemon reads this key again when you reload the settings. |
+| `event_sinks[].name` | none | The name of the sink: 1 to 32 lower case letters, digits and `-`. Each sink has a different name. |
+| `event_sinks[].type` | none | `jsonl` (a file with one JSON record on each line), `syslog` (RFC 5424), `otlp` (OpenTelemetry logs) or `http` (JSON lines in HTTP POST requests). |
+| `event_sinks[].format` | `sandpit` | The format of the records: `sandpit` or `ocsf`. |
+| `event_sinks[].types` | empty | The event types that the sink gets, for example `network.decision` and `alert`, at most 64. Empty means all types. |
+| `event_sinks[].queue` | `10000` | The largest number of events that wait for the sink: `0`, or from 100 to 100000. `0` means the default. When the queue is full, the sink drops the oldest event. |
+| `event_sinks[].path` | none | For `jsonl` only: the absolute path of the file. |
+| `event_sinks[].network` | `unix` | For `syslog` only: `udp`, `tcp`, `tls` or `unix` (a local socket). |
+| `event_sinks[].address` | empty | For `syslog` only: `host:port` for `udp`, `tcp` and `tls`, or the absolute path of a socket for `unix`. Empty is valid only for `unix`, and means the syslog socket of the host. |
+| `event_sinks[].endpoint` | none | For `otlp` and `http` only: the URL of the collector. It starts with `https://`, or with `http://` for a loopback address such as `127.0.0.1` or `localhost`. It has no user name, password or fragment. With the `grpc` protocol, it has no path and no query. Errors do not show the URL. Put credentials, such as the API key of a collector, in the secret store, not in the URL. |
+| `event_sinks[].protocol` | `http/protobuf` | For `otlp` only: `http/protobuf`, `http/json` or `grpc`. |
+| `event_sinks[].tls_ca_file` | empty | For `otlp`, `http` and `syslog` with `tls` only: a PEM file of CA certificates that the sink trusts in addition to the system certificates. Give an absolute path. |
+| `credentials.rate_limits` | empty | A map from a binding name to a rate limit: `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999, for example `100/m`. A binding name is a service such as `anthropic`, a custom secret, `kit:<credential name>` or `mcp:<server>`, with at most 64 characters. The name `"*"` sets the limit of each other binding; put it in quotes in YAML. The limit counts, for each sandbox, the requests into which the gateway writes the credential of the binding. Above the limit, the gateway refuses the request. At most 256 entries. Empty means no limit. A change has an effect at once. |
+| `credential_helpers.dirs` | `<config>/helpers` | The folders in which the daemon finds credential helpers (programs named `sandpit-credential-<name>`), at most 16. After them, the daemon also looks in the folder of the `sandpit` binary, which has the built-in helpers. Give absolute paths. A change has an effect at once. |
+| `credential_helpers.timeout` | `10s` | The longest time of one call to a credential helper, from 1 second to 2 minutes. A change has an effect at once. |
+| `credential_helpers.cache_ttl` | `5m` | The time for which the daemon keeps a value from a credential helper in memory: `0`, or from 10 seconds to 24 hours. `0` means no cache. A change has an effect at once. |
+| `credential_helpers.pass_env` | empty | The names of more variables of the daemon environment that a credential helper gets, for example `VAULT_ADDR`, at most 64. A change has an effect at once. |
+| `drivers.plugins` | empty | The backend drivers in separate programs, at most 16. Each entry has the keys `drivers.plugins[].*` below. The daemon starts only the plug-ins of this list. It never starts a program only because the program is in a folder. A change applies at the next start of the daemon. |
+| `drivers.plugins[].name` | none | The backend name of the plug-in: 1 to 32 lower case letters, digits and `-`, and the first character is a letter. It must not be the name of a built-in backend. Each plug-in has a different name. |
+| `drivers.plugins[].path` | none | The absolute path of the program. |
+| `drivers.plugins[].sha256` | none | The SHA-256 digest of the program, as 64 hex digits. The daemon does not start a program with another digest. |
+| `drivers.plugins[].args` | empty | The arguments of the program, at most 64. Errors do not show the arguments. |
 
 ### Sizes and durations
 
@@ -313,10 +345,10 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 
 | Folder | Default | Contents |
 | --- | --- | --- |
-| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/` |
-| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/` |
-| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json` |
-| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd.pid`, `sb/` |
+| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
+| Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
+| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json` |
+| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
 The daemon makes the folders with mode 0700. It does not start if the
 runtime folder is a symbolic link, belongs to another user, or other users
@@ -370,17 +402,34 @@ read the XDG variables there.
 | `<config>/env-trust.json` | The environment files (`sandpit.yaml`) that you trust: the absolute path and the SHA-256 digest of each file. Mode 0600. |
 | `<config>/desktop.yaml` | The settings of the desktop app. The daemon does not read this file. See [The settings of the desktop app](#the-settings-of-the-desktop-app). |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
+| `<config>/tokens.json` | The API tokens of the daemon: the ID, the name, the scope and a SHA-256 hash of each token, with no token value. Mode 0600. |
+| `<config>/hosts.yaml` | The remote hosts of the CLI: the name and the URL of each host, and the references of its credentials in the secret store. It holds no token or private key. |
+| `<config>/mcp.yaml` | The MCP server definitions, with no secret values. Mode 0600. |
+| `<config>/kit-grants.json` | The kit grants: the permissions of each kit that you approved. Mode 0600. |
+| `<config>/secret-helpers.json` | The credential helper of each secret that a helper gives, and the key of the secret in the helper, with no values. Mode 0600. |
+| `<config>/helpers/` | The default folder of the credential helpers (`credential_helpers.dirs`). |
+| `<config>/ssh/` | The SSH files of `sandpit editor`: the SSH configuration that `~/.ssh/config` includes, and the `known_hosts` file of the sandboxes. |
 | `<data>/templates/` | The pulled templates: an OCI image layout, and the unpacked files for the gVisor backend. |
 | `<data>/templates/disks/` | The base disks of the microVM backends: one read-only disk file for each template image, `<hex>.ext4` with mode 0444. `<hex>` is the digest of the image. All sandboxes of a template share its base disk. See [Base disks](templates.md#base-disks). |
 | `<data>/sandboxes/<id>/` | The disk and the state file (`sandbox.json`) of each sandbox. The disk of a microVM sandbox is the sparse file `disk.img`. Its size is the disk limit. |
 | `<data>/mirror/` | The cache of the registry mirror: image manifests and blobs, which the mirror finds by their digests. `mirror.max_size` sets the maximum size. |
+| `<data>/remote-tls/` | The certificates of the TLS listener: the Sandpit CA of the listener and the server certificate. It holds no private key: the private keys stay in the secret store. |
+| `<data>/import/` | The staging folder of template and sandbox imports. The daemon removes what an import leaves in it. |
+| `<data>/daemon-id` | The ID of the daemon. It stays the same when the daemon restarts. |
+| `<data>/kit-builds.json` | The index of the local cache of `sandpit kit build`. |
+| `<data>/volumes/` | The kit volumes. A volume stays when its sandbox is removed. |
+| `<data>/host-mounts/` | The host mounts of kits. |
+| `<data>/plugins/` | The sockets and the logs of the driver plug-ins (`drivers.plugins`). |
 | `<state>/audit.jsonl` | The policy log, one JSON record on each line. |
 | `<state>/sandpitd.log` | The daemon log, one JSON record on each line. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
+| `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
+| `<runtime>/sandpitd-remote.sock` | The remote socket (`remote.ssh`). Each request on it needs a token. On Windows, it is the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>`. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |
 | `<config>/sandpitd.lock`, `<data>/sandpitd.lock`, `<state>/sandpitd.lock` | The locks of the running daemon, with its process ID and its socket. They stay, empty, after the daemon stops. |
 | `<runtime>/sb/<id>/` | The sockets, the logs and the runtime files of each running sandbox. |
+| The organisation policy folder | The signed policy bundle of your organisation and the public keys that the daemon trusts. An administrator owns this folder, and it is not in the folders of the user: `/etc/sandpit/org-policy` on Linux, `/Library/Application Support/Sandpit/org-policy` on macOS and `%ProgramData%\Sandpit\org-policy` on Windows. In a release build, no variable changes it. |
 
 The daemon reads `custom-secrets.json` at start. At each change of a custom
 secret, it writes the full file again: first to a temporary file in the
@@ -419,6 +468,7 @@ Keep the runtime folder path short. Unix socket paths must be shorter than
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file that the end-to-end tests write to `network.upstream_ca_file`, for a TLS proxy on the test host. For contributors only. |
 | `SANDPIT_E2E_TEMPLATE` | The template of the end-to-end test sandboxes. The default is `alpine:3.22`. For contributors only. |
 | `SANDPIT_E2E_BIN` | The folder with the binaries for the end-to-end tests. The default is the `bin` folder of the repository. For contributors only. |
+| `SANDPIT_ORG_POLICY_DIR` | An absolute path that replaces the organisation policy folder. Only a test build (`go build -tags e2e`) reads it: a release build ignores it. For contributors only. |
 
 ## The settings of the desktop app
 

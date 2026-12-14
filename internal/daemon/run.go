@@ -802,13 +802,20 @@ loop:
 // restartKeys are the settings that the daemon reads only at start.
 // decision_hooks go into the policy engine and network.upstream_ca_file
 // goes into the gateway when the daemon starts, and these parts have no
-// way to change them later.
+// way to change them later. The daemon opens the remote socket
+// (remote.ssh) and the TLS listener (the remote.tls keys), and starts the
+// driver plug-ins (drivers.plugins), only when it starts.
 var restartKeys = []struct {
 	key  string
 	same func(a, b config.Settings) bool
 }{
 	{"decision_hooks", func(a, b config.Settings) bool { return slices.Equal(a.DecisionHooks, b.DecisionHooks) }},
 	{"network.upstream_ca_file", func(a, b config.Settings) bool { return a.Network.UpstreamCAFile == b.Network.UpstreamCAFile }},
+	{"remote.ssh", func(a, b config.Settings) bool { return a.RemoteSSHEnabled() == b.RemoteSSHEnabled() }},
+	{"remote.tls", func(a, b config.Settings) bool { return a.Remote.TLS.Equal(b.Remote.TLS) }},
+	{"drivers.plugins", func(a, b config.Settings) bool {
+		return slices.EqualFunc(a.Drivers.Plugins, b.Drivers.Plugins, config.DriverPlugin.Equal)
+	}},
 }
 
 // changedRestartKeys returns the restart keys that differ between a and b.

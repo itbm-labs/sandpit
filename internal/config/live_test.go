@@ -593,3 +593,107 @@ func TestReloadAndSetDefaultsRace(t *testing.T) {
 		}
 	}
 }
+
+// SetMCPGateway writes mcp.gateway and keeps the comments and the other
+// keys of the file, also the other mcp keys.
+func TestSetMCPGateway(t *testing.T) {
+	for _, tc := range []struct{ name, in string }{
+		{"no file", ""},
+		{"no mcp key", "# my settings\nbackend: gvisor # pinned\n"},
+		{"other mcp keys", "backend: gvisor # pinned\nmcp:\n  # longer calls\n  call_timeout: 2m\n  gateway: true # on\n"},
+		{"null mcp key", "backend: gvisor # pinned\nmcp: ~\n"},
+	} {
+		p := filepath.Join(t.TempDir(), "settings.yaml")
+		if tc.in != "" {
+			if err := os.WriteFile(p, []byte(tc.in), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		l, err := NewLive(p)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		for _, on := range []bool{false, true, false} {
+			if err := l.SetMCPGateway(on); err != nil {
+				t.Fatalf("%s: SetMCPGateway(%v): %v", tc.name, on, err)
+			}
+			if got := l.Get(); got.MCPGatewayEnabled() != on || got.MCP.Gateway == nil {
+				t.Fatalf("%s: after SetMCPGateway(%v): %+v", tc.name, on, got.MCP)
+			}
+			s, data := loadFile(t, p)
+			if s.MCPGatewayEnabled() != on {
+				t.Fatalf("%s: the file has the gateway %v:\n%s", tc.name, s.MCPGatewayEnabled(), data)
+			}
+			if strings.Contains(tc.in, "# pinned") && (!strings.Contains(data, "# pinned") || s.Backend != "gvisor") {
+				t.Fatalf("%s: other keys lost:\n%s", tc.name, data)
+			}
+			if strings.Contains(tc.in, "call_timeout") && (s.MCPCallTimeout() != 2*time.Minute || !strings.Contains(data, "# longer calls")) {
+				t.Fatalf("%s: other mcp keys lost:\n%s", tc.name, data)
+			}
+			if strings.Contains(tc.in, "# my settings") && !strings.Contains(data, "# my settings") {
+				t.Fatalf("%s: comment lost:\n%s", tc.name, data)
+			}
+		}
+	}
+}
+
+// SetMCPGateway does not change a file with an error.
+func TestSetMCPGatewayBadFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	in := "mcp:\n  call_timeout: 1h\n"
+	if err := os.WriteFile(p, []byte(in), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, _ := NewLive(p)
+	err := l.SetMCPGateway(false)
+	var fe *FileError
+	if err == nil || !errors.As(err, &fe) {
+		t.Fatalf("error %v, want a *FileError", err)
+	}
+	if data, _ := os.ReadFile(p); string(data) != in {
+		t.Fatalf("the file changed:\n%s", data)
+	}
+}
+
+// A reload applies the new keys at once, and keeps the old settings when
+// the new file has an error.
+func TestReloadRemoteMCPSinkKeys(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	first := "event_sinks:\n  - {name: a, type: jsonl, path: /a}\ncredentials:\n  rate_limits:\n    anthropic: 10/m\n"
+	if err := os.WriteFile(p, []byte(first), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := "event_sinks:\n  - {name: b, type: syslog}\ncredentials:\n  rate_limits:\n    anthropic: 20/m\nremote:\n  ssh: false\n  tls:\n    listen: 127.0.0.1:7443\ndrivers:\n  plugins:\n    - {name: p, path: /p, sha256: " + strings.Repeat("ab", 32) + "}\n"
+	if err := os.WriteFile(p, []byte(second), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	got := l.Get()
+	if len(got.EventSinks) != 1 || got.EventSinks[0].Name != "b" || got.Credentials.RateLimits["anthropic"].N != 20 ||
+		got.RemoteSSHEnabled() || got.Remote.TLS.Listen != "127.0.0.1:7443" || len(got.Drivers.Plugins) != 1 {
+		t.Fatalf("after reload: %+v", got)
+	}
+	for _, bad := range []string{
+		"event_sinks:\n  - {name: c, type: kafka}\n",
+		"credentials:\n  rate_limits:\n    anthropic: 20/d\n",
+		"remote:\n  tls:\n    listen: nowhere\n",
+		"drivers:\n  plugins:\n    - {name: gvisor, path: /p, sha256: " + strings.Repeat("ab", 32) + "}\n",
+		"credential_helpers:\n  timeout: 1h\n",
+	} {
+		if err := os.WriteFile(p, []byte(bad), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Reload(); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
+		if got := l.Get(); len(got.EventSinks) != 1 || got.EventSinks[0].Name != "b" || got.Credentials.RateLimits["anthropic"].N != 20 {
+			t.Fatalf("%q: a bad reload changed the settings: %+v", bad, got)
+		}
+	}
+}
