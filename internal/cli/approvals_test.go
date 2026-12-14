@@ -218,3 +218,139 @@ func TestApprovalsFollowSSHSign(t *testing.T) {
 		t.Errorf("approvals -f: exit %d", code)
 	}
 }
+
+func kitApproval(id string) api.Approval {
+	kind := api.ApprovalKindKit
+	return api.Approval{
+		Id: id, Kind: &kind, Sandbox: "box", CreatedAt: time.Now(),
+		ExpiresAt: time.Now().Add(time.Minute), State: api.ApprovalStatePending,
+		Warning: ptr("The kits ask for more permissions than their grant."),
+		Kit: &api.KitApproval{
+			Identity:    "docker.io/acme/kit@sha256:" + strings.Repeat("ab", 32),
+			DisplayName: ptr("Acme"),
+			Refs:        &[]string{"docker.io/acme/kit:1"},
+			Widenings: []api.KitWidening{
+				{Kind: "network.runtime.allow", Type: "com.docker.sandbox/network-policy@2", Detail: ptr("evil.example.net")},
+				{Kind: "privileged", Type: "privileged@1", Warning: ptr("privileged gives the sandbox root")},
+			},
+			Optional: &[]api.KitCapability{{Type: "volume@1", Name: ptr("Cache"), Claimed: true, Optional: ptr(true)}},
+		},
+	}
+}
+
+func TestApprovalsKit(t *testing.T) {
+	h := newHarness(t)
+	evil := kitApproval("ap-evil")
+	evil.Kit.DisplayName = ptr("Acme\x1b]0;x\a")
+	evil.Kit.Widenings[0].Detail = ptr("evil.example.net\nroot")
+	h.srv.Lock()
+	h.srv.Approvals = []api.Approval{
+		{Id: "ap-net", Sandbox: "box", Host: "api.example.com", Port: 443, ExpiresAt: time.Now().Add(time.Minute), CreatedAt: time.Now(), State: api.ApprovalStatePending},
+		kitApproval("ap-kit"),
+		evil,
+	}
+	h.srv.Unlock()
+
+	h.mustRun(0, "approvals")
+	out := h.out()
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) < 4 || !strings.Contains(lines[2], "kit") || !strings.Contains(lines[2], "Acme") {
+		t.Fatalf("table %q", out)
+	}
+	for _, want := range []string{
+		"Kits of ap-kit: docker.io/acme/kit@sha256:abab",
+		"  New: network.runtime.allow (network-policy@2): evil.example.net\n",
+		"  New: privileged (privileged@1)\n    Warning: privileged gives the sandbox root\n",
+		"  Optional: volume@1 (Cache)\n",
+		"  To turn one off, answer with: sandpit approve ap-kit --reject TYPE\n",
+		`evil.example.net\nroot`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output has no %q:\n%s", want, out)
+		}
+	}
+	if strings.ContainsAny(out, "\x1b\a") {
+		t.Errorf("raw control characters: %q", out)
+	}
+
+	// The daemon refuses the scope sandbox for kits, and a reject list for
+	// a connection.
+	if code := h.run("approve", "ap-kit", "--scope", "sandbox"); code == 0 || !strings.Contains(h.errs(), "once or always") {
+		t.Errorf("approve --scope sandbox: exit %d, stderr %q", code, h.errs())
+	}
+	if code := h.run("approve", "ap-net", "--reject", "volume@1"); code == 0 || !strings.Contains(h.errs(), "only a kit approval takes a reject list") {
+		t.Errorf("approve a connection with --reject: exit %d, stderr %q", code, h.errs())
+	}
+
+	h.mustRun(0, "approve", "ap-kit", "--scope", "always", "--reject", "volume@1")
+	if h.out() != "Allowed the kits Acme for box (always).\nTurned off: volume@1.\n" || !strings.Contains(h.errs(), "more permissions") {
+		t.Errorf("approve: %q, %q", h.out(), h.errs())
+	}
+	h.mustRun(0, "deny", "ap-evil")
+	if !strings.HasPrefix(h.out(), "Denied the kits Acme") || strings.ContainsAny(h.out(), "\x1b\a") {
+		t.Errorf("deny: %q", h.out())
+	}
+	h.srv.Lock()
+	a1, a2 := h.srv.Answers["ap-kit"], h.srv.Answers["ap-evil"]
+	h.srv.Unlock()
+	if a1.Decision != api.ApprovalAnswerDecisionAllow || *a1.Scope != api.ApprovalAnswerScopeAlways ||
+		a1.Reject == nil || strings.Join(*a1.Reject, ",") != "volume@1" ||
+		a2.Decision != api.ApprovalAnswerDecisionDeny || a2.Reject != nil {
+		t.Errorf("answers %+v %+v", a1, a2)
+	}
+	if g := h.srv.KitGrants(); len(g) != 1 || g[0].Rejected == nil || strings.Join(*g[0].Rejected, ",") != "volume@1" {
+		t.Errorf("grants %+v", g)
+	}
+}
+
+func TestApprovalKitTarget(t *testing.T) {
+	ap := kitApproval("x")
+	if got := approvalTarget(ap); got != "Acme" {
+		t.Errorf("approvalTarget = %q", got)
+	}
+	ap.Kit.DisplayName = nil
+	if got := approvalTarget(ap); got != ap.Kit.Identity {
+		t.Errorf("approvalTarget = %q, want the identity", got)
+	}
+	ap.Kit = nil
+	if got := approvalTarget(ap); got != "unknown kits" {
+		t.Errorf("approvalTarget = %q", got)
+	}
+	// A long identity is cut in the table.
+	ap = kitApproval("x")
+	ap.Kit.DisplayName = nil
+	ap.Kit.Identity = strings.Repeat("docker.io/acme/kit@sha256:"+strings.Repeat("ab", 32)+" + ", 3)
+	if row := approvalRow(ap); len([]rune(row[3])) != maxTableURL || !strings.HasSuffix(row[3], "...") {
+		t.Errorf("row target %q", row[3])
+	}
+}
+
+func TestApprovalsFollowKit(t *testing.T) {
+	h := newHarness(t)
+	done := make(chan int, 1)
+	go func() { done <- h.run("approvals", "-f") }()
+	waitUntil(t, "the event stream", func() bool { return len(h.srv.RequestsTo("GET", "/v1/approvals")) >= 1 })
+	ap := kitApproval("ap-8")
+	h.srv.Publish("approval.requested", "box", eventData(t, ap))
+	ap.State = api.ApprovalStateAllowed
+	h.srv.Publish("approval.resolved", "box", eventData(t, ap))
+	waitUntil(t, "the resolved line", func() bool { return strings.Contains(h.out(), "Resolved ap-8:") })
+	for _, want := range []string{
+		"Request ap-8: box wants to use the kits Acme with more permissions than their grant (expires ",
+		"Answer: sandpit approve ap-8\n",
+		"  New: network.runtime.allow (network-policy@2): evil.example.net\n",
+		"  Optional: volume@1 (Cache)\n",
+		"Resolved ap-8: Acme is allowed.",
+	} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("follow output has no %q:\n%s", want, h.out())
+		}
+	}
+	if !strings.Contains(h.errs(), "more permissions than their grant") {
+		t.Errorf("no warning: %q", h.errs())
+	}
+	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
+	if code := <-done; code != 0 {
+		t.Errorf("approvals -f: exit %d", code)
+	}
+}

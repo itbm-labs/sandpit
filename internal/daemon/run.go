@@ -33,6 +33,7 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
@@ -351,6 +352,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The manager runs background work until the daemon stops.
 	mctx, mcancel := context.WithCancel(context.WithoutCancel(ctx))
 	d.mgrClose = mcancel
+	// The kit grants: the manager and the API use the same store.
+	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
 		Settings:  d.live.Get,
@@ -380,6 +383,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The same mirror as the gateway: a sandbox that starts with
 		// mirror.enabled gets its address.
 		Mirror: d.mirror,
+		// Kits that ask for more than their grant are a kit approval.
+		KitGrants: kitGrants,
+		AskKit:    d.appr.AskKit,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -409,6 +415,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The size of the cache of the mirror (system info, df) and
 		// DELETE /v1/system/mirror.
 		Mirror: d.mirror,
+		// GET /v1/kits/grants and DELETE /v1/kits/grants/{id}.
+		KitGrants: kitGrants,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)

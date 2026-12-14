@@ -22,6 +22,7 @@ import (
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
@@ -180,6 +181,11 @@ type manager struct {
 	checkMu sync.Mutex
 	checks  map[string]*checkState
 
+	// kitGrants is Options.KitGrants, and askKit is Options.AskKit
+	// (kitgrants.go). Both can be nil.
+	kitGrants *kits.GrantStore
+	askKit    KitAsker
+
 	// Values that tests change.
 	startTimeout   time.Duration
 	pullTimeout    time.Duration
@@ -250,6 +256,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		diskFree:       diskFree,
 	}
 	m.uid, m.gid = hostIDs(hostOS)
+	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
 	if m.settings == nil {
 		m.settings = config.Defaults
 	}

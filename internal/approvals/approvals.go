@@ -31,6 +31,12 @@
 // caller keeps a grant for the host of the URL until the sandbox stops.
 // The scope "always" is not valid for a browser approval.
 //
+// For a kit approval, the user can allow once, allow always or deny.
+// "once" allows this create or recreate only. "always" also tells the
+// caller to store a grant for the kits. An allow can turn off optional
+// capabilities with a reject list (AnswerKit). A kit approval adds no
+// rule. The scope "sandbox" is not valid for a kit approval.
+//
 // A deny answers one request only, so its scope is always "once". With no
 // answer before the timeout, the decision is deny.
 //
@@ -38,7 +44,7 @@
 //
 // The manager limits the rate of prompts. It joins network requests for
 // the same sandbox, host and port into one approval. It never joins
-// signature or browser requests. All kinds count in one limit of
+// signature, browser or kit requests. All kinds count in one limit of
 // approvals that wait for each sandbox (MaxPendingPerSandbox, 5 by
 // default). A new request over the limit gets a deny at once.
 //
@@ -47,7 +53,9 @@
 // The process data, the purpose of a signature and the URL of a browser
 // approval come from the guest. The manager removes control characters
 // from all text, and limits its length, before the text goes into an
-// approval or an event. An approval never holds the data to sign. The URL
+// approval or an event. The kits give the display name, the widenings and
+// the optional capabilities of a kit approval, so the manager cleans them
+// too. An approval never holds the data to sign. The URL
 // of a browser approval is the exception: the manager refuses a URL with a
 // control character and never cuts it, because the user must see the full
 // URL that opens.
@@ -142,12 +150,12 @@ type SSHSign struct {
 	ServerHostKeyVerified bool `json:"-"`
 }
 
-// Request describes a held connection, a signature request or a browser
-// request.
+// Request describes a held connection, a signature request, a browser
+// request or a kit request.
 type Request struct {
-	// Kind is KindNetwork, KindSSHSign or KindBrowser. Ask takes
-	// KindNetwork or "", AskSignature sets KindSSHSign, and AskBrowser
-	// sets KindBrowser.
+	// Kind is KindNetwork, KindSSHSign, KindBrowser or KindKit. Ask takes
+	// KindNetwork or "", AskSignature sets KindSSHSign, AskBrowser sets
+	// KindBrowser, and AskKit sets KindKit.
 	Kind     string
 	Sandbox  string
 	Host     string
@@ -161,11 +169,14 @@ type Request struct {
 	// Browser describes a browser request. AskBrowser needs it, and Ask
 	// and AskSignature ignore it.
 	Browser *BrowserRequest
+	// Kit describes a kit request. AskKit needs it, and the other Ask
+	// methods ignore it.
+	Kit *KitRequest
 }
 
 // Pending is an approval. It is also the data of approval events. A
-// signature approval has an empty Host and a Port of 0. A browser approval
-// has the host of the URL and the port BrowserPort.
+// signature or kit approval has an empty Host and a Port of 0. A browser
+// approval has the host of the URL and the port BrowserPort.
 type Pending struct {
 	ID string `json:"id"`
 	// Kind is KindNetwork, KindSSHSign, KindBrowser or KindKit.
@@ -178,11 +189,13 @@ type Pending struct {
 	Process  *ProcessInfo `json:"process,omitempty"`
 	SSH      *SSHSign     `json:"ssh,omitempty"`
 	// Browser is set for a browser approval. It holds the full URL.
-	Browser   *BrowserRequest `json:"browser,omitempty"`
-	Warning   string          `json:"warning,omitempty"`
-	State     string          `json:"state"`
-	CreatedAt time.Time       `json:"created_at"`
-	ExpiresAt time.Time       `json:"expires_at"`
+	Browser *BrowserRequest `json:"browser,omitempty"`
+	// Kit is set for a kit approval. Its text is clean.
+	Kit       *KitRequest `json:"kit,omitempty"`
+	Warning   string      `json:"warning,omitempty"`
+	State     string      `json:"state"`
+	CreatedAt time.Time   `json:"created_at"`
+	ExpiresAt time.Time   `json:"expires_at"`
 }
 
 // Answer is the answer of the user.
@@ -191,6 +204,7 @@ type Answer struct {
 	// Scope is ScopeOnce, ScopeSandbox or ScopeAlways. A deny answers the
 	// connection only, so its scope must be ScopeOnce (or empty). A
 	// signature or browser approval takes ScopeOnce or ScopeSandbox only.
+	// A kit approval takes ScopeOnce or ScopeAlways only.
 	Scope string
 }
 
@@ -247,5 +261,6 @@ func (m *Manager) List() []Pending { return m.impl.list() }
 
 // Answer answers an approval. For a network approval, a "sandbox" or
 // "always" allow adds a rule with source policy.SourceApproval. A signature
-// or browser approval adds no rule, and "always" gives ErrInvalidAnswer.
+// or browser approval adds no rule, and "always" gives ErrInvalidAnswer. A
+// kit approval adds no rule, and "sandbox" gives ErrInvalidAnswer.
 func (m *Manager) Answer(id string, a Answer) (Pending, error) { return m.impl.answer(id, a) }

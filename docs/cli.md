@@ -453,7 +453,7 @@ $ echo data | sandpit exec -i claude-my-app -- wc -c
 
 ### sandpit approvals
 
-List the connections, SSH signatures and URLs that wait for approval.
+List the connections, SSH signatures, URLs and kits that wait for approval.
 
 ```text
 sandpit approvals [flags]
@@ -475,6 +475,12 @@ The KIND column tells the type of each request:
     question. TARGET is the URL. The table cuts a long URL, and shows the
     full URL under the table. The URL comes from the sandbox: allow it only
     when you expect it.
+  - kit: the kits of a new or recreated sandbox ask for more permissions
+    than their grant. TARGET is the name of the kits. Under the table, the
+    command shows the kits and each new permission. It also shows the
+    optional capabilities that "sandpit approve ID --reject TYPE" can turn
+    off. The kits supply the name and the details, so do not trust them
+    fully.
 
 With --format json and --follow, each line is one approval object, for the
 list and for the new requests and answers. Its state tells a request
@@ -488,10 +494,10 @@ Options:
 
 ### sandpit approve
 
-Allow a connection, an SSH signature or a URL that waits for approval.
+Allow a connection, an SSH signature, a URL or kits that wait for approval.
 
 ```text
-sandpit approve ID [--scope once|sandbox|always] [flags]
+sandpit approve ID [--scope once|sandbox|always] [--reject TYPE]... [flags]
 ```
 
 For a connection (kind network), the scope "once" allows this connection
@@ -507,15 +513,26 @@ host. "once" opens this URL only. "sandbox" also opens the later URLs of
 the sandbox to the same host with no question, until the sandbox stops. It
 adds no rule. The scope "always" is not valid for a URL.
 
+For kits (kind kit), the scope "once" allows this create only. "always"
+also stores a grant for the kits. Then a later create with the same kits
+asks again only for new permissions. A new tag of a kit does not change
+this. The scope "sandbox" is not valid for kits.
+
+Use --reject to turn off an optional capability of the kits, for example
+--reject volume@1. "sandpit approvals" shows the optional capabilities.
+Give --reject one time for each capability. --reject is valid for kits
+only.
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--reject STRING` | Optional capability type of kits to turn off, for example volume@1 (repeatable). |
 | `--scope STRING` | Once, sandbox or always. The default is `once`. |
 
 ### sandpit deny
 
-Deny a connection, an SSH signature or a URL that waits for approval.
+Deny a connection, an SSH signature, a URL or kits that wait for approval.
 
 ```text
 sandpit deny ID
@@ -529,6 +546,9 @@ For an SSH signature, deny refuses this signature only. The next signature
 with the key asks again.
 
 For a URL, deny refuses to open this URL only. The next URL asks again.
+
+For kits, deny stops this create only. The next create with the same kits
+asks again.
 
 ### sandpit policy
 

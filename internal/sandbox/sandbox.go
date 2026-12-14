@@ -242,6 +242,7 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
@@ -631,6 +632,17 @@ type Options struct {
 	// guest pulls images through it. Nil means no mirror: no sandbox gets
 	// it.
 	Mirror *mirror.Mirror
+	// KitGrants holds the permission surfaces that the user approved for
+	// kits (paths.KitGrantsFile). The manager compares the surface of the
+	// kits of a sandbox with it, and PutKitGrant and the answer "always"
+	// to a kit approval write it. Give the same store to the API server.
+	// Nil means no grants: the kits of each sandbox need an approval.
+	KitGrants *kits.GrantStore
+	// AskKit asks the user to approve kits that ask for more than their
+	// grant. The daemon gives approvals.Manager.AskKit. The manager uses
+	// it only when approvals are on. With nil, such kits need a grant
+	// first.
+	AskKit KitAsker
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
