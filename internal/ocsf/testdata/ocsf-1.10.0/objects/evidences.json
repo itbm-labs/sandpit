@@ -1,0 +1,350 @@
+{
+  "attributes": {
+    "actor": {
+      "caption": "Actor",
+      "description": "Describes details about the user/role/process that was the source of the activity that triggered the detection.",
+      "object_name": "Actor",
+      "object_type": "actor",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "ai_agent": {
+      "caption": "AI Agent",
+      "description": "Describes details about an AI agent associated with the activity that triggered the detection, whether the agent performed the activity, was its target, or was otherwise involved. Use a separate <code>evidences</code> entry per agent when a finding involves more than one, such as an agent spawning a sub-agent in violation of usage policy.",
+      "object_name": "AI Agent",
+      "object_type": "ai_agent",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "api": {
+      "caption": "API Details",
+      "description": "Describes details about the API call associated to the activity that triggered the detection.",
+      "object_name": "API",
+      "object_type": "api",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "connection_info": {
+      "caption": "Connection Info",
+      "description": "Describes details about the network connection associated to the activity that triggered the detection.",
+      "object_name": "Network Connection Information",
+      "object_type": "network_connection_info",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "container": {
+      "caption": "Container",
+      "description": "Describes details about the container associated to the activity that triggered the detection.",
+      "object_name": "Container",
+      "object_type": "container",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "data": {
+      "caption": "Data",
+      "description": "Additional evidence data that is not accounted for in the specific evidence attributes.<code> Use only when absolutely necessary.</code>",
+      "requirement": "recommended",
+      "type": "json_t",
+      "type_name": "JSON"
+    },
+    "database": {
+      "caption": "Database",
+      "description": "Describes details about the database associated to the activity that triggered the detection.",
+      "object_name": "Database",
+      "object_type": "database",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "databucket": {
+      "caption": "Databucket",
+      "description": "Describes details about the databucket associated to the activity that triggered the detection.",
+      "object_name": "Databucket",
+      "object_type": "databucket",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "device": {
+      "caption": "Device",
+      "description": "An addressable device, computer system or host associated to the activity that triggered the detection.",
+      "object_name": "Device",
+      "object_type": "device",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "dst_endpoint": {
+      "caption": "Destination Endpoint",
+      "description": "Describes details about the destination of the network activity that triggered the detection.",
+      "object_name": "Network Endpoint",
+      "object_type": "network_endpoint",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "email": {
+      "caption": "Email",
+      "description": "The email object associated to the activity that triggered the detection.",
+      "object_name": "Email",
+      "object_type": "email",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "file": {
+      "caption": "File",
+      "description": "Describes details about the file associated to the activity that triggered the detection.",
+      "object_name": "File",
+      "object_type": "file",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "http_request": {
+      "caption": "HTTP Request",
+      "description": "Describes details about the http request associated to the activity that triggered the detection.",
+      "object_name": "HTTP Request",
+      "object_type": "http_request",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "http_response": {
+      "caption": "HTTP Response",
+      "description": "Describes details about the http response associated to the activity that triggered the detection.",
+      "object_name": "HTTP Response",
+      "object_type": "http_response",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "ja4_fingerprint_list": {
+      "caption": "JA4+ Fingerprints",
+      "description": "Describes details about the JA4+ fingerprints that triggered the detection.",
+      "is_array": true,
+      "object_name": "JA4+ Fingerprint",
+      "object_type": "ja4_fingerprint",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "job": {
+      "caption": "Job",
+      "description": "Describes details about the scheduled job that was associated with the activity that triggered the detection.",
+      "object_name": "Job",
+      "object_type": "job",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "name": {
+      "caption": "Name",
+      "description": "The naming convention or type identifier of the evidence associated with the security detection. For example, the <code>@odata.type</code> from Microsoft Graph Alerts V2 or <code>display_name</code> from CrowdStrike Falcon Incident Behaviors.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "process": {
+      "caption": "Process",
+      "description": "Describes details about the process associated to the activity that triggered the detection.",
+      "object_name": "Process",
+      "object_type": "process",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "query": {
+      "caption": "DNS Query",
+      "description": "Describes details about the DNS query associated to the activity that triggered the detection.",
+      "object_name": "DNS Query",
+      "object_type": "dns_query",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "reg_key": {
+      "caption": "Registry Key",
+      "description": "Describes details about the registry key that triggered the detection.",
+      "extension": "win",
+      "extension_id": 2,
+      "object_name": "Registry Key",
+      "object_type": "win/reg_key",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "reg_value": {
+      "caption": "Registry Value",
+      "description": "Describes details about the registry value that triggered the detection.",
+      "extension": "win",
+      "extension_id": 2,
+      "object_name": "Registry Value",
+      "object_type": "win/reg_value",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "resources": {
+      "caption": "Cloud Resources",
+      "description": "Describes details about the cloud resources directly related to activity that triggered the detection. For resources impacted by the detection, use <code>Affected Resources</code> at the top-level of the finding.",
+      "is_array": true,
+      "object_name": "Resource Details",
+      "object_type": "resource_details",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "script": {
+      "caption": "Script",
+      "description": "Describes details about the script that was associated with the activity that triggered the detection.",
+      "object_name": "Script",
+      "object_type": "script",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "src_endpoint": {
+      "caption": "Source Endpoint",
+      "description": "Describes details about the source of the network activity that triggered the detection.",
+      "object_name": "Network Endpoint",
+      "object_type": "network_endpoint",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "tls": {
+      "caption": "TLS",
+      "description": "Describes details about the Transport Layer Security (TLS) activity that triggered the detection.",
+      "object_name": "Transport Layer Security (TLS)",
+      "object_type": "tls",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "uid": {
+      "caption": "Unique ID",
+      "description": "The unique identifier of the evidence associated with the security detection. For example, the <code>activity_id</code> from CrowdStrike Falcon Alerts or <code>behavior_id</code> from CrowdStrike Falcon Incident Behaviors.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "uid_numeric": {
+      "caption": "Numeric Unique ID",
+      "description": "The <code>uid</code> attribute in numeric form where applicable.<br><strong>Note:</strong> Producers may populate <code>uid_numeric</code> only in addition to <code>uid</code> and not as an alternative to it.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "url": {
+      "caption": "URL",
+      "description": "The URL object that pertains to the event or object associated to the activity that triggered the detection.",
+      "object_name": "Uniform Resource Locator",
+      "object_type": "url",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "user": {
+      "caption": "User",
+      "description": "Describes details about the user that was the target or somehow else associated with the activity that triggered the detection.",
+      "object_name": "User",
+      "object_type": "user",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "verdict": {
+      "caption": "Verdict",
+      "description": "The normalized verdict of the evidence associated with the security detection. ",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "verdict_id": {
+      "caption": "Verdict ID",
+      "description": "The normalized verdict (or status) ID of the evidence associated with the security detection. For example, Microsoft Graph Security Alerts contain a <code>verdict</code> enumeration for each type of <code>evidence</code> associated with the Alert. This is typically set by an automated investigation process or an analyst/investigator assigned to the finding.",
+      "enum": {
+        "0": {
+          "caption": "Unknown",
+          "description": "The type is unknown."
+        },
+        "1": {
+          "caption": "False Positive",
+          "description": "The verdict for the evidence has been identified as a False Positive."
+        },
+        "10": {
+          "caption": "Duplicate",
+          "description": "This evidence duplicates existing evidence related to this finding."
+        },
+        "2": {
+          "caption": "True Positive",
+          "description": "The verdict for the evidence has been identified as a True Positive."
+        },
+        "3": {
+          "caption": "Disregard",
+          "description": "The verdict for the evidence is that is should be Disregarded."
+        },
+        "4": {
+          "caption": "Suspicious",
+          "description": "The verdict for the evidence is that the behavior has been identified as Suspicious."
+        },
+        "5": {
+          "caption": "Benign",
+          "description": "The verdict for the evidence is that the behavior has been identified as Benign."
+        },
+        "6": {
+          "caption": "Test",
+          "description": "The evidence is part of a Test, or other sanctioned behavior(s)."
+        },
+        "7": {
+          "caption": "Insufficient Data",
+          "description": "There is insufficient data to render a verdict on the evidence."
+        },
+        "8": {
+          "caption": "Security Risk",
+          "description": "The verdict for the evidence is that the behavior has been identified as a Security Risk."
+        },
+        "9": {
+          "caption": "Managed Externally",
+          "description": "The verdict for the evidence is Managed Externally, such as in a case management tool."
+        },
+        "99": {
+          "caption": "Other",
+          "description": "The type is not mapped. See the <code>type</code> attribute, which contains a data source specific value."
+        }
+      },
+      "requirement": "optional",
+      "sibling": "verdict",
+      "type": "integer_t",
+      "type_name": "Integer"
+    },
+    "win_service": {
+      "caption": "Windows Service",
+      "description": "Describes details about the Windows service that triggered the detection.",
+      "extension": "win",
+      "extension_id": 2,
+      "object_name": "Windows Service",
+      "object_type": "win/win_service",
+      "requirement": "recommended",
+      "type": "object_t"
+    }
+  },
+  "caption": "Evidence Artifacts",
+  "constraints": {
+    "at_least_one": [
+      "actor",
+      "ai_agent",
+      "api",
+      "connection_info",
+      "data",
+      "database",
+      "databucket",
+      "device",
+      "dst_endpoint",
+      "email",
+      "file",
+      "process",
+      "query",
+      "src_endpoint",
+      "url",
+      "user",
+      "job",
+      "script",
+      "reg_key",
+      "reg_value",
+      "win_service"
+    ]
+  },
+  "description": "A collection of evidence artifacts associated to the activity/activities that triggered a security detection.",
+  "extends": "_entity",
+  "name": "evidences",
+  "profiles": [
+    "cloud",
+    "container",
+    "data_classification",
+    "linux/linux_users",
+    "macos/macos_users",
+    "physical_site"
+  ]
+}

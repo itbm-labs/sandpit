@@ -111,6 +111,8 @@ func TestQueryFilters(t *testing.T) {
 		{Query{Decision: "deny", Limit: 3}, 3, "h295.example", "h299.example"},
 		{Query{Sandbox: "b", Decision: "allow", Limit: 1000}, 50, "h4.example", "h298.example"},
 		{Query{Since: base.Add(290 * time.Second), Limit: 1000}, 10, "h290.example", "h299.example"},
+		{Query{Until: base.Add(9 * time.Second), Limit: 1000}, 10, "h0.example", "h9.example"},
+		{Query{Since: base.Add(100 * time.Second), Until: base.Add(199 * time.Second), Limit: 5}, 5, "h195.example", "h199.example"},
 		{Query{Sandbox: "nobody"}, 0, "", ""},
 		{Query{Decision: "ask"}, 0, "", ""},
 	}

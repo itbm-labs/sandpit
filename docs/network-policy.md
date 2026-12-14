@@ -699,7 +699,137 @@ new file. The log never contains header values, request bodies or secrets.
 
 The API gives the same records at `GET /v1/policy/log`, and the event
 stream sends a `network.decision` event for each record. See
-[API](api.md#events). An OCSF export comes in phase 4.
+[API](api.md#events). For a SIEM, Sandpit also gives the records in the
+OCSF format. See [OCSF export](#ocsf-export).
+
+## OCSF export
+
+Sandpit can give the policy log and the events of the daemon as
+[OCSF](https://schema.ocsf.io/1.10.0/) 1.10.0 records, so that a SIEM can
+read them. Each record is one JSON object on one line (JSON lines). The
+records use the `host` profile. A record with an action, for example a
+network decision or a resolved approval, also uses the `security_control`
+profile.
+
+To get the records, use one of these commands or API calls:
+
+| Command | API call | Records |
+| --- | --- | --- |
+| `sandpit policy log --format ocsf` | `GET /v1/policy/log/ocsf` | The policy log, oldest first. |
+| `sandpit policy log --format ocsf --follow` | `GET /v1/events?format=ocsf&types=network.decision` | The policy log, then each new decision. |
+| `sandpit system events --format ocsf` | `GET /v1/events?format=ocsf` | Each new event of the daemon. |
+
+The API calls answer with `Content-Type: application/x-ndjson`. They need
+the `read` scope. `GET /v1/policy/log/ocsf` takes the parameters of
+`GET /v1/policy/log` and `until`. Its default limit is 1000 records, and
+its largest limit is 100000 records. The CLI shows 100 records unless you
+set `--limit`.
+
+`GET /v1/events?format=ocsf` takes the `types` and `sandbox` parameters
+and the `Last-Event-ID` header of the event stream. The
+`metadata.sequence` field of each record is the sequence number of the
+event. Send it as `Last-Event-ID` to continue after this record. An empty
+line keeps the connection open. Skip empty lines.
+
+To copy the policy log to a file for a SIEM:
+
+```console
+$ sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl
+```
+
+To send each new event to a file:
+
+```console
+$ sandpit system events --format ocsf >> sandpit.ocsf.jsonl
+```
+
+### Classes
+
+| Sandpit record or event | OCSF class | Activity |
+| --- | --- | --- |
+| Network decision: TCP, forward proxy, transparent proxy, mirror, host port | Network Activity (4001) | Traffic (6) for allow, Refuse (5) for deny |
+| Network decision with an HTTP method | HTTP Activity (4002) | The HTTP method, for example Get (3) or Post (6). Other (99) for a method that OCSF does not list |
+| MCP call | HTTP Activity (4002) | Post (6) |
+| DNS query | DNS Activity (4003) | Query (1) |
+| Credential misuse | Detection Finding (2004) | Create (1) |
+| `alert` | Detection Finding (2004) | Create (1) |
+| `approval.requested`, `approval.resolved` | Entity Management (3004) | Create (1), Update (3) |
+| `org.policy` | Entity Management (3004) | Update (3) |
+| `token` | Authentication (3002) | Logon (1) for a refused token. Other (99) for a new or a revoked token |
+| `sandbox.state` | Application Lifecycle (6002) | Install (1) for `creating`, Remove (2) for `removed`, Start (3) for `running`, Stop (4) for `stopped`, or Other (99) for the other states |
+| All other event types | Base Event (0) | Other (99), with the event type as `activity_name` |
+
+### Fields
+
+All records have these fields:
+
+- `metadata.product.name` and `metadata.product.vendor_name` are
+  `Sandpit`. `metadata.product.version` is the version of the daemon.
+- `metadata.log_name` is `policy-log` for a record of the policy log, and
+  `events` for a record of the event stream.
+- For an event, `metadata.event_code` is the event type, and
+  `metadata.uid` and `metadata.sequence` hold the sequence number.
+- `metadata.original_time` is the time of the record, with nanoseconds.
+  `time` has milliseconds.
+- `device.hostname` is the host name of the computer of the daemon.
+- `unmapped.sandpit` holds the Sandpit fields that have no OCSF attribute.
+
+The name of the sandbox is in `src_endpoint.name` (network records and
+approvals), in `evidences[].src_endpoint.name` (findings), or in
+`application.name` (`sandbox.state`). A `sandbox.state` record with an
+error, for example a sandbox that stopped because of an error, has the
+status Failure.
+
+The network records have these fields:
+
+- `action` and `disposition` give the decision: Allowed or Denied, and
+  Allowed or Blocked. `status_detail` is the reason.
+- A deny has the severity Low. An allow has the severity Informational.
+- `firewall_rule.uid` is the rule ID, for example `preset:default-deny`.
+- `policy.name` is `local` for your rules. For a rule of the organisation
+  policy, it is the name of the bundle, and `policy.version` is its serial
+  number.
+- `dst_endpoint` is the host name or the IP address, and the port.
+- `traffic.bytes_out` and `traffic.bytes_in` are `bytes_sent` and
+  `bytes_received`. `unmapped.sandpit.duration_ms` is the duration of the
+  connection, because OCSF uses a duration only for aggregate records.
+- `http_request.url` has the scheme, the host, the port and the path. It
+  never has the query or the fragment.
+- A DNS deny has `rcode` `NXDomain`, because the gateway answers a denied
+  name with NXDOMAIN. A DNS allow has `rcode` `NoError` and the address in
+  `answers`.
+- An MCP call has `unmapped.sandpit.mcp_server`, `mcp_tool`, `mcp_method`,
+  and `mcp_status` for a JSON-RPC error.
+
+### What the records never contain
+
+The records contain no secrets, tokens, header values, request bodies,
+response bodies or diffs. The mapping copies only known fields:
+
+- A Base Event record has only the data fields that Sandpit knows to be
+  safe. For example, an `oauth.browser` record has the host and the path,
+  but not the URL.
+- An approval record names the host and the port, the key fingerprint or
+  the kit. It never has the URL of a browser approval.
+- Text from a sandbox, for example a host name or a reason, has no control
+  characters, and has a length limit.
+
+A client with a `read` token gets the same records as an administrator,
+but an `oauth.browser` record has only the sandbox, the decision, the host
+and the login flag.
+
+### Schema changes
+
+The tests of `internal/ocsf` check each record against a copy of the OCSF
+1.10.0 schema in `internal/ocsf/testdata/ocsf-1.10.0`. The
+`ocsf-drift.yml` workflow compares this copy with
+[schema.ocsf.io](https://schema.ocsf.io/) each week. It runs only when the
+repository variable `SANDPIT_OCSF_DRIFT` is `true`. To update the copy,
+run:
+
+```console
+$ go test ./internal/ocsf -run TestOCSFSchemaDrift -update-schema
+```
 
 ## Check a decision
 

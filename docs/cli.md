@@ -681,15 +681,28 @@ Log shows the network decision records, newest last. With --follow, it
 waits for new records. With --format json, each record is one JSON object;
 --follow writes one object on each line.
 
+With --format ocsf, each record is one OCSF 1.10.0 record on one line, for a
+SIEM. The records are the same as GET /v1/policy/log/ocsf gives. See
+docs/network-policy.md for the mapping.
+
 Options:
 
 | Option | Description |
 | --- | --- |
 | `--decision STRING` | Show only allow or deny records. |
 | `-f, --follow` | Wait for new records. |
+| `--format STRING` | Output format: table, json or ocsf. The default is `table`. |
 | `--limit N` | The most records of the history to show. The default is `100`. |
 | `--sandbox STRING` | Show only the records of this sandbox. |
 | `--since STRING` | Show records after this time (2026-11-28T10:00:00Z) or duration (10m). |
+
+Examples:
+
+```console
+$ sandpit policy log --sandbox claude-my-app --decision deny
+$ sandpit policy log --follow --format json
+$ sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl
+```
 
 ### sandpit policy ls
 
@@ -1983,6 +1996,47 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--socket STRING` | The socket of the daemon (the default is the remote socket, or the local socket when remote.ssh is off). |
+
+### sandpit system events
+
+Show the events of the daemon as they occur.
+
+```text
+sandpit system events [flags]
+```
+
+Events shows the events of the daemon as they occur, one JSON object on
+each line. It waits for new events until you stop it with Ctrl+C. When the
+connection breaks, it connects again and continues after the last event.
+
+With --format sandpit (the default), each line is one event of the events
+API (GET /v1/events). With --format ocsf, each line is one OCSF 1.10.0
+record, for a SIEM (GET /v1/events?format=ocsf). See docs/network-policy.md
+for the OCSF mapping.
+
+Use --type to show only some event types. You can give --type more than one
+time, or give a list with commas. The event types are:
+
+  sandbox.state, network.decision, approval.requested, approval.resolved,
+  alert, operation, port.state, ssh.signature, review, oauth.browser,
+  oauth.login, oauth.refresh, token, kit.phase, ssh.session, mcp.server,
+  org.policy.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--format STRING` | Output format: sandpit or ocsf. The default is `sandpit`. |
+| `--sandbox STRING` | Show only the events of this sandbox. |
+| `--type STRING` | Show only events of this type (more than one time, or a list with commas). |
+
+Examples:
+
+```console
+$ sandpit system events
+$ sandpit system events --type network.decision --type alert --sandbox claude-my-app
+$ sandpit system events --format ocsf >> sandpit.ocsf.jsonl
+```
 
 ### sandpit system info
 

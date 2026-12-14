@@ -348,6 +348,9 @@ func (m *matcher) match(r Record) bool {
 	if !m.q.Since.IsZero() && r.Time.Before(m.q.Since) {
 		return false
 	}
+	if !m.q.Until.IsZero() && r.Time.After(m.q.Until) {
+		return false
+	}
 	return true
 }
 

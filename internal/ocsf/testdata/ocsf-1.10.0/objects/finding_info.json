@@ -1,0 +1,229 @@
+{
+  "attributes": {
+    "analytic": {
+      "caption": "Analytic",
+      "description": "The analytic technique used to analyze and derive insights from the data or information that led to the finding or conclusion.",
+      "object_name": "Analytic",
+      "object_type": "analytic",
+      "requirement": "recommended",
+      "type": "object_t"
+    },
+    "attack_graph": {
+      "caption": "Attack Graph",
+      "description": "An Attack Graph describes possible routes an attacker could take through an environment. It describes relationships between resources and their findings, such as malware detections, vulnerabilities, misconfigurations, and other security actions.",
+      "group": "context",
+      "object_name": "Graph",
+      "object_type": "graph",
+      "references": [
+        {
+          "description": "MS Defender description of Attack Path",
+          "url": "https://learn.microsoft.com/en-us/azure/defender-for-cloud/how-to-manage-attack-path"
+        },
+        {
+          "description": "SentinelOne Attack Path documentation",
+          "url": "https://www.sentinelone.com/cybersecurity-101/cybersecurity/attack-path-analysis/"
+        }
+      ],
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "attacks": {
+      "caption": "MITRE ATT&CK® and ATLAS™ Details",
+      "description": "An array of attack objects, each describing a tactic, technique, and/or sub-technique associated with the finding.",
+      "is_array": true,
+      "object_name": "Attack Tactics & Techniques",
+      "object_type": "attack",
+      "references": [
+        {
+          "description": "MITRE ATT&CK®",
+          "url": "https://attack.mitre.org"
+        }
+      ],
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "created_time": {
+      "caption": "Created Time",
+      "description": "The time when the finding was created.",
+      "requirement": "recommended",
+      "type": "timestamp_t",
+      "type_name": "Timestamp"
+    },
+    "data_sources": {
+      "caption": "Data Sources",
+      "description": "A list of data sources utilized in generation of the finding.",
+      "is_array": true,
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "desc": {
+      "caption": "Description",
+      "description": "The description of the reported finding.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "first_seen_time": {
+      "caption": "First Seen",
+      "description": "The time when the finding was first observed. e.g. The time when a vulnerability was first observed. <p>It can differ from the <code>created_time</code> timestamp, which reflects the time this finding was created.</p>",
+      "requirement": "optional",
+      "type": "timestamp_t",
+      "type_name": "Timestamp"
+    },
+    "kill_chain": {
+      "caption": "Kill Chain",
+      "description": "The Kill Chain provides a detailed description of each phase and its associated activities within the broader context of a cyber attack.",
+      "is_array": true,
+      "object_name": "Kill Chain Phase",
+      "object_type": "kill_chain_phase",
+      "references": [
+        {
+          "description": "Cyber Kill Chain®",
+          "url": "https://www.lockheedmartin.com/en-us/capabilities/cyber/cyber-kill-chain.html"
+        }
+      ],
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "last_seen_time": {
+      "caption": "Last Seen",
+      "description": "The time when the finding was most recently observed. e.g. The time when a vulnerability was most recently observed. <p>It can differ from the <code>modified_time</code> timestamp, which reflects the time this finding was last modified.</p>",
+      "requirement": "optional",
+      "type": "timestamp_t",
+      "type_name": "Timestamp"
+    },
+    "modified_time": {
+      "caption": "Modified Time",
+      "description": "The time when the finding was last modified.",
+      "requirement": "optional",
+      "type": "timestamp_t",
+      "type_name": "Timestamp"
+    },
+    "product": {
+      "caption": "Product",
+      "description": "Details about the product that reported the finding.",
+      "object_name": "Product",
+      "object_type": "product",
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "product_uid": {
+      "@deprecated": {
+        "message": "Use the <code>product.uid</code> attribute instead.",
+        "since": "1.4.0",
+        "superseded_by": [
+          "product.uid"
+        ]
+      },
+      "caption": "Product Identifier",
+      "description": "The unique identifier of the product that reported the finding.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "query_info": {
+      "caption": "Query Info",
+      "description": "Query information for related_events. Populate <code>query_info.query_string</code> with the search criteria used to identify events, activities, or observables related to the finding.<p><b>Note:</b>The query does not need to be limited to events that directly contributed to the finding's <code>analytic</code> result. It may also describe a broader relevant result set, such as related observables, follow-up activity, or other events that can be investigated or tracked after the finding is created.",
+      "object_name": "Query Information",
+      "object_type": "query_info",
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "related_analytics": {
+      "caption": "Related Analytics",
+      "description": "Other analytics related to this finding.",
+      "is_array": true,
+      "object_name": "Analytic",
+      "object_type": "analytic",
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "related_events": {
+      "caption": "Related Events/Findings",
+      "description": "Describes events and/or other findings related to the finding as identified by the security product. Note that these events may or may not be in OCSF.",
+      "is_array": true,
+      "object_name": "Related Event/Finding",
+      "object_type": "related_event",
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "related_events_count": {
+      "caption": "Related Events/Findings Count",
+      "description": "Number of related events or findings.",
+      "requirement": "optional",
+      "type": "integer_t",
+      "type_name": "Integer"
+    },
+    "resolved_time": {
+      "caption": "Resolved Time",
+      "description": "The time when the finding was resolved. Populate when the finding's <code>status_id</code> is 4 (Resolved).",
+      "group": "occurrence",
+      "requirement": "recommended",
+      "type": "timestamp_t",
+      "type_name": "Timestamp"
+    },
+    "src_url": {
+      "caption": "Source URL",
+      "description": "The URL pointing to the source of the finding.",
+      "requirement": "optional",
+      "type": "url_t",
+      "type_name": "URL String"
+    },
+    "tags": {
+      "caption": "Tags",
+      "description": "The list of tags; <code>{key:value}</code> pairs associated with the finding.",
+      "is_array": true,
+      "object_name": "Key:Value object",
+      "object_type": "key_value_object",
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "title": {
+      "caption": "Title",
+      "description": "A title or a brief phrase summarizing the reported finding.",
+      "requirement": "recommended",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "traits": {
+      "caption": "Traits",
+      "description": "The list of key traits or characteristics extracted from the finding.",
+      "is_array": true,
+      "object_name": "Trait",
+      "object_type": "trait",
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "types": {
+      "caption": "Types",
+      "description": "One or more types of the reported finding.",
+      "is_array": true,
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "uid": {
+      "caption": "Unique ID",
+      "description": "The unique identifier of the reported finding.",
+      "requirement": "required",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "uid_alt": {
+      "caption": "Alternate ID",
+      "description": "The alternative unique identifier of the reported finding.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    }
+  },
+  "caption": "Finding Information",
+  "description": "The Finding Information object describes metadata for a security finding generated by a security tool, analytic, or system. The <code>analytic</code> identifies the rule, detection logic, model, or algorithm used to produce the finding. The <code>related_events</code> contain metadata about events, activities, or other findings associated with this finding, including inputs that contributed to the analytic result or results identified through <code>query_info</code>.",
+  "extends": "object",
+  "name": "finding_info",
+  "profiles": [
+    "data_classification",
+    "datetime"
+  ]
+}

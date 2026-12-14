@@ -1,0 +1,76 @@
+{
+  "class_uid": 4001,
+  "class_name": "Network Activity",
+  "category_uid": 4,
+  "category_name": "Network Activity",
+  "activity_id": 5,
+  "activity_name": "Refuse",
+  "type_uid": 400105,
+  "type_name": "Network Activity: Refuse",
+  "time": 1772359200123,
+  "severity_id": 2,
+  "severity": "Low",
+  "status_id": 2,
+  "status": "Failure",
+  "status_detail": "Rule r-2 denies api.example.com.",
+  "action_id": 2,
+  "action": "Denied",
+  "disposition_id": 2,
+  "disposition": "Blocked",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Sandpit",
+      "vendor_name": "Sandpit",
+      "version": "1.4.0"
+    },
+    "log_name": "events",
+    "event_code": "network.decision",
+    "uid": "1772359200123457",
+    "sequence": 1772359200123457,
+    "original_time": "2026-03-01T10:00:00.123456789Z",
+    "profiles": [
+      "host",
+      "security_control"
+    ]
+  },
+  "device": {
+    "hostname": "devbox",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "src_endpoint": {
+    "name": "claude-app",
+    "type_id": 6,
+    "type": "Virtual"
+  },
+  "dst_endpoint": {
+    "hostname": "api.example.com",
+    "ip": "203.0.113.10",
+    "port": 443
+  },
+  "connection_info": {
+    "protocol_name": "tcp",
+    "direction_id": 2,
+    "direction": "Outbound"
+  },
+  "traffic": {
+    "bytes": 0,
+    "bytes_in": 0,
+    "bytes_out": 0
+  },
+  "firewall_rule": {
+    "uid": "r-2",
+    "name": "r-2"
+  },
+  "policy": {
+    "name": "local"
+  },
+  "unmapped": {
+    "sandpit": {
+      "path_type": "forward",
+      "kind": "network",
+      "duration_ms": 0
+    }
+  }
+}

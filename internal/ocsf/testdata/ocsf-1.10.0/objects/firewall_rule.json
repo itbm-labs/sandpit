@@ -1,0 +1,106 @@
+{
+  "attributes": {
+    "category": {
+      "caption": "Category",
+      "description": "The rule category.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "condition": {
+      "caption": "Condition",
+      "description": "The rule trigger condition for the rule. For example: SQL_INJECTION.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "desc": {
+      "caption": "Description",
+      "description": "The description of the security control rule.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "duration": {
+      "caption": "Duration Milliseconds",
+      "description": "The rule response time duration, usually used for challenge completion time.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "match_details": {
+      "caption": "Match Details",
+      "description": "The data in a request that rule matched. For example: '[\"10\",\"and\",\"1\"]'.",
+      "is_array": true,
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "match_location": {
+      "caption": "Match Location",
+      "description": "The location of the matched data in the source which resulted in the triggered firewall rule. For example: HEADER.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "name": {
+      "caption": "Name",
+      "description": "The name of the security control rule.",
+      "requirement": "recommended",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "rate_limit": {
+      "caption": "Rate Limit",
+      "description": "The rate limit for a rate-based rule.",
+      "requirement": "optional",
+      "type": "integer_t",
+      "type_name": "Integer"
+    },
+    "sensitivity": {
+      "caption": "Sensitivity",
+      "description": "The sensitivity of the firewall rule in the matched event. For example: HIGH.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "type": {
+      "caption": "Type",
+      "description": "The rule type.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "uid": {
+      "caption": "Unique ID",
+      "description": "The unique identifier of the security control rule.",
+      "requirement": "recommended",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "uid_numeric": {
+      "caption": "Numeric Unique ID",
+      "description": "The <code>uid</code> attribute in numeric form where applicable.<br><strong>Note:</strong> Producers may populate <code>uid_numeric</code> only in addition to <code>uid</code> and not as an alternative to it.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "version": {
+      "caption": "Version",
+      "description": "The rule version. For example: <code>1.1</code>.",
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    }
+  },
+  "caption": "Security Control Rule",
+  "constraints": {
+    "at_least_one": [
+      "name",
+      "uid"
+    ]
+  },
+  "description": "The Security Control Rule object describes a rule used by a security control to observe activity, detect threats or policy violations, or enforce security policy. It includes the rule's identity, configuration, and match context. Examples of security controls include firewalls, intrusion detection and prevention systems, network proxies, and endpoint protection systems.",
+  "extends": "rule",
+  "name": "firewall_rule"
+}

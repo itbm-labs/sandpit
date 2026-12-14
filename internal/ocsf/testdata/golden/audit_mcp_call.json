@@ -1,0 +1,77 @@
+{
+  "class_uid": 4002,
+  "class_name": "HTTP Activity",
+  "category_uid": 4,
+  "category_name": "Network Activity",
+  "activity_id": 6,
+  "activity_name": "Post",
+  "type_uid": 400206,
+  "type_name": "HTTP Activity: Post",
+  "time": 1772359200123,
+  "severity_id": 1,
+  "severity": "Informational",
+  "status_id": 1,
+  "status": "Success",
+  "action_id": 1,
+  "action": "Allowed",
+  "disposition_id": 1,
+  "disposition": "Allowed",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Sandpit",
+      "vendor_name": "Sandpit",
+      "version": "1.4.0"
+    },
+    "log_name": "policy-log",
+    "original_time": "2026-03-01T10:00:00.123456789Z",
+    "profiles": [
+      "host",
+      "security_control"
+    ]
+  },
+  "device": {
+    "hostname": "devbox",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "src_endpoint": {
+    "name": "claude-app",
+    "type_id": 6,
+    "type": "Virtual"
+  },
+  "dst_endpoint": {
+    "hostname": "mcp.example.com",
+    "port": 443
+  },
+  "connection_info": {
+    "protocol_name": "tcp",
+    "direction_id": 2,
+    "direction": "Outbound"
+  },
+  "traffic": {
+    "bytes": 0,
+    "bytes_in": 0,
+    "bytes_out": 0
+  },
+  "firewall_rule": {
+    "uid": "mcp:global/linear",
+    "name": "mcp:global/linear"
+  },
+  "policy": {
+    "name": "local"
+  },
+  "http_request": {
+    "http_method": "POST"
+  },
+  "unmapped": {
+    "sandpit": {
+      "path_type": "mcp",
+      "kind": "mcp-call",
+      "duration_ms": 45,
+      "mcp_server": "global/linear",
+      "mcp_tool": "create_issue",
+      "mcp_method": "tools/call"
+    }
+  }
+}

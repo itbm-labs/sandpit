@@ -416,15 +416,36 @@ func (a *app) policyLogCmd() *cobra.Command {
 		sandbox, since string
 		decision       string
 		limit          int
+		format         string
 	)
 	cmd := &cobra.Command{
 		Use:   "log",
 		Short: "Show network decisions",
 		Long: `Log shows the network decision records, newest last. With --follow, it
 waits for new records. With --format json, each record is one JSON object;
---follow writes one object on each line.`,
+--follow writes one object on each line.
+
+With --format ocsf, each record is one OCSF 1.10.0 record on one line, for a
+SIEM. The records are the same as GET /v1/policy/log/ocsf gives. See
+docs/network-policy.md for the mapping.`,
+		Example: `  sandpit policy log --sandbox claude-my-app --decision deny
+  sandpit policy log --follow --format json
+  sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// This --format flag hides the global one, because it has
+			// the value ocsf too.
+			ocsfOut := false
+			switch format {
+			case "", "table", "text":
+				a.format = "table"
+			case "json":
+				a.format = "json"
+			case "ocsf":
+				ocsfOut = true
+			default:
+				return usagef(cmd, "unknown format %q: use table, json or ocsf", format)
+			}
 			params := &api.GetPolicyLogParams{}
 			if sandbox != "" {
 				params.Sandbox = &sandbox
@@ -455,6 +476,9 @@ waits for new records. With --format json, each record is one JSON object;
 				return err
 			}
 			ctx := cmd.Context()
+			if ocsfOut {
+				return a.policyLogOCSF(ctx, c, params, limit, follow)
+			}
 			var stream *client.EventStream
 			if follow {
 				var cancel context.CancelFunc
@@ -519,7 +543,67 @@ waits for new records. With --format json, each record is one JSON object;
 	cmd.Flags().StringVar(&since, "since", "", "show records after this time (2026-11-28T10:00:00Z) or duration (10m)")
 	cmd.Flags().StringVar(&decision, "decision", "", "show only allow or deny records")
 	cmd.Flags().IntVar(&limit, "limit", 100, "the most records of the history to show")
+	cmd.Flags().StringVar(&format, "format", "table", "output format: table, json or ocsf")
 	return cmd
+}
+
+// policyLogOCSF shows the records of the policy log as OCSF records, one on
+// each line. With follow, it then shows the new records of the event
+// stream. The stream opens first, so that no record is lost between the
+// history and the stream, and a record of the history that comes again
+// from the stream is not shown two times.
+func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPolicyLogParams, limit int, follow bool) error {
+	op := &api.GetPolicyLogOCSFParams{Sandbox: p.Sandbox, Since: p.Since, Limit: &limit}
+	var wantAction int
+	if p.Decision != nil {
+		d := api.GetPolicyLogOCSFParamsDecision(*p.Decision)
+		op.Decision = &d
+		wantAction = ocsfActionAllowed
+		if d == api.GetPolicyLogOCSFParamsDecisionDeny {
+			wantAction = ocsfActionDenied
+		}
+	}
+	var stream *client.RawEventStream
+	if follow {
+		var cancel context.CancelFunc
+		ctx, cancel = a.signalContext(ctx)
+		defer cancel()
+		var err error
+		stream, err = c.OCSFEvents(ctx, client.EventFilter{
+			Types:       []string{"network.decision"},
+			Sandbox:     str(p.Sandbox),
+			OnReconnect: func(err error) { a.infof("The event stream broke (%v). Connecting again...", err) },
+		})
+		if err != nil {
+			return err
+		}
+		defer stream.Close()
+	}
+	rc, err := c.PolicyLogOCSF(ctx, op)
+	if err != nil {
+		return err
+	}
+	w := &ocsfLines{a: a}
+	err = readOCSFLines(rc, w.history)
+	rc.Close()
+	if err != nil || !follow {
+		return err
+	}
+	for {
+		raw, err := stream.Next()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		if wantAction != 0 && ocsfAction(raw) != wantAction {
+			continue
+		}
+		if err := w.write(raw); err != nil {
+			return err
+		}
+	}
 }
 
 func recordFromEvent(ev api.Event) (api.NetworkRecord, bool) {

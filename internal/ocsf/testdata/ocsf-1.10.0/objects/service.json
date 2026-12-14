@@ -1,0 +1,65 @@
+{
+  "attributes": {
+    "labels": {
+      "caption": "Labels",
+      "description": "The list of labels associated with the service.",
+      "is_array": true,
+      "requirement": "optional",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "name": {
+      "caption": "Name",
+      "description": "The name of the service.",
+      "requirement": "recommended",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "tags": {
+      "caption": "Tags",
+      "description": "The list of tags; <code>{key:value}</code> pairs associated to the service.",
+      "is_array": true,
+      "object_name": "Key:Value object",
+      "object_type": "key_value_object",
+      "requirement": "optional",
+      "type": "object_t"
+    },
+    "uid": {
+      "caption": "Unique ID",
+      "description": "The unique identifier of the service.",
+      "requirement": "recommended",
+      "type": "string_t",
+      "type_name": "String"
+    },
+    "uid_numeric": {
+      "caption": "Numeric Unique ID",
+      "description": "The <code>uid</code> attribute in numeric form where applicable.<br><strong>Note:</strong> Producers may populate <code>uid_numeric</code> only in addition to <code>uid</code> and not as an alternative to it.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "version": {
+      "caption": "Version",
+      "description": "The version of the service.",
+      "requirement": "recommended",
+      "type": "string_t",
+      "type_name": "String"
+    }
+  },
+  "caption": "Service",
+  "constraints": {
+    "at_least_one": [
+      "name",
+      "uid"
+    ]
+  },
+  "description": "The Service object describes characteristics of a service, <code> e.g. AWS EC2. </code>",
+  "extends": "_entity",
+  "name": "service",
+  "references": [
+    {
+      "description": "D3FEND™ Ontology d3f:ServiceApplication.",
+      "url": "https://d3fend.mitre.org/dao/artifact/d3f:ServiceApplication/"
+    }
+  ]
+}

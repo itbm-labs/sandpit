@@ -68,6 +68,9 @@ type Query struct {
 	Sandbox  string
 	Decision string
 	Since    time.Time
+	// Until selects the records at this time or before it. Zero selects
+	// all.
+	Until time.Time
 	// Limit is the maximum number of records, the newest ones. 0 means 100.
 	Limit int
 }

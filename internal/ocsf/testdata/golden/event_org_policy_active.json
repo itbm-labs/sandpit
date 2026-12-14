@@ -1,0 +1,47 @@
+{
+  "class_uid": 3004,
+  "class_name": "Entity Management",
+  "category_uid": 3,
+  "category_name": "Identity & Access Management",
+  "activity_id": 3,
+  "activity_name": "Update",
+  "type_uid": 300403,
+  "type_name": "Entity Management: Update",
+  "time": 1772359200123,
+  "severity_id": 1,
+  "severity": "Informational",
+  "status_id": 1,
+  "status": "Success",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Sandpit",
+      "vendor_name": "Sandpit",
+      "version": "1.4.0"
+    },
+    "log_name": "events",
+    "event_code": "org.policy",
+    "uid": "1772359200123457",
+    "sequence": 1772359200123457,
+    "original_time": "2026-03-01T10:00:00.123456789Z",
+    "profiles": [
+      "host"
+    ]
+  },
+  "device": {
+    "hostname": "devbox",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "entity": {
+    "name": "acme",
+    "type_id": 5,
+    "type": "Policy",
+    "version": "7"
+  },
+  "unmapped": {
+    "sandpit": {
+      "state": "active"
+    }
+  }
+}
