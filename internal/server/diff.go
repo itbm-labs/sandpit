@@ -45,12 +45,16 @@ const patchContentType = "text/x-diff; charset=utf-8"
 
 // bodyLimit returns the largest request body that the server reads into
 // memory for r: maxApplyBody for POST /v1/sandboxes/{id}/apply and POST
-// /v1/sandboxes/{id}/diff/patch, else maxJSONBody. The idempotency
+// /v1/sandboxes/{id}/diff/patch, maxImportCheckBody for POST
+// /v1/sandboxes/import/check (move.go), else maxJSONBody. The idempotency
 // middleware uses it before the router, so it matches the escaped path,
 // as the router does.
 func bodyLimit(r *http.Request) int64 {
 	if r.Method == http.MethodPost && isApplyPath(r.URL.EscapedPath()) {
 		return maxApplyBody
+	}
+	if r.Method == http.MethodPost && r.URL.EscapedPath() == "/v1/sandboxes/import/check" {
+		return maxImportCheckBody
 	}
 	return maxJSONBody
 }
