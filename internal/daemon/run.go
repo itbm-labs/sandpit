@@ -36,6 +36,7 @@ import (
 	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/policy"
@@ -191,6 +192,9 @@ type daemon struct {
 	// mirror is the registry mirror of the gateway, or nil when its cache
 	// does not open. close closes it after the manager.
 	mirror *mirror.Mirror
+	// org is the organisation policy (orgpolicy.go). close stops its
+	// watcher.
+	org *orgPolicy
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -262,6 +266,17 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Bus:     d.bus,
 		Timeout: d.approvalTimeout,
 	})
+	// The organisation policy: the signed bundle of the administrator in
+	// paths.OrgPolicyDir(). Its rules and limits are above the settings
+	// and the policy file. When the bundle is not valid or expired, the
+	// daemon fails closed.
+	d.org = newOrgPolicy(orgOptions{
+		StateFile: p.OrgPolicyStateFile(),
+		Engine:    d.policy,
+		Bus:       d.bus,
+		Log:       log.With("part", "org-policy"),
+	})
+	d.org.start()
 
 	d.drivers, err = makeDrivers(p, d.live.Get, log.With("part", "backend"))
 	if err != nil {
@@ -307,8 +322,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		HTTPClient: oauthClient(proxy, roots),
 		Bus:        d.bus,
 		Policy:     d.policy,
-		Approvals:  d.appr,
-		Settings:   d.live.Get,
+		// While the organisation policy turns approvals off, the OAuth
+		// manager sees approvals off: a URL that needs an approval is a
+		// deny, and nobody is asked.
+		Approvals:  d.org.browserApprover(d.appr),
+		Settings:   d.org.settings(d.live.Get),
 		Redirector: link,
 		AgentFiles: link.pushAgentFiles,
 		Logger:     log.With("part", "oauth"),
@@ -321,7 +339,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The mirror reads mirror.max_size and mirror.host_credentials each
 	// time it uses them. It uses the Docker configuration and the
 	// credential helpers of the host user, as the template pulls do.
-	d.mirror = openMirror(p, d.live.Get, log.With("part", "mirror"))
+	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
 
 	gw, err := newGateway(gateway.Options{
 		Policy:    d.policy,
@@ -370,8 +388,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The same registry as the gateway.
 		PortRegistry: ports,
 		// Each signature with a forwarded SSH key of a sandbox that asks
-		// first is an ssh-sign approval.
-		SignConfirmer: d.appr.SignConfirmer,
+		// first is an ssh-sign approval. While the organisation policy
+		// turns approvals off, it asks nothing and is a deny.
+		SignConfirmer: d.org.signConfirmer(d.appr.SignConfirmer),
 		// The host file events of sandboxes in direct mode.
 		FileEvents: d.fsrc,
 		// The placeholders and agent files of the OAuth logins, and the
@@ -386,6 +405,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// Kits that ask for more than their grant are a kit approval.
 		KitGrants: kitGrants,
 		AskKit:    d.appr.AskKit,
+		// The limits of the organisation policy for each create and start.
+		Org: d.org.Constraints,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -417,6 +438,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Mirror: d.mirror,
 		// GET /v1/kits/grants and DELETE /v1/kits/grants/{id}.
 		KitGrants: kitGrants,
+		// GET /v1/policy/org and POST /v1/policy/org/reload.
+		Org: d.org,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -459,6 +482,7 @@ func (d *daemon) close() {
 		}
 		d.fsrc = nil
 	}
+	d.org.close()
 	if d.audit != nil {
 		if err := d.audit.Close(); err != nil {
 			d.log.Warn("close the audit log", "error", err)
@@ -470,13 +494,17 @@ func (d *daemon) close() {
 // openMirror opens the registry mirror with its cache in p.MirrorDir(). It
 // returns nil when the cache does not open: the daemon then runs with no
 // mirror, and Docker Engine in the sandboxes pulls from the registries
-// itself, through the policy.
-func openMirror(p paths.Paths, settings func() config.Settings, log *slog.Logger) *mirror.Mirror {
+// itself, through the policy. The mirror uses the registry credentials of
+// the host only when the settings and the organisation policy (org) let
+// it.
+func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, log *slog.Logger) *mirror.Mirror {
 	m, err := mirror.Open(mirror.Options{
-		Dir:             p.MirrorDir(),
-		MaxBytes:        func() int64 { return settings().MirrorMaxBytes() },
-		HostCredentials: func() bool { return settings().MirrorHostCredentials() },
-		Logger:          log,
+		Dir:      p.MirrorDir(),
+		MaxBytes: func() int64 { return settings().MirrorMaxBytes() },
+		HostCredentials: func() bool {
+			return settings().MirrorHostCredentials() && org().MirrorHostCredentialsAllowed()
+		},
+		Logger: log,
 	})
 	if err != nil {
 		log.Warn("the registry mirror is off, because its cache does not open; sandboxes pull images from the registries themselves", "error", err)
@@ -837,9 +865,9 @@ func changedRestartKeys(a, b config.Settings) []string {
 	return out
 }
 
-// reload reads the settings and the policy file again. A change of a
-// restart key does not apply until the daemon starts again; the log says
-// so at the error level.
+// reload reads the settings, the policy file and the organisation policy
+// again. A change of a restart key does not apply until the daemon starts
+// again; the log says so at the error level.
 func (d *daemon) reload() {
 	d.log.Info("reload requested")
 	if err := d.live.Reload(); err != nil {
@@ -866,5 +894,9 @@ func (d *daemon) reload() {
 		d.log.Error("reload the policy: the old policy stays", "error", err)
 	} else {
 		d.log.Info("policy reloaded", "preset", string(d.policy.Preset()))
+	}
+	if d.org != nil {
+		_, st := d.org.Reload()
+		d.log.Info("organisation policy reloaded", "state", string(st.State))
 	}
 }

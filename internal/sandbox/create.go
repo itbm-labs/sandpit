@@ -24,6 +24,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
@@ -71,6 +72,12 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		return nil, errClosed()
 	}
 	s := m.settings()
+	// The organisation policy: a policy that is not valid or expired
+	// stops each create first, before a worktree or a disk exists.
+	oc := m.orgConstraints()
+	if oc.FailClosed() {
+		return nil, errOrgInvalid(oc)
+	}
 
 	ag, xerr := lookupAgent(req.Agent)
 	if xerr != nil {
@@ -78,6 +85,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	}
 	mode, xerr := resolveMode(req)
 	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkOrgMode(oc, mode); xerr != nil {
 		return nil, xerr
 	}
 	if req.Name != "" {
@@ -99,6 +109,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	}
 	sshCfg, xerr := checkSSHRequest(req.SSHAgent)
 	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkOrgSSH(oc, sshCfg != nil && sshCfg.Enabled); xerr != nil {
 		return nil, xerr
 	}
 	labels, xerr := checkLabels(req.Labels)
@@ -183,7 +196,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			return nil, xerr
 		}
 	}
-	docker := s.DockerEnabled()
+	// The Docker Engine is on when the setting and the organisation
+	// policy allow it.
+	docker := s.DockerEnabled() && oc.DockerAllowed()
 	limited := slices.Clone(chk.Limited)
 	if !docker {
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
@@ -905,9 +920,23 @@ func (m *manager) backendName(ctx context.Context, name string, s config.Setting
 // returns gvisor when the daemon has it, else the first backend of
 // autoBackends that the daemon has, else gvisor. The error of the create
 // then tells why that backend does not work.
+//
+// With an organisation policy, auto selects only from the backends that
+// the policy allows. When none of them passes, it returns the first of
+// them that the daemon has, so that the create gives the reason of that
+// backend.
 func (m *manager) autoBackend(ctx context.Context) string {
+	oc := m.orgConstraints()
 	for _, name := range autoBackends {
-		if drv := m.drivers[name]; drv != nil && m.checkDriver(ctx, drv).Available {
+		if drv := m.drivers[name]; drv != nil && oc.BackendAllowed(name) && m.checkDriver(ctx, drv).Available {
+			return name
+		}
+	}
+	if m.drivers[backendGVisor] != nil && oc.BackendAllowed(backendGVisor) {
+		return backendGVisor
+	}
+	for _, name := range autoBackends {
+		if m.drivers[name] != nil && oc.BackendAllowed(name) {
 			return name
 		}
 	}
@@ -967,6 +996,9 @@ func (m *manager) resolveBackend(ctx context.Context, name string, s config.Sett
 			hint = "Use one of the backends: " + strings.Join(names, ", ") + "."
 		}
 		return "", nil, backend.Check{}, errInvalid(hint, "unknown backend %q", cleanText(name, 64))
+	}
+	if xerr := m.checkOrgBackend(m.orgConstraints(), name); xerr != nil {
+		return "", nil, backend.Check{}, xerr
 	}
 	chk := m.checkDriver(ctx, drv)
 	if !chk.Available {
@@ -1617,4 +1649,137 @@ func (m *manager) allocIDLocked() string {
 		}
 		return id
 	}
+}
+
+// orgHint is the hint of each refusal of the organisation policy.
+const orgHint = "Ask your administrator. Run: sandpit policy org show"
+
+// orgConstraints returns the limits of the organisation policy
+// (Options.Org), or nil when there is no organisation policy.
+func (m *manager) orgConstraints() *orgpolicy.Constraints {
+	if m.org == nil {
+		return nil
+	}
+	return m.org()
+}
+
+// errOrgInvalid is the error of a create or a start while the organisation
+// policy is not valid or expired.
+func errOrgInvalid(oc *orgpolicy.Constraints) *Error {
+	return &Error{
+		Code:    CodeForbidden,
+		Reason:  ReasonOrgPolicyInvalid,
+		Message: "the organisation policy is not valid or expired, so Sandpit starts no sandbox: " + cleanText(oc.Closed, 512),
+		Hint:    orgHint,
+	}
+}
+
+// errOrgLocked is the error of a request that the organisation policy does
+// not allow. An empty hint gives orgHint.
+func errOrgLocked(hint, format string, args ...any) *Error {
+	if hint == "" {
+		hint = orgHint
+	}
+	return &Error{Code: CodeForbidden, Reason: ReasonOrgLocked, Message: fmt.Sprintf(format, args...), Hint: hint}
+}
+
+// builtinBackend tells if name is a backend that Sandpit has built in.
+// Each other backend is a driver plug-in.
+func builtinBackend(name string) bool {
+	switch name {
+	case backendGVisor, backendLibkrun, backendVZ, backendOpenVMM:
+		return true
+	}
+	return false
+}
+
+// checkOrgBackend checks a backend against the organisation policy: the
+// list of backends, and the switch of the driver plug-ins.
+func (m *manager) checkOrgBackend(oc *orgpolicy.Constraints, name string) *Error {
+	if oc == nil {
+		return nil
+	}
+	if oc.FailClosed() {
+		return errOrgInvalid(oc)
+	}
+	if !oc.BackendAllowed(name) {
+		var ok []string
+		for _, n := range slices.Sorted(maps.Keys(m.drivers)) {
+			if oc.BackendAllowed(n) && (builtinBackend(n) || oc.PluginsAllowed()) {
+				ok = append(ok, n)
+			}
+		}
+		hint := orgHint
+		if len(ok) > 0 {
+			hint = "Use one of the backends that the organisation policy allows: " + strings.Join(ok, ", ") + "."
+		}
+		return errOrgLocked(hint, "the organisation policy does not allow the backend %s", cleanText(name, 64))
+	}
+	if !builtinBackend(name) && !oc.PluginsAllowed() {
+		return errOrgLocked("", "the organisation policy does not allow driver plug-ins, and the backend %s is a plug-in", cleanText(name, 64))
+	}
+	return nil
+}
+
+// checkOrgMode checks a workspace mode against the organisation policy.
+func checkOrgMode(oc *orgpolicy.Constraints, mode Mode) *Error {
+	if oc == nil || oc.WorkspaceModeAllowed(string(mode)) {
+		return nil
+	}
+	if oc.FailClosed() {
+		return errOrgInvalid(oc)
+	}
+	hint := orgHint
+	if len(oc.WorkspaceModes) > 0 {
+		hint = "Use one of the workspace modes that the organisation policy allows: " + strings.Join(oc.WorkspaceModes, ", ") + "."
+	}
+	return errOrgLocked(hint, "the organisation policy does not allow the workspace mode %s", mode)
+}
+
+// checkOrgSSH checks SSH agent forwarding against the organisation policy.
+// ssh tells if the sandbox forwards the SSH agent.
+func checkOrgSSH(oc *orgpolicy.Constraints, ssh bool) *Error {
+	if !ssh || oc.SSHAgentAllowed() {
+		return nil
+	}
+	if oc.FailClosed() {
+		return errOrgInvalid(oc)
+	}
+	return errOrgLocked("Make the sandbox without SSH agent forwarding, or ask your administrator. Run: sandpit policy org show",
+		"the organisation policy does not allow SSH agent forwarding")
+}
+
+// checkOrgStart checks a sandbox against the organisation policy before a
+// start: the policy must be valid, and it must allow the backend, the
+// workspace mode and the SSH agent forwarding of the sandbox.
+func (m *manager) checkOrgStart(sb *Sandbox) *Error {
+	oc := m.orgConstraints()
+	if oc == nil {
+		return nil
+	}
+	if oc.FailClosed() {
+		return errOrgInvalid(oc)
+	}
+	// The user cannot change these values of a sandbox, so the hint
+	// tells the user to make the sandbox again. A hint with the values
+	// that the policy allows stays after it.
+	recreate := func(xerr *Error, how string) *Error {
+		hint := "Ask your administrator, or remove the sandbox (sandpit rm " + sb.Name + ") and make it again " + how + "."
+		if xerr.Hint != orgHint {
+			hint += " " + xerr.Hint
+		}
+		xerr.Hint = hint
+		return xerr
+	}
+	if xerr := m.checkOrgBackend(oc, sb.Backend); xerr != nil {
+		return recreate(xerr, "with another backend")
+	}
+	if xerr := checkOrgMode(oc, sb.Mode); xerr != nil {
+		return recreate(xerr, "with another workspace mode")
+	}
+	if xerr := checkOrgSSH(oc, sshForwarding(sb)); xerr != nil {
+		xerr.Hint = orgHint
+		return recreate(xerr, "without SSH agent forwarding")
+	}
+	return nil
 }

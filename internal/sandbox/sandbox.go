@@ -226,6 +226,21 @@
 // this choice until its next start (Sandbox.Mirror), also after a restart
 // of the daemon. For a sandbox that started without the mirror, the
 // gateway denies connections to the mirror (gateway.Sandbox.NoMirror).
+//
+// # Organisation policy
+//
+// The manager reads the limits of the organisation policy
+// (Options.Org, orgpolicy.Constraints) at each create and at each start.
+// When the policy is not valid or expired, it refuses each create and each
+// start with CodeForbidden and ReasonOrgPolicyInvalid; running sandboxes
+// keep running, and the policy engine denies their network traffic. A
+// backend, a driver plug-in (a backend that is not built in), a workspace
+// mode or SSH agent forwarding that the policy does not allow gives
+// CodeForbidden and ReasonOrgLocked. The value auto of the backend setting
+// selects only a backend that the policy allows. The Docker Engine of a
+// new sandbox is on only when the setting docker and the policy allow it,
+// and a start turns the Docker Engine and the BROWSER shim off when the
+// policy does not allow them.
 package sandbox
 
 import (
@@ -245,6 +260,7 @@ import (
 	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -643,6 +659,12 @@ type Options struct {
 	// it only when approvals are on. With nil, such kits need a grant
 	// first.
 	AskKit KitAsker
+	// Org returns the limits of the organisation policy. The manager
+	// reads them at each create and at each start (see the package
+	// documentation). The kit code reads Constraints.KitAllowed and
+	// Constraints.KitCapabilityAllowed. Nil, or a nil result, means no
+	// organisation policy.
+	Org func() *orgpolicy.Constraints
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.

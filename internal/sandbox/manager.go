@@ -24,6 +24,7 @@ import (
 	"github.com/itbm/sandpit/internal/helperproto"
 	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/mirror"
+	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -185,6 +186,8 @@ type manager struct {
 	// (kitgrants.go). Both can be nil.
 	kitGrants *kits.GrantStore
 	askKit    KitAsker
+	// org is Options.Org (create.go), or nil.
+	org func() *orgpolicy.Constraints
 
 	// Values that tests change.
 	startTimeout   time.Duration
@@ -257,6 +260,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
+	m.org = opts.Org
 	if m.settings == nil {
 		m.settings = config.Defaults
 	}

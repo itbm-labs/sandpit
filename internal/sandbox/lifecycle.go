@@ -99,6 +99,13 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		}
 		return nil
 	}
+	// The organisation policy: no boot while it is not valid or expired,
+	// or while it does not allow the backend, the workspace mode or the
+	// SSH agent forwarding of the sandbox. A sandbox whose helper runs
+	// already (above) keeps running.
+	if xerr := m.checkOrgStart(sb); xerr != nil {
+		return xerr
+	}
 	if xerr := m.checkDisk(ctx, e, drv, sb); xerr != nil {
 		return xerr
 	}
@@ -354,14 +361,17 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	for i, p := range sb.Shadows {
 		shadows = append(shadows, backend.Shadow{GuestPath: p, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
 	}
-	docker := sb.Docker == nil || *sb.Docker
+	// The organisation policy can turn the Docker Engine and the BROWSER
+	// shim off.
+	oc := m.orgConstraints()
+	docker := (sb.Docker == nil || *sb.Docker) && oc.DockerAllowed()
 	gitName, gitEmail := "", ""
 	if m.gitIdentity != nil {
 		gitName, gitEmail = m.gitIdentity(ctx)
 	}
 	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
 	user, home, uid, gid := m.agentIdentity(sb)
-	browser := m.browserShim()
+	browser := m.browserShim() && oc.BrowserShimAllowed()
 	// In clone mode, the agent starts after the clone (finishClone).
 	autostart := !needsClone(sb)
 	return &backend.Spec{
