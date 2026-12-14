@@ -46,8 +46,9 @@ func (c *Client) SubmitOperationCode(ctx context.Context, id, code string) (*api
 	})
 }
 
-// CancelOperation cancels an operation of the kind secret.login or
-// template.save that has not ended. The operation then ends in the state
+// CancelOperation cancels an operation that has not ended. These kinds can
+// be cancelled: secret.login, mcp.login, template.save, sandbox.import,
+// template.import and kit.pull. The operation then ends in the state
 // failed, with the code conflict. Another operation gives an *Error with
 // the code conflict (IsConflict).
 func (c *Client) CancelOperation(ctx context.Context, id string) (*api.Operation, error) {

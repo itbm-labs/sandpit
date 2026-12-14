@@ -1156,3 +1156,296 @@ func TestLoginCodeNotInErrors(t *testing.T) {
 		t.Errorf("no daemon: %v", err)
 	}
 }
+
+// shapeCase is one call of a request shape test: the call, the request
+// that it must send, and the answer of the server.
+type shapeCase struct {
+	name string
+	call func(ctx context.Context, c *Client) (any, error)
+	// method and path are the method and the path of the request.
+	method, path string
+	// query is the expected query, or "" for no query.
+	query string
+	// key tells that the request has an Idempotency-Key. A request with
+	// no key must not have the header.
+	key bool
+	// contentType is the expected Content-Type, or "" for no check.
+	contentType string
+	// body is the expected JSON body, or "" for an empty body.
+	body string
+	// status and answer are the answer of the server. A nil answer sends
+	// no body.
+	status int
+	answer any
+	// check checks the value that call returned.
+	check func(t *testing.T, v any)
+}
+
+// runShapes runs each case against a shape server.
+func runShapes(t *testing.T, cases []shapeCase) {
+	t.Helper()
+	var (
+		mu  sync.Mutex
+		cur *shapeCase
+	)
+	c, requests := newShapeClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		mu.Lock()
+		tc := cur
+		mu.Unlock()
+		if tc.answer == nil {
+			w.WriteHeader(tc.status)
+			return
+		}
+		writeTestJSON(w, tc.status, tc.answer)
+	})
+	ctx := context.Background()
+	for i := range cases {
+		tc := &cases[i]
+		t.Run(tc.name, func(t *testing.T) {
+			mu.Lock()
+			cur = tc
+			mu.Unlock()
+			before := len(requests())
+			v, err := tc.call(ctx, c)
+			if err != nil {
+				t.Fatalf("call: %v", err)
+			}
+			reqs := requests()[before:]
+			if len(reqs) != 1 {
+				t.Fatalf("%d requests, want 1", len(reqs))
+			}
+			r := reqs[0]
+			if r.method != tc.method || r.path != tc.path {
+				t.Errorf("request %s %s, want %s %s", r.method, r.path, tc.method, tc.path)
+			}
+			if !sameQuery(t, r.query, tc.query) {
+				t.Errorf("query %q, want %q", r.query, tc.query)
+			}
+			if tc.key && len(r.key) != 32 {
+				t.Errorf("Idempotency-Key %q, want a random key", r.key)
+			}
+			if !tc.key && r.key != "" {
+				t.Errorf("Idempotency-Key %q, want none", r.key)
+			}
+			if tc.contentType != "" && r.contentType != tc.contentType {
+				t.Errorf("Content-Type %q, want %q", r.contentType, tc.contentType)
+			}
+			switch {
+			case tc.body == "" && len(r.body) != 0:
+				t.Errorf("body %s, want none", r.body)
+			case tc.body != "" && !jsonEqual(t, r.body, tc.body):
+				t.Errorf("body %s, want %s", r.body, tc.body)
+			}
+			if tc.check != nil {
+				tc.check(t, v)
+			}
+		})
+	}
+}
+
+// sameQuery tells if two raw queries have the same values.
+func sameQuery(t *testing.T, got, want string) bool {
+	t.Helper()
+	g, err := url.ParseQuery(got)
+	if err != nil {
+		t.Errorf("query %q: %v", got, err)
+		return false
+	}
+	w, err := url.ParseQuery(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(g) != len(w) {
+		return false
+	}
+	for k, wv := range w {
+		gv := g[k]
+		if strings.Join(gv, "\x00") != strings.Join(wv, "\x00") {
+			return false
+		}
+	}
+	return true
+}
+
+// TestFakeHooks checks the shared routes of the fake daemon that call the
+// hooks of the feature files: a create with an empty kit list works, the
+// helpers parameter of a list is accepted, an unknown event format answers
+// 400 as in the daemon, and the new cancellable kinds can be cancelled.
+// The test file of each stub file in package clienttest checks the gate of
+// its feature, for example that a create with kits answers 501.
+func TestFakeHooks(t *testing.T) {
+	c, srv := newTestClient(t)
+	ctx := context.Background()
+
+	op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "codex", Kits: &[]api.KitRefArgs{}})
+	if err != nil {
+		t.Fatalf("create with an empty kit list: %v", err)
+	}
+	if _, err := c.Wait(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := c.ListSandboxes(ctx, &api.ListSandboxesParams{Helpers: ptr(true)}); err != nil || len(list) != 1 {
+		t.Errorf("list with helpers: %v, %v", list, err)
+	}
+	if s, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{Backend: ptr("gvisor")}); err != nil || s.Backend != "gvisor" {
+		t.Errorf("settings change: %+v, %v", s, err)
+	}
+
+	// The event formats, with raw requests: the SDK sends only a valid
+	// format.
+	get := func(query string) *http.Response {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		t.Cleanup(cancel)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "http://sandpitd/v1/events?"+query, nil)
+		resp, err := c.HTTPClient().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { resp.Body.Close() })
+		return resp
+	}
+	if resp := get("format=yaml"); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("format=yaml: HTTP %d, want 400", resp.StatusCode)
+	}
+	if resp := get("format=sandpit"); resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Errorf("format=sandpit: HTTP %d, %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+
+	// An operation of a new cancellable kind can be cancelled. A recreate
+	// cannot.
+	srv.Lock()
+	now := time.Now().UTC()
+	srv.Operations["op-kit"] = &api.Operation{Id: "op-kit", Kind: api.OperationKindKitPull, State: api.OperationStateRunning, CreatedAt: now}
+	srv.Operations["op-re"] = &api.Operation{Id: "op-re", Kind: api.OperationKindSandboxRecreate, State: api.OperationStateRunning, CreatedAt: now}
+	srv.Unlock()
+	if _, err := c.CancelOperation(ctx, "op-kit"); err != nil {
+		t.Errorf("cancel kit.pull: %v", err)
+	}
+	if op, err := c.GetOperation(ctx, "op-kit"); err != nil || op.State != api.OperationStateFailed || op.Error == nil || op.Error.Code != CodeConflict {
+		t.Errorf("cancelled kit.pull %+v, %v", op, err)
+	}
+	_, err = c.CancelOperation(ctx, "op-re")
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodeConflict || !strings.Contains(e.Hint, "kit.pull") {
+		t.Errorf("cancel sandbox.recreate: %#v", err)
+	}
+}
+
+// TestUnauthenticatedAndForbidden checks the 401 and 403 answers: the
+// codes, the reason, and the code from the status when the body is not an
+// API error.
+func TestUnauthenticatedAndForbidden(t *testing.T) {
+	now := time.Now().UTC()
+	c, _ := newShapeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/tokens":
+			w.Header().Set("WWW-Authenticate", `Bearer realm="sandpit"`)
+			writeTestJSON(w, http.StatusUnauthorized, api.Error{Code: CodeUnauthenticated, Message: "the request needs a valid token"})
+		case "/v1/policy/org/reload":
+			writeTestJSON(w, http.StatusForbidden, api.Error{Code: CodeForbidden, Reason: ptr(ReasonInsufficientScope),
+				Message: "this request needs the admin scope; the token has the run scope"})
+		case "/v1/system/remote":
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, "no token")
+		case "/v1/operations/op-1":
+			writeTestJSON(w, http.StatusOK, api.Operation{Id: "op-1", Kind: api.OperationKindSandboxRecreate, State: api.OperationStateFailed,
+				CreatedAt: now, Error: &api.Error{Code: CodeForbidden, Reason: ptr(ReasonOrgLocked), Message: "locked by the organisation policy"}})
+		}
+	})
+	ctx := context.Background()
+	_, err := c.ListTokens(ctx)
+	var e *Error
+	if !errors.As(err, &e) || e.Status != http.StatusUnauthorized || !IsUnauthenticated(err) || IsForbidden(err) || e.Reason != "" {
+		t.Errorf("401: %#v", err)
+	}
+	_, err = c.ReloadOrgPolicy(ctx)
+	if !errors.As(err, &e) || e.Status != http.StatusForbidden || !IsForbidden(err) || e.Reason != ReasonInsufficientScope || IsUnauthenticated(err) {
+		t.Errorf("403: %#v", err)
+	}
+	_, err = c.RemoteAccess(ctx)
+	if !errors.As(err, &e) || e.Code != CodeUnauthenticated || !strings.Contains(e.Message, "HTTP 401") {
+		t.Errorf("401 with no API error: %#v", err)
+	}
+	_, err = c.Wait(ctx, "op-1")
+	if !errors.As(err, &e) || e.Status != http.StatusForbidden || e.Reason != ReasonOrgLocked {
+		t.Errorf("failed operation: %#v", err)
+	}
+	if statusForCode(CodeUnauthenticated) != http.StatusUnauthorized || codeForStatus(http.StatusUnauthorized) != CodeUnauthenticated ||
+		codeForStatus(http.StatusForbidden) != CodeForbidden {
+		t.Error("the code and the status of 401 and 403 do not match")
+	}
+}
+
+// TestRetryOfNewCalls checks that a new POST goes again with the same
+// Idempotency-Key after a broken connection. It also checks that
+// CreateToken and CreateTLSClient send no key and do not go again: the
+// daemon does not keep their answer.
+func TestRetryOfNewCalls(t *testing.T) {
+	var (
+		mu    sync.Mutex
+		drops = map[string]int{}
+	)
+	now := time.Now().UTC()
+	c, requests := newShapeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		drop := drops[r.URL.Path] == 0
+		drops[r.URL.Path]++
+		mu.Unlock()
+		if drop {
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					conn.Close()
+					return
+				}
+			}
+		}
+		writeTestJSON(w, http.StatusAccepted, api.Operation{Id: "op-1", Kind: api.OperationKindKitPull, State: api.OperationStatePending, CreatedAt: now})
+	})
+	ctx := context.Background()
+	if _, err := c.PullKit(ctx, "docker.io/acme/kit:1"); err != nil {
+		t.Fatalf("pull after a broken connection: %v", err)
+	}
+	reqs := requests()
+	if len(reqs) != 2 || reqs[0].key == "" || reqs[0].key != reqs[1].key {
+		t.Errorf("pull requests %+v, want two with the same key", reqs)
+	}
+	if _, err := c.CreateToken(ctx, api.TokenCreate{Name: "ci", Scope: api.TokenScopeRun}); err == nil {
+		t.Error("CreateToken after a broken connection: no error")
+	}
+	if _, err := c.CreateTLSClient(ctx, api.TLSClientCreate{Name: "laptop", Scope: api.TokenScopeRun}); err == nil {
+		t.Error("CreateTLSClient after a broken connection: no error")
+	}
+	n := 0
+	for _, r := range requests() {
+		if r.path == "/v1/tokens" || r.path == "/v1/system/remote/tls-clients" {
+			n++
+			if r.key != "" {
+				t.Errorf("%s: key %q, want none", r.path, r.key)
+			}
+		}
+	}
+	if n != 2 {
+		t.Errorf("%d token and TLS client requests, want 2 (no retry)", n)
+	}
+}
+
+// decodeAs returns v as a *T, or fails the test.
+func decodeAs[T any](t *testing.T, v any) *T {
+	t.Helper()
+	out, ok := v.(*T)
+	if !ok || out == nil {
+		t.Fatalf("value %#v, want a %T", v, out)
+	}
+	return out
+}
+
+// mustJSON returns the JSON text of v.
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

@@ -37,7 +37,17 @@ func defaultSettings() api.DaemonSettings {
 func (s *Server) GetDaemonSettings(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	writeJSON(w, http.StatusOK, s.Settings)
+	writeJSON(w, http.StatusOK, s.settingsLocked())
+}
+
+// settingsLocked returns the settings of the answers. The template
+// settings are in templateimport.go, and the MCP gateway settings in
+// mcp.go. The caller holds s.mu.
+func (s *Server) settingsLocked() api.DaemonSettings {
+	out := s.Settings
+	s.fillSettingsImport(&out)
+	s.fillSettingsMCP(&out)
+	return out
 }
 
 // UpdateDaemonSettings implements api.ServerInterface. As in the daemon, a
@@ -58,6 +68,12 @@ func (s *Server) UpdateDaemonSettings(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	if e := s.FailSettings; e != nil {
 		writeError(w, statusOf(e.Code), e.Code, e.Message, deref(e.Hint))
+		return
+	}
+	// The MCP gateway settings are in mcp.go. As in the daemon, they come
+	// before the other changes.
+	if e := s.updateSettingsMCP(u); e != nil {
+		writeAPIError(w, e)
 		return
 	}
 	def := defaultSettings().Resources
@@ -84,7 +100,7 @@ func (s *Server) UpdateDaemonSettings(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, s.Settings)
+	writeJSON(w, http.StatusOK, s.settingsLocked())
 }
 
 // checkSettings checks a settings change with the rules of the daemon, and

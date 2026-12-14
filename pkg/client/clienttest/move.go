@@ -6,8 +6,8 @@ import (
 	"github.com/itbm/sandpit/pkg/api"
 )
 
-// The endpoints of the export and the import of a sandbox. As in the daemon, each one answers 501
-// not_implemented with the text of the daemon.
+// The endpoints of the export and the import of a sandbox. As in the daemon,
+// each one answers 501 not_implemented with the text of the daemon.
 
 // GetSandboxExportManifest implements api.ServerInterface.
 func (s *Server) GetSandboxExportManifest(w http.ResponseWriter, _ *http.Request, _ api.SandboxID) {

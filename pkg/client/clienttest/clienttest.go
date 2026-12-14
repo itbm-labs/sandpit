@@ -5,6 +5,14 @@
 // session runs the ExecFunc of the server.
 //
 // Use New in a test. Give Host to client.New or to the CLI.
+//
+// Each feature of the daemon that has its own file in package server has
+// a file of the same name in this package, for example kits.go or mcp.go.
+// The endpoints of a feature that the daemon does not have yet answer 501
+// not_implemented with the text of the daemon. The shared endpoints in
+// this file call hooks in these feature files, for example
+// createKitOptions in CreateSandbox, so that a feature changes only its
+// own file. A hook that has no work yet changes nothing.
 package clienttest
 
 import (
@@ -243,7 +251,9 @@ func StartAt(socket string) (*Server, error) {
 			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
 		},
 	})
-	s.srv = &http.Server{Handler: s.record(h), ReadHeaderTimeout: 5 * time.Second}
+	// The record is first, so that it also has the requests that the
+	// authentication (tokens.go) refuses.
+	s.srv = &http.Server{Handler: s.record(s.authenticate(h)), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = s.srv.Serve(ln) }()
 	return s, nil
 }
@@ -325,8 +335,26 @@ func writeError(w http.ResponseWriter, status int, code, msg, hint string) {
 // phase of the roadmap: 501 with the code not_implemented and the same
 // message.
 func phaseError(w http.ResponseWriter, feature string, phase int) {
-	writeError(w, http.StatusNotImplemented, "not_implemented",
-		fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, phase), "")
+	writeAPIError(w, phaseErr(feature, phase))
+}
+
+// phaseErr returns the error of phaseError, for a feature that the daemon
+// does not have yet. A hook returns it, and the caller writes it with
+// writeAPIError.
+func phaseErr(feature string, phase int) *api.Error {
+	return &api.Error{Code: "not_implemented", Message: fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, phase)}
+}
+
+// writeAPIError writes e with the HTTP status of its code, as the daemon
+// does: for example 401 for unauthenticated and 403 for forbidden. The
+// answer keeps the hint and the reason of e.
+func writeAPIError(w http.ResponseWriter, e *api.Error) {
+	status := statusOf(e.Code)
+	if e.Code == "unauthenticated" {
+		status = http.StatusUnauthorized
+		w.Header().Set("WWW-Authenticate", `Bearer realm="sandpit"`)
+	}
+	writeJSON(w, status, e)
 }
 
 func (s *Server) nextID(prefix string) string {
@@ -467,6 +495,8 @@ func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params ap
 			out = append(out, *sb)
 		}
 	}
+	// The helpers parameter is in mcp.go.
+	out = s.filterHelpers(params, out)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	writeJSON(w, http.StatusOK, out)
 }
@@ -622,6 +652,12 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.Workspace != nil && strings.Contains(*req.Workspace, "warn") {
 		sb.Warnings = &[]string{"the workspace has a file with more than one hard link"}
 	}
+	// The kits are in sandboxkit.go, and the MCP gateway in mcp.go.
+	if e := s.createKitOptions(&req, &sb); e != nil {
+		writeAPIError(w, e)
+		return
+	}
+	s.createMCPOptions(&req, &sb)
 	created := s.addSandbox(sb)
 	start := req.Start == nil || *req.Start
 	fail := s.FailCreate
@@ -826,11 +862,16 @@ func (s *Server) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if u.Default != nil && !u.Default.Valid() {
+		writeError(w, http.StatusBadRequest, "invalid_argument", "unknown preset", "")
+		return
+	}
+	// The organisation policy is in org.go.
+	if e := s.refuseLocked(policyChange{Update: &u}); e != nil {
+		writeAPIError(w, e)
+		return
+	}
 	if u.Default != nil {
-		if !u.Default.Valid() {
-			writeError(w, http.StatusBadRequest, "invalid_argument", "unknown preset", "")
-			return
-		}
 		s.Policy.Default = *u.Default
 	}
 	if u.Approvals != nil {
@@ -888,6 +929,10 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		Sandbox:  c.Sandbox,
 		Source:   source,
 	}
+	if e := s.refuseLocked(policyChange{Add: &rule}); e != nil {
+		writeAPIError(w, e)
+		return
+	}
 	s.Rules = append(s.Rules, rule)
 	writeJSON(w, http.StatusCreated, rule)
 }
@@ -896,7 +941,7 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 func (s *Server) DeletePolicyRules(w http.ResponseWriter, _ *http.Request, params api.DeletePolicyRulesParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var keep []api.PolicyRule
+	var keep, removed []api.PolicyRule
 	found := false
 	for _, r := range s.Rules {
 		drop := false
@@ -910,12 +955,17 @@ func (s *Server) DeletePolicyRules(w http.ResponseWriter, _ *http.Request, param
 		}
 		if drop {
 			found = true
+			removed = append(removed, r)
 			continue
 		}
 		keep = append(keep, r)
 	}
 	if params.Id != nil && !found {
 		notFound(w, "rule", *params.Id)
+		return
+	}
+	if e := s.refuseLocked(policyChange{Remove: removed}); e != nil {
+		writeAPIError(w, e)
 		return
 	}
 	s.Rules = keep
@@ -933,7 +983,9 @@ func (s *Server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.CheckResult != nil {
-		writeJSON(w, http.StatusOK, s.CheckResult)
+		res := *s.CheckResult
+		s.fillPolicyCheckOrg(&res)
+		writeJSON(w, http.StatusOK, res)
 		return
 	}
 	host := ""
@@ -955,6 +1007,8 @@ func (s *Server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// The part of the organisation policy is in org.go.
+	s.fillPolicyCheckOrg(&res)
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -1013,6 +1067,11 @@ func (s *Server) PutSecret(w http.ResponseWriter, r *http.Request, scope, name s
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A secret from a credential helper is in helpers.go.
+	if e := s.refuseHelperSecret(scope, name); e != nil {
+		writeAPIError(w, e)
+		return
+	}
 	known := false
 	var hosts, env []string
 	for _, svc := range s.Services {
@@ -1158,6 +1217,10 @@ func (s *Server) AnswerApproval(w http.ResponseWriter, r *http.Request, id strin
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// A kit approval has its own answer (kitgrants.go).
+	if s.answerKitApproval(w, id, a) {
+		return
+	}
 	for i, ap := range s.Approvals {
 		if ap.Id != id {
 			continue
@@ -1240,8 +1303,20 @@ func (s *Server) DeleteTemplate(w http.ResponseWriter, _ *http.Request, id strin
 // ---- Events ----
 
 // GetEvents implements api.ServerInterface. It replays the events after
-// Last-Event-ID, then sends new events.
+// Last-Event-ID, then sends new events. As in the daemon, format=ocsf
+// gives the stream of ocsf.go, and another format gives 400.
 func (s *Server) GetEvents(w http.ResponseWriter, r *http.Request, params api.GetEventsParams) {
+	if params.Format != nil {
+		switch *params.Format {
+		case api.GetEventsParamsFormatSandpit:
+		case api.GetEventsParamsFormatOcsf:
+			s.streamEventsOCSF(w, r, params)
+			return
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("format must be sandpit or ocsf, not %q", *params.Format), "")
+			return
+		}
+	}
 	var after int64
 	if params.LastEventID != nil {
 		after, _ = strconv.ParseInt(*params.LastEventID, 10, 64)
@@ -1332,7 +1407,7 @@ func (s *Server) GetEvents(w http.ResponseWriter, r *http.Request, params api.Ge
 // ---- System ----
 
 // GetSystemInfo implements api.ServerInterface.
-func (s *Server) GetSystemInfo(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	info := s.Info
@@ -1343,6 +1418,12 @@ func (s *Server) GetSystemInfo(w http.ResponseWriter, _ *http.Request) {
 			info.SandboxesRunning++
 		}
 	}
+	// The fields of the features are in tokens.go, sandboxkit.go, mcp.go
+	// and org.go.
+	s.fillSystemInfoRemote(&info, r)
+	s.fillSystemInfoKits(&info)
+	s.fillSystemInfoMCP(&info)
+	s.fillSystemInfoOrg(&info)
 	writeJSON(w, http.StatusOK, info)
 }
 

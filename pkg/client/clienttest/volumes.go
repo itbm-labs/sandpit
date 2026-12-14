@@ -6,8 +6,8 @@ import (
 	"github.com/itbm/sandpit/pkg/api"
 )
 
-// The endpoints of the kit volumes and the host mounts of kits. As in the daemon, each one answers 501
-// not_implemented with the text of the daemon.
+// The endpoints of the kit volumes and the host mounts of kits. As in the
+// daemon, each one answers 501 not_implemented with the text of the daemon.
 
 // ListHostMounts implements api.ServerInterface.
 func (s *Server) ListHostMounts(w http.ResponseWriter, _ *http.Request, _ api.ListHostMountsParams) {

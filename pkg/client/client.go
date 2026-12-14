@@ -55,6 +55,12 @@ type Error struct {
 	Code    string
 	Message string
 	Hint    string
+	// Reason is a stable detail code of the error (the Reason constants),
+	// or "". For example, the code forbidden has the reason
+	// insufficient_scope when the scope of the token is too low, and
+	// org_locked when the organisation policy locks the change. Use the
+	// reason in code, not the message.
+	Reason string
 }
 
 func (e *Error) Error() string {
@@ -73,6 +79,37 @@ const (
 	CodeNotImplemented = "not_implemented"
 	CodeUnavailable    = "unavailable"
 	CodeInternal       = "internal"
+	// CodeUnauthenticated (HTTP 401) tells that the request has no token,
+	// or a token that the daemon does not accept. The daemon asks for a
+	// token on a remote connection, and when a local request sends one.
+	CodeUnauthenticated = "unauthenticated"
+)
+
+// Reasons of the API errors (Error.Reason).
+const (
+	// ReasonInsufficientScope comes with the code forbidden: the scope of
+	// the token is too low for the request.
+	ReasonInsufficientScope = "insufficient_scope"
+	// ReasonOrgLocked comes with the code forbidden: the organisation
+	// policy locks the change.
+	ReasonOrgLocked = "org_locked"
+	// ReasonOrgPolicyInvalid tells that the organisation policy is not
+	// valid or has expired, so the daemon refuses the request.
+	ReasonOrgPolicyInvalid = "org_policy_invalid"
+	// ReasonKitInvalid tells that a kit is not valid.
+	ReasonKitInvalid = "kit_invalid"
+	// ReasonKitTooLarge tells that a kit is larger than a limit of the
+	// daemon.
+	ReasonKitTooLarge = "kit_too_large"
+	// ReasonKitCapabilityUnsupported tells that a kit needs a capability
+	// type that the daemon does not support. The message names the type.
+	ReasonKitCapabilityUnsupported = "kit_capability_unsupported"
+	// ReasonKitApprovalRequired tells that the kits ask for more than
+	// their grant, and the daemon cannot ask for an approval.
+	ReasonKitApprovalRequired = "kit_approval_required"
+	// ReasonKitCredentialMissing tells that a kit needs a credential that
+	// has no secret.
+	ReasonKitCredentialMissing = "kit_credential_missing"
 )
 
 // ErrUnreachable is the error that an UnreachableError matches with
@@ -130,6 +167,15 @@ func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 // IsNotImplemented tells if err is an API error with the code
 // not_implemented. The daemon sends it for a feature of a later phase.
 func IsNotImplemented(err error) bool { return hasCode(err, CodeNotImplemented) }
+
+// IsUnauthenticated tells if err is an API error with the code
+// unauthenticated (HTTP 401): the request needs a valid token.
+func IsUnauthenticated(err error) bool { return hasCode(err, CodeUnauthenticated) }
+
+// IsForbidden tells if err is an API error with the code forbidden (HTTP
+// 403). Error.Reason tells why, for example ReasonInsufficientScope or
+// ReasonOrgLocked.
+func IsForbidden(err error) bool { return hasCode(err, CodeForbidden) }
 
 func hasCode(err error, code string) bool {
 	var e *Error
@@ -408,6 +454,9 @@ func responseError(resp *http.Response, body []byte) error {
 		if ae.Hint != nil {
 			e.Hint = *ae.Hint
 		}
+		if ae.Reason != nil {
+			e.Reason = *ae.Reason
+		}
 		return e
 	}
 	e.Code = codeForStatus(status)
@@ -437,7 +486,9 @@ func codeForStatus(status int) string {
 	switch status {
 	case http.StatusBadRequest:
 		return CodeInvalid
-	case http.StatusForbidden, http.StatusUnauthorized:
+	case http.StatusUnauthorized:
+		return CodeUnauthenticated
+	case http.StatusForbidden:
 		return CodeForbidden
 	case http.StatusNotFound:
 		return CodeNotFound
@@ -455,6 +506,8 @@ func statusForCode(code string) int {
 	switch code {
 	case CodeInvalid:
 		return http.StatusBadRequest
+	case CodeUnauthenticated:
+		return http.StatusUnauthorized
 	case CodeForbidden:
 		return http.StatusForbidden
 	case CodeNotFound:
@@ -475,6 +528,9 @@ func fromAPIError(ae *api.Error) *Error {
 	if ae.Hint != nil {
 		e.Hint = *ae.Hint
 	}
+	if ae.Reason != nil {
+		e.Reason = *ae.Reason
+	}
 	if e.Message == "" {
 		e.Message = "the operation failed"
 	}
@@ -484,12 +540,17 @@ func fromAPIError(ae *api.Error) *Error {
 type idempotencyKeyCtx struct{}
 
 // WithIdempotencyKey returns a context that sets the Idempotency-Key header
-// of each POST that uses this context, or a context made from it:
-// CreateSandbox, StartSandbox, StopSandbox, CreateExec, CreatePolicyRule,
-// PullTemplate, ApplySandboxChanges, StartSecretLogin, SubmitOperationCode,
-// SaveTemplate and ShutdownDaemon. For 24 hours, the daemon answers the same key, method
-// and path again with the first response, and it refuses the key for
-// another request. So make a new context with a new key for each
+// of each call with a key that uses this context, or a context made from
+// it. These POST calls send a key: CreateSandbox, StartSandbox,
+// StopSandbox, CreateExec, CreatePolicyRule, PullTemplate,
+// ApplySandboxChanges, StartSecretLogin, SubmitOperationCode, SaveTemplate,
+// ShutdownDaemon, PullKit, InspectKit, RecreateSandbox, CheckImport,
+// ApproveMCPServer, StartMCPLogin and ReloadOrgPolicy. These PUT calls send
+// a key too: PutKitGrant, PutMCPServer, PutEventSinkCredential and
+// SetSecretHelper. ImportTemplate, ImportSandbox, CreateToken and
+// CreateTLSClient send no key. For 24 hours, the daemon answers the same
+// key, method and path again with the first response, and it refuses the
+// key for another request. So make a new context with a new key for each
 // operation, and use the same key only to send the operation again after a
 // network error. With no key in the context, the client makes a random key
 // for each call, and uses it again only for its own retries.

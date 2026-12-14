@@ -250,8 +250,21 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 	writeJSON(w, http.StatusOK, op)
 }
 
-// CancelOperation implements api.ServerInterface. Only a login or a
-// template save (templatesave.go) that has not ended can be cancelled.
+// cancelKinds are the kinds of the operations that CancelOperation
+// cancels, as in the daemon.
+var cancelKinds = map[api.OperationKind]bool{
+	api.OperationKindSecretLogin:    true,
+	api.OperationKindTemplateSave:   true,
+	api.OperationKindSandboxImport:  true,
+	api.OperationKindTemplateImport: true,
+	api.OperationKindKitPull:        true,
+	api.OperationKindMcpLogin:       true,
+}
+
+// CancelOperation implements api.ServerInterface. As in the daemon, only
+// an operation of a kind of cancelKinds that has not ended can be
+// cancelled: an OAuth login, a template save (templatesave.go), an import
+// or a kit pull.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -263,9 +276,10 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	case op.FinishedAt != nil || (op.State != api.OperationStatePending && op.State != api.OperationStateRunning):
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("operation %s has ended, so it cannot be cancelled", id), "")
 		return
-	case op.Kind != api.OperationKindSecretLogin && op.Kind != api.OperationKindTemplateSave:
+	case !cancelKinds[op.Kind]:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
-			"Only an OAuth login (secret.login) or a template save (template.save) can be cancelled.")
+			"Only an OAuth login (secret.login or mcp.login), a template save (template.save), "+
+				"an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")
 		return
 	}
 	answer := *op

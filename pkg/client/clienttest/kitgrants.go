@@ -6,8 +6,9 @@ import (
 	"github.com/itbm/sandpit/pkg/api"
 )
 
-// The endpoints of the kit grants. As in the daemon, each one answers 501
-// not_implemented with the text of the daemon.
+// The kit grants and the kit approvals. As in the daemon, each endpoint
+// answers 501 not_implemented with the text of the daemon, and the hook
+// changes nothing.
 
 // ListKitGrants implements api.ServerInterface.
 func (s *Server) ListKitGrants(w http.ResponseWriter, _ *http.Request) {
@@ -22,4 +23,12 @@ func (s *Server) PutKitGrant(w http.ResponseWriter, _ *http.Request, _ api.PutKi
 // DeleteKitGrant implements api.ServerInterface.
 func (s *Server) DeleteKitGrant(w http.ResponseWriter, _ *http.Request, _ string) {
 	phaseError(w, "Kit support", 4)
+}
+
+// answerKitApproval answers the approval id when it is a kit approval, and
+// returns true when it wrote the answer. AnswerApproval calls it with s.mu
+// held, after it reads the body. No kit approval exists yet, so it returns
+// false.
+func (s *Server) answerKitApproval(_ http.ResponseWriter, _ string, _ api.ApprovalAnswer) bool {
+	return false
 }
