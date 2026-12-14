@@ -128,7 +128,18 @@ type entry struct {
 	// helper is the use of a helper sandbox (mcphelper.go), or nil. It is
 	// guarded by manager.mu.
 	helper *helperUse
+
+	// kit is the kit state of a sandbox with kits (kits.go), or nil. It is
+	// nil also when kit.json is missing or not valid; the sandbox then
+	// cannot start until a recreate. kitRun is the kit plan of the running
+	// start, or nil. Both are guarded by manager.mu, and nobody changes the
+	// values that they point to.
+	kit    *kits.KitState
+	kitRun *kitRun
 }
+
+// The manager gives InspectKit the surface of the stored grant.
+var _ kitGrantSource = (*manager)(nil)
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
 	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
@@ -394,6 +405,15 @@ func (m *manager) load(ctx context.Context) error {
 		if sb.Mode == ModeReview {
 			m.loadReview(e)
 		}
+		if sb.Kit != nil {
+			st, err := readKitState(m.paths.SandboxDataDir(sb.ID), sb)
+			if err != nil {
+				// The sandbox cannot start until a recreate.
+				m.log.Warn("cannot read the kit state of a sandbox", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
+			} else {
+				e.kit = st
+			}
+		}
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
 		if migrate {
@@ -489,6 +509,20 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	}
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
+		if err := m.kitRecovered(ctx, e); err != nil {
+			// The host part of the kits is missing: the sandbox must not
+			// run without it.
+			xerr := asError(err, CodeInternal)
+			m.log.Warn("cannot restore the kits of a running sandbox; the manager stops it", "sandbox", sb.Name, "err", xerr.Message)
+			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if serr := drv.Stop(cctx, sb.ID, 0); serr != nil {
+				m.log.Warn("cannot stop a sandbox", "sandbox", sb.Name, "err", serr)
+			}
+			cancel()
+			m.kitStopped(e)
+			m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{} })
+			return
+		}
 		m.startRuntime(e, nil)
 		// A clone that the last daemon did not finish.
 		m.resumeClone(e)

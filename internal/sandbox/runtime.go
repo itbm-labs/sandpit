@@ -530,6 +530,7 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 		s.State, s.Error, s.StartedAt = StateStopped, msg, time.Time{}
 	})
 	m.consumeBaseline(rt.id, rt)
+	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 }
 

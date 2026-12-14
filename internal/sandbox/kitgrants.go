@@ -238,6 +238,13 @@ type kitApproval struct {
 // No error or log holds a widening, because a surface can hold argument
 // values.
 func (m *manager) approveKits(ctx context.Context, sandbox string, c *kits.Composition, recompose kitRecompose) (*kitApproval, error) {
+	return m.approveKitsWith(ctx, sandbox, c, nil, recompose)
+}
+
+// approveKitsWith is approveKits with the published descriptors of the
+// kits (kits.PlanInput.Published), so that the plan can reject the
+// optional members of a kit.
+func (m *manager) approveKitsWith(ctx context.Context, sandbox string, c *kits.Composition, published map[string][]byte, recompose kitRecompose) (*kitApproval, error) {
 	var grant *kits.Grant
 	if m.kitGrants != nil {
 		g, err := m.kitGrants.For(c)
@@ -246,7 +253,7 @@ func (m *manager) approveKits(ctx context.Context, sandbox string, c *kits.Compo
 		}
 		grant = g
 	}
-	plan, err := kits.NewPlan(kits.PlanInput{Composition: c, Grant: grant.SurfacePtr()})
+	plan, err := kits.NewPlan(kits.PlanInput{Composition: c, Grant: grant.SurfacePtr(), Published: published})
 	if err != nil {
 		return nil, grantKitError(err)
 	}
@@ -296,7 +303,7 @@ func (m *manager) approveKits(ctx context.Context, sandbox string, c *kits.Compo
 				Hint:    "Try again, and check the permissions of the kits.",
 			}
 		}
-		nextPlan, err := kits.NewPlan(kits.PlanInput{Composition: next, Grant: grant.SurfacePtr()})
+		nextPlan, err := kits.NewPlan(kits.PlanInput{Composition: next, Grant: grant.SurfacePtr(), Published: published})
 		if err != nil {
 			return nil, grantKitError(err)
 		}

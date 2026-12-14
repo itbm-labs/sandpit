@@ -465,6 +465,10 @@ type Sandbox struct {
 	// gateway. Operations and events never show it, and the API must not
 	// show it.
 	MCPToken string `json:"mcp_token,omitempty"`
+	// Kit is the kit part of a sandbox with kits (kits.go), or nil. The
+	// create sets it, and a recreate changes it. KitState gives the kit
+	// state.
+	Kit *KitSummary `json:"kit,omitempty"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -516,6 +520,18 @@ type CreateRequest struct {
 	// with CheckLabels. When the request finds a sandbox that exists, Labels
 	// that are not empty must be the same as the labels of that sandbox.
 	Labels map[string]string
+	// Kits are the kit references with their arguments, the workload kit
+	// first (kits.go). They make a kit sandbox: the composed image of the
+	// kits is its template, so Template must be empty. When a sandbox for
+	// the same workspace and agent exists, Kits that are not empty must
+	// be the same as the kits of that sandbox.
+	Kits []kits.RefArgs
+	// RejectCapabilities are the optional capability types of the kits to
+	// turn off, in short or full form. They need Kits.
+	RejectCapabilities []string
+	// KitOptions are the host values for some capability types. They need
+	// Kits. Nil means the defaults.
+	KitOptions *KitOptions
 
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).

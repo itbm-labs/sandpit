@@ -396,6 +396,10 @@ type fakeGuest struct {
 	// call after the answer (mcphelper_test.go). Nil writes one output
 	// frame and the exit code 3.
 	attach func(req guestproto.Request, st net.Conn)
+	// kit, when it is not nil, gives the answer of each OpKitInstall and
+	// OpKitStart call (kits_test.go). Nil answers OK with no hook result.
+	// The calls need guestproto.FeatureKit in features.
+	kit func(op string) guestproto.Response
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -667,6 +671,20 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.upper.serve(req, st)
+	case guestproto.OpKitInstall, guestproto.OpKitStart:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeatureKit)
+		kit := g.kit
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		resp := ok
+		if kit != nil {
+			resp = kit(req.Op)
+		}
+		_ = guestproto.WriteJSON(st, resp)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:

@@ -64,6 +64,9 @@ type createPlan struct {
 	start   bool
 	// helper is the plan of a helper sandbox, or nil (mcphelper.go).
 	helper *helperPlan
+	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
+	// tplRef is then empty until the kits are composed.
+	kits *kitRequest
 }
 
 func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, error) {
@@ -123,20 +126,42 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
 		return nil, xerr
 	}
-	ref := req.Template
-	if ref == "" {
-		ref = s.Agents[ag.Name]
+	// The kits: the references, the arguments and kits_allowed of the
+	// organisation policy, before a worktree or a disk exists.
+	var kitReq *kitRequest
+	switch {
+	case len(req.Kits) > 0:
+		if req.helper != nil {
+			return nil, errInvalid("", "an MCP helper sandbox cannot have kits")
+		}
+		if req.Template != "" {
+			return nil, errInvalid("Give a template or kits, not both. The image of a sandbox with kits comes from its workload kit.",
+				"a sandbox with kits cannot have a template")
+		}
+		if kitReq, xerr = checkKitRequest(oc, req.Kits, req.RejectCapabilities, req.KitOptions); xerr != nil {
+			return nil, xerr
+		}
+	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
+		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
-	if ref == "" {
-		ref = ag.TemplateFor(s.BaseImage())
-	}
-	if ref == "" {
-		return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
-	}
-	tplRef, err := templates.NormaliseRef(ref)
-	if err != nil {
-		return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
-			"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
+	tplRef := ""
+	if kitReq == nil {
+		ref := req.Template
+		if ref == "" {
+			ref = s.Agents[ag.Name]
+		}
+		if ref == "" {
+			ref = ag.TemplateFor(s.BaseImage())
+		}
+		if ref == "" {
+			return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
+		}
+		r, err := templates.NormaliseRef(ref)
+		if err != nil {
+			return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
+				"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
+		}
+		tplRef = r
 	}
 	extra, xerr := m.checkMounts(req.Mounts)
 	if xerr != nil {
@@ -180,7 +205,9 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			return nil, xerr
 		}
 		if req.Worktree != "" {
-			if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
+			if kitReq != nil {
+				// A sandbox with kits has no official agent template.
+			} else if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
 			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
@@ -209,10 +236,13 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper}
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
-	missing := m.checkOfficial(tplRef, s.BaseImage())
+	var missing *Error
+	if kitReq == nil {
+		missing = m.checkOfficial(tplRef, s.BaseImage())
+	}
 	// A mount over the Docker folder of a microVM guest also stops only a
 	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
 	// that exists.
@@ -242,9 +272,14 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		}
 		reuse = e
 	} else {
-		reuse = m.findReuseLocked(ag.Name, mode, ws)
+		reuse = m.findReuseLocked(ag.Name, mode, ws, kitReq)
 	}
 	if reuse != nil {
+		// The kits are fixed at create; a recreate changes them.
+		if xerr := checkReuseKits(reuse, kitReq, req); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		// The SSH agent settings are fixed at create.
 		if xerr := checkReuseSSH(reuse.sb, req.SSHAgent != nil, sshCfg); xerr != nil {
 			m.mu.Unlock()
@@ -384,14 +419,32 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 			return fail(xerr)
 		}
 	}
-	tpl, release, err := m.resolveTemplate(ctx, e, p.tplRef, progress)
-	if err != nil {
+	var (
+		tpl     *templates.Template
+		release func()
+		cp      *composed
+		err     error
+	)
+	if p.kits != nil {
+		// The composed image of the kits is the template.
+		if cp, err = m.composeKits(ctx, e, p.kits, false, nil, progress); err != nil {
+			return fail(err)
+		}
+		tpl, release = cp.tpl, cp.release
+		p.tplRef = composedRef(cp)
+	} else if tpl, release, err = m.resolveTemplate(ctx, e, p.tplRef, progress); err != nil {
 		return fail(err)
 	}
 	// The lease keeps the template until the sandbox records its digest:
 	// from then on, digestInUse reports it.
 	defer release()
-	ag := p.agent.WithLabels(tpl.Config.Labels)
+	ag := p.agent
+	if p.kits == nil {
+		// The agent labels of a kit image do not apply: they could add
+		// network rules and credential services that no kit approval
+		// covers. ensureServices has the same rule.
+		ag = ag.WithLabels(tpl.Config.Labels)
+	}
 	services, skipped := availableServices(ag.Services)
 	if p.helper != nil {
 		// A helper binds only the services of the secrets of its server.
@@ -437,6 +490,11 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err := m.setTemplateRules(name, rules); err != nil {
 		warnings = append(warnings, "The network rules of the template are not valid, so the sandbox has no template rules: "+cleanText(err.Error(), maxErrText))
 		rules = nil
+	}
+	if cp != nil {
+		if err := m.createKits(ctx, e, snap, p.kits, cp); err != nil {
+			return fail(err)
+		}
 	}
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest}
@@ -521,6 +579,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	// runs holds the port lock of the entry, so releasePorts waits for
 	// it, and the folders go after it.
 	m.releasePorts(e, id, name)
+	m.kitRemoved(e)
 	if snap.Clone != nil {
 		// A remote with another URL stays: the user made it.
 		if w := m.removeCloneRemote(snap); w != "" {
@@ -1622,10 +1681,16 @@ func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 
 // findReuseLocked finds the sandbox for an agent and a workspace. When
 // more than one matches, it prefers the default name, then the oldest.
-func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info) *entry {
+//
+// A request with kits finds only a sandbox with the same kits and
+// arguments, and a request with no kits finds only a sandbox with no kits.
+func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info, kr *kitRequest) *entry {
 	var found []*entry
 	for _, e := range m.byID {
 		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil {
+			continue
+		}
+		if (kr == nil) != (e.sb.Kit == nil) || kr != nil && (e.kit == nil || !sameRefArgs(e.kit.Refs, kr.refs)) {
 			continue
 		}
 		found = append(found, e)
