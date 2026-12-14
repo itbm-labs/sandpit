@@ -23,11 +23,13 @@ import (
 //     daemon calls OpKitInstall once for each sandbox, before the first
 //     OpKitStart.
 //   - OpKitStart: the guest writes the files of Config.Kit.Files, runs the
-//     startup hooks of Config.Kit.Startup, and starts the workload
-//     (Config.Kit.Launch). Then it answers with one Response frame.
-//     Response.Kit has one KitHookResult for each startup hook that ended.
-//     A background hook has no result. The daemon calls OpKitStart at each
-//     start of the sandbox.
+//     startup hooks of Config.Kit.Startup, and makes the workload ready to
+//     start. Then it answers with one Response frame. Response.Kit has one
+//     KitHookResult for each startup hook that ended. A background hook
+//     has no result. The daemon calls OpKitStart at each start of the
+//     sandbox. Then it starts the agent session (AgentExecID), which runs
+//     the workload (Config.Kit.Launch). The guest refuses to start the
+//     agent session of a kit sandbox before OpKitStart succeeds.
 //   - OpPortReverse: the guest listens on 127.0.0.1:GuestPort of
 //     Request.Reverse, with TCP or UDP. The guest never opens a stream, so
 //     the daemon keeps one OpPortReverse call open for each port. The
@@ -163,11 +165,17 @@ type KitConfig struct {
 	// ImageUser runs the workload as the user of the image, and not as
 	// the agent user.
 	ImageUser bool `json:"image_user,omitempty"`
+	// User is the user of the image config (its USER): a name or a UID,
+	// with an optional ":group" or ":GID" part. With ImageUser, the guest
+	// agent finds this user in /etc/passwd and runs the workload, the
+	// hooks of KitUserImage and the file writes as this user.
+	User string `json:"user,omitempty"`
 	// Shell is the guest path of the shell of an interactive session, for
 	// example /bin/bash. Empty means the login shell of the user.
 	Shell string `json:"shell,omitempty"`
-	// RuntimeEnv is added to the environment of the workload, of the
-	// startup hooks and of each exec, after Config.Env.
+	// RuntimeEnv is added to the environment of the workload and of each
+	// exec, after Config.Env and the environment of the request. A hook
+	// gets only the variables of KitHook.Env.
 	RuntimeEnv map[string]string `json:"runtime_env,omitempty"`
 	// Install are the install hooks. OpKitInstall runs them in this
 	// sequence.
@@ -298,6 +306,7 @@ type PortReverse struct {
 
 // Validate checks a KitConfig:
 //
+//   - The user: valid text of at most 512 bytes.
 //   - The hooks: at most MaxKitHooks install and startup hooks together.
 //     Each hook has a kit, a command, a valid user (KitUserImage,
 //     KitUserAgent or KitUserRoot), NAME=VALUE environment items, an
@@ -326,6 +335,9 @@ func (k *KitConfig) Validate() error {
 		return errors.New("kit: no configuration")
 	}
 	if err := checkKitPathOrEmpty("kit: shell", k.Shell); err != nil {
+		return err
+	}
+	if err := checkKitText("kit: the user", k.User); err != nil {
 		return err
 	}
 	if err := checkKitEnvMap(k.RuntimeEnv); err != nil {

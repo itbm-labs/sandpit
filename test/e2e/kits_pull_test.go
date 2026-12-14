@@ -39,10 +39,11 @@ import (
 const kitRepo = "ghcr.io/sandpit-e2e"
 
 // e2eKitDescriptor returns the descriptor annotation of a test kit. The
-// description has a control character, which the daemon must remove.
+// description has a control character, which the daemon must remove. The
+// kit asks for kvm@1, a type that the daemon does not claim.
 func e2eKitDescriptor(t *testing.T, display, provides, description string) string {
 	t.Helper()
-	full, err := kits.FullType("sbx@1")
+	full, err := kits.FullType("kvm@1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,7 +204,7 @@ func TestKitPull(t *testing.T) {
 	}
 	k := list[0]
 	if k.Ref != ref || k.Digest != kitDigest || k.Kind != api.KitKindWorkload || k.SizeBytes <= 0 ||
-		k.InUse == nil || *k.InUse || !slices.Equal(k.Capabilities, []string{"sbx@1"}) {
+		k.InUse == nil || *k.InUse || !slices.Equal(k.Capabilities, []string{"kvm@1"}) {
 		t.Errorf("kit = %+v", k)
 	}
 	if k.DisplayName == nil || *k.DisplayName != "E2E kit" || k.Description == nil || strings.ContainsRune(*k.Description, 0x1b) {
@@ -232,15 +233,15 @@ func TestKitPull(t *testing.T) {
 		t.Fatalf("ListKits after a pull by digest = %+v, %v", list, err)
 	}
 
-	// An inspection of the stored kit: the daemon claims no capability
-	// type, so the optional request is skipped and nothing is unsupported.
+	// An inspection of the stored kit: the daemon does not claim kvm@1,
+	// so the optional request is skipped and nothing is unsupported.
 	ins, err := c.InspectKit(ctx, api.KitInspectRequest{Kits: []api.KitRefArgs{{Ref: ref}}})
 	if err != nil {
 		t.Fatalf("InspectKit: %v", err)
 	}
 	if len(ins.Kits) != 1 || ins.Kits[0].Digest != kitDigest || len(ins.Capabilities) != 1 || ins.Unsupported != nil {
 		t.Errorf("inspection = %+v", ins)
-	} else if cp := ins.Capabilities[0]; cp.Type != "sbx@1" || cp.Claimed || cp.Decision == nil || cp.Decision.Accepted {
+	} else if cp := ins.Capabilities[0]; cp.Type != "kvm@1" || cp.Claimed || cp.Decision == nil || cp.Decision.Accepted {
 		t.Errorf("capability = %+v", cp)
 	}
 

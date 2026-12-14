@@ -284,7 +284,11 @@ func TestRemoveKitInUse(t *testing.T) {
 
 func TestInspectKit(t *testing.T) {
 	te := newTestEnv(t)
-	ref := writeKitLayout(t, testKitDescriptor(t, "Inspect", kitCap(t, "sbx@1", true), kitCap(t, "long-running@1", true)))
+	// Sandpit never claims kvm@1 and usb-device@1: it has no nested KVM
+	// and no USB passthrough.
+	usb := kitCap(t, "usb-device@1", true)
+	usb.Config = map[string]any{"class": "smart-card"}
+	ref := writeKitLayout(t, testKitDescriptor(t, "Inspect", kitCap(t, "kvm@1", true), usb))
 
 	// A kit that is not on the host needs Remote.
 	_, err := te.m.InspectKit(context.Background(), KitInspectRequest{Kits: []kits.RefArgs{{Ref: ref}}})
@@ -314,7 +318,7 @@ func TestInspectKit(t *testing.T) {
 
 	// After a pull, the store gives the kit.
 	te.mustOp(te.m.PullKit(context.Background(), ref))
-	ins, err = te.m.InspectKit(context.Background(), KitInspectRequest{Kits: []kits.RefArgs{{Ref: ref}}, RejectCapabilities: []string{"sbx@1"}})
+	ins, err = te.m.InspectKit(context.Background(), KitInspectRequest{Kits: []kits.RefArgs{{Ref: ref}}, RejectCapabilities: []string{"kvm@1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,12 +327,12 @@ func TestInspectKit(t *testing.T) {
 	}
 
 	// A required type that this daemon does not support is listed.
-	req := writeKitLayout(t, testKitDescriptor(t, "Needs", kitCap(t, "long-running@1", false)))
+	req := writeKitLayout(t, testKitDescriptor(t, "Needs", kitCap(t, "kvm@1", false)))
 	ins, err = te.m.InspectKit(context.Background(), KitInspectRequest{Kits: []kits.RefArgs{{Ref: req}}, Remote: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(ins.Unsupported, []string{"long-running@1"}) || len(ins.Capabilities) != 1 || ins.Capabilities[0].Type != "long-running@1" ||
+	if !slices.Equal(ins.Unsupported, []string{"kvm@1"}) || len(ins.Capabilities) != 1 || ins.Capabilities[0].Type != "kvm@1" ||
 		ins.Capabilities[0].Optional || ins.Capabilities[0].Claimed || len(ins.Kits) != 1 {
 		t.Errorf("inspection = %+v", ins)
 	}

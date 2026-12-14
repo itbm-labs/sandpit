@@ -268,8 +268,11 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 	argv := req.Argv
 	tty, stdin := req.TTY, req.Stdin
 	if agentSession {
+		if err := a.kitSessionReady(); err != nil {
+			return execSpec{}, err
+		}
 		if len(argv) == 0 {
-			argv = a.cfg.AgentCommand
+			argv = a.agentCommand()
 		}
 		// The agent session is always a TTY session with input.
 		tty, stdin = true, true
@@ -304,6 +307,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		Request: req.Env,
 		TTY:     tty,
 	})
+	env = kitExecEnv(a.cfg.Kit, env)
 	// The working folder comes first: a relative command, such as
 	// ./gradlew, starts there, not in the folder of sandpit-init.
 	dir, err := a.workdir(req.Cwd, u)

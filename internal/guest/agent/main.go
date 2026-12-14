@@ -111,6 +111,8 @@ type agent struct {
 	caEnv    map[string]string
 	execs    *execManager
 	docker   *dockerd
+	// kit is the kit state of this boot (kit.go).
+	kit kitRuntime
 	// limited holds the features that work only in part in this guest.
 	limited limitedSet
 
@@ -347,6 +349,10 @@ func (a *agent) bootCA() {
 }
 
 func (a *agent) bootUser() {
+	if a.kitBootUser() {
+		// sbx@1: the image user takes the place of the agent user.
+		return
+	}
 	if a.cfg.AgentUser == "root" {
 		return
 	}

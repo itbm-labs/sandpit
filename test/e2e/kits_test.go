@@ -203,19 +203,19 @@ func TestKitWidening(t *testing.T) {
 	}
 
 	t.Run("widening", func(t *testing.T) {
-		t.Skip("this daemon claims no capability type of the Kit Specification, so no kit can widen the permission surface yet")
+		t.Skip("no capability type that this daemon claims widens the permission surface yet, so no kit can widen it")
 	})
 }
 
 // TestKitApproval checks the grants and the approvals of kits with
-// approvals on. The kit asks only for a type that no handler claims, so
-// its surface is empty: the create asks nothing.
+// approvals on. The kit asks only for kvm@1, a type that no handler
+// claims, so its surface is empty: the create asks nothing.
 func TestKitApproval(t *testing.T) {
 	d := NewDaemon(t, WithSettings(map[string]any{"approvals": map[string]any{"enabled": true, "timeout": "90s"}}))
 	c := d.Client()
 	ctx, cancel := context.WithTimeout(context.Background(), kitTestTimeout)
 	defer cancel()
-	ref, _ := newE2EKit(t, d, e2eKit{caps: []spec.Capability{e2eCap(t, "sbx@1", true)}})
+	ref, _ := newE2EKit(t, d, e2eKit{caps: []spec.Capability{e2eCap(t, "kvm@1", true)}})
 
 	ins, err := c.InspectKit(ctx, api.KitInspectRequest{Kits: []api.KitRefArgs{{Ref: ref}}})
 	if err != nil {
@@ -244,12 +244,12 @@ func TestKitApproval(t *testing.T) {
 		}
 	}
 	// A recreate with the same kits asks nothing either.
-	recreate(ctx, t, d, name, api.SandboxRecreate{RejectCapabilities: &[]string{"sbx@1"}})
+	recreate(ctx, t, d, name, api.SandboxRecreate{RejectCapabilities: &[]string{"kvm@1"}})
 	if k := sandboxKit(ctx, t, d, name); k.Selection == nil {
 		t.Errorf("kit state after the recreate %+v", k)
 	}
 
 	t.Run("asked", func(t *testing.T) {
-		t.Skip("this daemon claims no capability type of the Kit Specification, so no kit asks for a permission that needs an approval yet")
+		t.Skip("no capability type that this daemon claims asks for a permission yet, so no kit asks for an approval")
 	})
 }
