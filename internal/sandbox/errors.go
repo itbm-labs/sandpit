@@ -18,6 +18,30 @@ import (
 // from the guest.
 const maxErrText = 1024
 
+// Reasons of an Error (Error.Reason). A client can act on a reason, so its
+// value does not change.
+const (
+	// ReasonKitInvalid: a kit descriptor or a kit setting is not valid.
+	ReasonKitInvalid = "kit_invalid"
+	// ReasonKitTooLarge: a kit is larger than a limit.
+	ReasonKitTooLarge = "kit_too_large"
+	// ReasonKitCapabilityUnsupported: a kit asks for a capability that
+	// this host or backend does not have.
+	ReasonKitCapabilityUnsupported = "kit_capability_unsupported"
+	// ReasonKitApprovalRequired: the user must approve the permissions of
+	// a kit first.
+	ReasonKitApprovalRequired = "kit_approval_required"
+	// ReasonKitCredentialMissing: a kit needs a credential that is not
+	// set.
+	ReasonKitCredentialMissing = "kit_credential_missing"
+	// ReasonOrgLocked: the organisation policy locks the setting or the
+	// rule.
+	ReasonOrgLocked = "org_locked"
+	// ReasonOrgPolicyInvalid: the organisation policy is not valid or
+	// expired, so the daemon makes no new sandbox.
+	ReasonOrgPolicyInvalid = "org_policy_invalid"
+)
+
 func newError(code, hint, format string, args ...any) *Error {
 	return &Error{Code: code, Message: fmt.Sprintf(format, args...), Hint: hint}
 }
@@ -116,6 +140,8 @@ func asError(err error, fallback string) *Error {
 		return &Error{Code: CodeConflict, Message: msg}
 	case errors.Is(err, policy.ErrRuleNotFound):
 		return &Error{Code: CodeNotFound, Message: msg}
+	case errors.Is(err, policy.ErrLocked):
+		return &Error{Code: CodeForbidden, Message: msg, Reason: ReasonOrgLocked}
 	case errors.Is(err, templates.ErrNotFound):
 		return &Error{Code: CodeNotFound, Message: msg, Hint: "List the templates with: sandpit template ls"}
 	case errors.Is(err, templates.ErrInUse):

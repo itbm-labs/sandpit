@@ -38,6 +38,20 @@ const (
 	OpAgentFiles = "agent.files"
 	// FeatureAgentFiles is the feature of OpAgentFiles.
 	FeatureAgentFiles = "agent-files"
+	// FeatureAgentFiles2 tells that the guest agent reads the fields
+	// AgentFile.Format, AgentFile.Under and AgentFile.OwnedPrefix. The
+	// daemon sends these fields only to a guest agent with this feature:
+	// an older guest agent ignores them.
+	FeatureAgentFiles2 = "agent-files-2"
+)
+
+// Formats of an agent file (AgentFile.Format).
+const (
+	// AgentFileFormatJSON is a JSON file. The empty value is the same.
+	AgentFileFormatJSON = "json"
+	// AgentFileFormatTOMLTable is a TOML file. The guest agent writes the
+	// merge keys as tables under the table AgentFile.Under.
+	AgentFileFormatTOMLTable = "toml-table"
 )
 
 // The guest paths of the BROWSER shim. The folder is on a tmpfs of 64 KiB
@@ -102,4 +116,16 @@ type AgentFile struct {
 	Marker string `json:"marker,omitempty"`
 	// Mode holds the permission bits of the file, for example 0o600.
 	Mode uint32 `json:"mode,omitempty"`
+	// Format is the format of the file: AgentFileFormatJSON (also the
+	// empty value) or AgentFileFormatTOMLTable. A file with Under needs a
+	// format.
+	Format string `json:"format,omitempty"`
+	// Under tells where the merge keys go: the JSON object path or the
+	// TOML table name, for example "mcpServers". Empty means the top
+	// level of a JSON file.
+	Under string `json:"under,omitempty"`
+	// OwnedPrefix marks the entries that belong to Sandpit: the guest
+	// agent replaces an entry whose value starts with this prefix, and
+	// keeps the other entries.
+	OwnedPrefix string `json:"owned_prefix,omitempty"`
 }

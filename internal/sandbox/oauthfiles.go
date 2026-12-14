@@ -208,7 +208,8 @@ func guestAgentFiles(files []agents.GuestFile) []guestproto.AgentFile {
 	}
 	out := make([]guestproto.AgentFile, len(files))
 	for i, f := range files {
-		out[i] = guestproto.AgentFile{Path: f.Path, Merge: f.Merge, KeepIfSet: f.KeepIfSet, Marker: f.Marker, Mode: f.Mode}
+		out[i] = guestproto.AgentFile{Path: f.Path, Merge: f.Merge, KeepIfSet: f.KeepIfSet, Marker: f.Marker, Mode: f.Mode,
+			Format: f.Format, Under: f.Under, OwnedPrefix: f.OwnedPrefix}
 	}
 	return out
 }

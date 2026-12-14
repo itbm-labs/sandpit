@@ -2,7 +2,8 @@
 //
 // Each record has the time, sandbox, host, IP address, port, path type,
 // decision, rule ID, bytes and duration. Intercepted HTTP records also have
-// the method, path and status. The log is a JSON lines file with size-based
+// the method, path and status, and MCP call records have the MCP server,
+// tool and method. The log is a JSON lines file with size-based
 // rotation. Each record is also sent on the event bus as a
 // "network.decision" event. Records never contain header values or secrets.
 package audit
@@ -24,12 +25,16 @@ const (
 	PathTCP         PathType = "tcp"         // raw TCP; host from the DNS map or the IP
 	PathDNS         PathType = "dns"         // a DNS query
 	PathMirror      PathType = "mirror"      // the registry mirror of the gateway
+	PathMCP         PathType = "mcp"         // the MCP gateway of the sandbox
+	PathHostPort    PathType = "host-port"   // a guest connection to a host port
 )
 
 // Record kinds.
 const (
 	KindNetwork          = "network"
 	KindCredentialMisuse = "credential-misuse"
+	// KindMCPCall is a call to a tool or a method of an MCP server.
+	KindMCPCall = "mcp-call"
 )
 
 // Record is one decision.
@@ -50,6 +55,12 @@ type Record struct {
 	Method        string    `json:"method,omitempty"`
 	Path          string    `json:"path,omitempty"`
 	Status        int       `json:"status,omitempty"`
+	// MCPServer, MCPTool and MCPMethod name the MCP server, the tool and
+	// the JSON-RPC method of a KindMCPCall record. They never hold the
+	// arguments or the result of a call.
+	MCPServer string `json:"mcp_server,omitempty"`
+	MCPTool   string `json:"mcp_tool,omitempty"`
+	MCPMethod string `json:"mcp_method,omitempty"`
 }
 
 // Query selects records.

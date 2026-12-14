@@ -187,6 +187,9 @@ func clean(r Record) Record {
 	r.Decision = limit(r.Decision, maxShort)
 	r.Kind = limit(r.Kind, maxShort)
 	r.PathType = PathType(limit(string(r.PathType), maxShort))
+	r.MCPServer = limit(r.MCPServer, maxShort)
+	r.MCPTool = limit(r.MCPTool, maxShort)
+	r.MCPMethod = limit(r.MCPMethod, maxShort)
 	return r
 }
 

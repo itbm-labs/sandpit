@@ -49,6 +49,15 @@ const maxBrowserResultFrame = 8 << 10
 // maxAgentFileMarker is the longest AgentFile.Marker in bytes.
 const maxAgentFileMarker = 128
 
+// Limits of the agent file fields of FeatureAgentFiles2.
+const (
+	// maxAgentFileUnder is the longest AgentFile.Under in bytes.
+	maxAgentFileUnder = 128
+	// maxAgentFileOwnedPrefix is the longest AgentFile.OwnedPrefix in
+	// bytes.
+	maxAgentFileOwnedPrefix = 256
+)
+
 // Errors of the BROWSER shim URL. They do not quote the URL.
 var (
 	errBrowserURLEmpty   = errors.New("the URL is empty")
@@ -253,6 +262,10 @@ func ValidateAgentFiles(files []AgentFile) error {
 //   - Marker has at most 128 bytes of valid UTF-8 with no control
 //     character.
 //   - Mode has only permission bits (0o777).
+//   - Format is empty, AgentFileFormatJSON or AgentFileFormatTOMLTable.
+//     A file with Under needs a Format, and a TOML file needs Under.
+//   - Under has at most 128 bytes, and OwnedPrefix at most 256 bytes,
+//     of valid UTF-8 with no control character.
 //
 // The error tells the path, but never a value of Merge.
 func (f AgentFile) Validate() error {
@@ -283,6 +296,23 @@ func (f AgentFile) Validate() error {
 	}
 	if f.Mode&^0o777 != 0 {
 		return fmt.Errorf("%q: the mode %#o has bits other than permission bits", f.Path, f.Mode)
+	}
+	switch f.Format {
+	case "", AgentFileFormatJSON, AgentFileFormatTOMLTable:
+	default:
+		return fmt.Errorf("%q: the format is not %q or %q", f.Path, AgentFileFormatJSON, AgentFileFormatTOMLTable)
+	}
+	if f.Under != "" && f.Format == "" {
+		return fmt.Errorf("%q: a file with a merge location (under) needs a format", f.Path)
+	}
+	if f.Format == AgentFileFormatTOMLTable && f.Under == "" {
+		return fmt.Errorf("%q: a TOML file needs a table name (under)", f.Path)
+	}
+	if len(f.Under) > maxAgentFileUnder || !utf8.ValidString(f.Under) || hasControl(f.Under) {
+		return fmt.Errorf("%q: the merge location (under) is not valid", f.Path)
+	}
+	if len(f.OwnedPrefix) > maxAgentFileOwnedPrefix || !utf8.ValidString(f.OwnedPrefix) || hasControl(f.OwnedPrefix) {
+		return fmt.Errorf("%q: the owned prefix is not valid", f.Path)
 	}
 	return nil
 }

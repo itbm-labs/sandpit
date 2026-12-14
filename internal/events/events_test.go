@@ -131,6 +131,34 @@ func TestNewEventData(t *testing.T) {
 		`{"scope":"global","service":"anthropic","ok":true}`)
 
 	for _, c := range []struct{ got, want string }{
+		{TypeToken, "token"},
+		{TypeKitPhase, "kit.phase"},
+		{TypeSSHSession, "ssh.session"},
+		{TypeMCPServer, "mcp.server"},
+		{TypeOrgPolicy, "org.policy"},
+		{AlertOrgPolicy, "org-policy"},
+		{AlertEventSink, "event-sink"},
+		{AlertCredentialHelper, "credential-helper"},
+		{AlertDriverPlugin, "driver-plugin"},
+		{AlertAuthBlocked, "auth-blocked"},
+		{AlertCredentialRate, "credential-rate"},
+		{TokenCreated, "created"},
+		{TokenRevoked, "revoked"},
+		{TokenRefused, "refused"},
+		{TokenTransportLocal, "local"},
+		{TokenTransportSSH, "ssh"},
+		{TokenTransportTLS, "tls"},
+		{KitPhaseInstall, "install"},
+		{KitPhaseRuntime, "runtime"},
+		{KitStepStarted, "started"},
+		{KitStepDone, "done"},
+		{KitStepFailed, "failed"},
+		{SSHSessionOpened, "opened"},
+		{SSHSessionClosed, "closed"},
+		{OrgPolicyNone, "none"},
+		{OrgPolicyActive, "active"},
+		{OrgPolicyInvalid, "invalid"},
+		{OrgPolicyExpired, "expired"},
 		{TypeReview, "review"},
 		{TypeOAuthBrowser, "oauth.browser"},
 		{TypeOAuthLogin, "oauth.login"},
@@ -145,4 +173,27 @@ func TestNewEventData(t *testing.T) {
 			t.Errorf("got %q, want %q", c.got, c.want)
 		}
 	}
+}
+
+// The data of the token, kit, SSH session, MCP server and organisation
+// policy events keeps the JSON keys of the API.
+func TestKitTokenSessionEventData(t *testing.T) {
+	eventJSON(t, TokenEvent{Action: TokenCreated, ID: "tok_1", Name: "ci", Scope: "run", Transport: TokenTransportLocal},
+		`{"action":"created","id":"tok_1","name":"ci","scope":"run","transport":"local"}`)
+	eventJSON(t, TokenEvent{Action: TokenRefused, Transport: TokenTransportTLS},
+		`{"action":"refused","transport":"tls"}`)
+	eventJSON(t, KitPhaseEvent{Sandbox: "s1", Phase: KitPhaseInstall, Step: "install node", State: KitStepFailed, Error: "exit 1"},
+		`{"sandbox":"s1","phase":"install","step":"install node","state":"failed","error":"exit 1"}`)
+	eventJSON(t, KitPhaseEvent{Sandbox: "s1", Phase: KitPhaseRuntime, Step: "files", State: KitStepStarted},
+		`{"sandbox":"s1","phase":"runtime","step":"files","state":"started"}`)
+	eventJSON(t, SSHSessionEvent{Sandbox: "s1", Session: "x1", State: SSHSessionOpened},
+		`{"sandbox":"s1","session":"x1","state":"opened"}`)
+	eventJSON(t, SSHSessionEvent{Sandbox: "s1", Session: "x1", State: SSHSessionClosed, BytesIn: 10, BytesOut: 20, DurationMS: 30, Error: "reset"},
+		`{"sandbox":"s1","session":"x1","state":"closed","bytes_in":10,"bytes_out":20,"duration_ms":30,"error":"reset"}`)
+	eventJSON(t, MCPServerEvent{Sandbox: "s1", Server: "github", State: "ready"},
+		`{"sandbox":"s1","server":"github","state":"ready"}`)
+	eventJSON(t, OrgPolicyEvent{State: OrgPolicyActive, Name: "acme-eng", Serial: 7},
+		`{"state":"active","name":"acme-eng","serial":7}`)
+	eventJSON(t, OrgPolicyEvent{State: OrgPolicyInvalid, Error: "bad signature"},
+		`{"state":"invalid","error":"bad signature"}`)
 }

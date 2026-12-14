@@ -59,9 +59,9 @@ func BootShareDirs() []string { return []string{"dev", "proc", "sys", "mnt"} }
 // the Docker folder must not cover, and must not be in. Stage 0 or the
 // guest agent mounts their own file systems there, or makes their own
 // folders. The list is the list of system paths of the daemon, with the
-// SSH agent, BROWSER and review folders. Only the review share of
+// SSH agent, BROWSER, review and kit folders. Only the review share of
 // BootConfig.Review is in ReviewDir, at ReviewLowerDir.
-var bootSystemPaths = []string{"/proc", "/sys", "/dev", GuestDir, "/run/sandpit", SSHAgentSocketDir, BrowserSocketDir, ReviewDir, "/etc/resolv.conf", "/etc/hosts"}
+var bootSystemPaths = []string{"/proc", "/sys", "/dev", GuestDir, "/run/sandpit", SSHAgentSocketDir, BrowserSocketDir, ReviewDir, KitDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // ParseBootConfig reads a BootConfig from JSON and validates it. It refuses
 // a file larger than MaxBootConfig, unknown fields and data after the JSON

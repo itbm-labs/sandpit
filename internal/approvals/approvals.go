@@ -5,7 +5,7 @@
 //
 // # Kinds
 //
-// An approval has one of three kinds:
+// An approval has one of four kinds:
 //
 //   - KindNetwork: a connection that the gateway holds. Ask makes it.
 //   - KindSSHSign: a signature request through the forwarded SSH agent of
@@ -14,6 +14,8 @@
 //   - KindBrowser: a URL that a program in a sandbox wants to open in the
 //     browser of the host, and that is not a login URL of a known OAuth
 //     provider (see package oauth). AskBrowser makes it.
+//   - KindKit: the permissions that the kits of a sandbox ask for, before
+//     the sandbox uses them, and again when a kit asks for more.
 //
 // # Answers
 //
@@ -78,6 +80,9 @@ const (
 	// a login URL of a known provider. Its answer scope is "once" or
 	// "sandbox".
 	KindBrowser = "browser"
+	// KindKit is the permission surface of a kit: the capabilities that
+	// a kit asks for before a sandbox uses it.
+	KindKit = "kit"
 )
 
 // Approval states.
@@ -163,7 +168,7 @@ type Request struct {
 // has the host of the URL and the port BrowserPort.
 type Pending struct {
 	ID string `json:"id"`
-	// Kind is KindNetwork, KindSSHSign or KindBrowser.
+	// Kind is KindNetwork, KindSSHSign, KindBrowser or KindKit.
 	Kind     string       `json:"kind"`
 	Sandbox  string       `json:"sandbox"`
 	Host     string       `json:"host"`

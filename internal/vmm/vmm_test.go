@@ -183,6 +183,19 @@ func TestBuildSpecRootless(t *testing.T) {
 			t.Errorf("the BROWSER folder is mounted at index %d, not between /run/sandpit and the workspace", i)
 		}
 	}
+	// The kit folder is a tmpfs of gVisor that only guest root can open.
+	if i, ok := idx[guestproto.KitDir]; !ok {
+		t.Errorf("no %s mount", guestproto.KitDir)
+	} else {
+		m := s.Mounts[i]
+		want := []string{"nosuid", "nodev", "mode=700", "size=64m"}
+		if m.Type != "tmpfs" || m.Source != "tmpfs" || !reflect.DeepEqual(m.Options, want) {
+			t.Errorf("mount %s = %+v", guestproto.KitDir, m)
+		}
+		if i < idx["/run/sandpit"] || i > idx["/home/me/app"] {
+			t.Errorf("the kit folder is mounted at index %d, not between /run/sandpit and the workspace", i)
+		}
+	}
 	if _, ok := idx[guestproto.ReviewDir]; ok {
 		t.Errorf("a sandbox in direct mode has a mount at %s", guestproto.ReviewDir)
 	}
@@ -522,7 +535,7 @@ func TestBuildSpecReview(t *testing.T) {
 		// The order: the review folder, the view of the upper layer and
 		// the merged view come after the system mounts and before the
 		// extra mounts, and the shadow folders cover the merged view.
-		order := []string{"/run/sandpit", guestproto.BrowserSocketDir, guestproto.ReviewDir, guestproto.ReviewUpperDir,
+		order := []string{"/run/sandpit", guestproto.BrowserSocketDir, guestproto.KitDir, guestproto.ReviewDir, guestproto.ReviewUpperDir,
 			"/home/me/app", "/ref", "/home/me/app/node_modules"}
 		for i := 1; i < len(order); i++ {
 			if idx[order[i-1]] >= idx[order[i]] {

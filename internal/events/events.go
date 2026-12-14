@@ -49,6 +49,24 @@ const (
 	// TypeOAuthRefresh is sent after the host refreshes an OAuth token.
 	// Data: an OAuthRefresh as JSON. The data never contains a token.
 	TypeOAuthRefresh = "oauth.refresh"
+	// TypeToken is sent when an API token is created or revoked, and when
+	// the daemon refuses a token. Data: a TokenEvent as JSON. The data
+	// never contains the value of a token.
+	TypeToken = "token"
+	// TypeKitPhase is sent when a step of the install or runtime phase of
+	// the kits of a sandbox starts and ends. Data: a KitPhaseEvent as
+	// JSON.
+	TypeKitPhase = "kit.phase"
+	// TypeSSHSession is sent when an SSH session to a sandbox opens and
+	// closes. Data: an SSHSessionEvent as JSON. The data never contains
+	// the content of the session.
+	TypeSSHSession = "ssh.session"
+	// TypeMCPServer is sent when the state of an MCP server of a sandbox
+	// changes. Data: an MCPServerEvent as JSON.
+	TypeMCPServer = "mcp.server"
+	// TypeOrgPolicy is sent when the daemon loads the organisation policy,
+	// and when its state changes. Data: an OrgPolicyEvent as JSON.
+	TypeOrgPolicy = "org.policy"
 )
 
 // Alert kinds.
@@ -62,6 +80,23 @@ const (
 	// AlertOAuthNeedsLogin tells that an OAuth login expired, and that the
 	// user must log in again.
 	AlertOAuthNeedsLogin = "oauth-needs-login"
+	// AlertOrgPolicy tells that the organisation policy is not valid or
+	// expired, or that it expires in less than 7 days.
+	AlertOrgPolicy = "org-policy"
+	// AlertEventSink tells that an event sink failed for 5 minutes.
+	AlertEventSink = "event-sink"
+	// AlertCredentialHelper tells that a credential helper failed or did
+	// not answer in time.
+	AlertCredentialHelper = "credential-helper"
+	// AlertDriverPlugin tells that a driver plug-in stopped or failed its
+	// health check.
+	AlertDriverPlugin = "driver-plugin"
+	// AlertAuthBlocked tells that the daemon blocks a source after too
+	// many failed authentications.
+	AlertAuthBlocked = "auth-blocked"
+	// AlertCredentialRate tells that a credential binding of a sandbox is
+	// over its rate limit.
+	AlertCredentialRate = "credential-rate"
 )
 
 // Review actions of the Review event.
@@ -160,6 +195,130 @@ type OAuthRefresh struct {
 	Service string `json:"service"`
 	OK      bool   `json:"ok"`
 	Error   string `json:"error,omitempty"`
+}
+
+// Actions of the TokenEvent.
+const (
+	TokenCreated = "created"
+	TokenRevoked = "revoked"
+	TokenRefused = "refused"
+)
+
+// Transports of the TokenEvent.
+const (
+	// TokenTransportLocal is the local socket of the daemon.
+	TokenTransportLocal = "local"
+	// TokenTransportSSH is the remote socket, which SSH clients use.
+	TokenTransportSSH = "ssh"
+	// TokenTransportTLS is the TLS listener of the daemon.
+	TokenTransportTLS = "tls"
+)
+
+// TokenEvent is the data of a TypeToken event. It never contains the value
+// of a token.
+type TokenEvent struct {
+	// Action is TokenCreated, TokenRevoked or TokenRefused.
+	Action string `json:"action"`
+	// ID is the public ID of the token. It is empty when the daemon
+	// refuses a token that it does not know.
+	ID string `json:"id,omitempty"`
+	// Name is the name of the token.
+	Name string `json:"name,omitempty"`
+	// Scope is the scope of the token: read, run or admin.
+	Scope string `json:"scope,omitempty"`
+	// Transport is the transport of the request: TokenTransportLocal,
+	// TokenTransportSSH or TokenTransportTLS.
+	Transport string `json:"transport,omitempty"`
+}
+
+// Phases of the KitPhaseEvent.
+const (
+	// KitPhaseInstall is the install phase: the install hooks and the
+	// template of the kits.
+	KitPhaseInstall = "install"
+	// KitPhaseRuntime is the runtime phase: the files, the startup hooks
+	// and the workload of the kits.
+	KitPhaseRuntime = "runtime"
+)
+
+// States of the KitPhaseEvent.
+const (
+	KitStepStarted = "started"
+	KitStepDone    = "done"
+	KitStepFailed  = "failed"
+)
+
+// KitPhaseEvent is the data of a TypeKitPhase event.
+type KitPhaseEvent struct {
+	// Sandbox is the ID of the sandbox.
+	Sandbox string `json:"sandbox"`
+	// Phase is KitPhaseInstall or KitPhaseRuntime.
+	Phase string `json:"phase"`
+	// Step names the step, for example a hook or "files".
+	Step string `json:"step"`
+	// State is KitStepStarted, KitStepDone or KitStepFailed.
+	State string `json:"state"`
+	// Error tells why the step failed.
+	Error string `json:"error,omitempty"`
+}
+
+// States of the SSHSessionEvent.
+const (
+	SSHSessionOpened = "opened"
+	SSHSessionClosed = "closed"
+)
+
+// SSHSessionEvent is the data of a TypeSSHSession event. It never contains
+// the content of the session.
+type SSHSessionEvent struct {
+	// Sandbox is the ID of the sandbox.
+	Sandbox string `json:"sandbox"`
+	// Session is the ID of the session.
+	Session string `json:"session"`
+	// State is SSHSessionOpened or SSHSessionClosed.
+	State string `json:"state"`
+	// BytesIn and BytesOut count the bytes to and from the sandbox. A
+	// closed session has them.
+	BytesIn  int64 `json:"bytes_in,omitempty"`
+	BytesOut int64 `json:"bytes_out,omitempty"`
+	// DurationMS is the length of a closed session in milliseconds.
+	DurationMS int64 `json:"duration_ms,omitempty"`
+	// Error tells why the session closed with an error.
+	Error string `json:"error,omitempty"`
+}
+
+// MCPServerEvent is the data of a TypeMCPServer event.
+type MCPServerEvent struct {
+	// Sandbox is the ID of the sandbox.
+	Sandbox string `json:"sandbox"`
+	// Server is the name of the MCP server.
+	Server string `json:"server"`
+	// State is the new state of the server, as the MCP status of the
+	// sandbox shows it: for example ready, starting, stopped or failed.
+	State string `json:"state"`
+	// Error tells why the server failed.
+	Error string `json:"error,omitempty"`
+}
+
+// States of the OrgPolicyEvent.
+const (
+	OrgPolicyNone    = "none"
+	OrgPolicyActive  = "active"
+	OrgPolicyInvalid = "invalid"
+	OrgPolicyExpired = "expired"
+)
+
+// OrgPolicyEvent is the data of a TypeOrgPolicy event.
+type OrgPolicyEvent struct {
+	// State is OrgPolicyNone, OrgPolicyActive, OrgPolicyInvalid or
+	// OrgPolicyExpired.
+	State string `json:"state"`
+	// Name is the name of the policy bundle.
+	Name string `json:"name,omitempty"`
+	// Serial is the serial number of the policy bundle.
+	Serial int64 `json:"serial,omitempty"`
+	// Error tells why the policy is not valid.
+	Error string `json:"error,omitempty"`
 }
 
 // Alert is the data of a TypeAlert event.

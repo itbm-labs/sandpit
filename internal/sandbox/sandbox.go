@@ -269,9 +269,21 @@ type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Hint    string `json:"hint,omitempty"`
+	// Reason is the machine-readable cause of the error, for example
+	// ReasonKitInvalid. Empty means no reason. The API sends it to the
+	// client with the code.
+	Reason string `json:"reason,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// ErrorReason returns the reason of the error, or "" when it has none.
+func (e *Error) ErrorReason() string {
+	if e == nil {
+		return ""
+	}
+	return e.Reason
+}
 
 // Mode is the workspace mode. It is fixed at create time.
 type Mode string
@@ -490,6 +502,16 @@ const (
 	OpSecretLogin = "secret.login"
 	// OpTemplateSave saves a sandbox as a template.
 	OpTemplateSave = "template.save"
+	// OpSandboxImport imports a sandbox that another host exported.
+	OpSandboxImport = "sandbox.import"
+	// OpTemplateImport imports a template from an archive.
+	OpTemplateImport = "template.import"
+	// OpKitPull pulls a kit image into the template store.
+	OpKitPull = "kit.pull"
+	// OpRecreate makes a sandbox again from its settings and its kits.
+	OpRecreate = "sandbox.recreate"
+	// OpMCPLogin is an OAuth login on the host for an MCP server.
+	OpMCPLogin = "mcp.login"
 )
 
 // Operation is a long operation.
@@ -505,7 +527,7 @@ type Operation struct {
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
 	// Login is the OAuth login on the host of an operation of the kind
-	// OpSecretLogin, or nil. The function of RunHostOp sets it with
+	// OpSecretLogin or OpMCPLogin, or nil. The function of RunHostOp sets it with
 	// SetOperationLogin. Its AuthorizeURL has the state value of the
 	// login, and its UserCode is the code of a device login. So Login is
 	// not in the JSON form of the operation, and an operation event never

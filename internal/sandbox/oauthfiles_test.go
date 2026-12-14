@@ -183,7 +183,8 @@ func TestOAuthTypeCopies(t *testing.T) {
 	if got := agentTokens(tokens); !sameFields(reflect.ValueOf(tokens), reflect.ValueOf(got)) {
 		t.Errorf("agentTokens: the account %+v became %+v", tokens.Account, got.Account)
 	}
-	file := agents.GuestFile{Path: "p", Merge: map[string]json.RawMessage{"k": json.RawMessage("1")}, KeepIfSet: true, Marker: "m", Mode: 0o600}
+	file := agents.GuestFile{Path: "p", Merge: map[string]json.RawMessage{"k": json.RawMessage("1")}, KeepIfSet: true, Marker: "m", Mode: 0o600,
+		Format: guestproto.AgentFileFormatTOMLTable, Under: "u", OwnedPrefix: "o"}
 	if got := guestAgentFiles([]agents.GuestFile{file}); len(got) != 1 || !sameFields(reflect.ValueOf(file), reflect.ValueOf(got[0])) {
 		t.Errorf("guestAgentFiles = %+v", got)
 	}

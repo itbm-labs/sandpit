@@ -279,6 +279,93 @@ func TestSetOperationLogin(t *testing.T) {
 	}
 }
 
+// RunHostOp runs each new host kind. CancelOperation cancels each of them
+// except a recreate. SetOperationLogin works for an MCP login.
+func TestNewHostKinds(t *testing.T) {
+	te := newTestEnv(t)
+	for _, kind := range []string{OpSandboxImport, OpTemplateImport, OpKitPull, OpRecreate, OpMCPLogin} {
+		op, err := te.m.RunHostOp(kind, "target", func(context.Context, *Operation) error { return nil })
+		if err != nil {
+			t.Fatalf("RunHostOp(%s): %v", kind, err)
+		}
+		if op.Kind != kind {
+			t.Errorf("kind %q, want %q", op.Kind, kind)
+		}
+		if end := waitEnd(t, te, op.ID); end.State != OpSucceeded {
+			t.Errorf("%s: end %+v, error %+v", kind, end, end.Err)
+		}
+	}
+
+	for _, kind := range []string{OpSandboxImport, OpTemplateImport, OpKitPull, OpMCPLogin} {
+		entered := make(chan struct{})
+		op, err := te.m.RunHostOp(kind, "target", func(ctx context.Context, op *Operation) error {
+			close(entered)
+			<-ctx.Done()
+			return context.Cause(ctx)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-entered
+		if _, err := te.m.CancelOperation(op.ID); err != nil {
+			t.Fatalf("cancel of %s: %v", kind, err)
+		}
+		if end := waitEnd(t, te, op.ID); end.State != OpFailed || end.Err == nil || end.Err.Code != CodeConflict || end.Err.Message != "the operation was cancelled" {
+			t.Errorf("%s: end %+v, error %+v", kind, end, end.Err)
+		}
+	}
+
+	// A recreate cannot be cancelled. The hint names the kinds that can.
+	gate := make(chan struct{})
+	rec, err := te.m.RunHostOp(OpRecreate, "box", func(ctx context.Context, op *Operation) error {
+		<-gate
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := wantCode(t, cancelErr(te, rec.ID), CodeConflict)
+	for _, k := range []string{OpSecretLogin, OpMCPLogin, OpTemplateSave, OpSandboxImport, OpTemplateImport, OpKitPull} {
+		if !strings.Contains(e.Hint, k) {
+			t.Errorf("the hint %q does not name %s", e.Hint, k)
+		}
+	}
+	if strings.Contains(e.Hint, OpRecreate) {
+		t.Errorf("the hint %q names %s", e.Hint, OpRecreate)
+	}
+	close(gate)
+	if end := waitEnd(t, te, rec.ID); end.State != OpSucceeded {
+		t.Errorf("the recreate %+v, error %+v", end, end.Err)
+	}
+
+	// An MCP login shows its login; a kit pull has none.
+	gate2 := make(chan struct{})
+	login, err := te.m.RunHostOp(OpMCPLogin, "global/github", func(ctx context.Context, op *Operation) error {
+		<-gate2
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := te.m.SetOperationLogin(login.ID, testLogin()); err != nil {
+		t.Fatalf("SetOperationLogin of an MCP login: %v", err)
+	}
+	if cur, err := te.m.Operation(login.ID); err != nil || cur.Login == nil || cur.Login.AuthorizeURL != hostOpAuthURL {
+		t.Errorf("MCP login %+v, %v", cur, err)
+	}
+	pull, err := te.m.RunHostOp(OpKitPull, "kits/node:1", func(ctx context.Context, op *Operation) error {
+		<-gate2
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, te.m.SetOperationLogin(pull.ID, testLogin()), CodeInvalid)
+	close(gate2)
+	waitEnd(t, te, login.ID)
+	waitEnd(t, te, pull.ID)
+}
+
 // Close cancels the context of a host operation and waits for it.
 func TestHostOpClose(t *testing.T) {
 	te := newTestEnv(t)

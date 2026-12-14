@@ -47,10 +47,17 @@ const (
 	// MirrorURL is the URL of the registry mirror in the guest. The daemon
 	// puts it in the guest config when the mirror is on.
 	MirrorURL = "http://registry.sandpit.internal:5000"
-	// NoProxy is the value of NO_PROXY in the guest. It has MirrorName, so
-	// that clients connect to the mirror directly and not through the
-	// forward proxy.
-	NoProxy = "localhost,127.0.0.1,::1,registry.sandpit.internal"
+	// MCPPort is the port of the MCP gateway on the gateway.
+	MCPPort = 8811
+	// MCPName resolves to GatewayIP in the guest. The gateway serves the
+	// MCP gateway of the sandbox at MCPName:MCPPort, with plain HTTP.
+	MCPName = "mcp.sandpit.internal"
+	// MCPURL is the URL of the MCP gateway in the guest.
+	MCPURL = "http://mcp.sandpit.internal:8811/mcp"
+	// NoProxy is the value of NO_PROXY in the guest. It has MirrorName and
+	// MCPName, so that clients connect to the mirror and to the MCP
+	// gateway directly and not through the forward proxy.
+	NoProxy = "localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal"
 )
 
 // GuestPrefixLen is the prefix length of the guest address.

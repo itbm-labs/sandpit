@@ -363,7 +363,7 @@ The guest gets these environment variables:
 | Variable | Value |
 | --- | --- |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` | `http://gateway.sandpit.internal:3128` |
-| `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1,registry.sandpit.internal` |
+| `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal` |
 | `SANDPIT` | `1` |
 | `SANDPIT_SANDBOX` | The sandbox name. |
 | `NODE_EXTRA_CA_CERTS` | `/.sandpit/ca.pem` |

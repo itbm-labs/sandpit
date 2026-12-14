@@ -117,6 +117,14 @@ type GuestFile struct {
 	// Mode holds the permission bits of the file. Zero keeps the mode of
 	// the old file, or gives 0600 to a new file.
 	Mode uint32
+	// Format, Under and OwnedPrefix tell the format of the file, where the
+	// merge keys go and which entries belong to Sandpit (see
+	// guestproto.AgentFile). Only a guest agent with
+	// guestproto.FeatureAgentFiles2 reads them. The OAuth adapters leave
+	// them empty.
+	Format      string
+	Under       string
+	OwnedPrefix string
 }
 
 // LogValue makes log/slog write the path and the merge keys, but no

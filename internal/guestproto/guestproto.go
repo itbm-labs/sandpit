@@ -46,10 +46,24 @@
 //   - OpLayerExport: only an export VM serves it (see layer.go). After an
 //     OK Response frame, the guest writes the layer in FrameLayerData
 //     frames and ends with one FrameLayerEnd frame.
+//   - OpKitInstall and OpKitStart: the guest runs the hooks of
+//     Config.Kit, and OpKitStart also writes the kit files and starts the
+//     workload (see kit.go). The guest answers with one Response frame
+//     with Response.Kit.
+//   - OpPortReverse: the guest listens on the loopback port of
+//     Request.Reverse. It answers with an OK Response frame when a guest
+//     program connects, and then the stream carries that connection as
+//     forward frames (see kit.go).
+//   - OpSSHServe: after an OK Response frame, the stream carries the raw
+//     bytes of one SSH connection, with the guest agent as the SSH server
+//     (see ssh.go). Request.SSH holds a private key: it never goes in a
+//     log.
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
-// OpReviewGet, OpBrowserAccept, OpAgentFiles and OpLayerExport are
-// optional.
+// OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
+// OpKitInstall, OpKitStart, OpPortReverse and OpSSHServe are optional.
+// An older guest agent answers an operation that it does not know with
+// OK false.
 // The hello and health answers list the optional operations that the guest
 // agent supports in Response.Features, for example FeaturePortForward. The
 // daemon uses an operation only when its feature is in that list. An older
@@ -256,6 +270,9 @@ type Config struct {
 	// example "http://registry.sandpit.internal:5000". Empty means no
 	// mirror.
 	RegistryMirror string `json:"registry_mirror,omitempty"`
+	// Kit is the kit configuration of the sandbox (see kit.go). Nil means
+	// a sandbox with no kit.
+	Kit *KitConfig `json:"kit,omitempty"`
 }
 
 // Request is the first frame of a stream.
@@ -308,6 +325,14 @@ type Request struct {
 	// Layer export fields. Exclude are the guest paths that an
 	// OpLayerExport request leaves out of the layer.
 	Exclude []string `json:"exclude,omitempty"`
+
+	// Reverse is the protocol and the guest port of an OpPortReverse
+	// request.
+	Reverse *PortReverse `json:"reverse,omitempty"`
+
+	// SSH is the host key and the users of an OpSSHServe request. It
+	// holds a private key, so it never goes in a log.
+	SSH *SSHServe `json:"ssh,omitempty"`
 }
 
 // Response is the answer of the guest.
@@ -336,6 +361,10 @@ type Response struct {
 	// Process lookup.
 	Command string `json:"command,omitempty"`
 	User    string `json:"user,omitempty"`
+
+	// Kit holds the results of the hooks of an OpKitInstall or OpKitStart
+	// call. The data is untrusted (see CheckKitHookResults).
+	Kit []KitHookResult `json:"kit,omitempty"`
 }
 
 // Frame types of an attach stream. They are the same as the WebSocket

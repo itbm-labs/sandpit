@@ -4,7 +4,7 @@
 // The backends are gvisor (gVisor on Linux hosts), libkrun (a microVM on
 // KVM), vz (a microVM with Virtualization.framework on macOS) and openvmm
 // (a microVM with OpenVMM on Windows). Built-in drivers implement Driver;
-// other drivers come as gRPC plug-ins in a later phase.
+// other drivers are gRPC plug-ins (package internal/backend/plugin).
 //
 // A driver can also implement optional interfaces:
 //
@@ -16,6 +16,8 @@
 //     to its root file system as one OCI layer.
 //   - ReviewReader: the driver reads the upper layer of the review
 //     overlay of a stopped sandbox.
+//   - DiskMover: the driver keeps the read-write disk of a sandbox in
+//     one file, so that a move to another host can copy the disk image.
 //
 // The microVM driver (package backend/microvm, the backends libkrun, vz
 // and openvmm) implements DiskImager, DeviceDiskLimit and ChangeExporter
@@ -249,4 +251,16 @@ type DeviceDiskLimit interface {
 	// DeviceDiskLimit tells that the disk limit is the size of the disk
 	// device. A DeviceDiskLimit driver returns true.
 	DeviceDiskLimit() bool
+}
+
+// DiskMover is an optional interface of a Driver. A driver that implements
+// it keeps the read-write disk of a sandbox in one disk image file. The
+// manager moves a stopped sandbox to another host with this file when the
+// source and the target driver implement DiskMover. Otherwise it moves the
+// changes as one OCI layer (ChangeExporter).
+type DiskMover interface {
+	// DiskFile returns the path of the disk image file of the sandbox id.
+	// The file need not exist: an import writes it before the first
+	// start.
+	DiskFile(id string) (string, error)
 }

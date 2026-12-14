@@ -68,8 +68,8 @@ func invalidf(format string, args ...any) error {
 }
 
 // compileRule validates a rule and gives it an ID when it has none. The
-// idPrefix is "r-" for user and approval rules and "t-" for template rules.
-// The caller wraps the error with ErrInvalid.
+// idPrefix is "r-" for user and approval rules, "t-" for template rules
+// and "k-" for kit rules. The caller wraps the error with ErrInvalid.
 func compileRule(r Rule, idPrefix string) (*cRule, error) {
 	c := &cRule{Rule: cloneRule(r)}
 	switch c.Action {
@@ -92,10 +92,21 @@ func compileRule(r Rule, idPrefix string) (*cRule, error) {
 		if c.Sandbox == "" {
 			return nil, fmt.Errorf("a rule with the source env must have a sandbox")
 		}
+	case SourceKit:
+		// A kit sets the rules of its own sandbox only, for one phase.
+		if c.Sandbox == "" {
+			return nil, fmt.Errorf("a rule with the source kit must have a sandbox")
+		}
+		if c.KitPhase != KitPhaseInstall && c.KitPhase != KitPhaseRuntime {
+			return nil, fmt.Errorf("a rule with the source kit must have the kit phase install or runtime")
+		}
 	case SourceOrg:
 		return nil, fmt.Errorf("organisation rules come in phase 4 of the Sandpit roadmap")
 	default:
 		return nil, fmt.Errorf("unknown rule source %q", c.Source)
+	}
+	if c.Source != SourceKit && c.KitPhase != KitPhaseNone {
+		return nil, fmt.Errorf("only a rule with the source kit can have a kit phase")
 	}
 	if c.Locked {
 		return nil, fmt.Errorf("only organisation rules can be locked; organisation rules come in phase 4 of the Sandpit roadmap")
@@ -187,6 +198,12 @@ func compileRule(r Rule, idPrefix string) (*cRule, error) {
 		// same text. The text of the other rules stays as it was, so
 		// that their IDs do not change.
 		b.WriteString("\nsource: env")
+	}
+	if c.Source == SourceKit {
+		// A kit rule gets its own ID for each phase, for the same
+		// reason.
+		b.WriteString("\nsource: kit\nkit_phase: ")
+		b.WriteString(c.KitPhase.String())
 	}
 	c.canon = b.String()
 	sum := sha256.Sum256([]byte(c.canon))

@@ -313,6 +313,7 @@ func (a *agent) boot() {
 	a.step("write the Git identity", a.bootGit)
 	a.step("prepare the SSH agent socket", a.bootSSHAgent)
 	a.step("start the BROWSER shim", a.startBrowser)
+	a.step("make the kit folder", a.bootKitDir)
 	a.step("write the agent files", a.writeAgentFiles)
 	close(a.ready)
 	if a.cfg.AgentAutostart {
@@ -539,6 +540,14 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.agentFiles(req, st)
 	case guestproto.OpLayerExport:
 		a.layerExport(req, st)
+	case guestproto.OpKitInstall:
+		a.kitInstall(req, st)
+	case guestproto.OpKitStart:
+		a.kitStart(req, st)
+	case guestproto.OpPortReverse:
+		a.portReverse(req, st)
+	case guestproto.OpSSHServe:
+		a.serveSSH(req, st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}

@@ -33,6 +33,8 @@ package policy
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/netip"
 	"time"
 )
@@ -79,7 +81,76 @@ const (
 	// SourceEnv is a rule of an environment file (sandpit.yaml). Such a
 	// rule must have a sandbox scope.
 	SourceEnv Source = "env"
+	// SourceKit is a network rule of a kit. Such a rule must have a
+	// sandbox scope and a kit phase. Its computed ID starts with "k-".
+	// Only the engine adds kit rules: the policy file and AddRule cannot.
+	SourceKit Source = "kit"
 )
+
+// KitPhase is the kit phase in which a kit rule applies.
+type KitPhase int
+
+// Kit phases. A rule that does not come from a kit has KitPhaseNone.
+const (
+	// KitPhaseNone is the phase of a rule that does not come from a kit.
+	KitPhaseNone KitPhase = iota
+	// KitPhaseInstall is the install phase: the install hooks of the kits
+	// run.
+	KitPhaseInstall
+	// KitPhaseRuntime is the runtime phase: the workload of the kits runs.
+	KitPhaseRuntime
+)
+
+// String returns "install", "runtime" or "" for KitPhaseNone.
+func (p KitPhase) String() string {
+	switch p {
+	case KitPhaseNone:
+		return ""
+	case KitPhaseInstall:
+		return "install"
+	case KitPhaseRuntime:
+		return "runtime"
+	}
+	return fmt.Sprintf("KitPhase(%d)", int(p))
+}
+
+// MarshalText writes the phase as "install" or "runtime". It refuses a
+// value that is not a phase.
+func (p KitPhase) MarshalText() ([]byte, error) {
+	switch p {
+	case KitPhaseNone, KitPhaseInstall, KitPhaseRuntime:
+		return []byte(p.String()), nil
+	}
+	return nil, fmt.Errorf("unknown kit phase %d", int(p))
+}
+
+// UnmarshalText reads "install", "runtime" or "" (KitPhaseNone).
+func (p *KitPhase) UnmarshalText(b []byte) error {
+	switch string(b) {
+	case "":
+		*p = KitPhaseNone
+	case "install":
+		*p = KitPhaseInstall
+	case "runtime":
+		*p = KitPhaseRuntime
+	default:
+		return fmt.Errorf(`the kit phase must be "install" or "runtime", not %q`, clipText(string(b)))
+	}
+	return nil
+}
+
+// clipText shortens a value for an error message.
+func clipText(s string) string {
+	const n = 32
+	if len(s) > n {
+		return s[:n] + "..."
+	}
+	return s
+}
+
+// ErrLocked is returned for a change of a setting or a rule that the
+// organisation policy locks. Use errors.Is.
+var ErrLocked = errors.New("locked by the organisation policy")
 
 // Built-in rule IDs for decisions that no explicit rule made.
 const (
@@ -99,6 +170,34 @@ const (
 	// that the gateway blocks, for example an endpoint that makes an API
 	// key or a token exchange that the host does.
 	RuleOAuthBlocked = "builtin:oauth-blocked"
+	// RuleDaemonAPI denies sandbox traffic to the TLS listener of the
+	// daemon.
+	RuleDaemonAPI = "builtin:daemon-api"
+	// RuleOrgInvalid denies all traffic while the organisation policy is
+	// not valid or expired.
+	RuleOrgInvalid = "org:invalid"
+	// RuleOrgNotAllowed denies a target that no organisation rule allows,
+	// in the closed mode of the organisation policy.
+	RuleOrgNotAllowed = "org:not-allowed"
+	// RuleOrgHTTPNotAllowed denies an HTTP request that the HTTP rules of
+	// the organisation policy do not allow.
+	RuleOrgHTTPNotAllowed = "org:http-not-allowed"
+	// RuleKitDefaultDeny is the default deny of a sandbox whose kits set
+	// a network policy.
+	RuleKitDefaultDeny = "kit:default-deny"
+	// RuleKitHTTPOnly denies traffic that is not HTTP to a host that the
+	// kit rules allow only for some methods or paths.
+	RuleKitHTTPOnly = "kit:http-only"
+	// RuleMCPToolDenied denies a call to an MCP tool that the rules do
+	// not allow.
+	RuleMCPToolDenied = "mcp:tool-denied"
+	// RuleMCPNotApproved denies a call to an MCP server that the user did
+	// not approve. A decision for an MCP server uses the rule ID
+	// "mcp:<scope>/<name>".
+	RuleMCPNotApproved = "mcp:not-approved"
+	// RuleCredentialRateLimit denies a request after a credential binding
+	// of the sandbox is over its rate limit.
+	RuleCredentialRateLimit = "builtin:credential-rate-limit"
 )
 
 // Rule is one policy rule.
@@ -120,6 +219,9 @@ type Rule struct {
 	Source    Source    `json:"source"`
 	Locked    bool      `json:"locked,omitempty"`
 	CreatedAt time.Time `json:"created_at,omitzero"`
+	// KitPhase is the kit phase of a rule with SourceKit, and
+	// KitPhaseNone for each other rule.
+	KitPhase KitPhase `json:"kit_phase,omitempty"`
 }
 
 // File is the policy file. Its YAML form is the format in the package

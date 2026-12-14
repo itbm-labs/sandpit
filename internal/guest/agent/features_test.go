@@ -3,6 +3,8 @@
 package agent
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -28,7 +30,15 @@ var optionalOps = []optionalOp{
 	{guestproto.OpBrowserAccept, guestproto.FeatureBrowser, guestproto.Request{}},
 	{guestproto.OpAgentFiles, guestproto.FeatureAgentFiles, guestproto.Request{Files: []guestproto.AgentFile{{Path: "f"}}}},
 	{guestproto.OpLayerExport, guestproto.FeatureLayerExport, guestproto.Request{Exclude: []string{"/w"}}},
+	{guestproto.OpKitInstall, guestproto.FeatureKit, guestproto.Request{}},
+	{guestproto.OpKitStart, guestproto.FeatureKit, guestproto.Request{}},
+	{guestproto.OpPortReverse, guestproto.FeaturePortReverse, guestproto.Request{Reverse: &guestproto.PortReverse{Proto: guestproto.ReverseTCP, GuestPort: 3000}}},
+	{guestproto.OpSSHServe, guestproto.FeatureSSHServer, guestproto.Request{SSH: &guestproto.SSHServe{Users: []string{"agent"}}}},
 }
+
+// flagFeatures are the features of guestproto that have no operation of
+// their own. They tell the daemon that the guest agent reads a field.
+var flagFeatures = []string{guestproto.FeatureKitConfine, guestproto.FeatureAgentFiles2}
 
 // The hello and health answers list the registered features, and only
 // features of guestproto. With no feature registered, they list no
@@ -41,7 +51,7 @@ func TestHelloFeatures(t *testing.T) {
 			t.Errorf("%s lists the features %q, want %q", op, resp.Features, features())
 		}
 		for _, f := range resp.Features {
-			if !slices.ContainsFunc(optionalOps, func(o optionalOp) bool { return o.feature == f }) {
+			if !slices.ContainsFunc(optionalOps, func(o optionalOp) bool { return o.feature == f }) && !slices.Contains(flagFeatures, f) {
 				t.Errorf("%s lists %q, which is not a feature of guestproto", op, f)
 			}
 		}
@@ -121,5 +131,77 @@ func TestLimitedSet(t *testing.T) {
 	l.add("b")
 	if got := l.list(); !slices.Equal(got, []string{"a", "b"}) {
 		t.Fatalf("list() = %q, want [a b]", got)
+	}
+}
+
+// This guest agent registers none of the features of the kits, the
+// reverse ports, the SSH server and the second version of the agent
+// files: their operations are stubs that answer OK false. The package of
+// each feature registers it when the operation works.
+func TestNewFeaturesNotRegistered(t *testing.T) {
+	for _, f := range []string{
+		guestproto.FeatureKit, guestproto.FeatureKitConfine, guestproto.FeaturePortReverse,
+		guestproto.FeatureSSHServer, guestproto.FeatureAgentFiles2,
+	} {
+		if slices.Contains(features(), f) {
+			t.Skipf("the feature %s is registered; the tests of the feature cover it", f)
+		}
+	}
+	g := startGuest(t, guestproto.Config{}, nil)
+	for _, op := range []string{guestproto.OpHello, guestproto.OpHealth} {
+		resp := g.call(guestproto.Request{Op: op})
+		for _, f := range resp.Features {
+			switch f {
+			case guestproto.FeatureKit, guestproto.FeatureKitConfine, guestproto.FeaturePortReverse,
+				guestproto.FeatureSSHServer, guestproto.FeatureAgentFiles2:
+				t.Errorf("%s lists the feature %q", op, f)
+			}
+		}
+	}
+	// The host key of an OpSSHServe request never goes in the log.
+	key := "-----BEGIN OPENSSH PRIVATE KEY-----\nTEST-HOST-KEY-VALUE\n-----END OPENSSH PRIVATE KEY-----\n"
+	resp, err := g.client.Call(guestproto.Request{Op: guestproto.OpSSHServe, SSH: &guestproto.SSHServe{HostKey: []byte(key), Users: []string{"agent"}}})
+	if err == nil || resp.OK {
+		t.Fatalf("OpSSHServe: got %+v and %v, want OK false", resp, err)
+	}
+	if strings.Contains(g.log.String(), "TEST-HOST-KEY-VALUE") {
+		t.Errorf("the agent log has the host key:\n%s", g.log.String())
+	}
+}
+
+// The boot makes the kit folder with mode 0700, and it stays empty. A
+// symbolic link at the path is refused.
+func TestBootKitDir(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	waitBoot(t, g)
+	dir := sysRoot(g.root).path(guestproto.KitDir)
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatalf("the boot made no kit folder: %v", err)
+	}
+	if !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Errorf("kit folder mode %v, want a folder with mode 0700", fi.Mode())
+	}
+	if ents, err := os.ReadDir(dir); err != nil || len(ents) != 0 {
+		t.Errorf("kit folder entries %v, %v; want none", ents, err)
+	}
+
+	// A folder that is there gets mode 0700.
+	other := filepath.Join(t.TempDir(), "kit")
+	if err := os.Mkdir(other, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeKitDir(other); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(other); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("mode %v, %v; want 0700", fi.Mode(), err)
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(other, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeKitDir(link); err == nil {
+		t.Error("makeKitDir took a symbolic link")
 	}
 }

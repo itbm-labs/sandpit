@@ -125,6 +125,10 @@ func TestParseBootConfigRefusesNewModes(t *testing.T) {
 		{"shadow on review upper", testBootConfig, func(c *BootConfig) { c.Shadows[0].GuestPath = ReviewUpperDir }, ReviewDir},
 		{"shadow on browser folder", testBootConfig, func(c *BootConfig) { c.Shadows[0].GuestPath = BrowserSocketDir }, BrowserSocketDir},
 		{"docker in review folder", testBootConfig, func(c *BootConfig) { c.DockerDir = ReviewDir + "/docker" }, ReviewDir},
+		{"share on kit folder", testBootConfig, func(c *BootConfig) { c.Shares[0].Path = KitDir }, KitDir},
+		{"share in kit folder", testBootConfig, func(c *BootConfig) { c.Shares[0].Path = KitDir + "/x" }, KitDir},
+		{"shadow on kit folder", testBootConfig, func(c *BootConfig) { c.Shadows[0].GuestPath = KitDir }, KitDir},
+		{"docker in kit folder", testBootConfig, func(c *BootConfig) { c.DockerDir = KitDir + "/docker" }, KitDir},
 
 		{"review share not read-only", testReviewBootConfig, func(c *BootConfig) { c.Shares[0].ReadOnly = false }, "not read-only at " + ReviewLowerDir},
 		{"review share at the workspace", testReviewBootConfig, func(c *BootConfig) { c.Shares[0].Path = "/home/me/app" }, "is the review share"},
@@ -332,12 +336,12 @@ func FuzzBootConfig(f *testing.F) {
 			if review != pathWithin(sh.Path, ReviewDir) || review && (sh.Path != ReviewLowerDir || !sh.ReadOnly) {
 				t.Fatalf("share %+v with the review overlay %+v", sh, c.Review)
 			}
-			if pathWithin(sh.Path, BrowserSocketDir) {
-				t.Fatalf("share %+v in %s", sh, BrowserSocketDir)
+			if pathWithin(sh.Path, BrowserSocketDir) || pathWithin(sh.Path, KitDir) {
+				t.Fatalf("share %+v in a system folder", sh)
 			}
 		}
 		for _, sh := range c.Shadows {
-			if pathWithin(sh.GuestPath, ReviewDir) || pathWithin(sh.GuestPath, BrowserSocketDir) {
+			if pathWithin(sh.GuestPath, ReviewDir) || pathWithin(sh.GuestPath, BrowserSocketDir) || pathWithin(sh.GuestPath, KitDir) {
 				t.Fatalf("shadow folder %+v in a system folder", sh)
 			}
 		}
