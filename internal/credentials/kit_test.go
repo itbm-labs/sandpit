@@ -150,7 +150,17 @@ func TestServiceFromKitErrors(t *testing.T) {
 		{name: "empty service", c: kitAPIKey("", spec.APIKey{Name: "A"}, "runtime"), phase: "runtime"},
 		{name: "phase not valid", c: kitAPIKey("acme-token", spec.APIKey{Name: "A"}, "runtime"), phase: "start"},
 		{name: "phase not asked", c: kitAPIKey("acme-token", spec.APIKey{Name: "A"}, "install"), phase: "runtime"},
-		{name: "oauth", c: spec.Credential{Service: "acme-token", Phase: spec.Phases{"runtime"}, OAuth: &spec.OAuth{}}, phase: "runtime", oauth: true},
+		{name: "oauth passthrough", c: spec.Credential{Service: "acme-token", Phase: spec.Phases{"runtime"}, OAuth: &spec.OAuth{Passthrough: true}}, phase: "runtime", oauth: true},
+		{name: "oauth sentinel not valid", c: spec.Credential{Service: "acme-token", Phase: spec.Phases{"runtime"}, OAuth: &spec.OAuth{
+			Sentinels: &spec.Sentinels{AccessToken: mark + " x"},
+		}}, phase: "runtime"},
+		{name: "oauth resource host not valid", c: spec.Credential{Service: "acme-token", Phase: spec.Phases{"runtime"}, OAuth: &spec.OAuth{
+			ResourceHosts: []string{"*." + mark},
+		}}, phase: "runtime"},
+		{name: "oauth token endpoint with no path on a resource host", c: spec.Credential{Service: "acme-token", Phase: spec.Phases{"runtime"}, OAuth: &spec.OAuth{
+			TokenEndpoint: &spec.TokenEndpoint{Host: mark + ".example.com"},
+			ResourceHosts: []string{mark + ".example.com"},
+		}}, phase: "runtime"},
 		{name: "no apiKey", c: spec.Credential{Service: "acme-token", Phase: spec.Phases{"runtime"}}, phase: "runtime"},
 		{name: "no name and no inject", c: kitAPIKey("acme-token", spec.APIKey{}, "runtime"), phase: "runtime"},
 		{name: "reserved variable", c: kitAPIKey("acme-token", spec.APIKey{Name: "PATH"}, "runtime"), phase: "runtime"},

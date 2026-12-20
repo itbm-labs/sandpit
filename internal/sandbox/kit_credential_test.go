@@ -309,9 +309,9 @@ func TestKitCredentialStart(t *testing.T) {
 // refuses or skips.
 func TestKitCredentialChecks(t *testing.T) {
 	te := newTestEnv(t, withKitGrants)
-	oauth := func(optional bool) spec.Capability {
+	passthrough := func(optional bool) spec.Capability {
 		return credCap(t, optional, spec.Credential{Service: "acme-oauth", Phase: spec.Phases{"runtime"},
-			OAuth: &spec.OAuth{TokenEndpoint: &spec.TokenEndpoint{Host: "auth.example.com"}}})
+			OAuth: &spec.OAuth{TokenEndpoint: &spec.TokenEndpoint{Host: "auth.example.com"}, Passthrough: true}})
 	}
 	apiKey := func(service, name string) spec.Capability {
 		return credCap(t, false, spec.Credential{Service: service, Phase: spec.Phases{"runtime"}, APIKey: &spec.APIKey{Name: name}})
@@ -333,16 +333,17 @@ func TestKitCredentialChecks(t *testing.T) {
 		return te.get(name), nil
 	}
 
-	// A required oauth credential is not supported.
-	if _, xerr := create("oauthreq", oauth(false)); xerr == nil || xerr.Reason != ReasonKitCapabilityUnsupported {
-		t.Errorf("required oauth: %+v", xerr)
+	// Sandpit refuses a required oauth passthrough.
+	if _, xerr := create("oauthreq", passthrough(false)); xerr == nil || xerr.Reason != ReasonKitCapabilityUnsupported ||
+		!strings.Contains(xerr.Hint, "oauth passthrough") {
+		t.Errorf("required oauth passthrough: %+v", xerr)
 	}
 	// An optional one is skipped with a warning.
-	sb, xerr := create("oauthopt", oauth(true))
+	sb, xerr := create("oauthopt", passthrough(true))
 	if xerr != nil {
-		t.Fatalf("optional oauth: %+v", xerr)
+		t.Fatalf("optional oauth passthrough: %+v", xerr)
 	}
-	if !slices.ContainsFunc(sb.Warnings, func(w string) bool { return strings.Contains(w, "acme-oauth uses the oauth form") }) {
+	if !slices.ContainsFunc(sb.Warnings, func(w string) bool { return strings.Contains(w, "acme-oauth asks for oauth passthrough") }) {
 		t.Errorf("warnings %q", sb.Warnings)
 	}
 	te.setKitGuest(sb.ID, nil)

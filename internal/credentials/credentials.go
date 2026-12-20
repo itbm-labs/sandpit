@@ -171,6 +171,9 @@ type Service struct {
 	// available is true when this version of Sandpit supports the service.
 	// Only the built-in table sets it.
 	available bool
+	// kitOAuth is the oauth form of a kit credential, or nil. Only
+	// ServiceFromKit sets it.
+	kitOAuth *kitOAuth
 }
 
 // Available tells if this version of Sandpit supports the service. Only an

@@ -371,7 +371,10 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	send := func(req *http.Request) (*http.Response, error) { return p.send(req, ri, vals) }
 	var resp *http.Response
 	var err error
-	if osb := p.oauthSandbox(ri); osb != nil && p.f.g.opts.OAuth.Match(osb, ri.credHost, req) {
+	if kp := p.kitOAuthEndpoint(ri, req); kp != nil {
+		ri.oauth.Store(true)
+		resp, err = p.kitOAuthRoundTrip(req, ri, kp, send)
+	} else if osb := p.oauthSandbox(ri); osb != nil && p.f.g.opts.OAuth.Match(osb, ri.credHost, req) {
 		ri.oauth.Store(true)
 		resp, err = p.f.g.opts.OAuth.RoundTrip(req, osb, ri.credHost, send)
 	} else {

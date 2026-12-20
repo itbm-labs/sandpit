@@ -113,7 +113,7 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 			continue
 		}
 		if b.Kit != nil {
-			v, err := i.loadKit(sb.Name, b)
+			v, err := i.loadKit(ctx, sb.Name, b, refresh)
 			if err != nil {
 				return nil, err
 			}
@@ -227,13 +227,7 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 			_, err = lookupCustomValue(i.store, c)
 		} else if b.Kit != nil {
 			// Only an active kit binding binds hosts.
-			cs := b.Kit.active.Load()
-			if cs == nil || !cs.matchHost(h, port) {
-				continue
-			}
-			var v []byte
-			v, err = lookupKitValue(i.store, sb.Name, b.Kit.Secret)
-			clear(v)
+			err = i.kitBound(sb.Name, b, h, port)
 		} else {
 			cs, ok := compiled[b.Service]
 			if !ok || !cs.svc.Available() {

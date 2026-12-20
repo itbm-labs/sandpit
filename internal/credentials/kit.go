@@ -1,16 +1,19 @@
 package credentials
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/secrets"
 )
 
@@ -62,6 +65,22 @@ import (
 // missing, because the proxy cannot find a shorter value in requests and
 // responses.
 //
+// A request can also have the oauth form of credential@1
+// (oauth.KitProvider). The value is then an OAuth record (oauth.Token) in
+// the secret store, also in the sandbox scope. An active binding with the
+// oauth form owns the resource hosts (resourceHosts and the inject
+// domains) and the host of the token endpoint. For a TLS request to a
+// resource host, the proxy writes "Authorization: Bearer" and the real
+// access token, as for the OAuth record of a built-in service. The guest
+// sees only the sentinels of the kit: the proxy removes the real tokens
+// from responses and puts the sentinels in their place. The gateway gives
+// the requests to the token endpoint to package oauth
+// (oauth.Proxy.KitRoundTrip). With no value, the binding still owns these
+// hosts, so that the first login of the guest is not a misuse. The
+// sentinels are fixed texts that the kit names, so they are not a misuse
+// at other hosts. A text value of a binding with the oauth form works only
+// at the inject domains of its apiKey.
+//
 // Env and EnvWith do not give the guest variable of a kit binding. The
 // kit handler of the sandbox manager puts the placeholder into the
 // environment of the hooks and of the workload in the phases that the
@@ -98,10 +117,10 @@ const (
 // KitPlaceholderFormat is the format of the placeholder of a kit binding.
 const KitPlaceholderFormat = "sandpit-kit-%s"
 
-// ErrKitOAuth tells that a kit credential uses the oauth form of
-// credential@1, which this version of Sandpit does not apply.
-// ServiceFromKit wraps it.
-var ErrKitOAuth = errors.New("this version of Sandpit does not apply the oauth form of credential@1")
+// ErrKitOAuth tells that a kit credential uses a part of the oauth form
+// of credential@1 that Sandpit does not apply: passthrough, which would
+// give the real token to the sandbox. ServiceFromKit wraps it.
+var ErrKitOAuth = errors.New("Sandpit does not apply oauth passthrough of credential@1, because the real token would go into the sandbox")
 
 // KitBinding is the kit part of the binding of a kit credential. The
 // JSON form keeps only the secret name: a binding that a daemon loads is
@@ -149,14 +168,18 @@ var kitForbiddenHeaders = []string{
 //     InjectHeader. The scheme "basic" gives InjectBasicPassword with
 //     the username as BasicUser.
 //   - Each inject domain is a host of the service, with its rule.
+//   - The oauth form (oauth.NewKitProvider) adds its resource hosts and
+//     the host of its token endpoint to the hosts, and Authorization to
+//     the owned headers. The inject domains are resource hosts too. A
+//     token endpoint with no path cannot be on a resource host.
 //
 // It checks the request again, also what kits.Translate checks, so that
 // a request that is not valid never binds a host. It refuses a domain
 // that matches all hosts or a whole top-level domain, a header of the
 // HTTP framing or of the proxy, and a guest variable that the guest or
-// Sandpit needs. A request with oauth gives an error that wraps
-// ErrKitOAuth. The error text never holds a domain, a header, a format,
-// a user name or a value of the request.
+// Sandpit needs. A request with oauth passthrough gives an error that
+// wraps ErrKitOAuth. The error text never holds a domain, a header, a
+// format, a user name, a sentinel or a value of the request.
 func ServiceFromKit(kit string, c spec.Credential, phase string) (Service, error) {
 	who := "a credential"
 	if secrets.ValidName(c.Service) {
@@ -175,12 +198,11 @@ func ServiceFromKit(kit string, c spec.Credential, phase string) (Service, error
 		return fail("the phase must be %s or %s", kitPhaseInstall, kitPhaseRuntime)
 	case !slices.Contains(c.Phase, phase):
 		return fail("the request does not ask for the %s phase", phase)
-	case c.OAuth != nil:
+	case c.OAuth != nil && c.OAuth.Passthrough:
 		return Service{}, fmt.Errorf("%s: %w", who, ErrKitOAuth)
-	case c.APIKey == nil:
-		return fail("the request has no apiKey")
+	case c.APIKey == nil && c.OAuth == nil:
+		return fail("the request has no apiKey and no oauth")
 	}
-	k := c.APIKey
 	svc := Service{
 		Name:              KitBindingName(c.Service),
 		Hosts:             []string{},
@@ -190,58 +212,140 @@ func ServiceFromKit(kit string, c spec.Credential, phase string) (Service, error
 		Phase:             4,
 		available:         true,
 	}
-	switch {
-	case k.Name != "" && !validKitEnv(k.Name):
-		return fail("the apiKey name is not a guest variable that a kit credential can use")
-	case k.Name != "":
-		svc.EnvVars = []string{k.Name}
-	case len(k.Inject) == 0:
-		return fail("the apiKey has no name and no inject rule")
-	}
-	if len(k.Inject) > maxKitInject {
-		return fail("the apiKey has %d inject rules; the limit is %d", len(k.Inject), maxKitInject)
-	}
-	for i, inj := range k.Inject {
-		host, ok := kitDomain(inj.Domain)
+	if k := c.APIKey; k != nil {
 		switch {
-		case !ok:
-			return fail("inject rule %d does not have the domain of a host", i)
-		case slices.Contains(svc.Hosts, host):
-			return fail("inject rule %d has the domain of an earlier rule; give one rule for each domain", i)
+		case k.Name != "" && !validKitEnv(k.Name):
+			return fail("the apiKey name is not a guest variable that a kit credential can use")
+		case k.Name != "":
+			svc.EnvVars = []string{k.Name}
+		case len(k.Inject) == 0:
+			return fail("the apiKey has no name and no inject rule")
 		}
-		rule := InjectRule{Hosts: []string{host}}
-		owned := ""
-		switch {
-		case inj.Scheme == "basic":
-			if inj.Header != "" || inj.Format != "" {
-				return fail("inject rule %d has the basic scheme and a header; use one of them", i)
+		if len(k.Inject) > maxKitInject {
+			return fail("the apiKey has %d inject rules; the limit is %d", len(k.Inject), maxKitInject)
+		}
+		for i, inj := range k.Inject {
+			host, ok := kitDomain(inj.Domain)
+			switch {
+			case !ok:
+				return fail("inject rule %d does not have the domain of a host", i)
+			case slices.Contains(svc.Hosts, host):
+				return fail("inject rule %d has the domain of an earlier rule; give one rule for each domain", i)
 			}
-			if !validKitUser(inj.Username) {
-				return fail("inject rule %d has a username that Basic auth cannot carry", i)
+			rule := InjectRule{Hosts: []string{host}}
+			owned := ""
+			switch {
+			case inj.Scheme == "basic":
+				if inj.Header != "" || inj.Format != "" {
+					return fail("inject rule %d has the basic scheme and a header; use one of them", i)
+				}
+				if !validKitUser(inj.Username) {
+					return fail("inject rule %d has a username that Basic auth cannot carry", i)
+				}
+				rule.Kind, rule.BasicUser, owned = InjectBasicPassword, inj.Username, "authorization"
+			case inj.Scheme != "":
+				return fail("inject rule %d has a scheme that is not basic", i)
+			case inj.Username != "":
+				return fail("inject rule %d has a username without the basic scheme", i)
+			case inj.Header == "":
+				return fail("inject rule %d has no header and no scheme", i)
+			case !validKitHeader(inj.Header):
+				return fail("inject rule %d has a header name that is not valid or that the proxy uses", i)
+			case inj.Format == "" || inj.Format == "%s":
+				rule.Kind, rule.Header, owned = InjectHeader, inj.Header, strings.ToLower(inj.Header)
+			case !validKitFormat(inj.Format):
+				return fail("inject rule %d has a format without exactly one %%s, or with characters that a header cannot have", i)
+			default:
+				rule.Kind, rule.Header, rule.Format, owned = InjectFormat, inj.Header, inj.Format, strings.ToLower(inj.Header)
 			}
-			rule.Kind, rule.BasicUser, owned = InjectBasicPassword, inj.Username, "authorization"
-		case inj.Scheme != "":
-			return fail("inject rule %d has a scheme that is not basic", i)
-		case inj.Username != "":
-			return fail("inject rule %d has a username without the basic scheme", i)
-		case inj.Header == "":
-			return fail("inject rule %d has no header and no scheme", i)
-		case !validKitHeader(inj.Header):
-			return fail("inject rule %d has a header name that is not valid or that the proxy uses", i)
-		case inj.Format == "" || inj.Format == "%s":
-			rule.Kind, rule.Header, owned = InjectHeader, inj.Header, strings.ToLower(inj.Header)
-		case !validKitFormat(inj.Format):
-			return fail("inject rule %d has a format without exactly one %%s, or with characters that a header cannot have", i)
-		default:
-			rule.Kind, rule.Header, rule.Format, owned = InjectFormat, inj.Header, inj.Format, strings.ToLower(inj.Header)
+			svc.Hosts = append(svc.Hosts, host)
+			svc.Inject = append(svc.Inject, rule)
+			if !slices.Contains(svc.OwnedHeaders, owned) {
+				svc.OwnedHeaders = append(svc.OwnedHeaders, owned)
+			}
 		}
-		svc.Hosts = append(svc.Hosts, host)
-		svc.Inject = append(svc.Inject, rule)
-		if !slices.Contains(svc.OwnedHeaders, owned) {
-			svc.OwnedHeaders = append(svc.OwnedHeaders, owned)
+	}
+	if c.OAuth != nil {
+		ko, err := kitOAuthOf(c.Service, c.OAuth, svc.Hosts)
+		if err != nil {
+			return fail("%s", err.Error())
 		}
+		for _, h := range append(slices.Clone(ko.resource), ko.token...) {
+			if !slices.Contains(svc.Hosts, h) {
+				svc.Hosts = append(svc.Hosts, h)
+			}
+		}
+		if !slices.Contains(svc.OwnedHeaders, "authorization") {
+			svc.OwnedHeaders = append(svc.OwnedHeaders, "authorization")
+		}
+		svc.kitOAuth = ko
 	}
 	return svc, nil
+}
+
+// kitOAuth is the oauth form of a kit credential.
+type kitOAuth struct {
+	// p is the checked oauth form.
+	p *oauth.KitProvider
+	// resource are the resource hosts: the resourceHosts of the request
+	// and the inject domains, in the normal form of kitDomain. token has
+	// the host of the token endpoint, or nothing.
+	resource []string
+	token    []string
+
+	// The fields below are set by compileKit.
+
+	// prov is the OAuth provider of the binding: its API hosts are the
+	// resource hosts, and its token host is the host of the token
+	// endpoint.
+	prov *oauthProvider
+	// api is the definition with only the inject domains, for a text
+	// value.
+	api *compiledService
+}
+
+// kitOAuthOf checks the oauth form o of the kit credential service. inject
+// are the inject domains of the apiKey. The error text never holds a value
+// of the request.
+func kitOAuthOf(service string, o *spec.OAuth, inject []string) (*kitOAuth, error) {
+	kp, err := oauth.NewKitProvider(service, o)
+	if err != nil {
+		// The texts of NewKitProvider are fixed.
+		return nil, fmt.Errorf("the oauth form is not valid: %w", err)
+	}
+	if len(o.ResourceHosts) > maxKitInject {
+		return nil, fmt.Errorf("the oauth form has %d resource hosts; the limit is %d", len(o.ResourceHosts), maxKitInject)
+	}
+	ko := &kitOAuth{p: kp}
+	for i, d := range o.ResourceHosts {
+		host, ok := kitDomain(d)
+		if !ok {
+			return nil, fmt.Errorf("resource host %d of the oauth form does not have the domain of a host", i)
+		}
+		if !slices.Contains(ko.resource, host) {
+			ko.resource = append(ko.resource, host)
+		}
+	}
+	for _, h := range inject {
+		if !slices.Contains(ko.resource, h) {
+			ko.resource = append(ko.resource, h)
+		}
+	}
+	if kp.HasTokenEndpoint() {
+		th, ok := kitDomain(kp.TokenHostPattern())
+		if !ok {
+			return nil, errors.New("the token endpoint of the oauth form does not have the domain of a host")
+		}
+		ko.token = []string{th}
+		if kp.TokenPath == "" {
+			for _, h := range ko.resource {
+				if p, err := parseHostPattern(h); err == nil && p.match(kp.TokenHost, kp.TokenPort) {
+					return nil, errors.New("the token endpoint of the oauth form has no path, and its host is a resource host; give the path of the token endpoint")
+				}
+			}
+		}
+	}
+	return ko, nil
 }
 
 // kitText returns a kit reference for an error text: printable ASCII
@@ -393,12 +497,68 @@ func kitRuleHeaders(r InjectRule) []string {
 }
 
 // compileKit returns the compiled form of a Service from ServiceFromKit.
-// It refuses a Service that ServiceFromKit did not make.
+// It refuses a Service that ServiceFromKit did not make. The oauth form
+// gets its provider and the definition of a text value.
 func compileKit(s Service) (*compiledService, error) {
 	if !s.Available() || !strings.HasPrefix(s.Name, KitPrefix) || !secrets.ValidName(strings.TrimPrefix(s.Name, KitPrefix)) {
 		return nil, errors.New("a kit credential definition does not come from ServiceFromKit")
 	}
 	s = cloneService(s)
+	if s.kitOAuth != nil {
+		ko := *s.kitOAuth
+		ko.resource, ko.token = slices.Clone(ko.resource), slices.Clone(ko.token)
+		// The blocked endpoints of the built-in providers apply also to
+		// a kit login: with the real access token, such an endpoint would
+		// give a real credential to the guest (for example an API key).
+		prov := &oauthProvider{p: oauth.Provider{Name: oauth.KitProviderName, Blocked: kitBlocked()}}
+		if u := ko.p.TokenURL(); u != "" {
+			prov.p.TokenURLs = []string{u}
+		}
+		for _, h := range ko.resource {
+			p, err := parseHostPattern(h)
+			if err != nil {
+				return nil, fmt.Errorf("the kit credential %s has a host that is not valid", strings.TrimPrefix(s.Name, KitPrefix))
+			}
+			prov.api = append(prov.api, p)
+		}
+		for _, h := range ko.token {
+			p, err := parseHostPattern(h)
+			if err != nil {
+				return nil, fmt.Errorf("the kit credential %s has a host that is not valid", strings.TrimPrefix(s.Name, KitPrefix))
+			}
+			prov.token = append(prov.token, p)
+		}
+		ko.prov = prov
+		api := cloneService(s)
+		api.kitOAuth = nil
+		api.Hosts = nil
+		for _, r := range api.Inject {
+			api.Hosts = append(api.Hosts, r.Hosts...)
+		}
+		cs, err := compileKitHosts(api)
+		if err != nil {
+			return nil, err
+		}
+		ko.api = cs
+		s.kitOAuth = &ko
+	}
+	return compileKitHosts(s)
+}
+
+// kitBlocked returns the blocked endpoints of all the built-in OAuth
+// providers. Each endpoint names its host, so it blocks only requests to
+// that host.
+func kitBlocked() []oauth.Endpoint {
+	var out []oauth.Endpoint
+	for _, p := range oauth.Providers() {
+		out = append(out, p.Blocked...)
+	}
+	return out
+}
+
+// compileKitHosts compiles the hosts and the inject rules of a kit
+// credential definition.
+func compileKitHosts(s Service) (*compiledService, error) {
 	cs := &compiledService{svc: s}
 	for _, h := range s.Hosts {
 		p, err := parseHostPattern(h)
@@ -609,10 +769,11 @@ func (s *Sandbox) kitBinding(service string) (Binding, bool) {
 }
 
 // HasKitValue tells if the secret store has a value for the kit
-// credential service that the proxy can use: in the sandbox scope or the
-// global scope, with at least MinCustomValue bytes after the white space
-// at the start and the end is removed. The error is an error of the store.
-// No error text holds the value.
+// credential service that the proxy can use as an API key: in the sandbox
+// scope or the global scope, with at least MinCustomValue bytes after the
+// white space at the start and the end is removed. An OAuth record is not
+// such a value (see HasKitOAuth). The error is an error of the store. No
+// error text holds the value.
 func HasKitValue(store secrets.Store, sandbox, service string) (bool, error) {
 	v, err := lookupKitValue(store, sandbox, service)
 	switch {
@@ -625,48 +786,291 @@ func HasKitValue(store secrets.Store, sandbox, service string) (bool, error) {
 	return false, err
 }
 
-// lookupKitValue reads the value of a kit credential: the sandbox scope
-// first, then the global scope. A missing value, or a value with fewer
-// than MinCustomValue bytes, gives secrets.ErrNotFound: the proxy never
-// writes a value that it cannot find again. The value of a built-in
-// service that is not one text (an AWS key or an OAuth record) also gives
-// secrets.ErrNotFound: the proxy writes only one text, and a kit never
-// gets the parts of an AWS key or the refresh token of a login.
-func lookupKitValue(store secrets.Store, sandbox, service string) ([]byte, error) {
-	if !secrets.ValidName(service) {
-		return nil, secrets.ErrNotFound
+// HasKitOAuth tells if the value that the proxy reads for the kit
+// credential service is an OAuth record (oauth.IsToken): the value of the
+// sandbox scope, else the value of the global scope. The error is an
+// error of the store. No error text holds the value.
+func HasKitOAuth(store secrets.Store, sandbox, service string) (bool, error) {
+	v, _, rec, err := lookupKitSecret(store, sandbox, service)
+	clear(v)
+	switch {
+	case err == nil:
+		return rec, nil
+	case errors.Is(err, secrets.ErrNotFound):
+		return false, nil
 	}
-	v, err := lookupSecret(store, sandbox, service)
+	return false, err
+}
+
+// lookupKitSecret reads the value of a kit credential, with its scope: the
+// sandbox scope first, then the global scope. rec is true for an OAuth
+// record (oauth.IsToken). A value that is not an OAuth record has the
+// rules of lookupKitValue.
+func lookupKitSecret(store secrets.Store, sandbox, service string) (v []byte, scope string, rec bool, err error) {
+	if !secrets.ValidName(service) {
+		return nil, "", false, secrets.ErrNotFound
+	}
+	v, scope, err = lookupSecretScope(store, sandbox, service)
 	if err != nil {
-		return nil, err
+		return nil, "", false, err
+	}
+	if oauth.IsToken(v) {
+		return v, scope, true, nil
 	}
 	if len(v) < MinCustomValue {
 		clear(v)
-		return nil, secrets.ErrNotFound
+		return nil, "", false, secrets.ErrNotFound
 	}
 	if svc, ok := LookupService(service); ok && ValueFormatOf(svc, v) != ValueText {
+		clear(v)
+		return nil, "", false, secrets.ErrNotFound
+	}
+	return v, scope, false, nil
+}
+
+// lookupKitValue reads the text value of a kit credential: the sandbox
+// scope first, then the global scope. A missing value, or a value with
+// fewer than MinCustomValue bytes, gives secrets.ErrNotFound: the proxy
+// never writes a value that it cannot find again. An OAuth record and the
+// value of a built-in service that is not one text (an AWS key) also give
+// secrets.ErrNotFound: the proxy writes only one text, and a kit never
+// gets the parts of an AWS key or the refresh token of a login as an API
+// key.
+func lookupKitValue(store secrets.Store, sandbox, service string) ([]byte, error) {
+	v, _, rec, err := lookupKitSecret(store, sandbox, service)
+	if err != nil {
+		return nil, err
+	}
+	if rec {
 		clear(v)
 		return nil, secrets.ErrNotFound
 	}
 	return v, nil
 }
 
+// kitBound tells if the kit binding b binds the host: nil when it does,
+// an error that wraps secrets.ErrNotFound when it does not, and another
+// error when the store failed. Only an active binding binds hosts. An
+// active binding with the oauth form binds its resource hosts and the
+// host of its token endpoint also with no value, because the first login
+// of the guest goes there before the value exists. Another host needs a
+// text value.
+func (i *Injector) kitBound(sandbox string, b Binding, host string, port uint16) error {
+	cs := b.Kit.active.Load()
+	if cs == nil || !cs.matchHost(host, port) {
+		return secrets.ErrNotFound
+	}
+	if ko := cs.svc.kitOAuth; ko != nil && ko.prov != nil && ko.prov.matchHost(host, port) {
+		return nil
+	}
+	v, err := lookupKitValue(i.store, sandbox, b.Kit.Secret)
+	clear(v)
+	return err
+}
+
+// kitProvider returns the name of the built-in OAuth provider of the
+// service, or "".
+func (i *Injector) kitProvider(service string) string {
+	providers := i.providers
+	if providers == nil {
+		providers = defaultProviders
+	}
+	for _, op := range providers {
+		if op.p.Service == service {
+			return op.p.Name
+		}
+	}
+	return ""
+}
+
 // loadKit reads a kit binding and its value. An inactive binding gets a
 // definition with no host, so it owns no request, and its placeholder and
 // value are a misuse in each request.
-func (i *Injector) loadKit(sandbox string, b Binding) (value, error) {
+//
+// With the oauth form, an OAuth record of the kit provider or of the
+// built-in provider of the service owns the resource hosts and the host
+// of the token endpoint. The guest has the sentinels of the kit for the
+// tokens. With refresh, a record of the built-in provider that expires
+// within OAuthRefreshMargin is refreshed on the host, as loadOAuth does.
+// A text value owns only the inject domains. An inactive binding, or a
+// binding with no oauth form, never writes the tokens of an OAuth record:
+// the record is the same as no value, so that a kit never gets the tokens
+// of a login as an API key. The tokens are still a misuse in a request to
+// a host that the binding does not own, and the proxy removes them from
+// the answers (kitRecordParts).
+func (i *Injector) loadKit(ctx context.Context, sandbox string, b Binding, refresh bool) (value, error) {
 	cs := b.Kit.active.Load()
 	if cs == nil {
 		cs = &compiledService{svc: Service{Name: b.Service}}
 	}
+	ko := cs.svc.kitOAuth
 	v := value{b: b, cs: cs}
-	real, err := lookupKitValue(i.store, sandbox, b.Kit.Secret)
+	real, scope, rec, err := lookupKitSecret(i.store, sandbox, b.Kit.Secret)
 	switch {
-	case err == nil:
+	case errors.Is(err, secrets.ErrNotFound):
+		if ko != nil {
+			v.prov = ko.prov
+		}
+		return v, nil
+	case err != nil:
+		return value{}, err
+	case !rec:
+		if ko != nil {
+			v.cs = ko.api
+		}
 		v.real = real
 		v.split()
-	case !errors.Is(err, secrets.ErrNotFound):
-		return value{}, err
+		return v, nil
+	case ko == nil:
+		v.parts = kitRecordParts(real)
+		clear(real)
+		return v, nil
 	}
+	v.real, v.scope, v.format = real, scope, ValueOAuth
+	t, perr := oauth.ParseToken(real)
+	builtin := i.kitProvider(b.Kit.Secret)
+	switch {
+	case perr != nil:
+		v.tokErr = perr
+	case t.Provider != oauth.KitProviderName && (builtin == "" || t.Provider != builtin),
+		t.Provider == oauth.KitProviderName && builtin != "":
+		v.tokErr = errOAuthProvider
+	default:
+		v.tok = t
+	}
+	v.prov = ko.prov
+	if v.tokErr == nil {
+		if refresh && i.oauth != nil && v.tok.Provider == builtin && !v.tok.NeedsLogin && v.tok.RefreshToken != "" &&
+			v.tok.ExpiresWithin(time.Now(), OAuthRefreshMargin) {
+			// Wait for the refresh only when the access token has
+			// expired, as loadOAuth does.
+			if !v.tok.Expired(time.Now()) {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			n, _ := i.oauth.Fresh(ctx, scope, b.Kit.Secret, OAuthRefreshMargin)
+			if n.Provider == v.tok.Provider && n.Validate() == nil {
+				v.tok = n
+			}
+		}
+		v.current = ko.p.GuestTokens(v.tok)
+		v.access = []string{ko.p.AccessSentinel}
+	}
+	v.split()
 	return v, nil
+}
+
+// kitRecordParts returns the tokens of the OAuth record real as the parts
+// of a value with no real value: each one is Redacted in an answer. A
+// record that does not parse is one part.
+func kitRecordParts(real []byte) []secretPart {
+	t, err := oauth.ParseToken(real)
+	if err != nil {
+		return []secretPart{{real: string(real), placeholder: Redacted}}
+	}
+	var out []secretPart
+	for _, s := range []string{t.AccessToken, t.RefreshToken, t.IDToken} {
+		if s != "" {
+			out = append(out, secretPart{real: s, placeholder: Redacted})
+		}
+	}
+	return out
+}
+
+// KitOAuthEndpoint returns the oauth form of the active kit binding of the
+// sandbox whose token endpoint is host (with its port) and the escaped
+// path. ok is false when no active binding has this token endpoint.
+func (s *Sandbox) KitOAuthEndpoint(host, path string) (kp *oauth.KitProvider, ok bool) {
+	if s == nil {
+		return nil, false
+	}
+	h, port := splitRequestHost(host)
+	if port == 0 {
+		port = 443
+	}
+	for _, b := range s.Bindings {
+		if b.Kit == nil || b.Custom {
+			continue
+		}
+		cs := b.Kit.active.Load()
+		if cs == nil || cs.svc.kitOAuth == nil {
+			continue
+		}
+		if kp := cs.svc.kitOAuth.p; kp.IsTokenEndpoint(h, port, path) {
+			return kp, true
+		}
+	}
+	return nil, false
+}
+
+// KitCredentialFile makes the credential file f of the oauth form of the
+// kit credential def (from ServiceFromKit) for the sandbox: the record of
+// the secret store (the sandbox scope first, then the global scope), with
+// the sentinels of the kit in the place of the tokens
+// (oauth.KitProvider.RenderCredentialFile). ok is false when the value is
+// not an OAuth record, or when f has no structure. The file never has a
+// real token. An error of the store is returned as it is. Another error
+// wraps ErrKitCredentialFile. No error text holds a value, a sentinel or a
+// part of f.
+func KitCredentialFile(store secrets.Store, sandbox string, def Service, f *spec.CredentialFile) (file []byte, ok bool, err error) {
+	ko := def.kitOAuth
+	if ko == nil {
+		return nil, false, fmt.Errorf("%w: the kit credential definition has no oauth form", ErrKitCredentialFile)
+	}
+	if f == nil {
+		return nil, false, nil
+	}
+	secret := strings.TrimPrefix(def.Name, KitPrefix)
+	v, _, rec, err := lookupKitSecret(store, sandbox, secret)
+	defer clear(v)
+	switch {
+	case errors.Is(err, secrets.ErrNotFound):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	case !rec:
+		return nil, false, nil
+	}
+	t, err := oauth.ParseToken(v)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: the OAuth record of the kit credential %s is not valid", ErrKitCredentialFile, secret)
+	}
+	out, err := ko.p.RenderCredentialFile(f, t)
+	switch {
+	case errors.Is(err, oauth.ErrNoCredentialFile):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, fmt.Errorf("%w: the kit credential %s: %w", ErrKitCredentialFile, secret, err)
+	}
+	return out, true, nil
+}
+
+// ErrKitCredentialFile tells that Sandpit cannot make the credential file
+// of a kit credential from the record of the secret store, or from the
+// structure of the kit.
+var ErrKitCredentialFile = errors.New("cannot make the credential file of the kit credential")
+
+// CheckKitCredentialFile checks that Sandpit can write the credential file
+// f of the oauth form of the kit credential def (from ServiceFromKit): it
+// renders f with the sentinels and no expiry time. A file with no
+// structure is valid: there is nothing to write. The error wraps
+// ErrKitCredentialFile, and its text never holds a part of f.
+func CheckKitCredentialFile(def Service, f *spec.CredentialFile) error {
+	ko := def.kitOAuth
+	if ko == nil {
+		return fmt.Errorf("%w: the kit credential definition has no oauth form", ErrKitCredentialFile)
+	}
+	if f == nil {
+		return nil
+	}
+	out, err := ko.p.RenderCredentialFile(f, oauth.Token{})
+	clear(out)
+	switch {
+	case errors.Is(err, oauth.ErrNoCredentialFile):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrKitCredentialFile, err)
+	}
+	return nil
 }

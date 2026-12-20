@@ -24,7 +24,9 @@ import (
 // (credentials.Sandbox.EnsureKit). The proxy writes the value into the
 // requests to the inject domains of the credential
 // (credentials.ServiceFromKit). The guest gets only the placeholder of the
-// binding, never the value.
+// binding, never the value. A credential with the oauth form uses the
+// tokens of a login, and the guest gets only the sentinels of the kit
+// (see kit_oauth.go).
 //
 //   - Prepare and Recreate check the requests: the form, the approval of
 //     the kits and the guest variables. A recreate of a stopped sandbox
@@ -36,15 +38,20 @@ import (
 //     required credential with no secret stops the start with the reason
 //     kit_credential_missing. An optional credential with no secret is
 //     skipped: it gets no guest variable, its binding stays inactive and
-//     the sandbox gets a warning. The step then puts the placeholder into
-//     the hooks that declare the variable of the credential, and for a
-//     runtime credential also into the environment of the workload and of
-//     each exec (guestproto.KitConfig.RuntimeEnv). Each policy step makes
+//     the sandbox gets a warning. An optional credential that a login in
+//     the sandbox can give a value stays wired (kitCredLogin). The step
+//     then puts the placeholder of a text value into the hooks that
+//     declare the variable of the credential, and for a runtime
+//     credential also into the environment of the workload and of each
+//     exec (guestproto.KitConfig.RuntimeEnv). For a runtime credential
+//     with an OAuth record, it adds the credential file of the kit to
+//     the kit files (kitCredFiles). Each policy step makes
 //     the bindings of its phase active and all other kit bindings
 //     inactive. So the install bindings stop at the change to the runtime
 //     phase, before the workload starts.
 //   - Recovered: a new daemon loads a running sandbox. The bindings of the
-//     phase of the kit state that have a secret become active again.
+//     phase of the kit state that have a secret, or that a login in the
+//     sandbox can give a value, become active again.
 //   - Stopped and Removed make all kit bindings inactive.
 //
 // No log, event or error of the handler gives a secret value, a
@@ -160,15 +167,24 @@ func (kitCredentialHandler) Prepare(_ context.Context, kc *kitCreate) error {
 	m := kc.m
 	private := kitArgValues(kc.comp)
 	for _, c := range creds {
-		if has, err := m.hasKitValue(kc.sb.Name, c.b.Service); err != nil || has {
+		if v, err := m.kitCredValueOf(kc.sb.Name, c); err != nil || v.has() {
 			continue
 		}
-		cmd := kitCredSetCommand(c, kc.sb.Name, private)
 		w := kitCredWarning + c.b.Service + " has no secret. "
-		if c.b.Required {
-			w += "The sandbox cannot start without it. Set it with: " + cmd
-		} else {
-			w += "It is optional, so the kits start without it. To use it, set it before the start: " + cmd
+		switch {
+		case c.b.Credential.OAuth != nil:
+			if c.b.Required {
+				w += "The sandbox cannot start without it."
+			} else {
+				w += "It is optional, so the kits start without it."
+			}
+			if help := kitCredOAuthHelp(c, kc.sb.Name, private, false); help != "" {
+				w += " " + help
+			}
+		case c.b.Required:
+			w += "The sandbox cannot start without it. Set it with: " + kitCredSetCommand(c, kc.sb.Name, private)
+		default:
+			w += "It is optional, so the kits start without it. To use it, set it before the start: " + kitCredSetCommand(c, kc.sb.Name, private)
 		}
 		if !slices.Contains(warnings, w) {
 			warnings = append(warnings, w)
@@ -216,8 +232,10 @@ func (kitCredentialHandler) Phase(_ context.Context, kr *kitRun, phase string) e
 }
 
 // Recovered makes the bindings of the phase of the kit state active again
-// after a daemon restart. The guest kept its variables, so only the
-// bindings change. A credential with no secret now stays inactive.
+// after a daemon restart. The guest kept its variables and its files, so
+// only the bindings change. A credential with no secret now stays
+// inactive, except a credential that a login in the sandbox can give a
+// value: the proxy must own its token endpoint.
 func (kitCredentialHandler) Recovered(_ context.Context, e *entry) error {
 	// kitRecovered sets e.kitRun before it calls the handlers, in the same
 	// goroutine, and the caller holds the operation lock of e.
@@ -236,11 +254,11 @@ func (kitCredentialHandler) Recovered(_ context.Context, e *entry) error {
 	phase := kitStartPhase(kr)
 	st := &kitCredStart{kr: kr, wired: map[string][]credentials.Service{}}
 	for _, c := range creds {
-		has, err := m.hasKitValue(kr.sb.Name, c.b.Service)
+		v, err := m.kitCredValueOf(kr.sb.Name, c)
 		if err != nil {
 			return kitCredStoreError(kr.sb.Name, c.b.Service)
 		}
-		if has {
+		if v.has() || kitCredLogin(c) {
 			st.wired[c.b.Phase] = append(st.wired[c.b.Phase], c.def)
 		}
 	}
@@ -294,9 +312,9 @@ func (m *manager) sandboxName(e *entry) string {
 
 // checkKitCredentials checks the credential requests of tr against the
 // approved surface, and returns the definitions of their bindings. A
-// request with the oauth form is an error when it is required, and a
-// warning when it is optional. name is the name of the sandbox, for the
-// texts.
+// request with oauth passthrough is an error when it is required, and a
+// warning when it is optional. A credential file that Sandpit cannot
+// write is an error. name is the name of the sandbox, for the texts.
 func checkKitCredentials(name string, tr *kits.Translation, surface spec.Surface) ([]kitCred, []string, error) {
 	if tr == nil {
 		return nil, nil, nil
@@ -321,10 +339,10 @@ func checkKitCredentials(name string, tr *kits.Translation, surface spec.Surface
 				Code:    CodeUnavailable,
 				Reason:  ReasonKitCapabilityUnsupported,
 				Message: "sandbox " + name + ": " + cleanText(err.Error(), maxErrText),
-				Hint:    "Use kits that ask for an API key, or turn the capability off: --reject-capability credential@1",
+				Hint:    "Use kits that do not ask for oauth passthrough, or turn the capability off: --reject-capability credential@1",
 			}
 		case errors.Is(err, credentials.ErrKitOAuth):
-			w := kitCredWarning + b.Service + " uses the oauth form of credential@1, which this version of Sandpit does not apply. It is optional, so the kits start without it."
+			w := kitCredWarning + b.Service + " asks for oauth passthrough, which Sandpit refuses, because the real token would go into the sandbox. It is optional, so the kits start without it."
 			if !slices.Contains(warnings, w) {
 				warnings = append(warnings, w)
 			}
@@ -335,6 +353,16 @@ func checkKitCredentials(name string, tr *kits.Translation, surface spec.Surface
 				Reason:  ReasonKitInvalid,
 				Message: "sandbox " + name + ": " + cleanText(err.Error(), maxErrText),
 				Hint:    kitRecreateHint(name),
+			}
+		}
+		if o := b.Credential.OAuth; o != nil && o.CredentialFile != nil && b.Phase == kits.PhaseRuntime {
+			if err := credentials.CheckKitCredentialFile(def, o.CredentialFile); err != nil {
+				return nil, nil, &Error{
+					Code:    CodeConflict,
+					Reason:  ReasonKitInvalid,
+					Message: "sandbox " + name + ": the kit credential " + cleanText(b.Service, maxErrText) + ": " + cleanText(err.Error(), maxErrText),
+					Hint:    kitRecreateHint(name),
+				}
 			}
 		}
 		c := kitCred{b: b, def: def}
@@ -447,15 +475,6 @@ func kitCredStoreError(name, service string) *Error {
 		"cannot read the secret store for the kit credential %s of sandbox %s", service, name)
 }
 
-// hasKitValue tells if the secret store has a usable value for the kit
-// credential service of the sandbox name.
-func (m *manager) hasKitValue(name, service string) (bool, error) {
-	if m.sec == nil {
-		return false, nil
-	}
-	return credentials.HasKitValue(m.sec, name, service)
-}
-
 // startKitCredentials is the credential part of the first policy step of
 // a start: it reads the secret store, makes the bindings, sets the
 // warnings and puts the placeholders into the guest config of the start.
@@ -472,24 +491,44 @@ func (m *manager) startKitCredentials(kr *kitRun) (*kitCredStart, error) {
 		phases = append(phases, kits.PhaseInstall)
 	}
 	private := kitArgValues(kr.comp)
-	var wired []kitCred
+	var wired []kitWired
 	var skipped []string
 	for _, c := range creds {
 		if !slices.Contains(phases, c.b.Phase) {
 			continue
 		}
-		has, err := m.hasKitValue(name, c.b.Service)
+		v, err := m.kitCredValueOf(name, c)
 		switch {
 		case err != nil:
 			return nil, kitCredStoreError(name, c.b.Service)
-		case has:
-			wired = append(wired, c)
+		case v.has():
+			wired = append(wired, kitWired{c: c, v: v})
 		case c.b.Required:
+			hint := "Set the secret, then start the sandbox again: " + kitCredSetCommand(c, name, private)
+			if c.b.Credential.OAuth != nil {
+				hint = kitCredOAuthHelp(c, name, private, true)
+			}
 			return nil, &Error{
 				Code:    CodeConflict,
 				Reason:  ReasonKitCredentialMissing,
 				Message: "the kit credential " + c.b.Service + " of sandbox " + name + " has no secret",
-				Hint:    "Set the secret, then start the sandbox again: " + kitCredSetCommand(c, name, private),
+				Hint:    hint,
+			}
+		case c.b.Credential.OAuth != nil:
+			w := kitCredWarning + c.b.Service + " has no secret. It is optional, so the kits start without it."
+			if help := kitCredOAuthHelp(c, name, private, true); help != "" {
+				w += " " + help
+			}
+			if kitCredLogin(c) {
+				// The proxy owns the token endpoint, so that a login in
+				// the sandbox gives the guest only the sentinels.
+				wired = append(wired, kitWired{c: c})
+			}
+			if !slices.Contains(warnings, w) {
+				warnings = append(warnings, w)
+				if !kitCredLogin(c) {
+					skipped = append(skipped, c.b.Service)
+				}
 			}
 		default:
 			w := kitCredWarning + c.b.Service + " has no secret. It is optional, so the kits start without it. To use it, set it and start the sandbox again: " + kitCredSetCommand(c, name, private)
@@ -499,6 +538,11 @@ func (m *manager) startKitCredentials(kr *kitRun) (*kitCredStart, error) {
 			}
 		}
 	}
+	files, fileWarnings, err := m.kitCredFiles(kr, wired)
+	if err != nil {
+		return nil, err
+	}
+	warnings = append(warnings, fileWarnings...)
 	if err := m.ensureKitBindings(kr.e, kitCredServices(creds)); err != nil {
 		return nil, err
 	}
@@ -512,10 +556,13 @@ func (m *manager) startKitCredentials(kr *kitRun) (*kitCredStart, error) {
 	m.mu.Lock()
 	state := kr.e.sb.Creds
 	m.mu.Unlock()
-	for _, c := range wired {
+	for _, w := range wired {
+		c := w.c
 		st.wired[c.b.Phase] = append(st.wired[c.b.Phase], c.def)
 		v := c.env()
-		if v == "" {
+		if v == "" || !w.v.text {
+			// An OAuth record gets no guest variable: the variable of
+			// the apiKey form would make the agent use an API key.
 			continue
 		}
 		p, ok := state.KitPlaceholder(c.b.Service)
@@ -535,9 +582,12 @@ func (m *manager) startKitCredentials(kr *kitRun) (*kitCredStart, error) {
 			cfg.RuntimeEnv[k] = v
 		}
 	}
+	for _, f := range files {
+		cfg.Files = kitPutFile(cfg.Files, f)
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, &Error{Code: CodeConflict, Reason: ReasonKitInvalid, Hint: kitRecreateHint(name),
-			Message: "the guest variables of the kit credentials of sandbox " + name + " do not fit in the kit configuration"}
+			Message: "the guest variables or the credential files of the kit credentials of sandbox " + name + " do not fit in the kit configuration"}
 	}
 	setKitCredStart(kr.e, st)
 	return st, nil
