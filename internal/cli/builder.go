@@ -36,7 +36,8 @@ import (
 // At the end, the CLI removes the builder sandbox and the temporary folder.
 
 // builderImage is the guest path of the image archive that the build
-// command of a buildJob writes.
+// command of a buildJob writes: a Docker archive, or the tar file of an OCI
+// layout for kit build.
 const builderImage = "/tmp/image.tar"
 
 // importCancelTimeout limits the call that cancels a template import after
@@ -56,6 +57,15 @@ type buildJob struct {
 	// the tag to builderImage with docker save. sb is the builder
 	// sandbox.
 	prepare func(ctx context.Context, c *client.Client, name string, sb *api.Sandbox) ([]string, error)
+	// tool names the build command in an error, for example "docker
+	// build" (the default).
+	tool string
+	// finish, when it is set, takes the place of steps 4 and 5 after the
+	// copy-out: it checks the image archive at the path archive on this
+	// computer and sends it to the daemon. The archive is in a temporary
+	// folder that runBuildJob removes after finish. kit build uses it for
+	// an OCI layout.
+	finish func(ctx context.Context, c *client.Client, archive string) (*api.Operation, error)
 }
 
 func randomHex(n int) string {
@@ -112,7 +122,11 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 	if err := a.runBuilder(ctx, c, name, shArgs, true); err != nil {
 		var ex *exitError
 		if errors.As(err, &ex) {
-			return nil, &cmdError{msg: fmt.Sprintf("docker build failed with exit code %d", ex.code), hint: "Look at the build output above. Use --keep to keep the builder sandbox."}
+			tool := j.tool
+			if tool == "" {
+				tool = "docker build"
+			}
+			return nil, &cmdError{msg: fmt.Sprintf("%s failed with exit code %d", tool, ex.code), hint: "Look at the build output above. Use --keep to keep the builder sandbox."}
 		}
 		return nil, err
 	}
@@ -129,6 +143,9 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*a
 	archive, err := a.copyOutFile(ctx, c, name, builderImage, tmp)
 	if err != nil {
 		return nil, err
+	}
+	if j.finish != nil {
+		return j.finish(ctx, c, archive)
 	}
 	if err := checkBuiltTags(archive, j.tag, j.want); err != nil {
 		return nil, err
@@ -166,6 +183,12 @@ func (a *app) copyOutFile(ctx context.Context, c *client.Client, sandbox, guestP
 // for the import and returns the operation. Ctrl-C (the end of ctx) stops
 // the upload, or cancels the import on the daemon.
 func (a *app) importImage(ctx context.Context, c *client.Client, file, tag string) (*api.Operation, error) {
+	return a.importFile(ctx, c, file, tag, api.ImportTemplateParamsFormatDockerArchive)
+}
+
+// importFile is importImage for an image archive file in the format
+// format: a Docker archive, or the tar file of an OCI layout.
+func (a *app) importFile(ctx context.Context, c *client.Client, file, tag string, format api.ImportTemplateParamsFormat) (*api.Operation, error) {
 	f, err := os.Open(file)
 	if err != nil {
 		return nil, &cmdError{msg: fmt.Sprintf("cannot read the image archive %s: %s", file, pathErrText(err))}
@@ -183,7 +206,7 @@ func (a *app) importImage(ctx context.Context, c *client.Client, file, tag strin
 	if c.Remote() {
 		a.infof("This computer sends the image to the server.")
 	}
-	return a.importStream(ctx, c, f, client.ImportTemplateOptions{Format: api.ImportTemplateParamsFormatDockerArchive, Tag: tag})
+	return a.importStream(ctx, c, f, client.ImportTemplateOptions{Format: format, Tag: tag})
 }
 
 // pathErrText returns the reason of a file error with no path, for example

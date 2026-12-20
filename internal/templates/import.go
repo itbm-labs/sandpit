@@ -42,6 +42,10 @@ type ImportOptions struct {
 // its work with other calls, and it stops when ctx ends. When the store
 // already has the digest, Import adds the references and makes only the
 // artefacts that are missing.
+//
+// An OCI layout whose image has the kit descriptor annotation becomes a
+// kit with the references of o.Refs, with the checks of PullKit, and with
+// no artefacts (kitimport.go). sandpit kit build sends its kits this way.
 func (s *Store) Import(ctx context.Context, o ImportOptions, progress func(string)) (*Template, error) {
 	return s.impl.importImage(ctx, o, progress)
 }
@@ -72,6 +76,13 @@ func (s *store) importImage(ctx context.Context, o ImportOptions, progress func(
 	// folder that goes after the import.
 	src.tags = names
 	shown := names[0]
+
+	// An OCI layout with a kit descriptor is a kit (kitimport.go).
+	if src.kind == kindLayout {
+		if t, ok, err := s.importKit(ctx, src.path, names, emit); ok {
+			return t, err
+		}
+	}
 
 	emit("importing " + shown)
 	img, err := src.image(ctx)

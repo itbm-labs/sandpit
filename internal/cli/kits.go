@@ -78,10 +78,10 @@ var kitOptionFlags = []string{
 // register adds the kit flags to fs. With recreate, the help tells what
 // a recreate keeps when a flag is not given.
 func (f *kitFlags) register(fs *pflag.FlagSet, recreate bool) {
-	kitHelp := "kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable)"
+	kitHelp := "kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first"
 	rejectHelp := "optional capability type of the kits to turn off, for example volume@1 (repeatable)"
 	if recreate {
-		kitHelp = "new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox)"
+		kitHelp = "new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first"
 		rejectHelp = "optional capability type of the kits to turn off, for example volume@1 (repeatable; the default keeps the types that the sandbox turned off; --reject-capability '' turns them all on again)"
 	}
 	fs.StringArrayVar(&f.kits, "kit", nil, kitHelp)
@@ -165,16 +165,14 @@ func (a *app) kitOptions(cmd *cobra.Command, f *kitFlags) (*api.KitOptions, erro
 // kits gets its image from its workload kit, so --template does not work
 // with --kit.
 func (a *app) buildKits(cmd *cobra.Command, f *createFlags, req *api.SandboxCreate) error {
-	refs, err := a.kitRefs(cmd, f.kit.kits, "--kit")
-	if err != nil {
-		return err
-	}
+	// The checks of the flags come first: a kit folder in --kit builds,
+	// and that takes long.
 	reject := rejectList(f.kit.reject)
 	opts, err := a.kitOptions(cmd, &f.kit)
 	if err != nil {
 		return err
 	}
-	if len(refs) == 0 {
+	if len(f.kit.kits) == 0 {
 		if len(reject) > 0 || opts != nil {
 			return usagef(cmd, "--reject-capability and the --kit-* option flags need --kit")
 		}
@@ -182,6 +180,10 @@ func (a *app) buildKits(cmd *cobra.Command, f *createFlags, req *api.SandboxCrea
 	}
 	if f.template != "" {
 		return usagef(cmd, "--template does not work with --kit: the image of a sandbox with kits comes from its workload kit")
+	}
+	refs, err := a.kitRefs(cmd, f.kit.kits, "--kit")
+	if err != nil {
+		return err
 	}
 	req.Kits = &refs
 	if len(reject) > 0 {
@@ -259,7 +261,11 @@ func parseKitArg(s string) (api.KitRefArgs, error) {
 
 // kitRefs parses the kit values of --kit, or of the arguments of a
 // command. what names them in an error, for example "--kit". A relative
-// path of an OCI layout becomes absolute.
+// path of an OCI layout becomes absolute. A kit folder builds first
+// (kitbuild.go): the value then gets the reference of the kit, and the
+// build arguments of the folder go to the build. kitRefs checks all the
+// values before it builds a folder, so that a bad value does not come
+// after a long build.
 func (a *app) kitRefs(cmd *cobra.Command, list []string, what string) ([]api.KitRefArgs, error) {
 	out := make([]api.KitRefArgs, 0, len(list))
 	for i, s := range list {
@@ -267,10 +273,22 @@ func (a *app) kitRefs(cmd *cobra.Command, list []string, what string) ([]api.Kit
 		if err != nil {
 			return nil, usagef(cmd, "bad %s value %d: %v. Use REF[,NAME=VALUE...]", what, i+1, err)
 		}
-		if k.Ref, err = a.layoutRef(k.Ref); err != nil {
-			return nil, err
+		if !isFolderKit(k.Ref) {
+			if k.Ref, err = a.layoutRef(k.Ref); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, k)
+	}
+	for i, k := range out {
+		if !isFolderKit(k.Ref) {
+			continue
+		}
+		built, err := a.folderKit(cmd, k)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = built
 	}
 	return out, nil
 }
@@ -856,9 +874,12 @@ host folders. These give the permissions of the sandbox. A grant records
 the permissions that you accept for a set of kits. Without a grant, a
 create asks for a kit approval.
 
+A kit folder on this computer (a reference that starts with ".", "/" or
+"~/") builds first: see sandpit kit build.
+
 The display names, the descriptions and the permissions come from the
 kits. The commands show them as escaped text.`
-	cmd.AddCommand(a.kitPullCmd(), a.kitLsCmd(), a.kitInspectCmd(), a.kitRmCmd(), a.kitSelectionCmd(),
+	cmd.AddCommand(a.kitPullCmd(), a.kitBuildCmd(), a.kitLsCmd(), a.kitInspectCmd(), a.kitRmCmd(), a.kitSelectionCmd(),
 		a.kitGrantsCmd(), a.kitGrantCmd(), a.kitRevokeCmd(), a.kitVolumesCmd(), a.kitHostMountsCmd())
 	return cmd
 }
@@ -996,10 +1017,11 @@ func (a *app) kitInspectCmd() *cobra.Command {
 		Use:   "inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]...",
 		Short: "Show the capabilities and the permissions of kits",
 		Long: `Inspect composes kits as a create does, and shows the result. It makes
-nothing. Give the workload kit first, then the mixin kits. Give the
-arguments of a kit after its reference, for example
+no sandbox and no grant. Give the workload kit first, then the mixin kits.
+Give the arguments of a kit after its reference, for example
 ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
-layouts on the daemon host.
+layouts on the daemon host. A kit folder on this computer (./DIR) builds
+first and goes into the kit store, as with sandpit kit build.
 
 The summary shows each capability and the decision of the daemon, the
 permissions of the kits, and the new permissions: the permissions that no
@@ -1447,6 +1469,12 @@ recreate shows the new permissions and asks.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
 			var req api.SandboxRecreate
+			var err error
+			// The kit options first: a kit folder in --kit builds, and
+			// that takes long.
+			if req.KitOptions, err = a.kitOptions(cmd, &f); err != nil {
+				return err
+			}
 			kits, err := a.kitRefs(cmd, f.kits, "--kit")
 			if err != nil {
 				return err
@@ -1458,9 +1486,6 @@ recreate shows the new permissions and asks.`,
 				// An empty list turns on all the optional types again.
 				r := rejectList(f.reject)
 				req.RejectCapabilities = &r
-			}
-			if req.KitOptions, err = a.kitOptions(cmd, &f); err != nil {
-				return err
 			}
 			c, err := a.client()
 			if err != nil {

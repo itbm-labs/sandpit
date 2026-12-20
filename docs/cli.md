@@ -104,7 +104,7 @@ Options:
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
-| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -207,7 +207,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--kit STRING` | New kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). |
+| `--kit STRING` | New kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -302,7 +302,7 @@ Options:
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
-| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
 | `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
 | `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
@@ -1340,8 +1340,68 @@ host folders. These give the permissions of the sandbox. A grant records
 the permissions that you accept for a set of kits. Without a grant, a
 create asks for a kit approval.
 
+A kit folder on this computer (a reference that starts with ".", "/" or
+"~/") builds first: see sandpit kit build.
+
 The display names, the descriptions and the permissions come from the
 kits. The commands show them as escaped text.
+
+### sandpit kit build
+
+Build a kit from a kit folder.
+
+```text
+sandpit kit build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR [flags]
+```
+
+Build builds a kit image from the kit folder DIR, so that the host needs no
+Docker. DIR is a folder with a kit descriptor, or the descriptor file. In a
+folder, build uses NAME.yaml, where NAME is the name of the folder. If that
+file does not exist, build uses the only descriptor in the folder.
+
+Build makes a builder sandbox from the base template, copies DIR into it
+and runs docker buildx build with the kit frontend of the Kit
+Specification. The frontend builds the content recipe, checks the kit and
+adds the descriptor to the image. A set (kind: set) gets the kits that it
+names and becomes one workload or mixin kit. Then build copies the kit out
+to this computer and sends it to the kit store of the daemon. At the end it
+removes the builder sandbox. The builder sandbox uses the network policy of
+the host, so the policy must allow Docker Hub (for the frontend) and the
+registries of the images that the kit uses.
+
+Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH
+comes from the content of DIR, the descriptor file, the build arguments
+and the frontend. The CLI records each build in kit-builds.json in its data
+folder. When the kit store still has the kit of an earlier build with the
+same content, arguments and reference, build uses that kit and does not
+build again. Use --no-cache to build again. A build with --layout, and a
+set that names a kit without a digest, always build again.
+
+--arg gives a build argument of the kit (an argument with buildArg). Give
+the create arguments of the kit at create, with --kit DIR,NAME=VALUE.
+
+You can also give a kit folder to --kit of run, create and recreate, and
+to kit inspect and kit grant. The command then builds the folder first.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--arg STRING` | Build argument of the kit NAME=VALUE (repeatable). |
+| `--base STRING` | Template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default. The default is `ghcr.io/sandpit/base:1`. |
+| `--keep` | Keep the builder sandbox after the build, to look for errors. |
+| `--layout STRING` | Also write the kit as an OCI layout to the folder OUT on this computer. |
+| `--no-cache` | Build again, also when the kit store has the kit of an earlier build. |
+| `-t, --tag STRING` | Reference of the kit, for example my-kit:1 (default sandpit.invalid/kit/NAME:HASH). |
+
+Examples:
+
+```console
+$ sandpit kit build ./hello
+$ sandpit kit build -t my-kit:1 --arg greeting=there ./hello
+$ sandpit kit build --layout ./out ./team
+$ sandpit run shell --kit ./hello,greeting=there
+```
 
 ### sandpit kit grant
 
@@ -1437,10 +1497,11 @@ sandpit kit inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]... [flags]
 ```
 
 Inspect composes kits as a create does, and shows the result. It makes
-nothing. Give the workload kit first, then the mixin kits. Give the
-arguments of a kit after its reference, for example
+no sandbox and no grant. Give the workload kit first, then the mixin kits.
+Give the arguments of a kit after its reference, for example
 ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
-layouts on the daemon host.
+layouts on the daemon host. A kit folder on this computer (./DIR) builds
+first and goes into the kit store, as with sandpit kit build.
 
 The summary shows each capability and the decision of the daemon, the
 permissions of the kits, and the new permissions: the permissions that no
