@@ -315,6 +315,7 @@ func (a *agent) boot() {
 	a.step("write the Git identity", a.bootGit)
 	a.step("prepare the SSH agent socket", a.bootSSHAgent)
 	a.step("start the BROWSER shim", a.startBrowser)
+	a.step("make the xdg-open helper of open-url", a.bootKitOpenURL)
 	a.step("make the kit folder", a.bootKitDir)
 	a.step("write the agent files", a.writeAgentFiles)
 	close(a.ready)

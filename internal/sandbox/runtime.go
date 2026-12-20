@@ -83,6 +83,10 @@ type runtime struct {
 	// forward the SSH agent.
 	ssh *sshRun
 
+	// openURL is the open-url@1 state of the boot (kit_openurl.go), or nil
+	// when the kits of the sandbox do not select open-url@1.
+	openURL *kitOpenURL
+
 	// rmu guards redirects, the open redirect forwards of the OAuth logins
 	// of the guest (browser.go), and rclosed, which is true after the end
 	// of the sessions.
@@ -212,7 +216,11 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if rt.ssh != nil {
 		n++
 	}
-	if m.oauth != nil {
+	// The browser loop serves the OAuth hooks, and open-url@1 of the kits
+	// (kit_openurl.go).
+	rt.openURL = kitOpenURLActive(sb.ID)
+	browser := m.oauth != nil || rt.openURL != nil
+	if browser {
 		n++
 	}
 	// A driver with a disk device of the size of the limit applies the
@@ -240,7 +248,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if rt.ssh != nil {
 		rt.goRun(rt.sshLoop)
 	}
-	if m.oauth != nil {
+	if browser {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)

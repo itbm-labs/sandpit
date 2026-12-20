@@ -93,6 +93,21 @@ const (
 	// FeatureKitSSHAgent tells that the guest agent applies
 	// Config.Kit.SSHAgentInstallOnly.
 	FeatureKitSSHAgent = "kit-ssh-agent"
+	// FeatureKitOpenURL tells that the guest agent applies
+	// Config.Kit.OpenURL: it makes KitOpenURLHelper and puts
+	// KitOpenURLDir first in the PATH of the hooks, of the workload and of
+	// each exec.
+	FeatureKitOpenURL = "kit-open-url"
+)
+
+// The xdg-open helper of open-url@1 (KitConfig.OpenURL). The helper is a
+// symbolic link to BrowserShim, so it sends the URL to the daemon through
+// the BROWSER socket. The daemon sets BROWSER to KitOpenURLHelper.
+const (
+	// KitOpenURLDir is the folder of the helper.
+	KitOpenURLDir = BrowserSocketDir + "/bin"
+	// KitOpenURLHelper is the helper.
+	KitOpenURLHelper = KitOpenURLDir + "/xdg-open"
 )
 
 // MaxKitGitText is the longest name and the longest email address of a

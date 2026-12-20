@@ -172,6 +172,11 @@ func (a *agent) runKitInstall(req guestproto.Request) guestproto.Response {
 	if err := a.applyKitGitIdentity(kc); err != nil {
 		return errResp("%v", err)
 	}
+	// The install hooks of open-url@1 need the xdg-open helper (openurl.go).
+	if err := a.checkKitOpenURL(kc); err != nil {
+		a.log.printf("kit install: %v", err)
+		return errResp("%v", err)
+	}
 	deadline := kitDeadline(req, kitInstallStepTimeout)
 	var results []guestproto.KitHookResult
 	for i, h := range kc.Install {

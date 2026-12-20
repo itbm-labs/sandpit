@@ -110,6 +110,7 @@ func (m *manager) kitHostClaims(ctx context.Context, sb *Sandbox, opts *KitOptio
 			withheld[kits.ShortType(spec.CapabilityGitIdentity)] = reason
 		}
 	}
+	m.kitOpenURLClaim(opts, sel, withheld)
 	return withheld
 }
 

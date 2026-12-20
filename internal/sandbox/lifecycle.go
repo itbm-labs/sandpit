@@ -179,6 +179,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		// (kit_ssh.go).
 		spec.Guest.GitName, spec.Guest.GitEmail = "", ""
 		spec.Guest.SSHAgent = spec.Guest.SSHAgent || kitSSHGuest(sb.ID)
+		// open-url@1 needs the BROWSER socket (kit_openurl.go).
+		spec.Guest.Browser = spec.Guest.Browser || kitOpenURLGuest(sb.ID)
 		spec.Mounts = append(spec.Mounts, kitStorageMounts(kr)...)
 		spec.Mounts = append(spec.Mounts, kitSkillMounts(kr)...)
 	}

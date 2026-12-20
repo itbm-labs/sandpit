@@ -505,6 +505,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 	}
 	if unguarded {
+		// auto-restart@1 starts the sandbox again later (kit_restart.go).
+		// sb has the state of the state file.
+		m.kitAutoRestart(e, sb.Name, sb.State)
 		// Restore the Git directories now, before the user runs Git on
 		// the host, and not only at the next start.
 		sb, _ := m.snapshot(e)
