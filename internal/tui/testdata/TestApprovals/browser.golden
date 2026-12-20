@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes   [2 Approvals (2)]   3 Network                      live · updated 12:00:00 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  SANDBOX      KIND      REQUEST                                                         EXPIRES
+> gemini-docs  browser   https://docs.example.org/start?x=\a                             expired    
+  codex-tools  kit       Python tools                                                    in 5m0s
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ URL          https://docs.example.org/start?x=\a
+ Sandbox      gemini-docs
+ Kind         browser
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Allowed SSH key me@laptop for login as git for the sandbox claude-app.
+ enter/o allow once • s allow for sandbox • A allow always • d deny • / filter • ? help • q quit

@@ -2029,18 +2029,55 @@ Open the terminal dashboard.
 sandpit tui [flags]
 ```
 
-Tui opens a dashboard in the terminal. The dashboard shows the sandboxes
-with their state and their use of CPU and memory. The events of the daemon
-update the dashboard live. The CPU use is a percentage of the CPUs of the
-sandbox.
+Tui opens a dashboard in the terminal. The dashboard has these tabs:
+  1. Sandboxes: the sandboxes with their state and their use of CPU and
+     memory. The CPU use is a percentage of the CPUs of the sandbox.
+  2. Approvals: the requests that wait for an answer.
+  3. Network: the network log of all the sandboxes.
+The events of the daemon update the dashboard live. Each list keeps at most
+1000 rows.
 
 Keys in the Sandboxes tab:
   - Up and Down, or k and j: select a sandbox.
+  - Enter: show the details of the selected sandbox.
+  - a: attach to the agent session of the selected sandbox.
+  - t: open a shell in the selected sandbox.
   - s: start the selected sandbox.
   - S: stop the selected sandbox.
   - x: remove the selected sandbox. The dashboard asks first.
 
+The details of a sandbox have three parts: Info, Network and Ports. Left
+and Right, or h and l, go to the previous or the next part. In the Info
+part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
+shows the network log of the sandbox, and has the keys of the Network tab.
+Esc closes the details. With --sandbox, the dashboard shows the details of
+that sandbox first.
+
+Keys in the Approvals tab:
+  - Enter or o: allow the selected request once.
+  - s: allow the request for its sandbox. A request for kits cannot be
+    allowed for its sandbox.
+  - A: allow the request always. The dashboard shows the warning and asks
+    first. An SSH signature or a browser request cannot be allowed always.
+  - d: deny the request.
+
+Keys in the Network tab:
+  - a: allow the host and port of the selected record for its sandbox.
+  - A: allow the host and port for all the sandboxes.
+  - d: deny the host and port for its sandbox.
+  - D: deny the host and port for all the sandboxes.
+  - f: stop or start the follow of new records.
+  - b: show only the blocked records, or all the records.
+Before it adds a rule, the dashboard shows the exact rule and asks. The
+rule has no wildcard. A DNS query, an MCP call or a blocked secret does
+not give a rule.
+
+An attach or a shell gives the terminal to the session. Press Ctrl-P Ctrl-Q
+to go back to the dashboard. The session keeps running. A stopped sandbox
+starts first.
+
 Keys in all tabs:
+  - Tab and Shift-Tab, or 1 to 9: go to a tab.
   - /: filter the rows. Enter keeps the filter, and Esc clears it.
   - r: read the data again.
   - ?: show all the keys.

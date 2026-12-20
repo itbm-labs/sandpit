@@ -88,7 +88,8 @@ func (p *prompt) view(st *styles, w, h int) string {
 }
 
 // wrap breaks plain text into lines of at most w cells at spaces. A word
-// that is longer than w is cut.
+// that is longer than w is broken into parts of w cells, so that the full
+// text shows, for example a long host name in a rule.
 func wrap(s string, w int) []string {
 	var out []string
 	line := ""
@@ -102,9 +103,28 @@ func wrap(s string, w int) []string {
 			out = append(out, truncate(line, w))
 			line = word
 		}
+		for w > 0 && width(line) > w {
+			head, rest := breakAt(line, w)
+			out = append(out, head)
+			line = rest
+		}
 	}
 	if line != "" || len(out) == 0 {
 		out = append(out, truncate(line, w))
 	}
 	return out
+}
+
+// breakAt splits plain text after at most w cells. The first part has at
+// least one character.
+func breakAt(s string, w int) (head, rest string) {
+	used := 0
+	for i, r := range s {
+		rw := width(string(r))
+		if used+rw > w && i > 0 {
+			return s[:i], s[i:]
+		}
+		used += rw
+	}
+	return s, ""
 }

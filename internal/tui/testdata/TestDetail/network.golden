@@ -1,0 +1,30 @@
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network   > claude-app           live · updated 12:00:00 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+   Info  [Network]  Ports 
+  TIME     DECISION TARGET                 PATH        RULE            DETAILS
+  11:59:00 allow    api.anthropic.com:443  transparent preset:balanced
+  11:59:01 allow    registry.npmjs.org:443 transparent preset:balanced
+> 11:59:03 deny     203.0.113.7:8443       tcp         -                                            
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 3 records. Following the log.
+ ←/→ part • a/A allow • d/D deny • f pause • b blocked only • / filter • esc back • ? help • q quit

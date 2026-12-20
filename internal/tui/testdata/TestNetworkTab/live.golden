@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals   [3 Network]                         live · updated 12:00:00 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  TIME     SANDBOX     DECISION TARGET                            PATH        DETAILS
+  11:59:00 claude-app  allow    api.anthropic.com:443             transparent
+  11:59:01 claude-app  allow    registry.npmjs.org:443            transparent
+  11:59:02 codex-tools deny     evil\x1b[2J\u202e.example.com:443 transparent no rule allows this …
+  11:59:03 claude-app  deny     203.0.113.7:8443                  tcp
+> 11:59:30 gemini-docs allow    pypi.org:443                      transparent                       
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 5 records. Following the log.
+ a/A allow • d/D deny • f pause • b blocked only • / filter • ? help • q quit

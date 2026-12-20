@@ -590,8 +590,13 @@ func TestTextHelpers(t *testing.T) {
 	if got := wrap("", 9); len(got) != 1 || got[0] != "" {
 		t.Errorf("wrap of empty text = %q", got)
 	}
-	if got := wrap("averyveryverylongword x", 6); got[0] != "avery…" {
+	// A long word breaks into parts, so that the full text shows (for
+	// example the host of a rule).
+	if got := wrap("averyveryverylongword x", 6); strings.Join(got, "|") != "averyv|eryver|ylongw|ord x" {
 		t.Errorf("wrap of a long word = %q", got)
+	}
+	if got := wrap("ab 界界界 c", 3); strings.Join(got, "|") != "ab|界|界|界|c" {
+		t.Errorf("wrap of wide characters = %q", got)
 	}
 }
 

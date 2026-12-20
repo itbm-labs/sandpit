@@ -1,4 +1,4 @@
- Sandpit  [1 Sandboxes]                 live · updated 12:00:00 
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network 
 ────────────────────────────────────────────────────────────────
   NAME         AGENT        STATE        CPU WORKSPACE
 > claude-app   claude       running        - /home/me/src/app   
@@ -9,4 +9,4 @@
 
 
  3 sandboxes, 1 running
- ↑/k up • ↓/j down • s start • S stop • x remove • / filter …
+ ↑/k up • ↓/j down • enter details • s start • S stop • x remove

@@ -2,10 +2,8 @@ package services
 
 import (
 	"context"
-	"net/netip"
-	"strconv"
-	"strings"
 
+	"github.com/itbm/sandpit/internal/recordrule"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -125,85 +123,25 @@ func (s *NetworkService) RuleForRecord(ctx context.Context, r RecordRule) (*api.
 	return s.d.Client.CreatePolicyRule(ctx, rule)
 }
 
-// ruleForRecord makes the rule of RuleForRecord.
+// ruleForRecord makes the rule of RuleForRecord. The rule comes from
+// internal/recordrule, so that the terminal dashboard makes the same rule
+// from the same record.
 func ruleForRecord(r RecordRule) (api.PolicyRuleCreate, error) {
-	var rule api.PolicyRuleCreate
-	switch r.Decision {
-	case "allow":
-		rule.Decision = api.RuleDecisionAllow
-	case "deny":
-		rule.Decision = api.RuleDecisionDeny
-	default:
-		return rule, invalidf("the decision must be allow or deny")
-	}
-	if r.Port < 1 || r.Port > 65535 {
-		return rule, invalidf("the port must be from 1 to 65535")
-	}
-	port := strconv.Itoa(r.Port)
-	switch {
-	case r.Host != "":
-		h, err := exactHost(r.Host)
-		if err != nil {
-			return rule, err
-		}
-		if a, err := netip.ParseAddr(h); err == nil {
-			rule.Hosts = []string{hostPort(a, port)}
-		} else {
-			rule.Hosts = []string{h + ":" + port}
-		}
-	case r.IP != "":
-		a, err := netip.ParseAddr(r.IP)
-		if err != nil || a.Zone() != "" {
-			return rule, invalidf("the address is not a valid IP address")
-		}
-		rule.Hosts = []string{hostPort(a.Unmap(), port)}
-	default:
-		return rule, invalidf("the record has no host and no address")
-	}
-	rule.Kind = api.Network
-	switch r.Scope {
-	case "sandbox":
+	if r.Scope == recordrule.ScopeSandbox {
 		if err := checkID("sandbox", r.Sandbox); err != nil {
-			return rule, err
+			return api.PolicyRuleCreate{}, err
 		}
-		rule.Sandbox = ptr(r.Sandbox)
-	case "global":
-	default:
-		return rule, invalidf("the scope must be sandbox or global")
+	}
+	rule, err := recordrule.Rule(recordrule.Record{
+		Sandbox:  r.Sandbox,
+		Host:     r.Host,
+		IP:       r.IP,
+		Port:     r.Port,
+		Decision: r.Decision,
+		Scope:    r.Scope,
+	})
+	if err != nil {
+		return api.PolicyRuleCreate{}, invalidf("%s", err.Error())
 	}
 	return rule, nil
-}
-
-// exactHost checks a host name from the network log for a rule: a host
-// name or an IP address, with no wildcard, port, path or space.
-func exactHost(h string) (string, error) {
-	h = strings.TrimSuffix(strings.ToLower(h), ".")
-	if strings.HasPrefix(h, "[") && strings.HasSuffix(h, "]") {
-		h = h[1 : len(h)-1]
-	}
-	if a, err := netip.ParseAddr(h); err == nil && a.Zone() == "" {
-		return a.Unmap().String(), nil
-	}
-	if h == "" || len(h) > 253 {
-		return "", invalidf("the host name is not valid")
-	}
-	for _, label := range strings.Split(h, ".") {
-		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
-			return "", invalidf("the host name is not valid")
-		}
-		for _, c := range label {
-			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
-				return "", invalidf("the host name is not valid; a rule from a record never has a wildcard")
-			}
-		}
-	}
-	return h, nil
-}
-
-// hostPort writes an address and a port for a rule: [v6]:port or v4:port.
-func hostPort(a netip.Addr, port string) string {
-	if a.Is6() && !a.Is4In6() {
-		return "[" + a.String() + "]:" + port
-	}
-	return a.Unmap().String() + ":" + port
 }
