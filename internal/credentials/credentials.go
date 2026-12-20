@@ -130,6 +130,9 @@ type InjectRule struct {
 	// QueryParam, when set, also replaces the placeholder in this URL query
 	// parameter, for example "key" for Google.
 	QueryParam string `json:"query_param,omitempty"`
+	// Format is the header value for InjectFormat, with one %s for the
+	// value, for example "Bearer %s". "%%" is a literal percent sign.
+	Format string `json:"format,omitempty"`
 }
 
 // Service is a built-in credential service.
@@ -207,6 +210,10 @@ type Binding struct {
 	// CustomLookup at request time. The binding has no Vars: all guest
 	// variables of the custom secret get Placeholder.
 	Custom bool `json:"custom,omitempty"`
+	// Kit is set for the binding of a kit credential (see ServiceFromKit).
+	// Service is then KitBindingName of the secret. Copies of a Sandbox
+	// share the KitBinding, so that a phase change reaches each copy.
+	Kit *KitBinding `json:"kit,omitempty"`
 }
 
 // Sandbox is the credential state of one sandbox. The sandbox manager makes

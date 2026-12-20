@@ -83,6 +83,12 @@ type secretPart struct {
 	placeholder string
 }
 
+// InjectFormat is the injection kind that writes Header: Format, with the
+// value in place of the one %s of Format and "%" in place of "%%". Kit
+// credentials use it, for example with the format "Bearer %s". The proxy
+// never reads the value as a format.
+const InjectFormat = "format"
+
 // load reads the bindings of the sandbox and their secrets. With refresh,
 // it refreshes the OAuth records that expire soon (see loadOAuth).
 func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value, error) {
@@ -90,6 +96,7 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 		return nil, nil
 	}
 	out := make([]value, 0, len(sb.Bindings))
+	shadowed := sb.kitSecrets()
 	for _, b := range sb.Bindings {
 		if b.Custom {
 			v, ok, err := i.loadCustom(sb.Name, b)
@@ -97,8 +104,20 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 				return nil, err
 			}
 			if ok {
+				if shadowed[b.Service] {
+					// A kit credential of the sandbox has this secret.
+					v.shadow()
+				}
 				out = append(out, v)
 			}
+			continue
+		}
+		if b.Kit != nil {
+			v, err := i.loadKit(sb.Name, b)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
 			continue
 		}
 		cs, ok := compiled[b.Service]
@@ -193,14 +212,28 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 		return false
 	}
 	h, port := splitRequestHost(host)
+	shadowed := sb.kitSecrets()
 	for _, b := range sb.Bindings {
 		var err error
 		if b.Custom {
+			if shadowed[b.Service] {
+				// A kit credential of the sandbox has this secret.
+				continue
+			}
 			c, cs, ok := customBinding(i.custom, sb.Name, b)
 			if !ok || !cs.matchHost(h, port) {
 				continue
 			}
 			_, err = lookupCustomValue(i.store, c)
+		} else if b.Kit != nil {
+			// Only an active kit binding binds hosts.
+			cs := b.Kit.active.Load()
+			if cs == nil || !cs.matchHost(h, port) {
+				continue
+			}
+			var v []byte
+			v, err = lookupKitValue(i.store, sb.Name, b.Kit.Secret)
+			clear(v)
 		} else {
 			cs, ok := compiled[b.Service]
 			if !ok || !cs.svc.Available() {
@@ -588,8 +621,14 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 	if r.Header == nil {
 		r.Header = make(http.Header)
 	}
+	owned := v.cs.svc.OwnedHeaders
+	if v.b.Kit != nil {
+		// A kit credential has one rule for each domain. A request loses
+		// only the header of the rule of its host.
+		owned = kitRuleHeaders(rule)
+	}
 	for k := range r.Header {
-		for _, o := range v.cs.svc.OwnedHeaders {
+		for _, o := range owned {
 			if strings.EqualFold(k, o) {
 				delete(r.Header, k)
 			}
@@ -598,6 +637,8 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 	switch rule.Kind {
 	case InjectHeader:
 		r.Header.Set(rule.Header, real)
+	case InjectFormat:
+		r.Header.Set(rule.Header, renderKitFormat(rule.Format, real))
 	case InjectBearer:
 		r.Header.Set("Authorization", "Bearer "+real)
 	case InjectBasicPassword:
