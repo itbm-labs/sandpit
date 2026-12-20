@@ -267,6 +267,9 @@ func (m *manager) kitGuestPhases(ctx context.Context, e *entry, rt *runtime, kr 
 	if err != nil {
 		return newError(CodeUnavailable, "", "cannot reach the guest agent of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
+	if err := m.kitGuestReady(ctx, kr, rt); err != nil {
+		return err
+	}
 	cfg := &kr.tr.Config
 	if kitStartPhase(kr) == kits.PhaseInstall {
 		if err := m.setKitPhase(e, kits.PhaseInstall); err != nil {

@@ -51,9 +51,10 @@
 //     workload (see kit.go). The guest answers with one Response frame
 //     with Response.Kit.
 //   - OpPortReverse: the guest listens on the loopback port of
-//     Request.Reverse. It answers with an OK Response frame when a guest
-//     program connects, and then the stream carries that connection as
-//     forward frames (see kit.go).
+//     Request.Reverse, and answers with an OK Response frame. It answers
+//     with a second OK Response frame when a guest program connects, and
+//     then the stream carries that connection as forward frames (see
+//     kit.go).
 //   - OpSSHServe: after an OK Response frame, the stream carries the raw
 //     bytes of one SSH connection, with the guest agent as the SSH server
 //     (see ssh.go). Request.SSH holds a private key: it never goes in a

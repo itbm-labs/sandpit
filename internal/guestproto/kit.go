@@ -33,13 +33,20 @@ import (
 //   - OpPortReverse: the guest listens on 127.0.0.1:GuestPort of
 //     Request.Reverse, with TCP or UDP. The guest never opens a stream, so
 //     the daemon keeps one OpPortReverse call open for each port. The
-//     guest answers the call with an OK Response frame when a guest
-//     program connects (TCP), or when a datagram comes from a new source
-//     address (UDP). Then the stream carries that one connection as
-//     forward frames (see ForwardConn). For UDP, each FrameFwdData frame
-//     holds one datagram of at most MaxReverseFrame bytes. The daemon then
-//     opens the next call for the port. A guest that cannot listen
-//     answers at once with OK false.
+//     guest answers the call two times. It writes the first OK Response
+//     frame at once, when it listens on the port. A guest that cannot
+//     listen answers at once with OK false. It writes the second OK
+//     Response frame when a guest program connects (TCP), or when a
+//     datagram comes from a new source address (UDP). Then the stream
+//     carries that one connection or flow, and the daemon opens the next
+//     call for the port. A TCP connection uses forward frames (see
+//     ForwardConn). For UDP, each FrameFwdData frame holds one datagram of
+//     0 to MaxReverseFrame bytes, and a FrameFwdCloseWrite frame with no
+//     data ends the flow. A daemon that closes the stream before the
+//     second Response frame cancels the call. When the guest sees the end
+//     of the call before a connection comes, it gives the connection or
+//     the datagram to the next call for the port. Otherwise the
+//     connection gets a reset.
 //
 // The hello answer lists FeatureKit when the guest agent serves
 // OpKitInstall and OpKitStart, FeatureKitConfine when it applies
