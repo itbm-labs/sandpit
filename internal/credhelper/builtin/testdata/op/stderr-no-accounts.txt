@@ -1,0 +1,7 @@
+No accounts configured for use with 1Password CLI.
+
+ - Turn on the 1Password desktop app integration to sign in with the accounts you've added to the app: https://developer.1password.com/docs/cli/app-integration/ for details.
+ - Add an account manually with 'op account add' and sign in by entering your password on the command line. See 'op account add --help' for details.
+ - Authenticate using a 1Password service account by setting the 'OP_SERVICE_ACCOUNT_TOKEN' environment variable to your service account token. Learn more: https://developer.1password.com/docs/service-accounts/ 
+ - Use 1Password CLI with a Connect server by setting the 'OP_CONNECT_HOST' and 'OP_CONNECT_TOKEN' environment variables to your Connect host and token, respectively. Learn more: https://developer.1password.com/docs/connect/
+[ERROR] 2026/12/20 20:33:41 could not read secret 'op://Private/GitHub/token': error initializing client: 

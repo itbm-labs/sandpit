@@ -15,9 +15,10 @@
 # go into the release in the same way.
 #
 # The builds are reproducible: -trimpath, no build ID, and file times from
-# the commit time. sandpit, sandpitd and sandpit-init are static
-# (CGO_ENABLED=0). sandpit-vmm is the only cgo build (CGO_ENABLED=1), so
-# its result also depends on the version of the C compiler and of glibc.
+# the commit time. sandpit, sandpitd, sandpit-init and the credential
+# helpers are static (CGO_ENABLED=0). sandpit-vmm is the only cgo build
+# (CGO_ENABLED=1), so its result also depends on the version of the C
+# compiler and of glibc.
 #
 # The cgo build needs gcc for amd64 and aarch64-linux-gnu-gcc for arm64.
 # On Debian and Ubuntu, install the packages gcc, gcc-aarch64-linux-gnu and
@@ -137,9 +138,68 @@ builds:
     ldflags: *build_ldflags
     mod_timestamp: "{{ .CommitTimestamp }}"
 
+  # The built-in credential helpers (sandpit-credential-<name>). The
+  # daemon finds them in its own folder, so the tarball and the packages
+  # put them next to sandpitd. Each helper runs the command-line tool of a
+  # password manager or a secret manager. The release does not include
+  # these tools.
+  - id: sandpit-credential-1password
+    main: ./cmd/sandpit-credential-1password
+    binary: sandpit-credential-1password
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *build_flags
+    ldflags: *build_ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  - id: sandpit-credential-vault
+    main: ./cmd/sandpit-credential-vault
+    binary: sandpit-credential-vault
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *build_flags
+    ldflags: *build_ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  - id: sandpit-credential-aws
+    main: ./cmd/sandpit-credential-aws
+    binary: sandpit-credential-aws
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *build_flags
+    ldflags: *build_ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  - id: sandpit-credential-gcp
+    main: ./cmd/sandpit-credential-gcp
+    binary: sandpit-credential-gcp
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *build_flags
+    ldflags: *build_ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+  - id: sandpit-credential-azure
+    main: ./cmd/sandpit-credential-azure
+    binary: sandpit-credential-azure
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: *build_flags
+    ldflags: *build_ldflags
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
 archives:
   - id: tarball
-    ids: [sandpit, sandpitd, sandpit-vmm, sandpit-init]
+    ids:
+      - sandpit
+      - sandpitd
+      - sandpit-vmm
+      - sandpit-init
+      - sandpit-credential-1password
+      - sandpit-credential-vault
+      - sandpit-credential-aws
+      - sandpit-credential-gcp
+      - sandpit-credential-azure
     formats: [tar.gz]
     name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     wrap_in_directory: true
@@ -175,7 +235,16 @@ archives:
 nfpms:
   - id: packages
     package_name: sandpit
-    ids: [sandpit, sandpitd]
+    # The programs of these builds go to bindir. The daemon finds the
+    # credential helpers there, in its own folder.
+    ids:
+      - sandpit
+      - sandpitd
+      - sandpit-credential-1password
+      - sandpit-credential-vault
+      - sandpit-credential-aws
+      - sandpit-credential-gcp
+      - sandpit-credential-azure
     file_name_template: "{{ .ConventionalFileName }}"
     vendor: The Sandpit Authors
     homepage: https://github.com/itbm/sandpit
@@ -185,8 +254,8 @@ nfpms:
       Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI in
       isolated sandboxes with a deny-by-default network policy. Real
       credentials stay on the host. This package has the CLI, the daemon,
-      the sandbox helper, the guest agent, gVisor runsc, and libkrun with
-      the guest kernel for the microVM backend.
+      the credential helpers, the sandbox helper, the guest agent, gVisor
+      runsc, and libkrun with the guest kernel for the microVM backend.
     license: Apache-2.0
     section: utils
     priority: optional

@@ -103,6 +103,12 @@ chmod 0700 "$DIR/home"
 for b in sandpit sandpitd sandpit-vmm sandpit-init; do
 	install -m 0755 -o "$TUID" -g "$TGID" "$REPO/bin/$b" "$DIR/bin/$b"
 done
+# The built-in credential helpers go next to sandpitd, where the daemon
+# finds them.
+for b in "$REPO"/bin/sandpit-credential-*; do
+	[ -x "$b" ] || continue
+	install -m 0755 -o "$TUID" -g "$TGID" "$b" "$DIR/bin/${b##*/}"
+done
 as_user test -x "$DIR/bin/sandpitd" || die "$USER_ARG cannot run $DIR/bin/sandpitd; check the modes of the parent folders of $DIR"
 
 CA=""

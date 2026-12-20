@@ -1,7 +1,7 @@
 # Makefile for Sandpit.
 #
 # Common targets:
-#   make build       build the four binaries and the git-remote-sandpit link into bin/
+#   make build       build the binaries, the credential helpers and the git-remote-sandpit link into bin/
 #   make test        run the unit tests with the race detector
 #   make test-short  run the unit tests that need no network
 #   make fuzz        run each fuzz target for FUZZTIME
@@ -15,7 +15,7 @@
 #   make vet-windows run go vet for Windows on amd64 and arm64
 #   make actionlint  check the GitHub workflows with actionlint
 #   make nfpm        run nfpm (NFPM_ARGS), the tool of the desktop packages
-#   make install     install the binaries (PREFIX, DESTDIR, GUEST_DIR)
+#   make install     install the binaries and the credential helpers (PREFIX, DESTDIR, GUEST_DIR)
 #   make clean       remove the build output
 #
 # Desktop app (the nested module in desktop/):
@@ -54,7 +54,8 @@ LDFLAGS := -s -w \
 	-X $(MODULE)/internal/version.Commit=$(COMMIT)
 GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 
-# sandpit, sandpitd and sandpit-init are static: CGO_ENABLED=0.
+# sandpit, sandpitd, sandpit-init and the credential helpers are static:
+# CGO_ENABLED=0.
 # sandpit-init runs as PID 1 in the guest, so it must not need a dynamic
 # loader. The guest is always Linux, so the build makes sandpit-init for
 # Linux also on a macOS host. sandpit-vmm is the only cgo build (CGO_ENABLED=1), because it
@@ -65,7 +66,13 @@ GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 #   make build GOARCH=arm64 CC=aarch64-linux-gnu-gcc
 export CGO_ENABLED := 0
 
-STATIC_BINS := sandpit sandpitd sandpit-init
+# The built-in credential helpers (cmd/sandpit-credential-*). The daemon
+# finds them in its own folder, so they go next to sandpitd. Each helper
+# runs the command-line tool of a password manager or secret manager.
+HELPERS := 1password vault aws gcp azure
+HELPER_BINS := $(addprefix sandpit-credential-,$(HELPERS))
+
+STATIC_BINS := sandpit sandpitd sandpit-init $(HELPER_BINS)
 VMM_BIN := sandpit-vmm
 BINS := $(STATIC_BINS) $(VMM_BIN)
 BIN_DIR := bin
@@ -298,16 +305,16 @@ all: lint build test
 help:
 	@sed -n 's/^## //p' $(firstword $(MAKEFILE_LIST))
 
-## build: build all binaries and the git-remote-sandpit link into bin/.
+## build: build all binaries, the credential helpers and the git-remote-sandpit link into bin/.
 build:
 	@mkdir -p $(BIN_DIR)
-	$(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/sandpit ./cmd/sandpitd
+	$(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/sandpit ./cmd/sandpitd $(addprefix ./cmd/,$(HELPER_BINS))
 	GOOS=linux $(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/sandpit-init
 	CGO_ENABLED=1 $(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/$(VMM_BIN)
 	ln -sf sandpit $(BIN_DIR)/$(GIT_REMOTE_LINK)
 	@$(MAKE) --no-print-directory check-static
 
-## check-static: make sure that sandpit, sandpitd and sandpit-init are static, and that sandpit-vmm needs only the C library.
+## check-static: make sure that sandpit, sandpitd, sandpit-init and the credential helpers are static, and that sandpit-vmm needs only the C library.
 # The ELF checks need readelf (GNU binutils). Without readelf, only the
 # CGO_ENABLED checks run.
 check-static:
@@ -696,7 +703,7 @@ sdk-test: sdk-fake
 completions:
 	sh scripts/completions.sh $(BIN_DIR)/completions
 
-## install: install the binaries, the git-remote-sandpit link, the systemd user unit and the guest artefacts of GUEST_DIR.
+## install: install the binaries, the credential helpers, the git-remote-sandpit link, the systemd user unit and the guest artefacts of GUEST_DIR.
 # Each file in LIBDIR replaces the old file by rename (see install_file).
 install:
 	@for b in $(BINS); do \
@@ -709,7 +716,7 @@ install:
 		done; \
 	fi
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(SYSTEMD_USER_DIR)
-	install -m 0755 $(BIN_DIR)/sandpit $(BIN_DIR)/sandpitd $(DESTDIR)$(BINDIR)/
+	install -m 0755 $(BIN_DIR)/sandpit $(BIN_DIR)/sandpitd $(addprefix $(BIN_DIR)/,$(HELPER_BINS)) $(DESTDIR)$(BINDIR)/
 	ln -sf sandpit $(DESTDIR)$(BINDIR)/$(GIT_REMOTE_LINK)
 	$(call install_file,0755,$(BIN_DIR)/sandpit-vmm,$(DESTDIR)$(LIBDIR)/sandpit-vmm)
 	$(call install_file,0755,$(BIN_DIR)/sandpit-init,$(DESTDIR)$(LIBDIR)/sandpit-init)
@@ -726,6 +733,7 @@ endif
 ## uninstall: remove the installed files.
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/sandpit $(DESTDIR)$(BINDIR)/sandpitd $(DESTDIR)$(BINDIR)/$(GIT_REMOTE_LINK)
+	rm -f $(addprefix $(DESTDIR)$(BINDIR)/,$(HELPER_BINS))
 	rm -f $(DESTDIR)$(LIBDIR)/sandpit-vmm $(DESTDIR)$(LIBDIR)/sandpit-init
 	rm -f $(addprefix $(DESTDIR)$(LIBDIR)/,$(GUEST_LIBS))
 	rm -f $(foreach a,$(RELEASE_ARCHES),$(addprefix $(DESTDIR)$(LIBDIR)/guest/$(a)/,$(GUEST_TOOLS)))

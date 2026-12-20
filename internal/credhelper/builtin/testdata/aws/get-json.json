@@ -1,0 +1,10 @@
+{
+    "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:e2e/json-DWwARk",
+    "Name": "e2e/json",
+    "VersionId": "ee19bcb6-7a21-4900-80b4-a50575160562",
+    "SecretString": "{\"api_key\":\"k1\",\"n\":5,\"o\":{\"a\":1},\"z\":null}",
+    "VersionStages": [
+        "AWSCURRENT"
+    ],
+    "CreatedDate": 1797798196
+}

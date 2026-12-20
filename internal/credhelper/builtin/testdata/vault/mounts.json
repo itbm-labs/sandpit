@@ -1,0 +1,158 @@
+{
+  "request_id": "15a59b4b-3b89-02ea-e1f5-9b849c4c1251",
+  "lease_id": "",
+  "lease_duration": 0,
+  "renewable": false,
+  "data": {
+    "auth": {
+      "token/": {
+        "accessor": "auth_token_bf4b778a",
+        "config": {
+          "default_lease_ttl": 2764800,
+          "force_no_cache": false,
+          "max_lease_ttl": 2764800,
+          "token_type": "default-service"
+        },
+        "description": "token based credentials",
+        "external_entropy_access": false,
+        "local": false,
+        "options": null,
+        "plugin_version": "",
+        "running_plugin_version": "v2.2.2+builtin.vault",
+        "running_sha256": "",
+        "seal_wrap": false,
+        "type": "token",
+        "uuid": "187e6d29-1f96-9b69-0359-e861db96e2b5"
+      }
+    },
+    "secret": {
+      "agent-registry/": {
+        "accessor": "agent-registry_c2082f8e",
+        "config": {
+          "default_lease_ttl": 2764800,
+          "force_no_cache": false,
+          "max_lease_ttl": 2764800,
+          "passthrough_request_headers": [
+            "Authorization"
+          ]
+        },
+        "description": "agent registry",
+        "external_entropy_access": false,
+        "local": false,
+        "options": null,
+        "plugin_version": "",
+        "running_plugin_version": "v2.2.2+builtin.vault",
+        "running_sha256": "",
+        "seal_wrap": false,
+        "type": "agent_registry",
+        "uuid": "3da4728f-84f0-881c-234f-3ef456224ae6"
+      },
+      "cubbyhole/": {
+        "accessor": "cubbyhole_5ef3a366",
+        "config": {
+          "default_lease_ttl": 2764800,
+          "force_no_cache": false,
+          "max_lease_ttl": 2764800
+        },
+        "description": "per-token private secret storage",
+        "external_entropy_access": false,
+        "local": true,
+        "options": null,
+        "plugin_version": "",
+        "running_plugin_version": "v2.2.2+builtin.vault",
+        "running_sha256": "",
+        "seal_wrap": false,
+        "type": "cubbyhole",
+        "uuid": "580e9617-06f3-53d4-e0c1-9935e0370216"
+      },
+      "identity/": {
+        "accessor": "identity_bd3f5496",
+        "config": {
+          "allowed_response_headers": [
+            "Location"
+          ],
+          "default_lease_ttl": 2764800,
+          "force_no_cache": false,
+          "max_lease_ttl": 2764800,
+          "passthrough_request_headers": [
+            "Authorization"
+          ]
+        },
+        "description": "identity store",
+        "external_entropy_access": false,
+        "local": false,
+        "options": null,
+        "plugin_version": "",
+        "running_plugin_version": "v2.2.2+builtin.vault",
+        "running_sha256": "",
+        "seal_wrap": false,
+        "type": "identity",
+        "uuid": "86f94c80-1685-4696-e180-d8274ac9f20a"
+      },
+      "kv1/": {
+        "accessor": "kv_0ee2672a",
+        "config": {
+          "default_lease_ttl": 2764800,
+          "force_no_cache": false,
+          "max_lease_ttl": 2764800
+        },
+        "deprecation_status": "supported",
+        "description": "",
+        "external_entropy_access": false,
+        "local": false,
+        "options": {
+          "version": "1"
+        },
+        "plugin_version": "",
+        "running_plugin_version": "v0.27.0+builtin",
+        "running_sha256": "",
+        "seal_wrap": false,
+        "type": "kv",
+        "uuid": "7899a410-04b9-837c-0ad7-8b3e50de64de"
+      },
+      "secret/": {
+        "accessor": "kv_a7ce68be",
+        "config": {
+          "default_lease_ttl": 2764800,
+          "force_no_cache": false,
+          "max_lease_ttl": 2764800
+        },
+        "deprecation_status": "supported",
+        "description": "key/value secret storage",
+        "external_entropy_access": false,
+        "local": false,
+        "options": {
+          "version": "2"
+        },
+        "plugin_version": "",
+        "running_plugin_version": "v0.27.0+builtin",
+        "running_sha256": "",
+        "seal_wrap": false,
+        "type": "kv",
+        "uuid": "8217cb8c-30f3-eda7-7bbd-4dc71c9f1a86"
+      },
+      "sys/": {
+        "accessor": "system_e949fdb0",
+        "config": {
+          "default_lease_ttl": 2764800,
+          "force_no_cache": false,
+          "max_lease_ttl": 2764800,
+          "passthrough_request_headers": [
+            "Accept"
+          ]
+        },
+        "description": "system endpoints used for control, policy and debugging",
+        "external_entropy_access": false,
+        "local": false,
+        "options": null,
+        "plugin_version": "",
+        "running_plugin_version": "v2.2.2+builtin.vault",
+        "running_sha256": "",
+        "seal_wrap": true,
+        "type": "system",
+        "uuid": "153481ac-ea18-bdfe-ced8-37a3da41e80b"
+      }
+    }
+  },
+  "warnings": null
+}
