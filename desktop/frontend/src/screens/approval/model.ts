@@ -1,9 +1,9 @@
 // The model of the approval queue, for the approval window and the
 // Approvals view of the main window. The Go side keeps the queue
-// (ApprovalService.Queue): the approvals that wait (network, ssh-sign and
-// browser), the credential-misuse alerts, the other alerts and the login
-// pages that the daemon could not open. Each text in an item comes from
-// the daemon or a guest: show it only through <Untrusted>.
+// (ApprovalService.Queue): the approvals that wait (network, ssh-sign,
+// browser and kit), the credential-misuse alerts, the other alerts and the
+// login pages that the daemon could not open. Each text in an item comes
+// from the daemon, a guest or a kit: show it only through <Untrusted>.
 
 import type { ApprovalItem, ApprovalQueue } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
@@ -22,6 +22,7 @@ export const Kinds = {
   network: "network",
   sshSign: "ssh-sign",
   browser: "browser",
+  kit: "kit",
   credentialMisuse: "credential-misuse",
   login: "login",
   alert: "alert",
@@ -64,6 +65,7 @@ export function parseQueue(v: unknown): ApprovalQueue | null {
         sandbox: typeof it.sandbox === "string" ? it.sandbox : "",
         time: typeof it.time === "string" ? it.time : "",
         window: it.window === true,
+        kit_more: typeof it.kit_more === "number" && Number.isFinite(it.kit_more) && it.kit_more > 0 ? it.kit_more : undefined,
         approval: isRecord(it.approval) ? (it.approval as unknown as ApprovalItem["approval"]) : undefined,
         alert: isRecord(it.alert) ? (it.alert as unknown as ApprovalItem["alert"]) : undefined,
         login: isRecord(it.login) ? (it.login as unknown as ApprovalItem["login"]) : undefined,
@@ -80,7 +82,7 @@ export function parseQueue(v: unknown): ApprovalQueue | null {
 
 /** isApproval tells if an item is an approval that needs an answer. */
 export function isApproval(it: ApprovalItem): boolean {
-  return it.kind === Kinds.network || it.kind === Kinds.sshSign || it.kind === Kinds.browser;
+  return it.kind === Kinds.network || it.kind === Kinds.sshSign || it.kind === Kinds.browser || it.kind === Kinds.kit;
 }
 
 /** windowItems returns the items that the approval window shows, oldest first. */
@@ -106,6 +108,10 @@ export interface Button {
   danger?: boolean;
   /** note is a warning that shows under the buttons. */
   note?: string;
+  /** focus gives the button the focus when the buttons of the approval window arm. */
+  focus?: boolean;
+  /** reject are the optional capability types of a kit approval to turn off (ApprovalService.AnswerKit). */
+  reject?: string[];
 }
 
 const deny: Button = { id: "deny", label: "Deny", action: "answer", decision: "deny", scope: "once", danger: true };
@@ -116,7 +122,8 @@ const dismiss: Button = { id: "dismiss", label: "Dismiss", action: "dismiss" };
  * scope. A browser request has no "Allow always", and an SSH signature
  * has no global scope. A deny blocks only this request. No answer makes a
  * rule with a wildcard: a rule that an answer adds has the exact host and
- * port of the request.
+ * port of the request. A kit approval has Deny first, with the focus, and
+ * no scope for the sandbox: "Always for these kits" stores a kit grant.
  */
 export function buttonsFor(it: ApprovalItem): Button[] {
   switch (it.kind) {
@@ -146,6 +153,19 @@ export function buttonsFor(it: ApprovalItem): Button[] {
         { id: "allow-sandbox", label: "Allow for this sandbox", action: "answer", decision: "allow", scope: "sandbox" },
         deny,
       ];
+    case Kinds.kit:
+      return [
+        { ...deny, focus: true },
+        { id: "allow-once", label: "Allow once", action: "answer", decision: "allow", scope: "once" },
+        {
+          id: "allow-always",
+          label: "Always for these kits",
+          action: "answer",
+          decision: "allow",
+          scope: "always",
+          note: "Always for these kits stores a grant. Sandboxes with the same kits and arguments then get these permissions and do not ask again.",
+        },
+      ];
     case Kinds.credentialMisuse:
       return [
         { id: "network-tab", label: "Open network tab", action: "network-tab" },
@@ -173,6 +193,8 @@ export function titleFor(it: ApprovalItem): string {
       return "A sandbox asks for an SSH signature";
     case Kinds.browser:
       return "A sandbox asks to open a web page";
+    case Kinds.kit:
+      return "Kits ask for new permissions";
     case Kinds.credentialMisuse:
       return "Sandpit blocked a credential";
     case Kinds.login:
@@ -190,7 +212,12 @@ export interface Detail {
   mono?: boolean;
   /** block shows a long value in a box that scrolls, for example a URL. */
   block?: boolean;
+  /** multiline keeps the line feeds of the value. */
+  multiline?: boolean;
 }
+
+/** MaxKitRefsShown is the most kit references that the details of a kit approval show. */
+export const MaxKitRefsShown = 32;
 
 function add(out: Detail[], label: string, value: unknown, max: number = Limits.short, mono = false): void {
   if (typeof value === "string" && value !== "") {
@@ -251,6 +278,16 @@ export function detailsFor(it: ApprovalItem): Detail[] {
         }
       }
       addProcess(out, a);
+      break;
+    case Kinds.kit:
+      if (a?.kit) {
+        add(out, "Kits", a.kit.display_name ?? "", Limits.short);
+        const refs = (a.kit.refs ?? []).filter((r) => typeof r === "string" && r !== "");
+        if (refs.length > 0) {
+          out.push({ label: "References", value: refs.slice(0, MaxKitRefsShown).join("\n"), max: Limits.message, mono: true, block: true, multiline: true });
+        }
+        add(out, "Identity", a.kit.identity, Limits.short, true);
+      }
       break;
     case Kinds.credentialMisuse:
       add(out, "Service", it.alert?.service ?? "", 64);

@@ -34,8 +34,8 @@ func TestOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := Options(set)
-	if len(o.Services) != 10 {
-		t.Errorf("the app binds %d services, want 10", len(o.Services))
+	if len(o.Services) != 11 {
+		t.Errorf("the app binds %d services, want 11", len(o.Services))
 	}
 	if o.MarshalError == nil || o.Assets.Handler == nil || !o.Assets.DisableLogging {
 		t.Errorf("options = %+v", o)

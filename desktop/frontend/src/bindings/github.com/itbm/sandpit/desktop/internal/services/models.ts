@@ -75,9 +75,16 @@ export interface ApprovalItem {
     "window": boolean;
 
     /**
-     * Approval is set for the kinds network, ssh-sign and browser.
+     * Approval is set for the kinds network, ssh-sign, browser and kit.
+     * The kit data of a kit approval is cleaned (CleanKitApproval).
      */
     "approval"?: api$0.Approval | null;
+
+    /**
+     * KitMore is the number of entries of a kit approval that the app
+     * does not show, because of the limits of CleanKitApproval.
+     */
+    "kit_more"?: number;
 
     /**
      * Alert is set for the kinds credential-misuse and alert.
@@ -256,6 +263,100 @@ export interface EditorInfo {
 }
 
 /**
+ * KitBuildRequest asks for a kit build with the CLI ("sandpit kit
+ * build").
+ */
+export interface KitBuildRequest {
+    /**
+     * Folder is the absolute path of the kit folder, or of the kit
+     * descriptor file.
+     */
+    "folder": string;
+
+    /**
+     * Tag is the reference of the new kit, for example my-kit:1. Empty:
+     * the CLI makes a reference from the content of the folder.
+     */
+    "tag": string;
+
+    /**
+     * BuildArgs are the build arguments of the kit as NAME=VALUE.
+     */
+    "build_args": string[] | null;
+
+    /**
+     * NoCache builds again, also when the kit store has the kit of an
+     * earlier build.
+     */
+    "no_cache": boolean;
+}
+
+/**
+ * KitGrant is a stored kit grant, with cleaned text.
+ */
+export interface KitGrant {
+    "id": string;
+    "identity": string;
+    "approved_at": string;
+
+    /**
+     * Rejected are the optional capability types that the user turned
+     * off.
+     */
+    "rejected": string[] | null;
+
+    /**
+     * Surface is the accepted permission surface as sorted lines.
+     */
+    "surface": string[] | null;
+}
+
+/**
+ * KitInspection is the result of a kit inspection, with cleaned text. All
+ * text comes partly from the kits: show it only as escaped text.
+ */
+export interface KitInspection {
+    /**
+     * Kits are the kits of the composition, the workload kit first.
+     */
+    "kits": api$0.Kit[] | null;
+
+    /**
+     * Capabilities are the capabilities that the kits ask for.
+     */
+    "capabilities": api$0.KitCapability[] | null;
+
+    /**
+     * Widenings are the ways in which the permission surface is wider
+     * than the stored grant. Empty when the grant covers the surface.
+     */
+    "widenings": api$0.KitWidening[] | null;
+
+    /**
+     * Unsupported are the capability types that this daemon does not
+     * support. A create with these kits fails.
+     */
+    "unsupported": string[] | null;
+
+    /**
+     * Warnings are the warnings of the daemon.
+     */
+    "warnings": string[] | null;
+
+    /**
+     * Surface is the composed permission surface as sorted lines
+     * "name: value, value".
+     */
+    "surface": string[] | null;
+
+    /**
+     * More is the number of entries that the app did not show, because
+     * of the limits.
+     */
+    "more": number;
+}
+
+/**
  * LoginPrompt is a login page of an OAuth provider that a sandbox asked
  * to open. The app keeps the full URL, and the page gets only its host
  * and its path.
@@ -342,6 +443,34 @@ export interface RecordRule {
      * all sandboxes).
      */
     "scope": string;
+}
+
+/**
+ * SandboxKit is the kit state of a sandbox, with cleaned text.
+ */
+export interface SandboxKit {
+    /**
+     * Refs are the kit references, the workload kit first. The arguments
+     * of the kits are not here, because a value can be private.
+     */
+    "refs": string[] | null;
+
+    /**
+     * Phase is install while the install hooks of the kits run, and
+     * runtime after them. Empty when the daemon does not tell.
+     */
+    "phase": string;
+
+    /**
+     * RetainedVolumes are the kept volumes of an earlier sandbox with the
+     * same name that the sandbox got again, with their data.
+     */
+    "retained_volumes": api$0.KitRetainedVolume[] | null;
+
+    /**
+     * Surface is the permission surface of the kits as sorted lines.
+     */
+    "surface": string[] | null;
 }
 
 /**

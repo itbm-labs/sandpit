@@ -8,8 +8,8 @@
 // calls and change the state. Select a scenario with "?mock=<name>" in the
 // URL: demo (the default), xss, empty or down.
 
-import type { api, ApprovalItem, ApprovalQueue } from "../lib/services.ts";
-import { type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
+import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection } from "../lib/services.ts";
+import { kitApproval, type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
 /** Full name of the services package, for the method IDs. */
@@ -614,7 +614,44 @@ service("ApprovalService", {
     state.queue.items = state.queue.items.filter((i) => i !== it);
     queueChanged();
   },
+  AnswerKit: (id: string, decision: string, scope: string, reject: string[] | null) => {
+    needDaemon();
+    const ap = state.approvals.find((a) => a.id === id);
+    if (!ap || ap.state !== "pending") {
+      throw new MockError("not_found", `approval "${id}" not found`);
+    }
+    if (ap.kind !== "kit") {
+      throw new MockError("invalid_argument", "this approval is not a kit approval");
+    }
+    if (scope !== "" && scope !== "once" && scope !== "always") {
+      throw new MockError("invalid_argument", "a kit approval takes the scope once or always");
+    }
+    const rejects = reject ?? [];
+    if (decision === "deny" && (scope === "always" || rejects.length > 0)) {
+      throw new MockError("invalid_argument", "a deny is only for once, with no reject list");
+    }
+    const optional = new Set((ap.kit?.optional ?? []).map((c) => c.type));
+    for (const t of rejects) {
+      if (!optional.has(t)) {
+        throw new MockError("invalid_argument", "only an optional capability type can be turned off");
+      }
+    }
+    ap.state = (decision === "allow" ? "allowed" : "denied") as api.ApprovalState;
+    sendEvents([{ type: "approval.resolved", sandbox: ap.sandbox, data: { id: ap.id, decision, scope } }]);
+    queueChanged();
+    return ap;
+  },
 });
+
+/** addKitApproval adds the kit approval of data.ts and sends its event. It returns its ID. */
+export function addKitApproval(opts: { id?: string; xss?: boolean } = {}): string {
+  const ap = kitApproval(Date.now(), { id: opts.id, xss: opts.xss ?? state.scenario === "xss" });
+  state.approvals = state.approvals.filter((a) => a.id !== ap.id);
+  state.approvals.push(ap);
+  sendEvents([{ type: "approval.requested", sandbox: ap.sandbox, data: { id: ap.id } }]);
+  queueChanged();
+  return ap.id;
+}
 
 function secretKey(scope: string, name: string) {
   return (s: api.Secret) => s.scope === scope && s.name === name;
@@ -846,6 +883,243 @@ service("TemplateService", {
   },
 });
 
+/** kitKey returns the key of a composition: its references, sorted and joined with "+". */
+function kitKey(kits: readonly api.KitRefArgs[]): string {
+  return kits
+    .map((k) => k.ref)
+    .sort()
+    .join("+");
+}
+
+function kitShort(t: string): string {
+  return t.replace(/^com\.docker\.sandbox\//, "");
+}
+
+/** composeKits returns the capabilities of a composition, less the rejected types, as the daemon does. */
+function composeKits(kits: readonly api.KitRefArgs[] | null, reject: readonly string[]): { kits: api.Kit[]; caps: api.KitCapability[] } {
+  if (!kits || kits.length === 0) {
+    throw new MockError("invalid_argument", "select at least one kit");
+  }
+  const found: api.Kit[] = [];
+  const caps: api.KitCapability[] = [];
+  for (const k of kits) {
+    const kit = state.kits.find((x) => x.ref === k.ref || x.id === k.ref);
+    if (!kit) {
+      throw new MockError("not_found", `kit "${k.ref}" not found`, "Pull the kit first.");
+    }
+    found.push(kit);
+    caps.push(...(state.kitCaps[kit.ref] ?? []));
+  }
+  for (const t of reject) {
+    if (!caps.some((c) => c.type === t && c.optional)) {
+      throw new MockError("invalid_argument", "only an optional capability type can be turned off");
+    }
+  }
+  return { kits: found, caps: caps.filter((c) => !reject.includes(c.type)) };
+}
+
+function surfaceOf(caps: readonly api.KitCapability[]): string[] {
+  return caps.map((c) => `${kitShort(c.type)}: ${c.name ?? ""}`).sort();
+}
+
+function wideningsOf(caps: readonly api.KitCapability[]): api.KitWidening[] {
+  return caps.map((c) => ({
+    kind: kitShort(c.type).replace(/@\d+$/, ""),
+    type: kitShort(c.type),
+    detail: c.name ?? "",
+    warning: kitShort(c.type) === "dockerd@1" ? "The Docker engine runs as root in the sandbox." : undefined,
+  }));
+}
+
+service("KitService", {
+  List: () => {
+    needDaemon();
+    return state.kits;
+  },
+  Pull: (ref: string) => {
+    needDaemon();
+    if (!ref) {
+      throw new MockError("invalid_argument", "the kit reference is not set");
+    }
+    return runOp("kit.pull", ref, () => {
+      if (!state.kits.some((k) => k.ref === ref)) {
+        state.kits.push({
+          id: nextID("kit"),
+          ref,
+          digest: "sha256:" + "2".repeat(12),
+          kind: "mixin" as api.KitKind,
+          capabilities: [],
+          in_use: false,
+          pulled_at: now(),
+          size_bytes: 12 << 20,
+        });
+      }
+    });
+  },
+  Inspect: (req: api.KitInspectRequest): KitInspection => {
+    needDaemon();
+    const reject = req.reject_capabilities ?? [];
+    const { kits, caps } = composeKits(req.kits, reject);
+    const all = composeKits(req.kits, []).caps;
+    // A stored grant covers all types but the types that it turned off.
+    const g = state.kitGrants.find((x) => x.key === kitKey(req.kits ?? []));
+    const wide = g ? caps.filter((c) => (g.rejected ?? []).includes(c.type)) : caps;
+    return {
+      kits,
+      capabilities: all,
+      widenings: wideningsOf(wide),
+      unsupported: [],
+      warnings: [],
+      surface: surfaceOf(caps),
+      more: 0,
+    };
+  },
+  Remove: (id: string) => {
+    needDaemon();
+    const k = state.kits.find((x) => x.id === id || x.ref === id);
+    if (!k) {
+      throw new MockError("not_found", `kit "${id}" not found`);
+    }
+    if (k.in_use) {
+      throw new MockError("conflict", `the kit "${k.ref}" is in use`);
+    }
+    state.kits = state.kits.filter((x) => x !== k);
+  },
+  Build: (req: KitBuildRequest) => {
+    if (!req.folder) {
+      throw new MockError("invalid_argument", "select a kit folder");
+    }
+    const id = nextID("kit-build");
+    const names = (req.build_args ?? []).map((a) => a.slice(0, a.indexOf("=")));
+    const b = {
+      info: { id, request: { context: req.folder, dockerfile: "", tag: req.tag, build_args: names, official: "" }, started_at: now(), done: false, exit_code: 0, cancelled: false },
+      lines: [] as string[],
+    };
+    state.kitBuilds.push(b);
+    const tag = req.tag || "kit-" + "3".repeat(8);
+    const steps = ["Reading the kit descriptor", "Building the kit image", "Checking the kit layout", `Built ${tag}`];
+    steps.forEach((line, i) => {
+      later(200 * (i + 1), () => {
+        if (b.info.done) {
+          return;
+        }
+        b.lines.push(line);
+        const last = i === steps.length - 1;
+        if (last) {
+          b.info.done = true;
+          state.kits.push({
+            id: nextID("kit"),
+            ref: tag,
+            digest: "sha256:" + "3".repeat(12),
+            kind: "mixin" as api.KitKind,
+            capabilities: [],
+            in_use: false,
+            pulled_at: now(),
+            size_bytes: 8 << 20,
+          });
+        }
+        emit("sandpit:kit-build", { id, lines: [line], first: b.lines.length - 1, done: last, exit_code: 0 });
+      });
+    });
+    return id;
+  },
+  CancelBuild: (id: string) => {
+    const b = state.kitBuilds.find((x) => x.info.id === id);
+    if (!b) {
+      throw new MockError("not_found", `build "${id}" not found`);
+    }
+    if (!b.info.done) {
+      b.info.done = true;
+      b.info.cancelled = true;
+      b.info.exit_code = 130;
+      b.info.error = "the build was cancelled";
+      emit("sandpit:kit-build", { id, first: b.lines.length, done: true, exit_code: 130, error: b.info.error });
+    }
+  },
+  Builds: () => state.kitBuilds.map((b) => b.info),
+  BuildLog: (id: string) => {
+    const b = state.kitBuilds.find((x) => x.info.id === id);
+    if (!b) {
+      throw new MockError("not_found", `build "${id}" not found`);
+    }
+    return { info: b.info, lines: b.lines, dropped: 0 };
+  },
+  Grants: () => {
+    needDaemon();
+    return state.kitGrants.map(({ key: _key, ...g }) => g);
+  },
+  Grant: (req: api.KitGrantRequest) => {
+    needDaemon();
+    if (!req.accept) {
+      throw new MockError("invalid_argument", "the grant must list the capability types that you accept");
+    }
+    const reject = req.reject_capabilities ?? [];
+    const { caps } = composeKits(req.kits, reject);
+    if (caps.some((c) => !(req.accept ?? []).includes(c.type))) {
+      throw new MockError("conflict", "the kits need a capability type that you did not accept", "Inspect the kits again.");
+    }
+    const key = kitKey(req.kits ?? []);
+    state.kitGrants = state.kitGrants.filter((g) => g.key !== key);
+    const g = {
+      id: nextID("grant"),
+      key,
+      identity: (req.kits ?? []).map((k) => k.ref).join(" + "),
+      approved_at: now(),
+      rejected: [...reject],
+      surface: surfaceOf(caps),
+    };
+    state.kitGrants.push(g);
+    const { key: _key, ...out } = g;
+    return out;
+  },
+  Revoke: (id: string) => {
+    needDaemon();
+    if (!state.kitGrants.some((g) => g.id === id)) {
+      throw new MockError("not_found", `grant "${id}" not found`);
+    }
+    state.kitGrants = state.kitGrants.filter((g) => g.id !== id);
+  },
+  Volumes: (sandbox: string) => {
+    needDaemon();
+    return state.volumes.filter((v) => sandbox === "" || v.sandbox === sandbox);
+  },
+  RemoveVolume: (name: string, sandbox: string) => {
+    needDaemon();
+    const v = state.volumes.find((x) => x.name === name && (sandbox === "" || x.sandbox === sandbox));
+    if (!v) {
+      throw new MockError("not_found", `volume "${name}" not found`);
+    }
+    if (v.in_use) {
+      throw new MockError("conflict", `the volume "${name}" is in use`);
+    }
+    state.volumes = state.volumes.filter((x) => x !== v);
+  },
+  HostMounts: (ref: string) => {
+    needDaemon();
+    return state.hostMounts.filter((m) => ref === "" || m.identity.includes(ref));
+  },
+  RemoveHostMount: (id: string) => {
+    needDaemon();
+    const m = state.hostMounts.find((x) => x.id === id);
+    if (!m) {
+      throw new MockError("not_found", `host folder "${id}" not found`);
+    }
+    if (m.in_use) {
+      throw new MockError("conflict", "the host folder is in use");
+    }
+    state.hostMounts = state.hostMounts.filter((x) => x !== m);
+  },
+  SandboxKit: (id: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const k = state.sandboxKits[sb.id];
+    if (!k) {
+      throw new MockError("not_found", `sandbox "${id}" has no kits`);
+    }
+    return k;
+  },
+});
+
 service("SystemService", {
   Info: () => {
     needDaemon();
@@ -1072,6 +1346,8 @@ export interface MockControl {
   state: typeof mockState;
   calls: typeof mockCalls;
   reset: typeof resetMock;
+  /** addKitApproval adds a kit approval that waits (data.ts kitApproval). */
+  addKitApproval: typeof addKitApproval;
 }
 
 declare global {
@@ -1087,5 +1363,5 @@ declare global {
  */
 export function installMock(): void {
   resetMock(scenarioFromURL(), { latency: 30 });
-  window.__sandpitMock = { emit, sendEvents, state: mockState, calls: mockCalls, reset: resetMock };
+  window.__sandpitMock = { emit, sendEvents, state: mockState, calls: mockCalls, reset: resetMock, addKitApproval };
 }

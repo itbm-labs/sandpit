@@ -131,6 +131,7 @@ type Set struct {
 	Prefs    *PrefsService
 	App      *AppService
 	Update   *UpdateService
+	Kit      *KitService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
@@ -157,6 +158,7 @@ func New(d Deps) (*Set, error) {
 		Prefs:    &PrefsService{d: &d},
 		App:      &AppService{d: &d},
 		Update:   &UpdateService{d: &d},
+		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
 		Execs:    d.Execs,
 	}, nil
 }

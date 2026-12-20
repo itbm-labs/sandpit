@@ -180,7 +180,9 @@ tabs:
   content that the patch showed. When the sandbox changed a file after
   the list, the patch fails. Select **Refresh** to load the list again.
 - **Settings**: the details of the sandbox, its published ports, its rules
-  and its secrets.
+  and its secrets. For a sandbox with kits, the tab also shows the kits,
+  the kit phase, the kept data of an earlier sandbox and the permissions
+  of the kits (see [Kits](#kits)).
 
 ![The terminal of a sandbox](images/desktop/terminal.png)
 
@@ -207,9 +209,10 @@ to change the preset and to add or remove rules. See
   with OAuth, with the browser, manual or device method. The app never
   shows a secret value. See [credentials.md](credentials.md) and
   [OAuth logins](credentials.md#oauth-logins).
-- **Templates** lists the templates and the saved templates. Use **Pull a
-  template** and **Build a template** to get a template, and **Remove** to
-  remove one. Use **Save a sandbox** to save a sandbox as a template. You
+- **Templates** lists the templates and the saved templates. The
+  **Kits** tab of the screen shows the kits (see [Kits](#kits)). Use
+  **Pull a template** and **Build a template** to get a template, and
+  **Remove** to remove one. Use **Save a sandbox** to save a sandbox as a template. You
   can stop a running sandbox first, leave out paths, and also save the
   workspace of a sandbox in mountless or clone mode. You can cancel a save
   or a build. See [templates.md](templates.md) and
@@ -220,6 +223,49 @@ to change the preset and to add or remove rules. See
 ![The Secrets screen](images/desktop/secrets.png)
 
 ![The Templates screen](images/desktop/templates.png)
+
+### Kits
+
+The **Kits** tab of the **Templates** screen shows the kits on this
+computer. A kit adds tools and permissions to a sandbox. See
+[kits.md](kits.md). The tab has these parts:
+
+- **Kits**: the kits in the kit store, with their kind, capabilities,
+  size and use. Use **Pull a kit** to pull a kit from a registry. Use
+  **Build a kit** to build a kit from a folder with the CLI. Use
+  **Remove** to remove a kit that no sandbox uses.
+- **Grants**: the stored grants. A grant keeps your "Always" answer for a
+  set of kits with their arguments. Use **Revoke** to remove a grant. The
+  next sandbox with these kits then asks for an approval again.
+- **Volumes**: the kit volumes, with their sandbox, path and use. Use
+  **Remove** to remove a volume and its data. You cannot remove a volume
+  that a running sandbox uses.
+- **Host folders**: the folders on this computer that kits use
+  (host-mount@1). Use **Remove** to remove a folder and its content.
+- **Kit builds**: the last kit builds, with their output. Use **Cancel**
+  to stop a build.
+
+To see what a set of kits asks for:
+
+1. Select **Inspect kits**, or select **Inspect** in the row of a kit.
+2. Type one kit on each line: the workload kit first, then the mixin
+   kits. Write the arguments of a kit after its reference, as
+   `REF,NAME=VALUE`.
+3. Select **Inspect**.
+
+The inspection shows the kits, the new permissions that no grant covers,
+the permission surface and the capabilities. It shows the names of the
+kit arguments, but not their values. Clear the box of an optional
+capability to turn it off. To store a grant for the shown permissions,
+select **Store a grant**, then **Store the grant**.
+
+The app shows the names, descriptions and paths of kits only as text.
+It never loads the icon of a kit. A build argument or a kit argument can
+be private, so an error never shows its value. The app forgets the
+values of build arguments when the build starts. It keeps the values of
+kit arguments only while the inspection shows.
+
+![The Kits tab of the Templates screen](images/desktop/kits.png)
 
 ## The tray icon
 
@@ -298,6 +344,37 @@ To protect you from a click by mistake, the buttons stay off for a short
 time (750 ms) after the window shows. The app also refuses an allow in
 this time. Press Escape to deny the request at the top of the window.
 
+### Kit approvals
+
+With approvals on, a sandbox with kits asks for an approval when the kits
+need permissions that no grant covers. The window shows the kits, their references and
+the new permissions, one row for each permission, as
+`KIND (TYPE): DETAIL`. A permission with a risk has a warning, for
+example for a Docker engine that runs as root.
+
+When the sandbox gets the volumes of an earlier sandbox with the same
+name, the window shows one line for each volume, as
+`Kept volume: PATH (volume NAME, SIZE)`. These volumes keep the data of
+the earlier sandbox. If the new sandbox must not see that data, deny the
+request.
+
+An optional capability has a box. The kits also work without it. Clear
+the box to turn the capability off before you allow the request.
+
+The buttons of a kit approval are:
+
+| Button | Result |
+| --- | --- |
+| **Deny** | Stops the create or the recreate of the sandbox. This is the default, and it has the focus. |
+| **Allow once** | Allows this create or recreate only. |
+| **Always for these kits** | Allows the create or recreate, and stores a grant. Sandboxes with the same kits and arguments then do not ask again. |
+
+Because the focus is on **Deny**, Enter denies the request. The
+notification of a kit approval has only **Deny**. To allow the request,
+look at the permissions in the window first.
+
+![A kit approval in the approval window](images/desktop/approval-window-kit.png)
+
 ### The Approvals view
 
 The **Approvals** screen of the main window lists all requests that wait,
@@ -314,8 +391,8 @@ network request or an SSH signature has two actions:
 - **Allow once** allows this request only.
 - **Deny** blocks this request.
 
-A notification of a web page has only **Deny**. To allow a web page, open
-the app. A click on the notification shows the approval window. When more
+A notification of a web page or of a kit approval has only **Deny**. To
+allow a web page or kits, open the app. A click on the notification shows the approval window. When more
 than three approvals wait, the app shows one summary notification and no
 notification for each request.
 

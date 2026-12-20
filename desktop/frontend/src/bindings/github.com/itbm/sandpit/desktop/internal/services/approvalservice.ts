@@ -26,11 +26,23 @@ import * as $models from "./models.js";
  * allow, for example always for an SSH signature.
  * 
  * When the app has its approval queue, Answer also refuses always for an
- * SSH signature or a browser request, and refuses an allow for a short
- * time after the approval window shows.
+ * SSH signature or a browser request, refuses sandbox for a kit approval,
+ * and refuses an allow for a short time after the approval window shows.
  */
 export function Answer(id: string, decision: string, scope: string): $CancellablePromise<api$0.Approval | null> {
     return $Call.ByID(4183245764, id, decision, scope);
+}
+
+/**
+ * AnswerKit answers a kit approval. decision is allow or deny. scope is
+ * once or always; empty means once. always also stores a grant for the
+ * kits. reject lists the optional capability types to turn off; only an
+ * allow takes it. When the app has its approval queue, AnswerKit refuses
+ * an approval of another kind, and refuses an allow for a short time
+ * after the approval window shows.
+ */
+export function AnswerKit(id: string, decision: string, scope: string, reject: string[] | null): $CancellablePromise<api$0.Approval | null> {
+    return $Call.ByID(2619332920, id, decision, scope, reject);
 }
 
 /**

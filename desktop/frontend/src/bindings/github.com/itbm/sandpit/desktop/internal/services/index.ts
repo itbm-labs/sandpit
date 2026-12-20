@@ -3,6 +3,7 @@
 
 import * as AppService from "./appservice.js";
 import * as ApprovalService from "./approvalservice.js";
+import * as KitService from "./kitservice.js";
 import * as NetworkService from "./networkservice.js";
 import * as PrefsService from "./prefsservice.js";
 import * as SandboxService from "./sandboxservice.js";
@@ -14,6 +15,7 @@ import * as UpdateService from "./updateservice.js";
 export {
     AppService,
     ApprovalService,
+    KitService,
     NetworkService,
     PrefsService,
     SandboxService,
@@ -35,10 +37,14 @@ export type {
     BuildRequest,
     DaemonState,
     EditorInfo,
+    KitBuildRequest,
+    KitGrant,
+    KitInspection,
     LoginPrompt,
     PatchText,
     PrefsState,
     RecordRule,
+    SandboxKit,
     SandboxRow,
     ServiceStatus,
     TerminalInfo

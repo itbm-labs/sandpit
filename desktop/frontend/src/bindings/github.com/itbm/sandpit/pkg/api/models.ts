@@ -409,6 +409,76 @@ export enum GetPolicyLogParamsDecision {
 };
 
 /**
+ * HostMount A folder on the host that the daemon keeps for a kit (`host-mount@1`). A kit never names a host path.
+ */
+export interface HostMount {
+    /**
+     * HostPath The folder on the host.
+     */
+    "host_path": string;
+    "id": string;
+
+    /**
+     * Identity The identity of the kit that owns the folder.
+     */
+    "identity": string;
+
+    /**
+     * InUse True when a running sandbox uses the folder.
+     */
+    "in_use"?: boolean | null;
+
+    /**
+     * Path The guest path.
+     */
+    "path": string;
+    "size_bytes"?: number | null;
+}
+
+/**
+ * Kit A kit image on the host. The display name, the description, the
+ * author, the source URL and the licences come from the kit, so they
+ * are untrusted. Show them only as escaped text.
+ */
+export interface Kit {
+    "author"?: string | null;
+
+    /**
+     * Capabilities The capability types that the kit asks for, for example `network-policy@2`.
+     */
+    "capabilities": string[] | null;
+    "description"?: string | null;
+    "digest": string;
+    "display_name"?: string | null;
+    "id": string;
+
+    /**
+     * InUse True when a sandbox uses the kit.
+     */
+    "in_use"?: boolean | null;
+
+    /**
+     * Kind `workload`: the kit gives the main program of the sandbox. `mixin`: the kit adds capabilities to a workload.
+     */
+    "kind": KitKind;
+    "licenses"?: string[] | null;
+    "pulled_at": string;
+
+    /**
+     * Ref The reference that the kit was pulled with.
+     */
+    "ref": string;
+
+    /**
+     * Refs All references of the kit image on the host.
+     */
+    "refs"?: string[] | null;
+    "size_bytes": number;
+    "source_url"?: string | null;
+    "version"?: string | null;
+}
+
+/**
  * KitApproval The kits of a `kit` approval. The display name and the widenings
  * come partly from the kits, so they are untrusted. Show them only as
  * escaped text.
@@ -488,6 +558,59 @@ export interface KitCapabilityDecision {
      */
     "message"?: string | null;
 }
+
+/**
+ * KitGrantRequest defines model for KitGrantRequest.
+ */
+export interface KitGrantRequest {
+    /**
+     * Accept The capability types that the user saw and accepted. When this
+     * list is set and the composed surface needs a type that is not
+     * in it, the daemon stores no grant and the answer is `conflict`.
+     */
+    "accept"?: string[] | null;
+
+    /**
+     * Kits The workload kit first, then the mixin kits.
+     */
+    "kits": KitRefArgs[] | null;
+
+    /**
+     * RejectCapabilities Optional capability types to turn off.
+     */
+    "reject_capabilities"?: string[] | null;
+}
+
+/**
+ * KitInspectRequest defines model for KitInspectRequest.
+ */
+export interface KitInspectRequest {
+    /**
+     * Kits The workload kit first, then the mixin kits.
+     */
+    "kits": KitRefArgs[] | null;
+
+    /**
+     * RejectCapabilities Optional capability types to turn off.
+     */
+    "reject_capabilities"?: string[] | null;
+}
+
+/**
+ * KitKind `workload`: the kit gives the main program of the sandbox. `mixin`: the kit adds capabilities to a workload.
+ */
+export enum KitKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for KitKind.
+     */
+    KitKindMixin = "mixin",
+    KitKindWorkload = "workload",
+};
 
 /**
  * KitOptions Host values for some kit capabilities. Each host path needs the
@@ -2303,6 +2426,65 @@ export enum TokenScope {
     TokenScopeAdmin = "admin",
     TokenScopeRead = "read",
     TokenScopeRun = "run",
+};
+
+/**
+ * Volume defines model for Volume.
+ */
+export interface Volume {
+    "created_at"?: string | null;
+
+    /**
+     * InUse True when a running sandbox uses the volume.
+     */
+    "in_use": boolean;
+    "name": string;
+
+    /**
+     * Owner The identity of the kit that asked for the volume.
+     */
+    "owner"?: string | null;
+
+    /**
+     * Path The guest path of the volume.
+     */
+    "path": string;
+
+    /**
+     * Sandbox The name of the sandbox of the volume. The sandbox can be removed.
+     */
+    "sandbox": string;
+
+    /**
+     * SizeBytes The size that the kit asks for. Sandpit does not enforce it.
+     */
+    "size_bytes"?: number | null;
+
+    /**
+     * Storage `block`: data on the host disk, which stays when the sandbox is removed. `tmpfs`: data in memory, which is empty after each stop.
+     */
+    "storage": VolumeStorage;
+
+    /**
+     * UsedBytes The disk space that a block volume uses on the host.
+     */
+    "used_bytes"?: number | null;
+}
+
+/**
+ * VolumeStorage `block`: data on the host disk, which stays when the sandbox is removed. `tmpfs`: data in memory, which is empty after each stop.
+ */
+export enum VolumeStorage {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for VolumeStorage.
+     */
+    VolumeStorageBlock = "block",
+    VolumeStorageTmpfs = "tmpfs",
 };
 
 /**

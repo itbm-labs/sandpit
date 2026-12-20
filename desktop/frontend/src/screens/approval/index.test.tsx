@@ -4,6 +4,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { startEvents } from "../../lib/events.ts";
+import { kitApproval } from "../../mock/data.ts";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
 import { emit } from "../../mock/runtime.ts";
@@ -156,5 +157,58 @@ describe("approval window", () => {
     resetMock("empty", { opDelay: 0 });
     renderScreen();
     await waitFor(() => expect(screen.getByTestId("approval-empty").textContent).toBe("No approvals wait."));
+  });
+
+  it("shows a kit approval with Deny focused, and sends the types to turn off", async () => {
+    const st = mockState();
+    st.approvals = [kitApproval(Date.now())];
+    st.queue.items = [];
+    renderScreen();
+    const card = await topItem("ap-kit");
+    expect(card.dataset.kind).toBe("kit");
+    expect(within(card).getByRole("heading", { level: 2 }).textContent).toBe("Kits ask for new permissions");
+    expect(within(card).getByTestId("approval-kits").textContent).toBe("Node tools + Docker engine");
+    expect(within(card).getByTestId("approval-references").textContent).toBe("ghcr.io/acme/kits/node-tools:1.4\nghcr.io/acme/kits/docker:2");
+    expect(within(card).getAllByTestId("kit-widening").length).toBe(3);
+    expect(within(card).getAllByTestId("kit-kept-volume")[0].textContent).toBe("Kept volume: /home/agent/.npm (volume 0123456789abcdef, 1.50 GiB)");
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Deny", "Allow once", "Always for these kits"]);
+    expect((within(card).getByTestId("kit-optional") as HTMLFieldSetElement).disabled).toBe(true);
+    await armed();
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole("button", { name: "Deny" })));
+    fireEvent.click(within(card).getByTestId("kit-optional-box"));
+    fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
+    await waitFor(() => expect(screen.getByTestId("approval-empty")).toBeTruthy());
+    expect(args("ApprovalService.AnswerKit")).toEqual([["ap-kit", "allow", "once", ["com.docker.sandbox/port@1"]]]);
+    expect(args("ApprovalService.Answer")).toEqual([]);
+  });
+
+  it("stores a grant with Always, and denies a kit approval with Escape", async () => {
+    const st = mockState();
+    st.approvals = [kitApproval(Date.now(), { id: "ap-k1" }), kitApproval(Date.now() + 1000, { id: "ap-k2" })];
+    st.queue.items = [];
+    renderScreen();
+    const card = await topItem("ap-k1");
+    await armed();
+    fireEvent.click(within(card).getByRole("button", { name: "Always for these kits" }));
+    await topItem("ap-k2");
+    await armed();
+    fireEvent.keyDown(window, { key: "Escape" });
+    await waitFor(() => expect(screen.getByTestId("approval-empty")).toBeTruthy());
+    expect(args("ApprovalService.AnswerKit")).toEqual([
+      ["ap-k1", "allow", "always", []],
+      ["ap-k2", "deny", "once", []],
+    ]);
+  });
+
+  it("shows the probes of a kit approval as text", async () => {
+    const st = mockState();
+    st.approvals = [kitApproval(Date.now(), { xss: true })];
+    st.queue.items = [];
+    renderScreen();
+    const card = await topItem("ap-kit");
+    expect(card.textContent).toContain(probes.iframe.slice(0, 20));
+    expect(card.textContent).toContain("invoice-\uFFFDfdp.exe");
+    expect(document.querySelector("img, iframe, script, svg, a, object, embed")).toBeNull();
+    expect(window.__xss).toBeUndefined();
   });
 });

@@ -19,6 +19,7 @@ describe("routes", () => {
     expect(resolve("/approvals")?.route.screen).toBe("approvals");
     expect(resolve("/secrets")?.route.screen).toBe("secrets");
     expect(resolve("/templates")?.route.screen).toBe("templates");
+    expect(resolve("/templates/kits")).toMatchObject({ route: { screen: "templates" }, params: { tab: "kits" } });
     expect(resolve("/settings")?.route.screen).toBe("settings");
     expect(resolve("/settings/updates")).toMatchObject({ route: { screen: "settings" }, params: { section: "updates" } });
     expect(resolve("/approval")).toMatchObject({ route: { screen: "approval", bare: true } });

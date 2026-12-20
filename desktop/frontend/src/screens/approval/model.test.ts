@@ -16,6 +16,7 @@ import {
   MaxItems,
   parseQueue,
   secondsLeft,
+  titleFor,
   windowItems,
 } from "./model.ts";
 
@@ -189,5 +190,55 @@ describe("parseQueue", () => {
     expect(parseQueue({ items: "x", shown: "y" })).toEqual({ items: [], tray: true, notifications: false, shown: 0 });
     const many = Array.from({ length: MaxItems + 10 }, (_, i) => item(Kinds.alert, { id: `a${i}` }));
     expect(parseQueue({ items: many })?.items?.length).toBe(MaxItems);
+  });
+});
+
+describe("kit approvals", () => {
+  const kit: api.KitApproval = {
+    identity: "sha256:9c1e",
+    display_name: "Node tools",
+    refs: ["ghcr.io/acme/kits/node:1", "ghcr.io/acme/kits/docker:2"],
+    widenings: [{ kind: "storage", type: "volume@1", detail: "/data" }],
+  };
+
+  it("has Deny first with the focus, then once and always, and no scope for the sandbox", () => {
+    const b = buttonsFor(approval(Kinds.kit, { kit }));
+    expect(b.map((x) => [x.label, x.decision, x.scope])).toEqual([
+      ["Deny", "deny", "once"],
+      ["Allow once", "allow", "once"],
+      ["Always for these kits", "allow", "always"],
+    ]);
+    expect(b[0].focus).toBe(true);
+    expect(b.filter((x) => x.focus).length).toBe(1);
+    expect(b.some((x) => x.primary)).toBe(false);
+    expect(b[2].note).toContain("stores a grant");
+  });
+
+  it("is an approval: Escape denies it, and it counts", () => {
+    const ap = approval(Kinds.kit, { kit });
+    expect(escapeButton(ap)).toMatchObject({ decision: "deny", scope: "once" });
+    expect(countApprovals({ items: [ap, item(Kinds.alert)], tray: true, notifications: false, shown: 0 })).toBe(1);
+    expect(expiresAt(ap)).toBe("2026-12-01T10:01:00Z");
+  });
+
+  it("has a title and shows the kits, the references and the identity", () => {
+    const ap = approval(Kinds.kit, { kit, host: "" });
+    expect(titleFor(ap)).toBe("Kits ask for new permissions");
+    const d = detailsFor(ap);
+    expect(d.map((x) => x.label)).toEqual(["Sandbox", "Kits", "References", "Identity"]);
+    expect(d[2]).toMatchObject({ value: "ghcr.io/acme/kits/node:1\nghcr.io/acme/kits/docker:2", multiline: true, block: true });
+    expect(d[3]).toMatchObject({ value: "sha256:9c1e", mono: true });
+  });
+
+  it("keeps kit_more from the queue, and only as a count", () => {
+    const q = parseQueue({
+      items: [
+        { id: "ap-1", kind: "kit", kit_more: 7, approval: { kit } },
+        { id: "ap-2", kind: "kit", kit_more: "7" },
+        { id: "ap-3", kind: "kit", kit_more: -1 },
+        { id: "ap-4", kind: "kit", kit_more: Number.NaN },
+      ],
+    });
+    expect(q?.items?.map((x) => x.kit_more)).toEqual([7, undefined, undefined, undefined]);
   });
 });

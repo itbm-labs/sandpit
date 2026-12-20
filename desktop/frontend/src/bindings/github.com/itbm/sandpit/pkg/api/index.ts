@@ -7,6 +7,7 @@ export {
     BackendInfoKind,
     ClientAccessTransport,
     GetPolicyLogParamsDecision,
+    KitKind,
     KitOptionsSkillsHostMode,
     KitPhase,
     NetworkRecordDecision,
@@ -33,6 +34,7 @@ export {
     SecretLoginMethod,
     SecretOAuthOrigin,
     TokenScope,
+    VolumeStorage,
     WorkspaceMode
 } from "./models.js";
 
@@ -51,9 +53,13 @@ export type {
     Error,
     Event,
     GetPolicyLogParams,
+    HostMount,
+    Kit,
     KitApproval,
     KitCapability,
     KitCapabilityDecision,
+    KitGrantRequest,
+    KitInspectRequest,
     KitOptions,
     KitRefArgs,
     KitRetainedVolume,
@@ -97,5 +103,6 @@ export type {
     SystemOrgPolicyInfo,
     Template,
     TemplateRef,
-    TemplateSave
+    TemplateSave,
+    Volume
 } from "./models.js";

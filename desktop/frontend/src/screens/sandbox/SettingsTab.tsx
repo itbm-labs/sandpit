@@ -19,6 +19,7 @@ import { type api, NetworkService, SandboxService, SecretService } from "../../l
 import { Limits } from "../../lib/text.ts";
 import { removeBlock, ruleHosts, ruleRequests, sourceLabel } from "../policy/model.ts";
 import { canSaveWorkspace, canStart, DefaultHostIP, hostIPProblem, isLoopback, isRunning, parsePort, sandboxRules, sandboxSecrets } from "./model.ts";
+import { KitSection } from "./KitSection.tsx";
 import { SaveTemplateDialog } from "./SaveTemplateDialog.tsx";
 
 export interface SettingsTabProps {
@@ -532,6 +533,7 @@ export function SettingsTab({ sandbox, busy, onStart, onStop, onRemove }: Settin
         ) : null}
         {saveState?.error ? <ErrorNote error={saveState.error} title="Cannot save the template" onDismiss={() => setSaveState(null)} /> : null}
       </section>
+      <KitSection sandbox={sandbox} />
       <Ports sandbox={sandbox} />
       <Rules sandbox={sandbox} />
       <Secrets sandbox={sandbox} />

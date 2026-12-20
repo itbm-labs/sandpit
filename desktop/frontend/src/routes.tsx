@@ -13,6 +13,7 @@
 //	/approvals                  Approvals that wait (main window)
 //	/secrets                    Secrets
 //	/templates                  Templates
+//	/templates/:tab             Templates tab: kits
 //	/settings                   Settings
 //	/settings/:section          Settings part, for example updates
 //	/approval                   The approval window (no sidebar)
@@ -73,6 +74,7 @@ export const routes: readonly RouteDef[] = [
   { pattern: "/approvals", screen: "approvals", title: "Approvals", nav: "Approvals" },
   { pattern: "/secrets", screen: "secrets", title: "Secrets", nav: "Secrets" },
   { pattern: "/templates", screen: "templates", title: "Templates", nav: "Templates" },
+  { pattern: "/templates/:tab", screen: "templates", title: "Templates" },
   { pattern: "/settings", screen: "settings", title: "Settings", nav: "Settings" },
   { pattern: "/settings/:section", screen: "settings", title: "Settings" },
   { pattern: "/approval", screen: "approval", title: "Approval", bare: true },

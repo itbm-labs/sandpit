@@ -11,7 +11,7 @@ import (
 )
 
 // Kinds of the items of the approval queue. An approval has the kind of
-// the approval (network, ssh-sign or browser).
+// the approval (network, ssh-sign, browser or kit).
 const (
 	// ItemNetwork is a network approval: a connection that no rule
 	// allows.
@@ -21,6 +21,9 @@ const (
 	// ItemBrowser is a URL that a program in a sandbox wants to open in
 	// the browser of the host.
 	ItemBrowser = string(api.ApprovalKindBrowser)
+	// ItemKit is a kit approval: the kits of a new or recreated sandbox
+	// ask for more than their grant.
+	ItemKit = string(api.ApprovalKindKit)
 	// ItemCredentialMisuse is an alert: the gateway blocked a request that
 	// sent a credential to a host outside its binding.
 	ItemCredentialMisuse = "credential-misuse"
@@ -51,8 +54,12 @@ type ApprovalItem struct {
 	// Window tells that the approval window shows the item. The Approvals
 	// view of the main window shows all items.
 	Window bool `json:"window"`
-	// Approval is set for the kinds network, ssh-sign and browser.
+	// Approval is set for the kinds network, ssh-sign, browser and kit.
+	// The kit data of a kit approval is cleaned (CleanKitApproval).
 	Approval *api.Approval `json:"approval,omitempty"`
+	// KitMore is the number of entries of a kit approval that the app
+	// does not show, because of the limits of CleanKitApproval.
+	KitMore int `json:"kit_more,omitempty"`
 	// Alert is set for the kinds credential-misuse and alert.
 	Alert *ApprovalAlert `json:"alert,omitempty"`
 	// Login is set for the kind login.
@@ -152,20 +159,71 @@ func (s *ApprovalService) List(ctx context.Context) ([]api.Approval, error) {
 // allow, for example always for an SSH signature.
 //
 // When the app has its approval queue, Answer also refuses always for an
-// SSH signature or a browser request, and refuses an allow for a short
-// time after the approval window shows.
+// SSH signature or a browser request, refuses sandbox for a kit approval,
+// and refuses an allow for a short time after the approval window shows.
 func (s *ApprovalService) Answer(ctx context.Context, id, decision, scope string) (*api.Approval, error) {
-	if err := checkID("approval", id); err != nil {
+	a, err := approvalAnswer(id, decision, scope)
+	if err != nil {
 		return nil, err
 	}
+	q := s.queue()
+	if q != nil {
+		if kind, ok := q.ApprovalKind(id); ok && kind == ItemKit && *a.Scope == api.ApprovalAnswerScopeSandbox {
+			return nil, invalidf("a kit approval can be allowed only once or always for these kits")
+		}
+	}
+	return s.send(ctx, q, id, a)
+}
+
+// AnswerKit answers a kit approval. decision is allow or deny. scope is
+// once or always; empty means once. always also stores a grant for the
+// kits. reject lists the optional capability types to turn off; only an
+// allow takes it. When the app has its approval queue, AnswerKit refuses
+// an approval of another kind, and refuses an allow for a short time
+// after the approval window shows.
+func (s *ApprovalService) AnswerKit(ctx context.Context, id, decision, scope string, reject []string) (*api.Approval, error) {
+	a, err := approvalAnswer(id, decision, scope)
+	if err != nil {
+		return nil, err
+	}
+	if *a.Scope == api.ApprovalAnswerScopeSandbox {
+		return nil, invalidf("a kit approval can be allowed only once or always for these kits")
+	}
+	if len(reject) > 0 {
+		if a.Decision != api.ApprovalAnswerDecisionAllow {
+			return nil, invalidf("only an allow can turn off optional capabilities")
+		}
+		if len(reject) > MaxKitRejects {
+			return nil, invalidf("at most %d capability types to turn off", MaxKitRejects)
+		}
+		list := append([]string(nil), reject...)
+		if err := checkKitTypes("capability type to turn off", &list); err != nil {
+			return nil, err
+		}
+		a.Reject = &list
+	}
+	q := s.queue()
+	if q != nil {
+		if kind, ok := q.ApprovalKind(id); ok && kind != ItemKit {
+			return nil, invalidf("the approval is not a kit approval")
+		}
+	}
+	return s.send(ctx, q, id, a)
+}
+
+// approvalAnswer checks an answer from the front end.
+func approvalAnswer(id, decision, scope string) (api.ApprovalAnswer, error) {
 	var a api.ApprovalAnswer
+	if err := checkID("approval", id); err != nil {
+		return a, err
+	}
 	switch decision {
 	case "allow":
 		a.Decision = api.ApprovalAnswerDecisionAllow
 	case "deny":
 		a.Decision = api.ApprovalAnswerDecisionDeny
 	default:
-		return nil, invalidf("the decision must be allow or deny")
+		return a, invalidf("the decision must be allow or deny")
 	}
 	switch scope {
 	case "", "once":
@@ -175,12 +233,18 @@ func (s *ApprovalService) Answer(ctx context.Context, id, decision, scope string
 	case "always":
 		a.Scope = ptr(api.ApprovalAnswerScopeAlways)
 	default:
-		return nil, invalidf("the scope must be once, sandbox or always")
+		return a, invalidf("the scope must be once, sandbox or always")
 	}
 	if a.Decision == api.ApprovalAnswerDecisionDeny && *a.Scope != api.ApprovalAnswerScopeOnce {
-		return nil, invalidf("a deny blocks only this request, so its scope must be once")
+		return a, invalidf("a deny blocks only this request, so its scope must be once")
 	}
-	q := s.queue()
+	return a, nil
+}
+
+// send sends an answer to the daemon. With the queue q, it refuses always
+// for an SSH signature or a browser request, and an allow for a short
+// time after the approval window shows. After the answer it tells q.
+func (s *ApprovalService) send(ctx context.Context, q ApprovalQueuer, id string, a api.ApprovalAnswer) (*api.Approval, error) {
 	if q != nil && a.Decision == api.ApprovalAnswerDecisionAllow {
 		if kind, ok := q.ApprovalKind(id); ok && *a.Scope == api.ApprovalAnswerScopeAlways {
 			switch kind {
@@ -235,6 +299,7 @@ func (s *ApprovalService) Queue(ctx context.Context) (ApprovalQueue, error) {
 // the full URL of a browser request, because the daemon opens exactly
 // this URL after an allow and the user must see it first. The page shows
 // it only as escaped text. The item has its own copy of the browser data.
+// The kit data of a kit approval goes through CleanKitApproval.
 func ItemForApproval(a api.Approval) ApprovalItem {
 	kind := ItemNetwork
 	if a.Kind != nil && *a.Kind != "" {
@@ -244,7 +309,9 @@ func ItemForApproval(a api.Approval) ApprovalItem {
 		b := *a.Browser
 		a.Browser = &b
 	}
-	return ApprovalItem{ID: a.Id, Kind: kind, Sandbox: a.Sandbox, Time: a.CreatedAt, Window: true, Approval: &a}
+	more := 0
+	a.Kit, more = CleanKitApproval(a.Kit)
+	return ApprovalItem{ID: a.Id, Kind: kind, Sandbox: a.Sandbox, Time: a.CreatedAt, Window: true, Approval: &a, KitMore: more}
 }
 
 // Dismiss removes an alert or a login prompt from the queue. An approval

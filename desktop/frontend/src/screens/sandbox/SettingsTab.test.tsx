@@ -151,12 +151,47 @@ describe("Settings tab", () => {
     expect(within(dialog).queryByLabelText("Also save the workspace")).toBeNull();
   });
 
+  it("shows the kits of a sandbox, with the phase and the kept data", async () => {
+    renderTab();
+    const section = screen.getByTestId("kits-section");
+    await waitFor(() => expect(within(section).getByTestId("sandbox-kit-surface")).toBeTruthy());
+    expect(mockCalls("KitService.SandboxKit").map((c) => c.args)).toEqual([["sb-7f3a9c"]]);
+    expect(Array.from(within(section).getByTestId("sandbox-kit-refs").querySelectorAll("li"), (li) => li.textContent)).toEqual([
+      "ghcr.io/acme/kits/node-tools:1.4 (workload kit)",
+      "ghcr.io/acme/kits/docker:2",
+    ]);
+    expect(within(section).getByTestId("sandbox-kit-phase").textContent).toBe("Kits ready");
+    expect(within(section).getByTestId("sandbox-kit-kept").querySelector("li")?.textContent).toBe(
+      "Kept volume: /home/agent/.npm (volume 0123456789abcdef, 380 MiB)",
+    );
+    expect(within(section).getByTestId("sandbox-kit-surface").textContent).toContain("privileged: true");
+    expect(within(section).getByRole("link", { name: "Kits" }).getAttribute("href")).toBe("#/templates/kits");
+  });
+
+  it("shows no kits for a sandbox with no kits", () => {
+    renderTab("sb-2b81d0");
+    expect(screen.queryByTestId("kits-section")).toBeNull();
+    expect(mockCalls("KitService.SandboxKit")).toHaveLength(0);
+  });
+
+  it("shows the kit summary when the kit state cannot load", async () => {
+    mockState().daemonUp = false;
+    renderTab();
+    const section = screen.getByTestId("kits-section");
+    await waitFor(() => expect(within(section).getByTestId("error-note").dataset.code).toBe("unavailable"));
+    expect(within(section).getByTestId("sandbox-kit-phase").textContent).toBe("Kits ready");
+    expect(within(section).queryByTestId("sandbox-kit-kept")).toBeNull();
+  });
+
   it("shows the texts of the xss scenario as text", async () => {
     resetMock("xss", { opDelay: 0 });
     const { container } = renderTab("sb-7f3a9c");
     await waitFor(() => expect(screen.getAllByTestId("port-row").length).toBe(1));
     expect(screen.getByTestId("sandbox-details").textContent).toContain(probes.img);
+    await waitFor(() => expect(screen.getByTestId("sandbox-kit-kept").textContent).toContain(probes.iframe.slice(0, 20)));
+    expect(screen.getByTestId("sandbox-kit-refs").textContent).toContain(probes.img.slice(0, 20));
     expect(container.querySelector("img, iframe, script, svg")).toBeNull();
+    expect(window.__xss).toBeUndefined();
   });
 });
 

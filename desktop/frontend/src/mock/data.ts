@@ -3,7 +3,7 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest.
 
-import type { api, ApprovalItem, doctor, logs, prefs, update } from "../lib/services.ts";
+import type { api, ApprovalItem, doctor, KitGrant, logs, prefs, SandboxKit, update } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
@@ -49,6 +49,20 @@ export interface MockState {
    * takes the channel from prefs.
    */
   update: update.Status;
+  /** kits are the kits of the kit store (KitService.List). */
+  kits: api.Kit[];
+  /** kitCaps are the capabilities of each kit, by kit reference. Inspect composes them. */
+  kitCaps: Record<string, api.KitCapability[]>;
+  /** kitGrants are the stored kit grants. keys are the kit references of each grant, sorted and joined with "+". */
+  kitGrants: Array<KitGrant & { key: string }>;
+  /** volumes are the volumes of kits. */
+  volumes: api.Volume[];
+  /** hostMounts are the host-mount folders of kits. */
+  hostMounts: api.HostMount[];
+  /** kitBuilds are the kit builds (KitService.Builds). */
+  kitBuilds: Array<{ info: BuildInfoLike; lines: string[] }>;
+  /** sandboxKits are the kit states of the sandboxes with kits, by sandbox ID (KitService.SandboxKit). */
+  sandboxKits: Record<string, SandboxKit>;
   /** opDelay is the time in milliseconds until an operation ends. */
   opDelay: number;
   nextID: number;
@@ -70,6 +84,86 @@ const MiB = 1024 * 1024;
 
 function iso(now: number, minutesAgo: number): string {
   return new Date(now - minutesAgo * 60_000).toISOString();
+}
+
+/** kitType returns a capability type in full form. */
+function kitType(short: string): string {
+  return `com.docker.sandbox/${short}`;
+}
+
+/** demoKitCaps returns the capabilities of the demo kits, by reference. */
+function demoKitCaps(): Record<string, api.KitCapability[]> {
+  const cap = (kit: string, short: string, name: string, description: string, optional = false): api.KitCapability => ({
+    claimed: true,
+    kit,
+    type: kitType(short),
+    name,
+    description,
+    optional,
+  });
+  return {
+    "ghcr.io/acme/kits/node-tools:1.4": [
+      cap("ghcr.io/acme/kits/node-tools:1.4", "volume@1", "npm cache", "Keeps the npm cache between starts."),
+      cap("ghcr.io/acme/kits/node-tools:1.4", "network-policy@2", "npm registry", "Allows registry.npmjs.org."),
+      cap("ghcr.io/acme/kits/node-tools:1.4", "lifecycle@1", "install", "Installs Node.js and npm."),
+    ],
+    "ghcr.io/acme/kits/docker:2": [
+      cap("ghcr.io/acme/kits/docker:2", "dockerd@1", "engine", "Runs a Docker engine in the sandbox."),
+      cap("ghcr.io/acme/kits/docker:2", "port@1", "registry port", "Publishes port 5000 of the sandbox.", true),
+    ],
+    "ghcr.io/acme/kits/gh-cli:1": [
+      cap("ghcr.io/acme/kits/gh-cli:1", "credential@1", "GitHub token", "Gives gh a placeholder for the GitHub token."),
+      cap("ghcr.io/acme/kits/gh-cli:1", "open-url@1", "browser", "Opens login pages on the host.", true),
+    ],
+  };
+}
+
+/**
+ * kitApproval returns a kit approval that waits: two kits with new
+ * permissions, an optional capability and two kept volumes. With xss, the
+ * probes are in every text field. Tests add it to approvals.
+ */
+export function kitApproval(now: number, opts: { id?: string; sandbox?: string; xss?: boolean } = {}): api.Approval {
+  const x = opts.xss === true;
+  return {
+    id: opts.id ?? "ap-kit",
+    kind: "kit" as api.ApprovalKind,
+    sandbox: opts.sandbox ?? (x ? probes.bidi : "node-app"),
+    host: "",
+    port: 0,
+    state: "pending" as api.ApprovalState,
+    created_at: iso(now, 0.1),
+    expires_at: new Date(now + 55_000).toISOString(),
+    warning: x ? probes.script : "The kits ask for 3 new permissions.",
+    kit: {
+      identity: x ? probes.img : "sha256:9c1e5a0d7b3f2e8a",
+      display_name: x ? probes.iframe : "Node tools + Docker engine",
+      refs: x ? [probes.bidi, probes.link] : ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"],
+      widenings: [
+        { kind: "storage", type: "volume@1", detail: x ? probes.img : "/home/agent/.npm" },
+        { kind: "network.runtime.allow", type: "network-policy@2", detail: x ? probes.bidi : "registry.npmjs.org:443" },
+        {
+          kind: "privileged",
+          type: "dockerd@1",
+          detail: x ? probes.svg : "Docker engine",
+          warning: x ? probeText : "The Docker engine runs as root in the sandbox. Code in a container can reach all files of the sandbox.",
+        },
+      ],
+      optional: [
+        {
+          claimed: true,
+          type: kitType("port@1"),
+          name: x ? probes.control : "registry port",
+          description: x ? probes.zeroWidth : "Publishes port 5000 of the sandbox.",
+          optional: true,
+        },
+      ],
+      retained_volumes: [
+        { name: "0123456789abcdef", path: x ? probes.iframe : "/home/agent/.npm", used_bytes: Math.round(1.5 * GiB) },
+        { name: "fedcba9876543210", path: x ? probes.isolate : "/var/lib/docker" },
+      ],
+    },
+  };
 }
 
 function sandbox(now: number, s: Partial<api.Sandbox> & Pick<api.Sandbox, "id" | "name" | "agent">): api.Sandbox {
@@ -97,6 +191,7 @@ export function demoState(now: number): MockState {
       memory_usage_bytes: Math.round(1.4 * GiB),
       cpu_usage_ns: 812_000_000_000,
       services: ["anthropic", "github"],
+      kit: { refs: ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"], phase: "runtime" as api.KitPhase },
     }),
     sandbox(now, {
       id: "sb-2b81d0",
@@ -307,6 +402,98 @@ export function demoState(now: number): MockState {
       checked_at: iso(now, 30),
       releases_url: "https://github.com/itbm/sandpit/releases",
     },
+    kits: [
+      {
+        id: "kit-1",
+        ref: "ghcr.io/acme/kits/node-tools:1.4",
+        digest: "sha256:4b8e2f1c9a7d",
+        kind: "workload" as api.KitKind,
+        display_name: "Node tools",
+        version: "1.4.0",
+        description: "Node.js, npm and a cache for npm.",
+        author: "Acme",
+        capabilities: [kitType("volume@1"), kitType("network-policy@2"), kitType("lifecycle@1")],
+        in_use: true,
+        pulled_at: iso(now, 60 * 20),
+        size_bytes: 220 * MiB,
+      },
+      {
+        id: "kit-2",
+        ref: "ghcr.io/acme/kits/docker:2",
+        digest: "sha256:a91f03d4c2b7",
+        kind: "mixin" as api.KitKind,
+        display_name: "Docker engine",
+        version: "2.0.1",
+        capabilities: [kitType("dockerd@1"), kitType("port@1")],
+        in_use: true,
+        pulled_at: iso(now, 60 * 20),
+        size_bytes: 310 * MiB,
+      },
+      {
+        id: "kit-3",
+        ref: "ghcr.io/acme/kits/gh-cli:1",
+        digest: "sha256:77c0e5b2d9f1",
+        kind: "mixin" as api.KitKind,
+        capabilities: [kitType("credential@1"), kitType("open-url@1")],
+        in_use: false,
+        pulled_at: iso(now, 60 * 50),
+        size_bytes: 40 * MiB,
+      },
+    ],
+    kitCaps: demoKitCaps(),
+    kitGrants: [
+      {
+        id: "grant-1",
+        key: "ghcr.io/acme/kits/docker:2+ghcr.io/acme/kits/node-tools:1.4",
+        identity: "ghcr.io/acme/kits/node-tools:1.4 + ghcr.io/acme/kits/docker:2",
+        approved_at: iso(now, 60 * 19),
+        rejected: [kitType("port@1")],
+        surface: ["network.runtime.allow: registry.npmjs.org:443", "privileged: true", "storage: /home/agent/.npm, /var/lib/docker"],
+      },
+    ],
+    volumes: [
+      {
+        name: "0123456789abcdef",
+        sandbox: "claude-sandpit",
+        path: "/home/agent/.npm",
+        storage: "block" as api.VolumeStorage,
+        used_bytes: 380 * MiB,
+        size_bytes: 4 * GiB,
+        in_use: true,
+        owner: "ghcr.io/acme/kits/node-tools:1.4",
+        created_at: iso(now, 60 * 19),
+      },
+      {
+        name: "fedcba9876543210",
+        sandbox: "old-builder",
+        path: "/var/lib/docker",
+        storage: "block" as api.VolumeStorage,
+        used_bytes: Math.round(2.4 * GiB),
+        size_bytes: 16 * GiB,
+        in_use: false,
+        owner: "ghcr.io/acme/kits/docker:2",
+        created_at: iso(now, 60 * 24 * 6),
+      },
+    ],
+    hostMounts: [
+      {
+        id: "hm-1",
+        identity: "ghcr.io/acme/kits/gh-cli:1",
+        path: "/home/agent/.config/gh",
+        host_path: "/home/dev/.local/share/sandpit/host-mounts/hm-1",
+        in_use: false,
+        size_bytes: 12 * 1024,
+      },
+    ],
+    kitBuilds: [],
+    sandboxKits: {
+      "sb-7f3a9c": {
+        refs: ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"],
+        phase: "runtime",
+        retained_volumes: [{ name: "0123456789abcdef", path: "/home/agent/.npm", used_bytes: 380 * MiB }],
+        surface: ["network.runtime.allow: registry.npmjs.org:443", "privileged: true", "storage: /home/agent/.npm, /var/lib/docker"],
+      },
+    },
     opDelay: 400,
     nextID: 100,
   };
@@ -323,6 +510,11 @@ export function emptyState(now: number): MockState {
   s.records = [];
   s.info.sandboxes_total = 0;
   s.info.sandboxes_running = 0;
+  s.kits = [];
+  s.kitGrants = [];
+  s.volumes = [];
+  s.hostMounts = [];
+  s.sandboxKits = {};
   return s;
 }
 
@@ -405,6 +597,44 @@ export function xssState(now: number): MockState {
   ];
   s.patches[b.id] = `+++ b/x\n+${probes.iframe}\n+${probes.script}\n+${probes.bidi}\n`;
   s.info.version = probes.img;
+  // The kits, grants and storage of kits, with the probes.
+  for (const k of s.kits) {
+    k.display_name = probes.img;
+    k.description = probeText;
+    k.version = probes.bidi;
+    k.capabilities = [probes.iframe, probes.control];
+  }
+  s.kits[2].ref = probes.svg;
+  for (const caps of Object.values(s.kitCaps)) {
+    for (const c of caps) {
+      c.name = probes.script;
+      c.description = probes.bidi;
+      c.kit = probes.iframe;
+    }
+  }
+  for (const g of s.kitGrants) {
+    g.identity = probes.img;
+    g.rejected = [probes.bidi];
+    g.surface = [probes.iframe, probes.control];
+  }
+  for (const v of s.volumes) {
+    v.path = probes.iframe;
+    v.sandbox = probes.bidi;
+  }
+  for (const m of s.hostMounts) {
+    m.path = probes.img;
+    m.host_path = probes.bidi;
+    m.identity = probes.script;
+  }
+  a.kit = { refs: [probes.img, probes.bidi], phase: probes.iframe as api.KitPhase };
+  s.sandboxKits = {
+    [a.id]: {
+      refs: [probes.img, probes.bidi],
+      phase: probes.iframe,
+      retained_volumes: [{ name: probes.svg, path: probes.iframe, used_bytes: 1 }],
+      surface: [probes.script, probes.control],
+    },
+  };
   s.update = {
     ...s.update,
     current: probes.script,

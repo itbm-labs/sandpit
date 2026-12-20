@@ -108,6 +108,7 @@ type Config struct {
 func init() {
 	// Wails needs the data type of each event before the app starts.
 	application.RegisterEvent[services.BuildEvent](services.EventBuild)
+	application.RegisterEvent[services.BuildEvent](services.EventKitBuild)
 	application.RegisterEvent[bridge.EventBatch](bridge.EventEvents)
 	application.RegisterEvent[services.DaemonState](bridge.EventDaemon)
 	application.RegisterEvent[services.ApprovalQueue](services.EventApprovals)
@@ -524,6 +525,7 @@ func Options(set *services.Set) application.Options {
 			application.NewService(set.Prefs),
 			application.NewService(set.App),
 			application.NewService(set.Update),
+			application.NewService(set.Kit),
 		},
 		MarshalError: services.MarshalError,
 		// Info and higher only: Wails logs the arguments of each call at

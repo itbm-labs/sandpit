@@ -4,6 +4,7 @@
 export {
   AppService,
   ApprovalService,
+  KitService,
   NetworkService,
   PrefsService,
   SandboxService,
