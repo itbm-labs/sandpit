@@ -94,6 +94,20 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 		return nil, err
 	}
 	tr.Config.Launch = launch
+	// The agent arguments of the sandbox go at the end of the workload
+	// command: after the interactive tail of lifecycle@1 (the handler of
+	// lifecycle@1 puts the tail after the Entrypoint), else after the
+	// Entrypoint and the Cmd. A command with no program gets none.
+	if len(sb.AgentArgs) > 0 && tpl != nil {
+		switch {
+		case tr.Config.Interactive != nil:
+			if len(tpl.Config.Entrypoint)+len(tr.Config.Interactive) > 0 {
+				tr.Config.Interactive = append(slices.Clone(tr.Config.Interactive), sb.AgentArgs...)
+			}
+		case len(launch) > 0:
+			tr.Config.Launch = append(launch, sb.AgentArgs...)
+		}
+	}
 	if err := tr.Config.Validate(); err != nil {
 		return nil, &Error{Code: CodeConflict, Reason: ReasonKitInvalid, Hint: kitRecreateHint(sb.Name),
 			Message: "the workload command of the kits of sandbox " + sb.Name + " is not valid"}

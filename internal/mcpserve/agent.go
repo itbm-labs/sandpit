@@ -9,6 +9,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/itbm/sandpit/internal/agents"
+	"github.com/itbm/sandpit/internal/guestproto"
 )
 
 // The tool agent_run: it runs the agent of a sandbox with one prompt.
@@ -19,6 +20,11 @@ import (
 // one argument. It runs like a command of sandbox_exec: in the sandbox,
 // as the agent user, in the working folder of the sandbox, with the same
 // limits. By default it runs in the background.
+//
+// A sandbox with kits whose agent has no prompt command runs the prompt
+// verb of the kits instead: "sandpit-session prompt PROMPT" (the session
+// capabilities agent-sessions@1 and @2, internal/sandbox/kit_sessions.go).
+// The guest agent refuses it when the kits declare no prompt verb.
 
 // Limits of agent_run.
 const (
@@ -34,6 +40,7 @@ func init() {
 				"The agent works in the sandbox with all its tools, in the workspace of the sandbox, and the network policy of the sandbox applies. " +
 				"By default the call returns an exec_id at once: use exec_output to read the output of the agent and exec_kill to stop it. " +
 				"With background false, the call waits for the end and returns the output as sandbox_exec does. " +
+				"For a sandbox with kits, the call runs the prompt verb of the kits when the agent has no prompt command. " +
 				"The prompt must not start with \"-\". The shell agent has no prompt mode: use sandbox_exec for it.",
 			Annotations: changes("Run the agent", true, false),
 		}, s.agentRun)
@@ -58,12 +65,21 @@ func (s *Server) agentRun(ctx context.Context, in agentRunIn) (execOut, error) {
 		return execOut{}, err
 	}
 	agent := cleanText(sb.Agent, 64)
-	a, ok := agents.Lookup(sb.Agent)
-	if !ok {
-		return execOut{}, toolError("the sandbox runs the agent %q, and Sandpit has no prompt command for it: use sandbox_exec", agent)
+	a, known := agents.Lookup(sb.Agent)
+	var argv []string
+	ok := false
+	if known {
+		argv, ok = a.PromptArgv(in.Prompt)
 	}
-	argv, ok := a.PromptArgv(in.Prompt)
-	if !ok {
+	switch {
+	case ok:
+	case sb.Kit != nil:
+		// The prompt verb of the session capabilities of the kits. The
+		// guest agent puts the prompt in the command of the kits.
+		argv = []string{guestproto.KitSessionCommand, guestproto.KitVerbPrompt, in.Prompt}
+	case !known:
+		return execOut{}, toolError("the sandbox runs the agent %q, and Sandpit has no prompt command for it: use sandbox_exec", agent)
+	default:
 		return execOut{}, toolError("the agent %s has no prompt mode: use sandbox_exec to run a command in the sandbox", agent)
 	}
 	// Use the ID, so that the command runs in this sandbox also when a

@@ -280,6 +280,11 @@ type KitConfig struct {
 	// The guest agent applies it only when FeatureKitSSHAgent is in its
 	// hello answer.
 	SSHAgentInstallOnly bool `json:"ssh_agent_install_only,omitempty"`
+	// Sessions are the session verbs of the kits (kitsessions.go). Nil
+	// means that the kits declare no session capability. A table with no
+	// verb means that no verb of the kits applies. The guest agent applies
+	// it only when FeatureKitSessions is in its hello answer.
+	Sessions *KitSessions `json:"sessions,omitempty"`
 }
 
 // KitGitIdentity is the Git identity of git-identity@1. Each value is
@@ -449,6 +454,7 @@ type PortReverse struct {
 //     MaxKitGitText bytes of valid text with no control character.
 //   - The profiles, the skill store folders and the skills follow the
 //     rules of validateContext.
+//   - The session verbs follow the rules of KitSessions.validate.
 //   - The JSON form has at most MaxKitConfigBytes bytes.
 //
 // Validate does not check that a user, a file or a program exists in the
@@ -540,6 +546,9 @@ func (k *KitConfig) Validate() error {
 		return err
 	}
 	if err := k.validateContext(); err != nil {
+		return err
+	}
+	if err := k.Sessions.validate(); err != nil {
 		return err
 	}
 	// The other checks limit each part, so this marshal has a bounded

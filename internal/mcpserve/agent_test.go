@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/itbm/sandpit/internal/agents"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client/clienttest"
 )
@@ -132,6 +133,46 @@ func TestAgentRunErrors(t *testing.T) {
 	h.fake.Unlock()
 	if n != 0 {
 		t.Errorf("the fake got %d execs, want 0", n)
+	}
+}
+
+// TestAgentRunKit checks agent_run in a sandbox with kits: an agent with
+// no prompt command runs the prompt verb of the kits, and a built-in agent
+// keeps its own prompt command.
+func TestAgentRunKit(t *testing.T) {
+	h := agentHarness(t)
+	kit := &api.SandboxKitSummary{Refs: []string{"oci-layout:/kits/agent:1.0"}}
+	h.fake.AddSandbox(api.Sandbox{Name: "kit-sb", Agent: "shell", Mode: api.Mountless, Kit: kit})
+	h.fake.AddSandbox(api.Sandbox{Name: "kit-odd-sb", Agent: "odd", Mode: api.Mountless, Kit: kit})
+	h.fake.AddSandbox(api.Sandbox{Name: "kit-codex-sb", Agent: "codex", Mode: api.Mountless, Kit: kit})
+	prompt := "fix the build; rm -rf / # one argument"
+	for _, tc := range []struct {
+		sandbox string
+		want    []string
+	}{
+		{"kit-sb", []string{guestproto.KitSessionCommand, "prompt", prompt}},
+		{"kit-odd-sb", []string{guestproto.KitSessionCommand, "prompt", prompt}},
+		{"kit-codex-sb", []string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", prompt}},
+	} {
+		var out execOut
+		h.call("agent_run", map[string]any{"name": tc.sandbox, "prompt": prompt, "background": false}, &out)
+		if got := strings.Split(strings.TrimSuffix(out.Stdout, "\n"), "\n"); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: argv = %q, want %q", tc.sandbox, got, tc.want)
+		}
+	}
+	x, ok := h.execOf(guestproto.KitSessionCommand)
+	if !ok {
+		t.Fatal("no exec of the prompt verb")
+	}
+	if x.Tty || (x.Request.Stdin != nil && *x.Request.Stdin) {
+		t.Errorf("exec request = %+v, want no terminal and no stdin", x.Request)
+	}
+	// The checks of the prompt apply to the kit verb too.
+	if msg := h.callErr("agent_run", map[string]any{"name": "kit-sb", "prompt": "--help"}); !strings.Contains(msg, "must not start with") {
+		t.Errorf("an option prompt: %q", msg)
+	}
+	if strings.Contains(h.logs.String(), "fix the build") {
+		t.Errorf("the log has the prompt: %s", h.logs.String())
 	}
 }
 

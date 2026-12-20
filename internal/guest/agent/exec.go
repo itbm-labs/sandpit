@@ -283,6 +283,18 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		}
 		return execSpec{}, errors.New("the command is empty")
 	}
+	// A session verb of the kits (kitsessions.go).
+	var verbEnv map[string]string
+	if !agentSession && argv[0] == guestproto.KitSessionCommand {
+		if a.cfg.Kit != nil && !a.kit.started.Load() {
+			return execSpec{}, errors.New("the kits of the sandbox did not start yet; a session verb runs after them")
+		}
+		run, err := kitSessionExec(a.cfg.Kit, argv[1:], tty, stdin)
+		if err != nil {
+			return execSpec{}, err
+		}
+		argv, verbEnv = run.argv, run.env
+	}
 	for _, arg := range argv {
 		if strings.ContainsRune(arg, 0) {
 			return execSpec{}, errors.New("a command argument has a NUL byte")
@@ -307,7 +319,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		Request: req.Env,
 		TTY:     tty,
 	})
-	env = kitExecEnv(a.cfg.Kit, env)
+	env = overlayEnv(kitExecEnv(a.cfg.Kit, env), verbEnv)
 	// The working folder comes first: a relative command, such as
 	// ./gradlew, starts there, not in the folder of sandpit-init.
 	dir, err := a.workdir(req.Cwd, u)
