@@ -11,7 +11,9 @@
 #
 # The script does these steps:
 #
-#   1. It runs "make build" (not with -n).
+#   1. It runs "make build" (not with -n). When SANDPIT_E2E_ORG is set, it
+#      adds -tags=e2e to GOFLAGS: only a test build reads
+#      SANDPIT_ORG_POLICY_DIR. With -n, make the test build yourself.
 #   2. It makes DIR (default /tmp/sandpit-e2e-rootless) and gives it to USER.
 #   3. It copies bin/ to DIR/bin, and the file of SANDPIT_E2E_UPSTREAM_CA to
 #      DIR/upstream-ca.pem. When USER cannot run SANDPIT_E2E_RUNSC, it copies
@@ -19,18 +21,24 @@
 #   4. It compiles the tests as root into DIR/e2e.test, and each test
 #      program test/e2e/testdata/NAME into DIR/programs/NAME. The tests get
 #      each program as SANDPIT_E2E_<NAME>, for example SANDPIT_E2E_EUID.
-#   5. It runs DIR/e2e.test as USER, with HOME=DIR/home and a clean
+#   5. When SANDPIT_E2E_ORG is set, it runs TestOrgPrepareBundles as root.
+#      The test writes the organisation policy bundles of the tests to
+#      DIR-org. Only root can own an organisation policy folder, so the
+#      parent folder of DIR must belong to root (as /tmp does). The run
+#      gets the folder as SANDPIT_E2E_ORG_BUNDLES.
+#   6. It runs DIR/e2e.test as USER, with HOME=DIR/home and a clean
 #      environment. REGEX goes to -test.run. Each TESTFLAG goes to the test
 #      binary, for example -test.failfast.
 #
-# GO is the go command (default go). The run keeps these variables when they
-# are set: SANDPIT_E2E_RUNSC, SANDPIT_E2E_REQUIRE, SANDPIT_E2E_UPSTREAM_CA,
-# SANDPIT_E2E_TEMPLATE, SANDPIT_E2E_BACKEND, SANDPIT_E2E_DOCKER_TEMPLATE,
-# SANDPIT_E2E_GIT_TEMPLATE, SANDPIT_E2E_AGENT_TEMPLATES,
-# SANDPIT_TEST_REQUIRE_IPV6, and the proxy variables (HTTPS_PROXY,
-# HTTP_PROXY, NO_PROXY and their lower-case forms). The exit code is the exit
-# code of the test binary, or 1 when processes of the tests stay after the
-# run.
+# GO is the go command (default go). The run keeps each SANDPIT_E2E_*
+# variable that is set, SANDPIT_TEST_REQUIRE_IPV6, and the proxy variables
+# (HTTPS_PROXY, HTTP_PROXY, NO_PROXY and their lower-case forms). The script
+# sets SANDPIT_E2E_BIN, SANDPIT_E2E_RUNSC, SANDPIT_E2E_UPSTREAM_CA,
+# SANDPIT_E2E_ORG_BUNDLES and the program variables itself, and does not
+# pass SANDPIT_E2E_ORG_PREPARE. With SANDPIT_E2E_MOTO=1, the PATH of the
+# run also has the folders of moto_server and aws. The exit code is the
+# exit code of the test binary, or 1 when processes of the tests stay after
+# the run.
 #
 # Example (sudo -E keeps the environment, and GO gives the go command,
 # because sudo can change PATH):
@@ -89,8 +97,14 @@ as_user() {
 }
 
 if [ "$BUILD" -eq 1 ]; then
-	echo "e2e-rootless: make build"
-	make -C "$REPO" build GO="$GO"
+	if [ -n "${SANDPIT_E2E_ORG:-}" ]; then
+		# Only a test build reads SANDPIT_ORG_POLICY_DIR.
+		echo "e2e-rootless: make build (a test build, for the organisation policy tests)"
+		GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=e2e" make -C "$REPO" build GO="$GO"
+	else
+		echo "e2e-rootless: make build"
+		make -C "$REPO" build GO="$GO"
+	fi
 fi
 for b in sandpit sandpitd sandpit-vmm sandpit-init; do
 	[ -x "$REPO/bin/$b" ] || die "$REPO/bin/$b is missing; run \"make build\""
@@ -134,10 +148,27 @@ if [ -n "${SANDPIT_E2E_RUNSC:-}" ]; then
 	fi
 fi
 
+# The tests compile into a folder of root, so that root runs only its own
+# copy of the test binary.
 echo "e2e-rootless: compile the tests into $DIR/e2e.test"
-(cd "$REPO" && "$GO" test -c -tags e2e -o "$DIR/e2e.test" ./test/e2e)
-chown "$TUID:$TGID" "$DIR/e2e.test"
-chmod 0755 "$DIR/e2e.test"
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+(cd "$REPO" && "$GO" test -c -tags e2e -o "$WORK/e2e.test" ./test/e2e)
+install -m 0755 -o "$TUID" -g "$TGID" "$WORK/e2e.test" "$DIR/e2e.test"
+
+# The organisation policy bundles. The test does not need runsc, so it
+# gets no SANDPIT_E2E_RUNSC: root does not run the copy of runsc in DIR.
+ORG=""
+if [ -n "${SANDPIT_E2E_ORG:-}" ]; then
+	ORG=$DIR-org
+	[ ! -L "$ORG" ] || die "$ORG is a symbolic link"
+	rm -rf "$ORG"
+	echo "e2e-rootless: write the organisation policy bundles to $ORG as root"
+	env -i PATH=/usr/local/bin:/usr/bin:/bin "HOME=$WORK" "SANDPIT_E2E_BIN=$DIR/bin" "SANDPIT_E2E_ORG_PREPARE=$ORG" \
+		"$WORK/e2e.test" -test.v -test.count=1 -test.run '^TestOrgPrepareBundles$' ||
+		die "cannot write the organisation policy bundles to $ORG"
+	as_user test -r "$ORG/active/org-policy.yaml" || die "$USER_ARG cannot read $ORG; check the modes of the parent folders of $DIR"
+fi
 
 # The test programs: each folder of test/e2e/testdata with a main.go.
 PROGS=""
@@ -159,26 +190,45 @@ for prog in $PROGS; do
 done
 
 # The environment of the run. Each value is one argument of env, so spaces
-# in a value are safe.
+# in a value are safe. SET has the names of the variables that the script
+# sets.
 set -- -test.v -test.count=1 -test.timeout 30m ${RUN:+-test.run} ${RUN:+"$RUN"} "$@"
 set -- "SANDPIT_E2E_BIN=$DIR/bin" "$DIR/e2e.test" "$@"
+SET="SANDPIT_E2E_BIN SANDPIT_E2E_UPSTREAM_CA SANDPIT_E2E_RUNSC SANDPIT_E2E_ORG_BUNDLES SANDPIT_E2E_ORG_PREPARE"
 for prog in $PROGS; do
-	set -- "SANDPIT_E2E_$(printf '%s' "$prog" | tr 'a-z-' 'A-Z_')=$DIR/programs/$prog" "$@"
+	var=SANDPIT_E2E_$(printf '%s' "$prog" | tr 'a-z-' 'A-Z_')
+	SET="$SET $var"
+	set -- "$var=$DIR/programs/$prog" "$@"
 done
 [ -z "$CA" ] || set -- "SANDPIT_E2E_UPSTREAM_CA=$CA" "$@"
 [ -z "$RUNSC" ] || set -- "SANDPIT_E2E_RUNSC=$RUNSC" "$@"
-for v in SANDPIT_E2E_REQUIRE SANDPIT_E2E_TEMPLATE SANDPIT_E2E_BACKEND SANDPIT_E2E_DOCKER_TEMPLATE \
-	SANDPIT_E2E_GIT_TEMPLATE SANDPIT_E2E_AGENT_TEMPLATES SANDPIT_TEST_REQUIRE_IPV6 \
+[ -z "$ORG" ] || set -- "SANDPIT_E2E_ORG_BUNDLES=$ORG" "$@"
+# A name has only A-Z, 0-9 and "_", so eval is safe.
+for v in $(env | sed -n 's/^\(SANDPIT_E2E_[A-Z0-9_]*\)=.*/\1/p' | sort -u) SANDPIT_TEST_REQUIRE_IPV6 \
 	HTTPS_PROXY HTTP_PROXY NO_PROXY https_proxy http_proxy no_proxy; do
+	case " $SET " in
+	*" $v "*) continue ;;
+	esac
 	val=$(eval "printf '%s' \"\${$v:-}\"")
 	[ -z "$val" ] || set -- "$v=$val" "$@"
 done
+
+# TestCredentialHelperAWS with SANDPIT_E2E_MOTO=1 starts moto_server and
+# runs aws from PATH.
+RUNPATH=$DIR/bin:/usr/local/bin:/usr/bin:/bin
+if [ "${SANDPIT_E2E_MOTO:-}" = 1 ]; then
+	for tool in moto_server aws; do
+		p=$(command -v "$tool" 2>/dev/null) || die "SANDPIT_E2E_MOTO=1, but $tool is not in PATH"
+		as_user test -x "$p" || die "$USER_ARG cannot run $p"
+		RUNPATH=$RUNPATH:$(dirname "$p")
+	done
+fi
 
 echo "e2e-rootless: run the tests as $USER_ARG (uid $TUID, gid $TGID)"
 cd "$DIR"
 code=0
 setpriv --reuid="$TUID" --regid="$TGID" --init-groups \
-	env -i "HOME=$DIR/home" "PATH=$DIR/bin:/usr/local/bin:/usr/bin:/bin" "$@" || code=$?
+	env -i "HOME=$DIR/home" "PATH=$RUNPATH" "$@" || code=$?
 
 # The tests stop their daemons and sandboxes. Tell about processes that stay:
 # the processes of the binaries in DIR, and runsc processes of the user or of

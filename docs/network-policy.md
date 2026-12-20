@@ -3,7 +3,8 @@
 This page explains how Sandpit controls the network traffic of a sandbox:
 the presets, the rule syntax, the scopes, the order of the rules, DNS
 filtering, host services, published ports, the registry mirror,
-connection limits, approvals, decision hooks and the policy log.
+connection limits, approvals, decision hooks, the organisation policy and
+the policy log.
 
 ## How a connection goes out
 
@@ -253,8 +254,8 @@ A rule is global or it applies to one sandbox.
 
 The policy engine uses this sequence for each connection:
 
-1. Organisation rules that are locked (phase 4). Local rules cannot widen
-   them.
+1. The [organisation policy](#organisation-policy), when the computer has
+   one. Local rules cannot widen it.
 2. Deny rules. A deny rule that matches always wins, whatever its scope or
    how specific it is.
 3. The blocked ranges: private, loopback, link-local and metadata
@@ -634,6 +635,53 @@ esac
 ```
 
 The rule ID of a hook decision starts with `hook:`.
+
+## Organisation policy
+
+On a managed computer, an administrator can install an organisation
+policy. It is a signed bundle in a system folder. Each daemon on the
+computer applies it before your rules, and you cannot change it.
+[Organisation policy](org-policy.md) tells how an administrator makes
+and deploys a bundle.
+
+To see the organisation policy:
+
+```console
+$ sandpit policy org show
+```
+
+- `sandpit policy ls` starts with a line that gives the name, the serial
+  and the mode of the organisation policy. Its rules have the source
+  `org (locked)`.
+- You cannot remove or change a locked rule. A change that the
+  organisation policy does not allow fails with exit code 125 and the
+  hint "Ask your administrator. Run: sandpit policy org show".
+- In the `closed` mode, a sandbox can reach only the hosts that the
+  organisation policy allows. Your rules can narrow this, but they cannot
+  widen it.
+- In the `open` mode, your rules and the preset apply as usual, after
+  the rules of the organisation.
+- The organisation policy can set your preset, or limit it with a widest
+  preset. `sandpit policy reset` uses that preset.
+- The organisation policy can turn approvals off. The gateway then denies
+  each request that would ask you.
+- The decision hooks of the organisation run before your rules. The rule
+  ID of their decisions starts with `org:hook:`.
+
+`sandpit policy check` tells when the organisation policy makes the
+decision. These rule IDs come from the organisation policy:
+
+| Rule ID | Decision |
+| --- | --- |
+| `org-ID`, or `o-` and 8 hex digits | A locked rule of the organisation. |
+| `org:not-allowed` | The closed mode denies a host that no organisation rule allows. |
+| `org:http-not-allowed` | The HTTP rules of the organisation do not allow this method or path. |
+| `org:hook:NAME` | A decision hook of the organisation. |
+| `org:invalid` | The bundle is not valid or expired, so the gateway denies all traffic. |
+
+When the bundle is not valid or expired, Sandpit fails closed. It denies
+all network traffic and refuses new sandboxes. Running sandboxes keep
+running with no network. Ask your administrator for a valid bundle.
 
 ## Policy log
 

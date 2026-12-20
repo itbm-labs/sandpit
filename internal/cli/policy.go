@@ -25,7 +25,7 @@ Host patterns: example.com, example.com:443, *.example.com (one level),
 **.example.com (any depth), 10.1.2.3:22, 192.168.50.0/24:5432,
 host.sandpit.internal:8080.`
 	cmd.AddCommand(a.policyInitCmd(), a.policyLsCmd(), a.policyRuleCmd(api.RuleDecisionAllow), a.policyRuleCmd(api.RuleDecisionDeny),
-		a.policyRmCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyResetCmd())
+		a.policyRmCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyResetCmd(), a.policyOrgCmd())
 	return cmd
 }
 
@@ -148,7 +148,11 @@ func (a *app) policyLsCmd() *cobra.Command {
 				if pol.Approvals.Enabled {
 					appr = fmt.Sprintf("on (%ds timeout)", pol.Approvals.TimeoutSeconds)
 				}
-				fmt.Fprintf(a.out, "Preset: %s (version %s). Approvals: %s.\n\n", pol.Default, clean(pol.PresetVersion), appr)
+				fmt.Fprintf(a.out, "Preset: %s (version %s). Approvals: %s.\n", pol.Default, clean(pol.PresetVersion), appr)
+				if b := orgBanner(cmd.Context(), c); b != "" {
+					fmt.Fprintln(a.out, b)
+				}
+				fmt.Fprintln(a.out)
 			}
 			t := newTable(a.out, "ID", "DECISION", "KIND", "HOSTS", "METHODS", "PATHS", "SCOPE", "SOURCE")
 			for _, r := range rules {
@@ -381,6 +385,12 @@ func (a *app) policyCheckCmd() *cobra.Command {
 				icpt = "yes (the proxy decrypts TLS for this host)"
 			}
 			fmt.Fprintf(a.out, "Intercept: %s\n", icpt)
+			if res.Org != nil && *res.Org {
+				fmt.Fprintln(a.out, "Source:    the organisation policy (only an administrator can change it)")
+				if res.Decision == api.PolicyCheckResultDecisionDeny {
+					a.infof("Hint: %s", orgAdminHint)
+				}
+			}
 			return nil
 		},
 	}
@@ -690,7 +700,10 @@ func (a *app) policyResetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reset",
 		Short: "Remove all user rules and set the balanced preset",
-		Args:  noArgs,
+		Long: `Reset removes all user, approval and env rules, global and for each sandbox,
+and sets the balanced preset. When the organisation policy sets a preset, or
+allows only presets narrower than balanced, reset sets that preset.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !force {
 				if err := a.confirm("Remove all user, approval and env rules, global and for each sandbox, and set the balanced preset?", "sandpit policy reset -f"); err != nil {
@@ -701,10 +714,11 @@ func (a *app) policyResetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := resetPolicy(cmd.Context(), c); err != nil {
+			p, err := resetPolicyPreset(cmd.Context(), c)
+			if err != nil {
 				return err
 			}
-			a.infof("The policy is reset: preset balanced, no user rules.")
+			a.infof("The policy is reset: preset %s, no user rules.", p)
 			return nil
 		},
 	}
@@ -713,11 +727,56 @@ func (a *app) policyResetCmd() *cobra.Command {
 }
 
 // resetPolicy removes the user, approval and env rules of all scopes and
-// sets the balanced preset. The template rules stay.
+// sets the balanced preset. The template rules stay. See
+// resetPolicyPreset.
 func resetPolicy(ctx context.Context, c *client.Client) error {
+	_, err := resetPolicyPreset(ctx, c)
+	return err
+}
+
+// resetPreset returns the preset of a reset: balanced, or the preset that
+// the organisation policy sets, or its maximum preset when that is
+// narrower than balanced. A daemon that cannot tell its organisation
+// policy gets balanced.
+func resetPreset(ctx context.Context, c *client.Client) api.Preset {
+	p := api.Balanced
+	org, err := c.OrgPolicy(ctx)
+	if err != nil || org.State != api.OrgPolicyStateActive {
+		return p
+	}
+	switch {
+	case org.Preset != nil:
+		return *org.Preset
+	case org.MaxPreset != nil && presetRank(*org.MaxPreset) < presetRank(p):
+		return *org.MaxPreset
+	}
+	return p
+}
+
+// presetRank orders the presets from the narrowest to the widest.
+func presetRank(p api.Preset) int {
+	switch p {
+	case api.DenyAll:
+		return 0
+	case api.Balanced:
+		return 1
+	case api.AllowAll:
+		return 2
+	}
+	return -1
+}
+
+// resetPolicyPreset is resetPolicy, and it returns the preset that it
+// set. It sets the preset first, so that a preset that the organisation
+// policy refuses leaves the rules in place.
+func resetPolicyPreset(ctx context.Context, c *client.Client) (api.Preset, error) {
+	p := resetPreset(ctx, c)
+	if _, err := c.UpdatePolicy(ctx, api.PolicyUpdate{Default: &p}); err != nil {
+		return "", err
+	}
 	rules, err := c.ListPolicyRules(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	scopes := map[string]bool{}
 	for _, r := range rules {
@@ -732,15 +791,11 @@ func resetPolicy(ctx context.Context, c *client.Client) error {
 	sort.Strings(names)
 	for _, s := range names {
 		if err := c.DeletePolicyRules(ctx, api.DeletePolicyRulesParams{Sandbox: &s}); err != nil && !client.IsNotFound(err) {
-			return err
+			return "", err
 		}
 	}
 	if err := c.DeletePolicyRules(ctx, api.DeletePolicyRulesParams{}); err != nil && !client.IsNotFound(err) {
-		return err
+		return "", err
 	}
-	p := api.Balanced
-	if _, err := c.UpdatePolicy(ctx, api.PolicyUpdate{Default: &p}); err != nil {
-		return err
-	}
-	return nil
+	return p, nil
 }

@@ -1157,7 +1157,9 @@ VAR, for example anthropic for ANTHROPIC_API_KEY.
 
 For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.
-AWS_SESSION_TOKEN is optional.`,
+AWS_SESSION_TOKEN is optional.
+
+The organisation policy can turn import-env off (secrets.import_env: off).`,
 		Example: `  sandpit secret import-env ANTHROPIC_API_KEY
   sandpit secret import-env MY_TOKEN --service github
   sandpit secret import-env AWS_ACCESS_KEY_ID`,
@@ -1173,6 +1175,9 @@ AWS_SESSION_TOKEN is optional.`,
 			}
 			c, err := a.client()
 			if err != nil {
+				return err
+			}
+			if err := a.checkImportEnv(cmd.Context(), c); err != nil {
 				return err
 			}
 			svc := service

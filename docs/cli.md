@@ -824,6 +824,165 @@ Options:
 | `--preset-rules` | Also show the rules of the preset. |
 | `--sandbox STRING` | Show the rules that apply to this sandbox. |
 
+### sandpit policy org
+
+Show, check and sign the organisation policy.
+
+```text
+sandpit policy org
+```
+
+Org works with the organisation policy: a policy bundle that an administrator
+signs and puts in a system folder. Local rules and settings cannot widen it.
+
+Show and reload ask the daemon. Verify, keygen and sign work on files, so an
+administrator can use them on a computer with no daemon. See
+docs/org-policy.md.
+
+### sandpit policy org keygen
+
+Make a key pair to sign the organisation policy.
+
+```text
+sandpit policy org keygen [--public-key FILE] [--secret-key FILE] [flags]
+```
+
+Keygen makes a minisign key pair to sign the organisation policy. It writes the
+public key file with mode 0644 and the secret key file with mode 0600. On
+Windows, only you and the system can open the secret key file. Keygen does
+not write over a file.
+
+Keygen encrypts the secret key with a password. It asks for the password
+two times, with no echo, or it reads it from --password-file. The
+encryption needs about 1 GiB of memory for some seconds. --no-password
+writes a secret key that is not encrypted.
+
+Put the public key file in the keys folder of the bundle. Keep the secret
+key file in a safe place, for example on a computer with no network. The
+minisign tool can use the same key files.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-password` | Do not encrypt the secret key. |
+| `--password-file STRING` | Read the password of the secret key from this file of one line, or from a pipe. |
+| `--public-key STRING` | The public key file to write (name ends with .pub). The default is `org-policy.pub`. |
+| `--secret-key STRING` | The secret key file to write (mode 0600). The default is `org-policy.key`. |
+
+Examples:
+
+```console
+$ sandpit policy org keygen
+$ sandpit policy org keygen --secret-key ~/keys/acme.key --public-key acme.pub
+```
+
+### sandpit policy org reload
+
+Make the daemon read the organisation policy again.
+
+```text
+sandpit policy org reload
+```
+
+Reload makes the daemon read and check the organisation policy bundle now,
+and prints the new state. The daemon also reads the bundle when a file
+changes, every 30 seconds and on SIGHUP. Reload needs the admin scope.
+
+The exit code is 1 when the new bundle is not valid or expired.
+
+### sandpit policy org show
+
+Show the organisation policy that the daemon applies.
+
+```text
+sandpit policy org show
+```
+
+Show prints the state of the organisation policy, its locked rules and the
+limits that it puts on your settings.
+
+The state is none (no organisation policy), active, invalid or expired.
+With invalid or expired, the daemon fails closed: it refuses new sandboxes
+and denies all network traffic of the running sandboxes.
+
+Examples:
+
+```console
+$ sandpit policy org show
+$ sandpit --format json policy org show
+```
+
+### sandpit policy org sign
+
+Sign an organisation policy document.
+
+```text
+sandpit policy org sign POLICY [--secret-key FILE] [--output FILE] [flags]
+```
+
+Sign checks the policy document POLICY and signs it with the secret key of
+keygen or of the minisign tool. It writes the signature to POLICY.minisig,
+or to --output. It writes over an old signature.
+
+For an encrypted secret key, sign asks for the password with no echo, or it
+reads it from --password-file. Sign never prints the key or the password.
+
+In the bundle folder, the document is org-policy.yaml and the signature is
+org-policy.yaml.minisig. Replace the document first and the signature last.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-o, --output STRING` | The signature file to write (default: POLICY.minisig). |
+| `--password-file STRING` | Read the password of the secret key from this file of one line, or from a pipe. |
+| `--secret-key STRING` | The secret key file. The default is `org-policy.key`. |
+
+Examples:
+
+```console
+$ sandpit policy org sign org-policy.yaml --secret-key ~/keys/acme.key
+$ sandpit policy org sign org-policy.yaml --password-file /run/secrets/org-key-password
+```
+
+### sandpit policy org verify
+
+Check an organisation policy bundle.
+
+```text
+sandpit policy org verify [DIR] [flags]
+```
+
+Verify checks the bundle in the folder DIR, as the daemon does: the files, the
+signature with the keys in DIR/keys, the trusted comment, the document and
+the dates. The default folder is the organisation policy folder of this
+system.
+
+The daemon reads only a folder that belongs to an administrator. Verify does
+the same owner check. To check a bundle before you deploy it, use
+--no-owner-check.
+
+Verify does not compare the serial with an earlier bundle. The daemon refuses
+a bundle with a lower serial than the last valid bundle.
+
+The exit code is 0 for a valid bundle, and for no bundle in the default
+folder. It is 1 for a bundle that is not valid or expired, and for a folder
+DIR with no bundle.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-owner-check` | Do not check the owner and the mode of the files (for a bundle before you deploy it). |
+
+Examples:
+
+```console
+$ sandpit policy org verify
+$ sandpit policy org verify --no-owner-check ./bundle
+```
+
 ### sandpit policy reset
 
 Remove all user rules and set the balanced preset.
@@ -831,6 +990,10 @@ Remove all user rules and set the balanced preset.
 ```text
 sandpit policy reset [flags]
 ```
+
+Reset removes all user, approval and env rules, global and for each sandbox,
+and sets the balanced preset. When the organisation policy sets a preset, or
+allows only presets narrower than balanced, reset sets that preset.
 
 Options:
 
@@ -1059,6 +1222,8 @@ VAR, for example anthropic for ANTHROPIC_API_KEY.
 For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.
 AWS_SESSION_TOKEN is optional.
+
+The organisation policy can turn import-env off (secrets.import_env: off).
 
 Options:
 

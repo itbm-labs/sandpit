@@ -344,6 +344,7 @@ jobs:
             ./internal/backend/microvm/... ./internal/backend/helperproc/... `
             ./internal/vmm/openvmm/... ./internal/vmm/diskusage/... `
             ./internal/workspace/... ./internal/sshagent/... ./internal/review/... `
+            ./internal/orgpolicy/... ./internal/editor/... `
             ./pkg/client/...
           go test -count=1 -run '^(TestMakeDrivers|TestReleaseLibDirWindows|TestDenyRestricted|TestPipe[A-Za-z]*|TestShutdownOverAPI)$' ./internal/daemon/
           go test -count=1 -run '^(TestShutdown[A-Za-z]*|TestSystemInfoUser)$' ./internal/server/
@@ -377,7 +378,7 @@ jobs:
   e2e:
     name: End-to-end tests (gVisor)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -410,14 +411,47 @@ jobs:
           echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
       - name: runsc version
         run: runsc --version
+      # moto is a local server of the AWS API. TestCredentialHelperAWS
+      # starts moto_server from PATH and uses the AWS CLI.
+      - name: Install moto and the AWS CLI
+        run: |
+          python3 -m venv "$RUNNER_TEMP/moto"
+          "$RUNNER_TEMP/moto/bin/pip" install --disable-pip-version-check --quiet 'moto[server]==5.2.7' 'awscli==1.46.3'
+          echo "$RUNNER_TEMP/moto/bin" >> "$GITHUB_PATH"
+      # The tests of the organisation policy need a test build: only a
+      # test build reads SANDPIT_ORG_POLICY_DIR. Only root can own an
+      # organisation policy folder, so root writes the bundles of the
+      # tests to a folder of root.
+      - name: Build for the tests and prepare the organisation policy bundles
+        env:
+          GOFLAGS: -tags=e2e
+          SANDPIT_E2E_REQUIRE: "1"
+        run: |
+          make build
+          go test -c -tags e2e -o "$RUNNER_TEMP/e2e.test" ./test/e2e
+          bundles=/opt/sandpit-e2e-org
+          sudo rm -rf "$bundles"
+          sudo env SANDPIT_E2E_REQUIRE=1 "SANDPIT_E2E_RUNSC=$SANDPIT_E2E_RUNSC" "SANDPIT_E2E_ORG_PREPARE=$bundles" \
+            "$RUNNER_TEMP/e2e.test" -test.v -test.run '^TestOrgPrepareBundles$'
+          echo "SANDPIT_E2E_ORG_BUNDLES=$bundles" >> "$GITHUB_ENV"
       - name: make e2e
         env:
+          GOFLAGS: -tags=e2e
           # A missing runsc fails the run. Without it, the tests skip.
           SANDPIT_E2E_REQUIRE: "1"
           # The runners have IPv6. A test that needs IPv6 fails here, and
           # does not skip.
           SANDPIT_TEST_REQUIRE_IPV6: "1"
+          SANDPIT_E2E_ORG: "1"
+          SANDPIT_E2E_MOTO: "1"
         run: make e2e
+      # As root, the tests of the organisation policy write their own
+      # bundles and change the folder of a running daemon. The
+      # organisation subtest of TestEventSinks also needs root.
+      - name: Organisation policy tests as root
+        run: |
+          sudo env SANDPIT_E2E_REQUIRE=1 SANDPIT_E2E_ORG=1 "SANDPIT_E2E_RUNSC=$SANDPIT_E2E_RUNSC" \
+            "$RUNNER_TEMP/e2e.test" -test.v -test.count=1 -test.timeout 20m -test.run '^(TestOrg|TestEventSinks)'
 
   # Builds the guest artefacts of the microVM backends, or takes them from
   # the cache of guest.yml.
