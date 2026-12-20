@@ -83,7 +83,9 @@ func (a *app) sshKeySelector(k string) (string, error) {
 		}
 		k, isPath = p, true
 	}
-	if isPath {
+	// On a remote host, the file is on the server, and the CLI cannot see
+	// it (see checkRemoteCreatePaths).
+	if isPath && !a.remote() {
 		// The daemon reads PATH.pub for a path that does not end in
 		// ".pub", so the path of a private key also works.
 		pub := k

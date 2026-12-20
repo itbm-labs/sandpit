@@ -165,15 +165,22 @@ The build:
    template store, so that the build does not download it again.
 4. Docker in the builder sandbox runs the target of the template in
    `templates/docker-bake.hcl`, as CI does. Only the agent layers are new.
-5. The CLI imports the image and removes the builder sandbox. Then it makes
-   your sandbox.
+5. The CLI copies the image archive out of the builder sandbox into a
+   temporary folder on this computer. It sends the archive to the daemon
+   with a template import. Then it removes the builder sandbox and the
+   temporary folder, and makes your sandbox.
 
 A build takes some minutes. Docker in the builder sandbox first loads and
 unpacks the base template, and then downloads the agent. The build needs
 free disk until it ends. The builder sandbox holds the base template, its
 unpacked files and the image archive: about 9 GB for
-`ghcr.io/sandpit/base:1`. The host holds a copy of the archive during the
-import.
+`ghcr.io/sandpit/base:1`. The computer of the CLI holds a copy of the
+archive in its temporary folder until the import ends.
+
+On a remote host (`--host`), the build has the same steps. The CLI cannot
+read the template store of the server, so the build downloads the base
+template again. The network policy must then allow the registry of the
+base template. The image goes from the server to this computer and back.
 
 When two commands need the same template at the same time, the second
 command waits until the first one ends, and then uses its template. A file
@@ -306,6 +313,24 @@ template that has a tag stays until you remove it with `sandpit template rm`.
 | `oci-layout:/path/to/layout[:tag]` | An OCI image layout folder. |
 | `docker-archive:/path/to/image.tar` | A tar file from `docker save`. |
 
+The local daemon reads `oci-layout:` and `docker-archive:` files itself.
+On a remote host (`--host`), these files are on this computer: the CLI
+reads the layout or the archive and sends it to the daemon with a template
+import. The daemon does not read a file of this computer. `--tag NAME`
+gives the new template the name NAME. With `--tag`, the CLI also sends the
+file to a local daemon.
+
+Without `--tag`, the image must have a name: a tag in the archive, or the
+annotation `io.containerd.image.name` or `org.opencontainers.image.ref.name`
+of the image in the OCI layout. A layout with more than one image needs a
+tag after the path, for example `oci-layout:./out:1`. The CLI then sends
+only that image.
+
+```console
+$ sandpit --host build template pull --tag claude-pg:1 docker-archive:/tmp/claude-pg.tar
+$ sandpit --host build template pull oci-layout:./out:1
+```
+
 ### Base disks
 
 The microVM backends keep one base disk for each template image, in
@@ -371,10 +396,16 @@ $ sandpit template build -t claude-pg:1 .
   policy. The policy must allow the registries of the `FROM` images.
 - The command removes the builder sandbox at the end. Use `--keep` to keep
   it and look for errors.
+- The command copies the image archive out of the builder sandbox to a
+  temporary folder on this computer. Then it sends the archive to the
+  daemon with a template import, and removes the temporary folder.
 - The command imports the image only when the archive from the builder
   sandbox has one image with the tag of `-t` and no other tag. The import
-  records each tag of the archive as a template name, so a build cannot
-  replace another template.
+  gives the template only the tag of `-t`, so a build cannot replace
+  another template.
+- CONTEXT and the Dockerfile are on this computer, also on a remote host
+  (`--host`). The image then goes from the server to this computer and
+  back.
 - Docker in a gVisor sandbox is limited, so some builds can fail with this
   command. On the microVM backends, the builder sandbox runs the full
   Docker Engine.

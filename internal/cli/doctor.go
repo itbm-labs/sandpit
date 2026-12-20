@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +25,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/userns"
+	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -170,7 +173,14 @@ The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
 fingerprint or a comment of a key to run or create with --ssh-key. The
 daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
-the hint tells you to set ssh_agent.socket in settings.yaml.`,
+the hint tells you to set ssh_agent.socket in settings.yaml.
+
+On a remote host (--host), the host checks are for the server, so doctor
+runs only the checks of the connection: the daemon, the versions of the
+CLI and the daemon, the transport, the scope of the credentials and, for a
+tcp:// host, the end dates of the client certificate and of the server
+certificate. A certificate that ends in less than 14 days gives a warning.
+Run sandpit doctor on the server for the host checks.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			checks := a.runChecks(cmd.Context())
@@ -211,6 +221,9 @@ the hint tells you to set ssh_agent.socket in settings.yaml.`,
 }
 
 func (a *app) runChecks(ctx context.Context) []check {
+	if a.remote() {
+		return a.checkRemote(ctx, time.Now())
+	}
 	p := a.probes
 	var out []check
 	if p.goos == "windows" {
@@ -870,6 +883,160 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
 	return append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+}
+
+// remoteCertWarn is the time before the end of a certificate from which
+// doctor warns.
+const remoteCertWarn = 14 * 24 * time.Hour
+
+// maxBundleFile limits the client bundle file that doctor reads.
+const maxBundleFile = 1 << 20
+
+// checkRemote is doctor for a daemon on a remote host. The host checks are
+// for the computer of the daemon, so doctor runs only the checks of the
+// API: the connection, the versions, the transport, the scope of the
+// credentials and, for a tcp:// host, the end dates of the certificates.
+func (a *app) checkRemote(ctx context.Context, now time.Time) []check {
+	out := []check{{Name: "host", Status: checkInfo,
+		Message: "The daemon is on a remote host, so doctor checks only the connection to it.",
+		Hint:    "Run sandpit doctor on the server for the host checks."}}
+	d := check{Name: "daemon"}
+	cl, err := a.client()
+	if err != nil {
+		_, msg, hint := classify(err)
+		d.Status, d.Message, d.Hint = checkFail, msg, hint
+		return append(out, d)
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	info, err := cl.SystemInfo(cctx)
+	if err != nil {
+		_, msg, hint := classify(err)
+		d.Status, d.Message, d.Hint = checkFail, "not reachable at "+daemonAddress(cl)+": "+msg, hint
+		return append(out, d)
+	}
+	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, daemonAddress(cl))
+	out = append(out, d)
+
+	vc := check{Name: "version", Status: checkOK, Message: "the CLI and the daemon have version " + version.Version}
+	if info.Version != version.Version {
+		vc.Status = checkWarn
+		vc.Message = fmt.Sprintf("the CLI has version %s and the daemon has version %s", version.Version, info.Version)
+		vc.Hint = "Install the same Sandpit version on this computer and on the server."
+	}
+	out = append(out, vc)
+
+	if ca := info.Client; ca != nil {
+		tc := check{Name: "transport", Status: checkOK}
+		switch ca.Transport {
+		case api.ClientAccessTransportSSH:
+			tc.Message = "SSH to the remote socket of the daemon"
+		case api.ClientAccessTransportTLS:
+			tc.Message = "TLS with a client certificate"
+			if sub := str(ca.CertificateSubject); sub != "" {
+				tc.Message += " (" + sub + ")"
+			}
+		default:
+			tc.Message = string(ca.Transport)
+		}
+		out = append(out, tc)
+		sc := check{Name: "scope", Status: checkOK, Message: fmt.Sprintf("the %s scope", ca.Scope)}
+		if name := str(ca.TokenName); name != "" {
+			sc.Message += " (token " + name + ")"
+		}
+		if ca.Scope != api.TokenScopeAdmin {
+			sc.Status = checkInfo
+			sc.Hint = "The commands that change the policy, the secrets or the settings, and sandpit move, need the admin scope."
+		}
+		out = append(out, sc)
+	}
+	if strings.HasPrefix(cl.Host(), "tcp://") {
+		out = append(out, a.checkRemoteCerts(cctx, cl, now)...)
+	}
+	return out
+}
+
+// checkRemoteCerts checks the end dates of the client certificate of a
+// tcp:// host and of the server certificate of the daemon. The bundle has
+// the private key and the token: doctor reads only the certificate, and
+// no check has a part of the bundle.
+func (a *app) checkRemoteCerts(ctx context.Context, cl *client.Client, now time.Time) []check {
+	var out []check
+	cc := check{Name: "client certificate"}
+	data, err := a.clientBundle()
+	if err == nil && len(data) > 0 {
+		var b *api.TLSClientBundle
+		if b, err = client.ParseTLSBundle(data); err == nil {
+			var cfg *tls.Config
+			if cfg, err = client.TLSBundleConfig(b); err == nil {
+				if len(cfg.Certificates) == 0 || len(cfg.Certificates[0].Certificate) == 0 {
+					err = errors.New("the bundle has no client certificate")
+				} else {
+					var leaf *x509.Certificate
+					if leaf, err = x509.ParseCertificate(cfg.Certificates[0].Certificate[0]); err == nil {
+						cc = certCheck(cc.Name, leaf.NotAfter, now,
+							"Make a new client bundle on the server with: sandpit system tls client create NAME. Then add the host again with the new bundle.")
+					}
+				}
+			}
+		}
+		wipe(data)
+	}
+	switch {
+	case err != nil:
+		cc.Status, cc.Message = checkWarn, "cannot read the client certificate: "+oneLine(err.Error())
+		out = append(out, cc)
+	case cc.Status != "":
+		out = append(out, cc)
+	}
+	if ra, err := cl.RemoteAccess(ctx); err == nil && ra.Tls.ServerNotAfter != nil {
+		out = append(out, certCheck("server certificate", *ra.Tls.ServerNotAfter, now,
+			"The daemon makes a new server certificate at its start when the certificate has less than 30 days. Restart the daemon on the server."))
+	}
+	return out
+}
+
+// clientBundle returns the client bundle of the tcp:// host of the CLI:
+// the file of SANDPIT_TLS_BUNDLE, else the saved bundle of the host. It
+// returns nil when the CLI has no bundle. The caller wipes the data.
+func (a *app) clientBundle() ([]byte, error) {
+	if p := a.d.Getenv(client.EnvTLSBundle); p != "" {
+		return readSmallFile(p, maxBundleFile)
+	}
+	if a.tgt.name == "" {
+		return nil, nil
+	}
+	hs, err := a.hostStore()
+	if err != nil {
+		return nil, err
+	}
+	h, err := hs.Get(a.tgt.name)
+	if err != nil {
+		return nil, err
+	}
+	c, err := hs.Credentials(h)
+	if err != nil {
+		return nil, err
+	}
+	return c.Bundle, nil
+}
+
+// certCheck checks the end date notAfter of a certificate: fail after the
+// end, warn in the last 14 days.
+func certCheck(name string, notAfter, now time.Time, hint string) check {
+	c := check{Name: name, Status: checkOK, Message: "valid until " + notAfter.UTC().Format(time.RFC3339)}
+	switch left := notAfter.Sub(now); {
+	case left <= 0:
+		c.Status, c.Message, c.Hint = checkFail, "expired at "+notAfter.UTC().Format(time.RFC3339), hint
+	case left < remoteCertWarn:
+		when := plural(int(left.Hours()/24), "day")
+		if left < 24*time.Hour {
+			when = "less than 1 day"
+		}
+		c.Status, c.Hint = checkWarn, hint
+		c.Message = fmt.Sprintf("expires at %s, in %s", notAfter.UTC().Format(time.RFC3339), when)
+	}
+	return c
 }
 
 // checkMirror checks the registry mirror of the daemon. m is nil when the

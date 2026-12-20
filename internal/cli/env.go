@@ -47,7 +47,10 @@ the project. Then "sandpit env up" makes and starts the sandboxes, and
 "sandpit env down" stops them.
 
 The file cannot run a command on the host and cannot hold a secret value.
-See docs/environment-files.md for the keys of the file.`
+See docs/environment-files.md for the keys of the file.
+
+On a remote host (--host), env up and env down stop with an error: the
+file and its folders are on this computer. Run them on the server.`
 	cmd.AddCommand(a.envUpCmd(), a.envDownCmd())
 	return cmd
 }
@@ -133,8 +136,21 @@ The output has one row for each entry: KEY, NAME, STATE and ACTION.`,
 	return cmd
 }
 
+// refuseRemoteEnv refuses env up and env down for a remote host. The
+// environment file and the workspaces that it names are on this computer,
+// and the daemon would read the paths on the server.
+func (a *app) refuseRemoteEnv(cmd *cobra.Command) error {
+	if a.remote() {
+		return usagef(cmd, "environment files are on this computer; run sandpit env %s on the server", cmd.Name())
+	}
+	return nil
+}
+
 // envUp runs "sandpit env up".
 func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
+	if err := a.refuseRemoteEnv(cmd); err != nil {
+		return err
+	}
 	f, err := a.loadEnvFile(cmd, o.file, keys)
 	if err != nil {
 		return err
@@ -226,6 +242,9 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 
 // envDown runs "sandpit env down".
 func (a *app) envDown(cmd *cobra.Command, keys []string, o envDownFlags) error {
+	if err := a.refuseRemoteEnv(cmd); err != nil {
+		return err
+	}
 	f, err := a.loadEnvFile(cmd, o.file, keys)
 	if err != nil {
 		return err

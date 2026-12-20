@@ -1,0 +1,306 @@
+package cli
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"path/filepath"
+	"time"
+
+	"github.com/itbm/sandpit/internal/templates/imageref"
+	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
+)
+
+// The builder makes an image in a builder sandbox, so that the host needs
+// no Docker. template build and the first use of an official agent
+// template use it. The steps are the same for the local daemon and for a
+// remote daemon:
+//
+//  1. The CLI makes a mountless builder sandbox from a base template that
+//     has Docker.
+//  2. Copy-in: the CLI copies the inputs from this computer into the
+//     builder sandbox (sendTar).
+//  3. The builder sandbox runs the build and writes the image archive.
+//  4. Copy-out: the CLI copies the image archive to a temporary folder on
+//     this computer (copyOutFile), and checks it.
+//  5. The CLI sends the archive to the daemon with the template import of
+//     the API (importImage). The daemon never reads a file of the CLI, so
+//     the same code works when the daemon is on another computer.
+//
+// At the end, the CLI removes the builder sandbox and the temporary folder.
+
+// builderImage is the guest path of the image archive that the build
+// command of a buildJob writes.
+const builderImage = "/tmp/image.tar"
+
+// importCancelTimeout limits the call that cancels a template import after
+// Ctrl-C.
+const importCancelTimeout = 10 * time.Second
+
+// buildJob is one image build in a builder sandbox.
+type buildJob struct {
+	// base is the template of the builder sandbox.
+	base string
+	// tag is the tag of the image, as the user gave it, and want is its
+	// normalised form.
+	tag, want string
+	keep      bool
+	// prepare copies the inputs into the running builder sandbox name and
+	// returns the build command. The command must write the image with
+	// the tag to builderImage with docker save. sb is the builder
+	// sandbox.
+	prepare func(ctx context.Context, c *client.Client, name string, sb *api.Sandbox) ([]string, error)
+}
+
+func randomHex(n int) string {
+	b := make([]byte, n)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// runBuildJob composes API calls: a builder sandbox, copy-in, exec,
+// copy-out and a template import. It returns the operation of the import.
+func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*api.Operation, error) {
+	// 1. The builder sandbox.
+	name := "sandpit-build-" + randomHex(3)
+	mode := api.Mountless
+	base := j.base
+	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &base, Start: ptr(true)}
+	a.infof("Making the builder sandbox %s from %s...", name, clean(base))
+	op, err := c.CreateSandbox(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	cleanup := func() {
+		if j.keep {
+			a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", name, name)
+			return
+		}
+		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer ccancel()
+		rop, err := c.RemoveSandbox(cctx, name, true)
+		if err == nil {
+			_, err = c.Wait(cctx, rop.Id)
+		}
+		if err != nil && !client.IsNotFound(err) {
+			a.warnf("cannot remove the builder sandbox %s: %s. Remove it with: sandpit rm -f %s", name, apiMessage(err), name)
+		}
+	}
+	defer cleanup()
+	op, err = a.waitOp(ctx, c, op.Id, "builder")
+	if err != nil {
+		return nil, err
+	}
+	if op.Sandbox != nil && op.Sandbox.Name != "" {
+		name = op.Sandbox.Name
+	}
+
+	// 2. The inputs and the build command.
+	shArgs, err := j.prepare(ctx, c, name, op.Sandbox)
+	if err != nil {
+		return nil, err
+	}
+
+	// 3. The build, and docker save.
+	a.infof("Building %s...", j.tag)
+	if err := a.runBuilder(ctx, c, name, shArgs, true); err != nil {
+		var ex *exitError
+		if errors.As(err, &ex) {
+			return nil, &cmdError{msg: fmt.Sprintf("docker build failed with exit code %d", ex.code), hint: "Look at the build output above. Use --keep to keep the builder sandbox."}
+		}
+		return nil, err
+	}
+
+	// 4. Copy-out: the image, to a temporary folder on this computer.
+	tmp, err := os.MkdirTemp("", "sandpit-build-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	if c.Remote() {
+		a.infof("Copying the image from the server to this computer...")
+	}
+	archive, err := a.copyOutFile(ctx, c, name, builderImage, tmp)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkBuiltTags(archive, j.tag, j.want); err != nil {
+		return nil, err
+	}
+
+	// 5. The import, with the template import of the API.
+	return a.importImage(ctx, c, archive, j.tag)
+}
+
+// copyOutFile copies the regular file guestPath of the sandbox into the
+// folder dir on this computer, and returns the path of the copy. The
+// sandbox is not trusted: the copy must be one regular file, not a link or
+// a folder.
+func (a *app) copyOutFile(ctx context.Context, c *client.Client, sandbox, guestPath, dir string) (string, error) {
+	base := path.Base(guestPath)
+	rc, err := c.CopyFrom(ctx, sandbox, guestPath, false)
+	if err != nil {
+		return "", fmt.Errorf("copy the image out: %w", err)
+	}
+	err = client.ExtractTar(rc, dir, client.ExtractOptions{Rename: base})
+	rc.Close()
+	if err != nil {
+		return "", fmt.Errorf("copy the image out: %w", err)
+	}
+	file := filepath.Join(dir, base)
+	if fi, err := os.Lstat(file); err != nil || !fi.Mode().IsRegular() {
+		return "", &sandpitError{msg: "the builder did not make an image archive"}
+	}
+	return file, nil
+}
+
+// importImage sends the image archive file (the output of docker save) on
+// this computer to the daemon of c with the template import of the API.
+// tag names the new template; empty uses the tag in the archive. It waits
+// for the import and returns the operation. Ctrl-C (the end of ctx) stops
+// the upload, or cancels the import on the daemon.
+func (a *app) importImage(ctx context.Context, c *client.Client, file, tag string) (*api.Operation, error) {
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, &cmdError{msg: fmt.Sprintf("cannot read the image archive %s: %s", file, pathErrText(err))}
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, &cmdError{msg: fmt.Sprintf("the image archive %s is not a file", file)}
+	}
+	what := clean(tag)
+	if what == "" {
+		what = filepath.Base(file)
+	}
+	a.infof("Importing %s (%s)...", what, humanSize(fi.Size()))
+	if c.Remote() {
+		a.infof("This computer sends the image to the server.")
+	}
+	return a.importStream(ctx, c, f, client.ImportTemplateOptions{Format: api.ImportTemplateParamsFormatDockerArchive, Tag: tag})
+}
+
+// pathErrText returns the reason of a file error with no path, for example
+// "no such file or directory".
+func pathErrText(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return oneLine(pe.Err.Error())
+	}
+	return oneLine(err.Error())
+}
+
+// importStream starts a template import with the image stream r, and
+// waits for its end. When ctx ends during the wait, it cancels the import
+// on the daemon.
+func (a *app) importStream(ctx context.Context, c *client.Client, r io.Reader, o client.ImportTemplateOptions) (*api.Operation, error) {
+	op, err := c.ImportTemplate(ctx, r, o)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	final, err := a.waitOp(ctx, c, op.Id, "import")
+	if ctx.Err() != nil && (final == nil || (final.State != api.OperationStateSucceeded && final.State != api.OperationStateFailed)) {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), importCancelTimeout)
+		_, _ = c.CancelOperation(cctx, op.Id)
+		cancel()
+		return nil, ctx.Err()
+	}
+	return final, err
+}
+
+// checkBuiltTags checks that the image archive of the builder sandbox
+// holds one image, with the tag of the build and no other tag. The builder
+// sandbox is not trusted. The import gives the new template only the tag
+// of the build, but an archive with another tag or with more than one
+// image is not the image of the build. want is the normalised tag.
+func checkBuiltTags(archive, tag, want string) error {
+	const hint = "The builder sandbox made an image archive that Sandpit does not import. Examine the Dockerfile and the base template, and build again."
+	images, err := imageref.ArchiveTags(archive)
+	if err != nil {
+		return &sandpitError{msg: fmt.Sprintf("cannot read the image archive of the builder: %v", err), hint: hint}
+	}
+	if len(images) != 1 {
+		return &sandpitError{msg: fmt.Sprintf("the image archive of the builder has %d images, not one", len(images)), hint: hint}
+	}
+	ok := false
+	for _, t := range images[0] {
+		n, err := imageref.Normalise(t)
+		if err != nil || n != want {
+			return &sandpitError{msg: fmt.Sprintf("the image in the archive of the builder has the tag %q, not only %q", clean(t), clean(tag)), hint: hint}
+		}
+		ok = true
+	}
+	if !ok {
+		return &sandpitError{msg: fmt.Sprintf("the image in the archive of the builder does not have the tag %q", clean(tag)), hint: hint}
+	}
+	return nil
+}
+
+// printBuilt shows the result of template build. The output names the tag
+// of the build.
+func (a *app) printBuilt(op *api.Operation, tag string) error {
+	t := op.Template
+	switch {
+	case a.jsonOut() && t != nil:
+		return a.printJSON(t)
+	case a.jsonOut():
+		return a.printJSON(op)
+	case a.quiet:
+		_, err := fmt.Fprintln(a.out, clean(tag))
+		return err
+	}
+	if t == nil {
+		_, err := fmt.Fprintf(a.out, "Built %s.\n", clean(tag))
+		return err
+	}
+	_, err := fmt.Fprintf(a.out, "Built %s (template %s, %s, %s).\n", clean(tag), clean(t.Id), clean(t.Digest), humanSize(t.SizeBytes))
+	return err
+}
+
+// runBuilder runs a command in the builder sandbox. With show, the output
+// goes to stderr.
+func (a *app) runBuilder(ctx context.Context, c *client.Client, name string, cmdline []string, show bool) error {
+	x, err := c.CreateExec(ctx, name, api.ExecCreate{Cmd: &cmdline, User: ptr("root")})
+	if err != nil {
+		return err
+	}
+	out := io.Discard
+	if show {
+		out = a.errOut
+	}
+	s, err := c.Attach(ctx, x.Id, client.AttachOptions{Stdout: out, Stderr: a.errOut})
+	if err != nil {
+		return err
+	}
+	defer s.Close()
+	// Ctrl-C ends ctx (see signalContext), and the build then removes the
+	// builder sandbox, which stops the command.
+	code, err := s.Wait()
+	if err != nil {
+		return err
+	}
+	return exitFor(code)
+}
+
+// sendTar copies the path src on this computer into the folder dir of the
+// sandbox, with the top entry name (copy-in).
+func (a *app) sendTar(ctx context.Context, c *client.Client, sandbox, src, name, dir string) error {
+	pr, pw := io.Pipe()
+	go func() {
+		pw.CloseWithError(client.WriteTar(pw, src, client.TarOptions{Name: name, OnSkip: func(p, reason string) {
+			a.warnf("skipped %s: %s", p, reason)
+		}}))
+	}()
+	err := c.CopyTo(ctx, sandbox, dir, pr)
+	pr.CloseWithError(errors.New("upload ended"))
+	return err
+}

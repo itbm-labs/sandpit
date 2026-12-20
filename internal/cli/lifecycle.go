@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/hostcreds"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -65,6 +67,56 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 // looksLikePath tells if a run argument is a path and not an agent name.
 func looksLikePath(s string) bool {
 	return s == "." || s == ".." || strings.ContainsRune(s, '/') || strings.ContainsRune(s, filepath.Separator) || strings.HasPrefix(s, "~")
+}
+
+// remote tells if the daemon of the CLI is on a remote host (ssh:// or
+// tcp://). It does not connect to the daemon. Before the CLI makes its
+// client, it reads only --host, SANDPIT_HOST, the current host and the
+// hosts file, not the keychain.
+func (a *app) remote() bool {
+	if a.c != nil {
+		return a.c.Remote()
+	}
+	v := strings.TrimSpace(a.host)
+	if v == "" {
+		v = strings.TrimSpace(a.d.Getenv(client.EnvHost))
+	}
+	if v == "" {
+		cur, err := a.currentHost()
+		if err != nil {
+			return false
+		}
+		v = cur
+	}
+	switch {
+	case v == "" || v == hostcreds.Local:
+		return false
+	case isHostName(v):
+		hs, err := a.hostStore()
+		if err != nil {
+			return false
+		}
+		h, err := hs.Get(v)
+		if err != nil {
+			return false
+		}
+		return client.IsRemoteHost(h.URL)
+	}
+	return client.IsRemoteHost(v)
+}
+
+// serverPath checks a path on the server of a remote host: an absolute
+// path with "/" and no "~". The CLI cannot see the files of the server, so
+// it does not check that the path exists; the daemon does. It returns the
+// clean path. what names the value for the error.
+func serverPath(cmd *cobra.Command, what, p string) (string, error) {
+	switch {
+	case strings.HasPrefix(p, "~"):
+		return "", usagef(cmd, "%s %q: on a remote host, give an absolute path on the server; the CLI cannot expand ~ on the server", what, p)
+	case !strings.HasPrefix(p, "/"):
+		return "", usagef(cmd, "%s %q is not an absolute path on the server: on a remote host, give the full path on the server, for example /home/me/src/app", what, p)
+	}
+	return path.Clean(p), nil
 }
 
 // hostPath makes an absolute host path with no links.
@@ -133,6 +185,12 @@ func (a *app) absPath(p string) (string, error) {
 }
 
 func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
+	return a.parseMountOn(cmd, s, false)
+}
+
+// parseMountOn is parseMount. With remote, SRC is a path on the server of
+// a remote host (see serverPath).
+func (a *app) parseMountOn(cmd *cobra.Command, s string, remote bool) (api.Mount, error) {
 	parts := strings.Split(s, ":")
 	ro := false
 	if n := len(parts); n >= 2 && (parts[n-1] == "ro" || parts[n-1] == "rw") {
@@ -144,7 +202,13 @@ func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
 	}
 	// The daemon resolves the links of the source. With no DST, the
 	// sandbox sees the folder at the path as given.
-	src, err := a.absPath(parts[0])
+	var src string
+	var err error
+	if remote {
+		src, err = serverPath(cmd, "--mount source", parts[0])
+	} else {
+		src, err = a.absPath(parts[0])
+	}
 	if err != nil {
 		return api.Mount{}, err
 	}
@@ -164,8 +228,13 @@ func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
 
 // buildCreate maps the flags and arguments of run and create to the API
 // request.
+//
+// On a remote host, PATH and the source of --mount are paths on the
+// server (see serverPath). With no PATH and no --mode, the sandbox is
+// mountless. The CLI reads no file on this computer for them.
 func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
 	req := api.SandboxCreate{Agent: agent}
+	remote := a.remote()
 	switch f.mode {
 	case "":
 	case "direct", "mountless", "clone", "review":
@@ -184,14 +253,44 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 			return req, usagef(cmd, "--shadow does not work with --mode clone; the clone is on the sandbox disk")
 		}
 	}
-	if f.mode == "mountless" {
+	switch {
+	case f.mode == "mountless":
 		if len(paths) > 0 {
 			return req, usagef(cmd, "a mountless sandbox takes no PATH")
 		}
 		if f.worktree != "" {
 			return req, usagef(cmd, "--worktree needs a workspace; it does not work with --mode mountless")
 		}
-	} else {
+	case remote && len(paths) == 0:
+		// The current folder of the CLI is not on the server.
+		switch {
+		case f.mode != "":
+			return req, usagef(cmd, "--mode %s needs a workspace: on a remote host, give the path of a folder on the server as PATH", f.mode)
+		case f.worktree != "":
+			return req, usagef(cmd, "--worktree needs a workspace: on a remote host, give the path of the repository on the server as PATH")
+		}
+		m := api.Mountless
+		req.Mode = &m
+		a.infof("The daemon is on a remote host and you gave no PATH, so the sandbox is mountless. To use a folder of the server, give its path as PATH.")
+	case remote:
+		p, err := serverPath(cmd, "PATH", paths[0])
+		if err != nil {
+			return req, err
+		}
+		req.Workspace = &p
+		var mounts []api.Mount
+		for _, extra := range paths[1:] {
+			if f.mode == "review" {
+				return req, usagef(cmd, "a sandbox in review mode can have only read-only extra mounts: use --mount %s:ro in place of the PATH %s", extra, extra)
+			}
+			ep, err := serverPath(cmd, "PATH", extra)
+			if err != nil {
+				return req, err
+			}
+			mounts = append(mounts, api.Mount{Source: ep, Destination: ep})
+		}
+		req.Mounts = &mounts
+	default:
 		ws := "."
 		if len(paths) > 0 {
 			ws = paths[0]
@@ -226,7 +325,7 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		req.Mounts = &mounts
 	}
 	for _, m := range f.mounts {
-		mm, err := a.parseMount(cmd, m)
+		mm, err := a.parseMountOn(cmd, m, remote)
 		if err != nil {
 			return req, err
 		}
@@ -272,6 +371,11 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
+	if remote {
+		if err := checkRemoteCreatePaths(cmd, f); err != nil {
+			return req, err
+		}
+	}
 	ssh, err := a.sshAgentRequest(cmd, f)
 	if err != nil {
 		return req, err
@@ -279,6 +383,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	req.SshAgent = ssh
 	if err := a.buildKits(cmd, f, &req); err != nil {
 		return req, err
+	}
+	if remote {
+		serverKitOptions(cmd, f, req.KitOptions)
 	}
 	var res api.Resources
 	set := false
@@ -310,6 +417,76 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		req.Start = ptr(true)
 	}
 	return req, nil
+}
+
+// checkRemoteCreatePaths checks the other host paths of run and create for
+// a remote host. These are paths on the server: the --ssh-key paths, the
+// paths of the --kit-* options and the folders of oci-layout: kits. Each
+// must be absolute, because the CLI cannot make a path of the server
+// absolute.
+func checkRemoteCreatePaths(cmd *cobra.Command, f *createFlags) error {
+	for _, k := range f.sshKeys {
+		if strings.HasPrefix(k, "~/") || strings.HasPrefix(k, "./") || strings.HasPrefix(k, "../") {
+			if _, err := serverPath(cmd, "--ssh-key", k); err != nil {
+				return err
+			}
+		}
+	}
+	fs := cmd.Flags()
+	for _, o := range remoteKitPathFlags(f) {
+		if !flagChanged(fs, o.name) || strings.TrimSpace(o.val) == "" || (o.off && o.val == "off") {
+			continue
+		}
+		if _, err := serverPath(cmd, "--"+o.name, o.val); err != nil {
+			return err
+		}
+	}
+	for _, v := range f.kit.kits {
+		ref, _, _ := strings.Cut(v, ",")
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(ref), kitLayoutPrefix); ok && rest != "" {
+			if _, err := serverPath(cmd, "--kit "+kitLayoutPrefix, rest); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// kitPathFlag is a --kit-* flag with a path on the host of the daemon.
+type kitPathFlag struct {
+	name, val string
+	// off tells that the value "off" is not a path.
+	off bool
+	dst func(o *api.KitOptions) **string
+}
+
+// remoteKitPathFlags returns the --kit-* flags with a host path.
+func remoteKitPathFlags(f *createFlags) []kitPathFlag {
+	return []kitPathFlag{
+		{"kit-ssh-agent-socket", f.kit.sshAgentSocket, false, func(o *api.KitOptions) **string { return &o.SshAgentSocket }},
+		{"kit-ssh-known-hosts", f.kit.sshKnownHosts, false, func(o *api.KitOptions) **string { return &o.SshKnownHosts }},
+		{"kit-git-identity-config", f.kit.gitIdentityConfig, true, func(o *api.KitOptions) **string { return &o.GitIdentityConfig }},
+		{"kit-docker-auth-config", f.kit.dockerAuthConfig, false, func(o *api.KitOptions) **string { return &o.DockerAuthConfig }},
+		{"kit-skills-host-store", f.kit.skillsHostStore, false, func(o *api.KitOptions) **string { return &o.SkillsHostStore }},
+	}
+}
+
+// serverKitOptions puts the server paths of the --kit-* flags into o as
+// clean paths with "/". The kit code makes each path absolute with the
+// rules of this computer, which are wrong for a path of a server when this
+// computer runs Windows.
+func serverKitOptions(cmd *cobra.Command, f *createFlags, o *api.KitOptions) {
+	if o == nil {
+		return
+	}
+	fs := cmd.Flags()
+	for _, k := range remoteKitPathFlags(f) {
+		if !flagChanged(fs, k.name) || (k.off && k.val == "off") {
+			continue
+		}
+		v := path.Clean(k.val)
+		*k.dst(o) = &v
+	}
 }
 
 // splitDash splits the arguments at "--".
@@ -377,7 +554,11 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 			if str(sb.Workspace) != "" || sb.Mode != api.Mountless {
 				continue
 			}
-		} else if !sameHostFolder(str(sb.Workspace), *req.Workspace) {
+		} else if !c.Remote() && !sameHostFolder(str(sb.Workspace), *req.Workspace) {
+			// On a remote host, the workspace is a folder of the server,
+			// and the links of this computer do not apply: the daemon
+			// filter of the list (the same folder on the server) is the
+			// check.
 			continue
 		}
 		found = append(found, sb)
@@ -453,6 +634,11 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 // and warns when Git cannot find the remote helper.
 func (a *app) cloneNotes(sb *api.Sandbox) {
 	cl := sb.Clone
+	if a.remote() {
+		// The source repository and the remote helper are on the server.
+		a.infof("The source repository %s is on the server. To get the commits of the sandbox, run on the server: git -C %s fetch %s", clean(cl.Source), clean(cl.Source), clean(cl.Remote))
+		return
+	}
 	if _, err := a.probes.lookPath(GitRemoteHelper); err != nil {
 		a.warnf("%s is not on your PATH, so git fetch %s does not work. Install it with sandpit, or run: sandpit doctor", GitRemoteHelper, clean(cl.Remote))
 	}
@@ -590,6 +776,9 @@ With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
 
+On a remote host (--host), PATH and the source of --mount are folders on
+the server. Give absolute paths. With no PATH, the sandbox is mountless.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
@@ -677,6 +866,9 @@ The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
+
+On a remote host (--host), PATH and the source of --mount are folders on
+the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 With --kit, the image of the sandbox comes from kits: the workload kit
 first, then the mixin kits. Give the arguments of a kit after its

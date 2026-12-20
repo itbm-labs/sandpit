@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -89,19 +90,73 @@ func (a *app) readSecretFor(use, retry, name string, fromStdin bool) ([]byte, er
 	return bytes.TrimSpace(b), nil
 }
 
+// readSecretFile reads a secret value from the file p on this computer,
+// with one line end at the end removed. The CLI sends the value to the
+// daemon, also when the daemon is on a remote host. The errors name the
+// file, never the value.
+func (a *app) readSecretFile(p string) ([]byte, error) {
+	file, err := a.absPath(p)
+	if err != nil {
+		return nil, err
+	}
+	// Check the type before the open: the open of a FIFO waits for a
+	// writer.
+	fi, err := os.Stat(file)
+	if err != nil {
+		return nil, &cmdError{msg: fmt.Sprintf("read the secret file %s: %s", file, pathErrText(err))}
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, &cmdError{msg: fmt.Sprintf("the secret file %s is not a file", file)}
+	}
+	f, err := os.Open(file)
+	if err != nil {
+		return nil, &cmdError{msg: fmt.Sprintf("read the secret file %s: %s", file, pathErrText(err))}
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, &cmdError{msg: fmt.Sprintf("the secret file %s is not a file", file)}
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxSecret+1))
+	if err != nil {
+		wipe(b)
+		return nil, &cmdError{msg: fmt.Sprintf("read the secret file %s: %s", file, pathErrText(err))}
+	}
+	if len(b) > maxSecret {
+		wipe(b)
+		return nil, &cmdError{msg: fmt.Sprintf("the secret in %s is longer than %d bytes", file, maxSecret)}
+	}
+	return bytes.TrimSuffix(bytes.TrimSuffix(b, []byte("\n")), []byte("\r")), nil
+}
+
+// secretSource checks the flags that give a secret value: --value-stdin
+// and --from-file go one at a time.
+func secretSource(cmd *cobra.Command, fromStdin bool, fromFile string) error {
+	if fromStdin && fromFile != "" {
+		return usagef(cmd, "give the value on stdin (--value-stdin) or in a file (--from-file), not both")
+	}
+	if cmd.Flags().Changed("from-file") && strings.TrimSpace(fromFile) == "" {
+		return usagef(cmd, "--from-file needs the path of a file")
+	}
+	return nil
+}
+
 func (a *app) secretSetCmd() *cobra.Command {
 	var (
 		sandbox   string
 		fromStdin bool
+		fromFile  string
 		oauth     bool
 	)
 	cmd := &cobra.Command{
-		Use:   "set SERVICE [--sandbox NAME] [--value-stdin | --oauth]",
+		Use:   "set SERVICE [--sandbox NAME] [--value-stdin | --from-file FILE | --oauth]",
 		Short: "Set the secret of a service",
 		Long: `Set stores the secret of a built-in service, for example anthropic, in the
 keychain. In a terminal, set asks for the value with no echo. Else it reads
-the value from stdin. The command line never holds the value, so the value
-is not in the shell history or the process list.
+the value from stdin. With --from-file FILE, set reads the value from a
+file on this computer. The command line never holds the value, so the value
+is not in the shell history or the process list. On a remote host
+(--host), the CLI reads the value here and sends it to the daemon on the
+server.
 
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
@@ -121,6 +176,7 @@ options of a login, use "sandpit secret login".`,
   sandpit secret set github --sandbox claude-my-app
   sandpit secret set openai --oauth
   pass show openai | sandpit secret set openai --value-stdin
+  sandpit secret set github --from-file ~/.config/tokens/github
   aws configure export-credentials --format process | sandpit secret set aws --value-stdin`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) > 1 {
@@ -133,9 +189,12 @@ options of a login, use "sandpit secret login".`,
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if err := secretSource(cmd, fromStdin, fromFile); err != nil {
+				return err
+			}
 			if oauth {
-				if fromStdin {
-					return usagef(cmd, "--oauth runs a login and takes no value, so do not give --value-stdin with it")
+				if fromStdin || fromFile != "" {
+					return usagef(cmd, "--oauth runs a login and takes no value, so do not give --value-stdin or --from-file with it")
 				}
 				return a.oauthLogin(cmd, name, loginOpts{sandbox: sandbox, timeout: defaultLoginTimeout})
 			}
@@ -144,9 +203,12 @@ options of a login, use "sandpit secret login".`,
 				return err
 			}
 			var v []byte
-			if name == awsService && !fromStdin && a.term.StdinIsTerminal() {
+			switch {
+			case fromFile != "":
+				v, err = a.readSecretFile(fromFile)
+			case name == awsService && !fromStdin && a.term.StdinIsTerminal():
 				v, err = a.readAWSKey()
-			} else {
+			default:
 				v, err = a.readSecret(name, fromStdin)
 			}
 			if err != nil {
@@ -161,6 +223,7 @@ options of a login, use "sandpit secret login".`,
 	}
 	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
 	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the value from stdin")
+	cmd.Flags().StringVar(&fromFile, "from-file", "", "read the value from FILE on this computer")
 	cmd.Flags().BoolVar(&oauth, "oauth", false, "run an OAuth login on the host in place of a value (see: sandpit secret login)")
 	return cmd
 }
@@ -256,14 +319,16 @@ func (a *app) secretSetCustomCmd() *cobra.Command {
 		host, prefix, sandbox string
 		env                   []string
 		fromStdin             bool
+		fromFile              string
 	)
 	cmd := &cobra.Command{
-		Use:   "set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin]",
+		Use:   "set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin | --from-file FILE]",
 		Short: "Set a custom secret for one host",
 		Long: `Set-custom stores a secret of your own for one host, for example the API key
 of a service that is not built in. In a terminal, set-custom asks for the
-value with no echo. Else it reads the value from stdin. The command line
-never holds the value.
+value with no echo. Else it reads the value from stdin. With --from-file
+FILE, set-custom reads the value from a file on this computer. The command
+line never holds the value.
 
 A sandbox gets a placeholder in each variable of --env. With no --env, the
 variable is NAME in upper case, with "_" for each "-" and ".". The
@@ -301,6 +366,9 @@ change only the value, run "sandpit secret set NAME".`,
 		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			name := args[0]
+			if err := secretSource(cmd, fromStdin, fromFile); err != nil {
+				return err
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
@@ -317,7 +385,12 @@ change only the value, run "sandpit secret set NAME".`,
 				retry += " --sandbox " + sandbox
 			}
 			retry += " --value-stdin < FILE"
-			v, err := a.readSecretFor("secret set-custom", retry, name, fromStdin)
+			var v []byte
+			if fromFile != "" {
+				v, err = a.readSecretFile(fromFile)
+			} else {
+				v, err = a.readSecretFor("secret set-custom", retry, name, fromStdin)
+			}
 			if err != nil {
 				return err
 			}
@@ -360,6 +433,7 @@ change only the value, run "sandpit secret set NAME".`,
 	cmd.Flags().StringVar(&prefix, "prefix", "", "the start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-)")
 	cmd.Flags().StringVar(&sandbox, "sandbox", "", "scope: one sandbox (default: global)")
 	cmd.Flags().BoolVar(&fromStdin, "value-stdin", false, "read the value from stdin")
+	cmd.Flags().StringVar(&fromFile, "from-file", "", "read the value from FILE on this computer")
 	return cmd
 }
 
@@ -467,6 +541,9 @@ DISPLAY and no WAYLAND_DISPLAY, the default is the manual or the device
 method of the service, because these methods need no browser on this
 computer. With --no-browser, login shows the URL and does not open it.
 
+On a remote host (--host), the browser method does not work, and the
+default is the manual or the device method. The tokens stay on the server.
+
 The scope is global, or one sandbox with --sandbox. A login replaces the
 secret of the service in that scope, also an API key. Running sandboxes
 that use the login get its agent files at once. Other sandboxes get them at
@@ -515,7 +592,19 @@ func (a *app) oauthLogin(cmd *cobra.Command, service string, o loginOpts) error 
 	noDisplay := headless(a.d.Getenv, runtime.GOOS)
 	method := api.SecretLoginMethod(o.method)
 	if method == "" {
-		method = defaultLoginMethod(a.loginMethods(ctx, c, service), noDisplay)
+		// On a remote host, the default is a method that needs no
+		// browser on the server.
+		method = defaultLoginMethod(a.loginMethods(ctx, c, service), noDisplay || c.Remote())
+	}
+	if method == api.SecretLoginMethodBrowser && c.Remote() {
+		hint := "Use --method manual or --method device (see: sandpit services)."
+		if o.method == "" {
+			hint = "This service has only the browser login. Run the login on the server, in a session with a browser."
+		}
+		return &usageError{
+			msg: "a browser login does not work with a remote host: after the sign-in, the browser must open a loopback address of the daemon on the server. " + hint,
+			cmd: cmd.CommandPath(),
+		}
 	}
 	if method == api.SecretLoginMethodManual && a.noInput && a.term.StdinIsTerminal() {
 		return &cmdError{
@@ -847,11 +936,16 @@ func (a *app) openLoginURL(ctx context.Context, c *client.Client, link string) e
 	return hostopen.Opener{Command: a.openCommand(ctx, c), Getenv: a.d.Getenv}.Open(ctx, u)
 }
 
-// openCommand returns the oauth.open_command setting of the daemon. The
-// CLI and the daemon are on the same host, so the CLI opens a login URL
+// openCommand returns the oauth.open_command setting of a local daemon:
+// the CLI and the daemon are on the same host, so the CLI opens a login URL
 // with the same program as the daemon. When the CLI cannot read the
-// settings, it warns and returns nil.
+// settings, it warns and returns nil. For a remote host, it returns nil:
+// the setting names a program of the server, and the CLI opens the URL on
+// this computer.
 func (a *app) openCommand(ctx context.Context, c *client.Client) []string {
+	if c.Remote() {
+		return nil
+	}
 	file := ""
 	if info, err := c.SystemInfo(ctx); err == nil {
 		file = info.Paths["settings"]

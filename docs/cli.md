@@ -79,6 +79,9 @@ mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
 
+On a remote host (--host), PATH and the source of --mount are folders on
+the server. Give absolute paths. With no PATH, the sandbox is mountless.
+
 With --kit, the image of the sandbox comes from kits: the workload kit
 first, then the mixin kits. Give the arguments of a kit after its
 reference, for example --kit ghcr.io/acme/kit:1,region=eu. A comma that
@@ -283,6 +286,9 @@ doctor to see which backends work.
 With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
+
+On a remote host (--host), PATH and the source of --mount are folders on
+the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.
@@ -907,6 +913,10 @@ port belongs to one sandbox only. Sandpit publishes TCP ports only.
 Publish shows each port as HOST_IP:HOST_PORT -> GUEST_PORT/tcp. Use -q to
 show only the host addresses.
 
+On a remote host (--host), the port opens on the server, not on this
+computer. The default HOST_IP 127.0.0.1 is then the loopback address of the
+server.
+
 Examples:
 
 ```console
@@ -1020,6 +1030,9 @@ DISPLAY and no WAYLAND_DISPLAY, the default is the manual or the device
 method of the service, because these methods need no browser on this
 computer. With --no-browser, login shows the URL and does not open it.
 
+On a remote host (--host), the browser method does not work, and the
+default is the manual or the device method. The tokens stay on the server.
+
 The scope is global, or one sandbox with --sandbox. A login replaces the
 secret of the service in that scope, also an API key. Running sandboxes
 that use the login get its agent files at once. Other sandboxes get them at
@@ -1113,13 +1126,16 @@ a token.
 Set the secret of a service.
 
 ```text
-sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --oauth] [flags]
+sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --from-file FILE | --oauth] [flags]
 ```
 
 Set stores the secret of a built-in service, for example anthropic, in the
 keychain. In a terminal, set asks for the value with no echo. Else it reads
-the value from stdin. The command line never holds the value, so the value
-is not in the shell history or the process list.
+the value from stdin. With --from-file FILE, set reads the value from a
+file on this computer. The command line never holds the value, so the value
+is not in the shell history or the process list. On a remote host
+(--host), the CLI reads the value here and sends it to the daemon on the
+server.
 
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
@@ -1140,6 +1156,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--from-file STRING` | Read the value from FILE on this computer. |
 | `--oauth` | Run an OAuth login on the host in place of a value (see: sandpit secret login). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
@@ -1151,6 +1168,7 @@ $ sandpit secret set anthropic
 $ sandpit secret set github --sandbox claude-my-app
 $ sandpit secret set openai --oauth
 $ pass show openai | sandpit secret set openai --value-stdin
+$ sandpit secret set github --from-file ~/.config/tokens/github
 $ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
 ```
 
@@ -1159,13 +1177,14 @@ $ aws configure export-credentials --format process | sandpit secret set aws --v
 Set a custom secret for one host.
 
 ```text
-sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin] [flags]
+sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin | --from-file FILE] [flags]
 ```
 
 Set-custom stores a secret of your own for one host, for example the API key
 of a service that is not built in. In a terminal, set-custom asks for the
-value with no echo. Else it reads the value from stdin. The command line
-never holds the value.
+value with no echo. Else it reads the value from stdin. With --from-file
+FILE, set-custom reads the value from a file on this computer. The command
+line never holds the value.
 
 A sandbox gets a placeholder in each variable of --env. With no --env, the
 variable is NAME in upper case, with "_" for each "-" and ".". The
@@ -1192,6 +1211,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--env STRING` | A guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case). |
+| `--from-file STRING` | Read the value from FILE on this computer. |
 | `--host STRING` | The one host that gets the value: HOST or HOST:PORT (required). |
 | `--prefix STRING` | The start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
@@ -1589,9 +1609,14 @@ sandpit template build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME [flags
 Build builds a template image from a Dockerfile, so that the host needs no
 Docker. It makes a builder sandbox (mountless, from the base template, with
 Docker), copies CONTEXT into it, runs docker build there, copies the image
-out and imports it as a template. At the end it removes the builder
-sandbox. The builder sandbox uses the network policy of the host, so the
-policy must allow the registries of the FROM images.
+out to this computer and sends it to the daemon (a template import). At
+the end it removes the builder sandbox. The builder sandbox uses the
+network policy of the host, so the policy must allow the registries of the
+FROM images.
+
+CONTEXT and the Dockerfile are on this computer, also when the daemon is
+on a remote host. The image then goes from the server to this computer
+and back.
 
 With --official NAME, build builds the official agent template NAME from
 the files in the Sandpit binary, with no CONTEXT. The image gets the name
@@ -1635,12 +1660,34 @@ Aliases: `list`.
 Pull a template image.
 
 ```text
-sandpit template pull REF
+sandpit template pull [--tag NAME] REF [flags]
 ```
 
 Pull pulls a template image on the host. REF is an image reference, an OCI
 layout (oci-layout:/path[:tag]) or a docker save archive
 (docker-archive:/path.tar).
+
+The local daemon reads an OCI layout or an archive itself. For a remote
+host, the CLI reads the OCI layout or the archive on this computer and
+sends it to the daemon (a template import). The CLI does the same with
+--tag, and the new template gets the name NAME. Without --tag, the image
+must have a name: a tag in the archive, or the annotation
+io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
+layout.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--tag STRING` | Name of the new template, for example my-template:1; the CLI then reads the OCI layout or the archive and sends it. |
+
+Examples:
+
+```console
+$ sandpit template pull registry.example.com/team/codex:1
+$ sandpit template pull docker-archive:/tmp/my-template.tar
+$ sandpit --host build template pull --tag my-template:1 oci-layout:./out:1
+```
 
 ### sandpit template rm
 
@@ -1723,6 +1770,9 @@ the project. Then "sandpit env up" makes and starts the sandboxes, and
 
 The file cannot run a command on the host and cannot hold a secret value.
 See docs/environment-files.md for the keys of the file.
+
+On a remote host (--host), env up and env down stop with an error: the
+file and its folders are on this computer. Run them on the server.
 
 ### sandpit env down
 
@@ -1909,10 +1959,66 @@ $ sandpit mcp serve --http 127.0.0.1:8765 --tools sandbox_list,sandbox_exec,exec
 
 ### sandpit move
 
-Move a sandbox to another host (phase 4).
+Move a sandbox to another host.
 
 ```text
-sandpit move NAME HOST
+sandpit move NAME HOST [--name NEW] [--workspace PATH] [--drop-mounts] [--backend B] [--keep] [--start|--no-start] [--force] [flags]
+```
+
+Move copies the sandbox NAME from the daemon of the CLI to the daemon of
+HOST. Then it removes the sandbox on the source. The source is the daemon
+of --host, SANDPIT_HOST or sandpit host use. HOST is the name of a saved
+host (see sandpit host ls), the URL of a saved host, or local for the
+daemon on this computer. Move needs the admin scope on both daemons.
+
+Move first asks the target if it can take the sandbox. When the target
+finds a problem, move stops and changes nothing. Then move stops the
+sandbox, copies it to the target and removes it on the source. When the
+copy fails, move starts the sandbox on the source again. The sandbox on
+the target starts when it ran on the source. --start and --no-start
+change this. With --keep, the sandbox stays on the source, stopped.
+
+These parts move: the disk of the sandbox, the template when the target
+does not have it, the labels, the network rules of the sandbox and the
+published ports. The sandbox gets a new ID. A sandbox in clone mode
+becomes mountless, and keeps the history of the clone.
+
+The folders of the host do not move. A sandbox in direct or review mode
+uses the same workspace path on the target, or --workspace PATH. The folder
+must exist on the target. Copy it first, for example with git push or
+rsync. The extra mounts must also exist on the target. --drop-mounts
+leaves them out.
+
+Secret values and OAuth logins never move. The target uses its own
+secrets for the services and the custom secrets of the sandbox. Set them
+on the target host. A sandbox can have secrets in its own scope. Move
+removes these secrets with the sandbox on the source, so move shows their
+names and asks first. --force does not ask. With --no-input, move stops
+and shows the command with --force.
+
+The CLI connects to HOST with the saved credentials of the host.
+SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--backend STRING` | Backend of the sandbox on the target (default: the backend of the sandbox). |
+| `--drop-mounts` | Leave out the extra mounts of the sandbox. |
+| `--force` | Do not ask before move removes the secrets of the sandbox on the source. |
+| `--keep` | Keep the sandbox on the source, stopped. |
+| `--name STRING` | Name of the sandbox on the target (default: the same name). |
+| `--no-start` | Do not start the sandbox on the target. |
+| `--start` | Start the sandbox on the target (default: when it ran on the source). |
+| `--workspace STRING` | Workspace on the target host for direct and review mode: an absolute path of a folder that exists there (default: the same path). |
+
+Examples:
+
+```console
+$ sandpit move claude-my-app build
+$ sandpit --host build move claude-my-app local
+$ sandpit move claude-my-app build --workspace /home/me/src/my-app
+$ sandpit move claude-my-app build --keep --no-start
 ```
 
 ### sandpit tui
@@ -2235,6 +2341,13 @@ where the daemon found it, and the public keys of the agent. Give a
 fingerprint or a comment of a key to run or create with --ssh-key. The
 daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
 the hint tells you to set ssh_agent.socket in settings.yaml.
+
+On a remote host (--host), the host checks are for the server, so doctor
+runs only the checks of the connection: the daemon, the versions of the
+CLI and the daemon, the transport, the scope of the credentials and, for a
+tcp:// host, the end dates of the client certificate and of the server
+certificate. A certificate that ends in less than 14 days gives a warning.
+Run sandpit doctor on the server for the host checks.
 
 ### sandpit host
 

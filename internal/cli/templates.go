@@ -1,9 +1,9 @@
 package cli
 
 import (
+	"archive/tar"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -86,18 +86,48 @@ func (a *app) pullTemplate(ctx context.Context, c *client.Client, ref string) (*
 	return a.waitOp(ctx, c, op.Id, "pull")
 }
 
+// pullOpts are the options of template pull.
+type pullOpts struct {
+	tag string
+}
+
 func (a *app) templatePullCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "pull REF",
+	var o pullOpts
+	cmd := &cobra.Command{
+		Use:   "pull [--tag NAME] REF",
 		Short: "Pull a template image",
 		Long: `Pull pulls a template image on the host. REF is an image reference, an OCI
 layout (oci-layout:/path[:tag]) or a docker save archive
-(docker-archive:/path.tar).`,
+(docker-archive:/path.tar).
+
+The local daemon reads an OCI layout or an archive itself. For a remote
+host, the CLI reads the OCI layout or the archive on this computer and
+sends it to the daemon (a template import). The CLI does the same with
+--tag, and the new template gets the name NAME. Without --tag, the image
+must have a name: a tag in the archive, or the annotation
+io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
+layout.`,
+		Example: `  sandpit template pull registry.example.com/team/codex:1
+  sandpit template pull docker-archive:/tmp/my-template.tar
+  sandpit --host build template pull --tag my-template:1 oci-layout:./out:1`,
 		Args: exactArgs(1, "one image reference"),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			ref := strings.TrimSpace(args[0])
+			file := isImageFile(ref)
+			if o.tag != "" {
+				if !file {
+					return usagef(cmd, "--tag works only with an oci-layout: or a docker-archive: reference")
+				}
+				if err := checkTag(cmd, o.tag); err != nil {
+					return err
+				}
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
+			}
+			if file && (c.Remote() || o.tag != "") {
+				return a.uploadTemplate(cmd, c, ref, o.tag)
 			}
 			a.infof("Pulling %s...", clean(args[0]))
 			op, err := a.pullTemplate(cmd.Context(), c, args[0])
@@ -107,6 +137,285 @@ layout (oci-layout:/path[:tag]) or a docker save archive
 			return a.printPulled(op, args[0])
 		},
 	}
+	cmd.Flags().StringVar(&o.tag, "tag", "", "name of the new template, for example my-template:1; the CLI then reads the OCI layout or the archive and sends it")
+	return cmd
+}
+
+// isImageFile tells if the template reference ref names an image in a
+// file or a folder: an OCI layout or a Docker archive.
+func isImageFile(ref string) bool {
+	ref = strings.TrimSpace(ref)
+	return strings.HasPrefix(ref, layoutPrefix) || strings.HasPrefix(ref, archivePrefix)
+}
+
+// The prefixes of the template references of an image in a file or a
+// folder.
+const (
+	layoutPrefix  = "oci-layout:"
+	archivePrefix = "docker-archive:"
+)
+
+// maxLayoutIndex limits index.json of an OCI layout that the CLI reads.
+const maxLayoutIndex = 1 << 20
+
+// uploadTemplate reads the OCI layout or the Docker archive ref on this
+// computer and sends it to the daemon with the template import of the
+// API. tag names the new template; empty uses the name in the image.
+func (a *app) uploadTemplate(cmd *cobra.Command, c *client.Client, ref, tag string) error {
+	ctx, cancel := a.signalContext(cmd.Context())
+	defer cancel()
+	var op *api.Operation
+	var err error
+	if p, ok := strings.CutPrefix(ref, archivePrefix); ok {
+		op, err = a.uploadArchive(ctx, cmd, c, p, tag)
+	} else {
+		op, err = a.uploadLayout(ctx, cmd, c, strings.TrimPrefix(ref, layoutPrefix), tag)
+	}
+	if err != nil {
+		return err
+	}
+	return a.printPulled(op, ref)
+}
+
+// uploadArchive sends the Docker archive p on this computer to the daemon.
+func (a *app) uploadArchive(ctx context.Context, cmd *cobra.Command, c *client.Client, p, tag string) (*api.Operation, error) {
+	if strings.TrimSpace(p) == "" {
+		return nil, usagef(cmd, "docker-archive: needs the path of an archive, for example docker-archive:/tmp/image.tar")
+	}
+	file, err := a.hostPath(p)
+	if err != nil {
+		return nil, err
+	}
+	fi, err := os.Stat(file)
+	if err != nil {
+		return nil, &cmdError{msg: fmt.Sprintf("image archive %s: %s", file, pathErrText(err))}
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, &cmdError{msg: fmt.Sprintf("image archive %s is not a file", file)}
+	}
+	images, err := imageref.ArchiveTags(file)
+	switch {
+	case err != nil:
+		return nil, &cmdError{msg: fmt.Sprintf("cannot read the image archive %s: %s", file, oneLine(err.Error())), hint: "Make the archive with: docker save IMAGE -o FILE"}
+	case len(images) != 1:
+		return nil, &cmdError{msg: fmt.Sprintf("the image archive %s has %d images, not one", file, len(images)), hint: "Save one image in the archive: docker save IMAGE -o FILE"}
+	case tag == "" && len(images[0]) == 0:
+		return nil, &cmdError{msg: fmt.Sprintf("the image archive %s does not name the image", file), hint: "Give the name of the template with --tag NAME, for example --tag my-template:1."}
+	}
+	return a.importImage(ctx, c, file, tag)
+}
+
+// uploadLayout sends the OCI layout spec (PATH[:TAG]) on this computer to
+// the daemon. The daemon takes a layout with one image, so for a TAG, the
+// CLI sends an index.json with only the image of the TAG. It sends all the
+// blobs of the layout.
+func (a *app) uploadLayout(ctx context.Context, cmd *cobra.Command, c *client.Client, spec, tag string) (*api.Operation, error) {
+	if strings.TrimSpace(spec) == "" {
+		return nil, usagef(cmd, "oci-layout: needs the path of an OCI layout folder, for example oci-layout:/tmp/layout")
+	}
+	p, sel := splitLayoutSpec(spec, a.absPath)
+	dir, err := a.hostPath(p)
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return nil, &cmdError{msg: fmt.Sprintf("OCI layout %s is not a folder", dir)}
+	}
+	raw, err := readSmallFile(filepath.Join(dir, "index.json"), maxLayoutIndex)
+	if err != nil {
+		return nil, &cmdError{msg: fmt.Sprintf("OCI layout %s: cannot read index.json: %s", dir, oneLine(err.Error()))}
+	}
+	index, named, err := selectLayoutImage(raw, sel)
+	if err != nil {
+		hint := ""
+		var le *layoutError
+		if errors.As(err, &le) && le.needTag {
+			hint = fmt.Sprintf("Name the image with a tag, for example oci-layout:%s:<tag>.", dir)
+		}
+		return nil, &cmdError{msg: fmt.Sprintf("OCI layout %s: %s", dir, oneLine(err.Error())), hint: hint}
+	}
+	if tag == "" && !named {
+		return nil, &cmdError{msg: fmt.Sprintf("the image in the OCI layout %s has no name", dir), hint: "Give the name of the template with --tag NAME, for example --tag my-template:1."}
+	}
+	what := clean(tag)
+	if what == "" {
+		what = clean(dir)
+	}
+	a.infof("Importing %s...", what)
+	if c.Remote() {
+		a.infof("This computer sends the image to the server.")
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		pw.CloseWithError(writeLayoutUpload(pw, dir, index, func(p, reason string) {
+			a.warnf("skipped %s: %s", clean(p), oneLine(reason))
+		}))
+	}()
+	defer pr.CloseWithError(errors.New("upload ended"))
+	return a.importStream(ctx, c, pr, client.ImportTemplateOptions{Format: api.ImportTemplateParamsFormatOciLayout, Tag: tag})
+}
+
+// splitLayoutSpec splits "PATH[:TAG]" of an oci-layout: reference, as the
+// daemon does: a colon in the last element of the path starts the tag,
+// unless the whole value names a folder. abs makes a path absolute.
+func splitLayoutSpec(s string, abs func(string) (string, error)) (string, string) {
+	i := strings.LastIndex(s, ":")
+	if i < 0 || i < strings.LastIndexAny(s, `/\`) {
+		return s, ""
+	}
+	if p, err := abs(s); err == nil {
+		if fi, err := os.Stat(p); err == nil && fi.IsDir() {
+			return s, ""
+		}
+	}
+	return s[:i], s[i+1:]
+}
+
+// readSmallFile reads the file p, which must not be larger than limit.
+func readSmallFile(p string, limit int64) ([]byte, error) {
+	// Check the type before the open: the open of a FIFO waits for a
+	// writer.
+	fi, err := os.Stat(p)
+	if err != nil {
+		return nil, errors.New(pathErrText(err))
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a file")
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return nil, errors.New(pathErrText(err))
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, errors.New(pathErrText(err))
+	}
+	if int64(len(raw)) > limit {
+		return nil, fmt.Errorf("the file is larger than %d bytes", limit)
+	}
+	return raw, nil
+}
+
+// layoutError is an index.json that the CLI cannot send.
+type layoutError struct {
+	msg string
+	// needTag tells that a tag selects one image.
+	needTag bool
+}
+
+func (e *layoutError) Error() string { return e.msg }
+
+// The annotations that name the image of an OCI layout entry.
+const (
+	annotationImageName = "io.containerd.image.name"
+	annotationRefName   = "org.opencontainers.image.ref.name"
+)
+
+// maxLayoutTags limits the tags that an error names.
+const maxLayoutTags = 10
+
+// selectLayoutImage reads index.json of an OCI layout and selects one
+// image, as the daemon does for a local layout: the entry whose
+// annotation org.opencontainers.image.ref.name is tag (or ends with
+// ":"+tag), or the only entry when tag is empty. It returns an index.json
+// with only that entry. named tells that the entry has a name for the
+// template: io.containerd.image.name, or a ref.name with ":" or "/". The
+// file is on this computer, but the CLI does not trust it: the errors
+// quote only cleaned and shortened values.
+func selectLayoutImage(raw []byte, tag string) ([]byte, bool, error) {
+	if len(raw) > maxLayoutIndex {
+		return nil, false, &layoutError{msg: "index.json is too large"}
+	}
+	var idx struct {
+		Manifests []json.RawMessage `json:"manifests"`
+	}
+	if err := json.Unmarshal(raw, &idx); err != nil {
+		return nil, false, &layoutError{msg: "index.json is not valid JSON"}
+	}
+	type entry struct {
+		raw     json.RawMessage
+		refName string
+		named   bool
+	}
+	var cands []entry
+	var tags []string
+	for _, m := range idx.Manifests {
+		var d struct {
+			MediaType   string            `json:"mediaType"`
+			Digest      string            `json:"digest"`
+			Annotations map[string]string `json:"annotations"`
+		}
+		if err := json.Unmarshal(m, &d); err != nil {
+			return nil, false, &layoutError{msg: "index.json has an entry that is not valid"}
+		}
+		rn := d.Annotations[annotationRefName]
+		if rn != "" && len(tags) < maxLayoutTags {
+			tags = append(tags, oneLine(clip(rn, 128)))
+		}
+		if tag == "" || rn == tag || strings.HasSuffix(rn, ":"+tag) {
+			named := strings.TrimSpace(d.Annotations[annotationImageName]) != "" || strings.ContainsAny(rn, ":/")
+			cands = append(cands, entry{raw: m, refName: rn, named: named})
+		}
+	}
+	list := strings.Join(tags, ", ")
+	if list == "" {
+		list = "none"
+	}
+	switch {
+	case len(cands) == 0 && tag != "":
+		return nil, false, &layoutError{msg: fmt.Sprintf("the layout has no image with the tag %q (tags: %s)", oneLine(clip(tag, 128)), list)}
+	case len(cands) == 0:
+		return nil, false, &layoutError{msg: "the layout has no images"}
+	case len(cands) > 1 && tag == "":
+		return nil, false, &layoutError{msg: fmt.Sprintf("the layout has %d images (tags: %s)", len(cands), list), needTag: true}
+	case len(cands) > 1:
+		return nil, false, &layoutError{msg: fmt.Sprintf("the layout has %d images with the tag %q", len(cands), oneLine(clip(tag, 128)))}
+	}
+	out, err := json.Marshal(map[string]any{
+		"schemaVersion": 2,
+		"mediaType":     "application/vnd.oci.image.index.v1+json",
+		"manifests":     []json.RawMessage{cands[0].raw},
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, cands[0].named, nil
+}
+
+// clip shortens s to at most n bytes.
+func clip(s string, n int) string {
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+// writeLayoutUpload writes the OCI layout in the folder dir as a tar
+// stream, with index in place of its index.json: oci-layout, index.json,
+// then the folder blobs.
+func writeLayoutUpload(w io.Writer, dir string, index []byte, onSkip func(p, reason string)) error {
+	tw := tar.NewWriter(w)
+	for _, f := range []struct {
+		name string
+		data []byte
+	}{
+		{"oci-layout", []byte(`{"imageLayoutVersion":"1.0.0"}`)},
+		{"index.json", index},
+	} {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: f.name, Mode: 0o644, Size: int64(len(f.data))}); err != nil {
+			return err
+		}
+		if _, err := tw.Write(f.data); err != nil {
+			return err
+		}
+	}
+	// Flush ends the last entry with no end of the archive, so that the
+	// blobs follow in the same stream.
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	return client.WriteTar(w, filepath.Join(dir, "blobs"), client.TarOptions{Name: "blobs", OnSkip: onSkip})
 }
 
 func (a *app) printPulled(op *api.Operation, ref string) error {
@@ -381,9 +690,14 @@ func (a *app) templateBuildCmd() *cobra.Command {
 		Long: `Build builds a template image from a Dockerfile, so that the host needs no
 Docker. It makes a builder sandbox (mountless, from the base template, with
 Docker), copies CONTEXT into it, runs docker build there, copies the image
-out and imports it as a template. At the end it removes the builder
-sandbox. The builder sandbox uses the network policy of the host, so the
-policy must allow the registries of the FROM images.`,
+out to this computer and sends it to the daemon (a template import). At
+the end it removes the builder sandbox. The builder sandbox uses the
+network policy of the host, so the policy must allow the registries of the
+FROM images.
+
+CONTEXT and the Dockerfile are on this computer, also when the daemon is
+on a remote host. The image then goes from the server to this computer
+and back.`,
 		Example: `  sandpit template build -t my-template:1 .
   sandpit template build -t my-tools -f docker/Dockerfile.agent .
   sandpit template build --official claude-code
@@ -417,12 +731,6 @@ the same build. --base then sets the base image of the build, and -t and
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
 	fs.StringVar(&o.official, "official", "", "build the official agent template NAME ("+officialNames()+")")
 	return cmd
-}
-
-func randomHex(n int) string {
-	b := make([]byte, n)
-	_, _ = rand.Read(b)
-	return hex.EncodeToString(b)
 }
 
 // buildTemplate composes API calls: a builder sandbox, file copy, exec, file
@@ -516,189 +824,4 @@ docker save "$tag" -o /tmp/image.tar`
 		return err
 	}
 	return a.printBuilt(op, tag)
-}
-
-// buildJob is one image build in a builder sandbox.
-type buildJob struct {
-	// base is the template of the builder sandbox.
-	base string
-	// tag is the tag of the image, as the user gave it, and want is its
-	// normalised form.
-	tag, want string
-	keep      bool
-	// prepare copies the inputs into the running builder sandbox name and
-	// returns the build command. The command must write the image with
-	// the tag to /tmp/image.tar with docker save. sb is the builder
-	// sandbox.
-	prepare func(ctx context.Context, c *client.Client, name string, sb *api.Sandbox) ([]string, error)
-}
-
-// runBuildJob composes API calls: a builder sandbox, file copy, exec, file
-// copy back and a template import. It returns the operation of the import.
-func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (*api.Operation, error) {
-	// 1. The builder sandbox.
-	name := "sandpit-build-" + randomHex(3)
-	mode := api.Mountless
-	base := j.base
-	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &base, Start: ptr(true)}
-	a.infof("Making the builder sandbox %s from %s...", name, clean(base))
-	op, err := c.CreateSandbox(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	cleanup := func() {
-		if j.keep {
-			a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", name, name)
-			return
-		}
-		cctx, ccancel := context.WithTimeout(context.Background(), 2*time.Minute)
-		defer ccancel()
-		rop, err := c.RemoveSandbox(cctx, name, true)
-		if err == nil {
-			_, err = c.Wait(cctx, rop.Id)
-		}
-		if err != nil && !client.IsNotFound(err) {
-			a.warnf("cannot remove the builder sandbox %s: %s. Remove it with: sandpit rm -f %s", name, apiMessage(err), name)
-		}
-	}
-	defer cleanup()
-	op, err = a.waitOp(ctx, c, op.Id, "builder")
-	if err != nil {
-		return nil, err
-	}
-	if op.Sandbox != nil && op.Sandbox.Name != "" {
-		name = op.Sandbox.Name
-	}
-
-	// 2. The inputs and the build command.
-	shArgs, err := j.prepare(ctx, c, name, op.Sandbox)
-	if err != nil {
-		return nil, err
-	}
-
-	// 3. The build, and docker save.
-	a.infof("Building %s...", j.tag)
-	if err := a.runBuilder(ctx, c, name, shArgs, true); err != nil {
-		var ex *exitError
-		if errors.As(err, &ex) {
-			return nil, &cmdError{msg: fmt.Sprintf("docker build failed with exit code %d", ex.code), hint: "Look at the build output above. Use --keep to keep the builder sandbox."}
-		}
-		return nil, err
-	}
-
-	// 4. The image, out to a temporary folder on the host.
-	tmp, err := os.MkdirTemp("", "sandpit-build-")
-	if err != nil {
-		return nil, err
-	}
-	defer os.RemoveAll(tmp)
-	rc, err := c.CopyFrom(ctx, name, "/tmp/image.tar", false)
-	if err != nil {
-		return nil, fmt.Errorf("copy the image out: %w", err)
-	}
-	err = client.ExtractTar(rc, tmp, client.ExtractOptions{Rename: "image.tar"})
-	rc.Close()
-	if err != nil {
-		return nil, fmt.Errorf("copy the image out: %w", err)
-	}
-	archive := filepath.Join(tmp, "image.tar")
-	if fi, err := os.Lstat(archive); err != nil || !fi.Mode().IsRegular() {
-		return nil, &sandpitError{msg: "the builder did not make an image archive"}
-	}
-
-	if err := checkBuiltTags(archive, j.tag, j.want); err != nil {
-		return nil, err
-	}
-
-	// 5. Import. The CLI and the daemon are on the same host in phase 1.
-	a.infof("Importing %s...", j.tag)
-	return a.pullTemplate(ctx, c, "docker-archive:"+archive)
-}
-
-// checkBuiltTags checks that the image archive of the builder sandbox
-// holds one image, with the tag of the build and no other tag. The builder
-// sandbox is not trusted, and the import records each tag of the archive
-// as a template reference: another tag could move a reference of another
-// template to this image. want is the normalised tag.
-func checkBuiltTags(archive, tag, want string) error {
-	const hint = "The builder sandbox made an image archive that Sandpit does not import. Examine the Dockerfile and the base template, and build again."
-	images, err := imageref.ArchiveTags(archive)
-	if err != nil {
-		return &sandpitError{msg: fmt.Sprintf("cannot read the image archive of the builder: %v", err), hint: hint}
-	}
-	if len(images) != 1 {
-		return &sandpitError{msg: fmt.Sprintf("the image archive of the builder has %d images, not one", len(images)), hint: hint}
-	}
-	ok := false
-	for _, t := range images[0] {
-		n, err := imageref.Normalise(t)
-		if err != nil || n != want {
-			return &sandpitError{msg: fmt.Sprintf("the image in the archive of the builder has the tag %q, not only %q", clean(t), clean(tag)), hint: hint}
-		}
-		ok = true
-	}
-	if !ok {
-		return &sandpitError{msg: fmt.Sprintf("the image in the archive of the builder does not have the tag %q", clean(tag)), hint: hint}
-	}
-	return nil
-}
-
-// printBuilt shows the result of template build. The reference of the
-// import names the temporary archive, so the output names the tag.
-func (a *app) printBuilt(op *api.Operation, tag string) error {
-	t := op.Template
-	switch {
-	case a.jsonOut() && t != nil:
-		return a.printJSON(t)
-	case a.jsonOut():
-		return a.printJSON(op)
-	case a.quiet:
-		_, err := fmt.Fprintln(a.out, clean(tag))
-		return err
-	}
-	if t == nil {
-		_, err := fmt.Fprintf(a.out, "Built %s.\n", clean(tag))
-		return err
-	}
-	_, err := fmt.Fprintf(a.out, "Built %s (template %s, %s, %s).\n", clean(tag), clean(t.Id), clean(t.Digest), humanSize(t.SizeBytes))
-	return err
-}
-
-// runBuilder runs a command in the builder sandbox. With show, the output
-// goes to stderr.
-func (a *app) runBuilder(ctx context.Context, c *client.Client, name string, cmdline []string, show bool) error {
-	x, err := c.CreateExec(ctx, name, api.ExecCreate{Cmd: &cmdline, User: ptr("root")})
-	if err != nil {
-		return err
-	}
-	out := io.Discard
-	if show {
-		out = a.errOut
-	}
-	s, err := c.Attach(ctx, x.Id, client.AttachOptions{Stdout: out, Stderr: a.errOut})
-	if err != nil {
-		return err
-	}
-	defer s.Close()
-	// Ctrl-C ends ctx (see signalContext), and the build then removes the
-	// builder sandbox, which stops the command.
-	code, err := s.Wait()
-	if err != nil {
-		return err
-	}
-	return exitFor(code)
-}
-
-// sendTar copies the host path src into the folder dir of the sandbox, with
-// the top entry name.
-func (a *app) sendTar(ctx context.Context, c *client.Client, sandbox, src, name, dir string) error {
-	pr, pw := io.Pipe()
-	go func() {
-		pw.CloseWithError(client.WriteTar(pw, src, client.TarOptions{Name: name, OnSkip: func(p, reason string) {
-			a.warnf("skipped %s: %s", p, reason)
-		}}))
-	}()
-	err := c.CopyTo(ctx, sandbox, dir, pr)
-	pr.CloseWithError(errors.New("upload ended"))
-	return err
 }
