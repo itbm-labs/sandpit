@@ -21,8 +21,9 @@ const (
 	MaxUpstreamEvent = 8 << 20
 	// MaxUpstreamAnswer is the largest body of the answer to one request
 	// to a server, in bytes. An event stream that stays open (the stream
-	// of a TransportSSE server, or HTTPOptions.StandaloneSSE) has no total
-	// limit, but each of its events has the limit MaxUpstreamEvent.
+	// of a TransportSSE server, of HTTPOptions.StandaloneSSE or of a guest
+	// session) has no total limit, but each of its events has the limit
+	// MaxUpstreamEvent.
 	MaxUpstreamAnswer = 64 << 20
 )
 
@@ -115,15 +116,18 @@ func NewHTTPUpstream(sb Sandbox, srv mcpdef.Server, opts HTTPOptions) (Upstream,
 	}
 	endpoint := srv.URL
 	transport := srv.Transport
-	connect := func(context.Context) (mcp.Transport, error) {
+	connect := func(ctx context.Context) (mcp.Transport, error) {
 		if transport == mcpdef.TransportSSE {
 			return &mcp.SSEClientTransport{Endpoint: endpoint, HTTPClient: client, MaxEventSize: MaxUpstreamEvent}, nil
 		}
+		// The upstream of a guest session keeps the event stream open, so
+		// that the guest gets the notifications of the server.
+		standalone := opts.StandaloneSSE || SessionHooksFrom(ctx) != nil
 		return &mcp.StreamableClientTransport{
 			Endpoint:             endpoint,
 			HTTPClient:           client,
 			MaxRetries:           upstreamRetries,
-			DisableStandaloneSSE: !opts.StandaloneSSE,
+			DisableStandaloneSSE: !standalone,
 			MaxEventSize:         MaxUpstreamEvent,
 		}, nil
 	}
@@ -168,6 +172,12 @@ func checked[T any](u *httpUpstream, r *T, err error) (*T, error) {
 	return out, nil
 }
 
+// hooks returns ctx with SessionHooks that remove the secret values from
+// the requests of the server to the guest, when ctx has hooks.
+func (u *httpUpstream) hooks(ctx context.Context) context.Context {
+	return redactHooks(ctx, u.tr.textRedactor)
+}
+
 // progress returns ctx with a progress function that removes the secret
 // values from the messages of the server. A server can send progress
 // notifications at a high rate, so the function reads the secret store
@@ -185,43 +195,43 @@ func (u *httpUpstream) progress(ctx context.Context) context.Context {
 
 // ListTools implements Upstream.
 func (u *httpUpstream) ListTools(ctx context.Context, cursor string) (*mcp.ListToolsResult, error) {
-	r, err := u.inner.ListTools(ctx, cursor)
+	r, err := u.inner.ListTools(u.hooks(ctx), cursor)
 	return checked(u, r, err)
 }
 
 // CallTool implements Upstream.
 func (u *httpUpstream) CallTool(ctx context.Context, params *mcp.CallToolParams) (*mcp.CallToolResult, error) {
-	r, err := u.inner.CallTool(u.progress(ctx), params)
+	r, err := u.inner.CallTool(u.hooks(u.progress(ctx)), params)
 	return checked(u, r, err)
 }
 
 // ListPrompts implements Upstream.
 func (u *httpUpstream) ListPrompts(ctx context.Context, cursor string) (*mcp.ListPromptsResult, error) {
-	r, err := u.inner.ListPrompts(ctx, cursor)
+	r, err := u.inner.ListPrompts(u.hooks(ctx), cursor)
 	return checked(u, r, err)
 }
 
 // GetPrompt implements Upstream.
 func (u *httpUpstream) GetPrompt(ctx context.Context, params *mcp.GetPromptParams) (*mcp.GetPromptResult, error) {
-	r, err := u.inner.GetPrompt(u.progress(ctx), params)
+	r, err := u.inner.GetPrompt(u.hooks(u.progress(ctx)), params)
 	return checked(u, r, err)
 }
 
 // ListResources implements Upstream.
 func (u *httpUpstream) ListResources(ctx context.Context, cursor string) (*mcp.ListResourcesResult, error) {
-	r, err := u.inner.ListResources(ctx, cursor)
+	r, err := u.inner.ListResources(u.hooks(ctx), cursor)
 	return checked(u, r, err)
 }
 
 // ListResourceTemplates implements Upstream.
 func (u *httpUpstream) ListResourceTemplates(ctx context.Context, cursor string) (*mcp.ListResourceTemplatesResult, error) {
-	r, err := u.inner.ListResourceTemplates(ctx, cursor)
+	r, err := u.inner.ListResourceTemplates(u.hooks(ctx), cursor)
 	return checked(u, r, err)
 }
 
 // ReadResource implements Upstream.
 func (u *httpUpstream) ReadResource(ctx context.Context, params *mcp.ReadResourceParams) (*mcp.ReadResourceResult, error) {
-	r, err := u.inner.ReadResource(u.progress(ctx), params)
+	r, err := u.inner.ReadResource(u.hooks(u.progress(ctx)), params)
 	return checked(u, r, err)
 }
 

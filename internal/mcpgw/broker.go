@@ -3,15 +3,19 @@
 //
 // The guest side is one MCP server for each sandbox. It has the routes
 // /mcp (the tools, prompts and resources of all servers of the sandbox)
-// and /mcp/<server> (one server). The broker answers each guest request
-// with no session (stateless Streamable HTTP), so that old and new
-// protocol versions work in the same way. The gateway of the sandbox
-// sends the requests to Broker.Handler.
+// and /mcp/<server> (one server). A guest client that starts with
+// initialize gets a guest session (session.go): the broker then passes
+// list-changed notifications, roots, and the sampling and elicitation
+// requests that the definition allows (forward.go). The broker answers a
+// request with no session ID with no session (stateless Streamable
+// HTTP), so that a client that does not keep a session still works. The
+// gateway of the sandbox sends the requests to Broker.Handler.
 //
-// The upstream side is one Upstream for each server of a sandbox. The
-// Options.Connect function makes it: an HTTP upstream for a remote server
-// or a stdio upstream for a local server in a helper sandbox.
-// SessionUpstream is an Upstream on a go-sdk client session.
+// The upstream side is one Upstream for each server of a sandbox, for the
+// requests with no session, and one Upstream for each server that a guest
+// session uses. The Options.Connect function makes them: an HTTP upstream
+// for a remote server or a stdio upstream for a local server in a helper
+// sandbox. SessionUpstream is an Upstream on a go-sdk client session.
 //
 // The broker treats each server as untrusted. It checks each item that a
 // server lists against the limits in this package, and it makes each
@@ -130,17 +134,19 @@ type StateError interface {
 }
 
 // Call describes one tools/call, prompts/get or resources/read request of
-// a guest, and each request to a server route that the broker refuses.
-// It never holds an argument, a result or a header value.
+// a guest, each request to a server route that the broker refuses, and
+// each sampling or elicitation request of a server to a guest session. It
+// never holds an argument, a result, a request body or a header value.
 type Call struct {
 	// Sandbox and SandboxID name the sandbox.
 	Sandbox   string
 	SandboxID string
 	// Server is the definition of the server.
 	Server mcpdef.Server
-	// Method is "tools/call", "prompts/get" or "resources/read". It is
-	// empty for a request that the broker refused before it read the
-	// body.
+	// Method is "tools/call", "prompts/get" or "resources/read". For a
+	// request of a server to the guest, it is "sampling/createMessage" or
+	// "elicitation/create". It is empty for a request that the broker
+	// refused before it read the body.
 	Method string
 	// Name is the tool or the prompt name on the server. It is empty for
 	// resources/read.
@@ -186,6 +192,11 @@ type Options struct {
 	OnState func(StateChange)
 	// Logger gets the state changes of the servers. Nil means no log.
 	Logger *slog.Logger
+
+	// Values that tests change. Zero means the default.
+	sessionIdle  time.Duration
+	maxSessions  int
+	sessionGrace time.Duration
 }
 
 // Times of the caches of the broker.
@@ -227,6 +238,31 @@ func New(opts Options) (*Broker, error) {
 	return &Broker{opts: opts, log: log, sandboxes: map[string]*sandboxState{}}, nil
 }
 
+// sessionIdle returns the idle timeout of the guest sessions.
+func (b *Broker) sessionIdle() time.Duration {
+	if b.opts.sessionIdle > 0 {
+		return b.opts.sessionIdle
+	}
+	return SessionIdleTimeout
+}
+
+// maxSessions returns the largest number of guest sessions of a sandbox.
+func (b *Broker) maxSessions() int {
+	if b.opts.maxSessions > 0 {
+		return b.opts.maxSessions
+	}
+	return MaxGuestSessions
+}
+
+// sessionGrace returns the age after which the broker can close a guest
+// session whose client never used its ID.
+func (b *Broker) sessionGrace() time.Duration {
+	if b.opts.sessionGrace > 0 {
+		return b.opts.sessionGrace
+	}
+	return unusedGrace
+}
+
 // settings returns the current settings.
 func (b *Broker) settings() config.Settings {
 	if b.opts.Settings == nil {
@@ -235,9 +271,9 @@ func (b *Broker) settings() config.Settings {
 	return b.opts.Settings()
 }
 
-// Forget closes the upstreams of a sandbox and drops its state. Call it
-// when the sandbox stops. A later request of the sandbox makes a new
-// state.
+// Forget closes the upstreams and the guest sessions of a sandbox and
+// drops its state. Call it when the sandbox stops. A later request of the
+// sandbox makes a new state.
 func (b *Broker) Forget(sandbox string) {
 	b.mu.Lock()
 	s := b.sandboxes[sandbox]
@@ -302,6 +338,8 @@ type sandboxState struct {
 	sb  Sandbox
 	sem chan struct{}
 	sdk *mcp.StreamableHTTPHandler
+	// sessions is the handler of the guest sessions.
+	sessions *mcp.StreamableHTTPHandler
 	// temp is true for a state that only Status uses. Its state changes
 	// go to no log and no OnState hook.
 	temp bool
@@ -313,6 +351,8 @@ type sandboxState struct {
 	servers map[string]*serverState
 	routes  map[string]*mcp.Server
 	views   map[viewKey]cachedView
+	// guests are the guest sessions, by ID.
+	guests map[string]*guestSession
 }
 
 // viewKey names a view: a route and a kind.
@@ -364,6 +404,7 @@ func newSandboxState(b *Broker, sb Sandbox) *sandboxState {
 		servers: map[string]*serverState{},
 		routes:  map[string]*mcp.Server{},
 		views:   map[viewKey]cachedView{},
+		guests:  map[string]*guestSession{},
 	}
 	s.sdk = mcp.NewStreamableHTTPHandler(s.getServer, &mcp.StreamableHTTPOptions{
 		Stateless:                    true,
@@ -371,13 +412,15 @@ func newSandboxState(b *Broker, sb Sandbox) *sandboxState {
 		PropagateRequestCancellation: true,
 		DisableLocalhostProtection:   true,
 	})
+	s.sessions = s.newSessionHandler()
 	return s
 }
 
 // retire marks the state as gone and returns its upstreams, for Close.
+// It ends the guest sessions: their go-sdk sessions close in the
+// background, because a close waits for the guest requests in progress.
 func (s *sandboxState) retire() []Upstream {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.gone = true
 	var ups []Upstream
 	for _, ss := range s.servers {
@@ -385,9 +428,15 @@ func (s *sandboxState) retire() []Upstream {
 			ups = append(ups, up)
 		}
 	}
+	guests, gups := s.takeGuestsLocked()
+	ups = append(ups, gups...)
 	s.servers = map[string]*serverState{}
 	s.routes = map[string]*mcp.Server{}
 	s.views = map[viewKey]cachedView{}
+	s.mu.Unlock()
+	for _, gs := range guests {
+		go gs.closeSession()
+	}
 	return ups
 }
 
@@ -472,6 +521,7 @@ func (s *sandboxState) sync() {
 			delete(s.servers, name)
 		}
 	}
+	closers = append(closers, s.syncGuestsLocked()...)
 	s.synced = true
 	s.version = v
 	s.routes = map[string]*mcp.Server{}
@@ -578,9 +628,18 @@ func (s *sandboxState) setState(ss *serverState, state State, errText string) {
 // request.
 var errGone = errors.New("the MCP server definition changed")
 
-// upstream returns the upstream of a server. It makes the upstream when
-// the server has none.
+// upstream returns the upstream of a server. A request of a guest session
+// gets the upstream of its session; another request gets sharedUpstream.
 func (s *sandboxState) upstream(ctx context.Context, ss *serverState) (Upstream, error) {
+	if gs := guestFrom(ctx); gs != nil {
+		return gs.upstream(ctx, ss)
+	}
+	return s.sharedUpstream(ctx, ss)
+}
+
+// sharedUpstream returns the upstream of a server for the requests with
+// no guest session. It makes the upstream when the server has none.
+func (s *sandboxState) sharedUpstream(ctx context.Context, ss *serverState) (Upstream, error) {
 	s.mu.Lock()
 	up, closed := ss.up, ss.closed || !ss.served
 	s.mu.Unlock()
@@ -606,6 +665,23 @@ func (s *sandboxState) upstream(ctx context.Context, ss *serverState) (Upstream,
 	if up != nil {
 		return up, nil
 	}
+	up, err := s.connectUpstream(ctx, def)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if ss.closed || !ss.served {
+		s.mu.Unlock()
+		_ = up.Close()
+		return nil, errGone
+	}
+	ss.up = up
+	s.mu.Unlock()
+	return up, nil
+}
+
+// connectUpstream makes an upstream with Options.Connect.
+func (s *sandboxState) connectUpstream(ctx context.Context, def mcpdef.Server) (Upstream, error) {
 	if s.b.opts.Connect == nil {
 		return nil, errors.New("the MCP gateway cannot connect to this kind of server")
 	}
@@ -616,14 +692,6 @@ func (s *sandboxState) upstream(ctx context.Context, ss *serverState) (Upstream,
 	if up == nil {
 		return nil, errors.New("the MCP gateway cannot connect to this kind of server")
 	}
-	s.mu.Lock()
-	if ss.closed || !ss.served {
-		s.mu.Unlock()
-		_ = up.Close()
-		return nil, errGone
-	}
-	ss.up = up
-	s.mu.Unlock()
 	return up, nil
 }
 
@@ -704,10 +772,17 @@ func emptyIfMissing(l *listing, err error) (*listing, error) {
 }
 
 // listing returns the listing of the kind k of a server. It reads the
-// list again when the copy in the cache is older than maxAge.
+// list again when the copy in the cache is older than maxAge. A guest
+// session has a cache of its own, because its upstream sessions can list
+// other items. The last listing also goes to the cache of the server, for
+// Status.
 func (s *sandboxState) listing(ctx context.Context, ss *serverState, k kind, maxAge time.Duration) (*listing, error) {
+	gs := guestFrom(ctx)
 	s.mu.Lock()
 	c, def := ss.lists[k], ss.def.Clone()
+	if gs != nil {
+		c = gs.lists[listKey{server: def.Name, kind: k}]
+	}
 	s.mu.Unlock()
 	if c.l != nil && !c.at.IsZero() && time.Since(c.at) < maxAge {
 		return c.l, nil
@@ -724,7 +799,11 @@ func (s *sandboxState) listing(ctx context.Context, ss *serverState, k kind, max
 	}
 	s.mu.Lock()
 	if !ss.closed {
-		ss.lists[k] = cachedListing{l: l, at: time.Now()}
+		cl := cachedListing{l: l, at: time.Now()}
+		ss.lists[k] = cl
+		if gs != nil && !gs.closed {
+			gs.lists[listKey{server: def.Name, kind: k}] = cl
+		}
 	}
 	s.mu.Unlock()
 	s.setState(ss, StateReady, "")
@@ -739,8 +818,12 @@ func (s *sandboxState) listing(ctx context.Context, ss *serverState, k kind, max
 func (s *sandboxState) view(ctx context.Context, rt route, k kind, maxAge time.Duration) (*view, error) {
 	s.sync()
 	key := viewKey{route: rt.server, kind: k}
+	gs := guestFrom(ctx)
 	s.mu.Lock()
 	c := s.views[key]
+	if gs != nil {
+		c = gs.views[key]
+	}
 	s.mu.Unlock()
 	if c.v != nil && time.Since(c.at) < maxAge {
 		return c.v, nil
@@ -778,7 +861,12 @@ func (s *sandboxState) view(ctx context.Context, rt route, k kind, maxAge time.D
 	}
 	v := buildView(k, ok, rt.server == "")
 	s.mu.Lock()
-	if !s.gone {
+	switch {
+	case gs != nil:
+		if !gs.closed {
+			gs.views[key] = cachedView{v: v, at: time.Now()}
+		}
+	case !s.gone:
 		s.views[key] = cachedView{v: v, at: time.Now()}
 	}
 	s.mu.Unlock()
@@ -808,8 +896,11 @@ func (s *sandboxState) serverError(ss *serverState, err error, timeout time.Dura
 		}
 		return &jsonrpc.Error{Code: code, Message: msg}
 	}
-	if errors.Is(err, errGone) {
+	switch {
+	case errors.Is(err, errGone):
 		return &jsonrpc.Error{Code: CodeUnavailable, Message: fmt.Sprintf("The definition of the MCP server %s changed. Try again.", name)}
+	case errors.Is(err, errSessionEnded):
+		return &jsonrpc.Error{Code: CodeUnavailable, Message: "The MCP session ended. Start a new session."}
 	}
 	text := cleanText(err.Error(), maxErrorText)
 	state := StateFailed
@@ -1360,12 +1451,25 @@ func guestProgress(ctx context.Context, req mcp.Request) context.Context {
 // SessionUpstream is an Upstream on a go-sdk client session. It connects
 // at the first request with the transport that its connect function
 // returns, and connects again after an error that is not an answer of
-// the server. The client offers no capabilities to the server (no roots,
-// sampling or elicitation), and it returns a result that asks for input
-// to the broker, which refuses it.
+// the server.
+//
+// The context of the first connection decides the client. With no
+// SessionHooks, the client offers no capabilities to the server (no
+// roots, sampling or elicitation), and it returns a result that asks for
+// input to the broker, which refuses it. With the SessionHooks of a guest
+// session, the client offers the capabilities of the hooks, gives the
+// requests of the server (also the input requests of a result) to the
+// hooks, and passes the list-changed notifications of the server to them.
 type SessionUpstream struct {
 	connect func(ctx context.Context) (mcp.Transport, error)
-	client  *mcp.Client
+	// client is the client of the sessions. The first connection can
+	// replace it (clientFor); after that it does not change.
+	client *mcp.Client
+	// chosen tells that the first connection chose the client.
+	chosen bool
+	// unhook removes the function that the client registered with
+	// SessionHooks.RootsChanged, or is nil.
+	unhook func()
 	// connSem is full while a request connects. A request that waits for
 	// it stops when its context is done.
 	connSem chan struct{}
@@ -1428,6 +1532,7 @@ func (u *SessionUpstream) session(ctx context.Context) (*mcp.ClientSession, erro
 	if cs, err := u.current(); cs != nil || err != nil {
 		return cs, err
 	}
+	client := u.clientFor(ctx)
 	cctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(u.closing, cancel)
@@ -1435,7 +1540,7 @@ func (u *SessionUpstream) session(ctx context.Context) (*mcp.ClientSession, erro
 	t, err := u.connect(cctx)
 	if err == nil {
 		var cs *mcp.ClientSession
-		if cs, err = u.client.Connect(cctx, t, nil); err == nil {
+		if cs, err = client.Connect(cctx, t, nil); err == nil {
 			u.mu.Lock()
 			if u.closed {
 				u.mu.Unlock()
@@ -1451,6 +1556,63 @@ func (u *SessionUpstream) session(ctx context.Context) (*mcp.ClientSession, erro
 		return nil, errClosed
 	}
 	return nil, err
+}
+
+// clientFor returns the client of the upstream. At the first connection,
+// it makes the client of the SessionHooks in ctx, when there are hooks.
+// The caller holds connSem.
+func (u *SessionUpstream) clientFor(ctx context.Context) *mcp.Client {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.chosen {
+		return u.client
+	}
+	u.chosen = true
+	h := SessionHooksFrom(ctx)
+	if h == nil || u.closed {
+		return u.client
+	}
+	caps := &mcp.ClientCapabilities{}
+	if h.Capabilities != nil {
+		caps = h.Capabilities
+	}
+	listChanged := func(kind string) {
+		if h.ListChanged != nil {
+			h.ListChanged(kind)
+		}
+	}
+	opts := &mcp.ClientOptions{
+		Capabilities:                caps,
+		ProgressNotificationHandler: u.onProgress,
+		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) {
+			listChanged(changedTools)
+		},
+		PromptListChangedHandler: func(context.Context, *mcp.PromptListChangedRequest) {
+			listChanged(changedPrompts)
+		},
+		ResourceListChangedHandler: func(context.Context, *mcp.ResourceListChangedRequest) {
+			listChanged(changedResources)
+		},
+	}
+	if h.ElicitationComplete != nil {
+		opts.ElicitationCompleteHandler = func(ctx context.Context, req *mcp.ElicitationCompleteNotificationRequest) {
+			if req != nil && req.Params != nil {
+				h.ElicitationComplete(ctx, req.Params)
+			}
+		}
+	}
+	client := mcp.NewClient(&mcp.Implementation{Name: "sandpit-mcp-gateway", Version: version.Version}, opts)
+	client.AddReceivingMiddleware(h.clientMiddleware())
+	u.client = client
+	if h.RootsChanged != nil && caps.RootsV2 != nil && caps.RootsV2.ListChanged {
+		// The client sends notifications/roots/list_changed when its roots
+		// change. The hooks answer roots/list, so the marker root never
+		// goes to the server.
+		u.unhook = h.RootsChanged(func() {
+			client.AddRoots(&mcp.Root{URI: "sandpit:" + changedMarker})
+		})
+	}
+	return client
 }
 
 // check drops the session after an error that is not an answer of the
@@ -1628,8 +1790,13 @@ func (u *SessionUpstream) Close() error {
 	cs := u.cs
 	u.cs = nil
 	u.closed = true
+	unhook := u.unhook
+	u.unhook = nil
 	u.mu.Unlock()
 	u.stopClosing()
+	if unhook != nil {
+		unhook()
+	}
 	if cs != nil {
 		return cs.Close()
 	}

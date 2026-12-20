@@ -250,8 +250,11 @@ func TestOldProtocolClient(t *testing.T) {
 					t.Errorf("capabilities = %v, want %s", init.Capabilities, cap)
 				}
 			}
-			if id := resp.Header.Get("Mcp-Session-Id"); id != "" {
-				t.Errorf("Mcp-Session-Id = %q, want none", id)
+			// The client gets a session ID. The later requests have no
+			// session ID, so the stateless server answers them: a client
+			// that does not keep the ID still works.
+			if id := resp.Header.Get("Mcp-Session-Id"); !validSessionID(id) {
+				t.Errorf("Mcp-Session-Id = %q, want a session ID", id)
 			}
 
 			resp, _ = h.rawPost(c, "/mcp", header, `{"jsonrpc":"2.0","method":"notifications/initialized"}`, nil)

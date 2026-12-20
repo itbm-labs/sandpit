@@ -260,12 +260,15 @@ func TestForgetAndClose(t *testing.T) {
 	if !up.isClosed() {
 		t.Fatal("Forget did not close the upstream")
 	}
+	// Forget ends the guest sessions, so the client starts a new one.
+	cs = h.connect("/mcp", "")
 	toolNames(t, cs)
 	if h.connects("srv") != 2 {
 		t.Errorf("connects = %d, want 2", h.connects("srv"))
 	}
-	// A new ID for the same name makes a new state.
+	// A new ID for the same name makes a new state, with no sessions.
 	h.sb.ID = "id2"
+	cs = h.connect("/mcp", "")
 	toolNames(t, cs)
 	if h.connects("srv") != 3 {
 		t.Errorf("connects after a new ID = %d, want 3", h.connects("srv"))

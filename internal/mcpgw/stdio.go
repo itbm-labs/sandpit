@@ -704,7 +704,13 @@ func (u *stdioUpstream) Close() error {
 // that fails on it with no new connection runs once more, so that it
 // starts a new process. Such a request never reached a process, so the
 // second run is safe.
+//
+// In a guest session, the requests of the server to the guest also lose
+// the secret values of the helper sandbox (redactHooks).
 func stdioCall[T any](ctx context.Context, u *stdioUpstream, f func(context.Context) (*T, error)) (*T, error) {
+	if redact := u.r.opts.Redact; redact != nil {
+		ctx = redactHooks(ctx, func() func(string) string { return redact })
+	}
 	gen, stale := u.r.session()
 	res, err := f(ctx)
 	if err != nil && stale && retryable(err) && ctx.Err() == nil {

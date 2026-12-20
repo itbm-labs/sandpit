@@ -24,6 +24,11 @@ import (
 //   - The Authorization header is "Bearer <token>" with the token of the
 //     sandbox. The broker compares the tokens in constant time.
 //   - The path is /mcp or /mcp/<server>, and the broker serves the server.
+//
+// Then a request with an Mcp-Session-Id header goes to its guest session,
+// and an initialize or server/discover request with no session ID starts
+// a session when the sandbox has a place for it (see session.go). Each
+// other request goes to the stateless MCP server of the route.
 
 // route is the target of the path of a guest request.
 type route struct {
@@ -136,8 +141,11 @@ func (h *sandboxHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, msg, status)
 		return
 	}
-	ctx := context.WithValue(r.Context(), routeKey{}, rt)
-	s.sdk.ServeHTTP(w, r.WithContext(ctx))
+	r = r.WithContext(context.WithValue(r.Context(), routeKey{}, rt))
+	if s.serveSession(w, r, rt) {
+		return
+	}
+	s.sdk.ServeHTTP(w, r)
 }
 
 // authorized tells if the request has the token of the sandbox.
@@ -157,7 +165,7 @@ func (h *sandboxHandler) authorized(r *http.Request) bool {
 }
 
 // getServer returns the MCP server of the route of a request. The
-// handler of the go-sdk calls it for each request.
+// stateless handler of the go-sdk calls it for each request.
 func (s *sandboxState) getServer(r *http.Request) *mcp.Server {
 	rt, ok := r.Context().Value(routeKey{}).(route)
 	if !ok {
