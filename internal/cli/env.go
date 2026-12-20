@@ -42,9 +42,9 @@ func (a *app) envCmd() *cobra.Command {
 	cmd := groupCmd("env", "Start and stop the sandboxes of a sandpit.yaml file")
 	cmd.Long = `An environment file (sandpit.yaml) lists the sandboxes of a project: the
 agent, the workspace, the template, the network rules, the ports, the
-secrets and the setup lines of each sandbox. Put the file in the folder of
-the project. Then "sandpit env up" makes and starts the sandboxes, and
-"sandpit env down" stops them.
+secrets, the MCP servers and the setup lines of each sandbox. Put the file
+in the folder of the project. Then "sandpit env up" makes and starts the
+sandboxes, and "sandpit env down" stops them.
 
 The file cannot run a command on the host and cannot hold a secret value.
 See docs/environment-files.md for the keys of the file.
@@ -77,11 +77,18 @@ you did not give --yes, up stops and changes nothing. With --dry-run, up
 shows the plan and changes nothing.
 
 For a sandbox that does not exist, up creates it, defines its custom
-secrets, adds its network rules, publishes its ports and starts it. Then up
-runs the setup lines of the entry one time, and starts the agent. For a
-sandbox that exists, up changes its network rules, ports and custom
-secrets as the file tells, starts it and starts the agent. The setup lines
-do not run again.
+secrets, adds its network rules, publishes its ports, defines its MCP
+servers and starts it. Then up runs the setup lines of the entry one time,
+and starts the agent. For a sandbox that exists, up changes its network
+rules, ports, custom secrets and MCP servers as the file tells, starts it
+and starts the agent. The setup lines do not run again.
+
+Up defines the MCP servers of the file (the mcp key) in the scope of each
+sandbox. The daemon does not approve them. Up shows a warning for each MCP
+server that waits for an approval. Check the server and approve it with
+"sandpit mcp approve NAME --sandbox SANDBOX". A server keeps its approval
+until the file changes it. Up does not change an MCP server of the sandbox
+that you added yourself.
 
 Up asks for the value of each custom secret that has no value, with no
 echo. The file never holds a secret value, and up never shows one.
@@ -120,8 +127,9 @@ of the entry. A sandbox that does not exist is not an error.
 
 With --rm, down removes the sandboxes and their disks, after one question
 for all of them. The changes in the sandboxes are lost. The daemon also
-removes the network rules and the secrets of each sandbox. With --yes,
-down asks no question.
+removes the network rules, the secrets and the MCP servers of each
+sandbox. With --yes, down asks no question. A stop keeps the MCP servers
+and their approval.
 
 The output has one row for each entry: KEY, NAME, STATE and ACTION.`,
 		Example: `  sandpit env down
@@ -639,6 +647,16 @@ type envPlanItemJSON struct {
 	MissingSecrets []string            `json:"missing_secrets,omitempty"`
 	Warnings       []string            `json:"warnings,omitempty"`
 	Secrets        []envSecretPlanJSON `json:"secrets,omitempty"`
+	MCP            []envMCPPlanJSON    `json:"mcp,omitempty"`
+}
+
+// envMCPPlanJSON is an MCP server definition that up changes.
+type envMCPPlanJSON struct {
+	Name string `json:"name"`
+	// Action is define or remove.
+	Action string `json:"action"`
+	// Reason is new or changed, for the action define.
+	Reason string `json:"reason,omitempty"`
 }
 
 // envChangeJSON is one line of the plan of an entry.
@@ -686,6 +704,12 @@ func envPlanJSONOf(p *envfile.Plan, trust string, recreate bool) envPlanJSON {
 		}
 		for _, sc := range it.Secrets {
 			j.Secrets = append(j.Secrets, envSecretPlanJSON{Name: sc.Name, Host: sc.Spec.Host, Reason: sc.Reason})
+		}
+		for _, name := range it.RemoveMCP {
+			j.MCP = append(j.MCP, envMCPPlanJSON{Name: name, Action: "remove"})
+		}
+		for _, m := range it.AddMCP {
+			j.MCP = append(j.MCP, envMCPPlanJSON{Name: m.Name, Action: "define", Reason: m.Reason})
 		}
 		out.Items = append(out.Items, j)
 	}

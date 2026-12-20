@@ -24,10 +24,14 @@ import (
 //   - A definition has the checks of the daemon (mcpdef.Validate). The
 //     scope is "global" or the name of a sandbox; "sandbox:<name>" is
 //     the same as <name>. A scope holds at most 64 definitions.
-//   - A definition from the API has the source user. The approval
-//     follows the rules of the daemon: a new definition is approved, a
-//     change of forward needs a new approval, and a definition that waits
-//     for approval keeps waiting after a change.
+//   - A definition from the API has the source user, unless the body
+//     gives the source env. A definition with the source env must have a
+//     sandbox scope. The approval follows the rules of the daemon: a new
+//     definition with the source user is approved, a change of forward
+//     needs a new approval, and a definition that waits for approval
+//     keeps waiting after a change. A definition with the source env is
+//     approved only when it replaces an approved definition with the same
+//     spec.
 //   - The auth state is "secret" when the secret of auth.secret exists in
 //     the sandbox scope or the global scope, else "missing". A server
 //     with auth.oauth is "oauth" after a fake login (mcplogin.go), else
@@ -389,7 +393,20 @@ func (s *Server) PutMcpServer(w http.ResponseWriter, r *http.Request, scope api.
 		writeAPIError(w, e)
 		return
 	}
-	srv.Name, srv.Scope, srv.Source = ptr(name), ptr(norm), ptr(api.McpServerSourceUser)
+	source := api.McpServerSourceUser
+	switch deref(spec.Source) {
+	case "", api.McpServerSourceUser:
+	case api.McpServerSourceEnv:
+		if norm == mcpdef.ScopeGlobal {
+			writeAPIError(w, &api.Error{Code: "invalid_argument", Message: "a definition with the source env must have a sandbox scope"})
+			return
+		}
+		source = api.McpServerSourceEnv
+	default:
+		writeAPIError(w, &api.Error{Code: "invalid_argument", Message: "source must be user or env"})
+		return
+	}
+	srv.Name, srv.Scope, srv.Source = ptr(name), ptr(norm), ptr(source)
 	if srv.Enabled == nil {
 		srv.Enabled = ptr(true)
 	}
@@ -413,8 +430,7 @@ func (s *Server) PutMcpServer(w http.ResponseWriter, r *http.Request, scope api.
 	st := s.mcpData()
 	key := norm + "/" + name
 	old, exists := st.defs[key]
-	switch {
-	case !exists:
+	if !exists {
 		n := 0
 		for _, d := range st.defs {
 			if deref(d.Scope) == norm {
@@ -426,14 +442,28 @@ func (s *Server) PutMcpServer(w http.ResponseWriter, r *http.Request, scope api.
 				mcpdef.ErrLimit, norm, mcpdef.MaxServersPerScope)})
 			return
 		}
-		srv.Approved = ptr(true)
 		srv.CreatedAt = ptr(time.Now().UTC().Truncate(time.Second))
+	} else {
+		srv.CreatedAt = old.CreatedAt
+	}
+	switch {
+	case source == api.McpServerSourceEnv && !exists:
+		srv.Approved = ptr(false)
+	case source == api.McpServerSourceEnv:
+		oldDef, e := mcpDefOf(old)
+		if e != nil {
+			writeAPIError(w, e)
+			return
+		}
+		srv.Approved = ptr(oldDef.Approved && oldDef.SameSpec(def))
+	case !exists:
+		srv.Approved = ptr(true)
 	case !sameMCPForward(old.Forward, srv.Forward):
-		srv.Approved, srv.CreatedAt = ptr(false), old.CreatedAt
+		srv.Approved = ptr(false)
 	case deref(old.Source) == api.McpServerSourceUser:
-		srv.Approved, srv.CreatedAt = ptr(deref(old.Approved)), old.CreatedAt
+		srv.Approved = ptr(deref(old.Approved))
 	default:
-		srv.Approved, srv.CreatedAt = ptr(true), old.CreatedAt
+		srv.Approved = ptr(true)
 	}
 	st.defs[key] = srv
 	writeJSON(w, http.StatusOK, s.mcpAnswer(srv))

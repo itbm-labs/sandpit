@@ -20,13 +20,14 @@ import (
 type envOutcome struct {
 	File  string `json:"file"`
 	Items []struct {
-		Key      string   `json:"key"`
-		Name     string   `json:"name"`
-		State    string   `json:"state"`
-		Action   string   `json:"action"`
-		Setup    int      `json:"setup"`
-		Warnings []string `json:"warnings"`
-		Error    string   `json:"error"`
+		Key         string   `json:"key"`
+		Name        string   `json:"name"`
+		State       string   `json:"state"`
+		Action      string   `json:"action"`
+		Setup       int      `json:"setup"`
+		Warnings    []string `json:"warnings"`
+		MCPApproval []string `json:"mcp_approval"`
+		Error       string   `json:"error"`
 	} `json:"items"`
 }
 
@@ -74,6 +75,26 @@ func envRules(t testing.TB, d *Daemon, name string) []string {
 	return out
 }
 
+// envMCP returns the MCP server definitions in the scope of the sandbox
+// name, as "name source approved X-Team" for each definition.
+func envMCP(t testing.TB, d *Daemon, name string) []string {
+	t.Helper()
+	list, err := d.Client().ListMCPServers(Context(t), &api.ListMcpServersParams{Scope: ptr("sandbox:" + name)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, m := range list {
+		team := ""
+		if m.Headers != nil {
+			team = (*m.Headers)["X-Team"]
+		}
+		out = append(out, fmt.Sprintf("%s %s %t %s", str(m.Name), str((*string)(m.Source)), m.Approved != nil && *m.Approved, team))
+	}
+	slices.Sort(out)
+	return out
+}
+
 // TestEnvFile checks "sandpit env up" and "sandpit env down" with a
 // sandpit.yaml file of two sandboxes against the real daemon:
 //   - a new file asks before the first up (--no-input gives exit code 125),
@@ -87,8 +108,13 @@ func envRules(t testing.TB, d *Daemon, name string) []string {
 //   - a user rule with the other decision for the same host gives a
 //     conflict;
 //   - a changed create-time field gives a drift warning;
-//   - down stops the sandboxes, and down --rm removes them with their env
-//     rules and the secrets of their scope.
+//   - the MCP server of the file becomes a definition with the source env
+//     in the scope of web only. It waits for an approval, keeps the
+//     approval while the file does not change it, and waits again after
+//     a change;
+//   - down stops the sandboxes and keeps the MCP server definitions, and
+//     down --rm removes the sandboxes with their env rules, the secrets
+//     of their scope and their MCP server definitions.
 func TestEnvFile(t *testing.T) {
 	d, f := netDaemon(t, nil)
 	c := d.Client()
@@ -100,12 +126,20 @@ func TestEnvFile(t *testing.T) {
 	hostPort := freeHostPort(t, "127.0.0.1")
 	secret := fakeSecret("e2e-env-")
 	setupFile := filepath.Join(ws, "setup-runs.txt")
+	// mcpTeam is the value of the header X-Team of the MCP server of the
+	// file. A change of it changes the definition.
+	mcpTeam := "web"
 
 	// write writes the file with the allow hosts of web and an extra key
 	// of web.
 	write := func(allow, extra string) {
 		t.Helper()
 		writeFile(t, file, fmt.Sprintf(`version: 1
+mcp:
+  servers:
+    - name: tracker
+      url: https://mcp.example.test/mcp
+      headers: {X-Team: %s}
 sandboxes:
   web:
     agent: shell
@@ -124,7 +158,8 @@ sandboxes:
     name: %s
     template: %q
     mode: mountless
-`, webName, Template(), hostPort, allow, extra, dbName, Template()))
+    mcp: []
+`, mcpTeam, webName, Template(), hostPort, allow, extra, dbName, Template()))
 	}
 	setupRuns := func() int {
 		t.Helper()
@@ -136,7 +171,9 @@ sandboxes:
 	// code 125 and changes nothing.
 	r, _ := d.envRun(t, RunOptions{}, 125, "up", "--no-input", "-f", file)
 	for _, want := range []string{"Plan for " + file + " (you did not accept this file before)", "web: create the sandbox " + webName,
-		`! define the custom secret tok for the host "example.com"`, "sandpit env up --yes -f " + file} {
+		`! define the custom secret tok for the host "example.com"`, "sandpit env up --yes -f " + file,
+		"! define the MCP server tracker (new; it waits for an approval with sandpit mcp approve)",
+		"! MCP server tracker: connects to https://mcp.example.test"} {
 		if !strings.Contains(r.Stderr, want) {
 			t.Errorf("no %q in stderr:\n%s", want, r.Stderr)
 		}
@@ -159,7 +196,8 @@ sandboxes:
 	if strings.Contains(tm.Output(), secret) {
 		t.Fatalf("the terminal shows the secret value:\n%s", tm.Output())
 	}
-	for _, want := range []string{"web: Running setup line 1 of 1", "created"} {
+	for _, want := range []string{"web: Running setup line 1 of 1", "created",
+		"the MCP server tracker waits for an approval. Check it and approve it with: sandpit mcp approve tracker --sandbox " + webName} {
 		if !strings.Contains(tm.Output(), want) {
 			t.Errorf("no %q in the output of env up:\n%s", want, tm.Output())
 		}
@@ -202,33 +240,68 @@ sandboxes:
 	}
 	d.wantStatus(t, dbName, fetch{URL: "https://example.com/env-file-db"}, http.StatusForbidden)
 
+	// The MCP server is a definition with the source env in the scope of
+	// web, and it waits for an approval. db selects no MCP server.
+	if got := envMCP(t, d, webName); !slices.Equal(got, []string{"tracker env false web"}) {
+		t.Errorf("MCP servers of web: %v", got)
+	}
+	if got := envMCP(t, d, dbName); len(got) != 0 {
+		t.Errorf("MCP servers of db: %v", got)
+	}
+
 	// A second up (from the folder of the file, with no -f) asks nothing
-	// and changes nothing, with and without --yes.
+	// and changes nothing, with and without --yes. The MCP server still
+	// waits for an approval.
 	for _, args := range [][]string{{"up", "--yes"}, {"up"}} {
 		_, out := d.envRun(t, RunOptions{Dir: ws}, 0, args...)
-		if got := out.actions(); !slices.Equal(got, []string{"web=unchanged", "db=unchanged"}) || out.File != file {
-			t.Errorf("%v again: %v (file %s)", args, got, out.File)
+		if got := out.actions(); !slices.Equal(got, []string{"web=unchanged", "db=unchanged"}) || out.File != file ||
+			!slices.Equal(out.Items[0].MCPApproval, []string{"tracker"}) {
+			t.Errorf("%v again: %v (file %s) %+v", args, got, out.File, out.Items)
 		}
 	}
 	if n := setupRuns(); n != 1 {
 		t.Errorf("the setup ran %d times after the second up, want 1", n)
 	}
 
-	// A changed file asks again.
+	// After the approval, up keeps the definition and its approval.
+	if _, err := c.ApproveMCPServer(Context(t), webName, "tracker"); err != nil {
+		t.Fatal(err)
+	}
+	_, out := d.envRun(t, RunOptions{}, 0, "up", "-f", file)
+	if got := out.actions(); !slices.Equal(got, []string{"web=unchanged", "db=unchanged"}) || len(out.Items[0].MCPApproval) != 0 {
+		t.Errorf("up after the approval: %v %+v", got, out.Items)
+	}
+	if got := envMCP(t, d, webName); !slices.Equal(got, []string{"tracker env true web"}) {
+		t.Errorf("MCP servers of web after the approval: %v", got)
+	}
+
+	// A changed file asks again. A change of the MCP server needs a new
+	// approval.
+	mcpTeam = "api"
 	write(`example.com, "Example.COM.", example.net`, "")
 	r, _ = d.envRun(t, RunOptions{}, 125, "up", "-f", file)
-	if !strings.Contains(r.Stderr, "(the file changed after you accepted it)") || !strings.Contains(r.Stderr, `! add the env rule: allow network "example.net"`) {
-		t.Errorf("stderr of the changed file:\n%s", r.Stderr)
+	for _, want := range []string{"(the file changed after you accepted it)", `! add the env rule: allow network "example.net"`,
+		"! define the MCP server tracker (changed; it waits for an approval with sandpit mcp approve)"} {
+		if !strings.Contains(r.Stderr, want) {
+			t.Errorf("no %q in the stderr of the changed file:\n%s", want, r.Stderr)
+		}
 	}
 	if got := envRules(t, d, webName); !slices.Equal(got, []string{"example.com"}) {
 		t.Errorf("the rules changed with no answer: %v", got)
 	}
-	_, out := d.envRun(t, RunOptions{}, 0, "up", "--yes", "-f", file)
-	if got := out.actions(); !slices.Equal(got, []string{"web=updated", "db=unchanged"}) {
-		t.Errorf("up of the changed file: %v", got)
+	if got := envMCP(t, d, webName); !slices.Equal(got, []string{"tracker env true web"}) {
+		t.Errorf("the MCP servers changed with no answer: %v", got)
+	}
+	_, out = d.envRun(t, RunOptions{}, 0, "up", "--yes", "-f", file)
+	if got := out.actions(); !slices.Equal(got, []string{"web=updated", "db=unchanged"}) ||
+		!slices.Equal(out.Items[0].MCPApproval, []string{"tracker"}) {
+		t.Errorf("up of the changed file: %v %+v", got, out.Items)
 	}
 	if got := envRules(t, d, webName); !slices.Equal(got, []string{"example.com", "example.net"}) {
 		t.Errorf("env rules after the change: %v", got)
+	}
+	if got := envMCP(t, d, webName); !slices.Equal(got, []string{"tracker env false api"}) {
+		t.Errorf("MCP servers of web after the change: %v", got)
 	}
 
 	// A user rule that denies a host of the file in the same scope gives a
@@ -263,8 +336,8 @@ sandboxes:
 		t.Errorf("up with drift: %v %+v", got, out.Items)
 	}
 
-	// Down stops the sandboxes. Up starts them again, and the setup does
-	// not run again.
+	// Down stops the sandboxes, and keeps the MCP server definitions. Up
+	// starts them again, and the setup does not run again.
 	_, out = d.envRun(t, RunOptions{}, 0, "down", "-f", file)
 	if got := out.actions(); !slices.Equal(got, []string{"web=stopped", "db=stopped"}) {
 		t.Errorf("down: %v", got)
@@ -273,6 +346,9 @@ sandboxes:
 		if sb := d.Inspect(t, name); sb.State != api.SandboxStateStopped {
 			t.Errorf("sandbox %s is %s after down", name, sb.State)
 		}
+	}
+	if got := envMCP(t, d, webName); !slices.Equal(got, []string{"tracker env false api"}) {
+		t.Errorf("MCP servers of web after down: %v", got)
 	}
 	_, out = d.envRun(t, RunOptions{}, 0, "up", "-f", file)
 	if got := out.actions(); !slices.Equal(got, []string{"web=started", "db=started"}) {
@@ -300,6 +376,9 @@ sandboxes:
 	}
 	if got := envRules(t, d, webName); len(got) != 0 {
 		t.Errorf("env rules after down --rm: %v", got)
+	}
+	if got := envMCP(t, d, webName); len(got) != 0 {
+		t.Errorf("MCP servers of web after down --rm: %v", got)
 	}
 	if secrets, err = c.ListSecrets(Context(t)); err != nil {
 		t.Fatal(err)

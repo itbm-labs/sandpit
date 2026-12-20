@@ -1926,9 +1926,12 @@ paths:
       x-sandpit-scope: admin
       summary: Make or replace an MCP server definition.
       description: |
-        Makes the definition, or replaces it. A definition from the API is
-        approved at once. The daemon pulls the `image` of a stdio server in
-        the background. A change of `forward` needs a new approval.
+        Makes the definition, or replaces it. A definition with the source
+        `user` is approved at once. A definition with the source `env` (from
+        `sandpit env up`) waits for `approveMcpServer`, unless it replaces an
+        approved definition with the same spec. The daemon pulls the `image`
+        of a stdio server in the background. A change of `forward` needs a
+        new approval.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -4210,6 +4213,19 @@ components:
           type: array
           description: The server-to-client requests that the gateway passes to the guest. Empty means none.
           items: {$ref: "#/components/schemas/McpForward"}
+        source:
+          $ref: "#/components/schemas/McpServerSource"
+    McpServerSource:
+      type: string
+      description: |
+        Where an MCP server definition comes from. `user`: from the CLI, the
+        API or the desktop app. `env`: from an environment file (`sandpit
+        env up`). A put with no source gives the source `user`. A
+        definition with the source `env` must have a sandbox scope. It is
+        not approved at once, and it keeps its approval only when a put does
+        not change it.
+      enum: [user, env]
+      x-enum-varnames: [McpServerSourceUser, McpServerSourceEnv]
     McpServer:
       description: An MCP server definition and the fields that the daemon sets.
       allOf:
@@ -4220,11 +4236,8 @@ components:
             name: {type: string, readOnly: true}
             scope: {type: string, readOnly: true, description: "`global`, or the name of a sandbox."}
             source:
-              type: string
+              $ref: "#/components/schemas/McpServerSource"
               readOnly: true
-              description: "`user`: from the CLI, the API or the desktop app. `env`: from an environment file (`sandpit env up`)."
-              enum: [user, env]
-              x-enum-varnames: [McpServerSourceUser, McpServerSourceEnv]
             approved: {type: boolean, readOnly: true}
             created_at: {type: string, format: date-time, readOnly: true}
             auth_state:

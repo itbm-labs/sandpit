@@ -341,6 +341,61 @@ func TestMCPServerErrors(t *testing.T) {
 	}
 }
 
+// TestMCPSourceEnv checks the source env of a put request, which sandpit
+// env up gives: the definition waits for an approval, and keeps it only
+// while a put does not change it.
+func TestMCPSourceEnv(t *testing.T) {
+	h, _ := newMCPHarness(t)
+	h.withFakeManager().add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box", Agent: "claude", State: sandbox.StateRunning})
+	env := map[string]any{"transport": "http", "url": "https://mcp.example.com/mcp", "source": "env"}
+	var got api.McpServer
+	h.expect(http.StatusOK, "PUT", "/v1/mcp/servers/box/docs", env, &got)
+	if deref(got.Source) != api.McpServerSourceEnv || deref(got.Approved) || deref(got.Scope) != "box" {
+		t.Fatalf("put %+v", got)
+	}
+	h.expect(http.StatusOK, "POST", "/v1/mcp/servers/box/docs/approve", nil, &got)
+	// The same spec keeps the approval.
+	h.expect(http.StatusOK, "PUT", "/v1/mcp/servers/sandbox:box/docs", env, &got)
+	if deref(got.Source) != api.McpServerSourceEnv || !deref(got.Approved) {
+		t.Fatalf("put of the same spec %+v", got)
+	}
+	// A change needs a new approval.
+	changed := maps.Clone(env)
+	changed["tools_deny"] = []string{"delete_*"}
+	h.expect(http.StatusOK, "PUT", "/v1/mcp/servers/box/docs", changed, &got)
+	if deref(got.Approved) {
+		t.Fatalf("a change kept the approval: %+v", got)
+	}
+	// With no source, or the source user, the definition has the source
+	// user and is approved.
+	user := maps.Clone(changed)
+	delete(user, "source")
+	h.expect(http.StatusOK, "PUT", "/v1/mcp/servers/box/docs", user, &got)
+	if deref(got.Source) != api.McpServerSourceUser || !deref(got.Approved) {
+		t.Fatalf("put with no source %+v", got)
+	}
+	user["source"] = "user"
+	h.expect(http.StatusOK, "PUT", "/v1/mcp/servers/box/other", user, &got)
+	if deref(got.Source) != api.McpServerSourceUser || !deref(got.Approved) {
+		t.Fatalf("put with the source user %+v", got)
+	}
+
+	for _, c := range []struct {
+		name, path, source, want string
+	}{
+		{"global", "/v1/mcp/servers/global/docs", "env", "sandbox scope"},
+		{"empty scope form", "/v1/mcp/servers/sandbox:global/docs", "env", ""},
+		{"unknown source", "/v1/mcp/servers/box/docs", "kit-\u001b" + strings.Repeat("x", 64), "source must be user or env"},
+	} {
+		body := maps.Clone(env)
+		body["source"] = c.source
+		e := h.expectError(http.StatusBadRequest, "invalid_argument", "PUT", c.path, body)
+		if !strings.Contains(e.Message, c.want) || strings.ContainsRune(e.Message, 0x1b) || len(e.Message) > 200 {
+			t.Errorf("%s: message %q, want %q in it", c.name, e.Message, c.want)
+		}
+	}
+}
+
 func TestMCPFileErrors(t *testing.T) {
 	h, path := newMCPHarness(t)
 	remote := map[string]any{"transport": "http", "url": "https://mcp.example.com/mcp"}

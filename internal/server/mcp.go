@@ -122,7 +122,8 @@ func (s *server) GetMcpServer(w http.ResponseWriter, r *http.Request, scope api.
 }
 
 // PutMcpServer implements api.ServerInterface. A definition from the API
-// has the source user.
+// has the source user, unless the body gives the source env (sandpit env
+// up).
 func (s *server) PutMcpServer(w http.ResponseWriter, r *http.Request, scope api.McpScope, name api.McpName, _ api.PutMcpServerParams) {
 	svc, ok := s.mcpService(w, r)
 	if !ok {
@@ -332,12 +333,29 @@ func mapPtr(m map[string]string) *map[string]string {
 
 // mcpServerFromSpec converts the body of a put request. The MCP gateway
 // checks the definition. This function refuses only a value that does not
-// fit in a definition.
+// fit in a definition, and the source env in the global scope: an
+// environment file gives definitions to its own sandboxes only.
 func mcpServerFromSpec(scope, name string, b api.McpServerSpec) (mcpdef.Server, *apiError) {
+	source := mcpdef.SourceUser
+	switch src := deref(b.Source); src {
+	case "", api.McpServerSourceUser:
+	case api.McpServerSourceEnv:
+		if norm, err := mcpdef.NormaliseScope(scope); err == nil && norm == mcpdef.ScopeGlobal {
+			return mcpdef.Server{}, invalid("a definition with the source env must have a sandbox scope").
+				withHint("Put the definition in the scope of one sandbox, or leave out the source.")
+		}
+		source = mcpdef.SourceEnv
+	default:
+		v := string(src)
+		if len(v) > 32 {
+			v = v[:32]
+		}
+		return mcpdef.Server{}, invalid("source must be user or env, not %q", v)
+	}
 	srv := mcpdef.Server{
 		Name:         name,
 		Scope:        scope,
-		Source:       mcpdef.SourceUser,
+		Source:       source,
 		Transport:    mcpdef.Transport(b.Transport),
 		URL:          deref(b.Url),
 		Headers:      deref(b.Headers),

@@ -10,16 +10,19 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/mcpdef"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/templates/imageref"
@@ -46,8 +49,8 @@ type Action string
 const (
 	// ActionCreate: the sandbox does not exist.
 	ActionCreate Action = "create"
-	// ActionUpdate: rules, ports or secrets change. A stopped sandbox
-	// also starts.
+	// ActionUpdate: rules, ports, secrets or MCP servers change. A
+	// stopped sandbox also starts.
 	ActionUpdate Action = "update"
 	// ActionStart: only the start of a stopped sandbox.
 	ActionStart Action = "start"
@@ -107,6 +110,13 @@ type Item struct {
 	// MissingSecrets are the names in secrets.require that do not exist.
 	// Apply stops for this entry until they exist.
 	MissingSecrets []string
+	// AddMCP are the MCP server definitions that Apply puts in the scope
+	// of the sandbox, with the source env: the new ones and the ones that
+	// the file changes. The daemon does not approve them.
+	AddMCP []MCPChange
+	// RemoveMCP are the names of the MCP server definitions with the
+	// source env in the scope of the sandbox that the file does not have.
+	RemoveMCP []string
 	// Sensitive lists the parts of the entry that widen what the sandbox
 	// can do. A caller shows them before it asks the user.
 	Sensitive []string
@@ -118,6 +128,28 @@ type Item struct {
 	// sources of Request when NewPlan made the item. Apply refuses to
 	// create the sandbox when they changed.
 	realPaths []string
+	// mcp are the MCP server definitions of the entry, with no scope.
+	mcp []mcpdef.Server
+	// mcpWaiting are the names of the MCP server definitions of the file
+	// in the scope of the sandbox that wait for approval and that Apply
+	// does not change.
+	mcpWaiting []string
+}
+
+// The reasons of an MCPChange.
+const (
+	MCPNew     = "new"     // the scope has no definition with the name
+	MCPChanged = "changed" // the definition is not the same as in the file
+)
+
+// MCPChange is an MCP server definition that Apply puts in the scope of
+// the sandbox.
+type MCPChange struct {
+	Name string
+	// Spec is the body of the put request, with the source env.
+	Spec api.McpServerSpec
+	// Reason is MCPNew or MCPChanged.
+	Reason string
 }
 
 // Drift is a create-time field that differs.
@@ -183,7 +215,7 @@ func (it *Item) Action() Action {
 	switch {
 	case it.Sandbox == nil:
 		return ActionCreate
-	case len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.Secrets) > 0:
+	case len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.Secrets)+len(it.AddMCP)+len(it.RemoveMCP) > 0:
 		return ActionUpdate
 	case it.Sandbox.State != api.SandboxStateRunning:
 		return ActionStart
@@ -239,6 +271,12 @@ func (it *Item) Changes() []Change {
 	}
 	for _, name := range it.MissingSecrets {
 		add(true, "the required secret %s does not exist; set it first", name)
+	}
+	for _, name := range it.RemoveMCP {
+		add(false, "remove the MCP server %s", cleanText(name, 64))
+	}
+	for _, m := range it.AddMCP {
+		add(true, "define the MCP server %s (%s; it waits for an approval with sandpit mcp approve)", m.Name, m.Reason)
 	}
 	if it.Sandbox == nil {
 		for _, line := range s.Setup {
@@ -311,7 +349,7 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 	if err != nil {
 		return nil, err
 	}
-	it := &Item{Key: s.Key, Spec: s, Request: req, Sensitive: f.sensitive(s, req, real), realPaths: real}
+	it := &Item{Key: s.Key, Spec: s, Request: req, Sensitive: f.sensitive(s, req, real), realPaths: real, mcp: f.mcpDefs(s)}
 	if s.Mode == "mountless" && s.Workspace != "" {
 		it.Warnings = append(it.Warnings, "a mountless sandbox has no workspace, so env up ignores the workspace of the entry")
 	}
@@ -327,6 +365,7 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 	if err := f.checkEnv(s, services, secrets, scope); err != nil {
 		return nil, err
 	}
+	it.Warnings = append(it.Warnings, mcpSecretWarnings(s, it.mcp, scope, secrets)...)
 	if sb == nil {
 		it.MissingSecrets = missingSecrets(s, scope, secrets)
 		it.AddRules = desiredRules(s, scope)
@@ -334,6 +373,11 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 			it.AddPorts = append(it.AddPorts, portRequest(p))
 		}
 		it.Secrets = diffSecrets(s, "", nil)
+		// The scope of a new name can already have definitions, for
+		// example from sandpit mcp add --sandbox.
+		if err := it.diffScopeMCP(ctx, c, scope); err != nil {
+			return nil, fmt.Errorf("%s: %w", s.Key, err)
+		}
 		return it, nil
 	}
 	it.Drift = drift(req, s, sb)
@@ -343,8 +387,9 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 	return it, nil
 }
 
-// diffLive reads the env rules and the ports of the sandbox of the item,
-// and sets the changes of the rules, the ports and the secrets.
+// diffLive reads the env rules, the ports and the MCP server definitions
+// of the sandbox of the item, and sets the changes of the rules, the ports,
+// the secrets and the MCP server definitions.
 func (it *Item) diffLive(ctx context.Context, c *client.Client, secrets []api.Secret) error {
 	name := it.Sandbox.Name
 	rules, err := c.ListPolicyRules(ctx, &api.ListPolicyRulesParams{Sandbox: &name})
@@ -359,6 +404,49 @@ func (it *Item) diffLive(ctx context.Context, c *client.Client, secrets []api.Se
 	it.AddPorts, it.RemovePorts = diffPorts(desiredPorts(it.Spec), ports)
 	it.Secrets = diffSecrets(it.Spec, name, secrets)
 	it.MissingSecrets = missingSecrets(it.Spec, name, secrets)
+	return it.diffScopeMCP(ctx, c, name)
+}
+
+// diffScopeMCP reads the MCP server definitions of the scope name, and
+// sets the changes of the definitions of the item. An empty name is the
+// name that the daemon gives a new sandbox: its scope has no definitions.
+// A daemon with no MCP gateway is not an error when the entry has no MCP
+// servers.
+func (it *Item) diffScopeMCP(ctx context.Context, c *client.Client, name string) error {
+	if name == "" {
+		it.AddMCP, it.RemoveMCP, it.mcpWaiting, _ = diffMCP(it.mcp, nil, name)
+		return nil
+	}
+	if !mcpScope(name) {
+		// The name cannot be a sandbox scope, so the scope has no
+		// definitions.
+		if len(it.mcp) == 0 {
+			return nil
+		}
+		return fmt.Errorf("the sandbox name %s cannot be the scope of an MCP server definition", quote(name, 80))
+	}
+	list, err := c.ListMCPServers(ctx, &api.ListMcpServersParams{Scope: &name})
+	if err != nil {
+		var ae *client.Error
+		if len(it.mcp) == 0 && errors.As(err, &ae) &&
+			(ae.Code == client.CodeUnavailable || ae.Code == client.CodeNotImplemented || ae.Code == client.CodeNotFound) {
+			return nil
+		}
+		return fmt.Errorf("read the MCP servers of sandbox %s: %w", cleanText(name, 128), err)
+	}
+	var have []api.McpServer
+	for _, h := range list {
+		if str(h.Scope) == name {
+			have = append(have, h)
+		}
+	}
+	var warns []string
+	it.AddMCP, it.RemoveMCP, it.mcpWaiting, warns = diffMCP(it.mcp, have, name)
+	for _, w := range warns {
+		if !slices.Contains(it.Warnings, w) {
+			it.Warnings = append(it.Warnings, w)
+		}
+	}
 	return nil
 }
 
@@ -646,6 +734,9 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 	}
 	if s.Backend == "gvisor" {
 		out = append(out, "uses the gvisor backend, which isolates the sandbox less strongly than a microVM")
+	}
+	for _, d := range f.mcpDefs(s) {
+		out = append(out, mcpSensitive(d))
 	}
 	return out
 }
@@ -1220,4 +1311,260 @@ func int64Or(p *int64) int64 {
 		return 0
 	}
 	return *p
+}
+
+// mcpScope tells if the sandbox name can be the scope of an MCP server
+// definition.
+func mcpScope(name string) bool {
+	scope, err := mcpdef.NormaliseScope(name)
+	return err == nil && scope == name && scope != mcpdef.ScopeGlobal
+}
+
+// mcpDefs returns the MCP server definitions of the entry s, with no
+// scope, in the order of the file.
+func (f *File) mcpDefs(s *Spec) []mcpdef.Server {
+	var out []mcpdef.Server
+	for _, m := range f.mcpServers(s) {
+		out = append(out, m.def())
+	}
+	return out
+}
+
+// diffMCP compares the MCP server definitions of an entry (want) with the
+// definitions of the scope of its sandbox (have). It returns the
+// definitions to put, the names of the definitions with the source env to
+// remove, the names of the definitions of the file that do not change and
+// wait for approval, and a warning for each definition of the file that
+// has the name of a definition with another source.
+func diffMCP(want []mcpdef.Server, have []api.McpServer, sandbox string) (add []MCPChange, remove, waiting, warns []string) {
+	for _, w := range want {
+		i := slices.IndexFunc(have, func(h api.McpServer) bool { return str(h.Name) == w.Name })
+		if i < 0 {
+			add = append(add, MCPChange{Name: w.Name, Spec: mcpSpecOf(w), Reason: MCPNew})
+			continue
+		}
+		h := have[i]
+		if h.Source == nil || *h.Source != api.McpServerSourceEnv {
+			warns = append(warns, fmt.Sprintf("sandbox %s already has the MCP server %s, which did not come from an environment file, so env up does not change it. "+
+				"To use the server of the file, remove it with: sandpit mcp rm %s --sandbox %s", cleanText(sandbox, 128), w.Name, w.Name, cleanText(sandbox, 128)))
+			continue
+		}
+		if liveDef(h).SameSpec(w) {
+			if h.Approved == nil || !*h.Approved {
+				waiting = append(waiting, w.Name)
+			}
+			continue
+		}
+		add = append(add, MCPChange{Name: w.Name, Spec: mcpSpecOf(w), Reason: MCPChanged})
+	}
+	for _, h := range have {
+		name := str(h.Name)
+		if h.Source != nil && *h.Source == api.McpServerSourceEnv && !slices.ContainsFunc(want, func(w mcpdef.Server) bool { return w.Name == name }) {
+			remove = append(remove, name)
+		}
+	}
+	return add, remove, waiting, warns
+}
+
+// mcpSpecOf returns the put request of a definition of the file, with the
+// source env.
+func mcpSpecOf(d mcpdef.Server) api.McpServerSpec {
+	spec := api.McpServerSpec{Transport: api.McpTransport(d.Transport), Source: ptr(api.McpServerSourceEnv)}
+	text := func(s string) *string {
+		if s == "" {
+			return nil
+		}
+		return ptr(s)
+	}
+	list := func(l []string) *[]string {
+		if len(l) == 0 {
+			return nil
+		}
+		return ptr(slices.Clone(l))
+	}
+	dict := func(m map[string]string) *map[string]string {
+		if len(m) == 0 {
+			return nil
+		}
+		return ptr(maps.Clone(m))
+	}
+	spec.Url, spec.Headers = text(d.URL), dict(d.Headers)
+	if !d.Auth.IsZero() {
+		a := &api.McpAuth{Secret: text(d.Auth.Secret), Header: text(d.Auth.Header), ClientId: text(d.Auth.ClientID), Scopes: list(d.Auth.Scopes)}
+		if d.Auth.Kind != "" {
+			a.Kind = ptr(api.McpAuthKind(d.Auth.Kind))
+		}
+		if d.Auth.OAuth {
+			a.Oauth = ptr(true)
+		}
+		spec.Auth = a
+	}
+	spec.Command, spec.Image, spec.Env, spec.Secrets = list(d.Command), text(d.Image), dict(d.Env), dict(d.Secrets)
+	spec.NetworkAllow = list(d.NetworkAllow)
+	if r := d.Resources; r != (mcpdef.Resources{}) {
+		res := &api.Resources{}
+		if r.CPUs > 0 {
+			res.Cpus = ptr(r.CPUs)
+		}
+		if r.MemoryBytes > 0 {
+			res.MemoryBytes = ptr(r.MemoryBytes)
+		}
+		if r.DiskBytes > 0 {
+			res.DiskBytes = ptr(r.DiskBytes)
+		}
+		spec.Resources = res
+	}
+	spec.ToolsAllow, spec.ToolsDeny, spec.ToolPrefix = list(d.Tools.Allow), list(d.Tools.Deny), text(d.ToolPrefix)
+	if d.Timeout > 0 {
+		spec.TimeoutSeconds = ptr(int(d.Timeout / time.Second))
+	}
+	spec.Agents = list(d.Agents)
+	if len(d.Forward) > 0 {
+		fw := make([]api.McpForward, 0, len(d.Forward))
+		for _, v := range d.Forward {
+			fw = append(fw, api.McpForward(v))
+		}
+		spec.Forward = &fw
+	}
+	return spec
+}
+
+// liveDef returns the spec of a definition of the daemon in the form of
+// mcpdef, to compare it with a definition of the file.
+func liveDef(h api.McpServer) mcpdef.Server {
+	out := mcpdef.Server{
+		Name:         str(h.Name),
+		Transport:    mcpdef.Transport(h.Transport),
+		URL:          str(h.Url),
+		Command:      strs(h.Command),
+		Image:        str(h.Image),
+		NetworkAllow: strs(h.NetworkAllow),
+		Tools:        mcpdef.ToolFilter{Allow: strs(h.ToolsAllow), Deny: strs(h.ToolsDeny)},
+		ToolPrefix:   str(h.ToolPrefix),
+		Agents:       strs(h.Agents),
+		Enabled:      h.Enabled == nil || *h.Enabled,
+	}
+	if h.Headers != nil {
+		out.Headers = *h.Headers
+	}
+	if h.Env != nil {
+		out.Env = *h.Env
+	}
+	if h.Secrets != nil {
+		out.Secrets = *h.Secrets
+	}
+	if a := h.Auth; a != nil {
+		out.Auth = mcpdef.Auth{Secret: str(a.Secret), Header: str(a.Header), OAuth: boolOr(a.Oauth), ClientID: str(a.ClientId), Scopes: strs(a.Scopes)}
+		if a.Kind != nil {
+			out.Auth.Kind = mcpdef.AuthKind(*a.Kind)
+		}
+		if out.Auth.Secret != "" && out.Auth.Kind == "" {
+			out.Auth.Kind = mcpdef.AuthBearer
+		}
+	}
+	if r := h.Resources; r != nil {
+		out.Resources = mcpdef.Resources{CPUs: intOr(r.Cpus), MemoryBytes: int64Or(r.MemoryBytes), DiskBytes: int64Or(r.DiskBytes)}
+	}
+	if h.TimeoutSeconds != nil {
+		out.Timeout = time.Duration(min(max(*h.TimeoutSeconds, 0), int(mcpdef.MaxTimeout/time.Second))) * time.Second
+	}
+	if h.Forward != nil {
+		for _, v := range *h.Forward {
+			out.Forward = append(out.Forward, string(v))
+		}
+	}
+	return out
+}
+
+// mcpSensitive returns the sensitive item of an MCP server of an entry.
+// It names the host of a remote server, not its URL: the path or the
+// query of a URL can hold a value that must not show.
+func mcpSensitive(d mcpdef.Server) string {
+	var b strings.Builder
+	if d.Transport == mcpdef.TransportStdio {
+		var text strings.Builder
+		for i, a := range d.Command {
+			if i > 0 {
+				text.WriteByte(' ')
+			}
+			if text.Len() > 512 {
+				text.WriteString("...")
+				break
+			}
+			text.WriteString(quote(a, 128))
+		}
+		fmt.Fprintf(&b, "MCP server %s: runs %s in a helper sandbox", d.Name, text.String())
+		if d.Image != "" {
+			fmt.Fprintf(&b, " of the template %s", quote(d.Image, mcpdef.MaxImage))
+		}
+		if len(d.NetworkAllow) > 0 {
+			hosts := make([]string, 0, len(d.NetworkAllow))
+			for _, h := range d.NetworkAllow {
+				hosts = append(hosts, quote(h, 256))
+			}
+			fmt.Fprintf(&b, " that can connect to %s", strings.Join(hosts, ", "))
+		}
+		if len(d.Secrets) > 0 {
+			names := make([]string, 0, len(d.Secrets))
+			for _, k := range sortedKeys(d.Secrets) {
+				names = append(names, d.Secrets[k])
+			}
+			fmt.Fprintf(&b, ", with the secrets %s", strings.Join(slices.Compact(slices.Sorted(slices.Values(names))), ", "))
+		}
+	} else {
+		fmt.Fprintf(&b, "MCP server %s: connects to %s", d.Name, mcpHost(d))
+		switch {
+		case d.Auth.Secret != "":
+			fmt.Fprintf(&b, " with the secret %s", d.Auth.Secret)
+		case d.Auth.OAuth:
+			b.WriteString(" with an OAuth login of the host")
+		}
+	}
+	if len(d.Forward) > 0 {
+		fmt.Fprintf(&b, "; it can send %s requests to the agent", strings.Join(slices.Sorted(slices.Values(d.Forward)), " and "))
+	}
+	if len(d.Agents) > 0 {
+		fmt.Fprintf(&b, "; only for the agents %s", strings.Join(d.Agents, ", "))
+	}
+	return b.String()
+}
+
+// mcpHost returns the scheme and the host of the URL of a remote server,
+// for example https://mcp.example.com.
+func mcpHost(d mcpdef.Server) string {
+	u, err := url.Parse(d.URL)
+	if err != nil || u.Host == "" {
+		return "a URL that is not valid"
+	}
+	return cleanText(u.Scheme+"://"+u.Host, 300)
+}
+
+// mcpSecretWarnings returns a warning for each secret that an MCP server of
+// the entry names and that does not exist in the global scope, in scope or
+// in secrets.custom of the entry.
+func mcpSecretWarnings(s *Spec, defs []mcpdef.Server, scope string, secrets []api.Secret) []string {
+	var out []string
+	for _, d := range defs {
+		names := []string{d.Auth.Secret}
+		for _, k := range sortedKeys(d.Secrets) {
+			names = append(names, d.Secrets[k])
+		}
+		seen := map[string]bool{}
+		for _, name := range names {
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			if _, ok := s.Secrets.Custom[name]; ok {
+				continue
+			}
+			if slices.ContainsFunc(secrets, func(e api.Secret) bool {
+				return e.Name == name && (e.Scope == "global" || scope != "" && e.Scope == scope)
+			}) {
+				continue
+			}
+			out = append(out, fmt.Sprintf("the MCP server %s uses the secret %s, which does not exist; set it before the agent uses the server", d.Name, name))
+		}
+	}
+	return out
 }

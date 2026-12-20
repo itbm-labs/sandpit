@@ -3,14 +3,17 @@ package envfile
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/mcpdef"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
 )
@@ -99,6 +102,7 @@ func (f *File) Validate() error {
 	case n > MaxSandboxes:
 		v.add("sandboxes", "the file has %d sandboxes; the limit is %d", n, MaxSandboxes)
 	}
+	v.mcp()
 	keys := map[string]bool{}
 	names := map[string]string{}
 	type identity struct{ agent, ws, mode string }
@@ -214,7 +218,7 @@ func (v *validator) spec(s *Spec, field string) {
 	if s.Backend != "" && !slices.Contains(backends, s.Backend) {
 		v.add(field+".backend", "unknown backend %s; use %s", quote(s.Backend, 32), strings.Join(backends, ", "))
 	}
-	v.resources(s, field+".resources")
+	v.resources(s.Resources, field+".resources")
 	v.mounts(s, field+".mounts")
 	v.shadows(s, field+".shadows")
 	v.env(s, field+".env")
@@ -228,6 +232,7 @@ func (v *validator) spec(s *Spec, field string) {
 	v.network(s, field+".network")
 	v.secrets(s, field+".secrets")
 	v.sshAgent(s, field+".ssh_agent")
+	v.mcpSelect(s, field+".mcp")
 	if len(s.Setup) > MaxSetupLines {
 		v.add(field+".setup", "the entry has %d setup lines; the limit is %d", len(s.Setup), MaxSetupLines)
 	}
@@ -267,8 +272,7 @@ func checkName(name string) string {
 	return ""
 }
 
-func (v *validator) resources(s *Spec, field string) {
-	r := s.Resources
+func (v *validator) resources(r Resources, field string) {
 	if r.CPUs < 0 || r.CPUs > maxCPUs {
 		v.add(field+".cpus", "cpus must be from 0 to %d", maxCPUs)
 	}
@@ -663,4 +667,236 @@ func (v *validator) sshAgent(s *Spec, field string) {
 		}
 		v.text(sub, k, maxShortText, false)
 	}
+}
+
+// mcpSelect checks the mcp key of an entry: names of MCP servers of the
+// file, each one only once.
+func (v *validator) mcpSelect(s *Spec, field string) {
+	if s.MCP == nil {
+		return
+	}
+	if len(*s.MCP) > MaxMCPServers {
+		v.add(field, "the entry selects %d MCP servers; the limit is %d", len(*s.MCP), MaxMCPServers)
+		return
+	}
+	for i, name := range *s.MCP {
+		sub := index(field, i)
+		switch {
+		case v.f.LookupMCP(name) == nil:
+			v.add(sub, "the file has no MCP server %s in mcp.servers", quote(name, 64))
+		case slices.Contains((*s.MCP)[:i], name):
+			v.add(sub, "the MCP server %s is given more than once", quote(name, 64))
+		}
+	}
+}
+
+// mcp checks the MCP servers of the file.
+func (v *validator) mcp() {
+	servers := v.f.MCP.Servers
+	if len(servers) > MaxMCPServers {
+		v.add("mcp.servers", "the file has %d MCP servers; the limit is %d", len(servers), MaxMCPServers)
+		return
+	}
+	for i := range servers {
+		m := &servers[i]
+		field := index("mcp.servers", i)
+		if m.Name != "" && slices.ContainsFunc(servers[:i], func(o MCPServer) bool { return o.Name == m.Name }) {
+			v.add(field+".name", "another MCP server has the name %s", quote(m.Name, 64))
+		}
+		v.mcpServer(m, field)
+	}
+}
+
+// mcpFieldNames are the keys of the file for the field names of mcpdef
+// that differ.
+var mcpFieldNames = map[string]string{
+	"network_allow":   "network.allow",
+	"tools_allow":     "tools.allow",
+	"tools_deny":      "tools.deny",
+	"timeout_seconds": "timeout",
+}
+
+// mcpMessage changes the field names of the API in a message of mcpdef to
+// the keys of the file.
+var mcpMessage = strings.NewReplacer("network_allow", "network.allow", "tools_allow", "tools.allow", "tools_deny", "tools.deny",
+	"timeout_seconds", "timeout", "memory_bytes", "memory", "disk_bytes", "disk", "a stdio server", "a server with a command",
+	"a remote server (http or sse)", "a server with a url")
+
+// mcpServer checks one MCP server of the file. The checks of the file come
+// first, with the keys of the file. Then mcpdef.Validate checks the
+// definition with the rules of the daemon.
+func (v *validator) mcpServer(m *MCPServer, field string) {
+	before := len(v.errs)
+	if m.Name == "" {
+		v.add(field+".name", "the MCP server has no name")
+	}
+	remote, local := m.URL != "", m.Command != ""
+	switch {
+	case remote && local:
+		v.add(field, "give the MCP server a url or a command, not both")
+	case !remote && !local:
+		v.add(field, "give the MCP server a url (a remote server) or a command (a local server that runs in a helper sandbox)")
+	}
+	if !local && len(m.Args) > 0 {
+		v.add(field+".args", "only a server with a command has args")
+	}
+	switch {
+	case m.Transport == "":
+	case local && m.Transport != string(mcpdef.TransportStdio):
+		v.add(field+".transport", "a server with a command has the transport stdio, not %s", quote(m.Transport, 32))
+	case remote && m.Transport != string(mcpdef.TransportHTTP) && m.Transport != string(mcpdef.TransportSSE):
+		v.add(field+".transport", "use http or sse for a server with a url, not %s", quote(m.Transport, 32))
+	}
+	if remote {
+		for _, f := range []struct {
+			key string
+			set bool
+		}{
+			{"image", m.Image != ""}, {"env", len(m.Env) > 0}, {"secrets", len(m.Secrets) > 0},
+			{"network", len(m.Network.Allow) > 0}, {"resources", m.Resources != Resources{}},
+		} {
+			if f.set {
+				v.add(field+"."+f.key, "only a server with a command has %s", f.key)
+			}
+		}
+	}
+	if local {
+		if len(m.Headers) > 0 {
+			v.add(field+".headers", "only a server with a url has headers")
+		}
+		if !m.Auth.IsZero() {
+			v.add(field+".auth", "only a server with a url has auth; give a server with a command its secrets in secrets")
+		}
+	}
+	v.mcpText(m, field)
+	if m.Timeout != "" {
+		if _, ok := parseMCPTimeout(m.Timeout); !ok {
+			v.add(field+".timeout", "the timeout %s is not valid: use a duration of whole seconds from 1s to 1h, for example 10m",
+				quote(m.Timeout, 32))
+		}
+	}
+	v.resources(m.Resources, field+".resources")
+	if len(v.errs) > before {
+		return
+	}
+	err := mcpdef.Validate(m.def())
+	var fe *mcpdef.FieldError
+	if err == nil || !errors.As(err, &fe) {
+		return
+	}
+	key := fe.Field
+	if k, ok := mcpFieldNames[key]; ok {
+		key = k
+	}
+	sub := field
+	if key != "" && key != "scope" && key != "source" {
+		sub = field + "." + key
+	}
+	v.add(sub, "%s", mcpMessage.Replace(fe.Msg))
+}
+
+// mcpText checks the text values of an MCP server for characters that can
+// hide text in a terminal, and for their length.
+func (v *validator) mcpText(m *MCPServer, field string) {
+	one := func(key, s string, max int) {
+		if s != "" {
+			v.text(field+"."+key, s, max, false)
+		}
+	}
+	list := func(key string, l []string, max int) {
+		for i, s := range l {
+			v.text(index(field+"."+key, i), s, max, false)
+		}
+	}
+	strMap := func(key string, m map[string]string, max int) {
+		for _, k := range sortedKeys(m) {
+			sub := join(field+"."+key, k)
+			if v.text(sub, k, maxEnvName, false) {
+				v.text(sub, m[k], max, false)
+			}
+		}
+	}
+	one("name", m.Name, mcpdef.MaxName+1)
+	one("url", m.URL, mcpdef.MaxURL)
+	one("transport", m.Transport, 32)
+	strMap("headers", m.Headers, mcpdef.MaxHeaderValue)
+	one("auth.secret", m.Auth.Secret, maxShortText)
+	one("auth.kind", m.Auth.Kind, 32)
+	one("auth.header", m.Auth.Header, maxShortText)
+	one("auth.client_id", m.Auth.ClientID, mcpdef.MaxClientID)
+	list("auth.scopes", m.Auth.Scopes, mcpdef.MaxOAuthScope)
+	one("command", m.Command, mcpdef.MaxArg)
+	list("args", m.Args, mcpdef.MaxArg)
+	if len(m.Args) >= mcpdef.MaxCommand {
+		v.add(field+".args", "give at most %d arguments", mcpdef.MaxCommand-1)
+	}
+	one("image", m.Image, mcpdef.MaxImage)
+	strMap("env", m.Env, mcpdef.MaxEnvValue)
+	strMap("secrets", m.Secrets, maxShortText)
+	list("network.allow", m.Network.Allow, maxShortText)
+	list("tools.allow", m.Tools.Allow, mcpdef.MaxToolPattern)
+	list("tools.deny", m.Tools.Deny, mcpdef.MaxToolPattern)
+	one("tool_prefix", m.ToolPrefix, mcpdef.MaxToolPrefix)
+	one("timeout", m.Timeout, 32)
+	list("agents", m.Agents, maxShortText)
+	list("forward", m.Forward, 32)
+}
+
+// parseMCPTimeout parses the timeout of an MCP server: a duration of whole
+// seconds, from 1s to mcpdef.MaxTimeout.
+func parseMCPTimeout(s string) (time.Duration, bool) {
+	d, err := time.ParseDuration(s)
+	if err != nil || d < time.Second || d > mcpdef.MaxTimeout || d%time.Second != 0 {
+		return 0, false
+	}
+	return d, true
+}
+
+// def returns the definition of the server for the daemon, with the
+// source env and no scope. Validate checked the values.
+func (m *MCPServer) def() mcpdef.Server {
+	out := mcpdef.Server{
+		Name:         m.Name,
+		Source:       mcpdef.SourceEnv,
+		URL:          m.URL,
+		Headers:      maps.Clone(m.Headers),
+		Image:        m.Image,
+		Env:          maps.Clone(m.Env),
+		Secrets:      maps.Clone(m.Secrets),
+		NetworkAllow: slices.Clone(m.Network.Allow),
+		Tools:        mcpdef.ToolFilter{Allow: slices.Clone(m.Tools.Allow), Deny: slices.Clone(m.Tools.Deny)},
+		ToolPrefix:   m.ToolPrefix,
+		Agents:       slices.Clone(m.Agents),
+		Enabled:      true,
+		Forward:      slices.Clone(m.Forward),
+		Auth: mcpdef.Auth{Secret: m.Auth.Secret, Kind: mcpdef.AuthKind(m.Auth.Kind), Header: m.Auth.Header, OAuth: m.Auth.OAuth,
+			ClientID: m.Auth.ClientID, Scopes: slices.Clone(m.Auth.Scopes)},
+	}
+	switch {
+	case m.Transport != "":
+		out.Transport = mcpdef.Transport(m.Transport)
+	case m.Command != "":
+		out.Transport = mcpdef.TransportStdio
+	default:
+		out.Transport = mcpdef.TransportHTTP
+	}
+	if m.Command != "" {
+		out.Command = append([]string{m.Command}, m.Args...)
+	}
+	if out.Auth.Secret != "" && out.Auth.Kind == "" {
+		out.Auth.Kind = mcpdef.AuthBearer
+	}
+	if d, ok := parseMCPTimeout(m.Timeout); ok {
+		out.Timeout = d
+	}
+	out.Resources.CPUs = m.Resources.CPUs
+	for _, sz := range []struct {
+		val string
+		dst *int64
+	}{{m.Resources.Memory, &out.Resources.MemoryBytes}, {m.Resources.Disk, &out.Resources.DiskBytes}} {
+		if n, err := config.ParseByteSize(sz.val); sz.val != "" && err == nil && n > 0 {
+			*sz.dst = n
+		}
+	}
+	return out
 }

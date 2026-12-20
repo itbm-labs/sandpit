@@ -68,9 +68,12 @@ def sync_detailed(
 ) -> Response[Error | McpServer]:
     """Make or replace an MCP server definition.
 
-     Makes the definition, or replaces it. A definition from the API is
-    approved at once. The daemon pulls the `image` of a stdio server in
-    the background. A change of `forward` needs a new approval.
+     Makes the definition, or replaces it. A definition with the source
+    `user` is approved at once. A definition with the source `env` (from
+    `sandpit env up`) waits for `approveMcpServer`, unless it replaces an
+    approved definition with the same spec. The daemon pulls the `image`
+    of a stdio server in the background. A change of `forward` needs a
+    new approval.
 
     Args:
         scope (str):
@@ -112,9 +115,12 @@ def sync(
 ) -> Error | McpServer | None:
     """Make or replace an MCP server definition.
 
-     Makes the definition, or replaces it. A definition from the API is
-    approved at once. The daemon pulls the `image` of a stdio server in
-    the background. A change of `forward` needs a new approval.
+     Makes the definition, or replaces it. A definition with the source
+    `user` is approved at once. A definition with the source `env` (from
+    `sandpit env up`) waits for `approveMcpServer`, unless it replaces an
+    approved definition with the same spec. The daemon pulls the `image`
+    of a stdio server in the background. A change of `forward` needs a
+    new approval.
 
     Args:
         scope (str):
@@ -151,9 +157,12 @@ async def asyncio_detailed(
 ) -> Response[Error | McpServer]:
     """Make or replace an MCP server definition.
 
-     Makes the definition, or replaces it. A definition from the API is
-    approved at once. The daemon pulls the `image` of a stdio server in
-    the background. A change of `forward` needs a new approval.
+     Makes the definition, or replaces it. A definition with the source
+    `user` is approved at once. A definition with the source `env` (from
+    `sandpit env up`) waits for `approveMcpServer`, unless it replaces an
+    approved definition with the same spec. The daemon pulls the `image`
+    of a stdio server in the background. A change of `forward` needs a
+    new approval.
 
     Args:
         scope (str):
@@ -193,9 +202,12 @@ async def asyncio(
 ) -> Error | McpServer | None:
     """Make or replace an MCP server definition.
 
-     Makes the definition, or replaces it. A definition from the API is
-    approved at once. The daemon pulls the `image` of a stdio server in
-    the background. A change of `forward` needs a new approval.
+     Makes the definition, or replaces it. A definition with the source
+    `user` is approved at once. A definition with the source `env` (from
+    `sandpit env up`) waits for `approveMcpServer`, unless it replaces an
+    approved definition with the same spec. The daemon pulls the `image`
+    of a stdio server in the background. A change of `forward` needs a
+    new approval.
 
     Args:
         scope (str):

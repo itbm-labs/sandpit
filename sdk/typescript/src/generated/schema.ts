@@ -1556,9 +1556,12 @@ export interface paths {
         get: operations["getMcpServer"];
         /**
          * Make or replace an MCP server definition.
-         * @description Makes the definition, or replaces it. A definition from the API is
-         *     approved at once. The daemon pulls the `image` of a stdio server in
-         *     the background. A change of `forward` needs a new approval.
+         * @description Makes the definition, or replaces it. A definition with the source
+         *     `user` is approved at once. A definition with the source `env` (from
+         *     `sandpit env up`) waits for `approveMcpServer`, unless it replaces an
+         *     approved definition with the same spec. The daemon pulls the `image`
+         *     of a stdio server in the background. A change of `forward` needs a
+         *     new approval.
          */
         put: operations["putMcpServer"];
         post?: never;
@@ -3480,17 +3483,24 @@ export interface components {
             enabled?: boolean;
             /** @description The server-to-client requests that the gateway passes to the guest. Empty means none. */
             forward?: components["schemas"]["McpForward"][];
+            source?: components["schemas"]["McpServerSource"];
         };
+        /**
+         * @description Where an MCP server definition comes from. `user`: from the CLI, the
+         *     API or the desktop app. `env`: from an environment file (`sandpit
+         *     env up`). A put with no source gives the source `user`. A
+         *     definition with the source `env` must have a sandbox scope. It is
+         *     not approved at once, and it keeps its approval only when a put does
+         *     not change it.
+         * @enum {string}
+         */
+        McpServerSource: "user" | "env";
         /** @description An MCP server definition and the fields that the daemon sets. */
         McpServer: components["schemas"]["McpServerSpec"] & {
             readonly name: string;
             /** @description `global`, or the name of a sandbox. */
             readonly scope: string;
-            /**
-             * @description `user`: from the CLI, the API or the desktop app. `env`: from an environment file (`sandpit env up`).
-             * @enum {string}
-             */
-            readonly source: "user" | "env";
+            readonly source: components["schemas"]["McpServerSource"];
             readonly approved: boolean;
             /** Format: date-time */
             readonly created_at?: string;

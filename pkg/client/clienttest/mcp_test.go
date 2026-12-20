@@ -144,6 +144,53 @@ func TestMCPServers(t *testing.T) {
 	expectMCPError(t, "get after delete", err, http.StatusNotFound, client.CodeNotFound, "box/notes")
 }
 
+func TestMCPServerSourceEnv(t *testing.T) {
+	c, _ := newStubClient(t)
+	ctx := context.Background()
+	env := api.McpServerSourceEnv
+	spec := api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://mcp.example.com/mcp"), Source: &env}
+
+	// A new definition with the source env waits for an approval.
+	got, err := c.PutMCPServer(ctx, "sandbox:box", "linear", spec)
+	if err != nil || deref(got.Source) != api.McpServerSourceEnv || deref(got.Approved) || got.CreatedAt == nil {
+		t.Fatalf("put %+v, %v", got, err)
+	}
+	created := *got.CreatedAt
+	if got, err = c.ApproveMCPServer(ctx, "box", "linear"); err != nil || !deref(got.Approved) {
+		t.Fatalf("approve %+v, %v", got, err)
+	}
+	// The same spec keeps the approval and the time.
+	if got, err = c.PutMCPServer(ctx, "box", "linear", spec); err != nil || !deref(got.Approved) || !got.CreatedAt.Equal(created) {
+		t.Errorf("same spec %+v, %v", got, err)
+	}
+	// A change needs a new approval, and a second put of the changed
+	// spec keeps it waiting.
+	spec.Headers = &map[string]string{"X-Team": "web"}
+	for i := range 2 {
+		if got, err = c.PutMCPServer(ctx, "box", "linear", spec); err != nil || deref(got.Approved) ||
+			deref(got.Source) != api.McpServerSourceEnv {
+			t.Errorf("change %d: %+v, %v", i, got, err)
+		}
+	}
+	// A put with no source, or with the source user, gives the source
+	// user.
+	user := api.McpServerSourceUser
+	for _, source := range []*api.McpServerSource{nil, &user} {
+		spec.Source = source
+		if got, err = c.PutMCPServer(ctx, "box", "linear", spec); err != nil || deref(got.Source) != api.McpServerSourceUser {
+			t.Errorf("put with the source %v: %+v, %v", source, got, err)
+		}
+	}
+
+	spec.Source = &env
+	_, err = c.PutMCPServer(ctx, "global", "linear", spec)
+	expectMCPError(t, "env in global", err, http.StatusBadRequest, client.CodeInvalid, "sandbox scope")
+	bad := api.McpServerSource("admin")
+	spec.Source = &bad
+	_, err = c.PutMCPServer(ctx, "box", "linear", spec)
+	expectMCPError(t, "unknown source", err, http.StatusBadRequest, client.CodeInvalid, "source must be user or env")
+}
+
 func TestMCPServerErrors(t *testing.T) {
 	c, srv := newStubClient(t)
 	ctx := context.Background()

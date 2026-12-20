@@ -1,18 +1,19 @@
 # Environment files
 
 This page explains environment files (`sandpit.yaml`). An environment file
-lists the sandboxes of a project. `sandpit env up` makes and starts them,
-and `sandpit env down` stops them. The page tells how to write the file,
-how Sandpit finds it, why it asks before it applies a file, what it
-changes in a sandbox that exists, and the limits.
+lists the sandboxes of a project and the MCP servers of their agents.
+`sandpit env up` makes and starts the sandboxes, and `sandpit env down`
+stops them. The page tells how to write the file, how Sandpit finds it,
+why it asks before it applies a file, what it changes in a sandbox that
+exists, and the limits.
 
 ## What an environment file does
 
 An environment file describes each sandbox of a project: the agent, the
 workspace, the template, the network rules, the published ports, the
-secrets and the commands that prepare the sandbox. Put the file in the
-folder of the project, and add it to version control. Each person in the
-team can then make the same sandboxes with one command.
+secrets, the MCP servers and the commands that prepare the sandbox. Put the
+file in the folder of the project, and add it to version control. Each
+person in the team can then make the same sandboxes with one command.
 
 The file cannot do these things:
 
@@ -23,6 +24,8 @@ The file cannot do these things:
   asks for the values in the terminal and sends them only to the daemon.
 - It cannot give a real credential to the guest through an environment
   variable. See [Secrets](#secrets).
+- It cannot approve an MCP server. You approve each MCP server of the file
+  with `sandpit mcp approve`. See [MCP servers](#mcp-servers).
 
 ## Write a file and start the sandboxes
 
@@ -111,12 +114,13 @@ starts with `~/` starts at your home folder.
 
 ## The keys of the file
 
-The file is YAML. It has two keys at the top:
+The file is YAML. It has these keys at the top:
 
 | Key | Value |
 | --- | --- |
 | `version` | Must be `1`. |
 | `sandboxes` | The entries: 1 to 16. Each entry is one sandbox. |
+| `mcp` | Optional. The MCP servers of the agents. See [MCP servers](#mcp-servers). |
 
 The key of an entry has 1 to 31 lower-case letters, digits and hyphens,
 and starts with a letter or a digit. Use the key with `env up KEY` and
@@ -151,6 +155,7 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `secrets` | Secrets of the sandbox. See [Secrets](#secrets). | None. |
 | `ssh_agent` | SSH agent forwarding: `{enabled, keys, confirm}`. | No forwarding. |
 | `setup` | Shell lines that run one time in the guest, after the create. See [Setup lines](#setup-lines). | None. |
+| `mcp` | The names of the MCP servers of the file that the sandbox gets, for example `[github]`. `[]` gives none. See [MCP servers](#mcp-servers). | All MCP servers of the file. |
 
 Other rules:
 
@@ -258,6 +263,92 @@ approval before each signature, and is `true` by default. See
 Give the SHA256 fingerprint of a key, not the path of a key file in the
 folder of the project. An agent can change a file in the workspace.
 
+### MCP servers
+
+The `mcp` key at the top of the file defines MCP servers for the agents.
+It has the form of the `mcp` key of an sbxenv file: each item of
+`servers` has a `name`, and a `url` or a `command` with `args`.
+
+```yaml
+version: 1
+mcp:
+  servers:
+    - name: linear
+      url: https://mcp.linear.app/mcp
+      auth: {oauth: true}
+    - name: fetch
+      command: uvx
+      args: [mcp-server-fetch]
+      network:
+        allow: [api.github.com]
+      secrets: {GITHUB_TOKEN: github}
+sandboxes:
+  web:
+    agent: claude
+    mcp: [linear, fetch]
+  db:
+    agent: codex
+    mode: mountless
+    mcp: []
+```
+
+A server with a `url` is a remote server. The gateway connects to it from
+the host. A server with a `command` is a local server. It runs in a helper
+sandbox, never on the host. These are the keys of a server:
+
+| Key | Value |
+| --- | --- |
+| `name` | 1 to 32 lower-case letters, digits and hyphens. It starts with a letter or a digit. Each server of the file has another name. |
+| `url` | The URL of a remote server: `https`, or `http` to an IP address. Give no credential in the URL. |
+| `transport` | `http` (the default for a `url`) or `sse`. A server with a `command` has `stdio`. |
+| `headers` | Headers of a remote server that are not secret, as a map. Give no credential here. |
+| `auth` | The credential of a remote server: `secret` (the name of a secret), `kind` (`bearer`, the default, `header` or `basic-password`) and `header`. Or `oauth: true`, with `client_id` and `scopes`, for an OAuth login with `sandpit mcp login`. |
+| `command`, `args` | The program of a local server and its arguments. The helper sandbox runs them with no shell. |
+| `image` | The template of the helper sandbox. |
+| `env` | Environment variables of a local server that are not secret, as a map. |
+| `secrets` | Environment variables of a local server that get a secret, as a map from the variable to the name of the secret. |
+| `network` | `allow`: the hosts that the helper sandbox can connect to. |
+| `resources` | `cpus`, `memory` and `disk` of the helper sandbox. |
+| `tools` | `allow` and `deny`: patterns of the tool names that the agents can use. `deny` wins. |
+| `tool_prefix` | A prefix that the gateway adds to each tool name. |
+| `timeout` | The time limit of one tool call, from `1s` to `1h` in whole seconds, for example `10m`. |
+| `agents` | The agents that get the server. With no `agents`, all agents get it. |
+| `forward` | The requests from the server that the gateway sends to the agent: `sampling` and `elicitation`. |
+
+The `mcp` key of an entry selects the servers of the sandbox. With no
+`mcp` key, the sandbox gets all servers of the file. With `mcp: []`, it
+gets none. Each name must be a server of the file.
+
+`env up` puts each server of an entry as an MCP server definition with the
+source `env` in the scope of the sandbox. The definition applies to that
+sandbox only. `sandpit mcp ls --sandbox NAME` shows it.
+
+The daemon does not approve a definition from a file, also when you
+accepted the plan. An agent can change the file, so you examine each
+server and approve it yourself. `env up` shows a warning for each server
+that waits:
+
+```text
+Warning: web: the MCP server linear waits for an approval. Check it and approve it with: sandpit mcp approve linear --sandbox claude-my-app
+```
+
+The gateway does not use the server until you approve it. A definition
+keeps its approval while the file does not change the server. When the
+file changes the server, the definition waits for a new approval.
+
+`env up` removes each definition with the source `env` of the sandbox that
+the file does not have. It never changes a definition that you added with
+`sandpit mcp add`. When the sandbox already has such a definition with the
+name of a server of the file, `env up` keeps your definition and shows a
+warning. To use the server of the file, remove your definition with
+`sandpit mcp rm NAME --sandbox SANDBOX` and run `env up` again.
+
+The file holds no secret value. `auth.secret` and `secrets` name secrets
+that you set with `sandpit secret set`. When such a secret does not exist,
+`env up` shows a warning. The plan shows only the scheme and the host of
+the URL of a remote server, never its path, its query or the values of
+its headers.
+
 ### Setup lines
 
 The setup lines prepare a new sandbox, for example `npm ci`. `env up`
@@ -322,7 +413,10 @@ These are the sensitive items:
 - an SSH key file in the folder of the file;
 - a published port on an address that is not a loopback address;
 - `backend: gvisor`, which isolates the sandbox less strongly than a
-  microVM.
+  microVM;
+- each MCP server of the entry: the host of a remote server, or the
+  command and the template of a local server, with the secrets, the hosts
+  and the forwarded requests.
 
 ### Questions, --yes and --no-input
 
@@ -364,8 +458,11 @@ For a sandbox that exists, `env up` does these steps:
    missing ones.
 3. It removes a published port only when it overlaps a port of the file,
    and publishes the missing ports. It keeps the other ports.
-4. It starts the sandbox when it is stopped.
-5. It starts the agent when it does not run.
+4. It removes the MCP server definitions with the source `env` that the
+   file does not have, and puts each server that is new or that changed.
+   See [MCP servers](#mcp-servers).
+5. It starts the sandbox when it is stopped.
+6. It starts the agent when it does not run.
 
 The setup lines do not run again.
 
@@ -392,8 +489,9 @@ Recreate the sandbox to apply such a change.
 
 With `--recreate`, `env up` asks for each sandbox with drift. Then it
 removes the sandbox and creates it again, and runs the setup lines. The
-disk of the old sandbox and the changes in it are lost. `--yes` answers
-the question.
+disk of the old sandbox and the changes in it are lost. The MCP servers of
+the file are defined again, and they wait for a new approval. `--yes`
+answers the question.
 
 ```console
 $ sandpit env up --recreate
@@ -409,10 +507,14 @@ KEY   NAME            STATE     ACTION
 web   claude-my-app   stopped   stopped
 ```
 
+A stop keeps the MCP server definitions of the sandboxes and their
+approval.
+
 With `--rm`, it removes the sandboxes and their disks, after one question
-for all of them. The daemon also removes the `env` rules and the secrets
-of the scope of each sandbox. A sandbox that does not exist is not an
-error: its action is `missing`.
+for all of them. It also removes the MCP server definitions with the
+source `env` of each sandbox. The daemon also removes the `env` rules, the
+secrets and the MCP server definitions of the scope of each sandbox. A
+sandbox that does not exist is not an error: its action is `missing`.
 
 ```console
 $ sandpit env down --rm
@@ -428,7 +530,7 @@ The output has one row for each entry:
 | `KEY` | The key of the entry. |
 | `NAME` | The sandbox name. |
 | `STATE` | The state of the sandbox at the end, for example `running`. |
-| `ACTION` | `created`, `recreated`, `updated` (rules, ports or secrets changed), `started`, `unchanged`, `stopped`, `removed`, `missing` or `failed`. |
+| `ACTION` | `created`, `recreated`, `updated` (rules, ports, secrets or MCP servers changed), `started`, `unchanged`, `stopped`, `removed`, `missing` or `failed`. |
 
 The progress, the warnings, the questions and the output of the setup
 lines go to stderr. With `--format json`, stdout has one JSON object:
@@ -442,8 +544,9 @@ lines go to stderr. With `--format json`, stdout has one JSON object:
 }
 ```
 
-An item can also have `warnings`, and `error` when the work for the entry
-stopped. With `--quiet`, the output has only the sandbox names.
+An item can also have `warnings`, `mcp_approval` (the MCP servers of the
+sandbox that wait for an approval), and `error` when the work for the
+entry stopped. With `--quiet`, the output has only the sandbox names.
 
 When one entry fails, `env up` continues with the next entry. At the end
 it shows the table and the errors.
@@ -470,6 +573,8 @@ it shows the table and the errors.
 | Ports of an entry | 32 |
 | Required secrets, and custom secrets, of an entry | 32 each |
 | SSH keys of an entry | 16 |
+| MCP servers of the file, and names in the `mcp` key of an entry | 32 each |
+| Arguments of an MCP server | 63 |
 | Value of a custom secret | At least 8 bytes |
 
 A value in the file must not have control characters, bidi controls or
@@ -501,12 +606,21 @@ sandboxes:
         stripe: {host: api.stripe.com, env: [STRIPE_API_KEY], prefix: sk_test_}
     setup:
       - npm ci
+    mcp: [github]
   db:
     agent: codex
     name: db-tools
     mode: mountless
     mounts:
       - {source: ../schemas, target: /work/schemas, read_only: true}
+    mcp: []
+mcp:
+  servers:
+    - name: github
+      url: https://api.githubcopilot.com/mcp/
+      auth: {secret: github}
+      tools:
+        deny: ["delete_*"]
 ```
 
 Start only one entry of a file in another folder:
@@ -536,6 +650,10 @@ A script cannot give the value of a custom secret. For a new sandbox,
 | `the required secrets NAME do not exist` | Set the secret with `sandpit secret set NAME`. |
 | `... is a guest variable of ...; Use secrets: instead` | Remove the variable from `env`, and use `secrets:`. |
 | `policy rule conflict` | Remove your rule with the other decision (`sandpit policy rm ID`), or change the file. |
+| `the MCP server NAME waits for an approval` | Examine the server with `sandpit mcp inspect NAME --sandbox SANDBOX`. Then approve it with `sandpit mcp approve NAME --sandbox SANDBOX`. |
+| `the file has no MCP server NAME in mcp.servers` | Add the server to `mcp.servers`, or remove the name from the `mcp` key of the entry. |
+| `sandbox SANDBOX already has the MCP server NAME, which did not come from an environment file` | Remove your definition with `sandpit mcp rm NAME --sandbox SANDBOX`, and run `env up` again. Or keep your definition. |
+| `the MCP server NAME uses the secret SECRET, which does not exist` | Set the secret with `sandpit secret set SECRET`. |
 | `setup line N exited with code C` | Correct the line. Remove the sandbox with `sandpit rm -f NAME`, and run `env up` again. |
 | `sandbox NAME belongs to the entry KEY of FILE` | Give the entry another name. |
 | `more than one sandbox has the labels of this entry` | Remove the extra sandboxes. |

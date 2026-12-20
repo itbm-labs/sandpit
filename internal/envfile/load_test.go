@@ -1,13 +1,16 @@
 package envfile
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/mcpdef"
 )
 
 // parseText parses text as the file sandpit.yaml in a new folder.
@@ -157,6 +160,30 @@ func TestDigest(t *testing.T) {
 	if a.Digest() == c.Digest() {
 		t.Fatal("a change of a setup line kept the digest")
 	}
+	// A file with no mcp key has the normalised form that it had before
+	// the key existed, so its digest stays the same.
+	if j, err := json.Marshal(a); err != nil || strings.Contains(string(j), "mcp") {
+		t.Fatalf("normalised form %s, %v", j, err)
+	}
+	// The mcp key is in the digest: the trust prompt covers it.
+	m, err := parseText(t, mcpGoodFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []struct{ from, to string }{
+		{"mcp-server-fetch", "mcp-server-fetsh"},
+		{"api: {agent: codex, mcp: [fetch]}", "api: {agent: codex}"},
+		{"db: {agent: claude, name: db-dev, mcp: []}", "db: {agent: claude, name: db-dev}"},
+		{"https://mcp.linear.app/mcp", "https://mcp.linear.app/other"},
+	} {
+		n, err := parseText(t, strings.Replace(mcpGoodFile, change.from, change.to, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.Digest() == m.Digest() {
+			t.Errorf("the change %q kept the digest", change.to)
+		}
+	}
 }
 
 func TestParseErrors(t *testing.T) {
@@ -253,6 +280,43 @@ func TestParseErrors(t *testing.T) {
 		{"setup map", entry("    setup: {a: b}\n"), ":4:12: ", "must be a list"},
 		{"same identity", "version: 1\nsandboxes:\n  web: {agent: claude}\n  api: {agent: claude, mode: direct}\n", "", "each one needs a name"},
 		{"same name", "version: 1\nsandboxes:\n  web: {name: dev}\n  api: {name: dev}\n", ":4:15: ", "the entry \"web\" has the same name \"dev\""},
+		{"mcp not a mapping", mcpFile("[a]"), ":2:6: mcp: ", "must be a mapping"},
+		{"mcp unknown key", "version: 1\nmcp: {hosts: []}\nsandboxes: {web: {}}\n", ":2:7: mcp: ", `unknown key "hosts"`},
+		{"mcp server null", mcpServers("- \n"), ":4:6: mcp.servers[0]: ", "must be an MCP server"},
+		{"mcp server unknown key", mcpServers("- {name: a, url: \"https://a.example\", token: x}\n"), ":4:43: mcp.servers[0]: ", `unknown key "token"`},
+		{"mcp no name", mcpServers("- {url: \"https://a.example\"}\n"), ":4:7: mcp.servers[0].name: ", "has no name"},
+		{"mcp bad name", mcpServers("- {name: GitHub, url: \"https://a.example\"}\n"), ":4:14: mcp.servers[0].name: ", "the name \"GitHub\" is not valid"},
+		{"mcp same name", mcpServers("- {name: a, url: \"https://a.example\"}\n    - {name: a, command: uvx}\n"), ":5:14: mcp.servers[1].name: ", "another MCP server has the name"},
+		{"mcp no url", mcpServers("- {name: a}\n"), ":4:7: mcp.servers[0]: ", "give the MCP server a url"},
+		{"mcp url and command", mcpServers("- {name: a, url: \"https://a.example\", command: uvx}\n"), ":4:7: mcp.servers[0]: ", "not both"},
+		{"mcp args no command", mcpServers("- {name: a, url: \"https://a.example\", args: [x]}\n"), ":4:49: mcp.servers[0].args: ", "only a server with a command has args"},
+		{"mcp transport url", mcpServers("- {name: a, url: \"https://a.example\", transport: stdio}\n"), ":4:54: mcp.servers[0].transport: ", "use http or sse"},
+		{"mcp transport command", mcpServers("- {name: a, command: uvx, transport: sse}\n"), "", "has the transport stdio"},
+		{"mcp env for url", mcpServers("- {name: a, url: \"https://a.example\", env: {A: b}}\n"), ":4:48: mcp.servers[0].env: ", "only a server with a command has env"},
+		{"mcp network for url", mcpServers("- {name: a, url: \"https://a.example\", network: {allow: [b.example]}}\n"), "", "only a server with a command has network"},
+		{"mcp headers for command", mcpServers("- {name: a, command: uvx, headers: {X-A: b}}\n"), "", "only a server with a url has headers"},
+		{"mcp auth for command", mcpServers("- {name: a, command: uvx, auth: {oauth: true}}\n"), "", "only a server with a url has auth"},
+		{"mcp http host", mcpServers("- {name: a, url: \"http://a.example/mcp\"}\n"), ":4:22: mcp.servers[0].url: ", "use https"},
+		{"mcp credential header", mcpServers("- {name: a, url: \"https://a.example\", headers: {Authorization: x}}\n"), "", "mcp.servers[0].headers: "},
+		{"mcp credential env", mcpServers("- {name: a, command: uvx, env: {API_TOKEN: x}}\n"), ":4:36: mcp.servers[0].env: ", "looks like a credential"},
+		{"mcp bad secret", mcpServers("- {name: a, command: uvx, secrets: {TOKEN: \"bad name\"}}\n"), "", "the secret name"},
+		{"mcp auth kind", mcpServers("- {name: a, url: \"https://a.example\", auth: {secret: k, kind: header}}\n"), "", "mcp.servers[0].auth.header: give the header name"},
+		{"mcp oauth text", mcpServers("- {name: a, url: \"https://a.example\", auth: {oauth: yes}}\n"), "", "must be true or false"},
+		{"mcp network pattern", mcpServers("- {name: a, command: uvx, network: {allow: [\"http://x/\"]}}\n"), "", "mcp.servers[0].network.allow: host pattern 1 is not valid"},
+		{"mcp tools pattern", mcpServers("- {name: a, command: uvx, tools: {deny: [\"a b\"]}}\n"), "", "mcp.servers[0].tools.deny: pattern 1"},
+		{"mcp timeout", mcpServers("- {name: a, command: uvx, timeout: 10x}\n"), ":4:40: mcp.servers[0].timeout: ", "use a duration"},
+		{"mcp timeout long", mcpServers("- {name: a, command: uvx, timeout: 2h}\n"), "", "from 1s to 1h"},
+		{"mcp timeout part", mcpServers("- {name: a, command: uvx, timeout: 1.5s}\n"), "", "whole seconds"},
+		{"mcp memory", mcpServers("- {name: a, command: uvx, resources: {memory: 1MiB}}\n"), "", "mcp.servers[0].resources: memory must be 0, or from 64 MiB"},
+		{"mcp forward", mcpServers("- {name: a, url: \"https://a.example\", forward: [shell]}\n"), "", "use sampling or elicitation"},
+		{"mcp agents", mcpServers("- {name: a, url: \"https://a.example\", agents: [Claude]}\n"), "", "mcp.servers[0].agents: the agent name"},
+		{"mcp command control", mcpServers("- {name: a, command: \"uvx\\u001b[2J\"}\n"), ":4:26: mcp.servers[0].command: ", "control character"},
+		{"mcp arg bidi", mcpServers("- {name: a, command: uvx, args: [\"a\\u202eb\"]}\n"), ":4:38: mcp.servers[0].args[0]: ", "control character"},
+		{"mcp too many", mcpFile("{servers: [" + strings.Repeat("{name: a, command: x}, ", MaxMCPServers+1) + "]}"), "", "the limit is 32"},
+		{"mcp select unknown", mcpServers("- {name: a, command: uvx}\n") + "  web2: {agent: codex, mcp: [b]}\n", ":7:30: sandboxes.web2.mcp[0]: ", "the file has no MCP server \"b\""},
+		{"mcp select twice", mcpServers("- {name: a, command: uvx}\n") + "  web2: {agent: codex, mcp: [a, a]}\n", "", "is given more than once"},
+		{"mcp select null", entry("    mcp:\n"), ":4:9: sandboxes.web.mcp: ", "use [] for none"},
+		{"mcp select map", entry("    mcp: {a: b}\n"), ":4:10: sandboxes.web.mcp: ", "must be a list"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, err := parseText(t, tc.text)
@@ -275,6 +339,127 @@ func TestParseErrors(t *testing.T) {
 				t.Fatalf("error %q: want position %q and text %q", err, tc.pos, tc.want)
 			}
 		})
+	}
+}
+
+// mcpFile returns a file with the value mcp for the key mcp, and one
+// entry web.
+func mcpFile(mcp string) string {
+	return "version: 1\nmcp: " + mcp + "\nsandboxes:\n  web: {agent: claude}\n"
+}
+
+// mcpServers returns a file with the list items of mcp.servers, and one
+// entry web. The items start at line 4, column 5.
+func mcpServers(items string) string {
+	return "version: 1\nmcp:\n  servers:\n    " + items + "sandboxes:\n  web: {agent: claude}\n"
+}
+
+const mcpGoodFile = `version: 1
+mcp:
+  servers:
+    - {name: linear, url: "https://mcp.linear.app/mcp", auth: {oauth: true, scopes: [read]}}
+    - name: search
+      url: https://search.example.com/mcp
+      transport: sse
+      headers: {X-Client: sandpit}
+      auth: {secret: search-key, kind: header, header: X-Api-Key}
+      tools: {allow: ["search_*"], deny: [search_admin]}
+      tool_prefix: s_
+      timeout: 90s
+      agents: [claude]
+      forward: [sampling]
+    - name: fetch
+      command: uvx
+      args: [mcp-server-fetch, --verbose]
+      image: ghcr.io/example/fetch:1
+      env: {LOG_LEVEL: info}
+      secrets: {GITHUB_PERSONAL_ACCESS_TOKEN: github}
+      network: {allow: [api.github.com]}
+      resources: {cpus: 1, memory: 1GiB}
+sandboxes:
+  web: {agent: claude, name: web-dev}
+  api: {agent: codex, mcp: [fetch]}
+  db: {agent: claude, name: db-dev, mcp: []}
+`
+
+func TestParseMCP(t *testing.T) {
+	f, err := parseText(t, mcpGoodFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(f.MCP.Servers); n != 3 {
+		t.Fatalf("%d MCP servers", n)
+	}
+	if f.LookupMCP("search") == nil || f.LookupMCP("nope") != nil {
+		t.Fatal("LookupMCP")
+	}
+	// The selection of each entry.
+	for key, want := range map[string]string{"web": "linear,search,fetch", "api": "fetch", "db": ""} {
+		var got []string
+		for _, m := range f.mcpServers(f.Lookup(key)) {
+			got = append(got, m.Name)
+		}
+		if strings.Join(got, ",") != want {
+			t.Errorf("servers of %s: %v, want %s", key, got, want)
+		}
+	}
+	if f.Lookup("web").MCP != nil || f.Lookup("db").MCP == nil || len(*f.Lookup("db").MCP) != 0 {
+		t.Fatal("the mcp key of an entry: nil is all servers, [] is none")
+	}
+
+	// The definitions for the daemon.
+	lin := f.LookupMCP("linear").def()
+	if lin.Transport != mcpdef.TransportHTTP || lin.URL != "https://mcp.linear.app/mcp" || !lin.Auth.OAuth || lin.Source != mcpdef.SourceEnv || !lin.Enabled {
+		t.Fatalf("linear %+v", lin)
+	}
+	search := f.LookupMCP("search").def()
+	if search.Transport != mcpdef.TransportSSE || search.Timeout != 90*time.Second || search.Auth.Kind != mcpdef.AuthHeader ||
+		search.ToolPrefix != "s_" || len(search.Tools.Allow) != 1 || search.Forward[0] != mcpdef.ForwardSampling {
+		t.Fatalf("search %+v", search)
+	}
+	fetch := f.LookupMCP("fetch").def()
+	if fetch.Transport != mcpdef.TransportStdio || strings.Join(fetch.Command, " ") != "uvx mcp-server-fetch --verbose" ||
+		fetch.Resources.MemoryBytes != 1<<30 || fetch.Resources.CPUs != 1 || fetch.Secrets["GITHUB_PERSONAL_ACCESS_TOKEN"] != "github" ||
+		fetch.NetworkAllow[0] != "api.github.com" {
+		t.Fatalf("fetch %+v", fetch)
+	}
+	for _, d := range []mcpdef.Server{lin, search, fetch} {
+		d.Scope = "web"
+		if err := mcpdef.Validate(d); err != nil {
+			t.Errorf("%s: %v", d.Name, err)
+		}
+	}
+	// A secret with no kind is bearer, as in the daemon.
+	g, err := parseText(t, mcpServers("- {name: a, url: \"https://a.example\", auth: {secret: k}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := g.MCP.Servers[0].def(); d.Auth.Kind != mcpdef.AuthBearer {
+		t.Fatalf("auth %+v", d.Auth)
+	}
+	if got := f.Position("mcp.servers[2].args[1]"); got != (Pos{17, 32}) {
+		t.Fatalf("position %v", got)
+	}
+}
+
+// An sbxenv file has the form {name, url} or {name, command, args}.
+func TestParseMCPSbxenv(t *testing.T) {
+	f, err := parseText(t, `version: 1
+mcp:
+  servers:
+    - name: docs
+      url: https://docs.example.com/mcp
+    - name: files
+      command: npx
+      args: ["-y", "@modelcontextprotocol/server-filesystem", "/work"]
+sandboxes:
+  web: {agent: claude}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := f.MCP.Servers[1].def(); d.Transport != mcpdef.TransportStdio || len(d.Command) != 4 {
+		t.Fatalf("files %+v", d)
 	}
 }
 

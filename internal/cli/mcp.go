@@ -499,10 +499,12 @@ func mcpAuthText(srv *api.McpServer) string {
 }
 
 // mcpSpecOf returns the spec of a definition: the definition without the
-// fields that the daemon sets.
+// fields that the daemon sets. It also leaves out the source, so a put of
+// the spec gives the source user.
 func mcpSpecOf(srv *api.McpServer) (api.McpServerSpec, error) {
 	var spec api.McpServerSpec
 	err := remarshal(srv, &spec)
+	spec.Source = nil
 	return spec, err
 }
 

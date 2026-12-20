@@ -31,10 +31,14 @@ class McpServer:
     Attributes:
         transport (McpTransport): `http`: Streamable HTTP. `sse`: the old HTTP with server-sent events. `stdio`: a local
             program in a helper sandbox.
+        source (McpServerSource): Where an MCP server definition comes from. `user`: from the CLI, the
+            API or the desktop app. `env`: from an environment file (`sandpit
+            env up`). A put with no source gives the source `user`. A
+            definition with the source `env` must have a sandbox scope. It is
+            not approved at once, and it keeps its approval only when a put does
+            not change it.
         name (str):
         scope (str): `global`, or the name of a sandbox.
-        source (McpServerSource): `user`: from the CLI, the API or the desktop app. `env`: from an environment file
-            (`sandpit env up`).
         approved (bool):
         auth_state (McpServerAuthState): `none`: no authentication. `secret`: the secret exists. `missing`: the secret
             does not exist. `oauth`: the OAuth tokens work. `login_needed`: sign in with `startMcpLogin`. `login_expired`:
@@ -63,9 +67,9 @@ class McpServer:
     """
 
     transport: McpTransport
+    source: McpServerSource
     name: str
     scope: str
-    source: McpServerSource
     approved: bool
     auth_state: McpServerAuthState
     url: str | Unset = UNSET
@@ -90,11 +94,11 @@ class McpServer:
     def to_dict(self) -> dict[str, Any]:
         transport = self.transport.value
 
+        source = self.source.value
+
         name = self.name
 
         scope = self.scope
-
-        source = self.source.value
 
         approved = self.approved
 
@@ -166,9 +170,9 @@ class McpServer:
         field_dict.update(
             {
                 "transport": transport,
+                "source": source,
                 "name": name,
                 "scope": scope,
-                "source": source,
                 "approved": approved,
                 "auth_state": auth_state,
             }
@@ -221,11 +225,11 @@ class McpServer:
         d = dict(src_dict)
         transport = McpTransport(d.pop("transport"))
 
+        source = McpServerSource(d.pop("source"))
+
         name = d.pop("name")
 
         scope = d.pop("scope")
-
-        source = McpServerSource(d.pop("source"))
 
         approved = d.pop("approved")
 
@@ -304,9 +308,9 @@ class McpServer:
 
         mcp_server = cls(
             transport=transport,
+            source=source,
             name=name,
             scope=scope,
-            source=source,
             approved=approved,
             auth_state=auth_state,
             url=url,

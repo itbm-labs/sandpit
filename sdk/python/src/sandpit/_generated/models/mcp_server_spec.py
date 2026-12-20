@@ -7,6 +7,7 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 from ..models.mcp_forward import McpForward
+from ..models.mcp_server_source import McpServerSource
 from ..models.mcp_transport import McpTransport
 from ..types import UNSET, Unset
 
@@ -50,6 +51,12 @@ class McpServerSpec:
             enabled (bool | Unset):  Default: True.
             forward (list[McpForward] | Unset): The server-to-client requests that the gateway passes to the guest. Empty
                 means none.
+            source (McpServerSource | Unset): Where an MCP server definition comes from. `user`: from the CLI, the
+                API or the desktop app. `env`: from an environment file (`sandpit
+                env up`). A put with no source gives the source `user`. A
+                definition with the source `env` must have a sandbox scope. It is
+                not approved at once, and it keeps its approval only when a put does
+                not change it.
     """
 
     transport: McpTransport
@@ -69,6 +76,7 @@ class McpServerSpec:
     agents: list[str] | Unset = UNSET
     enabled: bool | Unset = True
     forward: list[McpForward] | Unset = UNSET
+    source: McpServerSource | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -131,6 +139,10 @@ class McpServerSpec:
                 forward_item = forward_item_data.value
                 forward.append(forward_item)
 
+        source: str | Unset = UNSET
+        if not isinstance(self.source, Unset):
+            source = self.source.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -170,6 +182,8 @@ class McpServerSpec:
             field_dict["enabled"] = enabled
         if forward is not UNSET:
             field_dict["forward"] = forward
+        if source is not UNSET:
+            field_dict["source"] = source
 
         return field_dict
 
@@ -248,6 +262,13 @@ class McpServerSpec:
 
                 forward.append(forward_item)
 
+        _source = d.pop("source", UNSET)
+        source: McpServerSource | Unset
+        if isinstance(_source, Unset):
+            source = UNSET
+        else:
+            source = McpServerSource(_source)
+
         mcp_server_spec = cls(
             transport=transport,
             url=url,
@@ -266,6 +287,7 @@ class McpServerSpec:
             agents=agents,
             enabled=enabled,
             forward=forward,
+            source=source,
         )
 
         mcp_server_spec.additional_properties = d
