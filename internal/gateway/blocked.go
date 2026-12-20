@@ -59,6 +59,9 @@ func allowHint(host, ruleID, reason string) string {
 	switch {
 	case ruleID == policy.RuleGateway:
 		return "No rule can allow an address of the sandbox network.\n"
+	case ruleID == policy.RuleDaemonAPI:
+		return "No rule can allow the API of the Sandpit daemon. Use the sandpit command on the\n" +
+			"host, not in the sandbox.\n"
 	case ruleID == policy.RulePublishedPort:
 		return "No rule can allow the host address of a published port. In the sandbox that\n" +
 			"publishes the port, connect to the guest port on 127.0.0.1.\n"

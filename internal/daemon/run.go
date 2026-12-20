@@ -209,6 +209,8 @@ type daemon struct {
 	// mcp is the MCP gateway, or nil when the file of the MCP server
 	// definitions does not open. close closes it before the manager.
 	mcp *mcpgw.Service
+	// remote is the remote socket and the TLS listener (remote.go).
+	remote *remote
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -286,6 +288,10 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("load the Sandpit CA: %w", err)
 	}
+	// The remote socket and the TLS listener. The keys of the TLS
+	// listener are in the system scope of the store, as the key of the
+	// Sandpit CA. The gateway refuses guest connections to the listener.
+	d.remote = newRemote(settings, p, d.store, log.With("part", "remote"))
 
 	d.bus = events.NewBus(eventHistory)
 	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus})
@@ -410,6 +416,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		UpstreamProxy:   proxy,
 		UpstreamRootCAs: roots,
 		PublishedPorts:  ports,
+		ReservedPort:    d.remote.reserved,
 		Mirror:          d.mirror,
 		Logger:          log.With("part", "gateway"),
 	})
@@ -543,6 +550,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The OAuth logins of the MCP servers come from the same service.
 		MCP:       mcpService,
 		MCPLogins: mcpLogins,
+		// GET /v1/system/remote and the client bundles of the TLS
+		// listener.
+		Remote: d.remote,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -999,23 +1009,43 @@ func (d *daemon) serve(ctx context.Context, inst *instance, logHandler slog.Hand
 
 	baseCtx, cancelBase := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelBase()
-	srv := &http.Server{
-		Handler:           d.handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          slog.NewLogLogger(logHandler, slog.LevelWarn),
-		BaseContext:       func(net.Listener) context.Context { return baseCtx },
-		// Each connection of this socket is local: a request with no
-		// token gets the admin scope.
-		ConnContext: server.ConnContext(server.TransportLocal),
+	// One HTTP server for each listener, all with the same handler. Each
+	// connection of the local socket is local: a request with no token
+	// gets the admin scope. Each request on the remote socket and on the
+	// TLS listener needs a token.
+	listeners := []apiListener{{ln: pl, transport: server.TransportLocal}}
+	if d.remote != nil {
+		listeners = append(listeners, d.remote.listeners()...)
+		defer d.remote.close()
 	}
-	// At a stop, end the event streams and the attach sessions, which
-	// never end by themselves.
-	srv.RegisterOnShutdown(cancelBase)
-
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.Serve(pl) }()
+	servers := make([]*http.Server, 0, len(listeners))
+	serveErr := make(chan error, len(listeners))
+	for _, l := range listeners {
+		errLog := slog.NewLogLogger(logHandler, slog.LevelWarn)
+		if l.tls {
+			errLog = tlsErrorLog(logHandler)
+		}
+		srv := &http.Server{
+			Handler:           d.handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+			MaxHeaderBytes:    64 << 10,
+			ErrorLog:          errLog,
+			BaseContext:       func(net.Listener) context.Context { return baseCtx },
+			ConnContext:       server.ConnContext(l.transport),
+		}
+		// At a stop, end the event streams and the attach sessions,
+		// which never end by themselves.
+		srv.RegisterOnShutdown(cancelBase)
+		servers = append(servers, srv)
+		go func() {
+			if err := srv.Serve(l.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serveErr <- fmt.Errorf("%s listener: %w", l.transport, err)
+				return
+			}
+			serveErr <- http.ErrServerClosed
+		}()
+	}
 	d.log.Info("the API listens", "socket", d.paths.Socket())
 	// With Type=notify, systemd waits for READY=1 before it sends a reload
 	// (SIGHUP) or counts the start as done.
@@ -1049,10 +1079,17 @@ loop:
 	d.notify("STOPPING=1")
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil {
-		d.log.Warn("the API did not stop in time; closing the open connections", "error", err)
-		_ = srv.Close()
+	// All servers stop together, in the same time limit.
+	var wg sync.WaitGroup
+	for _, srv := range servers {
+		wg.Go(func() {
+			if err := srv.Shutdown(sctx); err != nil {
+				d.log.Warn("the API did not stop in time; closing the open connections", "error", err)
+				_ = srv.Close()
+			}
+		})
 	}
+	wg.Wait()
 	return result
 }
 

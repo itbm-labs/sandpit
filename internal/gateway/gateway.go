@@ -110,6 +110,13 @@
 // cannot open a published port. A name with other addresses goes to an
 // address that is not published.
 //
+// The daemon API: the gateway refuses each upstream connection to the
+// address of the TLS listener of the daemon (Options.ReservedPort), with
+// the rule ID policy.RuleDaemonAPI. The check applies on the same paths
+// as the check for published ports. No rule can open the listener, so a
+// sandbox cannot send requests to the daemon, also with a stolen client
+// certificate.
+//
 // UDP and ICMP: UDP other than DNS and all ICMP never reach the gateway.
 // The helper drops them and counts them. QUIC clients then use TCP.
 //
@@ -265,6 +272,12 @@ type Options struct {
 	// port. For host.sandpit.internal, it checks 127.0.0.1. Nil turns the
 	// check off.
 	PublishedPorts PortLookup
+	// ReservedPort tells if a connection to ip and port goes to the TLS
+	// listener of the daemon. The gateway refuses such a connection with
+	// the rule ID policy.RuleDaemonAPI, also when a rule allows the
+	// address. For host.sandpit.internal, it checks 127.0.0.1. Nil turns
+	// the check off.
+	ReservedPort func(ip netip.Addr, port uint16) bool
 	// OAuth handles the OAuth endpoints in the requests that the gateway
 	// decrypts. Nil sends these requests upstream as other requests. The
 	// gateway gives OAuth only TLS requests of a sandbox with credential
