@@ -98,6 +98,20 @@ const (
 	// KitOpenURLDir first in the PATH of the hooks, of the workload and of
 	// each exec.
 	FeatureKitOpenURL = "kit-open-url"
+	// FeatureKitDockerAuth tells that the guest agent applies
+	// Config.Kit.DockerAuth.
+	FeatureKitDockerAuth = "kit-docker-auth"
+)
+
+// The Docker configuration of docker-auth@1 (KitConfig.DockerAuth).
+const (
+	// KitDockerConfigDir is the folder of the configuration. The daemon
+	// sets DOCKER_CONFIG to it.
+	KitDockerConfigDir = "/run/sandpit-docker"
+	// KitDockerConfig is the configuration file.
+	KitDockerConfig = KitDockerConfigDir + "/config.json"
+	// MaxKitDockerAuth is the largest configuration, in bytes.
+	MaxKitDockerAuth = 64 << 10
 )
 
 // The xdg-open helper of open-url@1 (KitConfig.OpenURL). The helper is a
@@ -285,6 +299,17 @@ type KitConfig struct {
 	// verb means that no verb of the kits applies. The guest agent applies
 	// it only when FeatureKitSessions is in its hello answer.
 	Sessions *KitSessions `json:"sessions,omitempty"`
+	// Clipboard turns on the clipboard helpers of clipboard@1
+	// (kitclipboard.go). The guest agent applies it only when
+	// FeatureKitClipboard is in its hello answer.
+	Clipboard bool `json:"clipboard,omitempty"`
+	// DockerAuth is the Docker configuration of docker-auth@1, with
+	// placeholder logins only. The guest agent writes it to
+	// KitDockerConfig at the start of OpKitInstall and of OpKitStart,
+	// before the hooks, and replaces the file that is there. Empty means
+	// no file. The guest agent applies it only when FeatureKitDockerAuth
+	// is in its hello answer.
+	DockerAuth []byte `json:"docker_auth,omitempty"`
 }
 
 // KitGitIdentity is the Git identity of git-identity@1. Each value is
@@ -455,6 +480,8 @@ type PortReverse struct {
 //   - The profiles, the skill store folders and the skills follow the
 //     rules of validateContext.
 //   - The session verbs follow the rules of KitSessions.validate.
+//   - The Docker configuration is a JSON object of at most
+//     MaxKitDockerAuth bytes.
 //   - The JSON form has at most MaxKitConfigBytes bytes.
 //
 // Validate does not check that a user, a file or a program exists in the
@@ -550,6 +577,15 @@ func (k *KitConfig) Validate() error {
 	}
 	if err := k.Sessions.validate(); err != nil {
 		return err
+	}
+	if len(k.DockerAuth) > MaxKitDockerAuth {
+		return fmt.Errorf("kit: the Docker configuration has %d bytes; the limit is %d", len(k.DockerAuth), MaxKitDockerAuth)
+	}
+	if len(k.DockerAuth) > 0 {
+		var obj map[string]json.RawMessage
+		if json.Unmarshal(k.DockerAuth, &obj) != nil || obj == nil {
+			return errors.New("kit: the Docker configuration is not a JSON object")
+		}
 	}
 	// The other checks limit each part, so this marshal has a bounded
 	// size.

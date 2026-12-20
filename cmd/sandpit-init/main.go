@@ -10,6 +10,11 @@
 // The program name "xdg-open" (guestproto.KitOpenURLHelper, the helper of
 // open-url@1) runs the same shim.
 //
+// When the program name is the name of a clipboard helper of clipboard@1
+// (guestproto.KitClipboardHelpers, for example "wl-copy" or "xclip"),
+// sandpit-init runs as that helper. The helper reads or writes the
+// clipboard of the sandbox, which the daemon keeps on the host.
+//
 // When the program name is "sandpit-sftp-server"
 // (guestproto.SFTPServerName), sandpit-init runs as the SFTP child of the
 // SSH server of the guest agent. The child changes to the SSH user, then
@@ -29,6 +34,9 @@ func main() {
 		switch filepath.Base(os.Args[0]) {
 		case filepath.Base(guestproto.BrowserShim), filepath.Base(guestproto.KitOpenURLHelper):
 			os.Exit(agent.BrowserShim(os.Args[1:]))
+		}
+		if name := filepath.Base(os.Args[0]); guestproto.IsKitClipboardHelper(name) {
+			os.Exit(agent.ClipboardHelper(name, os.Args[1:]))
 		}
 	}
 	if len(os.Args) > 0 && filepath.Base(os.Args[0]) == guestproto.SFTPServerName {

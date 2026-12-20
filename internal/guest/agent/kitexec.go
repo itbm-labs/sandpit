@@ -238,6 +238,7 @@ func (a *agent) kitHookEnv(h guestproto.KitHook, u userInfo) []string {
 		m[k] = v
 	}
 	kitOpenURLPath(a.cfg.Kit, m)
+	kitClipboardPath(a.cfg.Kit, m)
 	out := make([]string, 0, len(m))
 	for k, v := range m {
 		out = append(out, k+"="+v)
@@ -486,6 +487,7 @@ func kitExecEnv(kc *guestproto.KitConfig, env []string) []string {
 		m[k] = v
 	}
 	kitOpenURLPath(kc, m)
+	kitClipboardPath(kc, m)
 	out := make([]string, 0, len(m))
 	for k, v := range m {
 		out = append(out, k+"="+v)

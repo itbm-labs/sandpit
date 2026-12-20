@@ -111,6 +111,7 @@ func (m *manager) kitHostClaims(ctx context.Context, sb *Sandbox, opts *KitOptio
 		}
 	}
 	m.kitOpenURLClaim(opts, sel, withheld)
+	m.kitClipboardClaim(opts, sel, withheld)
 	return withheld
 }
 

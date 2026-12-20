@@ -368,6 +368,14 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Body = &misuseBody{ReadCloser: req.Body, ri: ri}
 		}
 	}
+	// The registry logins of docker-auth@1 (credentials/dockerauth.go).
+	var dx *credentials.DockerExchange
+	if da := credentials.DockerAuthFor(p.f.sb.ID); da != nil {
+		var err error
+		if dx, err = da.Prepare(req, ri.credHost, ri.tls); err != nil {
+			return nil, err
+		}
+	}
 	send := func(req *http.Request) (*http.Response, error) { return p.send(req, ri, vals) }
 	var resp *http.Response
 	var err error
@@ -388,6 +396,10 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if vals != nil {
 		vals.ScrubResponse(resp)
+	}
+	if err := dx.Response(resp); err != nil {
+		_ = resp.Body.Close()
+		return nil, err
 	}
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {

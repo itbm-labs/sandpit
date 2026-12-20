@@ -177,6 +177,18 @@ func (a *agent) runKitInstall(req guestproto.Request) guestproto.Response {
 		a.log.printf("kit install: %v", err)
 		return errResp("%v", err)
 	}
+	// The install hooks of clipboard@1 need the clipboard helpers
+	// (clipboard.go).
+	if err := a.checkKitClipboard(kc); err != nil {
+		a.log.printf("kit install: %v", err)
+		return errResp("%v", err)
+	}
+	// The install hooks of docker-auth@1 need the Docker configuration
+	// (dockerauth.go).
+	if err := a.applyKitDockerAuth(kc); err != nil {
+		a.log.printf("kit install: %v", err)
+		return errResp("%v", err)
+	}
 	deadline := kitDeadline(req, kitInstallStepTimeout)
 	var results []guestproto.KitHookResult
 	for i, h := range kc.Install {
