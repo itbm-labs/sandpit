@@ -5,9 +5,9 @@ the permissions of kits (grants and approvals), what occurs at each start
 of a kit sandbox, how to make a kit sandbox again (recreate), the
 organisation policy, the limits and how to correct problems.
 
-In this version, you make kit sandboxes through the API or the Go SDK. The
-`sandpit` command does not have the `--kit` flags and the `recreate`
-command yet.
+You can use kits with the `sandpit` command, the API or the Go SDK. Each
+section gives the command first, then the API. See
+[Kit commands](#kit-commands) for a list of the commands.
 
 ## What a kit is
 
@@ -42,8 +42,31 @@ error or API answer shows them.
 
 ## Make a sandbox from kits
 
-Give the kits in the `kits` field of `POST /v1/sandboxes`, the workload kit
-first:
+Give each kit with `--kit` to `sandpit create` or `sandpit run`. Give the
+workload kit first:
+
+```sh
+sandpit create shell --name my-kit-box \
+  --kit ghcr.io/acme/agent-kit:1,region=eu \
+  --kit ghcr.io/acme/tools-kit:2 \
+  --reject-capability clipboard@1
+```
+
+The value of `--kit` is `REF[,NAME=VALUE...]`: the kit reference, then
+the arguments of the kit. A comma that comes before `NAME=` starts a new
+argument. Another comma is part of the value before it, so
+`--kit ghcr.io/acme/kit:1,hosts=a,b` gives the value `a,b` to `hosts`.
+Other processes on the host can read the command line. Do not give a
+secret as an argument value on the command line.
+
+`sandpit run AGENT --kit REF` makes the sandbox and attaches to it. With no
+AGENT, `sandpit run --kit REF` uses the sandbox of the folder that has
+these kits. `--template` does not work with `--kit`, and
+`--reject-capability` and the `--kit-*` flags need `--kit`. A relative
+path in an `oci-layout:` reference starts at the current folder.
+
+With the API, give the kits in the `kits` field of `POST /v1/sandboxes`,
+the workload kit first:
 
 ```json
 {
@@ -96,7 +119,9 @@ The create does these steps:
 8. It writes the kit state of the sandbox.
 
 The kits are fixed when you make the sandbox. A create with the same
-agent, workspace, kits and arguments uses the sandbox that exists. A
+agent, workspace, kits and arguments uses the sandbox that exists.
+`sandpit run` with the name of a kit sandbox and other kits stops, and
+tells you to recreate the sandbox. A
 create with the name of a kit sandbox and other kits, other arguments,
 other `reject_capabilities` or other `kit_options` fails with the code
 `conflict`. To change the kits, recreate the sandbox (see
@@ -110,10 +135,17 @@ ports, the host paths and the other services. A **grant** records a
 surface that you approved for a set of kits. A **widening** is an entry of
 the surface that the grant does not cover.
 
-- `POST /v1/kits/inspect` shows the surface of kits and the widenings
-  against the stored grant. It makes nothing.
-- `PUT /v1/kits/grants` stores a grant for kits. It needs the `admin`
-  scope.
+- `sandpit kit inspect REF...` (`POST /v1/kits/inspect`) shows the
+  capabilities and the surface of kits, and the widenings against the
+  stored grant. It makes nothing.
+- `sandpit kit grant REF...` (`PUT /v1/kits/grants`) shows the same
+  summary, asks, and stores a grant for the kits. It needs the `admin`
+  scope. With no terminal, or with `--no-input`, give `--yes`.
+- `sandpit kit grants` lists the grants. `sandpit kit revoke ID` removes a
+  grant. The next create with these kits asks again.
+
+Give the kits to `kit inspect` and `kit grant` as to `--kit`: the workload
+kit first, each with its arguments.
 
 When the kits of a create have widenings:
 
@@ -124,26 +156,44 @@ When the kits of a create have widenings:
 - With approvals off, the create fails with the code `forbidden` and the
   reason `kit_approval_required`. The hint gives the kits to approve.
 
+When `sandpit create`, `sandpit run` or `sandpit recreate` waits for a
+kit approval of its sandbox:
+
+- In a terminal, the command shows the widenings and asks. `y` allows
+  this create only. `a` allows and stores a grant. `N`, the default,
+  denies. After an allow, the command asks about each optional type. An
+  optional type stays off when you do not answer `y`.
+- With `--no-input`, the command denies the approval. The create fails
+  with the reason `kit_approval_required`.
+- When stdin is not a terminal, the command does not answer. It tells you
+  how to answer with `sandpit approvals`, `sandpit approve ID` and
+  `sandpit deny ID`.
+
+To answer an approval, the token needs the `admin` scope. To make a kit
+sandbox with no question, store a grant first with `sandpit kit grant`.
+
 The surface of an approval never goes into a log or an error, because it
 can hold argument values.
 
 ## Kit options
 
-`kit_options` gives host values to some capability types:
+`kit_options` gives host values to some capability types. The flags of
+`sandpit create`, `sandpit run` and `sandpit recreate` set them:
 
-| Field | Value |
-| --- | --- |
-| `ssh_agent_socket` | The host SSH agent socket for `ssh-agent@1`. |
-| `ssh_known_hosts` | A host `known_hosts` file for `ssh-agent@1`. |
-| `git_identity_config` | The host Git configuration file for `git-identity@1`, or `off`. |
-| `docker_auth_config` | The host Docker configuration file with the registry credentials for `docker-auth@1`. |
-| `skills_host_mode` | `readonly`, `off` or empty for `agent-skills@1`. |
-| `skills_host_store` | The host folder of the skill store. |
-| `open_url_isolated` | `true` keeps the URLs of `open-url@1` in the sandbox. |
-| `open_url_budget` | The largest number of URLs that `open-url@1` opens on the host, from 0 to 10000. 0 is the default. |
-| `clipboard_isolated` | `false` lets `clipboard@1` use the host clipboard. The default is `true`. |
+| Field | Flag | Value |
+| --- | --- | --- |
+| `ssh_agent_socket` | `--kit-ssh-agent-socket` | The host SSH agent socket for `ssh-agent@1`. |
+| `ssh_known_hosts` | `--kit-ssh-known-hosts` | A host `known_hosts` file for `ssh-agent@1`. |
+| `git_identity_config` | `--kit-git-identity-config` | The host Git configuration file for `git-identity@1`, or `off`. |
+| `docker_auth_config` | `--kit-docker-auth-config` | The host Docker configuration file with the registry credentials for `docker-auth@1`. |
+| `skills_host_mode` | `--kit-skills-host-mode` | `readonly`, `off` or empty for `agent-skills@1`. |
+| `skills_host_store` | `--kit-skills-host-store` | The host folder of the skill store. |
+| `open_url_isolated` | `--kit-open-url-isolated` | `true` keeps the URLs of `open-url@1` in the sandbox. |
+| `open_url_budget` | `--kit-open-url-budget` | The largest number of URLs that `open-url@1` opens on the host, from 0 to 10000. 0 is the default. |
+| `clipboard_isolated` | `--kit-clipboard-isolated` | `false` lets `clipboard@1` use the host clipboard. The default is `true`. |
 
-Each path must be an absolute, clean path on the daemon host. A field with
+Each path must be an absolute, clean path on the daemon host. The
+command makes a relative path absolute. A field with
 a host path needs the `admin` scope. A token with the `run` scope gets the
 code `forbidden`.
 
@@ -182,9 +232,24 @@ reason `kit_capability_unsupported`.
 
 ## Make a sandbox again (recreate)
 
-`POST /v1/sandboxes/{id}/recreate` makes the root disk of a kit sandbox
-again from its kits. It starts an operation of the kind
-`sandbox.recreate`. The body is optional:
+`sandpit recreate NAME` makes the root disk of a kit sandbox again from its
+kits:
+
+```sh
+sandpit recreate my-kit-box
+sandpit recreate my-kit-box --kit ghcr.io/acme/agent-kit:2
+sandpit recreate my-kit-box --reject-capability clipboard@1
+sandpit recreate my-kit-box --reject-capability ''
+```
+
+`--kit` gives new kits. `--reject-capability` gives the optional types to
+turn off, and `--reject-capability ''` turns them all on again. A
+`--kit-*` flag replaces all the kit options of the sandbox. With no flag,
+the sandbox keeps its kits, the types that it turned off and its kit
+options.
+
+With the API, `POST /v1/sandboxes/{id}/recreate` starts an operation of
+the kind `sandbox.recreate`. The body is optional:
 
 | Field | Value |
 | --- | --- |
@@ -222,6 +287,12 @@ new empty disk image, so the Docker data of the sandbox also goes.
 
 ## Kit state
 
+`sandpit kit selection NAME` shows the kit state of a sandbox: its kits
+with the names of their arguments, the kit phase, the selected and the
+skipped capability requests with the reason, and the permission surface.
+`--json` gives the kit state as JSON. `sandpit inspect NAME` shows the kits
+and the kit phase.
+
 `GET /v1/sandboxes/{id}/kit` gives the kit state of a sandbox:
 
 - `refs`: the kits with the names of their arguments. Each value is
@@ -236,6 +307,29 @@ new empty disk image, so the Docker data of the sandbox also goes.
 
 The daemon keeps the full kit state, with the argument values, in
 `<data>/sandboxes/<id>/kit.json` with the mode 0600.
+
+## Kit commands
+
+| Command | What it does |
+| --- | --- |
+| `sandpit kit pull REF` | Pulls a kit into the kit store. |
+| `sandpit kit ls` | Lists the kits in the kit store. |
+| `sandpit kit inspect REF...` | Shows the capabilities and the permissions of kits. |
+| `sandpit kit rm REF\|ID...` | Removes kits that no sandbox uses. |
+| `sandpit kit selection NAME` | Shows the kit state of a sandbox. |
+| `sandpit kit grants` | Lists the kit grants. |
+| `sandpit kit grant REF...` | Stores a grant for the permissions of kits. |
+| `sandpit kit revoke ID...` | Removes kit grants. |
+| `sandpit kit volumes ls [--sandbox NAME]` | Lists the volumes of kits (`volume@1`). |
+| `sandpit kit volumes rm VOLUME... [--sandbox NAME]` | Removes volumes of kits and their data. |
+| `sandpit kit host-mounts ls [--ref REF]` | Lists the host folders of kits (`host-mount@1`). |
+| `sandpit kit host-mounts rm ID...` | Removes host folders of kits and their data. |
+| `sandpit recreate NAME` | Makes a kit sandbox again from its kits. |
+
+The display names, the descriptions and the permissions come from the
+kits. The commands show each control character and each bidi control in
+them as an escape, for example `\x1b` or `\u202e`. See
+[the command reference](cli.md) for all the flags.
 
 ## Organisation policy
 
@@ -266,7 +360,7 @@ sandbox cannot start. Recreate it with other kits, or turn the type off.
 
 | Problem | What to do |
 | --- | --- |
-| `kit_approval_required` | Inspect the kits (`POST /v1/kits/inspect`) and store a grant (`PUT /v1/kits/grants`), or turn approvals on and approve the kits. |
+| `kit_approval_required` | Inspect the kits with `sandpit kit inspect REF...`, and store a grant with `sandpit kit grant REF...`. Or turn approvals on, and approve the kits in a terminal. |
 | `kit_capability_unsupported` | The daemon does not support a required type of the kits. Use other kits. For an optional type, turn it off with `reject_capabilities`. |
 | `org_locked` | The organisation policy does not allow the kit or the type. Ask your administrator, or use other kits. |
 | The kit state of the sandbox is missing or not valid. | Recreate the sandbox and give its kits with their arguments again. |

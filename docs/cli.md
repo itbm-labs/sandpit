@@ -79,6 +79,20 @@ mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
 
+With --kit, the image of the sandbox comes from kits: the workload kit
+first, then the mixin kits. Give the arguments of a kit after its
+reference, for example --kit ghcr.io/acme/kit:1,region=eu. A comma that
+comes before NAME= starts a new argument. Other processes on the host can
+read the command line, so do not give a secret as an argument value.
+
+The kits ask for capabilities, and these give the permissions of the
+sandbox. When no grant covers the permissions, the daemon asks for a kit
+approval. In a terminal, create shows the new permissions and asks. With
+--no-input, create denies the approval and stops. To make a sandbox with no
+question, store a grant first (sandpit kit grant). Use --reject-capability
+to turn off an optional capability. The kits are fixed when create makes
+the sandbox. To change them, use sandpit recreate.
+
 Options:
 
 | Option | Description |
@@ -87,11 +101,22 @@ Options:
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). |
+| `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
+| `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
+| `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
+| `--kit-open-url-budget N` | Largest number of URLs that open-url@1 can open on the host (0: the default). |
+| `--kit-open-url-isolated` | Keep the URLs of open-url@1 in the sandbox, and do not open them on the host. |
+| `--kit-skills-host-mode STRING` | How agent-skills@1 sees the host skill store: readonly or off. |
+| `--kit-skills-host-store STRING` | Host folder of the skill store for agent-skills@1. |
+| `--kit-ssh-agent-socket STRING` | Host SSH agent socket for ssh-agent@1 (default from the settings). |
+| `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-start` | Create the sandbox but do not start it. |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
@@ -105,6 +130,8 @@ Examples:
 $ sandpit create claude
 $ sandpit create codex ~/src/api --mode clone
 $ sandpit create claude --mode review --shadow node_modules
+$ sandpit create shell --kit ghcr.io/acme/agent-kit:1,region=eu --kit ghcr.io/acme/tools-kit:2
+$ sandpit create shell --kit ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
 ```
 
 ### sandpit inspect
@@ -150,6 +177,53 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-f, --force` | Do not ask for a confirmation. |
+
+### sandpit recreate
+
+Make a kit sandbox again from its kits.
+
+```text
+sandpit recreate NAME [--kit REF[,NAME=VALUE...]]... [--reject-capability TYPE]... [flags]
+```
+
+Recreate makes the root disk of a kit sandbox again from its kits. It pulls
+the kits again, so that a tag that moved gives the new kit. Then it stops
+the sandbox if it runs, removes the changes to its root file system, and
+starts it again if it ran before. The install phase of the kits runs again.
+
+The sandbox keeps its ID, its name, its workspace and its kit volumes. Give
+--kit to change the kits or their arguments. Give --reject-capability to
+change the optional types that are turned off. A kit option flag replaces
+all the kit options of the sandbox.
+
+When the new kits ask for more permissions than the sandbox had, the
+recreate needs a grant or a kit approval, as at the create. In a terminal,
+recreate shows the new permissions and asks.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--kit STRING` | New kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). |
+| `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
+| `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
+| `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
+| `--kit-open-url-budget N` | Largest number of URLs that open-url@1 can open on the host (0: the default). |
+| `--kit-open-url-isolated` | Keep the URLs of open-url@1 in the sandbox, and do not open them on the host. |
+| `--kit-skills-host-mode STRING` | How agent-skills@1 sees the host skill store: readonly or off. |
+| `--kit-skills-host-store STRING` | Host folder of the skill store for agent-skills@1. |
+| `--kit-ssh-agent-socket STRING` | Host SSH agent socket for ssh-agent@1 (default from the settings). |
+| `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable; the default keeps the types that the sandbox turned off; --reject-capability '' turns them all on again). |
+
+Examples:
+
+```console
+$ sandpit recreate my-kit-box
+$ sandpit recreate my-kit-box --kit ghcr.io/acme/agent-kit:2
+$ sandpit recreate my-kit-box --reject-capability clipboard@1
+$ sandpit recreate my-kit-box --reject-capability ''
+```
 
 ### sandpit rm
 
@@ -206,6 +280,10 @@ on macOS and openvmm on Windows. auto selects the microVM backend when it
 works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
+With --kit, the image and the capabilities of a new sandbox come from kits
+(see sandpit kit and sandpit create --help). With no AGENT, run uses the one
+sandbox of the folder that has these kits.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.
 
@@ -218,10 +296,21 @@ Options:
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). |
+| `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
+| `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
+| `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
+| `--kit-open-url-budget N` | Largest number of URLs that open-url@1 can open on the host (0: the default). |
+| `--kit-open-url-isolated` | Keep the URLs of open-url@1 in the sandbox, and do not open them on the host. |
+| `--kit-skills-host-mode STRING` | How agent-skills@1 sees the host skill store: readonly or off. |
+| `--kit-skills-host-store STRING` | Host folder of the skill store for agent-skills@1. |
+| `--kit-ssh-agent-socket STRING` | Host SSH agent socket for ssh-agent@1 (default from the settings). |
+| `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
@@ -239,6 +328,7 @@ $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
 $ sandpit run claude --worktree feature-x -- --model opus
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
+$ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```
 
 ### sandpit start
@@ -1213,11 +1303,263 @@ use it now.
 
 ### sandpit kit
 
-Manage kits (phase 4).
+Manage kits, kit grants and kit storage.
 
 ```text
 sandpit kit
 ```
+
+Aliases: `kits`.
+
+A kit is an OCI image with a kit descriptor. A workload kit gives the image
+of a sandbox. A mixin kit adds to the workload kit. Make a sandbox from kits
+with sandpit run AGENT --kit REF or sandpit create AGENT --kit REF.
+
+A kit asks for capabilities, for example network access, credentials or
+host folders. These give the permissions of the sandbox. A grant records
+the permissions that you accept for a set of kits. Without a grant, a
+create asks for a kit approval.
+
+The display names, the descriptions and the permissions come from the
+kits. The commands show them as escaped text.
+
+### sandpit kit grant
+
+Store a grant for the permissions of kits.
+
+```text
+sandpit kit grant REF[,NAME=VALUE...]... [--reject-capability TYPE]... [--yes] [flags]
+```
+
+Grant composes kits as a create does, shows their permissions, and asks
+before it stores a grant for them. Then a create with these kits needs no
+kit approval. Give the workload kit first, then the mixin kits, as at the
+create. A grant replaces the grant of the same kits.
+
+With --yes, grant does not ask. With --no-input, or when stdin is not a
+terminal, grant needs --yes when the kits have new permissions. A grant
+needs the admin scope.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
+| `-y, --yes` | Store the grant and do not ask. |
+
+Examples:
+
+```console
+$ sandpit kit grant ghcr.io/acme/agent-kit:1
+$ sandpit kit grant ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2 --reject-capability clipboard@1
+```
+
+### sandpit kit grants
+
+List the kit grants.
+
+```text
+sandpit kit grants
+```
+
+Grants lists the stored kit grants. A grant records the permissions that you
+accepted for a set of kits. Its identity names the repository and the
+digest of each kit. Remove a grant with sandpit kit revoke ID.
+
+### sandpit kit host-mounts
+
+Manage the host folders of kits.
+
+```text
+sandpit kit host-mounts
+```
+
+Aliases: `host-mount`.
+
+A kit can ask for a host folder (host-mount@1). The daemon makes the folder
+on the host and keeps it for the kit identity. A kit never names a host
+path.
+
+### sandpit kit host-mounts ls
+
+List the host folders of kits.
+
+```text
+sandpit kit host-mounts ls [--ref REF] [flags]
+```
+
+Aliases: `list`.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--ref STRING` | Show only the folders of this kit reference. |
+
+### sandpit kit host-mounts rm
+
+Remove host folders of kits and their data.
+
+```text
+sandpit kit host-mounts rm ID...
+```
+
+Aliases: `remove`.
+
+Rm removes host folders of kits and their data. A running sandbox cannot lose a folder.
+
+### sandpit kit inspect
+
+Show the capabilities and the permissions of kits.
+
+```text
+sandpit kit inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]... [flags]
+```
+
+Inspect composes kits as a create does, and shows the result. It makes
+nothing. Give the workload kit first, then the mixin kits. Give the
+arguments of a kit after its reference, for example
+ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
+layouts on the daemon host.
+
+The summary shows each capability and the decision of the daemon, the
+permissions of the kits, and the new permissions: the permissions that no
+grant covers. A create with new permissions asks for a kit approval.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
+
+Examples:
+
+```console
+$ sandpit kit inspect ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2
+$ sandpit kit inspect ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
+```
+
+### sandpit kit ls
+
+List the kits on the host.
+
+```text
+sandpit kit ls
+```
+
+Aliases: `list`.
+
+### sandpit kit pull
+
+Pull a kit image.
+
+```text
+sandpit kit pull REF
+```
+
+Pull pulls a kit image into the kit store of the host. REF is a registry
+reference, or oci-layout:PATH[:TAG] for an OCI layout on the daemon host. A
+relative PATH starts at the current folder.
+
+Examples:
+
+```console
+$ sandpit kit pull ghcr.io/acme/agent-kit:1
+$ sandpit kit pull oci-layout:./build/kit:1
+```
+
+### sandpit kit revoke
+
+Remove kit grants.
+
+```text
+sandpit kit revoke ID...
+```
+
+Revoke removes kit grants. The next create with these kits asks for a kit
+approval again. The sandboxes that exist keep their permissions. List the
+grants with sandpit kit grants. A revoke needs the admin scope.
+
+### sandpit kit rm
+
+Remove kits that no sandbox uses.
+
+```text
+sandpit kit rm REF|ID...
+```
+
+Aliases: `remove`.
+
+### sandpit kit selection
+
+Show the kits, the capabilities and the permissions of a sandbox.
+
+```text
+sandpit kit selection NAME [flags]
+```
+
+Selection shows the kit state of a sandbox: its kits with the names of
+their arguments, the kit phase, the capability requests that the daemon
+selected and skipped, and the permissions of the sandbox. A skipped request
+shows the reason. The argument values never show.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the kit state as JSON (the same as --format json). |
+
+### sandpit kit volumes
+
+Manage the volumes of kits.
+
+```text
+sandpit kit volumes
+```
+
+Aliases: `volume`.
+
+A kit can ask for a volume (volume@1): a folder in the sandbox with data
+that stays. A block volume keeps its data on the host disk, also after the
+sandbox is removed. A tmpfs volume keeps its data in memory, and is empty
+after each stop.
+
+### sandpit kit volumes ls
+
+List the volumes of kits.
+
+```text
+sandpit kit volumes ls [--sandbox NAME] [--name VOLUME] [flags]
+```
+
+Aliases: `list`.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--name STRING` | Show only the volumes with this name. |
+| `--sandbox STRING` | Show only the volumes of this sandbox. |
+
+### sandpit kit volumes rm
+
+Remove volumes of kits and their data.
+
+```text
+sandpit kit volumes rm VOLUME... [--sandbox NAME] [flags]
+```
+
+Aliases: `remove`.
+
+Rm removes volumes of kits and their data. A running sandbox cannot lose a
+volume. Give --sandbox when more than one sandbox has a volume with the
+same name.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | The sandbox of the volumes. |
 
 ### sandpit template
 

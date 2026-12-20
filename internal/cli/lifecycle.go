@@ -37,10 +37,12 @@ type createFlags struct {
 	sshAgent   bool
 	sshKeys    []string
 	sshConfirm bool
+	// The kits of the sandbox (see kitFlags).
+	kit kitFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm"}
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -57,6 +59,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
 	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
+	f.kit.register(fs, false)
 }
 
 // looksLikePath tells if a run argument is a path and not an agent name.
@@ -274,6 +277,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		return req, err
 	}
 	req.SshAgent = ssh
+	if err := a.buildKits(cmd, f, &req); err != nil {
+		return req, err
+	}
 	var res api.Resources
 	set := false
 	if f.cpus < 0 {
@@ -331,6 +337,15 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 			return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists in the mode %s, not %s", sb.Name, clean(string(sb.Mode)), *req.Mode),
 				hint: "Use another --name. The mode is fixed when the sandbox is made."}
 		}
+		if err == nil && req.Kits != nil {
+			switch {
+			case sb.Kit == nil:
+				return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists and has no kits", sb.Name), hint: "Use another --name."}
+			case !sameKits(sb, *req.Kits):
+				return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists with other kits", sb.Name),
+					hint: "To change the kits, run: sandpit recreate " + sb.Name + " --kit REF"}
+			}
+		}
 		return sb, err
 	}
 	if req.Worktree != nil {
@@ -351,6 +366,11 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 			continue
 		}
 		if req.Mode != nil && sb.Mode != *req.Mode {
+			continue
+		}
+		if req.Kits != nil && !sameKits(&sb, *req.Kits) {
+			// The daemon finds a sandbox with the same kits and
+			// arguments itself.
 			continue
 		}
 		if req.Workspace == nil {
@@ -381,20 +401,35 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // createSandbox makes a sandbox, waits for it and shows its warnings. It
 // first builds the official agent template that the sandbox needs, when
 // the host does not have it (see ensureOfficial).
+//
+// The image of a sandbox with kits comes from its workload kit, so it
+// needs no official template. When its kits need a kit approval, the wait
+// shows the new permissions and asks (see waitKitOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
-	if err := a.ensureOfficial(ctx, c, req); err != nil {
-		return nil, err
+	hasKits := req.Kits != nil && len(*req.Kits) > 0
+	if !hasKits {
+		if err := a.ensureOfficial(ctx, c, req); err != nil {
+			return nil, err
+		}
 	}
 	what := "Creating the sandbox"
 	if req.Name != nil {
 		what = "Creating sandbox " + *req.Name
 	}
-	a.infof("%s for the agent %s...", what, req.Agent)
+	if hasKits {
+		a.infof("%s for the agent %s with %s...", what, req.Agent, plural(len(*req.Kits), "kit"))
+	} else {
+		a.infof("%s for the agent %s...", what, req.Agent)
+	}
 	op, err := c.CreateSandbox(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	op, err = a.waitOp(ctx, c, op.Id, "create")
+	if hasKits {
+		op, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
+	} else {
+		op, err = a.waitOp(ctx, c, op.Id, "create")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -551,6 +586,10 @@ on macOS and openvmm on Windows. auto selects the microVM backend when it
 works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
+With --kit, the image and the capabilities of a new sandbox come from kits
+(see sandpit kit and sandpit create --help). With no AGENT, run uses the one
+sandbox of the folder that has these kits.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
@@ -559,7 +598,8 @@ terminal closes. Run returns the exit code of the agent.`,
   sandpit run claude --mode clone
   sandpit run claude --mode review
   sandpit run claude --worktree feature-x -- --model opus
-  sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub`,
+  sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
+  sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			agent, paths := "", pre
@@ -585,7 +625,11 @@ terminal closes. Run returns the exit code of the agent.`,
 					if req.Workspace != nil {
 						where = *req.Workspace
 					}
-					return &cmdError{msg: "no sandbox exists for " + where, hint: "Name an agent, for example: sandpit run claude"}
+					hint := "Name an agent, for example: sandpit run claude"
+					if req.Kits != nil {
+						hint = "Name an agent, for example: sandpit run shell --kit REF"
+					}
+					return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
 				}
 				if sb, err = a.createSandbox(ctx, c, req); err != nil {
 					return err
@@ -595,7 +639,12 @@ terminal closes. Run returns the exit code of the agent.`,
 				for _, n := range specFlags {
 					changed = changed || flagChanged(cmd.Flags(), n)
 				}
-				if changed {
+				// The same kits with no arguments are no change.
+				kitsChanged := req.Kits != nil && (!sameKits(sb, *req.Kits) || kitArgsGiven(*req.Kits))
+				switch {
+				case sb.Kit != nil && (changed || kitsChanged):
+					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. To change its kits, run: sandpit recreate %s --kit REF", clean(sb.Name), clean(sb.Name))
+				case changed || kitsChanged:
 					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
 				}
 			}
@@ -627,10 +676,26 @@ agent, and starts it. If the sandbox exists, create returns it.
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
-them to the host with sandpit apply NAME. Extra mounts must be read-only.`,
+them to the host with sandpit apply NAME. Extra mounts must be read-only.
+
+With --kit, the image of the sandbox comes from kits: the workload kit
+first, then the mixin kits. Give the arguments of a kit after its
+reference, for example --kit ghcr.io/acme/kit:1,region=eu. A comma that
+comes before NAME= starts a new argument. Other processes on the host can
+read the command line, so do not give a secret as an argument value.
+
+The kits ask for capabilities, and these give the permissions of the
+sandbox. When no grant covers the permissions, the daemon asks for a kit
+approval. In a terminal, create shows the new permissions and asks. With
+--no-input, create denies the approval and stops. To make a sandbox with no
+question, store a grant first (sandpit kit grant). Use --reject-capability
+to turn off an optional capability. The kits are fixed when create makes
+the sandbox. To change them, use sandpit recreate.`,
 		Example: `  sandpit create claude
   sandpit create codex ~/src/api --mode clone
-  sandpit create claude --mode review --shadow node_modules`,
+  sandpit create claude --mode review --shadow node_modules
+  sandpit create shell --kit ghcr.io/acme/agent-kit:1,region=eu --kit ghcr.io/acme/tools-kit:2
+  sandpit create shell --kit ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			if len(pre) == 0 || looksLikePath(pre[0]) {
@@ -792,6 +857,16 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 		tpl += " (" + d + ")"
 	}
 	t.row("Template:", tpl)
+	if k := sb.Kit; k != nil {
+		refs := make([]string, 0, len(k.Refs))
+		for _, r := range k.Refs {
+			refs = append(refs, kitCell(r))
+		}
+		t.row("Kits:", strings.Join(refs, ", "))
+		if k.Phase != nil && *k.Phase != "" {
+			t.row("Kit phase:", kitCell(string(*k.Phase)))
+		}
+	}
 	res := []string{}
 	if sb.Resources.Cpus != nil {
 		res = append(res, fmt.Sprintf("%d CPUs", *sb.Resources.Cpus))
