@@ -20,6 +20,11 @@
 // have each authorize, token and API host of its OAuth provider, so that a
 // login in the sandbox works with the default policy.
 //
+// An adapter can have a prompt command (Prompt): the command that runs the
+// agent for one prompt, with no terminal and with no question to the user.
+// The tool agent_run of "sandpit mcp serve" uses it. The shell adapter has
+// none.
+//
 // Each built-in adapter has a phase and an availability flag. Available
 // tells if this version of Sandpit supports the adapter. Phase is data for
 // the documentation and the API: it tells when an adapter that is not
@@ -59,6 +64,12 @@ type Agent struct {
 	// configuration file that Sandpit can write. The template labels do
 	// not change it. See MCPFiles.
 	MCP *MCPAdapter `json:"-"`
+	// Prompt is the command that runs the agent for one prompt, with no
+	// terminal and with no question to the user, or nil when the agent
+	// has no such mode. Exactly one item is PromptPlaceholder. The tool
+	// agent_run of "sandpit mcp serve" uses it. The template labels do not
+	// change it. See PromptArgv.
+	Prompt []string `json:"prompt,omitempty"`
 
 	// available is true when this version of Sandpit supports the agent.
 	// Only the built-in table sets it.

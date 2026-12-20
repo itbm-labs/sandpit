@@ -1823,18 +1823,88 @@ $ sandpit env up --recreate
 
 ### sandpit mcp
 
-MCP server for orchestrator agents (phase 4).
+MCP server for orchestrator agents.
 
 ```text
 sandpit mcp
 ```
 
+MCP runs the MCP server of Sandpit. An MCP client, for example an
+orchestrator agent, uses the tools of the server to make sandboxes and to
+give work to the agents in them.
+
 ### sandpit mcp serve
 
-Serve sandbox tools over MCP (phase 4).
+Serve sandbox tools to an MCP client.
 
 ```text
-sandpit mcp serve
+sandpit mcp serve [--http ADDR] [--read-only] [--root PATH]... [--tools LIST] [--token-file FILE] [flags]
+```
+
+Serve runs an MCP server. Its tools list, make, start, stop and remove
+sandboxes. They also run commands and agents in sandboxes, read and write
+files, review changes and check the network policy. An MCP client, for
+example an orchestrator agent, uses the tools to give work to agents in
+sandboxes.
+
+By default, the server uses stdin and stdout. The MCP client starts
+"sandpit mcp serve" as a local (stdio) server. The server stops when the
+client closes stdin, or at SIGINT or SIGTERM.
+
+With --http ADDR, the server listens for Streamable HTTP at
+http://ADDR/mcp until you stop it. ADDR must be a loopback address, for
+example 127.0.0.1:8765. Each request needs the header
+"Authorization: Bearer TOKEN". With --token-file, TOKEN is the token in the
+file. Without --token-file, the server makes a random token and writes it
+to stderr one time. The server refuses requests from a web page of another
+origin and requests with a Host header that is not a loopback address.
+
+When you give no API token, the server makes a temporary token with the
+run scope, or with the read scope for --read-only. The daemon keeps this
+token in memory only. The token expires after 24 hours, and the server
+makes a new token before then. When the daemon refuses the token, for
+example after the daemon restarts, the server makes a new token at once.
+The server revokes its tokens when it stops. The server uses a token from --token-file, SANDPIT_TOKEN or a saved
+host as it is, and makes no token with it.
+
+The scope of the token selects the tools. A read token gives only the
+tools that read. --read-only gives only these tools with all tokens. --tools
+limits the tools more. The daemon checks the scope again for each request.
+No tool can change the policy or the secrets.
+
+The tools with the read scope: exec_output, policy_check, policy_log,
+review_diff, sandbox_get, sandbox_list.
+
+The tools that need the run scope: agent_run, exec_kill, file_read,
+file_write, review_apply, sandbox_create, sandbox_exec, sandbox_remove,
+sandbox_start, sandbox_stop.
+
+A sandbox that the server makes can use a host folder as its workspace
+only when the folder is in a --root folder. With no --root, the server
+makes only sandboxes with no workspace. A temporary token gets the same
+roots, so the daemon also checks them. With a remote daemon, each root is
+an absolute folder on the server.
+
+Command output, file content and other data from a sandbox are untrusted.
+An agent in a sandbox can write text that tries to give instructions to
+the MCP client.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--http STRING` | Serve Streamable HTTP on this loopback address (HOST:PORT), not on stdin and stdout. |
+| `--read-only` | Give only the tools that read. |
+| `--root STRING` | A host folder that sandboxes can use as a workspace (repeat for more). |
+| `--token-file STRING` | Read the API token from this file, and use it as the bearer token of --http. |
+| `--tools STRING` | Give only these tools (a list with commas). |
+
+Examples:
+
+```console
+$ claude mcp add sandpit -- sandpit mcp serve --root ~/src/my-app
+$ sandpit mcp serve --read-only
+$ sandpit mcp serve --http 127.0.0.1:8765 --tools sandbox_list,sandbox_exec,exec_output
 ```
 
 ### sandpit move

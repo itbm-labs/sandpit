@@ -27,7 +27,7 @@ import (
 var (
 	readTools = []string{"exec_output", "policy_check", "policy_log", "review_diff", "sandbox_get", "sandbox_list"}
 	allTools  = []string{
-		"exec_kill", "exec_output", "file_read", "file_write", "policy_check", "policy_log",
+		"agent_run", "exec_kill", "exec_output", "file_read", "file_write", "policy_check", "policy_log",
 		"review_apply", "review_diff", "sandbox_create", "sandbox_exec", "sandbox_get",
 		"sandbox_list", "sandbox_remove", "sandbox_start", "sandbox_stop",
 	}

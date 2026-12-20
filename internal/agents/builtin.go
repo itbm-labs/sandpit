@@ -45,6 +45,37 @@ func officialRef(name string) string {
 	return ref
 }
 
+// PromptPlaceholder is the item of Agent.Prompt that the prompt replaces.
+const PromptPlaceholder = "{prompt}"
+
+// PromptArgv returns the Prompt command of the agent with prompt in the
+// place of PromptPlaceholder. ok is false when the agent has no prompt
+// mode, or when Prompt does not have exactly one PromptPlaceholder item.
+// The command runs with no shell, so the prompt is one argument. The
+// caller must refuse a prompt that starts with "-", because the agent
+// can read such an argument as an option.
+func (a Agent) PromptArgv(prompt string) (argv []string, ok bool) {
+	if len(a.Prompt) == 0 || a.Prompt[0] == "" {
+		return nil, false
+	}
+	n := 0
+	for _, s := range a.Prompt {
+		if s == PromptPlaceholder {
+			n++
+		}
+	}
+	if n != 1 {
+		return nil, false
+	}
+	argv = slices.Clone(a.Prompt)
+	for i, s := range argv {
+		if s == PromptPlaceholder {
+			argv[i] = prompt
+		}
+	}
+	return argv, true
+}
+
 // builtins is the table of the built-in adapters. Set available to true
 // only when this version of Sandpit supports the agent. The Template of an
 // agent with an official agent template is the derived name of that
@@ -55,7 +86,9 @@ var builtins = []Agent{
 		Description: "Claude Code, the coding agent of Anthropic",
 		Template:    officialRef("claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
-		Services:    []string{"anthropic", "aws", "github"},
+		// -p prints the answer to one prompt and ends.
+		Prompt:   []string{"claude", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
+		Services: []string{"anthropic", "aws", "github"},
 		// The API host, then the authorize and token hosts of the
 		// anthropic OAuth provider, so that a login in the sandbox works.
 		// console.anthropic.com is the token host of earlier versions of
@@ -85,7 +118,11 @@ var builtins = []Agent{
 		Description: "Codex CLI, the coding agent of OpenAI",
 		Template:    officialRef("codex"),
 		Command:     []string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
-		Services:    []string{"openai", "github"},
+		// codex exec runs one prompt and ends. With no
+		// --skip-git-repo-check, it refuses a folder that is not a Git
+		// repository.
+		Prompt:   []string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", PromptPlaceholder},
+		Services: []string{"openai", "github"},
 		// The API host of an API key, then the authorize and token host
 		// and the API host of the openai OAuth provider (a ChatGPT
 		// login).
@@ -103,6 +140,7 @@ var builtins = []Agent{
 		Description: "Gemini CLI, the coding agent of Google",
 		Template:    officialRef("gemini"),
 		Command:     []string{"gemini", "--yolo"},
+		Prompt:      []string{"gemini", "--yolo", "-p", PromptPlaceholder},
 		Services:    []string{"google", "github"},
 		// The API host of an API key, then the authorize host, the token
 		// and tokeninfo host and the Code Assist API host of the google
@@ -134,6 +172,7 @@ var builtins = []Agent{
 		Description: "GitHub Copilot CLI",
 		Template:    officialRef("copilot"),
 		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
+		Prompt:      []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", PromptPlaceholder},
 		// The github service is for gh and Git. Copilot CLI reads its own
 		// token, COPILOT_GITHUB_TOKEN, before GH_TOKEN. Both services bind
 		// api.github.com; the proxy selects the owner of each request (see
@@ -160,6 +199,8 @@ var builtins = []Agent{
 		Description: "OpenCode, an open-source coding agent",
 		Template:    officialRef("opencode"),
 		Command:     []string{"opencode"},
+		// opencode run runs one prompt and ends.
+		Prompt: []string{"opencode", "run", PromptPlaceholder},
 		// The model providers that OpenCode reads from the environment,
 		// and github for gh and Git. The managed configuration of the
 		// template allows all tools and turns off session sharing.
@@ -182,6 +223,7 @@ var builtins = []Agent{
 		Description: "Kiro CLI, the coding agent of AWS",
 		Template:    officialRef("kiro"),
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
+		Prompt:      []string{"kiro-cli", "chat", "--no-interactive", "--trust-all-tools", PromptPlaceholder},
 		Services:    []string{"kiro", "github"},
 		// The hosts of the kiro service. The sign-in and telemetry hosts
 		// are not in the rules.
@@ -226,6 +268,7 @@ func (a Agent) clone() Agent {
 	a.Rules = slices.Clone(a.Rules)
 	a.Env = maps.Clone(a.Env)
 	a.StatePaths = slices.Clone(a.StatePaths)
+	a.Prompt = slices.Clone(a.Prompt)
 	if a.OAuth != nil {
 		o := *a.OAuth
 		a.OAuth = &o

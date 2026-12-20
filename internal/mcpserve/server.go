@@ -1,7 +1,8 @@
 // Package mcpserve is the MCP server of "sandpit mcp serve". An MCP
 // client, for example an orchestrator agent, uses its tools to work with
 // sandboxes: list, create, start, stop and remove sandboxes, run commands,
-// read and write files, review changes and check the network policy.
+// run the agent of a sandbox with a prompt (agent_run), read and write
+// files, review changes and check the network policy.
 //
 // The server is a client of the daemon API. It uses package client and
 // does not import the packages of the daemon. The daemon checks the scope
@@ -16,6 +17,18 @@
 // only the read tools. A server with the run or the admin scope gives all
 // tools. No tool needs the admin scope, so no tool can change the policy
 // or the secrets. Options.Tools limits the list more.
+//
+// # Transports and tokens
+//
+// ServeStdio and ServeIO serve one MCP session on a pipe: the MCP client
+// starts "sandpit mcp serve". ServeHTTPListener serves Streamable HTTP on
+// a loopback address, with a bearer token, and with checks of the Host and
+// Origin headers (see http.go).
+//
+// Acquire selects the API token of the server (see token.go). It uses a
+// token that the user gives as it is. With no token, it makes an
+// ephemeral token with the run scope, or the read scope for a read-only
+// server, and Access.Close revokes it.
 //
 // # Workspace roots
 //
@@ -50,6 +63,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -210,6 +224,34 @@ func (s *Server) ServeStdio(ctx context.Context) error {
 	defer s.Close()
 	return s.serve(ctx, &mcp.StdioTransport{MaxLineLength: maxLine})
 }
+
+// ServeIO serves one MCP session on r and w, as ServeStdio does on the
+// standard input and output: one JSON-RPC message on each line. It
+// returns nil when the client closes r, or the error of ctx when ctx
+// ends. Then it calls Close. It does not close r or w.
+func (s *Server) ServeIO(ctx context.Context, r io.Reader, w io.Writer) error {
+	defer s.Close()
+	t := &mcp.IOTransport{Reader: io.NopCloser(r), Writer: nopWriteCloser{w}, MaxLineLength: maxLine}
+	ss, err := s.mcp.Connect(ctx, t, nil)
+	if err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() { done <- ss.Wait() }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		_ = ss.Close()
+		<-done
+		return ctx.Err()
+	}
+}
+
+// nopWriteCloser is an io.WriteCloser whose Close does nothing.
+type nopWriteCloser struct{ io.Writer }
+
+func (nopWriteCloser) Close() error { return nil }
 
 // serve serves one MCP session on a transport.
 func (s *Server) serve(ctx context.Context, t mcp.Transport) error {

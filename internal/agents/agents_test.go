@@ -61,6 +61,7 @@ func TestBuiltin(t *testing.T) {
 		Description: claude.Description,
 		Template:    mustRef(t, "claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
+		Prompt:      []string{"claude", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
 		Services:    []string{"anthropic", "aws", "github"},
 		Rules:       []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
@@ -104,6 +105,7 @@ func TestBuiltin(t *testing.T) {
 		Description: copilot.Description,
 		Template:    mustRef(t, "copilot"),
 		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
+		Prompt:      []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", PromptPlaceholder},
 		Services:    []string{"github", "copilot"},
 		Rules:       []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
 		Env:         map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
@@ -120,6 +122,7 @@ func TestBuiltin(t *testing.T) {
 		Description: opencode.Description,
 		Template:    mustRef(t, "opencode"),
 		Command:     []string{"opencode"},
+		Prompt:      []string{"opencode", "run", PromptPlaceholder},
 		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
 		Rules: []string{
 			"models.opencode.ai:443", "opencode.ai:443",
@@ -140,6 +143,7 @@ func TestBuiltin(t *testing.T) {
 		Description: kiro.Description,
 		Template:    mustRef(t, "kiro"),
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
+		Prompt:      []string{"kiro-cli", "chat", "--no-interactive", "--trust-all-tools", PromptPlaceholder},
 		Services:    []string{"kiro", "github"},
 		Rules: []string{
 			"q.us-east-1.amazonaws.com:443", "q.eu-central-1.amazonaws.com:443",
