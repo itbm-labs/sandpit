@@ -1,0 +1,17 @@
+# The tools of make sdk-generate, sdk-check and sdk-test, and the
+# dependencies of the SDK, with exact versions. requirements-dev.txt is the
+# lock file with hashes. To change a version, edit this file and run this
+# command in sdk/python:
+#
+#   uv pip compile requirements-dev.in --universal --generate-hashes \
+#     --python-version 3.11 -o requirements-dev.txt
+openapi-python-client==0.30.0
+httpx2==2.16.2
+httpcore2==2.16.2
+anyio==4.16.0
+attrs==26.1.0
+websockets==17.4
+ruff==0.17.6
+mypy==2.4.1
+pytest==9.2.0
+hypothesis==6.170.29

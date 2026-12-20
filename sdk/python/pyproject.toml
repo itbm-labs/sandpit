@@ -1,0 +1,75 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "sandpit-sdk"
+# scripts/sdk-version.sh writes the version here and in src/sandpit/_version.py.
+version = "0.1.0.dev0"
+description = "The Python SDK of the Sandpit daemon API"
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Typing :: Typed",
+]
+dependencies = [
+    "anyio>=4.10,<5",
+    "attrs>=23.1",
+    "httpcore2>=2.16.2,<3",
+    "httpx2>=2.16.2,<3",
+    "websockets>=17.4,<18",
+]
+
+[project.optional-dependencies]
+test = [
+    "hypothesis>=6.170",
+    "pytest>=9.0",
+]
+
+[project.urls]
+Source = "https://github.com/itbm/sandpit/tree/main/sdk/python"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sandpit"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/sandpit", "README.md", "pyproject.toml"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# openapi-python-client writes this code. The post hooks of
+# openapi-python-client.yaml fix and format it with ruff, but some rules do
+# not suit generated code.
+"src/sandpit/_generated/**" = ["E501", "B", "C4", "SIM", "RUF", "UP"]
+# The tests have text in other scripts on purpose.
+"tests/**" = ["RUF001", "RUF043"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["sandpit"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src"]
+
+[[tool.mypy.overrides]]
+module = ["sandpit._generated", "sandpit._generated.*"]
+# The generated code is not written for strict mode.
+disallow_any_generics = false
+warn_return_any = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra", "--strict-markers", "-p", "no:cacheprovider"]
+xfail_strict = true
+filterwarnings = ["error"]

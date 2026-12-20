@@ -1,0 +1,12 @@
+# The caches of Python, pytest, mypy, ruff and hypothesis, and the output
+# of a build. make sdk-check compares the generated code with Git, so these
+# files must stay out of Git.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+*.egg-info/
+/build/
+/dist/

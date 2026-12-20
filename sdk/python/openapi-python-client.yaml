@@ -1,0 +1,19 @@
+# The configuration of openapi-python-client for make sdk-generate. The
+# generator writes the package sandpit._generated from api/openapi.yaml.
+#
+# The generator knows only some content types. The overrides tell it how to
+# treat the other types of the API (decision 21):
+#   - application/x-tar and application/x-ndjson are streams of bytes.
+#     The generated code sends or reads them as bytes, and the Client
+#     helpers stream them with no limit on the size.
+#   - text/x-diff and text/event-stream are text.
+post_hooks:
+  - "ruff check . --fix-only --quiet"
+  - "ruff format . --quiet"
+project_name_override: sandpit-sdk
+package_name_override: _generated
+content_type_overrides:
+  application/x-tar: application/octet-stream
+  application/x-ndjson: application/octet-stream
+  "text/x-diff; charset=utf-8": text/plain
+  text/event-stream: text/plain

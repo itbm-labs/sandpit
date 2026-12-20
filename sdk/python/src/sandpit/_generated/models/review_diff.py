@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any, TypeVar, cast
+
+from attrs import define as _attrs_define
+from attrs import field as _attrs_field
+
+from ..types import UNSET, Unset
+
+if TYPE_CHECKING:
+    from ..models.review_change import ReviewChange
+    from ..models.review_totals import ReviewTotals
+
+
+T = TypeVar("T", bound="ReviewDiff")
+
+
+@_attrs_define
+class ReviewDiff:
+    """The changes of a sandbox in review mode.
+
+    Attributes:
+        sandbox (str): The name of the sandbox.
+        workspace (str): The host workspace.
+        changes (list[ReviewChange]):
+        totals (ReviewTotals):
+        truncated (bool | Unset): True when the sandbox has more changes than the daemon can list. Give paths to see the
+            other changes.
+        hidden (int | Unset): The number of sandbox entries that are the same as the host entry, and so are not changes.
+        warnings (list[str] | Unset):
+    """
+
+    sandbox: str
+    workspace: str
+    changes: list[ReviewChange]
+    totals: ReviewTotals
+    truncated: bool | Unset = UNSET
+    hidden: int | Unset = UNSET
+    warnings: list[str] | Unset = UNSET
+    additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        sandbox = self.sandbox
+
+        workspace = self.workspace
+
+        changes = []
+        for changes_item_data in self.changes:
+            changes_item = changes_item_data.to_dict()
+            changes.append(changes_item)
+
+        totals = self.totals.to_dict()
+
+        truncated = self.truncated
+
+        hidden = self.hidden
+
+        warnings: list[str] | Unset = UNSET
+        if not isinstance(self.warnings, Unset):
+            warnings = self.warnings
+
+        field_dict: dict[str, Any] = {}
+        field_dict.update(self.additional_properties)
+        field_dict.update(
+            {
+                "sandbox": sandbox,
+                "workspace": workspace,
+                "changes": changes,
+                "totals": totals,
+            }
+        )
+        if truncated is not UNSET:
+            field_dict["truncated"] = truncated
+        if hidden is not UNSET:
+            field_dict["hidden"] = hidden
+        if warnings is not UNSET:
+            field_dict["warnings"] = warnings
+
+        return field_dict
+
+    @classmethod
+    def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.review_change import ReviewChange  # noqa: PLC0415
+        from ..models.review_totals import ReviewTotals  # noqa: PLC0415
+
+        d = dict(src_dict)
+        sandbox = d.pop("sandbox")
+
+        workspace = d.pop("workspace")
+
+        changes = []
+        _changes = d.pop("changes")
+        for changes_item_data in _changes:
+            changes_item = ReviewChange.from_dict(changes_item_data)
+
+            changes.append(changes_item)
+
+        totals = ReviewTotals.from_dict(d.pop("totals"))
+
+        truncated = d.pop("truncated", UNSET)
+
+        hidden = d.pop("hidden", UNSET)
+
+        warnings = cast(list[str], d.pop("warnings", UNSET))
+
+        review_diff = cls(
+            sandbox=sandbox,
+            workspace=workspace,
+            changes=changes,
+            totals=totals,
+            truncated=truncated,
+            hidden=hidden,
+            warnings=warnings,
+        )
+
+        review_diff.additional_properties = d
+        return review_diff
+
+    @property
+    def additional_keys(self) -> list[str]:
+        return list(self.additional_properties.keys())
+
+    def __getitem__(self, key: str) -> Any:
+        return self.additional_properties[key]
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        self.additional_properties[key] = value
+
+    def __delitem__(self, key: str) -> None:
+        del self.additional_properties[key]
+
+    def __contains__(self, key: str) -> bool:
+        return key in self.additional_properties
