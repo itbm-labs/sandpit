@@ -260,9 +260,13 @@ def test_unknown_scheme() -> None:
         Client("http://server")
 
 
-def test_ssh_host_needs_the_ssh_transport() -> None:
-    with pytest.raises(HostError, match="ssh transport"):
-        Client("ssh://me@server")
+def test_ssh_host_checks_the_ssh_program() -> None:
+    # An ssh:// host starts no ssh process before the first call.
+    with Client("ssh://me@server") as c:
+        assert c.remote
+        assert c.host == "ssh://me@server"
+    with pytest.raises(ValueError, match="control character"):
+        Client("ssh://me@server", ssh_command="ssh\n-oProxyCommand=x")
 
 
 def test_tcp_host_needs_a_client_certificate() -> None:

@@ -41,8 +41,10 @@ async with AsyncClient.from_env() as sp:
 | `SANDPIT_HOST` | The daemon. Empty selects the local daemon. |
 | `SANDPIT_TOKEN` | The API token (`sandpit_...`). |
 | `SANDPIT_TLS_BUNDLE` | The client bundle for a `tcp://` host. |
+| `SANDPIT_SSH_COMMAND` | The path of the ssh program for an `ssh://` host. The default is `ssh`. |
 
-Use `Client(host, token=..., tls_bundle=...)` to give the values in code.
+Use `Client(host, token=..., tls_bundle=..., ssh_command=...)` to give the
+values in code.
 A keyword argument of `Client.from_env` has priority over its variable.
 
 A helper takes a model object of `sandpit.models`, or a mapping with its
@@ -59,9 +61,27 @@ the first call. Close it at the end, or use it in a `with` statement.
 | `tcp://host:port` | A remote daemon over mutual TLS 1.3. |
 | `ssh://[user@]host[:port][/socket]` | A remote daemon over SSH. |
 
-The SDK checks an `ssh://` host with the rules of the CLI. This version
-does not have the SSH transport, so the client refuses an `ssh://` host
-with a `HostError`. Use a `tcp://` host or the `sandpit` CLI for now.
+For an `ssh://` host, each connection is a new process of the system ssh
+program. The SDK runs this command, with no shell:
+
+```sh
+ssh -o BatchMode=yes [-p PORT] -- [user@]host sandpit system dial-stdio [--socket PATH]
+```
+
+The `sandpit` CLI must be on the server, in the `PATH` of an SSH session
+with no terminal. ssh must log in with no prompt: use a key in the SSH
+agent or in `~/.ssh/config`, and accept the host key of the server once
+before. `SANDPIT_SSH_COMMAND` replaces only the path of the program, not
+the arguments. A user or a host name that starts with `-` is not valid.
+The SDK sends the token in the `Authorization` header, as on the other
+transports, and never puts it in the command.
+
+A client runs at most 4 ssh processes at a time, and keeps at most 2 of
+them open when they are idle. A request waits at most 30 seconds for a
+free connection. When ssh stops before the daemon answers, the SDK raises
+an `UnreachableError` whose `__cause__` is an `SSHError`. The `SSHError`
+has the exit code, the end of the stderr of ssh, and a `hint` for the
+known problems, for example a host key that ssh does not know.
 
 For the local daemon, the SDK checks the runtime folder first. Then it
 checks the process at the other end of each new connection, as the CLI
@@ -111,6 +131,106 @@ when the connection breaks.
 `sandbox_patch_text` reads the whole patch as text, up to 64 MiB. A JSON
 answer has a limit of 64 MiB (see `max_response_bytes`).
 
+## Events
+
+`events` returns the events of the daemon as an iterator of `Event`
+models. `ocsf_events` returns the same events as OCSF records (dicts).
+
+```python
+with sp.events(types=["sandbox.state"], sandbox="my-box") as stream:
+    for event in stream:
+        print(event.type, stream.last_event_id)
+```
+
+When the connection breaks, the stream connects again after a short wait
+(200 ms, doubled up to 5 s). It sends the ID of the last event, so the
+daemon sends the events that you did not get, if it still keeps them.
+Set `reconnect=False` to stop at the first break. `on_reconnect` is
+called before each new connection. Give `last_event_id` to start after a
+known event. The first connection is made in the call, so an error of the
+daemon, for example a missing scope, raises there.
+
+The stream has no read time limit. A line of the stream can have at most
+1 MiB, an event at most 4 MiB, and an OCSF record at most 4 MiB. Close the
+stream from any thread to stop a loop that waits. The events hold data
+from sandboxes, for example host names: do not trust them.
+
+## Attach
+
+`attach` connects to a command session that `create_exec` made:
+
+```python
+import sys
+
+import sandpit
+
+ex = sp.create_exec("my-box", {"cmd": ["bash"], "tty": True, "stdin": True})
+with sp.attach(ex.id, cols=80, rows=24) as session:
+    code = session.run(stdin=sys.stdin.buffer, stdout=sys.stdout.buffer, detach_keys=sandpit.DEFAULT_DETACH_KEYS)
+```
+
+`run` copies stdin and the output until the command exits, and returns
+the exit code. The detach keys (Ctrl-P Ctrl-Q) end the attach and leave
+the command running: `run` then raises a `DetachedError`. You can also
+use `recv`, `write`, `resize`, `signal` and `close_stdin`. A frame of the
+attach stream can have at most 1 MiB. The output comes from the sandbox:
+do not trust it.
+
+## SSH to a sandbox
+
+`dial_ssh` opens a byte stream to the SSH server of a running sandbox.
+Run an SSH client over it, and check the host key against
+`sandbox_ssh(name).host_key`. The sync form has the socket methods that
+an SSH client needs (`recv`, `send`, `sendall`, `settimeout`, `close`),
+for example for `paramiko.Transport(conn)`. The async form is an AnyIO
+byte stream. A message of the stream can have at most 1 MiB.
+
+## Files
+
+`copy_from` returns a tar stream of a path in a sandbox. `copy_to` sends
+a tar stream that the guest extracts into a folder. `stat` returns the
+tar header of a path, with no file data.
+
+The stream of `copy_from` comes from the guest, so do not trust it. Write
+it to the host only with `extract_tar` (`extract_tar_async` for the async
+client), and set `rename` to the expected top name:
+
+```python
+import sandpit
+
+with sp.copy_from("my-box", "/home/agent/project/out") as stream:
+    sandpit.extract_tar(stream, "/home/me/results", rename="out")
+```
+
+`extract_tar` keeps to the rules of the Go SDK:
+
+- It refuses absolute names, names with `..` and names with a NUL byte.
+- It refuses a symbolic link with an absolute target, or with a target
+  that points out of the target folder.
+- It refuses a hard link to anything but a regular file of the same
+  stream.
+- It never writes through a link: each parent must be a real folder.
+- It refuses device files, FIFOs, sparse files and unknown entry types.
+- It removes the setuid, setgid and sticky bits, and does not change
+  owners.
+- It replaces a file or a link, but never a folder with a file, or a file
+  with a folder.
+- It does not change the mode or the times of a folder that was there
+  before the stream.
+- It stops at 64 GiB of file data and at 1048576 entries (see
+  `max_bytes` and `max_entries`). A tar header can have at most 1 MiB,
+  and an entry can have at most 8 PAX headers and GNU long names.
+- It skips PAX global headers, as the Go SDK does.
+
+On Windows, it also refuses names that Windows cannot keep (see
+`check_windows_name`). On Python 3.11.4 or later, it also checks each
+entry with `tarfile.data_filter`. Give `on_refused` to skip the refused
+entries and go on.
+
+`copy_to` takes bytes, a binary file or an iterable of bytes. Make the
+stream with `tarfile`, for example in a `BytesIO`. The call does not send
+the stream again when the connection breaks.
+
 ## Calls with no helper
 
 `Client.raw` is the client that `openapi-python-client` generated. Use it
@@ -136,6 +256,10 @@ another host.
 | `HostError` | The host value is not valid. |
 | `TLSBundleError` | The client bundle or the TLS settings are not valid. |
 | `UnsafeDirError` | Other users can change the runtime folder. |
+| `SSHError` | ssh stopped before the daemon answered (the `__cause__` of an `UnreachableError`). |
+| `DetachedError` | The attach ended with the detach keys or with `close`. The command keeps running. |
+| `UnsafeEntryError` | `extract_tar` refused an entry. Use `name` and `reason`. |
+| `TarStreamError` | The tar stream is not valid, or it is over a limit. |
 
 All of them are subclasses of `SDKError`. Functions such as
 `is_not_found(err)` and `is_forbidden(err)` read the code. For a failed

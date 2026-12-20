@@ -1,15 +1,18 @@
 """Select the daemon and make the connections to it.
 
-The transports connect to a Unix socket, to a named pipe on Windows, or to
-a tcp:// host with mutual TLS 1.3. They send each request to the daemon of
-the host, whatever the host in the URL of the request, and they refuse a
-request for another origin. They remove the Origin header and the
-Sec-Fetch-* headers, because the daemon refuses the requests of web
-browsers. They add the token only to the requests for the daemon.
+The transports connect to a Unix socket, to a named pipe on Windows, to a
+tcp:// host with mutual TLS 1.3, or to an ssh:// host through the ssh
+program of the system (see sandpit.transport_ssh). They send each request
+to the daemon of the host, whatever the host in the URL of the request,
+and they refuse a request for another origin. They remove the Origin
+header and the Sec-Fetch-* headers, because the daemon refuses the
+requests of web browsers. They add the token only to the requests for the
+daemon.
 """
 
 from __future__ import annotations
 
+import contextlib
 import select
 import socket
 import ssl
@@ -29,6 +32,13 @@ from .paths import PathEnv, check_runtime_dir, default_socket, runtime_dir
 from .peercred import check_daemon_peer
 from .text import trim_space
 from .tls import check_token
+from .transport_ssh import (
+    DEFAULT_SSH_COMMAND,
+    MAX_SSH_CONNECTIONS,
+    MAX_SSH_IDLE,
+    AsyncSSHStream,
+    SSHDialer,
+)
 
 __all__ = [
     "DEFAULT_MAX_RESPONSE_BYTES",
@@ -71,11 +81,6 @@ transport uses its default limit. An error answer stops at MAX_ERROR_BODY
 bytes when a limit applies.
 """
 
-_SSH_HOST_TEXT = (
-    "an ssh:// daemon host needs the ssh transport, which this version of the Python SDK does not have; "
-    "use a tcp:// host with mutual TLS, or the sandpit CLI"
-)
-
 
 def resolve_host(host: str = "", paths: PathEnv | None = None) -> DaemonHost:
     """Select the daemon for a host value.
@@ -98,8 +103,8 @@ def resolve_host(host: str = "", paths: PathEnv | None = None) -> DaemonHost:
 def base_url(h: DaemonHost) -> str:
     """Return the URL of the API for a host, with no path.
 
-    The URL is "http://sandpitd" for a local socket, and
-    "https://host:port" for a tcp:// host.
+    The URL is "http://sandpitd" for a local socket and an ssh:// host,
+    and "https://host:port" for a tcp:// host.
     """
     return f"https://{url_host(h.hostname, h.port)}" if h.kind == "tcp" else LOCAL_BASE_URL
 
@@ -116,6 +121,14 @@ def is_browser_header(name: str | bytes) -> bool:
 
 def _cause(err: BaseException) -> BaseException:
     return err.__cause__ or err
+
+
+def _restore_cause(err: UnreachableError) -> None:
+    # httpcore2 raises the errors of a connection again "from None", which
+    # removes __cause__. Set it again, so that __cause__ has the error of
+    # the connection, for example an SSHError.
+    if err.__cause__ is None and err._cause is not None:
+        err.__cause__ = err._cause
 
 
 def _map_error(err: BaseException, display: str) -> SDKError:
@@ -175,9 +188,8 @@ class _Base:
         token: str,
         max_response_bytes: int | None,
         servername: str | None,
+        ssh_command: str | None,
     ) -> None:
-        if host.kind == "ssh":
-            raise HostError(_SSH_HOST_TEXT)
         if host.kind == "tcp" and tls is None:
             raise HostError(
                 "a tcp:// daemon host needs a client certificate: "
@@ -194,6 +206,25 @@ class _Base:
         self._limit = max_response_bytes if max_response_bytes and max_response_bytes > 0 else None
         self._servername = servername
         self._timeout = TLS_DIAL_TIMEOUT if host.kind == "tcp" else LOCAL_DIAL_TIMEOUT
+        self._ssh = SSHDialer(host, ssh_command or DEFAULT_SSH_COMMAND) if host.kind == "ssh" else None
+
+    def _pool_limits(self, max_connections: int) -> dict[str, Any]:
+        # An ssh:// host has at most 4 ssh processes, and 2 idle ones. The
+        # WebSockets of attach and SSH use the connections of the pool too,
+        # so the pool counts each ssh process.
+        if self._ssh is not None:
+            return {
+                "max_connections": min(max_connections, MAX_SSH_CONNECTIONS),
+                "max_keepalive_connections": MAX_SSH_IDLE,
+            }
+        return {"max_connections": max_connections}
+
+    def _pool_timeout(self, err: httpcore2.PoolTimeout) -> NoReturn:
+        if self._ssh is not None:
+            raise UnreachableError(
+                self._display, f"all {MAX_SSH_CONNECTIONS} ssh connections of the client are in use"
+            ) from None
+        _raise_mapped(err, self._display)
 
     def __repr__(self) -> str:
         return f"{type(self).__name__}({self._display!r})"
@@ -260,6 +291,9 @@ class _SyncBody(httpx2.SyncByteStream):
                 yield chunk
         except _HTTPCORE_ERRORS as err:
             _raise_mapped(err, self._display)
+        except UnreachableError as err:
+            _restore_cause(err)
+            raise
 
     def close(self) -> None:
         close = getattr(self._stream, "close", None)
@@ -291,6 +325,9 @@ class _AsyncBody(httpx2.AsyncByteStream):
                 yield chunk
         except _HTTPCORE_ERRORS as err:
             _raise_mapped(err, self._display)
+        except UnreachableError as err:
+            _restore_cause(err)
+            raise
 
     async def aclose(self) -> None:
         close = getattr(self._stream, "aclose", None)
@@ -299,6 +336,48 @@ class _AsyncBody(httpx2.AsyncByteStream):
                 await close()
             except _HTTPCORE_ERRORS as err:
                 _raise_mapped(err, self._display)
+
+
+class _ConnBody:
+    # The body of an answer on a connection out of the pool. httpcore2
+    # keeps such a connection open after a full answer, so close also
+    # closes the connection.
+
+    def __init__(self, stream: Iterable[bytes], conn: httpcore2.HTTPConnection) -> None:
+        self._stream = stream
+        self._conn = conn
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self._stream
+
+    def close(self) -> None:
+        try:
+            close = getattr(self._stream, "close", None)
+            if close is not None:
+                close()
+        finally:
+            self._conn.close()
+
+
+class _AsyncConnBody:
+    # The async form of _ConnBody.
+
+    def __init__(self, stream: AsyncIterable[bytes], conn: httpcore2.AsyncHTTPConnection) -> None:
+        self._stream = stream
+        self._conn = conn
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        async for chunk in self._stream:
+            yield chunk
+
+    async def aclose(self) -> None:
+        try:
+            close = getattr(self._stream, "aclose", None)
+            if close is not None:
+                await close()
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self._conn.aclose()
 
 
 class _PipeStream(httpcore2.NetworkStream):
@@ -378,7 +457,14 @@ class _UnixStream(httpcore2.NetworkStream):
     def close(self) -> None:
         self._sock.close()
 
+    def abort(self) -> None:
+        # Wake a read or a write that waits in another thread.
+        with contextlib.suppress(OSError):
+            self._sock.shutdown(socket.SHUT_RDWR)
+
     def get_extra_info(self, info: str) -> Any:
+        if info == "sandpit.abort":
+            return self.abort
         if info == "socket":
             return self._sock
         if info == "is_readable":
@@ -437,12 +523,14 @@ def _open_pipe(name: str, timeout: float | None) -> Any:
 
 class _SyncBackend(httpcore2.NetworkBackend):
     # Connect to the daemon of the host, whatever the address that
-    # httpcore2 asks for, and check the peer of a local socket.
+    # httpcore2 asks for, and check the peer of a local socket. For an
+    # ssh:// host, each connection is a new ssh process.
 
-    def __init__(self, host: DaemonHost, uid: int | None, timeout: float) -> None:
+    def __init__(self, host: DaemonHost, uid: int | None, timeout: float, ssh: SSHDialer | None) -> None:
         self._host = host
         self._uid = uid
         self._timeout = timeout
+        self._ssh = ssh
         self._base = httpcore2.SyncBackend()
 
     def connect_tcp(
@@ -465,12 +553,15 @@ class _SyncBackend(httpcore2.NetworkBackend):
 
     def _dial(self, timeout: float | None) -> httpcore2.NetworkStream:
         h = self._host
+        if self._ssh is not None:
+            stream: httpcore2.NetworkStream = self._ssh.dial()
+            return stream
         t = timeout if timeout is not None else self._timeout
         if h.kind == "local" and sys.platform == "win32":
             return _PipeStream(_open_pipe(h.socket, t))
         try:
             if h.kind == "local":
-                stream: httpcore2.NetworkStream = _connect_unix(h.socket, t)
+                stream = _connect_unix(h.socket, t)
             else:
                 return self._base.connect_tcp(h.hostname, int(h.port), timeout=t)
         except (httpcore2.ConnectError, httpcore2.ConnectTimeout) as err:
@@ -484,10 +575,11 @@ class _SyncBackend(httpcore2.NetworkBackend):
 
 
 class _AsyncBackend(httpcore2.AsyncNetworkBackend):
-    def __init__(self, host: DaemonHost, uid: int | None, timeout: float) -> None:
+    def __init__(self, host: DaemonHost, uid: int | None, timeout: float, ssh: SSHDialer | None) -> None:
         self._host = host
         self._uid = uid
         self._timeout = timeout
+        self._ssh = ssh
         self._base = httpcore2.AnyIOBackend()
 
     async def connect_tcp(
@@ -510,6 +602,9 @@ class _AsyncBackend(httpcore2.AsyncNetworkBackend):
 
     async def _dial(self, timeout: float | None) -> httpcore2.AsyncNetworkStream:
         h = self._host
+        if self._ssh is not None:
+            ssh_stream: AsyncSSHStream = await self._ssh.dial_async()
+            return ssh_stream
         t = timeout if timeout is not None else self._timeout
         if h.kind == "local" and sys.platform == "win32":
             pipe = await anyio.to_thread.run_sync(_open_pipe, h.socket, t)
@@ -539,8 +634,12 @@ class DaemonTransport(_Base, httpx2.BaseTransport):
     it uses TLS 1.3 only, with the client certificate of tls, and it checks
     the server certificate.
 
-    An ssh:// host is refused: this version of the SDK has no ssh
-    transport.
+    For an ssh:// host, each connection is a new process of the ssh
+    program (ssh_command, default "ssh") that runs "sandpit system
+    dial-stdio" on the server. At most 4 ssh processes run, and at most 2
+    stay idle. ssh must log in with no prompt: the SDK runs it with
+    BatchMode=yes. When ssh fails before the daemon answers, the transport
+    raises an UnreachableError whose ``__cause__`` is an SSHError.
     """
 
     def __init__(
@@ -553,22 +652,53 @@ class DaemonTransport(_Base, httpx2.BaseTransport):
         max_response_bytes: int | None = DEFAULT_MAX_RESPONSE_BYTES,
         servername: str | None = None,
         max_connections: int = 10,
+        ssh_command: str | None = None,
     ) -> None:
-        super().__init__(host, tls, token, max_response_bytes, servername)
+        super().__init__(host, tls, token, max_response_bytes, servername, ssh_command)
+        self._backend = _SyncBackend(host, uid, self._timeout, self._ssh)
         self._pool = httpcore2.ConnectionPool(
             ssl_context=self._tls,
-            max_connections=max_connections,
             keepalive_expiry=IDLE_TIMEOUT,
-            network_backend=_SyncBackend(host, uid, self._timeout),
+            network_backend=self._backend,
+            **self._pool_limits(max_connections),
         )
+
+    def _send(self, req: httpcore2.Request, upgrade: bool) -> httpcore2.Response:
+        try:
+            if upgrade and self._ssh is None:
+                # A WebSocket keeps its connection for a long time, so it
+                # has its own connection out of the pool. For an ssh://
+                # host, the pool counts the ssh processes.
+                conn = httpcore2.HTTPConnection(
+                    origin=req.url.origin, ssl_context=self._tls, network_backend=self._backend
+                )
+                try:
+                    resp = conn.handle_request(req)
+                except BaseException:
+                    conn.close()
+                    raise
+                assert isinstance(resp.stream, Iterable)
+                resp.stream = _ConnBody(resp.stream, conn)
+                return resp
+            return self._pool.handle_request(req)
+        except httpcore2.PoolTimeout as err:
+            self._pool_timeout(err)
+        except _HTTPCORE_ERRORS as err:
+            _raise_mapped(err, self._display)
+        except UnreachableError as err:
+            _restore_cause(err)
+            raise
+
+    def _upgrade(self, request: httpx2.Request) -> httpcore2.Response:
+        # Send a request for a WebSocket, and return the answer of
+        # httpcore2. After a 101 answer, the extension "network_stream" is
+        # the connection. Close the answer to close the connection.
+        assert isinstance(request.stream, httpx2.SyncByteStream)
+        return self._send(self._request(request, request.stream), True)
 
     def handle_request(self, request: httpx2.Request) -> httpx2.Response:
         assert isinstance(request.stream, httpx2.SyncByteStream)
-        req = self._request(request, request.stream)
-        try:
-            resp = self._pool.handle_request(req)
-        except _HTTPCORE_ERRORS as err:
-            _raise_mapped(err, self._display)
+        resp = self._send(self._request(request, request.stream), False)
         assert isinstance(resp.stream, Iterable)
         return httpx2.Response(
             status_code=resp.status,
@@ -596,22 +726,48 @@ class AsyncDaemonTransport(_Base, httpx2.AsyncBaseTransport):
         max_response_bytes: int | None = DEFAULT_MAX_RESPONSE_BYTES,
         servername: str | None = None,
         max_connections: int = 10,
+        ssh_command: str | None = None,
     ) -> None:
-        super().__init__(host, tls, token, max_response_bytes, servername)
+        super().__init__(host, tls, token, max_response_bytes, servername, ssh_command)
+        self._backend = _AsyncBackend(host, uid, self._timeout, self._ssh)
         self._pool = httpcore2.AsyncConnectionPool(
             ssl_context=self._tls,
-            max_connections=max_connections,
             keepalive_expiry=IDLE_TIMEOUT,
-            network_backend=_AsyncBackend(host, uid, self._timeout),
+            network_backend=self._backend,
+            **self._pool_limits(max_connections),
         )
+
+    async def _send(self, req: httpcore2.Request, upgrade: bool) -> httpcore2.Response:
+        try:
+            if upgrade and self._ssh is None:
+                conn = httpcore2.AsyncHTTPConnection(
+                    origin=req.url.origin, ssl_context=self._tls, network_backend=self._backend
+                )
+                try:
+                    resp = await conn.handle_async_request(req)
+                except BaseException:
+                    await conn.aclose()
+                    raise
+                assert isinstance(resp.stream, AsyncIterable)
+                resp.stream = _AsyncConnBody(resp.stream, conn)
+                return resp
+            return await self._pool.handle_async_request(req)
+        except httpcore2.PoolTimeout as err:
+            self._pool_timeout(err)
+        except _HTTPCORE_ERRORS as err:
+            _raise_mapped(err, self._display)
+        except UnreachableError as err:
+            _restore_cause(err)
+            raise
+
+    async def _upgrade(self, request: httpx2.Request) -> httpcore2.Response:
+        # See DaemonTransport._upgrade.
+        assert isinstance(request.stream, httpx2.AsyncByteStream)
+        return await self._send(self._request(request, request.stream), True)
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         assert isinstance(request.stream, httpx2.AsyncByteStream)
-        req = self._request(request, request.stream)
-        try:
-            resp = await self._pool.handle_async_request(req)
-        except _HTTPCORE_ERRORS as err:
-            _raise_mapped(err, self._display)
+        resp = await self._send(self._request(request, request.stream), False)
         assert isinstance(resp.stream, AsyncIterable)
         return httpx2.Response(
             status_code=resp.status,

@@ -7,12 +7,15 @@ that the fake does not have, for example the refusal of browser headers.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import os
 import queue
 import shutil
 import socket
 import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
@@ -203,6 +206,32 @@ def json_answer(status: int, value: Any) -> Answer:
 
 
 Handler = Callable[[Recorded], "Answer | Raw | object"]
+
+
+def ws_frame(payload: bytes, opcode: int = 0x2, length: int | None = None) -> bytes:
+    """A frame from the server: not masked."""
+    n = len(payload) if length is None else length
+    if n < 126:
+        head = bytes([0x80 | opcode, n])
+    elif n < 1 << 16:
+        head = bytes([0x80 | opcode, 126]) + struct.pack("!H", n)
+    else:
+        head = bytes([0x80 | opcode, 127]) + struct.pack("!Q", n)
+    return head + payload
+
+
+def upgrade(r: Recorded, frames: bytes, accept: str | None = None) -> Raw:
+    """A handler result: accept the WebSocket of r, send frames, and close the connection."""
+    key = r.headers["sec-websocket-key"]
+    if accept is None:
+        accept = base64.b64encode(
+            hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        ).decode()
+    head = (
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+    )
+    return Raw(head.encode() + frames)
 
 
 class TestServer:

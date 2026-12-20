@@ -122,8 +122,8 @@ async def test_unreachable_and_host_errors(tmp_path: Path) -> None:
         with pytest.raises(UnreachableError) as info:
             await sp.health()
     assert info.value.socket == str(tmp_path / "none.sock")
-    with pytest.raises(HostError, match="ssh transport"):
-        AsyncClient("ssh://user@server")
+    with pytest.raises(ValueError, match="control character"):
+        AsyncClient("ssh://user@server", ssh_command="ssh\x7f")
     with pytest.raises(HostError, match="client certificate"):
         AsyncClient("tcp://server:7443")
 

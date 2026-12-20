@@ -11,6 +11,7 @@ import datetime
 import json
 import os
 import secrets
+import tarfile
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from types import TracebackType
@@ -21,7 +22,9 @@ import anyio.to_thread
 import attrs
 import httpx2
 
-from . import _ops
+from . import _ops, _ws
+from ._generated.api.execs import attach_exec as _attach_exec
+from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
     Approval,
@@ -88,9 +91,13 @@ from ._generated.models import (
 from ._generated.types import Unset
 from ._ops import Call
 from ._version import __version__
-from .errors import RequestError, error_from_body, error_from_operation
+from .attach import MAX_FRAME, AsyncAttachSession, AttachSession
+from .errors import Code, RequestError, SandpitError, error_from_body, error_from_operation
+from .events import AsyncEventStream, AsyncOCSFEventStream, EventStream, OCSFEventStream, events_request
+from .files import first_header, first_header_async, get_files_request, put_files_request
 from .host import DaemonHost, format_host
 from .paths import PathEnv
+from .ssh import MAX_SSH_MESSAGE, AsyncSSHConnection, SSHConnection
 from .text import trim_space
 from .tls import TLSOptions, check_token, read_tls_bundle, ssl_context
 from .transport import (
@@ -104,6 +111,7 @@ from .transport import (
     base_url,
     resolve_host,
 )
+from .transport_ssh import DEFAULT_SSH_COMMAND, SSH_SLOT_WAIT, check_ssh_command
 
 __all__ = [
     "DEFAULT_MAX_PATCH_BYTES",
@@ -127,6 +135,8 @@ class Env:
     """The API token."""
     TLS_BUNDLE: Final = "SANDPIT_TLS_BUNDLE"
     """The path of a client bundle file for a tcp:// host."""
+    SSH_COMMAND: Final = "SANDPIT_SSH_COMMAND"
+    """The path of the ssh program for an ssh:// host: one program, with no arguments."""
 
 
 DEFAULT_MAX_PATCH_BYTES: Final = 64 * 1024 * 1024
@@ -159,6 +169,7 @@ class _Setup:
     poll_max: float
     max_response_bytes: int
     uid: int | None
+    ssh_command: str | None
 
 
 def _setup(
@@ -171,10 +182,13 @@ def _setup(
     max_response_bytes: int | None,
     poll_interval: tuple[float, float] | None,
     paths: PathEnv | None,
+    ssh_command: str | None,
 ) -> _Setup:
     if tls is not None and tls_bundle is not None:
         raise ValueError("use the tls_bundle option or the tls option, not both")
     h = resolve_host(host or "", paths)
+    if h.kind == "ssh":
+        check_ssh_command(ssh_command or DEFAULT_SSH_COMMAND)
     tok = token or ""
     ctx = None
     servername = None
@@ -208,19 +222,23 @@ def _setup(
     if ua:
         headers["User-Agent"] = ua
     connect = TLS_DIAL_TIMEOUT if h.kind == "tcp" else LOCAL_DIAL_TIMEOUT
+    # A request for an ssh:// host waits at most 30 seconds for one of the
+    # 4 ssh processes of the client.
+    pool = SSH_SLOT_WAIT if h.kind == "ssh" else timeout
     return _Setup(
         daemon=h,
         token=tok,
         tls=ctx,
         servername=servername,
         headers=headers,
-        timeout=httpx2.Timeout(timeout, connect=connect),
+        timeout=httpx2.Timeout(timeout, connect=connect, pool=pool),
         poll_min=poll_min,
         poll_max=poll_max,
         max_response_bytes=max_response_bytes
         if max_response_bytes and max_response_bytes > 0
         else DEFAULT_MAX_RESPONSE_BYTES,
         uid=paths.uid if paths else None,
+        ssh_command=ssh_command or None,
     )
 
 
@@ -238,6 +256,10 @@ def _env_options(env: Mapping[str, str], kwargs: dict[str, Any]) -> dict[str, An
         b = env.get(Env.TLS_BUNDLE, "")
         if b:
             o["tls_bundle"] = b
+    if o.get("ssh_command") is None:
+        cmd = env.get(Env.SSH_COMMAND, "")
+        if cmd:
+            o["ssh_command"] = cmd
     paths = o.get("paths")
     if paths is None or paths.env is None:
         o["paths"] = dataclasses.replace(paths or PathEnv(), env=env)
@@ -281,6 +303,20 @@ def _check_segments(url: str) -> None:
                 'a part of the request path is empty, "." or "..": '
                 "an ID or a name in the path must not have one of these values"
             )
+
+
+def _stream_timeout(t: httpx2.Timeout) -> httpx2.Timeout:
+    # An event stream has no read time limit: the daemon can send nothing
+    # for a long time.
+    return httpx2.Timeout(None, connect=t.connect, pool=t.pool)
+
+
+def _no_body(_: Any) -> None:
+    return None
+
+
+def _stat_not_found(path: str) -> SandpitError:
+    return SandpitError(404, Code.NOT_FOUND, f"{path}: no such file or folder in the sandbox")
 
 
 def _key() -> str:
@@ -454,7 +490,7 @@ class _Common:
     socket: str
     """The path of the API socket, or the name of the named pipe on Windows. "" for a remote host."""
     remote: bool
-    """True for a remote host (tcp://)."""
+    """True for a remote host (ssh:// or tcp://)."""
 
     def _init_common(self, s: _Setup) -> None:
         self.host = format_host(s.daemon)
@@ -487,8 +523,11 @@ class Client(_Common):
     a with statement.
 
     host selects the daemon. An empty value or None selects the local
-    daemon. See sandpit.resolve_host for the forms. An ssh:// host is
-    refused: this version of the SDK has no ssh transport.
+    daemon. See sandpit.resolve_host for the forms. For an ssh:// host,
+    the client runs the ssh program of the system for each connection, with
+    the command "sandpit system dial-stdio" on the server (see
+    sandpit.transport_ssh). ssh must log in with no prompt, for example
+    with a key in the SSH agent.
 
     token is the API token. The client sends it in the Authorization
     header of each request, also on a local socket. A remote daemon
@@ -514,6 +553,11 @@ class Client(_Common):
     variables, the user ID and the SID. The defaults come from this
     process.
 
+    ssh_command is the path of the ssh program for an ssh:// host, for
+    example a wrapper or a test program. It is one program with no
+    arguments: the client never splits it and never runs a shell. A name
+    with no path separator is looked up in PATH. The default is "ssh".
+
     Each helper raises a SandpitError for an error answer of the daemon,
     an UnreachableError when it cannot connect to the daemon, and a
     RequestError when the request fails after that.
@@ -535,8 +579,11 @@ class Client(_Common):
         max_response_bytes: int | None = None,
         poll_interval: tuple[float, float] | None = None,
         paths: PathEnv | None = None,
+        ssh_command: str | None = None,
     ) -> None:
-        s = _setup(host, token, tls_bundle, tls, user_agent, timeout, max_response_bytes, poll_interval, paths)
+        s = _setup(
+            host, token, tls_bundle, tls, user_agent, timeout, max_response_bytes, poll_interval, paths, ssh_command
+        )
         self._init_common(s)
         transport = DaemonTransport(
             s.daemon,
@@ -545,7 +592,9 @@ class Client(_Common):
             uid=s.uid,
             max_response_bytes=s.max_response_bytes,
             servername=s.servername,
+            ssh_command=s.ssh_command,
         )
+        self._transport = transport
         self._http = httpx2.Client(
             base_url=self.base_url,
             transport=transport,
@@ -567,8 +616,9 @@ class Client(_Common):
     def from_env(cls, env: Mapping[str, str] | None = None, **kwargs: Any) -> Self:
         """Return a client for the host in SANDPIT_HOST.
 
-        The token comes from SANDPIT_TOKEN, and the client bundle from
-        SANDPIT_TLS_BUNDLE. A keyword argument replaces the value of a
+        The token comes from SANDPIT_TOKEN, the client bundle from
+        SANDPIT_TLS_BUNDLE, and the ssh program from SANDPIT_SSH_COMMAND.
+        A keyword argument replaces the value of a
         variable. An empty variable has no effect. With no SANDPIT_HOST,
         the client uses the local daemon. env is the environment; the
         default is os.environ.
@@ -774,6 +824,121 @@ class Client(_Common):
     def get_exec(self, id: str) -> Exec:
         """Get a command session."""
         return self._execute(_ops.get_exec(id))
+
+    # Streams: the events of the daemon, attach, SSH and files.
+
+    def events(
+        self,
+        *,
+        types: Sequence[str] | None = None,
+        sandbox: str | None = None,
+        last_event_id: str | None = None,
+        reconnect: bool = True,
+        on_reconnect: Callable[[BaseException | None], Any] | None = None,
+    ) -> EventStream:
+        """Return the events of the daemon as an EventStream.
+
+        types keeps only these event types, for example ["sandbox.state"].
+        sandbox keeps only the events of one sandbox. last_event_id starts
+        the stream after this event: the daemon then sends the events that
+        it still keeps. When the connection breaks, the stream connects
+        again with a backoff (200 ms, doubled up to 5 s) and sends the ID
+        of the last event, unless reconnect is False. on_reconnect, if set,
+        is called before each new connection with the error of the break
+        (None after a normal end). This call makes the first connection, so
+        an error of the daemon raises here. The stream has no read time
+        limit. Close the stream at the end.
+        """
+
+        def connect(last_id: str) -> ByteStream:
+            kw = events_request(types, sandbox, last_id, False)
+            kw["timeout"] = _stream_timeout(self._http.timeout)
+            return self._open_stream(kw)
+
+        return EventStream(connect, False, last_event_id, reconnect, on_reconnect)
+
+    def ocsf_events(
+        self,
+        *,
+        types: Sequence[str] | None = None,
+        sandbox: str | None = None,
+        last_event_id: str | None = None,
+        reconnect: bool = True,
+        on_reconnect: Callable[[BaseException | None], Any] | None = None,
+    ) -> OCSFEventStream:
+        """Return the events of the daemon as OCSF records (dicts). See events for the options."""
+
+        def connect(last_id: str) -> ByteStream:
+            kw = events_request(types, sandbox, last_id, True)
+            kw["timeout"] = _stream_timeout(self._http.timeout)
+            return self._open_stream(kw)
+
+        return OCSFEventStream(connect, True, last_event_id, reconnect, on_reconnect)
+
+    def attach(self, exec_id: str, *, cols: int | None = None, rows: int | None = None) -> AttachSession:
+        """Attach to a command session (see create_exec), and return an AttachSession.
+
+        With cols and rows, the client sends the terminal size first. The
+        output comes from the sandbox: it is untrusted. Close the session
+        at the end: the command keeps running in the sandbox.
+        """
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_attach_exec._get_kwargs(exec_id), "headers": headers}, None)
+        session = AttachSession(_ws.connect(self._transport, req, key, MAX_FRAME + 1, self.host))
+        if cols and rows and cols > 0 and rows > 0:
+            try:
+                session.resize(cols, rows)
+            except BaseException:
+                session.close()
+                raise
+        return session
+
+    def dial_ssh(self, sandbox: str) -> SSHConnection:
+        """Open a byte stream to the SSH server of a running sandbox.
+
+        Run an SSH client over the stream, and check the host key against
+        sandbox_ssh(sandbox).host_key. A sandbox that is not running gives
+        a SandpitError with the code conflict. Close the connection at the
+        end.
+        """
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_connect_ssh._get_kwargs(sandbox), "headers": headers}, None)
+        return SSHConnection(_ws.connect(self._transport, req, key, MAX_SSH_MESSAGE, self.host))
+
+    def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> ByteStream:
+        """Return a tar stream of path in a sandbox. The top entry has the base name of path.
+
+        The stream comes from the guest, so it is untrusted, and nothing
+        makes the guest keep to one top entry. Write it to the host only
+        with extract_tar, and set rename to the expected top name: the base
+        name of path, a new name, or "." for the contents. follow_links
+        follows path when it is a symbolic link. Close the stream at the
+        end.
+        """
+        return self._open_stream(get_files_request(sandbox, path, follow_links))
+
+    def copy_to(self, sandbox: str, path: str, body: Body) -> None:
+        """Send a tar stream to a sandbox. The guest extracts it into the folder path.
+
+        body is bytes, a binary file or an iterable of bytes. The call
+        sends no Idempotency-Key and does not send the stream again.
+        """
+        kw = put_files_request(sandbox, path)
+        kw["content"] = _sync_body(body)
+        self._execute(Call(kw, None, _no_body))
+
+    def stat(self, sandbox: str, path: str, *, follow_links: bool = False) -> tarfile.TarInfo:
+        """Return the tar header of path in a sandbox, with no file data.
+
+        It reads only the first entry of the tar stream. A path that does
+        not exist gives a SandpitError with the code not_found. The header
+        comes from the guest: its name and its link target are untrusted.
+        """
+        with self.copy_from(sandbox, path, follow_links=follow_links) as stream:
+            hdr = first_header(stream)
+        if hdr is None:
+            raise _stat_not_found(path)
+        return hdr
 
     def list_ports(self, sandbox: str) -> list[Port]:
         """List the published ports of a sandbox."""
@@ -1237,8 +1402,11 @@ class AsyncClient(_Common):
         max_response_bytes: int | None = None,
         poll_interval: tuple[float, float] | None = None,
         paths: PathEnv | None = None,
+        ssh_command: str | None = None,
     ) -> None:
-        s = _setup(host, token, tls_bundle, tls, user_agent, timeout, max_response_bytes, poll_interval, paths)
+        s = _setup(
+            host, token, tls_bundle, tls, user_agent, timeout, max_response_bytes, poll_interval, paths, ssh_command
+        )
         self._init_common(s)
         transport = AsyncDaemonTransport(
             s.daemon,
@@ -1247,7 +1415,9 @@ class AsyncClient(_Common):
             uid=s.uid,
             max_response_bytes=s.max_response_bytes,
             servername=s.servername,
+            ssh_command=s.ssh_command,
         )
+        self._transport = transport
         self._http = httpx2.AsyncClient(
             base_url=self.base_url,
             transport=transport,
@@ -1426,6 +1596,96 @@ class AsyncClient(_Common):
     async def get_exec(self, id: str) -> Exec:
         """Get a command session."""
         return await self._execute(_ops.get_exec(id))
+
+    # Streams: the events of the daemon, attach, SSH and files.
+
+    async def events(
+        self,
+        *,
+        types: Sequence[str] | None = None,
+        sandbox: str | None = None,
+        last_event_id: str | None = None,
+        reconnect: bool = True,
+        on_reconnect: Callable[[BaseException | None], Any] | None = None,
+    ) -> AsyncEventStream:
+        """Return the events of the daemon as an AsyncEventStream. See Client.events."""
+
+        async def connect(last_id: str) -> AsyncByteStream:
+            kw = events_request(types, sandbox, last_id, False)
+            kw["timeout"] = _stream_timeout(self._http.timeout)
+            return await self._open_stream(kw)
+
+        stream = AsyncEventStream(connect, False, last_event_id, reconnect, on_reconnect)
+        await stream._connect()
+        return stream
+
+    async def ocsf_events(
+        self,
+        *,
+        types: Sequence[str] | None = None,
+        sandbox: str | None = None,
+        last_event_id: str | None = None,
+        reconnect: bool = True,
+        on_reconnect: Callable[[BaseException | None], Any] | None = None,
+    ) -> AsyncOCSFEventStream:
+        """Return the events of the daemon as OCSF records. See Client.ocsf_events."""
+
+        async def connect(last_id: str) -> AsyncByteStream:
+            kw = events_request(types, sandbox, last_id, True)
+            kw["timeout"] = _stream_timeout(self._http.timeout)
+            return await self._open_stream(kw)
+
+        stream = AsyncOCSFEventStream(connect, True, last_event_id, reconnect, on_reconnect)
+        await stream._connect()
+        return stream
+
+    async def attach(self, exec_id: str, *, cols: int | None = None, rows: int | None = None) -> AsyncAttachSession:
+        """Attach to a command session, and return an AsyncAttachSession. See Client.attach."""
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_attach_exec._get_kwargs(exec_id), "headers": headers}, None)
+        session = AsyncAttachSession(await _ws.connect_async(self._transport, req, key, MAX_FRAME + 1, self.host))
+        if cols and rows and cols > 0 and rows > 0:
+            try:
+                await session.resize(cols, rows)
+            except BaseException:
+                with anyio.CancelScope(shield=True):
+                    await session.aclose()
+                raise
+        return session
+
+    async def dial_ssh(self, sandbox: str) -> AsyncSSHConnection:
+        """Open a byte stream to the SSH server of a running sandbox. See Client.dial_ssh."""
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_connect_ssh._get_kwargs(sandbox), "headers": headers}, None)
+        return AsyncSSHConnection(await _ws.connect_async(self._transport, req, key, MAX_SSH_MESSAGE, self.host))
+
+    async def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> AsyncByteStream:
+        """Return a tar stream of path in a sandbox. See Client.copy_from.
+
+        Write it to the host only with extract_tar_async.
+        """
+        return await self._open_stream(get_files_request(sandbox, path, follow_links))
+
+    async def copy_to(self, sandbox: str, path: str, body: AsyncBody) -> None:
+        """Send a tar stream to a sandbox. See Client.copy_to.
+
+        body can also be an async iterable of bytes.
+        """
+        kw = put_files_request(sandbox, path)
+        kw["content"] = _async_body(body)
+        await self._execute(Call(kw, None, _no_body))
+
+    async def stat(self, sandbox: str, path: str, *, follow_links: bool = False) -> tarfile.TarInfo:
+        """Return the tar header of path in a sandbox. See Client.stat."""
+        stream = await self.copy_from(sandbox, path, follow_links=follow_links)
+        try:
+            hdr = await first_header_async(stream)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await stream.aclose()
+        if hdr is None:
+            raise _stat_not_found(path)
+        return hdr
 
     async def list_ports(self, sandbox: str) -> list[Port]:
         """List the published ports of a sandbox."""

@@ -2,7 +2,7 @@
 
 They check the method, the path, the query, the body, the headers and the
 Idempotency-Key of each request, and that each operation of the API has a
-helper or is a stream operation of a later version.
+helper or is a stream operation with its own tests.
 """
 
 from __future__ import annotations
@@ -24,8 +24,9 @@ from conftest import Answer, Fake, Recorded, TestServer, json_answer
 from sandpit import Client, RequestError, SandpitError, __version__
 from sandpit._generated import api
 
-# The stream operations of a later version: events, attach, SSH and files.
-STREAM_OPERATIONS = {"attach_exec", "connect_sandbox_ssh", "get_events", "get_files", "put_files"}
+# The stream operations with their own tests: events (test_events.py),
+# attach (test_attach.py) and SSH (test_ssh.py).
+STREAM_OPERATIONS = {"attach_exec", "connect_sandbox_ssh", "get_events"}
 
 # The operations that accept an Idempotency-Key, but whose helper sends none,
 # as in the Go SDK: the answer has a secret value, or the body is a stream.
@@ -106,6 +107,20 @@ CASES = [
         lambda s: read_all(s.export_sandbox("sb 1", template=False, disk="disk-image")),
         "/v1/sandboxes/sb%201/export",
         [("template", "false"), ("disk", "disk-image")],
+    ),
+    Case(
+        "get_files",
+        200,
+        lambda s: read_all(s.copy_from("sb 1", "/home/me/a b", follow_links=True)),
+        "/v1/sandboxes/sb%201/files",
+        [("path", "/home/me/a b"), ("follow_links", "true")],
+    ),
+    Case(
+        "put_files",
+        204,
+        lambda s: s.copy_to("sb1", "/home/me", TAR),
+        "/v1/sandboxes/sb1/files",
+        [("path", "/home/me")],
     ),
     Case(
         "import_sandbox",
@@ -462,6 +477,9 @@ def test_error_of_a_stream_operation(sp: Client) -> None:
         lambda: sp.import_sandbox(TAR),
         lambda: sp.policy_log_ocsf(),
         lambda: sp.sandbox_patch("sb1"),
+        lambda: sp.copy_from("sb1", "/x"),
+        lambda: sp.copy_to("sb1", "/x", TAR),
+        lambda: sp.stat("sb1", "/x"),
     ):
         with pytest.raises(SandpitError) as info:
             call()

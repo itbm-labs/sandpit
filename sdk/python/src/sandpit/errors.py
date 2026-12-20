@@ -14,22 +14,26 @@ import http
 import json
 from typing import TYPE_CHECKING, Any, Final
 
-from .text import clean_lines, clean_text
+from .text import clean_lines, clean_text, go_quote, trim_space
 
 if TYPE_CHECKING:
     from ._generated.models.operation import Operation
 
 __all__ = [
     "Code",
+    "DetachedError",
     "ForeignDaemonError",
     "HostError",
     "Reason",
     "RequestError",
     "SDKError",
+    "SSHError",
     "SandpitError",
     "TLSBundleError",
+    "TarStreamError",
     "UnreachableError",
     "UnsafeDirError",
+    "UnsafeEntryError",
     "code_for_status",
     "error_from_answer",
     "error_from_body",
@@ -150,6 +154,9 @@ class UnreachableError(SDKError):
     def __init__(self, socket: str, cause: BaseException | str) -> None:
         super().__init__(f"cannot connect to the Sandpit daemon at {socket}: {_cause_text(cause)}")
         self.socket = socket
+        # The transports set __cause__ again from this value: httpcore2
+        # raises the errors of a connection again "from None".
+        self._cause = cause if isinstance(cause, BaseException) else None
 
 
 class RequestError(SDKError):
@@ -234,6 +241,97 @@ class HostError(SDKError, ValueError):
     def __init__(self, message: str, *, unknown_scheme: bool = False) -> None:
         super().__init__(message)
         self.unknown_scheme = unknown_scheme
+
+
+# The limit of the stderr line in the message of an SSHError, in bytes.
+_MAX_SSH_ERROR_LINE = 300
+
+
+class SSHError(SDKError):
+    """ssh stopped before the daemon answered.
+
+    ssh cannot connect or log in to the server, or "sandpit system
+    dial-stdio" failed on the server. An UnreachableError has it as its
+    ``__cause__``.
+    """
+
+    exit_code: int
+    """The exit code of ssh, or -1 when ssh did not exit with a code. ssh
+    exits with 255 when it cannot connect or log in."""
+    stderr: str
+    """The end of the stderr of ssh (at most 64 KiB), with each control
+    character other than a line break and a tab changed to a space."""
+
+    def __init__(self, exit_code: int, stderr: str) -> None:
+        text = "ssh closed the connection" if exit_code < 0 else f"ssh exited with code {exit_code}"
+        line = _last_line(stderr)
+        if line:
+            text += ": " + clean_text(line, _MAX_SSH_ERROR_LINE)
+        super().__init__(text)
+        self.exit_code = exit_code
+        self.stderr = stderr
+
+    @property
+    def hint(self) -> str:
+        """Tell what to do for a known problem, or return ""."""
+        if "Host key verification failed" in self.stderr:
+            return (
+                "Connect to the server once with ssh, and check and accept its host key. "
+                "Sandpit runs ssh with BatchMode=yes, so ssh cannot ask."
+            )
+        if "Permission denied" in self.stderr:
+            return (
+                "Add your SSH key to the SSH agent with ssh-add, or set the key for the server in ~/.ssh/config. "
+                "Sandpit runs ssh with BatchMode=yes, so ssh cannot ask for a password."
+            )
+        if "command not found" in self.stderr or "sandpit: not found" in self.stderr or self.exit_code == 127:
+            return (
+                "Install Sandpit on the server. Make sure that sandpit is in the PATH of a non-interactive SSH session."
+            )
+        if "Could not resolve hostname" in self.stderr:
+            return "Check the host name, or add the host to ~/.ssh/config."
+        return ""
+
+
+def _last_line(s: str) -> str:
+    # Return the last line of s that is not empty, as the Go SDK does.
+    s = s.rstrip(" \t\r\n")
+    i = s.rfind("\n")
+    if i >= 0:
+        s = s[i + 1 :]
+    return trim_space(s)
+
+
+class DetachedError(SDKError):
+    """The attach ended with the detach keys, or with close.
+
+    The command session keeps running in the sandbox.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("detached from the session")
+
+
+class UnsafeEntryError(SDKError):
+    """extract_tar refused an entry of a tar stream."""
+
+    name: str
+    """The name of the entry in the stream. It comes from the stream, so it
+    is untrusted: escape it before you show it."""
+    reason: str
+    """Why extract_tar refused the entry."""
+
+    def __init__(self, name: str, reason: str) -> None:
+        super().__init__(f"refused tar entry {go_quote(name)}: {reason}")
+        self.name = name
+        self.reason = reason
+
+
+class TarStreamError(SDKError):
+    """extract_tar or Client.stat cannot read a tar stream, or the stream passed a limit.
+
+    ``__cause__`` has the error of the tar reader, if there is one.
+    """
 
 
 class TLSBundleError(SDKError, ValueError):

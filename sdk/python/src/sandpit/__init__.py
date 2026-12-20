@@ -11,23 +11,35 @@ Client.from_env for the host in SANDPIT_HOST::
 
 The local daemon listens on a Unix socket (a named pipe on Windows). The
 SDK sends nothing to the socket before it checks that the process on it is
-the daemon of this user. A tcp:// host uses mutual TLS 1.3 and a token.
+the daemon of this user. A tcp:// host uses mutual TLS 1.3 and a token. An
+ssh:// host uses the system ssh program and "sandpit system dial-stdio" on
+the remote computer.
+
+The streams of the API have their own objects: events and ocsf_events
+(EventStream), attach (AttachSession), dial_ssh (SSHConnection), and
+copy_from, copy_to and stat for files. Write a tar stream from a sandbox
+to the host only with extract_tar.
 """
 
 from ._open_enums import is_known, open_enums
 from ._version import __version__
+from .attach import DEFAULT_DETACH_KEYS, MAX_FRAME, AsyncAttachSession, AttachSession, Detacher
 from .client import DEFAULT_MAX_PATCH_BYTES, AsyncByteStream, AsyncClient, ByteStream, Client, Env, RawClient
 from .errors import (
     Code,
+    DetachedError,
     ForeignDaemonError,
     HostError,
     Reason,
     RequestError,
     SandpitError,
     SDKError,
+    SSHError,
+    TarStreamError,
     TLSBundleError,
     UnreachableError,
     UnsafeDirError,
+    UnsafeEntryError,
     code_for_status,
     error_from_answer,
     error_from_operation,
@@ -38,6 +50,25 @@ from .errors import (
     is_unauthenticated,
     is_unreachable,
     status_for_code,
+)
+from .events import (
+    MAX_OCSF_RECORD,
+    MAX_SSE_DATA,
+    MAX_SSE_LINE,
+    AsyncEventStream,
+    AsyncOCSFEventStream,
+    EventStream,
+    OCSFEventStream,
+)
+from .files import (
+    DEFAULT_MAX_BYTES,
+    DEFAULT_MAX_ENTRIES,
+    MAX_TAR_HEADER,
+    check_windows_name,
+    extract_tar,
+    extract_tar_async,
+    first_header,
+    first_header_async,
 )
 from .host import (
     PIPE_PREFIX,
@@ -62,6 +93,7 @@ from .paths import (
     windows_runtime_dir,
 )
 from .peercred import PeerCred, check_daemon_peer, peer_credentials
+from .ssh import MAX_SSH_MESSAGE, AsyncSSHConnection, SSHConnection
 from .text import clean_lines, clean_text, go_quote, trim_space
 from .tls import (
     MAX_TLS_BUNDLE_SIZE,
@@ -88,50 +120,77 @@ from .transport import (
     is_browser_header,
     resolve_host,
 )
+from .transport_ssh import DEFAULT_SSH_COMMAND, MAX_SSH_CONNECTIONS, check_ssh_command
 
 open_enums()
 
 __all__ = [
+    "DEFAULT_DETACH_KEYS",
+    "DEFAULT_MAX_BYTES",
+    "DEFAULT_MAX_ENTRIES",
     "DEFAULT_MAX_PATCH_BYTES",
     "DEFAULT_MAX_RESPONSE_BYTES",
+    "DEFAULT_SSH_COMMAND",
     "IDLE_TIMEOUT",
     "LOCAL_BASE_URL",
     "LOCAL_DIAL_TIMEOUT",
     "MAX_ERROR_BODY",
+    "MAX_FRAME",
+    "MAX_OCSF_RECORD",
     "MAX_RESPONSE_BYTES_EXTENSION",
+    "MAX_SSE_DATA",
+    "MAX_SSE_LINE",
+    "MAX_SSH_CONNECTIONS",
+    "MAX_SSH_MESSAGE",
+    "MAX_TAR_HEADER",
     "MAX_TLS_BUNDLE_SIZE",
     "MAX_TOKEN_LENGTH",
     "PIPE_PREFIX",
     "TLS_BUNDLE_FORMAT",
     "TLS_DIAL_TIMEOUT",
+    "AsyncAttachSession",
     "AsyncByteStream",
     "AsyncClient",
     "AsyncDaemonTransport",
+    "AsyncEventStream",
+    "AsyncOCSFEventStream",
+    "AsyncSSHConnection",
+    "AttachSession",
     "ByteStream",
     "Client",
     "Code",
     "DaemonHost",
     "DaemonTransport",
+    "DetachedError",
+    "Detacher",
     "Env",
+    "EventStream",
     "ForeignDaemonError",
     "HostError",
+    "OCSFEventStream",
     "PathEnv",
     "PeerCred",
     "RawClient",
     "Reason",
     "RequestError",
     "SDKError",
+    "SSHConnection",
+    "SSHError",
     "SandpitError",
     "TLSBundle",
     "TLSBundleError",
     "TLSOptions",
+    "TarStreamError",
     "UnreachableError",
     "UnsafeDirError",
+    "UnsafeEntryError",
     "__version__",
     "base_url",
     "check_daemon_peer",
     "check_runtime_dir",
+    "check_ssh_command",
     "check_token",
+    "check_windows_name",
     "clean_lines",
     "clean_text",
     "code_for_status",
@@ -140,6 +199,10 @@ __all__ = [
     "dial_stdio_args",
     "error_from_answer",
     "error_from_operation",
+    "extract_tar",
+    "extract_tar_async",
+    "first_header",
+    "first_header_async",
     "format_host",
     "go_quote",
     "go_to_lower",
