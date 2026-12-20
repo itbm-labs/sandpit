@@ -1754,6 +1754,187 @@ $ sandpit run claude --template my-claude:1
 
 ## Projects and integrations
 
+### sandpit editor
+
+Open sandboxes in VS Code or Cursor over SSH.
+
+```text
+sandpit editor
+```
+
+Editor connects VS Code and Cursor to sandboxes over SSH. The editor runs
+its server and its extensions in the sandbox, not on this computer.
+
+The guest agent of the sandbox is the SSH server. ssh connects to it
+through the daemon API with "sandpit editor proxy", so no network port
+opens on this computer or in the sandbox. ssh checks the host key of the
+sandbox, which comes from the daemon. ssh sends no key and no password,
+and it does not forward your SSH agent.
+
+Sandpit writes one SSH host entry for each sandbox into its own SSH
+configuration file, in the folder ssh of the Sandpit configuration folder.
+The host alias is NAME.sandpit for the local daemon, and
+NAME.HOST-XXXXXXXX.sandpit for another daemon. Your ~/.ssh/config gets
+one Include line for the file of Sandpit. Sandpit asks before it adds the
+line. Sandpit does not change a ~/.ssh/config that is a symbolic link: it
+shows the line to add.
+
+Examples:
+
+```console
+$ sandpit editor open claude-my-app
+$ sandpit editor open claude-my-app --editor cursor --path /home/agent/workspace/docs
+$ sandpit editor setup --yes
+$ ssh claude-my-app.sandpit
+```
+
+### sandpit editor config
+
+Show the SSH entries of sandboxes, for a manual set-up.
+
+```text
+sandpit editor config [NAME...]
+```
+
+Config writes the SSH host entries of the sandboxes NAME into the SSH
+files of Sandpit, and shows them. With no NAME, it does this for all the
+sandboxes of the daemon. Use the entries to set up SSH by hand, for example
+in an SSH configuration file of your own. The entries use the known_hosts
+file of Sandpit, which has the host keys of the sandboxes. Config does not
+change ~/.ssh/config, and it does not remove entries.
+
+Examples:
+
+```console
+$ sandpit editor config claude-my-app
+$ sandpit editor config >> ~/.ssh/sandpit-hosts
+```
+
+### sandpit editor open
+
+Open a sandbox in VS Code or Cursor.
+
+```text
+sandpit editor open NAME [flags]
+```
+
+Open opens a sandbox in VS Code (code) or Cursor (cursor). It does these
+steps:
+  1. It writes the SSH host entry and the host key of the sandbox.
+  2. It adds the Include line to ~/.ssh/config, after a question. With
+     --yes, it does not ask. With --no-input, or with no terminal, it stops
+     and shows the command that adds the line.
+  3. It starts the sandbox if the sandbox is stopped.
+  4. It shows a warning if the editor does not have its SSH extension:
+     Remote - SSH (ms-vscode-remote.remote-ssh) for VS Code, and Remote SSH
+     (anysphere.remote-ssh) for Cursor.
+  5. It shows a warning if the network policy of the sandbox does not allow
+     the hosts from which the editor downloads its server into the
+     sandbox. The warning shows the commands that allow the hosts.
+  6. It opens the working folder of the sandbox in the editor. Use --path
+     to open another folder in the sandbox.
+
+With no --editor, open uses VS Code if it is on this computer, else
+Cursor.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--editor STRING` | The editor: code (VS Code) or cursor (Cursor); the default is the first of these on this computer. |
+| `--path STRING` | The folder in the sandbox to open (default: the working folder of the sandbox). |
+| `-y, --yes` | Add the Include line to ~/.ssh/config with no question. |
+
+Examples:
+
+```console
+$ sandpit editor open claude-my-app
+$ sandpit editor open claude-my-app --editor cursor --yes
+```
+
+### sandpit editor proxy
+
+Connect stdin and stdout to the SSH server of a sandbox.
+
+```text
+sandpit editor proxy NAME [flags]
+```
+
+Proxy connects stdin and stdout to the SSH server of a sandbox, through
+the daemon API. ssh runs it as the ProxyCommand of the entries of sandpit
+editor, so you do not usually run it yourself. Proxy starts a stopped
+sandbox, except with --no-start. It exits with 0 when the connection
+closes, and with 255 for an error, as ssh does.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-start` | Fail when the sandbox is not running; do not start it. |
+
+Examples:
+
+```console
+# ssh runs: sandpit --host local editor proxy claude-my-app
+$ ssh claude-my-app.sandpit
+```
+
+### sandpit editor remove
+
+Remove the Include line and the SSH files of sandpit editor.
+
+```text
+sandpit editor remove [flags]
+```
+
+Remove removes the Include line of sandpit editor from ~/.ssh/config,
+after a question, and then removes the SSH files of sandpit editor. With
+--yes, it does not ask. It does not stop or remove sandboxes, and it does
+not need the daemon. Remove does not change a ~/.ssh/config that is a
+symbolic link: it shows the line to remove.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-y, --yes` | Remove the Include line from ~/.ssh/config with no question. |
+
+Examples:
+
+```console
+$ sandpit editor remove --yes
+```
+
+### sandpit editor setup
+
+Write the SSH entries of all sandboxes and add the Include line.
+
+```text
+sandpit editor setup [flags]
+```
+
+Setup writes the SSH host entries of all the sandboxes of the daemon, and
+removes the entries of the sandboxes of the daemon that do not exist now.
+The entries of other daemons stay. Then setup adds the Include line to
+~/.ssh/config, after a question. With --yes, it does not ask. With
+--no-input, or with no terminal, it stops and shows the command to run.
+
+After setup, ssh and the SSH extensions of the editors can connect to each
+sandbox with its host alias.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-y, --yes` | Add the Include line to ~/.ssh/config with no question. |
+
+Examples:
+
+```console
+$ sandpit editor setup --yes
+$ ssh claude-my-app.sandpit
+```
+
 ### sandpit env
 
 Start and stop the sandboxes of a sandpit.yaml file.

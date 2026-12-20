@@ -1,0 +1,5 @@
+# The host keys of the sandboxes for sandpit editor, from the daemon.
+# Sandpit replaces this file, so do not change it.
+claude-my-app.sandpit ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMPehIaSXdQIBfnLCc7BUww0bhPbxUEWsn9KqMmkPpq7
+codex-api.prod-3eb9d4ee.sandpit ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAID+JZ5/NKZUZforcA6a8pM/7BF9EE+IzaGKJNugd9Vf+
+box-54c3ef99.build-example-com-f70bf5d4.sandpit ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFh0fmeOP7tZLUbNEVa+Wd1Qjr1po/pGuxIC/CJVShF/

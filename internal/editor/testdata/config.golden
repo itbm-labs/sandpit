@@ -1,0 +1,60 @@
+# The SSH configuration of sandpit editor. It has one Host block for each
+# sandbox. Sandpit replaces this file, so do not change it.
+# To remove it, run: sandpit editor remove
+
+Host claude-my-app.sandpit
+  User agent
+  ProxyCommand "/usr/local/bin/sandpit" --host "local" editor proxy claude-my-app
+  HostKeyAlias claude-my-app.sandpit
+  UserKnownHostsFile "/home/me/.config/sandpit/ssh/known_hosts"
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  CheckHostIP no
+  PubkeyAuthentication no
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  GSSAPIAuthentication no
+  IdentitiesOnly yes
+  IdentityAgent none
+  ForwardAgent no
+  ForwardX11 no
+  PermitLocalCommand no
+  ServerAliveInterval 30
+
+Host codex-api.prod-3eb9d4ee.sandpit
+  User root
+  ProxyCommand "/usr/local/bin/sandpit" --host "prod" editor proxy codex-api
+  HostKeyAlias codex-api.prod-3eb9d4ee.sandpit
+  UserKnownHostsFile "/home/me/.config/sandpit/ssh/known_hosts"
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  CheckHostIP no
+  PubkeyAuthentication no
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  GSSAPIAuthentication no
+  IdentitiesOnly yes
+  IdentityAgent none
+  ForwardAgent no
+  ForwardX11 no
+  PermitLocalCommand no
+  ServerAliveInterval 30
+
+Host box-54c3ef99.build-example-com-f70bf5d4.sandpit
+  User agent
+  ProxyCommand "/opt/My Tools/100%%/sandpit" --host "ssh://me@build.example.com/run/user/1000/sandpit%%2Fremote.sock" editor proxy Box
+  HostKeyAlias box-54c3ef99.build-example-com-f70bf5d4.sandpit
+  UserKnownHostsFile "/home/me/.config/sandpit/ssh/known_hosts"
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  CheckHostIP no
+  PubkeyAuthentication no
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  GSSAPIAuthentication no
+  IdentitiesOnly yes
+  IdentityAgent none
+  ForwardAgent no
+  ForwardX11 no
+  PermitLocalCommand no
+  ServerAliveInterval 30

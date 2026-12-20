@@ -1,0 +1,18 @@
+Host claude-my-app.sandpit
+  User agent
+  ProxyCommand "C:\Program Files\Sandpit\sandpit.exe" --host "local" editor proxy claude-my-app
+  HostKeyAlias claude-my-app.sandpit
+  UserKnownHostsFile "C:/Users/me/AppData/Roaming/sandpit/ssh/known_hosts"
+  StrictHostKeyChecking yes
+  UpdateHostKeys no
+  CheckHostIP no
+  PubkeyAuthentication no
+  PasswordAuthentication no
+  KbdInteractiveAuthentication no
+  GSSAPIAuthentication no
+  IdentitiesOnly yes
+  IdentityAgent none
+  ForwardAgent no
+  ForwardX11 no
+  PermitLocalCommand no
+  ServerAliveInterval 30

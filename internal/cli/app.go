@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/itbm/sandpit/internal/editor"
 	"github.com/itbm/sandpit/internal/hostcreds"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/secrets"
@@ -51,6 +52,16 @@ type Deps struct {
 	// service "sandpit-host", or the secret file next to the hosts file
 	// (package hostcreds).
 	HostSecrets func(p paths.Paths) (secrets.Store, error)
+	// Executable returns the path of the sandpit program, for the
+	// ProxyCommand of the SSH entries of sandpit editor. Nil:
+	// os.Executable.
+	Executable func() (string, error)
+	// LookPath finds a program in PATH: the editors of sandpit editor and
+	// the sandpit program. Nil: exec.LookPath.
+	LookPath func(string) (string, error)
+	// EditorRunner runs the editors of sandpit editor. Nil:
+	// editor.ExecRunner, which runs the programs of this computer.
+	EditorRunner editor.Runner
 }
 
 // Terminal controls the terminal.
@@ -202,7 +213,7 @@ the credentials on the host.`,
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
 	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
 	add("tpl", a.templateCmd(), a.kitCmd())
-	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.moveCmd())
+	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
 	add("sys", a.daemonCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")
