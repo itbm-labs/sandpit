@@ -227,6 +227,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		s.Limited = runLimited(s.Limited, st)
 	})
 	m.startRuntime(e, guard)
+	m.warnPluginGuest(e, spec.Guest.Files)
 	if kr != nil {
 		if err := m.runKitPhases(ctx, e, kr, progress); err != nil {
 			return err

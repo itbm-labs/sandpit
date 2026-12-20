@@ -454,10 +454,12 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	m.setTemplateRules(sb.Name, ag.Rules)
 	drv := m.drivers[sb.Backend]
 	st := backend.Status{State: backend.StateStopped}
+	var statusErr error
 	if drv != nil {
 		s, err := drv.Status(ctx, sb.ID)
 		if err != nil {
 			m.log.Warn("cannot get the status of a sandbox", "sandbox", sb.Name, "err", err)
+			statusErr = err
 		} else {
 			st = s
 		}
@@ -489,6 +491,13 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			startedAt = time.Now().UTC()
 		}
 		reconnect = true
+	case statusErr != nil && !builtinBackend(sb.Backend) &&
+		(sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping):
+		// A driver plug-in that does not run cannot tell if the sandbox
+		// stopped, and its helper can still run. So the sandbox is not
+		// stopped, and the Git directories keep their baseline for the
+		// next start or reconnect.
+		state, msg, startedAt = StateError, "the backend "+sb.Backend+" is not available: "+cleanText(statusErr.Error(), maxErrText), time.Time{}
 	case sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping:
 		// The sandbox stopped while no daemon watched its Git
 		// directories.

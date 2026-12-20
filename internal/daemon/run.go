@@ -211,6 +211,9 @@ type daemon struct {
 	mcp *mcpgw.Service
 	// remote is the remote socket and the TLS listener (remote.go).
 	remote *remote
+	// plugins are the driver plug-ins (drivers_plugin.go). close stops
+	// them after the manager.
+	plugins *pluginSet
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -339,10 +342,24 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, err
 	}
+	// The template store unpacks the layers with a built-in driver, so
+	// the store opens before the plug-ins add their backends.
 	tmpl, err := templates.Open(p.TemplatesDir(), unpacker(d.drivers))
 	if err != nil {
 		return nil, fmt.Errorf("open the template store: %w", err)
 	}
+	// The driver plug-ins of drivers.plugins: one more backend for each
+	// plug-in. The daemon starts them only when the organisation policy
+	// allows plug-ins.
+	d.plugins = startPlugins(ctx, pluginOptions{
+		Paths:    p,
+		Settings: settings,
+		Allowed:  func() bool { return d.org.Constraints().PluginsAllowed() },
+		Bus:      d.bus,
+		Logger:   log.With("part", "plugin"),
+	})
+	d.plugins.addDrivers(d.drivers)
+	server.RegisterPluginBackends(d.plugins.names()...)
 
 	roots, upstreamPEM, err := upstreamRoots(settings.Network.UpstreamCAFile)
 	if err != nil {
@@ -553,6 +570,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// GET /v1/system/remote and the client bundles of the TLS
 		// listener.
 		Remote: d.remote,
+		// GET /v1/system/plugins.
+		Plugins: d.plugins,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -665,6 +684,12 @@ func (d *daemon) close() {
 	if d.mgrClose != nil {
 		d.mgrClose()
 		d.mgrClose = nil
+	}
+	// After the manager: the plug-ins stop, and their sandboxes keep
+	// running.
+	if d.plugins != nil {
+		d.plugins.close()
+		d.plugins = nil
 	}
 	// After the manager: the sandboxes stop using the mirror. The cache
 	// stays on disk.

@@ -144,7 +144,7 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `workspace` | The workspace folder. | `.`, the folder of the file. |
 | `mode` | `direct`, `clone`, `mountless` or `review`. See [Workspaces](workspaces.md). | `direct` |
 | `template` | The template, for example `my-tools:1`. | The template of the agent. |
-| `backend` | `auto`, `gvisor`, `libkrun`, `vz`, `microvm` or `openvmm`. | The backend setting of the daemon. |
+| `backend` | `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a [driver plug-in](plugins.md). | The backend setting of the daemon. |
 | `resources` | `cpus` (0 to 1024), `memory` and `disk` (sizes such as `8GiB`). | The defaults of the daemon. |
 | `mounts` | Extra folders: a list of `{source, target, read_only}`. `source` is a host path. `target` is an absolute guest path. | None. |
 | `shadows` | Workspace paths that get a folder on the sandbox disk, for example `node_modules`. Not in clone mode. | None. |

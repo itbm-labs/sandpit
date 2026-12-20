@@ -56,6 +56,10 @@ type Options struct {
 	InitPath string
 	// Logger gets the warnings of the driver. Nil means no log.
 	Logger *slog.Logger
+	// Backend is the backend name that the helper of each sandbox sends
+	// in its hello. Empty means no name, as for the built-in driver. A
+	// driver plug-in that serves this driver sets its plug-in name.
+	Backend string
 }
 
 // New returns the gVisor driver.

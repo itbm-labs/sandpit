@@ -54,6 +54,22 @@ var (
 	methods  = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE", "ANY"}
 )
 
+// pluginName tells if s can be the backend name of a driver plug-in
+// (config.DriverPlugin.Name): 1 to 32 lower-case letters, digits and
+// "-", and the first character is a letter.
+func pluginName(s string) bool {
+	if s == "" || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 // validator collects the errors of Validate.
 type validator struct {
 	f    *File
@@ -215,8 +231,11 @@ func (v *validator) spec(s *Spec, field string) {
 	if s.Template != "" && v.text(field+".template", s.Template, maxShortText, false) && strings.ContainsAny(s.Template, " \t") {
 		v.add(field+".template", "the template must have no spaces")
 	}
-	if s.Backend != "" && !slices.Contains(backends, s.Backend) {
-		v.add(field+".backend", "unknown backend %s; use %s", quote(s.Backend, 32), strings.Join(backends, ", "))
+	// The file does not know the driver plug-ins of the daemon, so it
+	// accepts each name that can be a plug-in name. The create then
+	// tells when the daemon has no such backend.
+	if s.Backend != "" && !slices.Contains(backends, s.Backend) && !pluginName(s.Backend) {
+		v.add(field+".backend", "unknown backend %s; use %s, or the name of a driver plug-in: 1 to 32 lower-case letters, digits and \"-\", with a letter first", quote(s.Backend, 32), strings.Join(backends, ", "))
 	}
 	v.resources(s.Resources, field+".resources")
 	v.mounts(s, field+".mounts")

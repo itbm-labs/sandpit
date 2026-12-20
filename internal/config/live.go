@@ -131,7 +131,8 @@ func (l *Live) SetMCPGateway(enabled bool) error {
 // write a file that Load would refuse. It does not change a file with an
 // error: the error is a *FileError. A change applies to new sandboxes.
 func (l *Live) SetDefaults(backend string, r *Resources) error {
-	if err := validateBackend(backend); err != nil {
+	// The backend can be a driver plug-in of the current settings.
+	if err := validateBackend(backend, l.Get().Drivers.Plugins); err != nil {
 		return err
 	}
 	if r != nil {

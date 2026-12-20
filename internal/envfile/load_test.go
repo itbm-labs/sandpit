@@ -228,7 +228,8 @@ func TestParseErrors(t *testing.T) {
 		{"reserved name", entry("    name: default\n"), ":4:11: ", "reserved"},
 		{"id name", entry("    name: 0123456789ab\n"), ":4:11: ", "looks like a sandbox ID"},
 		{"bad mode", entry("    mode: copy\n"), ":4:11: sandboxes.web.mode: ", "unknown mode"},
-		{"bad backend", entry("    backend: docker\n"), ":4:14: ", "unknown backend"},
+		{"bad backend", entry("    backend: Docker\n"), ":4:14: ", "unknown backend"},
+		{"bad plug-in backend", entry("    backend: 9plug\n"), ":4:14: ", "driver plug-in"},
 		{"template space", entry("    template: a b\n"), ":4:15: ", "no spaces"},
 		{"cpus", entry("    resources: {cpus: -1}\n"), ":4:23: sandboxes.web.resources.cpus: ", "cpus must be"},
 		{"cpus text", entry("    resources: {cpus: two}\n"), ":4:23: ", "must be a whole number"},
@@ -463,8 +464,22 @@ sandboxes:
 	}
 }
 
+// TestParsePluginBackend checks that an entry can name a driver plug-in
+// as its backend. The file does not know the plug-ins of the daemon.
+func TestParsePluginBackend(t *testing.T) {
+	for _, b := range []string{"gvplug", "remote-vm2"} {
+		f, err := parseText(t, "version: 1\nsandboxes:\n  web:\n    backend: "+b+"\n")
+		if err != nil {
+			t.Fatalf("%s: %v", b, err)
+		}
+		if got := f.Lookup("web").Backend; got != b {
+			t.Errorf("backend = %q, want %q", got, b)
+		}
+	}
+}
+
 func TestParseManyErrors(t *testing.T) {
-	text := "version: 1\nsandboxes:\n  web:\n    mode: copy\n    ports: [x]\n  api:\n    backend: docker\n"
+	text := "version: 1\nsandboxes:\n  web:\n    mode: copy\n    ports: [x]\n  api:\n    backend: Docker\n"
 	_, err := parseText(t, text)
 	errs := leafErrors(t, err)
 	if len(errs) != 3 {

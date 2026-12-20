@@ -803,6 +803,17 @@ func (m *manager) removeStorageTree(ctx context.Context, dir string) error {
 		names = append(names, n)
 	}
 	slices.Sort(names)
+	// The built-in backends first: the folder is on the host, and a
+	// driver plug-in does not know the user IDs of another backend.
+	slices.SortStableFunc(names, func(a, b string) int {
+		switch ba, bb := builtinBackend(a), builtinBackend(b); {
+		case ba && !bb:
+			return -1
+		case !ba && bb:
+			return 1
+		}
+		return 0
+	})
 	for _, n := range names {
 		if tr, ok := m.drivers[n].(treeRemover); ok {
 			if err := tr.RemoveTree(ctx, dir); err == nil {

@@ -492,6 +492,7 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		Env:        spec.Image.Env,
 		AgentUID:   spec.Guest.AgentUID,
 		AgentGID:   spec.Guest.AgentGID,
+		Backend:    d.opts.Backend,
 	}
 	cfgPath := filepath.Join(run, vmmconf.ConfigFile)
 	if err := cfg.Write(cfgPath); err != nil {

@@ -80,6 +80,54 @@ func TestValidateBackend(t *testing.T) {
 	}
 }
 
+// TestValidateBackendPlugin checks that the backend key accepts the name
+// of a driver plug-in of drivers.plugins, and only such a name.
+func TestValidateBackendPlugin(t *testing.T) {
+	s := Defaults()
+	s.Drivers.Plugins = []DriverPlugin{
+		{Name: "gvplug", Path: "/opt/gvplug", SHA256: strings.Repeat("a", 64)},
+		{Name: "remote-vm", Path: "/opt/remote", SHA256: strings.Repeat("b", 64)},
+	}
+	for _, b := range []string{"gvplug", "remote-vm", "gvisor", "auto"} {
+		s.Backend = b
+		if err := s.Validate(); err != nil {
+			t.Errorf("%q: %v", b, err)
+		}
+	}
+	s.Backend = "docker"
+	err := s.Validate()
+	if err == nil || !strings.Contains(err.Error(), `unknown backend "docker"`) || !strings.Contains(err.Error(), "drivers.plugins: gvplug, remote-vm") {
+		t.Errorf("docker: %v", err)
+	}
+	s.Backend = strings.Repeat("x", 200)
+	if err := s.Validate(); err == nil || len(err.Error()) > 300 {
+		t.Errorf("long name: %v", err)
+	}
+}
+
+// TestSetDefaultsPlugin checks that SetDefaults accepts the name of a
+// driver plug-in of the settings file.
+func TestSetDefaultsPlugin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.yaml")
+	data := "drivers:\n  plugins:\n    - name: gvplug\n      path: /opt/gvplug\n      sha256: " + strings.Repeat("a", 64) + "\n"
+	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetDefaults("gvplug", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Get().Backend; got != "gvplug" {
+		t.Errorf("backend = %q", got)
+	}
+	if err := l.SetDefaults("other", nil); err == nil || !strings.Contains(err.Error(), `unknown backend "other"`) {
+		t.Errorf("other: %v", err)
+	}
+}
+
 // The defaults of the phase 2 keys, when the file does not set them.
 func TestNewKeyDefaults(t *testing.T) {
 	for _, in := range []string{"", "backend: gvisor\n", "microvm:\nssh_agent:\nfile_events:\n", "file_events: {}\n", "file_events:\n  enabled: ~\n  max_watches: ~\n"} {
@@ -980,6 +1028,7 @@ func TestDriverPluginKeys(t *testing.T) {
 		{"built-in name", plug("name: gvisor\npath: /p\nsha256: " + sum), nil, `drivers.plugins[0]: "gvisor" is the name of a built-in backend; give the plug-in another name`},
 		{"auto", plug("name: auto\npath: /p\nsha256: " + sum), nil, `"auto" is the name of a built-in backend`},
 		{"microvm", plug("name: microvm\npath: /p\nsha256: " + sum), nil, `"microvm" is the name of a built-in backend`},
+		{"krun alias", plug("name: krun\npath: /p\nsha256: " + sum), nil, `"krun" is the name of a built-in backend`},
 		{"same name", "drivers:\n  plugins:\n    - {name: a, path: /a, sha256: " + sum + "}\n    - {name: a, path: /b, sha256: " + sum + "}\n", nil,
 			`drivers.plugins[1]: the name "a" is also the name of an earlier plug-in`},
 		{"no path", plug("name: a\nsha256: " + sum), nil, `drivers.plugins[0]: path must be the absolute path of the program, not ""`},

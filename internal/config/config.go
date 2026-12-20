@@ -921,7 +921,7 @@ func Load(path string) (Settings, error) {
 // mcp.call_timeout, mcp.max_result and credential_helpers.timeout, so
 // start from Defaults when you make a Settings value to validate.
 func (s Settings) Validate() error {
-	if err := validateBackend(s.Backend); err != nil {
+	if err := validateBackend(s.Backend, s.Drivers.Plugins); err != nil {
 		return err
 	}
 	if err := validateResources(s.Resources); err != nil {
@@ -1277,7 +1277,7 @@ func (d Drivers) validate() error {
 		switch {
 		case !validPluginName(p.Name):
 			return fmt.Errorf("drivers.plugins[%d]: name must be 1 to 32 lower case letters, digits and \"-\", and start with a letter, not %q", i, shortText(p.Name))
-		case slices.Contains(builtinBackends, p.Name):
+		case slices.Contains(builtinBackends, p.Name) || slices.Contains(backendAliases, p.Name):
 			return fmt.Errorf("drivers.plugins[%d]: %q is the name of a built-in backend; give the plug-in another name", i, p.Name)
 		case names[p.Name]:
 			return fmt.Errorf("drivers.plugins[%d]: the name %q is also the name of an earlier plug-in; give each plug-in a different name", i, p.Name)
@@ -1452,16 +1452,34 @@ func (s Settings) BaseImage() string { return officialtemplates.BaseImage(s.Temp
 // the backend key that need no plug-in.
 var builtinBackends = []string{"auto", "gvisor", "libkrun", "vz", "microvm", "openvmm"}
 
+// backendAliases are other names of built-in backends that a create
+// request accepts: krun is libkrun. A driver plug-in cannot have such a
+// name, because the create would select the built-in backend.
+var backendAliases = []string{"krun"}
+
 // backendNames are the values of the backend key, for error messages.
 const backendNames = "auto, gvisor, libkrun, vz, microvm or openvmm"
 
-// validateBackend checks a value of the backend key.
-func validateBackend(b string) error {
+// validateBackend checks a value of the backend key: a built-in backend
+// or the name of a driver plug-in of plugins (drivers.plugins).
+func validateBackend(b string, plugins []DriverPlugin) error {
 	switch b {
 	case "", "auto", "gvisor", "libkrun", "vz", "microvm", "openvmm":
 		return nil
 	}
-	return fmt.Errorf("unknown backend %q; use %s", b, backendNames)
+	names := make([]string, 0, len(plugins))
+	for _, p := range plugins {
+		if p.Name == b {
+			return nil
+		}
+		if validPluginName(p.Name) {
+			names = append(names, p.Name)
+		}
+	}
+	if len(names) == 0 {
+		return fmt.Errorf("unknown backend %q; use %s", shortText(b), backendNames)
+	}
+	return fmt.Errorf("unknown backend %q; use %s, or a driver plug-in of drivers.plugins: %s", shortText(b), backendNames, strings.Join(names, ", "))
 }
 
 // validateResources checks the resources key.

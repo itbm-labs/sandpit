@@ -100,7 +100,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
@@ -300,7 +300,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -3386,6 +3386,33 @@ Show daemon and host information.
 
 ```text
 sandpit system info
+```
+
+### sandpit system plugins
+
+List the backend driver plug-ins and their state.
+
+```text
+sandpit system plugins
+```
+
+Plugins lists the driver plug-ins of the setting drivers.plugins, with
+their state. Each plug-in adds a backend with its name. Use that name with
+--backend, or as the setting backend.
+
+The state is running, failed or disabled. The ERROR column tells why a
+plug-in does not run. The daemon writes the output of each plug-in to
+plugins/NAME.log in its data folder. The daemon reads drivers.plugins only
+when it starts: restart the daemon after you change it.
+
+-q writes only the names. --format json writes the full list, with the
+full SHA-256 digests.
+
+Examples:
+
+```console
+$ sandpit system plugins
+$ sandpit --format json system plugins
 ```
 
 ### sandpit system tls

@@ -1832,6 +1832,60 @@ func builtinBackend(name string) bool {
 	return false
 }
 
+// warnPluginGuest writes a warning to the log when a sandbox on a driver
+// plug-in started with agent files that need
+// guestproto.FeatureAgentFiles2, and its guest agent does not have the
+// feature. A plug-in can boot an older guest agent than the one of the
+// daemon. Such a guest agent can refuse all the agent files, or write an
+// entry at the wrong place. The check runs in the background, so the start
+// does not wait for the guest agent. The log line has no file content.
+func (m *manager) warnPluginGuest(e *entry, files []guestproto.AgentFile) {
+	n := 0
+	for _, f := range files {
+		if f.NeedsFiles2() {
+			n++
+		}
+	}
+	if n == 0 {
+		return
+	}
+	sb, _ := m.snapshot(e)
+	if builtinBackend(sb.Backend) {
+		return
+	}
+	m.mu.Lock()
+	rt := e.rt
+	m.mu.Unlock()
+	if rt == nil {
+		return
+	}
+	m.goBackground(func() {
+		ctx, cancel := context.WithTimeout(rt.ctx, agentFilesTimeout)
+		defer cancel()
+		for {
+			features, err := rt.guestFeatures(ctx)
+			if errors.Is(err, errGuestChanged) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(100 * time.Millisecond):
+					continue
+				}
+			}
+			if err != nil {
+				// The runtime stopped, or the guest agent does not answer.
+				// Other parts of the manager report that.
+				return
+			}
+			if !slices.Contains(features, guestproto.FeatureAgentFiles2) {
+				m.log.Warn("the guest agent of the driver plug-in is too old for some agent files; it can refuse the agent files or write them at the wrong place",
+					"sandbox", sb.Name, "backend", cleanText(sb.Backend, 64), "files", n)
+			}
+			return
+		}
+	})
+}
+
 // checkOrgBackend checks a backend against the organisation policy: the
 // list of backends, and the switch of the driver plug-ins.
 func (m *manager) checkOrgBackend(oc *orgpolicy.Constraints, name string) *Error {
