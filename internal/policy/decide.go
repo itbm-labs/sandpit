@@ -678,27 +678,47 @@ func pastTense(a Action) string {
 
 func ptr[T any](v T) *T { return &v }
 
+// dnsStep is the result of the rules of the DNS filter for a name.
+type dnsStep int
+
+const (
+	// dnsRefuse: a rule or a built-in block refuses the name.
+	dnsRefuse dnsStep = iota
+	// dnsResolve: the rules let the name resolve.
+	dnsResolve
+	// dnsUnmatched: no rule lets the name resolve. A decision hook can
+	// allow it (see decideDNS).
+	dnsUnmatched
+)
+
 func (e *engine) dnsAllowed(sandbox, name string) bool {
+	step, _, _ := e.dnsRules(sandbox, name)
+	return step == dnsResolve
+}
+
+// dnsRules applies the rules of the DNS filter to a name. It returns the
+// result, the normalised name and the state that it used.
+func (e *engine) dnsRules(sandbox, name string) (dnsStep, string, *state) {
 	n, ip, ok := normaliseHost(name)
 	if !ok || ip.IsValid() {
-		return false
+		return dnsRefuse, "", nil
 	}
 	if n == netconf.HostName || n == netconf.GatewayName {
-		return true
+		return dnsResolve, n, nil
 	}
 	if isLocalhostName(n) {
-		return false
+		return dnsRefuse, n, nil
 	}
 	st := e.snapshot()
 	if o := st.org; o != nil {
 		if o.failClosed {
-			return false
+			return dnsRefuse, n, st
 		}
 		// In the closed mode, an organisation allow rule must be able to
 		// match the name, unless a decision hook of the organisation
 		// can allow it.
 		if o.closed && !o.nameAllowed(n) && len(o.hooks) == 0 {
-			return false
+			return dnsRefuse, n, st
 		}
 	}
 	k := st.kitOf(sandbox)
@@ -716,17 +736,17 @@ func (e *engine) dnsAllowed(sandbox, name string) bool {
 		return true
 	})
 	if denied {
-		return false
+		return dnsRefuse, n, st
 	}
 	switch {
 	case k != nil:
 		// The preset does not apply. The user is asked only in the
 		// runtime phase.
 		if k.allowsName(n) || k.phase == KitPhaseRuntime && e.approvalsOn(st) {
-			return true
+			return dnsResolve, n, st
 		}
 	case st.effectivePreset() == PresetAllowAll || e.approvalsOn(st):
-		return true
+		return dnsResolve, n, st
 	}
 	allowed := false
 	st.eachRule(sandbox, func(r *cRule) bool {
@@ -741,7 +761,63 @@ func (e *engine) dnsAllowed(sandbox, name string) bool {
 		}
 		return true
 	})
-	return allowed
+	if allowed {
+		return dnsResolve, n, st
+	}
+	return dnsUnmatched, n, st
+}
+
+// decideDNS is dnsAllowed with the decision hooks. The hooks run only for
+// a name that no rule lets resolve, so that a hook can widen the DNS
+// filter but never narrow it: a hook that refuses port 0 does not break
+// a name that a rule allows. The order is the order of step 1 and step 5
+// of decide. The hooks of the organisation run first, when no
+// organisation allow rule can match the name. In the closed mode, the
+// name is then refused when they abstain. Then the decision hooks of the
+// settings run. The first hook that allows or denies decides.
+func (e *engine) decideDNS(ctx context.Context, sandbox, name string) DNSDecision {
+	step, n, st := e.dnsRules(sandbox, name)
+	switch step {
+	case dnsResolve:
+		return DNSDecision{Allowed: true}
+	case dnsRefuse:
+		return DNSDecision{}
+	}
+	req := Request{Sandbox: sandbox, Host: n, Phase: PhaseDNS}
+	if o := st.org; o != nil && !o.nameAllowed(n) {
+		for _, h := range o.hooks {
+			if d, ok := dnsHookDecision(ctx, h, req, RuleOrgHookPrefix, " of the organisation policy"); ok {
+				return d
+			}
+		}
+		if o.closed {
+			return DNSDecision{RuleID: RuleOrgNotAllowed}
+		}
+	}
+	for _, h := range e.opts.Hooks {
+		if d, ok := dnsHookDecision(ctx, h, req, RuleHookPrefix, ""); ok {
+			return d
+		}
+	}
+	return DNSDecision{}
+}
+
+// dnsHookDecision asks one decision hook about a name at PhaseDNS. It
+// returns false when the hook abstains.
+func dnsHookDecision(ctx context.Context, h DecisionHook, req Request, prefix, owner string) (DNSDecision, bool) {
+	a, reason := runHook(ctx, h, req)
+	if a != Allow && a != Deny {
+		return DNSDecision{}, false
+	}
+	d := DNSDecision{
+		Allowed: a == Allow,
+		RuleID:  prefix + h.Name(),
+		Reason:  fmt.Sprintf("The decision hook %s%s %s the name %s.", h.Name(), owner, pastTense(a), req.Host),
+	}
+	if reason != "" {
+		d.Reason += " " + reason
+	}
+	return d, true
 }
 
 func (e *engine) intercept(sandbox, host string, port uint16) bool {

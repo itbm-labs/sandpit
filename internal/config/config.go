@@ -658,9 +658,15 @@ type Runsc struct {
 	ExtraFlags []string `yaml:"extra_flags" json:"extra_flags"`
 }
 
-// Hooks are lifecycle hook commands. Each entry is one executable path. The
-// daemon runs it with no shell, and sets SANDPIT_EVENT, SANDPIT_SANDBOX_ID,
-// SANDPIT_SANDBOX_NAME, SANDPIT_AGENT and SANDPIT_WORKSPACE.
+// Hooks are lifecycle hook commands. Each entry is the absolute path of one
+// program. The daemon runs it with no shell. The program gets only some
+// variables of the daemon environment (see policy.HookEnv, and also
+// XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS), and
+// SANDPIT_HOOK=lifecycle, SANDPIT_EVENT, SANDPIT_SANDBOX_ID,
+// SANDPIT_SANDBOX_NAME, SANDPIT_AGENT, SANDPIT_WORKSPACE and
+// SANDPIT_BACKEND. Before each run, the daemon checks the owner and the
+// mode of the program (see policy.CheckHookFile). Only the settings file
+// can add a hook.
 type Hooks struct {
 	Create []string `yaml:"create" json:"create"`
 	Start  []string `yaml:"start" json:"start"`
@@ -668,6 +674,7 @@ type Hooks struct {
 }
 
 // DecisionHook is an HTTP endpoint or an executable. Set one of Exec or URL.
+// Exec is the absolute path of a program. URL is an http or https URL.
 type DecisionHook struct {
 	Exec    string   `yaml:"exec,omitempty" json:"exec,omitempty"`
 	URL     string   `yaml:"url,omitempty" json:"url,omitempty"`
@@ -930,10 +937,8 @@ func (s Settings) Validate() error {
 	if s.Approvals.Timeout < 0 {
 		return errors.New("approvals.timeout must not be negative")
 	}
-	for i, h := range s.DecisionHooks {
-		if (h.Exec == "") == (h.URL == "") {
-			return fmt.Errorf("decision_hooks[%d]: set exec or url", i)
-		}
+	if err := s.validateHooks(); err != nil {
+		return err
 	}
 	if s.Network.UpstreamProxy != "" {
 		if _, err := ParseUpstreamProxy(s.Network.UpstreamProxy); err != nil {
@@ -980,6 +985,48 @@ func (s Settings) Validate() error {
 		return err
 	}
 	return s.Drivers.validate()
+}
+
+// validateHooks checks the hooks and decision_hooks keys. Each program
+// must have an absolute path, because the daemon runs it with no shell. A
+// URL must be http or https and have a host. The error does not hold a
+// URL, because a URL can hold a token. The owner and the mode of each
+// program are checked before each run (policy.CheckHookFile), not here:
+// a missing program must not stop the daemon.
+func (s Settings) validateHooks() error {
+	for _, l := range []struct {
+		key  string
+		list []string
+	}{
+		{"hooks.create", s.Hooks.Create},
+		{"hooks.start", s.Hooks.Start},
+		{"hooks.stop", s.Hooks.Stop},
+	} {
+		for i, p := range l.list {
+			if !filepath.IsAbs(p) {
+				return fmt.Errorf("%s[%d] must be the absolute path of a program, not %q; the daemon runs the hook with no shell and does not expand ~ or variables", l.key, i, shortText(p))
+			}
+		}
+	}
+	for i, h := range s.DecisionHooks {
+		if (h.Exec == "") == (h.URL == "") {
+			return fmt.Errorf("decision_hooks[%d]: set exec or url", i)
+		}
+		if h.Timeout < 0 {
+			return fmt.Errorf("decision_hooks[%d].timeout must not be negative", i)
+		}
+		if h.Exec != "" {
+			if !filepath.IsAbs(h.Exec) {
+				return fmt.Errorf("decision_hooks[%d].exec must be the absolute path of a program, not %q; the daemon runs the hook with no shell and does not expand ~ or variables", i, shortText(h.Exec))
+			}
+			continue
+		}
+		u, err := url.Parse(h.URL)
+		if err != nil || u.Opaque != "" || u.Hostname() == "" || u.Scheme != "http" && u.Scheme != "https" {
+			return fmt.Errorf("decision_hooks[%d].url must be an http or https URL with a host, for example http://127.0.0.1:8181/v1/sandpit", i)
+		}
+	}
+	return nil
 }
 
 // validate checks the remote.tls keys.

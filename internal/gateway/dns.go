@@ -260,13 +260,20 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 	if qtype == "" {
 		qtype = fmt.Sprintf("TYPE%d", qq.Qtype)
 	}
-	if !g.opts.Policy.DNSAllowed(sb.Name, name) {
+	// A decision hook can allow a name that no rule allows (PhaseDNS).
+	dd := g.opts.Policy.DecideDNS(ctx, sb.Name, name)
+	if !dd.Allowed {
 		resp.Rcode = dns.RcodeNameError
 		rec.Decision = string(policy.Deny)
-		switch rec.RuleID = g.dnsRuleID(sb.Name, name, false); {
+		if rec.RuleID = dd.RuleID; rec.RuleID == "" {
+			rec.RuleID = g.dnsRuleID(sb.Name, name, false)
+		}
+		switch {
 		case isLocalhostName(name):
 			rec.RuleID = policy.RulePrivateAddress
 			rec.Reason = fmt.Sprintf("%s query: the name is a loopback name. No rule can allow it, so the gateway does not resolve it.", qtype)
+		case dd.Reason != "":
+			rec.Reason = fmt.Sprintf("%s query: %s The gateway does not resolve the name.", qtype, dd.Reason)
 		case rec.RuleID == policy.RulePresetDefault || rec.RuleID == policy.RuleKitDefaultDeny:
 			rec.Reason = fmt.Sprintf("%s query: no allow rule can match the name, so the gateway does not resolve it.", qtype)
 		case rec.RuleID == policy.RuleOrgInvalid:
@@ -280,7 +287,9 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		return done()
 	}
 	rec.Decision = string(policy.Allow)
-	rec.RuleID = g.dnsRuleID(sb.Name, name, true)
+	if rec.RuleID = dd.RuleID; rec.RuleID == "" {
+		rec.RuleID = g.dnsRuleID(sb.Name, name, true)
+	}
 	if qq.Qtype != dns.TypeA {
 		// The guest has no IPv6 route, and the gateway resolves only
 		// addresses.

@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -50,7 +52,7 @@ func TestExecHook(t *testing.T) {
 	if err := json.Unmarshal([]byte(readFile(t, in)), &got); err != nil {
 		t.Fatal(err)
 	}
-	want := HookInput{Sandbox: "box", Host: "git.corp.example", IP: "8.8.8.8", Port: 443, Method: "GET", Path: "/a"}
+	want := HookInput{Sandbox: "box", Phase: "http", Host: "git.corp.example", IP: "8.8.8.8", Port: 443, Method: "GET", Path: "/a"}
 	if got != want {
 		t.Errorf("hook input %+v, want %+v", got, want)
 	}
@@ -185,5 +187,332 @@ func TestHTTPHook(t *testing.T) {
 	}
 	if a, err := NewHTTPHook("://bad", 0).Decide(context.Background(), req); a != "" || err == nil {
 		t.Errorf("bad URL: %q, %v", a, err)
+	}
+}
+
+// TestHookInputPhase checks the phase field of the hook input.
+func TestHookInputPhase(t *testing.T) {
+	tests := []struct {
+		req  Request
+		want string
+	}{
+		{Request{Sandbox: "box", Host: "a.example", Port: 443}, `{"sandbox":"box","phase":"connection","host":"a.example","port":443}`},
+		{Request{Sandbox: "box", Host: "a.example", Port: 443, Phase: PhaseHTTP, Method: "GET", Path: "/x?q=1"},
+			`{"sandbox":"box","phase":"http","host":"a.example","port":443,"method":"GET","path":"/x"}`},
+		{Request{Sandbox: "box", Host: "a.example", Phase: PhaseDNS}, `{"sandbox":"box","phase":"dns","host":"a.example","port":0}`},
+		{Request{Sandbox: "box", IP: ip("8.8.8.8"), Port: 22, Phase: Phase(9)}, `{"sandbox":"box","phase":"connection","host":"","ip":"8.8.8.8","port":22}`},
+	}
+	for _, tt := range tests {
+		b, err := json.Marshal(hookInput(tt.req))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != tt.want {
+			t.Errorf("hook input of %+v:\n got %s\nwant %s", tt.req, b, tt.want)
+		}
+	}
+}
+
+// TestHookEnv checks the allow-list of the hook environment.
+func TestHookEnv(t *testing.T) {
+	t.Setenv("SANDPIT_TEST_SECRET", "sk-very-secret")
+	t.Setenv("SANDPIT_CONFIG_DIR", "/secret/config")
+	t.Setenv("HTTPS_PROXY", "http://user:pass@proxy.example:3128")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "aws-secret")
+	t.Setenv("LANG", "en_GB.UTF-8")
+	t.Setenv("TZ", "Europe/London")
+	env := HookEnv("SANDPIT_HOOK=test", "SANDPIT_EVENT=start")
+	allowed := map[string]bool{"SANDPIT_HOOK": true, "SANDPIT_EVENT": true}
+	for _, k := range hookEnvNames {
+		allowed[k] = true
+	}
+	if runtime.GOOS == "windows" {
+		for _, k := range hookEnvWindows {
+			allowed[k] = true
+		}
+	}
+	got := map[string]string{}
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || !allowed[k] {
+			t.Errorf("the hook environment has %q", kv)
+		}
+		got[k] = v
+	}
+	for k, want := range map[string]string{"LANG": "en_GB.UTF-8", "TZ": "Europe/London", "SANDPIT_HOOK": "test", "SANDPIT_EVENT": "start", "PATH": os.Getenv("PATH")} {
+		if got[k] != want {
+			t.Errorf("%s=%q, want %q", k, got[k], want)
+		}
+	}
+	if n := len(env); env[n-2] != "SANDPIT_HOOK=test" || env[n-1] != "SANDPIT_EVENT=start" {
+		t.Errorf("the variables of the caller are not last: %q", env)
+	}
+}
+
+// TestExecHookUnsafe checks that an exec hook whose program is not safe
+// never runs, and abstains.
+func TestExecHookUnsafe(t *testing.T) {
+	dir := t.TempDir()
+	ran := filepath.Join(dir, "ran")
+	script := writeScript(t, "touch "+ran+"\necho '{\"decision\":\"allow\"}'\n")
+	if err := os.Chmod(script, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	h := NewExecHook(script, 0)
+	a, err := h.Decide(context.Background(), conn("box", "x.example", 443))
+	if a != "" || err == nil || !errors.Is(err, errUnsafeHook) {
+		t.Errorf("Decide = %q, %v; want abstain with an unsafe hook error", a, err)
+	}
+	if _, err := os.Stat(ran); err == nil {
+		t.Error("the unsafe hook ran")
+	}
+	e := newTestEngine(t, "default: deny-all\n", Options{Hooks: []DecisionHook{h}})
+	if d := e.Decide(context.Background(), conn("box", "x.example", 443)); d.Action != Deny || d.RuleID != RulePresetDefault {
+		t.Errorf("decision with an unsafe hook: %+v", d)
+	}
+	if d := e.DecideDNS(context.Background(), "box", "x.example"); d.Allowed {
+		t.Errorf("DNS decision with an unsafe hook: %+v", d)
+	}
+}
+
+// dnsHook is a decision hook for the DNS tests. It allows
+// hooked.example, denies hook-denied.example and blocked.example, and
+// abstains for other names. It denies each request with port 0 for
+// strict.example.
+func dnsHook(name string) *fakeHook {
+	return &fakeHook{name: name, fn: func(r Request) (Action, error) {
+		switch {
+		case r.Host == "hooked.example" || strings.HasSuffix(r.Host, ".corp.example"):
+			return Allow, nil
+		case r.Host == "hook-denied.example" || r.Host == "blocked.example":
+			return Deny, nil
+		case r.Port == 0 && (r.Host == "allowed.example" || r.Host == "api.anthropic.com"):
+			// A strict hook that refuses port 0: it must never refuse a
+			// name that a rule allows.
+			return Deny, nil
+		}
+		return "", nil
+	}}
+}
+
+// TestDecideDNS checks the decision hooks at the DNS phase.
+func TestDecideDNS(t *testing.T) {
+	ctx := context.Background()
+	const policy = `default: balanced
+rules:
+  - allow: network
+    hosts: ["allowed.example:443"]
+    id: user-allow
+  - deny: network
+    hosts: ["blocked.example"]
+    id: user-deny
+`
+	var on atomic.Bool
+	h := dnsHook("company")
+	panicking := &fakeHook{name: "panicking", fn: func(Request) (Action, error) { panic("boom") }}
+	e := newTestEngine(t, policy, Options{Approvals: on.Load, Hooks: []DecisionHook{panicking, h}})
+	all := newTestEngine(t, "default: allow-all\n", Options{Hooks: []DecisionHook{h}})
+	none := newTestEngine(t, policy, Options{})
+
+	tests := []struct {
+		name     string
+		e        *Engine
+		approval bool
+		host     string
+		allowed  bool
+		ruleID   string
+		hookRuns bool
+	}{
+		{name: "hook allows", e: e, host: "hooked.example", allowed: true, ruleID: "hook:company", hookRuns: true},
+		{name: "hook allows a normalised name", e: e, host: "Hooked.Example.", allowed: true, ruleID: "hook:company", hookRuns: true},
+		{name: "hook denies", e: e, host: "hook-denied.example", ruleID: "hook:company", hookRuns: true},
+		{name: "hooks abstain", e: e, host: "unknown.example", hookRuns: true},
+		{name: "rule allows, strict hook", e: e, host: "allowed.example", allowed: true},
+		{name: "preset rule allows, strict hook", e: e, host: "api.anthropic.com", allowed: true},
+		{name: "deny rule for all ports", e: e, host: "blocked.example"},
+		{name: "localhost", e: e, host: "localhost"},
+		{name: "address", e: e, host: "8.8.8.8"},
+		{name: "not a name", e: e, host: "a b"},
+		{name: "host services", e: e, host: "host.sandpit.internal", allowed: true},
+		{name: "approvals on", e: e, approval: true, host: "unknown.example", allowed: true},
+		{name: "allow-all preset", e: all, host: "unknown.example", allowed: true},
+		{name: "no hooks", e: none, host: "hooked.example"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			on.Store(tt.approval)
+			h.calls.Store(0)
+			h.last.Store(nil)
+			d := tt.e.DecideDNS(ctx, "s1", tt.host)
+			if d.Allowed != tt.allowed || d.RuleID != tt.ruleID {
+				t.Errorf("DecideDNS(%q) = %+v; want allowed %v, rule %q", tt.host, d, tt.allowed, tt.ruleID)
+			}
+			if (d.Reason != "") != (tt.ruleID != "") {
+				t.Errorf("reason %q", d.Reason)
+			}
+			if ran := h.calls.Load() > 0; ran != tt.hookRuns {
+				t.Errorf("the hook ran: %v, want %v", ran, tt.hookRuns)
+			}
+			if tt.hookRuns {
+				got := h.last.Load()
+				if got.Phase != PhaseDNS || got.Port != 0 || got.IP.IsValid() || got.Sandbox != "s1" || got.Host != strings.ToLower(strings.TrimSuffix(tt.host, ".")) {
+					t.Errorf("hook request %+v", got)
+				}
+			}
+			// DNSAllowed asks no hook.
+			h.calls.Store(0)
+			if got := tt.e.DNSAllowed("s1", tt.host); got != (tt.allowed && !tt.hookRuns) {
+				t.Errorf("DNSAllowed(%q) = %v", tt.host, got)
+			}
+			if n := h.calls.Load(); n != 0 {
+				t.Errorf("DNSAllowed ran the hook %d times", n)
+			}
+		})
+	}
+	on.Store(false)
+	d := e.DecideDNS(ctx, "s1", "hooked.example")
+	if !strings.Contains(d.Reason, "The decision hook company allowed the name hooked.example.") {
+		t.Errorf("reason %q", d.Reason)
+	}
+	// The hook that allowed the name still decides each connection.
+	if c := e.Decide(ctx, conn("s1", "hooked.example", 443)); c.Action != Allow || c.RuleID != "hook:company" {
+		t.Errorf("connection: %+v", c)
+	}
+	if got := h.last.Load(); got.Phase != PhaseConnection || got.Port != 443 {
+		t.Errorf("connection hook request %+v", got)
+	}
+}
+
+// TestDecideDNSHookReason checks that the reason of a hook is cleaned.
+func TestDecideDNSHookReason(t *testing.T) {
+	script := writeScript(t, "cat > /dev/null\necho '{\"decision\":\"deny\",\"reason\":\"no \\u001b[31mway\"}'\n")
+	e := newTestEngine(t, "default: deny-all\n", Options{Hooks: []DecisionHook{NewExecHook(script, 0)}})
+	d := e.DecideDNS(context.Background(), "s1", "x.example")
+	if d.Allowed || d.RuleID != "hook:hook" || !strings.HasSuffix(d.Reason, "denied the name x.example. no ?[31mway") {
+		t.Errorf("DecideDNS = %+v", d)
+	}
+}
+
+// TestDecideDNSOrg checks the order of the organisation hooks and the
+// hooks of the settings at the DNS phase.
+func TestDecideDNSOrg(t *testing.T) {
+	ctx := context.Background()
+	const policy = `default: deny-all
+rules:
+  - allow: network
+    hosts: ["user-only.example"]
+    id: user-allow
+`
+	user := dnsHook("user")
+
+	t.Run("open", func(t *testing.T) {
+		opa := orgHook()
+		o := testOrg(OrgModeOpen)
+		o.DecisionHooks = []DecisionHook{opa}
+		e := newOrgEngine(t, policy, Options{Hooks: []DecisionHook{user}}, o)
+		tests := []struct {
+			host    string
+			allowed bool
+			ruleID  string
+			org     bool
+			user    bool
+		}{
+			{"build.corp.example", true, "org:hook:opa", true, false},
+			{"blocked.example", false, "org:hook:opa", true, false},
+			{"hooked.example", true, "hook:user", true, true},
+			{"hook-denied.example", false, "hook:user", true, true},
+			{"unknown.example", false, "", true, true},
+			{"user-only.example", true, "", false, false},
+			{"api.anthropic.com", true, "", false, false},
+			{"pastebin.com", false, "", false, false},
+		}
+		for _, tt := range tests {
+			opa.calls.Store(0)
+			user.calls.Store(0)
+			d := e.DecideDNS(ctx, "s1", tt.host)
+			if d.Allowed != tt.allowed || d.RuleID != tt.ruleID {
+				t.Errorf("DecideDNS(%q) = %+v; want allowed %v, rule %q", tt.host, d, tt.allowed, tt.ruleID)
+			}
+			if got := opa.calls.Load() > 0; got != tt.org {
+				t.Errorf("%s: the org hook ran: %v", tt.host, got)
+			}
+			if got := user.calls.Load() > 0; got != tt.user {
+				t.Errorf("%s: the user hook ran: %v", tt.host, got)
+			}
+		}
+		d := e.DecideDNS(ctx, "s1", "build.corp.example")
+		if !strings.Contains(d.Reason, "The decision hook opa of the organisation policy allowed the name build.corp.example.") {
+			t.Errorf("reason %q", d.Reason)
+		}
+	})
+
+	t.Run("closed", func(t *testing.T) {
+		opa := orgHook()
+		o := testOrg(OrgModeClosed)
+		o.DecisionHooks = []DecisionHook{opa}
+		e := newOrgEngine(t, policy, Options{Hooks: []DecisionHook{user}}, o)
+		user.calls.Store(0)
+		if d := e.DecideDNS(ctx, "s1", "build.corp.example"); !d.Allowed || d.RuleID != "org:hook:opa" {
+			t.Errorf("org hook allows: %+v", d)
+		}
+		if d := e.DecideDNS(ctx, "s1", "hooked.example"); d.Allowed || d.RuleID != RuleOrgNotAllowed {
+			t.Errorf("org hooks abstain in the closed mode: %+v", d)
+		}
+		if n := user.calls.Load(); n != 0 {
+			t.Errorf("the user hook ran %d times for a name that the organisation does not allow", n)
+		}
+		// An organisation HTTP rule can match the name, so the user
+		// hook can widen the DNS filter.
+		user.fn = func(r Request) (Action, error) {
+			if r.Host == "api.github.com" {
+				return Allow, nil
+			}
+			return "", nil
+		}
+		defer func() { user.fn = dnsHook("user").fn }()
+		opa.calls.Store(0)
+		if d := e.DecideDNS(ctx, "s1", "api.github.com"); !d.Allowed || d.RuleID != "hook:user" {
+			t.Errorf("user hook in the closed mode: %+v", d)
+		}
+		if n := opa.calls.Load(); n != 0 {
+			t.Errorf("the org hook ran %d times for a name that an org rule matches", n)
+		}
+	})
+
+	t.Run("closed with no org hooks", func(t *testing.T) {
+		e := newOrgEngine(t, policy, Options{Hooks: []DecisionHook{user}}, testOrg(OrgModeClosed))
+		user.calls.Store(0)
+		if d := e.DecideDNS(ctx, "s1", "hooked.example"); d.Allowed || d.RuleID != "" {
+			t.Errorf("closed mode: %+v", d)
+		}
+		if n := user.calls.Load(); n != 0 {
+			t.Errorf("the user hook ran %d times", n)
+		}
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		opa := orgHook()
+		e := newOrgEngine(t, policy, Options{Hooks: []DecisionHook{user}}, &Org{State: OrgInvalid})
+		user.calls.Store(0)
+		if d := e.DecideDNS(ctx, "s1", "hooked.example"); d.Allowed {
+			t.Errorf("invalid organisation policy: %+v", d)
+		}
+		if n := user.calls.Load() + opa.calls.Load(); n != 0 {
+			t.Errorf("a hook ran %d times with an invalid organisation policy", n)
+		}
+	})
+}
+
+// TestDecideDNSKit checks the hooks at the DNS phase for a sandbox with
+// kit rules.
+func TestDecideDNSKit(t *testing.T) {
+	ctx := context.Background()
+	h := dnsHook("company")
+	e := newKitEngine(t, Options{Hooks: []DecisionHook{h}})
+	if d := e.DecideDNS(ctx, kitBox, "hooked.example"); !d.Allowed || d.RuleID != "hook:company" {
+		t.Errorf("install phase, hook allows: %+v", d)
+	}
+	if d := e.DecideDNS(ctx, kitBox, "unknown.example"); d.Allowed || d.RuleID != "" {
+		t.Errorf("install phase, hook abstains: %+v", d)
 	}
 }

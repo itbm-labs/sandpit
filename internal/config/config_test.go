@@ -622,6 +622,41 @@ func TestRemoteKeys(t *testing.T) {
 	})
 }
 
+func TestHookKeys(t *testing.T) {
+	runKeyCases(t, []keyCase{
+		{"lifecycle hooks", "hooks:\n  create: [/usr/local/bin/a]\n  start: [/home/me/bin/b, /c]\n  stop: [/d]\n",
+			func(s Settings) bool {
+				return slices.Equal(s.Hooks.Create, []string{"/usr/local/bin/a"}) && len(s.Hooks.Start) == 2 && s.Hooks.Stop[0] == "/d"
+			}, ""},
+		{"decision hooks", "decision_hooks:\n  - exec: /usr/local/bin/opa-check\n    timeout: 3s\n  - url: http://127.0.0.1:8181/v1/sandpit\n  - url: https://opa.example.com/v1/data?token=x\n",
+			func(s Settings) bool {
+				return len(s.DecisionHooks) == 3 && s.DecisionHooks[0].Timeout.D() == 3*time.Second
+			}, ""},
+		{"relative create hook", "hooks:\n  create: [notify.sh]\n", nil,
+			`hooks.create[0] must be the absolute path of a program, not "notify.sh"; the daemon runs the hook with no shell and does not expand ~ or variables`},
+		{"home start hook", "hooks:\n  start: [/ok, ~/bin/notify]\n", nil, `hooks.start[1] must be the absolute path of a program, not "~/bin/notify"`},
+		{"variable stop hook", "hooks:\n  stop: [$HOME/bin/notify]\n", nil, `hooks.stop[0] must be the absolute path of a program`},
+		{"empty hook", "hooks:\n  stop: [\"\"]\n", nil, `hooks.stop[0] must be the absolute path of a program, not ""`},
+		{"command line hook", "hooks:\n  start: [\"notify-send started\"]\n", nil, `hooks.start[0] must be the absolute path of a program`},
+		{"no exec or url", "decision_hooks:\n  - timeout: 2s\n", nil, "decision_hooks[0]: set exec or url"},
+		{"exec and url", "decision_hooks:\n  - exec: /a\n    url: https://h.example.com\n", nil, "decision_hooks[0]: set exec or url"},
+		{"relative exec", "decision_hooks:\n  - exec: /a\n  - exec: opa-check\n", nil,
+			`decision_hooks[1].exec must be the absolute path of a program, not "opa-check"; the daemon runs the hook with no shell`},
+		{"negative timeout", "decision_hooks:\n  - exec: /a\n    timeout: -1s\n", nil, "decision_hooks[0].timeout must not be negative"},
+		{"url with no scheme", "decision_hooks:\n  - url: opa.example.com/v1\n", nil, "decision_hooks[0].url must be an http or https URL with a host"},
+		{"file url", "decision_hooks:\n  - url: file:///etc/passwd\n", nil, "decision_hooks[0].url must be an http or https URL with a host"},
+		{"url with no host", "decision_hooks:\n  - url: \"http:///v1\"\n", nil, "decision_hooks[0].url must be an http or https URL with a host"},
+		{"opaque url", "decision_hooks:\n  - url: \"https:opa\"\n", nil, "decision_hooks[0].url must be an http or https URL with a host"},
+		{"url with only a port", "decision_hooks:\n  - url: \"http://:8181/v1\"\n", nil, "decision_hooks[0].url must be an http or https URL with a host"},
+		{"bad url", "decision_hooks:\n  - url: \"http://[::1\"\n", nil, "decision_hooks[0].url must be an http or https URL with a host"},
+	})
+	// The error does not hold the URL, because a URL can hold a token.
+	_, err := loadText(t, "decision_hooks:\n  - url: ftp://user:secret-token@opa.example.com/x\n")
+	if err == nil || strings.Contains(err.Error(), "secret-token") || strings.Contains(err.Error(), "opa.example.com") {
+		t.Errorf("error %v", err)
+	}
+}
+
 func TestMCPKeys(t *testing.T) {
 	runKeyCases(t, []keyCase{
 		{"gateway off", "mcp:\n  gateway: false\n", func(s Settings) bool { return !s.MCPGatewayEnabled() }, ""},

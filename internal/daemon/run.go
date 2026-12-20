@@ -809,6 +809,11 @@ func decisionHooks(s config.Settings, log *slog.Logger) []policy.DecisionHook {
 		case h.Exec != "":
 			hooks = append(hooks, policy.NewExecHook(h.Exec, h.Timeout.D()))
 			log.Info("decision hook", "exec", h.Exec)
+			// The hook checks its program before each run and abstains
+			// when the program is not safe. That check does not log.
+			if _, err := policy.CheckHookFile(h.Exec); err != nil {
+				log.Warn("decision hook: the program is not safe to run, so the hook does not decide", "exec", h.Exec, "error", err, "hint", policy.HookFileHint)
+			}
 		case h.URL != "":
 			hooks = append(hooks, policy.NewHTTPHook(h.URL, h.Timeout.D()))
 			log.Info("decision hook", "url", redactURL(h.URL))

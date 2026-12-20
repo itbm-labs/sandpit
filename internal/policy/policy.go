@@ -32,7 +32,8 @@
 //     For an allow that the gateway dials by name (not ByAddress), only the
 //     HTTP rules of the name apply here: the gateway applies the rules of
 //     the addresses that it dials with DecideAddrs.
-//  5. Decision hooks, when no explicit rule matched.
+//  5. Decision hooks, when no explicit rule matched. They also decide a
+//     DNS query for a name that no rule lets resolve (Engine.DecideDNS).
 //  6. The default of the preset. With approvals on, "ask" replaces the
 //     default deny.
 //
@@ -368,7 +369,7 @@ func (e *Engine) DecideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 // policy is not valid or expired, each other name is refused. In the
 // closed mode of the organisation policy, an organisation allow rule must
 // also be able to match the name, unless the organisation has decision
-// hooks.
+// hooks. DNSAllowed asks no decision hook: DecideDNS also asks them.
 func (e *Engine) DNSAllowed(sandbox, name string) bool { return e.impl.dnsAllowed(sandbox, name) }
 
 // Intercept tells if HTTP rules apply to host for the sandbox, so that the
@@ -437,16 +438,6 @@ func (e *Engine) Reload() error { return e.impl.reload() }
 // and cloud metadata addresses such as 169.254.169.254 and fd00:ec2::254.
 // An invalid address counts as private, so that a check fails closed.
 func IsPrivate(ip netip.Addr) bool { return isPrivate(ip) }
-
-// HookInput is the JSON that a decision hook receives.
-type HookInput struct {
-	Sandbox string `json:"sandbox"`
-	Host    string `json:"host"`
-	IP      string `json:"ip,omitempty"`
-	Port    uint16 `json:"port"`
-	Method  string `json:"method,omitempty"`
-	Path    string `json:"path,omitempty"`
-}
 
 // HookOutput is the JSON that a decision hook returns. Decision is "allow",
 // "deny" or "" (abstain).

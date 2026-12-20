@@ -43,8 +43,9 @@
 // answer with an audit record of the rule policy.RuleOAuthBlocked.
 //
 // DNS: the gateway answers all queries. In balanced and deny-all mode, it
-// resolves only names that an allow rule can match (policy.DNSAllowed), and
-// answers NXDOMAIN for other names. When approvals are on, a name that no
+// resolves only names that an allow rule can match, or that a decision
+// hook allows at the DNS phase (policy.Engine.DecideDNS), and answers
+// NXDOMAIN for other names. When approvals are on, a name that no
 // allow rule can match gets a placeholder address in 198.18.0.0/15, and the
 // gateway does not send the name to the DNS servers of the host. A
 // connection to a placeholder address uses the name, and the gateway
