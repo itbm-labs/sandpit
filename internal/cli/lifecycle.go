@@ -39,12 +39,14 @@ type createFlags struct {
 	sshAgent   bool
 	sshKeys    []string
 	sshConfirm bool
+	// noMCP turns the MCP gateway off for the sandbox (SandboxCreate.mcp).
+	noMCP bool
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -61,6 +63,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
 	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
+	fs.BoolVar(&f.noMCP, "no-mcp", false, "turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp)")
 	f.kit.register(fs, false)
 }
 
@@ -371,22 +374,8 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
-	if remote {
-		if err := checkRemoteCreatePaths(cmd, f); err != nil {
-			return req, err
-		}
-	}
-	ssh, err := a.sshAgentRequest(cmd, f)
-	if err != nil {
-		return req, err
-	}
-	req.SshAgent = ssh
-	if err := a.buildKits(cmd, f, &req); err != nil {
-		return req, err
-	}
-	if remote {
-		serverKitOptions(cmd, f, req.KitOptions)
-	}
+	// Check the resource flags before the kits: a kit folder can need a
+	// build, and a usage error must come before it.
 	var res api.Resources
 	set := false
 	if f.cpus < 0 {
@@ -410,6 +399,25 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	}
 	if set {
 		req.Resources = &res
+	}
+	if remote {
+		if err := checkRemoteCreatePaths(cmd, f); err != nil {
+			return req, err
+		}
+	}
+	ssh, err := a.sshAgentRequest(cmd, f)
+	if err != nil {
+		return req, err
+	}
+	req.SshAgent = ssh
+	if err := a.buildKits(cmd, f, &req); err != nil {
+		return req, err
+	}
+	if remote {
+		serverKitOptions(cmd, f, req.KitOptions)
+	}
+	if f.noMCP {
+		req.Mcp = ptr(false)
 	}
 	if f.noStart {
 		req.Start = ptr(false)
@@ -944,14 +952,20 @@ func (a *app) lsCmd() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List sandboxes",
-		Long:    "List shows the sandboxes that are not stopped. Use -a to show all sandboxes.",
-		Args:    noArgs,
+		Long: `List shows the sandboxes that are not stopped. Use -a to show all
+sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
+servers (AGENT "MCP helper").`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
-			list, err := c.ListSandboxes(cmd.Context(), nil)
+			var params *api.ListSandboxesParams
+			if all {
+				params = &api.ListSandboxesParams{Helpers: ptr(true)}
+			}
+			list, err := c.ListSandboxes(cmd.Context(), params)
 			if err != nil {
 				return err
 			}
@@ -973,12 +987,16 @@ func (a *app) lsCmd() *cobra.Command {
 			}
 			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED")
 			for _, sb := range out {
-				t.row(sb.Name, sb.Agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
+				agent := sb.Agent
+				if sb.Helper != nil {
+					agent = "MCP helper"
+				}
+				t.row(sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
 			}
 			return t.flush()
 		},
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
 	return cmd
 }
 
@@ -994,12 +1012,20 @@ func (a *app) inspectCmd() *cobra.Command {
 				return err
 			}
 			var list []api.Sandbox
+			var mcp []*api.SandboxMcp
 			err = a.each(args, func(name string) error {
 				sb, err := c.GetSandbox(cmd.Context(), name)
 				if err != nil {
 					return err
 				}
 				list = append(list, *sb)
+				var m *api.SandboxMcp
+				if !a.jsonOut() && sb.Helper == nil {
+					// The MCP row is extra: a daemon with no MCP
+					// gateway, or an error, gives no row.
+					m, _ = c.SandboxMCP(cmd.Context(), sb.Id, false)
+				}
+				mcp = append(mcp, m)
 				return nil
 			})
 			if a.jsonOut() {
@@ -1015,14 +1041,16 @@ func (a *app) inspectCmd() *cobra.Command {
 				if i > 0 {
 					fmt.Fprintln(a.out)
 				}
-				a.printSandboxDetails(&sb)
+				a.printSandboxDetails(&sb, mcp[i])
 			}
 			return err
 		},
 	}
 }
 
-func (a *app) printSandboxDetails(sb *api.Sandbox) {
+// printSandboxDetails writes the details of a sandbox. m is the MCP state
+// of the sandbox, or nil.
+func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t := newTable(a.out)
 	t.row("Name:", sb.Name)
 	t.row("ID:", sb.Id)
@@ -1096,6 +1124,7 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	if sb.SshAgent != nil {
 		t.row("SSH agent:", sshAgentText(sb.SshAgent))
 	}
+	mcpRow(t, sb, m)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))
 	t.row("Limited:", strings.Join(strs(sb.Limited), ", "))
 	for _, w := range strs(sb.Warnings) {

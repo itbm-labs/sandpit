@@ -118,6 +118,7 @@ Options:
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
+| `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
@@ -155,13 +156,15 @@ sandpit ls [flags]
 
 Aliases: `list`.
 
-List shows the sandboxes that are not stopped. Use -a to show all sandboxes.
+List shows the sandboxes that are not stopped. Use -a to show all
+sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
+servers (AGENT "MCP helper").
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-a, --all` | Show all sandboxes, also the stopped ones. |
+| `-a, --all` | Show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers. |
 
 ### sandpit prune
 
@@ -316,6 +319,7 @@ Options:
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
+| `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
@@ -776,6 +780,11 @@ sandpit policy log [flags]
 Log shows the network decision records, newest last. With --follow, it
 waits for new records. With --format json, each record is one JSON object;
 --follow writes one object on each line.
+
+A record of a request to the MCP gateway has the MCP server and the tool in
+TOOL, as SCOPE/NAME:TOOL. DETAILS has the MCP method, for example
+tools/call. The tool names come from the MCP servers, so log shows them as
+escaped text.
 
 With --format ocsf, each record is one OCSF 1.10.0 record on one line, for a
 SIEM. The records are the same as GET /v1/policy/log/ocsf gives. See
@@ -2212,15 +2221,376 @@ $ sandpit env up --recreate
 
 ### sandpit mcp
 
-MCP server for orchestrator agents.
+Manage the MCP servers of agents, and serve sandbox tools over MCP.
 
 ```text
 sandpit mcp
 ```
 
-MCP runs the MCP server of Sandpit. An MCP client, for example an
-orchestrator agent, uses the tools of the server to make sandboxes and to
-give work to the agents in them.
+MCP manages the MCP servers that the agents in sandboxes can use. The
+daemon has an MCP gateway. The agent of each sandbox gets one MCP server
+entry: the gateway at http://mcp.sandpit.internal:8811/mcp. The gateway
+sends the requests of the agent to the MCP servers that you add with
+"sandpit mcp add".
+
+A remote MCP server has a URL. The gateway connects to it from the host,
+and the network policy of the sandbox applies. The gateway adds the
+credentials of the server on the host, so the sandbox never gets them. A
+local MCP server is a command. It runs in a helper sandbox, never on the
+host.
+
+A definition is global, or it is for one sandbox (--sandbox). In a
+sandbox, a definition of the sandbox replaces the global definition that
+has the same name. The gateway uses only the definitions that are
+approved and enabled. A definition that you add is approved at once. A
+definition from an environment file (sandpit env up) waits for
+"sandpit mcp approve".
+
+The MCP servers give the tool names, the tool descriptions and the error
+texts. These texts are untrusted, so the commands show them as escaped
+text.
+
+"sandpit mcp serve" is different: it runs the MCP server of Sandpit. An
+MCP client on the host, for example an orchestrator agent, uses its tools
+to make sandboxes and to give work to the agents in them.
+
+### sandpit mcp add
+
+Add an MCP server definition.
+
+```text
+sandpit mcp add NAME URL [flags] | add NAME [flags] -- COMMAND [ARG...]
+```
+
+Add adds the definition of an MCP server. The definition is approved at
+once. NAME has 1 to 32 lower-case letters, digits and -.
+
+A remote server has a URL: https, or http to an IP address. The default
+transport is Streamable HTTP. Use --sse for a server with the old HTTP
+transport with server-sent events. The gateway connects to the server from
+the host, and the network policy of the sandbox applies.
+
+A local server is a command after --. The daemon runs the command in a
+helper sandbox, never on the host, and never with a shell. The helper
+sandbox has the image of --image, or the base image of the settings. The
+image must have the program of the command.
+
+The gateway adds the credentials on the host, so the sandbox never gets
+them:
+
+  - --auth-secret NAME: the value of the secret NAME (a service or a custom
+    secret) goes to the remote server. The default is the header
+    "Authorization: Bearer VALUE". --auth-kind header --auth-header H
+    sends the value in the header H. --auth-kind basic-password sends it as
+    the password of basic authentication.
+  - --oauth: the gateway uses an OAuth login on the host. Log in with
+    "sandpit mcp login NAME" after the add.
+  - --secret VAR=NAME: the local server gets the placeholder of the secret
+    NAME in the variable VAR. The gateway of the helper sandbox puts the
+    value into the requests to the hosts of the secret.
+
+--header and --env take values that are not secret. The daemon refuses
+names that look like credentials. Put a credential into a secret, and use
+--auth-secret or --secret.
+
+--allow-tool and --deny-tool take glob patterns of tool names. A deny wins
+over an allow. --forward lets the server send requests to the agent:
+sampling (the server uses the model of the agent) or elicitation (the
+server asks the user a question).
+
+The scope is global, or one sandbox with --sandbox. When the definition
+exists, add stops. Give --replace to replace it.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | An agent that gets the server (repeatable; default: all agents). |
+| `--allow-host STRING` | A host that the helper sandbox of a local server can connect to (repeatable). |
+| `--allow-tool STRING` | A glob pattern of the tools that agents can use (repeatable; default: all tools). |
+| `--auth-header STRING` | The header of --auth-kind header, for example X-Api-Key. |
+| `--auth-kind STRING` | How the gateway sends the secret: bearer, header or basic-password (default: bearer). |
+| `--auth-secret STRING` | The secret (a service or a custom secret) whose value the gateway sends to the remote server. |
+| `--cpus N` | The number of CPUs of the helper sandbox (default: the setting mcp.helper.resources). |
+| `--deny-tool STRING` | A glob pattern of the tools that agents cannot use (repeatable). |
+| `--disabled` | Add the definition turned off (see: sandpit mcp enable). |
+| `--disk STRING` | The disk limit of the helper sandbox, for example 16GiB (default: the setting mcp.helper.resources). |
+| `--env STRING` | An environment variable NAME=VALUE of a local server that is not secret (repeatable). |
+| `--forward STRING` | Server requests that the gateway passes to the agent: sampling, elicitation (a list with commas). |
+| `--header STRING` | A header NAME=VALUE that is not secret (repeatable). |
+| `--image STRING` | The template of the helper sandbox of a local server (default: the setting templates.base_image). |
+| `--memory STRING` | The memory limit of the helper sandbox, for example 1GiB (default: the setting mcp.helper.resources). |
+| `--oauth` | Use an OAuth login on the host (see: sandpit mcp login). |
+| `--oauth-client-id STRING` | The OAuth client ID, when the server does not register clients. |
+| `--oauth-scope STRING` | An OAuth scope to ask for (repeatable). |
+| `--prefix STRING` | A prefix that the gateway adds to each tool name. |
+| `--replace` | Replace the definition when it exists. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--secret STRING` | An environment variable VAR=SECRET of a local server that gets the placeholder of the secret (repeatable). |
+| `--sse` | A remote server with the old HTTP transport with server-sent events. |
+| `--stdio` | A local server: the command after -- runs in a helper sandbox (the default when a command follows --). |
+| `--timeout DURATION` | The time limit of a tool call, at most 1h (default: the setting mcp.call_timeout). |
+
+Examples:
+
+```console
+$ sandpit mcp add linear https://mcp.linear.app/mcp --oauth
+$ sandpit mcp add github https://api.githubcopilot.com/mcp/ --auth-secret github --deny-tool 'delete_*'
+$ sandpit mcp add search https://mcp.example.com/mcp --auth-secret search-key --auth-kind header --auth-header X-Api-Key --sandbox claude-my-app
+$ sandpit mcp add fetch --image ghcr.io/example/mcp-fetch:1 -- mcp-server-fetch
+$ sandpit mcp add gh --secret GITHUB_PERSONAL_ACCESS_TOKEN=github --allow-host api.github.com -- github-mcp-server stdio
+```
+
+### sandpit mcp approve
+
+Approve an MCP server definition.
+
+```text
+sandpit mcp approve NAME [--sandbox NAME] [--yes] [flags]
+```
+
+Approve approves an MCP server definition, so that the gateway can use it.
+A definition from an environment file (sandpit env up) waits for an
+approval. A definition that you add is approved at once. A change of
+--forward needs a new approval.
+
+Approve shows the definition and asks first. The definition can come from
+a file of a project that you do not control: check the URL, the command
+and the secrets before you approve. With --yes, approve does not ask. With
+--no-input, or when stdin is not a terminal, approve needs --yes.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `-y, --yes` | Approve and do not ask. |
+
+Examples:
+
+```console
+$ sandpit mcp approve linear --sandbox claude-my-app
+$ sandpit mcp approve linear --sandbox claude-my-app --yes
+```
+
+### sandpit mcp disable
+
+Turn an MCP server definition off.
+
+```text
+sandpit mcp disable NAME [--sandbox NAME] [flags]
+```
+
+Disable turns an MCP server definition off. The gateway does not use a
+definition that is off, and stops the helper sandbox of a local server.
+
+With --sandbox, disable turns the server off for one sandbox. When the
+sandbox has no definition with the name NAME, disable adds a copy of the
+global definition to the scope of the sandbox, turned off. This copy hides
+the global definition in that sandbox only. "sandpit mcp enable NAME
+--sandbox" removes the copy again.
+
+Disable does not change a definition from an environment file that waits
+for an approval. The gateway does not use such a definition. Approve it
+first with "sandpit mcp approve", or remove it with "sandpit mcp rm".
+
+The gateway applies the change at the next request of a sandbox. An agent
+can keep its old list of tools until it asks for the list again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit mcp disable github
+$ sandpit mcp disable github --sandbox claude-my-app
+```
+
+### sandpit mcp enable
+
+Turn an MCP server definition on.
+
+```text
+sandpit mcp enable NAME [--sandbox NAME] [flags]
+```
+
+Enable turns an MCP server definition on. The gateway uses only the
+definitions that are on.
+
+With --sandbox, enable turns the server on for one sandbox. When the
+sandbox has a definition that "sandpit mcp disable --sandbox" made from the
+global definition, enable removes it, so that the sandbox uses the global
+definition again.
+
+Enable does not change a definition from an environment file that waits
+for an approval. Approve it first with "sandpit mcp approve".
+
+The gateway applies the change at the next request of a sandbox. An agent
+can keep its old list of tools until it asks for the list again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit mcp enable github
+$ sandpit mcp enable github --sandbox claude-my-app
+```
+
+### sandpit mcp inspect
+
+Show an MCP server definition.
+
+```text
+sandpit mcp inspect NAME [--sandbox NAME] [flags]
+```
+
+Inspect shows an MCP server definition. The table shows the names of the
+headers and of the environment variables, but not their values. Use
+--format json to see all the fields.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+### sandpit mcp login
+
+Log in to a remote MCP server with OAuth on the host.
+
+```text
+sandpit mcp login NAME [--sandbox NAME] [--method browser|manual] [--no-browser] [--timeout 10m] [flags]
+```
+
+Login runs the OAuth login of a remote MCP server on the host. The server
+needs a definition with --oauth. The daemon keeps the tokens on the host,
+and refreshes them there. A sandbox never gets the tokens: the gateway
+adds them to the requests to the server.
+
+The methods are:
+
+  - browser: login opens the sign-in page in a browser on this computer.
+    After the sign-in, the page sends the browser to a loopback address of
+    the daemon.
+  - manual: you open the sign-in page, and after the sign-in you copy a
+    code from the browser. Login asks for the code with no echo, and never
+    shows it. When stdin is not a terminal, login reads the code from the
+    first line of stdin.
+
+The default method is browser. In an SSH session, on Linux with no DISPLAY
+and no WAYLAND_DISPLAY, and on a remote host (--host), the default is
+manual. The browser method does not work on a remote host. With
+--no-browser, login shows the URL and does not open it.
+
+Login waits until the login is complete, at most for the time of
+--timeout. With --timeout 0, only the time limit of the daemon applies.
+Ctrl-C cancels the login. With --format json, login writes the operation
+of the login as one JSON line when the login starts, and again when the
+login is complete.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--method STRING` | The method: browser or manual (default: browser, or manual when this computer has no browser). |
+| `--no-browser` | Show the URL, and do not open a browser. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--timeout DURATION` | The longest time to wait for the login; 0 means the time limit of the daemon. The default is `10m0s`. |
+
+Examples:
+
+```console
+$ sandpit mcp login linear
+$ sandpit mcp login linear --method manual
+$ sandpit mcp login linear --sandbox claude-my-app
+```
+
+### sandpit mcp logout
+
+Remove the OAuth tokens of a remote MCP server.
+
+```text
+sandpit mcp logout NAME [--sandbox NAME] [flags]
+```
+
+Logout removes the OAuth tokens of a remote MCP server from the host. The
+definition stays. The gateway cannot use the server until you log in again
+with "sandpit mcp login".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+### sandpit mcp ls
+
+List the MCP server definitions.
+
+```text
+sandpit mcp ls [--sandbox NAME] [flags]
+```
+
+Aliases: `list`.
+
+Ls lists the MCP server definitions of all scopes. With --sandbox, ls lists
+the definitions that the sandbox can use: the global definitions, and the
+definitions of the sandbox in their place.
+
+TARGET is the URL of a remote server, or the command of a local server.
+AUTH tells how the gateway authenticates to the server: none, a secret, or
+an OAuth login on the host. "(missing)" tells that the secret does not
+exist. "(login needed)" tells that you must log in with "sandpit mcp
+login".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | List the definitions that this sandbox can use. |
+
+Examples:
+
+```console
+$ sandpit mcp ls
+$ sandpit mcp ls --sandbox claude-my-app
+```
+
+### sandpit mcp rm
+
+Remove MCP server definitions.
+
+```text
+sandpit mcp rm NAME... [--sandbox NAME] [flags]
+```
+
+Aliases: `remove`.
+
+Rm removes MCP server definitions. The daemon also removes the helper
+sandboxes of a local server, and the OAuth tokens of a remote server. The
+sandboxes that run lose the server at their next request to the gateway.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit mcp rm github
+$ sandpit mcp rm fetch --sandbox claude-my-app
+```
 
 ### sandpit mcp serve
 
@@ -2294,6 +2664,69 @@ Examples:
 $ claude mcp add sandpit -- sandpit mcp serve --root ~/src/my-app
 $ sandpit mcp serve --read-only
 $ sandpit mcp serve --http 127.0.0.1:8765 --tools sandbox_list,sandbox_exec,exec_output
+```
+
+### sandpit mcp status
+
+Show the MCP servers of a sandbox and their state.
+
+```text
+sandpit mcp status SANDBOX
+```
+
+Status shows the MCP gateway of a sandbox, and the MCP servers that the
+sandbox can use, with their state:
+
+  - ready: the gateway is connected to the server.
+  - starting: the gateway connects to the server, or starts its helper
+    sandbox.
+  - stopped: the gateway has no connection yet. It connects at the first
+    request of the agent.
+  - failed: the server stopped with an error. ERROR tells why.
+  - needs_approval: the definition waits for "sandpit mcp approve".
+  - needs_login: the server needs "sandpit mcp login".
+  - denied: the network policy denies the server.
+  - disabled: the definition is off.
+
+TOOLS is the number of tools that agents can use. HELPER is the helper
+sandbox of a local server. The error texts come from the servers, so
+status shows them as escaped text.
+
+Examples:
+
+```console
+$ sandpit mcp status claude-my-app
+```
+
+### sandpit mcp tools
+
+List the MCP tools of a sandbox.
+
+```text
+sandpit mcp tools SANDBOX [--server NAME] [flags]
+```
+
+Tools lists the tools of the MCP servers of a sandbox that runs. The
+gateway connects to each server to list its tools, which can take up to
+30 seconds. TOOL is the name that the agent sees, with the prefix of the
+server. ALLOWED is no for a tool that --allow-tool or --deny-tool of the
+definition blocks.
+
+The tool names and descriptions come from the MCP servers, so they are
+untrusted. Tools shows them as escaped text, and cuts long descriptions.
+Use --format json to see the full descriptions.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--server STRING` | List only the tools of this MCP server. |
+
+Examples:
+
+```console
+$ sandpit mcp tools claude-my-app
+$ sandpit mcp tools claude-my-app --server github
 ```
 
 ### sandpit move

@@ -825,6 +825,7 @@ func (a *app) printInfo(info *api.SystemInfo) {
 	t.row("Approvals:", appr)
 	t.row("Secret store:", info.SecretStore)
 	t.row("Registry mirror:", mirrorSummary(info.Mirror))
+	t.row("MCP gateway:", mcpSystemText(info.Mcp))
 	t.row("Sandboxes:", fmt.Sprintf("%d (%d running)", info.SandboxesTotal, info.SandboxesRunning))
 	keys := make([]string, 0, len(info.Paths))
 	for k := range info.Paths {

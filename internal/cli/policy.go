@@ -425,6 +425,11 @@ func (a *app) policyLogCmd() *cobra.Command {
 waits for new records. With --format json, each record is one JSON object;
 --follow writes one object on each line.
 
+A record of a request to the MCP gateway has the MCP server and the tool in
+TOOL, as SCOPE/NAME:TOOL. DETAILS has the MCP method, for example
+tools/call. The tool names come from the MCP servers, so log shows them as
+escaped text.
+
 With --format ocsf, each record is one OCSF 1.10.0 record on one line, for a
 SIEM. The records are the same as GET /v1/policy/log/ocsf gives. See
 docs/network-policy.md for the mapping.`,
@@ -627,7 +632,7 @@ type recordPrinter struct {
 func (a *app) recordPrinter(stream bool) *recordPrinter {
 	p := &recordPrinter{a: a, stream: stream, list: []api.NetworkRecord{}}
 	if !a.jsonOut() {
-		p.t = newTable(a.out, "TIME", "SANDBOX", "DECISION", "HOST", "PORT", "PATH", "RULE", "DETAILS")
+		p.t = newTable(a.out, "TIME", "SANDBOX", "DECISION", "HOST", "PORT", "PATH", "RULE", "TOOL", "DETAILS")
 	}
 	return p
 }
@@ -653,13 +658,21 @@ func (p *recordPrinter) print(r api.NetworkRecord) {
 		}
 		details = append(details, d)
 	}
+	if m := str(r.McpMethod); m != "" {
+		d := m
+		if r.Status != nil && str(r.Method) == "" {
+			d += " " + strconv.Itoa(*r.Status)
+		}
+		details = append(details, d)
+	}
 	if k := str(r.Kind); k != "" && k != "network" {
 		details = append(details, k)
 	}
 	if reason := str(r.Reason); reason != "" && r.Decision == api.NetworkRecordDecisionDeny {
 		details = append(details, reason)
 	}
-	p.t.row(r.Time.Local().Format("15:04:05"), r.Sandbox, string(r.Decision), host, strconv.Itoa(r.Port), string(r.PathType), r.RuleId, oneLine(strings.Join(details, "; ")))
+	p.t.row(r.Time.Local().Format("15:04:05"), r.Sandbox, string(r.Decision), host, strconv.Itoa(r.Port), string(r.PathType), r.RuleId,
+		mcpRecordTool(r), oneLine(strings.Join(details, "; ")))
 }
 
 func (p *recordPrinter) done() error {
