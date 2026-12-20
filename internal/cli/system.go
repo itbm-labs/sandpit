@@ -763,7 +763,7 @@ func (a *app) systemCmd() *cobra.Command {
 			a.printInfo(info)
 			return nil
 		},
-	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd())
+	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd())
 	return cmd
 }
 

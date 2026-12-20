@@ -214,6 +214,9 @@ type daemon struct {
 	// plugins are the driver plug-ins (drivers_plugin.go). close stops
 	// them after the manager.
 	plugins *pluginSet
+	// sinks are the event sinks (sinks.go). close stops them after the
+	// other parts, so that they get the last events.
+	sinks *eventSinks
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -297,6 +300,14 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	d.remote = newRemote(settings, p, d.store, log.With("part", "remote"))
 
 	d.bus = events.NewBus(eventHistory)
+	// The event sinks of the settings start at once, so that they get
+	// the events of the start. setOrg below adds the sinks of the
+	// organisation policy. The CA above uses the same store: the sink
+	// credentials are in its system scope.
+	d.sinks, err = newEventSinks(sinkOptions{Bus: d.bus, Store: d.store, Settings: d.live.Get, Log: log.With("part", "sinks")})
+	if err != nil {
+		return nil, fmt.Errorf("start the event sinks: %w", err)
+	}
 	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus})
 	if err != nil {
 		return nil, fmt.Errorf("open the audit log: %w", err)
@@ -327,6 +338,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Log:       log.With("part", "org-policy"),
 	})
 	d.org.start()
+	d.sinks.setOrg(d.org)
 
 	// Credential helpers: a secret can get its value from a program on
 	// the host. The wrapper gives these values to each reader of the
@@ -572,6 +584,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Remote: d.remote,
 		// GET /v1/system/plugins.
 		Plugins: d.plugins,
+		// GET /v1/system/sinks and the sink credentials.
+		Sinks: d.sinks,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -707,6 +721,11 @@ func (d *daemon) close() {
 		d.fsrc = nil
 	}
 	d.org.close()
+	// After the other parts: the sinks send the last events.
+	if d.sinks != nil {
+		d.sinks.close()
+		d.sinks = nil
+	}
 	// After the API: write the last-use times of the tokens.
 	if d.tokens != nil {
 		if err := d.tokens.Flush(); err != nil {
@@ -1181,6 +1200,11 @@ func (d *daemon) reload() {
 	if d.org != nil {
 		_, st := d.org.Reload()
 		d.log.Info("organisation policy reloaded", "state", string(st.State))
+	}
+	// After the settings and the organisation policy: the sinks of both.
+	if d.sinks != nil {
+		d.sinks.apply()
+		d.log.Info("event sinks reloaded", "sinks", len(d.sinks.SinkStatus()))
 	}
 	if d.mcp != nil {
 		if err := d.mcp.Reload(); err != nil {

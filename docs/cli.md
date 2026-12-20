@@ -3415,6 +3415,95 @@ $ sandpit system plugins
 $ sandpit --format json system plugins
 ```
 
+### sandpit system sinks
+
+List the event sinks and set their credentials.
+
+```text
+sandpit system sinks
+```
+
+Sinks shows the event sinks: the places outside the daemon that get a copy
+of the daemon events. The setting event_sinks gives your sinks. The
+organisation policy can add sinks. You cannot change or remove a sink of
+the organisation policy.
+
+An otlp or http sink can send credential headers, for example an
+Authorization header. Set them with "sandpit system sinks credential".
+
+### sandpit system sinks credential
+
+Set the credential headers of an event sink.
+
+```text
+sandpit system sinks credential NAME [--header HEADER]... [--value-stdin | --remove] [flags]
+```
+
+Credential sets the credential headers that the event sink NAME sends with
+each request, for example an Authorization header or the API key of a
+collector. Only sinks of type otlp and http send headers. The daemon keeps
+the values in its secret store. No command shows a value.
+
+Give the name of each header with --header. With no --header, the command
+sets the header Authorization. In a terminal, the command asks for the
+value of each header with no echo. Else, or with --value-stdin, it reads
+one line for each header from stdin, in the order of the --header flags.
+The command line never holds a value, so the value is not in the shell
+history or the process list.
+
+A new credential replaces all headers of the old credential. The sink uses
+it at its next send. --remove removes the credential.
+
+The credential belongs to the sink name. A sink of the organisation policy
+can also get a credential: the organisation policy holds no secrets.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--header STRING` | The name of a credential header, for example Authorization (repeat it for more headers). |
+| `--remove` | Remove the credential of the sink. |
+| `--value-stdin` | Read the values from stdin, one line for each header. |
+
+Examples:
+
+```console
+$ sandpit system sinks credential siem
+$ sandpit system sinks credential siem --header Authorization --header X-Scope-OrgID
+$ printf 'Bearer %s\n' "$TOKEN" | sandpit system sinks credential siem --value-stdin
+$ sandpit system sinks credential siem --remove
+```
+
+### sandpit system sinks ls
+
+List the event sinks and their state.
+
+```text
+sandpit system sinks ls
+```
+
+Aliases: `list`.
+
+Ls lists the event sinks with their state. The sinks of the organisation
+policy come first. SOURCE is org for a sink of the organisation policy, and
+settings for a sink of the setting event_sinks.
+
+The state is ok, failing or disabled. ERROR tells why the last send failed,
+or why the sink is disabled. DELIVERED counts the records that the sink
+sent. DROPPED counts the events that the sink lost because its queue was
+full. FAILED counts the sends that failed. QUEUED is the number of events
+that wait.
+
+-q writes only the names. --format json writes the full list. No output
+holds a credential value.
+
+Examples:
+
+```console
+$ sandpit system sinks ls
+$ sandpit --format json system sinks ls
+```
+
 ### sandpit system tls
 
 Show the TLS listener and make client bundles.
