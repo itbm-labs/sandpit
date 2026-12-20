@@ -430,6 +430,13 @@ export interface KitApproval {
      * Refs The kit references of the sandbox.
      */
     "refs"?: string[] | null;
+
+    /**
+     * RetainedVolumes The kept block volumes of the sandbox name that the sandbox
+     * gets again, with the data in them. A volume can hold data of
+     * an earlier sandbox with the same name.
+     */
+    "retained_volumes"?: KitRetainedVolume[] | null;
     "widenings": KitWidening[] | null;
 }
 
@@ -580,6 +587,28 @@ export interface KitRefArgs {
      * Ref A registry reference, for example `docker.io/acme/kit:1`, or `oci-layout:PATH[:TAG]` on the daemon host.
      */
     "ref": string;
+}
+
+/**
+ * KitRetainedVolume A kept block volume that a kit sandbox gets again, with its data.
+ * The path can come partly from the kits, so show it only as escaped
+ * text.
+ */
+export interface KitRetainedVolume {
+    /**
+     * Name The volume name.
+     */
+    "name": string;
+
+    /**
+     * Path The guest path of the volume.
+     */
+    "path": string;
+
+    /**
+     * UsedBytes The disk space that the data uses on the host. It is absent when it is not known.
+     */
+    "used_bytes"?: number | null;
 }
 
 /**

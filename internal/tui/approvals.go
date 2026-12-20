@@ -578,6 +578,15 @@ func kitLines(k *api.KitApproval) []string {
 		}
 		out = append(out, "Optional: "+termtext.OneLine(strings.Join(types, ", "), maxErrorText))
 	}
+	if k.RetainedVolumes != nil {
+		for _, v := range *k.RetainedVolumes {
+			line := v.Path + " (volume " + v.Name
+			if v.UsedBytes != nil && *v.UsedBytes >= 0 {
+				line += ", " + humanSize(*v.UsedBytes)
+			}
+			out = append(out, "Kept volume: "+termtext.OneLine(line+")", maxErrorText))
+		}
+	}
 	return out
 }
 

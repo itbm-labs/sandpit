@@ -34,8 +34,11 @@ import (
 //     a random ID of the fake when Info has none (see SetDaemonID).
 //     sandbox_secrets are the secrets in the scope of the sandbox, and
 //     review_changes counts the changes of SetReview. A sandbox with kits
-//     answers 501. An MCP helper sandbox, and a sandbox that the daemon
-//     creates or removes now, answer 409.
+//     has the kit extension: its references, a lock that has the same
+//     data, the types that it turns off and its phase. The fake keeps no
+//     argument value, so the extension has the redacted values. An MCP
+//     helper sandbox, and a sandbox that the daemon creates or removes
+//     now, answer 409.
 //   - GET /v1/sandboxes/{id}/export also needs a stopped sandbox, or a
 //     sandbox in the state error (409). It streams a real bundle (package
 //     internal/move): the manifest, the template when template is not
@@ -86,6 +89,7 @@ const (
 	problemReviewChanges      = "review_changes"
 	problemFormatUnknown      = "format_unknown"
 	problemNoSpace            = "no_space"
+	problemKitMissing         = "kit_missing"
 )
 
 // SandboxImport is a sandbox import that the fake accepted.
@@ -233,9 +237,19 @@ func (s *Server) microVM(name string) bool {
 // moveManifestLocked makes the manifest of a sandbox. The caller holds
 // s.mu.
 func (s *Server) moveManifestLocked(sb *api.Sandbox) (*move.Manifest, *api.Error) {
+	var kitExt *move.KitExtension
+	if sb.Kit != nil {
+		d := s.sandboxKits()[sb.Name]
+		if d == nil {
+			return nil, &api.Error{Code: "conflict", Message: fmt.Sprintf("the kit state of sandbox %s is missing or not valid", sb.Name),
+				Hint: ptr("Make the sandbox again from its kits: sandpit recreate " + sb.Name + " --kit REF")}
+		}
+		kitExt = &move.KitExtension{Lock: fakeLock(d.refs), Rejected: slices.Clone(d.reject), Phase: d.phase}
+		for _, r := range d.refs {
+			kitExt.Refs = append(kitExt.Refs, move.KitRef{Ref: r.Ref, Args: maps.Clone(deref(r.Args))})
+		}
+	}
 	switch {
-	case sb.Kit != nil:
-		return nil, phaseErr("Moving a sandbox with kits", 4)
 	case sb.Helper != nil:
 		return nil, &api.Error{Code: "conflict", Message: fmt.Sprintf("sandbox %s is an MCP helper sandbox, which cannot move", sb.Name),
 			Hint: ptr("Move its parent sandbox. A helper comes back at the first use of its MCP server.")}
@@ -301,6 +315,9 @@ func (s *Server) moveManifestLocked(sb *api.Sandbox) (*move.Manifest, *api.Error
 		if rd := s.reviewOf(sb); rd != nil {
 			man.ReviewChanges = len(rd.diff.Changes)
 		}
+	}
+	if kitExt != nil {
+		man.Extensions = &move.Extensions{Kit: kitExt}
 	}
 	if err := man.Validate(); err != nil {
 		return nil, &api.Error{Code: "internal", Message: fmt.Sprintf("the fake cannot make the manifest of sandbox %s: %v", sb.Name, err)}
@@ -477,8 +494,11 @@ type importOptions struct {
 //     architecture. The other backends read the layer (format_unknown
 //     when the bundle does not have it).
 //   - The plan needs the template, unless Templates has its digest.
-//   - A kit extension gives 501. An extension that the fake does not know
-//     gives format_unknown.
+//   - Each kit of a kit extension must be in the kits of the fake
+//     (kit_missing): the fake has no registry to pull from. The plan warns
+//     that kit volumes, host-mount folders and kit options do not move.
+//     The fake has no grants, so it asks for no approval. An extension
+//     that the fake does not know gives format_unknown.
 //
 // The problems of SetImportProblems come last. The caller holds s.mu.
 func (s *Server) planImportLocked(man *move.Manifest, o importOptions) (*api.SandboxImportPlan, *api.Error) {
@@ -493,7 +513,17 @@ func (s *Server) planImportLocked(man *move.Manifest, o importOptions) (*api.San
 	}
 	if ext := man.Extensions; ext != nil {
 		if ext.Kit != nil {
-			return nil, phaseErr("Moving a sandbox with kits", 4)
+			for _, r := range ext.Kit.Refs {
+				ref, e := kitRef(r.Ref)
+				if e != nil {
+					return nil, e
+				}
+				if s.kitsOf().find(ref) == nil {
+					problem(problemKitMissing, "Pull the kit on this host with: sandpit kit pull "+ref,
+						"the kit %s is not in the kit store of this host", ref)
+				}
+			}
+			warnings = append(warnings, "Kit volumes, kit host-mount folders and kit options do not move.")
 		}
 		if len(ext.Unknown) > 0 {
 			problem(problemFormatUnknown, "Use the same version of Sandpit on the two hosts.",
@@ -675,6 +705,8 @@ func planError(p *api.SandboxImportPlan) *api.Error {
 		code = "conflict"
 	case problemBackendUnavailable, problemNoSpace:
 		code = "unavailable"
+	case problemKitMissing:
+		code = "conflict"
 	}
 	msg := first.Message
 	if n := len(p.Problems) - 1; n > 0 {
@@ -848,6 +880,10 @@ func (s *Server) ImportSandbox(w http.ResponseWriter, r *http.Request, params ap
 		if start {
 			sb.State = api.SandboxStateRunning
 		}
+		if d := movedKitData(first.Manifest); d != nil {
+			s.sandboxKits()[sb.Name] = d
+			sb.Kit = &api.SandboxKitSummary{Refs: kitRefNames(d.refs)}
+		}
 		created := s.addSandbox(sb)
 		c := *created
 		op.Sandbox = &c
@@ -909,6 +945,33 @@ func (s *Server) importedSandbox(man *move.Manifest, plan *api.SandboxImportPlan
 		}
 	}
 	return sb
+}
+
+// movedKitData returns the kit data of the sandbox of an import, or nil
+// for a sandbox with no kits. The phase stays, as in the daemon when the
+// kits have the same permissions on the two hosts.
+func movedKitData(man *move.Manifest) *sandboxKitData {
+	if man.Extensions == nil || man.Extensions.Kit == nil {
+		return nil
+	}
+	ext := man.Extensions.Kit
+	d := &sandboxKitData{reject: slices.Clone(ext.Rejected), phase: ext.Phase}
+	for _, r := range ext.Refs {
+		ra := api.KitRefArgs{Ref: r.Ref}
+		if ref, e := kitRef(r.Ref); e == nil {
+			ra.Ref = ref
+		}
+		if len(r.Args) > 0 {
+			args := make(map[string]string, len(r.Args))
+			for k := range r.Args {
+				// The fake keeps no value.
+				args[k] = redactedValue
+			}
+			ra.Args = &args
+		}
+		d.refs = append(d.refs, ra)
+	}
+	return d
 }
 
 // ptrIfNonZero returns a pointer to v, or nil for zero.

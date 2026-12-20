@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.kit_ref_args import KitRefArgs
+    from ..models.kit_retained_volume import KitRetainedVolume
     from ..models.kit_selection import KitSelection
     from ..models.sandbox_kit_surface import SandboxKitSurface
 
@@ -28,6 +29,8 @@ class SandboxKit:
             is untrusted.
         surface (SandboxKitSurface | Unset): The permission surface of the kits.
         phase (KitPhase | Unset): `install`: the install hooks of the kits run. `runtime`: the install is complete.
+        retained_volumes (list[KitRetainedVolume] | Unset): The kept block volumes of an earlier sandbox with the same
+            name that the sandbox got again, with their data.
     """
 
     refs: list[KitRefArgs]
@@ -35,6 +38,7 @@ class SandboxKit:
     selection: KitSelection | Unset = UNSET
     surface: SandboxKitSurface | Unset = UNSET
     phase: KitPhase | Unset = UNSET
+    retained_volumes: list[KitRetainedVolume] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,6 +61,13 @@ class SandboxKit:
         if not isinstance(self.phase, Unset):
             phase = self.phase.value
 
+        retained_volumes: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.retained_volumes, Unset):
+            retained_volumes = []
+            for retained_volumes_item_data in self.retained_volumes:
+                retained_volumes_item = retained_volumes_item_data.to_dict()
+                retained_volumes.append(retained_volumes_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -71,12 +82,15 @@ class SandboxKit:
             field_dict["surface"] = surface
         if phase is not UNSET:
             field_dict["phase"] = phase
+        if retained_volumes is not UNSET:
+            field_dict["retained_volumes"] = retained_volumes
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.kit_ref_args import KitRefArgs  # noqa: PLC0415
+        from ..models.kit_retained_volume import KitRetainedVolume  # noqa: PLC0415
         from ..models.kit_selection import KitSelection  # noqa: PLC0415
         from ..models.sandbox_kit_surface import SandboxKitSurface  # noqa: PLC0415
 
@@ -111,12 +125,22 @@ class SandboxKit:
         else:
             phase = KitPhase(_phase)
 
+        _retained_volumes = d.pop("retained_volumes", UNSET)
+        retained_volumes: list[KitRetainedVolume] | Unset = UNSET
+        if _retained_volumes is not UNSET:
+            retained_volumes = []
+            for retained_volumes_item_data in _retained_volumes:
+                retained_volumes_item = KitRetainedVolume.from_dict(retained_volumes_item_data)
+
+                retained_volumes.append(retained_volumes_item)
+
         sandbox_kit = cls(
             refs=refs,
             lock=lock,
             selection=selection,
             surface=surface,
             phase=phase,
+            retained_volumes=retained_volumes,
         )
 
         sandbox_kit.additional_properties = d

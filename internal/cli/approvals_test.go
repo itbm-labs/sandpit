@@ -243,6 +243,10 @@ func TestApprovalsKit(t *testing.T) {
 	evil := kitApproval("ap-evil")
 	evil.Kit.DisplayName = ptr("Acme\x1b]0;x\a")
 	evil.Kit.Widenings[0].Detail = ptr("evil.example.net\nroot")
+	evil.Kit.RetainedVolumes = &[]api.KitRetainedVolume{
+		{Name: "vol-1", Path: "/data\x1b[2J", UsedBytes: ptr(int64(2048))},
+		{Name: "vol-2", Path: "/cache"},
+	}
 	h.srv.Lock()
 	h.srv.Approvals = []api.Approval{
 		{Id: "ap-net", Sandbox: "box", Host: "api.example.com", Port: 443, ExpiresAt: time.Now().Add(time.Minute), CreatedAt: time.Now(), State: api.ApprovalStatePending},
@@ -264,6 +268,8 @@ func TestApprovalsKit(t *testing.T) {
 		"  Optional: volume@1 (Cache)\n",
 		"  To turn one off, answer with: sandpit approve ap-kit --reject TYPE\n",
 		`evil.example.net\nroot`,
+		"  Kept volume: /data\\x1b[2J (volume vol-1, 2.0 KiB)\n",
+		"  Kept volume: /cache (volume vol-2)\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output has no %q:\n%s", want, out)

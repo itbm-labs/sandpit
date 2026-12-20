@@ -100,6 +100,15 @@ func TestParseManifestRefuses(t *testing.T) {
 		{"NUL in kit lock", func(m *Manifest) {
 			m.Extensions = &Extensions{Kit: &KitExtension{Refs: []KitRef{{Ref: "k:1"}}, Lock: `{"token":"s3cr3t` + "\x00" + `"}`}}
 		}, ErrFormat},
+		{"NUL in kit phase", func(m *Manifest) {
+			m.Extensions = &Extensions{Kit: &KitExtension{Refs: []KitRef{{Ref: "k:1"}}, Lock: "{}", Phase: "run\x00"}}
+		}, ErrFormat},
+		{"NUL in rejected kit type", func(m *Manifest) {
+			m.Extensions = &Extensions{Kit: &KitExtension{Refs: []KitRef{{Ref: "k:1"}}, Lock: "{}", Rejected: []string{"port@1\x00"}}}
+		}, ErrFormat},
+		{"too many rejected kit types", func(m *Manifest) {
+			m.Extensions = &Extensions{Kit: &KitExtension{Refs: []KitRef{{Ref: "k:1"}}, Lock: "{}", Rejected: make([]string, MaxKitRejected+1)}}
+		}, ErrLimit},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -267,6 +276,8 @@ func TestManifestAPICompatible(t *testing.T) {
 		Refs:          []KitRef{{Ref: "docker.io/acme/kit:1", Args: map[string]string{"a": "b"}}},
 		Lock:          `{"kits":[]}`,
 		SurfaceSHA256: strings.Repeat("c", 64),
+		Rejected:      []string{"port@1"},
+		Phase:         "runtime",
 	}}
 	data, err := EncodeManifest(m)
 	if err != nil {

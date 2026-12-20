@@ -157,9 +157,10 @@ func TestMoveExportRefused(t *testing.T) {
 	if e := wantAPIError(t, err, http.StatusConflict, "conflict"); e.Hint != "Stop it first: sandpit stop run" {
 		t.Errorf("hint %q", e.Hint)
 	}
+	// A kit sandbox with no kit state cannot move.
 	_, err = src.ExportManifest(ctx, "kit")
-	expectStubError(t, "Moving a sandbox with kits", err)
-	expectStubError(t, "Moving a sandbox with kits", closeErr(src.ExportSandbox(ctx, "kit", client.ExportOptions{})))
+	wantAPIError(t, err, http.StatusConflict, "conflict")
+	wantAPIError(t, closeErr(src.ExportSandbox(ctx, "kit", client.ExportOptions{})), http.StatusConflict, "conflict")
 	_, err = src.ExportManifest(ctx, "helper")
 	wantAPIError(t, err, http.StatusConflict, "conflict")
 	_, err = src.ExportManifest(ctx, "new")
@@ -169,6 +170,73 @@ func TestMoveExportRefused(t *testing.T) {
 	srcSrv.AddSandbox(api.Sandbox{Name: "stopped", Agent: "shell", State: api.SandboxStateStopped})
 	err = closeErr(src.ExportSandbox(ctx, "stopped", client.ExportOptions{Disk: api.ExportSandboxParamsDiskDiskImage}))
 	wantAPIError(t, err, http.StatusBadRequest, "invalid_argument")
+}
+
+func TestMoveKitSandbox(t *testing.T) {
+	src, dst, srcSrv, dstSrv := moveFakes(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	sb := srcSrv.AddSandbox(api.Sandbox{Name: "kbox", Agent: "shell", State: api.SandboxStateStopped, Mode: api.Mountless,
+		Kit: &api.SandboxKitSummary{Refs: []string{"docker.io/acme/kit:1"}}})
+	srcSrv.Lock()
+	srcSrv.sandboxKits()["kbox"] = &sandboxKitData{
+		refs:   []api.KitRefArgs{{Ref: "docker.io/acme/kit:1", Args: &map[string]string{"user": redactedValue}}},
+		reject: []string{"port@1"},
+		phase:  "runtime",
+	}
+	srcSrv.Unlock()
+
+	man, err := src.ExportManifest(ctx, "kbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ext := man.Extensions
+	if ext == nil || ext.Kit == nil || len(ext.Kit.Refs) != 1 || ext.Kit.Refs[0].Ref != "docker.io/acme/kit:1" ||
+		!slices.Equal(deref(ext.Kit.Rejected), []string{"port@1"}) || deref(ext.Kit.Phase) != api.KitPhaseRuntime ||
+		!strings.Contains(ext.Kit.Lock, "docker.io/acme/kit:1") {
+		t.Fatalf("kit extension %+v", ext)
+	}
+
+	// The target does not have the kit.
+	plan, err := dst.CheckImport(ctx, api.SandboxImportCheck{Manifest: *man})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.Ok || len(plan.Problems) != 1 || plan.Problems[0].Code != problemKitMissing ||
+		!strings.Contains(deref(plan.Problems[0].Hint), "sandpit kit pull docker.io/acme/kit:1") {
+		t.Fatalf("plan %+v", plan)
+	}
+	bundle := exportBundle(t, src, sb.Id, client.ExportOptions{})
+	_, err = dst.ImportSandbox(ctx, bytes.NewReader(bundle), client.ImportOptions{})
+	wantAPIError(t, err, http.StatusConflict, "conflict")
+
+	// With the kit, the sandbox moves with its kits and its phase.
+	dstSrv.AddKit(api.Kit{Ref: "docker.io/acme/kit:1"})
+	plan, err = dst.CheckImport(ctx, api.SandboxImportCheck{Manifest: *man})
+	if err != nil || !plan.Ok {
+		t.Fatalf("plan %+v, %v", plan, err)
+	}
+	if w := strings.Join(deref(plan.Warnings), "\n"); !strings.Contains(w, "Kit volumes") {
+		t.Errorf("warnings %q", w)
+	}
+	op, err := dst.ImportSandbox(ctx, bytes.NewReader(bundle), client.ImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := dst.Wait(ctx, op.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := done.Sandbox; got == nil || got.Kit == nil || !slices.Equal(got.Kit.Refs, []string{"docker.io/acme/kit:1"}) {
+		t.Fatalf("new sandbox %+v", got)
+	}
+	sk, err := dst.SandboxKit(ctx, "kbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deref(sk.Phase) != api.KitPhaseRuntime || len(sk.Refs) != 1 || (*sk.Refs[0].Args)["user"] != redactedValue {
+		t.Errorf("kit state %+v", sk)
+	}
 }
 
 func TestMoveExportOptions(t *testing.T) {

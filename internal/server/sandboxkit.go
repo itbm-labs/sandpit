@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/tokens"
@@ -36,6 +37,16 @@ type sandboxKitManager interface {
 }
 
 var _ sandboxKitManager = (*sandbox.Manager)(nil)
+
+// retainedVolumeManager is the part of the sandbox manager that lists the
+// kept volumes of an earlier sandbox that a kit sandbox got again.
+// *sandbox.Manager implements it. GET /v1/sandboxes/{id}/kit leaves the
+// list out for a manager without it.
+type retainedVolumeManager interface {
+	RetainedVolumes(key string) ([]sandbox.RetainedVolume, error)
+}
+
+var _ retainedVolumeManager = (*sandbox.Manager)(nil)
 
 // maxKitRejects limits the capability types to turn off, as in the API
 // description.
@@ -68,7 +79,29 @@ func (s *server) GetSandboxKit(w http.ResponseWriter, r *http.Request, id api.Sa
 		s.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, apiSandboxKit(st))
+	out := apiSandboxKit(st)
+	if rm, ok := m.(retainedVolumeManager); ok {
+		vols, err := rm.RetainedVolumes(id)
+		if err != nil {
+			s.writeError(w, r, err)
+			return
+		}
+		out.RetainedVolumes = apiSandboxRetained(vols)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// apiSandboxRetained converts the kept volumes that a kit sandbox got
+// again, or gives nil for none.
+func apiSandboxRetained(vols []sandbox.RetainedVolume) *[]api.KitRetainedVolume {
+	if len(vols) == 0 {
+		return nil
+	}
+	kv := make([]approvals.KitVolume, 0, len(vols))
+	for _, v := range vols {
+		kv = append(kv, approvals.KitVolume{Name: v.Name, Path: v.Path, UsedBytes: v.UsedBytes})
+	}
+	return apiRetainedVolumes(kv)
 }
 
 // RecreateSandbox implements api.ServerInterface.

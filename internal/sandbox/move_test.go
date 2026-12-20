@@ -584,7 +584,7 @@ func TestCheckImportOptions(t *testing.T) {
 	}{
 		{"kits", func(man *move.Manifest) {
 			man.Extensions = &move.Extensions{Kit: &move.KitExtension{Refs: []move.KitRef{{Ref: "example.com/kit:1"}}, Lock: "{}"}}
-		}, ImportOptions{}, CodeNotImplemented},
+		}, ImportOptions{}, CodeInvalid},
 		{"bad name", func(man *move.Manifest) { man.Sandbox.Name = "-bad-" }, ImportOptions{}, CodeInvalid},
 		{"bad option name", nil, ImportOptions{Name: "a"}, CodeInvalid},
 		{"workspace for mountless", nil, ImportOptions{Workspace: t.TempDir()}, CodeInvalid},
@@ -607,7 +607,7 @@ func TestCheckImportOptions(t *testing.T) {
 			t.Fatalf("%s: no error", c.name)
 		}
 		xerr := wantCode(t, err, c.code)
-		if c.name == "kits" && !strings.Contains(xerr.Message, "Moving a sandbox with kits") {
+		if c.name == "kits" && !strings.Contains(xerr.Message, "kit lock") {
 			t.Errorf("kits: %s", xerr.Message)
 		}
 	}
@@ -854,12 +854,13 @@ func TestExportRefusals(t *testing.T) {
 		f(e.sb)
 		src.mi.mu.Unlock()
 	}
+	// A kit sandbox with no kit state cannot move.
 	set(func(sb *Sandbox) { sb.Kit = &KitSummary{Refs: []string{"example.com/kit:1"}} })
 	_, err = src.m.ExportManifest(ctx, "idle")
-	if xerr := wantCode(t, err, CodeNotImplemented); !strings.Contains(xerr.Message, "Moving a sandbox with kits") {
-		t.Fatalf("message %q", xerr.Message)
+	if xerr := wantCode(t, err, CodeConflict); !strings.Contains(xerr.Message, "kit state") || !strings.Contains(xerr.Hint, "sandpit recreate idle") {
+		t.Fatalf("error %q, hint %q", xerr.Message, xerr.Hint)
 	}
-	wantCode(t, src.m.Export(ctx, "idle", ExportOptions{}, io.Discard), CodeNotImplemented)
+	wantCode(t, src.m.Export(ctx, "idle", ExportOptions{}, io.Discard), CodeConflict)
 	set(func(sb *Sandbox) { sb.Kit = nil; sb.Helper = &HelperInfo{Kind: HelperKindMCP, Parent: "runner"} })
 	_, err = src.m.ExportManifest(ctx, "idle")
 	wantCode(t, err, CodeConflict)

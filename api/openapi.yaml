@@ -3641,6 +3641,27 @@ components:
           type: array
           description: The optional capabilities that the answer can turn off with `reject`.
           items: {$ref: "#/components/schemas/KitCapability"}
+        retained_volumes:
+          type: array
+          description: |
+            The kept block volumes of the sandbox name that the sandbox
+            gets again, with the data in them. A volume can hold data of
+            an earlier sandbox with the same name.
+          items: {$ref: "#/components/schemas/KitRetainedVolume"}
+    KitRetainedVolume:
+      type: object
+      description: |
+        A kept block volume that a kit sandbox gets again, with its data.
+        The path can come partly from the kits, so show it only as escaped
+        text.
+      required: [name, path]
+      properties:
+        name: {type: string, description: The volume name.}
+        path: {type: string, description: The guest path of the volume.}
+        used_bytes:
+          type: integer
+          format: int64
+          description: The disk space that the data uses on the host. It is absent when it is not known.
     KitOptions:
       type: object
       description: |
@@ -3726,6 +3747,12 @@ components:
           description: The permission surface of the kits.
           additionalProperties: true
         phase: {$ref: "#/components/schemas/KitPhase"}
+        retained_volumes:
+          type: array
+          description: |
+            The kept block volumes of an earlier sandbox with the same
+            name that the sandbox got again, with their data.
+          items: {$ref: "#/components/schemas/KitRetainedVolume"}
     SandboxRecreate:
       type: object
       properties:
@@ -4010,6 +4037,12 @@ components:
           items: {$ref: "#/components/schemas/KitRefArgs"}
         lock: {type: string, description: "The lock of the kit composition, as JSON text."}
         surface_sha256: {type: string, description: The SHA-256 of the permission surface.}
+        rejected:
+          type: array
+          maxItems: 128
+          description: The optional capability types that the user turned off on the source.
+          items: {type: string}
+        phase: {$ref: "#/components/schemas/KitPhase"}
     BundleExtensions:
       type: object
       properties:
@@ -4069,8 +4102,8 @@ components:
           description: |
             `name_taken`, `workspace_missing`, `workspace_in_use`,
             `mount_missing`, `agent_unknown`, `backend_unavailable`,
-            `review_changes`, `format_unknown`, `no_space` or
-            `kit_approval_required`.
+            `review_changes`, `format_unknown`, `no_space`,
+            `kit_missing` or `kit_approval_required`.
         message: {type: string}
         hint: {type: string}
     SandboxImportPlan:

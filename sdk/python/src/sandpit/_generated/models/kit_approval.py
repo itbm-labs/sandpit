@@ -10,6 +10,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.kit_capability import KitCapability
+    from ..models.kit_retained_volume import KitRetainedVolume
     from ..models.kit_widening import KitWidening
 
 
@@ -28,6 +29,9 @@ class KitApproval:
             display_name (str | Unset):
             refs (list[str] | Unset): The kit references of the sandbox.
             optional (list[KitCapability] | Unset): The optional capabilities that the answer can turn off with `reject`.
+            retained_volumes (list[KitRetainedVolume] | Unset): The kept block volumes of the sandbox name that the sandbox
+                gets again, with the data in them. A volume can hold data of
+                an earlier sandbox with the same name.
     """
 
     identity: str
@@ -35,6 +39,7 @@ class KitApproval:
     display_name: str | Unset = UNSET
     refs: list[str] | Unset = UNSET
     optional: list[KitCapability] | Unset = UNSET
+    retained_volumes: list[KitRetainedVolume] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -58,6 +63,13 @@ class KitApproval:
                 optional_item = optional_item_data.to_dict()
                 optional.append(optional_item)
 
+        retained_volumes: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.retained_volumes, Unset):
+            retained_volumes = []
+            for retained_volumes_item_data in self.retained_volumes:
+                retained_volumes_item = retained_volumes_item_data.to_dict()
+                retained_volumes.append(retained_volumes_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -72,12 +84,15 @@ class KitApproval:
             field_dict["refs"] = refs
         if optional is not UNSET:
             field_dict["optional"] = optional
+        if retained_volumes is not UNSET:
+            field_dict["retained_volumes"] = retained_volumes
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.kit_capability import KitCapability  # noqa: PLC0415
+        from ..models.kit_retained_volume import KitRetainedVolume  # noqa: PLC0415
         from ..models.kit_widening import KitWidening  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -103,12 +118,22 @@ class KitApproval:
 
                 optional.append(optional_item)
 
+        _retained_volumes = d.pop("retained_volumes", UNSET)
+        retained_volumes: list[KitRetainedVolume] | Unset = UNSET
+        if _retained_volumes is not UNSET:
+            retained_volumes = []
+            for retained_volumes_item_data in _retained_volumes:
+                retained_volumes_item = KitRetainedVolume.from_dict(retained_volumes_item_data)
+
+                retained_volumes.append(retained_volumes_item)
+
         kit_approval = cls(
             identity=identity,
             widenings=widenings,
             display_name=display_name,
             refs=refs,
             optional=optional,
+            retained_volumes=retained_volumes,
         )
 
         kit_approval.additional_properties = d

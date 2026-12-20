@@ -3015,6 +3015,28 @@ export interface components {
             widenings: components["schemas"]["KitWidening"][];
             /** @description The optional capabilities that the answer can turn off with `reject`. */
             optional?: components["schemas"]["KitCapability"][];
+            /**
+             * @description The kept block volumes of the sandbox name that the sandbox
+             *     gets again, with the data in them. A volume can hold data of
+             *     an earlier sandbox with the same name.
+             */
+            retained_volumes?: components["schemas"]["KitRetainedVolume"][];
+        };
+        /**
+         * @description A kept block volume that a kit sandbox gets again, with its data.
+         *     The path can come partly from the kits, so show it only as escaped
+         *     text.
+         */
+        KitRetainedVolume: {
+            /** @description The volume name. */
+            name: string;
+            /** @description The guest path of the volume. */
+            path: string;
+            /**
+             * Format: int64
+             * @description The disk space that the data uses on the host. It is absent when it is not known.
+             */
+            used_bytes?: number;
         };
         /**
          * @description Host values for some kit capabilities. Each host path needs the
@@ -3078,6 +3100,11 @@ export interface components {
                 [key: string]: unknown;
             };
             phase?: components["schemas"]["KitPhase"];
+            /**
+             * @description The kept block volumes of an earlier sandbox with the same
+             *     name that the sandbox got again, with their data.
+             */
+            retained_volumes?: components["schemas"]["KitRetainedVolume"][];
         };
         SandboxRecreate: {
             /** @description New kit references. The default is the kits of the sandbox. */
@@ -3315,6 +3342,9 @@ export interface components {
             lock: string;
             /** @description The SHA-256 of the permission surface. */
             surface_sha256?: string;
+            /** @description The optional capability types that the user turned off on the source. */
+            rejected?: string[];
+            phase?: components["schemas"]["KitPhase"];
         };
         BundleExtensions: {
             kit?: components["schemas"]["BundleKitExtension"];
@@ -3359,8 +3389,8 @@ export interface components {
             /**
              * @description `name_taken`, `workspace_missing`, `workspace_in_use`,
              *     `mount_missing`, `agent_unknown`, `backend_unavailable`,
-             *     `review_changes`, `format_unknown`, `no_space` or
-             *     `kit_approval_required`.
+             *     `review_changes`, `format_unknown`, `no_space`,
+             *     `kit_missing` or `kit_approval_required`.
              */
             code: string;
             message: string;

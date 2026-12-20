@@ -305,6 +305,9 @@ func (a *app) printKitApproval(ap api.Approval) {
 			fmt.Fprintf(a.out, "    Warning: %s\n", oneLine(warn))
 		}
 	}
+	for _, l := range retainedLines(deref(k.RetainedVolumes)) {
+		fmt.Fprintf(a.out, "  %s\n", l)
+	}
 	if k.Optional == nil || len(*k.Optional) == 0 {
 		return
 	}

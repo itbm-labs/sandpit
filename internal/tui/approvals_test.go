@@ -252,3 +252,27 @@ func TestApprovalLongText(t *testing.T) {
 		t.Errorf("the view has %d lines", n)
 	}
 }
+
+// TestKitLinesRetained checks the kept volumes in the details of a kit
+// approval: one clean line for each volume.
+func TestKitLinesRetained(t *testing.T) {
+	k := &api.KitApproval{Identity: "sha256:1", RetainedVolumes: &[]api.KitRetainedVolume{
+		{Name: "vol-1", Path: "/data\x1b[2J\u202e\nx", UsedBytes: ptr(int64(5 << 30))},
+		{Name: "vol-2", Path: "/cache"},
+	}}
+	var kept []string
+	for _, l := range kitLines(k) {
+		if strings.HasPrefix(l, "Kept volume: ") {
+			kept = append(kept, l)
+		}
+	}
+	if len(kept) != 2 || !strings.HasSuffix(kept[0], "(volume vol-1, 5.0 GiB)") || kept[1] != "Kept volume: /cache (volume vol-2)" {
+		t.Fatalf("lines %q", kept)
+	}
+	if strings.ContainsAny(kept[0], "\x1b\u202e\n") {
+		t.Errorf("the line has a control character: %q", kept[0])
+	}
+	if lines := kitLines(&api.KitApproval{Identity: "sha256:1"}); strings.Contains(strings.Join(lines, "\n"), "Kept volume") {
+		t.Errorf("lines without kept volumes %q", lines)
+	}
+}

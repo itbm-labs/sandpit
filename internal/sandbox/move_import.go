@@ -76,12 +76,19 @@ type moveCreate struct {
 	// in the store, or "". runCreate refuses a template with another
 	// digest: a disk image or a layer fits only its own template.
 	digest string
+	// kits tells that the sandbox has kits (move_kit.go). As at a create
+	// with kits, only dockerd@1 turns the Docker Engine on, and the agent
+	// labels of the image do not apply.
+	kits bool
 
 	// createWith sets e and plan. The import then holds the operation
 	// lock of e, and it runs runCreate.
 	e    *entry
 	plan *createPlan
 }
+
+// hasKits tells that mv is the import of a kit sandbox. mv can be nil.
+func (mv *moveCreate) hasKits() bool { return mv != nil && mv.kits }
 
 // importSpec is the checked import of a manifest: the create request and
 // the parts that the import adds.
@@ -100,6 +107,9 @@ type importSpec struct {
 	ports      []portfwd.Mapping
 	// from is the value of LabelMovedFrom.
 	from string
+	// kit is the checked kit extension, or nil for a sandbox with no
+	// kits.
+	kit *moveKitSpec
 }
 
 // planner collects the problems and the warnings of an import plan.
@@ -177,10 +187,9 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		}
 		return nil, nil, errInvalid("", "the manifest of the bundle is not valid: %s", cleanText(err.Error(), maxErrText))
 	}
+	var kitExt *move.KitExtension
 	if ext := man.Extensions; ext != nil {
-		if ext.Kit != nil {
-			return nil, nil, errMoveKits()
-		}
+		kitExt = ext.Kit
 		if len(ext.Unknown) > 0 {
 			pl.problem(ProblemFormatUnknown, "Use the same version of Sandpit on the two hosts.",
 				"the bundle has data that this version of Sandpit cannot read: %s", listNames(ext.Unknown))
@@ -466,6 +475,14 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	ports := m.movePorts(man.Sandbox.Ports, pl)
 	pl.warn("MCP servers of the sandbox scope do not move. If the sandbox had them, add them again on this host.")
 
+	// The kits (move_kit.go).
+	var kit *moveKitSpec
+	if kitExt != nil {
+		if kit, err = m.planKits(ctx, pl, kitExt, name, resolved); err != nil {
+			return nil, nil, err
+		}
+	}
+
 	p.OK = len(p.Problems) == 0
 	if !p.OK {
 		return p, nil, nil
@@ -503,6 +520,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		rules:         rules,
 		ports:         ports,
 		from:          from,
+		kit:           kit,
 	}
 	return p, spec, nil
 }
@@ -621,6 +639,10 @@ func planError(p *ImportPlan) *Error {
 		code = CodeConflict
 	case ProblemBackendUnavailable, ProblemNoSpace:
 		code = CodeUnavailable
+	case ProblemKitMissing:
+		code = CodeConflict
+	case ProblemKitApprovalRequired:
+		code = CodeForbidden
 	}
 	msg := pr.Message
 	if n := len(p.Problems) - 1; n == 1 {
@@ -628,7 +650,11 @@ func planError(p *ImportPlan) *Error {
 	} else if n > 1 {
 		msg += fmt.Sprintf(" (and %d more problems)", n)
 	}
-	return &Error{Code: code, Message: msg, Hint: pr.Hint}
+	out := &Error{Code: code, Message: msg, Hint: pr.Hint}
+	if pr.Code == ProblemKitApprovalRequired {
+		out.Reason = ReasonKitApprovalRequired
+	}
+	return out
 }
 
 // moveStaged is the staged content of a bundle.
@@ -1036,7 +1062,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 		}
 		tplRef = t.Ref
 	}
-	mv := &moveCreate{id: id, tplRef: tplRef, workdir: spec.workdir, disk: st.disk}
+	mv := &moveCreate{id: id, tplRef: tplRef, workdir: spec.workdir, disk: st.disk, kits: spec.kit != nil}
 	if _, err := m.createWith(ctx, spec.req, mv); err != nil {
 		return nil, nil, err
 	}
@@ -1057,6 +1083,15 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	cctx, done, ok := m.stopOnRemove(ctx, e)
 	if !ok {
 		return fail(newError(CodeConflict, "", "sandbox %s is being removed", name))
+	}
+	// The kits first: the import asks for their approval before it copies
+	// the template.
+	var cp *composed
+	if spec.kit != nil {
+		if cp, err = m.composeMovedKits(cctx, e, spec.kit, progress); err != nil {
+			done()
+			return fail(err)
+		}
 	}
 	tpl, release, made, err := m.importTemplates(cctx, spec, st, id, ownRef, progress)
 	done()
@@ -1083,6 +1118,14 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 		e.sb.Warnings = append(e.sb.Warnings, warnings...)
 		m.mu.Unlock()
 	}
+	if cp != nil {
+		// After the ports: a guest port of port@1 that the sandbox
+		// publishes already keeps its host port (kit_ports.go).
+		if err := m.createMovedKits(ctx, e, spec.kit, cp); err != nil {
+			release()
+			return fail(err)
+		}
+	}
 	// runCreate releases the operation lock, and removes the sandbox when
 	// it fails.
 	sb, _, err := m.runCreate(ctx, e, mv.plan, opID)
@@ -1091,7 +1134,11 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 		m.removeImported(made)
 		return nil, nil, err
 	}
-	m.log.Info("sandbox imported", "sandbox", name, "id", id, "disk", spec.format, "template", tpl.ID)
+	kitCount := 0
+	if spec.kit != nil {
+		kitCount = len(spec.kit.refs)
+	}
+	m.log.Info("sandbox imported", "sandbox", name, "id", id, "disk", spec.format, "template", tpl.ID, "kits", kitCount)
 	return sb, nil, err
 }
 
@@ -1118,6 +1165,14 @@ func (m *manager) importTemplates(ctx context.Context, spec *importSpec, st *mov
 		t, err := m.tpl.Import(ctx, templates.ImportOptions{Source: "oci-layout:" + st.template, Refs: []string{ref}, Artefacts: arts}, progress)
 		if err != nil {
 			return nil, nil, nil, moveTemplateError(ctx, err)
+		}
+		if t.IsKit() {
+			// The store keeps an OCI layout with a kit descriptor as a
+			// kit. The template of a sandbox is never a kit.
+			if err := m.tpl.RemoveKit(ref, m.digestInUse); err != nil {
+				m.log.Warn("cannot remove the kit of a sandbox bundle", "ref", ref, "err", cleanText(err.Error(), maxErrText))
+			}
+			return nil, nil, nil, errInvalid("Export the sandbox again.", "the template of the bundle is a kit, not the image of a sandbox")
 		}
 		made = append(made, ref)
 		key = t.Digest

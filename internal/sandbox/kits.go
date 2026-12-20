@@ -613,6 +613,7 @@ func (m *manager) createKits(ctx context.Context, e *entry, sb *Sandbox, kr *kit
 	if err := m.setKitState(e, st, kr.opts); err != nil {
 		return err
 	}
+	m.warnRetained(e, st)
 	m.log.Info("sandbox kits composed", "sandbox", sb.Name, "kits", len(st.Refs), "contributions", len(st.Kits), "asked", cp.asked)
 	return nil
 }

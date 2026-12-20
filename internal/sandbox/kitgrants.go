@@ -264,6 +264,7 @@ func (m *manager) approveKitsWith(ctx context.Context, sandbox string, c *kits.C
 		return nil, kitApprovalRequired(c, len(plan.Widenings))
 	}
 	req := kitApprovalRequest(plan, c, recompose != nil)
+	req.Retained = m.kitRetained(sandbox, c)
 	ans, err := m.askKit(ctx, approvals.Request{Kind: approvals.KindKit, Sandbox: sandbox, Kit: req})
 	switch {
 	case errors.Is(err, approvals.ErrTooManyPending):

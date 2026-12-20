@@ -169,7 +169,16 @@ type KitExtension struct {
 	Lock string `json:"lock"`
 	// SurfaceSHA256 is the SHA-256 of the permission surface.
 	SurfaceSHA256 string `json:"surface_sha256,omitempty"`
+	// Rejected are the optional capability types that the user turned
+	// off on the source, at most MaxKitRejected of them.
+	Rejected []string `json:"rejected,omitempty"`
+	// Phase is the kit phase of the sandbox on the source: "install",
+	// "runtime", or empty before the first install.
+	Phase string `json:"phase,omitempty"`
 }
+
+// MaxKitRejected is the largest number of types in KitExtension.Rejected.
+const MaxKitRejected = 128
 
 // KitRef is a kit reference and the arguments of the kit.
 type KitRef struct {
@@ -371,6 +380,9 @@ func (m *Manifest) Validate() error {
 					return fmt.Errorf("%w: the kit number %d has no reference", ErrFormat, i+1)
 				}
 			}
+			if n := len(e.Kit.Rejected); n > MaxKitRejected {
+				return fmt.Errorf("the kit extension turns off %d capability types: %w", n, ErrLimit)
+			}
 		}
 	}
 	return m.checkText()
@@ -467,7 +479,8 @@ func (m *Manifest) checkText() error {
 	}
 	list("disk.formats", m.Disk.Formats)
 	if e := m.Extensions; e != nil && e.Kit != nil {
-		str("extensions.kit", e.Kit.Lock+e.Kit.SurfaceSHA256)
+		str("extensions.kit", e.Kit.Lock+e.Kit.SurfaceSHA256+e.Kit.Phase)
+		list("extensions.kit", e.Kit.Rejected)
 		for _, k := range e.Kit.Refs {
 			str("extensions.kit", k.Ref)
 			dict("extensions.kit", k.Args)

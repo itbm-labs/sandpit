@@ -247,7 +247,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// The Docker Engine is on when the setting and the organisation
 	// policy allow it. A helper sandbox has none. A kit sandbox gets it
 	// only from dockerd@1 (kit_dockerd.go).
-	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && kitReq == nil
+	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && kitReq == nil && !mv.hasKits()
 	limited := slices.Clone(chk.Limited)
 	if !docker {
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
@@ -479,7 +479,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		return fail(newError(CodeConflict, "Import the sandbox again.", "the template of sandbox %s changed during the import", name))
 	}
 	ag := p.agent
-	if p.kits == nil {
+	if p.kits == nil && !p.move.hasKits() {
 		// The agent labels of a kit image do not apply: they could add
 		// network rules and credential services that no kit approval
 		// covers. ensureServices has the same rule.

@@ -254,6 +254,7 @@ func (h *harness) askKit(ctx context.Context) chan kitAnswer {
 					{Kind: "privileged", Type: "privileged@1", Detail: "requests privileged execution", Warning: "Privileged."},
 				},
 				Optional: []approvals.KitCapability{{Type: "port@1", Name: "http", Kit: "example.com/kits/agent:1"}},
+				Retained: []approvals.KitVolume{{Name: "vol-1", Path: "/data\x1b[2J", UsedBytes: 5}, {Name: "vol-2", Path: "/cache", UsedBytes: -1}},
 			},
 		})
 		ch <- kitAnswer{a, err}
@@ -303,8 +304,17 @@ func TestKitApprovals(t *testing.T) {
 	if o := (*k.Optional)[0]; o.Type != "port@1" || deref(o.Name) != "http" || !o.Claimed || o.Optional == nil || !*o.Optional {
 		t.Errorf("optional %+v", o)
 	}
-	if p.Warning == nil || !strings.Contains(*p.Warning, "more permissions") {
+	if p.Warning == nil || !strings.Contains(*p.Warning, "more permissions") || !strings.Contains(*p.Warning, "kept volumes") {
 		t.Errorf("warning %v", p.Warning)
+	}
+	if k.RetainedVolumes == nil || len(*k.RetainedVolumes) != 2 {
+		t.Fatalf("kept volumes %+v", k.RetainedVolumes)
+	}
+	if v := (*k.RetainedVolumes)[0]; v.Name != "vol-1" || v.Path != "/data?[2J" || v.UsedBytes == nil || *v.UsedBytes != 5 {
+		t.Errorf("kept volume %+v", v)
+	}
+	if v := (*k.RetainedVolumes)[1]; v.Name != "vol-2" || v.Path != "/cache" || v.UsedBytes != nil {
+		t.Errorf("kept volume %+v", v)
 	}
 
 	path := "/v1/approvals/" + p.Id

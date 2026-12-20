@@ -73,6 +73,7 @@ from .kit_phase import KitPhase
 from .kit_pull import KitPull
 from .kit_ref_args import KitRefArgs
 from .kit_ref_args_args import KitRefArgsArgs
+from .kit_retained_volume import KitRetainedVolume
 from .kit_selection import KitSelection
 from .kit_selection_selected_item import KitSelectionSelectedItem
 from .kit_selection_skipped_item import KitSelectionSkippedItem
@@ -279,6 +280,7 @@ __all__ = (
     "KitPull",
     "KitRefArgs",
     "KitRefArgsArgs",
+    "KitRetainedVolume",
     "KitSelection",
     "KitSelectionSelectedItem",
     "KitSelectionSkippedItem",

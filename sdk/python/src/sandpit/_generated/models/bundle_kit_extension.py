@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.kit_phase import KitPhase
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -23,11 +24,15 @@ class BundleKitExtension:
         refs (list[KitRefArgs]):
         lock (str): The lock of the kit composition, as JSON text.
         surface_sha256 (str | Unset): The SHA-256 of the permission surface.
+        rejected (list[str] | Unset): The optional capability types that the user turned off on the source.
+        phase (KitPhase | Unset): `install`: the install hooks of the kits run. `runtime`: the install is complete.
     """
 
     refs: list[KitRefArgs]
     lock: str
     surface_sha256: str | Unset = UNSET
+    rejected: list[str] | Unset = UNSET
+    phase: KitPhase | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -40,6 +45,14 @@ class BundleKitExtension:
 
         surface_sha256 = self.surface_sha256
 
+        rejected: list[str] | Unset = UNSET
+        if not isinstance(self.rejected, Unset):
+            rejected = self.rejected
+
+        phase: str | Unset = UNSET
+        if not isinstance(self.phase, Unset):
+            phase = self.phase.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -50,6 +63,10 @@ class BundleKitExtension:
         )
         if surface_sha256 is not UNSET:
             field_dict["surface_sha256"] = surface_sha256
+        if rejected is not UNSET:
+            field_dict["rejected"] = rejected
+        if phase is not UNSET:
+            field_dict["phase"] = phase
 
         return field_dict
 
@@ -69,10 +86,21 @@ class BundleKitExtension:
 
         surface_sha256 = d.pop("surface_sha256", UNSET)
 
+        rejected = cast(list[str], d.pop("rejected", UNSET))
+
+        _phase = d.pop("phase", UNSET)
+        phase: KitPhase | Unset
+        if isinstance(_phase, Unset):
+            phase = UNSET
+        else:
+            phase = KitPhase(_phase)
+
         bundle_kit_extension = cls(
             refs=refs,
             lock=lock,
             surface_sha256=surface_sha256,
+            rejected=rejected,
+            phase=phase,
         )
 
         bundle_kit_extension.additional_properties = d

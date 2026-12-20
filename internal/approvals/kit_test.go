@@ -434,6 +434,91 @@ func TestKitTextBudget(t *testing.T) {
 	recvKit(t, ch)
 }
 
+// The kept volumes of a kit approval: clean text, a limit, an unknown size
+// as -1, a warning, and a copy that does not share the list.
+func TestKitRetainedVolumes(t *testing.T) {
+	req := kitReq("box")
+	bad := "evil\x1b[2J\u202e\n\xff"
+	for i := range MaxKitVolumes + 4 {
+		req.Kit.Retained = append(req.Kit.Retained, KitVolume{
+			Name:      fmt.Sprintf("v%d%s", i, bad),
+			Path:      fmt.Sprintf("/data/%d%s%s", i, bad, strings.Repeat("p", 2*maxKitDetail)),
+			UsedBytes: int64(i) - 2,
+		})
+	}
+	m := newTestManager(nil, nil, time.Minute)
+	ch := askKitAsync(m, context.Background(), req)
+	p := waitPending(t, m, 1)[0]
+	kept := p.Kit.Retained
+	if len(kept) != MaxKitVolumes {
+		t.Fatalf("%d kept volumes, want %d", len(kept), MaxKitVolumes)
+	}
+	if kept[0].UsedBytes != -1 || kept[1].UsedBytes != -1 || kept[2].UsedBytes != 0 || kept[5].UsedBytes != 3 {
+		t.Errorf("sizes %d %d %d %d", kept[0].UsedBytes, kept[1].UsedBytes, kept[2].UsedBytes, kept[5].UsedBytes)
+	}
+	for _, v := range kept {
+		for _, s := range []string{v.Name, v.Path} {
+			if !utf8.ValidString(s) || strings.ContainsAny(s, "\x1b\n\u202e") {
+				t.Fatalf("text %q is not clean", s)
+			}
+		}
+		if len(v.Path) > maxKitDetail+3 || len(v.Name) > maxKitName+3 {
+			t.Fatalf("volume %q of %d bytes", v.Name, len(v.Path))
+		}
+	}
+	if !strings.Contains(p.Warning, "kept volumes") {
+		t.Errorf("warning %q", p.Warning)
+	}
+	p.Kit.Retained[0].Path = "changed"
+	if m.List()[0].Kit.Retained[0].Path == "changed" {
+		t.Error("the approval shares its kept volumes")
+	}
+	data, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"retained_volumes":[{"name":"v0`) || !strings.Contains(string(data), `"used_bytes":-1`) {
+		t.Errorf("JSON of the approval %.300s", data)
+	}
+	if _, err := m.AnswerKit(p.ID, KitAnswer{Decision: policy.Deny}); err != nil {
+		t.Fatal(err)
+	}
+	recvKit(t, ch)
+
+	// Without kept volumes, no warning about them and no JSON field.
+	ch = askKitAsync(m, context.Background(), kitReq("box"))
+	p = waitPending(t, m, 1)[0]
+	if strings.Contains(p.Warning, "kept volumes") {
+		t.Errorf("warning %q", p.Warning)
+	}
+	if data, _ := json.Marshal(p); strings.Contains(string(data), "retained_volumes") {
+		t.Errorf("JSON of the approval has kept volumes: %.300s", data)
+	}
+	if _, err := m.AnswerKit(p.ID, KitAnswer{Decision: policy.Deny}); err != nil {
+		t.Fatal(err)
+	}
+	recvKit(t, ch)
+}
+
+// The kept volumes count in the size limit of the text.
+func TestKitRetainedBudget(t *testing.T) {
+	k := cleanKit(&KitRequest{
+		Identity: strings.Repeat("i", maxKitIdentity),
+		Refs:     slices.Repeat([]string{strings.Repeat("r", maxKitDetail)}, MaxKitRefs),
+		Retained: slices.Repeat([]KitVolume{{Name: strings.Repeat("n", maxKitName), Path: strings.Repeat("/", maxKitDetail)}}, MaxKitVolumes),
+	})
+	size := len(k.Identity)
+	for _, r := range k.Refs {
+		size += len(r)
+	}
+	for _, v := range k.Retained {
+		size += len(v.Name) + len(v.Path)
+	}
+	if size > maxKitText {
+		t.Errorf("%d bytes of text, limit %d", size, maxKitText)
+	}
+}
+
 // A copy of a kit approval does not share its lists.
 func TestKitPendingCopy(t *testing.T) {
 	m := newTestManager(nil, nil, time.Minute)
@@ -482,8 +567,12 @@ func FuzzKitText(f *testing.F) {
 			Widenings: []KitWidening{{Kind: kind, Type: typ, Detail: detail, Warning: detail}},
 			Optional:  []KitCapability{{Type: typ, Name: detail, Description: detail}},
 			Refs:      []string{identity},
+			Retained:  []KitVolume{{Name: kind, Path: detail, UsedBytes: int64(len(detail)) - 2}},
 		})
-		for _, s := range []string{k.Identity, k.Widenings[0].Kind, k.Widenings[0].Detail, k.Optional[0].Type, k.Optional[0].Description, k.Refs[0]} {
+		if len(k.Retained) != 1 || k.Retained[0].UsedBytes < -1 {
+			t.Fatalf("kept volumes %+v", k.Retained)
+		}
+		for _, s := range []string{k.Identity, k.Widenings[0].Kind, k.Widenings[0].Detail, k.Optional[0].Type, k.Optional[0].Description, k.Refs[0], k.Retained[0].Name, k.Retained[0].Path} {
 			if !utf8.ValidString(s) {
 				t.Fatalf("%q is not valid UTF-8", s)
 			}

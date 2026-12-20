@@ -590,6 +590,25 @@ func (a *app) printKitPrompt(ap api.Approval) {
 		}
 		fmt.Fprintf(w, "Optional: %s\n", kitLine(strings.Join(types, ", ")))
 	}
+	for _, l := range retainedLines(deref(k.RetainedVolumes)) {
+		fmt.Fprintf(w, "%s\n", l)
+	}
+}
+
+// retainedLines returns one line for each kept volume that a kit sandbox
+// gets again with its data: the guest path, the volume name and the disk
+// space. The path can come partly from the kits, so the lines are escaped
+// for a terminal.
+func retainedLines(vols []api.KitRetainedVolume) []string {
+	out := make([]string, 0, len(vols))
+	for _, v := range vols {
+		line := v.Path + " (volume " + v.Name
+		if v.UsedBytes != nil && *v.UsedBytes >= 0 {
+			line += ", " + humanSize(*v.UsedBytes)
+		}
+		out = append(out, "Kept volume: "+kitLine(line+")"))
+	}
+	return out
 }
 
 // wideningLines returns the lines that show widenings: one line for each
@@ -788,6 +807,12 @@ func printSandboxKit(w io.Writer, name string, sk *api.SandboxKit) {
 		phase = kitCell(string(*sk.Phase))
 	}
 	fmt.Fprintf(w, "Phase: %s\n", phase)
+	if vols := deref(sk.RetainedVolumes); len(vols) > 0 {
+		fmt.Fprintln(w, "The sandbox got these kept volumes of an earlier sandbox again, with their data:")
+		for _, l := range retainedLines(vols) {
+			fmt.Fprintf(w, "  %s\n", l)
+		}
+	}
 	var selected, skipped []map[string]any
 	if s := sk.Selection; s != nil {
 		selected, skipped = deref(s.Selected), deref(s.Skipped)

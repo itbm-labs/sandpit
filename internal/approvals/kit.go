@@ -25,6 +25,9 @@ const (
 	// MaxKitRefs is the largest number of kit references in a kit
 	// approval.
 	MaxKitRefs = 32
+	// MaxKitVolumes is the largest number of kept volumes in a kit
+	// approval.
+	MaxKitVolumes = 64
 
 	// maxKitIdentity limits the identity of a kit approval, in bytes.
 	maxKitIdentity = 4096
@@ -51,6 +54,7 @@ const (
 	warnKitWiden = "The kits ask for more permissions than you approved before. Check each widening before you allow."
 	warnKitMore  = "%d more widenings are not shown. Use \"sandpit kit inspect\" to see all of them."
 	warnKitScope = "The scope always stores a grant for these kits. Later versions of the kits need no question while they ask for no more."
+	warnKitKept  = "The sandbox gets the kept volumes of the list again, with the data in them. Check each kept volume before you allow."
 )
 
 // KitWidening is one way in which the kits ask for more than their grant.
@@ -82,6 +86,19 @@ type KitCapability struct {
 	Description string `json:"description,omitempty"`
 }
 
+// KitVolume is a kept block volume (volume@1) that the sandbox gets again
+// with its data. The fields have the names of the API model
+// KitRetainedVolume.
+type KitVolume struct {
+	// Name is the volume name.
+	Name string `json:"name"`
+	// Path is the guest path of the volume.
+	Path string `json:"path"`
+	// UsedBytes is the disk space that the data uses on the host, or -1
+	// when it is not known.
+	UsedBytes int64 `json:"used_bytes"`
+}
+
 // KitRequest describes the kits of a sandbox that ask for more than their
 // grant. The fields have the names of the API model KitApproval. The
 // display name, the widenings and the optional capabilities come from the
@@ -103,6 +120,10 @@ type KitRequest struct {
 	// off with a reject list. AskKit removes those over MaxKitOptional or
 	// the size limit of the text: the answer cannot turn them off.
 	Optional []KitCapability `json:"optional,omitempty"`
+	// Retained are the kept block volumes of the sandbox name that the
+	// sandbox gets again, with their data. AskKit keeps at most
+	// MaxKitVolumes of them.
+	Retained []KitVolume `json:"retained_volumes,omitempty"`
 }
 
 // KitAnswer is the answer to a kit approval.
@@ -126,8 +147,8 @@ type KitAnswer struct {
 //
 // AskKit removes control characters from the text of req.Kit and cuts it.
 // It keeps at most MaxKitWidenings widenings, MaxKitOptional optional
-// capabilities and MaxKitRefs references, and at most 128 KiB of text in
-// all.
+// capabilities, MaxKitRefs references and MaxKitVolumes kept volumes, and
+// at most 128 KiB of text in all.
 //
 // It never joins requests: each call is one approval. The approval counts
 // in the limit of approvals that wait for the sandbox, and it has the
@@ -378,6 +399,19 @@ func cleanKit(k *KitRequest) *KitRequest {
 		budget -= size
 		out.Optional = append(out.Optional, o)
 	}
+	for i, v := range k.Retained {
+		c := KitVolume{
+			Name:      cleanKitText(v.Name, maxKitName),
+			Path:      cleanKitText(v.Path, maxKitDetail),
+			UsedBytes: max(v.UsedBytes, -1),
+		}
+		size := len(c.Name) + len(c.Path)
+		if i == MaxKitVolumes || size > budget {
+			break
+		}
+		budget -= size
+		out.Retained = append(out.Retained, c)
+	}
 	return out
 }
 
@@ -390,6 +424,7 @@ func copyKit(k *KitRequest) *KitRequest {
 	c.Refs = slices.Clone(k.Refs)
 	c.Widenings = slices.Clone(k.Widenings)
 	c.Optional = slices.Clone(k.Optional)
+	c.Retained = slices.Clone(k.Retained)
 	return &c
 }
 
@@ -420,6 +455,9 @@ func kitWarning(k *KitRequest) string {
 	parts := []string{warnKitWiden}
 	if k != nil && k.More > 0 {
 		parts = append(parts, fmt.Sprintf(warnKitMore, k.More))
+	}
+	if k != nil && len(k.Retained) > 0 {
+		parts = append(parts, warnKitKept)
 	}
 	return strings.Join(append(parts, warnKitScope), " ")
 }

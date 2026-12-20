@@ -26,16 +26,11 @@ import (
 // daemonIDDigits is the length of a daemon ID: 32 lower-case hex digits.
 const daemonIDDigits = 32
 
-// errMoveKits is the error for a sandbox with kits.
-func errMoveKits() *Error { return errPhase("Moving a sandbox with kits", 4) }
-
-// checkMovable refuses a sandbox that cannot move: a sandbox with kits,
-// an MCP helper sandbox, and a sandbox that is not created yet or is being
-// removed.
+// checkMovable refuses a sandbox that cannot move: an MCP helper sandbox,
+// and a sandbox that is not created yet or is being removed. A kit sandbox
+// moves with the kit extension of the manifest (move_kit.go).
 func checkMovable(sb *Sandbox) *Error {
 	switch {
-	case sb.Kit != nil:
-		return errMoveKits()
 	case sb.Helper != nil:
 		return newError(CodeConflict, "Move its parent sandbox. A helper comes back at the first use of its MCP server.",
 			"sandbox %s is an MCP helper sandbox, which cannot move", sb.Name)
@@ -156,6 +151,13 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 	if sb.Mode == ModeReview {
 		man.ReviewChanges = m.reviewChanges(ctx, e, locked)
 	}
+	if sb.Kit != nil {
+		ext, xerr := m.kitExtension(e, sb)
+		if xerr != nil {
+			return nil, xerr
+		}
+		man.Extensions = &move.Extensions{Kit: ext}
+	}
 	if err := man.Validate(); err != nil {
 		return nil, newError(CodeInternal, "", "cannot make the manifest of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
@@ -274,13 +276,19 @@ func (m *manager) templateBytes(ctx context.Context, sb *Sandbox) (int64, *Error
 		"cannot read the template of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 }
 
-// secretNames returns the names of the credential services, of the
-// custom secrets of the global scope, and of the secrets of the sandbox
-// scope of sb. It never reads a value.
+// secretNames returns the names of the credential services (for a kit
+// credential, the name of its secret), of the custom secrets of the
+// global scope, and of the secrets of the sandbox scope of sb. It never
+// reads a value.
 func (m *manager) secretNames(sb *Sandbox) (services, custom, own []string, xerr *Error) {
 	if sb.Creds != nil {
 		for _, b := range sb.Creds.Bindings {
 			switch {
+			case b.Kit != nil:
+				// The binding of a kit credential has the name
+				// "kit:SECRET". The target needs the secret SECRET, and
+				// the first start there makes the binding again.
+				services = append(services, b.Kit.Secret)
 			case !b.Custom:
 				services = append(services, b.Service)
 			case m.custom != nil:

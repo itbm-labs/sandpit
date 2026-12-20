@@ -17,8 +17,8 @@ class ImportProblem:
     Attributes:
         code (str): `name_taken`, `workspace_missing`, `workspace_in_use`,
             `mount_missing`, `agent_unknown`, `backend_unavailable`,
-            `review_changes`, `format_unknown`, `no_space` or
-            `kit_approval_required`.
+            `review_changes`, `format_unknown`, `no_space`,
+            `kit_missing` or `kit_approval_required`.
         message (str):
         hint (str | Unset):
     """

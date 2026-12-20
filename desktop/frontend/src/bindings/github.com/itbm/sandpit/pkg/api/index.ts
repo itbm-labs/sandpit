@@ -56,6 +56,7 @@ export type {
     KitCapabilityDecision,
     KitOptions,
     KitRefArgs,
+    KitRetainedVolume,
     KitWidening,
     MirrorInfo,
     Mount,

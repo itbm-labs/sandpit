@@ -554,6 +554,7 @@ func TestPrintSandboxKit(t *testing.T) {
 			"mounts":                map[string]any{},
 			"env":                   map[string]any{"A": "b"},
 		},
+		RetainedVolumes: &[]api.KitRetainedVolume{{Name: "vol-1", Path: "/data\x1b[2J", UsedBytes: ptr(int64(3 << 20))}},
 	}
 	var b bytes.Buffer
 	printSandboxKit(&b, "box\x1b", sk)
@@ -567,6 +568,8 @@ func TestPrintSandboxKit(t *testing.T) {
 		`turned off: volume@1; no handler\u202e`,
 		"  network.runtime.allow: api.example.com\n",
 		`  env: {"A":"b"}`,
+		"The sandbox got these kept volumes of an earlier sandbox again, with their data:\n" +
+			`  Kept volume: /data\x1b[2J (volume vol-1, 3.0 MiB)` + "\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("summary has no %q:\n%s", want, out)
@@ -906,6 +909,7 @@ func TestCreateKitApproval(t *testing.T) {
 	evil := kitApproval("ap-kit")
 	evil.Kit.DisplayName = ptr("Acme\x1b]0;pwn\a")
 	evil.Kit.Widenings[0].Detail = ptr("evil.example.net\u202eten")
+	evil.Kit.RetainedVolumes = &[]api.KitRetainedVolume{{Name: "vol-1", Path: "/data\u202e", UsedBytes: ptr(int64(5))}}
 	other := kitApproval("ap-other")
 	other.Sandbox = "other"
 	setKitApprovals(h, other, evil)
@@ -931,6 +935,7 @@ func TestCreateKitApproval(t *testing.T) {
 		`New: network.runtime.allow (network-policy@2): evil.example.net\u202eten`,
 		"Warning: privileged gives the sandbox root",
 		"Optional: volume@1 (Cache)\n",
+		`Kept volume: /data\u202e (volume vol-1, 5 B)`,
 		"Allow the new permissions? y: yes, this time; a: always, and store a grant; N: no [y/a/N] ",
 		"Turn on the optional capability volume@1 (Cache)? [y/N] ",
 		"Allowed the new permissions of the kits, and stored a grant.",

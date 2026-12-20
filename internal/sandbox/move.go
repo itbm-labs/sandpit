@@ -45,16 +45,20 @@ import (
 // and the manager checks the free disk space before and during the read.
 // Then Import starts an operation of the kind OpSandboxImport, which:
 //
-//  1. imports the template from the staging folder, when the stream had
+//  1. for a kit sandbox, pulls the kits that the store does not have,
+//     composes them, and asks for the approval of the permissions that
+//     no grant of the target covers (move_kit.go);
+//  2. imports the template from the staging folder, when the stream had
 //     it, with a private reference;
-//  2. in layer mode, filters the layer again and commits it on the
+//  3. in layer mode, filters the layer again and commits it on the
 //     template, as the template "sandpit.invalid/moved-<name>:<ID>" with
 //     the labels LabelMovedSandbox and LabelMovedFrom;
-//  3. makes the sandbox with a new ID. In disk-image mode, the disk image
+//  4. makes the sandbox with a new ID. In disk-image mode, the disk image
 //     goes to backend.DiskMover.DiskFile of the new ID before the disk is
 //     prepared;
-//  4. adds the rules and publishes the ports again, and starts the sandbox
-//     when ImportOptions.Start is set.
+//  5. adds the rules and publishes the ports again, gives the kit state
+//     to a kit sandbox, and starts the sandbox when ImportOptions.Start
+//     is set.
 //
 // When a step fails, the import removes the new sandbox, the templates
 // that it made and the staging folder. CancelOperation cancels it. When
@@ -78,7 +82,10 @@ import (
 //   - Secret values, OAuth records, MCP servers of the sandbox scope and
 //     the MCP gateway token never move. The sandbox gets new placeholders
 //     for its credential services and custom secrets.
-//   - A sandbox with kits and an MCP helper sandbox cannot move.
+//   - A kit sandbox moves with its kits, their arguments and their lock
+//     (move_kit.go). The target needs its own grant or approval. Kit
+//     volumes, kit host-mount folders and kit options do not move.
+//   - An MCP helper sandbox cannot move.
 
 // The problems of an import plan (ImportProblem.Code).
 const (
@@ -185,9 +192,9 @@ type ImportProblem struct {
 //
 // The error codes: CodeNotFound for an unknown sandbox; CodeConflict for
 // a sandbox that is not created yet or is being removed, an MCP helper
-// sandbox, or a template that is not in the store; CodeNotImplemented for
-// a sandbox with kits and for a backend that cannot export a disk;
-// CodeUnavailable when the daemon has no ID.
+// sandbox, a template that is not in the store, or a kit sandbox with no
+// valid kit state; CodeNotImplemented for a backend that cannot export a
+// disk; CodeUnavailable when the daemon has no ID.
 func (m *Manager) ExportManifest(ctx context.Context, key string) (*move.Manifest, error) {
 	return m.impl.exportManifest(ctx, key)
 }
@@ -210,7 +217,8 @@ func (m *Manager) Export(ctx context.Context, key string, o ExportOptions, w io.
 // It changes nothing. A problem of the plan stops Import with the same
 // reason. The error is for a request that the target refuses whatever
 // the state of the host: a manifest that is not valid, a value that a
-// create refuses, a sandbox with kits, or a closed manager.
+// create refuses, kits that the organisation policy does not allow, or a
+// closed manager.
 func (m *Manager) CheckImport(ctx context.Context, man *move.Manifest, o ImportOptions) (*ImportPlan, error) {
 	p, _, err := m.impl.checkImport(ctx, man, o)
 	if err != nil {
@@ -226,8 +234,9 @@ func (m *Manager) CheckImport(ctx context.Context, man *move.Manifest, o ImportO
 // go into the error of Import. The sandbox of the operation is the new
 // sandbox.
 //
-// The error codes: the codes of CheckImport; CodeConflict, CodeInvalid or
-// CodeUnavailable for a problem of the plan (ImportProblem); CodeInvalid
+// The error codes: the codes of CheckImport; CodeConflict, CodeInvalid,
+// CodeUnavailable or CodeForbidden (with ReasonKitApprovalRequired) for a
+// problem of the plan (ImportProblem); CodeInvalid
 // for a stream that is not a valid bundle or is larger than a limit;
 // CodeUnavailable when the template store is not available, when the
 // disk has not enough free space, when too many imports run, and when the

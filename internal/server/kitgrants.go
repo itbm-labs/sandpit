@@ -284,5 +284,23 @@ func fillApprovalKit(out *api.Approval, p approvals.Pending) {
 		}
 		ka.Optional = &opt
 	}
+	ka.RetainedVolumes = apiRetainedVolumes(k.Retained)
 	out.Kit = &ka
+}
+
+// apiRetainedVolumes converts the kept volumes of a kit approval, or gives
+// nil for none.
+func apiRetainedVolumes(vols []approvals.KitVolume) *[]api.KitRetainedVolume {
+	if len(vols) == 0 {
+		return nil
+	}
+	out := make([]api.KitRetainedVolume, 0, len(vols))
+	for _, v := range vols {
+		rv := api.KitRetainedVolume{Name: v.Name, Path: v.Path}
+		if v.UsedBytes >= 0 {
+			rv.UsedBytes = ptr(v.UsedBytes)
+		}
+		out = append(out, rv)
+	}
+	return &out
 }

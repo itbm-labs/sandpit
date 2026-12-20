@@ -24,6 +24,8 @@ type fakeSandboxKitManager struct {
 	states    map[string]*kits.KitState
 	recreates []sandbox.RecreateRequest
 	kitErr    error
+	retained  []sandbox.RetainedVolume
+	keptErr   error
 }
 
 func (h *harness) withSandboxKitManager() *fakeSandboxKitManager {
@@ -44,6 +46,12 @@ func (m *fakeSandboxKitManager) KitState(key string) (*kits.KitState, error) {
 		return nil, &sandbox.Error{Code: sandbox.CodeNotFound, Message: "sandbox " + key + " has no kits"}
 	}
 	return st, nil
+}
+
+func (m *fakeSandboxKitManager) RetainedVolumes(string) ([]sandbox.RetainedVolume, error) {
+	m.kmu.Lock()
+	defer m.kmu.Unlock()
+	return m.retained, m.keptErr
 }
 
 func (m *fakeSandboxKitManager) Recreate(_ context.Context, key string, req sandbox.RecreateRequest) (*sandbox.Operation, error) {
@@ -101,6 +109,27 @@ func TestGetSandboxKit(t *testing.T) {
 	if out.Surface == nil {
 		t.Error("no surface")
 	}
+	if out.RetainedVolumes != nil {
+		t.Errorf("kept volumes %+v", out.RetainedVolumes)
+	}
+
+	// The kept volumes that the sandbox got again.
+	m.retained = []sandbox.RetainedVolume{{Name: "v1", Path: "/data", UsedBytes: 7}, {Name: "v2", Path: "/cache", UsedBytes: -1}}
+	out = api.SandboxKit{}
+	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box/kit", nil, &out)
+	if out.RetainedVolumes == nil || len(*out.RetainedVolumes) != 2 {
+		t.Fatalf("kept volumes %+v", out.RetainedVolumes)
+	}
+	if v := (*out.RetainedVolumes)[0]; v.Name != "v1" || v.Path != "/data" || v.UsedBytes == nil || *v.UsedBytes != 7 {
+		t.Errorf("kept volume %+v", v)
+	}
+	if v := (*out.RetainedVolumes)[1]; v.UsedBytes != nil {
+		t.Errorf("kept volume %+v", v)
+	}
+	m.keptErr = &sandbox.Error{Code: sandbox.CodeConflict, Message: "the kit state of sandbox box is missing or not valid"}
+	h.expectError(http.StatusConflict, "conflict", "GET", "/v1/sandboxes/box/kit", nil)
+	m.keptErr = nil
+
 	// A sandbox with no kits, and an error of the manager.
 	h.expectError(http.StatusNotFound, "not_found", "GET", "/v1/sandboxes/other/kit", nil)
 	m.kitErr = &sandbox.Error{Code: sandbox.CodeConflict, Message: "the kit state of sandbox box is missing or not valid"}

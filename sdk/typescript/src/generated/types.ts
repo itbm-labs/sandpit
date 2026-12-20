@@ -140,6 +140,9 @@ export type KitPull = components["schemas"]["KitPull"];
 /** The schema KitRefArgs of the API. */
 export type KitRefArgs = components["schemas"]["KitRefArgs"];
 
+/** The schema KitRetainedVolume of the API. */
+export type KitRetainedVolume = components["schemas"]["KitRetainedVolume"];
+
 /** The schema KitSelection of the API. */
 export type KitSelection = components["schemas"]["KitSelection"];
 
