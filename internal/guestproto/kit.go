@@ -51,7 +51,8 @@ import (
 // The hello answer lists FeatureKit when the guest agent serves
 // OpKitInstall and OpKitStart, FeatureKitConfine when it applies
 // Config.Kit.Confine, FeatureKitDockerd when it applies
-// Config.Kit.Dockerd, and FeaturePortReverse when it serves
+// Config.Kit.Dockerd, FeatureKitContext when it applies the agent context
+// and the skills (kitcontext.go), and FeaturePortReverse when it serves
 // OpPortReverse.
 //
 // A KitHookResult comes from the guest and is untrusted. The guest cuts
@@ -232,6 +233,12 @@ type KitConfig struct {
 	// agent never starts a Docker Engine, also when the image has
 	// dockerd.
 	Dockerd *KitDockerd `json:"dockerd,omitempty"`
+	// Profiles are the profile files of the agent context
+	// (kitcontext.go).
+	Profiles []KitProfile `json:"profiles,omitempty"`
+	// SkillStores are the skill folders where the backend mounts the
+	// skill store of the host (kitcontext.go).
+	SkillStores []string `json:"skill_stores,omitempty"`
 }
 
 // KitDockerd is the Docker Engine of dockerd@1. The guest agent applies it
@@ -315,6 +322,9 @@ type KitSkillMount struct {
 	Target string `json:"target"`
 	// ReadOnly makes the skill read-only for the agent.
 	ReadOnly bool `json:"read_only,omitempty"`
+	// Optional skips the skill when it cannot show at its target. Without
+	// it, OpKitStart fails.
+	Optional bool `json:"optional,omitempty"`
 }
 
 // KitOpenURL is the open-url setting of a kit.
@@ -372,6 +382,8 @@ type PortReverse struct {
 //     follows the rule of the file paths.
 //   - The Docker Engine: with AutoStart, a time limit from 1 to
 //     MaxKitDockerdWait seconds; without it, no time limit.
+//   - The profiles, the skill store folders and the skills follow the
+//     rules of validateContext.
 //   - The JSON form has at most MaxKitConfigBytes bytes.
 //
 // Validate does not check that a user, a file or a program exists in the
@@ -457,6 +469,9 @@ func (k *KitConfig) Validate() error {
 		return errors.New("kit: the open-url budget is less than zero")
 	}
 	if err := k.Dockerd.validate(); err != nil {
+		return err
+	}
+	if err := k.validateContext(); err != nil {
 		return err
 	}
 	// The other checks limit each part, so this marshal has a bounded
