@@ -3,7 +3,7 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest.
 
-import type { api, ApprovalItem, doctor, KitGrant, logs, prefs, SandboxKit, update } from "../lib/services.ts";
+import type { api, ApprovalItem, doctor, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
@@ -63,9 +63,110 @@ export interface MockState {
   kitBuilds: Array<{ info: BuildInfoLike; lines: string[] }>;
   /** sandboxKits are the kit states of the sandboxes with kits, by sandbox ID (KitService.SandboxKit). */
   sandboxKits: Record<string, SandboxKit>;
+  /**
+   * mcpServers are the MCP server definitions (McpService.List), in the
+   * order of the daemon: the global scope first, then the sandbox scopes.
+   */
+  mcpServers: McpServer[];
+  /**
+   * mcpStatus changes the state of MCP servers in a sandbox, by sandbox ID
+   * and then by server name. The mock takes the other states from the
+   * definitions.
+   */
+  mcpStatus: Record<string, Record<string, Partial<McpStatus>>>;
+  /** mcpTools are the tools of each sandbox, by sandbox ID. */
+  mcpTools: Record<string, McpTool[]>;
   /** opDelay is the time in milliseconds until an operation ends. */
   opDelay: number;
   nextID: number;
+}
+
+/** mcpServer returns an MCP server definition with the defaults of the daemon. */
+export function mcpServer(now: number, d: Partial<McpServer> & Pick<McpServer, "name">): McpServer {
+  return {
+    scope: "global",
+    source: "user",
+    approved: true,
+    enabled: true,
+    transport: "http",
+    url: "",
+    command: [],
+    image: "",
+    headers: [],
+    env: [],
+    secrets: [],
+    network_allow: [],
+    auth_secret: "",
+    auth_kind: "",
+    auth_header: "",
+    oauth: false,
+    client_id: "",
+    scopes: [],
+    auth_state: "none",
+    tools_allow: [],
+    tools_deny: [],
+    tool_prefix: "",
+    timeout_seconds: 0,
+    agents: [],
+    forward: [],
+    created_at: iso(now, 60 * 24 * 3),
+    ...d,
+  };
+}
+
+/** demoMcp returns the MCP server definitions, states and tools of the demo. */
+function demoMcp(now: number): Pick<MockState, "mcpServers" | "mcpStatus" | "mcpTools"> {
+  return {
+    mcpServers: [
+      mcpServer(now, {
+        name: "github",
+        url: "https://api.githubcopilot.com/mcp/",
+        auth_secret: "github",
+        auth_kind: "bearer",
+        auth_state: "secret",
+        tools_deny: ["delete_*"],
+      }),
+      mcpServer(now, { name: "linear", url: "https://mcp.linear.app/mcp", oauth: true, scopes: ["read", "write"], auth_state: "login_needed" }),
+      mcpServer(now, { name: "sentry", transport: "sse", url: "https://mcp.sentry.dev/sse", headers: ["X-Sentry-Org"] }),
+      mcpServer(now, {
+        name: "files",
+        scope: "claude-sandpit",
+        source: "env",
+        approved: false,
+        transport: "stdio",
+        command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+        env: ["LOG_LEVEL"],
+        secrets: ["API_TOKEN=files-token"],
+        network_allow: ["registry.npmjs.org"],
+        forward: ["sampling"],
+        created_at: iso(now, 30),
+      }),
+      mcpServer(now, {
+        name: "github",
+        scope: "codex-webapp",
+        enabled: false,
+        url: "https://api.githubcopilot.com/mcp/",
+        auth_secret: "github",
+        auth_kind: "bearer",
+        auth_state: "secret",
+        tools_deny: ["delete_*"],
+        created_at: iso(now, 60),
+      }),
+    ],
+    mcpStatus: {
+      "sb-7f3a9c": {
+        github: { tools: 3, last_call_at: iso(now, 0.5) },
+        sentry: { state: "failed", tools: 0, error: "the server answered with the status 502 Bad Gateway" },
+      },
+    },
+    mcpTools: {
+      "sb-7f3a9c": [
+        { name: "search_code", server: "global/github", upstream_name: "search_code", allowed: true, description: "Search for code in the repositories of GitHub." },
+        { name: "create_issue", server: "global/github", upstream_name: "create_issue", allowed: true, description: "Open a new issue in a repository.\nGive the title and the body." },
+        { name: "delete_repository", server: "global/github", upstream_name: "delete_repository", allowed: false, description: "Delete a repository." },
+      ],
+    },
+  };
 }
 
 /** BuildInfoLike is services.BuildInfo. */
@@ -252,6 +353,34 @@ export function demoState(now: number): MockState {
       { time: iso(now, 2), sandbox: "sb-7f3a9c", host: "github.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-2" },
       { time: iso(now, 3), sandbox: "sb-2b81d0", host: "telemetry.example.com", port: 443, decision: "deny" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-4", reason: "a rule denies the host" },
       { time: iso(now, 4), sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, decision: "deny" as api.NetworkRecordDecision, path_type: "tcp" as api.PathType, rule_id: "builtin:default", reason: "no rule allows the address" },
+      {
+        time: iso(now, 5),
+        sandbox: "sb-7f3a9c",
+        host: "api.githubcopilot.com",
+        port: 443,
+        decision: "allow" as api.NetworkRecordDecision,
+        path_type: "mcp" as api.PathType,
+        rule_id: "mcp:global/github",
+        kind: "mcp-call",
+        mcp_server: "global/github",
+        mcp_method: "tools/call",
+        mcp_tool: "search_code",
+        status: 200,
+      },
+      {
+        time: iso(now, 4.5),
+        sandbox: "sb-7f3a9c",
+        host: "api.githubcopilot.com",
+        port: 443,
+        decision: "deny" as api.NetworkRecordDecision,
+        path_type: "mcp" as api.PathType,
+        rule_id: "mcp:global/github",
+        kind: "mcp-call",
+        mcp_server: "global/github",
+        mcp_method: "tools/call",
+        mcp_tool: "delete_repository",
+        reason: "the definition of the MCP server blocks the tool",
+      },
     ],
     approvals: [
       {
@@ -340,6 +469,7 @@ export function demoState(now: number): MockState {
       sandboxes_total: 4,
       sandboxes_running: 2,
       api_address: "unix:///run/user/1000/sandpit/sandpitd.sock",
+      mcp: { gateway: true, servers: 5 },
     },
     settings: { backend: "auto", file: "/home/dev/.config/sandpit/settings.yaml", resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB } },
     service: { kind: "systemd", installed: true, enabled: true, running: true, path: "/home/dev/.config/systemd/user/sandpitd.service" },
@@ -494,6 +624,7 @@ export function demoState(now: number): MockState {
         surface: ["network.runtime.allow: registry.npmjs.org:443", "privileged: true", "storage: /home/agent/.npm, /var/lib/docker"],
       },
     },
+    ...demoMcp(now),
     opDelay: 400,
     nextID: 100,
   };
@@ -515,6 +646,12 @@ export function emptyState(now: number): MockState {
   s.volumes = [];
   s.hostMounts = [];
   s.sandboxKits = {};
+  s.mcpServers = [];
+  s.mcpStatus = {};
+  s.mcpTools = {};
+  if (s.info.mcp) {
+    s.info.mcp.servers = 0;
+  }
   return s;
 }
 
@@ -635,6 +772,37 @@ export function xssState(now: number): MockState {
       surface: [probes.script, probes.control],
     },
   };
+  // The MCP servers, their states and their tools, with the probes.
+  for (const m of s.mcpServers) {
+    m.url = m.url ? probes.link : "";
+    m.command = (m.command ?? []).length > 0 ? [probes.img, probes.bidi] : [];
+    m.headers = (m.headers ?? []).length > 0 ? [probes.iframe] : [];
+    m.secrets = (m.secrets ?? []).length > 0 ? [probes.script] : [];
+    m.client_id = m.oauth ? probes.svg : "";
+    m.tools_deny = [probes.control];
+  }
+  s.mcpServers[3].scope = probes.bidi;
+  s.mcpStatus[a.id] = {
+    github: { tools: 3, error: probeText, helper: probes.iframe },
+    sentry: { state: "failed", error: probes.img },
+  };
+  s.mcpTools[a.id] = [
+    { name: probes.img, server: probes.bidi, upstream_name: probes.svg, allowed: true, description: probeText + "\n" + probes.control },
+    { name: probes.script, server: probes.iframe, upstream_name: "", allowed: false, description: probes.link },
+  ];
+  s.records.push({
+    time: iso(now, 7),
+    sandbox: a.id,
+    host: probes.iframe,
+    port: 443,
+    decision: "allow" as api.NetworkRecordDecision,
+    path_type: "mcp" as api.PathType,
+    rule_id: probes.svg,
+    kind: "mcp-call",
+    mcp_server: probes.bidi,
+    mcp_method: probes.script,
+    mcp_tool: probes.img,
+  });
   s.update = {
     ...s.update,
     current: probes.script,

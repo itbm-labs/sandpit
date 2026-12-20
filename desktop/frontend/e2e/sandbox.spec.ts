@@ -239,7 +239,7 @@ test("the terminal shows the output of the xss scenario as text", async ({ page 
 
 test("the Network and Settings tabs show the probes as text", async ({ page }) => {
   await page.goto("/?mock=xss#/sandboxes/sb-7f3a9c/network");
-  await expect(page.getByTestId("network-row")).toHaveCount(2);
+  await expect(page.getByTestId("network-row")).toHaveCount(5);
   await expect(page.getByTestId("network-row").first()).toContainText(probes.iframe.slice(0, 30));
   await expectNoInjection(page);
   await page.getByTestId("tab-settings").click();

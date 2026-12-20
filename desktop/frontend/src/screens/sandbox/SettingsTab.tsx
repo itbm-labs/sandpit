@@ -1,11 +1,13 @@
 // The Settings tab: the details of the sandbox, its published ports, its
-// network rules and its secrets, and the actions "Save as template", Stop
-// or Start, and Remove. The screen runs Start, Stop and Remove, because the
+// network rules, its secrets and its MCP servers, and the actions "Save as
+// template", Stop or Start, and Remove. The screen runs Start, Stop and Remove, because the
 // header and the Terminal tab use them too.
 //
 // The names, paths, hosts and labels come from the daemon or the guest, so
 // they show only through <Untrusted>. The app never gets the value of a
-// secret: the list has only the names.
+// secret: the list has only the names. The names, the errors and the tool
+// descriptions of the MCP servers come from the servers: they show only
+// as escaped text too.
 
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
@@ -13,11 +15,13 @@ import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt, useCall } from "../../lib/call.ts";
 import { type AppError, toAppError } from "../../lib/errors.ts";
-import { formatBytes, formatTime } from "../../lib/format.ts";
+import { formatAge, formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { href } from "../../lib/router.ts";
-import { type api, NetworkService, SandboxService, SecretService } from "../../lib/services.ts";
+import { type api, McpService, type McpStatus, NetworkService, SandboxService, type SandboxMcp, SecretService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
 import { removeBlock, ruleHosts, ruleRequests, sourceLabel } from "../policy/model.ts";
+import { mcpStateBadge, mcpStatusID, transportText } from "../secrets/mcp.ts";
+import { GlobalScope } from "../secrets/model.ts";
 import { canSaveWorkspace, canStart, DefaultHostIP, hostIPProblem, isLoopback, isRunning, parsePort, sandboxRules, sandboxSecrets } from "./model.ts";
 import { KitSection } from "./KitSection.tsx";
 import { SaveTemplateDialog } from "./SaveTemplateDialog.tsx";
@@ -450,6 +454,247 @@ function Secrets({ sandbox }: { sandbox: api.Sandbox }) {
   );
 }
 
+/** MaxMcpRows is the most tools that the MCP section shows. */
+const MaxMcpRows = 512;
+
+/** McpStateCell shows the state of an MCP server in the sandbox. */
+function McpStateCell({ state }: { state: string }) {
+  const b = mcpStateBadge(state);
+  if (!b) {
+    return <Untrusted value={state} max={32} empty="Not known" />;
+  }
+  return <span className={`badge ${b.tone}`}>{b.text}</span>;
+}
+
+/** needsTab tells if the MCP servers tab can fix the state of a server. */
+function needsTab(s: McpStatus): boolean {
+  return s.state === "needs_approval" || s.state === "needs_login" || (s.state === "disabled" && s.scope === GlobalScope);
+}
+
+function McpSection({ sandbox }: { sandbox: api.Sandbox }) {
+  const running = isRunning(sandbox);
+  const state = useCall(() => McpService.Sandbox(sandbox.id, false), [sandbox.id, sandbox.state]);
+  const [tools, setTools] = useState<SandboxMcp | null>(null);
+  const [toolsBusy, setToolsBusy] = useState(false);
+  const [busy, setBusy] = useState("");
+  const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
+  const [note, setNote] = useState("");
+  const data = state.data ?? null;
+  const servers = data?.servers ?? [];
+
+  // The tools of an earlier state of the sandbox do not apply any more.
+  useEffect(() => {
+    setTools(null);
+  }, [sandbox.id, sandbox.state]);
+
+  const loadTools = async () => {
+    setToolsBusy(true);
+    setFailure(null);
+    const r = await attempt(McpService.Sandbox(sandbox.id, true));
+    setToolsBusy(false);
+    if (r.error) {
+      setFailure({ title: "Cannot list the tools", error: r.error });
+      return;
+    }
+    setTools(r.value ?? null);
+  };
+
+  const toggle = async (s: McpStatus, on: boolean) => {
+    setBusy(mcpStatusID(s));
+    setFailure(null);
+    setNote("");
+    const r = await attempt(McpService.SetEnabled(sandbox.name, s.name, on));
+    setBusy("");
+    if (r.error) {
+      setFailure({ title: on ? "Cannot turn on the server" : "Cannot turn off the server", error: r.error });
+    } else {
+      const base = `Turned ${on ? "on" : "off"} the MCP server ${s.name} for this sandbox.`;
+      setNote(r.value?.note ? `${base} ${r.value.note}` : base);
+    }
+    setTools(null);
+    state.reload();
+  };
+
+  const toolList = (tools?.tools ?? []).slice(0, MaxMcpRows);
+  return (
+    <section className="settings-section" aria-labelledby="mcp-title" data-testid="mcp-section">
+      <h2 id="mcp-title">MCP servers</h2>
+      <p className="muted">
+        The agents in this sandbox use these servers through the MCP gateway. The keys and the logins stay on the host. Manage the
+        servers on the <a href={href("/secrets/mcp")}>MCP servers</a> tab of the Secrets screen.
+      </p>
+      {state.error ? <ErrorNote error={state.error} title="Cannot load the MCP state" /> : null}
+      {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
+      {note ? (
+        <div className="note info" role="status" data-testid="mcp-section-note">
+          <p>
+            <Untrusted value={note} max={Limits.message} />
+          </p>
+          <button type="button" className="btn small" onClick={() => setNote("")} aria-label="Close the message">
+            Close
+          </button>
+        </div>
+      ) : null}
+      {data && !data.enabled ? (
+        <p className="note info" data-testid="mcp-no-gateway">
+          This sandbox has no MCP gateway. It was made with --no-mcp, or the setting mcp.gateway of the daemon is off. A change of
+          the setting applies when the sandbox starts again.
+        </p>
+      ) : null}
+      {data?.enabled && data.gateway_url ? (
+        <dl className="details">
+          <dt>Gateway address</dt>
+          <dd data-testid="mcp-gateway-url">
+            <Untrusted value={data.gateway_url} max={Limits.path} className="mono" />
+          </dd>
+        </dl>
+      ) : null}
+      <div className="table-wrap">
+        <table className="table" data-testid="sandbox-mcp">
+          <thead>
+            <tr>
+              <th scope="col">Server</th>
+              <th scope="col">Scope</th>
+              <th scope="col">Transport</th>
+              <th scope="col">State</th>
+              <th scope="col" className="num">
+                Tools
+              </th>
+              <th scope="col">Last call</th>
+              <th scope="col">Error</th>
+              <th scope="col" className="num">
+                <span className="muted">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {servers.map((s) => (
+              <tr key={mcpStatusID(s)} data-testid="sandbox-mcp-row" data-name={s.name} data-state={s.state}>
+                <td className="nowrap">
+                  <strong>
+                    <Untrusted value={s.name} max={64} />
+                  </strong>
+                  {s.helper ? (
+                    <span className="muted">
+                      {" "}
+                      (helper <Untrusted value={s.helper} max={Limits.short} className="mono" />)
+                    </span>
+                  ) : null}
+                </td>
+                <td>
+                  <span className="cell-clip narrow">{s.scope === GlobalScope ? "All sandboxes" : "This sandbox"}</span>
+                </td>
+                <td>
+                  <Untrusted value={transportText(s.transport)} max={64} />
+                </td>
+                <td>
+                  <McpStateCell state={s.state} />
+                </td>
+                <td className="num">{s.state === "ready" ? s.tools : <span className="muted">-</span>}</td>
+                <td className="nowrap" title={formatTime(s.last_call_at)}>
+                  {formatAge(s.last_call_at) || <span className="muted">-</span>}
+                </td>
+                <td>
+                  <span className="cell-clip wide" data-testid="sandbox-mcp-error">
+                    <Untrusted value={s.error} max={Limits.message} empty="-" />
+                  </span>
+                </td>
+                <td>
+                  <div className="actions">
+                    {needsTab(s) ? (
+                      <a className="btn small" href={href("/secrets/mcp")}>
+                        {s.state === "needs_login" ? "Sign in" : s.state === "needs_approval" ? "Check and approve" : "Turn on"}
+                      </a>
+                    ) : s.state === "disabled" ? (
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={busy !== ""}
+                        onClick={() => void toggle(s, true)}
+                        aria-label={`Turn on ${s.name} for this sandbox`}
+                      >
+                        Turn on
+                      </button>
+                    ) : s.state !== "denied" ? (
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={busy !== ""}
+                        onClick={() => void toggle(s, false)}
+                        aria-label={`Turn off ${s.name} for this sandbox`}
+                      >
+                        Turn off
+                      </button>
+                    ) : null}
+                  </div>
+                </td>
+              </tr>
+            ))}
+            {servers.length === 0 ? (
+              <tr>
+                <td colSpan={8} className="empty">
+                  {state.loading && !data ? "Loading…" : "The sandbox has no MCP servers."}
+                </td>
+              </tr>
+            ) : null}
+          </tbody>
+        </table>
+      </div>
+      {data && data.more_servers > 0 ? (
+        <p className="muted">The list does not show {plural(data.more_servers, "more server", "more servers")}.</p>
+      ) : null}
+      {data?.enabled ? (
+        <div className="toolbar">
+          <button type="button" className="btn" disabled={toolsBusy || !running} onClick={() => void loadTools()} data-testid="mcp-show-tools">
+            {toolsBusy ? "Loading the tools…" : tools ? "Load the tools again" : "Show the tools"}
+          </button>
+          {!running ? <span className="muted">Start the sandbox to list the tools.</span> : null}
+        </div>
+      ) : null}
+      {tools ? (
+        <div className="table-wrap">
+          <table className="table" data-testid="sandbox-mcp-tools">
+            <thead>
+              <tr>
+                <th scope="col">Tool</th>
+                <th scope="col">Server</th>
+                <th scope="col">Description</th>
+                <th scope="col">Use</th>
+              </tr>
+            </thead>
+            <tbody>
+              {toolList.map((t, i) => (
+                <tr key={`${t.server}/${t.name}/${i}`} data-testid="sandbox-mcp-tool" data-name={t.name}>
+                  <td className="mono">
+                    <Untrusted value={t.name} max={Limits.short} />
+                  </td>
+                  <td>
+                    <Untrusted value={t.server} max={Limits.short} />
+                  </td>
+                  <td data-testid="sandbox-mcp-tool-description">
+                    <Untrusted value={t.description} max={2048} multiline empty="-" />
+                  </td>
+                  <td>{t.allowed ? <span className="badge ok">Allowed</span> : <span className="badge bad">Blocked</span>}</td>
+                </tr>
+              ))}
+              {toolList.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="empty">
+                    No server that is ready has tools.
+                  </td>
+                </tr>
+              ) : null}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+      {tools && (tools.more_tools > 0 || (tools.tools ?? []).length > MaxMcpRows) ? (
+        <p className="muted">The list does not show all tools. Use sandpit mcp tools to see them.</p>
+      ) : null}
+    </section>
+  );
+}
+
 export function SettingsTab({ sandbox, busy, onStart, onStop, onRemove }: SettingsTabProps) {
   const [saving, setSaving] = useState(false);
   const [saveState, setSaveState] = useState<{ ref: string; done: boolean; error: AppError | null } | null>(null);
@@ -537,6 +782,7 @@ export function SettingsTab({ sandbox, busy, onStart, onStop, onRemove }: Settin
       <Ports sandbox={sandbox} />
       <Rules sandbox={sandbox} />
       <Secrets sandbox={sandbox} />
+      <McpSection sandbox={sandbox} />
       {saving ? <SaveTemplateDialog sandbox={sandbox} onClose={() => setSaving(false)} onStarted={(op, ref) => void onStarted(op, ref)} /> : null}
     </div>
   );

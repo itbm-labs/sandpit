@@ -6,6 +6,7 @@ import { startEvents } from "../../lib/events.ts";
 import type { api } from "../../lib/services.ts";
 import { mockCalls, mockState, resetMock, sendEvents } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
+import { cleanText } from "../../lib/text.ts";
 import { NetworkTab } from "./NetworkTab.tsx";
 
 function sandbox(id: string): api.Sandbox {
@@ -24,16 +25,101 @@ async function rows(n: number): Promise<HTMLElement[]> {
 describe("Network tab", () => {
   it("loads the last 200 records of the sandbox, the newest first", async () => {
     render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
-    const list = await rows(2);
+    const list = await rows(4);
     expect(mockCalls("NetworkService.Log").map((c) => c.args)).toEqual([[{ sandbox: "sb-7f3a9c", limit: 200 }]]);
     expect(list[0].textContent).toContain("api.anthropic.com:443");
     expect(list[1].textContent).toContain("github.com:443");
     expect(list[0].dataset.decision).toBe("allow");
+    expect(list[2].dataset.kind).toBe("mcp");
+  });
+
+  it("shows the server and the tool of an MCP call, with no rule buttons", async () => {
+    render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
+    const list = await rows(4);
+    const mcp = list.filter((r) => r.dataset.kind === "mcp");
+    expect(mcp.length).toBe(2);
+    expect(within(mcp[0]).getByTestId("network-mcp").textContent).toBe("MCP global/github tool delete_repository");
+    expect(mcp[0].textContent).toContain("tools/call delete_repository");
+    expect(mcp[0].textContent).toContain("the definition of the MCP server blocks the tool");
+    expect(mcp[0].textContent).not.toContain("api.githubcopilot.com");
+    for (const r of mcp) {
+      for (const b of within(r).getAllByRole("button")) {
+        expect((b as HTMLButtonElement).disabled).toBe(true);
+        expect(b.title).toContain("A network rule does not change an MCP call");
+      }
+    }
+    fireEvent.change(screen.getByTestId("network-filter"), { target: { value: "mcp" } });
+    expect(screen.getAllByTestId("network-row").map((r) => r.dataset.kind)).toEqual(["mcp", "mcp"]);
+  });
+
+  it("reads the MCP fields of a live decision", async () => {
+    startEvents();
+    render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
+    await rows(4);
+    act(() => {
+      sendEvents([
+        {
+          type: "network.decision",
+          sandbox: "claude-sandpit",
+          data: {
+            host: "stdio:mcp-files",
+            port: 0,
+            decision: "allow",
+            time: new Date().toISOString(),
+            path_type: "mcp",
+            kind: "mcp-call",
+            rule_id: "mcp:claude-sandpit/files",
+            mcp_server: "claude-sandpit/files",
+            mcp_method: "tools/call",
+            mcp_tool: "read_file",
+          },
+        },
+      ]);
+    });
+    const list = await rows(5);
+    expect(list[0].dataset.kind).toBe("mcp");
+    expect(within(list[0]).getByTestId("network-mcp").textContent).toBe("MCP claude-sandpit/files tool read_file");
+  });
+
+  it("keeps the rule buttons on a connection of the MCP gateway", async () => {
+    startEvents();
+    render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
+    await rows(4);
+    act(() => {
+      sendEvents([
+        {
+          type: "network.decision",
+          sandbox: "claude-sandpit",
+          data: {
+            host: "mcp.linear.app",
+            ip: "203.0.113.9",
+            port: 443,
+            decision: "allow",
+            time: new Date().toISOString(),
+            path_type: "mcp",
+            kind: "network",
+            rule_id: "mcp:global/linear",
+          },
+        },
+      ]);
+    });
+    const list = await rows(5);
+    expect(list[0].dataset.kind).toBe("mcp");
+    expect(within(list[0]).queryByTestId("network-mcp")).toBeNull();
+    expect(list[0].textContent).toContain("MCP");
+    expect(list[0].textContent).toContain("mcp.linear.app:443");
+    fireEvent.click(within(list[0]).getByRole("button", { name: "Deny mcp.linear.app:443" }));
+    await waitFor(() => expect(screen.getByTestId("rule-made")).toBeTruthy());
+    expect(mockCalls("NetworkService.RuleForRecord").map((c) => c.args)).toEqual([
+      [{ sandbox: "sb-7f3a9c", host: "mcp.linear.app", ip: "203.0.113.9", port: 443, decision: "deny", scope: "sandbox" }],
+    ]);
+    fireEvent.change(screen.getByTestId("network-filter"), { target: { value: "mcp" } });
+    expect(screen.getAllByTestId("network-row").map((r) => r.dataset.kind)).toEqual(["mcp", "mcp", "mcp"]);
   });
 
   it("makes a rule for the exact host and port of a row", async () => {
     render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
-    await rows(2);
+    await rows(4);
     fireEvent.click(screen.getByRole("button", { name: "Deny github.com:443" }));
     await waitFor(() => expect(screen.getByTestId("rule-made")).toBeTruthy());
     expect(mockCalls("NetworkService.RuleForRecord").map((c) => c.args)).toEqual([
@@ -59,24 +145,25 @@ describe("Network tab", () => {
   it("adds a live decision of the sandbox at the top, and skips the decisions of other sandboxes", async () => {
     startEvents();
     render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
-    await rows(2);
+    await rows(4);
     act(() => {
       sendEvents([
         { type: "network.decision", sandbox: "codex-webapp", data: { host: "other.example.com", port: 443, decision: "deny", time: new Date().toISOString() } },
         { type: "network.decision", sandbox: "claude-sandpit", data: { host: "pypi.org", port: 443, decision: "deny", time: new Date().toISOString(), rule_id: "builtin:default" } },
       ]);
     });
-    const list = await rows(3);
+    const list = await rows(5);
     expect(list[0].textContent).toContain("pypi.org:443");
     expect(screen.queryByText(/other\.example\.com/)).toBeNull();
   });
 
   it("filters the rows by decision", async () => {
     render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
-    await rows(2);
+    await rows(4);
     fireEvent.change(screen.getByTestId("network-filter"), { target: { value: "deny" } });
-    expect(screen.queryAllByTestId("network-row").length).toBe(0);
-    expect(screen.getByTestId("network-empty")).toBeTruthy();
+    expect(screen.getAllByTestId("network-row").map((r) => r.dataset.kind)).toEqual(["mcp"]);
+    fireEvent.change(screen.getByTestId("network-filter"), { target: { value: "allow" } });
+    expect(screen.queryAllByTestId("network-row").length).toBe(3);
   });
 
   it("shows the error when the log does not load", async () => {
@@ -88,8 +175,12 @@ describe("Network tab", () => {
   it("shows hosts, paths and reasons of the xss scenario as text", async () => {
     resetMock("xss", { opDelay: 0 });
     const { container } = render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
-    const list = await rows(2);
+    const list = await rows(5);
     expect(list[0].textContent).toContain(probes.iframe);
+    const mcp = list.at(-1)!;
+    expect(mcp.dataset.kind).toBe("mcp");
+    expect(within(mcp).getByTestId("network-mcp").textContent).toContain(cleanText(probes.bidi));
+    expect(within(mcp).getByTestId("network-mcp").textContent).toContain(cleanText(probes.img));
     expect(within(list[0]).getByRole("button", { name: /^Allow / })).toBeTruthy();
     expect(container.querySelector("img, iframe, script, svg")).toBeNull();
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();

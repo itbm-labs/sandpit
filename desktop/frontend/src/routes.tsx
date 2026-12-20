@@ -12,6 +12,7 @@
 //	/policy                     Network policy
 //	/approvals                  Approvals that wait (main window)
 //	/secrets                    Secrets
+//	/secrets/:tab               Secrets tab: mcp (the MCP servers)
 //	/templates                  Templates
 //	/templates/:tab             Templates tab: kits
 //	/settings                   Settings
@@ -73,6 +74,7 @@ export const routes: readonly RouteDef[] = [
   { pattern: "/policy", screen: "policy", title: "Network policy", nav: "Network policy" },
   { pattern: "/approvals", screen: "approvals", title: "Approvals", nav: "Approvals" },
   { pattern: "/secrets", screen: "secrets", title: "Secrets", nav: "Secrets" },
+  { pattern: "/secrets/:tab", screen: "secrets", title: "Secrets" },
   { pattern: "/templates", screen: "templates", title: "Templates", nav: "Templates" },
   { pattern: "/templates/:tab", screen: "templates", title: "Templates" },
   { pattern: "/settings", screen: "settings", title: "Settings", nav: "Settings" },

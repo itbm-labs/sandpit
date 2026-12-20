@@ -4,6 +4,9 @@
 // each value in the keychain of the host, and a sandbox gets only a
 // placeholder. No value ever comes back from the daemon, and the app keeps
 // no value in its state: the password fields are cleared at once.
+//
+// The tab "MCP servers" (/secrets/mcp, McpServers.tsx) shows the MCP
+// server definitions.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
@@ -30,7 +33,9 @@ import {
   serviceState,
   summary,
 } from "./model.ts";
+import { McpServersTab } from "./McpServers.tsx";
 import { SetSecretDialog } from "./SetSecretDialog.tsx";
+import { SecretsTabs } from "./Tabs.tsx";
 import "./secrets.css";
 
 interface Data {
@@ -45,7 +50,12 @@ type Dialog =
   | { kind: "login"; service: api.Service }
   | { kind: "remove"; secret: api.Secret };
 
-export default function SecretsScreen(_props: ScreenProps) {
+/** SecretsScreen shows the tab of the route: the secrets, or the MCP servers. */
+export default function SecretsScreen({ params }: ScreenProps) {
+  return params.tab === "mcp" ? <McpServersTab /> : <SecretsTab />;
+}
+
+function SecretsTab() {
   const daemon = useDaemon();
   // offline tells that the daemon does not answer. Until the first answer,
   // the screen assumes that it answers.
@@ -139,6 +149,7 @@ export default function SecretsScreen(_props: ScreenProps) {
         </>
       }
     >
+      <SecretsTabs current="secrets" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the secrets" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (

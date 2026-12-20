@@ -172,17 +172,23 @@ tabs:
   **Shell**. The terminal shows the exit code when the session ends.
 - **Network**: the network decisions of the sandbox. Each row has
   **Allow** and **Deny** buttons. They add a rule for the host and port of
-  the row, for this sandbox or for all sandboxes.
+  the row, for this sandbox or for all sandboxes. A row of an MCP call
+  shows the server and the tool. A network rule does not change an MCP
+  call, so this row has no rule buttons. A row of a connection of the MCP
+  gateway to a remote server shows the host with an **MCP** badge. A rule
+  that denies this host also blocks the gateway. Select **MCP gateway** in
+  **Show** to see only the rows of the MCP gateway.
 - **Changes**: only for a sandbox in review mode. The tab lists the changes
   in the review copy of the workspace. Select the changes, then show their
   patch, apply them to your workspace, or discard them. The patch and the
   apply send the digests of the list, so the apply writes only the
   content that the patch showed. When the sandbox changed a file after
   the list, the patch fails. Select **Refresh** to load the list again.
-- **Settings**: the details of the sandbox, its published ports, its rules
-  and its secrets. For a sandbox with kits, the tab also shows the kits,
-  the kit phase, the kept data of an earlier sandbox and the permissions
-  of the kits (see [Kits](#kits)).
+- **Settings**: the details of the sandbox, its published ports, its
+  rules, its secrets and its MCP servers (see
+  [MCP servers in a sandbox](#mcp-servers-in-a-sandbox)). For a sandbox
+  with kits, the tab also shows the kits, the kit phase, the kept data of
+  an earlier sandbox and the permissions of the kits (see [Kits](#kits)).
 
 ![The terminal of a sandbox](images/desktop/terminal.png)
 
@@ -208,7 +214,8 @@ to change the preset and to add or remove rules. See
   **Remove** to remove a secret. Use **Sign in** to log in to a service
   with OAuth, with the browser, manual or device method. The app never
   shows a secret value. See [credentials.md](credentials.md) and
-  [OAuth logins](credentials.md#oauth-logins).
+  [OAuth logins](credentials.md#oauth-logins). The **MCP servers** tab of
+  the screen shows the MCP servers (see [MCP servers](#mcp-servers)).
 - **Templates** lists the templates and the saved templates. The
   **Kits** tab of the screen shows the kits (see [Kits](#kits)). Use
   **Pull a template** and **Build a template** to get a template, and
@@ -266,6 +273,104 @@ values of build arguments when the build starts. It keeps the values of
 kit arguments only while the inspection shows.
 
 ![The Kits tab of the Templates screen](images/desktop/kits.png)
+
+### MCP servers
+
+The **MCP servers** tab of the **Secrets** screen shows the MCP server
+definitions of the daemon. The gateway of each sandbox connects to these
+servers for the agents. The keys and the OAuth tokens of a server stay
+on the host of the daemon. A sandbox never gets them.
+
+Each row shows the name and the scope of a server, its address or its
+program, its authentication and its state. The scope is **All
+sandboxes** or the name of one sandbox. The state tells if the server
+waits for an approval, if it is on or off, and if it needs a sign-in.
+
+To add a remote server:
+
+1. Select **Add a remote server**.
+2. Type a name: 1 to 32 lower-case letters, digits and "-".
+3. Select the scope.
+4. Type the address of the server. The address must start with
+   `https://`.
+5. Select the transport: **Streamable HTTP**, or **SSE** for an older
+   server.
+6. Select the authentication: **None**, **A secret from the Secrets tab**
+   or **OAuth login**.
+7. For a secret, type the name of the secret and select how the gateway
+   sends it.
+8. Select **Add**.
+
+The dialog takes the name of a secret, not its value. Set the value on
+the **Secrets** tab. To add a server that runs a program, use
+`sandpit mcp add` or an environment file (see
+[environment-files.md](environment-files.md#mcp-servers)). The program
+runs in a helper sandbox.
+
+A definition from an environment file waits for your approval. The
+gateway does not use it until you approve it. To approve a definition:
+
+1. Select **Check and approve** in its row.
+2. Read the definition. Check the address, the program, the secrets and
+   the hosts of the helper sandbox.
+3. Select **Approve**.
+
+The dialog reads the definition from the daemon again when it opens. The
+approval is for the definition that the dialog shows.
+
+To sign in to a server with an OAuth login:
+
+1. Select **Sign in** in the row of the server.
+2. Select **Sign in with the browser** or **Copy the address from the
+   browser**.
+3. Select **Sign in**. The app asks before it opens the sign-in page.
+4. Sign in on the page.
+5. For the copy method, copy the full address from the address bar of
+   the browser. Paste it in the dialog, then select **Send**.
+
+The browser method needs the daemon on this computer. For a daemon on a
+remote host, use the copy method. The app does not show the address that
+you paste, and it clears the field before it sends the address.
+
+The other buttons of a row:
+
+- **Sign out** removes the login of the server from the host. It is
+  also there when the tokens do not work any more.
+- **Turn off** and **Turn on** change the server for all the sandboxes of
+  its scope.
+- **Details** shows the definition.
+- **Remove** removes the definition. The secrets stay on the **Secrets**
+  tab.
+
+![The MCP servers tab of the Secrets screen](images/desktop/mcp-servers.png)
+
+### MCP servers in a sandbox
+
+The **Settings** tab of a sandbox shows the MCP servers of the sandbox.
+The section shows the address of the gateway in the sandbox. For each
+server, it shows the scope, the transport, the state, the number of
+tools, the time of the last call and the last error. A stdio server
+also shows its helper sandbox.
+
+- Select **Turn off** to turn off a server for this sandbox only. For a
+  server of all sandboxes, the app adds a turned-off copy to the scope of
+  the sandbox.
+- Select **Turn on** to turn the server on again for this sandbox. The
+  app removes the copy, so the sandbox uses the definition of all
+  sandboxes again.
+- Select **Sign in** or **Check and approve** to open the **MCP servers**
+  tab of the **Secrets** screen.
+- Select **Show the tools** to list the tools of the servers that are
+  ready. The sandbox must run. The list shows the description of each
+  tool, and tells if the definition blocks the tool.
+
+When the sandbox has no MCP gateway, the section tells you so. A sandbox
+has no gateway when you made it with `--no-mcp`, or when the daemon
+setting `mcp.gateway` is off. A change of the setting applies when the
+sandbox starts again.
+
+The names, descriptions and errors come from the MCP servers. The app
+shows them only as text.
 
 ## The tray icon
 
@@ -467,6 +572,9 @@ With no tray, the app works without the icon:
   frame with "403 Forbidden".
 - The app shows all text from a sandbox as plain text, also in the tray
   menu and in the notifications.
+- The app shows the definitions, tool names, tool descriptions and errors
+  of MCP servers only as plain text. It never gets an OAuth token or the
+  value of a header of an MCP server.
 
 ## Correct problems
 

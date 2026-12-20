@@ -12,6 +12,8 @@ import {
   expectFor,
   hostIPProblem,
   isLoopback,
+  isMcpCall,
+  isMcpRecord,
   isOfSandbox,
   isTab,
   kindLabel,
@@ -21,6 +23,7 @@ import {
   patchLines,
   prependRecord,
   problemItems,
+  mcpCallText,
   recordFromEvent,
   recordRule,
   RefPattern,
@@ -126,6 +129,47 @@ describe("recordFromEvent", () => {
 
   it("takes a record with only an address", () => {
     expect(recordFromEvent(event({ data: { ip: "203.0.113.7", port: 22, decision: "deny" } }))).toMatchObject({ host: "", ip: "203.0.113.7", port: 22 });
+  });
+
+  it("reads the server, the method and the tool of an MCP call", () => {
+    const r = recordFromEvent(
+      event({
+        data: {
+          host: "stdio:mcp-files",
+          port: 0,
+          decision: "deny",
+          path_type: "mcp",
+          kind: "mcp-call",
+          rule_id: "mcp:global/files",
+          mcp_server: "global/files",
+          mcp_method: "tools/call",
+          mcp_tool: "write_file",
+          reason: "the definition of the MCP server blocks the tool",
+        },
+      }),
+    );
+    expect(r).toMatchObject({ host: "stdio:mcp-files", port: 0, mcp_server: "global/files", mcp_method: "tools/call", mcp_tool: "write_file" });
+    expect(isMcpRecord(r!)).toBe(true);
+    expect(mcpCallText(r!)).toBe("tools/call write_file");
+    // A field that is not text is left out.
+    expect(recordFromEvent(event({ data: { host: "a", port: 443, decision: "allow", mcp_server: 7 } }))?.mcp_server).toBeUndefined();
+  });
+});
+
+describe("isMcpRecord", () => {
+  it("knows a record of the MCP gateway by its path type or its kind", () => {
+    expect(isMcpRecord({ path_type: "mcp" as api.PathType, kind: undefined })).toBe(true);
+    expect(isMcpRecord({ path_type: "intercepted" as api.PathType, kind: "mcp-call" })).toBe(true);
+    expect(isMcpRecord({ path_type: "intercepted" as api.PathType, kind: "http" })).toBe(false);
+    expect(mcpCallText({ mcp_method: "tools/list", mcp_tool: null })).toBe("tools/list");
+  });
+
+  it("tells an MCP call from a connection of the gateway", () => {
+    expect(isMcpCall({ path_type: "mcp" as api.PathType, kind: "mcp-call", mcp_server: "global/a" })).toBe(true);
+    expect(isMcpCall({ path_type: "mcp" as api.PathType, kind: "credential-misuse", mcp_server: "global/a" })).toBe(true);
+    expect(isMcpCall({ path_type: "mcp" as api.PathType, kind: "network", mcp_server: null })).toBe(false);
+    expect(isMcpCall({ path_type: "mcp" as api.PathType, kind: undefined, mcp_server: "" })).toBe(false);
+    expect(isMcpCall({ path_type: "intercepted" as api.PathType, kind: "http", mcp_server: undefined })).toBe(false);
   });
 });
 

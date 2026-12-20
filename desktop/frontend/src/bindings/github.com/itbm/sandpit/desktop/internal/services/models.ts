@@ -372,6 +372,267 @@ export interface LoginPrompt {
 }
 
 /**
+ * McpChange is the result of SetEnabled.
+ */
+export interface McpChange {
+    /**
+     * Server is the definition that applies now.
+     */
+    "server": McpServer;
+
+    /**
+     * Note tells more about the change, or is "".
+     */
+    "note": string;
+}
+
+/**
+ * McpRemoteRequest asks for a new remote MCP server definition.
+ */
+export interface McpRemoteRequest {
+    /**
+     * Name is 1 to 32 lower-case letters, digits and "-".
+     */
+    "name": string;
+
+    /**
+     * Scope is global or the name of a sandbox. Empty: global.
+     */
+    "scope": string;
+
+    /**
+     * Transport is http (Streamable HTTP) or sse. Empty: http.
+     */
+    "transport": string;
+
+    /**
+     * URL is the https URL of the server.
+     */
+    "url": string;
+
+    /**
+     * Auth is none, secret or oauth. Empty: none.
+     */
+    "auth": string;
+
+    /**
+     * Secret is the name of the secret for the auth secret.
+     */
+    "secret": string;
+
+    /**
+     * Kind is bearer, header or basic-password for the auth secret.
+     * Empty: bearer.
+     */
+    "kind": string;
+
+    /**
+     * Header is the header name for the kind header.
+     */
+    "header": string;
+
+    /**
+     * ClientID is the OAuth client ID for the auth oauth, or "".
+     */
+    "client_id": string;
+
+    /**
+     * Scopes are the OAuth scopes for the auth oauth.
+     */
+    "scopes": string[] | null;
+}
+
+/**
+ * McpServer is an MCP server definition for the front end, with cleaned
+ * text. It has the names of the headers and of the environment variables
+ * of the server, not their values. A definition from an environment file
+ * comes from a project: show it only as escaped text.
+ */
+export interface McpServer {
+    "name": string;
+    "scope": string;
+
+    /**
+     * Source is user (the CLI, the API or the app) or env (an
+     * environment file).
+     */
+    "source": string;
+
+    /**
+     * Approved is false for a definition that waits for an approval. The
+     * gateway never uses it.
+     */
+    "approved": boolean;
+
+    /**
+     * Enabled is false when the user turned the server off.
+     */
+    "enabled": boolean;
+
+    /**
+     * Transport is http, sse or stdio.
+     */
+    "transport": string;
+
+    /**
+     * URL is the URL of a remote server.
+     */
+    "url": string;
+
+    /**
+     * Command is the program and its arguments of a stdio server.
+     */
+    "command": string[] | null;
+
+    /**
+     * Image is the template of the helper sandbox of a stdio server.
+     */
+    "image": string;
+
+    /**
+     * Headers are the names of the headers of a remote server.
+     */
+    "headers": string[] | null;
+
+    /**
+     * Env are the names of the environment variables of a stdio server.
+     */
+    "env": string[] | null;
+
+    /**
+     * Secrets are the environment variables of a stdio server that get a
+     * secret, as "VARIABLE=secret".
+     */
+    "secrets": string[] | null;
+
+    /**
+     * NetworkAllow are the hosts that the helper sandbox can connect to.
+     */
+    "network_allow": string[] | null;
+
+    /**
+     * AuthSecret is the secret of the authentication, or "".
+     */
+    "auth_secret": string;
+
+    /**
+     * AuthKind is bearer, header or basic-password for AuthSecret.
+     */
+    "auth_kind": string;
+
+    /**
+     * AuthHeader is the header of the kind header.
+     */
+    "auth_header": string;
+
+    /**
+     * OAuth tells that the server uses an OAuth login on the host.
+     */
+    "oauth": boolean;
+
+    /**
+     * ClientID is the OAuth client ID, or "".
+     */
+    "client_id": string;
+
+    /**
+     * Scopes are the OAuth scopes.
+     */
+    "scopes": string[] | null;
+
+    /**
+     * AuthState is none, secret, missing, oauth, login_needed or
+     * login_expired.
+     */
+    "auth_state": string;
+    "tools_allow": string[] | null;
+    "tools_deny": string[] | null;
+    "tool_prefix": string;
+    "timeout_seconds": number;
+
+    /**
+     * Agents are the agents that get the server. Empty means all agents.
+     */
+    "agents": string[] | null;
+
+    /**
+     * Forward are the requests from the server that the gateway passes
+     * to the guest: sampling and elicitation.
+     */
+    "forward": string[] | null;
+
+    /**
+     * CreatedAt is the time of the definition (RFC 3339), or "".
+     */
+    "created_at": string;
+}
+
+/**
+ * McpServerList is a list of MCP server definitions.
+ */
+export interface McpServerList {
+    "items": McpServer[] | null;
+
+    /**
+     * More counts the definitions that the app left out (MaxMcpServers,
+     * MaxMcpText).
+     */
+    "more": number;
+}
+
+/**
+ * McpStatus is the state of one MCP server in a sandbox, with cleaned
+ * text.
+ */
+export interface McpStatus {
+    "name": string;
+    "scope": string;
+    "transport": string;
+
+    /**
+     * State is ready, starting, stopped, failed, needs_approval,
+     * needs_login, denied or disabled.
+     */
+    "state": string;
+
+    /**
+     * Tools is the number of tools that the agents can use.
+     */
+    "tools": number;
+
+    /**
+     * Helper is the name of the helper sandbox of a stdio server.
+     */
+    "helper": string;
+
+    /**
+     * Error is the last error of the server. It is untrusted text.
+     */
+    "error": string;
+
+    /**
+     * LastCallAt is the time of the last tool call (RFC 3339), or "".
+     */
+    "last_call_at": string;
+}
+
+/**
+ * McpTool is a tool of an MCP server, with cleaned text. The name and
+ * the description come from the server: show them only as escaped text.
+ */
+export interface McpTool {
+    "name": string;
+    "server": string;
+    "upstream_name": string;
+    "description": string;
+
+    /**
+     * Allowed is false for a tool that the definition blocks.
+     */
+    "allowed": boolean;
+}
+
+/**
  * PatchText is a unified diff of the changes of a review sandbox. The
  * text comes from the guest: show it only as text.
  */
@@ -471,6 +732,46 @@ export interface SandboxKit {
      * Surface is the permission surface of the kits as sorted lines.
      */
     "surface": string[] | null;
+}
+
+/**
+ * SandboxMcp is the MCP state of a sandbox, with cleaned text.
+ */
+export interface SandboxMcp {
+    /**
+     * Enabled tells that the sandbox has the MCP gateway.
+     */
+    "enabled": boolean;
+
+    /**
+     * GatewayURL is the address of the gateway in the sandbox.
+     */
+    "gateway_url": string;
+
+    /**
+     * Servers are the servers that the sandbox can use.
+     */
+    "servers": McpStatus[] | null;
+
+    /**
+     * MoreServers counts the servers that the app left out.
+     */
+    "more_servers": number;
+
+    /**
+     * ToolsListed tells that Tools has the list of the daemon.
+     */
+    "tools_listed": boolean;
+
+    /**
+     * Tools are the tools of the servers that are ready.
+     */
+    "tools": McpTool[] | null;
+
+    /**
+     * MoreTools counts the tools that the app left out.
+     */
+    "more_tools": number;
 }
 
 /**

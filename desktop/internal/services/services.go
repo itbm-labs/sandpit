@@ -18,7 +18,9 @@
 //     shell.
 //
 // A secret value goes from SecretService.Set to the daemon and nowhere
-// else: not into a log, an error text or a return value.
+// else: not into a log, an error text or a return value. The same is true
+// for the code of a login (SecretService.SubmitLoginCode and
+// McpService.SubmitLoginCode).
 //
 // Every error of a bound method goes to the front end through MarshalError
 // as {"code","message","hint"}.
@@ -132,6 +134,7 @@ type Set struct {
 	App      *AppService
 	Update   *UpdateService
 	Kit      *KitService
+	Mcp      *McpService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
@@ -159,6 +162,7 @@ func New(d Deps) (*Set, error) {
 		App:      &AppService{d: &d},
 		Update:   &UpdateService{d: &d},
 		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
+		Mcp:      &McpService{d: &d},
 		Execs:    d.Execs,
 	}, nil
 }

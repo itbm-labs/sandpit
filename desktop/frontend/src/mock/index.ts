@@ -8,8 +8,8 @@
 // calls and change the state. Select a scenario with "?mock=<name>" in the
 // URL: demo (the default), xss, empty or down.
 
-import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection } from "../lib/services.ts";
-import { kitApproval, type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
+import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus } from "../lib/services.ts";
+import { kitApproval, mcpServer, type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
 /** Full name of the services package, for the method IDs. */
@@ -763,6 +763,275 @@ service("SecretService", {
     op.error = { code: "conflict", message: "the operation was cancelled" };
     op.finished_at = now();
     return op;
+  },
+});
+
+// The MCP servers. The mock keeps the definitions with the fields of
+// McpService, and it gives the state of a server in a sandbox as the
+// daemon does: needs_approval, disabled or needs_login when the
+// definition says so, else ready in a sandbox that runs. mcpStatus changes
+// a state.
+
+const mcpNameRe = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** mcpKey checks a scope and a name, and returns the normal scope. */
+function mcpKey(scope: string, name: string): string {
+  if (!mcpNameRe.test(name)) {
+    throw new MockError("invalid_argument", "the MCP server name is not valid: use 1 to 32 lower-case letters, digits and -");
+  }
+  const s = scope.startsWith("sandbox:") ? scope.slice("sandbox:".length) : scope;
+  if (s === "" || s === "global") {
+    return "global";
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(s)) {
+    throw new MockError("invalid_argument", "scope: the sandbox name is not valid");
+  }
+  return s;
+}
+
+function findMcp(scope: string, name: string): McpServer | undefined {
+  return state.mcpServers.find((m) => m.scope === scope && m.name === name);
+}
+
+function getMcp(scope: string, name: string): McpServer {
+  const m = findMcp(scope, name);
+  if (!m) {
+    throw new MockError("not_found", `the MCP server ${name} does not exist in the scope ${scope}`);
+  }
+  return m;
+}
+
+/** addMcp adds a definition: the global scope first, then the sandbox scopes. */
+function addMcp(m: McpServer): void {
+  state.mcpServers.push(m);
+  state.mcpServers.sort((a, b) => {
+    const ga = a.scope === "global" ? 0 : 1;
+    const gb = b.scope === "global" ? 0 : 1;
+    return ga - gb || a.scope.localeCompare(b.scope, "en") || a.name.localeCompare(b.name, "en");
+  });
+}
+
+/** mcpMerged returns the definitions that a sandbox can use. */
+function mcpMerged(sb: api.Sandbox): McpServer[] {
+  const own = state.mcpServers.filter((m) => m.scope === sb.name);
+  const global = state.mcpServers.filter((m) => m.scope === "global" && !own.some((o) => o.name === m.name));
+  return [...global, ...own].sort((a, b) => a.name.localeCompare(b.name, "en"));
+}
+
+function mcpStatusOf(sb: api.Sandbox, m: McpServer): McpStatus {
+  let st = "stopped";
+  if (!m.approved) {
+    st = "needs_approval";
+  } else if (!m.enabled) {
+    st = "disabled";
+  } else if (m.oauth && m.auth_state !== "oauth") {
+    st = "needs_login";
+  } else if (sb.state === "running") {
+    st = "ready";
+  }
+  const out: McpStatus = {
+    name: m.name,
+    scope: m.scope,
+    transport: m.transport,
+    state: st,
+    tools: 0,
+    helper: m.transport === "stdio" ? `${sb.name}-mcp-${m.name}` : "",
+    error: "",
+    last_call_at: "",
+  };
+  const change = st === "ready" ? state.mcpStatus[sb.id]?.[m.name] : undefined;
+  return { ...out, ...change, name: m.name, scope: m.scope, transport: m.transport };
+}
+
+function sameMcp(a: McpServer, b: McpServer): boolean {
+  const strip = (m: McpServer) => JSON.stringify({ ...m, scope: "", enabled: true, approved: true, source: "", created_at: "", auth_state: "" });
+  return strip(a) === strip(b);
+}
+
+service("McpService", {
+  List: (sandbox: string) => {
+    needDaemon();
+    const items = sandbox ? mcpMerged(findSandbox(sandbox)) : state.mcpServers;
+    return { items, more: 0 };
+  },
+  Get: (scope: string, name: string) => {
+    needDaemon();
+    return getMcp(mcpKey(scope, name), name);
+  },
+  AddRemote: (req: McpRemoteRequest) => {
+    needDaemon();
+    const scope = mcpKey(req.scope, req.name);
+    if (!req.url.startsWith("https://") || req.url.length <= "https://".length) {
+      throw new MockError("invalid_argument", "the URL must start with https://");
+    }
+    if (req.auth === "secret" && !req.secret) {
+      throw new MockError("invalid_argument", "give the name of the secret");
+    }
+    if (findMcp(scope, req.name)) {
+      throw new MockError("conflict", `the MCP server ${req.name} exists in the ${scope === "global" ? "global scope" : `scope of sandbox ${scope}`}`, "Use another name, or remove the server first.");
+    }
+    const oauth = req.auth === "oauth";
+    const secret = req.auth === "secret";
+    const m = mcpServer(Date.now(), {
+      name: req.name,
+      scope,
+      transport: req.transport || "http",
+      url: req.url,
+      oauth,
+      client_id: oauth ? req.client_id : "",
+      scopes: oauth ? (req.scopes ?? []) : [],
+      auth_secret: secret ? req.secret : "",
+      auth_kind: secret ? req.kind || "bearer" : "",
+      auth_header: secret && req.kind === "header" ? req.header : "",
+      auth_state: oauth ? "login_needed" : secret ? (state.secrets.some((x) => x.name === req.secret) ? "secret" : "missing") : "none",
+      created_at: now(),
+    });
+    addMcp(m);
+    return m;
+  },
+  Approve: (scope: string, name: string) => {
+    needDaemon();
+    const m = getMcp(mcpKey(scope, name), name);
+    m.approved = true;
+    return m;
+  },
+  SetEnabled: (scope: string, name: string, on: boolean) => {
+    needDaemon();
+    const sc = mcpKey(scope, name);
+    const m = findMcp(sc, name);
+    if (!m) {
+      const g = sc === "global" ? undefined : findMcp("global", name);
+      if (!g) {
+        throw new MockError("not_found", `the MCP server ${name} does not exist`);
+      }
+      if (g.enabled === on) {
+        return { server: g, note: `The MCP server ${name} is ${on ? "on" : "off"} for sandbox ${sc} (the global definition).` };
+      }
+      if (on) {
+        throw new MockError("conflict", `the global definition of the MCP server ${name} is off`, "Turn it on for all sandboxes on the MCP servers tab of the Secrets screen.");
+      }
+      const copy: McpServer = { ...g, scope: sc, enabled: false, source: "user", created_at: now() };
+      addMcp(copy);
+      return { server: copy, note: `The MCP server ${name} is off for sandbox ${sc}. Sandpit added a copy of the global definition to the scope of the sandbox, turned off.` };
+    }
+    if (m.source === "env" && !m.approved) {
+      throw new MockError("conflict", `the MCP server ${name} comes from an environment file and waits for an approval`, "Check the definition and approve it first.");
+    }
+    const g = findMcp("global", name);
+    if (on && sc !== "global" && m.source !== "env" && !m.enabled && m.auth_state !== "oauth" && g && sameMcp(m, g)) {
+      state.mcpServers = state.mcpServers.filter((x) => x !== m);
+      return { server: g, note: `Sandbox ${sc} uses the global definition of the MCP server ${name} again.${g.enabled ? "" : " The global definition is off."}` };
+    }
+    if (m.enabled === on) {
+      return { server: m, note: `The MCP server ${name} is ${on ? "on" : "off"}.` };
+    }
+    const fromEnv = m.source === "env";
+    m.enabled = on;
+    m.source = "user";
+    return { server: m, note: fromEnv ? "The definition came from an environment file. It now has the source user, so \"sandpit env down\" does not remove it." : "" };
+  },
+  Remove: (scope: string, name: string) => {
+    needDaemon();
+    const m = getMcp(mcpKey(scope, name), name);
+    state.mcpServers = state.mcpServers.filter((x) => x !== m);
+  },
+  Login: (scope: string, name: string, method: string) => {
+    needDaemon();
+    const sc = mcpKey(scope, name);
+    const m = getMcp(sc, name);
+    if (method !== "browser" && method !== "manual") {
+      throw new MockError("invalid_argument", "the login method must be browser or manual");
+    }
+    if (!m.oauth) {
+      throw new MockError("invalid_argument", `the MCP server ${sc}/${name} has no OAuth login: set auth.oauth in its definition`);
+    }
+    if (!m.approved) {
+      throw new MockError("conflict", `the MCP server ${sc}/${name} waits for approval; a login connects the host to the server, so approve the server first`);
+    }
+    const login: api.SecretLogin = {
+      method: method as api.SecretLoginMethod,
+      scope: sc,
+      service: name,
+      authorize_url: "https://auth.example.com/oauth/authorize?client_id=sandpit&state=mock",
+      redirect_uri: "http://127.0.0.1:43123/callback",
+      expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+    };
+    const op: api.Operation = {
+      id: nextID("op"),
+      kind: "mcp.login" as api.OperationKind,
+      state: "running" as api.OperationState,
+      target: `${sc}/${name}`,
+      created_at: now(),
+      finished_at: null,
+      login,
+    };
+    state.operations.push(op);
+    if (method === "browser") {
+      later(Math.max(state.opDelay, 1500), () => {
+        if (op.finished_at) {
+          return;
+        }
+        op.state = "succeeded" as api.OperationState;
+        op.finished_at = now();
+        m.auth_state = "oauth";
+      });
+    }
+    return op;
+  },
+  SubmitLoginCode: (opID: string, code: string) => {
+    needDaemon();
+    const op = state.operations.find((o) => o.id === opID);
+    if (!op || op.kind !== "mcp.login" || op.finished_at || op.login?.method !== "manual") {
+      throw new MockError("conflict", "the operation does not wait for a code");
+    }
+    if (!code.includes("code=") && !/^[^#\s]+#[^#\s]+$/.test(code.trim())) {
+      throw new MockError(
+        "invalid_argument",
+        "the answer is not valid: give the full address that the browser shows after the login (http://127.0.0.1:PORT/callback?code=...&state=...), or its query",
+      );
+    }
+    op.state = "succeeded" as api.OperationState;
+    op.finished_at = now();
+    const [sc, name] = (op.target ?? "").split("/");
+    const m = findMcp(sc, name);
+    if (m) {
+      m.auth_state = "oauth";
+    }
+    return op;
+  },
+  CancelLogin: (opID: string) => {
+    needDaemon();
+    const op = state.operations.find((o) => o.id === opID);
+    if (!op || op.finished_at) {
+      throw new MockError("conflict", "the operation has ended");
+    }
+    op.state = "failed" as api.OperationState;
+    op.error = { code: "conflict", message: "the operation was cancelled" };
+    op.finished_at = now();
+    return op;
+  },
+  Logout: (scope: string, name: string) => {
+    needDaemon();
+    const m = getMcp(mcpKey(scope, name), name);
+    if (m.oauth) {
+      m.auth_state = "login_needed";
+    }
+  },
+  Sandbox: (id: string, tools: boolean) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const servers = mcpMerged(sb).map((m) => mcpStatusOf(sb, m));
+    const ready = new Set(servers.filter((x) => x.state === "ready").map((x) => `${x.scope}/${x.name}`));
+    const list = tools && sb.state === "running" ? (state.mcpTools[sb.id] ?? []).filter((t) => ready.has(t.server) || state.scenario === "xss") : [];
+    return {
+      enabled: state.info.mcp?.gateway !== false,
+      gateway_url: "http://mcp.sandpit.internal:8811/mcp",
+      servers,
+      more_servers: 0,
+      tools_listed: tools,
+      tools: list,
+      more_tools: 0,
+    };
   },
 });
 

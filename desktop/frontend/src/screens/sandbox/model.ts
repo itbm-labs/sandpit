@@ -123,7 +123,34 @@ export function recordFromEvent(ev: DaemonEvent): api.NetworkRecord | null {
     method: optStr(d.method),
     path: optStr(d.path),
     status: optInt(d.status, 0, 999),
+    mcp_server: optStr(d.mcp_server),
+    mcp_tool: optStr(d.mcp_tool),
+    mcp_method: optStr(d.mcp_method),
   };
+}
+
+/**
+ * isMcpRecord tells if a record comes from the MCP gateway: an MCP call,
+ * or a connection of the gateway to a remote MCP server.
+ */
+export function isMcpRecord(r: Pick<api.NetworkRecord, "path_type" | "kind">): boolean {
+  return r.path_type === ("mcp" as api.PathType) || r.kind === "mcp-call";
+}
+
+/**
+ * isMcpCall tells if a record is an MCP call of the gateway, or a request
+ * to a server that the gateway blocked. Such a record names the server. A
+ * network rule does not change an MCP call: the definition of the server
+ * does. A connection of the gateway to a remote server has no server name,
+ * and a network rule for its host changes it.
+ */
+export function isMcpCall(r: Pick<api.NetworkRecord, "path_type" | "kind" | "mcp_server">): boolean {
+  return r.kind === "mcp-call" || (r.path_type === ("mcp" as api.PathType) && !!r.mcp_server);
+}
+
+/** mcpCallText returns the MCP method and the tool of a record, as "tools/call search_code". */
+export function mcpCallText(r: Pick<api.NetworkRecord, "mcp_method" | "mcp_tool">): string {
+  return [r.mcp_method ?? "", r.mcp_tool ?? ""].filter(Boolean).join(" ");
 }
 
 function timeOf(r: api.NetworkRecord): number {

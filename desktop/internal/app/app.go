@@ -526,6 +526,7 @@ func Options(set *services.Set) application.Options {
 			application.NewService(set.App),
 			application.NewService(set.Update),
 			application.NewService(set.Kit),
+			application.NewService(set.Mcp),
 		},
 		MarshalError: services.MarshalError,
 		// Info and higher only: Wails logs the arguments of each call at
