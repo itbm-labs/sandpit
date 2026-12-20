@@ -1,0 +1,3 @@
+# The output of npm run build and npm pack.
+/dist/
+*.tgz
