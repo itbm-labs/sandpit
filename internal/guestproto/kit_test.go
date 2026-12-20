@@ -53,7 +53,9 @@ func validKitConfig() *KitConfig {
 			Target:   "/home/agent/.claude/skills/review",
 			ReadOnly: true,
 		}},
-		OpenURL: &KitOpenURL{Isolated: true, Budget: 5},
+		OpenURL:             &KitOpenURL{Isolated: true, Budget: 5},
+		GitIdentity:         &KitGitIdentity{Name: `Kit TCK "Author"; $(false)`, Email: "kit-tck@example.invalid"},
+		SSHAgentInstallOnly: true,
 	}
 }
 
@@ -79,6 +81,8 @@ func TestKitJSONRoundTrip(t *testing.T) {
 	roundTrip(t, KitDockerd{AutoStart: true, WaitSec: 120}, `{"auto_start":true,"wait_sec":120}`)
 	roundTrip(t, KitDockerd{}, `{}`)
 	roundTrip(t, KitConfig{Dockerd: &KitDockerd{}}, `{"dockerd":{}}`)
+	roundTrip(t, KitConfig{GitIdentity: &KitGitIdentity{Name: "Ann", Email: "ann@example.com"}, SSHAgentInstallOnly: true},
+		`{"git_identity":{"name":"Ann","email":"ann@example.com"},"ssh_agent_install_only":true}`)
 	roundTrip(t, KitConfig{}, `{}`)
 	roundTrip(t, KitConfig{Launch: []string{"agent"}, Confine: KitConfine{PIDNS: KitPIDNSChild}},
 		`{"launch":["agent"],"confine":{"pidns":"child"}}`)
@@ -258,6 +262,16 @@ func TestKitConfigValidate(t *testing.T) {
 		{"negative engine time limit", func(k *KitConfig) { k.Dockerd = &KitDockerd{AutoStart: true, WaitSec: -1} }, "dockerd.wait_sec"},
 		{"long engine time limit", func(k *KitConfig) { k.Dockerd = &KitDockerd{AutoStart: true, WaitSec: MaxKitDockerdWait + 1} }, "dockerd.wait_sec"},
 		{"engine time limit without autoStart", func(k *KitConfig) { k.Dockerd = &KitDockerd{WaitSec: 5} }, "dockerd.auto_start"},
+		{"Git identity with no name", func(k *KitConfig) { k.GitIdentity = &KitGitIdentity{Email: "top-secret-value"} }, "Git identity name"},
+		{"Git identity with no email", func(k *KitConfig) { k.GitIdentity = &KitGitIdentity{Name: "top-secret-value"} }, "Git identity email"},
+		{"Git identity with a new line", func(k *KitConfig) {
+			k.GitIdentity = &KitGitIdentity{Name: "top-secret-value\n[core]", Email: "a@b"}
+		}, "Git identity name"},
+		{"Git identity with a C1 control", func(k *KitConfig) { k.GitIdentity = &KitGitIdentity{Name: "A", Email: "a\u0085top-secret-value"} }, "Git identity email"},
+		{"Git identity not UTF-8", func(k *KitConfig) { k.GitIdentity = &KitGitIdentity{Name: "top-secret-value\xff", Email: "a@b"} }, "Git identity name"},
+		{"long Git identity", func(k *KitConfig) {
+			k.GitIdentity = &KitGitIdentity{Name: "A", Email: "top-secret-value" + strings.Repeat("x", MaxKitGitText)}
+		}, "Git identity email"},
 		{"large JSON", func(k *KitConfig) {
 			for i := range 9 {
 				k.Files = append(k.Files, KitFile{Path: "/opt/big" + strings.Repeat("x", i), Content: make([]byte, MaxKitFileBytes)})

@@ -54,15 +54,21 @@ const (
 // before the guest starts.
 var sshAgentMaxWait = time.Minute
 
-func init() { registerFeature(guestproto.FeatureSSHAgent) }
+func init() {
+	registerFeature(guestproto.FeatureSSHAgent)
+	registerFeature(guestproto.FeatureKitSSHAgent)
+}
 
 // sshAgents holds the SSH agent listener of each running agent. The agent
 // struct is in main.go, and each optional feature keeps its state in its
-// own file. Tests run more than one agent in a process.
+// own file. Tests run more than one agent in a process. ended holds the
+// agents whose socket closed at the end of the install hooks
+// (endKitSSHInstall).
 var sshAgents = struct {
-	mu sync.Mutex
-	m  map[*agent]*sshListener
-}{m: make(map[*agent]*sshListener)}
+	mu    sync.Mutex
+	m     map[*agent]*sshListener
+	ended map[*agent]bool
+}{m: make(map[*agent]*sshListener), ended: make(map[*agent]bool)}
 
 // sshAgentListener returns the SSH agent listener of the agent, or nil
 // when the agent has none.
@@ -100,10 +106,44 @@ func (a *agent) bootSSHAgent() {
 		<-a.quit
 		sshAgents.mu.Lock()
 		delete(sshAgents.m, a)
+		delete(sshAgents.ended, a)
 		sshAgents.mu.Unlock()
 		l.close()
 	}()
 	a.log.printf("the SSH agent socket is at %s", guestproto.SSHAgentSocket)
+}
+
+// sshAgentEnded tells if the socket closed at the end of the install
+// hooks (endKitSSHInstall).
+func (a *agent) sshAgentEnded() bool {
+	sshAgents.mu.Lock()
+	defer sshAgents.mu.Unlock()
+	return sshAgents.ended[a]
+}
+
+// endKitSSHInstall closes the SSH agent socket when the SSH agent of the
+// kits is for the install hooks only (KitConfig.SSHAgentInstallOnly). It
+// runs at the end of OpKitInstall, so that the socket is gone before the
+// workload starts. The close removes the socket file and the guest
+// connections in the queue. The daemon ends the connections that it
+// serves when the runtime phase starts. The socket stays closed until the
+// guest stops.
+func (a *agent) endKitSSHInstall(kc *guestproto.KitConfig) {
+	if kc == nil || !kc.SSHAgentInstallOnly {
+		return
+	}
+	sshAgents.mu.Lock()
+	l := sshAgents.m[a]
+	if l != nil {
+		// The goroutine of bootSSHAgent removes the mark at shutdown.
+		delete(sshAgents.m, a)
+		sshAgents.ended[a] = true
+	}
+	sshAgents.mu.Unlock()
+	if l != nil {
+		l.close()
+		a.log.printf("ssh-agent@1: the install hooks ended; closed the SSH agent socket %s", guestproto.SSHAgentSocket)
+	}
 }
 
 // listenSSHAgent makes the socket folder dir with mode 0700, and listens
@@ -217,6 +257,15 @@ func (a *agent) sshAgentAccept(req guestproto.Request, st net.Conn) {
 		return
 	}
 	l := a.sshAgentListener()
+	if l == nil && a.sshAgentEnded() {
+		// The socket closed at the end of the install hooks. Keep the
+		// call open with no connection until the daemon ends it, so that
+		// the daemon does not try again and again.
+		if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err == nil {
+			_, _ = io.Copy(io.Discard, st)
+		}
+		return
+	}
 	if l == nil {
 		// At shutdown the listener stops. That is not a boot error.
 		select {

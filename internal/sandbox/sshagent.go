@@ -217,9 +217,13 @@ type sshRun struct {
 }
 
 // newSSHRun returns the sshRun of a sandbox, or nil when the sandbox does
-// not forward the SSH agent.
+// not forward the SSH agent. A sandbox whose kits get the SSH agent at this
+// boot (ssh-agent@1) gets an sshRun with no forwarding of its own.
 func newSSHRun(sb *Sandbox) *sshRun {
 	if !sshForwarding(sb) {
+		if kitSSHGuest(sb.ID) {
+			return &sshRun{}
+		}
 		return nil
 	}
 	return &sshRun{cfg: *cloneSSHAgent(sb.SSHAgent)}
@@ -352,6 +356,9 @@ func readSSHConn(r io.Reader) (*sshagent.Process, error) {
 // to the SSH agent of the host. It closes the guest stream at the end. The
 // end of the sessions ends it.
 func (rt *runtime) serveSSH(st net.Conn, proc *sshagent.Process) {
+	if rt.serveKitSSH(st, proc) {
+		return
+	}
 	m, s := rt.m, rt.ssh
 	ctx, cancel := context.WithCancel(rt.ctx)
 	defer cancel()

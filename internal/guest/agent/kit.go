@@ -158,12 +158,18 @@ func (a *agent) runKitInstall(req guestproto.Request) guestproto.Response {
 	}
 	a.kit.mu.Lock()
 	defer a.kit.mu.Unlock()
+	// The SSH agent of an install grant of ssh-agent@1 ends with the
+	// install hooks (sshagent.go).
+	defer a.endKitSSHInstall(kc)
 	if a.kit.installed {
 		a.log.printf("kit install: the install hooks ran already in this boot")
 		return guestproto.Response{OK: true}
 	}
 	if err := a.checkKitPlatform(kc); err != nil {
 		a.log.printf("kit install: %v", err)
+		return errResp("%v", err)
+	}
+	if err := a.applyKitGitIdentity(kc); err != nil {
 		return errResp("%v", err)
 	}
 	deadline := kitDeadline(req, kitInstallStepTimeout)
@@ -204,6 +210,9 @@ func (a *agent) runKitStart(req guestproto.Request) guestproto.Response {
 	}
 	if err := a.checkKitPlatform(kc); err != nil {
 		a.log.printf("kit start: %v", err)
+		return errResp("%v", err)
+	}
+	if err := a.applyKitGitIdentity(kc); err != nil {
 		return errResp("%v", err)
 	}
 	if err := a.writeKitFiles(kc.Files); err != nil {

@@ -87,7 +87,17 @@ const (
 	// FeatureKitDockerd tells that the guest agent applies
 	// Config.Kit.Dockerd.
 	FeatureKitDockerd = "kit-dockerd"
+	// FeatureKitGitIdentity tells that the guest agent applies
+	// Config.Kit.GitIdentity.
+	FeatureKitGitIdentity = "kit-git-identity"
+	// FeatureKitSSHAgent tells that the guest agent applies
+	// Config.Kit.SSHAgentInstallOnly.
+	FeatureKitSSHAgent = "kit-ssh-agent"
 )
+
+// MaxKitGitText is the longest name and the longest email address of a
+// KitGitIdentity, in bytes.
+const MaxKitGitText = 1024
 
 // The Docker Engine of dockerd@1 (KitConfig.Dockerd).
 const (
@@ -239,6 +249,44 @@ type KitConfig struct {
 	// SkillStores are the skill folders where the backend mounts the
 	// skill store of the host (kitcontext.go).
 	SkillStores []string `json:"skill_stores,omitempty"`
+	// GitIdentity is the Git identity of git-identity@1. The guest agent
+	// writes it to the global Git configuration of the user of the
+	// workload (~/.gitconfig) at the start of OpKitInstall and of
+	// OpKitStart, before the hooks. It replaces user.name and user.email
+	// there, and keeps the other settings. It does not change a symbolic
+	// link, a file that is not a regular file or a file that Git cannot
+	// read: then it writes a log line. Nil means that the guest agent
+	// writes no identity for the kits. The guest agent applies it only
+	// when FeatureKitGitIdentity is in its hello answer.
+	GitIdentity *KitGitIdentity `json:"git_identity,omitempty"`
+	// SSHAgentInstallOnly closes the SSH agent socket (SSHAgentSocket) at
+	// the end of OpKitInstall: the SSH agent of ssh-agent@1 is for the
+	// install hooks only. The socket stays closed until the guest stops.
+	// The guest agent applies it only when FeatureKitSSHAgent is in its
+	// hello answer.
+	SSHAgentInstallOnly bool `json:"ssh_agent_install_only,omitempty"`
+}
+
+// KitGitIdentity is the Git identity of git-identity@1. Each value is
+// data: the guest agent quotes it in the Git configuration.
+type KitGitIdentity struct {
+	// Name is the value of user.name.
+	Name string `json:"name"`
+	// Email is the value of user.email.
+	Email string `json:"email"`
+}
+
+// validate checks the Git identity. The error does not quote a value.
+func (g *KitGitIdentity) validate() error {
+	if g == nil {
+		return nil
+	}
+	for _, v := range []struct{ field, value string }{{"name", g.Name}, {"email", g.Email}} {
+		if v.value == "" || len(v.value) > MaxKitGitText || !utf8.ValidString(v.value) || hasControl(v.value) {
+			return fmt.Errorf("kit: the Git identity %s is not valid text of 1 to %d bytes", v.field, MaxKitGitText)
+		}
+	}
+	return nil
 }
 
 // KitDockerd is the Docker Engine of dockerd@1. The guest agent applies it
@@ -382,6 +430,8 @@ type PortReverse struct {
 //     follows the rule of the file paths.
 //   - The Docker Engine: with AutoStart, a time limit from 1 to
 //     MaxKitDockerdWait seconds; without it, no time limit.
+//   - The Git identity: a name and an email address of 1 to
+//     MaxKitGitText bytes of valid text with no control character.
 //   - The profiles, the skill store folders and the skills follow the
 //     rules of validateContext.
 //   - The JSON form has at most MaxKitConfigBytes bytes.
@@ -469,6 +519,9 @@ func (k *KitConfig) Validate() error {
 		return errors.New("kit: the open-url budget is less than zero")
 	}
 	if err := k.Dockerd.validate(); err != nil {
+		return err
+	}
+	if err := k.GitIdentity.validate(); err != nil {
 		return err
 	}
 	if err := k.validateContext(); err != nil {

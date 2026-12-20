@@ -174,6 +174,11 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if kr != nil {
 		cfg := kr.tr.Config
 		spec.Guest.Kit = &cfg
+		// A kit sandbox gets the Git identity of the host only from
+		// git-identity@1, and the SSH agent socket also for ssh-agent@1
+		// (kit_ssh.go).
+		spec.Guest.GitName, spec.Guest.GitEmail = "", ""
+		spec.Guest.SSHAgent = spec.Guest.SSHAgent || kitSSHGuest(sb.ID)
 		spec.Mounts = append(spec.Mounts, kitStorageMounts(kr)...)
 		spec.Mounts = append(spec.Mounts, kitSkillMounts(kr)...)
 	}
