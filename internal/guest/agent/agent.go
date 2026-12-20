@@ -48,6 +48,9 @@
 //     in the home folder of the agent user.
 //   - OpFSEvents (fsreplay.go) replays batches of host file events, so
 //     that file watchers in the guest see the host changes.
+//   - OpSSHServe (sshd.go) is the SSH server of the guest for one SSH
+//     connection of the daemon: sessions with a shell, a command or SFTP
+//     (sftp.go), and forwards to the loopback addresses of the guest.
 //   - OpDiskBuild (diskbuild.go) unpacks the image layers into the new
 //     base disk of a template. Only a builder VM serves it, and a builder
 //     VM serves no other call but hello, health and shutdown.
