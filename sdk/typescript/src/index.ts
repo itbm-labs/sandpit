@@ -35,6 +35,22 @@ export {
   type WaitOptions,
 } from "./client.js";
 export {
+  DEFAULT_DETACH_KEYS,
+  DetachedError,
+  Detacher,
+  FrameType,
+  MAX_ATTACH_FRAME,
+  NoExitCodeError,
+  decodeAttachFrame,
+  encodeAttachFrame,
+  parseExitPayload,
+  type AttachFrame,
+  type AttachOptions,
+  AttachSession,
+  type InputSource,
+  type OutputSink,
+} from "./attach.js";
+export {
   Code,
   ForeignDaemonError,
   HostError,
@@ -56,6 +72,18 @@ export {
   type SandpitErrorInit,
 } from "./errors.js";
 export {
+  EventStream,
+  MAX_SSE_DATA,
+  MAX_SSE_LINE,
+  MAX_SSE_RETRY,
+  SSEParser,
+  decodeEvent,
+  type EventConnector,
+  type EventFilter,
+  type SSEMessage,
+} from "./events.js";
+export { filesPath, type CopyFromOptions } from "./files.js";
+export {
   PIPE_PREFIX,
   dialStdioArgs,
   formatHost,
@@ -69,6 +97,7 @@ export {
   type ParseHostOptions,
 } from "./host.js";
 export { checkRuntimeDir, defaultSocket, pipeName, runtimeDir, windowsRuntimeDir, type PathEnv } from "./paths.js";
+export { MAX_SSH_MESSAGE, SSHStream } from "./ssh.js";
 export { cleanLines, cleanText } from "./text.js";
 export {
   MAX_TLS_BUNDLE_SIZE,
@@ -90,7 +119,18 @@ export {
   resolveHost,
   type DispatcherOptions,
 } from "./transport.js";
+export {
+  DEFAULT_SSH_COMMAND,
+  MAX_SSH_COMMAND,
+  MAX_SSH_CONNECTIONS,
+  SSHConnection,
+  SSHError,
+  checkSSHCommand,
+  createSSHDispatcher,
+  type SSHDispatcherOptions,
+} from "./transport-ssh.js";
 export { VERSION } from "./version.js";
+export { WebSocketCloseError, WebSocketProtocolError } from "./websocket.js";
 export { API_VERSION, operations, type Method, type OperationId, type OperationInfo, type Scope } from "./generated/operations.js";
 export type { components, paths } from "./generated/schema.js";
 export type * from "./generated/types.js";

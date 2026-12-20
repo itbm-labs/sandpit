@@ -1,5 +1,6 @@
 // This file selects the daemon and makes the connections to it: a Unix
-// socket, a named pipe on Windows, or mutual TLS 1.3 for a tcp:// host.
+// socket, a named pipe on Windows, mutual TLS 1.3 for a tcp:// host, or
+// the ssh program for an ssh:// host (see transport-ssh.ts).
 
 import { statSync } from "node:fs";
 import { Agent, buildConnector, type Dispatcher } from "undici";
@@ -8,6 +9,7 @@ import { formatHost, parseHost, urlHost, type DaemonHost } from "./host.js";
 import { checkRuntimeDir, defaultSocket, runtimeDir, type PathEnv } from "./paths.js";
 import { trimSpace } from "./text.js";
 import type { TLSOptions } from "./tls.js";
+import { createSSHDispatcher } from "./transport-ssh.js";
 
 /** The time limit of a connection to a local socket, in milliseconds. */
 export const LOCAL_DIAL_TIMEOUT = 5_000;
@@ -63,6 +65,13 @@ export interface DispatcherOptions {
   uid?: number;
   /** The platform. The default is process.platform. */
   platform?: NodeJS.Platform;
+  /**
+   * The path of the ssh program for an ssh:// host, for example a wrapper
+   * or a test program. The value is one program, with no arguments: the
+   * client never splits it and never runs a shell. A name with no path
+   * separator is looked up in PATH. The default is "ssh".
+   */
+  sshCommand?: string;
 }
 
 /**
@@ -78,6 +87,10 @@ export interface DispatcherOptions {
  *
  * For a tcp:// host, it uses TLS 1.3 only, with the client certificate of
  * tls, and it checks the server certificate.
+ *
+ * For an ssh:// host, each connection is a new process of the ssh program
+ * of the system, with the arguments of dialStdioArgs and no shell (see
+ * createSSHDispatcher). At most 4 ssh processes run for one dispatcher.
  */
 export function createDispatcher(h: DaemonHost, o: DispatcherOptions = {}): Dispatcher {
   let connect: buildConnector.connector;
@@ -94,10 +107,7 @@ export function createDispatcher(h: DaemonHost, o: DispatcherOptions = {}): Disp
       connect = tlsConnector(h, o.tls);
       break;
     case "ssh":
-      throw new HostError(
-        "an ssh:// daemon host needs the ssh transport, which this version of the TypeScript SDK does not have; " +
-          "use a tcp:// host with mutual TLS, or the sandpit CLI",
-      );
+      return withoutBrowserHeaders(createSSHDispatcher(h, { command: o.sshCommand, platform: o.platform }));
   }
   return withoutBrowserHeaders(
     new Agent({

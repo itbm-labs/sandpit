@@ -258,8 +258,13 @@ describe("connect", () => {
     expect(() => Sandpit.connect({ host: "http://server" })).toThrow(HostError);
   });
 
-  it("refuses an ssh:// host until the ssh transport is there", () => {
-    expect(() => Sandpit.connect({ host: "ssh://me@server" })).toThrow(/ssh transport/);
+  it("accepts an ssh:// host and starts no ssh until the first request", async () => {
+    const c = Sandpit.connect({ host: "ssh://me@server", sshCommand: "/nonexistent/ssh" });
+    await c.close();
+  });
+
+  it("refuses an ssh:// host with a user that can be an ssh option", () => {
+    expect(() => Sandpit.connect({ host: "ssh://-oProxyCommand=x@server" })).toThrow(HostError);
   });
 
   it("refuses a tcp:// host with no client certificate", () => {

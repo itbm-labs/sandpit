@@ -12,13 +12,7 @@ import {
   type Dispatcher,
   type RequestInit,
 } from "undici";
-import {
-  RequestError,
-  SandpitError,
-  UnreachableError,
-  errorFromAnswer,
-  errorFromOperation,
-} from "./errors.js";
+import { RequestError, errorFromAnswer, errorFromOperation } from "./errors.js";
 import type { operations as Operations, paths } from "./generated/schema.js";
 import type {
   Approval,
@@ -83,12 +77,31 @@ import type {
   TokenCreated,
   Volume,
 } from "./generated/types.js";
+import type { Duplex } from "node:stream";
+import { AttachSession, MAX_ATTACH_FRAME, type AttachOptions } from "./attach.js";
+import { EventStream, type EventFilter } from "./events.js";
+import { filesPath, type CopyFromOptions } from "./files.js";
 import { formatHost, type DaemonHost } from "./host.js";
+import {
+  MAX_ERROR_BODY,
+  checkPathSegments,
+  okStream,
+  readBody,
+  readError,
+  readStream,
+  retryable,
+  sameOrigin,
+  sleep,
+  transportError,
+  withQuery,
+} from "./http.js";
 import type { PathEnv } from "./paths.js";
 import { goQuote, trimSpace } from "./text.js";
 import { checkTLSOptions, checkToken, readTLSBundle, tlsOptionsFromBundle, type TLSOptions } from "./tls.js";
 import { baseURL, createDispatcher, resolveHost, withoutBrowserHeaders } from "./transport.js";
+import { MAX_SSH_MESSAGE, SSHStream } from "./ssh.js";
 import { VERSION } from "./version.js";
+import { WebSocketConnection, dialWebSocket } from "./websocket.js";
 
 /** The environment variables that Sandpit.fromEnv reads. */
 export const Env = {
@@ -98,10 +111,11 @@ export const Env = {
   Token: "SANDPIT_TOKEN",
   /** The path of a client bundle file for a tcp:// host. */
   TLSBundle: "SANDPIT_TLS_BUNDLE",
+  /** The path of the ssh program for an ssh:// host. The default is "ssh". */
+  SSHCommand: "SANDPIT_SSH_COMMAND",
 } as const;
 
-/** The largest error answer that the client reads, in bytes. Go reads the same. */
-export const MAX_ERROR_BODY = 64 * 1024;
+export { MAX_ERROR_BODY };
 
 /** The default limit of a JSON answer, in bytes (64 MiB). */
 export const DEFAULT_MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
@@ -134,6 +148,13 @@ export interface SandpitOptions {
   tlsBundle?: string;
   /** The TLS settings for a tcp:// host. Do not use them with `tlsBundle`. */
   tls?: TLSOptions;
+  /**
+   * The path of the ssh program for an ssh:// host, for example a wrapper
+   * or a test program. The value is one program, with no arguments: the
+   * client never splits it and never runs a shell. A name with no path
+   * separator is looked up in PATH. The default is "ssh".
+   */
+  sshCommand?: string;
   /** The User-Agent header. The default is "sandpit-ts/VERSION". "" sends the default of undici. */
   userAgent?: string;
   /** The first and the longest interval of `wait` between two polls, in milliseconds. */
@@ -348,6 +369,9 @@ export class Sandpit {
 
   readonly #transport: Dispatcher;
   #closing: Promise<void> | undefined;
+  // #stopStreams aborts in close. It ends the open event streams, because
+  // the close of the dispatcher waits until each request in progress ends.
+  readonly #stopStreams = new AbortController();
   readonly #token: string;
   readonly #userAgent: string;
   readonly #origin: string;
@@ -383,7 +407,7 @@ export class Sandpit {
     this.api = createClient<paths>({
       baseUrl: this.baseUrl,
       redirect: "manual",
-      Request: UndiciRequest as unknown as typeof globalThis.Request,
+      Request: CheckedRequest as unknown as typeof globalThis.Request,
       fetch: (req) => this.#apiFetch(req as unknown as UndiciRequest) as unknown as Promise<globalThis.Response>,
     });
   }
@@ -391,8 +415,8 @@ export class Sandpit {
   /**
    * connect returns a client for the daemon of opts.host. It reads and
    * checks the host, the token and the TLS settings, but it does not
-   * connect to the daemon. An ssh:// host is refused: this version of the
-   * SDK has no ssh transport.
+   * connect to the daemon. For an ssh:// host, each connection runs the
+   * ssh program of the system (see createDispatcher).
    */
   static connect(opts: SandpitOptions = {}): Sandpit {
     if (opts.tls !== undefined && opts.tlsBundle !== undefined) {
@@ -416,15 +440,18 @@ export class Sandpit {
     if (token !== "") {
       checkToken(token);
     }
-    const dispatcher = opts.dispatcher ?? createDispatcher(h, { tls, uid: opts.paths?.uid, platform: opts.paths?.platform });
+    const dispatcher =
+      opts.dispatcher ??
+      createDispatcher(h, { tls, uid: opts.paths?.uid, platform: opts.paths?.platform, sshCommand: opts.sshCommand });
     return new Sandpit(h, dispatcher, token, opts);
   }
 
   /**
    * fromEnv returns a client for the host in SANDPIT_HOST, with the token
-   * in SANDPIT_TOKEN and the client bundle in SANDPIT_TLS_BUNDLE. A value
-   * in opts replaces the value of a variable. An empty variable has no
-   * effect. With no SANDPIT_HOST, the client uses the local daemon.
+   * in SANDPIT_TOKEN, the client bundle in SANDPIT_TLS_BUNDLE and the ssh
+   * program in SANDPIT_SSH_COMMAND. A value in opts replaces the value of a
+   * variable. An empty variable has no effect. With no SANDPIT_HOST, the
+   * client uses the local daemon.
    */
   static fromEnv(opts: SandpitOptions = {}, env: Record<string, string | undefined> = process.env): Sandpit {
     const o: SandpitOptions = { ...opts, paths: { env, ...opts.paths } };
@@ -443,14 +470,27 @@ export class Sandpit {
         o.tlsBundle = b;
       }
     }
+    if (o.sshCommand === undefined) {
+      const c = env[Env.SSHCommand] ?? "";
+      if (c !== "") {
+        o.sshCommand = c;
+      }
+    }
     return Sandpit.connect(o);
   }
 
   /**
    * close closes the connections to the daemon. The client cannot send
    * requests after it. You can call close more than one time.
+   *
+   * close ends each open event stream of events with a RequestError. It
+   * waits until the other requests in progress end. An attach session and
+   * an SSH stream stay open: close them yourself.
    */
   async close(): Promise<void> {
+    if (!this.#stopStreams.signal.aborted) {
+      this.#stopStreams.abort(new RequestError("the client is closed"));
+    }
     this.#closing ??= this.#transport.close();
     await this.#closing;
   }
@@ -470,12 +510,15 @@ export class Sandpit {
    * check of the status and no limit of the body. path is the path of the
    * API with the query, for example "/v1/system/health". The client adds
    * the token and the User-Agent. Use it for the streams of the API. A
-   * transport error is an UnreachableError or a RequestError.
+   * transport error is an UnreachableError or a RequestError. A path with
+   * a segment that is empty, "." or ".." gives a TypeError: the URL parser
+   * would remove the segment and send the request to another path.
    */
   async fetch(path: string, init: RequestInit = {}): Promise<UndiciResponse> {
     if (!path.startsWith("/") || path.startsWith("//")) {
       throw new TypeError("the path must start with one /, for example /v1/system/health");
     }
+    checkPathSegments(path);
     return this.#send(new UndiciRequest(this.baseUrl + path, { redirect: "manual", ...init }));
   }
 
@@ -1457,6 +1500,145 @@ export class Sandpit {
       ),
     );
   }
+
+  // Streams: the events, the attach and SSH WebSockets, and the files.
+
+  /**
+   * events opens the event stream of the daemon (server-sent events). It
+   * throws the error of the first connection. Read the events with for
+   * await, and close the stream at the end. When the connection breaks,
+   * the stream connects again with Last-Event-ID (see EventStream). A
+   * line of the stream must be at most 1 MiB, and the data of one event
+   * at most 4 MiB.
+   */
+  async events(filter: EventFilter = {}): Promise<EventStream> {
+    // close ends the stream with the signal.
+    const stop = this.#stopStreams.signal;
+    const ended = filter.signal ? AbortSignal.any([filter.signal, stop]) : stop;
+    return EventStream.open(async (lastEventId, signal) => {
+      const q = new URLSearchParams();
+      if (filter.types !== undefined && filter.types.length > 0) {
+        q.set("types", filter.types.join(","));
+      }
+      if (filter.sandbox) {
+        q.set("sandbox", filter.sandbox);
+      }
+      const headers: Record<string, string> = { accept: "text/event-stream" };
+      if (lastEventId !== "") {
+        headers["last-event-id"] = lastEventId;
+      }
+      const res = await this.fetch(withQuery("/v1/events", q), { headers, signal });
+      return okStream(res, signal);
+    }, { ...filter, signal: ended });
+  }
+
+  /**
+   * attach connects to a command session (see createExec) with the attach
+   * WebSocket, and starts to copy the input and the output. Use wait to
+   * get the exit code. Call close, or abort the signal, to end the attach:
+   * the command session keeps running in the sandbox. Each frame is at
+   * most 1 MiB. An unknown session gives a SandpitError with the code
+   * not_found.
+   */
+  async attach(execId: string, o: AttachOptions = {}): Promise<AttachSession> {
+    const ws = await this.#webSocket(`/v1/execs/${encodeURIComponent(execId)}/attach`, MAX_ATTACH_FRAME, o.signal);
+    return AttachSession.start(ws, o);
+  }
+
+  /**
+   * dialSSH opens an SSH connection to a sandbox. It returns a Duplex
+   * stream that carries the bytes of one SSH connection, as WebSocket
+   * binary messages of at most 1 MiB. Give the stream to an SSH client,
+   * and check the host key of the server against the key of sandboxSSH.
+   *
+   * A sandbox that does not run gives a SandpitError with the code
+   * conflict. An old guest agent, or a sandbox with 32 open SSH
+   * connections, gives the code unavailable: for an old guest agent, stop
+   * and start the sandbox. The signal limits only the dial. Destroy or end
+   * the stream when you are done.
+   */
+  async dialSSH(sandbox: string, o: CallOptions = {}): Promise<Duplex> {
+    const ws = await this.#webSocket(`/v1/sandboxes/${encodeURIComponent(sandbox)}/ssh/connect`, MAX_SSH_MESSAGE, o.signal);
+    return new SSHStream(ws);
+  }
+
+  /**
+   * copyFrom returns a tar stream of the absolute path in a sandbox. The
+   * top entry has the base name of path. Cancel the stream if you do not
+   * read it to the end.
+   *
+   * The stream comes from the guest, so it is untrusted, and nothing makes
+   * the guest keep to one top entry. Before you write an entry to disk,
+   * refuse an absolute name, a name with "..", and a link that points out
+   * of the target folder. The SDK does not extract tar streams.
+   */
+  async copyFrom(sandbox: string, path: string, o: CopyFromOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.fetch(filesPath(sandbox, path, o.followLinks ?? false), {
+      headers: { accept: "application/x-tar" },
+      signal: o.signal,
+    });
+    return okStream(res, o.signal);
+  }
+
+  /**
+   * copyTo sends a tar stream to a sandbox. The guest extracts it into the
+   * folder at the absolute path. The guest refuses entries that go out of
+   * the folder, never writes through a symbolic link, drops the set-user-ID
+   * and set-group-ID bits, and skips devices and FIFOs. The call does not
+   * send the stream again after an error.
+   */
+  async copyTo(sandbox: string, path: string, body: TarBody, o: CallOptions = {}): Promise<void> {
+    const res = await this.fetch(filesPath(sandbox, path), {
+      method: "PUT",
+      headers: { "content-type": "application/x-tar" },
+      body,
+      duplex: "half",
+      signal: o.signal,
+    });
+    if (res.status < 200 || res.status >= 300) {
+      throw await readError(res, o.signal);
+    }
+    await readBody(res, MAX_ERROR_BODY, o.signal);
+  }
+
+  // #webSocket sends the WebSocket handshake for path through the
+  // dispatcher of the client, with the token and the User-Agent. maxMessage
+  // limits the size of each message that the client reads.
+  async #webSocket(path: string, maxMessage: number, signal?: AbortSignal): Promise<WebSocketConnection> {
+    checkPathSegments(path);
+    const headers: Record<string, string> = {};
+    if (this.#userAgent !== "") {
+      headers["user-agent"] = this.#userAgent;
+    }
+    if (this.#token !== "") {
+      headers.authorization = `Bearer ${this.#token}`;
+    }
+    const socket = await dialWebSocket({ dispatcher: this.dispatcher, origin: this.#origin, path, headers, signal });
+    return new WebSocketConnection(socket, maxMessage);
+  }
+}
+
+// CheckedRequest is the Request of the openapi-fetch client. It refuses a
+// path segment that is empty, "." or "..", before the URL parser removes
+// it (see checkPathSegments).
+class CheckedRequest extends UndiciRequest {
+  constructor(input: ConstructorParameters<typeof UndiciRequest>[0], init?: RequestInit) {
+    if (typeof input === "string") {
+      checkPathSegments(urlPath(input));
+    }
+    super(input, init);
+  }
+}
+
+// urlPath returns the path and the query of an absolute URL, with no
+// change by the URL parser.
+function urlPath(url: string): string {
+  const scheme = url.indexOf("://");
+  if (scheme < 0) {
+    return url;
+  }
+  const slash = url.indexOf("/", scheme + 3);
+  return slash < 0 ? "/" : url.slice(slash);
 }
 
 // answer waits for an answer of openapi-fetch. A JSON body that is not
@@ -1470,175 +1652,4 @@ async function answer<T>(p: Promise<Answer<T>>): Promise<Answer<T>> {
     }
     throw err;
   }
-}
-
-function sameOrigin(url: string, origin: string): boolean {
-  try {
-    return new URL(url).origin === origin;
-  } catch {
-    return false;
-  }
-}
-
-// errorCodes returns the error codes in the cause chain of err.
-function errorCodes(err: unknown): string[] {
-  const out: string[] = [];
-  const seen = new Set<unknown>();
-  for (let e = err; e instanceof Error && !seen.has(e); e = e.cause) {
-    seen.add(e);
-    const code = (e as NodeJS.ErrnoException).code;
-    if (typeof code === "string") {
-      out.push(code);
-    }
-  }
-  return out;
-}
-
-// rootCause returns the last error in the cause chain of err.
-function rootCause(err: unknown): unknown {
-  const seen = new Set<unknown>();
-  let e = err;
-  while (e instanceof Error && e.cause !== undefined && !seen.has(e)) {
-    seen.add(e);
-    e = e.cause;
-  }
-  return e;
-}
-
-function isAbort(err: unknown, signal?: AbortSignal | null): boolean {
-  if (signal?.aborted) {
-    return true;
-  }
-  return err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
-}
-
-/**
- * transportError maps an error of undici to the error of the SDK: the
- * abort reason of the signal, an UnreachableError, or a RequestError.
- */
-function transportError(err: unknown, signal?: AbortSignal | null): unknown {
-  if (isAbort(err, signal) || err instanceof RequestError || err instanceof SandpitError) {
-    return err;
-  }
-  const seen = new Set<unknown>();
-  for (let e = err; e instanceof Error && !seen.has(e); e = e.cause) {
-    seen.add(e);
-    if (e instanceof UnreachableError) {
-      return e;
-    }
-  }
-  const root = rootCause(err);
-  const text = root instanceof Error ? root.message : String(root);
-  return new RequestError(`request to the Sandpit daemon failed: ${text}`, { cause: err });
-}
-
-/**
- * retryable tells if a request with an Idempotency-Key can go again: the
- * connection broke after the client sent the request (an end of file, a
- * reset or a broken pipe).
- */
-function retryable(err: unknown): boolean {
-  if (!(err instanceof RequestError) || err.cause === undefined) {
-    return false;
-  }
-  return errorCodes(err).some((c) => c === "ECONNRESET" || c === "EPIPE" || c === "UND_ERR_SOCKET");
-}
-
-// sleep waits ms milliseconds. An abort of the signal stops it with the
-// abort reason.
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(signal?.reason);
-    };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-// readStream reads at most limit bytes of a stream. over is true when the
-// stream has more bytes; the function then cancels the stream.
-async function readStream(
-  stream: ReadableStream<Uint8Array>,
-  limit: number,
-  signal?: AbortSignal | null,
-): Promise<{ data: Uint8Array; over: boolean }> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  let over = false;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      if (n + value.byteLength > limit) {
-        chunks.push(value.subarray(0, limit - n));
-        n = limit;
-        over = true;
-        break;
-      }
-      chunks.push(value);
-      n += value.byteLength;
-    }
-  } catch (err) {
-    throw transportError(err, signal);
-  } finally {
-    if (over) {
-      await reader.cancel().catch(() => undefined);
-    }
-    reader.releaseLock();
-  }
-  return { data: Buffer.concat(chunks, n), over };
-}
-
-async function readBody(
-  res: UndiciResponse,
-  limit: number,
-  signal?: AbortSignal | null,
-): Promise<{ data: Uint8Array; over: boolean }> {
-  if (res.body === null) {
-    return { data: new Uint8Array(0), over: false };
-  }
-  return readStream(res.body as unknown as ReadableStream<Uint8Array>, limit, signal);
-}
-
-// withQuery adds the query q to path, when q is not empty.
-function withQuery(path: string, q: URLSearchParams): string {
-  const qs = q.toString();
-  return qs === "" ? path : `${path}?${qs}`;
-}
-
-// okStream returns the body of a 200 answer of fetch as a stream. Another
-// status gives the SandpitError of the answer.
-async function okStream(res: UndiciResponse, signal?: AbortSignal): Promise<ReadableStream<Uint8Array>> {
-  if (res.status !== 200) {
-    throw await readError(res, signal);
-  }
-  return (res.body ?? new ReadableStream<Uint8Array>({ start: (c) => c.close() })) as ReadableStream<Uint8Array>;
-}
-
-/**
- * readError reads the error answer res, up to 64 KiB, and returns its
- * SandpitError.
- */
-async function readError(res: UndiciResponse, signal?: AbortSignal | null): Promise<SandpitError> {
-  const { data } = await readBody(res, MAX_ERROR_BODY, signal);
-  const text = Buffer.from(data).toString("utf8");
-  let body: unknown = text;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    // The body is not JSON: errorFromAnswer uses its text.
-  }
-  return errorFromAnswer(res.status, body);
 }

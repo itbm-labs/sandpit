@@ -31,6 +31,7 @@ await sandpit.close();
 | `SANDPIT_HOST` | The daemon. Empty selects the local daemon. |
 | `SANDPIT_TOKEN` | The API token (`sandpit_...`). |
 | `SANDPIT_TLS_BUNDLE` | The client bundle for a `tcp://` host. |
+| `SANDPIT_SSH_COMMAND` | The `ssh` program for an `ssh://` host. The default is `ssh` on the `PATH`. |
 
 Use `Sandpit.connect` to give the values in code. An option of
 `Sandpit.fromEnv` has priority over its variable.
@@ -45,9 +46,41 @@ Use `Sandpit.connect` to give the values in code. An option of
 | `tcp://host:port` | A remote daemon over mutual TLS 1.3. |
 | `ssh://[user@]host[:port][/socket]` | A remote daemon over SSH. |
 
-The SDK checks an `ssh://` host with the rules of the CLI. This version
-does not have the SSH transport, so `Sandpit.connect` refuses an `ssh://`
-host. Use a `tcp://` host or the `sandpit` CLI for now.
+The SDK checks an `ssh://` host with the rules of the CLI. A user or a
+host that starts with `-` is not valid, because `ssh` can read it as an
+option.
+
+### SSH
+
+For an `ssh://` host, the SDK runs the system `ssh` program, as the CLI
+does:
+
+```sh
+ssh -o BatchMode=yes [-p PORT] -- [USER@]HOST sandpit system dial-stdio [--socket PATH]
+```
+
+The SDK runs the program with an argument list, not with a shell. Each
+connection has its own `ssh` process, and a client runs at most 4 of them.
+A request waits for a free process. The SDK stops idle connections when an
+attach session or an SSH stream needs a process. An open attach session or
+SSH stream keeps its process until it ends.
+
+`BatchMode=yes` turns off the password and passphrase prompts. Load your
+key into `ssh-agent`, and add the host key of the server to
+`~/.ssh/known_hosts` before you connect. Use `~/.ssh/config` for the other
+settings of `ssh`.
+
+`SANDPIT_SSH_COMMAND` or the `sshCommand` option replaces the path of the
+program only. It cannot add arguments.
+
+A remote daemon needs a token for each request. Make one on the server
+with `sandpit token create`, and give it in `SANDPIT_TOKEN` or in the
+`token` option.
+
+When `ssh` fails, the SDK gives an `UnreachableError`. Its `cause` is an
+`SSHError` with the exit code of `ssh`, the last 64 KiB of its error output
+and a `hint`, for example for a host key that `ssh` does not know or a
+server with no `sandpit` command.
 
 For the local daemon, the SDK checks the runtime folder and the owner of
 the socket file. Node.js cannot read the process at the other end of a
@@ -72,7 +105,75 @@ can read, and a bundle that has expired. The bundle has a token: the SDK
 uses it when you give no other token. You can also give the certificates
 yourself with the `tls` option.
 
-## Streams
+## Events
+
+`events` returns an `EventStream`. Read it with `for await`:
+
+```ts
+const events = await sandpit.events({ types: ["network.decision"] });
+for await (const ev of events) {
+  console.log(ev.seq, ev.type, ev.sandbox);
+}
+```
+
+When the connection breaks, the stream connects again after a short wait.
+It sends the ID of the last event in the `Last-Event-ID` header, so it
+loses no event. Set `noReconnect` to stop at the first error. When the
+daemon refuses the new connection with a 4xx status, the stream throws the
+error and closes. Call `close`, stop the loop, or abort the `signal` to end
+the stream. `Sandpit.close` also ends each open event stream with a
+`RequestError`.
+
+The SDK refuses a line longer than 1 MiB and event data larger than 4 MiB.
+
+## Attach
+
+`attach` connects to a command session of `createExec`:
+
+```ts
+const exec = await sandpit.createExec(id, { cmd: ["sh"], tty: true, stdin: true });
+const session = await sandpit.attach(exec.id, {
+  stdin: process.stdin,
+  stdout: process.stdout,
+  detachKeys: DEFAULT_DETACH_KEYS,
+  cols: process.stdout.columns,
+  rows: process.stdout.rows,
+});
+const code = await session.wait();
+```
+
+`stdout` and `stderr` can be a Node.js stream, a web `WritableStream` or a
+function. `stdin` can be a Node.js stream, a web `ReadableStream` or an
+async iterable. When the attach ends, the SDK stops the `stdin` stream:
+it destroys a Node.js stream such as `process.stdin`. To keep the stream
+open, leave `stdin` unset, and copy from the stream with `write`. You can
+also send input with `write`, and end it with `closeStdin`. `resize` sets
+the terminal size, and `signal` sends a signal, for example `SIGINT`.
+
+With no `detachKeys`, detach is off. `DEFAULT_DETACH_KEYS` is Ctrl-P
+Ctrl-Q, as in Docker. After the detach keys or `close`, `wait` throws
+`DetachedError`. The command keeps running in the
+sandbox. When the connection closes before the command exits, `wait`
+throws `NoExitCodeError`.
+
+Each attach frame is at most 1 MiB.
+
+## SSH streams
+
+`dialSSH` opens an SSH connection to a sandbox. It returns a Node.js
+`Duplex` stream. Give it to an SSH client library, and check the host key
+of the server against the key of `sandboxSSH`. The sandbox must run. Each
+WebSocket message of the stream is at most 1 MiB.
+
+## Files
+
+`copyFrom` returns a tar stream of a path in a sandbox. `copyTo` sends a
+tar stream into a folder of a sandbox. The SDK does not read or write tar
+entries. A tar stream from a sandbox can have entries with `..`, absolute
+paths or links that point out of the target folder. Refuse such entries
+before you write them to the host.
+
+## Other streams
 
 Some helpers send or return a tar stream or a stream of lines:
 
@@ -86,6 +187,13 @@ Some helpers send or return a tar stream or a stream of lines:
 
 A returned stream is a web `ReadableStream`. Read it to the end, or cancel
 it. An import does not send its stream again when the connection breaks.
+
+## IDs and names in a path
+
+The SDK puts IDs and names in the request path. The URL parser removes a
+path segment `.` or `..`, so the request would go to another path. The SDK
+refuses an empty ID or name, `.` and `..` with a `TypeError` before it
+sends the request. `fetch` uses the same rule.
 
 ## Web browsers
 
@@ -104,6 +212,11 @@ web browser.
 | `HostError` | The host value is not valid. |
 | `TLSBundleError` | The client bundle is not valid. |
 | `UnsafeDirError` | Other users can change the runtime folder. |
+| `SSHError` | The `ssh` program failed. It is the `cause` of an `UnreachableError`. |
+| `WebSocketCloseError` | An attach session or an SSH stream closed with an error code. |
+| `WebSocketProtocolError` | The daemon broke the WebSocket protocol. |
+| `DetachedError` | The attach session ended with the detach keys or `close`. |
+| `NoExitCodeError` | The attach connection closed before the command exited. |
 
 Helpers such as `isNotFound(err)` and `isForbidden(err)` read the code.
 
@@ -124,7 +237,13 @@ the messages of its errors.
 make sdk-fake        # builds bin/sandpit-sdk-fake, a fake daemon for the tests
 make sdk-check       # generates the code and runs typecheck, lint and test
 npm run generate     # writes src/generated from api/openapi.yaml
+npm run test:e2e     # runs the e2e tests against the daemon of SANDPIT_HOST
 ```
+
+The e2e tests make one mountless sandbox from `SANDPIT_E2E_TEMPLATE` (the
+default is `alpine:3.22`), and remove it at the end. They skip when
+`SANDPIT_HOST` is not set. With `SANDPIT_E2E_REQUIRE=1`, a missing
+`SANDPIT_HOST` is a failure.
 
 Commit the files in `src/generated`. `make sdk-check` fails when they are
 not up to date.
