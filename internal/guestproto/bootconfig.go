@@ -110,8 +110,8 @@ func (c *BootConfig) Validate() error {
 		if err := checkSerial("rw_serial", c.RWSerial); err != nil {
 			return err
 		}
-		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil {
-			return errors.New("boot configuration: a builder VM has no shares, shadow folders, Docker folder, network card or review overlay")
+		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil || c.ResetRoot {
+			return errors.New("boot configuration: a builder VM has no shares, shadow folders, Docker folder, network card, review overlay or root reset")
 		}
 	case BootModeExport:
 		// An export VM has one disk: the read-write disk of a stopped
@@ -123,8 +123,8 @@ func (c *BootConfig) Validate() error {
 		if err := checkSerial("rw_serial", c.RWSerial); err != nil {
 			return err
 		}
-		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil {
-			return errors.New("boot configuration: an export VM has no shares, shadow folders, Docker folder, network card or review overlay")
+		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil || c.ResetRoot {
+			return errors.New("boot configuration: an export VM has no shares, shadow folders, Docker folder, network card, review overlay or root reset")
 		}
 	case "":
 		return errors.New("boot configuration: no mode")

@@ -76,6 +76,9 @@ func TestKitJSONRoundTrip(t *testing.T) {
 	roundTrip(t, KitHookResult{Name: "n", Exit: 2, Output: []byte("err")}, `{"name":"n","exit":2,"output":"ZXJy"}`)
 	roundTrip(t, KitHookResult{Name: "n"}, `{"name":"n","exit":0}`)
 	roundTrip(t, PortReverse{Proto: ReverseUDP, GuestPort: 5353}, `{"proto":"udp","guest_port":5353}`)
+	roundTrip(t, KitDockerd{AutoStart: true, WaitSec: 120}, `{"auto_start":true,"wait_sec":120}`)
+	roundTrip(t, KitDockerd{}, `{}`)
+	roundTrip(t, KitConfig{Dockerd: &KitDockerd{}}, `{"dockerd":{}}`)
 	roundTrip(t, KitConfig{}, `{}`)
 	roundTrip(t, KitConfig{Launch: []string{"agent"}, Confine: KitConfine{PIDNS: KitPIDNSChild}},
 		`{"launch":["agent"],"confine":{"pidns":"child"}}`)
@@ -157,6 +160,10 @@ func TestKitConfigValidate(t *testing.T) {
 		{"file next to the kit folder", func(k *KitConfig) { k.Files = []KitFile{file("/run/sandpit-kitten")} }},
 		{"empty env value", func(k *KitConfig) { k.Install[0].Env = []string{"A="} }},
 		{"no open-url", func(k *KitConfig) { k.OpenURL = nil }},
+		{"engine with autoStart", func(k *KitConfig) { k.Dockerd = &KitDockerd{AutoStart: true, WaitSec: 1} }},
+		{"longest engine time limit", func(k *KitConfig) { k.Dockerd = &KitDockerd{AutoStart: true, WaitSec: MaxKitDockerdWait} }},
+		{"engine without autoStart", func(k *KitConfig) { k.Dockerd = &KitDockerd{} }},
+		{"no engine", func(k *KitConfig) { k.Dockerd = nil }},
 		{"JSON context file", func(k *KitConfig) {
 			k.Context[0].Path = ".claude.json"
 			k.Context[0].Format = AgentFileFormatJSON
@@ -247,6 +254,10 @@ func TestKitConfigValidate(t *testing.T) {
 		{"same skill target twice", func(k *KitConfig) { k.Skills = append(k.Skills, k.Skills[0]) }, "same target"},
 		{"too many skills", func(k *KitConfig) { k.Skills = make([]KitSkillMount, MaxKitFiles+1) }, "skill folders"},
 		{"negative open-url budget", func(k *KitConfig) { k.OpenURL.Budget = -1 }, "budget"},
+		{"engine with no time limit", func(k *KitConfig) { k.Dockerd = &KitDockerd{AutoStart: true} }, "dockerd.wait_sec"},
+		{"negative engine time limit", func(k *KitConfig) { k.Dockerd = &KitDockerd{AutoStart: true, WaitSec: -1} }, "dockerd.wait_sec"},
+		{"long engine time limit", func(k *KitConfig) { k.Dockerd = &KitDockerd{AutoStart: true, WaitSec: MaxKitDockerdWait + 1} }, "dockerd.wait_sec"},
+		{"engine time limit without autoStart", func(k *KitConfig) { k.Dockerd = &KitDockerd{WaitSec: 5} }, "dockerd.auto_start"},
 		{"large JSON", func(k *KitConfig) {
 			for i := range 9 {
 				k.Files = append(k.Files, KitFile{Path: "/opt/big" + strings.Repeat("x", i), Content: make([]byte, MaxKitFileBytes)})

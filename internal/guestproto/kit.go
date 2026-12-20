@@ -43,7 +43,8 @@ import (
 //
 // The hello answer lists FeatureKit when the guest agent serves
 // OpKitInstall and OpKitStart, FeatureKitConfine when it applies
-// Config.Kit.Confine, and FeaturePortReverse when it serves
+// Config.Kit.Confine, FeatureKitDockerd when it applies
+// Config.Kit.Dockerd, and FeaturePortReverse when it serves
 // OpPortReverse.
 //
 // A KitHookResult comes from the guest and is untrusted. The guest cuts
@@ -75,6 +76,25 @@ const (
 	FeatureKitConfine = "kit-confine"
 	// FeaturePortReverse is the feature of OpPortReverse.
 	FeaturePortReverse = "port-reverse"
+	// FeatureKitDockerd tells that the guest agent applies
+	// Config.Kit.Dockerd.
+	FeatureKitDockerd = "kit-dockerd"
+)
+
+// The Docker Engine of dockerd@1 (KitConfig.Dockerd).
+const (
+	// MaxKitDockerdWait is the largest KitDockerd.WaitSec: 30 minutes.
+	MaxKitDockerdWait = 30 * 60
+	// KitDockerdNoAnswer is the end of the error text of an OpKitStart
+	// answer when the Docker Engine did not answer GET /_ping in the time
+	// limit (KitDockerd.WaitSec). The daemon compares the text with it,
+	// and then gives its own error, which names the time limit. It never
+	// shows the error text of the guest.
+	KitDockerdNoAnswer = "the Docker Engine did not answer GET /_ping on /var/run/docker.sock in the time limit"
+	// KitDockerdNoProgram is the end of the error text of an OpKitStart
+	// answer when the PATH of the image has no dockerd. The daemon
+	// compares the text with it, and then gives its own error.
+	KitDockerdNoProgram = "the PATH of the image has no dockerd"
 )
 
 // KitDir is the guest folder of the kits: the guest agent writes the
@@ -201,6 +221,23 @@ type KitConfig struct {
 	// OpenURL is the open-url setting. Nil means that kit URLs use the
 	// BROWSER shim rules.
 	OpenURL *KitOpenURL `json:"open_url,omitempty"`
+	// Dockerd is the Docker Engine of dockerd@1. Nil means that the guest
+	// agent never starts a Docker Engine, also when the image has
+	// dockerd.
+	Dockerd *KitDockerd `json:"dockerd,omitempty"`
+}
+
+// KitDockerd is the Docker Engine of dockerd@1. The guest agent applies it
+// only when FeatureKitDockerd is in its hello answer.
+type KitDockerd struct {
+	// AutoStart starts the engine at each OpKitStart, before the startup
+	// hooks. Without it, the guest agent never starts the engine: the
+	// kit starts it.
+	AutoStart bool `json:"auto_start,omitempty"`
+	// WaitSec is the time limit in seconds for the engine to answer GET
+	// /_ping on /var/run/docker.sock, 1 to MaxKitDockerdWait. It must be
+	// set when AutoStart is set.
+	WaitSec int `json:"wait_sec,omitempty"`
 }
 
 // KitHook is one install or startup hook. It runs in the guest only,
@@ -326,6 +363,8 @@ type PortReverse struct {
 //     different paths. The skill folders have valid names and different
 //     targets. A source is not in a Sandpit system path, and a target
 //     follows the rule of the file paths.
+//   - The Docker Engine: with AutoStart, a time limit from 1 to
+//     MaxKitDockerdWait seconds; without it, no time limit.
 //   - The JSON form has at most MaxKitConfigBytes bytes.
 //
 // Validate does not check that a user, a file or a program exists in the
@@ -409,6 +448,9 @@ func (k *KitConfig) Validate() error {
 	}
 	if k.OpenURL != nil && k.OpenURL.Budget < 0 {
 		return errors.New("kit: the open-url budget is less than zero")
+	}
+	if err := k.Dockerd.validate(); err != nil {
+		return err
 	}
 	// The other checks limit each part, so this marshal has a bounded
 	// size.
@@ -501,6 +543,19 @@ func (c KitConfine) validate() error {
 		if !strings.HasPrefix(d, "/dev/") {
 			return fmt.Errorf("kit: confine.devices[%d] is not in /dev", i)
 		}
+	}
+	return nil
+}
+
+// validate checks the Docker Engine setting. Nil is valid.
+func (d *KitDockerd) validate() error {
+	switch {
+	case d == nil:
+		return nil
+	case d.AutoStart && (d.WaitSec < 1 || d.WaitSec > MaxKitDockerdWait):
+		return fmt.Errorf("kit: dockerd.wait_sec is not 1 to %d seconds", MaxKitDockerdWait)
+	case !d.AutoStart && d.WaitSec != 0:
+		return errors.New("kit: dockerd.wait_sec is set, but dockerd.auto_start is not")
 	}
 	return nil
 }

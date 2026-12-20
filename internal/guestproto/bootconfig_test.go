@@ -63,6 +63,16 @@ func TestParseBootConfig(t *testing.T) {
 	if _, err := ParseBootConfig(data); err != nil {
 		t.Fatalf("minimal sandbox: %v", err)
 	}
+	// A sandbox can reset its root file system.
+	reset := testBootConfig()
+	reset.ResetRoot = true
+	data, _ = json.Marshal(reset)
+	if !strings.Contains(string(data), `"reset_root":true`) {
+		t.Errorf("the JSON has no reset_root: %s", data)
+	}
+	if got, err := ParseBootConfig(data); err != nil || !got.ResetRoot {
+		t.Fatalf("sandbox with a root reset: %+v, %v", got, err)
+	}
 
 	// An export VM has only the read-write disk.
 	export := BootConfig{Mode: BootModeExport, RWSerial: DiskSerialRW}
@@ -103,7 +113,7 @@ func TestBootConfigOmitsNewFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{`"review"`, `"transport"`} {
+	for _, key := range []string{`"review"`, `"transport"`, `"reset_root"`} {
 		if strings.Contains(string(data), key) {
 			t.Errorf("the JSON has %s: %s", key, data)
 		}
@@ -156,6 +166,10 @@ func TestParseBootConfigRefusesNewModes(t *testing.T) {
 		{"export with docker", exportBootConfig, func(c *BootConfig) { c.DockerDir = "/var/lib/docker" }, "an export VM has no shares"},
 		{"export with network", exportBootConfig, func(c *BootConfig) { c.Net = testBootConfig().Net }, "an export VM has no shares"},
 		{"export with review", exportBootConfig, func(c *BootConfig) { c.Review = &BootReview{Share: "m0", Path: "/w"} }, "review overlay"},
+		{"export with root reset", exportBootConfig, func(c *BootConfig) { c.ResetRoot = true }, "root reset"},
+		{"build with root reset", testBootConfig, func(c *BootConfig) {
+			c.Mode, c.BaseSerial, c.Shares, c.Shadows, c.DockerDir, c.Net, c.ResetRoot = BootModeBuild, "", nil, nil, "", NetConfig{}, true
+		}, "root reset"},
 
 		{"vsock with no MAC", testBootConfig, func(c *BootConfig) { c.Net.Transport, c.Net.MAC = NetTransportVsock, "" }, "net.transport vsock needs net.mac"},
 		{"vsock with a large MTU", testBootConfig, func(c *BootConfig) { c.Net.Transport, c.Net.MTU = NetTransportVsock, 1501 }, "net.mtu is larger than 1500 for net.transport vsock"},

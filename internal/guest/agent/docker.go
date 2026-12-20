@@ -83,7 +83,9 @@ type dockerd struct {
 	env []string
 	gid int // the group of the socket, or -1
 
-	lfd int // the listening socket
+	lfd int // the listening socket, or -1 for dockerd@1
+	// kit is the engine of dockerd@1 (kitdocker.go), or nil.
+	kit *kitEngine
 
 	mu       sync.Mutex
 	pid      int
@@ -103,6 +105,11 @@ type dockerd struct {
 // the mirror step (see configureMirror).
 func (a *agent) setupDocker() {
 	if !a.cfg.Docker {
+		return
+	}
+	if a.cfg.Kit != nil {
+		// A kit sandbox gets the Docker Engine only from dockerd@1.
+		a.setupKitDocker()
 		return
 	}
 	pathEnv := envValue(a.imageEnv, "PATH")

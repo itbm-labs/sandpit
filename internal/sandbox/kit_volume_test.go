@@ -594,11 +594,17 @@ func TestKitVolumePaths(t *testing.T) {
 	if !strings.Contains(e.Hint, "--reject-capability host-mount@1") {
 		t.Errorf("hint %q", e.Hint)
 	}
+	// Without dockerd@1, a kit sandbox has no Docker folder, so kit
+	// storage can be there. With the Docker Engine (from dockerd@1, or
+	// from a daemon of before dockerd@1), the storage is refused. The Kit
+	// Specification refuses it in a composition with dockerd@1.
 	docker := volumeKit(te, volumeCap(t, spec.Volume{Path: "/var/lib/docker/cache"}))
-	e = te.wantFailed(opOf(te.m.Create(bg, CreateRequest{Agent: "shell", Name: "docker", Kits: []kits.RefArgs{{Ref: docker}}})),
-		CodeInvalid, ReasonKitInvalid)
-	if !strings.Contains(e.Message, "overlaps the Docker folder /var/lib/docker") {
-		t.Errorf("error %q", e.Message)
+	te.create(CreateRequest{Agent: "shell", Name: "docker", Kits: []kits.RefArgs{{Ref: docker}}})
+	on := true
+	tr := &kits.Translation{Volumes: []kits.VolumeRequest{{Path: "/var/lib/docker/cache"}}}
+	err := te.m.impl.checkKitMountPaths(&Sandbox{Name: "docker", Docker: &on}, tr, nil)
+	if err == nil || !strings.Contains(err.Error(), "overlaps the Docker folder /var/lib/docker") {
+		t.Errorf("storage in the Docker folder: %v", err)
 	}
 
 	rw := []backend.Mount{{Source: extra, Destination: "/mnt/extra"}}

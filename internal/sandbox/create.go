@@ -245,8 +245,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	// The Docker Engine is on when the setting and the organisation
-	// policy allow it. A helper sandbox has none.
-	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil
+	// policy allow it. A helper sandbox has none. A kit sandbox gets it
+	// only from dockerd@1 (kit_dockerd.go).
+	docker := s.DockerEnabled() && oc.DockerAllowed() && req.helper == nil && kitReq == nil
 	limited := slices.Clone(chk.Limited)
 	if !docker {
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })

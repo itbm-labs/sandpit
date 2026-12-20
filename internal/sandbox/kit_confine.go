@@ -96,8 +96,8 @@ func (confineKit) Removed(*entry)                          {}
 func (confineKit) Recovered(context.Context, *entry) error { return nil }
 
 // backendKitClaims removes from sel the types that the backend of sb
-// cannot apply: privileged@1 and fuse@1 when the backend is not available
-// or lists their limited feature.
+// cannot apply: privileged@1 and dockerd@1, and fuse@1, when the backend
+// is not available or lists their limited feature.
 func (m *manager) backendKitClaims(ctx context.Context, sb *Sandbox, sel *kits.Selector) {
 	drv := m.drivers[sb.Backend]
 	var chk backend.Check
@@ -106,6 +106,8 @@ func (m *manager) backendKitClaims(ctx context.Context, sb *Sandbox, sel *kits.S
 	}
 	for _, t := range []struct{ typ, limited string }{
 		{spec.CapabilityPrivileged, LimitedKitPrivileged},
+		// dockerd@1 gives the elevation of privileged@1.
+		{spec.CapabilityDockerd, LimitedKitPrivileged},
 		{kitTypeFuse, LimitedKitFuse},
 	} {
 		if drv != nil && chk.Available && !slices.Contains(chk.Limited, t.limited) {

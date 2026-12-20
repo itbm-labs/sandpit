@@ -924,6 +924,11 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		return err
 	}
 	boot := bootConfig(spec)
+	reset, err := resetPending(data)
+	if err != nil {
+		return err
+	}
+	boot.ResetRoot = reset
 	if err := boot.Validate(); err != nil {
 		return fmt.Errorf("the boot configuration of the sandbox: %w", err)
 	}
@@ -981,6 +986,12 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		c.kill()
 		d.cleanupStopped(run)
 		return fmt.Errorf("start sandbox %s: %w%s", spec.ID, err, logTail(logPath))
+	}
+	if reset {
+		// Stage 0 removed the old upper layer.
+		if err := clearReset(data); err != nil {
+			return fmt.Errorf("remove the mark of the root reset of sandbox %s: %w", spec.ID, err)
+		}
 	}
 	return nil
 }

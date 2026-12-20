@@ -294,6 +294,9 @@ func (m *manager) kitGuestPhases(ctx context.Context, e *entry, rt *runtime, kr 
 		if err := checkKitConfine(ctx, rt, sb, cfg); err != nil {
 			return err
 		}
+		if err := checkKitDockerd(ctx, rt, sb, cfg); err != nil {
+			return err
+		}
 		progress("starting the kits")
 		var hooks []guestproto.KitHook
 		for _, h := range cfg.Startup {
@@ -304,7 +307,7 @@ func (m *manager) kitGuestPhases(ctx context.Context, e *entry, rt *runtime, kr 
 		return m.kitStep(sb, kits.PhaseRuntime, kitStepStart, func() error {
 			return m.kitGuestCall(ctx, rt, sb, guestproto.OpKitStart, hooks, kitStartTimeout)
 		})
-	case len(cfg.Startup) > 0 || len(cfg.Files) > 0:
+	case len(cfg.Startup) > 0 || len(cfg.Files) > 0 || cfg.Dockerd != nil:
 		return kitGuestUnsupported(sb, kits.PhaseRuntime)
 	case len(cfg.Launch) > 0:
 		m.log.Info("the guest agent cannot start the workload of the kits; only the agent session starts", "sandbox", sb.Name)
@@ -368,6 +371,9 @@ func (m *manager) kitGuestCall(ctx context.Context, rt *runtime, sb *Sandbox, op
 			return asError(ctx.Err(), CodeUnavailable)
 		}
 		if !resp.OK {
+			if xerr := kitDockerdFailure(sb, op, resp.Error); xerr != nil {
+				return xerr
+			}
 			// The error text of the guest can hold a hook output.
 			return newError(CodeInternal, "", "sandbox %s: the guest could not run %s", sb.Name, op)
 		}

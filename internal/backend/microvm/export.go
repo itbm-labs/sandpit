@@ -94,6 +94,11 @@ func (d *driver) ExportChanges(ctx context.Context, id string, o backend.ExportO
 	if st, _ := d.status(id); st.State == backend.StateRunning {
 		return backend.ExportStats{}, fmt.Errorf("sandbox %s is running; stop it before the export", id)
 	}
+	if reset, err := resetPending(data); err != nil {
+		return backend.ExportStats{}, err
+	} else if reset {
+		return backend.ExportStats{}, fmt.Errorf("sandbox %s: %w", id, errResetPending)
+	}
 	disk := filepath.Join(data, diskFile)
 	fi, err := os.Lstat(disk)
 	switch {

@@ -476,6 +476,12 @@ type BootConfig struct {
 	Env []string `json:"env,omitempty"`
 	// Review is the review overlay of the workspace. Nil is direct mode.
 	Review *BootReview `json:"review,omitempty"`
+	// ResetRoot tells stage 0 to remove upper/ and work/ of the root
+	// overlay on the read-write disk before it mounts the overlay. The
+	// root file system then has no changes, and the other folders of the
+	// disk (docker/, shadow/<n> and review/) stay. The backend sets it on
+	// the first boot after a recreate. Only a sandbox can have it.
+	ResetRoot bool `json:"reset_root,omitempty"`
 }
 
 // Share is one virtio-fs share of a microVM.
