@@ -197,7 +197,11 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if sb.Creds != nil {
 		creds = cloneSandbox(sb).Creds
 	}
-	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror}
+	// The MCP gateway serves the sandbox only when it has the gateway at
+	// this start: not for a helper, a sandbox made with mcp false, a
+	// sandbox with no valid token, or with mcp.gateway off.
+	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
+		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb)}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
 	n := 4

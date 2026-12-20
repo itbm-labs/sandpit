@@ -38,6 +38,8 @@ import (
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm/sandpit/internal/mcpdef"
+	"github.com/itbm/sandpit/internal/mcpgw"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/orgpolicy"
@@ -203,6 +205,9 @@ type daemon struct {
 	// tokens holds the API tokens, or nil when the token file does not
 	// open. close writes its last changes.
 	tokens *tokens.Store
+	// mcp is the MCP gateway, or nil when the file of the MCP server
+	// definitions does not open. close closes it before the manager.
+	mcp *mcpgw.Service
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -349,16 +354,19 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// credential helpers of the host user, as the template pulls do.
 	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
 
+	// One injector for the gateway and the MCP gateway, so that both
+	// see the same credential bindings and placeholders.
+	injector := credentials.NewInjectorOptions(credentials.InjectorOptions{
+		Store:  d.store,
+		Custom: custom,
+		OAuth:  om.InjectorHooks(),
+	})
 	gw, err := newGateway(gateway.Options{
-		Policy:    d.policy,
-		Approvals: d.appr,
-		Audit:     d.audit,
-		Bus:       d.bus,
-		Injector: credentials.NewInjectorOptions(credentials.InjectorOptions{
-			Store:  d.store,
-			Custom: custom,
-			OAuth:  om.InjectorHooks(),
-		}),
+		Policy:          d.policy,
+		Approvals:       d.appr,
+		Audit:           d.audit,
+		Bus:             d.bus,
+		Injector:        injector,
 		OAuth:           om.Proxy(),
 		CA:              authority,
 		UpstreamProxy:   proxy,
@@ -421,6 +429,31 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	}
 	link.set(d.manager)
 
+	// The MCP gateway: the server definitions, the broker, and the paths
+	// to the MCP servers. A remote server gets the requests through the
+	// policy of the sandbox. A stdio server runs in a helper sandbox.
+	var mcpService server.MCPService
+	var mcpLogins server.MCPLoginService
+	if svc := openMCP(p, mcpgw.ServiceOptions{
+		Sandboxes: d.manager,
+		Transport: func(sb *gateway.Sandbox, implicit gateway.ImplicitAllow) http.RoundTripper {
+			return gw.UpstreamTransport(sb, audit.PathMCP, implicit)
+		},
+		Forget:   gw.Forget,
+		Secrets:  d.store,
+		Injector: injector,
+		Settings: d.live.Get,
+		Audit:    d.audit,
+		Bus:      d.bus,
+		Logger:   log.With("part", "mcp"),
+	}, log); svc != nil {
+		d.mcp = svc
+		gw.SetMCP(svc)
+		// Set the interfaces only for a service, so that they never hold
+		// a nil pointer.
+		mcpService, mcpLogins = svc, svc
+	}
+
 	// The API tokens. A token file that does not open does not stop the
 	// daemon: the local socket needs no token, and the API refuses each
 	// token until the file is fixed.
@@ -467,6 +500,10 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The tokens of the API, and SystemInfo.daemon_id.
 		Tokens:   tokenStore,
 		DaemonID: daemonID,
+		// The MCP server definitions and the MCP state of the sandboxes.
+		// The OAuth logins of the MCP servers come from the same service.
+		MCP:       mcpService,
+		MCPLogins: mcpLogins,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -562,6 +599,14 @@ func (d *daemon) approvalTimeout() time.Duration {
 
 // close closes the parts in the reverse order. Sandboxes keep running.
 func (d *daemon) close() {
+	// Before the manager: the MCP gateway closes its upstreams, and so
+	// stops the processes in the helper sandboxes.
+	if d.mcp != nil {
+		if err := d.mcp.Close(); err != nil {
+			d.log.Warn("close the MCP gateway", "error", err)
+		}
+		d.mcp = nil
+	}
 	if d.manager != nil {
 		if err := d.manager.Close(); err != nil {
 			d.log.Warn("close the sandbox manager", "error", err)
@@ -601,6 +646,28 @@ func (d *daemon) close() {
 		}
 		d.audit = nil
 	}
+}
+
+// openMCP opens the MCP server definitions in p.MCPFile() and returns the
+// MCP gateway. It returns nil when the file does not open or the gateway
+// does not start: the daemon then runs with no MCP gateway. The gateway of
+// the sandboxes denies the MCP requests, and the MCP endpoints of the API
+// answer 503 until the daemon starts again with a good file.
+func openMCP(p paths.Paths, opts mcpgw.ServiceOptions, log *slog.Logger) *mcpgw.Service {
+	defs, err := mcpdef.Open(p.MCPFile())
+	if err != nil {
+		log.Error("the MCP server definitions do not open; the MCP gateway is off until you correct the file and restart the daemon",
+			"path", p.MCPFile(), "error", err)
+		return nil
+	}
+	opts.Definitions = defs
+	svc, err := mcpgw.NewService(opts)
+	if err != nil {
+		log.Error("the MCP gateway did not start", "error", err)
+		return nil
+	}
+	log.Info("MCP gateway is ready", "servers", defs.Count())
+	return svc
 }
 
 // openMirror opens the registry mirror with its cache in p.MirrorDir(). It
@@ -980,9 +1047,9 @@ func changedRestartKeys(a, b config.Settings) []string {
 	return out
 }
 
-// reload reads the settings, the policy file and the organisation policy
-// again. A change of a restart key does not apply until the daemon starts
-// again; the log says so at the error level.
+// reload reads the settings, the policy file, the organisation policy and
+// the MCP server definitions again. A change of a restart key does not
+// apply until the daemon starts again; the log says so at the error level.
 func (d *daemon) reload() {
 	d.log.Info("reload requested")
 	if err := d.live.Reload(); err != nil {
@@ -1013,5 +1080,12 @@ func (d *daemon) reload() {
 	if d.org != nil {
 		_, st := d.org.Reload()
 		d.log.Info("organisation policy reloaded", "state", string(st.State))
+	}
+	if d.mcp != nil {
+		if err := d.mcp.Reload(); err != nil {
+			d.log.Error("reload the MCP server definitions: the old definitions stay", "error", err)
+		} else {
+			d.log.Info("MCP server definitions reloaded", "servers", d.mcp.Count())
+		}
 	}
 }
