@@ -968,6 +968,72 @@ For a service with an OAuth login, for example a Claude or ChatGPT
 subscription or a Google account, "sandpit secret login" runs the login on
 the host. The tokens stay on the host.
 
+A secret can also get its value from a credential helper: a program on the
+host that reads a password manager or a secret manager. The value stays in
+that manager. Set such a secret with "sandpit secret set NAME --helper
+HELPER --key KEY". List the helpers with "sandpit secret helpers ls".
+
+### sandpit secret helpers
+
+List the credential helpers and their keys.
+
+```text
+sandpit secret helpers
+```
+
+Helpers lists the credential helpers of the daemon and their keys. A
+credential helper is a program on the host of the daemon. It gives the
+values of secrets from a password manager or a secret manager, so the
+values do not go in the secret store of Sandpit.
+
+The program of the helper HELPER is sandpit-credential-HELPER. The daemon
+looks for it in the folders of the setting credential_helpers.dirs, and
+then in the folder of the daemon program. The program and its folder must
+belong to the user of the daemon or to root. Other users must not be able
+to change them.
+
+To give a secret its value from a helper, run "sandpit secret set NAME
+--helper HELPER --key KEY".
+
+### sandpit secret helpers keys
+
+List the keys of a credential helper.
+
+```text
+sandpit secret helpers keys HELPER
+```
+
+Keys runs the credential helper HELPER with the verb list on the host of the
+daemon, and shows the keys that it gives. A key is the name of a value in
+the helper, for "sandpit secret set NAME --helper HELPER --key KEY". Keys
+shows no values. Not all helpers can list their keys.
+
+The names of the keys can tell what the secrets are, so keys needs the
+admin scope.
+
+Examples:
+
+```console
+$ sandpit secret helpers keys pass
+$ sandpit secret helpers keys vault -q
+```
+
+### sandpit secret helpers ls
+
+List the credential helpers of the daemon.
+
+```text
+sandpit secret helpers ls
+```
+
+Aliases: `list`.
+
+Ls lists the credential helpers that the daemon finds and that the
+organisation policy allows. The daemon runs each helper with the verb
+version. The VERSION column shows "-" when the helper gives no version,
+when the verb fails, or when the daemon does not run the program because it
+is not safe. The daemon log tells why.
+
 ### sandpit secret import-env
 
 Copy an environment variable of this shell into the secret store.
@@ -1081,6 +1147,9 @@ The daemon refreshes the token on the host when a sandbox uses it, so an
 expired token is not an error. "login needed" tells that the refresh
 failed: log in again with "sandpit secret login".
 
+For a secret that gets its value from a credential helper, the STORE
+column shows helper:HELPER. Ls does not run the helper.
+
 ### sandpit secret rm
 
 Remove secrets.
@@ -1097,6 +1166,10 @@ custom secret, rm also removes the definition: the host and the variables.
 For an OAuth login, rm removes the tokens from the host. For openai, the
 daemon also tells the provider to revoke the tokens. The daemon tries this
 for at most 15 seconds, and removes the tokens also when it fails.
+
+For a secret that gets its value from a credential helper, rm removes the
+link to the helper. The value stays in the password manager or the secret
+manager of the helper.
 
 Options:
 
@@ -1126,7 +1199,7 @@ a token.
 Set the secret of a service.
 
 ```text
-sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --from-file FILE | --oauth] [flags]
+sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --from-file FILE | --oauth | --helper HELPER --key KEY [--cache D]] [flags]
 ```
 
 Set stores the secret of a built-in service, for example anthropic, in the
@@ -1152,11 +1225,24 @@ With --oauth, set takes no value. It runs an OAuth login on the host with
 the default method, as "sandpit secret login SERVICE" does. For the other
 options of a login, use "sandpit secret login".
 
+With --helper, set takes no value. The secret gets its value from the
+credential helper HELPER, with the key KEY. The daemon runs the program
+sandpit-credential-HELPER on the host when a sandbox needs the value. The
+daemon removes the value that its store has for the secret. The daemon
+keeps the value of the helper in memory for the time of --cache. The
+default is the setting credential_helpers.cache_ttl (5 minutes). The time
+is 0, or from 10s to 24h. --helper also works for a custom secret that
+exists. List the helpers with "sandpit secret helpers ls", and the keys of
+a helper with "sandpit secret helpers keys HELPER".
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--cache DURATION` | How long the daemon keeps the value of the helper in memory: 0, or 10s to 24h (default: the setting credential_helpers.cache_ttl). |
 | `--from-file STRING` | Read the value from FILE on this computer. |
+| `--helper STRING` | Get the value from the credential helper HELPER (see: sandpit secret helpers ls). |
+| `--key STRING` | The key of the value in the helper (with --helper). |
 | `--oauth` | Run an OAuth login on the host in place of a value (see: sandpit secret login). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
@@ -1169,6 +1255,7 @@ $ sandpit secret set github --sandbox claude-my-app
 $ sandpit secret set openai --oauth
 $ pass show openai | sandpit secret set openai --value-stdin
 $ sandpit secret set github --from-file ~/.config/tokens/github
+$ sandpit secret set github --helper pass --key tokens/github --cache 1h
 $ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
 ```
 
@@ -1177,7 +1264,7 @@ $ aws configure export-credentials --format process | sandpit secret set aws --v
 Set a custom secret for one host.
 
 ```text
-sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin | --from-file FILE] [flags]
+sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin | --from-file FILE | --helper HELPER --key KEY [--cache D]] [flags]
 ```
 
 Set-custom stores a secret of your own for one host, for example the API key
@@ -1206,13 +1293,22 @@ A sandbox gets the placeholder at its next start. A new value or a new host
 has an effect at once. Run set-custom again to replace the definition. To
 change only the value, run "sandpit secret set NAME".
 
+With --helper, set-custom takes no value. The new custom secret gets its
+value from the credential helper HELPER, with the key KEY, as with
+"sandpit secret set NAME --helper". NAME must be new in the scope. To change
+the helper of a custom secret that exists, run "sandpit secret set NAME
+--helper HELPER --key KEY".
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--cache DURATION` | How long the daemon keeps the value of the helper in memory: 0, or 10s to 24h (default: the setting credential_helpers.cache_ttl). |
 | `--env STRING` | A guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case). |
 | `--from-file STRING` | Read the value from FILE on this computer. |
+| `--helper STRING` | Get the value from the credential helper HELPER (see: sandpit secret helpers ls). |
 | `--host STRING` | The one host that gets the value: HOST or HOST:PORT (required). |
+| `--key STRING` | The key of the value in the helper (with --helper). |
 | `--prefix STRING` | The start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
@@ -1223,6 +1319,7 @@ Examples:
 $ sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
 $ pass show jira | sandpit secret set-custom jira --host jira.example.com:8443 --value-stdin
 $ sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app
+$ sandpit secret set-custom jira --host jira.example.com --helper vault --key kv/jira
 ```
 
 ### sandpit services

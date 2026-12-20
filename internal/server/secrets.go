@@ -27,7 +27,9 @@ func (s *server) apiSecret(e secrets.Entry) api.Secret {
 		out.Kind = secretKindService
 		out.Hosts = slicePtr(svc.Hosts)
 		out.Env = slicePtr(svc.EnvVars)
-		if svc.OAuth != "" {
+		// A helper secret is never an OAuth login. The server does not
+		// read its value, so that no credential helper runs for a list.
+		if svc.OAuth != "" && e.Helper == "" {
 			out.Oauth = s.secretOAuth(e.Scope, e.Name)
 		}
 	} else if c, ok := s.opts.CustomSecrets.Get(e.Scope, e.Name); ok {
@@ -396,7 +398,9 @@ func (s *server) DeleteSecret(w http.ResponseWriter, r *http.Request, scope stri
 		s.writeError(w, r, err)
 		return
 	}
-	if svc, ok := credentials.LookupService(name); ok && svc.OAuth != "" && s.logins != nil {
+	// A helper secret is never an OAuth record. Its removal does not read
+	// the value, so that no credential helper runs.
+	if svc, ok := credentials.LookupService(name); ok && svc.OAuth != "" && s.logins != nil && !s.isHelperSecret(sc, name) {
 		// A built-in service has no custom definition, so the changes of
 		// the custom secrets do not wait for the revoke, which can take
 		// 15 seconds. The OAuth manager takes the lock of the record, so

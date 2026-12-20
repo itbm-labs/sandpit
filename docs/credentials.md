@@ -3,7 +3,7 @@
 This page explains how Sandpit keeps your API keys, tokens and SSH keys out
 of the sandbox: the built-in services, the OAuth logins, the custom secrets,
 the placeholders, the injection on the host, the blocks for misuse, the
-secret store, and SSH agent forwarding.
+secret store, the credential helpers, and SSH agent forwarding.
 
 ## How credential injection works
 
@@ -312,6 +312,9 @@ expires, for example `in 7 hours`. The daemon refreshes the token before
 that time. `expired` tells you that the access token has expired. The
 gateway refreshes it at the next request of the agent. `login needed` tells
 you to log in again.
+
+For a secret that gets its value from a credential helper, the `STORE`
+column shows `helper:<name>`. See [Credential helpers](#credential-helpers).
 
 ## Copy a secret from your shell
 
@@ -1072,8 +1075,9 @@ and `GET /v1/system/info` show the store that the daemon uses.
 - On a headless server, the store is a file. Protect the home folder of the
   user. Do not put it in backups that other people can read.
 
-Credential helpers for 1Password, Vault and cloud secret managers come in
-phase 4.
+A secret can also get its value from a credential helper. The value then
+stays in your password manager or secret manager, and the store keeps only
+a link to it. See [Credential helpers](#credential-helpers).
 
 ### The secret store on Windows
 
@@ -1102,8 +1106,213 @@ On Windows, the daemon uses these stores:
 - The secret file has no access list of its own. It is in your profile
   folder, which only you, the administrators and LocalSystem can read.
 
-## Features of later phases
+## Credential helpers
 
-| Feature | Phase |
+A credential helper is a program on the host of the daemon that gives the
+value of a secret, for example from a password manager or a cloud secret
+manager. The value does not go into the secret store of Sandpit. The store
+keeps only a link: the name of the helper and the key of the value in the
+helper. Each kind of secret can use a helper: a built-in service, a custom
+secret, and the scopes `global` and sandbox.
+
+The daemon runs the helper on the host when the gateway or another part of
+the daemon needs the value. The sandbox never runs the helper, and it gets
+only the placeholder, as for a secret in the store.
+
+### Use a helper
+
+1. List the helpers that the daemon finds:
+
+   ```console
+   $ sandpit secret helpers ls
+   NAME    VERSION   PATH
+   pass    1.0       /home/me/.config/sandpit/helpers/sandpit-credential-pass
+   ```
+
+2. List the keys of a helper, if the helper can list them:
+
+   ```console
+   $ sandpit secret helpers keys pass
+   ```
+
+3. Link a secret to a key of the helper:
+
+   ```console
+   $ sandpit secret set anthropic --helper pass --key api/anthropic
+   ```
+
+The helper gives the value in the form that `sandpit secret set` takes.
+For `aws`, this is the JSON of the `credential_process` format. A value of
+a custom secret must have at least 8 bytes. The gateway does not use a
+shorter value.
+
+To make a new custom secret that gets its value from a helper, give
+`--helper` and `--key` to `sandpit secret set-custom`:
+
+```console
+$ sandpit secret set-custom jira --host jira.example.com --helper pass --key work/jira
+```
+
+To change a custom secret that exists, use `sandpit secret set NAME
+--helper HELPER --key KEY`. The definition of the custom secret stays the
+same.
+
+When you link a secret to a helper, the daemon removes the value that its
+store has for the secret. A value write over a helper secret, for example
+`sandpit secret set anthropic --value-stdin`, fails. To give the secret a
+value again, remove the link with `sandpit secret rm NAME` first. The value
+in the helper stays. `sandpit secret rm` does not run the helper, so it
+also works when the helper fails. `sandpit secret login` replaces a helper
+secret with the tokens of the login.
+
+`sandpit secret helpers keys` needs the `admin` scope, because the names of
+the keys can tell what the secrets are. `sandpit secret ls` shows the name
+of the helper, never the key.
+
+### The cache
+
+The daemon keeps a value from a helper in memory for a time, so that the
+helper does not run for each request:
+
+- `--cache D` of `sandpit secret set` sets the time for one secret: `0`,
+  or from `10s` to `24h`. `0` uses the setting.
+- The setting `credential_helpers.cache_ttl` sets the time for the other
+  secrets. The default is `5m`. `0` turns off the cache.
+- A value never stays after the time `expires_at` that the helper gives.
+- A failed call stays in the cache for 10 seconds, so that a helper that
+  fails does not run for each request.
+
+A new link drops the value from the cache. A new value in the password
+manager has an effect after the cache time.
+
+### When a helper fails
+
+- When the helper has no value for the key (exit code 2), the secret counts
+  as missing, as a secret with no value.
+- When the helper fails in another way, the gateway does not send the
+  request, and the sandbox gets the answer `502 Bad Gateway`. The gateway
+  reads all secrets of the sandbox for each request that it decrypts or
+  that uses plain HTTP. So the failure also stops these requests to other
+  hosts, for example to the hosts of the other secrets of the sandbox,
+  until the helper works again.
+- When a sandbox starts while the helper fails, the sandbox does not get
+  the placeholder variable of the secret. Correct the helper, then restart
+  the sandbox.
+- The daemon log has the error, the exit code and the start of the error
+  output of the helper, with the key and the value removed.
+- The daemon sends an alert of the kind `credential-helper` (see
+  `sandpit system events`), at most one each 5 minutes for each secret.
+  The alert tells what to do, for example to log in to the password
+  manager.
+
+Run the helper by hand to find the problem. See [The protocol](#the-protocol).
+
+### Where the daemon finds a helper
+
+The program of the helper `NAME` is `sandpit-credential-NAME`
+(`sandpit-credential-NAME.exe` on Windows). A name has 1 to 32 lower case
+letters, digits and `-`, and starts with a letter or a digit. The daemon
+looks for the program in these folders, in this order:
+
+1. The folders of the setting `credential_helpers.dirs`. The default is
+   `<config>/helpers`, for example `~/.config/sandpit/helpers`.
+2. The folder of the daemon program. Helpers that come with Sandpit are
+   there.
+
+The first folder that has the program gives it. The daemon runs a program
+only when it is safe:
+
+- The program is a regular file, after symbolic links.
+- The program, the folder of the search, and the real folder of the program
+  belong to the user of the daemon or to root (on Windows: to the user of
+  the daemon, SYSTEM, Administrators or TrustedInstaller).
+- The group and other users cannot write to them. A folder with the sticky
+  bit, for example `/tmp`, is not safe.
+
+When a program is not safe, the daemon does not run it, and it does not
+look in the next folders. `sandpit secret helpers ls` shows the program
+with no version, and the daemon log tells why. To correct it, run for
+example `chmod go-w` on the program and its folder.
+
+### The organisation policy
+
+An organisation policy can limit the helpers with the list `helpers` of
+its constraints. The daemon then lists, links and runs only the helpers of
+the list. A secret that links to another helper gets no value, and the
+daemon sends an alert. When the organisation policy is not valid or has
+expired, the daemon runs no helper. See `sandpit policy org show`.
+
+### The protocol
+
+Write your own helper for a password manager or a secret manager that has
+no helper. A helper can be a script or a binary. The daemon runs it with no
+shell, with one argument: the verb. The daemon writes a JSON request on
+stdin, and reads a JSON answer on stdout.
+
+| Verb | stdin | stdout |
+| --- | --- | --- |
+| `get` | `{"version":1,"key":"KEY"}` | `{"version":1,"value":"VALUE","expires_at":"2026-01-02T15:04:05Z"}`. `expires_at` is optional. |
+| `list` | `{"version":1}` | `{"version":1,"keys":[{"key":"KEY","description":"TEXT"}]}`. `description` is optional. |
+| `version` | empty | `{"version":1,"name":"NAME","helper_version":"1.0"}`. `helper_version` is optional. |
+
+The exit code tells the result:
+
+| Exit code | Result |
 | --- | --- |
-| Credential helpers (`sandpit-credential-<name>`) | Phase 4 |
+| `0` | The answer is on stdout. |
+| `2` | The helper has no value for the key. |
+| `3` | The helper needs a login, or the password manager is locked. |
+| `4` | The helper does not accept the request, for example a verb that it does not support. |
+| Another code | The helper failed. |
+
+The rules of the protocol:
+
+- The key goes on stdin, never on the command line, so that other users
+  cannot see it in the process list.
+- The answer is one JSON object with only the fields of the protocol. The
+  daemon refuses an answer with other fields.
+- The answer has at most 1 MiB. A value has at most 64 KiB, and `list`
+  gives at most 10000 keys. A key has at most 4096 bytes.
+- The daemon reads at most 4 KiB of stderr, and writes its start to the
+  daemon log. Do not write the value to stderr.
+- One call can take at most the time of the setting
+  `credential_helpers.timeout` (default `10s`). Then the daemon stops the
+  helper.
+- The helper gets only these variables: `PATH`, `HOME`, `XDG_RUNTIME_DIR`,
+  `DBUS_SESSION_BUS_ADDRESS` (on Windows also `USERPROFILE`, `APPDATA`,
+  `LOCALAPPDATA` and `SystemRoot`), the variables of the setting
+  `credential_helpers.pass_env`, and `SANDPIT_CREDENTIAL_HELPER=1`.
+
+This helper gives one value from a file:
+
+```sh
+#!/bin/sh
+# sandpit-credential-file: gives the content of ~/.tokens/KEY.
+case "$1" in
+get)
+	key=$(sed -n 's/.*"key":"\([A-Za-z0-9_-]*\)".*/\1/p')
+	[ -n "$key" ] && [ -f "$HOME/.tokens/$key" ] || exit 2
+	printf '{"version":1,"value":"%s"}\n' "$(cat "$HOME/.tokens/$key")" ;;
+version)
+	printf '{"version":1,"name":"file"}\n' ;;
+*)
+	exit 4 ;;
+esac
+```
+
+This example does not escape the value for JSON. Use it only for values
+with no `"` and no `\`.
+
+### Security of the helpers
+
+- A helper runs as the user of the daemon, with the rights of that user.
+  Install only helpers that you trust.
+- The key never goes into a log, an event or an error message, because the
+  name of a key can tell what the secret is.
+- The value never goes into a log, an event or an error message. The
+  sandbox gets only the placeholder.
+- The daemon keeps a value only in memory, for the cache time. It never
+  writes a value from a helper to a file.
+- The links are in `<config>/secret-helpers.json` (mode 0600), with no
+  values. When this file is not valid, the daemon does not start. Correct
+  the file, or move it away to remove all links.

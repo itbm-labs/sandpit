@@ -34,6 +34,7 @@ import (
 	"github.com/itbm/sandpit/internal/ca"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/credhelper"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
@@ -226,6 +227,33 @@ func (d *daemon) requestStop() {
 	d.stopOnce.Do(func() { close(d.apiStop) })
 }
 
+// helperStore returns base in a secrets.HelperStore. The references of
+// the helper secrets are in paths.Paths.SecretHelpersFile. The runner
+// reads the settings for each call, so a reload of the settings changes
+// the folders, the time limit, the variables and the cache time at once.
+// The organisation policy gives the helpers that secrets can use. When
+// it is not valid or expired, it allows no helper.
+func helperStore(base secrets.Store, p paths.Paths, settings func() config.Settings, org *orgPolicy, bus *events.Bus, log *slog.Logger) (*secrets.HelperStore, error) {
+	refs, err := secrets.LoadHelperRefs(p.SecretHelpersFile())
+	if err != nil {
+		// The error has no key. A file that is not valid stops the
+		// daemon, as a custom secrets file does, so that no secret
+		// silently changes its value.
+		return nil, err
+	}
+	run := credhelper.NewRunner(credhelper.Options{
+		Config: func() credhelper.Config { return credhelper.FromSettings(p, settings()) },
+	})
+	return secrets.NewHelperStore(base, secrets.HelperOptions{
+		Refs:     refs,
+		Runner:   run,
+		Allowed:  func(helper string) bool { return org.Constraints().HelperAllowed(helper) },
+		CacheTTL: func() time.Duration { return settings().CredentialHelperCacheTTL() },
+		Bus:      bus,
+		Logger:   log,
+	}), nil
+}
+
 // assemble opens and connects all parts of the daemon.
 func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, err error) {
 	d := &daemon{paths: p, log: log, apiStop: make(chan struct{})}
@@ -290,6 +318,16 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Log:       log.With("part", "org-policy"),
 	})
 	d.org.start()
+
+	// Credential helpers: a secret can get its value from a program on
+	// the host. The wrapper gives these values to each reader of the
+	// store: the gateway, the sandbox manager, the OAuth logins, the MCP
+	// gateway and the API. The CA above uses the store under it, because
+	// the system scope has no helper secrets.
+	d.store, err = helperStore(d.store, p, d.live.Get, d.org, d.bus, log.With("part", "credential-helper"))
+	if err != nil {
+		return nil, err
+	}
 
 	d.drivers, err = makeDrivers(p, d.live.Get, log.With("part", "backend"))
 	if err != nil {
