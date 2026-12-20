@@ -1021,8 +1021,8 @@ func (s *Service) sweep() {
 // forget drops the state of the sandbox with this name and ID. A state of
 // another ID with the same name stays: it is a new sandbox. For a removed
 // sandbox, it also drops the state of the gateway, and removes the
-// definitions of the scope of the sandbox when no sandbox has the name
-// now.
+// definitions of the scope of the sandbox and their OAuth logins when no
+// sandbox has the name now.
 func (s *Service) forget(name, id string, removed bool) {
 	s.mu.Lock()
 	cur, ok := s.served[name]
@@ -1055,5 +1055,10 @@ func (s *Service) forget(name, id string, removed bool) {
 	}
 	if len(gone) > 0 {
 		s.log.Info("removed the MCP server definitions of a removed sandbox", "sandbox", name, "count", len(gone))
+	}
+	// Their OAuth logins go too, so that a new sandbox with the same name
+	// does not get the tokens.
+	for _, srv := range gone {
+		s.removeLogin(s.ctx, srv)
 	}
 }

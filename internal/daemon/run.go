@@ -483,6 +483,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Settings: d.live.Get,
 		Audit:    d.audit,
 		Bus:      d.bus,
+		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
 		Logger:   log.With("part", "mcp"),
 	}, log); svc != nil {
 		d.mcp = svc

@@ -25,9 +25,8 @@ import (
 )
 
 // The tests of the MCP commands (all but serve) run against the MCP rules
-// of the clienttest fake. The fake of this version answers 501 for the
-// OAuth login of an MCP server, so the login tests use mcpLoginFake, a
-// proxy in front of the fake that runs these logins.
+// of the clienttest fake. Most login tests use mcpLoginFake, a proxy in
+// front of the fake that records the logins and their codes.
 
 // remoteDef returns a remote definition for AddMCPServer.
 func remoteDef(scope, name, u string) api.McpServer {
@@ -1273,16 +1272,19 @@ func TestMCPLoginErrors(t *testing.T) {
 	}
 }
 
-func TestMCPLoginNotInThisVersion(t *testing.T) {
-	// The fake daemon has no MCP login yet: the CLI shows its error.
+func TestMCPLoginFakeDaemon(t *testing.T) {
+	// The login endpoints of the clienttest fake, with no proxy: a browser
+	// login completes after the polls of the fake, and logout removes it.
 	h := newHarness(t)
 	h.srv.AddMCPServer(oauthDef("global", "linear"))
-	h.stdin = strings.NewReader("code\n")
-	if code := h.run("mcp", "login", "linear", "--method", "manual"); code != 125 || !strings.Contains(h.errs(), "Error:") {
-		t.Errorf("exit %d, stderr %q", code, h.errs())
+	withDisplay(h)
+	h.mustRun(0, "mcp", "login", "linear", "--method", "browser", "--no-browser")
+	if !strings.HasPrefix(h.out(), "Logged in to the MCP server linear for global") {
+		t.Errorf("stdout %q", h.out())
 	}
-	if code := h.run("mcp", "logout", "linear"); code != 125 {
-		t.Errorf("exit %d, stderr %q", code, h.errs())
+	h.mustRun(0, "mcp", "logout", "linear")
+	if h.out() != "Logged out of the MCP server linear for global.\n" {
+		t.Errorf("stdout %q", h.out())
 	}
 }
 

@@ -30,7 +30,8 @@ import (
 //     for approval keeps waiting after a change.
 //   - The auth state is "secret" when the secret of auth.secret exists in
 //     the sandbox scope or the global scope, else "missing". A server
-//     with auth.oauth needs a login, because the fake has no OAuth login.
+//     with auth.oauth is "oauth" after a fake login (mcplogin.go), else
+//     "login_needed".
 //   - DELETE also removes the helper sandboxes of the server.
 //   - GET /v1/sandboxes/{id}/mcp lists the definitions that the sandbox
 //     can use: the global definitions, and the definitions of its scope
@@ -56,6 +57,9 @@ type mcpState struct {
 	status map[string]map[string]api.McpServerStatus
 	// tools holds the tools of SetMCPTools, by sandbox name.
 	tools map[string][]api.McpTool
+	// logins holds the OAuth logins of the servers (mcplogin.go), by
+	// "<scope>/<name>".
+	logins map[string]string
 }
 
 // mcpStates holds the MCP data of each fake daemon. Server has no field
@@ -83,6 +87,7 @@ func (s *Server) mcpData() *mcpState {
 		gateway: true,
 		status:  map[string]map[string]api.McpServerStatus{},
 		tools:   map[string][]api.McpTool{},
+		logins:  map[string]string{},
 	}
 	mcpStates.m[wp] = st
 	runtime.AddCleanup(s, func(wp weak.Pointer[Server]) {
@@ -261,6 +266,8 @@ func sameMCPForward(a, b *[]api.McpForward) bool {
 func (s *Server) mcpAuthState(srv api.McpServer) api.McpServerAuthState {
 	a := srv.Auth
 	switch {
+	case a != nil && deref(a.Oauth) && s.mcpLoggedIn(srv):
+		return api.McpServerAuthStateOauth
 	case a != nil && deref(a.Oauth):
 		return api.McpServerAuthStateLoginNeeded
 	case a != nil && deref(a.Secret) != "":
@@ -448,6 +455,7 @@ func (s *Server) DeleteMcpServer(w http.ResponseWriter, _ *http.Request, scope a
 		return
 	}
 	delete(st.defs, key)
+	delete(st.logins, key)
 	for id, sb := range s.Sandboxes {
 		if sb.Helper != nil && sb.Helper.Server == key {
 			delete(s.Sandboxes, id)
@@ -520,7 +528,7 @@ func (s *Server) mcpStatus(sandbox string, srv api.McpServer, running bool) api.
 		out.State = api.McpServerStatusStateNeedsApproval
 	case !deref(srv.Enabled):
 		out.State = api.McpServerStatusStateDisabled
-	case srv.Auth != nil && deref(srv.Auth.Oauth):
+	case srv.Auth != nil && deref(srv.Auth.Oauth) && !s.mcpLoggedIn(srv):
 		out.State = api.McpServerStatusStateNeedsLogin
 	case running:
 		out.State = api.McpServerStatusStateReady

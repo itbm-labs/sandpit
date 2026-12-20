@@ -782,6 +782,37 @@ func TestServiceForgetsSandboxes(t *testing.T) {
 	h.bus.Publish(events.Event{Type: events.TypeSandboxState, Data: map[string]string{"state": "removed"}})
 }
 
+func TestServiceForgetsLogins(t *testing.T) {
+	o := &fakeLogins{}
+	h := newServiceHarness(t, func(opts *ServiceOptions) { opts.OAuth = o },
+		&sandbox.Sandbox{ID: "id1", Name: "box", State: sandbox.StateRunning})
+	local := def("notes")
+	local.Scope = "box"
+	local.Auth = mcpdef.Auth{OAuth: true}
+	global := def("other")
+	global.Auth = mcpdef.Auth{OAuth: true}
+	for _, d := range []mcpdef.Server{local, global, def("plain")} {
+		if _, err := h.svc.Put(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The remove of the sandbox removes the OAuth logins of the
+	// definitions of its scope, and only these.
+	h.sbx.drop("id1")
+	h.stateEvent("id1", "box", "removed")
+	waitUntil(t, "the definitions of the removed sandbox", func() bool { return h.svc.Count() == 2 })
+	waitUntil(t, "the OAuth login of the removed sandbox", func() bool {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		return len(o.removed) > 0
+	})
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if !slices.Equal(o.removed, []string{"box/notes"}) {
+		t.Errorf("logins removed = %q", o.removed)
+	}
+}
+
 func TestServiceSweep(t *testing.T) {
 	h := newServiceHarness(t, func(o *ServiceOptions) { o.Bus = nil },
 		&sandbox.Sandbox{ID: "id1", Name: "box", State: sandbox.StateRunning},

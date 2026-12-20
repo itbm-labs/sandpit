@@ -269,7 +269,7 @@ func (s *server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 	if !ok {
 		return
 	}
-	if s.logins == nil {
+	if s.logins == nil && s.opts.MCPLogins == nil {
 		s.writeError(w, r, errLoginsOff())
 		return
 	}
@@ -285,6 +285,14 @@ func (s *server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 	op, err := mgr.Operation(id)
 	if err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	if op.Kind == sandbox.OpMCPLogin {
+		s.submitMCPLoginCode(w, r, mgr, op, body.Code)
+		return
+	}
+	if s.logins == nil {
+		s.writeError(w, r, errLoginsOff())
 		return
 	}
 	service := "SERVICE"
