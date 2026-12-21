@@ -304,6 +304,8 @@ type Injector struct {
 	// providers are the OAuth providers by name. Nil means the built-in
 	// providers.
 	providers map[string]*oauthProvider
+	// limits are the rate limits of the bindings. Nil means no limit.
+	limits *RateLimiter
 }
 
 // NewInjector returns an injector that reads values from store. Its
@@ -370,6 +372,11 @@ func (i *Injector) Bound(sb *Sandbox, host string) bool { return i.bound(sb, hos
 // when the context of r ends. When the context has no end, the room comes
 // back when the body is closed. A refused request gives its room back at
 // once.
+//
+// With rate limits (InjectorOptions.RateLimits), each binding whose value
+// goes into the request takes one request from its limit before Prepare
+// writes a value. Over the limit, Prepare writes no value and returns a
+// *RateLimitError. The proxy must not send the request.
 func (i *Injector) Prepare(r *http.Request, sb *Sandbox, host string, tls bool) (*Misuse, error) {
 	return i.prepare(r, sb, host, tls)
 }
@@ -414,6 +421,8 @@ type Values struct {
 	budget  *sigV4Budget
 	replace *sigV4Budget
 	sandbox string
+	// limits are the rate limits of the bindings, or nil.
+	limits *RateLimiter
 }
 
 // Prepare is Injector.Prepare with these values.

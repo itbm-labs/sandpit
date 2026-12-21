@@ -589,6 +589,21 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		_, _ = w.Write(be.Body)
 		return
 	}
+	// A credential binding of the request is over its rate limit
+	// (credentials.rate_limits). The gateway did not send the request.
+	// The record is a deny with the rule of the limit; the limiter sends
+	// the alert.
+	var rl *credentials.RateLimitError
+	if errors.As(err, &rl) {
+		reason := cleanText(rl.Error(), 300)
+		if ri != nil {
+			ri.mu.Lock()
+			ri.denied = &dialDenied{ruleID: policy.RuleCredentialRateLimit, reason: reason}
+			ri.mu.Unlock()
+		}
+		writeRateLimited(w, hostLabel(ri), reason, rl.RetryAfterSeconds())
+		return
+	}
 	// The credential injector refuses some requests with a status, for
 	// example 413 for a body that is too large to sign. Its text has no
 	// request data and no secret.
@@ -613,6 +628,33 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 	w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
 	w.WriteHeader(http.StatusBadGateway)
 	_, _ = io.WriteString(w, msg)
+}
+
+// writeRateLimited answers a request over the rate limit of a credential
+// binding: HTTP 429 with Retry-After, and a text page with the host, the
+// rule and the reason.
+func writeRateLimited(w http.ResponseWriter, host, reason string, retryAfter int) {
+	host = cleanText(host, 260)
+	if host == "" {
+		host = "(unknown host)"
+	}
+	var b strings.Builder
+	b.WriteString("Rate limit of a Sandpit credential\n\n")
+	b.WriteString("Host:   " + host + "\n")
+	b.WriteString("Rule:   " + policy.RuleCredentialRateLimit + "\n")
+	b.WriteString("Reason: " + cleanText(reason, 1000) + "\n\n")
+	b.WriteString("The gateway did not send the request. Try again after the time in the\n" +
+		"Retry-After header. To change the limit, edit credentials.rate_limits in the\n" +
+		"settings file on the host. See the records in \"sandpit policy log\".\n")
+	body := b.String()
+	h := w.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Retry-After", strconv.Itoa(max(retryAfter, 1)))
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusTooManyRequests)
+	_, _ = io.WriteString(w, body)
 }
 
 func hostLabel(ri *reqInfo) string {

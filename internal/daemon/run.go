@@ -428,11 +428,19 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
 
 	// One injector for the gateway and the MCP gateway, so that both
-	// see the same credential bindings and placeholders.
+	// see the same credential bindings and placeholders. They also share
+	// the rate limits of the bindings (credentials.rate_limits), which
+	// the limiter reads from the live settings for each request.
+	rateLimits := credentials.NewRateLimiter(credentials.RateLimitOptions{
+		Settings: d.live.Get,
+		Alerts:   d.bus,
+		Logger:   log.With("part", "credentials"),
+	})
 	injector := credentials.NewInjectorOptions(credentials.InjectorOptions{
-		Store:  d.store,
-		Custom: custom,
-		OAuth:  om.InjectorHooks(),
+		Store:      d.store,
+		Custom:     custom,
+		OAuth:      om.InjectorHooks(),
+		RateLimits: rateLimits,
 	})
 	gw, err := newGateway(gateway.Options{
 		Policy:          d.policy,
@@ -460,6 +468,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The manager runs background work until the daemon stops.
 	mctx, mcancel := context.WithCancel(context.WithoutCancel(ctx))
 	d.mgrClose = mcancel
+	// A removed sandbox loses its rate limit buckets.
+	go rateLimits.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
 	d.manager, err = newManager(mctx, sandbox.Options{

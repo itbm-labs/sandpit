@@ -20,8 +20,10 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/mcpdef"
+	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -42,6 +44,14 @@ import (
 //     A placeholder or a real value of a binding in a request to a host
 //     outside its binding blocks the request, with a credential-misuse
 //     record and an alert. A tool argument can carry such a value.
+//   - Each binding whose value goes into the request takes one request
+//     from its rate limit (credentials.rate_limits). Each message to the
+//     server (a POST) also takes one request from the limit of the
+//     credential of the server (binding "mcp:<server>"), all or nothing
+//     with the other bindings. Over a limit, the gateway does not send
+//     the request. The guest gets the error
+//     CodeRateLimited, and the audit log gets a deny record with the rule
+//     builtin:credential-rate-limit.
 //
 // The upstream removes the value of auth (and the encoded credentials of
 // basic-password) and the real values of the bindings from each answer:
@@ -213,7 +223,17 @@ func (t *credTransport) roundTrip(req *http.Request) (*http.Response, error) {
 	r.Header.Set("Accept-Encoding", "identity")
 	setBody(r, body, hasBody)
 
-	vals, err := t.prepare(r, method, tool)
+	// Each message to the server (a POST) takes one request from the rate
+	// limit of the credential of the server, together with the bindings
+	// of the sandbox that the request gets (all or nothing). The event
+	// stream (a GET) and the end of a session (a DELETE) do not count:
+	// they have no answer for the guest, and a refused event stream
+	// breaks the session.
+	var rate []string
+	if r.Method == http.MethodPost && t.hasAuth() {
+		rate = []string{credentials.MCPBindingName(t.srv.Name)}
+	}
+	vals, err := t.prepare(r, method, tool, rate)
 	if err != nil {
 		return nil, err
 	}
@@ -252,11 +272,17 @@ func (t *credTransport) roundTrip(req *http.Request) (*http.Response, error) {
 // prepare checks the request with the credential bindings of the sandbox
 // and writes their values, as the proxy of the gateway does. It reads the
 // body again after the check, so that a misused value in the body blocks
-// the request before it goes out. It returns the values that the scrub of
-// the answer uses, or nil when the sandbox has no bindings.
-func (t *credTransport) prepare(r *http.Request, method, tool string) (*credentials.Values, error) {
+// the request before it goes out. rate are more bindings that take one
+// request from their rate limits together with the bindings of the
+// sandbox (see credentials.Values.PrepareRate). It returns the values that
+// the scrub of the answer uses, or nil when the sandbox has no bindings.
+func (t *credTransport) prepare(r *http.Request, method, tool string, rate []string) (*credentials.Values, error) {
 	inj, creds := t.injector()
 	if inj == nil {
+		if err := t.opts.Injector.TakeRate(t.sb.Name, t.origin.hostPort(), rate...); err != nil {
+			closeBody(r)
+			return nil, t.rateLimited(method, tool, err)
+		}
 		return nil, nil
 	}
 	vals, err := inj.LoadContext(r.Context(), creds)
@@ -264,9 +290,13 @@ func (t *credTransport) prepare(r *http.Request, method, tool string) (*credenti
 		closeBody(r)
 		return nil, errSecretStore
 	}
-	m, err := vals.Prepare(r, t.origin.hostPort(), t.origin.scheme == "https")
+	m, err := vals.PrepareRate(r, t.origin.hostPort(), t.origin.scheme == "https", rate...)
 	if err != nil {
 		closeBody(r)
+		var rl *credentials.RateLimitError
+		if errors.As(err, &rl) {
+			return nil, t.rateLimited(method, tool, rl)
+		}
 		return nil, &gatewayError{state: StateFailed,
 			msg: "The MCP gateway cannot add the credentials of the sandbox to the request: " + cleanText(vals.Redact(err.Error()), maxErrorText)}
 	}
@@ -297,6 +327,56 @@ func (t *credTransport) misuse(method, tool string, m *credentials.Misuse) error
 		Message: "The MCP gateway blocked the request, because it sends a credential of the sandbox to a host outside its binding (" + m.Error() + ")."}
 }
 
+// CodeRateLimited is the JSON-RPC error of a request that the MCP gateway
+// refuses, because a credential of the request is over its rate limit
+// (credentials.rate_limits). The broker sends the error to the guest. The
+// server stays ready.
+const CodeRateLimited = -32003
+
+// rateLimited records a request that the gateway refused because a
+// credential binding is over its rate limit, and returns the error for
+// the guest. The limiter of the credentials sends the alert.
+func (t *credTransport) rateLimited(method, tool string, err error) error {
+	var rl *credentials.RateLimitError
+	if !errors.As(err, &rl) {
+		return &gatewayError{state: StateFailed, msg: "The MCP gateway cannot check the rate limits of the credentials."}
+	}
+	t.opts.Auditor.RateLimited(t.sb, t.srv, method, tool, rl)
+	return &jsonrpc.Error{Code: CodeRateLimited,
+		Message: "The MCP gateway refused the request with the rule " + policy.RuleCredentialRateLimit + ", because " +
+			cleanText(rl.Error(), maxErrorText) + "."}
+}
+
+// RateLimited writes a deny record with the rule
+// policy.RuleCredentialRateLimit for a request to a server that the HTTP
+// upstream refused, because a credential binding of the request is over
+// its rate limit. method and tool are the MCP method and the tool name of
+// the request, or "". The guest can make such records at a high rate, so
+// they are rate limited for each sandbox.
+func (a *Auditor) RateLimited(sb Sandbox, srv mcpdef.Server, method, tool string, rl *credentials.RateLimitError) {
+	if a == nil || a.opts.Log == nil || rl == nil {
+		return
+	}
+	host, port := a.target(sb.Name, srv)
+	r := audit.Record{
+		Sandbox:   sb.Name,
+		Host:      host,
+		Port:      port,
+		PathType:  audit.PathMCP,
+		Decision:  string(policy.Deny),
+		RuleID:    policy.RuleCredentialRateLimit,
+		Reason:    rl.Error(),
+		Kind:      audit.KindMCPCall,
+		Status:    CodeRateLimited,
+		MCPServer: srv.Key(),
+		MCPMethod: recordName(method),
+	}
+	if method == "tools/call" {
+		r.MCPTool = recordName(tool)
+	}
+	a.writeLimited(a.redact(r))
+}
+
 // injector returns the injector and the bindings of the sandbox, or nil
 // when the sandbox has no bindings to check.
 func (t *credTransport) injector() (*credentials.Injector, *credentials.Sandbox) {
@@ -308,6 +388,12 @@ func (t *credTransport) injector() (*credentials.Injector, *credentials.Sandbox)
 		return nil, nil
 	}
 	return t.opts.Injector, creds
+}
+
+// hasAuth tells if the server has auth, so that authValue gives a value
+// or an error.
+func (t *credTransport) hasAuth() bool {
+	return t.srv.Auth.OAuth || t.srv.Auth.Secret != ""
 }
 
 // authKind returns the kind of authentication of the server, for a log

@@ -275,7 +275,10 @@ func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) 
 	return v.prepare(r, host, tls)
 }
 
-func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error) {
+// prepare is Values.Prepare. extra are more bindings that take one
+// request from their rate limits together with the bindings that prepare
+// writes (see PrepareRate).
+func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string) (*Misuse, error) {
 	if r == nil || r.URL == nil {
 		return nil, errors.New("credentials: request has no URL")
 	}
@@ -287,7 +290,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 	}
 	vals := v.vals
 	if len(vals) == 0 {
-		return nil, nil
+		return nil, v.takeRate(host, extra)
 	}
 	h, port := splitRequestHost(host)
 
@@ -333,9 +336,13 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 	// last, because the signature covers the final body. replace are the
 	// custom secret owners. They replace their placeholders after the
 	// injection of the other owners and before the misuse wrapper of the
-	// body.
+	// body. writers are the other owners that write their value, in the
+	// order of the bindings. bindings are the names of the bindings whose
+	// value goes into the request: each one takes one request from its
+	// rate limit before the request changes.
 	var signer *value
-	var replace []value
+	var replace, writers []value
+	var bindings []string
 	for i, o := range owners {
 		if o.prov != nil && o.format != ValueOAuth && o.prov.p.IsBlocked(r.Method, h, r.URL.EscapedPath()) {
 			// A blocked endpoint of the provider would make a real
@@ -357,23 +364,44 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 			continue
 		}
 		if o.format == ValueOAuth {
-			if err := injectOAuth(r, o, h, port); err != nil {
-				return nil, err
+			writers = append(writers, o)
+			if o.oauthUsed(r, h, port) {
+				bindings = append(bindings, o.b.Service)
 			}
 			continue
 		}
 		rule, ok := o.cs.rule(h, port)
-		if ok && rule.Kind == InjectSigV4 {
+		if !ok {
+			// No rule for the host: inject writes nothing.
+			continue
+		}
+		switch rule.Kind {
+		case InjectSigV4:
 			if signer == nil {
 				signer = &owners[i]
+				bindings = append(bindings, o.b.Service)
 			}
-			continue
-		}
-		if ok && rule.Kind == InjectReplace {
+		case InjectReplace:
 			replace = append(replace, o)
-			continue
+			if customUsed(r, o) {
+				bindings = append(bindings, o.b.Service)
+			}
+		default:
+			writers = append(writers, o)
+			bindings = append(bindings, o.b.Service)
 		}
-		if err := inject(r, o, h, port); err != nil {
+	}
+	if err := v.takeRate(host, append(bindings, extra...)); err != nil {
+		return nil, err
+	}
+	for _, o := range writers {
+		var err error
+		if o.format == ValueOAuth {
+			err = injectOAuth(r, o, h, port)
+		} else {
+			err = inject(r, o, h, port)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}

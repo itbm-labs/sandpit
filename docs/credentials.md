@@ -3,7 +3,8 @@
 This page explains how Sandpit keeps your API keys, tokens and SSH keys out
 of the sandbox: the built-in services, the OAuth logins, the custom secrets,
 the placeholders, the injection on the host, the blocks for misuse, the
-secret store, the credential helpers, and SSH agent forwarding.
+rate limits, the secret store, the credential helpers, and SSH agent
+forwarding.
 
 ## How credential injection works
 
@@ -1154,6 +1155,76 @@ record, the alert and the daemon log show `[redacted]` in its place. This is
 true for the records of all connections and HTTP requests of the sandbox,
 also for requests that the gateway allows or that a rule denies. The records
 of DNS queries show the name that the sandbox asked for.
+
+## Rate limits
+
+A rate limit stops a sandbox from using a credential too often, for example
+to spend all of your API credit. Set the limits in the settings file with
+the key `credentials.rate_limits`:
+
+```yaml
+credentials:
+  rate_limits:
+    anthropic: 100/m
+    tok: 2/m
+    kit:acme-token: 10/m
+    mcp:search: 30/m
+    "*": 1000/h
+```
+
+A limit is `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999. The key is
+the name of a binding:
+
+| Key | Binding | The requests that count |
+|---|---|---|
+| `anthropic` | A built-in service. | Each request into which the gateway writes the value or the OAuth token of the service. A `POST` to a token endpoint of an OAuth login also counts. |
+| `tok` | A custom secret. | Each HTTPS request to its host with the placeholder in a header or in the query. A request to its host with a body that is not compressed also counts, because the gateway replaces the placeholder in the body while it sends the body. |
+| `kit:<credential name>` | A kit credential. | Each request into which the gateway writes the value or the token of the credential. |
+| `mcp:<server>` | The credential of an MCP server (`auth` in its definition). | Each message that the MCP gateway sends to the server. The event stream of the server and the end of a session do not count. |
+| `"*"` | Each binding that has no limit of its own. | As for the binding. Put `"*"` in quotes in YAML. |
+
+How a limit works:
+
+- Each sandbox has its own limits. Two sandboxes do not share a limit.
+- One request counts once for each binding, also when the gateway writes
+  the value in more than one place.
+- A limit of `N/m` lets `N` requests go at once. Then it lets one request
+  go each time `1/N` of a minute passes.
+- A request that uses two bindings goes only when both bindings have a
+  request left. Else the request takes nothing from either limit.
+- A request that the gateway blocks for misuse in its URL or in its
+  headers does not count. The gateway finds a misuse in the body only
+  after the count, so such a request counts.
+- The gateway reads the limits at each request. After you change the
+  settings file, reload the daemon. The new limit then applies at the next
+  request. The requests that a sandbox used stay used.
+- The limits are in the memory of the daemon. A restart of the daemon
+  gives each binding its full limit again. The removal of a sandbox
+  removes its limits.
+- The registry logins of a kit (`docker-auth@1`) and the registry
+  credentials of the [registry mirror](templates.md#registry-mirror) have
+  no rate limit.
+
+When a request is over the limit:
+
+- The gateway does not send the request.
+- The sandbox gets HTTP 429 (Too Many Requests) with a `Retry-After`
+  header. The header gives the number of seconds until the binding has a
+  request again. The page of the answer names the rule
+  `builtin:credential-rate-limit`, the binding and the limit.
+- The policy log gets a record with the decision `deny` and the rule
+  `builtin:credential-rate-limit`. The reason names the binding and the
+  limit.
+- The event stream gets an `alert` event with the kind `credential-rate`.
+  Its details have the sandbox, the binding, the limit and the host. A
+  sandbox gets at most one such alert in each minute for each binding.
+- For an MCP server, the sandbox gets the MCP error `-32003` with the rule
+  in its message. The MCP session stays open. The policy log gets a record
+  with the kind `mcp-call`, the decision `deny` and the rule
+  `builtin:credential-rate-limit`.
+
+No record, alert, log line or error has the value or the placeholder of a
+credential. See also [Configuration](configuration.md#keys).
 
 ## Response scrubbing
 
