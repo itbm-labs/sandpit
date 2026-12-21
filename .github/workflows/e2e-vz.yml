@@ -17,11 +17,13 @@
 # arm64 kernel (Image) and the guest tools (mke2fs) of the artefact
 # sandpit-guest-linux-arm64.
 #
-# An empty run input runs all tests. Some of them test only the microVM
-# code here: TestKit* (kits in a microVM), TestMove* (the move of the disk
-# image of a microVM) and TestMCPGatewayStdio (an MCP server in a helper
-# microVM). To run only these tests, give the run input
-# ^(TestKit|TestMove|TestMCPGatewayStdio).
+# An empty run input runs all tests but the end-to-end tests of the SDKs
+# (TestSDK*), which need npm and Python on the runner. Some of the tests
+# test only the microVM code here: TestKit* (kits in a microVM), TestMove*
+# (the move of the disk image of a microVM) and TestMCPGatewayStdio (an
+# MCP server in a helper microVM). To run only these tests, give the run
+# input ^(TestKit|TestMove|TestMCPGatewayStdio). To run the tests of the
+# SDKs on the vz backend, give the run input ^TestSDK.
 #
 # The release publishes no macOS files until this workflow passes (see
 # release.yml).
@@ -34,7 +36,7 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: "A go test -run pattern, for example ^(TestKit|TestMove|TestMCPGatewayStdio). Empty runs all tests."
+        description: "A go test -run pattern, for example ^(TestKit|TestMove|TestMCPGatewayStdio). Empty runs all tests but ^TestSDK."
         required: false
         default: ""
 
@@ -128,7 +130,10 @@ jobs:
           RUN: ${{ inputs.run }}
         run: |
           set -euo pipefail
-          go test -tags e2e -v -count=1 -timeout 140m ${RUN:+-run "$RUN"} ./test/e2e/...
+          # An empty RUN leaves out the tests of the SDKs (see the top of
+          # this file).
+          if [ -n "$RUN" ]; then set -- -run "$RUN"; else set -- -skip '^TestSDK'; fi
+          go test -tags e2e -v -count=1 -timeout 140m "$@" ./test/e2e/...
 
       # The helper of a sandbox keeps running when its daemon stops, and it
       # has a clean environment, so the orphan clean-up of the runner does
