@@ -7,6 +7,8 @@ shows you how to:
 - log in with your account,
 - review the changes of an agent before they reach your files,
 - describe the sandboxes of a project in `sandpit.yaml`,
+- make a sandbox from kits,
+- use a daemon on another computer,
 - use Sandpit in PowerShell on Windows.
 
 The page uses Claude Code. The steps for the other agents are almost the
@@ -239,6 +241,8 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | Work on a new Git branch | `sandpit run claude --worktree feature-x` |
 | Use an SSH key of the host agent | `sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub` (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
 | Change the limits | `sandpit run claude --cpus 4 --memory 8g` |
+| Watch all sandboxes in a terminal dashboard | `sandpit tui` (see [The terminal dashboard](tui.md)) |
+| Open the sandbox in VS Code or Cursor | `sandpit editor open claude-my-app` (see [Editors](editors.md)) |
 
 The options that change a sandbox, and the arguments after `--`, apply only
 when `sandpit run` makes a new sandbox. If the sandbox exists, the command
@@ -360,6 +364,125 @@ in the team can make the same sandboxes with one command.
 
 See [Environment files](environment-files.md).
 
+## Make a sandbox from kits
+
+A kit is an OCI image that adds tools, files, network rules, credentials
+and other capabilities to a sandbox. A sandbox gets the permissions of
+its kits only after you approve them. The examples use the kits
+`ghcr.io/acme/agent-kit:1` and `ghcr.io/acme/tools-kit:2`. Use the
+references of your own kits.
+
+1. Show the capabilities and the permissions of the kits. Give the
+   workload kit first. The command makes nothing:
+
+   ```console
+   $ sandpit kit inspect ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2
+   ```
+
+2. Make the sandbox and attach to it. Give each kit with `--kit`, the
+   workload kit first. Give the arguments of a kit after its reference:
+
+   ```console
+   $ sandpit run shell --name my-kit-box --kit ghcr.io/acme/agent-kit:1,region=eu --kit ghcr.io/acme/tools-kit:2
+   ```
+
+3. Examine the permissions that the command shows. Then answer:
+
+   - Type `y` to allow the permissions for this sandbox only.
+   - Type `a` to allow them and store a grant for these kits.
+   - Press Enter to deny them. The command then makes no sandbox.
+
+   After an allow, the command asks about each optional capability. Type
+   `y` to turn it on.
+
+4. Show the kits and the capabilities of the sandbox:
+
+   ```console
+   $ sandpit kit selection my-kit-box
+   ```
+
+- Other processes on the host can read the command line. Do not give a
+  secret as an argument of a kit.
+- `--template` does not work with `--kit`. The image comes from the
+  workload kit.
+- To make kit sandboxes with no question, store a grant first with
+  `sandpit kit grant REF...`. This needs the `admin` scope.
+- The kits are fixed when you make the sandbox. To use other kits, run
+  `sandpit recreate my-kit-box --kit REF`.
+
+See [Kits](kits.md).
+
+## Use a daemon on another computer
+
+You can run the sandboxes on another computer, for example a build
+server, and control them from your computer over SSH. The examples use
+the server `build.example.com` and the user `me`.
+
+Do these steps on the server:
+
+1. Install Sandpit. See [Install](install.md).
+2. Start the daemon as a systemd user service:
+
+   ```console
+   $ systemctl --user enable --now sandpitd
+   ```
+
+3. Keep the daemon running when you are not logged in:
+
+   ```console
+   $ loginctl enable-linger "$(id -un)"
+   ```
+
+See [Prepare the server](remote.md#prepare-the-server) for the other
+checks on the server.
+
+Do these steps on your computer:
+
+1. Connect to the server once. Check and accept its host key:
+
+   ```console
+   $ ssh me@build.example.com true
+   ```
+
+2. Save the host. The command makes a token with the `run` scope on the
+   server, and keeps it in your keychain:
+
+   ```console
+   $ sandpit host add build ssh://me@build.example.com
+   ```
+
+3. List the sandboxes of the server:
+
+   ```console
+   $ sandpit --host build ls
+   ```
+
+4. Optional: use the server for each command with no `--host`:
+
+   ```console
+   $ sandpit host use build
+   ```
+
+   To use the daemon on your computer again, run `sandpit host use local`.
+
+- The token of `host add` has no roots, so it can make only sandboxes with
+  no workspace. To use folders of the server, make a token with roots on
+  the server, and give it to `host add`:
+
+  ```console
+  $ ssh me@build.example.com sandpit token create laptop --scope run --root /srv/work -q | sandpit host add build ssh://me@build.example.com --token-stdin
+  ```
+
+- Paths are folders of the server. A published port opens on the server.
+- `sandpit env up` and `sandpit env down` do not work with a remote
+  daemon. Run them on the server.
+- `sandpit host rm build` removes the host from your computer. To revoke
+  its token, run `sandpit token rm TOKEN` on the server.
+- To connect over the network with mutual TLS in place of SSH, see
+  [Connect over TLS](remote.md#connect-over-tls).
+
+See [Remote daemons](remote.md).
+
 ## Use Sandpit in PowerShell on Windows
 
 The releases do not contain files for Windows yet. To build and install
@@ -425,8 +548,8 @@ the PowerShell prompt.
 
 ## Next steps
 
-- [Concepts](concepts.md) explains sandboxes, agents, templates and the
-  daemon.
+- [Concepts](concepts.md) explains sandboxes, agents, templates, kits and
+  the daemon.
 - [Network policy](network-policy.md) explains presets, rules and approvals.
 - [Workspaces](workspaces.md) explains mounts, clone mode, review mode, Git
   protection, worktrees and file watchers.
@@ -435,5 +558,13 @@ the PowerShell prompt.
 - [Environment files](environment-files.md) explains `sandpit.yaml`.
 - [The desktop app](desktop.md) explains the app for your desktop.
 - [Published ports](ports.md) explains how to reach a server in a sandbox.
+- [Kits](kits.md) explains kits, grants and capability types.
+- [MCP servers](mcp.md) explains how agents use MCP servers through the
+  MCP gateway.
+- [Remote daemons](remote.md) explains SSH, TLS, tokens and moves.
+- [The terminal dashboard](tui.md) explains `sandpit tui`.
+- [Editors](editors.md) explains how to open a sandbox in VS Code or
+  Cursor.
+- [Local API](api.md) and [SDKs](sdks.md) explain the API and the SDKs.
 - [Security](security.md) explains what Sandpit protects, and what it does
   not protect.
