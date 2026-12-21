@@ -37,6 +37,20 @@
 //   - SANDPIT_E2E_OPENVMM: the openvmm.exe program of the openvmm backend
 //     on Windows. The harness writes it to microvm.openvmm_path. When it
 //     is not set, the daemon finds openvmm.exe next to sandpitd.exe.
+//   - SANDPIT_E2E_SSHD: the sshd program of OpenSSH, for example
+//     /usr/sbin/sshd. The tests over SSH (StartSSHD) start it on
+//     127.0.0.1 as the user of the tests, and they need ssh in PATH. When
+//     the variable is not set, these tests skip. When it is set but sshd
+//     or ssh does not work, they skip, or fail with SANDPIT_E2E_REQUIRE=1.
+//   - SANDPIT_E2E_MOTO: 1, or the URL of a moto server (a local server of
+//     the AWS API). TestCredentialHelperAWS needs it, and skips when it is
+//     not set. With 1, the test starts moto_server from PATH.
+//   - SANDPIT_E2E_ORG, SANDPIT_E2E_ORG_BUNDLES and SANDPIT_E2E_ORG_PREPARE:
+//     the tests of the organisation policy (see org_test.go). Without
+//     SANDPIT_E2E_ORG=1, these tests skip.
+//   - SANDPIT_E2E_KIT_TCK and SANDPIT_E2E_KIT_TCK_OUT: the kit conformance
+//     suites (see kits_tck_test.go). Without SANDPIT_E2E_KIT_TCK=1,
+//     TestKitTCK skips.
 //   - SANDPIT_E2E_<NAME>: a built copy of the program in testdata/<name>,
 //     for example SANDPIT_E2E_EUID, SANDPIT_E2E_PORTSRV,
 //     SANDPIT_E2E_SSHAGENT and SANDPIT_E2E_FSBENCH. When it is not set,

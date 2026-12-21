@@ -40,6 +40,13 @@
 # exit code of the test binary, or 1 when processes of the tests stay after
 # the run.
 #
+# The tests over SSH start the sshd of SANDPIT_E2E_SSHD (for example
+# /usr/sbin/sshd) as USER, and run ssh from the PATH of the run. sshd runs
+# each command of the tests with the login shell of USER. When
+# SANDPIT_E2E_SSHD is set, the script makes sure that USER can run that
+# sshd, that ssh is in /usr/local/bin, /usr/bin or /bin, and that the login
+# shell of USER is not nologin or false.
+#
 # Example (sudo -E keeps the environment, and GO gives the go command,
 # because sudo can change PATH):
 #   sudo -E GO="$(command -v go)" scripts/e2e-rootless.sh -r 'TestLifecycle|TestWorkspace' sandtest
@@ -146,6 +153,20 @@ if [ -n "${SANDPIT_E2E_RUNSC:-}" ]; then
 		chmod -R a+rX "$DIR/gvisor"
 		RUNSC=$DIR/gvisor/runsc
 	fi
+fi
+
+# The tests over SSH (test/e2e/sshd_test.go).
+if [ -n "${SANDPIT_E2E_SSHD:-}" ]; then
+	case "$SANDPIT_E2E_SSHD" in
+	/*) ;;
+	*) die "SANDPIT_E2E_SSHD must be an absolute path: $SANDPIT_E2E_SSHD" ;;
+	esac
+	as_user test -x "$SANDPIT_E2E_SSHD" || die "$USER_ARG cannot run $SANDPIT_E2E_SSHD (SANDPIT_E2E_SSHD)"
+	as_user sh -c 'command -v ssh' >/dev/null || die "SANDPIT_E2E_SSHD is set, but ssh is not in /usr/local/bin, /usr/bin or /bin"
+	shell=$(getent passwd "$TUID" | cut -d: -f7)
+	case "$shell" in
+	*/nologin | */false) die "the login shell of $USER_ARG is $shell, but sshd runs the commands of the tests with it; give $USER_ARG a shell such as /bin/sh" ;;
+	esac
 fi
 
 # The tests compile into a folder of root, so that root runs only its own

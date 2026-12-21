@@ -17,6 +17,12 @@
 # arm64 kernel (Image) and the guest tools (mke2fs) of the artefact
 # sandpit-guest-linux-arm64.
 #
+# An empty run input runs all tests. Some of them test only the microVM
+# code here: TestKit* (kits in a microVM), TestMove* (the move of the disk
+# image of a microVM) and TestMCPGatewayStdio (an MCP server in a helper
+# microVM). To run only these tests, give the run input
+# ^(TestKit|TestMove|TestMCPGatewayStdio).
+#
 # The release publishes no macOS files until this workflow passes (see
 # release.yml).
 #
@@ -28,7 +34,7 @@ on:
   workflow_dispatch:
     inputs:
       run:
-        description: "A go test -run pattern. Empty runs all tests."
+        description: "A go test -run pattern, for example ^(TestKit|TestMove|TestMCPGatewayStdio). Empty runs all tests."
         required: false
         default: ""
 
