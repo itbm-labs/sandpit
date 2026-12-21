@@ -1,16 +1,21 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/muesli/cancelreader"
 	"github.com/spf13/cobra"
 
+	"github.com/itbm/sandpit/internal/editor"
 	"github.com/itbm/sandpit/internal/tui"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -21,6 +26,7 @@ func (a *app) tuiCmd() *cobra.Command {
 	var (
 		sandbox string
 		refresh time.Duration
+		edName  string
 	)
 	cmd := &cobra.Command{
 		Use:   "tui",
@@ -43,6 +49,8 @@ Keys in the Sandboxes tab:
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
   - t: open a shell in the selected sandbox.
+  - e: open the selected sandbox in VS Code or Cursor, as sandpit editor
+    open does.
   - s: start the selected sandbox.
   - S: stop the selected sandbox.
   - x: remove the selected sandbox. The dashboard asks first.
@@ -97,6 +105,12 @@ An attach or a shell gives the terminal to the session. Press Ctrl-P Ctrl-Q
 to go back to the dashboard. The session keeps running. A stopped sandbox
 starts first.
 
+The key e gives the terminal to sandpit editor open for a short time. It
+can ask to add the Include line to ~/.ssh/config. It waits for Enter after
+a warning, after an error, and when ~/.ssh/config does not have the
+Include line. Press Enter to go back to the dashboard. With no --editor,
+the dashboard uses VS Code if it is on this computer, else Cursor.
+
 Keys in all tabs:
   - Tab and Shift-Tab, or 1 to 9: go to a tab.
   - /: filter the rows. Enter keeps the filter, and Esc clears it.
@@ -123,6 +137,11 @@ dashboard with no colours.`,
 			}
 			if refresh < tui.MinRefresh {
 				return usagef(cmd, "--refresh must be %s or more", tui.MinRefresh)
+			}
+			if edName != "" {
+				if _, ok := editor.Lookup(edName); !ok {
+					return usagef(cmd, "unknown editor %q: use %s", edName, strings.Join(editor.Names(), " or "))
+				}
 			}
 			c, err := a.client()
 			if err != nil {
@@ -154,6 +173,11 @@ dashboard with no colours.`,
 				Attach: func(ctx context.Context, name string, shell bool) error {
 					return a.tuiAttach(ctx, c, name, shell, ended)
 				},
+				OpenEditor: func(ctx context.Context, name string) error {
+					return a.tuiHandover(ctx, ended, func(ctx context.Context) error {
+						return a.tuiEditor(ctx, name, edName)
+					})
+				},
 			})
 			select {
 			case sig := <-ended:
@@ -169,7 +193,11 @@ dashboard with no colours.`,
 	f := cmd.Flags()
 	f.StringVar(&sandbox, "sandbox", "", "show this sandbox first")
 	f.DurationVar(&refresh, "refresh", tui.DefaultRefresh, "time between two reads of the CPU and memory use (at least 500ms)")
+	f.StringVar(&edName, "editor", "", "the editor of the key e: code (VS Code) or cursor (Cursor); the default is the first of these on this computer")
 	_ = cmd.RegisterFlagCompletionFunc("sandbox", a.completeSandboxes)
+	_ = cmd.RegisterFlagCompletionFunc("editor", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
+		return editor.Names(), cobra.ShellCompDirectiveNoFileComp
+	})
 	return cmd
 }
 
@@ -191,6 +219,17 @@ const tuiInputWait = time.Second
 // returns tui.ErrInterrupted, and another end signal returns tui.ErrQuit.
 // ended then receives the signal, for the exit code of the CLI.
 func (a *app) tuiAttach(ctx context.Context, c *client.Client, name string, shell bool, ended chan<- os.Signal) error {
+	return a.tuiHandover(ctx, ended, func(ctx context.Context) error {
+		return a.tuiSession(ctx, c, name, shell)
+	})
+}
+
+// tuiHandover runs fn while the dashboard gives the terminal to the CLI.
+// An end signal (endSignals) cancels the context of fn, and then stops the
+// dashboard: SIGINT returns tui.ErrInterrupted, and another end signal
+// returns tui.ErrQuit. ended then receives the signal, for the exit code
+// of the CLI.
+func (a *app) tuiHandover(ctx context.Context, ended chan<- os.Signal, fn func(context.Context) error) error {
 	sigs := make(chan os.Signal, 4)
 	a.d.Notify(sigs, endSignals...)
 	defer a.d.StopNotify(sigs)
@@ -203,13 +242,13 @@ func (a *app) tuiAttach(ctx context.Context, c *client.Client, name string, shel
 		defer close(watched)
 		select {
 		case got = <-sigs:
-			// The signal stops a start or a wait before the attach.
-			// attachExec stops the attach itself.
+			// The signal stops a start, a wait or a question. In an
+			// attach, attachExec stops the attach itself.
 			cancel()
 		case <-stop:
 		}
 	}()
-	err := a.tuiSession(ctx, c, name, shell)
+	err := fn(ctx)
 	close(stop)
 	<-watched
 	if got == nil {
@@ -279,6 +318,87 @@ func (a *app) tuiSession(ctx context.Context, c *client.Client, name string, she
 	}
 	return err
 }
+
+// tuiEditor opens a sandbox in an editor from the dashboard, as sandpit
+// editor open does with no flags but --editor. The dashboard gives the
+// terminal to tuiEditor, so that the CLI can ask to add the Include line
+// to ~/.ssh/config. The user must read a warning, an error, or the
+// Include line that is still necessary. Then tuiEditor waits for Enter
+// before it gives the terminal back.
+func (a *app) tuiEditor(ctx context.Context, name, edName string) error {
+	in, err := newAttachInput(a.stdin)
+	if err != nil {
+		return &sandpitError{msg: "cannot read the terminal: " + err.Error()}
+	}
+	defer in.stop(tuiInputWait)
+	// A signal cancels ctx. Then a question stops at once.
+	stopInput := context.AfterFunc(ctx, func() { in.stop(0) })
+	defer stopInput()
+	out := &warnWatch{w: a.errOut}
+	b := *a
+	b.stdin = byteReader{in}
+	b.lines = nil
+	b.errOut = out
+	// The dashboard shows the result, so the output is always text.
+	b.format = "table"
+	err = b.editorOpen(ctx, name, editorOpenOptions{editor: edName})
+	if ctx.Err() != nil {
+		return err
+	}
+	pause := out.warned() || !b.editorIncluded()
+	if err != nil {
+		b.report(err)
+		pause = true
+	}
+	if pause {
+		fmt.Fprint(out, "Press Enter to go back to the dashboard. ")
+		_, _ = b.readLine()
+	}
+	return err
+}
+
+// editorIncluded tells if the SSH configuration of the user includes the
+// configuration of sandpit editor. An error gives false.
+func (a *app) editorIncluded() bool {
+	userCfg, err := editor.UserConfigPath(a.d.Getenv, "")
+	if err != nil {
+		return false
+	}
+	files, err := a.editorFiles()
+	if err != nil {
+		return false
+	}
+	ok, err := editor.Included(userCfg, files)
+	return err == nil && ok
+}
+
+// byteReader reads one byte at a time. Then the read of an answer line
+// does not take the keys after the line: they go to the dashboard.
+type byteReader struct{ r io.Reader }
+
+func (br byteReader) Read(p []byte) (int, error) {
+	if len(p) > 1 {
+		p = p[:1]
+	}
+	return br.r.Read(p)
+}
+
+// warnWatch passes the output to w, and records a warning. a.warnf writes
+// each warning with one Write that starts with "Warning: ".
+type warnWatch struct {
+	w    io.Writer
+	seen atomic.Bool
+}
+
+func (ww *warnWatch) Write(p []byte) (int, error) {
+	if bytes.HasPrefix(p, []byte("Warning: ")) {
+		ww.seen.Store(true)
+	}
+	return ww.w.Write(p)
+}
+
+// warned tells if a warning went to the output.
+func (ww *warnWatch) warned() bool { return ww.seen.Load() }
 
 // attachInput is stdin for one attach from the dashboard. The attach reads
 // stdin in a goroutine that can wait in a read after the session ends.

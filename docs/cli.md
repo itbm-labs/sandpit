@@ -2992,6 +2992,8 @@ Keys in the Sandboxes tab:
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
   - t: open a shell in the selected sandbox.
+  - e: open the selected sandbox in VS Code or Cursor, as sandpit editor
+    open does.
   - s: start the selected sandbox.
   - S: stop the selected sandbox.
   - x: remove the selected sandbox. The dashboard asks first.
@@ -3046,6 +3048,12 @@ An attach or a shell gives the terminal to the session. Press Ctrl-P Ctrl-Q
 to go back to the dashboard. The session keeps running. A stopped sandbox
 starts first.
 
+The key e gives the terminal to sandpit editor open for a short time. It
+can ask to add the Include line to ~/.ssh/config. It waits for Enter after
+a warning, after an error, and when ~/.ssh/config does not have the
+Include line. Press Enter to go back to the dashboard. With no --editor,
+the dashboard uses VS Code if it is on this computer, else Cursor.
+
 Keys in all tabs:
   - Tab and Shift-Tab, or 1 to 9: go to a tab.
   - /: filter the rows. Enter keeps the filter, and Esc clears it.
@@ -3061,6 +3069,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--editor STRING` | The editor of the key e: code (VS Code) or cursor (Cursor); the default is the first of these on this computer. |
 | `--refresh DURATION` | Time between two reads of the CPU and memory use (at least 500ms). The default is `2s`. |
 | `--sandbox STRING` | Show this sandbox first. |
 

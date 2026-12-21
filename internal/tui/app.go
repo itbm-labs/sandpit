@@ -78,8 +78,11 @@ type Options struct {
 	// to Attach, and takes it back when Attach returns. Nil turns off the
 	// keys that attach.
 	Attach func(ctx context.Context, sandbox string, shell bool) error
-	// OpenEditor opens a sandbox in an editor. Nil turns off the key that
-	// opens an editor.
+	// OpenEditor opens a sandbox in an editor. As for Attach, the
+	// dashboard gives the terminal to OpenEditor, and takes it back when
+	// OpenEditor returns. An error that wraps ErrQuit or ErrInterrupted
+	// stops the dashboard, as for Attach. Nil turns off the key that opens
+	// an editor.
 	OpenEditor func(ctx context.Context, sandbox string) error
 	// Sandbox, when it is not empty, is the sandbox that the dashboard
 	// shows first.

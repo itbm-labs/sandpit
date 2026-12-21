@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"charm.land/bubbles/v2/key"
@@ -62,7 +64,8 @@ type selectMsg struct{ sandbox string }
 // sandboxKeys are the keys of the Sandboxes tab.
 type sandboxKeys struct {
 	up, down, pageUp, pageDown, home, end key.Binding
-	open, attach, shell, start, stop, rm  key.Binding
+	open, attach, shell, editor           key.Binding
+	start, stop, rm                       key.Binding
 }
 
 // sandboxesTab lists the sandboxes with their state and their use of CPU
@@ -92,6 +95,7 @@ func newSandboxesTab(e *env) tab {
 		open:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
 		attach:   key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "attach")),
 		shell:    key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "shell")),
+		editor:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "editor")),
 		start:    key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start")),
 		stop:     key.NewBinding(key.WithKeys("S"), key.WithHelp("S", "stop")),
 		rm:       key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "remove")),
@@ -100,6 +104,7 @@ func newSandboxesTab(e *env) tab {
 	attach := attachSandbox != nil && e.o.Attach != nil
 	t.keyMap.attach.SetEnabled(attach)
 	t.keyMap.shell.SetEnabled(attach)
+	t.keyMap.editor.SetEnabled(e.o.OpenEditor != nil)
 	return t
 }
 
@@ -109,14 +114,14 @@ func (t *sandboxesTab) init() tea.Cmd { return nil }
 
 func (t *sandboxesTab) keys() []key.Binding {
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.open, k.attach, k.shell, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, k.open, k.attach, k.shell, k.editor, k.start, k.stop, k.rm}
 }
 
 // fullKeys returns all keys of the tab for the full help, also the
 // movement keys that the short help leaves out.
 func (t *sandboxesTab) fullKeys() []key.Binding {
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.open, k.attach, k.shell, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.open, k.attach, k.shell, k.editor, k.start, k.stop, k.rm}
 }
 
 func (t *sandboxesTab) setFilter(text string) {
@@ -245,6 +250,8 @@ func (t *sandboxesTab) key(k tea.KeyPressMsg) tea.Cmd {
 		return attachSandbox(t.e, name, false)
 	case key.Matches(k, km.shell) && km.shell.Enabled():
 		return attachSandbox(t.e, name, true)
+	case key.Matches(k, km.editor) && km.editor.Enabled():
+		return editorCmd(t.e, name)
 	case key.Matches(k, km.start):
 		if r.sb.State == api.SandboxStateRunning {
 			t.e.setStatus(termtext.OneLine(name, maxText) + " is already running.")
@@ -310,6 +317,51 @@ func (t *sandboxesTab) run(a action, name string) tea.Cmd {
 			return actionMsg{verb: a, sandbox: name, err: err}
 		},
 	)
+}
+
+// editorRun is the command that tea.Exec runs: it gives the terminal to
+// Options.OpenEditor. OpenEditor can ask a question or show a warning in
+// the terminal of the CLI, so the input and the outputs of Bubble Tea are
+// not used.
+type editorRun struct {
+	ctx     context.Context
+	open    func(ctx context.Context, sandbox string) error
+	sandbox string
+}
+
+func (r *editorRun) Run() error          { return r.open(r.ctx, r.sandbox) }
+func (r *editorRun) SetStdin(io.Reader)  {}
+func (r *editorRun) SetStdout(io.Writer) {}
+func (r *editorRun) SetStderr(io.Writer) {}
+
+// editorCmd returns the command that opens a sandbox in an editor. As for
+// an attach, Bubble Tea gives the terminal to Options.OpenEditor, and takes
+// it back when OpenEditor returns.
+func editorCmd(e *env, sandbox string) tea.Cmd {
+	if e.o.OpenEditor == nil {
+		return nil
+	}
+	run := &editorRun{ctx: e.ctx, open: e.o.OpenEditor, sandbox: sandbox}
+	return tea.Exec(run, func(err error) tea.Msg {
+		return editorDone(sandbox, err)
+	})
+}
+
+// editorDone returns the message after OpenEditor: the result in the info
+// line, or the error in the banner. An error that wraps ErrQuit stops the
+// dashboard, and an error that wraps ErrInterrupted stops it with
+// ErrInterrupted.
+func editorDone(sandbox string, err error) tea.Msg {
+	name := termtext.OneLine(sandbox, maxText)
+	switch {
+	case errors.Is(err, ErrInterrupted):
+		return tea.InterruptMsg{}
+	case errors.Is(err, ErrQuit):
+		return tea.QuitMsg{}
+	case err != nil:
+		return errorMsg{what: "Cannot open " + name + " in an editor", err: err}
+	}
+	return statusMsg{text: "Opened " + name + " in the editor."}
 }
 
 // Columns of the table.

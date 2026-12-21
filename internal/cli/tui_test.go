@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm/sandpit/internal/editor"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client/clienttest"
 )
@@ -338,4 +339,169 @@ func TestAttachInput(t *testing.T) {
 			t.Fatal("the last read did not close the reader")
 		}
 	})
+}
+
+// tuiEditorHarness starts sandpit tui with the editor harness and a pipe
+// as stdin. The fake daemon has the running sandbox box and the sandbox
+// nowork, which has no working folder.
+func tuiEditorHarness(t *testing.T, args ...string) (*editorEnv, *os.File, <-chan int) {
+	t.Helper()
+	e := newEditorEnv(t)
+	e.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude", State: api.SandboxStateRunning, Workdir: ptr("/home/agent/workspace")})
+	e.srv.AddSandbox(api.Sandbox{Name: "nowork", Agent: "claude", State: api.SandboxStateRunning})
+	e.term.isTerm = true
+	e.term.cols, e.term.rows = 100, 30
+	e.env["NO_COLOR"] = "1"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		w.Close()
+		r.Close()
+	})
+	e.stdin = r
+	done := make(chan int, 1)
+	go func() { done <- e.run(append([]string{"tui", "--refresh", "1s"}, args...)...) }()
+	waitUntil(t, "the dashboard shows the sandboxes", func() bool {
+		return strings.Contains(e.out(), "2 sandboxes, 2 running")
+	})
+	return e, w, done
+}
+
+// TestTUIEditor checks the key e: the dashboard gives the terminal to
+// sandpit editor open, which asks for the Include line, and comes back
+// with the result. After a warning or an error, Enter goes back to the
+// dashboard.
+func TestTUIEditor(t *testing.T) {
+	e, w, done := tuiEditorHarness(t)
+	question := "so that ssh and the editor find the sandboxes?"
+
+	typeKeys(t, w, "e")
+	waitUntil(t, "the Include question", func() bool { return strings.Contains(e.errs(), question) })
+	typeKeys(t, w, "y\n")
+	waitUntil(t, "the dashboard comes back", func() bool {
+		return strings.Contains(e.out(), "Opened box in the editor.")
+	})
+	for _, s := range []string{"Added the Include line of sandpit editor to ", "Opened box in VS Code. The SSH host is box.sandpit."} {
+		if !strings.Contains(e.errs(), s) {
+			t.Errorf("stderr = %q, want %q", e.errs(), s)
+		}
+	}
+	if strings.Contains(e.errs(), "Press Enter") {
+		t.Errorf("the dashboard waited for Enter with no warning: %q", e.errs())
+	}
+	if ok, err := editor.Included(e.userConfig, e.files); err != nil || !ok {
+		t.Errorf("%s = %q, want the Include line", e.userConfig, e.read(e.userConfig))
+	}
+	uri := "vscode-remote://ssh-remote+box.sandpit/home/agent/workspace"
+	if got := e.runner.starts(); len(got) != 1 || !slices.Equal(got[0], []string{e.code, "--folder-uri", uri}) {
+		t.Fatalf("started %q, want the editor with %s", got, uri)
+	}
+
+	// The policy blocks the server hosts: the warning stays on the
+	// terminal until Enter. The Include line is there, so no question.
+	e.srv.Lock()
+	e.srv.CheckResult = &api.PolicyCheckResult{Decision: api.PolicyCheckResultDecisionDeny, RuleId: "preset:default-deny"}
+	e.srv.Unlock()
+	typeKeys(t, w, "e")
+	waitUntil(t, "the dashboard waits for Enter", func() bool {
+		return strings.Contains(e.errs(), "Press Enter to go back to the dashboard.")
+	})
+	if !strings.Contains(e.errs(), "Warning: the network policy of sandbox box does not allow") {
+		t.Errorf("stderr = %q, want the warning of the server hosts", e.errs())
+	}
+	if n := strings.Count(e.errs(), question); n != 1 {
+		t.Errorf("the Include question shows %d times, want 1", n)
+	}
+	typeKeys(t, w, "\n")
+	waitUntil(t, "the editor opens", func() bool { return len(e.runner.starts()) == 2 })
+
+	// An error stays on the terminal with its hint until Enter, and then
+	// shows in the banner.
+	// The dashboard reads the keys in order: j selects nowork before e.
+	typeKeys(t, w, "je")
+	waitUntil(t, "the error", func() bool { return strings.Contains(e.errs(), "Error: sandbox nowork has no working folder") })
+	waitUntil(t, "the dashboard waits for Enter", func() bool {
+		return strings.Count(e.errs(), "Press Enter to go back to the dashboard.") == 2
+	})
+	typeKeys(t, w, "\n")
+	waitUntil(t, "the banner shows the error", func() bool {
+		return strings.Contains(e.out(), "Cannot open nowork in an editor")
+	})
+	// q goes to the dashboard, not to a read of the editor that waits.
+	typeKeys(t, w, "q")
+	waitExit(t, e.harness, done, 0)
+	if n := len(e.runner.starts()); n != 2 {
+		t.Errorf("the editor started %d times, want 2", n)
+	}
+}
+
+// TestTUIEditorDeclined checks the answer no to the Include question: the
+// editor opens, and the line to add stays on the terminal until Enter.
+func TestTUIEditorDeclined(t *testing.T) {
+	e, w, done := tuiEditorHarness(t)
+	typeKeys(t, w, "e")
+	waitUntil(t, "the Include question", func() bool {
+		return strings.Contains(e.errs(), "so that ssh and the editor find the sandboxes?")
+	})
+	typeKeys(t, w, "n\n")
+	waitUntil(t, "the dashboard waits for Enter", func() bool {
+		return strings.Contains(e.errs(), "Press Enter to go back to the dashboard.")
+	})
+	if !strings.Contains(e.errs(), "did not change. To connect to the sandboxes, add this line at the top of it:") {
+		t.Errorf("stderr = %q, want the line to add", e.errs())
+	}
+	if e.read(e.userConfig) != "" {
+		t.Errorf("%s changed after the answer no: %q", e.userConfig, e.read(e.userConfig))
+	}
+	typeKeys(t, w, "\n")
+	waitUntil(t, "the dashboard comes back", func() bool {
+		return strings.Contains(e.out(), "Opened box in the editor.")
+	})
+	typeKeys(t, w, "q")
+	waitExit(t, e.harness, done, 0)
+	if n := len(e.runner.starts()); n != 1 {
+		t.Errorf("the editor started %d times, want 1", n)
+	}
+}
+
+// TestTUIEditorSignal checks that an end signal during the question of the
+// key e ends the question and then the dashboard, with the exit code of
+// the signal.
+func TestTUIEditorSignal(t *testing.T) {
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			e, w, done := tuiEditorHarness(t, "--editor", "code")
+			typeKeys(t, w, "e")
+			waitUntil(t, "the Include question", func() bool {
+				return strings.Contains(e.errs(), "so that ssh and the editor find the sandboxes?")
+			})
+			waitUntil(t, "the question waits for signals", func() bool { return e.signal(sig) })
+			waitExit(t, e.harness, done, signalExit(sig))
+			if n := len(e.runner.starts()); n != 0 {
+				t.Errorf("the editor started %d times, want 0", n)
+			}
+			if e.read(e.userConfig) != "" {
+				t.Errorf("%s changed after the signal: %q", e.userConfig, e.read(e.userConfig))
+			}
+		})
+	}
+}
+
+// TestTUIEditorFlag checks that sandpit tui refuses an unknown --editor
+// before it connects to the daemon.
+func TestTUIEditorFlag(t *testing.T) {
+	h := newHarness(t)
+	h.term.isTerm = true
+	h.mustRun(exitSandpit, "tui", "--editor", "vim")
+	if !strings.Contains(h.errs(), `unknown editor "vim": use code or cursor`) {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.srv.Lock()
+	n := len(h.srv.Requests)
+	h.srv.Unlock()
+	if n != 0 {
+		t.Errorf("sandpit tui sent %d requests", n)
+	}
 }
