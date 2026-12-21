@@ -84,3 +84,56 @@ test("the rule hosts of the xss scenario show as text", async ({ page }) => {
   await expect(page.locator("iframe, frame, embed, object, img, svg, video, audio, portal")).toHaveCount(0);
   expect(await page.evaluate(() => window.__xss)).toBeUndefined();
 });
+
+test("an organisation policy shows a banner, locked rules and the presets it does not allow", async ({ page }) => {
+  await page.goto("/?mock=org#/policy");
+  const banner = page.getByTestId("org-banner");
+  await expect(banner).toHaveAttribute("data-state", "active");
+  await expect(banner).toContainText("Your organisation manages a part of this policy");
+  await expect(page.getByTestId("org-name")).toContainText("acme-engineering");
+  await expect(page.getByTestId("org-preset")).toHaveText("At most Balanced.");
+  await expect(page.getByTestId("org-expiry-warning")).toBeVisible();
+  await expect(page.getByTestId("global-rule")).toHaveCount(4);
+  const locked = page.locator('[data-testid="global-rule"][data-locked="yes"]');
+  await expect(locked).toHaveCount(2);
+  await expect(locked.first().getByTestId("rule-locked")).toHaveAttribute("title", "Your organisation locked the rule. You cannot change or remove it.");
+  await expect(locked.first().getByRole("button", { name: /^Remove/ })).toBeDisabled();
+  await expect(page.getByRole("radio", { name: /Allow all/ })).toBeDisabled();
+  await expect(page.getByTestId("preset-allow-all").getByTestId("preset-block")).toHaveText("Your organisation allows at most the preset Balanced.");
+  await expect(page.getByRole("radio", { name: /Deny all/ })).toBeEnabled();
+  await page.screenshot({ path: "test-results/screens/policy-org.png", fullPage: true });
+  await page.getByRole("textbox", { name: "URL" }).fill("https://pastebin.com/");
+  await page.getByTestId("check-run").click();
+  await expect(page.getByTestId("check-org")).toContainText("The organisation policy made this decision.");
+});
+
+test("an expired organisation policy shows an alert, and the user can load it again", async ({ page }) => {
+  await page.goto("/?mock=org#/policy");
+  await expect(page.getByTestId("org-banner")).toHaveAttribute("data-state", "active");
+  await page.evaluate(() => {
+    const st = window.__sandpitMock!.state();
+    st.orgPolicy = { ...st.orgPolicy, state: "expired" as typeof st.orgPolicy.state, error: "the policy bundle has expired" };
+  });
+  await page.getByTestId("org-reload").click();
+  const banner = page.getByTestId("org-banner");
+  await expect(banner).toHaveAttribute("data-state", "expired");
+  await expect(banner).toHaveAttribute("role", "alert");
+  await expect(banner).toContainText("blocks the network of the running sandboxes");
+  await expect(page.getByTestId("org-error")).toHaveText("the policy bundle has expired");
+  await expect(page.getByTestId("preset-block")).toHaveCount(0);
+  expect((await calls(page, "NetworkService.ReloadOrgPolicy")).length).toBe(1);
+  await page.screenshot({ path: "test-results/screens/policy-org-expired.png", fullPage: true });
+});
+
+test("the organisation policy of the xss scenario shows as text", async ({ page }) => {
+  await page.goto("/?mock=xss#/policy");
+  const banner = page.getByTestId("org-banner");
+  await expect(banner).toHaveAttribute("data-state", "expired");
+  await expect(banner).toContainText(probes.img.slice(0, 20));
+  await expect(page.getByTestId("org-error")).toContainText(probes.iframe.slice(0, 20));
+  await page.waitForTimeout(300);
+  await expect(page.locator("iframe, frame, embed, object, img, svg, video, audio, portal")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__xss)).toBeUndefined();
+  const text = await banner.innerText();
+  expect(text).not.toContain("\u202E");
+});

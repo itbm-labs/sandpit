@@ -298,6 +298,21 @@ export interface EditorResult {
 }
 
 /**
+ * HelperKeys is the list of keys that a credential helper can give.
+ */
+export interface HelperKeys {
+    /**
+     * Keys are the keys, in the order of the helper.
+     */
+    "keys": api$0.SecretHelperKey[] | null;
+
+    /**
+     * More is the number of keys that the list leaves out.
+     */
+    "more": number;
+}
+
+/**
  * KitBuildRequest asks for a kit build with the CLI ("sandpit kit
  * build").
  */
@@ -730,6 +745,20 @@ export interface RecordRule {
     "port": number;
 
     /**
+     * PathType is the path type of the record, for example dns or
+     * host-port. It can be empty. A network rule does not change some
+     * path types, and RuleForRecord refuses them.
+     */
+    "path_type"?: string;
+
+    /**
+     * Kind is the kind of the record, for example mcp-call. It can be
+     * empty. RuleForRecord refuses the kinds that a network rule does not
+     * change.
+     */
+    "kind"?: string;
+
+    /**
      * Decision is allow or deny.
      */
     "decision": string;
@@ -861,6 +890,23 @@ export interface ServiceStatus {
      * Detail is a short note, for example why the kind is process.
      */
     "detail"?: string;
+}
+
+/**
+ * SinkHeader is a credential header of an event sink: a name, for example
+ * Authorization, and its value. The value goes from the app to the daemon
+ * and nowhere else.
+ */
+export interface SinkHeader {
+    /**
+     * Name is the header name.
+     */
+    "name": string;
+
+    /**
+     * Value is the secret value of the header.
+     */
+    "value": string;
 }
 
 /**

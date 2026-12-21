@@ -1,15 +1,15 @@
 // Demo data of the mock: the state of a daemon with a few sandboxes,
 // rules, approvals, secrets and templates. The scenario "xss" puts the
 // probes of probes.ts into every text field that comes from the daemon or
-// a guest.
+// a guest. The scenario "org" adds an organisation policy that is in use.
 
 import type { api, ApprovalItem, doctor, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
-export type Scenario = "demo" | "xss" | "empty" | "down";
+export type Scenario = "demo" | "xss" | "empty" | "down" | "org";
 
-export const scenarios: readonly Scenario[] = ["demo", "xss", "empty", "down"];
+export const scenarios: readonly Scenario[] = ["demo", "xss", "empty", "down", "org"];
 
 /** MockState is the state of the mock daemon and of the app helpers. */
 export interface MockState {
@@ -80,6 +80,24 @@ export interface MockState {
   remote: api.RemoteAccess;
   /** tokens are the API tokens of the daemon (SystemService.Tokens). No token has a value. */
   tokens: api.Token[];
+  /** orgPolicy is the organisation policy of the daemon (NetworkService.OrgPolicy). */
+  orgPolicy: api.OrgPolicy;
+  /** sinks are the event sinks of the daemon (SystemService.Sinks). */
+  sinks: api.EventSink[];
+  /**
+   * sinkHeaders are the names of the credential headers of each sink, by
+   * sink name. The mock keeps no header value.
+   */
+  sinkHeaders: Record<string, string[]>;
+  /** plugins are the driver plug-ins of the daemon (SystemService.Plugins). */
+  plugins: api.DriverPlugin[];
+  /** helpers are the credential helpers that the daemon finds (SecretService.Helpers). */
+  helpers: api.SecretHelper[];
+  /**
+   * helperKeys are the keys of each helper, by helper name. A helper with
+   * no entry cannot list its keys, as 1password.
+   */
+  helperKeys: Record<string, api.SecretHelperKey[]>;
   /** opDelay is the time in milliseconds until an operation ends. */
   opDelay: number;
   nextID: number;
@@ -666,9 +684,149 @@ export function demoState(now: number): MockState {
         expires_at: new Date(now - 3600_000).toISOString(),
       },
     ],
+    orgPolicy: { state: "none" as api.OrgPolicyState, dir: "/etc/sandpit/org" },
+    sinks: demoSinks(now),
+    sinkHeaders: { otel: ["Authorization"] },
+    plugins: demoPlugins(),
+    ...demoHelpers(),
     opDelay: 400,
     nextID: 100,
   };
+}
+
+/** demoSinks returns the event sinks of the demo: a file, an OTLP collector and a SIEM that refuses its credential. */
+function demoSinks(now: number): api.EventSink[] {
+  return [
+    {
+      name: "audit-file",
+      type: "jsonl" as api.EventSinkType,
+      format: "sandpit" as api.EventSinkFormat,
+      state: "ok" as api.EventSinkState,
+      locked: false,
+      delivered: 18234,
+      dropped: 0,
+      failed: 0,
+      queued: 0,
+      last_success: iso(now, 0.2),
+    },
+    {
+      name: "otel",
+      type: "otlp" as api.EventSinkType,
+      protocol: "http/protobuf" as api.EventSinkProtocol,
+      format: "ocsf" as api.EventSinkFormat,
+      state: "ok" as api.EventSinkState,
+      locked: false,
+      delivered: 9120,
+      dropped: 0,
+      failed: 3,
+      queued: 2,
+      last_success: iso(now, 0.5),
+      types: ["network.decision", "approval.resolved", "alert"],
+    },
+    {
+      name: "siem",
+      type: "http" as api.EventSinkType,
+      format: "ocsf" as api.EventSinkFormat,
+      state: "failing" as api.EventSinkState,
+      locked: false,
+      delivered: 120,
+      dropped: 40,
+      failed: 14,
+      queued: 512,
+      last_success: iso(now, 90),
+      last_error: "HTTP status 401: the collector refused the credential",
+    },
+  ];
+}
+
+/** demoPlugins returns the driver plug-ins of the demo: one that runs and one that failed. */
+function demoPlugins(): api.DriverPlugin[] {
+  return [
+    {
+      name: "firecracker",
+      kind: "plugin",
+      path: "/usr/local/lib/sandpit/plugins/sandpit-firecracker",
+      sha256: "5c1f0d9e7a2b44e1c0d3f8a9b6e2d1c4a7f0e3b9d2c5a8f1e4b7d0c3a6f9e2b5",
+      state: "running" as api.DriverPluginState,
+      capabilities: ["exec", "ports", "snapshots"],
+    },
+    {
+      name: "chv",
+      kind: "plugin",
+      path: "/usr/local/lib/sandpit/plugins/sandpit-chv",
+      sha256: "93ab21c4e8f07d6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a",
+      state: "failed" as api.DriverPluginState,
+      error: "the plug-in stopped: exit status 1",
+    },
+  ];
+}
+
+/** demoHelpers returns the credential helpers of the demo and their keys. */
+function demoHelpers(): Pick<MockState, "helpers" | "helperKeys"> {
+  return {
+    helpers: [
+      { name: "1password", path: "/usr/local/bin/sandpit-credential-1password", version: "1.0.0" },
+      { name: "pass", path: "/home/dev/.config/sandpit/helpers/sandpit-credential-pass", version: "1.2" },
+      { name: "vault", path: "/usr/local/bin/sandpit-credential-vault", version: "1.0.0" },
+    ],
+    helperKeys: {
+      pass: [{ key: "api/anthropic" }, { key: "work/jira", description: "The API token of Jira" }],
+      vault: [
+        { key: "secret/data/anthropic#api_key", description: "Anthropic API key" },
+        { key: "secret/data/jira#token", description: "Jira token" },
+      ],
+    },
+  };
+}
+
+/** orgPolicy returns an active organisation policy for the scenario "org". */
+export function orgPolicy(now: number): api.OrgPolicy {
+  return {
+    state: "active" as api.OrgPolicyState,
+    dir: "/etc/sandpit/org",
+    name: "acme-engineering",
+    serial: 7,
+    key_id: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+    issued: iso(now, 60 * 24 * 30),
+    expires: new Date(now + 5 * 24 * 3600_000).toISOString(),
+    mode: "closed" as api.OrgPolicyMode,
+    max_preset: "balanced" as api.Preset,
+    approvals: "off" as api.OrgSwitch,
+    decision_hooks: 1,
+    rules: [
+      { id: "org-1", kind: "network" as api.RuleKind, decision: "allow" as api.RuleDecision, hosts: ["*.acme.example"], source: "org" as api.PolicyRuleSource, locked: true },
+      { id: "org-2", kind: "network" as api.RuleKind, decision: "deny" as api.RuleDecision, hosts: ["pastebin.com"], source: "org" as api.PolicyRuleSource, locked: true },
+    ],
+    constraints: { helpers: ["pass", "vault"] },
+  };
+}
+
+/**
+ * orgState returns the scenario "org": the demo with an active
+ * organisation policy. The policy is closed, limits the preset to
+ * Balanced, turns the approvals off, adds two locked rules and an event
+ * sink, and allows only two credential helpers.
+ */
+export function orgState(now: number): MockState {
+  const s = demoState(now);
+  s.scenario = "org";
+  s.orgPolicy = orgPolicy(now);
+  s.rules = [...(s.orgPolicy.rules ?? []).map((r) => ({ ...r })), ...s.rules];
+  s.policy.approvals = { enabled: false, timeout_seconds: s.policy.approvals.timeout_seconds };
+  s.sinks.unshift({
+    name: "acme-siem",
+    type: "http" as api.EventSinkType,
+    format: "ocsf" as api.EventSinkFormat,
+    state: "ok" as api.EventSinkState,
+    locked: true,
+    delivered: 2048,
+    dropped: 0,
+    failed: 0,
+    queued: 0,
+    last_success: iso(now, 0.1),
+  });
+  s.helpers = s.helpers.filter((h) => (s.orgPolicy.constraints?.helpers ?? []).includes(h.name));
+  return s;
 }
 
 /** emptyState returns the scenario "empty": a daemon with no sandboxes. */
@@ -695,6 +853,11 @@ export function emptyState(now: number): MockState {
   }
   s.remote = { ssh: { enabled: false }, tls: { enabled: false, custom: false } };
   s.tokens = [];
+  s.sinks = [];
+  s.sinkHeaders = {};
+  s.plugins = [];
+  s.helpers = [];
+  s.helperKeys = {};
   return s;
 }
 
@@ -863,6 +1026,45 @@ export function xssState(now: number): MockState {
     { id: "tok-x1", name: probes.img, scope: probes.script as api.TokenScope, description: probeText, created_at: probes.bidi, expires_at: probes.iframe, roots: [probes.svg] },
     { id: "tok-x2", name: probes.isolate, scope: "admin" as api.TokenScope, description: probes.control, created_at: iso(now, 5), last_used_at: probes.link },
   ];
+  // An organisation policy that has expired, with the probes in its text.
+  s.orgPolicy = {
+    state: "expired" as api.OrgPolicyState,
+    dir: probes.img,
+    name: probes.bidi,
+    error: probeText,
+    key_id: probes.iframe,
+    expires: probes.script,
+    serial: 3,
+  };
+  for (const sk of s.sinks) {
+    sk.name = sk.name === "otel" ? probes.bidi : sk.name;
+    sk.last_error = probeText;
+    sk.types = [probes.img];
+  }
+  s.sinks.push({
+    name: probes.img,
+    type: probes.iframe as api.EventSinkType,
+    format: probes.script as api.EventSinkFormat,
+    state: probes.svg as api.EventSinkState,
+    locked: true,
+    last_error: probes.control,
+    last_success: probes.link,
+  });
+  for (const p of s.plugins) {
+    p.path = probes.img;
+    p.sha256 = probes.bidi;
+    p.error = probeText;
+    p.capabilities = [probes.iframe, probes.control];
+  }
+  s.plugins.push({ name: probes.isolate, path: probes.script, sha256: probes.svg, state: probes.link as api.DriverPluginState });
+  for (const h of s.helpers) {
+    h.path = probes.iframe;
+    h.version = probes.bidi;
+  }
+  s.helperKeys.pass = [
+    { key: probes.img, description: probeText },
+    { key: probes.isolate, description: probes.control },
+  ];
   return s;
 }
 
@@ -875,6 +1077,8 @@ export function stateFor(scenario: Scenario, now: number): MockState {
       return emptyState(now);
     case "down":
       return downState(now);
+    case "org":
+      return orgState(now);
     default:
       return demoState(now);
   }

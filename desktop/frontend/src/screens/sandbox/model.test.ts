@@ -210,17 +210,28 @@ describe("ruleTarget", () => {
       host: "a.example.com",
       ip: "",
       port: 8443,
+      path_type: "transparent",
+      kind: "",
       decision: "allow",
       scope: "sandbox",
     });
-    expect(recordRule(sb, record({ host: "", ip: "203.0.113.7", port: 22 }), "deny", "global")).toEqual({
+    expect(recordRule(sb, record({ host: "", ip: "203.0.113.7", port: 22, path_type: "tcp" as api.PathType }), "deny", "global")).toEqual({
       sandbox: "sb-1",
       host: "",
       ip: "203.0.113.7",
       port: 22,
+      path_type: "tcp",
+      kind: "",
       decision: "deny",
       scope: "global",
     });
+  });
+
+  it("sends the path type and the kind, so that RuleForRecord can refuse a row that a rule cannot change", () => {
+    const sb = sandbox();
+    const req = recordRule(sb, record({ host: "mcp.example.com", path_type: "mcp" as api.PathType, kind: "mcp-call" }), "deny", "sandbox");
+    expect(req.path_type).toBe("mcp");
+    expect(req.kind).toBe("mcp-call");
   });
 });
 

@@ -111,7 +111,7 @@ describe("Network tab", () => {
     fireEvent.click(within(list[0]).getByRole("button", { name: "Deny mcp.linear.app:443" }));
     await waitFor(() => expect(screen.getByTestId("rule-made")).toBeTruthy());
     expect(mockCalls("NetworkService.RuleForRecord").map((c) => c.args)).toEqual([
-      [{ sandbox: "sb-7f3a9c", host: "mcp.linear.app", ip: "203.0.113.9", port: 443, decision: "deny", scope: "sandbox" }],
+      [{ sandbox: "sb-7f3a9c", host: "mcp.linear.app", ip: "203.0.113.9", port: 443, path_type: "mcp", kind: "network", decision: "deny", scope: "sandbox" }],
     ]);
     fireEvent.change(screen.getByTestId("network-filter"), { target: { value: "mcp" } });
     expect(screen.getAllByTestId("network-row").map((r) => r.dataset.kind)).toEqual(["mcp", "mcp", "mcp"]);
@@ -123,7 +123,7 @@ describe("Network tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Deny github.com:443" }));
     await waitFor(() => expect(screen.getByTestId("rule-made")).toBeTruthy());
     expect(mockCalls("NetworkService.RuleForRecord").map((c) => c.args)).toEqual([
-      [{ sandbox: "sb-7f3a9c", host: "github.com", ip: "", port: 443, decision: "deny", scope: "sandbox" }],
+      [{ sandbox: "sb-7f3a9c", host: "github.com", ip: "", port: 443, path_type: "transparent", kind: "", decision: "deny", scope: "sandbox" }],
     ]);
     expect(screen.getByTestId("rule-made").textContent).toContain("denies github.com for this sandbox");
     const rule = mockState().rules.at(-1);
@@ -137,7 +137,7 @@ describe("Network tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Allow 203.0.113.7:22" }));
     await waitFor(() => expect(screen.getByTestId("rule-made")).toBeTruthy());
     expect(mockCalls("NetworkService.RuleForRecord").map((c) => c.args)).toEqual([
-      [{ sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, decision: "allow", scope: "global" }],
+      [{ sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, path_type: "tcp", kind: "", decision: "allow", scope: "global" }],
     ]);
     expect(screen.getByTestId("rule-made").textContent).toContain("for all sandboxes");
   });

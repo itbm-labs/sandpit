@@ -256,6 +256,44 @@ to change the preset and to add or remove rules. See
 
 ![The Network policy screen](images/desktop/policy.png)
 
+#### An organisation policy
+
+Your organisation can install a signed policy on this computer. See
+[org-policy.md](org-policy.md). When the daemon has an active
+organisation policy, a banner at the top of the **Network policy** screen
+shows these facts:
+
+- The name and the serial number of the policy.
+- The mode. In open mode, your rules also apply. In closed mode, a host
+  needs an allow rule of the organisation.
+- The preset that the policy sets, or the widest preset that it allows.
+- The approval setting, when the policy turns approvals off.
+- The number of locked rules and of decision hooks.
+- The signing key and the end date.
+
+The banner turns yellow when the policy ends in less than 7 days. Ask your
+administrator for a new policy bundle before the end date.
+
+The organisation policy changes the screen:
+
+- A rule of the policy has the source **Organisation** and a padlock. You
+  cannot change or remove a locked rule.
+- A preset that the policy does not allow has a padlock and the reason.
+  You cannot select it.
+- **Test a URL** tells you when the organisation policy made the decision.
+  You cannot change this decision with a rule.
+
+When the policy is expired or not valid, the banner is red. It shows the
+error of the daemon and the bundle folder. The daemon then refuses to make
+or start a sandbox, and it blocks the network of the running sandboxes.
+See [Fail closed](org-policy.md#fail-closed).
+
+The daemon reads the bundle again within 30 seconds of a change. To read
+it at once, select **Load the policy again** in the banner. The screen
+also reads the policy again when the daemon sends a change event.
+
+![The banner of an organisation policy](images/desktop/policy-org.png)
+
 ### Secrets, Templates and Settings
 
 - **Secrets** lists the services, the custom secrets and the secrets of
@@ -264,8 +302,11 @@ to change the preset and to add or remove rules. See
   **Remove** to remove a secret. Use **Sign in** to log in to a service
   with OAuth, with the browser, manual or device method. The app never
   shows a secret value. See [credentials.md](credentials.md) and
-  [OAuth logins](credentials.md#oauth-logins). The **MCP servers** tab of
-  the screen shows the MCP servers (see [MCP servers](#mcp-servers)).
+  [OAuth logins](credentials.md#oauth-logins). Use **Use a helper** or
+  **Use a credential helper** to get the value of a secret from a
+  credential helper (see [Credential helpers](#credential-helpers)). The
+  **MCP servers** tab of the screen shows the MCP servers (see
+  [MCP servers](#mcp-servers)).
 - **Templates** lists the templates and the saved templates. The
   **Kits** tab of the screen shows the kits (see [Kits](#kits)). Use
   **Pull a template** and **Build a template** to get a template, and
@@ -275,12 +316,56 @@ to change the preset and to add or remove rules. See
   or a build. See [templates.md](templates.md) and
   [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
 - **Settings** has the settings of the daemon and of the app, the remote
-  access of the daemon (see [Remote access](#remote-access)), the daemon
-  log and the results of `sandpit doctor`.
+  access of the daemon (see [Remote access](#remote-access)), the event
+  sinks (see [Event sinks](#event-sinks)), the driver plug-ins (see
+  [Plug-ins](#plug-ins)), the daemon log and the results of
+  `sandpit doctor`.
 
 ![The Secrets screen](images/desktop/secrets.png)
 
 ![The Templates screen](images/desktop/templates.png)
+
+### Credential helpers
+
+A credential helper is a program on this computer that gives the value of
+a secret, for example from a password manager. The secret store of Sandpit
+keeps only a link: the name of the helper and the key of the value in the
+helper. See [Credential helpers](credentials.md#credential-helpers).
+
+To link a secret to a helper:
+
+1. On the **Secrets** screen, select **Use a helper** in the row of the
+   secret. To link a new custom secret, select **Use a credential helper**
+   at the top of the screen.
+2. Select the secret and the scope, if the dialog asks for them.
+3. For a new custom secret, type its name, its host and its variables.
+4. Select the helper.
+5. Type the key of the value in the helper. To find a key, select **List
+   the keys**. Then select a key in the list.
+6. Optional: type a cache time in seconds.
+7. Select **Use the helper**.
+
+The row of the secret then shows **Helper** and the name of the helper.
+The app never shows the key of a linked secret, and it never gets the
+value.
+
+- The daemon finds a helper `NAME` as the program
+  `sandpit-credential-NAME` in the folders of the setting
+  `credential_helpers.dirs`. The default folder is `<config>/helpers`,
+  for example `~/.config/sandpit/helpers`.
+- The daemon keeps a value from a helper in memory for the time of the
+  setting `credential_helpers.cache_ttl`. The default is 5 minutes. The
+  cache time of one secret is 0 or from 10 to 86400 seconds. 0 uses the
+  setting.
+- When you link a secret to a helper, the daemon removes the value that
+  its store has for the secret. **Set key**, **Set** and
+  **Change the value** are then off. To give the secret a value again,
+  remove the secret first. The value in the helper stays.
+- Your organisation can limit the helpers. The dialog shows only the
+  helpers that the organisation policy allows. When the organisation
+  policy is expired or not valid, the daemon allows no helper.
+
+![The Secrets screen with a secret that gets its value from a helper](images/desktop/secrets-helper.png)
 
 ### Remote access
 
@@ -319,6 +404,66 @@ The first command shows the token value once. The second command writes a
 bundle file with a client certificate and a token. See
 [`sandpit token`](cli.md#sandpit-token) and
 [`sandpit system tls client create`](cli.md#sandpit-system-tls-client-create).
+
+### Event sinks
+
+**Settings** > **Event sinks** lists the event sinks of the daemon. An
+event sink gets a copy of the daemon events, for example a file, a syslog
+server or a SIEM. The daemon setting `event_sinks` gives your sinks, and
+the organisation policy can add more. See [event-sinks.md](event-sinks.md).
+
+Each row shows the name, the type, the protocol and the format of a sink,
+its state and the last error, the counts of the events, and the time of
+the last delivery. A sink of the organisation policy has the mark
+**Organisation**. You cannot change or remove it in the settings.
+
+The app cannot add or change a sink. Change the setting `event_sinks` in
+the configuration file of the daemon.
+
+An `otlp` or `http` sink can send credential headers, for example an
+`Authorization` header. A sink of the organisation policy can also have a
+credential. To set the credential of a sink:
+
+1. Select **Set** in the row of the sink.
+2. Type the name of the header. The first name is `Authorization`.
+3. Type the value of the header, for example `Bearer <token>`.
+4. To add one more header, select **Add a header**. A credential has at
+   most 16 headers.
+5. Select **Save the credential**.
+
+The app sends the values to the daemon and then clears the fields. The
+daemon keeps the values in its secret store. The app never gets a value
+back, so it cannot show which headers a credential has. A new credential
+replaces all headers of the old credential. The sink uses the new
+credential at its next send.
+
+To remove the credential of a sink, select **Remove** in its row. A
+failing sink with HTTP status 401 or 403 in its error needs a new
+credential.
+
+The command
+[`sandpit system sinks credential NAME`](cli.md#sandpit-system-sinks-credential)
+does the same in a terminal. Its option `--remove` removes the credential.
+
+![The Event sinks part of the settings](images/desktop/settings-sinks.png)
+
+### Plug-ins
+
+**Settings** > **Plug-ins** lists the driver plug-ins of the daemon. A
+driver plug-in is a program that gives the daemon one more backend for
+sandboxes. See [plugins.md](plugins.md).
+
+Each row shows the backend name of a plug-in, its state and its error,
+the path and the SHA-256 sum of its program, and its capabilities. The
+command [`sandpit system plugins`](cli.md#sandpit-system-plugins) shows
+the same list.
+
+The list is read-only. The setting `drivers.plugins` of the daemon adds a
+plug-in with the SHA-256 sum of its program. The daemon starts the
+plug-ins only when it starts. So a plug-in that failed starts again only
+when the daemon starts again. Your organisation can turn the plug-ins off.
+
+![The Plug-ins part of the settings](images/desktop/settings-plugins.png)
 
 ### Kits
 
@@ -669,6 +814,12 @@ With no tray, the app works without the icon:
 - The app never gets an API token value or a private key of a TLS client.
   It shows the tokens without their values, and it can revoke a token
   after a native dialog. Make tokens and client bundles with the CLI.
+- The app shows the organisation policy, the event sinks, the driver
+  plug-ins and the credential helpers only as plain text.
+- The app sends the values of a sink credential to the daemon and then
+  clears the fields. The daemon never sends a value back to the app.
+- The app never gets the value of a secret from a credential helper. It
+  sends only the name of the helper and the key to the daemon.
 - **Open in an editor** gives the editor only a `vscode-remote://` address
   that the app makes from the host name and the folder of the sandbox. The
   editor gets it as one argument, never through a shell.
@@ -703,6 +854,12 @@ VS Code or Cursor opens, but it cannot connect to the sandbox.
     that `~/.ssh/config` has the Include line of Sandpit: run
     `sandpit editor setup`. Read the note above the table of the
     **Sandboxes** screen, and allow the hosts that it names.
+
+The **Network policy** screen shows "The organisation policy has expired" or "The organisation policy is not valid".
+:   The daemon refuses new sandboxes and blocks the network of the running
+    sandboxes. Ask your administrator for a new policy bundle. Then select
+    **Load the policy again**. To see the error, run
+    `sandpit policy org show`. See [org-policy.md](org-policy.md).
 
 The app does not start on Ubuntu 22.04 or Red Hat Enterprise Linux 9.
 :   These systems do not have WebKitGTK 6.0. Use the CLI.

@@ -2,8 +2,10 @@
 
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
+import { startEvents } from "../../lib/events.ts";
+import { mockCalls, mockState, resetMock, sendEvents } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
+import type { api } from "../../lib/services.ts";
 import PolicyScreen from "./index.tsx";
 
 function renderScreen() {
@@ -152,6 +154,158 @@ describe("Network policy screen", () => {
     expect(rows[1].textContent).toContain(probes.iframe);
     expect(rows[1].textContent).toContain("invoice-\uFFFDfdp.exe");
     expect(container.querySelector("img, iframe, script, svg")).toBeNull();
+    expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
+  });
+});
+
+describe("organisation policy", () => {
+  it("shows no banner without an organisation policy", async () => {
+    renderScreen();
+    await ruleRows(2);
+    await waitFor(() => expect(mockCalls("NetworkService.OrgPolicy").length).toBe(1));
+    expect(screen.queryByTestId("org-banner")).toBeNull();
+    expect(screen.queryAllByTestId("preset-block")).toEqual([]);
+    expect(screen.queryAllByTestId("rule-locked")).toEqual([]);
+  });
+
+  it("shows the banner, the locked rules and the presets that the organisation does not allow", async () => {
+    resetMock("org", { opDelay: 0 });
+    renderScreen();
+    const banner = await screen.findByTestId("org-banner");
+    expect(banner.dataset.state).toBe("active");
+    expect(banner.getAttribute("role")).toBe("note");
+    expect(screen.getByTestId("org-name").textContent).toContain("acme-engineering");
+    expect(screen.getByTestId("org-name").textContent).toContain("serial 7");
+    expect(screen.getByTestId("org-mode").textContent).toContain("Closed");
+    expect(screen.getByTestId("org-preset").textContent).toBe("At most Balanced.");
+    expect(screen.getByTestId("org-approvals").textContent).toContain("Off.");
+    expect(screen.getByTestId("org-rules").textContent).toBe("2 rules");
+    // The policy ends in 5 days.
+    expect(banner.className).toContain("warn");
+    expect(screen.getByTestId("org-expiry-warning")).toBeTruthy();
+
+    const rows = await ruleRows(4);
+    const locked = rows.filter((r) => r.dataset.locked === "yes");
+    expect(locked.map((r) => r.dataset.source)).toEqual(["org", "org"]);
+    expect(within(locked[0]).getByTestId("rule-locked").getAttribute("title")).toBe("Your organisation locked the rule. You cannot change or remove it.");
+    expect(within(locked[0]).getByTestId("rule-locked").querySelector(".lock-icon")).toBeTruthy();
+    expect((within(locked[0]).getByRole("button", { name: /^Remove the rule/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect((within(rows[2]).getByRole("button", { name: /^Remove the rule/ }) as HTMLButtonElement).disabled).toBe(false);
+
+    await waitFor(() => expect(within(screen.getByTestId("preset-balanced")).getByText("In use")).toBeTruthy());
+    expect(screen.getByTestId("preset-allow-all").dataset.blocked).toBe("yes");
+    expect(screen.getByTestId("preset-balanced").dataset.blocked).toBe("no");
+    expect(screen.getByTestId("preset-deny-all").dataset.blocked).toBe("no");
+    expect((screen.getByRole("radio", { name: /Allow all/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(within(screen.getByTestId("preset-allow-all")).getByTestId("preset-block").textContent).toBe(
+      "Your organisation allows at most the preset Balanced.",
+    );
+    fireEvent.click(screen.getByRole("radio", { name: /Allow all/ }));
+    expect(screen.queryByTestId("allow-all-warning")).toBeNull();
+    expect(mockCalls("NetworkService.SetPreset")).toEqual([]);
+  });
+
+  it("tells that the organisation policy made a decision", async () => {
+    resetMock("org", { opDelay: 0 });
+    renderScreen();
+    await screen.findByTestId("org-banner");
+    fireEvent.change(screen.getByLabelText("URL"), { target: { value: "https://pastebin.com/raw/1" } });
+    fireEvent.click(screen.getByTestId("check-run"));
+    const result = await screen.findByTestId("check-result");
+    expect(result.dataset.decision).toBe("deny");
+    expect(screen.getByTestId("check-org").textContent).toContain("The organisation policy made this decision.");
+  });
+
+  it("shows the error of the daemon when the organisation refuses a preset", async () => {
+    resetMock("org", { opDelay: 0 });
+    renderScreen();
+    await screen.findByTestId("org-banner");
+    await waitFor(() => expect(within(screen.getByTestId("preset-balanced")).getByText("In use")).toBeTruthy());
+    // The daemon got a new policy that the screen does not know yet.
+    mockState().orgPolicy.preset = "balanced" as api.Preset;
+    fireEvent.click(screen.getByRole("radio", { name: /Deny all/ }));
+    fireEvent.click(screen.getByTestId("preset-apply"));
+    await waitFor(() => expect(screen.getByTestId("error-note").dataset.code).toBe("forbidden"));
+    expect(screen.getByTestId("error-note").textContent).toContain("the organisation policy sets the preset balanced");
+    expect(mockState().policy.default).toBe("balanced");
+  });
+
+  it("warns that an expired policy blocks the network, and loads it again", async () => {
+    resetMock("org", { opDelay: 0 });
+    const st = mockState();
+    st.orgPolicy = { ...st.orgPolicy, state: "expired" as never, error: "the policy bundle expired on 2026-01-01" };
+    renderScreen();
+    const banner = await screen.findByTestId("org-banner");
+    expect(banner.dataset.state).toBe("expired");
+    expect(banner.getAttribute("role")).toBe("alert");
+    expect(banner.textContent).toContain("The organisation policy has expired");
+    expect(banner.textContent).toContain("blocks the network of the running sandboxes");
+    expect(screen.getByTestId("org-error").textContent).toBe("the policy bundle expired on 2026-01-01");
+    expect(banner.textContent).toContain("/etc/sandpit/org");
+    // The presets are not limited while the policy is not active.
+    expect(screen.queryAllByTestId("preset-block")).toEqual([]);
+
+    st.orgPolicy = { ...st.orgPolicy, state: "active" as never, error: undefined };
+    fireEvent.click(screen.getByTestId("org-reload"));
+    await waitFor(() => expect(screen.getByTestId("org-banner").dataset.state).toBe("active"));
+    expect(mockCalls("NetworkService.ReloadOrgPolicy").length).toBe(1);
+    await waitFor(() => expect(screen.getAllByTestId("preset-block").length).toBe(1));
+  });
+
+  it("shows the error when the daemon cannot load the bundle again", async () => {
+    resetMock("org", { opDelay: 0 });
+    renderScreen();
+    await screen.findByTestId("org-banner");
+    mockState().daemonUp = false;
+    fireEvent.click(screen.getByTestId("org-reload"));
+    await waitFor(() => expect(within(screen.getByTestId("org-banner")).getByTestId("error-note").dataset.code).toBe("unavailable"));
+  });
+
+  it("loads the organisation policy and the rules again on an event", async () => {
+    startEvents();
+    renderScreen();
+    await ruleRows(2);
+    expect(screen.queryByTestId("org-banner")).toBeNull();
+    const org = resetMock("org", { opDelay: 0 }).orgPolicy;
+    expect(org.state).toBe("active");
+    sendEvents([{ type: "org.policy", data: { state: "active" } }]);
+    await screen.findByTestId("org-banner");
+    await ruleRows(4);
+  });
+
+  it("does not send a selected preset that a new organisation policy blocks", async () => {
+    startEvents();
+    renderScreen();
+    await ruleRows(2);
+    await waitFor(() => expect(within(screen.getByTestId("preset-balanced")).getByText("In use")).toBeTruthy());
+    fireEvent.click(screen.getByRole("radio", { name: /Allow all/ }));
+    expect((screen.getByTestId("preset-apply") as HTMLButtonElement).disabled).toBe(false);
+    resetMock("org", { opDelay: 0 });
+    sendEvents([{ type: "org.policy", data: { state: "active" } }]);
+    await screen.findByTestId("org-banner");
+    await waitFor(() => expect(screen.getByTestId("preset-allow-all").dataset.blocked).toBe("yes"));
+    const apply = screen.getByTestId("preset-apply") as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    expect(apply.title).toBe("Your organisation allows at most the preset Balanced.");
+    expect(mockCalls("NetworkService.SetPreset")).toEqual([]);
+  });
+
+  it("hides the banner for a daemon without organisation policies", async () => {
+    resetMock("org", { opDelay: 0 });
+    mockState().orgPolicy = { state: "none" as never, dir: "" };
+    renderScreen();
+    await ruleRows(4);
+    expect(screen.queryByTestId("org-banner")).toBeNull();
+  });
+
+  it("shows the expired policy of the xss scenario as text", async () => {
+    resetMock("xss", { opDelay: 0 });
+    const { container } = renderScreen();
+    const banner = await screen.findByTestId("org-banner");
+    expect(banner.dataset.state).toBe("expired");
+    expect(banner.textContent).toContain(probes.img);
+    expect(screen.getByTestId("org-error").textContent).toContain(probes.iframe);
+    expect(container.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
   });
 });

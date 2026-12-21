@@ -338,3 +338,110 @@ export function sortTokens(tokens: readonly api.Token[] | null | undefined): api
     .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "en") || (a.id ?? "").localeCompare(b.id ?? "", "en"))
     .slice(0, MaxTokenRows);
 }
+
+/** MaxSinkHeaders is the largest number of credential headers of an event sink (the daemon has the same limit). */
+export const MaxSinkHeaders = 16;
+
+/** MaxSinkHeaderValue is the longest value of a credential header in bytes. */
+export const MaxSinkHeaderValue = 8 * 1024;
+
+/** MaxSinkHeaderTotal is the largest total size of the names and the values of a credential in bytes. */
+export const MaxSinkHeaderTotal = 32 * 1024;
+
+/** SinkCredentialTypes are the types of event sink that send credential headers. */
+export const SinkCredentialTypes: readonly string[] = ["otlp", "http"];
+
+/** sinkTakesCredential tells if an event sink can send credential headers. */
+export function sinkTakesCredential(s: Pick<api.EventSink, "type">): boolean {
+  return SinkCredentialTypes.includes(String(s.type ?? ""));
+}
+
+/** SinkStateText are the labels and the badge styles of the states of an event sink. */
+export const SinkStateText: Record<string, { label: string; badge: string; help: string }> = {
+  ok: { label: "OK", badge: "ok", help: "The sink delivers the events." },
+  failing: { label: "Failing", badge: "bad", help: "The last delivery failed. The sink tries again." },
+  disabled: { label: "Off", badge: "", help: "The settings turn the sink off." },
+};
+
+/** PluginStateText are the labels and the badge styles of the states of a driver plug-in. */
+export const PluginStateText: Record<string, { label: string; badge: string }> = {
+  running: { label: "Running", badge: "ok" },
+  failed: { label: "Failed", badge: "bad" },
+  disabled: { label: "Off", badge: "" },
+};
+
+/** stateText returns the label and the badge of a state from a table, or the cleaned state for an unknown state. */
+export function stateText(table: Record<string, { label: string; badge: string }>, state: unknown): { label: string; badge: string } {
+  const s = typeof state === "string" ? state : "";
+  return Object.hasOwn(table, s) ? table[s] : { label: s || "Unknown", badge: "warn" };
+}
+
+/** sinkReservedHeaders are the headers that the sink sets itself, or that HTTP or gRPC do not allow. They are the same as in the daemon. */
+const sinkReservedHeaders = new Set([
+  "accept-encoding",
+  "connection",
+  "content-encoding",
+  "content-length",
+  "content-type",
+  "expect",
+  "host",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "proxy-connection",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "user-agent",
+]);
+
+const sinkHeaderName = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/**
+ * sinkNamesProblem checks the header names of a sink credential with the
+ * rules of the daemon. It returns the problem to show, or "".
+ */
+export function sinkNamesProblem(names: readonly string[]): string {
+  if (names.length === 0) {
+    return "Add at least one header.";
+  }
+  if (names.length > MaxSinkHeaders) {
+    return `A credential can have at most ${MaxSinkHeaders} headers.`;
+  }
+  const seen = new Set<string>();
+  for (const raw of names) {
+    const n = raw.trim();
+    if (!sinkHeaderName.test(n)) {
+      return 'Each header name has 1 to 64 letters, digits, "-", "_" and ".", and starts with a letter or a digit.';
+    }
+    const lower = n.toLowerCase();
+    if (sinkReservedHeaders.has(lower) || lower.startsWith("grpc-") || lower.endsWith("-bin")) {
+      return `The sink sets the header ${n} itself, or gRPC does not allow it. Use a different header.`;
+    }
+    if (seen.has(lower)) {
+      return `The header ${n} is in the list more than once. Header names do not use case.`;
+    }
+    seen.add(lower);
+  }
+  return "";
+}
+
+/**
+ * sinkValueProblem checks the value of a credential header. It reads the
+ * value and keeps nothing. It returns the problem to show, or "".
+ */
+export function sinkValueProblem(name: string, value: string): string {
+  if (value === "") {
+    return `Type the value of the header ${name}.`;
+  }
+  if (value.length > MaxSinkHeaderValue || value.startsWith(" ") || value.endsWith(" ") || !/^[\x20-\x7e]+$/.test(value)) {
+    return `The value of the header ${name} must have 1 to ${MaxSinkHeaderValue} printable ASCII characters, with no space at the start or at the end.`;
+  }
+  return "";
+}
+
+/** counterText formats a counter of a sink: "-" for no value. */
+export function counterText(n: number | null | undefined): string {
+  return typeof n === "number" && Number.isFinite(n) && n >= 0 ? n.toLocaleString("en-GB") : "-";
+}

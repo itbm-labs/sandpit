@@ -40,6 +40,7 @@ export type {
     DaemonState,
     EditorInfo,
     EditorResult,
+    HelperKeys,
     KitBuildRequest,
     KitGrant,
     KitInspection,
@@ -57,5 +58,6 @@ export type {
     SandboxMcp,
     SandboxRow,
     ServiceStatus,
+    SinkHeader,
     TerminalInfo
 } from "./models.js";

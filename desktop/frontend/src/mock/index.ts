@@ -6,9 +6,9 @@
 //
 // In a mock build, window.__sandpitMock lets tests send events, read the
 // calls and change the state. Select a scenario with "?mock=<name>" in the
-// URL: demo (the default), xss, empty or down.
+// URL: demo (the default), xss, empty, down or org.
 
-import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus } from "../lib/services.ts";
+import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
 import { kitApproval, mcpServer, type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
@@ -489,6 +489,17 @@ registerStream("sandpit.attach", (peer) => {
   };
 });
 
+// presetRank orders the presets from the narrowest to the widest, as the
+// daemon does for the maximum preset of an organisation policy.
+const presetRank: Record<string, number> = { "deny-all": 0, balanced: 1, "allow-all": 2 };
+
+const orgLockedHint = "Your organisation policy sets this. Ask your administrator.";
+
+/** activeOrg returns the organisation policy when it is active, else undefined. */
+function activeOrg(): api.OrgPolicy | undefined {
+  return state.orgPolicy.state === "active" ? state.orgPolicy : undefined;
+}
+
 service("NetworkService", {
   Policy: () => {
     needDaemon();
@@ -498,6 +509,13 @@ service("NetworkService", {
     needDaemon();
     if (!["allow-all", "balanced", "deny-all"].includes(preset)) {
       throw new MockError("invalid_argument", `the preset "${preset}" is not known`);
+    }
+    const org = activeOrg();
+    if (org?.preset && org.preset !== preset) {
+      throw new MockError("forbidden", `the organisation policy sets the preset ${org.preset}`, orgLockedHint);
+    }
+    if (org?.max_preset && presetRank[preset] > presetRank[org.max_preset]) {
+      throw new MockError("forbidden", `the organisation policy allows presets up to ${org.max_preset}, and ${preset} allows more`, orgLockedHint);
     }
     state.policy.default = preset as api.Preset;
     return state.policy;
@@ -553,16 +571,31 @@ service("NetworkService", {
       reason: rule ? `the rule ${rule.id} matches` : "no rule matches the host",
       rule: rule ?? null,
       rule_id: rule?.id ?? "builtin:default",
+      org: rule?.source === "org",
     };
   },
   Log: (p: api.GetPolicyLogParams) => {
     needDaemon();
     return state.records.filter((r) => (!p.sandbox || r.sandbox === p.sandbox) && (!p.decision || r.decision === (p.decision as string))).slice(0, p.limit ?? 200);
   },
-  RuleForRecord: (r: { sandbox: string; host: string; ip: string; port: number; decision: string; scope: string }) => {
+  RuleForRecord: (r: { sandbox: string; host: string; ip: string; port: number; decision: string; scope: string; path_type?: string; kind?: string }) => {
     needDaemon();
     if (r.decision !== "allow" && r.decision !== "deny") {
       throw new MockError("invalid_argument", "the decision must be allow or deny");
+    }
+    // As internal/recordrule: these records name no host that a network
+    // rule can match.
+    if (r.path_type === "dns") {
+      throw new MockError("invalid_argument", "the record is a DNS query; make the rule from the record of the connection");
+    }
+    if (r.path_type === "host-port") {
+      throw new MockError("invalid_argument", "the record is a connection to a host port of a kit; a network rule does not change it");
+    }
+    if (r.kind === "mcp-call") {
+      throw new MockError("invalid_argument", "the record is an MCP call; a network rule does not change it. Use the tool rules of the MCP server (sandpit mcp)");
+    }
+    if (r.kind === "credential-misuse") {
+      throw new MockError("invalid_argument", "the record is a blocked secret; a network rule does not change it");
     }
     const host = r.host || `${r.ip}:${r.port}`;
     const rule: api.PolicyRule = {
@@ -575,6 +608,14 @@ service("NetworkService", {
     };
     state.rules.push(rule);
     return rule;
+  },
+  OrgPolicy: () => {
+    needDaemon();
+    return state.orgPolicy;
+  },
+  ReloadOrgPolicy: () => {
+    needDaemon();
+    return state.orgPolicy;
   },
 });
 
@@ -688,6 +729,18 @@ function secretKey(scope: string, name: string) {
   return (s: api.Secret) => s.scope === scope && s.name === name;
 }
 
+/** refuseHelperSecret refuses a value write over a secret that a credential helper gives, as the daemon does. */
+function refuseHelperSecret(scope: string, name: string): void {
+  const sec = state.secrets.find(secretKey(scope, name));
+  if (sec?.helper) {
+    throw new MockError(
+      "conflict",
+      `the secret ${name} in the scope ${scope} gets its value from the credential helper ${sec.helper}, so it takes no value`,
+      "To give it a value, remove the secret first.",
+    );
+  }
+}
+
 service("SecretService", {
   Services: () => {
     needDaemon();
@@ -702,6 +755,7 @@ service("SecretService", {
     if (!value) {
       throw new MockError("invalid_argument", "the value is empty");
     }
+    refuseHelperSecret(scope, name);
     const svc = state.services.find((s) => s.name === name);
     const custom = state.secrets.find((s) => s.kind === "custom" && secretKey(scope, name)(s));
     if (!svc && custom) {
@@ -723,6 +777,7 @@ service("SecretService", {
     if (!value) {
       throw new MockError("invalid_argument", "the value is empty");
     }
+    refuseHelperSecret(scope, name);
     state.secrets = state.secrets.filter((s) => !secretKey(scope, name)(s));
     const sec: api.Secret = { scope, name, kind: "custom" as api.SecretKind, env: spec.env, hosts: [spec.host], store: "keychain", updated_at: now() };
     state.secrets.push(sec);
@@ -795,7 +850,99 @@ service("SecretService", {
     op.finished_at = now();
     return op;
   },
+  Helpers: () => {
+    needDaemon();
+    return state.helpers;
+  },
+  HelperKeys: (name: string) => {
+    needDaemon();
+    findHelper(name);
+    const keys = state.helperKeys[name];
+    if (!keys) {
+      throw new MockError("invalid_argument", `the credential helper ${name} cannot list its keys`, "Type the key of the value in the helper.");
+    }
+    return { keys, more: 0 };
+  },
+  UseHelper: (scope: string, name: string, ref: api.SecretHelperRef) => {
+    needDaemon();
+    checkHelperRef(ref);
+    const svc = state.services.find((s) => s.name === name);
+    const old = state.secrets.find(secretKey(scope, name));
+    if (!svc && old?.kind !== "custom") {
+      throw new MockError(
+        "invalid_argument",
+        `${name} is not a built-in credential service, and the scope ${scope} has no custom secret with this name`,
+      );
+    }
+    if (old?.oauth && !old.helper) {
+      throw new MockError("conflict", `the secret ${name} in the scope ${scope} is an OAuth login`, "Remove the login first.");
+    }
+    findHelper(ref.helper);
+    const sec: api.Secret = {
+      scope,
+      name,
+      kind: (svc ? "service" : "custom") as api.SecretKind,
+      env: svc ? svc.env : old?.env,
+      hosts: svc ? svc.hosts : old?.hosts,
+      helper: ref.helper,
+      store: `helper:${ref.helper}`,
+      updated_at: now(),
+    };
+    state.secrets = state.secrets.filter((s) => !secretKey(scope, name)(s));
+    state.secrets.push(sec);
+    return sec;
+  },
+  SetCustomHelper: (scope: string, name: string, spec: api.CustomSecretSpec, ref: api.SecretHelperRef) => {
+    needDaemon();
+    checkHelperRef(ref);
+    if (state.secrets.some(secretKey(scope, name))) {
+      throw new MockError("conflict", `the scope "${scope}" already has a secret "${name}"`, "To get its value from the helper, use Use a credential helper on its row.");
+    }
+    if (!spec.host) {
+      throw new MockError("invalid_argument", "a custom secret needs a host");
+    }
+    findHelper(ref.helper);
+    const sec: api.Secret = {
+      scope,
+      name,
+      kind: "custom" as api.SecretKind,
+      env: spec.env,
+      hosts: [spec.host],
+      helper: ref.helper,
+      store: `helper:${ref.helper}`,
+      updated_at: now(),
+    };
+    state.secrets.push(sec);
+    return sec;
+  },
 });
+
+/** findHelper checks a helper name as the daemon does, and returns the helper. */
+function findHelper(name: string): api.SecretHelper {
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) {
+    throw new MockError("invalid_argument", "the helper name is not valid");
+  }
+  const org = activeOrg();
+  if (org?.constraints?.helpers && org.constraints.helpers.length > 0 && !org.constraints.helpers.includes(name)) {
+    throw new MockError("forbidden", `the organisation policy does not allow the credential helper ${name}`, orgLockedHint);
+  }
+  const h = state.helpers.find((x) => x.name === name);
+  if (!h) {
+    throw new MockError("not_found", `the daemon has no credential helper ${name}`, `Install the program sandpit-credential-${name} on the host.`);
+  }
+  return h;
+}
+
+/** checkHelperRef checks the key and the cache time of a helper reference. The error never holds the key. */
+function checkHelperRef(ref: api.SecretHelperRef): void {
+  if (!ref.key || ref.key.length > 4096) {
+    throw new MockError("invalid_argument", "the key must have 1 to 4096 bytes of printable characters");
+  }
+  const c = ref.cache_seconds ?? 0;
+  if (c !== 0 && (c < 10 || c > 86400)) {
+    throw new MockError("invalid_argument", "the cache time must be 0, or from 10 to 86400 seconds");
+  }
+}
 
 // The MCP servers. The mock keeps the definitions with the fields of
 // McpService, and it gives the state of a server in a sandbox as the
@@ -1510,7 +1657,57 @@ service("SystemService", {
     state.tokens = state.tokens.filter((t) => t.id !== id);
     return true;
   },
+  Sinks: () => {
+    needDaemon();
+    return state.sinks;
+  },
+  SetSinkCredential: (name: string, headers: SinkHeader[] | null) => {
+    needDaemon();
+    const sink = findSink(name);
+    const list = headers ?? [];
+    if (list.length === 0) {
+      throw new MockError("invalid_argument", "give at least one header; to remove the credential, use Remove");
+    }
+    if (list.length > 16) {
+      throw new MockError("invalid_argument", `the credential has ${list.length} headers; the limit is 16`);
+    }
+    for (const h of list) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(h.name)) {
+        throw new MockError("invalid_argument", "a header name is not valid");
+      }
+      if (!h.value || !/^[\x20-\x7e]+$/.test(h.value)) {
+        // The message names the header, never the value.
+        throw new MockError("invalid_argument", `the value of the header ${h.name} is not valid`);
+      }
+    }
+    // The mock keeps only the header names, as the daemon shows no value.
+    state.sinkHeaders[sink.name] = list.map((h) => h.name);
+  },
+  RemoveSinkCredential: (name: string) => {
+    needDaemon();
+    const sink = findSink(name);
+    delete state.sinkHeaders[sink.name];
+  },
+  Plugins: () => {
+    needDaemon();
+    return state.plugins;
+  },
 });
+
+/** findSink returns the sink name for a credential call, with the rules of the daemon. */
+function findSink(name: string): api.EventSink {
+  if (!/^[a-z0-9-]{1,32}$/.test(name)) {
+    throw new MockError("invalid_argument", "the sink name must have 1 to 32 lower case letters, digits and \"-\"");
+  }
+  const sink = state.sinks.find((s) => s.name === name);
+  if (!sink) {
+    throw new MockError("not_found", `the daemon has no event sink ${name}`);
+  }
+  if (sink.type !== "otlp" && sink.type !== "http") {
+    throw new MockError("invalid_argument", `the sink ${name} has the type ${sink.type}; only otlp and http sinks send credential headers`);
+  }
+  return sink;
+}
 
 service("PrefsService", {
   Get: () => ({ prefs: state.prefs, path: state.prefsPath }),

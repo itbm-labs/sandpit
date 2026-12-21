@@ -3,6 +3,7 @@ import type { api, logs } from "../../lib/services.ts";
 import {
   appendLines,
   backendOptions,
+  counterText,
   cpuText,
   defaultsForm,
   defaultsUpdate,
@@ -17,8 +18,16 @@ import {
   parseCPUs,
   parseSize,
   parseTimeout,
+  MaxSinkHeaders,
+  MaxSinkHeaderValue,
   MaxTokenRows,
   passes,
+  PluginStateText,
+  sinkNamesProblem,
+  SinkStateText,
+  sinkTakesCredential,
+  sinkValueProblem,
+  stateText,
   RemoteCommands,
   sortTokens,
   tokenExpiry,
@@ -202,5 +211,54 @@ describe("tokens", () => {
     expect(Object.keys(TokenScopeText).sort()).toEqual(["admin", "read", "run"]);
     expect(RemoteCommands.token).toBe("sandpit token create NAME --scope SCOPE");
     expect(RemoteCommands.tlsClient).toBe("sandpit system tls client create NAME --scope SCOPE");
+  });
+});
+
+describe("event sinks and plug-ins", () => {
+  it("knows the sinks that take a credential", () => {
+    expect(sinkTakesCredential({ type: "otlp" as api.EventSinkType })).toBe(true);
+    expect(sinkTakesCredential({ type: "http" as api.EventSinkType })).toBe(true);
+    expect(sinkTakesCredential({ type: "jsonl" as api.EventSinkType })).toBe(false);
+    expect(sinkTakesCredential({ type: "syslog" as api.EventSinkType })).toBe(false);
+    expect(sinkTakesCredential({ type: undefined as unknown as api.EventSinkType })).toBe(false);
+  });
+
+  it("labels the states, and marks an unknown state", () => {
+    expect(stateText(SinkStateText, "failing")).toEqual({ label: "Failing", badge: "bad", help: SinkStateText.failing.help });
+    expect(stateText(PluginStateText, "running")).toEqual({ label: "Running", badge: "ok" });
+    expect(stateText(PluginStateText, "starting")).toEqual({ label: "starting", badge: "warn" });
+    expect(stateText(PluginStateText, undefined)).toEqual({ label: "Unknown", badge: "warn" });
+    expect(stateText(SinkStateText, "toString")).toEqual({ label: "toString", badge: "warn" });
+  });
+
+  it("checks the header names with the rules of the daemon", () => {
+    expect(sinkNamesProblem(["Authorization", "X-Api-Key"])).toBe("");
+    expect(sinkNamesProblem([])).toBe("Add at least one header.");
+    expect(sinkNamesProblem(Array.from({ length: MaxSinkHeaders + 1 }, (_, i) => `X-H${i}`))).toContain("at most 16");
+    expect(sinkNamesProblem(["-bad"])).toContain("starts with a letter or a digit");
+    expect(sinkNamesProblem(["X Space"])).toContain("letters, digits");
+    expect(sinkNamesProblem(["a".repeat(65)])).toContain("1 to 64");
+    expect(sinkNamesProblem(["Host"])).toContain("sets the header Host itself");
+    expect(sinkNamesProblem(["grpc-timeout"])).toContain("gRPC");
+    expect(sinkNamesProblem(["x-trace-bin"])).toContain("gRPC");
+    expect(sinkNamesProblem(["X-Key", "x-key"])).toContain("more than once");
+  });
+
+  it("checks a header value, and never puts it in the problem", () => {
+    expect(sinkValueProblem("Authorization", "Bearer abc")).toBe("");
+    expect(sinkValueProblem("Authorization", "")).toBe("Type the value of the header Authorization.");
+    for (const bad of ["SecretOne\n", " SecretTwo", "SecretThree ", "caf\u00e9Secret", "x".repeat(MaxSinkHeaderValue + 1)]) {
+      const p = sinkValueProblem("Authorization", bad);
+      expect(p).toContain("printable ASCII");
+      expect(p).not.toContain("Secret");
+    }
+  });
+
+  it("formats the counters", () => {
+    expect(counterText(0)).toBe("0");
+    expect(counterText(18234)).toBe("18,234");
+    expect(counterText(undefined)).toBe("-");
+    expect(counterText(-1)).toBe("-");
+    expect(counterText(Number.NaN)).toBe("-");
   });
 });

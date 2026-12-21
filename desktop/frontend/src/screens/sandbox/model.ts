@@ -192,9 +192,13 @@ export function ruleTarget(r: Pick<api.NetworkRecord, "host" | "ip" | "port">): 
 /** RuleScope is the scope of a rule from a row: this sandbox or all sandboxes. */
 export type RuleScope = "sandbox" | "global";
 
-/** recordRule returns the request of NetworkService.RuleForRecord for a row. */
+/**
+ * recordRule returns the request of NetworkService.RuleForRecord for a row.
+ * It sends the path type and the kind of the row, so that RuleForRecord
+ * can refuse a row that a network rule cannot change.
+ */
 export function recordRule(sb: Pick<api.Sandbox, "id">, r: api.NetworkRecord, decision: "allow" | "deny", scope: RuleScope) {
-  return { sandbox: sb.id, host: r.host ?? "", ip: r.ip ?? "", port: r.port, decision, scope };
+  return { sandbox: sb.id, host: r.host ?? "", ip: r.ip ?? "", port: r.port, path_type: r.path_type ?? "", kind: r.kind ?? "", decision, scope };
 }
 
 /** kindLabels are the labels of the kinds of change. */

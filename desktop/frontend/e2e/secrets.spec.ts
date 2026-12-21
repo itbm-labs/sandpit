@@ -120,3 +120,48 @@ test("the Secrets screen shows the probes as text", async ({ page }) => {
   await expectNoInjection(page);
   await page.screenshot({ path: "test-results/screens/secrets-xss.png", fullPage: true });
 });
+
+test("a service gets its value from a credential helper", async ({ page }) => {
+  await page.goto("/#/secrets");
+  await expect(page.getByTestId("service-row")).toHaveCount(3);
+  await page.getByRole("button", { name: "Use a credential helper for github" }).click();
+  const dialog = page.getByTestId("helper-dialog");
+  await expect(dialog.getByTestId("helper-name").locator("option")).toHaveCount(3);
+  await dialog.getByTestId("helper-name").selectOption("vault");
+  await dialog.getByTestId("helper-list-keys").click();
+  await expect(dialog.getByTestId("helper-key-item")).toHaveCount(2);
+  await dialog.getByTestId("helper-key-item").first().click();
+  await expect(dialog.getByTestId("helper-key")).toHaveValue("secret/data/anthropic#api_key");
+  await dialog.getByTestId("helper-key").fill("secret/data/github#token");
+  await dialog.getByTestId("helper-cache").fill("600");
+  await page.screenshot({ path: "test-results/screens/secrets-helper.png", fullPage: true });
+  await dialog.getByTestId("helper-save").click();
+  await expect(dialog).toHaveCount(0);
+  expect(await calls(page, "SecretService.UseHelper")).toEqual([
+    ["global", "github", { helper: "vault", key: "secret/data/github#token", cache_seconds: 600 }],
+  ]);
+  const row = page.locator('[data-testid="service-row"][data-name="github"]');
+  await expect(row.getByTestId("helper-badge")).toContainText("vault");
+  await expect(row.getByRole("button", { name: "Set the API key of github" })).toBeDisabled();
+});
+
+test("a helper that cannot list its keys shows a note", async ({ page }) => {
+  await page.goto("/#/secrets");
+  await page.getByTestId("use-helper").click();
+  const dialog = page.getByTestId("helper-dialog");
+  await expect(dialog.getByTestId("helper-name")).toHaveValue("1password");
+  await dialog.getByTestId("helper-list-keys").click();
+  await expect(dialog.getByTestId("helper-keys-error")).toContainText("Type the key in the field.");
+});
+
+test("the helper dialog shows the probes as text", async ({ page }) => {
+  await page.goto("/?mock=xss#/secrets");
+  await page.getByTestId("use-helper").click();
+  const dialog = page.getByTestId("helper-dialog");
+  await expect(dialog.getByTestId("helper-name").locator("option")).toHaveCount(3);
+  await dialog.getByTestId("helper-name").selectOption("pass");
+  await dialog.getByTestId("helper-list-keys").click();
+  await expect(dialog.getByTestId("helper-key-item")).toHaveCount(2);
+  await expect(dialog.getByTestId("helper-keys")).toContainText(probes.img.slice(0, 20));
+  await expectNoInjection(page);
+});

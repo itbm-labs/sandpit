@@ -24,7 +24,10 @@
 // A secret value goes from SecretService.Set to the daemon and nowhere
 // else: not into a log, an error text or a return value. The same is true
 // for the code of a login (SecretService.SubmitLoginCode and
-// McpService.SubmitLoginCode).
+// McpService.SubmitLoginCode) and for the values of the credential
+// headers of an event sink (SystemService.SetSinkCredential). The key of a
+// credential helper (SecretService.UseHelper and SetCustomHelper) does not
+// go into an error text either.
 //
 // Every error of a bound method goes to the front end through MarshalError
 // as {"code","message","hint"}.

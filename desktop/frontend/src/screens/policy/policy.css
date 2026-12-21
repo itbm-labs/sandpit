@@ -171,3 +171,98 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+/* The organisation policy: the banner, the lock icon of the locked rules
+   and the presets that the organisation does not allow. */
+
+.org-banner {
+  flex-direction: column;
+}
+
+.org-banner .org-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  width: 100%;
+}
+
+.org-banner .org-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-size: 15px;
+}
+
+.org-banner .toolbar {
+  margin: 0;
+}
+
+.org-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 18px;
+  margin: 0;
+}
+
+.org-facts dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.org-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.org-soon {
+  margin-left: 8px;
+}
+
+/* A padlock: a body and a shackle, in the colour of the text. */
+.lock-icon {
+  position: relative;
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 7px;
+  margin: 5px 5px 0 1px;
+  border-radius: 1.5px;
+  background: currentColor;
+  vertical-align: -1px;
+}
+
+.lock-icon::before {
+  content: "";
+  position: absolute;
+  left: 1.5px;
+  top: -5px;
+  width: 3px;
+  height: 4px;
+  border: 1.5px solid currentColor;
+  border-bottom: 0;
+  border-radius: 3px 3px 0 0;
+}
+
+.badge.locked {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+}
+
+.preset.blocked {
+  cursor: not-allowed;
+  opacity: 0.7;
+}
+
+.preset .preset-block {
+  display: flex;
+  align-items: center;
+  color: var(--text);
+}
+
+.check-result .details dd .lock-icon {
+  margin-right: 6px;
+}

@@ -331,6 +331,48 @@ export interface DiskUsage {
 }
 
 /**
+ * DriverPlugin defines model for DriverPlugin.
+ */
+export interface DriverPlugin {
+    "capabilities"?: string[] | null;
+    "error"?: string | null;
+
+    /**
+     * Kind The type of isolation that the plug-in reports, for example `microvm`.
+     */
+    "kind"?: string | null;
+
+    /**
+     * Name The backend name of the plug-in.
+     */
+    "name": string;
+    "path": string;
+
+    /**
+     * Sha256 The SHA-256 of the plug-in program that the settings give.
+     */
+    "sha256": string;
+    "state": DriverPluginState;
+}
+
+/**
+ * DriverPluginState defines model for DriverPlugin.State.
+ */
+export enum DriverPluginState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for DriverPluginState.
+     */
+    DriverPluginStateDisabled = "disabled",
+    DriverPluginStateFailed = "failed",
+    DriverPluginStateRunning = "running",
+};
+
+/**
  * Error defines model for Error.
  */
 export interface Error {
@@ -381,6 +423,117 @@ export interface Event {
     "time": string;
     "type": string;
 }
+
+/**
+ * EventSink An event sink of the settings or of the organisation policy. No field has a credential.
+ */
+export interface EventSink {
+    "delivered"?: number | null;
+
+    /**
+     * Dropped Events that the sink lost because its queue was full.
+     */
+    "dropped"?: number | null;
+    "failed"?: number | null;
+
+    /**
+     * Format `sandpit`: the events of `GET /v1/events`. `ocsf`: OCSF 1.10.0 records.
+     */
+    "format": EventSinkFormat;
+    "last_error"?: string | null;
+    "last_success"?: string | null;
+
+    /**
+     * Locked True for a sink of the organisation policy.
+     */
+    "locked": boolean;
+    "name": string;
+
+    /**
+     * Protocol The protocol of an `otlp` sink.
+     */
+    "protocol"?: EventSinkProtocol | null;
+    "queued"?: number | null;
+    "state": EventSinkState;
+
+    /**
+     * Type `jsonl`: a JSON lines file. `syslog`: RFC 5424 syslog. `otlp`: OpenTelemetry logs. `http`: JSON to an HTTP endpoint.
+     */
+    "type": EventSinkType;
+
+    /**
+     * Types The event types that the sink gets. Empty means all types.
+     */
+    "types"?: string[] | null;
+}
+
+/**
+ * EventSinkFormat `sandpit`: the events of `GET /v1/events`. `ocsf`: OCSF 1.10.0 records.
+ */
+export enum EventSinkFormat {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for EventSinkFormat.
+     */
+    EventSinkFormatOcsf = "ocsf",
+    EventSinkFormatSandpit = "sandpit",
+};
+
+/**
+ * EventSinkProtocol The protocol of an `otlp` sink.
+ */
+export enum EventSinkProtocol {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for EventSinkProtocol.
+     */
+    EventSinkProtocolGRPC = "grpc",
+    EventSinkProtocolHTTPJSON = "http/json",
+    EventSinkProtocolHTTPProtobuf = "http/protobuf",
+};
+
+/**
+ * EventSinkState defines model for EventSink.State.
+ */
+export enum EventSinkState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for EventSinkState.
+     */
+    EventSinkStateDisabled = "disabled",
+    EventSinkStateFailing = "failing",
+    EventSinkStateOk = "ok",
+};
+
+/**
+ * EventSinkType `jsonl`: a JSON lines file. `syslog`: RFC 5424 syslog. `otlp`: OpenTelemetry logs. `http`: JSON to an HTTP endpoint.
+ */
+export enum EventSinkType {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for EventSinkType.
+     */
+    EventSinkTypeHTTP = "http",
+    EventSinkTypeJsonl = "jsonl",
+    EventSinkTypeOtlp = "otlp",
+    EventSinkTypeSyslog = "syslog",
+};
 
 /**
  * GetPolicyLogParams defines parameters for GetPolicyLog.
@@ -949,6 +1102,146 @@ export enum OperationState {
 };
 
 /**
+ * OrgConstraints The limits that the organisation policy puts on the settings of the user. An empty list means no limit.
+ */
+export interface OrgConstraints {
+    /**
+     * Backends The backends that sandboxes can use.
+     */
+    "backends"?: string[] | null;
+
+    /**
+     * BrowserShim `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "browser_shim"?: OrgSwitch | null;
+
+    /**
+     * DeniedKitCapabilities Kit capability types that sandboxes cannot use.
+     */
+    "denied_kit_capabilities"?: string[] | null;
+
+    /**
+     * Docker `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "docker"?: OrgSwitch | null;
+
+    /**
+     * Helpers The credential helpers that secrets can use.
+     */
+    "helpers"?: string[] | null;
+
+    /**
+     * ImportEnv `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "import_env"?: OrgSwitch | null;
+
+    /**
+     * KitsAllowed Patterns of the kit references that sandboxes can use.
+     */
+    "kits_allowed"?: string[] | null;
+
+    /**
+     * MirrorHostCredentials `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "mirror_host_credentials"?: OrgSwitch | null;
+
+    /**
+     * Plugins `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "plugins"?: OrgSwitch | null;
+
+    /**
+     * Sinks The names of the event sinks of the organisation policy. The user cannot remove them.
+     */
+    "sinks"?: string[] | null;
+
+    /**
+     * SshAgent `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "ssh_agent"?: OrgSwitch | null;
+
+    /**
+     * WorkspaceModes The workspace modes that sandboxes can use.
+     */
+    "workspace_modes"?: string[] | null;
+}
+
+/**
+ * OrgPolicy defines model for OrgPolicy.
+ */
+export interface OrgPolicy {
+    /**
+     * Approvals `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "approvals"?: OrgSwitch | null;
+
+    /**
+     * Constraints The limits that the organisation policy puts on the settings of the user. An empty list means no limit.
+     */
+    "constraints"?: OrgConstraints | null;
+
+    /**
+     * DecisionHooks The number of decision hooks of the organisation policy.
+     */
+    "decision_hooks"?: number | null;
+
+    /**
+     * Dir The folder of the bundle.
+     */
+    "dir": string;
+
+    /**
+     * Error Why the bundle is not valid.
+     */
+    "error"?: string | null;
+    "expires"?: string | null;
+    "issued"?: string | null;
+
+    /**
+     * KeyId The ID of the minisign key that signed the bundle.
+     */
+    "key_id"?: string | null;
+    "max_preset"?: Preset | null;
+
+    /**
+     * Mode `closed`: a host needs an allow rule of the organisation policy. `open`: the rules of the user also apply.
+     */
+    "mode"?: OrgPolicyMode | null;
+    "name"?: string | null;
+    "preset"?: Preset | null;
+
+    /**
+     * Rules The locked rules of the organisation policy.
+     */
+    "rules"?: PolicyRule[] | null;
+    "serial"?: number | null;
+
+    /**
+     * State `none`: the host has no organisation policy. `active`: the bundle is
+     * valid. `invalid`: the bundle is not valid. `expired`: the bundle is
+     * past its end date. With `invalid` and `expired`, the daemon refuses
+     * new sandboxes and the network of the running sandboxes.
+     */
+    "state": OrgPolicyState;
+}
+
+/**
+ * OrgPolicyMode `closed`: a host needs an allow rule of the organisation policy. `open`: the rules of the user also apply.
+ */
+export enum OrgPolicyMode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for OrgPolicyMode.
+     */
+    OrgPolicyModeClosed = "closed",
+    OrgPolicyModeOpen = "open",
+};
+
+/**
  * OrgPolicyState `none`: the host has no organisation policy. `active`: the bundle is
  * valid. `invalid`: the bundle is not valid. `expired`: the bundle is
  * past its end date. With `invalid` and `expired`, the daemon refuses
@@ -967,6 +1260,22 @@ export enum OrgPolicyState {
     OrgPolicyStateExpired = "expired",
     OrgPolicyStateInvalid = "invalid",
     OrgPolicyStateNone = "none",
+};
+
+/**
+ * OrgSwitch `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+ */
+export enum OrgSwitch {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for OrgSwitch.
+     */
+    OrgSwitchAllowed = "allowed",
+    OrgSwitchOff = "off",
 };
 
 /**
@@ -2165,6 +2474,51 @@ export interface Secret {
      */
     "store"?: string | null;
     "updated_at"?: string | null;
+}
+
+/**
+ * SecretHelper defines model for SecretHelper.
+ */
+export interface SecretHelper {
+    "name": string;
+
+    /**
+     * Path The path of the helper program.
+     */
+    "path": string;
+
+    /**
+     * Version The output of the verb `version`.
+     */
+    "version"?: string | null;
+}
+
+/**
+ * SecretHelperKey defines model for SecretHelperKey.
+ */
+export interface SecretHelperKey {
+    "description"?: string | null;
+    "key": string;
+}
+
+/**
+ * SecretHelperRef defines model for SecretHelperRef.
+ */
+export interface SecretHelperRef {
+    /**
+     * CacheSeconds How long the daemon keeps the value in memory. 0 means the setting `credential_helpers.cache_ttl`.
+     */
+    "cache_seconds"?: number | null;
+
+    /**
+     * Helper The name of the credential helper: the program `sandpit-credential-<helper>`, for example `vault`.
+     */
+    "helper": string;
+
+    /**
+     * Key The key of the value in the helper.
+     */
+    "key": string;
 }
 
 /**

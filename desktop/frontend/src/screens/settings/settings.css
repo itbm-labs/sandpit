@@ -164,3 +164,44 @@
   margin: 4px 0 0;
   padding-left: 18px;
 }
+
+/* The Event sinks part: the form of a sink credential. */
+
+.sink-credential {
+  margin-top: 16px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.sink-credential h3 {
+  margin: 0;
+}
+
+.sink-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.sink-header-row .field {
+  min-width: 180px;
+}
+
+.sink-header-row .field.grow {
+  flex: 1;
+}
+
+.plugin-caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* The note under the table of the Event sinks and the Plug-ins parts. */
+.settings-table-note {
+  margin: 8px 0 0;
+  font-size: 13px;
+}

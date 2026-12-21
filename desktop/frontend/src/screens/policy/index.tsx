@@ -1,7 +1,9 @@
 // The Network policy screen: the preset (the default policy), the global
 // rules with their source, a form for a new rule, and a box that tests a
 // URL against the policy. The rules of one sandbox are on the Settings tab
-// of that sandbox.
+// of that sandbox. When an organisation policy is in use, a banner at the
+// top shows it, the rules of the organisation have a lock, and the presets
+// that the organisation does not allow cannot be selected.
 //
 // Hosts, paths, reasons and the policy file path come from the daemon, so
 // they show only through <Untrusted>.
@@ -14,6 +16,7 @@ import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt, useCall } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
 import type { AppError } from "../../lib/errors.ts";
+import { useEvents } from "../../lib/events.ts";
 import { href, pathFor } from "../../lib/router.ts";
 import { type api, NetworkService, SandboxService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
@@ -27,6 +30,7 @@ import {
   MaxURLLength,
   Methods,
   type PresetInfo,
+  presetBlock,
   Presets,
   removeBlock,
   ruleFromForm,
@@ -36,7 +40,11 @@ import {
   sourceLabel,
   wildcardHosts,
 } from "./model.ts";
+import { LockIcon, OrgBanner } from "./OrgBanner.tsx";
 import "./policy.css";
+
+/** OrgPolicyEvent is the type of the daemon event that tells that the organisation policy changed. */
+const OrgPolicyEvent = "org.policy";
 
 type PresetValue = PresetInfo["value"];
 
@@ -45,7 +53,15 @@ function daemonDown(d: { known: boolean; connected: boolean }): boolean {
   return d.known && !d.connected;
 }
 
-function PresetSection({ policy, onChanged }: { policy: api.Policy | undefined; onChanged: (p: api.Policy) => void }) {
+function PresetSection({
+  policy,
+  org,
+  onChanged,
+}: {
+  policy: api.Policy | undefined;
+  org: api.OrgPolicy | undefined;
+  onChanged: (p: api.Policy) => void;
+}) {
   const daemon = useDaemon();
   const current = isPreset(policy?.default) ? policy.default : null;
   const [choice, setChoice] = useState<PresetValue | null>(null);
@@ -54,6 +70,9 @@ function PresetSection({ policy, onChanged }: { policy: api.Policy | undefined; 
   const [error, setError] = useState<AppError | null>(null);
   const selected = choice ?? current;
   const changed = selected !== null && selected !== current;
+  // A new organisation policy can block the preset that the user selected
+  // before. The daemon then refuses it, so the app does not send it.
+  const selectedBlock = changed && selected ? presetBlock(selected, org) : "";
 
   const apply = async () => {
     if (!selected) {
@@ -84,18 +103,43 @@ function PresetSection({ policy, onChanged }: { policy: api.Policy | undefined; 
       {error ? <ErrorNote error={error} title="Cannot change the preset" onDismiss={() => setError(null)} /> : null}
       <fieldset className="preset-list" disabled={busy || !policy}>
         <legend className="sr-only">Preset</legend>
-        {Presets.map((p) => (
-          <label key={p.value} className={`preset ${selected === p.value ? "chosen" : ""}`} data-testid={`preset-${p.value}`}>
-            <input type="radio" name="preset" value={p.value} checked={selected === p.value} onChange={() => setChoice(p.value)} />
-            <span>
-              <span className="preset-name">
-                <strong>{p.label}</strong>
-                {current === p.value ? <span className="badge info">In use</span> : null}
+        {Presets.map((p) => {
+          const block = presetBlock(p.value, org);
+          return (
+            <label
+              key={p.value}
+              className={`preset ${selected === p.value ? "chosen" : ""} ${block ? "blocked" : ""}`}
+              data-testid={`preset-${p.value}`}
+              data-blocked={block ? "yes" : "no"}
+            >
+              <input
+                type="radio"
+                name="preset"
+                value={p.value}
+                checked={selected === p.value}
+                disabled={block !== ""}
+                onChange={() => {
+                  if (block === "") {
+                    setChoice(p.value);
+                  }
+                }}
+              />
+              <span>
+                <span className="preset-name">
+                  <strong>{p.label}</strong>
+                  {current === p.value ? <span className="badge info">In use</span> : null}
+                </span>
+                <span className="help">{p.help}</span>
+                {block ? (
+                  <span className="help preset-block" data-testid="preset-block">
+                    <LockIcon />
+                    {block}
+                  </span>
+                ) : null}
               </span>
-              <span className="help">{p.help}</span>
-            </span>
-          </label>
-        ))}
+            </label>
+          );
+        })}
       </fieldset>
       {selected === "allow-all" ? (
         <div className="note warn" role="note" data-testid="allow-all-warning">
@@ -106,7 +150,8 @@ function PresetSection({ policy, onChanged }: { policy: api.Policy | undefined; 
         <button
           type="button"
           className="btn primary"
-          disabled={!changed || busy || daemonDown(daemon)}
+          disabled={!changed || selectedBlock !== "" || busy || daemonDown(daemon)}
+          title={selectedBlock || undefined}
           onClick={() => (selected === "allow-all" ? setAsking(true) : void apply())}
           data-testid="preset-apply"
         >
@@ -130,8 +175,8 @@ function PresetSection({ policy, onChanged }: { policy: api.Policy | undefined; 
 function RulesSection({ sandboxes, presetChanges }: { sandboxes: api.Sandbox[]; presetChanges: number }) {
   const daemon = useDaemon();
   const [withPreset, setWithPreset] = useState(false);
-  // A new preset has other preset rules, so the list loads again after a
-  // change of the preset.
+  // A new preset has other preset rules, and a new organisation policy has
+  // other locked rules, so the list loads again after a change.
   const rules = useCall(() => NetworkService.Rules("", withPreset), [withPreset, presetChanges]);
   const [busy, setBusy] = useState("");
   const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
@@ -211,7 +256,7 @@ function RulesSection({ sandboxes, presetChanges }: { sandboxes: api.Sandbox[]; 
             {list.map((r) => {
               const block = removeBlock(r);
               return (
-                <tr key={r.id} data-testid="global-rule" data-source={typeof r.source === "string" ? r.source : ""}>
+                <tr key={r.id} data-testid="global-rule" data-source={typeof r.source === "string" ? r.source : ""} data-locked={r.locked ? "yes" : "no"}>
                   <td>
                     <span className={`badge ${r.decision === "allow" ? "ok" : "bad"}`}>{r.decision === "allow" ? "Allow" : "Deny"}</span>
                   </td>
@@ -230,7 +275,12 @@ function RulesSection({ sandboxes, presetChanges }: { sandboxes: api.Sandbox[]; 
                     <span className="badge" data-testid="rule-source">
                       {sourceLabel(r.source)}
                     </span>
-                    {r.locked ? <span className="badge warn">Locked</span> : null}
+                    {r.locked ? (
+                      <span className="badge warn locked" title={block || undefined} data-testid="rule-locked">
+                        <LockIcon />
+                        Locked
+                      </span>
+                    ) : null}
                   </td>
                   <td>
                     <span className="cell-clip narrow mono">
@@ -481,6 +531,15 @@ function CheckSection({ sandboxes }: { sandboxes: api.Sandbox[] }) {
             </dd>
             <dt>TLS</dt>
             <dd>{result.intercept ? "The gateway decrypts the TLS traffic to this host." : "The gateway does not decrypt the TLS traffic to this host."}</dd>
+            {result.org ? (
+              <>
+                <dt>Organisation</dt>
+                <dd data-testid="check-org">
+                  <LockIcon />
+                  The organisation policy made this decision. You cannot change it with a rule.
+                </dd>
+              </>
+            ) : null}
           </dl>
         </div>
       ) : null}
@@ -490,8 +549,18 @@ function CheckSection({ sandboxes }: { sandboxes: api.Sandbox[] }) {
 
 export default function PolicyScreen(_props: ScreenProps) {
   const policy = useCall(() => NetworkService.Policy(), []);
+  const org = useCall(() => NetworkService.OrgPolicy(), []);
   const [changed, setChanged] = useState<api.Policy | null>(null);
   const [presetChanges, setPresetChanges] = useState(0);
+  // A new organisation policy can change the preset, the approvals and the
+  // locked rules, so all parts load again.
+  const orgChanged = () => {
+    org.reload();
+    policy.reload();
+    setChanged(null);
+    setPresetChanges((n) => n + 1);
+  };
+  useEvents({ types: [OrgPolicyEvent] }, orgChanged, orgChanged);
   const list = useCall(() => SandboxService.List(), []);
   const sandboxes = (list.data ?? []).map((r) => r.sandbox).filter((s): s is api.Sandbox => !!s && typeof s.id === "string");
   const current = changed ?? policy.data ?? undefined;
@@ -515,9 +584,11 @@ export default function PolicyScreen(_props: ScreenProps) {
         </a>
       }
     >
+      <OrgBanner org={org.data ?? undefined} error={org.error} onChanged={orgChanged} />
       {policy.error ? <ErrorNote error={policy.error} title="Cannot load the policy" /> : null}
       <PresetSection
         policy={current}
+        org={org.data ?? undefined}
         onChanged={(p) => {
           setChanged(p);
           setPresetChanges((n) => n + 1);

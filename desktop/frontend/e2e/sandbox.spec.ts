@@ -153,7 +153,7 @@ test("the Network tab lists the decisions and makes rules for exact hosts", asyn
   await page.getByRole("button", { name: "Allow 203.0.113.7:22" }).click();
   await expect(page.getByTestId("rule-made")).toContainText("allows 203.0.113.7:22 for this sandbox");
   expect(await calls(page, "NetworkService.RuleForRecord")).toEqual([
-    [{ sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, decision: "allow", scope: "sandbox" }],
+    [{ sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, path_type: "tcp", kind: "", decision: "allow", scope: "sandbox" }],
   ]);
 
   await page.evaluate(() => {

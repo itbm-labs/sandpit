@@ -133,3 +133,59 @@ test("the Settings screen shows the probes as text", async ({ page }) => {
   await expectNoInjection(page);
   await page.screenshot({ path: "test-results/screens/settings-xss.png", fullPage: true });
 });
+
+test("the Event sinks part shows the sinks and sets a credential that it does not keep", async ({ page }) => {
+  await page.goto("/#/settings/sinks");
+  await expect(page.getByTestId("sink-row")).toHaveCount(3);
+  await expect(page.locator('[data-testid="sink-row"][data-name="siem"]')).toHaveAttribute("data-state", "failing");
+  await expect(page.locator('[data-testid="sink-row"][data-name="siem"]')).toContainText("HTTP status 401");
+  await expect(page.locator('[data-testid="sink-row"][data-name="audit-file"]')).toContainText("No credential");
+  await page.screenshot({ path: "test-results/screens/settings-sinks.png", fullPage: true });
+  await page.getByRole("button", { name: "Set the credential of siem" }).click();
+  const form = page.getByTestId("sink-credential");
+  await expect(form.getByTestId("sink-header-name")).toHaveValue("Authorization");
+  await form.getByTestId("sink-header-value").fill("Bearer NeverOnPage5150");
+  await page.screenshot({ path: "test-results/screens/settings-sink-credential.png", fullPage: true });
+  await form.getByTestId("sink-credential-save").click();
+  await expect(page.getByTestId("sinks-note")).toContainText("Saved the credential of the sink siem");
+  await expect(form).toHaveCount(0);
+  expect(await calls(page, "SystemService.SetSinkCredential")).toEqual([["siem", [{ name: "Authorization", value: "Bearer NeverOnPage5150" }]]]);
+  const onPage = await page.evaluate(() => {
+    const v = "NeverOnPage5150";
+    if ((document.documentElement.textContent ?? "").includes(v)) {
+      return true;
+    }
+    return Array.from(document.querySelectorAll("input")).some((el) => el.value.includes(v));
+  });
+  expect(onPage).toBe(false);
+  await page.getByRole("button", { name: "Remove the credential of otel" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByTestId("sinks-note")).toHaveText("Removed the credential of the sink otel.");
+  expect(await calls(page, "SystemService.RemoveSinkCredential")).toEqual([["otel"]]);
+});
+
+test("the Plug-ins part shows the driver plug-ins", async ({ page }) => {
+  await page.goto("/#/settings/plugins");
+  await expect(page.getByTestId("plugin-row")).toHaveCount(2);
+  await expect(page.locator('[data-testid="plugin-row"][data-name="firecracker"]').getByTestId("plugin-state")).toHaveText("Running");
+  await expect(page.locator('[data-testid="plugin-row"][data-name="chv"]').getByTestId("plugin-error")).toHaveText("the plug-in stopped: exit status 1");
+  await page.screenshot({ path: "test-results/screens/settings-plugins.png", fullPage: true });
+});
+
+test("the sinks of the organisation policy have a mark", async ({ page }) => {
+  await page.goto("/?mock=org#/settings/sinks");
+  await expect(page.getByTestId("sink-row")).toHaveCount(4);
+  await expect(page.locator('[data-testid="sink-row"][data-name="acme-siem"]').getByTestId("sink-org")).toHaveText("Organisation");
+});
+
+test("the Event sinks and Plug-ins parts show the probes as text", async ({ page }) => {
+  await page.goto("/?mock=xss#/settings/sinks");
+  await expect(page.getByTestId("sink-row")).toHaveCount(4);
+  await expect(page.getByTestId("sinks-table")).toContainText(probes.img.slice(0, 20));
+  await expectNoInjection(page);
+  await page.goto("/?mock=xss#/settings/plugins");
+  await expect(page.getByTestId("plugin-row")).toHaveCount(3);
+  await expect(page.getByTestId("plugins-table")).toContainText(probes.script.slice(0, 20));
+  await expectNoInjection(page);
+  await page.screenshot({ path: "test-results/screens/settings-plugins-xss.png", fullPage: true });
+});

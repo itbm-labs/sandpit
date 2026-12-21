@@ -16,11 +16,35 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as api$0 from "../../../pkg/api/models.js";
 
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as $models from "./models.js";
+
 /**
  * CancelLogin cancels a login that did not end.
  */
 export function CancelLogin(opID: string): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(2490411440, opID);
+}
+
+/**
+ * HelperKeys returns the keys that the credential helper name can give,
+ * with their descriptions. The daemon runs the helper with the verb list.
+ * The answer has no value. Some helpers cannot list their keys, for
+ * example 1password: then the daemon gives an error, and the user types
+ * the key.
+ */
+export function HelperKeys(name: string): $CancellablePromise<$models.HelperKeys | null> {
+    return $Call.ByID(2514713181, name);
+}
+
+/**
+ * Helpers returns the credential helpers that the daemon finds on the
+ * host, and that the organisation policy allows. A helper is the program
+ * sandpit-credential-NAME. The text in the result is clean and has limits.
+ */
+export function Helpers(): $CancellablePromise<api$0.SecretHelper[] | null> {
+    return $Call.ByID(3539995954);
 }
 
 /**
@@ -69,9 +93,33 @@ export function SetCustom(scope: string, name: string, value: string, spec: api$
 }
 
 /**
+ * SetCustomHelper adds a custom secret that gets its value from a
+ * credential helper. The API takes the definition of a custom secret only
+ * with a value, so the app sends a random value first. The daemon removes
+ * it when the secret becomes a helper secret. When that fails, the app
+ * removes the new secret. A secret that exists in the scope stays as it
+ * is, so that its value is never lost.
+ */
+export function SetCustomHelper(scope: string, name: string, spec: api$0.CustomSecretSpec, ref: api$0.SecretHelperRef): $CancellablePromise<api$0.Secret | null> {
+    return $Call.ByID(4167909976, scope, name, spec, ref);
+}
+
+/**
  * SubmitLoginCode gives the code that the provider showed to a manual
  * login.
  */
 export function SubmitLoginCode(opID: string, code: string): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(3736128487, opID, code);
+}
+
+/**
+ * UseHelper makes the secret name in scope get its value from a
+ * credential helper. name is a credential service or a custom secret that
+ * exists in the scope. The daemon removes the value that the secret had.
+ * The secret then has no value in the keychain: the daemon asks the
+ * helper for the value when a sandbox needs it. The key never goes into
+ * an error text.
+ */
+export function UseHelper(scope: string, name: string, ref: api$0.SecretHelperRef): $CancellablePromise<api$0.Secret | null> {
+    return $Call.ByID(1691719300, scope, name, ref);
 }
