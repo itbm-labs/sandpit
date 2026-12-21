@@ -108,15 +108,15 @@ func TestKitCredential(t *testing.T) {
 	}
 
 	// The create works with no secret, and warns. The hint of a name
-	// that is not a built-in service makes a custom secret of the sandbox
-	// for an inject host of the credential.
+	// that is not a built-in service sets a kit secret in the scope of the
+	// sandbox: a value with no host and no guest variable.
 	name := UniqueName("kitcred")
 	if err := createKitSandbox(ctx, t, d, name, "", false, refs...); err != nil {
 		t.Fatalf("create a kit sandbox: %v", err)
 	}
 	warnings := sandboxWarnings(t, d, name)
 	for _, want := range []string{
-		"The kit credential e2e-kit-install has no secret. The sandbox cannot start without it. Set it with: sandpit secret set-custom e2e-kit-install --host example.net --sandbox " + name,
+		"The kit credential e2e-kit-install has no secret. The sandbox cannot start without it. Set it with: sandpit secret set e2e-kit-install --sandbox " + name,
 		"The kit credential e2e-kit-run has no secret. The sandbox cannot start without it.",
 		"The kit credential e2e-kit-basic has no secret. The sandbox cannot start without it.",
 		"The kit credential e2e-kit-opt has no secret. It is optional",
@@ -133,7 +133,7 @@ func TestKitCredential(t *testing.T) {
 		_, err = c.Wait(ctx, op.Id)
 	}
 	e := wantClientErr(t, err, client.CodeConflict, client.ReasonKitCredentialMissing)
-	if !strings.Contains(e.Message, "has no secret") || !strings.Contains(e.Hint, "sandpit secret set-custom e2e-kit-") {
+	if !strings.Contains(e.Message, "has no secret") || !strings.Contains(e.Hint, "sandpit secret set e2e-kit-") {
 		t.Errorf("the error of the start: %q, hint %q", e.Message, e.Hint)
 	}
 	if sb := d.Inspect(t, name); sb.State == api.SandboxStateRunning {
@@ -143,14 +143,14 @@ func TestKitCredential(t *testing.T) {
 		t.Errorf("example.net got %d requests before the install phase", n)
 	}
 
-	// The secrets of the required credentials: one in the scope of the
-	// sandbox, as the hint gives it, and two in the global scope. The
-	// optional one stays without a secret.
+	// The secrets of the required credentials: a kit secret in the scope
+	// of the sandbox, as the hint gives it, and two custom secrets in the
+	// global scope. The optional one stays without a secret.
 	realInstall := fakeSecret("e2e-kit-install-")
 	realRun := fakeSecret("e2e-kit-run-")
 	realBasic := fakeSecret("e2e-kit-basic-")
 	reals := []string{realInstall, realRun, realBasic}
-	d.setCustom(t, "e2e-kit-install", realInstall, "--host", "example.net", "--sandbox", name)
+	d.setSecret(t, "e2e-kit-install", realInstall, "--sandbox", name)
 	d.setCustom(t, "e2e-kit-run", realRun, "--host", "example.com")
 	d.setCustom(t, "e2e-kit-basic", realBasic, "--host", "example.org")
 	d.MustRun(t, "start", name)
@@ -184,6 +184,10 @@ func TestKitCredential(t *testing.T) {
 	pollGuestFile(t, d, name, "/var/tmp/kit-startup.env", runPh+"|")
 	if out := d.Sh(t, name, `printf '%s|%s' "${KIT_INSTALL_TOKEN-unset}" "${KIT_OPT_TOKEN-unset}"`); out != "unset|unset" {
 		t.Errorf("KIT_INSTALL_TOKEN and KIT_OPT_TOKEN in an exec: %q, want both unset", out)
+	}
+	// The kit secret gives the guest no variable of its own.
+	if out := d.Sh(t, name, `printf '%s' "${E2E_KIT_INSTALL-unset}"`); out != "unset" {
+		t.Errorf("E2E_KIT_INSTALL in an exec: %d bytes, want unset", len(out))
 	}
 	if env := d.Sh(t, name, "env; cat /var/tmp/kit-*.env"); containsAny(env, reals) {
 		t.Fatal("the guest has a real value")

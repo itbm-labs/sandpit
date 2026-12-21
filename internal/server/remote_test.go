@@ -61,7 +61,8 @@ func newFakeRemote(t *testing.T) *fakeRemote {
 	return &fakeRemote{m: m, state: RemoteState{
 		SSH: true, Socket: "/run/user/1000/sandpit/sandpitd-remote.sock",
 		TLS: true, Listen: "0.0.0.0:7443", Host: "tcp://build.example:7443",
-		Names: info.Names, ClientCASHA256: info.ClientCASHA256, ServerNotAfter: info.ServerNotAfter, CanIssue: true,
+		Names: info.Names, ClientCASHA256: info.ClientCASHA256, ServerNotAfter: info.ServerNotAfter, ServerSHA256: info.ServerSHA256,
+		CanIssue: true,
 	}}
 }
 
@@ -87,7 +88,8 @@ func TestGetRemoteAccess(t *testing.T) {
 	st := f.RemoteState()
 	if !ra.Ssh.Enabled || deref(ra.Ssh.Socket) != st.Socket || !ra.Tls.Enabled || deref(ra.Tls.Listen) != "0.0.0.0:7443" ||
 		deref(ra.Tls.CaSha256) != st.ClientCASHA256 || ra.Tls.Names == nil || (*ra.Tls.Names)[0] != "build.example" ||
-		ra.Tls.ServerNotAfter == nil || !ra.Tls.ServerNotAfter.Equal(st.ServerNotAfter) || ra.Tls.Custom {
+		ra.Tls.ServerNotAfter == nil || !ra.Tls.ServerNotAfter.Equal(st.ServerNotAfter) || ra.Tls.Custom ||
+		len(st.ServerSHA256) != 64 || deref(ra.Tls.ServerFingerprint) != st.ServerSHA256 {
 		t.Errorf("remote access %+v", ra)
 	}
 
@@ -96,7 +98,8 @@ func TestGetRemoteAccess(t *testing.T) {
 	f.mu.Unlock()
 	ra = api.RemoteAccess{}
 	th.expect(http.StatusOK, "GET", "/v1/system/remote", nil, &ra)
-	if ra.Ssh.Enabled || ra.Ssh.Socket != nil || ra.Tls.Enabled || ra.Tls.Listen != nil || ra.Tls.CaSha256 != nil || ra.Tls.Custom {
+	if ra.Ssh.Enabled || ra.Ssh.Socket != nil || ra.Tls.Enabled || ra.Tls.Listen != nil || ra.Tls.CaSha256 != nil ||
+		ra.Tls.ServerFingerprint != nil || ra.Tls.Custom {
 		t.Errorf("all off: %+v", ra)
 	}
 }

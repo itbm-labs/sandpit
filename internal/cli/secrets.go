@@ -176,6 +176,11 @@ For a custom secret that exists, set changes only the value. The host and
 the variables stay the same. To make a custom secret, use
 "sandpit secret set-custom".
 
+For another name that a kit credential uses, set stores a kit secret. A
+kit secret has no host and no guest variable. Only the kit credential with
+this name sends the value. In the global scope, the kit credential can be
+in a sandbox or in a kit on the host.
+
 With --oauth, set takes no value. It runs an OAuth login on the host with
 the default method, as "sandpit secret login SERVICE" does. For the other
 options of a login, use "sandpit secret login".

@@ -51,6 +51,9 @@ type RemoteState struct {
 	ClientCASHA256 string
 	// ServerNotAfter is the end of the server certificate.
 	ServerNotAfter time.Time
+	// ServerSHA256 is the SHA-256 fingerprint of the server certificate,
+	// in lower-case hexadecimal.
+	ServerSHA256 string
 	// Custom is true when the settings give your own certificate files.
 	Custom bool
 	// CanIssue is true when the daemon can make client certificates:
@@ -89,12 +92,13 @@ func (s *server) GetRemoteAccess(w http.ResponseWriter, _ *http.Request) {
 	}
 	if st.TLS {
 		out.Tls = api.RemoteTLSAccess{
-			Enabled:        true,
-			Listen:         ptrIf(st.Listen),
-			Names:          slicePtr(st.Names),
-			CaSha256:       ptrIf(st.ClientCASHA256),
-			ServerNotAfter: timePtr(st.ServerNotAfter),
-			Custom:         st.Custom,
+			Enabled:           true,
+			Listen:            ptrIf(st.Listen),
+			Names:             slicePtr(st.Names),
+			CaSha256:          ptrIf(st.ClientCASHA256),
+			ServerNotAfter:    timePtr(st.ServerNotAfter),
+			ServerFingerprint: ptrIf(st.ServerSHA256),
+			Custom:            st.Custom,
 		}
 	}
 	writeJSON(w, http.StatusOK, out)

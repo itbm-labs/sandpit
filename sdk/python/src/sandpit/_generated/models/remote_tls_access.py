@@ -23,6 +23,9 @@ class RemoteTLSAccess:
         names (list[str] | Unset): The DNS names and IP addresses of the server certificate.
         ca_sha256 (str | Unset): The SHA-256 fingerprint of the client CA certificate.
         server_not_after (datetime.datetime | Unset): The time when the server certificate stops.
+        server_fingerprint (str | Unset): The SHA-256 fingerprint of the server certificate, in lower-case
+            hexadecimal, as `ca_sha256`. Compare it with the certificate
+            that the listener shows to a client.
     """
 
     enabled: bool
@@ -31,6 +34,7 @@ class RemoteTLSAccess:
     names: list[str] | Unset = UNSET
     ca_sha256: str | Unset = UNSET
     server_not_after: datetime.datetime | Unset = UNSET
+    server_fingerprint: str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -50,6 +54,8 @@ class RemoteTLSAccess:
         if not isinstance(self.server_not_after, Unset):
             server_not_after = self.server_not_after.isoformat()
 
+        server_fingerprint = self.server_fingerprint
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -66,6 +72,8 @@ class RemoteTLSAccess:
             field_dict["ca_sha256"] = ca_sha256
         if server_not_after is not UNSET:
             field_dict["server_not_after"] = server_not_after
+        if server_fingerprint is not UNSET:
+            field_dict["server_fingerprint"] = server_fingerprint
 
         return field_dict
 
@@ -89,6 +97,8 @@ class RemoteTLSAccess:
         else:
             server_not_after = datetime.datetime.fromisoformat(_server_not_after)
 
+        server_fingerprint = d.pop("server_fingerprint", UNSET)
+
         remote_tls_access = cls(
             enabled=enabled,
             custom=custom,
@@ -96,6 +106,7 @@ class RemoteTLSAccess:
             names=names,
             ca_sha256=ca_sha256,
             server_not_after=server_not_after,
+            server_fingerprint=server_fingerprint,
         )
 
         remote_tls_access.additional_properties = d

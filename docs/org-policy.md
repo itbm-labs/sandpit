@@ -505,6 +505,10 @@ With `approvals: off`, the gateway never asks the user. A request that
 would ask is denied at once. This also applies to approvals of URLs and
 of SSH signatures.
 
+A change that turns approvals on (`PUT /v1/policy`, for example from the
+desktop app) then fails with `org_locked`. The daemon changes no
+setting.
+
 ## Fail closed
 
 When the bundle is not valid or expired:

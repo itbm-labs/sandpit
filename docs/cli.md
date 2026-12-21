@@ -1399,6 +1399,11 @@ For a custom secret that exists, set changes only the value. The host and
 the variables stay the same. To make a custom secret, use
 "sandpit secret set-custom".
 
+For another name that a kit credential uses, set stores a kit secret. A
+kit secret has no host and no guest variable. Only the kit credential with
+this name sends the value. In the global scope, the kit credential can be
+in a sandbox or in a kit on the host.
+
 With --oauth, set takes no value. It runs an OAuth login on the host with
 the default method, as "sandpit secret login SERVICE" does. For the other
 options of a login, use "sandpit secret login".
@@ -3776,8 +3781,10 @@ sandpit system tls info
 
 Info shows the remote access of the daemon: the remote socket for clients
 over SSH, the TLS listener, its names, the SHA-256 fingerprint of the CA
-certificate and the expiry of the server certificate. Compare the
-fingerprint with the one in the client bundle.
+certificate, the SHA-256 fingerprint of the server certificate and the
+expiry of the server certificate. Compare the CA fingerprint with the one
+in the client bundle. Compare the server fingerprint with the certificate
+that the listener shows to a client.
 
 ### sandpit version
 

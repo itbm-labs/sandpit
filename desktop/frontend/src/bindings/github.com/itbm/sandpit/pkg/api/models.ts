@@ -51,9 +51,13 @@ export interface Approval {
     /**
      * PathType How the connection reached the gateway. `mirror` is a request of the
      * guest to the registry mirror (`registry.sandpit.internal:5000`).
-     * `mcp` is a request of the guest to the MCP gateway
-     * (`mcp.sandpit.internal:8811`). `host-port` is a connection from a
-     * guest port to a host port of a kit (`host-port@1`).
+     * `mcp` is a record of the MCP gateway: a connection of the daemon to
+     * a remote MCP server for the sandbox, or a record of the kind
+     * `mcp-call` for a tool call, a prompt or a resource read. A guest
+     * request to `mcp.sandpit.internal:8811` itself gets no record. A
+     * refused one has the path type `tcp` or `forward`. `host-port` is a
+     * connection from a guest port to a host port of a kit
+     * (`host-port@1`).
      */
     "path_type"?: PathType | null;
 
@@ -1001,9 +1005,13 @@ export interface NetworkRecord {
     /**
      * PathType How the connection reached the gateway. `mirror` is a request of the
      * guest to the registry mirror (`registry.sandpit.internal:5000`).
-     * `mcp` is a request of the guest to the MCP gateway
-     * (`mcp.sandpit.internal:8811`). `host-port` is a connection from a
-     * guest port to a host port of a kit (`host-port@1`).
+     * `mcp` is a record of the MCP gateway: a connection of the daemon to
+     * a remote MCP server for the sandbox, or a record of the kind
+     * `mcp-call` for a tool call, a prompt or a resource read. A guest
+     * request to `mcp.sandpit.internal:8811` itself gets no record. A
+     * refused one has the path type `tcp` or `forward`. `host-port` is a
+     * connection from a guest port to a host port of a kit
+     * (`host-port@1`).
      */
     "path_type": PathType;
     "port": number;
@@ -1281,9 +1289,13 @@ export enum OrgSwitch {
 /**
  * PathType How the connection reached the gateway. `mirror` is a request of the
  * guest to the registry mirror (`registry.sandpit.internal:5000`).
- * `mcp` is a request of the guest to the MCP gateway
- * (`mcp.sandpit.internal:8811`). `host-port` is a connection from a
- * guest port to a host port of a kit (`host-port@1`).
+ * `mcp` is a record of the MCP gateway: a connection of the daemon to
+ * a remote MCP server for the sandbox, or a record of the kind
+ * `mcp-call` for a tool call, a prompt or a resource read. A guest
+ * request to `mcp.sandpit.internal:8811` itself gets no record. A
+ * refused one has the path type `tcp` or `forward`. `host-port` is a
+ * connection from a guest port to a host port of a kit
+ * (`host-port@1`).
  */
 export enum PathType {
     /**
@@ -1644,6 +1656,13 @@ export interface RemoteTLSAccess {
      * Names The DNS names and IP addresses of the server certificate.
      */
     "names"?: string[] | null;
+
+    /**
+     * ServerFingerprint The SHA-256 fingerprint of the server certificate, in lower-case
+     * hexadecimal, as `ca_sha256`. Compare it with the certificate
+     * that the listener shows to a client.
+     */
+    "server_fingerprint"?: string | null;
 
     /**
      * ServerNotAfter The time when the server certificate stops.
@@ -2838,7 +2857,7 @@ export interface Token {
     "id": string;
 
     /**
-     * LastUsedAt The time of the last use, to the nearest minute.
+     * LastUsedAt The time of the last use, rounded down to the start of the minute.
      */
     "last_used_at"?: string | null;
     "name": string;

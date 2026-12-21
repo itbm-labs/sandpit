@@ -171,8 +171,10 @@ func (a *app) tlsInfoCmd() *cobra.Command {
 		Short: "Show the remote access of the daemon: the remote socket and the TLS listener",
 		Long: `Info shows the remote access of the daemon: the remote socket for clients
 over SSH, the TLS listener, its names, the SHA-256 fingerprint of the CA
-certificate and the expiry of the server certificate. Compare the
-fingerprint with the one in the client bundle.`,
+certificate, the SHA-256 fingerprint of the server certificate and the
+expiry of the server certificate. Compare the CA fingerprint with the one
+in the client bundle. Compare the server fingerprint with the certificate
+that the listener shows to a client.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -208,6 +210,9 @@ fingerprint with the one in the client bundle.`,
 			}
 			if ca := str(ra.Tls.CaSha256); ca != "" {
 				t.row("CA SHA-256:", ca)
+			}
+			if fp := str(ra.Tls.ServerFingerprint); fp != "" {
+				t.row("Server SHA-256:", fp)
 			}
 			if ra.Tls.ServerNotAfter != nil {
 				t.row("Server certificate until:", ra.Tls.ServerNotAfter.Local().Format("2006-01-02 15:04"))

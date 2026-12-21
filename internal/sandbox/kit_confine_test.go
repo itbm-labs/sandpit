@@ -101,6 +101,11 @@ func TestKitConfineBackend(t *testing.T) {
 			te.drv.mu.Lock()
 			te.drv.check.Limited = append(te.drv.check.Limited, tt.limited)
 			te.drv.mu.Unlock()
+			// The manager can keep a check from before the change (the
+			// warm-up at its start).
+			te.mi.checkMu.Lock()
+			clear(te.mi.checks)
+			te.mi.checkMu.Unlock()
 
 			// A required request is refused by name.
 			required := writeRuntimeKitLayout(t, nil, kitCap(t, tt.typ, false))
@@ -276,9 +281,14 @@ func TestKitResourcesUnmet(t *testing.T) {
 	if xerr != nil {
 		t.Fatal(xerr)
 	}
+	// The host has 1 GiB of memory in this test.
+	old := kitHostMemory
+	kitHostMemory = func() int64 { return 1 << 30 }
+	t.Cleanup(func() { kitHostMemory = old })
 	tooMany := spec.Resources{CPU: float64(goruntime.NumCPU() + 1)}
 	gpu := spec.Resources{GPU: "nvidia"}
-	for i, r := range []spec.Resources{tooMany, gpu} {
+	tooMuchMemory := spec.Resources{Memory: "2g"}
+	for i, r := range []spec.Resources{tooMany, gpu, tooMuchMemory} {
 		// A required request stops the create.
 		ref := writeRuntimeKitLayout(t, nil, resourcesCap(t, r, false))
 		name := fmt.Sprintf("required%d", i)
@@ -297,6 +307,59 @@ func TestKitResourcesUnmet(t *testing.T) {
 		if !slices.ContainsFunc(sb.Warnings, func(w string) bool { return strings.Contains(w, "cannot give") }) {
 			t.Errorf("warnings %q", sb.Warnings)
 		}
+	}
+	// A request for the memory of the host, or less, is met.
+	ref := writeRuntimeKitLayout(t, nil, resourcesCap(t, spec.Resources{Memory: "1g"}, false))
+	if got := te.create(CreateRequest{Agent: "shell", Name: "fits", Kits: []kits.RefArgs{{Ref: ref}}}).Resources; got.MemoryBytes != 1<<30 {
+		t.Errorf("memory %d, want 1 GiB", got.MemoryBytes)
+	}
+	// When the memory of the host is not known, the daemon does not check
+	// the memory.
+	kitHostMemory = func() int64 { return 0 }
+	ref = writeRuntimeKitLayout(t, nil, resourcesCap(t, tooMuchMemory, false))
+	if got := te.create(CreateRequest{Agent: "shell", Name: "unknown", Kits: []kits.RefArgs{{Ref: ref}}}).Resources; got.MemoryBytes != 2<<30 {
+		t.Errorf("memory %d, want 2 GiB", got.MemoryBytes)
+	}
+}
+
+// TestKitResourcesRecreateFails checks that a recreate that fails before
+// it records the new kits keeps the resources of the sandbox.
+func TestKitResourcesRecreateFails(t *testing.T) {
+	if goruntime.NumCPU() < 2 {
+		t.Skip("the test needs a host with 2 CPUs")
+	}
+	te := newTestEnv(t)
+	def, xerr := resolveResources(backend.Resources{}, te.m.impl.settings())
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	plain := writeRuntimeKitLayout(t, nil, kitCap(t, "long-running@1", false))
+	sb := te.create(CreateRequest{Agent: "shell", Name: "res", Kits: []kits.RefArgs{{Ref: plain}}})
+	te.setKitGuest(sb.ID, nil)
+	te.mustOp(te.m.Start(bg, "res"))
+
+	// The stop of the running sandbox fails, so the recreate fails.
+	ref := writeRuntimeKitLayout(t, nil, resourcesCap(t, spec.Resources{CPU: 1.5, Memory: "1g"}, false))
+	te.drv.mu.Lock()
+	te.drv.stopErrs = 1
+	te.drv.mu.Unlock()
+	te.wantFailed(opOf(te.m.Recreate(bg, "res", RecreateRequest{Kits: []kits.RefArgs{{Ref: ref}}})), CodeInternal, "")
+	got := te.get("res")
+	if got.State != StateRunning || got.Resources != sb.Resources || got.Resources.CPUs != def.CPUs || got.Resources.MemoryBytes != def.MemoryBytes {
+		t.Fatalf("after the failed recreate: state %s, resources %+v, want %+v", got.State, got.Resources, sb.Resources)
+	}
+	saved, _, err := readState(te.paths.SandboxDataDir(sb.ID), sb.ID)
+	if err != nil || saved.Resources != sb.Resources {
+		t.Fatalf("state file: %+v, %v", saved, err)
+	}
+
+	// The same recreate works when the stop works.
+	te.mustOp(te.m.Recreate(bg, "res", RecreateRequest{Kits: []kits.RefArgs{{Ref: ref}}}))
+	if got := te.get("res").Resources; got.CPUs != 2 || got.MemoryBytes != 1<<30 {
+		t.Errorf("resources after the recreate %+v", got)
+	}
+	if got := te.drv.spec(sb.ID).Resources; got.CPUs != 2 || got.MemoryBytes != 1<<30 {
+		t.Errorf("the backend got the resources %+v", got)
 	}
 }
 

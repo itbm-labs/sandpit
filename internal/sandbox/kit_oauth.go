@@ -103,9 +103,8 @@ func kitCredLoginCommand(c kitCred) string {
 // kitCredOAuthHelp returns the sentences that tell how to give the kit
 // credential c of the sandbox name a value, for a credential with the
 // oauth form. start is true for a text of the start, false for a text of
-// the create. private are the argument values of the kits (see
-// kitCredSetCommand).
-func kitCredOAuthHelp(c kitCred, name string, private []string, start bool) string {
+// the create.
+func kitCredOAuthHelp(c kitCred, name string, start bool) string {
 	var out []string
 	if !c.b.Required && kitCredLogin(c) {
 		out = append(out, "To use it, log in from the sandbox. The proxy keeps the tokens on the host, and the sandbox gets only placeholders.")
@@ -122,7 +121,7 @@ func kitCredOAuthHelp(c kitCred, name string, private []string, start bool) stri
 		if start {
 			when = "then start the sandbox again"
 		}
-		out = append(out, "To use an API key, set it "+when+": "+kitCredSetCommand(c, name, private))
+		out = append(out, "To use an API key, set it "+when+": "+kitCredSetCommand(c, name))
 	}
 	if len(out) == 0 && c.b.Required {
 		if kitCredLogin(c) {

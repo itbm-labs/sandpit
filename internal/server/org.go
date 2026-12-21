@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/itbm/sandpit/internal/orgpolicy"
@@ -171,6 +172,22 @@ func (s *server) refuseLocked(err error) *apiError {
 		return nil
 	}
 	return forbidden("%s", err.Error()).withReason("org_locked").withHint(orgLockedHint)
+}
+
+// refuseApprovalsOn returns the answer for a policy change that turns
+// approvals on while the active organisation policy turns them off: 403
+// with the reason org_locked. The setting would have no effect. It returns
+// nil for another change. UpdatePolicy calls it before it changes a
+// setting.
+func (s *server) refuseApprovalsOn(a *api.ApprovalSettings) *apiError {
+	if a == nil || !a.Enabled || s.opts.Policy == nil {
+		return nil
+	}
+	o := s.opts.Policy.Org()
+	if o == nil || o.State != policy.OrgActive || o.Approvals != policy.OrgApprovalsOff {
+		return nil
+	}
+	return s.refuseLocked(fmt.Errorf("%w: the organisation policy turns approvals off", policy.ErrLocked))
 }
 
 // fillSystemInfoOrg sets the state and the name of the organisation policy

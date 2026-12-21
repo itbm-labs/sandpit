@@ -63,8 +63,12 @@ def sync_detailed(
     """Show the capabilities and the permission surface of kits.
 
      Composes the kits as a create would, and compares the permission
-    surface with the stored grant. It makes no sandbox and stores no
-    grant. The daemon pulls a kit that is not on the host.
+    surface with the stored grant. It makes no sandbox, and it stores
+    no kit and no grant. With the scope `run` or `admin`, the daemon
+    reads a kit that is not on the host from its registry, and does
+    not keep it. With the scope `read`, a kit that is not on the host
+    gives `not_found`. An `oci-layout:` reference needs the scope
+    `admin`.
 
     Args:
         idempotency_key (str | Unset):
@@ -99,8 +103,12 @@ def sync(
     """Show the capabilities and the permission surface of kits.
 
      Composes the kits as a create would, and compares the permission
-    surface with the stored grant. It makes no sandbox and stores no
-    grant. The daemon pulls a kit that is not on the host.
+    surface with the stored grant. It makes no sandbox, and it stores
+    no kit and no grant. With the scope `run` or `admin`, the daemon
+    reads a kit that is not on the host from its registry, and does
+    not keep it. With the scope `read`, a kit that is not on the host
+    gives `not_found`. An `oci-layout:` reference needs the scope
+    `admin`.
 
     Args:
         idempotency_key (str | Unset):
@@ -130,8 +138,12 @@ async def asyncio_detailed(
     """Show the capabilities and the permission surface of kits.
 
      Composes the kits as a create would, and compares the permission
-    surface with the stored grant. It makes no sandbox and stores no
-    grant. The daemon pulls a kit that is not on the host.
+    surface with the stored grant. It makes no sandbox, and it stores
+    no kit and no grant. With the scope `run` or `admin`, the daemon
+    reads a kit that is not on the host from its registry, and does
+    not keep it. With the scope `read`, a kit that is not on the host
+    gives `not_found`. An `oci-layout:` reference needs the scope
+    `admin`.
 
     Args:
         idempotency_key (str | Unset):
@@ -164,8 +176,12 @@ async def asyncio(
     """Show the capabilities and the permission surface of kits.
 
      Composes the kits as a create would, and compares the permission
-    surface with the stored grant. It makes no sandbox and stores no
-    grant. The daemon pulls a kit that is not on the host.
+    surface with the stored grant. It makes no sandbox, and it stores
+    no kit and no grant. With the scope `run` or `admin`, the daemon
+    reads a kit that is not on the host from its registry, and does
+    not keep it. With the scope `read`, a kit that is not on the host
+    gives `not_found`. An `oci-layout:` reference needs the scope
+    `admin`.
 
     Args:
         idempotency_key (str | Unset):

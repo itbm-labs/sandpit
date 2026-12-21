@@ -174,7 +174,8 @@ Do these steps on the server:
    $ systemctl --user restart sandpitd
    ```
 
-3. Show the listener and the fingerprint of the CA certificate:
+3. Show the listener, the fingerprint of the CA certificate and the
+   fingerprint of the server certificate:
 
    ```console
    $ sandpit system tls info
@@ -208,8 +209,8 @@ Do these steps on your computer:
    $ sandpit --host lab system tls info
    ```
 
-   The fingerprint of the CA certificate must be the same as on the
-   server.
+   The fingerprints of the CA certificate and of the server certificate
+   must be the same as on the server.
 
 4. Use the host:
 

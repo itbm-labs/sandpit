@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -242,6 +244,25 @@ func (s *server) writeSecret(w http.ResponseWriter, scope, name string) {
 	writeJSON(w, http.StatusOK, s.apiSecret(entry))
 }
 
+// kitCredentialFinder is the part of the sandbox manager that tells
+// whether a kit credential uses a secret name. *sandbox.Manager
+// implements it.
+type kitCredentialFinder interface {
+	KitCredentialUses(ctx context.Context, scope, name string) bool
+}
+
+var _ kitCredentialFinder = (*sandbox.Manager)(nil)
+
+// kitCredentialUses tells whether a kit credential of the scope uses the
+// secret name (sandbox.Manager.KitCredentialUses).
+func (s *server) kitCredentialUses(ctx context.Context, scope, name string) bool {
+	if s.mgr == nil {
+		return false
+	}
+	f, ok := s.mgr.(kitCredentialFinder)
+	return ok && f.KitCredentialUses(ctx, scope, name)
+}
+
 // setCustomHint is the hint for a custom secret with no definition.
 func setCustomHint(scope, name string) string {
 	cmd := "sandpit secret set-custom " + name + " --host HOST"
@@ -252,7 +273,10 @@ func setCustomHint(scope, name string) string {
 }
 
 // putCustomValue changes the value of a custom secret whose definition
-// exists. The definition does not change.
+// exists. The definition does not change. A name with no definition that a
+// kit credential uses gets a kit-only secret: the value has no definition,
+// so it goes to no host and to no guest variable. Only the kit credential
+// sends it.
 func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, name string, value []byte) {
 	sc, err := s.secretScope(r, scope, true)
 	if err != nil {
@@ -265,10 +289,14 @@ func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, n
 	}
 	s.customMu.Lock()
 	defer s.customMu.Unlock()
+	kitOnly := false
 	if _, ok := s.opts.CustomSecrets.Get(sc, name); !ok {
-		s.writeError(w, r, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name", name, sc).
-			withHint(setCustomHint(sc, name)))
-		return
+		if !s.kitCredentialUses(r.Context(), sc, name) {
+			s.writeError(w, r, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name and no kit credential that uses it", name, sc).
+				withHint(setCustomHint(sc, name)))
+			return
+		}
+		kitOnly = true
 	}
 	if err := credentials.ValidateCustomValue(value); err != nil {
 		s.writeError(w, r, invalid("%s", err.Error()))
@@ -276,6 +304,11 @@ func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, n
 	}
 	if err := s.opts.Secrets.Set(sc, name, value); err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	if kitOnly {
+		s.log.Info("kit secret value set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend())
+		s.writeSecret(w, sc, name)
 		return
 	}
 	s.log.Info("custom secret value set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend())

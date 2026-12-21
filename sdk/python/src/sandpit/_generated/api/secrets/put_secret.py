@@ -72,8 +72,14 @@ def sync_detailed(
     The value of a custom secret must have at least 8 bytes.
 
     A PUT to a custom name without `custom` changes only the value of the
-    definition that exists. If there is no definition, the answer is
-    `invalid_argument` with the hint `sandpit secret set-custom`.
+    definition that exists. If there is no definition, the daemon stores
+    a kit secret when a kit credential uses the name: in the scope of a
+    sandbox, a kit credential of that sandbox; in the global scope, a
+    kit credential of a sandbox or of a kit on the host. A kit secret
+    has no host and no guest variable, and its value must have at least
+    8 bytes. Only the kit credential with this name sends the value.
+    Else the answer is `invalid_argument` with the hint
+    `sandpit secret set-custom`.
 
     Args:
         scope (str):
@@ -118,8 +124,14 @@ def sync(
     The value of a custom secret must have at least 8 bytes.
 
     A PUT to a custom name without `custom` changes only the value of the
-    definition that exists. If there is no definition, the answer is
-    `invalid_argument` with the hint `sandpit secret set-custom`.
+    definition that exists. If there is no definition, the daemon stores
+    a kit secret when a kit credential uses the name: in the scope of a
+    sandbox, a kit credential of that sandbox; in the global scope, a
+    kit credential of a sandbox or of a kit on the host. A kit secret
+    has no host and no guest variable, and its value must have at least
+    8 bytes. Only the kit credential with this name sends the value.
+    Else the answer is `invalid_argument` with the hint
+    `sandpit secret set-custom`.
 
     Args:
         scope (str):
@@ -159,8 +171,14 @@ async def asyncio_detailed(
     The value of a custom secret must have at least 8 bytes.
 
     A PUT to a custom name without `custom` changes only the value of the
-    definition that exists. If there is no definition, the answer is
-    `invalid_argument` with the hint `sandpit secret set-custom`.
+    definition that exists. If there is no definition, the daemon stores
+    a kit secret when a kit credential uses the name: in the scope of a
+    sandbox, a kit credential of that sandbox; in the global scope, a
+    kit credential of a sandbox or of a kit on the host. A kit secret
+    has no host and no guest variable, and its value must have at least
+    8 bytes. Only the kit credential with this name sends the value.
+    Else the answer is `invalid_argument` with the hint
+    `sandpit secret set-custom`.
 
     Args:
         scope (str):
@@ -203,8 +221,14 @@ async def asyncio(
     The value of a custom secret must have at least 8 bytes.
 
     A PUT to a custom name without `custom` changes only the value of the
-    definition that exists. If there is no definition, the answer is
-    `invalid_argument` with the hint `sandpit secret set-custom`.
+    definition that exists. If there is no definition, the daemon stores
+    a kit secret when a kit credential uses the name: in the scope of a
+    sandbox, a kit credential of that sandbox; in the global scope, a
+    kit credential of a sandbox or of a kit on the host. A kit secret
+    has no host and no guest variable, and its value must have at least
+    8 bytes. Only the kit credential with this name sends the value.
+    Else the answer is `invalid_argument` with the hint
+    `sandpit secret set-custom`.
 
     Args:
         scope (str):

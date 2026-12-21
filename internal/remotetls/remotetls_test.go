@@ -198,8 +198,9 @@ func TestNewMakesCAAndServer(t *testing.T) {
 
 	info := m.Info()
 	sum := sha256.Sum256(ca.Raw)
+	srvSum := sha256.Sum256(srv.Raw)
 	if !slices.Equal(info.Names, []string{"sandpit.example", "10.0.0.5", "10.0.0.6"}) || info.ClientCASHA256 != hex.EncodeToString(sum[:]) ||
-		!info.ServerNotAfter.Equal(srv.NotAfter) || info.Custom || !info.CanIssue {
+		!info.ServerNotAfter.Equal(srv.NotAfter) || info.ServerSHA256 != hex.EncodeToString(srvSum[:]) || info.Custom || !info.CanIssue {
 		t.Errorf("info %+v", info)
 	}
 	if h := m.HostName(); h != "sandpit.example" {
@@ -704,7 +705,9 @@ func TestOwnServerCertificate(t *testing.T) {
 	info := m.Info()
 	ca := readPEMCert(t, filepath.Join(dir, CAFile))
 	sum := sha256.Sum256(ca.Raw)
+	leafSum := sha256.Sum256(p.leaf.Raw)
 	if !info.Custom || !info.CanIssue || !info.ServerNotAfter.Equal(p.leaf.NotAfter) || info.ClientCASHA256 != hex.EncodeToString(sum[:]) ||
+		info.ServerSHA256 != hex.EncodeToString(leafSum[:]) ||
 		!slices.Equal(info.Names, []string{"*.example.org", "build.example.org", "192.0.2.7"}) {
 		t.Errorf("info %+v", info)
 	}

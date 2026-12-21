@@ -186,7 +186,7 @@ func TestTLSListener(t *testing.T) {
 	addr := netip.MustParseAddrPort(st.Listen)
 	if !st.TLS || addr.Addr().String() != "127.0.0.1" || addr.Port() == 0 || st.SSH ||
 		st.Host != "tcp://localhost:"+strconv.Itoa(int(addr.Port())) ||
-		len(st.ClientCASHA256) != 64 || !st.CanIssue || st.Custom || st.ServerNotAfter.Before(time.Now().Add(300*24*time.Hour)) {
+		len(st.ClientCASHA256) != 64 || len(st.ServerSHA256) != 64 || !st.CanIssue || st.Custom || st.ServerNotAfter.Before(time.Now().Add(300*24*time.Hour)) {
 		t.Fatalf("state %+v", st)
 	}
 	// The gateway refuses the real address, and only it.

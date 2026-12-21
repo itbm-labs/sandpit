@@ -269,6 +269,13 @@ type kitCreate struct {
 	opts KitOptions
 	// recreate tells that the step is a recreate.
 	recreate bool
+	// resources are the resources that the kits of a recreate give the
+	// sandbox, or nil for no change. warnings are the warnings about them.
+	// The recreate applies them together with the new kit state
+	// (commitKitResources), so a recreate that fails before keeps the old
+	// resources.
+	resources *backend.Resources
+	warnings  []string
 }
 
 // kitRun is the kit plan of one start of a sandbox: the composition that
@@ -1128,6 +1135,8 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 		m.setState(e, StateError, xerr.Message)
 		return nil, nil, xerr
 	}
+	// The resources of the new kits apply with the new kit state.
+	kc.commitKitResources()
 	m.mu.Lock()
 	e.sb.Template = TemplateRef{Ref: composedRef(cp), Digest: cp.tpl.Digest}
 	if e.sb.Clone != nil {

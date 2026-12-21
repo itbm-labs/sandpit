@@ -140,6 +140,10 @@ type Info struct {
 	ClientCASHA256 string
 	// ServerNotAfter is the end of the server certificate.
 	ServerNotAfter time.Time
+	// ServerSHA256 is the SHA-256 fingerprint of the server certificate
+	// (the leaf certificate), in lower-case hexadecimal. A client can
+	// compare it with the certificate that the TLS listener shows.
+	ServerSHA256 string
 	// Custom is true when the settings give your own certificate files.
 	Custom bool
 	// CanIssue is true when the daemon can make client certificates.
@@ -318,6 +322,7 @@ func (m *Manager) Info() Info {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sum := sha256.Sum256(m.clientCA.Raw)
+	server := sha256.Sum256(m.server.Leaf.Raw)
 	names := slices.Clone(m.names)
 	if m.ownServer {
 		names = serverCertNames(m.server.Leaf)
@@ -326,6 +331,7 @@ func (m *Manager) Info() Info {
 		Names:          names,
 		ClientCASHA256: hex.EncodeToString(sum[:]),
 		ServerNotAfter: m.server.Leaf.NotAfter,
+		ServerSHA256:   hex.EncodeToString(server[:]),
 		Custom:         m.custom,
 		CanIssue:       !m.ownClientCA,
 	}

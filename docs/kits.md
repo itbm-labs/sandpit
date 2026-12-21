@@ -428,20 +428,17 @@ the secret store: the secret of the service in the sandbox scope, else in
 the global scope. A value with fewer than 8 bytes counts as missing. For a
 built-in service, an AWS key or an OAuth record counts as missing.
 
-A service name that is not a built-in service needs a custom secret
-first:
+A service name that is not a built-in service gets a kit secret. Set it
+in the scope of the sandbox:
 
-1. Make the custom secret:
+```sh
+sandpit secret set acme-token --sandbox my-kit-box
+```
 
-   ```sh
-   sandpit secret set-custom acme-token --host api.acme.example --sandbox my-kit-box
-   ```
-
-2. Change its value later:
-
-   ```sh
-   sandpit secret set acme-token --sandbox my-kit-box
-   ```
+The daemon accepts the name only when a kit credential of the sandbox
+uses it. In the global scope, the name must be in a kit credential of a
+sandbox or of a kit on the host. A kit secret has no host and no guest
+variable. See [Kit credentials](credentials.md#kit-credentials).
 
 The guest never gets the value. It gets the placeholder `sandpit-kit-`
 and 32 letters and digits. The gateway puts the value into the requests
@@ -627,8 +624,11 @@ after `kit.start`. The install hooks run before it, and are not confined.
 
 `resources@1` sets the CPUs (rounded up) and the memory (at least 64 MiB)
 of the sandbox. A value of the create request stays, with a warning. A
-request for more CPUs than the host has, or for a GPU, stops the create
-when it is required. It gives a warning when it is optional.
+request for more CPUs or more memory than the host has, or for a GPU,
+stops the create when it is required. It gives a warning when it is
+optional. On Linux, Sandpit compares the memory with the total memory of
+the host. On other systems, it does not check the memory. A recreate
+that fails before it records the new kits keeps the old resources.
 
 ### Docker Engine (dockerd@1)
 

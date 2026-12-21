@@ -122,7 +122,7 @@ func TestKitCredentialStart(t *testing.T) {
 	// The create works with no secret, and warns.
 	sb := te.create(CreateRequest{Agent: "shell", Name: "credbox", Kits: []kits.RefArgs{{Ref: ref}}})
 	for _, s := range []string{
-		"acme-install has no secret. The sandbox cannot start without it. Set it with: sandpit secret set-custom acme-install --host dl.example.com --sandbox credbox",
+		"acme-install has no secret. The sandbox cannot start without it. Set it with: sandpit secret set acme-install --sandbox credbox",
 		"acme-opt has no secret. It is optional",
 	} {
 		if !slices.ContainsFunc(sb.Warnings, func(w string) bool { return strings.Contains(w, s) }) {
@@ -146,7 +146,7 @@ func TestKitCredentialStart(t *testing.T) {
 	})
 	op, err := te.m.Start(bg, "credbox")
 	xerr := te.wantOpFailed(op, err, CodeConflict, ReasonKitCredentialMissing)
-	if !strings.Contains(xerr.Message, "acme-install") || !strings.Contains(xerr.Hint, "sandpit secret set-custom acme-install --host dl.example.com") {
+	if !strings.Contains(xerr.Message, "acme-install") || !strings.Contains(xerr.Hint, "sandpit secret set acme-install --sandbox credbox") {
 		t.Fatalf("start with no secret: %+v", xerr)
 	}
 	if n := len(g.ops(guestproto.OpKitInstall)); n != 0 {
@@ -444,26 +444,23 @@ func TestKitCredentialSaveScan(t *testing.T) {
 }
 
 // TestKitCredSetCommand checks the command in the hint for a credential
-// with no secret.
+// with no secret. A name that is not a built-in service gets a kit secret
+// in the scope of the sandbox. The command has no host, so it never
+// repeats a host with an argument value of the kits.
 func TestKitCredSetCommand(t *testing.T) {
 	tests := []struct {
 		service string
 		hosts   []string
-		private []string
 		want    string
 	}{
-		{"anthropic", []string{"api.example.com"}, nil, "sandpit secret set anthropic"},
-		{"acme", []string{"api.example.com", "up.example.com"}, nil, "sandpit secret set-custom acme --host api.example.com --sandbox box"},
-		{"acme", []string{"*.example.com", "up.example.com:8443"}, nil, "sandpit secret set-custom acme --host up.example.com:8443 --sandbox box"},
-		{"acme", []string{"**.example.com"}, nil, "sandpit secret set-custom acme --host HOST --sandbox box"},
-		{"acme", nil, nil, "sandpit secret set-custom acme --host HOST --sandbox box"},
-		// A host with an argument value of the kits is not in the text.
-		{"acme", []string{"tenant-zq7.example.com", "up.example.com"}, kitArgValues(&kits.Composition{Refs: []kits.RefArgs{{Args: map[string]string{"tenant": "Tenant-ZQ7", "empty": ""}}}}), "sandpit secret set-custom acme --host up.example.com --sandbox box"},
-		{"acme", []string{"tenant-zq7.example.com"}, []string{"tenant-zq7"}, "sandpit secret set-custom acme --host HOST --sandbox box"},
+		{"anthropic", []string{"api.example.com"}, "sandpit secret set anthropic"},
+		{"acme", []string{"api.example.com", "up.example.com"}, "sandpit secret set acme --sandbox box"},
+		{"acme", []string{"tenant-zq7.example.com"}, "sandpit secret set acme --sandbox box"},
+		{"acme", nil, "sandpit secret set acme --sandbox box"},
 	}
 	for _, tt := range tests {
 		c := kitCred{b: kits.CredentialBinding{Service: tt.service}, def: credentials.Service{Hosts: tt.hosts}}
-		if got := kitCredSetCommand(c, "box", tt.private); got != tt.want {
+		if got := kitCredSetCommand(c, "box"); got != tt.want {
 			t.Errorf("kitCredSetCommand(%s, %v) = %q, want %q", tt.service, tt.hosts, got, tt.want)
 		}
 	}

@@ -60,8 +60,11 @@ def sync_detailed(
 ) -> Response[Error | VolumeList]:
     """List the volumes of kits.
 
-     A block volume stays when you remove its sandbox. A new sandbox
-    with the same name and kit gets it again.
+     A block volume stays when you remove its sandbox. The daemon keeps
+    it for the sandbox name and the guest path. A new sandbox with the
+    same name gets the volume again when one of its kits asks for a
+    volume at the same guest path. The size, the mode and the tmpfs
+    setting must be the same, or the create fails with `conflict`.
 
     Args:
         sandbox (str | Unset):
@@ -95,8 +98,11 @@ def sync(
 ) -> Error | VolumeList | None:
     """List the volumes of kits.
 
-     A block volume stays when you remove its sandbox. A new sandbox
-    with the same name and kit gets it again.
+     A block volume stays when you remove its sandbox. The daemon keeps
+    it for the sandbox name and the guest path. A new sandbox with the
+    same name gets the volume again when one of its kits asks for a
+    volume at the same guest path. The size, the mode and the tmpfs
+    setting must be the same, or the create fails with `conflict`.
 
     Args:
         sandbox (str | Unset):
@@ -125,8 +131,11 @@ async def asyncio_detailed(
 ) -> Response[Error | VolumeList]:
     """List the volumes of kits.
 
-     A block volume stays when you remove its sandbox. A new sandbox
-    with the same name and kit gets it again.
+     A block volume stays when you remove its sandbox. The daemon keeps
+    it for the sandbox name and the guest path. A new sandbox with the
+    same name gets the volume again when one of its kits asks for a
+    volume at the same guest path. The size, the mode and the tmpfs
+    setting must be the same, or the create fails with `conflict`.
 
     Args:
         sandbox (str | Unset):
@@ -158,8 +167,11 @@ async def asyncio(
 ) -> Error | VolumeList | None:
     """List the volumes of kits.
 
-     A block volume stays when you remove its sandbox. A new sandbox
-    with the same name and kit gets it again.
+     A block volume stays when you remove its sandbox. The daemon keeps
+    it for the sandbox name and the guest path. A new sandbox with the
+    same name gets the volume again when one of its kits asks for a
+    volume at the same guest path. The size, the mode and the tmpfs
+    setting must be the same, or the create fails with `conflict`.
 
     Args:
         sandbox (str | Unset):

@@ -27,7 +27,7 @@ class Token:
             with no roots makes only sandboxes with no workspace.
         ephemeral (bool | Unset): True for a token that the daemon keeps in memory only. It stops when the daemon stops.
         expires_at (datetime.datetime | Unset):
-        last_used_at (datetime.datetime | Unset): The time of the last use, to the nearest minute.
+        last_used_at (datetime.datetime | Unset): The time of the last use, rounded down to the start of the minute.
     """
 
     id: str

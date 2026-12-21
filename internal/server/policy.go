@@ -73,6 +73,12 @@ func (s *server) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, invalid("approvals.timeout_seconds must be from 1 to %d", maxApprovalTimeout))
 		return
 	}
+	// The organisation policy can turn approvals off. Then a change that
+	// turns them on fails before the daemon changes a setting.
+	if e := s.refuseApprovalsOn(body.Approvals); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
 	// The approvals first: SetApprovals refuses a settings file with an
 	// error, and then the preset stays as it was.
 	if a := body.Approvals; a != nil {

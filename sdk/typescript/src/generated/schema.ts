@@ -524,7 +524,7 @@ export interface paths {
             path: {
                 /** @description `global`, or the name of a sandbox. */
                 scope: string;
-                /** @description The name of a built-in service, for example `anthropic`, or the name of a custom secret. */
+                /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
             };
             cookie?: never;
@@ -540,8 +540,14 @@ export interface paths {
          *     The value of a custom secret must have at least 8 bytes.
          *
          *     A PUT to a custom name without `custom` changes only the value of the
-         *     definition that exists. If there is no definition, the answer is
-         *     `invalid_argument` with the hint `sandpit secret set-custom`.
+         *     definition that exists. If there is no definition, the daemon stores
+         *     a kit secret when a kit credential uses the name: in the scope of a
+         *     sandbox, a kit credential of that sandbox; in the global scope, a
+         *     kit credential of a sandbox or of a kit on the host. A kit secret
+         *     has no host and no guest variable, and its value must have at least
+         *     8 bytes. Only the kit credential with this name sends the value.
+         *     Else the answer is `invalid_argument` with the hint
+         *     `sandpit secret set-custom`.
          */
         put: operations["putSecret"];
         post?: never;
@@ -1246,8 +1252,12 @@ export interface paths {
         /**
          * Show the capabilities and the permission surface of kits.
          * @description Composes the kits as a create would, and compares the permission
-         *     surface with the stored grant. It makes no sandbox and stores no
-         *     grant. The daemon pulls a kit that is not on the host.
+         *     surface with the stored grant. It makes no sandbox, and it stores
+         *     no kit and no grant. With the scope `run` or `admin`, the daemon
+         *     reads a kit that is not on the host from its registry, and does
+         *     not keep it. With the scope `read`, a kit that is not on the host
+         *     gives `not_found`. An `oci-layout:` reference needs the scope
+         *     `admin`.
          */
         post: operations["inspectKit"];
         delete?: never;
@@ -1375,8 +1385,11 @@ export interface paths {
         };
         /**
          * List the volumes of kits.
-         * @description A block volume stays when you remove its sandbox. A new sandbox
-         *     with the same name and kit gets it again.
+         * @description A block volume stays when you remove its sandbox. The daemon keeps
+         *     it for the sandbox name and the guest path. A new sandbox with the
+         *     same name gets the volume again when one of its kits asks for a
+         *     volume at the same guest path. The size, the mode and the tmpfs
+         *     setting must be the same, or the create fails with `conflict`.
          */
         get: operations["listVolumes"];
         put?: never;
@@ -2262,9 +2275,13 @@ export interface components {
         /**
          * @description How the connection reached the gateway. `mirror` is a request of the
          *     guest to the registry mirror (`registry.sandpit.internal:5000`).
-         *     `mcp` is a request of the guest to the MCP gateway
-         *     (`mcp.sandpit.internal:8811`). `host-port` is a connection from a
-         *     guest port to a host port of a kit (`host-port@1`).
+         *     `mcp` is a record of the MCP gateway: a connection of the daemon to
+         *     a remote MCP server for the sandbox, or a record of the kind
+         *     `mcp-call` for a tool call, a prompt or a resource read. A guest
+         *     request to `mcp.sandpit.internal:8811` itself gets no record. A
+         *     refused one has the path type `tcp` or `forward`. `host-port` is a
+         *     connection from a guest port to a host port of a kit
+         *     (`host-port@1`).
          * @enum {string}
          */
         PathType: "forward" | "intercepted" | "transparent" | "tcp" | "dns" | "mirror" | "mcp" | "host-port";
@@ -3194,7 +3211,7 @@ export interface components {
             expires_at?: string;
             /**
              * Format: date-time
-             * @description The time of the last use, to the nearest minute.
+             * @description The time of the last use, rounded down to the start of the minute.
              */
             last_used_at?: string;
         };
@@ -3258,6 +3275,12 @@ export interface components {
              * @description The time when the server certificate stops.
              */
             server_not_after?: string;
+            /**
+             * @description The SHA-256 fingerprint of the server certificate, in lower-case
+             *     hexadecimal, as `ca_sha256`. Compare it with the certificate
+             *     that the listener shows to a client.
+             */
+            server_fingerprint?: string;
             /** @description True when the settings give your own certificate files. Then the daemon cannot make client certificates. */
             custom: boolean;
         };
@@ -3747,7 +3770,11 @@ export interface components {
     parameters: {
         /** @description Sandbox ID or name. */
         SandboxID: string;
-        /** @description A client key. A repeated key returns the first response again. */
+        /**
+         * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+         *     repeated key returns the first response again (the API description
+         *     gives the exceptions). The daemon ignores the key on a `PUT`.
+         */
         IdempotencyKey: string;
         /** @description `global`, or the name of a sandbox. */
         McpScope: string;
@@ -3806,7 +3833,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -3885,7 +3916,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3915,7 +3950,11 @@ export interface operations {
                 timeout?: number;
             };
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -3942,7 +3981,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4168,7 +4211,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4388,7 +4435,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4490,7 +4541,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -4615,7 +4670,7 @@ export interface operations {
             path: {
                 /** @description `global`, or the name of a sandbox. */
                 scope: string;
-                /** @description The name of a built-in service, for example `anthropic`, or the name of a custom secret. */
+                /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
             };
             cookie?: never;
@@ -4645,7 +4700,7 @@ export interface operations {
             path: {
                 /** @description `global`, or the name of a sandbox. */
                 scope: string;
-                /** @description The name of a built-in service, for example `anthropic`, or the name of a custom secret. */
+                /** @description The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret. */
                 name: string;
             };
             cookie?: never;
@@ -4666,7 +4721,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -4789,7 +4848,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -4817,7 +4880,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5027,7 +5094,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5075,7 +5146,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -5236,7 +5311,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5275,7 +5354,11 @@ export interface operations {
                 start?: boolean;
             };
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5324,7 +5407,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5352,7 +5439,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5423,7 +5514,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5591,7 +5686,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5662,7 +5761,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5695,7 +5798,11 @@ export interface operations {
                 tag?: string;
             };
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -5775,7 +5882,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -5832,7 +5943,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -5861,7 +5976,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -5939,7 +6058,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
@@ -6012,7 +6135,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {
@@ -6041,7 +6168,11 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description A client key. A repeated key returns the first response again. */
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
                 "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path: {

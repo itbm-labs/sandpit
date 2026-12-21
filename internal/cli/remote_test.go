@@ -13,6 +13,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base32"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -126,6 +127,7 @@ type remoteFake struct {
 	remote       api.RemoteAccess
 	ca           *testCA
 	tlsHost      string
+	serverSHA256 string
 }
 
 func newRemoteFake(t *testing.T) *remoteFake {
@@ -398,7 +400,10 @@ func (f *remoteFake) startTLS(t *testing.T) {
 	f.ca = ca
 	f.tlsHost = "tcp://" + ln.Addr().String()
 	sum := ca.sha256()
-	f.remote.Tls = api.RemoteTLSAccess{Enabled: true, Listen: ptr(ln.Addr().String()), Names: &[]string{"127.0.0.1"}, CaSha256: &sum}
+	srvSum := sha256.Sum256(cert.Certificate[0])
+	f.serverSHA256 = hex.EncodeToString(srvSum[:])
+	f.remote.Tls = api.RemoteTLSAccess{Enabled: true, Listen: ptr(ln.Addr().String()), Names: &[]string{"127.0.0.1"},
+		CaSha256: &sum, ServerFingerprint: ptr(f.serverSHA256)}
 	f.mu.Unlock()
 }
 

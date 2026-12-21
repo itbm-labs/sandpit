@@ -209,7 +209,8 @@ const (
 // Values of KitConfine.Seccomp and KitConfine.PIDNS.
 const (
 	// KitSeccompDefault applies the seccomp filter of the guest agent to
-	// the workload. The empty value is the same.
+	// the workload, but only when the confinement is not empty (see
+	// KitConfine). The empty value is the same.
 	KitSeccompDefault = "default"
 	// KitSeccompOff applies no seccomp filter to the workload.
 	KitSeccompOff = "off"
@@ -258,8 +259,8 @@ type KitConfig struct {
 	// Interactive is the argument list that an interactive (TTY) session
 	// adds to Launch.
 	Interactive []string `json:"interactive,omitempty"`
-	// Confine is the confinement of the workload. The zero value changes
-	// nothing.
+	// Confine is the confinement of the workload. An empty confinement
+	// (see KitConfine) changes nothing. The zero value is empty.
 	Confine KitConfine `json:"confine,omitzero"`
 	// Context are the agent context files.
 	Context []AgentFile `json:"context,omitempty"`
@@ -391,12 +392,20 @@ type KitFile struct {
 
 // KitConfine is the confinement of the workload. The guest agent applies
 // it only when FeatureKitConfine is in its hello answer.
+//
+// A confinement is empty when it has no Caps, no Devices, the Seccomp
+// value KitSeccompDefault or "", and the PIDNS value KitPIDNSInitial or
+// "". The guest agent does not apply an empty confinement: the workload
+// then runs with no new namespace and with no seccomp filter. Thus the
+// default seccomp filter applies only together with another field, for
+// example KitPIDNSChild. The daemon and the guest agent use the same rule.
 type KitConfine struct {
 	// Caps are the capabilities of the workload, for example
 	// CAP_SYS_ADMIN. Empty means the capabilities of the user.
 	Caps []string `json:"caps,omitempty"`
-	// Seccomp is KitSeccompDefault (also the empty value) or
-	// KitSeccompOff.
+	// Seccomp is KitSeccompDefault or KitSeccompOff. Empty means
+	// KitSeccompDefault. KitSeccompDefault loads the default seccomp
+	// filter, but only when the confinement is not empty.
 	Seccomp string `json:"seccomp,omitempty"`
 	// PIDNS is KitPIDNSInitial (also the empty value) or KitPIDNSChild.
 	PIDNS string `json:"pidns,omitempty"`

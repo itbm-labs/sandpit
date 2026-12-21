@@ -330,6 +330,7 @@ func (r *remote) RemoteState() server.RemoteState {
 	st.Names = info.Names
 	st.ClientCASHA256 = info.ClientCASHA256
 	st.ServerNotAfter = info.ServerNotAfter
+	st.ServerSHA256 = info.ServerSHA256
 	st.Custom = info.Custom
 	st.CanIssue = info.CanIssue
 	return st

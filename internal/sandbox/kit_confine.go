@@ -12,6 +12,7 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/kits"
 )
@@ -39,12 +40,14 @@ import (
 //   - applies resources@1 at a create and at a recreate
 //     (applyKitResources): the CPU count (rounded up to a whole CPU) and
 //     the memory (at least 64 MiB) become the resources of the sandbox. A
-//     request that the host cannot meet (more CPUs than the host has, or
-//     a GPU) stops the create when it is required (reason
+//     request that the host cannot meet (more CPUs or more memory than
+//     the host has, or a GPU) stops the create when it is required (reason
 //     kit_capability_unsupported); when it is optional, the sandbox keeps
 //     its resources and gets a warning. Sandpit never gives less than
 //     the kits ask for. A value that the create request gave (not the
-//     default of the settings) stays, with a warning.
+//     default of the settings) stays, with a warning. A recreate changes
+//     the resources only when it records the new kits, so a recreate
+//     that fails before keeps the old resources.
 //   - stops a start before kit.start when the guest agent cannot confine
 //     the workload (checkKitConfine), so that a kit workload never runs
 //     with less confinement than its kits ask for.
@@ -138,6 +141,11 @@ func kitTypeOptional(plan *kits.Plan, short string) bool {
 	return seen
 }
 
+// kitHostMemory returns the memory of the host in bytes, or 0 when it is
+// not known. Then the memory of a resources@1 request is not checked.
+// Tests replace it.
+var kitHostMemory = config.HostMemory
+
 // kitCPUs returns the CPU count of a resource request, rounded up, or 0.
 func kitCPUs(r *kits.ResourceRequest) int {
 	if r == nil || r.CPU <= 0 || math.IsNaN(r.CPU) || math.IsInf(r.CPU, 0) {
@@ -171,6 +179,9 @@ func applyKitResources(kc *kitCreate, prev *kits.ResourceRequest) error {
 		var miss []string
 		if n, host := kitCPUs(req), goruntime.NumCPU(); n > host {
 			miss = append(miss, fmt.Sprintf("%d CPUs (the host has %d)", n, host))
+		}
+		if n, host := kitMemory(req), kitHostMemory(); host > 0 && n > host {
+			miss = append(miss, fmt.Sprintf("%d bytes of memory (the host has %d)", n, host))
 		}
 		if req.GPU != "" {
 			miss = append(miss, "a GPU (Sandpit gives no GPU to a sandbox)")
@@ -219,20 +230,38 @@ func applyKitResources(kc *kitCreate, prev *kits.ResourceRequest) error {
 	if want == cur && len(warnings) == 0 {
 		return nil
 	}
+	kc.sb.Resources = want
+	kc.resources, kc.warnings = &want, warnings
+	if kc.recreate {
+		// The recreate can still fail before it records the new kits.
+		// runRecreate calls commitKitResources after that.
+		return nil
+	}
+	kc.commitKitResources()
+	return nil
+}
+
+// commitKitResources sets the resources and the warnings of
+// applyKitResources on the sandbox. It does nothing when the kits change
+// no resource.
+func (kc *kitCreate) commitKitResources() {
+	if kc.resources == nil {
+		return
+	}
+	want := *kc.resources
 	m := kc.m
 	m.mu.Lock()
+	changed := kc.e.sb.Resources != want
 	kc.e.sb.Resources = want
-	for _, w := range warnings {
+	for _, w := range kc.warnings {
 		if !slices.Contains(kc.e.sb.Warnings, w) {
 			kc.e.sb.Warnings = append(kc.e.sb.Warnings, w)
 		}
 	}
 	m.mu.Unlock()
-	kc.sb.Resources = want
-	if want != cur {
-		m.log.Info("the kits set the resources of the sandbox", "sandbox", name, "cpus", want.CPUs, "memory_bytes", want.MemoryBytes)
+	if changed {
+		m.log.Info("the kits set the resources of the sandbox", "sandbox", kc.sb.Name, "cpus", want.CPUs, "memory_bytes", want.MemoryBytes)
 	}
-	return nil
 }
 
 // kitConfineZero tells that a confinement changes nothing (the same rule

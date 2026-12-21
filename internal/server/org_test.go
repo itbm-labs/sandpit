@@ -207,12 +207,25 @@ func TestOrgPolicyLocked(t *testing.T) {
 		expectOrgLocked(t, h.expectError(http.StatusForbidden, "forbidden", "POST", "/v1/policy/rules",
 			map[string]any{"decision": "allow", "kind": "network", "hosts": []string{host}}))
 	}
+	// Approvals on, while the organisation policy turns them off. The
+	// daemon changes no setting, not even the preset of the same request.
+	expectOrgLocked(t, h.expectError(http.StatusForbidden, "forbidden", "PUT", "/v1/policy",
+		map[string]any{"approvals": map[string]any{"enabled": true, "timeout_seconds": 45}, "default": "deny-all"}))
+	var p api.Policy
+	h.expect(http.StatusOK, "GET", "/v1/policy", nil, &p)
+	if p.Approvals.Enabled || p.Approvals.TimeoutSeconds == 45 || p.Default != api.Preset(policy.PresetBalanced) {
+		t.Errorf("policy after the refused change: %+v", p)
+	}
 	// The organisation rules are still there.
 	if o := h.pol.Org(); o == nil || len(o.Rules) != 2 {
 		t.Errorf("org %+v", o)
 	}
 	// Changes that the organisation policy allows.
 	h.expect(http.StatusOK, "PUT", "/v1/policy", map[string]any{"default": "balanced"}, nil)
+	h.expect(http.StatusOK, "PUT", "/v1/policy", map[string]any{"approvals": map[string]any{"enabled": false, "timeout_seconds": 45}}, &p)
+	if p.Approvals.Enabled || p.Approvals.TimeoutSeconds != 45 {
+		t.Errorf("approvals off: %+v", p.Approvals)
+	}
 	h.expect(http.StatusCreated, "POST", "/v1/policy/rules", map[string]any{"decision": "deny", "kind": "network", "hosts": []string{"other.example"}}, nil)
 	// Another error keeps its answer.
 	e := h.expectError(http.StatusNotFound, "not_found", "DELETE", "/v1/policy/rules?id=nope", nil)

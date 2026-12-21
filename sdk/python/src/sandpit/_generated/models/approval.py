@@ -43,9 +43,13 @@ class Approval:
         ip (str | Unset):
         path_type (PathType | Unset): How the connection reached the gateway. `mirror` is a request of the
             guest to the registry mirror (`registry.sandpit.internal:5000`).
-            `mcp` is a request of the guest to the MCP gateway
-            (`mcp.sandpit.internal:8811`). `host-port` is a connection from a
-            guest port to a host port of a kit (`host-port@1`).
+            `mcp` is a record of the MCP gateway: a connection of the daemon to
+            a remote MCP server for the sandbox, or a record of the kind
+            `mcp-call` for a tool call, a prompt or a resource read. A guest
+            request to `mcp.sandpit.internal:8811` itself gets no record. A
+            refused one has the path type `tcp` or `forward`. `host-port` is a
+            connection from a guest port to a host port of a kit
+            (`host-port@1`).
         process (ProcessInfo | Unset):
         ssh (SSHSignRequest | Unset): A signature request through the forwarded SSH agent. The daemon reads
             `purpose`, `user`, `namespace` and `server_host_key` from the data to

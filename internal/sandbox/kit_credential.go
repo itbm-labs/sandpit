@@ -57,8 +57,7 @@ import (
 // No log, event or error of the handler gives a secret value, a
 // placeholder, a header, a format or an argument value of the kits. The
 // hint and the warning of a credential with no secret give the command
-// that sets it, with one inject host of the credential that has no
-// argument value (see kitCredSetCommand).
+// that sets it (see kitCredSetCommand).
 
 func init() { registerKitHandler(kitCredentialHandler{}) }
 
@@ -165,7 +164,6 @@ func (kitCredentialHandler) Prepare(_ context.Context, kc *kitCreate) error {
 		return err
 	}
 	m := kc.m
-	private := kitArgValues(kc.comp)
 	for _, c := range creds {
 		if v, err := m.kitCredValueOf(kc.sb.Name, c); err != nil || v.has() {
 			continue
@@ -178,13 +176,13 @@ func (kitCredentialHandler) Prepare(_ context.Context, kc *kitCreate) error {
 			} else {
 				w += "It is optional, so the kits start without it."
 			}
-			if help := kitCredOAuthHelp(c, kc.sb.Name, private, false); help != "" {
+			if help := kitCredOAuthHelp(c, kc.sb.Name, false); help != "" {
 				w += " " + help
 			}
 		case c.b.Required:
-			w += "The sandbox cannot start without it. Set it with: " + kitCredSetCommand(c, kc.sb.Name, private)
+			w += "The sandbox cannot start without it. Set it with: " + kitCredSetCommand(c, kc.sb.Name)
 		default:
-			w += "It is optional, so the kits start without it. To use it, set it before the start: " + kitCredSetCommand(c, kc.sb.Name, private)
+			w += "It is optional, so the kits start without it. To use it, set it before the start: " + kitCredSetCommand(c, kc.sb.Name)
 		}
 		if !slices.Contains(warnings, w) {
 			warnings = append(warnings, w)
@@ -418,54 +416,15 @@ func kitCredServices(creds []kitCred) []string {
 
 // kitCredSetCommand returns the command that stores the secret of the
 // credential c of the sandbox name. A built-in service takes "secret
-// set". Another name needs a custom secret, and "secret set-custom" needs
-// one host: the first inject host of c that has no wildcard and no
-// argument value of the kits (private), or HOST. An argument value can be
-// private, and the command goes into a warning and a hint. The command
-// makes the custom secret for this sandbox only, so that no other sandbox
-// gets its guest variable. In the kit sandbox, the kit credential shadows
-// the custom secret, so the value goes only where and when the kits ask
-// for it.
-func kitCredSetCommand(c kitCred, name string, private []string) string {
+// set" in the global scope. Another name takes "secret set" in the scope
+// of the sandbox: the server stores a kit secret for a name that a kit
+// credential of the sandbox uses. A kit secret has no host and no guest
+// variable, so the value goes only where and when the kits ask for it.
+func kitCredSetCommand(c kitCred, name string) string {
 	if _, ok := credentials.LookupService(c.b.Service); ok {
 		return "sandpit secret set " + c.b.Service
 	}
-	host := "HOST"
-	for _, h := range c.def.Hosts {
-		if !strings.Contains(h, "*") && !kitHasPrivate(h, private) {
-			host = cleanText(h, maxErrText)
-			break
-		}
-	}
-	return "sandpit secret set-custom " + c.b.Service + " --host " + host + " --sandbox " + name
-}
-
-// kitArgValues returns the argument values of the kits of comp, in lower
-// case. They can be private: no text of the handler repeats them.
-func kitArgValues(comp *kits.Composition) []string {
-	if comp == nil {
-		return nil
-	}
-	var out []string
-	for _, r := range comp.Refs {
-		for _, v := range r.Args {
-			if v != "" {
-				out = append(out, strings.ToLower(v))
-			}
-		}
-	}
-	return out
-}
-
-// kitHasPrivate tells if the host h has one of the private values.
-func kitHasPrivate(h string, private []string) bool {
-	h = strings.ToLower(h)
-	for _, v := range private {
-		if strings.Contains(h, v) {
-			return true
-		}
-	}
-	return false
+	return "sandpit secret set " + c.b.Service + " --sandbox " + name
 }
 
 // kitCredStoreError is the error for a secret store that fails. The
@@ -490,7 +449,6 @@ func (m *manager) startKitCredentials(kr *kitRun) (*kitCredStart, error) {
 	if kitStartPhase(kr) == kits.PhaseInstall {
 		phases = append(phases, kits.PhaseInstall)
 	}
-	private := kitArgValues(kr.comp)
 	var wired []kitWired
 	var skipped []string
 	for _, c := range creds {
@@ -504,9 +462,9 @@ func (m *manager) startKitCredentials(kr *kitRun) (*kitCredStart, error) {
 		case v.has():
 			wired = append(wired, kitWired{c: c, v: v})
 		case c.b.Required:
-			hint := "Set the secret, then start the sandbox again: " + kitCredSetCommand(c, name, private)
+			hint := "Set the secret, then start the sandbox again: " + kitCredSetCommand(c, name)
 			if c.b.Credential.OAuth != nil {
-				hint = kitCredOAuthHelp(c, name, private, true)
+				hint = kitCredOAuthHelp(c, name, true)
 			}
 			return nil, &Error{
 				Code:    CodeConflict,
@@ -516,7 +474,7 @@ func (m *manager) startKitCredentials(kr *kitRun) (*kitCredStart, error) {
 			}
 		case c.b.Credential.OAuth != nil:
 			w := kitCredWarning + c.b.Service + " has no secret. It is optional, so the kits start without it."
-			if help := kitCredOAuthHelp(c, name, private, true); help != "" {
+			if help := kitCredOAuthHelp(c, name, true); help != "" {
 				w += " " + help
 			}
 			if kitCredLogin(c) {
@@ -531,7 +489,7 @@ func (m *manager) startKitCredentials(kr *kitRun) (*kitCredStart, error) {
 				}
 			}
 		default:
-			w := kitCredWarning + c.b.Service + " has no secret. It is optional, so the kits start without it. To use it, set it and start the sandbox again: " + kitCredSetCommand(c, name, private)
+			w := kitCredWarning + c.b.Service + " has no secret. It is optional, so the kits start without it. To use it, set it and start the sandbox again: " + kitCredSetCommand(c, name)
 			if !slices.Contains(warnings, w) {
 				warnings = append(warnings, w)
 				skipped = append(skipped, c.b.Service)

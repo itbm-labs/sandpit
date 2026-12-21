@@ -783,23 +783,23 @@ descriptor of a kit.
   scope.
 - A value with fewer than 8 bytes counts as missing. For a built-in
   service, an AWS key or an OAuth record counts as missing.
-- A service name that is not a built-in service needs a custom secret
-  first:
+- A service name that is not a built-in service gets a kit secret. Set
+  it in the scope of the sandbox:
 
-  1. Make the custom secret in the scope of the sandbox:
+  ```console
+  $ sandpit secret set acme-token --sandbox my-kit-box
+  ```
 
-     ```console
-     $ sandpit secret set-custom acme-token --host api.acme.example --sandbox my-kit-box
-     ```
-
-  2. Change its value later:
-
-     ```console
-     $ sandpit secret set acme-token --sandbox my-kit-box
-     ```
-
-  The hint of an error gives the first inject domain of the kits with no
-  wildcard and no argument value, else `HOST`.
+  The daemon accepts the name only when a kit credential of the sandbox
+  uses it. In the global scope, the name must be in a kit credential of a
+  sandbox or of a kit on the host. Else `secret set` fails, as for an
+  unknown name.
+- A kit secret has no host and no guest variable. Only the kit credential
+  with the same name sends the value, to its inject domains. `sandpit
+  secret ls` shows a kit secret with the kind `custom` and no host. Remove
+  it with `sandpit secret rm`.
+- A custom secret (`sandpit secret set-custom`) with the name of a kit
+  credential also gives the kit credential its value.
 - In a sandbox with a kit credential, a custom secret with the same name
   binds no host. The guest still gets its variable, but its placeholder and
   its value are a credential misuse in each request. Only the inject rules

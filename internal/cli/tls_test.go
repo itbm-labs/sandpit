@@ -102,7 +102,8 @@ func TestTLSInfo(t *testing.T) {
 	}
 	rh.fake.startTLS(t)
 	rh.mustRun(0, "system", "tls", "info")
-	if !strings.Contains(rh.out(), "on at 127.0.0.1:") || !strings.Contains(rh.out(), "CA SHA-256:") || !strings.Contains(rh.out(), rh.fake.ca.sha256()) || !strings.Contains(rh.out(), "TLS names:") {
+	if !strings.Contains(rh.out(), "on at 127.0.0.1:") || !strings.Contains(rh.out(), "CA SHA-256:") || !strings.Contains(rh.out(), rh.fake.ca.sha256()) || !strings.Contains(rh.out(), "TLS names:") ||
+		!strings.Contains(rh.out(), "Server SHA-256:") || rh.fake.serverSHA256 == "" || !strings.Contains(rh.out(), rh.fake.serverSHA256) {
 		t.Errorf("tls info (on):\n%s", rh.out())
 	}
 	rh.mustRun(0, "--format", "json", "system", "tls", "info")

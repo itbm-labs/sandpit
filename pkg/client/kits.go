@@ -38,8 +38,11 @@ func (c *Client) PullKit(ctx context.Context, ref string) (*api.Operation, error
 }
 
 // InspectKit composes kits as a create does, and compares their
-// permission surface with the stored grant. It makes no sandbox and stores
-// no grant. The daemon pulls a kit that is not on the host.
+// permission surface with the stored grant. It makes no sandbox, and it
+// stores no kit and no grant. With a token of the scope run or admin, the
+// daemon reads a kit that is not on the host from its registry, and does
+// not keep it. With the scope read, a kit that is not on the host gives
+// not_found. An oci-layout reference needs the scope admin.
 func (c *Client) InspectKit(ctx context.Context, req api.KitInspectRequest) (*api.KitInspection, error) {
 	return withRetry(ctx, func(key string) (*api.KitInspection, error) {
 		resp, err := c.api.InspectKitWithResponse(ctx, &api.InspectKitParams{IdempotencyKey: &key}, req)
