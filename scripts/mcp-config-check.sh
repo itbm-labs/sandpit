@@ -4,14 +4,16 @@
 # internal/agents/mcp.go and internal/guest/agent/agentfiles.go).
 #
 # Usage:
-#   scripts/mcp-config-check.sh [AGENT]...
+#   scripts/mcp-config-check.sh [--latest] [AGENT]...
 #
 # AGENT is claude, codex, gemini, copilot or opencode. The default is all
 # of them. The script:
 #
 #   1. installs the npm package of each agent, with the pinned version of
 #      the Dockerfile of its official template (templates/<template>/
-#      Dockerfile), into a temporary folder;
+#      Dockerfile), into a temporary folder. With --latest, it installs
+#      the latest npm version of each agent. The workflow
+#      .github/workflows/agents-latest.yml uses --latest;
 #   2. runs the Go test TestWriteMCPConfigHome, which writes a home folder
 #      for each agent with the code of the guest agent: first an MCP entry
 #      of the user, "user-docs", then the entry of Sandpit, "mcp-gateway";
@@ -47,14 +49,16 @@ GATEWAY_URL="http://mcp.sandpit.internal:8811/mcp"
 USER_URL="https://user-docs.invalid/mcp"
 
 usage() {
-	echo "usage: $0 [claude|codex|gemini|copilot|opencode]..." >&2
+	echo "usage: $0 [--latest] [claude|codex|gemini|copilot|opencode]..." >&2
 	exit 2
 }
 
 AGENTS=""
+LATEST=0
 for a in "$@"; do
 	case "$a" in
 	claude | codex | gemini | copilot | opencode) AGENTS="$AGENTS $a" ;;
+	--latest) LATEST=1 ;;
 	-h | --help) usage ;;
 	*) echo "mcp-config-check: unknown agent $a" >&2 && usage ;;
 	esac
@@ -78,15 +82,34 @@ pinned_version() {
 	echo "$v"
 }
 
-# package prints the npm package of an agent with its pinned version.
+# latest_version prints the latest npm version of a package.
+latest_version() {
+	v=$("$NPM" view "$1" version 2>/dev/null) || v=""
+	case "$v" in
+	"" | *[!0-9A-Za-z.+-]*)
+		echo "mcp-config-check: npm gave no good latest version of $1" >&2
+		exit 1
+		;;
+	esac
+	echo "$v"
+}
+
+# package prints the npm package of an agent with its pinned version, or
+# with its latest version for --latest.
 package() {
 	case "$1" in
-	claude) echo "@anthropic-ai/claude-code@$(pinned_version claude-code CLAUDE_CODE_VERSION)" ;;
-	codex) echo "@openai/codex@$(pinned_version codex CODEX_VERSION)" ;;
-	gemini) echo "@google/gemini-cli@$(pinned_version gemini GEMINI_CLI_VERSION)" ;;
-	copilot) echo "@github/copilot@$(pinned_version copilot COPILOT_VERSION)" ;;
-	opencode) echo "opencode-ai@$(pinned_version opencode OPENCODE_VERSION)" ;;
+	claude) name=@anthropic-ai/claude-code template=claude-code arg=CLAUDE_CODE_VERSION ;;
+	codex) name=@openai/codex template=codex arg=CODEX_VERSION ;;
+	gemini) name=@google/gemini-cli template=gemini arg=GEMINI_CLI_VERSION ;;
+	copilot) name=@github/copilot template=copilot arg=COPILOT_VERSION ;;
+	opencode) name=opencode-ai template=opencode arg=OPENCODE_VERSION ;;
 	esac
+	if [ "$LATEST" = 1 ]; then
+		v=$(latest_version "$name") || exit 1
+	else
+		v=$(pinned_version "$template" "$arg") || exit 1
+	fi
+	echo "$name@$v"
 }
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/sandpit-mcp-check.XXXXXX")
@@ -96,9 +119,13 @@ HOMES="$WORK/homes"
 CWD="$WORK/work"
 mkdir -p "$PREFIX" "$HOMES" "$CWD"
 
+# The package of each agent goes into the variable package_AGENT, so that
+# the script asks npm for the latest version only once.
 PACKAGES=""
 for a in $AGENTS; do
-	PACKAGES="$PACKAGES $(package "$a")"
+	p=$(package "$a")
+	eval "package_$a=\$p"
+	PACKAGES="$PACKAGES $p"
 done
 echo "mcp-config-check: installing$PACKAGES"
 # shellcheck disable=SC2086 # one word for each package
@@ -153,12 +180,30 @@ expect() {
 	return 0
 }
 
+# expect_one checks that the last output has one of the texts at least.
+expect_one() {
+	agent=$1
+	what=$2
+	shift 2
+	for text in "$@"; do
+		if grep -qF -- "$text" "$OUT"; then
+			return 0
+		fi
+	done
+	echo "mcp-config-check: $agent: $what has none of the texts: $*" >&2
+	sed 's/sandpit-mcp-[0-9a-f]*/sandpit-mcp-<token>/g' "$OUT" >&2
+	FAILED=1
+	return 1
+}
+
 for a in $AGENTS; do
 	ok=1
 	case "$a" in
 	claude)
 		run_agent claude mcp get mcp-gateway
-		expect claude "claude mcp get" "Type: http" "URL: $GATEWAY_URL" "Authorization: Bearer sandpit-mcp-" || ok=0
+		# Newer versions of Claude Code hide the values of the headers.
+		expect claude "claude mcp get" "Type: http" "URL: $GATEWAY_URL" &&
+			expect_one claude "claude mcp get" "Authorization: Bearer sandpit-mcp-" "Authorization: [REDACTED]" || ok=0
 		run_agent claude mcp list
 		expect claude "claude mcp list" "mcp-gateway: $GATEWAY_URL (HTTP)" "user-docs: $USER_URL (HTTP)" || ok=0
 		;;
@@ -184,7 +229,8 @@ for a in $AGENTS; do
 		;;
 	esac
 	if [ "$ok" = 1 ]; then
-		echo "mcp-config-check: $a ($(package "$a")): reads mcp-gateway and keeps user-docs"
+		eval "p=\$package_$a"
+		echo "mcp-config-check: $a ($p): reads mcp-gateway and keeps user-docs"
 	fi
 done
 

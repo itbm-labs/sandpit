@@ -15,6 +15,12 @@
 #     The tests use fake secrets, a fake API host and a fake OAuth
 #     provider. They do not connect to the real API hosts or OAuth
 #     providers.
+#   - The mcp job runs scripts/mcp-config-check.sh --latest (step
+#     mcp-config-check). It covers claude, codex, gemini, copilot and
+#     opencode. The script installs the latest npm package of each agent,
+#     writes the MCP gateway entry with the code of the guest agent, and
+#     checks that the MCP commands of each agent read the entry. It does
+#     not log in and sends no prompt.
 # The workflow does not push or sign an image, and it does not change the
 # pinned versions.
 #
@@ -53,6 +59,32 @@ jobs:
       # packages with npm pack, and does not install or run them.
       - name: Check the latest versions
         run: sh scripts/oauth-drift.sh --latest claude-code codex gemini
+
+  mcp:
+    name: MCP configuration check (latest)
+    if: vars.SANDPIT_AGENTS_LATEST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The script runs a Go test that writes the agent files.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The Node.js line of the agent templates (NODE_MAJOR in
+      # templates/base/Dockerfile).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+      # The script installs the agents into a temporary folder and runs
+      # only their MCP commands. The gateway names do not resolve, so no
+      # agent connects to a server.
+      - name: Check the MCP configuration with the latest agents
+        id: mcp-config-check
+        run: sh scripts/mcp-config-check.sh --latest
 
   # "agent" is the agent name of the template. "package" is the npm
   # package of the agent, and "version-arg" is the build argument of the

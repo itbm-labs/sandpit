@@ -41,8 +41,6 @@ const (
 )
 
 const (
-	// helperLabelPrefix starts the label keys that only the manager sets.
-	helperLabelPrefix = "sandpit.mcp."
 	// helperAgent is the agent of a helper sandbox. The guest gets no
 	// agent session, because the autostart of the agent is off.
 	helperAgent = "shell"
@@ -246,15 +244,17 @@ func helperResources(r mcpdef.Resources, s config.Settings) backend.Resources {
 	return out
 }
 
-// checkHelperLabels refuses the label keys that start with
-// "sandpit.mcp." in a create request that is not the create of a helper.
+// checkHelperLabels refuses the labels of a helper, LabelMCPParent and
+// LabelMCPServer, in a create request that is not the create of a helper.
+// Other keys that start with "sandpit.mcp." stay allowed: "sandpit mcp
+// serve" gives each sandbox that it makes the label sandpit.mcp.created.
 func checkHelperLabels(plan *helperPlan, labels map[string]string) *Error {
 	if plan != nil {
 		return nil
 	}
-	for _, k := range slices.Sorted(maps.Keys(labels)) {
-		if strings.HasPrefix(k, helperLabelPrefix) {
-			return errInvalid("Only the daemon sets the labels sandpit.mcp.* of an MCP helper sandbox.", "the label key %s is reserved", k)
+	for _, k := range []string{LabelMCPParent, LabelMCPServer} {
+		if _, ok := labels[k]; ok {
+			return errInvalid("Only the daemon sets the labels sandpit.mcp.parent and sandpit.mcp.server of an MCP helper sandbox.", "the label key %s is reserved", k)
 		}
 	}
 	return nil

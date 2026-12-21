@@ -250,9 +250,9 @@
 // is "<parent>-mcp-<server>". When that name is not valid, for example
 // because it is too long, the name is cut and gets "-" and 6 hex digits of
 // SHA-256. A helper has the labels LabelMCPParent and LabelMCPServer, and
-// Sandbox.Helper. Only EnsureHelper sets them: a create request with a
-// label key that starts with "sandpit.mcp." gives CodeInvalid, and a
-// helper cannot be the parent of a helper.
+// Sandbox.Helper. Only EnsureHelper sets them: a create request with one
+// of these label keys gives CodeInvalid, and a helper cannot be the
+// parent of a helper.
 //
 // A helper is mountless and uses the shell agent, with no agent session.
 // It has the backend of its parent, and the image of the server, else the

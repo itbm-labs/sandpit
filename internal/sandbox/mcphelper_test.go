@@ -247,6 +247,12 @@ func TestHelperRefusals(t *testing.T) {
 	// A client cannot set the labels of a helper.
 	_, err = te.m.Create(context.Background(), CreateRequest{Agent: "shell", Labels: map[string]string{LabelMCPParent: parent.Name}})
 	wantCode(t, err, CodeInvalid)
+	_, err = te.m.Create(context.Background(), CreateRequest{Agent: "shell", Labels: map[string]string{LabelMCPServer: "global/fs"}})
+	wantCode(t, err, CodeInvalid)
+	// Other sandpit.mcp. keys stay allowed: mcp serve sets sandpit.mcp.created.
+	if sb := te.create(CreateRequest{Agent: "shell", Labels: map[string]string{"sandpit.mcp.created": "1"}}); sb.Helper != nil {
+		t.Errorf("a create with the label sandpit.mcp.created made a helper: %s", sb.Name)
+	}
 
 	// A create never uses a helper.
 	_, err = te.m.Create(context.Background(), CreateRequest{Agent: helperAgent, Name: h.Name})
