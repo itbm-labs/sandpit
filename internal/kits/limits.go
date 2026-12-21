@@ -69,11 +69,16 @@ const (
 
 // Inventory is the limit of the layer check of Compose
 // (ComposeOptions.VerifyLayers). It counts all layers of a composition.
+// Components is larger than the default of the library: an agent image
+// with Docker Engine, for example the base image of the workload kit of
+// the conformance suite, has about 440000 path components, and a
+// composition can have two such kits. PathBytes still limits the memory
+// of the names.
 var Inventory = fetch.InventoryLimits{
 	Layers:     MaxLayers,
 	Entries:    250_000,
 	PathBytes:  32 << 20,
-	Components: 250_000,
+	Components: 1_000_000,
 }
 
 // Reasons of an Error. They have the values of the reasons of

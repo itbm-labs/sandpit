@@ -1,0 +1,227 @@
+# Runs the conformance suites of the Docker Sandbox Kit Specification
+# (kit-tck) against Sandpit. See docs/kits.md, section Conformance.
+#
+# - kit-tck-runtime runs make kit-tck on the gVisor backend: the runtime
+#   suite, with the adapter of test/kittck/adapter. A failed check that
+#   test/kittck/adapter/waivers.txt does not name fails the job.
+# - kit-tck-validate runs make kit-tck-validate: it builds the test kits and
+#   the example kits claude and codex with sandpit kit build, and runs the
+#   validator suite on each one. The example kits build on images of
+#   dhi.io, which needs a Docker account. Without the secrets DHI_USERNAME
+#   and DHI_TOKEN, the job validates the test kits only.
+# - kit-tck-microvm runs make kit-tck on the libkrun backend. It needs a
+#   self-hosted Linux x64 runner. The runner user must have read and write
+#   access to /dev/kvm, and runsc, newuidmap and subordinate IDs must be
+#   set up, as for make e2e. The job runs only on a manual run, because a
+#   pull request from a fork must not run code on the self-hosted runner.
+# - kit-spec-drift compares the pinned version of the specification module
+#   with the latest version, and fails when a new version is out.
+#
+# The suites run each week and on a manual run. The runtime suite builds
+# each fixture kit of the suite in a builder sandbox, so it takes hours.
+#
+# Set-up:
+#   - The jobs run only when the repository variable SANDPIT_CI_KITS is
+#     "true". Set it in the settings of the repository (Secrets and
+#     variables, Actions, Variables).
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: Kits
+
+on:
+  schedule:
+    - cron: "23 2 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kits-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: auto
+
+jobs:
+  kit-tck-runtime:
+    name: Kit runtime suite (gVisor)
+    if: vars.SANDPIT_CI_KITS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install newuidmap and newgidmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends uidmap
+      - name: Give the runner user subordinate IDs
+        run: |
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+      - name: Permit unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Install gVisor runsc
+        run: |
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          arch="$(go env GOARCH)"
+          echo "$RUNNER_TEMP/gvisor/$arch" >> "$GITHUB_PATH"
+          echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
+      - name: Free disk space
+        # The fixture kits build on a large image with Docker Engine.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: make kit-tck
+        env:
+          SANDPIT_E2E_REQUIRE: "1"
+          SANDPIT_E2E_KIT_TCK_OUT: ${{ runner.temp }}/kit-tck
+        run: make kit-tck KIT_TCK_FLAGS='-v -count=1 -timeout 340m'
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kit-tck-runtime-gvisor
+          path: ${{ runner.temp }}/kit-tck/runtime/runtime.json
+          if-no-files-found: warn
+
+  kit-tck-validate:
+    name: Kit validator suite
+    if: vars.SANDPIT_CI_KITS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install newuidmap and newgidmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends uidmap
+      - name: Give the runner user subordinate IDs
+        run: |
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+      - name: Permit unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Install gVisor runsc
+        run: |
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          arch="$(go env GOARCH)"
+          echo "$RUNNER_TEMP/gvisor/$arch" >> "$GITHUB_PATH"
+          echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
+      # The registry mirror of the daemon uses the registry credentials of
+      # the host (mirror.host_credentials). A login to dhi.io lets the
+      # builder sandbox pull the base images of the example kits. The
+      # daemon of the test has another HOME, but it keeps DOCKER_CONFIG, so
+      # the login goes to the folder of DOCKER_CONFIG.
+      - name: Log in to dhi.io
+        env:
+          DHI_USERNAME: ${{ secrets.DHI_USERNAME }}
+          DHI_TOKEN: ${{ secrets.DHI_TOKEN }}
+        run: |
+          if [ -n "$DHI_USERNAME" ] && [ -n "$DHI_TOKEN" ]; then
+            DOCKER_CONFIG="$RUNNER_TEMP/docker-config"
+            export DOCKER_CONFIG
+            mkdir -p "$DOCKER_CONFIG"
+            echo "DOCKER_CONFIG=$DOCKER_CONFIG" >> "$GITHUB_ENV"
+            printf '%s' "$DHI_TOKEN" | docker login dhi.io --username "$DHI_USERNAME" --password-stdin
+          else
+            echo "No dhi.io account: the job validates the test kits only."
+            echo "KIT_TCK_EXAMPLES=" >> "$GITHUB_ENV"
+          fi
+      - name: make kit-tck-validate
+        env:
+          SANDPIT_E2E_REQUIRE: "1"
+        run: make kit-tck-validate KIT_TCK_FLAGS='-v -count=1 -timeout 110m'
+      - name: Log out of dhi.io
+        if: always()
+        run: docker logout dhi.io || true
+
+  kit-tck-microvm:
+    name: Kit runtime suite (libkrun)
+    needs: guest
+    if: ${{ !cancelled() && vars.SANDPIT_CI_KITS == 'true' && github.event_name == 'workflow_dispatch' }}
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 720
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-guest-linux-amd64
+          path: ${{ runner.temp }}/guest-download
+      # The daemon finds the files of a package install in /usr/lib/sandpit.
+      - name: Install the guest artefacts
+        run: |
+          set -eu
+          guest="$RUNNER_TEMP/guest"
+          rm -rf "$guest"
+          mkdir -p "$guest"
+          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-amd64.tar.gz" -C "$guest" --no-same-owner
+          (cd "$guest" && sha256sum -c SHA256SUMS)
+          sudo install -D -m 0644 "$guest/libkrun.so.1" /usr/lib/sandpit/libkrun.so.1
+          sudo install -D -m 0644 "$guest/libkrunfw.so.5" /usr/lib/sandpit/libkrunfw.so.5
+          sudo install -D -m 0755 "$guest/mke2fs" /usr/lib/sandpit/guest/amd64/mke2fs
+      - name: make kit-tck
+        env:
+          SANDPIT_E2E_BACKEND: libkrun
+          SANDPIT_E2E_REQUIRE: "1"
+          SANDPIT_E2E_KIT_TCK_OUT: ${{ runner.temp }}/kit-tck
+        run: make kit-tck KIT_TCK_FLAGS='-v -count=1 -timeout 700m'
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kit-tck-runtime-libkrun
+          path: ${{ runner.temp }}/kit-tck/runtime/runtime.json
+          if-no-files-found: warn
+      # A self-hosted runner keeps its processes between runs. This step
+      # stops each program of this run that still runs.
+      - name: Stop the programs of the run
+        if: always()
+        run: |
+          pkill -9 -f -- "^$GITHUB_WORKSPACE/bin/" || true
+
+  # Builds the guest artefacts of the microVM backends, or takes them from
+  # the cache of guest.yml.
+  guest:
+    name: Guest artefacts
+    if: vars.SANDPIT_CI_KITS == 'true' && github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/guest.yml
+
+  kit-spec-drift:
+    name: Kit specification drift check
+    if: vars.SANDPIT_CI_KITS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Compare the pinned version with the latest version
+        run: sh scripts/kit-tck.sh drift

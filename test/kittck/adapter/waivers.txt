@@ -1,0 +1,21 @@
+# Waivers of the runtime suite of the Kit Specification (kit-tck runtime).
+#
+# Each line names one check, or a prefix of check names that ends with "*".
+# "kit-tck-adapter check-report" does not count a failed check that a line
+# names. Text after "#" is a comment. docs/kits.md (section Conformance)
+# gives the reason for each waiver.
+
+# Sandpit mounts the skill store of the host read-only, also for a kit
+# that asks for readwrite (agent-skills@1).
+agent-skills@1/readwrite-granted-when-both-allow
+agent-skills@1/shared-path-widest-mode
+
+# Sandpit skips an optional agent-skill@1 request with no skills folder
+# when the sandbox starts, but the selection record shows it as selected.
+agent-skill@1/unavailable
+
+# The checks of docker-auth@1 send the requests of the sandbox to the test
+# registry of the suite (the routes and the trust of the binding file).
+# Sandpit has no host route or extra certificate authority for one
+# sandbox, so the adapter cannot do this.
+docker-auth@1/*

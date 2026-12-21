@@ -3,8 +3,8 @@
 This page explains how Sandpit controls the network traffic of a sandbox:
 the presets, the rule syntax, the scopes, the order of the rules, DNS
 filtering, host services, published ports, the registry mirror,
-connection limits, approvals, decision hooks, the organisation policy and
-the policy log.
+connection limits, approvals, decision hooks, the organisation policy, the
+rules of kits and the policy log.
 
 ## How a connection goes out
 
@@ -269,6 +269,9 @@ The policy engine uses this sequence for each connection:
 When more than one allow rule matches, the most specific pattern makes the
 decision. For the same pattern, a sandbox rule comes before a global rule.
 The policy log shows the ID of the rule that made each decision.
+
+A sandbox with kit network rules uses another sequence. See
+[Kit rules](#kit-rules).
 
 ## Private addresses and CIDR rules
 
@@ -682,6 +685,82 @@ decision. These rule IDs come from the organisation policy:
 When the bundle is not valid or expired, Sandpit fails closed. It denies
 all network traffic and refuses new sandboxes. Running sandboxes keep
 running with no network. Ask your administrator for a valid bundle.
+
+## Kit rules
+
+A sandbox from kits can get network rules from its kits:
+`network-policy@1` or `network-policy@2` (see [Kits](kits.md)). The kits
+give rules for two phases. The **install** phase lasts while the install
+hooks run. The **runtime** phase starts after the install. Only the rules
+of the current phase apply.
+
+A kit rule has the source `kit` and the field `kit_phase`. Its ID is `k-`
+and 8 hex digits of the SHA-256 of the rule text. `sandpit policy ls` and
+`sandpit policy check` show the kit rules of the current phase only.
+`sandpit policy rm` refuses a kit rule. To change kit rules, recreate the
+sandbox with other kits.
+
+The daemon changes the kit host pattern `*` to `**`. A kit cannot allow an
+IP address, an address range or a name of the sandbox network.
+
+For a sandbox with kit rules, the policy engine uses this sequence:
+
+1. The [organisation policy](#organisation-policy). Kit rules cannot
+   widen it.
+2. Your deny rules, and the deny rules of environment files, approvals
+   and templates.
+3. The kit deny rules of the current phase.
+4. The built-in blocks: the sandbox network, host services and private
+   addresses. A kit rule cannot open them.
+5. The kit allow rules of the current phase.
+6. Your allow rules and the other local allow rules, then the
+   [decision hooks](#decision-hooks).
+7. The default deny of the kits, with the rule `kit:default-deny`.
+
+Thus:
+
+- A kit deny rule wins over your allow rule.
+- Your deny rule wins over a kit allow rule.
+- Your allow rule wins over `kit:default-deny`.
+- The preset (`balanced` or `allow-all`) does not apply.
+- A name that no rule can match gets NXDOMAIN with `kit:default-deny`.
+
+With approvals on, a connection that no rule allows asks you only in the
+runtime phase. In the install phase, the connection gets
+`kit:default-deny` with no question, so that the install never waits for
+a person.
+
+### HTTP rules of kits
+
+A `network-policy@2` entry with methods or paths gives a network allow
+rule and an HTTP allow rule for its hosts. Such a host is **bounded**:
+
+- The gateway allows only the HTTP requests that the HTTP rules of the
+  kits allow. Other requests get `builtin:http-not-allowed`.
+- Traffic that is not HTTP gets `kit:http-only`. TLS that the gateway
+  cannot decrypt, for example from a client that pins its certificates,
+  also gets `kit:http-only`.
+- An unbounded kit allow entry for the same host opens that host or port
+  for all traffic. For example, with `api.example.com` bounded and
+  `api.example.com:22` unbounded, port 22 is open for all traffic.
+- Your allow rule for a bounded host also opens it for all traffic.
+
+### Kit rules after a restart or a recreate
+
+- The daemon keeps kit rules in memory. After a daemon restart, a stopped
+  kit sandbox shows no kit rules until its next start.
+- A recreate of a running kit sandbox keeps the old kit rules until the
+  recreate stops the sandbox. The new rules apply from the next start:
+  first the install phase, then the runtime phase.
+
+### Host ports of kits
+
+A host port of `host-port@1` needs no network rule. Each connection or UDP
+flow gives one policy log record with the path type `host-port` and the
+rule `kit:host-port`. A connection gets `kit:host-port-removed` when the
+active kits do not have the host port any more. It gets
+`builtin:published-port` when the host address is a published port of a
+sandbox.
 
 ## Policy log
 

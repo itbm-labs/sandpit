@@ -778,8 +778,28 @@ $ sandpit run shell --template my-agent:1
 The rules of a template apply only to the sandboxes of that template. Only
 you can add lifecycle hooks; a template cannot add them.
 
-## Kits
+## Kit images
 
-A runtime for the Docker Sandbox Kit Specification v3 comes in phase 4. The
-daemon then reads the kit descriptor annotation
-`vnd.docker.sandbox.kit.descriptor` and applies the kit.
+A kit is an OCI image with the kit descriptor annotation
+`vnd.docker.sandbox.kit.descriptor`. The daemon applies the kit as the
+Docker Sandbox Kit Specification v3 tells. See [Kits](kits.md).
+
+The template store also keeps the kits:
+
+- `sandpit kit pull REF` and `sandpit kit build DIR` put a kit in the
+  store. `sandpit kit ls` lists the kits, and `sandpit kit rm` removes
+  them.
+- `sandpit template ls` does not show a kit, and `sandpit template rm`
+  does not remove it.
+- An OCI layout that `sandpit template pull --tag` imports becomes a kit,
+  not a template, when its image has the kit descriptor annotation.
+- A sandbox from kits gets an image that the daemon composes from its
+  kits. This image is the template of the sandbox. `sandpit template ls`
+  does not show it, and it stays while the sandbox uses it.
+- A sandbox from kits cannot also have a template: `--template` does not
+  work with `--kit`.
+- The `io.sandpit.agent.*` labels of a kit image do not apply. The
+  permissions of a kit sandbox come only from the kit descriptors.
+
+When `sandpit template save` saves a kit sandbox, it removes the values
+and the placeholders of kit credentials.

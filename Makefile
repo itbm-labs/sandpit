@@ -127,6 +127,15 @@ ACTIONLINT_VERSION ?= v1.7.12
 ACTIONLINT ?= $(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 ACTIONLINT_FLAGS ?= -ignore 'label "ubuntu-26\.04(-arm)?" is unknown'
 
+# make kit-tck and make kit-tck-validate run the conformance suites of the
+# Kit Specification (scripts/kit-tck.sh) in TestKitTCK of the end-to-end
+# tests, with a daemon of the test harness. KIT_TCK_VERSION is the version
+# of the suite. It is the version of github.com/docker/sandbox-kit-spec/v3
+# in go.mod; another version builds kit-tck in a temporary module.
+# KIT_TCK_FLAGS go to go test. The runtime suite takes hours.
+KIT_TCK_VERSION ?= v3.0.0-m.14
+KIT_TCK_FLAGS ?= -v -count=1 -timeout 10h
+
 # make generate-proto runs buf at BUF_VERSION. buf checks the protocol of
 # the driver plug-ins (PROTO_DIR) with its lint rules and its format, and
 # generates the Go code into pkg/driverplugin/internal/driverpb. The
@@ -294,7 +303,7 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 # SDK test never reaches a real daemon by mistake.
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
-.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
+.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench \
 	generate generate-proto docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
@@ -405,6 +414,16 @@ fuzz:
 ## e2e: run the end-to-end tests. They need runsc (SANDPIT_E2E_RUNSC or PATH); see CONTRIBUTING.md.
 e2e: build
 	$(GO) test -tags e2e $(E2E_FLAGS) ./test/e2e/...
+
+## kit-tck: run the runtime suite of the Kit Specification (KIT_TCK_VERSION) against Sandpit. It needs runsc and the network.
+kit-tck: build
+	SANDPIT_E2E_KIT_TCK=1 KIT_TCK_VERSION='$(KIT_TCK_VERSION)' GO='$(GO)' \
+		$(GO) test -tags e2e -run '^TestKitTCK$$/^runtime$$' $(KIT_TCK_FLAGS) ./test/e2e
+
+## kit-tck-validate: build test kits and example kits with sandpit kit build, and run the validator suite on them.
+kit-tck-validate: build
+	SANDPIT_E2E_KIT_TCK=1 KIT_TCK_VERSION='$(KIT_TCK_VERSION)' GO='$(GO)' \
+		$(GO) test -tags e2e -run '^TestKitTCK$$/^validate$$' $(KIT_TCK_FLAGS) ./test/e2e
 
 ## bench: run the end-to-end benchmarks and write bench/<backend>-<host>.txt (BENCH_BACKEND, BENCH_COUNT).
 # The benchmarks read the same SANDPIT_E2E_* variables as make e2e. The
