@@ -11,17 +11,20 @@ credential proxy, the local API, the Go SDK and the CLI. Phase 1 also enforces
 HTTP method and path rules, because the proxy already decrypts TLS for bound
 hosts and the policy file example uses an HTTP rule.
 
-A command or an API call for a feature of a later phase gives a clear error:
-API code `not_implemented` (HTTP 501), CLI exit code 125, and the message
-"<feature> comes in phase N of the Sandpit roadmap."
+A command or an API call for a feature that this version does not have
+gives a clear error: API code `not_implemented` (HTTP 501), CLI exit code
+125, and the message "<feature> is not available in this version of
+Sandpit." In phases 1 to 3, the message also named the phase of the
+feature. Phase 4 removed these gates (see
+[Scope of phase 4](#scope-of-phase-4)).
 
 Phase 1 publishes the `.deb` and `.rpm` packages and the tarballs only as
 assets of a GitHub release (`.goreleaser.yaml`). The release signs
 `checksums.txt` with a keyless cosign (Sigstore) signature; the packages
-themselves have no package signature. The apt and dnf repositories of the
-design, with signed repository metadata and a repository key, and updates
-through the system package manager, come in a later phase. They need a
-host for the repositories and a signing key in the CI secrets.
+themselves have no package signature. Sandpit has no apt or dnf repository
+yet. The repositories of the design need signed repository metadata, a
+repository key, a host for the repositories and a signing key in the CI
+secrets. Updates through the system package manager need them too.
 
 ## Scope of phase 2
 
@@ -105,7 +108,7 @@ These parts are not in phase 3:
 - The CPU use on the vz and openvmm backends.
 - A Task Scheduler start-up task on Windows. The service of the daemon on
   Windows is a value in the Run key of the user.
-- The features of phase 4. They keep their errors.
+- The features of phase 4 (see [Scope of phase 4](#scope-of-phase-4)).
 
 The release jobs of the Windows files and the desktop files are in
 `release.yml`, but they are off (see
@@ -131,6 +134,85 @@ real host tests them:
 - The install and the rollback of an update of the desktop app: a check
   by a maintainer on the first beta release.
 
+## Scope of phase 4
+
+Phase 4 adds these features:
+
+- Kits of the Kit Specification v3: the kit store, the grants and the kit
+  approvals, the install and runtime phases, a handler for each claimed
+  capability type, the `sandpit kit` commands, `run --kit`, `recreate`
+  and the conformance adapter (see [Kits](#kits)).
+- API tokens with the scopes `read`, `run` and `admin`, the remote socket
+  for SSH and the TLS listener with client certificates (see
+  [API tokens and scopes](#api-tokens-and-scopes) and
+  [Remote daemons](#remote-daemons)).
+- `sandpit move` and the template import (see [Move](#move)).
+- The MCP gateway with its broker, guest sessions and helper sandboxes for
+  local servers, and `sandpit mcp serve` (see [MCP gateway](#mcp-gateway)
+  and [MCP server](#mcp-server)).
+- The organisation policy, and the changes of the hooks (see
+  [Organisation policy and hooks](#organisation-policy-and-hooks)).
+- Event sinks and the OCSF export (see
+  [Event sinks and OCSF](#event-sinks-and-ocsf)).
+- Credential helpers and the rate limits of the credential bindings (see
+  [Credential helpers](#credential-helpers) and
+  [Rate limits of bindings](#rate-limits-of-bindings)).
+- Driver plug-ins (see [Driver plug-ins](#driver-plug-ins)).
+- The SSH endpoint of a sandbox and `sandpit editor` (see
+  [SSH endpoint and editors](#ssh-endpoint-and-editors)).
+- The terminal dashboard `sandpit tui`, the TypeScript and Python SDKs
+  (see [Terminal dashboard and SDKs](#terminal-dashboard-and-sdks)), and
+  the agent `docker-agent` with its official template (see
+  [Official agent templates](#official-agent-templates)).
+
+Phase 4 also removes the gates of the earlier phases. The gate code is
+gone. A feature that this version does not have gives the message
+"<feature> is not available in this version of Sandpit." (see
+[Errors](#errors)). The package `internal/deps` is gone too. It held blank
+imports that kept the modules of later features in `go.mod`. Now the code
+imports each module itself, and `go mod tidy` keeps `go.mod` correct.
+
+These parts are not in phase 4:
+
+- The apt and dnf repositories (see [Scope of phase 1](#scope-of-phase-1)).
+- Published npm and PyPI packages. The release jobs of the SDKs are in
+  `release.yml`, but they are off (see
+  [Releases](../../CONTRIBUTING.md#releases)).
+- The kit types `usb-device@1` and `kvm@1`. Sandpit does not claim them,
+  so a required request of these types stops the create with the reason
+  `kit_capability_unsupported`.
+- Driver plug-ins for other microVM monitors. Phase 4 has the SDK
+  (`pkg/driverplugin`) and a test plug-in (`gvisorplug`).
+- A desktop app for a remote daemon. The app uses the local socket only.
+  It shows the remote access state of the local daemon.
+- The move of kit volumes, kit host-mount folders, MCP definitions of the
+  sandbox scope and MCP helper sandboxes. `sandpit move` refuses a helper
+  sandbox.
+- Kit workloads in a macOS guest. Each guest is Linux.
+
+These parts cannot run in the development container of the project, so
+only CI, a self-hosted runner or a person on a real host tests them:
+
+- Kits, MCP helpers and the move of a disk image on a microVM backend need
+  a hypervisor. The `e2e-libkrun` job of `ci.yml`, `e2e-vz.yml` and
+  `e2e-openvmm.yml` run `TestKit*`, `TestMove*` and
+  `TestMCPGatewayStdio`. The `kit-tck-microvm` job of `kits.yml` runs the
+  kit conformance suite on a self-hosted KVM runner.
+- The Windows parts (the remote named pipe, the owner checks of the
+  organisation folder with access lists, the plug-in transport over TCP,
+  the named pipe transports of the SDKs) and the macOS parts (the owner
+  checks, the keychain service of the host credentials): the `windows` and
+  `macos` jobs of `ci.yml`.
+- The real agents with the MCP gateway, a real OAuth MCP server, real
+  OpenTelemetry collectors and SIEM tools, and the real password managers
+  and cloud secret managers: `agents-latest.yml`, `ocsf-drift.yml`,
+  `helpers-latest.yml`, and a check by a maintainer before a release.
+- VS Code and Cursor over SSH, remote access between two hosts, and an
+  organisation bundle from device management: a check by a maintainer
+  before a release.
+- The publish of the SDK packages: the `sdk-npm` and `sdk-pypi` jobs of
+  `release.yml`, which are off.
+
 ## Processes
 
 | Process | Binary | Runs as | Job |
@@ -147,10 +229,19 @@ real host tests them:
 | Export VM | the same as a builder VM | the same as a builder VM | one VM that reads the upper layer of a stopped microVM sandbox for a template save (see [Template save](#template-save)) |
 | Review and export readers (gVisor, rootless) | `sandpit-vmm review-list`, `review-get` and `export` | root in the outer user namespace of the sandbox | read the upper layer of a stopped sandbox; one short process for each call |
 | Desktop app | `sandpit-desktop` | the user | Wails app; an API client of the daemon, like the CLI (see [Desktop app](#desktop-app)) |
+| Driver plug-in | the program of `drivers.plugins` | the user of the daemon | a backend over gRPC; it starts a helper for each sandbox (see [Driver plug-ins](#driver-plug-ins)) |
+| Credential helper | `sandpit-credential-<name>` | the user of the daemon | one short process for each `get`, `list` or `version` call (see [Credential helpers](#credential-helpers)) |
+| MCP helper sandbox | a sandbox: a helper and a guest, as above | as a sandbox | runs a local MCP server for its parent sandbox (see [Helper sandboxes](#helper-sandboxes)) |
+| Kit builder sandbox | a sandbox from `--base` | as a sandbox | builds a kit folder with Docker buildx for `sandpit kit build`; it goes at the end of the build |
+| SFTP server | `sandpit-init` with the program name `sandpit-sftp-server` | the guest, as the SSH user | the SFTP subsystem of one SSH session (see [SSH endpoint and editors](#ssh-endpoint-and-editors)) |
+| Remote bridge | `sandpit system dial-stdio` | the user of the daemon; `sshd` starts it | connects an SSH session to the remote socket (see [Remote daemons](#remote-daemons)) |
+| MCP server | `sandpit mcp serve` | the user | an MCP server for an MCP client on the host; an API client of the daemon (see [MCP server](#mcp-server)) |
+| Terminal dashboard | `sandpit tui` | the user | an API client of the daemon (see [Terminal dashboard and SDKs](#terminal-dashboard-and-sdks)) |
+| Editor proxy | `sandpit editor proxy NAME` | the user; `ssh` starts it | the `ProxyCommand` of an editor: copies one SSH connection to the SSH endpoint of the API |
 
 One helper and one guest run for each sandbox. They keep running when the
-daemon stops. A new daemon finds them again. A builder VM and an export VM
-do not: on Linux, the kernel kills them when the daemon ends
+daemon stops, and when the process of a driver plug-in stops. A new daemon
+finds them again. A builder VM and an export VM do not: on Linux, the kernel kills them when the daemon ends
 (`Pdeathsig`); on macOS, they get `SANDPIT_VMM_EXIT_WITH_PARENT=1` and stop
 when their parent process ends; on Windows, the daemon keeps the handle of
 their job object, and Windows ends the job when the daemon ends.
@@ -164,14 +255,31 @@ their job object, and Windows ends the job when the daemon ends.
   custom-secrets.json   custom secret definitions with no values, mode 0600
   env-trust.json        accepted environment files and plan digests, mode 0600
   desktop.yaml          desktop app settings; the daemon does not read them
+  tokens.json           API tokens: ID, name, scope and SHA-256 hash, no value, mode 0600
+  mcp.yaml              MCP server definitions with no secret values, mode 0600
+  kit-grants.json       kit grants (trust data), mode 0600
+  secret-helpers.json   helper and key of each helper secret, no values, mode 0600
+  helpers/              default folder of the credential helpers
+  hosts.yaml            remote hosts of the CLI; no token or private key
+  ssh/                  config, known_hosts and .lock of `sandpit editor` (CLI)
 <state>/
   oauth-placeholders.json
                         placeholders of OAuth logins (no tokens), mode 0600
+  org-policy.json       digest and serial of the last valid organisation bundle
 <data>/mirror/          cache of the registry mirror, by digest
+<data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
+<data>/import/          staging folders of template and sandbox imports
+<data>/daemon-id        ID of the daemon; it stays after a restart
+<data>/volumes/  <data>/host-mounts/
+                        kit volumes and host-mount folders; they stay when the sandbox goes
+<data>/plugins/         sockets of the driver plug-ins, <name>.log and <name>.log.1
+<data>/kit-builds.json  index of the kit build cache of the CLI, mode 0600
 <data>/sandboxes/<id>/
   sandbox.json          sandbox state (manager), with ports, ssh_agent,
                         file_events, clone, labels, mirror and the review summary
   review-state.json     applied and discarded changes of review mode (manager)
+  kit.json              kit state with the argument values (kit sandbox), mode 0600
+  ssh_host_ed25519_key  host key of the SSH endpoint, mode 0600
   upper/  work/         overlay upper and work folders (the sandbox disk)
   review/upper/  review/work/
                         upper and work folders of the review overlay (gVisor)
@@ -200,7 +308,13 @@ their job object, and Windows ends the job when the daemon ends.
                         base disk of the microVM backends, shared read-only (mode 0444)
 <runtime>/template-build-<hex>.lock
                         lock of the CLI for the build of one official agent template
+<runtime>/sandpitd-remote.sock
+                        remote socket for SSH (remote.ssh), mode 0600
 ```
+
+The organisation policy is in a system folder that an administrator owns
+(`paths.OrgPolicyDir()`, see
+[Organisation policy and hooks](#organisation-policy-and-hooks)).
 
 The microVM driver uses other names in the data folder of a sandbox:
 `disk.img` is the read-write disk, and `guest-files/` is the boot share (see
@@ -246,7 +360,12 @@ the runsc state in the same way.
 - Policy rules, secrets, audit records and events use the sandbox name as the
   scope, because the user types names. API paths accept an ID or a name.
 - The secret scope is `global` or a sandbox name. A sandbox secret wins over a
-  global secret. The same rule applies to custom secret definitions.
+  global secret. The same rule applies to custom secret definitions and to
+  MCP server definitions. For an MCP definition, `sandbox:<name>` is
+  another form of the scope `<name>`.
+- The name of an MCP helper sandbox is `<parent>-mcp-<server>`. A kit
+  grant has an ID of 12 hex digits. An API token has an ID of 16
+  lower-case base32 characters.
 
 ## Startup of a gVisor sandbox
 
@@ -522,6 +641,21 @@ Review mode, OAuth logins and template save add five more optional calls:
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
 
+Kits and the SSH endpoint add four more optional calls:
+
+| Call | Feature | Use |
+| --- | --- | --- |
+| `kit.install` | `kit` | Runs the install hooks of the kits. |
+| `kit.start` | `kit` | Writes the kit files, runs the startup hooks and starts the workload. |
+| `port.reverse` | `port-reverse` | One guest connection to a service on the host loopback address (`host-port@1`). |
+| `ssh-server.serve` | `ssh-server` | One SSH connection. The guest agent is the SSH server. |
+
+Other features have no call. Each one tells that the guest agent applies
+a field of the configuration: `kit-confine`, `kit-dockerd`,
+`kit-git-identity`, `kit-ssh-agent`, `kit-open-url`, `kit-docker-auth`,
+`kit-clipboard`, `kit-context`, `kit-sessions` and `agent-files-2`. The
+daemon checks the feature before it uses the field (see [Kits](#kits)).
+
 The hello and health answers list the features in `features`, and the
 features that work only in part in `limited` (today only `docker-network`).
 A feature file in `internal/guest/agent` calls `registerFeature` from
@@ -555,6 +689,11 @@ The other constants of the protocol are in `internal/guestproto`:
   share.
 - The BROWSER shim: `/run/sandpit-browser/browser.sock` and the shim
   `/run/sandpit-browser/sandpit-browser`.
+- Kits: the URL opener `/run/sandpit-browser/bin/xdg-open` of
+  `open-url@1`, the clipboard programs in `/run/sandpit-browser/clipboard`
+  with the guest loopback port 27410, the kit registry on the guest
+  loopback port 27411, and the exec command `sandpit-session` of the
+  session verbs.
 
 ## Limited features
 
@@ -959,6 +1098,11 @@ and `sandpit template build --official`.
   does not change the policy.
 - A lock file `<runtime>/template-build-<hex>.lock` makes a second command
   wait while the first one builds the same template.
+- `docker-agent` (Docker Agent) has no MCP adapter, because its
+  configuration file is also its agent file. Its template writes
+  `/etc/docker-agent/sandpit.yaml` with the toolset `mcp-gateway`, which
+  reads `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME` when the agent
+  runs. The file holds no token.
 
 ## Review mode
 
@@ -1789,6 +1933,672 @@ Sandpit does not build a fallback until the rule selects it.
 `docs/design/windows-spike.md` is the source of the rule and of the
 results.
 
+## Kits
+
+Package `kits` reads and composes kits of the Kit Specification v3. It
+uses the library of the specification (`github.com/docker/sandbox-kit-spec/v3`,
+the version `kits.SpecVersion`) for the grammar, the resolution, the
+assembly and the fetch. Sandpit has no kit grammar of its own. All kit
+data is untrusted: each read has a limit, and each error is clean.
+
+### Store and composition
+
+- A kit is an OCI image with a descriptor in the manifest annotation
+  `vnd.docker.sandbox.kit.descriptor`. The template store keeps the pulled
+  kits. The daemon accepts a registry reference or an `oci-layout:`
+  reference, and refuses a kit folder. The CLI builds a kit folder first,
+  in a builder sandbox (`sandpit kit build`).
+- A create with kits checks the references, the arguments and the kits
+  that the organisation policy allows. Then it pulls each kit that the
+  store does not have, and composes the kits (`kits.Compose`). The
+  workload kit gives the image, and the mixin kits add to it.
+- The composition holds the composed image, the selected declarations, a
+  deterministic lock and the permission surface. The template store
+  records the composed image (`CommitAssembled`). That image is the
+  template of the sandbox.
+- The daemon keeps the kit state (`kits.KitState`) in `kit.json` in the
+  data folder of the sandbox, with mode 0600. Each start restores the
+  composition from the kit state, and selects nothing again. A restart
+  keeps the lock. A recreate (`sandpit recreate`) resolves the references
+  again, asks only for the widenings, and makes the root disk again. The
+  sandbox keeps its ID, its name, its workspace, its volumes and its
+  Docker data.
+
+### Handlers
+
+- Each capability type has a handler (`kitHandler` in
+  `internal/sandbox/kits.go`). Each file `kit_<name>.go` registers its
+  handler in an `init` function. A handler claims its types (`kits.Claim`)
+  only when it can apply them on this host. `GET /v1/system` lists the
+  claimed types in `kit_capabilities`.
+- A `kits.Selector` accepts the requests of the claimed types that the
+  create does not turn off. The library refuses a required request that
+  the selector refuses, and skips an optional one. Thus a kit that
+  requires a type with no handler stops the create with the reason
+  `kit_capability_unsupported`.
+- A handler gets these calls for each sandbox that selects one of its
+  types: `Prepare` before the root disk exists, `Started` after the kit
+  phases of each start, `Stopped`, `Removed`, `Recreate`, and `Recovered`
+  when a new daemon finds a running sandbox. Each call holds the operation
+  lock of the sandbox. A handler with a `Phase` method also applies the
+  host part of each kit phase.
+- A type that needs the guest agent has a feature in the hello answer (see
+  [Protocol](#protocol)). Before it uses the guest part, the handler checks
+  the feature. With no feature, the start usually fails with
+  `unavailable`, and the error names the type.
+
+### Kit phases
+
+Each start of a kit sandbox runs these steps (`internal/sandbox/kitphase.go`):
+
+1. The policy step of the install phase, before the guest boots. The
+   handlers apply the network rules and the credentials of the install
+   phase.
+2. `kit.install` in the guest: the install hooks run. The time limit is
+   30 minutes.
+3. The policy step of the runtime phase. The rules and the credentials of
+   the install phase go, and those of the runtime phase apply.
+4. `kit.start` in the guest: the guest agent writes the kit files, runs
+   the startup hooks and starts the workload. The time limit is 10
+   minutes.
+
+Steps 1 to 3 run only until the install is complete. Then the kit state
+has the phase `runtime`, and a restart runs only the policy step of the
+runtime phase and step 4. A recreate sets the phase back, so the install
+runs again. Each step sends a `kit.phase` event when it starts and when it
+ends. A step that fails stops the sandbox, which gets the error state. The
+hooks of a kit always run in the guest, never on the host.
+
+The policy engine applies only the kit rules of the current phase
+(`Engine.SetKitRules` and `SetKitPhase`, see `internal/policy/kit.go`).
+The kit rules cannot widen the organisation layer, and cannot open the
+built-in blocks. The default deny of the kits replaces the preset. In the
+install phase, the default deny asks nobody, so an install never waits
+for a person. In the runtime phase, with approvals on, the user is asked.
+
+### Grants and approvals
+
+- The permission surface lists the hosts, the credentials, the ports, the
+  host paths and the other services of the selected requests. A grant
+  (`kits.Grant`) records a surface that the user accepted for a set of
+  kits. A widening is an entry of the surface that the grant does not
+  cover.
+- The identity of a kit is its repository, with no tag and no digest.
+  Thus the store compares the surface of a new version of a kit with the
+  grant of the old version, and the user approves only the widenings. The
+  grant ID is the first 12 hex digits of the SHA-256 of the identities.
+- The `GrantStore` keeps the grants in `kit-grants.json` with mode 0600.
+  The file is trust data. A file that is not valid gives `ErrGrantFile`,
+  and the daemon trusts no grant in it.
+- When approvals are on, a create with widenings asks a kit approval. The
+  answer `once` allows the create. The answer `always` also stores a
+  grant. An answer can turn off optional types. When approvals are off,
+  the create fails with the reason `kit_approval_required`. To answer a
+  kit approval or to store a grant, the token needs the `admin` scope.
+- The surface and the kit state hold argument values, which can be
+  private. No log, event or error has them. `KitState` gives a copy with
+  `RedactedValue` in place of each value.
+
+`test/kittck/adapter` runs each step of the runtime suite of the
+specification with the CLI and the Go SDK. `scripts/kit-tck.sh` runs both
+suites (see
+[The kit conformance suites](../../CONTRIBUTING.md#the-kit-conformance-suites)).
+
+## API tokens and scopes
+
+- Package `tokens` keeps the API tokens in `tokens.json` with mode 0600. A
+  token value is `sandpit_<id>_<secret>`. The ID has 16 characters of
+  lower-case base32 and is public. The secret has 43 characters of
+  base64url (32 random bytes). The file holds only the SHA-256 hash of
+  each value. `Store.Create` gives the value once, and `Store.Verify`
+  compares the hashes in constant time. An ephemeral token, for example the
+  token of `sandpit mcp serve`, stays in memory only.
+- A token has one scope: `read`, `run` or `admin`. Each scope includes the
+  scopes below it. A `run` token can also have roots: the host folders
+  that it can use as a workspace or a mount.
+- Each operation of `api/openapi.yaml` has the extension
+  `x-sandpit-scope`. The server reads the scopes from the spec that
+  `pkg/api` embeds (`internal/server/scopes.go`). A route with no valid
+  scope needs `admin`, so that a mistake fails closed.
+  `TestEveryOperationHasScope` checks the spec, and `make docs` writes the
+  table of the scopes to `docs/api-scopes.md`.
+
+### The request order
+
+The handler of the daemon runs these steps for each request
+(`internal/server/auth.go`):
+
+1. `logRequests` keeps the transport, the token ID and the route of the
+   request. At the end of a remote request, it writes a log line.
+2. `refuseBrowsers` refuses a request with an `Origin` header or a
+   `Sec-Fetch-*` header.
+3. `authenticate` finds the principal: the transport of the connection
+   and the token in the header `Authorization: Bearer <token>`. The daemon
+   never reads a token from a query. On the local socket, a request with
+   no token has the `admin` scope. On the remote socket and on the TLS
+   listener, each request needs a token. A missing or bad token gives 401
+   `unauthenticated`.
+4. The idempotency cache. It runs after the authentication, so a kept
+   answer never goes to a caller that did not authenticate.
+5. The router, then `authorize`. A scope that is too low gives 403
+   `forbidden` with the reason `insufficient_scope`.
+6. The handler, with its own checks. Below `admin`, `authorizeCreate`
+   refuses SSH agent forwarding, a template or a kit from host files, and
+   the host paths of the kit options. Each host folder of the request must
+   be in the roots of the token. `authorizePublish` accepts only a
+   loopback host address, and `authorizePull` accepts only a registry
+   reference.
+
+Other rules of the authentication:
+
+- A revoke of a token cancels the requests of that token that still run.
+- 20 failed authentications from one source in one minute block that
+  source for 30 seconds (503). A source is one address on the TLS
+  listener, or the remote socket as a whole. The local socket has no
+  limit.
+- A log line and a `token` event have at most the token ID, never the
+  value. When a path looks like a token value, the log gets the route
+  pattern in its place.
+
+## Remote daemons
+
+- The remote socket `sandpitd-remote.sock` exists when `remote.ssh` is
+  on, which is the default. On Windows, it is a named pipe. It has mode
+  0600 and the same peer check as the API socket. Over SSH, `sshd` starts
+  `sandpit system dial-stdio` as the user of the daemon. That command
+  connects its standard input and output to the remote socket. The CLI and
+  the three SDKs use the `ssh` program of the system for an `ssh://` host.
+- The TLS listener runs when `remote.tls.listen` is set. It accepts only
+  TLS 1.3 and a client certificate that the client CA signed. It has at
+  most 64 open connections.
+- Package `remotetls` keeps the certificates. By default, the daemon has
+  its own CA with an ECDSA P-256 key. The CA certificate is valid for 10
+  years, and the server certificate for one year. The daemon makes a new
+  server certificate when less than 30 days remain, or when the names
+  change. `remote-tls/` holds only `ca.pem` and `server.pem`. The private
+  keys are the system secrets `remote-tls-ca-key` and
+  `remote-tls-server-key`. The private key of a client certificate goes
+  only into the client bundle.
+- A client certificate of the daemon has the URI SAN
+  `sandpit:token:<token ID>`. On a connection with that certificate, the
+  daemon accepts only the token with that ID.
+- The gateway refuses each connection from a sandbox to the port of the
+  TLS listener (rule `builtin:daemon-api`).
+- The daemon reads `remote.ssh` and `remote.tls` only at its start. A
+  remote part that does not start does not stop the daemon: the log tells
+  why, and the local socket works.
+- The CLI keeps its hosts in `hosts.yaml` (package `hostcreds`), with no
+  token and no private key. The token and the client bundle of a host go
+  into the keychain with the service `sandpit-host`. When no keychain
+  works, they go into a secret file of their own, which the daemon never
+  reads.
+
+## Move
+
+A move copies a stopped sandbox from one daemon to another daemon.
+`client.Move` calls four endpoints in this order:
+
+1. `GET /v1/sandboxes/{id}/export/manifest` on the source gives the
+   manifest of the sandbox.
+2. `POST /v1/sandboxes/import/check` on the target gives the import plan.
+   It changes nothing. A problem in the plan stops the move.
+3. `GET /v1/sandboxes/{id}/export` on the source streams the bundle. The
+   export holds the operation lock of the sandbox until the stream ends,
+   so the sandbox cannot start.
+4. `POST /v1/sandboxes/import` on the target reads the bundle from the
+   request body. The answer is 202 with an operation of the kind
+   `sandbox.import`.
+
+The bundle format is `sandpit-move/1` (package `move`). It is one tar
+stream with the members in this order: the manifest
+`sandpit-move.json` (at most 1 MiB), the template as an OCI layout
+(optional), the disk, and the end member `sandpit-move-end.json` with the
+counts. A stream with no end member, or with other counts, is truncated.
+The disk has one of two forms:
+
+- `rootfs/<path>`: the changes of the sandbox as the entries of one OCI
+  layer (`backend.ChangeExporter`). The guest files of Sandpit, the mounts
+  and the shadow folders are not in it.
+- `disk/<16 hex digits>`: the extents of the read-write disk image of a
+  microVM backend (`backend.DiskMover`). Each extent starts and ends on a
+  4 KiB boundary.
+
+The target treats the bundle as untrusted, also when it comes from a
+daemon of the same user, because the layer and the disk come from a
+guest:
+
+- Package `move` checks the order, the names, the types and the sizes of
+  the members, and applies its limits.
+- `layoutstage.Stager` writes the template files through an `os.Root` of
+  a staging folder in `import/`, with `O_EXCL`. It accepts only the names
+  of an OCI layout, and checks the digest of each blob. The template
+  import (`POST /v1/templates/import`) uses the same stager.
+- `savelayer.Filter` checks the layer entries again, and removes the
+  Sandpit CA from the CA bundles.
+- `move.WriteSparse` writes the extents into a new sparse `disk.img`. The
+  host never mounts a disk image: only the guest kernel reads it.
+- The manager checks the free disk space before and during the read. When
+  a step fails, the import removes the new sandbox, its templates and the
+  staging folder. At its start, the daemon removes what a stopped import
+  left in `import/`.
+
+The rules of a move:
+
+- The mode clone becomes the mode mountless, and the clone stays on the
+  disk. A sandbox in the mode direct or review gets the workspace of the
+  import, or the same path. The workspace must exist on the target.
+- Secret values, OAuth records, MCP definitions of the sandbox scope and
+  the MCP gateway token never move. The sandbox gets new placeholders. A
+  locked rule does not move, and a rule of an environment file becomes a
+  user rule.
+- A kit sandbox moves with its kits, their arguments and their lock. The
+  target needs its own grant or approval. Kit volumes, kit host-mount
+  folders and kit options do not move.
+- An MCP helper sandbox cannot move.
+
+## MCP gateway
+
+### Definitions
+
+Package `mcpdef` keeps the MCP server definitions in `mcp.yaml` with mode
+0600. A remote server has a URL. A local server has a command, and it
+runs in a helper sandbox, never on the host. A definition has the scope
+`global` or the name of one sandbox. In a sandbox, a definition of the
+sandbox scope replaces a global definition with the same name. The file
+holds no secret value: a definition names a secret, and the gateway reads
+the value when it connects. The gateway serves only a definition that is
+approved and enabled. A new definition from the user is approved at once.
+A definition from an environment file waits for an approval, unless it
+does not change an approved definition. A change of the `forward` list
+waits for an approval too.
+
+### The route in the guest
+
+The gateway serves the MCP gateway of each sandbox at
+`mcp.sandpit.internal:8811`, which is the gateway address in the guest
+(`internal/gateway/mcp.go`). The route is plain HTTP/1.1 on the private
+link. The handler checks the `Host` header, the `Origin` header and the
+token of the sandbox. Each sandbox that is not a helper has its own MCP
+gateway token. The guest gets the URL in `MCP_GATEWAY_URL` and the token
+in `MCP_SENTINEL_TOKEN_NAME`. An agent with an MCP adapter gets the entry
+`mcp-gateway` in its configuration file (see `internal/agents/mcp.go`).
+The token of one sandbox does not work in another sandbox.
+
+### The broker
+
+Package `mcpgw` is a broker on the host. It ends the MCP protocol on both
+sides, with the Go SDK of MCP:
+
+- The guest side is one MCP server for each sandbox, with the routes
+  `/mcp` (the tools, prompts and resources of all servers of the sandbox)
+  and `/mcp/<server>` (one server).
+- The upstream side is one `Upstream` for each server of a sandbox for the
+  requests with no session, and one for each server that a guest session
+  uses. A remote server gets an HTTP upstream through the
+  `UpstreamTransport` of the gateway, so the network policy of the sandbox
+  applies to it. A local server gets a stdio upstream in a helper sandbox.
+- The broker treats each server as untrusted. It checks each listed item
+  against its limits (for example 512 tools for each server, 64 KiB for a
+  schema), and it makes each result again with only the fields of the MCP
+  specification. It applies `tools_allow`, `tools_deny` and `tool_prefix`.
+- The host adds the credentials of a remote server to each request, so
+  the guest never sees one. The broker removes the secret values from each
+  result (`credentials.Scrubber`). The credential bindings of the sandbox
+  get the same misuse check as in the proxy.
+- The broker writes one audit record for each call to a tool, a prompt or
+  a resource. It never puts a request body, a result body, an argument or
+  a header value in a log, an error or a record.
+
+### Guest sessions
+
+A guest client that starts with `initialize` gets a session
+(`internal/mcpgw/session.go`). Through the session, the broker passes the
+list-changed notifications of the servers to the guest, asks the guest
+for its roots, and passes the sampling and elicitation requests of a
+server when its definition lists them in `forward`. A forward has limits:
+10 requests a minute, 1 MiB for each request, and 4 requests in progress
+for each session.
+
+A sandbox has at most 16 sessions. A session ends when the guest deletes
+it, after 30 minutes with no request, and when the sandbox stops. A
+request with an unknown session ID gets 404, so the client starts a new
+session. A request with no session ID goes to a stateless MCP server, so a
+client that does not keep a session still works, with no notifications.
+
+### Helper sandboxes
+
+- `EnsureHelper` makes the helper of a local server for a running parent
+  sandbox at the first use. The name is `<parent>-mcp-<server>`, cut and
+  with a hash when it is too long. Only `EnsureHelper` sets the helper
+  labels: a create request with these labels is refused.
+- A helper is mountless and uses the shell agent. It has the backend of
+  its parent, and the image of the server or the template of the shell
+  agent. It has no Docker Engine, no SSH agent, no BROWSER shim and no
+  registry mirror. Its rules are the rules of its template and the
+  `network_allow` patterns of the server, not the rules of the parent. It
+  binds only the secrets that the server names, and its secret scope is
+  its own name.
+- The broker runs the command of the server in the helper with no
+  terminal, and speaks MCP over its standard input and output. A stdio
+  server gets one process for each session that uses it, at most 4.
+- A helper stops when its parent stops, and after `mcp.helper.idle_timeout`
+  with no request. A helper goes when its parent goes. A check runs every
+  15 seconds, so a helper also follows a parent that stopped by itself.
+
+## MCP server
+
+`sandpit mcp serve` (package `mcpserve`) is an MCP server for an MCP
+client on the host, for example an orchestrator agent. It is a client of
+the daemon API, and does not import the packages of the daemon.
+
+- Each tool has the scope `read` or `run`. A server with a `read` token
+  gives only the read tools. No tool needs `admin`, so no tool can change
+  the policy or the secrets. The daemon checks the scope again for each
+  request.
+- With no token, the server makes an ephemeral token with the `run`
+  scope, or the `read` scope for a read-only server. The token goes when
+  the server stops.
+- The server serves one session on standard input and output, or
+  Streamable HTTP on a loopback address with a bearer token and checks of
+  the `Host` and `Origin` headers.
+- A sandbox that the server makes can mount a host folder only in a
+  workspace root. With no roots, the server makes only sandboxes with no
+  workspace.
+- Data from a guest is untrusted. The server limits its size, removes
+  terminal escapes and control characters, and puts it only in the fields
+  of the structured result. It never logs tool arguments or results.
+- A command has a time limit of 120 seconds by default and 3600 seconds
+  at most. The result keeps the first 32 KiB and the last part of each
+  stream, up to 64 KiB by default and 1 MiB at most.
+
+## Organisation policy and hooks
+
+### The bundle
+
+Package `orgpolicy` reads a signed bundle in `paths.OrgPolicyDir()`:
+`/etc/sandpit/org-policy` on Linux, `/Library/Application
+Support/Sandpit/org-policy` on macOS and `%ProgramData%\Sandpit\org-policy`
+on Windows. No variable changes the folder in a release build. Only a test
+build (tag `e2e`) reads `SANDPIT_ORG_POLICY_DIR`.
+
+- The bundle has the document `org-policy.yaml` (at most 1 MiB), its
+  minisign signature `org-policy.yaml.minisig` (at most 4 KiB) and the
+  trusted public keys `keys/*.pub` (at most 16).
+- Only an administrator can change the folder. The package checks the
+  owner and the mode of the folder and its files, and the size of each
+  file. Then it checks the signature over the exact bytes of the document,
+  and only then parses the document. The trusted comment of the signature
+  must start with `sandpit-org-policy`. An unknown key is an error.
+- The state file `org-policy.json` keeps the serial of the last valid
+  bundle, and the daemon refuses a lower serial. The user can change that
+  file, so the expiry date (at most 400 days after the issue date) is the
+  real limit of a bundle.
+- The watcher checks the folder at each file event, every 30 seconds, at
+  `SIGHUP` and at a reload through the API. It checks a bundle that is not
+  valid again after 2 seconds, because a deploy can be half done.
+
+A bundle that is not valid or that expired makes the daemon fail closed:
+the policy engine denies all network traffic, and the manager refuses new
+sandboxes and each start. Running sandboxes keep running, with no network.
+The daemon sends an alert 7 days before the expiry.
+
+### The organisation layer
+
+The daemon converts the document into the organisation layer of the
+policy engine (`Engine.SetOrg`, `internal/policy/org.go`), and gives its
+limits (`orgpolicy.Constraints`) to the manager. The layer is step 1 of
+each decision:
+
+- A deny rule of the organisation always wins.
+- The decision hooks of the organisation decide a destination that no
+  organisation rule matches, before all local rules.
+- In the closed mode, only a destination that the organisation allows can
+  pass. The gateway and the host services keep their built-in rules.
+- The HTTP allow rules of the organisation narrow each request to their
+  host. Local HTTP rules can narrow it more.
+- A forced preset replaces the preset of the user, and a local preset can
+  never be wider than the maximum preset.
+- With approvals off, a decision that would ask is a deny.
+
+A local rule, a preset, a setting, an approval or a kit cannot widen the
+layer. A local deny rule can still narrow it.
+
+### Hooks
+
+The settings file adds the lifecycle hooks and the decision hooks. The
+organisation bundle adds decision hooks. A kit, an environment file or an
+API call never adds a hook.
+
+- A hook program runs with no shell. Before each run, it must pass
+  `policy.CheckHookFile`: an absolute path to a regular, executable file.
+  The file, its folder and the folder of the file after the symbolic links
+  must belong to the daemon user or to root, and the group and other users
+  must not be able to write to them.
+- A hook gets only an allow-list of the daemon environment
+  (`policy.HookEnv`), `SANDPIT_HOOK=lifecycle` or
+  `SANDPIT_HOOK=decision`, and the variables of the event. It never gets a
+  secret, a token or a proxy setting from the daemon.
+- `Engine.DecideDNS` asks the decision hooks also for a DNS query, but
+  only for a name that no rule lets resolve. Thus a hook can widen the DNS
+  filter, but never narrow it.
+
+## Event sinks and OCSF
+
+Package `sinks` sends a copy of the daemon events to event sinks: a JSON
+lines file (`jsonl`), a syslog server (`syslog`, RFC 5424 over UDP, TCP,
+TLS or a Unix socket), OpenTelemetry logs (`otlp`, over HTTP with protobuf
+or JSON, or over gRPC) and JSON lines in HTTP POST requests (`http`). A
+sink has the format `sandpit` or `ocsf`.
+
+- The manager has one buffered subscription to the event bus (65536
+  events). Each sink has its own bounded queue (10000 events by default)
+  and its own worker. When a queue is full, the sink drops the oldest
+  event and counts it. Thus a slow sink never blocks the bus, the gateway
+  or another sink.
+- A worker sends batches of at most 512 events, at the latest 1 second
+  after the first event. After a failure, it waits from 1 second up to 60
+  seconds. After 5 minutes of failures, the manager sends the alert
+  `event-sink`, then at most one alert every 10 minutes.
+- The `sandpit` format gives the event as `GET /v1/events` gives it, with
+  only the data fields that the package allows. A record over 64 KiB
+  becomes a short record with `"truncated": true`.
+- The sinks of the organisation bundle come first and are locked. A sink
+  of the settings with the same name does not run. While the bundle is not
+  valid or expired, the sinks of the last valid bundle keep running.
+- The credential headers of the `otlp` and `http` sinks are system secrets
+  with the name `sink-<name>`. No record, log, status or alert has a
+  header value.
+- A reload applies the sinks again. A sink that did not change keeps
+  running. A sink that changed starts again with an empty queue.
+
+Package `ocsf` maps the policy log and the events to records of OCSF
+1.10.0. `GET /v1/policy/log/ocsf`, `GET /v1/events?format=ocsf` and the
+sinks with the format `ocsf` use it. The classes are 4001 Network
+Activity, 4002 HTTP Activity (also each MCP record), 4003 DNS Activity,
+2004 Detection Finding (alerts and credential misuse), 3002
+Authentication (`token` events), 3004 Entity Management (approvals and the
+organisation policy), 6002 Application Lifecycle (`sandbox.state`) and 0
+Base Event. The package reads the data of an event into structs of its
+own, so only the fields that it names go into a record. It cleans each
+text value and cuts it to a length limit. `TestOCSFSchema` checks the
+records against the schema in `internal/ocsf/testdata`, and
+`ocsf-drift.yml` compares that schema with the published one each week.
+
+## Credential helpers
+
+A credential helper is a program `sandpit-credential-<name>` that gives
+secret values to the daemon (package `credhelper`):
+
+- The daemon runs the helper with the arguments `[path, verb]` and no
+  shell. The verbs are `get`, `list` and `version`. The request is JSON on
+  standard input, so the key never shows in the process list. The answer
+  is one JSON object on standard output, with a size limit. The exit codes
+  are 0 (success), 2 (no value for the key), 3 (a login is necessary) and
+  4 (a bad request).
+- The daemon looks for the helper in the folders of
+  `credential_helpers.dirs` (default `<config>/helpers`), then in the
+  folder of the daemon binary. The file and its folder must belong to the
+  daemon user or to root, and the group and other users must not be able
+  to write to them.
+- The helper gets only `PATH`, `HOME`, `XDG_RUNTIME_DIR` and
+  `DBUS_SESSION_BUS_ADDRESS` (and some system variables on Windows), the
+  variables that `credential_helpers.pass_env` names, and
+  `SANDPIT_CREDENTIAL_HELPER=1`.
+
+`secrets.HelperStore` wraps the secret store. The reference file
+`secret-helpers.json` (mode 0600) names the helper and the key of each
+helper secret, with no value. Thus each reader of the store (the
+credential injection, the custom secrets, the kit credentials and the MCP
+credentials) gets the helper values with no change:
+
+- A `get` of a helper secret runs the helper, with one call at a time for
+  each secret. The value stays in memory for the cache time, but never
+  after the `expires_at` time of the helper. It never goes to disk. An
+  error stays for 10 seconds.
+- A failed call gives a log line and the alert `credential-helper` with
+  the helper, the scope, the name and the exit code. They never have the
+  key, the value or the output.
+- The organisation policy can limit the helpers (`secrets.helpers`).
+
+The built-in helpers (package `credhelper/builtin`, programs
+`cmd/sandpit-credential-*`) are `1password`, `vault`, `aws`, `gcp` and
+`azure`. Each one runs the command-line tool of its manager with a fixed
+argument list and no shell, and reads the output of the tool. The tools
+take the parts of the key as arguments, so the process list shows the key
+while a tool runs, but never the value. On Windows, a helper refuses an
+argument with a character that `cmd.exe` reads, because `az` and `gcloud`
+are batch files. The release puts the helpers next to `sandpitd`.
+
+## Rate limits of bindings
+
+The setting `credentials.rate_limits` gives a rate limit to a credential
+binding (`internal/credentials/ratelimit.go`). The key is a service, a
+custom secret, `kit:<name>`, `mcp:<server>`, or `*` for each other
+binding. The value is `N/s`, `N/m` or `N/h`, with N from 1 to 999999.
+
+- One `RateLimiter` keeps a token bucket for each sandbox and binding. The
+  proxy of the gateway and the MCP gateway share it. A bucket starts full.
+- A request into which the gateway writes the value of a binding takes one
+  request from the bucket of that binding. For a request with more than
+  one binding, each bucket must have a request, else the request takes
+  from no bucket (all or nothing). The proxy finds the bindings of a
+  request first (`Values.Prepare`), and takes from the buckets before it
+  sends the request.
+- Over the limit, the proxy answers 429 with `Retry-After`, and the audit
+  log gets a deny record with the rule `builtin:credential-rate-limit`.
+  The MCP gateway gives the guest the error -32003. The daemon sends the
+  alert `credential-rate` at most once a minute for each sandbox and
+  binding.
+- The limiter reads the settings for each request, so a change has an
+  effect at the next request. The buckets are in memory only. A restart of
+  the daemon fills them, and a `sandbox.state` event of a removed sandbox
+  drops them.
+
+## Driver plug-ins
+
+A driver plug-in is a separate program that gives the daemon a backend.
+`pkg/driverplugin` is its SDK. The protocol is gRPC over
+`hashicorp/go-plugin`, and
+`pkg/driverplugin/proto/sandpit/driver/v1/driver.proto` defines it. The
+protocol mirrors the Go interface of the built-in drivers.
+Package `internal/backend/plugin` is the host side:
+
+- The setting `drivers.plugins` gives the name, the path, the SHA-256
+  digest and the arguments of each plug-in. The daemon refuses a program
+  with another digest.
+- The program starts with a clean environment: a fixed `PATH`, and only
+  `HOME`, `TMPDIR` and `XDG_RUNTIME_DIR` of the daemon (other system
+  variables on Windows).
+- The plug-in must serve gRPC on a Unix socket in a new folder in
+  `plugins/`. On Windows, go-plugin has no Unix sockets, so the daemon
+  accepts a TCP address on the loopback interface. Each start gets new
+  certificates for mutual TLS (go-plugin AutoMTLS). Both sides limit the
+  size of each message and check its fields.
+- The daemon watches the process. When the process stops, or fails the
+  gRPC health check 3 times, the daemon sends the alert `driver-plugin`
+  and starts the program again, at most once in the restart window.
+- The plug-in starts one helper process for each sandbox
+  (`pkg/driverplugin/helperkit`). The helper serves the helper protocol of
+  the daemon on a socket in the runtime folder of the sandbox. The daemon
+  connects to that socket and to the guest agent socket itself, so the
+  data of a sandbox never goes through gRPC. The helpers and the guests
+  keep running when the plug-in or the daemon stops.
+- The daemon treats the plug-in as trusted code, but it checks all data
+  from it. Each endpoint must be a socket in the runtime folder of the
+  sandbox, with no symbolic link in the path, and the hello of the helper
+  must name the plug-in. All text from the plug-in is clean before it goes
+  into an error, a log line or an event.
+- The standard error of the plug-in goes to `plugins/<name>.log` (at most
+  1 MiB, and one older file `<name>.log.1`). The daemon log never gets the
+  arguments of the plug-in.
+- The optional capabilities of a plug-in (`base_disk`,
+  `device_disk_limit`, `disk_build` and `tree_remove`, and the optional
+  interfaces for changes, review and disk moves) turn on the matching
+  interfaces of the backend.
+
+`gvisorplug` is a test plug-in that serves the built-in gVisor driver over
+the protocol. It is not in a release.
+
+## SSH endpoint and editors
+
+The guest agent is the SSH server of the sandbox (`ssh-server.serve`). It
+listens on no socket in the guest or on the host:
+
+- An API client asks for a connection (`GET
+  /v1/sandboxes/{id}/ssh/connect`, a WebSocket, scope `run`). The daemon
+  opens a guest stream on the forward session, and copies the bytes of
+  the SSH connection in both directions. It does not read them: SSH
+  encrypts them from end to end. `GET /v1/sandboxes/{id}/ssh` (scope
+  `read`) gives the users and the public host key.
+- Each sandbox has its own ed25519 host key in `ssh_host_ed25519_key` in
+  its data folder, with mode 0600. The daemon makes it at the first use,
+  and keeps it while the sandbox exists, so a client can pin it. The key
+  goes to the guest agent in each request, and never into a log, an event
+  or an error.
+- The server accepts only the method `none`, for the agent user and root.
+  The access check of the API is the authentication. It accepts session
+  channels (a shell, a command or SFTP) and `direct-tcpip` to a loopback
+  address of the guest. It refuses remote forwards, agent forwarding and
+  X11.
+- The SFTP server runs in a child process (`sandpit-init` with the program
+  name `sandpit-sftp-server`). The child changes to the SSH user and sets
+  `no_new_privs`, so each file access has the permissions of that user.
+- Each connection gives an `ssh.session` event when it opens and when it
+  closes, with the byte counts and no content.
+
+`sandpit editor` (package `editor`) opens a sandbox in VS Code or Cursor
+over this endpoint:
+
+- Each sandbox gets the host alias `<name>.sandpit` in the SSH
+  configuration of Sandpit (`<config>/ssh/config`, mode 0600). The
+  `ProxyCommand` is `sandpit editor proxy NAME`, which connects its
+  standard input and output to the SSH endpoint (`client.DialSSH`).
+- The public host key goes into `<config>/ssh/known_hosts`, and `ssh`
+  checks it (`StrictHostKeyChecking yes`). `ssh` offers no key and no
+  password, and forwards no agent.
+- `~/.ssh/config` gets one `Include` line, only after a question. The
+  package never changes a `~/.ssh/config` that is a symbolic link.
+- The editor gets the folder as one argument (`--folder-uri`), never
+  through a shell.
+
+## Terminal dashboard and SDKs
+
+`sandpit tui` (package `tui`) is a Bubble Tea program. It gets all its
+data from the daemon API, as the CLI does: one event stream for live
+changes, and a list of the sandboxes with their CPU and memory use at a
+fixed interval. Names, paths, host names and messages can come from a
+guest. The dashboard shows each such text only after `termtext` cleans
+it. The dashboard and the desktop app make a rule from a record of the
+network log with the same package (`recordrule`). The rule is always for
+the exact host and port of the record, or for the exact address and port.
+
+The TypeScript SDK (`sdk/typescript`) and the Python SDK (`sdk/python`)
+get their types and calls from `api/openapi.yaml` (`make sdk-generate`).
+Each SDK adds the transports by hand: the Unix socket, the named pipe,
+mutual TLS with a client bundle, and `ssh://` through the `ssh` program of
+the system and `sandpit system dial-stdio`, as in the Go SDK. The unit
+tests of the SDKs use the fake daemon `test/sdkfake`.
+
 ## Execs
 
 - A daemon exec ID is `<sandbox id>.<guest exec id>`, so the manager finds the
@@ -1810,6 +2620,13 @@ code. The server maps codes to HTTP status codes, and the CLI prints
 `Error: <message>` and, if set, `Hint: <hint>`. CLI exit codes: 0 success,
 1 command failed, 125 Sandpit error, 126 the command cannot run, 127 command
 not found, otherwise the exit code of the agent or the command.
+`sandpit editor proxy` exits with 255 for an error, as `ssh` does.
+
+A feature that this version does not have gives the API code
+`not_implemented` (HTTP 501), the CLI exit code 125, and the message
+"<feature> is not available in this version of Sandpit." The token
+middleware adds 401 `unauthenticated` and 403 `forbidden` with the reason
+`insufficient_scope` (see [The request order](#the-request-order)).
 
 ## Logs and secrets
 
@@ -1851,6 +2668,33 @@ The later features follow the same rule:
   `openvmm.exe` before it writes the line to `vmm.log`, and the log has a
   size limit.
 
+Kits, remote access, the MCP gateway and the other newer features follow
+the same rule:
+
+- Tokens: the token file has only hashes. A log line, an event and an
+  error have at most the token ID. No error of `tokens`, `remotetls` or
+  `hostcreds` has a token value, a private key or a client bundle.
+- Kits: no log, event or error has an argument value, a hook output or a
+  credential value. An error gives the kit reference, the number of the
+  hook and its exit code.
+- MCP: the broker and `sandpit mcp serve` never log a request body, a
+  result body, a tool argument or a header value.
+- Credential helpers: the daemon never logs the standard output of a
+  helper. It removes the key and the value from the standard error before
+  it logs it.
+- Event sinks and OCSF: a record has only the data fields that the package
+  names. No record, log, status or alert has a header value of a sink.
+- Driver plug-ins: all text from a plug-in is clean before it goes into a
+  log, an event or an error. The daemon log never gets the arguments of a
+  plug-in.
+- SSH endpoint: the daemon does not read the SSH data. The host key never
+  goes into a log, an event or an error. The guest agent never logs the
+  data of a session, a command or an environment value.
+- Move: an error never has a secret value, and it names a layer entry by
+  its number, because the names come from the guest.
+- Rate limits: the error of a request over a limit has no secret and no
+  request data, so the guest can see it.
+
 ## Tests
 
 - Unit tests in each package. Fuzz tests (`go test -fuzz`) for each parser of
@@ -1862,7 +2706,11 @@ The later features follow the same rule:
   too: the upper layer, the review lists and the apply requests of review
   mode, the OAuth messages, the registry mirror, environment files, the
   layer of a template save, the network frames of OpenVMM and the input of
-  the desktop app. CONTRIBUTING.md lists all fuzz targets.
+  the desktop app. The newer parsers have fuzz tests too: kit descriptors,
+  kit states and grants, move bundles and OCI layouts, MCP files and
+  messages, the organisation bundle, the SSH payloads, the output of the
+  credential helpers, the plug-in messages, the sink frames, tokens and
+  client bundles. CONTRIBUTING.md lists all fuzz targets.
 - `test/e2e` has end-to-end tests with build tag `e2e`. They need `runsc`
   (set `SANDPIT_E2E_RUNSC` or put it in `PATH`) and network access. Each
   test daemon has its own folders. `Shared` gives the daemon that most tests
@@ -1901,5 +2749,17 @@ The later features follow the same rule:
   (`make desktop-test`), and its front end has Vitest tests.
   `desktop/test/e2e` (build tag `desktope2e`) runs the app under Xvfb
   against a fake daemon, and one test against a real gVisor daemon.
+- The end-to-end tests of kits, remote daemons, move, the MCP gateway,
+  `sandpit mcp serve`, the organisation policy, event sinks, credential
+  helpers, driver plug-ins, the SSH endpoint, the editors and the
+  dashboard are in `test/e2e`. They use local fakes: OCI layouts and a TLS
+  registry for kits, a local `sshd`, two daemons for a move, a fake MCP
+  server and authorisation server, fake collectors, fake command-line
+  tools of the secret managers (or moto), and the test plug-in
+  `gvisorplug`. So they need no real account. CONTRIBUTING.md lists the
+  tests and their variables.
+- The SDKs have unit tests against `test/sdkfake` (`make sdk-test`) and
+  end-to-end tests in `test/e2e` against a real daemon. The kit
+  conformance suites run with `make kit-tck` and `make kit-tck-validate`.
 - The benchmarks (`test/e2e/bench_test.go`, build tags `e2e` and `bench`)
   and their method are in [benchmark.md](benchmark.md).
