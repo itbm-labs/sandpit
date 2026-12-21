@@ -151,7 +151,7 @@ func secretName(name string) (custom bool, err error) {
 	svc, ok := credentials.LookupService(name)
 	switch {
 	case ok && !svc.Available():
-		return false, phaseError("The "+name+" credential service", svc.Phase)
+		return false, unavailableFeature("The " + name + " credential service")
 	case ok:
 		return false, nil
 	case !secrets.ValidName(name):

@@ -1146,6 +1146,11 @@ func TestMCPLoginManualPrompt(t *testing.T) {
 		!strings.Contains(errs, "https://auth.example.test/authorize?state=mcp-state-mcp-op-1") || !strings.Contains(errs, "the MCP server linear") {
 		t.Errorf("stderr %q", errs)
 	}
+	// The manual answer of an MCP login is the address that the browser
+	// shows, not a code on the page of the provider.
+	if !strings.Contains(errs, "Copy the full address from the address bar of the browser.") || strings.Contains(errs, "the page shows a code") {
+		t.Errorf("the steps of a manual MCP login: %q", errs)
+	}
 	if h.out() != "Logged in to the MCP server linear for global (account user@example.com).\n" {
 		t.Errorf("stdout %q", h.out())
 	}
@@ -1189,6 +1194,21 @@ func TestMCPLoginManualStdin(t *testing.T) {
 	}
 	if _, _, cancels, _ := f.record(); !slices.Equal(cancels, []string{"mcp-op-2"}) {
 		t.Errorf("cancels %q", cancels)
+	}
+}
+
+// TestMCPLoginBrowserOverSSH checks the steps of an MCP browser login in
+// an SSH session: they name the other MCP method, not sandpit services.
+func TestMCPLoginBrowserOverSSH(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddMCPServer(oauthDef("global", "linear"))
+	newMCPLoginFake(t, h)
+	overSSH(h)
+	h.mustRun(0, "mcp", "login", "linear", "--method", "browser")
+	errs := h.errs()
+	if !strings.Contains(errs, "the browser must open http://127.0.0.1:54545/callback on this computer. In an SSH session, use --method manual.") ||
+		strings.Contains(errs, "sandpit services") || strings.Contains(errs, "opened the URL") {
+		t.Errorf("stderr %q", errs)
 	}
 }
 

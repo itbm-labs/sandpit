@@ -116,10 +116,12 @@ func unavailable(format string, args ...any) *apiError {
 	return newError(http.StatusServiceUnavailable, sandbox.CodeUnavailable, format, args...)
 }
 
-// phaseError is the error for a feature of a later phase of the roadmap.
-func phaseError(feature string, phase int) *apiError {
+// unavailableFeature is the error for a feature that this version of
+// Sandpit does not have, for example a built-in credential service that
+// is not available: 501 with the code not_implemented.
+func unavailableFeature(feature string) *apiError {
 	return newError(http.StatusNotImplemented, sandbox.CodeNotImplemented,
-		"%s comes in phase %d of the Sandpit roadmap.", feature, phase)
+		"%s is not available in this version of Sandpit.", feature)
 }
 
 // statusForCode maps a sandbox.Error code to an HTTP status code.

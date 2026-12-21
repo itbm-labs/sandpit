@@ -70,7 +70,7 @@ func loginService(name string) error {
 		return invalid("%s is not a built-in credential service, so it has no OAuth login", name).
 			withHint("List the services and their login methods with: sandpit services")
 	case !svc.Available():
-		return phaseError("The "+name+" credential service", svc.Phase)
+		return unavailableFeature("The " + name + " credential service")
 	case svc.OAuth == "":
 		return invalid("the service %s has no OAuth login", name).
 			withHint("Set an API key with: sandpit secret set " + name)

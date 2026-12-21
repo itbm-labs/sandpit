@@ -28,9 +28,11 @@
 //
 // Each built-in adapter has a phase and an availability flag. Available
 // tells if this version of Sandpit supports the adapter. Phase is data for
-// the documentation and the API: it tells when an adapter that is not
-// available comes. Use Available, not Phase, to decide if a sandbox can use
-// an adapter.
+// the documentation and the API: it tells which phase of the Sandpit plan
+// added the adapter. Use Available, not Phase, to decide if a sandbox can
+// use an adapter. A sandbox with an adapter that is not available gets the
+// error "The <name> agent is not available in this version of Sandpit."
+// (code not_implemented).
 package agents
 
 // Agent is an agent adapter.
@@ -49,7 +51,7 @@ type Agent struct {
 	Rules []string `json:"rules"`
 	// Env is added to the agent environment.
 	Env map[string]string `json:"env,omitempty"`
-	// Phase is the roadmap phase that supports the agent.
+	// Phase is the phase of the Sandpit plan that added the agent.
 	Phase int `json:"phase"`
 	// StatePaths are the guest paths of the agent state, for example the
 	// session history and the credential files. A template save leaves
@@ -78,12 +80,13 @@ type Agent struct {
 }
 
 // Available tells if this version of Sandpit supports the agent. A
-// sandbox cannot use an agent that is not available: Phase tells when it
-// comes. An Agent that a caller makes is not available.
+// sandbox cannot use an agent that is not available. An Agent that a
+// caller makes is not available.
 func (a Agent) Available() bool { return a.available }
 
 // Builtin returns all built-in adapters, sorted by name. It includes the
-// adapters that are not available yet (see Agent.Available).
+// adapters that this version of Sandpit does not support (see
+// Agent.Available).
 func Builtin() []Agent { return builtin() }
 
 // Lookup returns a built-in adapter.

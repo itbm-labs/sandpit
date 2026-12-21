@@ -38,8 +38,8 @@ func TestAvailable(t *testing.T) {
 		if s.Available() != w {
 			t.Errorf("%s: available %v, want %v", s.Name, s.Available(), w)
 		}
-		// The error for a service that is not available is "comes in
-		// phase N", so N must be a later phase.
+		// The services of phase 1 are always available, so a service that
+		// is not available has a phase of 2 or more.
 		if !s.Available() && s.Phase < 2 {
 			t.Errorf("%s: not available, but phase %d", s.Name, s.Phase)
 		}
@@ -61,9 +61,9 @@ func TestAvailable(t *testing.T) {
 }
 
 // withLaterService adds a service that is not available to the table of
-// the package, for the test. All built-in services can be available, so
-// the gates need a service of a later phase to test. The tests of this
-// package do not run in parallel.
+// the package, for the test. All built-in services are available, so the
+// tests of the gates need a service that this version does not support.
+// The tests of this package do not run in parallel.
 func withLaterService(t *testing.T) Service {
 	t.Helper()
 	svc := Service{
@@ -93,7 +93,7 @@ func TestUnavailableService(t *testing.T) {
 	)
 	withLaterService(t)
 	_, err := NewSandbox("x1", []string{"openai", "later"})
-	if err == nil || err.Error() != "credential service later comes in phase 9 of the Sandpit roadmap" {
+	if err == nil || err.Error() != "credential service later is not available in this version of Sandpit" {
 		t.Errorf("NewSandbox: err = %v", err)
 	}
 

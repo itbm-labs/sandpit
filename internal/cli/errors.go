@@ -16,19 +16,20 @@ const (
 	exitSandpit = 125
 )
 
-// phaseError is a feature of a later phase of the roadmap.
-type phaseError struct {
+// unavailableError is a feature that this version of Sandpit does not
+// have. It is a Sandpit error (exit 125).
+type unavailableError struct {
 	feature string
-	phase   int
 }
 
-func (e *phaseError) Error() string {
-	return fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", e.feature, e.phase)
+func (e *unavailableError) Error() string {
+	return fmt.Sprintf("%s is not available in this version of Sandpit.", e.feature)
 }
 
-// phase returns the error for a feature of a later phase. Use it for each
-// such feature, so that the message is the same everywhere.
-func phase(feature string, n int) error { return &phaseError{feature: feature, phase: n} }
+// unavailable returns the error for a feature that this version of
+// Sandpit does not have. Use it for each such feature, so that the message
+// is the same as the message of the daemon (API code not_implemented).
+func unavailable(feature string) error { return &unavailableError{feature: feature} }
 
 // usageError is a bad command line. It is a Sandpit error (exit 125), as in
 // Docker, so that exit code 1 stays free for the command of exec.
@@ -143,7 +144,7 @@ func classify(err error) (code int, msg, hint string) {
 	var (
 		ex  *exitError
 		st  *startError
-		ph  *phaseError
+		ua  *unavailableError
 		ue  *usageError
 		ce  *cmdError
 		se  *sandpitError
@@ -161,8 +162,8 @@ func classify(err error) (code int, msg, hint string) {
 	case errors.As(err, &st):
 		_, msg, hint := classify(st.err)
 		return st.code, msg, hint
-	case errors.As(err, &ph):
-		return exitSandpit, ph.Error(), ""
+	case errors.As(err, &ua):
+		return exitSandpit, ua.Error(), ""
 	case errors.As(err, &ue):
 		return exitSandpit, ue.msg, fmt.Sprintf("Run '%s --help'.", ue.cmd)
 	case errors.As(err, &un):

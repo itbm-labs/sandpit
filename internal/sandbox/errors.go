@@ -62,11 +62,13 @@ func errClosed() *Error {
 	return newError(CodeUnavailable, "Start the daemon again.", "the sandbox manager is stopping")
 }
 
-// errPhase is the error for a feature of a later phase of the roadmap.
-func errPhase(feature string, phase int) *Error {
+// errUnavailable is the error for a feature that this version of Sandpit
+// does not have, for example a built-in agent that is not available. The
+// code is not_implemented (HTTP 501).
+func errUnavailable(feature string) *Error {
 	return &Error{
 		Code:    CodeNotImplemented,
-		Message: fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, phase),
+		Message: fmt.Sprintf("%s is not available in this version of Sandpit.", feature),
 	}
 }
 

@@ -47,8 +47,8 @@ func checkTokenOnAllKinds(t *testing.T, c *Client, srv *clienttest.Server, token
 		t.Fatalf("attach: code %d, %v, output %q", code, err, out.String())
 	}
 
-	// The SSH WebSocket of a sandbox. The fake may not serve it yet: only
-	// the request matters here.
+	// The SSH WebSocket of a sandbox. Only the request and its header
+	// matter here, so the test ignores the result of the dial.
 	if conn, err := c.DialSSH(ctx, "box"); err == nil {
 		conn.Close()
 	}

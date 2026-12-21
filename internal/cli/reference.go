@@ -37,8 +37,10 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
 - A remote daemon needs a token. ` + "`sandpit host add`" + ` keeps it in the keychain.
   ` + "`SANDPIT_TOKEN`" + `, ` + "`SANDPIT_TLS_BUNDLE`" + ` and ` + "`SANDPIT_SSH_COMMAND`" + ` replace the
   saved credentials and the ssh program.
-- A command for a feature of a later phase stops with exit code 125 and the
-  message "<feature> comes in phase N of the Sandpit roadmap."
+- A command for a feature that this version of Sandpit does not have stops
+  with exit code 125 and the message "<feature> is not available in this
+  version of Sandpit." The API gives the same message with the code
+  ` + "`not_implemented`" + ` (HTTP 501).
 
 ## Exit codes
 
@@ -46,9 +48,10 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
 | --- | --- |
 | 0 | The command was successful. |
 | 1 | The command failed on the host, or you did not confirm a question. |
-| 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature of a later phase. |
+| 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox was not found. |
+| 255 | ` + "`editor proxy`" + ` failed. ssh uses the same code for a connection error. |
 | Other | ` + "`run`" + `, ` + "`attach`" + ` and ` + "`exec`" + ` give the exit code of the agent or the command. |
 
 ## Keys in an attached terminal

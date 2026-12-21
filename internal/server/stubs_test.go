@@ -1,47 +1,18 @@
 package server
 
 import (
-	"fmt"
-	"net/http"
 	"sync"
 	"testing"
-
-	"github.com/itbm/sandpit/internal/sandbox"
 )
 
-// The test helpers of the stub files: a route table that must answer 501,
+// The test helpers of the hook files: a route type for tables of routes,
 // and a recorder for the hooks that the shared files call.
 
-// stubRoute is one route of a stub file. body is JSON (any value), raw
-// bytes ([]byte) or nil.
+// stubRoute is one route of a table of routes. body is JSON (any value),
+// raw bytes ([]byte) or nil.
 type stubRoute struct {
 	method, path string
 	body         any
-}
-
-// expectStubs checks that each route answers 501 not_implemented with
-// the phase error text of feature. A POST or a PUT also sends an
-// Idempotency-Key header, two times with the same key, and both answers
-// must be the same 501. The sandbox "box" exists.
-func expectStubs(t *testing.T, feature string, routes []stubRoute) {
-	t.Helper()
-	h := newHarness(t)
-	h.withFakeManager().add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box", State: sandbox.StateRunning})
-	want := phaseError(feature, 4).Message
-	for i, rt := range routes {
-		var hdr []string
-		n := 1
-		if rt.method == http.MethodPost || rt.method == http.MethodPut {
-			hdr = []string{"Idempotency-Key", fmt.Sprintf("stub-%d", i)}
-			n = 2
-		}
-		for range n {
-			e := h.expectError(http.StatusNotImplemented, "not_implemented", rt.method, rt.path, rt.body, hdr...)
-			if e.Message != want || e.Reason != nil {
-				t.Errorf("%s %s: error %+v, want the message %q", rt.method, rt.path, e, want)
-			}
-		}
-	}
 }
 
 // hookRecorder records the hooks that run (traceHook).

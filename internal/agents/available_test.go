@@ -33,8 +33,8 @@ func TestAvailable(t *testing.T) {
 		if a.Available() != w {
 			t.Errorf("%s: available %v, want %v", a.Name, a.Available(), w)
 		}
-		// The error for an agent that is not available is "comes in
-		// phase N", so N must be a later phase.
+		// The agents of phase 1 are always available, so an agent that is
+		// not available has a phase of 2 or more.
 		if !a.Available() && a.Phase < 2 {
 			t.Errorf("%s: not available, but phase %d", a.Name, a.Phase)
 		}

@@ -957,7 +957,7 @@ func lookupAgent(name string) (agents.Agent, *Error) {
 		return agents.Agent{}, errInvalid(hint, "unknown agent %q", cleanText(name, 64))
 	}
 	if !ag.Available() {
-		return agents.Agent{}, errPhase("The "+ag.Name+" agent", ag.Phase)
+		return agents.Agent{}, errUnavailable("The " + ag.Name + " agent")
 	}
 	return ag, nil
 }

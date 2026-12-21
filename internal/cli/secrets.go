@@ -749,7 +749,7 @@ var errLoginCancelled = &cmdError{msg: "the login was cancelled"}
 // the operation that it knows, which can be nil, and the error.
 func (a *app) runLogin(ctx context.Context, c *client.Client, op *api.Operation, service string, deadline time.Time, open bool) (*api.Operation, error) {
 	l := op.Login
-	if err := a.showLoginSteps(ctx, c, service, l, deadline, open); err != nil {
+	if err := a.showLoginSteps(ctx, c, service, l, deadline, open, op.Kind == api.OperationKindMcpLogin); err != nil {
 		return nil, err
 	}
 	if l.Method == api.SecretLoginMethodManual {
@@ -761,9 +761,12 @@ func (a *app) runLogin(ctx context.Context, c *client.Client, op *api.Operation,
 }
 
 // showLoginSteps tells the user what to do for the login l, on stderr. It
-// opens the URL of the login in a browser when open is true. The texts
-// come from the daemon and the provider, so they go through clean.
-func (a *app) showLoginSteps(ctx context.Context, c *client.Client, service string, l *api.SecretLogin, deadline time.Time, open bool) error {
+// opens the URL of the login in a browser when open is true. mcp is true
+// for the login of an MCP server (sandpit mcp login): its manual answer is
+// the address that the browser shows after the sign-in, not a code on the
+// page of the provider. The texts come from the daemon and the provider,
+// so they go through clean.
+func (a *app) showLoginSteps(ctx context.Context, c *client.Client, service string, l *api.SecretLogin, deadline time.Time, open, mcp bool) error {
 	w := a.errOut
 	link := str(l.AuthorizeUrl)
 	if l.Method == api.SecretLoginMethodDevice {
@@ -779,7 +782,12 @@ func (a *app) showLoginSteps(ctx context.Context, c *client.Client, service stri
 	case api.SecretLoginMethodDevice:
 		fmt.Fprintf(w, "To log in to %s, open this page in a browser on any computer:\n\n  %s\n\nType this code on the page: %s\n", clean(service), oneLine(link), oneLine(str(l.UserCode)))
 	case api.SecretLoginMethodManual:
-		fmt.Fprintf(w, "To log in to %s, open this URL in a browser:\n\n  %s\n\nAfter the sign-in, the page shows a code. Copy all of the code.\n", clean(service), oneLine(link))
+		fmt.Fprintf(w, "To log in to %s, open this URL in a browser:\n\n  %s\n\n", clean(service), oneLine(link))
+		if mcp {
+			fmt.Fprintln(w, "After the sign-in, the browser goes to an address that does not open. Copy the full address from the address bar of the browser.")
+		} else {
+			fmt.Fprintln(w, "After the sign-in, the page shows a code. Copy all of the code.")
+		}
 	default:
 		fmt.Fprintf(w, "To log in to %s, open this URL in a browser on this computer:\n\n  %s\n\n", clean(service), oneLine(link))
 	}
@@ -794,7 +802,11 @@ func (a *app) showLoginSteps(ctx context.Context, c *client.Client, service stri
 			fmt.Fprintln(w, "Sandpit opened the URL in your browser.")
 		}
 	case l.Method == api.SecretLoginMethodBrowser && headless(a.d.Getenv, runtime.GOOS):
-		fmt.Fprintf(w, "After the sign-in, the browser must open %s on this computer. In an SSH session, use another method (see: sandpit services).\n", oneLine(str(l.RedirectUri)))
+		other := "use another method (see: sandpit services)"
+		if mcp {
+			other = "use --method manual"
+		}
+		fmt.Fprintf(w, "After the sign-in, the browser must open %s on this computer. In an SSH session, %s.\n", oneLine(str(l.RedirectUri)), other)
 	}
 	if l.Method != api.SecretLoginMethodManual {
 		until := ""
@@ -1237,9 +1249,10 @@ func (a *app) servicesCmd() *cobra.Command {
 		Use:   "services",
 		Short: "List the built-in credential services",
 		Long: `Services lists the built-in credential services of the daemon. The PHASE
-column shows the roadmap phase of each service. The AVAILABLE column shows
-"yes" for a service that you can use now. It shows "later" for a service
-that comes in a later phase. You cannot set a secret for that service yet.
+column shows the phase of the Sandpit plan that added each service. The
+AVAILABLE column shows "yes" for a service that you can use now. It shows
+"later" for a service that the daemon does not support. Only a later
+version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or

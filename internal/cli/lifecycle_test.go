@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/cobra"
+
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client/clienttest"
 )
@@ -270,28 +272,42 @@ func TestStopRmPrune(t *testing.T) {
 	}
 }
 
-// checkPhaseGate runs the CLI with args. It checks that the CLI gives exit
-// code 125 and the roadmap message of feature and phase n, and that the
-// daemon gets no request: each gate is in the CLI.
-//
-// Each feature of a later phase keeps the test of its gate in a file of its
-// own (gate_<feature>_test.go). The change that ships the feature deletes
-// that file, and does not change this file.
-func checkPhaseGate(t *testing.T, h *harness, feature string, n int, args ...string) {
-	t.Helper()
+// TestUnavailableFeature checks the error for a feature that this version
+// of Sandpit does not have: exit code 125 and the same message as the
+// daemon, also when another error wraps it. The CLI sends no request.
+func TestUnavailableFeature(t *testing.T) {
+	const want = "Kit support is not available in this version of Sandpit."
+	for _, err := range []error{unavailable("Kit support"), fmt.Errorf("kit add: %w", unavailable("Kit support"))} {
+		if code, msg, hint := classify(err); code != exitSandpit || msg != want || hint != "" {
+			t.Errorf("classify(%v) = %d, %q, %q; want 125 and %q", err, code, msg, hint, want)
+		}
+	}
+
+	// A command that returns the error, as the command of such a feature
+	// does.
+	h := newHarness(t)
+	a := newApp(h.deps())
+	root := a.rootCmd()
+	root.AddCommand(&cobra.Command{
+		Use:                "future",
+		DisableFlagParsing: true,
+		RunE:               func(*cobra.Command, []string) error { return unavailable("The future command") },
+	})
+	root.SetArgs([]string{"future", "x", "--flag"})
 	h.srv.Lock()
 	before := len(h.srv.Requests)
 	h.srv.Unlock()
-	code := h.run(args...)
-	want := fmt.Sprintf("Error: %s comes in phase %d of the Sandpit roadmap.", feature, n)
-	if code != 125 || !strings.Contains(h.errs(), want) {
-		t.Errorf("sandpit %s: exit %d, stderr %q; want exit 125 and %q", strings.Join(args, " "), code, h.errs(), want)
+	if code := a.report(root.Execute()); code != exitSandpit {
+		t.Errorf("exit %d, want 125", code)
+	}
+	if got := h.errs(); got != "Error: The future command is not available in this version of Sandpit.\n" {
+		t.Errorf("stderr %q", got)
 	}
 	h.srv.Lock()
 	sent := slices.Clone(h.srv.Requests[before:])
 	h.srv.Unlock()
 	for _, r := range sent {
-		t.Errorf("sandpit %s: the CLI sent %s %s to the daemon", strings.Join(args, " "), r.Method, r.Path)
+		t.Errorf("the CLI sent %s %s to the daemon", r.Method, r.Path)
 	}
 }
 

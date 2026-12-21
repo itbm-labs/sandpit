@@ -331,20 +331,6 @@ func writeError(w http.ResponseWriter, status int, code, msg, hint string) {
 	writeJSON(w, status, e)
 }
 
-// phaseError writes the answer of the daemon for a feature of a later
-// phase of the roadmap: 501 with the code not_implemented and the same
-// message.
-func phaseError(w http.ResponseWriter, feature string, phase int) {
-	writeAPIError(w, phaseErr(feature, phase))
-}
-
-// phaseErr returns the error of phaseError, for a feature that the daemon
-// does not have yet. A hook returns it, and the caller writes it with
-// writeAPIError.
-func phaseErr(feature string, phase int) *api.Error {
-	return &api.Error{Code: "not_implemented", Message: fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, phase)}
-}
-
 // writeAPIError writes e with the HTTP status of its code, as the daemon
 // does: for example 401 for unauthenticated and 403 for forbidden. The
 // answer keeps the hint and the reason of e.

@@ -106,3 +106,21 @@ func TestUnauthenticated(t *testing.T) {
 		t.Errorf("status %d, header %v", rec.Code, rec.Header())
 	}
 }
+
+func TestUnavailableFeature(t *testing.T) {
+	// A feature that this version of Sandpit does not have: 501, the code
+	// not_implemented, and the same message as the sandbox manager and the
+	// CLI.
+	rec, out := writeErrorBody(t, unavailableFeature("The later credential service"))
+	if rec.Code != http.StatusNotImplemented || out.Code != "not_implemented" ||
+		out.Message != "The later credential service is not available in this version of Sandpit." ||
+		out.Hint != nil || out.Reason != nil {
+		t.Errorf("status %d, body %s", rec.Code, rec.Body.Bytes())
+	}
+	// The error of the sandbox manager for an agent that is not available
+	// also gives 501.
+	rec, out = writeErrorBody(t, &sandbox.Error{Code: sandbox.CodeNotImplemented, Message: "The future agent is not available in this version of Sandpit."})
+	if rec.Code != http.StatusNotImplemented || out.Code != "not_implemented" {
+		t.Errorf("status %d, body %s", rec.Code, rec.Body.Bytes())
+	}
+}

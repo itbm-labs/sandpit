@@ -4,8 +4,6 @@ package e2e
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"regexp"
 	"runtime"
 	"strings"
@@ -139,17 +137,16 @@ func TestVersionWithoutDaemon(t *testing.T) {
 	}
 }
 
-// TestPhaseGating checks that the microVM backends of phase 2 have no phase
-// error. Each feature of phase 4 keeps the test of its gate in a file of its
-// own (gate_<feature>_test.go). The change that ships such a feature
-// deletes or rewrites its file, and does not change this test.
-func TestPhaseGating(t *testing.T) {
+// TestUnavailableBackends checks that the microVM backends are features of
+// this version: a create with such a backend makes a sandbox, or it fails
+// with a reason from the host (exit code 125). The error never says that
+// the backend is not available in this version of Sandpit.
+func TestUnavailableBackends(t *testing.T) {
 	d := Shared(t)
 	ws := NewWorkspace(t)
 
-	// The microVM backends of phase 2 have no phase error. On a host where
-	// a backend works, the create makes a sandbox (not started). Else the
-	// error tells why the backend does not work.
+	// On a host where a backend works, the create makes a sandbox (not
+	// started). Else the error tells why the backend does not work.
 	for _, be := range []string{"libkrun", "krun", "microvm", "vz"} {
 		name := UniqueName("vm")
 		r := d.Run(t, "create", "shell", ws, "--template", Template(), "--backend", be, "--name", name, "--no-start")
@@ -160,8 +157,8 @@ func TestPhaseGating(t *testing.T) {
 			}
 			continue
 		}
-		if r.Code != 125 || strings.Contains(r.Stderr, "Sandpit roadmap") {
-			t.Errorf("create with the %s backend: want exit code 125 and no phase error: %s", be, r)
+		if r.Code != 125 || strings.Contains(r.Stderr, notInThisVersion) {
+			t.Errorf("create with the %s backend: want exit code 125 and a reason from the host: %s", be, r)
 		}
 		if be == "vz" && runtime.GOOS == "linux" && !strings.Contains(r.Stderr, "needs macOS") {
 			t.Errorf("create with the vz backend on Linux: want the message that vz needs macOS: %s", r)
@@ -169,29 +166,12 @@ func TestPhaseGating(t *testing.T) {
 	}
 }
 
-// checkPhaseGate runs the CLI with args. It checks that the CLI gives exit
-// code 125 and the roadmap message of feature and phase n.
-func checkPhaseGate(t *testing.T, d *Daemon, feature string, n int, args ...string) {
-	t.Helper()
-	want := fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, n)
-	if r := d.Run(t, args...); r.Code != 125 || !strings.Contains(r.Stderr, want) {
-		t.Errorf("want exit code 125 and %q: %s", want, r)
-	}
-}
+// notInThisVersion is a part of the message for a feature that this
+// version of Sandpit does not have. A test checks that an error for a
+// problem of the host does not have it.
+const notInThisVersion = "is not available in this version"
 
-// checkAPIPhaseError checks that err is the error of a phase gate in the
-// API: HTTP status 501, the code not_implemented and the roadmap message of
-// feature and phase n.
-func checkAPIPhaseError(t *testing.T, err error, feature string, n int) {
-	t.Helper()
-	want := fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, n)
-	var ae *client.Error
-	if !client.IsNotImplemented(err) || !errors.As(err, &ae) || ae.Status != 501 || !strings.Contains(ae.Message, want) {
-		t.Errorf("want HTTP status 501, the code not_implemented and %q; got %#v", want, err)
-	}
-}
-
-// createRefused sends a create request that a phase gate must refuse, and
+// createRefused sends a create request that the daemon must refuse, and
 // returns the error. The request does not start the sandbox. After an
 // error, createRefused checks that the daemon made no sandbox. When the
 // daemon makes the sandbox all the same, the cleanup removes it.
