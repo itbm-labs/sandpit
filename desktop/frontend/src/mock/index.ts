@@ -285,6 +285,37 @@ service("SandboxService", {
       throw new MockError("invalid_argument", `the sandbox "${sb.name}" has no host folder`);
     }
   },
+  OpenEditor: (id: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const editor = state.prefs.editor || "code";
+    const ssh = state.prefs.editor_remote && ["code", "cursor"].includes(editor);
+    if (!ssh) {
+      if (!sb.workspace && !sb.clone?.source) {
+        throw new MockError("invalid_argument", `the sandbox "${sb.name}" has no host folder`);
+      }
+      return { ssh: false };
+    }
+    if (sb.helper) {
+      throw new MockError("invalid_argument", `the sandbox "${sb.name}" is a helper sandbox`, "Open a sandbox that you made.");
+    }
+    if (!["running", "stopped", "error"].includes(sb.state)) {
+      throw new MockError("conflict", `the sandbox "${sb.name}" is ${sb.state}`, "Wait until the sandbox runs or stops, then try again.");
+    }
+    if (sb.state !== "running") {
+      setSandboxState(sb, "running");
+    }
+    const title = editor === "cursor" ? "Cursor" : "VS Code";
+    const host = editor === "cursor" ? "downloads.cursor.com" : "update.code.visualstudio.com";
+    return {
+      ssh: true,
+      editor: title,
+      alias: `${sb.name}.sandpit`,
+      notes: [
+        `The network policy of the sandbox "${sb.name}" does not allow ${host} on port 443 with no question. ${title} downloads its server from these hosts into the sandbox. Allow the hosts in the Network tab of the sandbox, or run: sandpit policy allow network ${host} --sandbox ${sb.name}.`,
+      ],
+    };
+  },
   Ports: (id: string) => {
     needDaemon();
     return state.ports[findSandbox(id).id] ?? [];
@@ -1459,6 +1490,26 @@ service("SystemService", {
     return { path: state.info.paths?.daemon_log ?? "", lines: state.logLines.slice(from), offset: state.logLines.length * 100 };
   },
   Doctor: () => state.doctor,
+  RemoteAccess: () => {
+    needDaemon();
+    return state.remote;
+  },
+  Tokens: () => {
+    needDaemon();
+    return state.tokens;
+  },
+  RevokeToken: (id: string) => {
+    needDaemon();
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) {
+      throw new MockError("invalid_argument", "the token ID is not valid");
+    }
+    if (!state.tokens.some((t) => t.id === id)) {
+      throw new MockError("not_found", "the token does not exist");
+    }
+    // The mock has no native dialog: it acts as if the user selected Revoke.
+    state.tokens = state.tokens.filter((t) => t.id !== id);
+    return true;
+  },
 });
 
 service("PrefsService", {
@@ -1474,12 +1525,12 @@ service("PrefsService", {
     return { prefs: state.prefs, path: state.prefsPath };
   },
   Editors: () => [
-    { name: "code", available: true },
-    { name: "cursor", available: false },
-    { name: "zed", available: true },
-    { name: "subl", available: false },
-    { name: "idea", available: false },
-    { name: "goland", available: false },
+    { name: "code", available: true, ssh: true },
+    { name: "cursor", available: false, ssh: true },
+    { name: "zed", available: true, ssh: false },
+    { name: "subl", available: false, ssh: false },
+    { name: "idea", available: false, ssh: false },
+    { name: "goland", available: false, ssh: false },
   ],
 });
 

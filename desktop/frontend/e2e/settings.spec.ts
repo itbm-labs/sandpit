@@ -67,14 +67,30 @@ test("the Approvals part changes the timeout", async ({ page }) => {
 
 test("the App part saves the preferences", async ({ page }) => {
   await page.goto("/#/settings/app");
+  await expect(page.getByTestId("app-editor-remote")).toBeChecked();
   await page.getByTestId("app-editor").selectOption("code");
   await page.getByTestId("app-channel-beta").check();
   await page.screenshot({ path: "test-results/screens/settings-app.png", fullPage: true });
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("app-note")).toBeVisible();
   expect(await calls(page, "PrefsService.Set")).toEqual([
-    [{ update_channel: "beta", editor: "code", notifications: true, start_at_login: false, close_to_tray: true }],
+    [{ update_channel: "beta", editor: "code", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true }],
   ]);
+});
+
+test("the Remote access part shows the access and revokes a token", async ({ page }) => {
+  await page.goto("/#/settings/remote");
+  await expect(page.getByTestId("remote-token")).toHaveCount(3);
+  await expect(page.getByTestId("remote-ssh-state")).toHaveAttribute("data-on", "yes");
+  await expect(page.getByTestId("remote-tls-state")).toHaveAttribute("data-on", "yes");
+  await expect(page.getByTestId("remote-tls")).toContainText("0.0.0.0:7443");
+  await expect(page.getByTestId("remote-commands")).toContainText("sandpit token create NAME --scope SCOPE");
+  await page.screenshot({ path: "test-results/screens/settings-remote.png", fullPage: true });
+  await page.getByRole("button", { name: "Revoke the token laptop" }).click();
+  await expect(page.getByTestId("remote-token")).toHaveCount(2);
+  await expect(page.getByTestId("remote-token-note")).toHaveText("Revoked the token laptop.");
+  expect(await calls(page, "SystemService.RevokeToken")).toEqual([["tok-1a2b3c"]]);
+  expect(await calls(page, "SystemService.Tokens")).toHaveLength(2);
 });
 
 test("the Daemon log part shows and filters the log", async ({ page }) => {
@@ -107,6 +123,11 @@ test("the Settings screen shows the probes as text", async ({ page }) => {
   await page.goto("/?mock=xss#/settings/doctor");
   await expect(page.getByTestId("doctor-table")).toContainText(probes.img.slice(0, 20));
   await expectNoInjection(page);
+  await page.goto("/?mock=xss#/settings/remote");
+  await expect(page.getByTestId("remote-tokens")).toContainText(probes.img.slice(0, 20));
+  await expect(page.getByTestId("remote-tls")).toContainText(probes.iframe.slice(0, 20));
+  await expectNoInjection(page);
+  await page.screenshot({ path: "test-results/screens/settings-remote-xss.png", fullPage: true });
   await page.goto("/?mock=xss#/settings/daemon");
   await expect(page.getByTestId("daemon-state")).toHaveAttribute("data-connected", "yes");
   await expectNoInjection(page);

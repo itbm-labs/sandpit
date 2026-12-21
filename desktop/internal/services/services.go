@@ -10,9 +10,13 @@
 //
 //   - AppService.OpenURL opens only https URLs, and only after the user
 //     agrees in a native dialog.
-//   - SandboxService.OpenFolder and OpenInEditor take a sandbox ID, not a
-//     path. They open only the host folder that the daemon reports for
-//     that sandbox.
+//   - SandboxService.OpenFolder, OpenInEditor and OpenEditor take a
+//     sandbox ID, not a path. They open only the host folder that the
+//     daemon reports for that sandbox, or, for VS Code and Cursor, a
+//     vscode-remote URI that the app makes from the sandbox. The app asks
+//     in a native dialog before it changes ~/.ssh/config.
+//   - SystemService.RevokeToken revokes a token only after the user agrees
+//     in a native dialog. No method returns a token value.
 //   - The editor preference is a name of a fixed list, or the absolute path
 //     of one of these programs, with no arguments. The app never runs a
 //     shell.

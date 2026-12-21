@@ -20,7 +20,7 @@ describe("Settings screen", () => {
   it("shows the tabs and the first part", async () => {
     renderPart();
     const tabs = screen.getAllByRole("link").map((a) => a.textContent);
-    expect(tabs).toEqual(["Daemon", "Defaults", "Approvals", "App", "Updates", "Daemon log", "Doctor"]);
+    expect(tabs).toEqual(["Daemon", "Remote access", "Defaults", "Approvals", "App", "Updates", "Daemon log", "Doctor"]);
     expect(screen.getByTestId("settings-tab-daemon").getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("settings-tab-log").getAttribute("href")).toBe("#/settings/log");
     expect(await screen.findByTestId("settings-daemon")).toBeTruthy();
@@ -158,8 +158,21 @@ describe("App part", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByTestId("app-note")).toBeTruthy());
     expect(mockCalls("PrefsService.Set").map((c) => c.args)).toEqual([
-      [{ update_channel: "beta", editor: "zed", notifications: false, start_at_login: true, close_to_tray: true }],
+      [{ update_channel: "beta", editor: "zed", editor_remote: true, notifications: false, start_at_login: true, close_to_tray: true }],
     ]);
+  });
+
+  it("turns off the editor over SSH", async () => {
+    renderPart("app");
+    const remote = (await screen.findByTestId("app-editor-remote")) as HTMLInputElement;
+    expect(remote.checked).toBe(true);
+    expect(screen.getByText(/Editor for “Open in an editor”/)).toBeTruthy();
+    expect(screen.getByTestId("app-editor-remote-help").textContent).toContain("Remote - SSH extension");
+    fireEvent.click(remote);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByTestId("app-note")).toBeTruthy());
+    expect(mockCalls("PrefsService.Set").map((c) => (c.args[0] as { editor_remote: boolean }).editor_remote)).toEqual([false]);
+    expect(mockState().prefs.editor_remote).toBe(false);
   });
 
   it("refuses a program that is not one of the editors", async () => {
@@ -176,6 +189,80 @@ describe("App part", () => {
     renderPart("app");
     expect((await screen.findByTestId("app-editor-path")).textContent).toBe("/opt/zed/bin/zed");
     expect((screen.getByTestId("app-editor") as HTMLSelectElement).value).toBe("(program file)");
+  });
+});
+
+describe("Remote access part", () => {
+  it("shows the remote socket, the TLS listener and the tokens", async () => {
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(3));
+    expect(screen.getByTestId("remote-ssh-state").dataset.on).toBe("yes");
+    expect(screen.getByTestId("remote-ssh").textContent).toContain("/run/user/1000/sandpit/sandpitd-remote.sock");
+    expect(screen.getByTestId("remote-tls-state").dataset.on).toBe("yes");
+    const tls = screen.getByTestId("remote-tls");
+    expect(tls.textContent).toContain("0.0.0.0:7443");
+    expect(tls.textContent).toContain("workstation.example.net, 192.0.2.10");
+    expect(screen.getByTestId("remote-tls-ca").textContent).toContain("5f:3a:9c");
+    expect(screen.getByTestId("remote-tls-custom").textContent).toContain("The daemon made its CA");
+    const rows = screen.getAllByTestId("remote-token");
+    expect(rows.map((r) => r.dataset.id)).toEqual(["tok-4d5e6f", "tok-7a8b9c", "tok-1a2b3c"]);
+    expect(rows[0].textContent).toContain("ci-runner");
+    expect(rows[0].textContent).toContain("/home/dev/src/webapp");
+    expect(within(rows[0]).getByTestId("remote-token-expiry").dataset.expired).toBe("no");
+    expect(rows[1].textContent).toContain("In memory");
+    expect(within(rows[1]).getByTestId("remote-token-expiry").dataset.expired).toBe("yes");
+    expect(rows[2].textContent).toContain("The laptop of the developer");
+    expect(rows[2].textContent).toContain("Never");
+    expect(rows[2].textContent).toContain("12 min ago");
+    const commands = screen.getByTestId("remote-commands").textContent;
+    expect(commands).toContain("sandpit token create NAME --scope SCOPE");
+    expect(commands).toContain("sandpit system tls client create NAME --scope SCOPE");
+    expect(screen.getByTestId("settings-remote").textContent).toContain("connects only to the daemon of this user");
+  });
+
+  it("does not say that own certificate files stop client certificates", async () => {
+    // Only an own client CA (remote.tls.client_ca_file) stops client
+    // certificates; an own server certificate does not.
+    mockState().remote.tls.custom = true;
+    renderPart("remote");
+    const custom = await screen.findByTestId("remote-tls-custom");
+    expect(custom.textContent).toContain("Your own certificate files");
+    expect(custom.textContent).toContain("With your own client CA (remote.tls.client_ca_file)");
+  });
+
+  it("revokes a token", async () => {
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(3));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke the token laptop" }));
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(2));
+    expect(mockCalls("SystemService.RevokeToken").map((c) => c.args)).toEqual([["tok-1a2b3c"]]);
+    expect(screen.getByTestId("remote-token-note").textContent).toBe("Revoked the token laptop.");
+    expect(mockCalls("SystemService.Tokens").length).toBe(2);
+  });
+
+  it("tells when the token does not exist any more", async () => {
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(3));
+    mockState().tokens = mockState().tokens.filter((t) => t.id !== "tok-1a2b3c");
+    fireEvent.click(screen.getByRole("button", { name: "Revoke the token laptop" }));
+    await waitFor(() => expect(screen.getByTestId("error-note").dataset.code).toBe("not_found"));
+    expect(screen.queryByTestId("remote-token-note")).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(2));
+  });
+
+  it("shows an empty daemon and a daemon that does not run", async () => {
+    resetMock("empty", { opDelay: 0 });
+    const { unmount } = renderPart("remote");
+    await waitFor(() => expect(screen.getByTestId("remote-tokens").textContent).toContain("The daemon has no API tokens."));
+    expect(screen.getByTestId("remote-ssh-state").dataset.on).toBe("no");
+    expect(screen.getByTestId("remote-tls-state").dataset.on).toBe("no");
+    expect(screen.queryByTestId("remote-tls-custom")).toBeNull();
+    unmount();
+    resetMock("down", { opDelay: 0 });
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("error-note").length).toBe(2));
+    expect(screen.queryByTestId("remote-tokens")).toBeNull();
+    expect(screen.getByTestId("remote-commands")).toBeTruthy();
   });
 });
 
@@ -227,9 +314,19 @@ describe("untrusted values", () => {
     await waitFor(() => expect(screen.getAllByTestId("log-line").length).toBeGreaterThan(0));
     expect(document.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
     unmount();
-    renderPart("doctor");
+    const doctor = renderPart("doctor");
     await waitFor(() => expect(screen.getAllByTestId("doctor-row").length).toBeGreaterThan(0));
     expect(document.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
     expect(document.body.textContent).toContain(probes.img.slice(0, 12));
+    doctor.unmount();
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(2));
+    expect(document.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
+    const part = screen.getByTestId("settings-remote").textContent ?? "";
+    expect(part).toContain(probes.img.slice(0, 12));
+    expect(part).toContain(probes.iframe.slice(0, 12));
+    expect(part).not.toContain("\u202E");
+    expect(part).not.toContain("\u2067");
+    expect(window.__xss).toBeUndefined();
   });
 });

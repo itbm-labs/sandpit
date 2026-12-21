@@ -260,6 +260,41 @@ export interface EditorInfo {
      * Available tells that the command is in PATH.
      */
     "available": boolean;
+
+    /**
+     * SSH tells that the editor can open a sandbox over SSH: VS Code
+     * (code) and Cursor (cursor). See prefs.Prefs.EditorRemote.
+     */
+    "ssh": boolean;
+}
+
+/**
+ * EditorResult tells how OpenEditor opened a sandbox.
+ */
+export interface EditorResult {
+    /**
+     * SSH tells that the editor opens the working folder in the sandbox
+     * over SSH. It is false when the app opens the host folder.
+     */
+    "ssh": boolean;
+
+    /**
+     * Editor is the name of the editor for SSH: VS Code or Cursor. It is
+     * empty for the host folder.
+     */
+    "editor"?: string;
+
+    /**
+     * Alias is the SSH host alias of the sandbox for SSH, for example
+     * claude-my-app.sandpit.
+     */
+    "alias"?: string;
+
+    /**
+     * Notes are short texts for the user: what the app changed, and what
+     * the user must do so that the editor can connect.
+     */
+    "notes"?: string[] | null;
 }
 
 /**

@@ -75,6 +75,9 @@ export type {
     PolicyRuleCreate,
     Port,
     ProcessInfo,
+    RemoteAccess,
+    RemoteSSHAccess,
+    RemoteTLSAccess,
     Resources,
     ReviewApply,
     ReviewApplyItem,
@@ -104,5 +107,6 @@ export type {
     Template,
     TemplateRef,
     TemplateSave,
+    Token,
     Volume
 } from "./models.js";

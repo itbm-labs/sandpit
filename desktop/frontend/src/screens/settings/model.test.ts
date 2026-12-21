@@ -17,7 +17,13 @@ import {
   parseCPUs,
   parseSize,
   parseTimeout,
+  MaxTokenRows,
   passes,
+  RemoteCommands,
+  sortTokens,
+  tokenExpiry,
+  tokenScopeBadge,
+  TokenScopeText,
 } from "./model.ts";
 import { allSections, findSection, registerSection } from "./sections.ts";
 
@@ -163,5 +169,38 @@ describe("sections", () => {
     expect(ids[ids.length - 1]).toBe("zz-test");
     expect(findSection("aa-test")?.title).toBe("First");
     expect(() => registerSection({ id: "Bad/id", title: "x", order: 1, component: C })).toThrow();
+  });
+});
+
+describe("tokens", () => {
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const tok = (p: Partial<api.Token>): api.Token => ({ id: "t", name: "n", scope: "read" as api.TokenScope, created_at: "2026-11-01T00:00:00Z", ...p });
+
+  it("tells the expiry of a token", () => {
+    expect(tokenExpiry(tok({}), now)).toEqual({ text: "Never", expired: false });
+    expect(tokenExpiry(tok({ expires_at: null }), now)).toEqual({ text: "Never", expired: false });
+    expect(tokenExpiry(tok({ expires_at: "not a time" }), now)).toEqual({ text: "Never", expired: false });
+    expect(tokenExpiry(tok({ expires_at: "2026-12-02T00:00:00Z" }), now)).toEqual({ text: "2026-12-02T00:00:00Z", expired: false });
+    expect(tokenExpiry(tok({ expires_at: "2026-12-01T12:00:00Z" }), now).expired).toBe(true);
+    expect(tokenExpiry(tok({ expires_at: "2026-11-30T00:00:00Z" }), now, () => "formatted")).toEqual({ text: "formatted", expired: true });
+  });
+
+  it("sorts the tokens by name and ID, and keeps at most MaxTokenRows", () => {
+    const list = [tok({ id: "b", name: "web" }), tok({ id: "a", name: "web" }), tok({ id: "c", name: "ci" })];
+    expect(sortTokens(list).map((t) => t.id)).toEqual(["c", "a", "b"]);
+    expect(list.map((t) => t.id)).toEqual(["b", "a", "c"]);
+    expect(sortTokens(null)).toEqual([]);
+    const many = Array.from({ length: MaxTokenRows + 5 }, (_, i) => tok({ id: `t${i}`, name: `n${String(i).padStart(5, "0")}` }));
+    expect(sortTokens(many).length).toBe(MaxTokenRows);
+  });
+
+  it("names the scopes and the commands", () => {
+    expect(tokenScopeBadge("admin")).toBe("warn");
+    expect(tokenScopeBadge("run")).toBe("info");
+    expect(tokenScopeBadge("read")).toBe("");
+    expect(tokenScopeBadge("strange")).toBe("");
+    expect(Object.keys(TokenScopeText).sort()).toEqual(["admin", "read", "run"]);
+    expect(RemoteCommands.token).toBe("sandpit token create NAME --scope SCOPE");
+    expect(RemoteCommands.tlsClient).toBe("sandpit system tls client create NAME --scope SCOPE");
   });
 });

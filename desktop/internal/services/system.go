@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -339,4 +340,68 @@ func (s *SystemService) Doctor(ctx context.Context) ([]doctor.Check, error) {
 		return nil, errorf(CodeUnavailable, "%v", err)
 	}
 	return checks, nil
+}
+
+// maxTokens is the largest number of tokens that Tokens returns.
+const maxTokens = 1000
+
+// RemoteAccess returns how programs on other computers can reach the
+// daemon: the remote socket for SSH and the TLS listener. It has no
+// secret. The app itself connects only to the local daemon.
+func (s *SystemService) RemoteAccess(ctx context.Context) (*api.RemoteAccess, error) {
+	return s.d.Client.RemoteAccess(ctx)
+}
+
+// Tokens returns the API tokens of the daemon, with their names, scopes,
+// expiry times and last use. The daemon never returns the value of a
+// token. To make a token, use the CLI: sandpit token create.
+func (s *SystemService) Tokens(ctx context.Context) ([]api.Token, error) {
+	list, err := s.d.Client.ListTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if list == nil {
+		list = []api.Token{}
+	}
+	if len(list) > maxTokens {
+		list = list[:maxTokens]
+	}
+	return list, nil
+}
+
+// RevokeToken revokes an API token, after the user agrees in a native
+// dialog. It returns false when the user cancels. A program that uses the
+// token cannot connect to the daemon after this.
+func (s *SystemService) RevokeToken(ctx context.Context, id string) (bool, error) {
+	if err := checkID("token", id); err != nil {
+		return false, err
+	}
+	list, err := s.d.Client.ListTokens(ctx)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(list, func(t api.Token) bool { return t.Id == id })
+	if i < 0 {
+		return false, errorf(CodeNotFound, "the token does not exist")
+	}
+	t := list[i]
+	if s.d.Dialogs == nil {
+		return false, errorf(CodeUnavailable, "the app cannot show dialogs")
+	}
+	msg := fmt.Sprintf("Revoke the token %s with the scope %s?\n\nA program that uses this token cannot connect to the daemon after this. You cannot undo this.",
+		quoteText(t.Name), cleanText(string(t.Scope), 16))
+	ok, err := s.d.Dialogs.Confirm(ctx, "Revoke the token", msg, "Revoke")
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !ok {
+		return false, nil
+	}
+	if err := s.d.Client.DeleteToken(ctx, t.Id); err != nil {
+		return false, err
+	}
+	return true, nil
 }

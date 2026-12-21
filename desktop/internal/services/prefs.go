@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"slices"
 	"sync"
 
 	"github.com/itbm/sandpit/desktop/internal/opener"
@@ -26,6 +27,9 @@ type EditorInfo struct {
 	Name string `json:"name"`
 	// Available tells that the command is in PATH.
 	Available bool `json:"available"`
+	// SSH tells that the editor can open a sandbox over SSH: VS Code
+	// (code) and Cursor (cursor). See prefs.Prefs.EditorRemote.
+	SSH bool `json:"ssh"`
 }
 
 // PrefsService reads and changes the preferences of the app.
@@ -93,7 +97,7 @@ func (s *PrefsService) setAutostart(on bool) error {
 func (s *PrefsService) Editors(ctx context.Context) []EditorInfo {
 	out := make([]EditorInfo, 0, len(opener.Editors))
 	for _, name := range opener.Editors {
-		out = append(out, EditorInfo{Name: name, Available: s.d.Opener.Available(name)})
+		out = append(out, EditorInfo{Name: name, Available: s.d.Opener.Available(name), SSH: slices.Contains(opener.SSHEditors, name)})
 	}
 	return out
 }

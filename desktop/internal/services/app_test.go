@@ -217,5 +217,8 @@ func TestPrefsEditors(t *testing.T) {
 		if ed.Available != want[ed.Name] {
 			t.Errorf("%s: available = %v", ed.Name, ed.Available)
 		}
+		if ssh := ed.Name == "code" || ed.Name == "cursor"; ed.SSH != ssh {
+			t.Errorf("%s: ssh = %v, want %v", ed.Name, ed.SSH, ssh)
+		}
 	}
 }

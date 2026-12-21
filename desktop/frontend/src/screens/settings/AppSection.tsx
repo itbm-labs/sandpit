@@ -1,6 +1,7 @@
 // The App part of the Settings screen: the preferences of the desktop app.
 // The editor is one of a fixed list of editors, or the program file of one
-// of them. The Go side checks the preferences again before it saves them.
+// of them. With editor_remote, VS Code and Cursor open the sandbox over
+// SSH. The Go side checks the preferences again before it saves them.
 
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
@@ -19,6 +20,7 @@ function same(a: prefs.Prefs, b: prefs.Prefs): boolean {
   return (
     a.update_channel === b.update_channel &&
     a.editor === b.editor &&
+    a.editor_remote === b.editor_remote &&
     a.notifications === b.notifications &&
     a.start_at_login === b.start_at_login &&
     a.close_to_tray === b.close_to_tray
@@ -147,7 +149,7 @@ export function AppSection() {
       {form ? (
         <form className="settings-form" onSubmit={(e) => void save(e)}>
           <div className="field">
-            <label htmlFor={`${ids}-editor`}>Editor for “Open in editor”</label>
+            <label htmlFor={`${ids}-editor`}>Editor for “Open in an editor”</label>
             <div className="row">
               <select
                 id={`${ids}-editor`}
@@ -185,6 +187,19 @@ export function AppSection() {
                 {pickProblem}
               </p>
             ) : null}
+            <label className="settings-check">
+              <input
+                type="checkbox"
+                checked={form.editor_remote}
+                onChange={(e) => change({ editor_remote: e.target.checked })}
+                data-testid="app-editor-remote"
+              />{" "}
+              Open VS Code and Cursor in the sandbox (SSH)
+            </label>
+            <p className="help" data-testid="app-editor-remote-help">
+              VS Code and Cursor then open the files in the sandbox over SSH, also when the sandbox has no folder on the host. The editor
+              needs its Remote - SSH extension. The other editors always open the host folder of the sandbox.
+            </p>
           </div>
 
           <fieldset className="settings-choice">

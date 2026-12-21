@@ -23,3 +23,31 @@ func TestFlags(t *testing.T) {
 		t.Fatalf("unknown flag = %d", code)
 	}
 }
+
+func TestRefusesRemoteHost(t *testing.T) {
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--host", "ssh://me@build.example.com"}, &out, &errOut); code != 2 ||
+		!strings.Contains(errOut.String(), "the --host value is a remote daemon") || !strings.Contains(errOut.String(), "only to the local daemon") {
+		t.Fatalf("--host ssh:// = %d, %q", code, errOut.String())
+	}
+	if strings.Contains(errOut.String(), "build.example.com") {
+		t.Fatalf("the error quotes the host: %q", errOut.String())
+	}
+	errOut.Reset()
+	t.Setenv("SANDPIT_HOST", "TCP://build.example.com:7443")
+	if code := run(nil, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "Unset SANDPIT_HOST") {
+		t.Fatalf("SANDPIT_HOST tcp:// = %d, %q", code, errOut.String())
+	}
+	if strings.Contains(errOut.String(), "build.example.com") {
+		t.Fatalf("the error quotes the host: %q", errOut.String())
+	}
+	// The name of a saved host of the CLI is a remote daemon too.
+	errOut.Reset()
+	t.Setenv("SANDPIT_HOST", "buildbox")
+	if code := run(nil, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), "SANDPIT_HOST is a remote daemon") {
+		t.Fatalf("SANDPIT_HOST buildbox = %d, %q", code, errOut.String())
+	}
+	if strings.Contains(errOut.String(), "buildbox") {
+		t.Fatalf("the error quotes the host: %q", errOut.String())
+	}
+}

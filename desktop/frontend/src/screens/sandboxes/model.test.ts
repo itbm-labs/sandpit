@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { api, SandboxRow } from "../../lib/services.ts";
 import type { DaemonEvent } from "../../lib/events.ts";
-import { canDo, defaultName, hostFolder, isTransitional, listChanges, sortRows, startOrStop, summary } from "./model.ts";
+import { canDo, canOpenOverSSH, defaultName, editorTitle, hostFolder, isTransitional, listChanges, sortRows, startOrStop, summary } from "./model.ts";
 
 // Loose lets a test give the states and modes as plain strings.
 type Loose = Partial<Record<keyof api.Sandbox, unknown>>;
@@ -35,6 +35,28 @@ describe("sandboxes model", () => {
     expect(canDo("remove", stopped, false)).toBe(true);
     expect(canDo("remove", sb({ state: "creating" }), false)).toBe(false);
     expect(canDo("folder", sb({ workspace: "", mode: "mountless" }), false)).toBe(false);
+  });
+
+  it("opens a sandbox with no host folder in an editor only over SSH", () => {
+    const noFolder = sb({ workspace: "", mode: "mountless", state: "stopped" });
+    expect(canDo("editor", sb({}), false)).toBe(true);
+    expect(canDo("editor", sb({}), false, true)).toBe(true);
+    expect(canDo("editor", noFolder, false)).toBe(false);
+    expect(canDo("editor", noFolder, false, true)).toBe(true);
+    expect(canDo("folder", noFolder, false, true)).toBe(false);
+    expect(canDo("editor", sb({ workspace: "", state: "starting" }), false, true)).toBe(false);
+    expect(canDo("editor", sb({ workspace: "", helper: { kind: "mcp" } }), false, true)).toBe(false);
+    expect(canOpenOverSSH(sb({ state: "error" }))).toBe(true);
+    expect(canOpenOverSSH(sb({ state: "removing" }))).toBe(false);
+    expect(canOpenOverSSH(sb({ helper: { kind: "mcp" } }))).toBe(false);
+  });
+
+  it("tells why a sandbox cannot open in an editor", () => {
+    expect(editorTitle(sb({}), false)).toBeUndefined();
+    expect(editorTitle(sb({ workspace: "" }), true)).toBeUndefined();
+    expect(editorTitle(sb({ workspace: "" }), false)).toContain("Settings > App");
+    expect(editorTitle(sb({ workspace: "", helper: { kind: "mcp" } }), true)).toContain("helper sandbox");
+    expect(editorTitle(sb({ workspace: "", state: "creating" }), true)).toBe("Wait until the sandbox runs or stops");
   });
 
   it("refuses a second action while an action runs", () => {

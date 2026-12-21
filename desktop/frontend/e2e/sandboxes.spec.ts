@@ -49,7 +49,8 @@ test("the table shows the columns of each sandbox", async ({ page }) => {
   await expect(shell.getByTestId("sandbox-cpu")).toHaveText("-");
   await shell.getByRole("button", { name: "More actions for shell-scratch" }).click();
   await expect(page.getByRole("menuitem", { name: "Open the folder" })).toBeDisabled();
-  await expect(page.getByRole("menuitem", { name: "Open in the editor" })).toBeDisabled();
+  // VS Code and Cursor open a sandbox with no host folder over SSH.
+  await expect(page.getByRole("menuitem", { name: "Open in an editor" })).toBeEnabled();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
@@ -139,9 +140,40 @@ test("Terminal opens the terminal tab of the sandbox", async ({ page }) => {
 test("Folder and Editor send only the sandbox ID", async ({ page }) => {
   await page.goto("/#/sandboxes");
   await more(page, "gemini-docs", "Open the folder");
-  await more(page, "gemini-docs", "Open in the editor");
-  await expect.poll(() => calls(page, "SandboxService.OpenInEditor")).toEqual([["sb-c4e512"]]);
+  await more(page, "gemini-docs", "Open in an editor");
+  await expect.poll(() => calls(page, "SandboxService.OpenEditor")).toEqual([["sb-c4e512"]]);
   expect(await calls(page, "SandboxService.OpenFolder")).toEqual([["sb-c4e512"]]);
+  expect(await calls(page, "SandboxService.OpenInEditor")).toEqual([]);
+});
+
+test("Open in an editor over SSH shows the host name and the notes", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await more(page, "shell-scratch", "Open in an editor");
+  const note = page.getByTestId("editor-note");
+  await expect(note).toContainText("VS Code opens the sandbox shell-scratch over SSH, with the host name shell-scratch.sandpit.");
+  await expect(note.getByTestId("editor-note-line")).toContainText("sandpit policy allow network update.code.visualstudio.com --sandbox shell-scratch");
+  await expect(row(page, "shell-scratch").locator("td").nth(4)).toHaveText("Running");
+  await page.screenshot({ path: "test-results/screens/sandboxes-editor.png" });
+  expect(await calls(page, "SandboxService.OpenEditor")).toEqual([["sb-09aa41"]]);
+  await note.getByRole("button", { name: "Close the editor message" }).click();
+  await expect(note).toHaveCount(0);
+});
+
+test("with SSH off, Open in an editor needs a host folder", async ({ page }) => {
+  await page.goto("/#/settings/app");
+  await page.getByTestId("app-editor-remote").uncheck();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByTestId("app-note")).toBeVisible();
+  await page.getByRole("navigation", { name: "Screens" }).getByRole("link", { name: /Sandboxes/ }).click();
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  await row(page, "shell-scratch").getByRole("button", { name: "More actions for shell-scratch" }).click();
+  const item = page.getByRole("menuitem", { name: "Open in an editor" });
+  await expect(item).toBeDisabled();
+  await expect(item).toHaveAttribute("title", /Settings > App/);
+  await page.keyboard.press("Escape");
+  await more(page, "gemini-docs", "Open in an editor");
+  await expect.poll(() => calls(page, "SandboxService.OpenEditor")).toEqual([["sb-c4e512"]]);
+  await expect(page.getByTestId("editor-note")).toHaveCount(0);
 });
 
 test("an error of an action shows its message and hint", async ({ page }) => {

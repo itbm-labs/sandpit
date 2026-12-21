@@ -163,7 +163,9 @@ func TestOpenInEditor(t *testing.T) {
 	e.srv.AddSandbox(api.Sandbox{Id: "ws1", Name: "good", Agent: "claude-code", Workspace: ptr(ws)})
 	ctx := context.Background()
 
-	// No preference: the first editor of the automatic choice in PATH.
+	// No editor preference and no SSH: the first editor of the automatic
+	// choice in PATH opens the host folder.
+	e.writePrefs(t, "editor_remote: false\n")
 	if err := e.set.Sandbox.OpenInEditor(ctx, "ws1"); err != nil {
 		t.Fatal(err)
 	}

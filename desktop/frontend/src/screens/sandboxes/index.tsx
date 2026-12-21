@@ -1,6 +1,9 @@
 // The Sandboxes screen: the list of the sandboxes with their agent,
 // workspace, backend, state, CPU and memory, and the actions: open a
 // terminal, start or stop, remove, open the folder and open in an editor.
+// With the preference "Open VS Code and Cursor in the sandbox", the Go side
+// opens the editor over SSH and returns notes, which show in a note above
+// the table.
 // It lists the sandboxes every 3 seconds while it shows, and at once after
 // a change of a sandbox state, or when an operation starts or ends.
 
@@ -15,7 +18,8 @@ import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
 import { usePoll } from "../../lib/poll.ts";
 import { navigate, pathFor } from "../../lib/router.ts";
-import { type api, SandboxService, type SandboxRow } from "../../lib/services.ts";
+import { type api, type EditorResult, PrefsService, SandboxService, type SandboxRow } from "../../lib/services.ts";
+import { Limits } from "../../lib/text.ts";
 import type { ScreenProps } from "../../routes.tsx";
 import { NewSandboxDialog } from "./NewSandboxDialog.tsx";
 import { type Action, isRunning, listChanges, PollInterval, sortRows, summary } from "./model.ts";
@@ -26,6 +30,15 @@ interface Failure {
   error: AppError;
 }
 
+/** EditorNote is the result of "Open in an editor" over SSH. */
+interface EditorNote {
+  sandbox: string;
+  result: EditorResult;
+}
+
+/** MaxEditorNotes is the most notes of an editor result that the screen shows. */
+const MaxEditorNotes = 8;
+
 export default function SandboxesScreen(_props: ScreenProps) {
   const daemon = useDaemon();
   const [rows, setRows] = useState<SandboxRow[] | null>(null);
@@ -35,12 +48,27 @@ export default function SandboxesScreen(_props: ScreenProps) {
   const [removing, setRemoving] = useState<api.Sandbox | null>(null);
   const [creating, setCreating] = useState(false);
   const [pending, setPending] = useState<string[]>([]);
+  const [ssh, setSSH] = useState(false);
+  const [editorNote, setEditorNote] = useState<EditorNote | null>(null);
+  // opening holds the IDs of the sandboxes that open in an editor now, so
+  // that a second click does not open the editor again.
+  const opening = useRef(new Set<string>());
   const live = useRef(true);
   useEffect(() => {
     live.current = true;
     return () => {
       live.current = false;
     };
+  }, []);
+
+  // The preference "Open VS Code and Cursor in the sandbox" lets a sandbox
+  // with no host folder open in an editor. The Go side decides again.
+  useEffect(() => {
+    void attempt(PrefsService.Get()).then((r) => {
+      if (live.current) {
+        setSSH(!!r.value?.prefs.editor_remote);
+      }
+    });
   }, []);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -133,11 +161,25 @@ export default function SandboxesScreen(_props: ScreenProps) {
         return;
       }
       case "editor": {
+        if (opening.current.has(sb.id)) {
+          return;
+        }
+        opening.current.add(sb.id);
         setFailure(null);
-        const r = await attempt(SandboxService.OpenInEditor(sb.id));
+        setEditorNote(null);
+        setBusyFor(sb.id, "Opening");
+        const r = await attempt(SandboxService.OpenEditor(sb.id));
+        opening.current.delete(sb.id);
+        if (!live.current) {
+          return;
+        }
+        setBusyFor(sb.id, null);
         if (r.error) {
           setFailure({ title: "Cannot open the editor", error: r.error });
+        } else if (r.value?.ssh) {
+          setEditorNote({ sandbox: sb.name, result: r.value });
         }
+        refresh();
         return;
       }
     }
@@ -200,7 +242,32 @@ export default function SandboxesScreen(_props: ScreenProps) {
           </p>
         </div>
       ) : null}
-      <SandboxTable rows={sorted} loaded={rows !== null} busy={busy} onAction={(a, sb) => void onAction(a, sb)} />
+      {editorNote ? (
+        <div className="note info" role="status" data-testid="editor-note">
+          <div>
+            <p>
+              <Untrusted value={editorNote.result.editor} max={64} empty="The editor" /> opens the sandbox{" "}
+              <strong>
+                <Untrusted value={editorNote.sandbox} max={64} />
+              </strong>{" "}
+              over SSH, with the host name{" "}
+              <span className="mono">
+                <Untrusted value={editorNote.result.alias} max={Limits.short} />
+              </span>
+              .
+            </p>
+            {(editorNote.result.notes ?? []).slice(0, MaxEditorNotes).map((n, i) => (
+              <p key={i} className="hint" data-testid="editor-note-line">
+                <Untrusted value={n} max={Limits.message} />
+              </p>
+            ))}
+          </div>
+          <button type="button" className="btn small" onClick={() => setEditorNote(null)} aria-label="Close the editor message">
+            Close
+          </button>
+        </div>
+      ) : null}
+      <SandboxTable rows={sorted} loaded={rows !== null} busy={busy} onAction={(a, sb) => void onAction(a, sb)} ssh={ssh} />
       {removing ? (
         <ConfirmDialog
           title="Remove the sandbox?"

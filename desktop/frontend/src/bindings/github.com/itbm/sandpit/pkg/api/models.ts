@@ -1285,6 +1285,64 @@ export interface ProcessInfo {
 }
 
 /**
+ * RemoteAccess defines model for RemoteAccess.
+ */
+export interface RemoteAccess {
+    "ssh": RemoteSSHAccess;
+    "tls": RemoteTLSAccess;
+}
+
+/**
+ * RemoteSSHAccess defines model for RemoteSSHAccess.
+ */
+export interface RemoteSSHAccess {
+    /**
+     * Enabled True when the remote socket exists (`remote.ssh`).
+     */
+    "enabled": boolean;
+
+    /**
+     * Socket The path of the remote socket, or the name of its pipe on Windows.
+     */
+    "socket"?: string | null;
+}
+
+/**
+ * RemoteTLSAccess defines model for RemoteTLSAccess.
+ */
+export interface RemoteTLSAccess {
+    /**
+     * CaSha256 The SHA-256 fingerprint of the client CA certificate.
+     */
+    "ca_sha256"?: string | null;
+
+    /**
+     * Custom True when the settings give your own certificate files. Then the daemon cannot make client certificates.
+     */
+    "custom": boolean;
+
+    /**
+     * Enabled True when the TLS listener runs (`remote.tls.listen`).
+     */
+    "enabled": boolean;
+
+    /**
+     * Listen The address of the listener. With port 0 in the settings, it has the real port.
+     */
+    "listen"?: string | null;
+
+    /**
+     * Names The DNS names and IP addresses of the server certificate.
+     */
+    "names"?: string[] | null;
+
+    /**
+     * ServerNotAfter The time when the server certificate stops.
+     */
+    "server_not_after"?: string | null;
+}
+
+/**
  * Resources defines model for Resources.
  */
 export interface Resources {
@@ -2409,6 +2467,37 @@ export interface TemplateSave {
      * Stop Stop a running sandbox first, and start it again after the save.
      */
     "stop"?: boolean | null;
+}
+
+/**
+ * Token An API token. No field has the token value.
+ */
+export interface Token {
+    "created_at": string;
+    "description"?: string | null;
+
+    /**
+     * Ephemeral True for a token that the daemon keeps in memory only. It stops when the daemon stops.
+     */
+    "ephemeral"?: boolean | null;
+    "expires_at"?: string | null;
+    "id": string;
+
+    /**
+     * LastUsedAt The time of the last use, to the nearest minute.
+     */
+    "last_used_at"?: string | null;
+    "name": string;
+
+    /**
+     * Roots The host folders that a `run` token can use as a workspace or a mount. A `run` token with no roots makes only sandboxes with no workspace.
+     */
+    "roots"?: string[] | null;
+
+    /**
+     * Scope The scope of a token: `read` < `run` < `admin`. Only `admin` can change policy or secrets.
+     */
+    "scope": TokenScope;
 }
 
 /**

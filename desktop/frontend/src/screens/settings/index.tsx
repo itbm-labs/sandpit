@@ -4,6 +4,7 @@
 // part, add one import line below, for example: import "./Updates.tsx";
 
 import "./DaemonSection.tsx";
+import "./RemoteSection.tsx";
 import "./DefaultsSection.tsx";
 import "./ApprovalsSection.tsx";
 import "./AppSection.tsx";

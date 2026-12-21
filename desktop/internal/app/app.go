@@ -39,6 +39,7 @@ import (
 	"github.com/itbm/sandpit/desktop/internal/services"
 	"github.com/itbm/sandpit/desktop/internal/tray"
 	"github.com/itbm/sandpit/desktop/internal/update"
+	"github.com/itbm/sandpit/internal/editor"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -114,11 +115,42 @@ func init() {
 	application.RegisterEvent[services.ApprovalQueue](services.EventApprovals)
 }
 
+// ErrRemoteHost tells that a daemon host is a remote daemon: an ssh:// or
+// a tcp:// host, or the name of a saved host of the CLI (sandpit host).
+// The desktop app connects only to the local daemon of this user, so that
+// no token or TLS key goes into the app.
+var ErrRemoteHost = errors.New("the desktop app connects only to the local daemon of this user, not to a remote daemon (an ssh:// or tcp:// host, or a saved host of sandpit host)")
+
+// CheckLocalHost checks that a daemon host selects a local daemon: no
+// host, the name "local" (the local daemon, as in the CLI), a unix:// or a
+// npipe:// host, or a socket path. It refuses an ssh:// or a tcp:// host,
+// also with upper case letters in the scheme, and the name of a saved host
+// of the CLI, which is always a remote daemon, with ErrRemoteHost. The
+// error does not quote the host.
+func CheckLocalHost(host string) error {
+	h := strings.TrimSpace(host)
+	if client.IsRemoteHost(strings.ToLower(h)) || isSavedHostName(h) {
+		return ErrRemoteHost
+	}
+	return nil
+}
+
+// isSavedHostName tells if a host value is the name of a saved host of the
+// CLI: a value that is not "local" and has no ":", "/" or "\" (the rule of
+// "sandpit --host"). "sandpit host add" saves only ssh:// and tcp:// hosts.
+func isSavedHostName(h string) bool {
+	return h != "" && h != editor.LocalHost && !strings.ContainsAny(h, `:/\`)
+}
+
 // Run starts the app and returns when it ends.
 func Run(cfg Config) error {
 	// The app talks only to the local daemon of this user.
-	if client.IsRemoteHost(cfg.Host) {
-		return errors.New("cannot use the daemon host: the desktop app connects only to the local daemon; use a unix:// or npipe:// host, or no host")
+	if err := CheckLocalHost(cfg.Host); err != nil {
+		return fmt.Errorf("cannot use the daemon host: %w; use a unix:// or npipe:// host, or no host", err)
+	}
+	// "local" is the local daemon, as in the CLI.
+	if strings.TrimSpace(cfg.Host) == editor.LocalHost {
+		cfg.Host = ""
 	}
 	c, err := client.New(cfg.Host, client.WithUserAgent("sandpit-desktop/"+cfg.Version))
 	if err != nil {

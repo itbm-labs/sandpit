@@ -80,10 +80,28 @@ export function LogsAfter(offset: number, n: number): $CancellablePromise<logs$0
 }
 
 /**
+ * RemoteAccess returns how programs on other computers can reach the
+ * daemon: the remote socket for SSH and the TLS listener. It has no
+ * secret. The app itself connects only to the local daemon.
+ */
+export function RemoteAccess(): $CancellablePromise<api$0.RemoteAccess | null> {
+    return $Call.ByID(3518666984);
+}
+
+/**
  * RestartDaemon stops and starts the daemon. The sandboxes keep running.
  */
 export function RestartDaemon(): $CancellablePromise<$models.DaemonState | null> {
     return $Call.ByID(2552586811);
+}
+
+/**
+ * RevokeToken revokes an API token, after the user agrees in a native
+ * dialog. It returns false when the user cancels. A program that uses the
+ * token cannot connect to the daemon after this.
+ */
+export function RevokeToken(id: string): $CancellablePromise<boolean> {
+    return $Call.ByID(2921402587, id);
 }
 
 /**
@@ -115,6 +133,15 @@ export function State(): $CancellablePromise<$models.DaemonState> {
  */
 export function StopDaemon(): $CancellablePromise<$models.DaemonState | null> {
     return $Call.ByID(965610796);
+}
+
+/**
+ * Tokens returns the API tokens of the daemon, with their names, scopes,
+ * expiry times and last use. The daemon never returns the value of a
+ * token. To make a token, use the CLI: sandpit token create.
+ */
+export function Tokens(): $CancellablePromise<api$0.Token[] | null> {
+    return $Call.ByID(1229886394);
 }
 
 /**

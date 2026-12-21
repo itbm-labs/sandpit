@@ -109,6 +109,54 @@ describe("Sandboxes screen", () => {
     expect(window.location.hash).toBe("#/sandboxes/sb-7f3a9c/terminal");
   });
 
+  it("opens a sandbox with no host folder in an editor over SSH", async () => {
+    renderScreen();
+    await rows();
+    fireEvent.click(within(row("sb-09aa41")).getByRole("button", { name: "More actions for shell-scratch" }));
+    const item = screen.getByRole("menuitem", { name: "Open in an editor" }) as HTMLButtonElement;
+    await waitFor(() => expect(item.disabled).toBe(false));
+    fireEvent.click(item);
+    const note = await screen.findByTestId("editor-note");
+    expect(note.textContent).toContain("VS Code opens the sandbox shell-scratch over SSH, with the host name shell-scratch.sandpit.");
+    expect(within(note).getAllByTestId("editor-note-line")[0].textContent).toContain("sandpit policy allow network update.code.visualstudio.com --sandbox shell-scratch");
+    expect(mockCalls("SandboxService.OpenEditor").map((c) => c.args)).toEqual([["sb-09aa41"]]);
+    expect(mockCalls("SandboxService.OpenInEditor")).toEqual([]);
+    expect(mockCalls("PrefsService.Get").length).toBeGreaterThan(0);
+    fireEvent.click(within(note).getByRole("button", { name: "Close the editor message" }));
+    expect(screen.queryByTestId("editor-note")).toBeNull();
+  });
+
+  it("opens the host folder in an editor when SSH is off", async () => {
+    mockState().prefs.editor_remote = false;
+    renderScreen();
+    await rows();
+    await waitFor(() => expect(mockCalls("PrefsService.Get").length).toBe(1));
+    fireEvent.click(within(row("sb-09aa41")).getByRole("button", { name: "More actions for shell-scratch" }));
+    const item = screen.getByRole("menuitem", { name: "Open in an editor" }) as HTMLButtonElement;
+    expect(item.disabled).toBe(true);
+    expect(item.title).toContain("Settings > App");
+    fireEvent.keyDown(item, { key: "Escape" });
+    fireEvent.click(within(row("sb-c4e512")).getByRole("button", { name: "More actions for gemini-docs" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open in an editor" }));
+    await waitFor(() => expect(mockCalls("SandboxService.OpenEditor").map((c) => c.args)).toEqual([["sb-c4e512"]]));
+    expect(screen.queryByTestId("editor-note")).toBeNull();
+    expect(screen.queryByTestId("error-note")).toBeNull();
+  });
+
+  it("shows the error of the editor", async () => {
+    mockState().prefs.editor = "zed";
+    renderScreen();
+    await rows();
+    fireEvent.click(within(row("sb-09aa41")).getByRole("button", { name: "More actions for shell-scratch" }));
+    const item = screen.getByRole("menuitem", { name: "Open in an editor" }) as HTMLButtonElement;
+    await waitFor(() => expect(item.disabled).toBe(false));
+    fireEvent.click(item);
+    const note = await screen.findByTestId("error-note");
+    expect(note.textContent).toContain("Cannot open the editor");
+    expect(note.dataset.code).toBe("invalid_argument");
+    expect(screen.queryByTestId("editor-note")).toBeNull();
+  });
+
   it("shows hostile names as text", async () => {
     resetMock("xss", { opDelay: 0 });
     const { container } = renderScreen();

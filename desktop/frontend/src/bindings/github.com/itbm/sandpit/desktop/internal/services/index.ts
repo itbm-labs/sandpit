@@ -39,6 +39,7 @@ export type {
     BuildRequest,
     DaemonState,
     EditorInfo,
+    EditorResult,
     KitBuildRequest,
     KitGrant,
     KitInspection,

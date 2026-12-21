@@ -99,8 +99,17 @@ The app needs the Microsoft Edge WebView2 Runtime. See
 Start Sandpit from the menu of your desktop, or run `sandpit-desktop`.
 
 The app connects to the daemon of your user. It uses the same socket as
-the CLI. To connect to another socket, start the app with the `--host`
-option, as with `sandpit --host`.
+the CLI. To connect to another socket on this computer, start the app with
+the `--host` option, as with `sandpit --host`.
+
+The app connects only to the local daemon of your user. It refuses a
+remote daemon: a `--host` value or a `SANDPIT_HOST` value that starts with
+`ssh://` or `tcp://`, or that is the name of a saved host of
+[`sandpit host`](cli.md#sandpit-host). The app then stops with exit code 2
+and tells which value to change. The name `local` selects the local
+daemon, as in the CLI. To use a remote daemon, use the CLI with `--host`.
+Programs on other computers can still use the daemon of this computer.
+See [Remote access](#remote-access).
 
 When the daemon does not run, the app shows the message "The app cannot
 reach the Sandpit daemon." To start the daemon:
@@ -146,8 +155,9 @@ bar shows the state and the version of the daemon.
 The **Sandboxes** screen lists all sandboxes, with their agent, workspace,
 backend, state and resource use. Each row has buttons to open a terminal,
 to start or stop the sandbox, and a **More** menu. The menu opens the
-workspace folder, opens the workspace in your editor, or removes the
-sandbox.
+workspace folder, opens the sandbox in an editor (see
+[Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
+the sandbox.
 
 To make a sandbox:
 
@@ -162,6 +172,46 @@ To make a sandbox:
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
 See [workspaces.md](workspaces.md) for the workspace modes.
+
+#### Open a sandbox in an editor
+
+**Open in an editor** in the **More** menu opens a sandbox in your editor.
+
+VS Code and Cursor open the sandbox over SSH. The editor then runs its
+server and its extensions in the sandbox, and it shows the files in the
+sandbox. This also works for a sandbox with no folder on the host. The app
+does the same steps as
+[`sandpit editor open`](cli.md#sandpit-editor-open):
+
+1. It writes the SSH host entry and the host key of the sandbox to the SSH
+   files of Sandpit. The host name is `NAME.sandpit`.
+2. It adds the Include line of Sandpit to `~/.ssh/config`. A dialog asks
+   you first. If you select **Cancel**, the file does not change, and the
+   app shows the line to add. The editor finds the sandbox only after you
+   add the line. The app does not change a `~/.ssh/config` that is a
+   symbolic link.
+3. It starts the sandbox if the sandbox is stopped.
+4. It opens the working folder of the sandbox in the editor.
+
+A note above the table shows the host name. The note also tells you when
+the network policy of the sandbox does not allow the hosts from which the
+editor downloads its server. Allow the hosts in the **Network** tab of the
+sandbox, or run the command in the note.
+
+The editor needs its SSH extension: Remote - SSH
+(`ms-vscode-remote.remote-ssh`) for VS Code, or Remote SSH
+(`anysphere.remote-ssh`) for Cursor. The app does not check the
+extension. `sandpit editor open NAME` shows a warning when the extension
+is missing.
+
+The other editors open the host folder of the sandbox. They cannot open a
+sandbox with no host folder.
+
+To open the host folder in VS Code and Cursor too:
+
+1. Go to **Settings** > **App**.
+2. Clear **Open VS Code and Cursor in the sandbox (SSH)**.
+3. Select **Save**.
 
 ### A sandbox
 
@@ -224,12 +274,51 @@ to change the preset and to add or remove rules. See
   workspace of a sandbox in mountless or clone mode. You can cancel a save
   or a build. See [templates.md](templates.md) and
   [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
-- **Settings** has the settings of the daemon and of the app, the daemon
+- **Settings** has the settings of the daemon and of the app, the remote
+  access of the daemon (see [Remote access](#remote-access)), the daemon
   log and the results of `sandpit doctor`.
 
 ![The Secrets screen](images/desktop/secrets.png)
 
 ![The Templates screen](images/desktop/templates.png)
+
+### Remote access
+
+**Settings** > **Remote access** shows how programs on other computers can
+use the daemon of this computer:
+
+- **SSH** shows if the remote socket exists, and its path. A client
+  connects to it with `--host ssh://USER@HOST`. The daemon setting
+  `remote.ssh` turns it on or off.
+- **TLS** shows the TLS listener: its address, its names, the SHA-256
+  fingerprint of the client CA and the expiry of the server certificate.
+  The daemon settings `remote.tls.listen` and `remote.tls.names` turn it
+  on. See [configuration.md](configuration.md).
+- **API tokens** lists the tokens of the daemon, with their scope, expiry,
+  last use and roots. The daemon keeps only a hash of each token, so the
+  app cannot show a token value.
+
+To revoke a token:
+
+1. Select **Revoke** in the row of the token.
+2. Read the question in the dialog.
+3. Select **Revoke**.
+
+The token stops at once. You cannot undo this.
+
+The app does not make tokens or client certificates, so that no token
+value and no private key goes into the app. To give access to another
+computer, run one of these commands on this computer:
+
+```console
+$ sandpit token create NAME --scope SCOPE
+$ sandpit system tls client create NAME --scope SCOPE
+```
+
+The first command shows the token value once. The second command writes a
+bundle file with a client certificate and a token. See
+[`sandpit token`](cli.md#sandpit-token) and
+[`sandpit system tls client create`](cli.md#sandpit-system-tls-client-create).
 
 ### Kits
 
@@ -575,6 +664,14 @@ With no tray, the app works without the icon:
 - The app shows the definitions, tool names, tool descriptions and errors
   of MCP servers only as plain text. It never gets an OAuth token or the
   value of a header of an MCP server.
+- The app connects only to the local daemon of your user. It refuses an
+  `ssh://` or `tcp://` host and the name of a saved host.
+- The app never gets an API token value or a private key of a TLS client.
+  It shows the tokens without their values, and it can revoke a token
+  after a native dialog. Make tokens and client bundles with the CLI.
+- **Open in an editor** gives the editor only a `vscode-remote://` address
+  that the app makes from the host name and the folder of the sandbox. The
+  editor gets it as one argument, never through a shell.
 
 ## Correct problems
 
@@ -594,6 +691,18 @@ The app shows "The app cannot reach the Sandpit daemon".
 The tray icon does not show.
 :   Install a tray extension on GNOME (see
     [GNOME and the tray icon](#gnome-and-the-tray-icon)).
+
+The app stops with "the --host value is a remote daemon" or "SANDPIT_HOST is a remote daemon".
+:   The app connects only to the local daemon. Start it with no `--host`,
+    or with a `unix://` or `npipe://` host. Unset `SANDPIT_HOST`, or set it
+    to a local host. Use the CLI for a remote daemon.
+
+VS Code or Cursor opens, but it cannot connect to the sandbox.
+:   Install the SSH extension of the editor (see
+    [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)). Make sure
+    that `~/.ssh/config` has the Include line of Sandpit: run
+    `sandpit editor setup`. Read the note above the table of the
+    **Sandboxes** screen, and allow the hosts that it names.
 
 The app does not start on Ubuntu 22.04 or Red Hat Enterprise Linux 9.
 :   These systems do not have WebKitGTK 6.0. Use the CLI.

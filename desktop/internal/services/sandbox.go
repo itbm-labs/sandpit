@@ -2,12 +2,16 @@ package services
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/itbm/sandpit/internal/editor"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -116,18 +120,11 @@ func (s *SandboxService) OpenFolder(ctx context.Context, id string) error {
 	return s.d.Opener.Folder(ctx, dir)
 }
 
-// OpenInEditor opens the host folder of a sandbox (see OpenFolder) in the
-// editor of the preferences.
+// OpenInEditor opens a sandbox in the editor of the preferences, as
+// OpenEditor does, and drops the notes of the result.
 func (s *SandboxService) OpenInEditor(ctx context.Context, id string) error {
-	dir, err := s.hostFolder(ctx, id)
-	if err != nil {
-		return err
-	}
-	p, err := s.d.Prefs.Load()
-	if err != nil {
-		return invalidf("%v", err)
-	}
-	return s.d.Opener.Editor(ctx, p.Editor, dir)
+	_, err := s.OpenEditor(ctx, id)
+	return err
 }
 
 // hostFolder returns the host folder that the daemon reports for a
@@ -141,6 +138,11 @@ func (s *SandboxService) hostFolder(ctx context.Context, id string) (string, err
 	if err != nil {
 		return "", err
 	}
+	return s.hostFolderOf(sb)
+}
+
+// hostFolderOf returns the host folder of a sandbox. See hostFolder.
+func (s *SandboxService) hostFolderOf(sb *api.Sandbox) (string, error) {
 	var cands []string
 	if sb.Workspace != nil && *sb.Workspace != "" {
 		cands = append(cands, *sb.Workspace)
@@ -160,6 +162,239 @@ func (s *SandboxService) hostFolder(ctx context.Context, id string) (string, err
 		return c, nil
 	}
 	return "", invalidf("%v", lastErr)
+}
+
+// EditorResult tells how OpenEditor opened a sandbox.
+type EditorResult struct {
+	// SSH tells that the editor opens the working folder in the sandbox
+	// over SSH. It is false when the app opens the host folder.
+	SSH bool `json:"ssh"`
+	// Editor is the name of the editor for SSH: VS Code or Cursor. It is
+	// empty for the host folder.
+	Editor string `json:"editor,omitempty"`
+	// Alias is the SSH host alias of the sandbox for SSH, for example
+	// claude-my-app.sandpit.
+	Alias string `json:"alias,omitempty"`
+	// Notes are short texts for the user: what the app changed, and what
+	// the user must do so that the editor can connect.
+	Notes []string `json:"notes,omitempty"`
+}
+
+// Texts of the dialog that asks for the Include line.
+const (
+	includeTitle = "Change the SSH configuration"
+	includeOK    = "Add the line"
+	includeAfter = "If you select Cancel, the file does not change, and the editor finds the sandbox only after you add the line yourself."
+)
+
+// OpenEditor opens a sandbox in the editor of the preferences:
+//
+//   - When the preference editor_remote is on (the default) and the editor
+//     is VS Code (code) or Cursor (cursor), or the automatic choice finds
+//     one of them, the editor opens the working folder in the sandbox over
+//     SSH. The app writes the SSH files of package editor, asks in a
+//     native dialog before it adds the Include line to ~/.ssh/config,
+//     starts a stopped sandbox, and runs the editor with the folder URI as
+//     one argument.
+//   - Else the editor opens the host folder of the sandbox (see
+//     OpenFolder).
+//
+// The front end gives only the sandbox ID.
+func (s *SandboxService) OpenEditor(ctx context.Context, id string) (EditorResult, error) {
+	if err := checkID("sandbox", id); err != nil {
+		return EditorResult{}, err
+	}
+	p, err := s.d.Prefs.Load()
+	if err != nil {
+		return EditorResult{}, invalidf("%v", err)
+	}
+	sb, err := s.d.Client.GetSandbox(ctx, id)
+	if err != nil {
+		return EditorResult{}, err
+	}
+	if p.EditorRemote {
+		name, _, ok, err := s.d.Opener.SSHEditor(p.Editor)
+		if err != nil {
+			return EditorResult{}, &Error{Code: CodeInvalid, Message: err.Error(),
+				Hint: "Install the editor, or select another editor in Settings > App."}
+		}
+		if ok {
+			return s.openSSH(ctx, sb, p.Editor, name)
+		}
+	}
+	dir, err := s.hostFolderOf(sb)
+	if err != nil {
+		if e := AsError(err); e.Code == CodeInvalid && !hasHostFolder(sb) {
+			if p.EditorRemote {
+				e.Hint = "Only VS Code and Cursor can open a sandbox with no host folder. Install one of them, or select it in Settings > App."
+			} else {
+				e.Hint = "To open the sandbox over SSH in VS Code or Cursor, turn on \"Open VS Code and Cursor in the sandbox\" in Settings > App."
+			}
+			return EditorResult{}, e
+		}
+		return EditorResult{}, err
+	}
+	if err := s.d.Opener.Editor(ctx, p.Editor, dir); err != nil {
+		return EditorResult{}, err
+	}
+	return EditorResult{}, nil
+}
+
+// hasHostFolder tells if the daemon reports a host folder for a sandbox.
+func hasHostFolder(sb *api.Sandbox) bool {
+	return sb.Workspace != nil && *sb.Workspace != "" || sb.Clone != nil && sb.Clone.Source != ""
+}
+
+// openSSH opens the working folder of a sandbox over SSH in the editor
+// name (code or cursor) of the editor setting. It does what "sandpit
+// editor open" does.
+func (s *SandboxService) openSSH(ctx context.Context, sb *api.Sandbox, setting, name string) (EditorResult, error) {
+	ed, ok := editor.Lookup(name)
+	if !ok {
+		return EditorResult{}, errorf(CodeInternal, "the editor %s cannot open a sandbox over SSH", quoteText(name))
+	}
+	if sb.Helper != nil {
+		return EditorResult{}, invalidf("the sandbox %s is a helper sandbox of the MCP gateway: it cannot open in an editor", quoteText(sb.Name))
+	}
+	switch sb.State {
+	case api.SandboxStateRunning, api.SandboxStateStopped, api.SandboxStateError:
+	default:
+		return EditorResult{}, &Error{Code: CodeConflict,
+			Message: fmt.Sprintf("the sandbox %s is %s", quoteText(sb.Name), cleanText(string(sb.State), 32)),
+			Hint:    "Wait until the sandbox runs or stops, then try again."}
+	}
+	cli, err := s.d.Locate("sandpit")
+	if err != nil {
+		return EditorResult{}, &Error{Code: CodeUnavailable,
+			Message: "cannot find the sandpit command-line program: the editor runs it to connect to the sandbox",
+			Hint:    "Install the sandpit command-line program, or put it in PATH, then try again."}
+	}
+	ep, err := s.d.Client.SandboxSSH(ctx, sb.Id)
+	if err != nil {
+		return EditorResult{}, err
+	}
+	// The entry holds the host key of the sandbox. No error, log or note
+	// quotes it.
+	e, err := editor.NewEntry(s.d.Host, sb.Name, ep.User, ep.HostKey, cli)
+	if err != nil {
+		return EditorResult{}, invalidf("the sandbox %s: %s", quoteText(sb.Name), cleanText(err.Error(), maxErrorText))
+	}
+	folder := ""
+	if ep.Workdir != nil {
+		folder = *ep.Workdir
+	}
+	if folder == "" && sb.Workdir != nil {
+		folder = *sb.Workdir
+	}
+	if folder == "" {
+		return EditorResult{}, &Error{Code: CodeInvalid,
+			Message: fmt.Sprintf("the sandbox %s has no working folder", quoteText(sb.Name)),
+			Hint:    "Open a folder of the sandbox with: sandpit editor open NAME --path FOLDER"}
+	}
+	uri, err := editor.FolderURI(e.Alias, folder)
+	if err != nil {
+		return EditorResult{}, invalidf("the sandbox %s: %s", quoteText(sb.Name), cleanText(err.Error(), maxErrorText))
+	}
+	files := editor.DefaultFiles(s.d.Paths)
+	if err := editor.WriteEntries(files, []editor.Entry{e}); err != nil {
+		var ae *editor.AliasInUseError
+		if errors.As(err, &ae) {
+			return EditorResult{}, &Error{Code: CodeConflict, Message: cleanText(err.Error(), maxErrorText),
+				Hint: "Run sandpit editor setup to remove the entries of the sandboxes that do not exist, or give one of the two sandboxes another name."}
+		}
+		return EditorResult{}, errorf(CodeInternal, "cannot write the SSH files of sandpit editor: %s", cleanText(err.Error(), maxErrorText))
+	}
+	notes, err := s.ensureInclude(ctx, files)
+	if err != nil {
+		return EditorResult{}, err
+	}
+	if err := s.ensureRunning(ctx, sb); err != nil {
+		return EditorResult{}, err
+	}
+	if blocked, err := editor.BlockedServerHosts(ctx, s.d.Client, sb.Name, ed); err == nil && len(blocked) > 0 {
+		notes = append(notes, serverHostsNote(ed, sb.Name, blocked))
+	}
+	if err := s.d.Opener.EditorURI(ctx, setting, uri); err != nil {
+		return EditorResult{}, err
+	}
+	return EditorResult{SSH: true, Editor: ed.Title, Alias: e.Alias, Notes: notes}, nil
+}
+
+// ensureInclude adds the Include line of the SSH files to ~/.ssh/config,
+// after the user agrees in a native dialog. It returns the notes for the
+// user. A "no" is not an error: the editor still opens.
+func (s *SandboxService) ensureInclude(ctx context.Context, files editor.Files) ([]string, error) {
+	userCfg, err := s.d.Opener.UserSSHConfig()
+	if err != nil {
+		return nil, errorf(CodeInternal, "%s", cleanText(err.Error(), maxErrorText))
+	}
+	path, err := files.IncludePath()
+	if err != nil {
+		return nil, errorf(CodeInternal, "%s", cleanText(err.Error(), maxErrorText))
+	}
+	line := editor.IncludeLine(path)
+	state, err := editor.EnsureInclude(userCfg, files, dialogPrompter{ctx: ctx, d: s.d.Dialogs})
+	if err != nil {
+		var de *Error
+		if errors.As(err, &de) {
+			return nil, de
+		}
+		return nil, errorf(CodeInternal, "cannot change %s: %s", userCfg, cleanText(err.Error(), maxErrorText))
+	}
+	switch state {
+	case editor.IncludeAdded:
+		return []string{fmt.Sprintf("The app added the Include line of Sandpit to %s.", userCfg)}, nil
+	case editor.IncludeDeclined:
+		return []string{fmt.Sprintf("%s did not change. The editor finds the sandbox only after you add this line at the top of the file: %s", userCfg, line)}, nil
+	case editor.IncludeLinked:
+		return []string{fmt.Sprintf("%s is a symbolic link, so the app did not change it. The editor finds the sandbox only after you add this line at the top of the file: %s", userCfg, line)}, nil
+	}
+	return nil, nil
+}
+
+// dialogPrompter asks the question of editor.EnsureInclude in a native
+// dialog. Cancel is the default button.
+type dialogPrompter struct {
+	ctx context.Context
+	d   Dialogs
+}
+
+func (p dialogPrompter) Confirm(question string) (bool, error) {
+	if p.d == nil {
+		return false, errorf(CodeUnavailable, "the app cannot show dialogs")
+	}
+	ok, err := p.d.Confirm(p.ctx, includeTitle, strings.TrimSpace(question)+"\n\n"+includeAfter, includeOK)
+	if errors.Is(err, context.Canceled) {
+		return false, nil
+	}
+	return ok, err
+}
+
+// ensureRunning starts a stopped sandbox, or a sandbox with an error, and
+// waits until it runs. The editor connects only to a running sandbox.
+func (s *SandboxService) ensureRunning(ctx context.Context, sb *api.Sandbox) error {
+	if sb.State != api.SandboxStateStopped && sb.State != api.SandboxStateError {
+		return nil
+	}
+	op, err := s.d.Client.StartSandbox(ctx, sb.Id)
+	if err != nil {
+		return err
+	}
+	_, err = s.d.Client.Wait(ctx, op.Id)
+	return err
+}
+
+// serverHostsNote tells that the network policy of a sandbox blocks the
+// hosts from which the editor downloads its server.
+func serverHostsNote(ed editor.Editor, sandbox string, blocked []string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The network policy of the sandbox %s does not allow %s on port 443 with no question. %s downloads its server from these hosts into the sandbox. Allow the hosts in the Network tab of the sandbox, or run: %s.",
+		quoteText(sandbox), strings.Join(blocked, " and "), ed.Title, strings.Join(editor.AllowCommands(cleanText(sandbox, 128), blocked), "; "))
+	if ed.LocalDownloadSetting != "" {
+		fmt.Fprintf(&b, " Or set %s to always in %s: then %s downloads the server on this computer and copies it into the sandbox.",
+			ed.LocalDownloadSetting, ed.Title, ed.Title)
+	}
+	return b.String()
 }
 
 // Ports returns the published ports of a sandbox.

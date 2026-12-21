@@ -57,6 +57,18 @@ test("the Sandboxes screen shows the probes as text", async ({ page }) => {
   await page.screenshot({ path: "test-results/screens/sandboxes-xss.png" });
 });
 
+test("the editor note shows the probes as text", async ({ page }) => {
+  await page.goto("/?mock=xss#/sandboxes");
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  const sb = page.locator('[data-testid="sandbox-row"][data-id="sb-7f3a9c"]');
+  await sb.getByRole("button", { name: /^More actions for / }).click();
+  await page.getByRole("menuitem", { name: "Open in an editor" }).click();
+  const note = page.getByTestId("editor-note");
+  await expect(note).toContainText(probes.img.slice(0, 30));
+  await expect(note.getByTestId("editor-note-line")).toContainText(probes.img.slice(0, 30));
+  await expectNoInjection(page);
+});
+
 test("a sandbox ID cannot make a link that runs a script", async ({ page }) => {
   await page.goto("/?mock=xss#/sandboxes");
   await expect(page.getByTestId("sandbox-row")).toHaveCount(4);

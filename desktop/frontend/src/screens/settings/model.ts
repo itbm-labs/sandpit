@@ -275,3 +275,66 @@ export const ServiceKindText: Record<string, string> = {
   startup: "Windows start-up entry",
   process: "No service manager",
 };
+
+/**
+ * RemoteCommands are the commands that make access for a client on
+ * another computer. The app does not make tokens or client certificates:
+ * a token value or a private key never goes into the app.
+ */
+export const RemoteCommands = {
+  token: "sandpit token create NAME --scope SCOPE",
+  tlsClient: "sandpit system tls client create NAME --scope SCOPE",
+} as const;
+
+/** TokenScopeText tells what each token scope can do. */
+export const TokenScopeText: Record<string, string> = {
+  read: "Read: list and inspect",
+  run: "Run: also make and use sandboxes",
+  admin: "Admin: also change the policy, the secrets and the tokens",
+};
+
+/** tokenScopeBadge returns the badge class of a token scope. */
+export function tokenScopeBadge(scope: string): string {
+  switch (scope) {
+    case "admin":
+      return "warn";
+    case "run":
+      return "info";
+    default:
+      return "";
+  }
+}
+
+/** TokenExpiry is the expiry of a token, as the Remote access part shows it. */
+export interface TokenExpiry {
+  /** text is the expiry, for example "Never" or a local time. */
+  text: string;
+  /** expired is true when the time is in the past. */
+  expired: boolean;
+}
+
+/**
+ * tokenExpiry returns the expiry of a token. A token with no expiry or with
+ * a time that is not valid shows "Never". Times come from the daemon, so
+ * the caller still shows the text through <Untrusted>.
+ */
+export function tokenExpiry(t: Pick<api.Token, "expires_at">, now: number = Date.now(), format: (iso: string) => string = (s) => s): TokenExpiry {
+  const at = t.expires_at ? Date.parse(t.expires_at) : NaN;
+  if (!t.expires_at || !Number.isFinite(at)) {
+    return { text: "Never", expired: false };
+  }
+  return { text: format(t.expires_at), expired: at <= now };
+}
+
+/**
+ * MaxTokenRows is the most tokens that the Remote access part shows. The
+ * Go side returns at most 1000.
+ */
+export const MaxTokenRows = 1000;
+
+/** sortTokens returns the tokens sorted by name and then by ID, at most MaxTokenRows. */
+export function sortTokens(tokens: readonly api.Token[] | null | undefined): api.Token[] {
+  return [...(tokens ?? [])]
+    .sort((a, b) => (a.name ?? "").localeCompare(b.name ?? "", "en") || (a.id ?? "").localeCompare(b.id ?? "", "en"))
+    .slice(0, MaxTokenRows);
+}

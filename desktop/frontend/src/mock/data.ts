@@ -76,6 +76,10 @@ export interface MockState {
   mcpStatus: Record<string, Record<string, Partial<McpStatus>>>;
   /** mcpTools are the tools of each sandbox, by sandbox ID. */
   mcpTools: Record<string, McpTool[]>;
+  /** remote is the remote access of the daemon (SystemService.RemoteAccess). */
+  remote: api.RemoteAccess;
+  /** tokens are the API tokens of the daemon (SystemService.Tokens). No token has a value. */
+  tokens: api.Token[];
   /** opDelay is the time in milliseconds until an operation ends. */
   opDelay: number;
   nextID: number;
@@ -485,7 +489,7 @@ export function demoState(now: number): MockState {
       { name: "kvm", status: "warn", message: "/dev/kvm is not available.", hint: "Turn on virtualisation in the firmware settings." },
       { name: "ssh-agent", status: "info", message: "The SSH agent has 1 key.", keys: [{ fingerprint: "SHA256:q2b7Xh0dT1", type: "ssh-ed25519", comment: "dev@laptop" }] },
     ],
-    prefs: { update_channel: "stable", editor: "", notifications: true, start_at_login: false, close_to_tray: true },
+    prefs: { update_channel: "stable", editor: "", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true },
     prefsPath: "/home/dev/.config/sandpit/desktop.yaml",
     builds: [],
     diffs: {
@@ -625,6 +629,43 @@ export function demoState(now: number): MockState {
       },
     },
     ...demoMcp(now),
+    remote: {
+      ssh: { enabled: true, socket: "/run/user/1000/sandpit/sandpitd-remote.sock" },
+      tls: {
+        enabled: true,
+        listen: "0.0.0.0:7443",
+        names: ["workstation.example.net", "192.0.2.10"],
+        ca_sha256: "5f:3a:9c:12:e4:7b:08:aa:61:d2:4e:90:b3:1f:c7:55:2a:88:e0:6d:94:13:fb:72:0c:5e:a9:3d:47:b6:81:2c",
+        server_not_after: new Date(now + 300 * 24 * 3600_000).toISOString(),
+        custom: false,
+      },
+    },
+    tokens: [
+      {
+        id: "tok-1a2b3c",
+        name: "laptop",
+        scope: "admin" as api.TokenScope,
+        description: "The laptop of the developer",
+        created_at: iso(now, 60 * 24 * 40),
+        last_used_at: iso(now, 12),
+      },
+      {
+        id: "tok-4d5e6f",
+        name: "ci-runner",
+        scope: "run" as api.TokenScope,
+        roots: ["/home/dev/src/webapp"],
+        created_at: iso(now, 60 * 24 * 8),
+        expires_at: new Date(now + 22 * 24 * 3600_000).toISOString(),
+      },
+      {
+        id: "tok-7a8b9c",
+        name: "dashboard",
+        scope: "read" as api.TokenScope,
+        ephemeral: true,
+        created_at: iso(now, 30),
+        expires_at: new Date(now - 3600_000).toISOString(),
+      },
+    ],
     opDelay: 400,
     nextID: 100,
   };
@@ -652,6 +693,8 @@ export function emptyState(now: number): MockState {
   if (s.info.mcp) {
     s.info.mcp.servers = 0;
   }
+  s.remote = { ssh: { enabled: false }, tls: { enabled: false, custom: false } };
+  s.tokens = [];
   return s;
 }
 
@@ -812,6 +855,14 @@ export function xssState(now: number): MockState {
     install_note: probes.bidi,
     releases_url: probes.link,
   };
+  s.remote = {
+    ssh: { enabled: true, socket: probes.img },
+    tls: { enabled: true, listen: probes.iframe, names: [probes.script, probes.bidi], ca_sha256: probes.svg, server_not_after: probes.control, custom: true },
+  };
+  s.tokens = [
+    { id: "tok-x1", name: probes.img, scope: probes.script as api.TokenScope, description: probeText, created_at: probes.bidi, expires_at: probes.iframe, roots: [probes.svg] },
+    { id: "tok-x2", name: probes.isolate, scope: "admin" as api.TokenScope, description: probes.control, created_at: iso(now, 5), last_used_at: probes.link },
+  ];
   return s;
 }
 
