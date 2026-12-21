@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals    3 Network    4 Secrets   [5 Templates]   6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Pull a template                                                          │            
+            │                                                                          │            
+            │ The daemon pulls the image and keeps it as a template. The tab shows the │            
+            │ progress.                                                                │            
+            │                                                                          │            
+            │ > Image:   _                                                             │            
+            │            An image reference, for example                               │            
+            │            registry.example.com/team/codex:1, or oci-layout:/path[:tag], │            
+            │            or docker-archive:/path.tar on the host of the daemon.        │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ Type the image reference. Esc cancels.
+ enter pull • ctrl+u clear the field • esc cancel • ctrl+c quit

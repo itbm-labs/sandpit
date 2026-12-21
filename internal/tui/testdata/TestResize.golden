@@ -1,4 +1,4 @@
- Sandpit  [1 Sandboxes]   2 Approvals    3 Network 
+ [1 Sandboxes] 2 3 4 5 6                                   live 
 ────────────────────────────────────────────────────────────────
   NAME         AGENT        STATE        CPU WORKSPACE
 > claude-app   claude       running        - /home/me/src/app   

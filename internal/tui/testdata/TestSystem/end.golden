@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals    3 Network    4 Secrets    5 Templates   [6 System]    live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+   Organisation policy    none
+   Secret store           file
+   Registry mirror        on at http://registry.sandpit.internal:5000; cache 5.0 MiB of 20.0 GiB
+   MCP gateway            on for new sandboxes; 0 server definitions
+   Kit spec               3.0.0-m.14
+
+ Paths
+   socket                 /run/sandpit/sandpitd.sock
+
+ Disk use
+   Templates              3.0 GiB
+   Sandbox claude-app     1.0 MiB
+   Sandbox codex-tools    1.0 MiB
+   Sandbox gemini-docs    1.0 MiB
+   Registry mirror        5.0 MiB
+   Total                  3.0 GiB
+
+ Settings
+   File                   /home/user/.config/sandpit/settings.yaml
+   Backend                auto
+   CPUs                   2
+   Memory                 4.0 GiB
+   Disk                   64.0 GiB
+   MCP gateway            on for new sandboxes
+   Template base          ghcr.io/sandpit/base:1
+   Agent claude           ghcr.io/itbm/sandpit-claude:2026.12
+ Read at 12:00:00. Press r to read again. Lines 17-42 of 42.
+ ↑/k up • ↓/j down • ? help • q quit

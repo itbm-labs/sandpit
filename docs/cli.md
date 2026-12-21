@@ -2979,6 +2979,11 @@ Tui opens a dashboard in the terminal. The dashboard has these tabs:
      memory. The CPU use is a percentage of the CPUs of the sandbox.
   2. Approvals: the requests that wait for an answer.
   3. Network: the network log of all the sandboxes.
+  4. Secrets: the names, the scopes and the kinds of the secrets. The
+     dashboard never shows a value.
+  5. Templates: the templates on the host.
+  6. System: the information, the health, the disk use and the settings of
+     the daemon.
 The events of the daemon update the dashboard live. Each list keeps at most
 1000 rows.
 
@@ -3014,8 +3019,28 @@ Keys in the Network tab:
   - f: stop or start the follow of new records.
   - b: show only the blocked records, or all the records.
 Before it adds a rule, the dashboard shows the exact rule and asks. The
-rule has no wildcard. A DNS query, an MCP call or a blocked secret does
-not give a rule.
+rule has no wildcard. A DNS query, a connection to a host port of a kit,
+an MCP call or a blocked secret does not give a rule.
+
+Keys in the Secrets tab:
+  - n: set a new secret. A form asks for the name, the scope and the value.
+  - Enter or s: set the value of the selected secret.
+  - x: remove the selected secret. The dashboard asks first.
+The form does not show the value: it shows one mask character for each
+character. Type the value or paste it. The dashboard overwrites the value
+after it sends it. Esc closes the form and sends nothing. While a form is
+open, all keys go to the form, and only Ctrl-C quits. A secret from a
+credential helper takes no value.
+
+Keys in the Templates tab:
+  - p: pull a template. A form asks for the image reference. The tab shows
+    the progress of the pull, and of the template operations of other
+    clients.
+  - x: remove the selected template. The dashboard asks first. A template
+    that a sandbox uses cannot be removed.
+
+The System tab reads the daemon when the dashboard starts and when you
+press r. Up and Down, or k and j, scroll the text.
 
 An attach or a shell gives the terminal to the session. Press Ctrl-P Ctrl-Q
 to go back to the dashboard. The session keeps running. A stopped sandbox

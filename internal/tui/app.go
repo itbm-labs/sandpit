@@ -190,6 +190,12 @@ type inputter interface {
 	capturing() bool
 }
 
+// capturing tells if t is an inputter that reads text now.
+func capturing(t tab) bool {
+	in, ok := t.(inputter)
+	return ok && in.capturing()
+}
+
 // tabSpec is a tab that a file registers.
 type tabSpec struct {
 	// order is the place in the tab bar: 1 Sandboxes, 2 Approvals,
@@ -446,7 +452,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	if m.filtering {
 		return m.filterKey(k, top)
 	}
-	if in, ok := top.(inputter); ok && in.capturing() {
+	if capturing(top) {
 		return top.update(k)
 	}
 	switch {
@@ -608,47 +614,78 @@ func (m *model) render() string {
 }
 
 // tabBar renders the first line: the tabs, the open views, the state of
-// the event stream and the time of the last list.
+// the event stream and the time of the last list. When the line is too
+// long for the screen, the bar leaves out the time of the last list, then
+// puts one space between the tabs, then leaves out the name Sandpit, then
+// the state of the stream, and then shows only the number of each tab
+// that is not active.
 func (m *model) tabBar(w int) string {
 	st := m.e.st
 	type piece struct {
 		text  string
 		style lipgloss.Style
 	}
-	pieces := []piece{{"Sandpit", st.title}}
-	for i, t := range m.tabs {
-		label := strconv.Itoa(i+1) + " " + t.title()
-		if i == m.active {
-			pieces = append(pieces, piece{"[" + label + "]", st.tabActive})
-		} else {
-			pieces = append(pieces, piece{" " + label + " ", st.tabIdle})
+	pieces := func(title, compact bool) []piece {
+		var out []piece
+		if title {
+			out = append(out, piece{"Sandpit", st.title})
 		}
-	}
-	for _, v := range m.views {
-		pieces = append(pieces, piece{"> " + termtext.OneLine(v.title(), maxText), st.tabIdle})
-	}
-	const sep = "  "
-	plain := " "
-	styled := " "
-	for i, p := range pieces {
-		if i > 0 {
-			plain += sep
-			styled += sep
+		for i, t := range m.tabs {
+			label := strconv.Itoa(i+1) + " " + t.title()
+			switch {
+			case i == m.active:
+				out = append(out, piece{"[" + label + "]", st.tabActive})
+			case compact:
+				out = append(out, piece{strconv.Itoa(i + 1), st.tabIdle})
+			default:
+				out = append(out, piece{" " + label + " ", st.tabIdle})
+			}
 		}
-		plain += p.text
-		styled += p.style.Render(p.text)
+		for _, v := range m.views {
+			out = append(out, piece{"> " + termtext.OneLine(v.title(), maxText), st.tabIdle})
+		}
+		return out
 	}
-	right := m.streamText()
+	stream := m.streamText()
+	full := stream
 	if !m.e.listedAt.IsZero() {
-		right += " · updated " + m.e.listedAt.Format("15:04:05")
+		full += " · updated " + m.e.listedAt.Format("15:04:05")
 	}
-	right += " "
-	gap := w - width(plain) - width(right)
-	switch {
-	case gap >= 1:
-		return styled + strings.Repeat(" ", gap) + st.faint.Render(right)
-	case width(plain) <= w:
-		return styled
+	variants := []struct {
+		sep            string
+		title, compact bool
+		right          string
+	}{
+		{"  ", true, false, full},
+		{"  ", true, false, stream},
+		{" ", true, false, stream},
+		{" ", false, false, stream},
+		{" ", false, false, ""},
+		{" ", false, true, stream},
+		{" ", false, true, ""},
+	}
+	var plain string
+	for _, v := range variants {
+		plain = " "
+		styled := " "
+		for i, p := range pieces(v.title, v.compact) {
+			if i > 0 {
+				plain += v.sep
+				styled += v.sep
+			}
+			plain += p.text
+			styled += p.style.Render(p.text)
+		}
+		if v.right == "" {
+			if width(plain) <= w {
+				return styled
+			}
+			continue
+		}
+		right := v.right + " "
+		if gap := w - width(plain) - width(right); gap >= 1 {
+			return styled + strings.Repeat(" ", gap) + st.faint.Render(right)
+		}
 	}
 	return truncate(plain, w)
 }
@@ -696,6 +733,9 @@ func (m *model) helpLine(w int) string {
 		}
 	case m.showHelp:
 		keys = []key.Binding{m.keys.back, m.keys.quit}
+	case capturing(top):
+		// The tab reads text: only its own keys and Ctrl-C work.
+		keys = append(enabled(top.keys()), key.NewBinding(key.WithKeys("ctrl+c"), key.WithHelp("ctrl+c", "quit")))
 	default:
 		if top != nil {
 			keys = append(keys, enabled(top.keys())...)

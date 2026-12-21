@@ -230,6 +230,8 @@ func TestActionError(t *testing.T) {
 	h.srv.Unlock()
 	h.press("s")
 	h.waitText(`Cannot start codex-tools: sandbox "codex-tools" not found`)
+	// The list after the error can come after the banner.
+	h.waitFor("the list without codex-tools", func(m *model) bool { return m.e.find("", "codex-tools") < 0 })
 	h.golden()
 	h.press("up")
 	h.waitFor("no banner", func(m *model) bool { return m.e.banner == "" })

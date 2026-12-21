@@ -60,7 +60,8 @@ type Record struct {
 	Port int
 	// PathType and Kind are the path type and the kind of the record.
 	// They can be empty. Rule refuses a record that a network rule does
-	// not change: a DNS query, an MCP call and a blocked secret.
+	// not change: a DNS query, a connection to a host port of a kit, an
+	// MCP call and a blocked secret.
 	PathType string
 	Kind     string
 	// Decision is Allow or Deny.
@@ -119,6 +120,8 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 	switch {
 	case r.PathType == string(api.PathTypeDns):
 		return rule, invalid("the record is a DNS query; make the rule from the record of the connection")
+	case r.PathType == string(api.PathTypeHostPort):
+		return rule, invalid("the record is a connection to a host port of a kit; a network rule does not change it")
 	case r.Kind == "mcp-call":
 		return rule, invalid("the record is an MCP call; a network rule does not change it. Use the tool rules of the MCP server (sandpit mcp)")
 	case r.Kind == "credential-misuse":

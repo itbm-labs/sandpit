@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals    3 Network   [4 Secrets]   5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Remove the secret corp-api (global)?                                     │            
+            │                                                                          │            
+            │ Sandpit removes the secret from its store. The sandboxes do not get the  │            
+            │ value any more.                                                          │            
+            │ Sandpit also removes the definition of the custom secret: the host and   │            
+            │ the variables.                                                           │            
+            │                                                                          │            
+            │ y: remove   n: cancel                                                    │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 6 secrets. No command shows a value.
+ y remove • n cancel

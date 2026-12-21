@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals    3 Network   [4 Secrets]   5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Set a secret                                                             │            
+            │                                                                          │            
+            │ Sandpit keeps the value in its secret store. A sandbox sees only a       │            
+            │ placeholder.                                                             │            
+            │ To make a custom secret, run: sandpit secret set-custom NAME --host HOST │            
+            │                                                                          │            
+            │   Name:    github                                                        │            
+            │   Scope:   global                                                        │            
+            │ > Value:   ••••••••••••••••••••_                                         │            
+            │            The screen does not show the value. Paste it or type it.      │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ The value does not show on the screen. Esc cancels.
+ enter set the secret • tab next field • ctrl+u clear the field • esc cancel • ctrl+c quit

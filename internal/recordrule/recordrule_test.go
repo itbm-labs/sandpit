@@ -80,6 +80,7 @@ func TestRule(t *testing.T) {
 		{Host: "Gateway.Sandpit.Internal.", Port: 53, Decision: Allow, Scope: ScopeGlobal},
 		// A network rule does not change these records.
 		{Host: "example.com", Port: 53, PathType: "dns", Decision: Allow, Scope: ScopeGlobal},
+		{Host: "127.0.0.1", Port: 8080, PathType: "host-port", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "mcp.example.com", Port: 443, PathType: "mcp", Kind: "mcp-call", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "api.example.com", Port: 443, Kind: "credential-misuse", Decision: Allow, Scope: ScopeGlobal},
 	}
@@ -125,6 +126,7 @@ func FuzzRule(f *testing.F) {
 	f.Add("", "[::ffff:1.2.3.4]", "", 80, "transparent", "", "allow", "global")
 	f.Add("", "*.example.com", "", 443, "", "", "allow", "global")
 	f.Add("x", "a..b", "1.2.3.4", 0, "dns", "", "deny", "sandbox")
+	f.Add("x", "127.0.0.1", "", 8080, "host-port", "", "allow", "sandbox")
 	f.Add("x\u202e", "host.sandpit.internal", "", 8080, "forward", "", "allow", "sandbox")
 	f.Add("", "1.2.3", "", 65535, "", "", "deny", "global")
 	f.Fuzz(func(t *testing.T, sandbox, host, ip string, port int, pathType, kind, decision, scope string) {
@@ -161,7 +163,7 @@ func FuzzRule(f *testing.F) {
 		default:
 			t.Fatalf("Rule(%+v) took the scope %q", in, scope)
 		}
-		if pathType == "dns" || kind == "mcp-call" || kind == "credential-misuse" {
+		if pathType == "dns" || pathType == "host-port" || kind == "mcp-call" || kind == "credential-misuse" {
 			t.Fatalf("Rule(%+v) made a rule for a record that a network rule does not change", in)
 		}
 		h := r.Hosts[0]

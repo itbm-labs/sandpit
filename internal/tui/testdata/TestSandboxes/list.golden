@@ -1,4 +1,4 @@
- Sandpit  [1 Sandboxes]   2 Approvals    3 Network                          live · updated 12:00:02 
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network    4 Secrets    5 Templates    6 System     live 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
   NAME         AGENT        STATE     BACKEND      CPU     MEMORY WORKSPACE
 > claude-app   claude       running   gvisor     25.0%  512.0 MiB /home/me/src/app                  
