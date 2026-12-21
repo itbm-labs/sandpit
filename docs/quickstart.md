@@ -228,6 +228,7 @@ sandbox runs, stop it first, or use `sandpit rm -f claude-my-app`.
 | Start Copilot CLI | `sandpit secret set copilot`, then `sandpit run copilot` |
 | Start OpenCode | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run opencode` |
 | Start Kiro CLI | `sandpit secret set kiro`, `sandpit policy allow network prod.download.cli.kiro.dev:443` for the first build, then `sandpit run kiro` |
+| Start Docker Agent | Set the secret of a model provider, for example `sandpit secret set openai`, then `sandpit run docker-agent` |
 | Start a shell with no agent | `sandpit run shell` |
 | Start in the background | `sandpit run claude --detach`, then `sandpit attach claude-my-app` |
 | Give arguments to the agent | `sandpit run claude -- --continue` |

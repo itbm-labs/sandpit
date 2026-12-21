@@ -1,26 +1,32 @@
-# Checks the official agent templates with the latest npm versions of the
+# Checks the official agent templates with the latest versions of the
 # agents, so that a change in a new agent version shows before an upgrade
 # of the pinned version.
 #
 # The workflow runs each week and on a manual run. It covers the agents
-# that have an OAuth login in Sandpit: claude-code, codex and gemini.
+# that have an OAuth login in Sandpit (claude-code, codex and gemini), and
+# Docker Agent (docker-agent).
 #   - The drift job runs scripts/oauth-drift.sh --latest. The script
 #     downloads the latest npm packages, and checks that they still have
 #     the OAuth values of Sandpit: the client IDs, the endpoints, the
 #     authorize parameters and the names of the agent files.
 #   - The smoke job builds each agent template with the latest version of
 #     the agent (templates/docker-bake.hcl, the version build argument of
-#     the Dockerfile). It runs the agent smoke test and the agent OAuth test
-#     (TestAgentSmoke and TestAgentOAuth in test/e2e) on the agent image.
-#     The tests use fake secrets, a fake API host and a fake OAuth
-#     provider. They do not connect to the real API hosts or OAuth
-#     providers.
+#     the Dockerfile). For docker-agent, the latest version is the latest
+#     GitHub release. The release has no checksum file, so the job computes
+#     the SHA-256 of the release binary and gives it to the build. The step
+#     summary shows the pinned and the latest version of each agent. The
+#     job runs the agent smoke test and the agent OAuth test (TestAgentSmoke
+#     and TestAgentOAuth in test/e2e) on the agent image. The tests use
+#     fake secrets, a fake API host and a fake OAuth provider. They do not
+#     connect to the real API hosts or OAuth providers.
 #   - The mcp job runs scripts/mcp-config-check.sh --latest (step
 #     mcp-config-check). It covers claude, codex, gemini, copilot and
 #     opencode. The script installs the latest npm package of each agent,
 #     writes the MCP gateway entry with the code of the guest agent, and
 #     checks that the MCP commands of each agent read the entry. It does
-#     not log in and sends no prompt.
+#     not log in and sends no prompt. Docker Agent has no npm package and
+#     no MCP adapter: the build of its template in the smoke job checks the
+#     MCP gateway entry of its agent file.
 # The workflow does not push or sign an image, and it does not change the
 # pinned versions.
 #
@@ -88,7 +94,10 @@ jobs:
 
   # "agent" is the agent name of the template. "package" is the npm
   # package of the agent, and "version-arg" is the build argument of the
-  # Dockerfile that sets its version.
+  # Dockerfile that sets its version. An agent with no npm package has
+  # "repo", the GitHub repository of its releases, "asset", the release
+  # binary for linux/amd64, and "sha-arg", the build argument of the
+  # Dockerfile that sets the SHA-256 of that binary.
   smoke:
     name: Smoke test ${{ matrix.template }} (latest)
     if: vars.SANDPIT_AGENTS_LATEST == 'true'
@@ -110,6 +119,12 @@ jobs:
             agent: gemini
             package: "@google/gemini-cli"
             version-arg: GEMINI_CLI_VERSION
+          - template: docker-agent
+            agent: docker-agent
+            repo: docker/docker-agent
+            asset: docker-agent-linux-amd64
+            version-arg: DOCKER_AGENT_VERSION
+            sha-arg: DOCKER_AGENT_SHA256_AMD64
     env:
       # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
       PLATFORMS: linux/amd64
@@ -134,12 +149,18 @@ jobs:
         env:
           TEMPLATE: ${{ matrix.template }}
           PACKAGE: ${{ matrix.package }}
+          REPO: ${{ matrix.repo }}
           VERSION_ARG: ${{ matrix.version-arg }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          latest="$(npm view "$PACKAGE" version)"
+          if [ -n "$REPO" ]; then
+            latest="$(gh release view --repo "$REPO" --json tagName --jq .tagName)"
+          else
+            latest="$(npm view "$PACKAGE" version)"
+          fi
           case "$latest" in
           "" | *[!0-9A-Za-z.+-]*)
-            echo "::error::npm gave a bad version for ${PACKAGE}."
+            echo "::error::The registry gave a bad version for ${TEMPLATE}."
             exit 1
             ;;
           esac
@@ -147,10 +168,29 @@ jobs:
           echo "${TEMPLATE}: pinned ${pinned}, latest ${latest}"
           echo "${TEMPLATE}: pinned ${pinned}, latest ${latest}" >> "$GITHUB_STEP_SUMMARY"
           echo "version=${latest}" >> "$GITHUB_OUTPUT"
+      # The release of an agent with no npm package has no checksum file.
+      # This step downloads the release binary of the latest version and
+      # computes its SHA-256. The Dockerfile then checks that the build
+      # downloads the same binary.
+      - name: Release binary checksum
+        id: sha
+        if: matrix.repo != ''
+        env:
+          REPO: ${{ matrix.repo }}
+          ASSET: ${{ matrix.asset }}
+          VERSION: ${{ steps.version.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          dir="$(mktemp -d)"
+          gh release download "$VERSION" --repo "$REPO" --pattern "$ASSET" --dir "$dir"
+          sha="$(sha256sum "${dir}/${ASSET}" | cut -d ' ' -f 1)"
+          rm -rf "$dir"
+          echo "${ASSET}: SHA-256 ${sha}" >> "$GITHUB_STEP_SUMMARY"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       # Bake builds the base target and then the agent target on it, with
       # the latest version of the agent. The Dockerfile stops the build if
-      # npm installs another version. The docker output writes the agent
+      # it installs another version. The docker output writes the agent
       # image to a Docker archive, and does not load it into Docker. The
       # prune removes the build cache, because the test needs the disk
       # space.
@@ -159,9 +199,14 @@ jobs:
           TEMPLATE: ${{ matrix.template }}
           VERSION_ARG: ${{ matrix.version-arg }}
           VERSION: ${{ steps.version.outputs.version }}
+          SHA_ARG: ${{ matrix.sha-arg }}
+          SHA: ${{ steps.sha.outputs.sha }}
         run: |
-          docker buildx bake --progress plain --pull --provenance=false --file templates/docker-bake.hcl \
-            --set "${TEMPLATE}.args.${VERSION_ARG}=${VERSION}" \
+          set -- --set "${TEMPLATE}.args.${VERSION_ARG}=${VERSION}"
+          if [ -n "$SHA_ARG" ]; then
+            set -- "$@" --set "${TEMPLATE}.args.${SHA_ARG}=${SHA}"
+          fi
+          docker buildx bake --progress plain --pull --provenance=false --file templates/docker-bake.hcl "$@" \
             --set "${TEMPLATE}.output=type=docker,name=sandpit-latest/${TEMPLATE}:ci,dest=${RUNNER_TEMP}/${TEMPLATE}.tar" "${TEMPLATE}"
           ls -l "${RUNNER_TEMP}/${TEMPLATE}.tar"
           docker buildx prune --all --force

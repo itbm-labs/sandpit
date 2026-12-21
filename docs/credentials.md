@@ -70,6 +70,7 @@ store.
 | `copilot` | `github`, `copilot` |
 | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
 | `kiro` | `kiro`, `github` |
+| `docker-agent` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
 | `shell` | `github` |
 
 A sandbox from an earlier version of Sandpit gets the new services of its
@@ -767,6 +768,117 @@ The daemon holds at most 1024 custom secrets.
   the value and the definition. A running sandbox keeps the placeholder,
   but the gateway then does not replace it.
 
+## Kit credentials
+
+A kit asks for a credential with the capability `credential@1`. This
+section tells how the secret store gives the value. See
+[Credentials (credential@1)](kits.md#credentials-credential1) for the
+descriptor of a kit.
+
+### Where the value comes from
+
+- The value comes only from the secret store, by the service name of the
+  request. The daemon looks in the sandbox scope first, then in the global
+  scope.
+- A value with fewer than 8 bytes counts as missing. For a built-in
+  service, an AWS key or an OAuth record counts as missing.
+- A service name that is not a built-in service needs a custom secret
+  first:
+
+  1. Make the custom secret in the scope of the sandbox:
+
+     ```console
+     $ sandpit secret set-custom acme-token --host api.acme.example --sandbox my-kit-box
+     ```
+
+  2. Change its value later:
+
+     ```console
+     $ sandpit secret set acme-token --sandbox my-kit-box
+     ```
+
+  The hint of an error gives the first inject domain of the kits with no
+  wildcard and no argument value, else `HOST`.
+- In a sandbox with a kit credential, a custom secret with the same name
+  binds no host. The guest still gets its variable, but its placeholder and
+  its value are a credential misuse in each request. Only the inject rules
+  and the phases of the kits decide where the value goes.
+
+### Missing secrets
+
+- The create warns for each kit credential with no secret.
+- A start fails with the code `conflict` and the reason
+  `kit_credential_missing` when a required credential of a phase that the
+  start runs has no secret. The start fails before the install phase.
+- A start after a complete install needs only the secrets of the runtime
+  phase.
+- An optional credential with no secret gets no variable and no active
+  binding. The sandbox gets a warning.
+
+### Placeholders and bindings
+
+- The guest gets the placeholder `sandpit-kit-` and 32 letters and digits.
+  It never gets the value, also when the request has no `proxyManaged`.
+- The placeholder is the same in the two phases and after a restart.
+- The placeholder goes into each lifecycle hook that declares the variable.
+  A runtime credential also goes into the workload and each exec.
+- A binding is active only in the phases of its request. The install
+  bindings stop at the change to the runtime phase.
+- A stop makes all kit bindings inactive. A new daemon makes the bindings
+  of the current phase active again.
+- `sandpit template save` removes the values and the placeholders of kit
+  credentials from the template.
+
+### Inject rules
+
+The gateway puts the value into the requests that the inject rules of the
+kit select:
+
+- The inject rules work only over TLS.
+- `header` with no `format`, or with the format `%s`, writes the value.
+- `header` with `format` writes the format with the value in place of
+  `%s`. `%%` is a percent sign.
+- `scheme: basic` writes `Authorization: Basic` for `username:value`.
+- The request loses only the header of the rule of its host.
+
+The placeholder or the value of a kit credential is a credential misuse
+in these requests:
+
+- A request to another host.
+- A request in plain HTTP.
+- A request after the phase of the credential.
+
+The gateway blocks the request with the rule `builtin:credential-misuse`.
+The record names the binding `kit:SERVICE`. See
+[Misuse blocks](#misuse-blocks).
+
+### Limits of kit credentials
+
+| Limit | Value |
+| --- | --- |
+| Inject rules of a credential | 64, with one rule for each domain |
+| Header name | 128 bytes |
+| Format | 1024 bytes |
+| User name of `scheme: basic` | 256 bytes, with no `:` |
+| Guest variable name | 128 bytes |
+
+A kit cannot inject these headers: `Host`, `Content-Length`,
+`Transfer-Encoding`, `Content-Encoding`, `Connection`, `Keep-Alive`,
+`Proxy-Connection`, `Proxy-Authorization`, `Proxy-Authenticate`, `TE`,
+`Trailer`, `Upgrade` and `Expect`.
+
+A kit cannot use these guest variables. The case of the letters does not
+matter.
+
+- The names that start with `SANDPIT` or `LD_`.
+- The reserved names of custom secrets: `PATH`, `HOME`, `SSH_AUTH_SOCK`,
+  and the proxy and CA variables. See [The definition](#the-definition).
+- `HOSTNAME`, `USER`, `LOGNAME`, `SHELL`, `PWD`, `TERM`, `IS_SANDBOX`,
+  `SANDBOX_NAME`, `SANDBOX_ID` and `WORKSPACE_DIR`.
+
+Two credentials with the same variable in one phase make the create fail
+with the reason `kit_invalid`.
+
 ## SSH agent forwarding
 
 SSH agent forwarding lets programs in a sandbox use the SSH keys of the
@@ -1233,6 +1345,49 @@ When a program is not safe, the daemon does not run it, and it does not
 look in the next folders. `sandpit secret helpers ls` shows the program
 with no version, and the daemon log tells why. To correct it, run for
 example `chmod go-w` on the program and its folder.
+
+### Built-in helpers
+
+Sandpit comes with five helpers. Each one runs the command-line tool of a
+password manager or a secret manager. Sandpit does not include the tools.
+Install and log in to the tool on the host of the daemon.
+
+| Helper | Tool | Key |
+| --- | --- | --- |
+| `1password` | `op read` | `op://VAULT/ITEM/[SECTION/]FIELD`, with an optional query such as `?attribute=otp` |
+| `vault` | `vault kv get` | `PATH#FIELD`, for example `secret/app/db#password` |
+| `aws` | `aws secretsmanager get-secret-value` | `NAME` or `ARN`, with an optional `#FIELD` for a secret that is a JSON object |
+| `gcp` | `gcloud secrets versions access` | `projects/P/[locations/L/]secrets/S[/versions/V]`. The default version is `latest`. |
+| `azure` | `az keyvault secret show` | `VAULT/NAME[/VERSION]`, with the name of the key vault |
+
+For example:
+
+```console
+$ sandpit secret set openai --helper 1password --key op://Work/OpenAI/credential
+```
+
+- The packages install the helpers in `/usr/bin`, next to `sandpitd`. The
+  tarball has them next to `sandpitd`.
+- The `1password` helper cannot list keys. The list of the other helpers
+  stops after 7 seconds or after 64 calls of the tool.
+- A helper finds its tool in `PATH`, then in these folders:
+  `/usr/local/bin`, `/opt/homebrew/bin`, `/snap/bin`,
+  `/usr/lib/google-cloud-sdk/bin`, `~/.local/bin`, `~/bin` and
+  `~/google-cloud-sdk/bin`.
+- The tool reads its configuration and its login from the home folder, for
+  example `~/.aws` or `~/.config/gcloud`. Other variables, for example
+  `VAULT_ADDR`, `VAULT_TOKEN`, `AWS_PROFILE`, `AWS_REGION`,
+  `OP_SERVICE_ACCOUNT_TOKEN`, `CLOUDSDK_CONFIG` and `AZURE_CONFIG_DIR`,
+  reach the tool only when the setting `credential_helpers.pass_env` names
+  them.
+- The tools take the key as arguments. So, while a tool runs, the process
+  list of the host shows the key. It never shows the value.
+- The error text of a helper hides each part of the key. A part with fewer
+  than 3 characters is hidden only where it is a full word.
+- When the tool is a batch file (`.bat` or `.cmd`, for example `az` and
+  `gcloud` on Windows), the helper refuses a key with one of the
+  characters `"&|<>^%!()`. The exit code is `4`. The keys of the `azure`
+  and `gcp` helpers cannot have these characters.
 
 ### The organisation policy
 

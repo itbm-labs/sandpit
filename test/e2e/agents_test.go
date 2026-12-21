@@ -28,8 +28,8 @@ import (
 	officialtemplates "github.com/itbm/sandpit/templates"
 )
 
-// The formats of the placeholders of the services of the phase 2 agents.
-// placeholderRE is the format of the anthropic placeholder.
+// The formats of the placeholders of the services of the agents of
+// TestAgents. placeholderRE is the format of the anthropic placeholder.
 var (
 	githubPlaceholderRE  = regexp.MustCompile(`^ghp_sandpit[A-Za-z0-9]{32}$`)
 	copilotPlaceholderRE = regexp.MustCompile(`^github_pat_sandpit[A-Za-z0-9]{32}$`)
@@ -71,8 +71,9 @@ type agentWant struct {
 	open string
 }
 
-// phase2Agents are the agents that phase 2 adds.
-var phase2Agents = []agentWant{
+// testAgents are the agents of TestAgents: the agents that phase 2 adds,
+// and Docker Agent.
+var testAgents = []agentWant{
 	{
 		agent:      "copilot",
 		withSecret: []string{"copilot", "github"},
@@ -140,6 +141,38 @@ var phase2Agents = []agentWant{
 		},
 		intercepted: []string{"https://" + kiroAPIHost + "/", "https://runtime.us-east-1.kiro.dev/"},
 		open:        "https://" + kiroAPIHost + "/getProfile",
+	},
+	{
+		agent:      "docker-agent",
+		withSecret: []string{"anthropic", "github", "openai"},
+		vars: map[string]*regexp.Regexp{
+			"ANTHROPIC_API_KEY": placeholderRE,
+			"OPENAI_API_KEY":    openaiPlaceholderRE,
+			"GH_TOKEN":          githubPlaceholderRE,
+			"GITHUB_TOKEN":      githubPlaceholderRE,
+		},
+		noVars: []string{
+			"GEMINI_API_KEY", "GOOGLE_API_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "OPENROUTER_API_KEY",
+			"GROQ_API_KEY", "MISTRAL_API_KEY", "XAI_API_KEY", "COPILOT_GITHUB_TOKEN", "KIRO_API_KEY",
+		},
+		env: map[string]string{
+			"TELEMETRY_ENABLED":                  "false",
+			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
+			"DOCKER_AGENT_NO_TOUR":               "1",
+		},
+		rules: []string{
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+			"models.dev:443",
+		},
+		allowed: []string{
+			"https://api.openai.com/v1/chat/completions", "https://generativelanguage.googleapis.com/v1beta/models",
+			"https://openrouter.ai/api/v1/chat/completions", "https://api.groq.com/openai/v1/chat/completions",
+			"https://api.mistral.ai/v1/chat/completions", "https://api.x.ai/v1/chat/completions",
+			"https://models.dev/api.json",
+		},
+		intercepted: []string{"https://api.openai.com/v1/chat/completions"},
+		open:        "https://api.openai.com/v1/models",
 	},
 }
 
@@ -217,12 +250,14 @@ func (n *valueNames) values() []string {
 }
 
 // TestAgents checks the adapters of the phase 2 agents (copilot, opencode
-// and kiro) on the test template, against FakeNet: the placeholders and
-// the environment of each agent, the template rules and policy check with
-// the deny-all preset, the selection of one owner for api.github.com
-// (copilot and github), the injection for Kiro CLI and OpenCode, the blocks
-// for misuse, the warning for a copilot sandbox with no copilot secret,
-// and that no log, record or event has a real value of the new services.
+// and kiro) and of Docker Agent (docker-agent) on the test template,
+// against FakeNet: the placeholders and the environment of each agent, the
+// template rules and policy check with the deny-all preset, the selection
+// of one owner for api.github.com (copilot and github), the injection for
+// Kiro CLI, OpenCode and Docker Agent, the blocks for misuse, the warning
+// for a copilot sandbox with no copilot secret, the MCP variables that the
+// agent file of Docker Agent reads, and that no log, record or event has a
+// real value of the new services.
 func TestAgents(t *testing.T) {
 	d, f := netDaemon(t, nil)
 	events := collectEvents(t, d, "alert", "network.decision")
@@ -262,7 +297,7 @@ func TestAgents(t *testing.T) {
 
 	d.setSecret(t, "copilot", realCP)
 	sbs := map[string]api.Sandbox{}
-	for _, w := range phase2Agents {
+	for _, w := range testAgents {
 		sb := d.Create(t, w.agent, NewWorkspace(t), "--name", UniqueName(w.agent))
 		if sb.Warnings != nil && len(*sb.Warnings) > 0 {
 			t.Errorf("create of a %s sandbox: want no warnings, got:\n%s", w.agent, strings.Join(*sb.Warnings, "\n"))
@@ -275,7 +310,7 @@ func TestAgents(t *testing.T) {
 	// the servers got.
 	ph := map[string]map[string]string{}
 	t.Run("placeholders and environment", func(t *testing.T) {
-		for _, w := range phase2Agents {
+		for _, w := range testAgents {
 			sb := sbs[w.agent]
 			var all []string
 			for v := range w.vars {
@@ -320,7 +355,7 @@ func TestAgents(t *testing.T) {
 	}
 
 	t.Run("policy", func(t *testing.T) {
-		for _, w := range phase2Agents {
+		for _, w := range testAgents {
 			want := slices.Clone(w.rules)
 			sort.Strings(want)
 			if got := d.templateHosts(t, sbs[w.agent].Name); !slices.Equal(got, want) {
@@ -331,7 +366,7 @@ func TestAgents(t *testing.T) {
 		// agent, and only for the sandboxes of that agent.
 		d.MustRun(t, "policy", "init", "--preset", "deny-all")
 		defer d.MustRun(t, "policy", "init", "--preset", "balanced")
-		for _, w := range phase2Agents {
+		for _, w := range testAgents {
 			sb := sbs[w.agent].Name
 			for _, dest := range w.allowed {
 				res := d.checkPolicy(t, dest, "--sandbox", sb)
@@ -517,6 +552,37 @@ func TestAgents(t *testing.T) {
 		wantMisuse(t, sb, "anthropic", fetch{URL: "https://" + zenHost + "/zen/v1/messages", Headers: []string{"x-api-key: $ANTHROPIC_API_KEY"}})
 		if n := len(f.RequestsTo(zenHost)); n != 0 {
 			t.Errorf("%s got %d requests; the gateway must block the misuse", zenHost, n)
+		}
+	})
+
+	t.Run("docker-agent", func(t *testing.T) {
+		sb := sbs["docker-agent"].Name
+		req := call(t, sb, "api.openai.com", fetch{URL: "https://api.openai.com/v1/chat/completions", Direct: true,
+			PostData: "agent=docker-agent", Headers: []string{"Authorization: Bearer $OPENAI_API_KEY"}})
+		wantHeader(t, "openai placeholder in a docker-agent sandbox", req, "Authorization", "Bearer "+realOAI)
+		req = call(t, sb, "api.anthropic.com", fetch{URL: "https://api.anthropic.com/v1/messages?agent=docker-agent", Direct: true,
+			Headers: []string{"x-api-key: $ANTHROPIC_API_KEY", "anthropic-version: 2023-06-01"}})
+		wantHeader(t, "anthropic placeholder in a docker-agent sandbox", req, "X-Api-Key", realAnt)
+		d.waitRecord(t, sb, recordMatch{Host: "api.openai.com", Decision: "allow", PathType: "intercepted", Method: "POST", Path: "/v1/chat/completions", Status: 200})
+		// The anthropic placeholder does not go to the OpenAI API.
+		before := len(f.RequestsTo("api.openai.com"))
+		wantMisuse(t, sb, "anthropic", fetch{URL: "https://api.openai.com/v1/messages", Headers: []string{"x-api-key: $ANTHROPIC_API_KEY"}})
+		if n := len(f.RequestsTo("api.openai.com")) - before; n != 0 {
+			t.Errorf("api.openai.com got %d requests with the anthropic placeholder; the gateway must block the misuse", n)
+		}
+
+		// Docker Agent has no MCP adapter: the agent file of its
+		// official template reads the two MCP variables of the guest.
+		// The guest agent writes no MCP file for it.
+		vars := d.guestVars(t, sb, agents.GuestEnvMCPURL, agents.GuestEnvMCPToken)
+		if u := vars[agents.GuestEnvMCPURL]; !strings.HasPrefix(u, "http://mcp.sandpit.internal:") {
+			t.Errorf("%s in a docker-agent sandbox is %q, want the URL of the MCP gateway", agents.GuestEnvMCPURL, u)
+		}
+		if vars[agents.GuestEnvMCPToken] == "" {
+			t.Errorf("a docker-agent sandbox has no %s", agents.GuestEnvMCPToken)
+		}
+		if r := d.Sh(t, sb, `grep -rl mcp-gateway "$HOME" 2>/dev/null; exit 0`); strings.TrimSpace(r) != "" {
+			t.Errorf("the guest agent wrote an MCP entry for docker-agent: %s", r)
 		}
 	})
 
@@ -758,14 +824,21 @@ var smokeSecretPrefix = map[string]string{
 // serves. The answer is not a valid answer of the API, so the agent fails
 // after the request. OPENCODE_DISABLE_MODELS_FETCH makes OpenCode use the
 // model catalogue in its binary, because FakeNet cannot serve a valid
-// catalogue.
+// catalogue. Docker Agent runs the agent file of its template.
 var smokeCalls = map[string][]string{
-	"claude":   {"claude", "--dangerously-skip-permissions", "-p", "Say hi"},
-	"codex":    {"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "Say hi"},
-	"copilot":  {"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", "Say hi"},
-	"gemini":   {"gemini", "--yolo", "-p", "Say hi"},
-	"kiro":     {"kiro-cli", "chat", "--trust-all-tools", "--no-interactive", "Say hi"},
-	"opencode": {"env", "OPENCODE_DISABLE_MODELS_FETCH=1", "opencode", "run", "Say hi"},
+	"claude":       {"claude", "--dangerously-skip-permissions", "-p", "Say hi"},
+	"codex":        {"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "Say hi"},
+	"copilot":      {"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", "Say hi"},
+	"gemini":       {"gemini", "--yolo", "-p", "Say hi"},
+	"kiro":         {"kiro-cli", "chat", "--trust-all-tools", "--no-interactive", "Say hi"},
+	"opencode":     {"env", "OPENCODE_DISABLE_MODELS_FETCH=1", "opencode", "run", "Say hi"},
+	"docker-agent": {"docker-agent", "run", "--exec", "--yolo", agents.DockerAgentFile, "Say hi"},
+}
+
+// smokeVersionArgs are the arguments of the agent command that show its
+// version, when they are not "--version".
+var smokeVersionArgs = map[string][]string{
+	"docker-agent": {"version"},
 }
 
 // smokeHit is a request that the call of an agent must make: to host,
@@ -795,6 +868,32 @@ var smokeHits = map[string][]smokeHit{
 		{"api.mistral.ai", "Authorization", "mistral"},
 		{"api.x.ai", "Authorization", "xai"},
 	},
+	// The default agent of Docker Agent uses the first of these
+	// providers that has a key.
+	"docker-agent": {
+		{"api.openai.com", "Authorization", "openai"},
+		{"api.anthropic.com", "X-Api-Key", "anthropic"},
+		{"generativelanguage.googleapis.com", "X-Goog-Api-Key", "google"},
+	},
+}
+
+// smokeDockerAgentMCP checks that Docker Agent starts the entry of the MCP
+// gateway in the agent file of its template. Docker Agent does not connect
+// to a private address unless the entry allows it, and the gateway has a
+// private address. When the entry cannot start, Docker Agent continues
+// without it. Only the debug log of Docker Agent tells that the entry
+// started. The check shows no line that has the MCP token of the guest.
+func smokeDockerAgentMCP(t *testing.T, d *Daemon, name string, sec *smokeSecrets) {
+	t.Helper()
+	script := `h="$(mktemp -d)" && HOME="$h" timeout ` + callTimeout +
+		` docker-agent debug toolsets --debug --log-file "$h/log" "$1" >/dev/null 2>&1; ` +
+		`grep -F 'Started MCP toolset successfully' "$h/log" | grep -qF 'server=mcp.sandpit.internal:'; s=$?; ` +
+		`if [ "$s" -ne 0 ]; then grep -iF mcp "$h/log" | grep -vF "${` + agents.GuestEnvMCPToken + `:-no token}" | tail -n 20; fi; ` +
+		`rm -rf "$h"; exit $s`
+	r := d.RunWith(t, RunOptions{Timeout: smokeTimeout}, "exec", name, "--", "sh", "-c", script, "sh", agents.DockerAgentFile)
+	if r.Code != 0 {
+		t.Errorf("docker-agent did not start the MCP gateway entry of %s:\n%s", agents.DockerAgentFile, sec.redact(r.String()))
+	}
 }
 
 // smokeTimeout is the longest time for one command of a real agent in the
@@ -837,7 +936,8 @@ func (sec *smokeSecrets) redact(s string) string {
 // the secrets, that the guest has the environment of the adapter and the
 // CA variables, and that a call of the agent with a prompt reaches its API
 // host through the gateway, with the fake secret in place of the
-// placeholder. The call checks the CA trust of the agent, its use of the
+// placeholder. For Docker Agent, it also checks that the agent file of the
+// template connects to the MCP gateway. The call checks the CA trust of the agent, its use of the
 // proxy and that it accepts the placeholder. At the end, the test checks
 // that no log or record has a fake secret.
 func TestAgentSmoke(t *testing.T) {
@@ -943,7 +1043,8 @@ func smokeAgent(t *testing.T, d *Daemon, f *FakeNet, off *offlineProxy, tmpl off
 	}
 
 	// The agent session of the sandbox runs the start command of the
-	// adapter with --version, so that it stops at once. A running agent
+	// adapter with --version, so that it stops at once. Docker Agent
+	// stops at once too: "run" has no flag --version. A running agent
 	// session sends requests to the API hosts of the agent by itself, with
 	// the same secrets. The check of the prompt call must see only the
 	// requests of the call.
@@ -963,9 +1064,13 @@ func smokeAgent(t *testing.T, d *Daemon, f *FakeNet, off *offlineProxy, tmpl off
 	// of the agent runs with a new home folder, as the version check of
 	// the Dockerfile does.
 	inHome := []string{"exec", name, "--", "sh", "-c", `h="$(mktemp -d)" && HOME="$h" "$@"; s=$?; rm -rf "$h"; exit $s`, "sh"}
-	r := d.RunWith(t, RunOptions{Timeout: smokeTimeout}, slices.Concat(inHome, []string{ag.Command[0], "--version"})...)
+	versionArgs, ok := smokeVersionArgs[tmpl.Agent]
+	if !ok {
+		versionArgs = []string{"--version"}
+	}
+	r := d.RunWith(t, RunOptions{Timeout: smokeTimeout}, slices.Concat(inHome, []string{ag.Command[0]}, versionArgs)...)
 	if r.Code != 0 || !strings.Contains(r.Stdout, version) {
-		t.Errorf("%s --version: want exit code 0 and the version %s in the output: %s", ag.Command[0], version, sec.redact(r.String()))
+		t.Errorf("%s %s: want exit code 0 and the version %s in the output: %s", ag.Command[0], strings.Join(versionArgs, " "), version, sec.redact(r.String()))
 	}
 
 	// The guest has a placeholder for each variable of each service, the
@@ -998,6 +1103,10 @@ func smokeAgent(t *testing.T, d *Daemon, f *FakeNet, off *offlineProxy, tmpl off
 		if !slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(l, k+"=/") }) {
 			t.Errorf("the guest environment has no %s", k)
 		}
+	}
+
+	if tmpl.Agent == "docker-agent" {
+		smokeDockerAgentMCP(t, d, name, sec)
 	}
 
 	// A call with a prompt reaches the API host of the agent with the fake

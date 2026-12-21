@@ -239,7 +239,52 @@ var builtins = []Agent{
 		MCP:       kiroMCP,
 		available: true,
 	},
+	{
+		Name:        "docker-agent",
+		Description: "Docker Agent, the open-source agent runtime of Docker",
+		Template:    officialRef("docker-agent"),
+		// The template makes the agent file DockerAgentFile from the
+		// default agent of Docker Agent. The file also has the MCP
+		// gateway (see mcp.go). --yolo allows all tool calls.
+		Command: []string{"docker-agent", "run", "--yolo", DockerAgentFile},
+		// --exec runs one prompt with no terminal and ends. --last prints
+		// only the final answer.
+		Prompt: []string{"docker-agent", "run", "--exec", "--yolo", "--last", DockerAgentFile, PromptPlaceholder},
+		// The model providers that Docker Agent reads from the
+		// environment, and github for gh and Git. The default agent uses
+		// the first provider that has a key.
+		Services: []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		// The API hosts of the model providers and the model catalogue
+		// (models.dev). Docker Agent gets the catalogue when it starts
+		// and when it selects a model. As for claude, the Bedrock hosts
+		// come from the policy presets.
+		Rules: []string{
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+			"models.dev:443",
+		},
+		// The variables turn off the telemetry, its banner and the
+		// first-run tour.
+		Env: map[string]string{
+			"TELEMETRY_ENABLED":                  "false",
+			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
+			"DOCKER_AGENT_NO_TOUR":               "1",
+		},
+		Phase: 4,
+		// Docker Agent has no MCP adapter (MCP is nil). The agent file
+		// of the template reads the MCP variables of the sandbox. See
+		// mcp.go.
+		// The session database and the logs, and the OAuth tokens of
+		// the remote MCP servers with the key that seals them.
+		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		available:  true,
+	},
 }
+
+// DockerAgentFile is the guest path of the agent file that the official
+// docker-agent template makes. The commands of the docker-agent adapter
+// run it.
+const DockerAgentFile = "/etc/docker-agent/sandpit.yaml"
 
 func init() {
 	sort.Slice(builtins, func(i, j int) bool { return builtins[i].Name < builtins[j].Name })

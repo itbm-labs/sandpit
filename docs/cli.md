@@ -1965,7 +1965,7 @@ Options:
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
-| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, gemini, kiro, opencode). |
+| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, docker-agent, gemini, kiro, opencode). |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
 
 Examples:

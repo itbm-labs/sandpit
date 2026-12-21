@@ -36,7 +36,7 @@ func TestBuiltin(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Errorf("not sorted: %v", names)
 	}
-	want := map[string]int{"claude": 1, "codex": 1, "gemini": 1, "shell": 1, "copilot": 2, "opencode": 2, "kiro": 2}
+	want := map[string]int{"claude": 1, "codex": 1, "gemini": 1, "shell": 1, "copilot": 2, "opencode": 2, "kiro": 2, "docker-agent": 4}
 	if len(all) != len(want) {
 		t.Errorf("got %v", names)
 	}
@@ -157,6 +157,31 @@ func TestBuiltin(t *testing.T) {
 	}
 	if !sameAgent(kiro, wantKiro) {
 		t.Errorf("kiro = %+v", kiro)
+	}
+	dockerAgent, _ := Lookup("docker-agent")
+	wantDockerAgent := Agent{
+		Name:        "docker-agent",
+		Description: dockerAgent.Description,
+		Template:    mustRef(t, "docker-agent"),
+		Command:     []string{"docker-agent", "run", "--yolo", "/etc/docker-agent/sandpit.yaml"},
+		Prompt:      []string{"docker-agent", "run", "--exec", "--yolo", "--last", "/etc/docker-agent/sandpit.yaml", PromptPlaceholder},
+		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		Rules: []string{
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+			"models.dev:443",
+		},
+		Env: map[string]string{
+			"TELEMETRY_ENABLED":                  "false",
+			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
+			"DOCKER_AGENT_NO_TOUR":               "1",
+		},
+		Phase:      4,
+		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		available:  true,
+	}
+	if !sameAgent(dockerAgent, wantDockerAgent) {
+		t.Errorf("docker-agent = %+v", dockerAgent)
 	}
 	if b, _ := json.Marshal(shell); !strings.Contains(string(b), `"rules":[]`) {
 		t.Errorf("shell JSON = %s", b)
@@ -345,7 +370,7 @@ func FuzzWithLabels(f *testing.F) {
 // of the settings, and keeps any other template.
 func TestTemplateFor(t *testing.T) {
 	base := "registry.example.com/sandpit/base:7"
-	for _, name := range []string{"claude", "codex", "gemini", "copilot", "opencode", "kiro"} {
+	for _, name := range []string{"claude", "codex", "gemini", "copilot", "opencode", "kiro", "docker-agent"} {
 		a, _ := Lookup(name)
 		tmpl, _, ok := officialtemplates.ParseRef(a.Template)
 		if !ok {
@@ -418,5 +443,52 @@ func TestStatePaths(t *testing.T) {
 	a.StatePaths[0] = "/changed"
 	if again, _ := Lookup("claude"); again.StatePaths[0] == "/changed" {
 		t.Error("Lookup did not copy the state paths")
+	}
+}
+
+// Docker Agent has no MCP adapter. The official template makes the agent
+// file DockerAgentFile with the entry MCPEntryName, and the entry reads the
+// two MCP variables of the guest. This test checks the Dockerfile in the
+// place of a golden file.
+func TestDockerAgentFile(t *testing.T) {
+	a, ok := Lookup("docker-agent")
+	if !ok {
+		t.Fatal("no docker-agent")
+	}
+	if a.MCP != nil || a.MCPFiles("http://mcp.test:1/mcp", "t") != nil || a.MCPRemovalFiles("http://mcp.test:1/mcp") != nil {
+		t.Error("docker-agent has an MCP adapter")
+	}
+	if !slices.Contains(a.Command, DockerAgentFile) || !slices.Contains(a.Prompt, DockerAgentFile) {
+		t.Errorf("the commands do not run %s: %q, %q", DockerAgentFile, a.Command, a.Prompt)
+	}
+	tp, ok := officialtemplates.ForAgent("docker-agent")
+	if !ok {
+		t.Fatal("no official template for docker-agent")
+	}
+	fl, err := tp.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	df := string(fl[tp.Dockerfile()])
+	for _, want := range []string{
+		"'            name: " + MCPEntryName + "'",
+		// The gateway has a private address. Without this field, Docker
+		// Agent does not connect to it.
+		"'            allow_private_ips: true'",
+		"grep -qx '      allow_private_ips: true' \"${tmp}/sandpit.yaml\"",
+		"'              url: ${env." + GuestEnvMCPURL + "}'",
+		"'                Authorization: Bearer ${env." + GuestEnvMCPToken + "}'",
+		"RUN --network=none ",
+		"install -m 0644 \"${tmp}/sandpit.yaml\" " + DockerAgentFile,
+		"grep -qF 'url: ${env." + GuestEnvMCPURL + "}' \"${tmp}/sandpit.yaml\"",
+		"grep -qF 'Authorization: Bearer ${env." + GuestEnvMCPToken + "}' \"${tmp}/sandpit.yaml\"",
+	} {
+		if !strings.Contains(df, want) {
+			t.Errorf("the Dockerfile has no %q", want)
+		}
+	}
+	// The file holds no token: the guest token is only in the variable.
+	if strings.Contains(df, "MCP_SENTINEL_TOKEN_NAME=") || strings.Contains(df, "ENV MCP_") {
+		t.Error("the Dockerfile sets an MCP variable")
 	}
 }

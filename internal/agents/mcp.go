@@ -23,6 +23,17 @@ import (
 // the user (see guestproto.AgentFile.Under and OwnedPrefix). The shell
 // agent has no adapter: a program in a shell sandbox reads the variables.
 //
+// Docker Agent ("docker-agent") also has no adapter. Its configuration
+// file is also its agent file, and an entry in that file must have a
+// reference from an agent. Thus the guest agent cannot remove a stale
+// entry safely. Instead, the official template makes the agent file
+// DockerAgentFile with the entry MCPEntryName. The entry reads the two
+// variables when Docker Agent runs. The gateway has a private address, so
+// the entry sets allow_private_ips: Docker Agent does not connect to a
+// private address without it. When the gateway is off, the variables
+// are not set, so the entry cannot start. Docker Agent then shows a
+// warning and continues with its other tools. The file holds no token.
+//
 // The entry holds the token, so the guest agent writes the file with mode
 // 0600. The token works only in its own sandbox: the gateway of another
 // sandbox refuses it.

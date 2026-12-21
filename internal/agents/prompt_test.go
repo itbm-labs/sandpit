@@ -13,7 +13,10 @@ func TestPromptTable(t *testing.T) {
 		"copilot":  {"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", PromptPlaceholder},
 		"opencode": {"opencode", "run", PromptPlaceholder},
 		"kiro":     {"kiro-cli", "chat", "--no-interactive", "--trust-all-tools", PromptPlaceholder},
-		"shell":    nil,
+		"docker-agent": {
+			"docker-agent", "run", "--exec", "--yolo", "--last", "/etc/docker-agent/sandpit.yaml", PromptPlaceholder,
+		},
+		"shell": nil,
 	}
 	for _, a := range Builtin() {
 		w, ok := want[a.Name]

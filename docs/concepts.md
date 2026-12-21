@@ -160,6 +160,7 @@ for each agent. The adapter gives:
 | `gemini` | Gemini CLI | The official template `gemini` |
 | `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/sandpit/base:1` |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
+| `docker-agent` | Docker Agent | The official template `docker-agent` |
 
 Claude Code, Codex and Gemini CLI can use an account in place of an API
 key. With an OAuth login, the real tokens stay on the host, and the

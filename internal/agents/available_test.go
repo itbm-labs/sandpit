@@ -11,13 +11,14 @@ import (
 // agent.
 func TestAvailable(t *testing.T) {
 	want := map[string]bool{
-		"claude":   true,
-		"codex":    true,
-		"gemini":   true,
-		"shell":    true,
-		"copilot":  true,
-		"opencode": true,
-		"kiro":     true,
+		"claude":       true,
+		"codex":        true,
+		"gemini":       true,
+		"shell":        true,
+		"copilot":      true,
+		"opencode":     true,
+		"kiro":         true,
+		"docker-agent": true,
 	}
 	all := Builtin()
 	if len(all) != len(want) {

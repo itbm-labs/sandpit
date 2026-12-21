@@ -196,8 +196,8 @@ The request accepts these fields: `agent` (required), `name`, `workspace`,
 `agent_args`, `labels` and `start` (default `true`). If a sandbox for the
 same workspace, agent and mode exists, the operation returns it.
 
-- `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or
-  `shell`.
+- `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
+  `docker-agent` or `shell`.
 - `backend` is `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
   With no `backend`, the daemon uses the `backend` setting. `auto` selects
   the first backend that works on the host: `libkrun`, then `vz`, then

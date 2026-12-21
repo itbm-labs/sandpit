@@ -46,6 +46,7 @@ See [Agent templates on first use](#agent-templates-on-first-use).
 | `copilot` | The base template and GitHub Copilot CLI. | `copilot` | No |
 | `opencode` | The base template and OpenCode. | `opencode` | No |
 | `kiro` | The base template and Kiro CLI. | `kiro` | No |
+| `docker-agent` | The base template and Docker Agent. | `docker-agent` | No |
 
 The base template:
 
@@ -68,6 +69,10 @@ The agent templates:
 - The `kiro` template downloads the Kiro CLI release archive from
   `prod.download.cli.kiro.dev` and checks its SHA-256. The Sandpit project
   does not redistribute Kiro CLI.
+- The `docker-agent` template downloads the Docker Agent release binary
+  from GitHub and checks its SHA-256. GitHub sends the download to
+  `release-assets.githubusercontent.com`. The Sandpit project does not
+  redistribute Docker Agent.
 
 ### Contents of the base template
 
@@ -219,6 +224,7 @@ allow:
 | All | Docker Hub, for the Dockerfile frontend `docker/dockerfile:1`: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` |
 | `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
 | `kiro` | `prod.download.cli.kiro.dev` |
+| `docker-agent` | `github.com`, `release-assets.githubusercontent.com` |
 
 The `balanced` preset allows all these hosts except
 `prod.download.cli.kiro.dev`. For the `kiro` template, add a rule:
@@ -740,6 +746,7 @@ The labels of the official templates:
 | `copilot` | `copilot --yolo --no-auto-update --disable-client-telemetry` | `github`, `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
 | `opencode` | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of the model providers on port 443 |
 | `kiro` | `kiro-cli chat --trust-all-tools` | `kiro`, `github` | The six hosts of the `kiro` service on port 443 |
+| `docker-agent` | `docker-agent run --yolo /etc/docker-agent/sandpit.yaml` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | The API hosts of the model providers and `models.dev`, on port 443 |
 
 The `env` labels of the agent templates:
 
@@ -749,10 +756,21 @@ The `env` labels of the agent templates:
 | `copilot` | `COPILOT_ALLOW_ALL=true`, `COPILOT_AUTO_UPDATE=false`, `COPILOT_TELEMETRY_DISABLED=true` |
 | `opencode` | `OPENCODE_DISABLE_AUTOUPDATE=1` |
 | `kiro` | `KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json` |
+| `docker-agent` | `TELEMETRY_ENABLED=false`, `DOCKER_AGENT_HIDE_TELEMETRY_BANNER=1`, `DOCKER_AGENT_NO_TOUR=1` |
 
 `COPILOT_ALLOW_ALL=true` trusts the working folder, so Copilot CLI does not
 show its folder-trust prompt. It then loads the skills, plugins, MCP servers
 and hooks of the workspace.
+
+The `docker-agent` template has the agent file
+`/etc/docker-agent/sandpit.yaml`. The build makes it from the default agent
+of Docker Agent, and adds the MCP gateway of the sandbox as the toolset
+`mcp-gateway`. The toolset reads the variables `MCP_GATEWAY_URL` and
+`MCP_SENTINEL_TOKEN_NAME` when Docker Agent starts, so the file holds no
+token. The toolset has `allow_private_ips: true`, because the gateway has a
+private address. Without this field, Docker Agent does not connect to the
+gateway. See [Agents in the sandbox](mcp.md#agents-in-the-sandbox).
+Docker Agent gets its model catalogue from `models.dev`.
 
 ### Other agents
 

@@ -152,6 +152,7 @@ them to the policy file.
 | `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
 | `opencode` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of its model providers |
 | `kiro` | The hosts of the `kiro` service. See [Kiro CLI](credentials.md#kiro-cli). |
+| `docker-agent` | `api.anthropic.com:443`, `api.openai.com:443`, `generativelanguage.googleapis.com:443`, `openrouter.ai:443`, `api.groq.com:443`, `api.mistral.ai:443`, `api.x.ai:443`, `models.dev:443` |
 | `shell` | None |
 
 The rules of `claude`, `codex` and `gemini` include the login and token
@@ -159,7 +160,8 @@ hosts of their OAuth provider, so that an
 [OAuth login](credentials.md#oauth-logins) works. Codex sends its requests
 to `chatgpt.com` with a ChatGPT login. Gemini CLI sends its requests to
 `cloudcode-pa.googleapis.com` with a Google login. The rules of `gemini`
-do not include other Google hosts. A sandbox keeps the agent rules of
+do not include other Google hosts. Docker Agent gets its model catalogue
+from `models.dev`. A sandbox keeps the agent rules of
 its create. A sandbox that you made with an earlier version of Sandpit has
 only the API host, for example `api.anthropic.com:443`. To get the new
 rules, make the sandbox again, or add the rules for the sandbox.

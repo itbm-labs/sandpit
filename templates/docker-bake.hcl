@@ -21,7 +21,7 @@ variable "PLATFORMS" {
 }
 
 group "default" {
-  targets = ["base", "claude-code", "codex", "copilot", "gemini", "kiro", "opencode"]
+  targets = ["base", "claude-code", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode"]
 }
 
 target "base" {
@@ -54,6 +54,11 @@ target "codex" {
 target "copilot" {
   inherits = ["_agent"]
   context  = "templates/copilot"
+}
+
+target "docker-agent" {
+  inherits = ["_agent"]
+  context  = "templates/docker-agent"
 }
 
 target "gemini" {

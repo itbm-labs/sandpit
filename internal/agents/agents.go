@@ -3,7 +3,8 @@
 //
 // Phase 1 has Claude Code ("claude"), Codex ("codex") and Gemini CLI
 // ("gemini"), and a plain "shell". Phase 2 adds GitHub Copilot CLI
-// ("copilot"), OpenCode ("opencode") and Kiro CLI ("kiro"). Another agent
+// ("copilot"), OpenCode ("opencode") and Kiro CLI ("kiro"). Docker Agent
+// ("docker-agent") also has an adapter. Another agent
 // runs with the shell adapter and a template that sets the command label,
 // for example "sandpit run shell --template my-agent:1". A template can
 // override the values with OCI labels (see package templates).

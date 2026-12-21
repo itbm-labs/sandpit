@@ -229,6 +229,16 @@ has no entry. A program in a shell sandbox reads these variables:
 - `MCP_GATEWAY_URL`: the URL of the gateway.
 - `MCP_SENTINEL_TOKEN_NAME`: the token of the sandbox.
 
+The guest agent writes no entry for the `docker-agent` agent. The official
+template `docker-agent` has the agent file `/etc/docker-agent/sandpit.yaml`
+with the entry `mcp-gateway`. The entry reads the two variables when Docker
+Agent starts, so the file holds no token. The gateway has a private
+address, and Docker Agent does not connect to a private address unless the
+entry has `allow_private_ips: true`. An agent file of your own must also
+have this field. When the variables are not set,
+Docker Agent shows a warning for the entry and continues with its other
+tools.
+
 The entries of the user in the file stay. Sandpit changes only its own
 entry. In `config.toml`, Sandpit changes only the block between
 `# BEGIN sandpit (managed)` and `# END sandpit (managed)`.

@@ -44,7 +44,7 @@ import (
 // The agent template folders and the bake file. A folder name that starts
 // with "." or "_" is not embedded, so the folders keep to plain names.
 //
-//go:embed docker-bake.hcl claude-code codex copilot gemini kiro opencode
+//go:embed docker-bake.hcl claude-code codex copilot docker-agent gemini kiro opencode
 var files embed.FS
 
 // defaultBaseImage is the default base image reference. Packagers set it
@@ -94,6 +94,8 @@ var templates = []Template{
 	{Name: "claude-code", Agent: "claude", Hosts: npmHosts},
 	{Name: "codex", Agent: "codex", Hosts: npmHosts},
 	{Name: "copilot", Agent: "copilot", Hosts: npmHosts},
+	// GitHub sends the release download to its asset host.
+	{Name: "docker-agent", Agent: "docker-agent", Hosts: []string{"github.com:443", "release-assets.githubusercontent.com:443"}},
 	{Name: "gemini", Agent: "gemini", Hosts: npmHosts},
 	{Name: "kiro", Agent: "kiro", Hosts: []string{"prod.download.cli.kiro.dev:443"}},
 	{Name: "opencode", Agent: "opencode", Hosts: npmHosts},

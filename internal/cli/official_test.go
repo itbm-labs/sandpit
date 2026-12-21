@@ -531,7 +531,7 @@ func TestTemplateBuildOfficial(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--official", "nope"}, `unknown official template "nope": use claude-code, codex, copilot, gemini, kiro, opencode`},
+		{[]string{"--official", "nope"}, `unknown official template "nope": use claude-code, codex, copilot, docker-agent, gemini, kiro, opencode`},
 		{[]string{"--official", "kiro", "-f", "Dockerfile"}, "--file does not work with --official"},
 		{[]string{"--official", "kiro", "app"}, "sandpit template build takes no arguments"},
 		{[]string{"--official", "kiro", "--build-arg", "X=1"}, "give it a name with -t"},
