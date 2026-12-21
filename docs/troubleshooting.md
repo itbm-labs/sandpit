@@ -995,6 +995,11 @@ a running sandbox does not have a new feature until it starts again.
 | "the guest agent of sandbox NAME cannot write agent files" | Stop the sandbox, and start it again. The next start writes the files. |
 | "the guest agent of the export VM cannot export layers; install sandpit-init of the same release as the daemon" | Install the `sandpit-init` of the same release as the daemon. A package or a tarball of one release has the correct file. |
 | A program in the sandbox cannot open a URL with the browser shim | Stop the sandbox, and start it again. Also check that `oauth.browser_shim` is `true`. |
+| "the guest agent of sandbox NAME has no SSH server" | Stop the sandbox, and start it again. Then `ssh`, `sftp` and the editors can connect. |
+| "the guest agent of sandbox NAME does not support port forwarding" | Stop the sandbox, and start it again. |
+| "the guest agent of sandbox NAME cannot run the PHASE phase of its kits" | The guest agent is older than the daemon. Update Sandpit and its guest files, then make the sandbox again with `sandpit recreate NAME`. |
+| "the guest agent of sandbox NAME cannot confine the workload of its kits", or cannot start the Docker Engine, write the agent context or give host ports | The same as above: update Sandpit, then run `sandpit recreate NAME`. The error has the reason `kit_capability_unsupported`. |
+| "the guest agent of sandbox NAME cannot apply TYPE; update Sandpit, then start the sandbox again" | Update Sandpit, then run `sandpit recreate NAME`. |
 
 To restart a sandbox:
 
@@ -1055,6 +1060,15 @@ KStatusNotifierItem Support". See
 With no tray, the app shows the approvals in the approval window, in the
 Approvals view and in the notifications.
 
+### The desktop app refuses a remote daemon
+
+The app stops with exit code 2 and the message "the --host value is a
+remote daemon" or "SANDPIT_HOST is a remote daemon". The app connects only
+to the local daemon of your user.
+
+- Unset `SANDPIT_HOST`, or set it to a `unix://` or `npipe://` host.
+- Use the CLI with `--host` for a remote daemon.
+
 ## A fetch from a sandbox in clone mode fails
 
 | Error | What to do |
@@ -1074,22 +1088,208 @@ A create in clone mode fails when the host repository has a remote
 See [Problems and fixes](ports.md#problems-and-fixes) in the page about
 published ports.
 
-## A command says "comes in phase N"
+## The daemon refuses a request with 401 or 403
 
-The feature is not available in this release. The CLI stops with exit code
-125, and the API returns `not_implemented` (HTTP 501). See the roadmap in
-the [README](../README.md#status).
+A request on the remote socket or on the TLS listener needs a token. See
+[Remote daemons](remote.md).
+
+| Problem | What to do |
+| --- | --- |
+| HTTP 401 (`unauthenticated`) | Give a valid token. Save the host with `sandpit host add`, or set `SANDPIT_TOKEN`. A token that expired or that was revoked does not work: make a new token on the server with `sandpit token create`, and save the host again. |
+| HTTP 403 with the reason `insufficient_scope`, for example "this request needs the admin scope; the token has the run scope" | Use a token with the scope that the message names. |
+| HTTP 403 with the reason `org_locked` | The organisation policy does not allow the change. Run `sandpit policy org show`, and ask your administrator. |
+| HTTP 403 with the reason `org_policy_invalid` | The organisation policy is not valid or expired. See [The organisation policy is not valid](#the-organisation-policy-is-not-valid). |
+| HTTP 403 with the reason `kit_approval_required` | See [A kit sandbox cannot be made](#a-kit-sandbox-cannot-be-made). |
+| HTTP 503 with a `Retry-After` header after many failed requests | The daemon blocks a source for 30 seconds after 20 failed authentications in a minute. Correct the token, wait, and try again. |
+| A `run` token cannot use a folder | Each host folder must be in the roots of the token. Make a token with `--root` for the folder. |
+
+## A kit sandbox cannot be made
+
+The error has a reason. See [Correct problems](kits.md#correct-problems)
+in the page about kits.
+
+| Reason | What to do |
+| --- | --- |
+| `kit_capability_unsupported` | The daemon does not support a required type of the kits, for example `usb-device@1` or `kvm@1`. Use other kits. For an optional type, turn it off with `--reject-capability TYPE`. When the message names the guest agent, see [The guest agent of a sandbox is old](#the-guest-agent-of-a-sandbox-is-old). |
+| `kit_approval_required` | Approvals are off, and the kits need new permissions. Run `sandpit kit inspect REF...`, then store a grant with `sandpit kit grant REF...`. |
+| `kit_credential_missing` | Set the secret with `sandpit secret set NAME --sandbox SANDBOX`, or log in to the registry. Then start the sandbox again. |
+| `org_locked` | The organisation policy does not allow the kit or the type. Use other kits, or ask your administrator. |
+
+## A host port of a kit does not work
+
+A kit host port (`host-port@1`) connects a port in the sandbox to a
+service on the loopback address of the host. See
+[Ports](kits.md#ports-port1-host-port1) in the page about kits.
+
+| Problem | Cause and what to do |
+| --- | --- |
+| A connection fails, and a later connection works | The host service did not run at the time of the first connection. Start the host service before the program in the sandbox connects. |
+| The start stops with the code `conflict` | A program in the sandbox uses the sandbox port of a host port. Stop that program, or change the port in the kit. |
+| On a Windows host, a UDP flow stops | The host service refused a datagram. Windows then ends the flow. Start the host service, then send again. |
+| On a Windows host, a `dual` TCP port does not reach a service on `::1` | On Windows, the daemon does not try `::1` after `127.0.0.1` refuses the connection. Make the host service listen on `127.0.0.1`, or set the family `ipv6`. |
+| A connection resets when you stop or cancel a start | A connection at the time of a cancel can get a reset. Connect again. |
+
+## An MCP server does not work
+
+Run `sandpit mcp status SANDBOX` to see the state of each server. See
+[Correct problems](mcp.md#correct-problems) in the page about MCP servers.
+
+| Problem | What to do |
+| --- | --- |
+| The state is `needs_login` | The server needs an OAuth login, or it refused the token. Run `sandpit mcp login NAME`. |
+| The state is `needs_approval` | Run `sandpit mcp approve NAME`. Examine the URL, the command and the secrets first. |
+| The state is `stopped` after `sandpit mcp approve` or `sandpit mcp enable` | This is correct. The gateway connects at the next request of the agent. |
+| The state is `denied` | The network policy denies the host of the server. Run `sandpit policy check URL --sandbox SANDBOX` to see the rule. |
+| The state is `failed` | Read `ERROR`. For a remote server, set the secret again. For a local server, use an image with the program. |
+| The agent gets HTTP 401 from the gateway | The token is missing, or it is the token of another sandbox. |
+| A request gets the error -32003 | A rate limit of the server applies. See [A request gets HTTP 429](#a-request-gets-http-429). |
+
+## The organisation policy is not valid
+
+Sandpit fails closed. The gateway denies all traffic with the rule
+`org:invalid`, and `create` and `start` fail with the reason
+`org_policy_invalid` (exit code 125).
+
+1. Show the error:
+
+   ```console
+   $ sandpit policy org show
+   ```
+
+2. Ask your administrator to deploy a valid bundle. The serial must not be
+   lower than the serial of the last valid bundle.
+
+3. Wait 30 seconds, or load the bundle at once:
+
+   ```console
+   $ sandpit policy org reload
+   ```
+
+The running sandboxes get their network back at once. See
+[Problems](org-policy.md#problems) in the page about the organisation
+policy.
+
+Seven days before the bundle expires, `sandpit policy org show` shows a
+warning, and the daemon sends an `org-policy` alert once a day. Ask your
+administrator for a new bundle before the expiry.
+
+## An event sink does not send events
+
+Run `sandpit system sinks ls` to see the state and the error of each sink.
+See [Problems](event-sinks.md#problems) in the page about event sinks.
+
+| Problem | What to do |
+| --- | --- |
+| `STATE` is `failing`, and `ERROR` tells that the daemon cannot connect | Make sure that the host can reach the endpoint. An `otlp` or `http` sink uses `HTTPS_PROXY` and `NO_PROXY` of the daemon, not `network.upstream_proxy`. |
+| `ERROR` tells HTTP status 401 or 403 | Set the credential of the sink again with `sandpit system sinks credential NAME`. |
+| `STATE` is `disabled` | Read `ERROR`. Correct the entry in the settings, then reload the settings. |
+| `DROPPED` grows | Make the `queue` larger, or select fewer `types`. |
+
+After 5 minutes of failure, the daemon sends the alert `event-sink`.
+
+## A credential helper fails
+
+The message has `credential helper "NAME":`. The daemon log has
+the error and the start of the error output of the helper. See
+[When a helper fails](credentials.md#when-a-helper-fails).
+
+| Message | What to do |
+| --- | --- |
+| "the helper did not answer in time" | Make sure that the helper works. Run it by hand. The default limit is 10 seconds. To change it, set `credential_helpers.timeout`. |
+| "the helper needs a login or is locked" | Log in to the password manager or the secret manager of the helper, or unlock it. Then try again. |
+| "the helper has no value for the key" | Check the key. Run `sandpit secret helpers keys NAME` to see the keys. |
+| "the helper program is not installed" | Put the program `sandpit-credential-NAME` in a folder of the setting `credential_helpers.dirs`. |
+| "the helper program is not safe to run" | Make the program and its folder belong to the user of the daemon or to root. Remove the write access of the group and of other users, for example with `chmod go-w`. |
+| "the helper failed" | Run the helper by hand to find the problem. |
+
+While a helper fails, the sandbox gets `502 Bad Gateway` for its requests
+that the gateway decrypts. The daemon sends the alert `credential-helper`
+at most once each 5 minutes for each secret.
+
+## A driver plug-in does not run
+
+1. Show the state and the error of each plug-in:
+
+   ```console
+   $ sandpit system plugins
+   ```
+
+2. Read the end of the log of the plug-in:
+
+   ```console
+   $ tail -n 50 ~/.local/share/sandpit/plugins/NAME.log
+   ```
+
+| Error | What to do |
+| --- | --- |
+| "the SHA-256 digest of the plug-in program is not the sha256 of the settings" | Give the digest of the program in `drivers.plugins[].sha256`, for example from `sha256sum PROGRAM`. Then restart the daemon. |
+| The program or its folder is not safe | Make the program and its folders belong to the user of the daemon or to root. Remove the write access of the group and of other users. |
+| The plug-in does not start in 10 seconds | Run the program by hand, and read its log. |
+| The state is `disabled` | The organisation policy does not allow driver plug-ins. Ask your administrator. |
+
+The daemon reads `drivers.plugins` only when it starts. After a change,
+restart the daemon. A sandbox on a plug-in that did not run at the start
+of the daemon gets the state `error`. See
+[The states of a plug-in](plugins.md#the-states-of-a-plug-in).
+
+## A request gets HTTP 429
+
+A rate limit of a credential applies (`credentials.rate_limits`). The
+answer is a text page. It names the host, the rule
+`builtin:credential-rate-limit`, the credential and the limit.
+
+- Wait for the seconds of the `Retry-After` header.
+- To see the blocked requests, run
+  `sandpit policy log --decision deny`.
+- To allow more requests, change the limit in `settings.yaml`, then
+  reload the daemon.
+
+An MCP server gets the error -32003 in place of HTTP 429. See
+[Rate limits](credentials.md#rate-limits).
+
+## An editor cannot connect to a sandbox
+
+See [Correct problems](editors.md#correct-problems) in the page about the
+editors.
+
+- `ssh` shows "Host key verification failed" after you made a new sandbox
+  with an old name. Run `sandpit editor open NAME` or
+  `sandpit editor setup` again. See
+  [A new sandbox with an old name](editors.md#a-new-sandbox-with-an-old-name).
+- The editor stops while it downloads its server. The network policy
+  blocks the download hosts. See
+  [The server download](editors.md#the-server-download).
+- The proxy shows "has no SSH server". See
+  [The guest agent of a sandbox is old](#the-guest-agent-of-a-sandbox-is-old).
+
+## A command says that a feature is not available
+
+The message is "FEATURE is not available in this version of Sandpit". For
+example, an agent or a credential service can be in the list, but not in
+this version. The CLI stops with exit code 125, and the API returns
+`not_implemented` (HTTP 501).
+
+- Run `sandpit services` to see the credential services. A service with
+  `later` in the AVAILABLE column is not in this version.
+- An event sink with a type or a format that this version does not have
+  gets the state `disabled`. See
+  [An event sink does not send events](#an-event-sink-does-not-send-events).
+- Update Sandpit to get new features. See [Install](install.md).
 
 ## Exit codes of the CLI
 
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | The command failed on the host, for example a local file that is not valid. |
-| 125 | A Sandpit error: a wrong command line, an error from the daemon, no connection to the daemon, or a feature of a later phase. |
+| 1 | The command failed on the host, for example a local file that is not valid, or you did not confirm a question. |
+| 125 | A Sandpit error: a wrong command line, an error from the daemon, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox is not found. |
-| Other | The exit code of the agent or the command (`sandpit run` and `sandpit exec`). |
+| 255 | `sandpit editor proxy` failed. `ssh` uses the same code for a connection error. |
+| Other | The exit code of the agent or the command (`sandpit run`, `sandpit attach` and `sandpit exec`). |
+
+The desktop app stops with exit code 2 when you give it a remote daemon.
+See [The desktop app refuses a remote daemon](#the-desktop-app-refuses-a-remote-daemon).
 
 ## Slow file access
 

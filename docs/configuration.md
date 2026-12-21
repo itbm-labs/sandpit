@@ -40,8 +40,20 @@ See
 [Troubleshooting](troubleshooting.md#a-sandbox-uses-more-cpu-or-memory-than-its-limits).
 The approval settings have an effect at once.
 
-A reload does not change `decision_hooks` or `network.upstream_ca_file`. If
-you change one of these keys, restart the daemon:
+A reload also reads `policy.yaml`, the organisation policy, the event
+sinks and `mcp.yaml` again.
+
+A reload does not change these keys:
+
+- `decision_hooks`
+- `network.upstream_ca_file`
+- `remote.ssh` and the `remote.tls` keys
+- `drivers.plugins`
+
+If you change one of these keys, restart the daemon. Until the restart,
+the daemon uses the old values. Its log then shows the error "settings
+reloaded, but the changes of KEY apply only after a restart of the
+daemon". To restart the daemon:
 
 ```console
 $ systemctl --user restart sandpitd
@@ -96,6 +108,28 @@ mirror:
   enabled: true
   max_size: 20GiB
   host_credentials: true
+remote:
+  ssh: true
+  tls:
+    listen: ""           # for example 0.0.0.0:7443
+mcp:
+  gateway: true
+  call_timeout: 60s
+  max_result: 4MiB
+  helper:
+    idle_timeout: 10m
+event_sinks:
+  - name: audit-file
+    type: jsonl
+    path: /home/me/sandpit-events.jsonl
+credentials:
+  rate_limits:
+    anthropic: 100/m
+credential_helpers:
+  timeout: 10s
+  cache_ttl: 5m
+drivers:
+  plugins: []
 ```
 
 ### Keys
@@ -104,7 +138,7 @@ mirror:
 | --- | --- | --- |
 | `backend` | `auto` | The backend of new sandboxes: `auto`, `gvisor`, `libkrun`, `vz`, `microvm`, `openvmm` or the name of a driver plug-in of `drivers.plugins`. `auto` never selects a driver plug-in. `auto` selects the first backend that works on the host: `libkrun`, then `vz`, then `openvmm`, then `gvisor`. When no backend works, `auto` selects `gvisor` when the daemon has it, else the first backend of the daemon. The error of the create then tells why that backend does not work. The daemon keeps the result of the check of a backend for 10 minutes when the backend works, and for 15 seconds when it does not. `microvm` selects the microVM backend of the host: `libkrun` on Linux, `vz` on macOS, `openvmm` on Windows. On Linux, `vz` and `openvmm` give an error. On macOS, `gvisor`, `libkrun` and `openvmm` give an error. On Windows, `gvisor`, `libkrun` and `vz` give an error. The releases have no macOS or Windows files yet (see [macOS](install.md#macos) and [Windows](install.md#windows)). A sandbox keeps the backend of its create, so a change applies only to new sandboxes. |
 | `resources.cpus` | Half of the host CPUs, at least 1 | The CPU limit of a new sandbox. |
-| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. |
+| `resources.memory` | Half of the host memory, from 512 MiB to 32 GiB | The memory limit of a new sandbox. Sandpit reads the memory of the host only on Linux. On macOS and Windows, the default is 4 GiB. |
 | `resources.disk` | `64GiB` | The disk limit of a new sandbox. On the gVisor backend, the daemon stops a sandbox that uses more than its limit. On the microVM backends (`libkrun`, `vz` and `openvmm`), the limit is the size of the disk of the sandbox. When that disk is full, programs in the sandbox get the error "No space left on device", and the sandbox continues to run. |
 | `approvals.enabled` | `false` | Ask the user about connections that no rule matches. See [Approvals](network-policy.md#approvals). This key does not change the approvals of SSH signatures. |
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
@@ -116,11 +150,11 @@ mirror:
 | `microvm.kernel_path` | empty | The guest kernel, for development builds: `libkrunfw.so.5` on Linux, an uncompressed kernel `Image` on macOS, or on Windows an uncompressed kernel (`vmlinux` on x64, `Image` on Arm64). Empty means the kernel of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. |
 | `microvm.openvmm_path` | empty | The `openvmm.exe` program of the OpenVMM backend on Windows. Empty means the `openvmm.exe` of the Sandpit package. Give an absolute path. A change applies at the next start of a sandbox. See [The OpenVMM backend](#the-openvmm-backend). |
 | `microvm.windows_appcontainer` | `false` | Run the processes of the OpenVMM backend in an AppContainer, in addition to the restricted token and the job object. This key applies only on Windows. A change applies at the next start of a sandbox. See [The OpenVMM backend](#the-openvmm-backend). |
-| `hooks.create` | empty | Executables that run when a sandbox is made. |
-| `hooks.start` | empty | Executables that run when a sandbox starts. |
-| `hooks.stop` | empty | Executables that run when a sandbox stops. |
-| `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` or `url`, and an optional `timeout` (default 2 seconds). See [Decision hooks](network-policy.md#decision-hooks). |
-| `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. |
+| `hooks.create` | empty | Programs that run when a sandbox is made. Give absolute paths. See [Lifecycle hooks](#lifecycle-hooks). |
+| `hooks.start` | empty | Programs that run when a sandbox starts. Give absolute paths. |
+| `hooks.stop` | empty | Programs that run when a sandbox stops. Give absolute paths. |
+| `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
+| `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
 | `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
 | `ssh_agent.socket` | empty | The socket of the SSH agent on the host that the daemon forwards to sandboxes. Empty means the first socket of a fixed list that passes the checks of the daemon. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. The daemon reads the value for each new guest connection, so a change has an effect at once, also for running sandboxes. See [The SSH agent socket of the host](credentials.md#the-ssh-agent-socket-of-the-host). |
@@ -132,17 +166,17 @@ mirror:
 | `mirror.enabled` | `true` | Turn on the pull-through registry mirror for Docker Engine in each sandbox. The mirror keeps the image layers in a cache on the host, so the next pull of the same image is fast. A change applies at the next start of a sandbox. See [The registry mirror](#the-registry-mirror). |
 | `mirror.max_size` | `20GiB` | The maximum size of the cache of the registry mirror: `0`, or at least `1GiB`. `0` turns the cache off. The mirror then gets each pull from the registry and keeps nothing. A change has an effect at once for new downloads. See [The registry mirror](#the-registry-mirror). |
 | `mirror.host_credentials` | `true` | Let the registry mirror use your registry credentials on the host. Then a sandbox can pull the private images that you can pull on the host, with no registry secret in the sandbox. A change has an effect at once. See [The registry mirror](#the-registry-mirror). |
-| `remote.ssh` | `true` | Make the remote socket, `<runtime>/sandpitd-remote.sock` (on Windows, a named pipe). A client on another host connects to it over SSH. Each request on the remote socket needs a token. A change applies at the next start of the daemon. |
+| `remote.ssh` | `true` | Make the remote socket, `<runtime>/sandpitd-remote.sock` (on Windows, a named pipe). A client on another host connects to it over SSH. Each request on the remote socket needs a token. A change applies at the next start of the daemon. See [Remote access](#remote-access). |
 | `remote.tls.listen` | empty | The address of the TLS listener of the daemon, for example `0.0.0.0:7443`. The host part is empty (all addresses), an IP address or a DNS name. The port is from 1 to 65535. Empty means no TLS listener. The listener uses TLS 1.3, and each request needs a client certificate and a token. A change applies at the next start of the daemon. |
 | `remote.tls.names` | empty | The DNS names and IP addresses of the server certificate that the daemon makes, at most 32. Empty means the host name. A change applies at the next start of the daemon. |
 | `remote.tls.cert_file`, `remote.tls.key_file` | empty | The PEM files of your own server certificate and its private key. Set both or neither. Empty means that the daemon makes its own CA and server certificate. It writes the certificates to `<data>/remote-tls/` and keeps the private keys in the secret store. Give absolute paths. A change applies at the next start of the daemon. |
 | `remote.tls.client_ca_file` | empty | The PEM file of your own CA for client certificates. Empty means the CA of the daemon. With your own CA, the daemon cannot make client certificates. Give an absolute path. A change applies at the next start of the daemon. |
-| `mcp.gateway` | `true` | Turn on the MCP gateway in each sandbox. A change applies at the next start of a sandbox. |
+| `mcp.gateway` | `true` | Turn on the MCP gateway in each sandbox. A change applies at the next start of a sandbox. See [The MCP gateway](#the-mcp-gateway). |
 | `mcp.call_timeout` | `60s` | The longest time of one MCP request to a server, from 1 second to 10 minutes. A change has an effect at once. |
 | `mcp.max_result` | `4MiB` | The largest result of one MCP request that the gateway sends to a sandbox, from `1KiB` to `32MiB`. A change has an effect at once. |
 | `mcp.helper.resources.cpus`, `mcp.helper.resources.memory`, `mcp.helper.resources.disk` | 1 CPU, `512MiB`, the `resources.disk` value | The limits of a helper sandbox that runs a local MCP server. `0` means the value of the same key in `resources`. A change applies to new helper sandboxes. |
 | `mcp.helper.idle_timeout` | `10m` | Stop a helper sandbox that gets no MCP request for this time: `0`, or from 1 minute to 24 hours. `0` means that a helper sandbox stops only with its sandbox. A change has an effect at once. |
-| `event_sinks` | empty | The places outside the daemon that get a copy of the daemon events, at most 16. Each entry has the keys `event_sinks[].*` below. The daemon reads this key again when you reload the settings. |
+| `event_sinks` | empty | The places outside the daemon that get a copy of the daemon events, at most 16. Each entry has the keys `event_sinks[].*` below. The daemon reads this key again when you reload the settings. See [Event sinks](event-sinks.md). |
 | `event_sinks[].name` | none | The name of the sink: 1 to 32 lower case letters, digits and `-`. Each sink has a different name. |
 | `event_sinks[].type` | none | `jsonl` (a file with one JSON record on each line), `syslog` (RFC 5424), `otlp` (OpenTelemetry logs) or `http` (JSON lines in HTTP POST requests). |
 | `event_sinks[].format` | `sandpit` | The format of the records: `sandpit` or `ocsf`. |
@@ -154,8 +188,8 @@ mirror:
 | `event_sinks[].endpoint` | none | For `otlp` and `http` only: the URL of the collector. It starts with `https://`, or with `http://` for a loopback address such as `127.0.0.1` or `localhost`. It has no user name, password or fragment. With the `grpc` protocol, it has no path and no query. Errors do not show the URL. Put credentials, such as the API key of a collector, in the secret store, not in the URL. |
 | `event_sinks[].protocol` | `http/protobuf` | For `otlp` only: `http/protobuf`, `http/json` or `grpc`. |
 | `event_sinks[].tls_ca_file` | empty | For `otlp`, `http` and `syslog` with `tls` only: a PEM file of CA certificates that the sink trusts in addition to the system certificates. Give an absolute path. |
-| `credentials.rate_limits` | empty | A map from a binding name to a rate limit: `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999, for example `100/m`. A binding name is a service such as `anthropic`, a custom secret, `kit:<credential name>` or `mcp:<server>`, with at most 64 characters. The name `"*"` sets the limit of each other binding; put it in quotes in YAML. The limit counts, for each sandbox, the requests into which the gateway writes the credential of the binding. Above the limit, the gateway refuses the request. At most 256 entries. Empty means no limit. A change has an effect at once. |
-| `credential_helpers.dirs` | `<config>/helpers` | The folders in which the daemon finds credential helpers (programs named `sandpit-credential-<name>`), at most 16. After them, the daemon also looks in the folder of the `sandpit` binary, which has the built-in helpers. Give absolute paths. A change has an effect at once. |
+| `credentials.rate_limits` | empty | A map from a binding name to a rate limit: `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999, for example `100/m`. A binding name is a service such as `anthropic`, a custom secret, `kit:<credential name>` or `mcp:<server>`, with at most 64 characters. The name `"*"` sets the limit of each other binding; put it in quotes in YAML. The limit counts, for each sandbox, the requests into which the gateway writes the credential of the binding. Above the limit, the gateway refuses the request. At most 256 entries. Empty means no limit. A change has an effect at once. See [Rate limits](credentials.md#rate-limits). |
+| `credential_helpers.dirs` | `<config>/helpers` | The folders in which the daemon finds credential helpers (programs named `sandpit-credential-<name>`), at most 16. After them, the daemon also looks in the folder of the daemon program (`sandpitd`), which has the built-in helpers. Give absolute paths. A change has an effect at once. See [Credential helpers](credentials.md#credential-helpers). |
 | `credential_helpers.timeout` | `10s` | The longest time of one call to a credential helper, from 1 second to 2 minutes. A change has an effect at once. |
 | `credential_helpers.cache_ttl` | `5m` | The time for which the daemon keeps a value from a credential helper in memory: `0`, or from 10 seconds to 24 hours. `0` means no cache. A change has an effect at once. |
 | `credential_helpers.pass_env` | empty | The names of more variables of the daemon environment that a credential helper gets, for example `VAULT_ADDR`, at most 64. A change has an effect at once. |
@@ -275,6 +309,118 @@ only on Windows. See
 - The disk of a sandbox is a sparse file. The data folder must be on an
   NTFS or ReFS drive.
 
+### Remote access
+
+The `remote` keys control how programs on other computers use the daemon.
+See [Remote daemons](remote.md).
+
+- `remote.ssh` is on by default. The daemon makes the remote socket. A
+  client connects over SSH, and runs `sandpit system dial-stdio` on the
+  server.
+- `remote.tls.listen` turns on the TLS listener. The listener uses TLS 1.3.
+  Each connection needs a client certificate.
+- Each request on the remote socket or on the TLS listener needs a token.
+  Make tokens with `sandpit token create`. See
+  [Tokens and scopes](remote.md#tokens-and-scopes).
+- With no `remote.tls.cert_file`, the daemon makes its own CA and server
+  certificate. Make a client bundle with
+  `sandpit system tls client create NAME`. See
+  [Connect over TLS](remote.md#connect-over-tls).
+- A sandbox cannot connect to the address of the TLS listener. The gateway
+  refuses the connection with the rule `builtin:daemon-api`.
+- A change of a `remote` key applies at the next start of the daemon.
+
+### The MCP gateway
+
+The `mcp` keys control the MCP gateway of the sandboxes. The server
+definitions are in another file, `<config>/mcp.yaml`. See
+[MCP servers](mcp.md).
+
+- With `mcp.gateway: false`, a sandbox that starts gets no MCP gateway,
+  and its agent gets no `mcp-gateway` entry. A running sandbox keeps the
+  value of its start.
+- `mcp.call_timeout` and `mcp.max_result` apply at once. A server
+  definition can have a longer time with `--timeout`, up to 1 hour.
+- `mcp.helper.resources` sets the limits of a helper sandbox. A helper
+  sandbox runs a local MCP server. A server definition can have its own
+  limits. A change applies to new helper sandboxes.
+- `mcp.helper.idle_timeout` stops a helper sandbox that gets no request for
+  this time. A change applies at once.
+- A reload reads `mcp.yaml` again. When `mcp.yaml` does not open at the
+  start of the daemon, the MCP commands fail with HTTP 503. Correct or
+  remove the file, then restart the daemon.
+
+### Event sinks
+
+`event_sinks` sends a copy of the daemon events to a file, a syslog
+server, an OpenTelemetry collector or an HTTP endpoint. See
+[Event sinks](event-sinks.md).
+
+- A reload reads `event_sinks` again. A sink that did not change
+  continues to run.
+- Put the credential of a sink in the secret store with
+  `sandpit system sinks credential NAME`. Do not put it in the URL.
+- An `otlp` or `http` sink uses `HTTPS_PROXY` and `NO_PROXY` of the daemon.
+  `network.upstream_proxy` does not apply to sinks.
+- An organisation policy can add sinks that you cannot change. See
+  [Organisation sinks](event-sinks.md#organisation-sinks).
+
+### Rate limits of credentials
+
+`credentials.rate_limits` limits how often a sandbox can use a
+credential. Each sandbox has its own limits. See
+[Rate limits](credentials.md#rate-limits).
+
+```yaml
+credentials:
+  rate_limits:
+    anthropic: 100/m
+    mcp:search: 30/m
+    "*": 1000/h
+```
+
+- Above a limit, the gateway does not send the request. The sandbox gets
+  HTTP 429 with a `Retry-After` header. An MCP server call gets the error
+  -32003.
+- After a reload, the new limit applies at the next request.
+- The limits are in the memory of the daemon. A restart of the daemon
+  gives each binding its full limit again.
+
+### Credential helpers
+
+A credential helper is a program on the host that gives the value of a
+secret, for example from a password manager. See
+[Credential helpers](credentials.md#credential-helpers).
+
+- The daemon finds the helper `NAME` as the program
+  `sandpit-credential-NAME` in the folders of `credential_helpers.dirs`.
+  Then it looks in the folder of the daemon program.
+- The program and its folders must belong to the user of the daemon or to
+  root. The group and other users must not be able to write to them.
+- A helper gets only `PATH`, `HOME`, `XDG_RUNTIME_DIR` and
+  `DBUS_SESSION_BUS_ADDRESS` of the daemon environment. On Windows, it
+  also gets `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `SystemRoot`. Add
+  more names with `credential_helpers.pass_env`, for example `VAULT_ADDR`.
+- The daemon keeps a value in memory for `credential_helpers.cache_ttl`.
+  It never writes a value from a helper to a file.
+- A change of a `credential_helpers` key applies at once.
+
+### Driver plug-ins
+
+`drivers.plugins` adds backends that run in separate programs. See
+[Driver plug-ins](plugins.md).
+
+- The daemon starts only the programs of this list. Before it starts a
+  program, it checks the SHA-256 digest of the program.
+- The program and its folders must belong to the user of the daemon or to
+  root. The group and other users must not be able to write to them. On
+  Windows, the daemon does not do this check.
+- A plug-in runs as the user of the daemon. Install only plug-ins that you
+  trust.
+- The daemon reads `drivers.plugins` only when it starts. After a change,
+  restart the daemon.
+- An organisation policy can turn off driver plug-ins.
+
 ### Change the settings from the desktop app or the API
 
 The desktop app changes the default backend and the default resources in
@@ -294,20 +440,82 @@ The other keys of `settings.yaml` change only in the file.
 
 ### Lifecycle hooks
 
-A lifecycle hook is an executable on the host. The daemon runs it with no
-shell, and sets these variables:
+A lifecycle hook is a program on the host. The daemon runs it when a
+sandbox is made (`hooks.create`), when a sandbox starts (`hooks.start`)
+and when a sandbox stops (`hooks.stop`).
+
+- Only the settings file can add hooks. A template, a kit or an
+  environment file cannot add them.
+- Give the absolute path of each program. With a relative path, the daemon
+  does not start, and a reload keeps the old settings. The daemon runs the
+  program with no shell, and does not expand `~` or variables.
+- Before each run, the daemon checks the program. The program, its folder
+  and its real folder after symbolic links must belong to the user of the
+  daemon or to root. On Windows, they can also belong to SYSTEM,
+  Administrators or TrustedInstaller. The group and other users (on
+  Windows, other accounts) must not be able to write to them. The daemon
+  skips a hook that is not safe, and writes a warning to its log.
+- The hooks of an event run one after the other, in the background. A
+  hook that fails, or that runs for more than 30 seconds, does not stop
+  the operation. The daemon writes a warning to its log.
+- A hook runs in the folder `/`. It gets no input, and the daemon discards
+  its output.
+
+You can keep your hook programs in `~/.config/sandpit/hooks/`. To correct
+a hook that is not safe, run for example `chmod go-w` on the program and
+its folder.
+
+A hook gets these variables:
 
 | Variable | Value |
 | --- | --- |
+| `SANDPIT_HOOK` | `lifecycle`. |
 | `SANDPIT_EVENT` | `create`, `start` or `stop`. |
 | `SANDPIT_SANDBOX_ID` | The sandbox ID. |
 | `SANDPIT_SANDBOX_NAME` | The sandbox name. |
 | `SANDPIT_AGENT` | The agent name. |
 | `SANDPIT_WORKSPACE` | The workspace path. It is empty for a mountless sandbox. |
+| `SANDPIT_BACKEND` | The backend of the sandbox, for example `gvisor`. |
 
-Only you can add hooks. A template cannot add them. Give the absolute path
-of each executable. You can keep your hook scripts in
-`~/.config/sandpit/hooks/`.
+A hook also gets these variables of the daemon environment, when the
+daemon has them: `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TZ`,
+`TMPDIR`, `XDG_RUNTIME_DIR` and `DBUS_SESSION_BUS_ADDRESS`. With the last
+two, a hook can send a desktop notification. On Windows, a hook also gets
+`SystemRoot`, `SystemDrive`, `windir`, `ComSpec`, `PATHEXT`, `TEMP`,
+`TMP`, `USERPROFILE`, `USERNAME`, `APPDATA`, `LOCALAPPDATA`,
+`ProgramData` and `ProgramFiles`. No other variable of the daemon goes to
+a hook. So a hook never gets a secret, a token or a proxy setting from
+the daemon environment.
+
+### Decision hooks
+
+`decision_hooks` adds programs or HTTP endpoints that decide about a
+connection when no rule matches. The protocol is in
+[Decision hooks](network-policy.md#decision-hooks) in the page about the
+network policy.
+
+- Only the settings file can add your decision hooks. An organisation
+  policy can also add hooks. Its hooks come first.
+- Each entry has `exec` or `url`, not both. `exec` is the absolute path of
+  a program. `url` is an `http` or `https` URL with a host. `timeout` must
+  not be negative. With another value, the daemon does not start, and a
+  reload keeps the old settings.
+- Before each run of an `exec` hook, the daemon checks the program, as for
+  a [lifecycle hook](#lifecycle-hooks). When the program is not safe, the
+  hook does not decide.
+- An `exec` hook runs with no shell. It gets the variable
+  `SANDPIT_HOOK=decision`, and the same variables of the daemon
+  environment as a lifecycle hook, but not `XDG_RUNTIME_DIR` or
+  `DBUS_SESSION_BUS_ADDRESS`.
+- The input of a hook has the field `phase`: `connection`, `http` or
+  `dns`. At the `dns` phase, the sandbox asks for the address of a name
+  that no rule lets resolve. Then `port` is 0, and the input has no `ip`,
+  `method` or `path`. The daemon asks the hooks at this phase only when
+  approvals are off. When a hook allows the name at this phase, the hooks
+  still decide each connection to that name.
+- The `path` of the input has no query string, because a query string can
+  hold a secret.
+- A change of `decision_hooks` applies at the next start of the daemon.
 
 ### Settings in the daemon environment
 
@@ -462,6 +670,9 @@ Keep the runtime folder path short. Unix socket paths must be shorter than
 
 | Variable | Use |
 | --- | --- |
+| `SANDPIT_TOKEN` | The API token for a remote daemon. It replaces the saved token of the host. See [Remote daemons](remote.md). |
+| `SANDPIT_TLS_BUNDLE` | The client bundle file of a `tcp://` daemon. It replaces the saved bundle of the host. |
+| `SANDPIT_SSH_COMMAND` | The `ssh` program for an `ssh://` daemon. The default is `ssh` in `PATH`. |
 | `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. `sandpit daemon start` and `stop` manage only the local daemon, so they refuse another socket: set `SANDPIT_RUNTIME_DIR` instead. An `ssh://` or `tcp://` value, or the name of a saved host, selects a remote daemon (see [`sandpit host`](cli.md#sandpit-host)). The desktop app refuses a remote daemon (see [desktop.md](desktop.md#start-the-app-for-the-first-time)). |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. The default is `runsc` in `PATH`. A path that is not an executable file counts as no `runsc` (see `SANDPIT_E2E_REQUIRE`). For contributors only. |
 | `SANDPIT_E2E_REQUIRE` | When the value is `1`, the end-to-end tests fail if they find no `runsc`. Else they skip. For contributors only. |

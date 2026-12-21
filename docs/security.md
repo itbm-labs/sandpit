@@ -27,23 +27,28 @@ sandbox disk, and you apply only the changes that you accept. See
 
 ## Threat model
 
-The table shows the controls of the current release. Controls of later
-phases have their phase.
+The table shows the controls of the current release.
 
 | Threat | Controls | Residual risk |
 | --- | --- | --- |
 | Escape from the guest to the host | On a Linux host with KVM: a microVM with its own kernel behind hardware virtualisation (libkrun). On other Linux hosts: the gVisor user-space kernel. A jailed helper process for each sandbox, with Landlock and seccomp (also for the system calls of other architectures), in its own network namespace. As root, the gVisor helper keeps no capabilities but `CAP_KILL`. User namespaces with no root. On macOS: a microVM of Virtualization.framework (vz), with a Seatbelt profile on the helper. On Windows: a microVM of OpenVMM on the Windows Hypervisor Platform, in a restricted process with no network card. See [gVisor and virtual machines](#gvisor-and-virtual-machines). | A bug in KVM, libkrun, gVisor, Virtualization.framework, the Windows Hypervisor Platform, OpenVMM or the host kernel. gVisor gives a weaker boundary than a virtual machine. With no Landlock in the kernel, only seccomp restricts a rootless helper (`helper-jail`). A daemon that runs as root gives the guest the user IDs of the host, so root in the sandbox makes root files, setuid programs included, in the workspace and the mounts (`file-ownership`). On Windows without AppContainer, an attacker in the OpenVMM process keeps some rights of your user (see [The openvmm backend on Windows](#the-openvmm-backend-on-windows)). |
 | Read of host files | Only the workspace and the mounts that you give are visible. | The agent can read all workspace files, `.env` files included. |
 | Code that runs on the host later | Host-side checks of the Git hooks and config of each Git directory that the sandbox can write, submodules and nested repositories included. Clone mode: the host repository is read-only in the sandbox, and a fetch writes only `refs/remotes/sandpit-<name>/*`. Review mode: the changes stay on the sandbox disk until you apply them, and the apply refuses `.git` paths, links out of the workspace and special files (see [Review mode](#review-mode)). | You can still run changed build scripts, for example npm scripts or a `Makefile`. Review them first. A Git directory past the search limits gets an alert, not a check. In clone mode, the commits that you fetch and merge can contain such changes. In review mode, the changes that you apply can contain such changes. |
-| Theft of credentials | Placeholders in the guest, injection on the host, removal of secrets from responses, and blocks for misuse. A custom secret goes only into HTTPS requests to its one host. For Amazon Bedrock, the gateway signs each request again with SigV4, so the guest never gets the AWS key. When two services bind one host, only one service writes its value into a request. OAuth tokens stay on the host: the guest gets placeholders, and only the host refreshes a token (see [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim)). The registry mirror keeps the registry credentials of the host in the daemon (see [Registry mirror](#registry-mirror)). | The agent can use a credential with its bound hosts, for example to spend API credit. HTTP path rules reduce this risk. Sandpit has no rate limit for a binding. A server that sends a value back in another encoding, for example the base64 form of an `Authorization: Basic` header, can show the value to the guest. The agent can pull the private images that your registry credentials allow through the mirror. |
+| Theft of credentials | Placeholders in the guest, injection on the host, removal of secrets from responses, and blocks for misuse. A custom secret goes only into HTTPS requests to its one host. For Amazon Bedrock, the gateway signs each request again with SigV4, so the guest never gets the AWS key. When two services bind one host, only one service writes its value into a request. OAuth tokens stay on the host: the guest gets placeholders, and only the host refreshes a token (see [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim)). The registry mirror keeps the registry credentials of the host in the daemon (see [Registry mirror](#registry-mirror)). A credential helper gives a value from a password manager on the host, and the value stays in the memory of the daemon (see [Credential helpers](#credential-helpers)). A rate limit for each binding stops a sandbox that uses a credential too often (see [Rate limits of credentials](#rate-limits-of-credentials)). | The agent can use a credential with its bound hosts, for example to spend API credit. HTTP path rules and rate limits reduce this risk. Sandpit sets no rate limit by default. A server that sends a value back in another encoding, for example the base64 form of an `Authorization: Basic` header, can show the value to the guest. The agent can pull the private images that your registry credentials allow through the mirror. |
 | Data exfiltration | Deny-by-default egress, DNS filtering, and an audit record for each connection. | Data can leave through an allowed host. HTTP rules, for example a deny for `POST` to a paste API, reduce this risk. |
 | Access to the host network | Loopback, private, link-local and metadata ranges are blocked. Host ports need a rule. | Hosts on your intranet that a rule allows. |
 | Traffic of containers in the sandbox | Containers use the gateway of the sandbox. On gVisor, a source NAT rule in the guest gives their traffic the address of the guest. | The policy log cannot tell which container made a connection. |
 | Attack on another sandbox | A separate helper, disk, network namespace and gateway for each sandbox. The gateway refuses the host address of each published port (`builtin:published-port`), also for a stopped sandbox. | None known in the design. |
 | Use of the SSH keys of the host | SSH agent forwarding is off by default. A filter agent on the host shows the guest only the keys that you select, and refuses requests to add, remove or lock keys. By default, each signature waits for your approval. | A program in the sandbox can use an allowed signature to log in to each server that the policy allows. An approval with the scope `sandbox` allows the key until the sandbox stops. With `--ssh-confirm=false`, the guest can sign at any time. The guest supplies the purpose, the user name and the server host key in the approval. |
 | Access to a published port | A published port listens on `127.0.0.1` by default. Only the API and the CLI publish ports. The guest agent connects only to the loopback address of the guest. | Other users and programs of the host can connect to a loopback port. On another host address, other computers can connect. Browsers send the cookies of other local services on the same host name to the server in the sandbox. |
-| Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. On Windows, the API is a named pipe that only your user and LocalSystem can open, and the daemon refuses restricted and AppContainer clients (see [The API on Windows](#the-api-on-windows)). | Other processes of the same host user can use the API, as with the Docker socket. |
-| A malicious template | A signed base template. Sandpit builds the agent templates on your computer from files in the Sandpit binaries, and the daemon never pulls an official agent template name. Kits with an approval for each capability come in phase 4. | Sandpit does not check template signatures when it pulls. A template that you choose runs with the rights of a sandbox. |
+| Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. On Windows, the API is a named pipe that only your user and LocalSystem can open, and the daemon refuses restricted and AppContainer clients (see [The API on Windows](#the-api-on-windows)). The gateway refuses each connection from a sandbox to the TLS listener of the daemon (`builtin:daemon-api`). | Other processes of the same host user can use the API, as with the Docker socket. A kit host port (`host-port@1`) does not go through the gateway (see [Remote access](#remote-access)). |
+| Use of the daemon API from another computer | The remote socket and the TLS listener need a token for each request. The TLS listener also needs a client certificate of the daemon CA. A token has a scope (`read`, `run` or `admin`), and a `run` token has more limits. After 20 failed authentications from one source in a minute, the daemon blocks that source for 30 seconds. See [Remote access](#remote-access). | A token with the `admin` scope can do all that the local user can do. A stolen token, or a stolen client bundle, works until it expires or you revoke it. |
+| A malicious template or kit | A signed base template. Sandpit builds the agent templates on your computer from files in the Sandpit binaries, and the daemon never pulls an official agent template name. A kit gets only the permissions that you approve: a create with new permissions waits for a kit approval or needs a grant. The workload of a kit runs with the default capabilities of Docker and a seccomp filter. See [Kits](#kits). | Sandpit does not check template or kit signatures when it pulls. A template or a kit that you choose runs with the rights of a sandbox. The install hooks of a kit have no confinement in the guest. |
+| A malicious MCP server or tool result | The credentials of a remote server stay on the host. A local server runs in a helper sandbox, never on the host. The gateway removes known credential values from the answers, and blocks a secret in tool arguments. Sampling and elicitation are off by default. See [MCP servers](#mcp-servers). | A tool result can hold text that tells the agent to do something (prompt injection). The gateway finds a credential value only in its plain and JSON forms. |
+| A changed or missing organisation policy | A minisign signature, owner checks of the files, a serial and an expiry date. When the bundle is not valid or expired, Sandpit fails closed. See [Organisation policy](#organisation-policy). | A user with administrator rights, or a user who runs a changed Sandpit program. |
+| Code that the daemon runs on the host | Only the settings file can add driver plug-ins and lifecycle hooks. Only the settings file and the organisation policy can add decision hooks. The daemon runs a credential helper only from the folders of the settings and from its own folder. The daemon checks the owner and the mode of each program before it runs it, and gives it a small environment. A plug-in must have the SHA-256 digest of the settings. See [Credential helpers](#credential-helpers), [Driver plug-ins](#driver-plug-ins) and [Hooks](#hooks). | These programs are trusted code. They run as the daemon user, with all the rights of that user. |
+| Data that goes to an event sink | A record keeps only the fields that the daemon knows are safe: never a secret value, a token, a header value or the query of a URL. The credentials of a sink stay in the secret store. See [Event sinks](#event-sinks). | The receiver of a sink sees the names of sandboxes, hosts, paths and decisions. |
+| SSH from an editor into a sandbox | No network listener. Access to the daemon API is the authentication. No agent forwarding through the editor, and `ssh -L` reaches only the loopback addresses of the sandbox. See [SSH and editors](#ssh-and-editors). | A hostile sandbox can try to attack the editor through its remote connection. |
 | Secrets in a saved template | A save leaves out the files of agent logins, removes the Sandpit CA and the mirror settings, and looks for the secret values that Sandpit knows. A finding stops the save. See [Template saves](#template-saves). | The save finds only the values that Sandpit knows. It does not find a secret that you typed into the sandbox. |
 | A URL from the sandbox in the host browser | The browser shim sends each URL to the daemon. The daemon opens only HTTPS URLs that the policy allows. It asks you about each URL that is not a login URL of a service of the sandbox, unless you allowed the host for the sandbox before. See [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim). | A page that you approve opens with the cookies and the logins of your host browser. |
 | A changed environment file | `sandpit env up` shows a plan and asks for trust when the file or its real paths change. See [Environment files](#environment-files). | A user can trust a file without a check. `--yes` trusts the file with no question. |
@@ -60,17 +65,28 @@ phases have their phase.
   the output of `git upload-pack` in clone mode. It also includes the
   file lists and the file data of review mode, the URLs of the browser
   shim, the redirects of OAuth logins, the files of a template save, and
-  the answers of registries to the mirror. `sandpit cp` from a sandbox
-  refuses path traversal, links that point out of the target folder, more
-  than one top entry, and links that the sandbox can make at the
-  destination (see [Copy files](workspaces.md#copy-files)).
+  the answers of registries to the mirror. It also includes the MCP
+  requests of the agent, the results of kit hooks, the SSH data of the
+  guest and the frames of kit host ports. The answers of MCP servers are
+  also untrusted. The daemon cleans all text from credential helpers and
+  driver plug-ins before the text goes into a log, an event or an error.
+  `sandpit cp` from a sandbox refuses path traversal, links that point out
+  of the target folder, more than one top entry, and links that the
+  sandbox can make at the destination (see
+  [Copy files](workspaces.md#copy-files)).
 - **No secret in logs.** The proxy removes auth headers and known secret
   values from all logs and events. Logs record only the names of the
   headers that the proxy changed. No log, event or error contains an OAuth
   token, an authorisation code, a PKCE verifier or a state value. Logs of
-  a browser URL contain only its host and path.
-- **The CA key stays in the secret store.** Leaf certificates are valid for
-  24 hours and stay only in memory.
+  a browser URL contain only its host and path. No log, event or error
+  contains an API token, a token of an MCP server, the key or the value of
+  a credential helper, a credential of an event sink or an argument value
+  of a kit.
+- **The CA keys stay in the secret store.** The Sandpit CA signs the leaf
+  certificates of the gateway. Leaf certificates are valid for 24 hours
+  and stay only in memory. The private keys of the TLS listener are the
+  system secrets `remote-tls-ca-key` and `remote-tls-server-key`. The
+  folder `<data>/remote-tls/` holds only the certificates.
 - **The daemon runs as the user, not as root.** The gVisor backend uses the
   `newuidmap` and `newgidmap` helpers for user namespaces. A daemon that
   runs as root works, but the sandbox then has no user namespace: the files
@@ -87,7 +103,11 @@ phases have their phase.
   helper. It also includes the review lists and patches, the browser shim
   requests and URLs, the OAuth redirects and token answers, the template
   save scanner and layer filter, the mirror requests and manifests, the
-  environment files and the Windows file events.
+  environment files and the Windows file events. It also includes the MCP
+  messages and server files, the kit descriptors, manifests and hook
+  results, the reverse port frames, the SSH server of the guest agent, the
+  organisation policy bundle, the output of credential helpers, the API
+  tokens and the client bundles.
 - **Releases are reproducible and signed.** Each release has an SBOM and a
   Sigstore signature. An external security audit comes before version 1.0.
 - **No telemetry.** Sandpit sends no telemetry.
@@ -540,6 +560,10 @@ The desktop app is a client of the daemon API. See
   editor from a fixed list.
 - The app does not keep a secret value after you submit it. Its log does
   not record the arguments or the results of calls.
+- The app connects only to the local daemon of your user. It refuses an
+  `ssh://` or `tcp://` host and the name of a saved host.
+- The app never gets an API token value, the private key of a TLS client
+  or a value from a credential helper.
 - The buttons of an approval stay off for 750 ms. Escape denies. A
   notification of a browser approval has only **Deny**.
 - The updater checks an ed25519 signature with a key that the build pins.
@@ -583,6 +607,398 @@ Risks that stay:
 - Each process of your user at Medium integrity can use the API, as on
   Linux and macOS.
 
+## Kits
+
+A kit adds capabilities to a sandbox, for example network rules, a
+credential, a host port or a Docker Engine. See [Kits](kits.md).
+
+- The daemon applies only the capability types that it supports. It
+  refuses `usb-device@1` and `kvm@1` by name, with the reason
+  `kit_capability_unsupported`.
+- The selected requests of the kits give a permission surface: the hosts,
+  the credentials, the ports, the host paths and the other services. A
+  create with an entry that no grant covers waits for a kit approval.
+  With approvals off, the create fails with `kit_approval_required`. See
+  [Permissions: grants and approvals](kits.md#permissions-grants-and-approvals).
+- To answer a kit approval or to store a grant, a token needs the `admin`
+  scope. The grants are in `<config>/kit-grants.json`, with mode 0600.
+- A kit approval lists the kept volumes of an earlier sandbox with the
+  same name (`retained_volumes`), because their data can come from that
+  sandbox.
+- The surface of an approval never goes into a log or an error, because
+  it can hold argument values. The API shows each argument value as
+  `[redacted]`.
+- The workload of a kit gets the default capabilities of Docker, the
+  default seccomp filter of the guest agent and a new PID namespace. The
+  confinement applies to the startup hooks, the launch command and each
+  exec after `kit.start`.
+- `privileged@1` and `dockerd@1` give the workload all capabilities and
+  no seccomp filter. `fuse@1` adds `CAP_SYS_ADMIN` and `/dev/fuse`. The
+  daemon refuses `privileged@1` and `fuse@1` on a backend that lists
+  `kit-privileged` or `kit-fuse` as a limited feature.
+- A kit hook runs in the guest, never on the host. It gets only `PATH`,
+  `HOME`, `HOSTNAME` and the variables that it declares.
+- The organisation policy can limit the kits and the capability types
+  (`org_locked`).
+
+`ssh-agent@1` gives a bounded SSH agent of the host:
+
+- A bounded grant signs SSHSIG data only in the namespaces of `sign`.
+- It signs other data only as a login to a server of `authenticate`. A
+  login needs a `session-bind@openssh.com` binding of the same agent
+  connection to a known host key of the server.
+- The sandbox cannot add, remove or lock keys of the host agent.
+
+`open-url@1` opens URLs of the sandbox in the browser of the host:
+
+- The daemon accepts only an absolute `http` or `https` URL with a host.
+  It refuses a host of the sandbox network.
+- A URL needs no allow rule. Only an explicit deny rule of the sandbox
+  refuses its host.
+- A URL to `localhost` names the host, not the sandbox. So it opens a
+  local service of the host in your browser.
+- With `--kit-open-url-isolated`, the daemon accepts the URLs and opens
+  nothing.
+
+Risks that stay:
+
+- The install hooks of a kit run before the confinement. They have the
+  rights of the hook user in the guest.
+- A value of `--kit REF,NAME=VALUE` shows in the process list of the host.
+  Do not give a secret as an argument value on the command line.
+- Inside a kit confinement with no `CAP_SETUID` or `CAP_SETGID`, the SFTP
+  server of the guest agent does not start. The SFTP child starts as root
+  and cannot change to the SSH user, so it stops with exit code 1.
+- A kit host port (`host-port@1`) connects the sandbox to a loopback port
+  of the host with no gateway. So the rule `builtin:daemon-api` does not
+  block a host port to the TLS listener of the daemon. Read the host ports
+  of a kit approval with care.
+- A UDP flow of a host port that waits for the daemon when the guest
+  agent stops has no audit record.
+- When the Docker Engine of the builder uses the classic image store,
+  `sandpit kit build` makes a BuildKit container builder. Docker then
+  pulls the `moby/buildkit` image with no pinned digest.
+- Sandpit does not check the signatures of kits.
+
+## Remote access
+
+The daemon has three ways in: the local socket, the remote socket and the
+TLS listener. See [Remote daemons](remote.md).
+
+- A local request with no token has the `admin` scope. The local socket
+  has mode 0600, and the daemon checks the peer credentials.
+- The remote socket (`<runtime>/sandpitd-remote.sock`, mode 0600) needs a
+  token for each request. A client reaches it over SSH with
+  `sandpit system dial-stdio`. This command connects only to a daemon of
+  the same user or of root.
+- The TLS listener accepts only TLS 1.3, a client certificate of the
+  daemon CA and a token for each request. It accepts at most 64
+  connections at a time. Failed handshakes go to the log at the debug
+  level.
+- The daemon makes its CA (valid for 10 years) and its server certificate
+  (valid for 365 days). It makes a new server certificate when less than
+  30 days are left.
+- A token has the form `sandpit_<id>_<secret>`. The daemon keeps only a
+  SHA-256 hash of each token, in `<config>/tokens.json` with mode 0600. A
+  token expires after 90 days by default.
+- A token has the scope `read`, `run` or `admin`. A request with too small
+  a scope gets 403 with the reason `insufficient_scope`.
+- A `run` token can use only the host folders of its roots. It cannot
+  forward the SSH agent of the server, or use templates and kits from
+  files of the server. It cannot give kit options that are host paths,
+  and it can publish a port only on a loopback address.
+- After 20 failed authentications from one source in a minute, the daemon
+  blocks that source for 30 seconds and sends the alert `auth-blocked`.
+  The local socket has no limit.
+- The gateway refuses each connection from a sandbox to the TLS listener,
+  with the rule `builtin:daemon-api`. No rule can allow it.
+- The client keeps the tokens and the client bundles of the saved hosts in
+  the keychain of the user. `hosts.yaml` holds no token or private key.
+
+Risks that stay:
+
+- A token with the `admin` scope can do all that the local user can do.
+  A stolen token or client bundle works until it expires or you revoke it.
+- The `builtin:daemon-api` rule covers the loopback addresses, the
+  unspecified address and the addresses of the host interfaces. It does
+  not cover a public address that a router forwards to the listener
+  (hairpin NAT).
+- The daemon checks the host paths of a `run` token, and then the manager
+  reads the paths again. A symbolic link that changes between the two
+  steps can point to another folder.
+- A token with the `read` scope can read an MCP server definition with
+  its URL. Do not put a key into the URL of an MCP server.
+- `sandpit host add ssh://HOST/SOCKET` makes the token on the default
+  daemon of the server, not on the daemon behind SOCKET.
+- The desktop app refuses a remote daemon. See
+  [Security of the app](desktop.md#security-of-the-app).
+
+## MCP servers
+
+The MCP gateway gives the MCP servers to the agent of a sandbox. See
+[MCP servers](mcp.md).
+
+- The gateway accepts only the host `mcp.sandpit.internal:8811` (or the
+  gateway address `192.168.127.1:8811`) and the token of the sandbox. A
+  token works only in its own sandbox. The gateway refuses a request with
+  an `Origin` header.
+- The gateway uses only the definitions that are approved and turned on.
+  A definition from an environment file waits for your approval when it is
+  new or changed. A change of `--forward` also needs a new approval.
+- For a remote server, the gateway adds the credential on the host. The
+  sandbox never gets the key or the OAuth token of the server. The OAuth
+  tokens are in the secret store, with the name `mcp-oauth.<scope>.<name>`.
+- The daemon refuses header names and URL parameters that look like
+  credentials. Give a key with `--auth-secret`.
+- The gateway replaces a credential value in an answer with `[redacted]`
+  and sends a `credential-misuse` alert.
+- A tool argument with a secret, or its placeholder, for another host
+  gets the error -32602. The server never gets the value.
+- The gateway refuses redirects, compressed answers and protocol upgrades
+  from a remote server.
+- A local server runs in a helper sandbox, never on the host. The helper
+  has no host folders, no MCP gateway and its own network policy: the
+  global rules, the template rules and `--allow-host`.
+- Sampling and elicitation are off by default. With `--forward`, the
+  gateway removes `includeContext` and `_meta` from each forwarded
+  request. A session can forward 10 requests a minute. The audit record
+  never has the body.
+
+Risks that stay:
+
+- A tool result goes to the agent as it is. A hostile server can put text
+  into a result that tells the agent to do something (prompt injection).
+  Add only servers that you trust, and keep the network policy narrow.
+- The gateway finds a credential in an answer only in its plain and JSON
+  forms. It does not find a base64 form or another encoding.
+- A template save or a move export can keep the MCP token of the sandbox
+  in the configuration files of the agent. The token works only in its
+  own sandbox. The next start replaces or removes the entry of Sandpit.
+- An open event stream of a remote server has no total size limit. Each
+  event can have 8 MiB.
+
+## Organisation policy
+
+An administrator can sign a policy bundle that each user of the computer
+must obey. See [Organisation policy](org-policy.md).
+
+- The daemon checks the minisign signature of the bundle with a public
+  key of the bundle. The trusted comment must be `sandpit-org-policy`.
+- The folder and each file of the bundle must belong to root, and the
+  group and other users must not be able to write to them. On Windows,
+  the owner must be SYSTEM, Administrators or TrustedInstaller.
+- The daemon refuses a bundle with a lower serial than the last valid
+  bundle. A bundle expires at most 400 days after it is issued.
+- When the bundle is not valid or expired, Sandpit fails closed. The
+  gateway denies all traffic with the rule `org:invalid`, and the daemon
+  refuses to make or start a sandbox. Each limit refuses all, for example
+  each credential helper.
+- An organisation decision hook runs before all local rules. A deny of
+  the hook (`org:hook:<name>`) wins over each local rule. In closed mode,
+  a destination that no hook decides is denied.
+- A change of a user that the policy does not allow fails with
+  `org_locked`. For example, `PUT /v1/policy` with approvals on fails
+  when the policy turns approvals off.
+- A release build ignores `SANDPIT_ORG_POLICY_DIR`.
+
+Risks that stay:
+
+- The policy does not protect against a user with administrator rights,
+  or against a changed Sandpit program.
+- A running sandbox keeps SSH agent forwarding, Docker Engine and the
+  browser shim until its next start, also when the policy turns them off.
+- When approvals turn off, the approvals that wait are not cancelled.
+  They end at their timeout.
+- A proxied connection that opened before the policy failed closed stays
+  open.
+- A user can remove the state file with the serial. The expiry date is
+  then the only limit of an old bundle.
+
+## Credential helpers
+
+A credential helper gives the value of a secret from a password manager or
+a secret manager on the host. See
+[Credential helpers](credentials.md#credential-helpers).
+
+- To link a secret to a helper, a client needs the `admin` scope. The
+  daemon runs only a program named `sandpit-credential-<name>`, from the
+  folders of `credential_helpers.dirs` or the folder of the daemon
+  program.
+- The program and its folders must belong to the daemon user or to root.
+  The group and other users must not be able to write to them.
+- The daemon sends the key as JSON on stdin, never in the arguments.
+- The helper gets only `PATH`, `HOME`, `XDG_RUNTIME_DIR`,
+  `DBUS_SESSION_BUS_ADDRESS`, the names of `credential_helpers.pass_env`
+  and `SANDPIT_CREDENTIAL_HELPER=1`. On Windows, it also gets
+  `USERPROFILE`, `APPDATA`, `LOCALAPPDATA` and `SystemRoot`.
+- The daemon keeps a value only in memory, for `credential_helpers.cache_ttl`.
+  It never writes a value to a file. The sandbox gets only the
+  placeholder.
+- The key and the value never go into a log, an event or an error.
+- The organisation policy can limit the helpers. When the policy is not
+  valid, the daemon runs no helper.
+
+Risks that stay:
+
+- A helper is trusted code. It runs as the daemon user, with all the
+  rights of that user.
+- The built-in helpers give the key to the tool of the password manager
+  as arguments. So the process list of the host shows the key while the
+  tool runs. It never shows the value.
+- When the 7 seconds of a key list end, a child of the tool can continue
+  to run, for example the Python process of `az` or `gcloud`.
+- While a helper fails, the gateway answers 502 for the requests of the
+  sandbox that it decrypts, also to other hosts.
+
+## Rate limits of credentials
+
+The setting `credentials.rate_limits` limits how often a sandbox can use a
+credential. See [Rate limits](credentials.md#rate-limits).
+
+- Each sandbox has its own limit for each binding: a service, a custom
+  secret, `kit:<credential name>`, `mcp:<server>` or `"*"`.
+- Above the limit, the gateway does not send the request. The sandbox gets
+  HTTP 429 with a `Retry-After` header. The policy log gets a deny record
+  with the rule `builtin:credential-rate-limit`.
+- The daemon sends the alert `credential-rate`, at most once a minute for
+  each sandbox and binding.
+- An MCP request over the limit gets the error -32003. The session stays
+  open.
+
+Risks that stay:
+
+- Sandpit sets no limit by default.
+- The limits are in the memory of the daemon. A restart of the daemon
+  gives each binding its full limit again.
+- The registry logins of `docker-auth@1` and the registry mirror have no
+  rate limit.
+
+## Driver plug-ins
+
+A driver plug-in adds a backend in a separate program. See
+[Driver plug-ins](plugins.md).
+
+- The daemon starts only the plug-ins of `drivers.plugins`. It never
+  starts a program only because the program is in a folder.
+- The daemon reads the program and checks its SHA-256 digest against the
+  `sha256` of the settings before it starts it.
+- The program and its folders must belong to the daemon user or to root.
+  The group and other users must not be able to write to them.
+- The plug-in gets a clean environment: a fixed `PATH`, and only `HOME`,
+  `TMPDIR` and `XDG_RUNTIME_DIR` of the daemon. On Windows, it gets only
+  the system and user folders, and a `PATH` of the system folders.
+- The daemon and the plug-in use mutual TLS. On Linux, macOS and BSD, the
+  connection is a Unix socket in `<data>/plugins`. On Windows, it is a TCP
+  port on the loopback address.
+- The daemon connects to the helper and to the guest agent itself. So the
+  network policy, the credentials and the approvals apply as for a
+  built-in backend.
+- The daemon cleans all text from a plug-in before the text goes into a
+  log, an event or an error. The log never shows the arguments.
+
+Risks that stay:
+
+- A plug-in is trusted code. It runs as the daemon user, and as root when
+  the daemon runs as root.
+- The daemon checks the digest, and then starts the program. A process
+  of the daemon user can change the program between these two steps.
+- On Windows, the daemon checks only the SHA-256 digest, not the access
+  list of the program.
+- The plug-in gets the standard input of the daemon.
+- On macOS, BSD and Windows, a plug-in does not stop when the daemon
+  stops without a clean shutdown.
+- A recreate of a kit sandbox on a plug-in with a disk file removes the
+  whole disk.
+
+## Hooks
+
+Lifecycle hooks and decision hooks are programs on the host. See
+[Lifecycle hooks](configuration.md#lifecycle-hooks) and
+[Decision hooks](network-policy.md#decision-hooks).
+
+- Only the settings file can add a lifecycle hook. Only the settings file
+  and the organisation policy can add a decision hook. A template, a kit
+  or a sandbox cannot add a hook.
+- The path of a hook program must be absolute. The daemon runs it with no
+  shell.
+- Before each run, the daemon checks the owner and the mode of the
+  program and its folders. It skips an unsafe lifecycle hook, and an
+  unsafe decision hook does not decide.
+- A hook gets only some variables of the daemon environment, for example
+  `PATH`, `HOME` and `LANG`. It never gets a secret, a token or a proxy
+  setting.
+- A decision hook gets the path of a request with no query string.
+
+Risks that stay:
+
+- A hook is trusted code. It runs as the daemon user.
+
+## Event sinks
+
+An event sink sends a copy of the daemon events to another place, for
+example a SIEM. See [Event sinks](event-sinks.md).
+
+- A record holds only the fields that the daemon knows are safe. It never
+  holds a secret value, a token, a code, a header value or the query of a
+  URL.
+- The process of an approval keeps only the program, not its arguments.
+- The credentials of a sink are in the secret store, in the scope
+  `system`, with the name `sink-<name>`. No command, API answer, log line,
+  error or record shows them.
+- An `otlp` or `http` sink uses `https://`, or `http://` only for a
+  loopback address. The TLS connections of the sinks use TLS 1.2 or
+  later, and check the certificate of the server.
+- The organisation policy can add sinks that a user cannot remove.
+
+Risks that stay:
+
+- The receiver of a sink sees the names of the sandboxes, the hosts, the
+  paths, the decisions and the alerts.
+- The sinks use `HTTPS_PROXY` and `NO_PROXY` of the daemon, not
+  `network.upstream_proxy`.
+- A `jsonl` file that does not take a write can stop the reload and the
+  stop of the daemon.
+
+## SSH and editors
+
+VS Code and Cursor can open a sandbox over SSH. See
+[Open sandboxes in VS Code and Cursor](editors.md#security).
+
+- The SSH server has no network listener. The guest agent serves SSH only
+  on the guest channel of the daemon.
+- Your access to the daemon API is the authentication. A user who can run
+  `sandpit exec` in a sandbox can also connect over SSH.
+- Each sandbox has its own ed25519 host key, in the data folder of the
+  sandbox, with mode 0600.
+- The host entry sets `ForwardAgent no`, and the server refuses agent
+  forwarding, `-R` and X11.
+- `ssh -L` and `ssh -D` reach only the loopback addresses of the sandbox.
+- The SFTP server runs in a child process with `no_new_privs`. It changes
+  to the SSH user and checks that it cannot become root again.
+- Logs and events have no SSH data, no key and no command.
+
+Risks that stay:
+
+- A hostile sandbox can try to attack the editor through its remote
+  connection. Keep Workspace Trust on, and set
+  `"remote.autoForwardPorts": false` in VS Code.
+
+## The terminal dashboard
+
+`sandpit tui` shows the data of the daemon in a terminal. See
+[Security](tui.md#security) in the page about the dashboard.
+
+- The dashboard escapes control characters, bidirectional controls and
+  bad UTF-8 in text from sandboxes.
+- The secret form shows only mask characters. The dashboard overwrites the
+  value in its form when you send or close the form.
+
+Risks that stay:
+
+- The request to the daemon makes more copies of a secret value. These
+  copies stay in the memory of the process until the Go runtime uses the
+  memory again.
+
 ## What Sandpit protects against
 
 - The agent deletes or changes files outside the workspace and the mounts.
@@ -615,6 +1031,16 @@ Risks that stay:
 - The agent changes `sandpit.yaml` and `env up` applies it with no plan.
 - The agent sends terminal escape sequences to your terminal through the
   output of the CLI.
+- A kit gets a permission that you did not approve.
+- The agent reads the credential of an MCP server, the value of a
+  credential helper or the credential of an event sink.
+- A local MCP server reads or changes the files of the host.
+- The agent uses a credential more often than its rate limit allows.
+- The agent sends requests to the TLS listener of the daemon.
+- A client on another computer uses the API with no token, or with a
+  token that has too small a scope.
+- A user without administrator rights changes or removes a rule of the
+  organisation policy.
 
 ## What Sandpit does not protect against
 
@@ -698,6 +1124,23 @@ Risks that stay:
   When you replace a long value with a short value and the removal of the
   old parts fails, the old parts can stay in the keychain. Delete the
   secret with `sandpit secret rm` before you set a new short value.
+- **Text in MCP tool results.** A hostile MCP server can put instructions
+  for the agent into a tool result (prompt injection). See
+  [MCP servers](#mcp-servers).
+- **A stolen API token or client bundle.** It works until it expires or
+  you revoke it. See [Remote access](#remote-access).
+- **Programs on the host that you configure.** Credential helpers, driver
+  plug-ins and hooks run as the daemon user. Install only programs that
+  you trust.
+- **The install hooks of a kit.** They run in the guest before the
+  confinement of the workload. See [Kits](#kits).
+- **A kit host port to the TLS listener.** A host port of `host-port@1`
+  does not go through the gateway, so `builtin:daemon-api` does not block
+  it.
+- **A user with administrator rights.** Such a user can change or remove
+  the organisation policy. See [Organisation policy](#organisation-policy).
+- **Data in event sinks.** The receiver of a sink sees the names of the
+  sandboxes, the hosts, the paths and the decisions.
 
 ## Recommendations
 
@@ -728,3 +1171,14 @@ Risks that stay:
     `--yes` in a folder where an agent can write.
 15. Examine a sandbox before you save it as a template.
 16. On Windows, use AppContainer mode when it works on your host.
+17. Read the permission surface of a kit before you approve it. Store a
+    grant with `sandpit kit grant` only for kits that you trust.
+18. Give each API token the smallest scope, the roots that it needs and a
+    short expiry. Revoke the tokens that you do not use.
+19. Add only MCP servers that you trust. Keep sampling and elicitation
+    off when you do not need them.
+20. Set `credentials.rate_limits` for the credentials that cost money.
+21. Install only credential helpers and driver plug-ins that you trust.
+    Give each plug-in its SHA-256 digest.
+22. In an editor over SSH, keep Workspace Trust on and set
+    `"remote.autoForwardPorts": false`.

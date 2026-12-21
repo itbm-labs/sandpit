@@ -435,8 +435,7 @@ PowerShell as an administrator, then restart Windows.
 Sandpit has no apt or dnf repository yet. The packages are files on the
 GitHub releases page, and you install each new version yourself. The
 packages have no package signature: verify the signed `checksums.txt`
-before you install a package. The signed apt and dnf repositories come in
-a later phase.
+before you install a package.
 
 1. Go to the [releases page](https://github.com/itbm/sandpit/releases).
 2. Download the package for your system and the files `checksums.txt` and
@@ -465,6 +464,7 @@ The package installs these files:
 | `/usr/bin/sandpit` | The CLI. |
 | `/usr/bin/sandpitd` | The daemon. |
 | `/usr/bin/git-remote-sandpit` | A link to `sandpit`: the Git remote helper of clone mode. Git runs it for a remote URL that starts with `sandpit::`. |
+| `/usr/bin/sandpit-credential-1password`, `-vault`, `-aws`, `-gcp` and `-azure` | The built-in credential helpers. The daemon finds them next to `sandpitd`. Each helper runs the command-line tool of a password manager or a secret manager. The package does not include these tools. See [Built-in helpers](credentials.md#built-in-helpers). |
 | `/usr/lib/sandpit/sandpit-vmm` | The helper process of each sandbox. |
 | `/usr/lib/sandpit/sandpit-init` | The guest agent. It is PID 1 in each sandbox. |
 | `/usr/lib/sandpit/runsc` and `/usr/lib/sandpit/gvisor-bin/` | gVisor `runsc` and its helper binaries. |
@@ -483,13 +483,15 @@ package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 
 ## Install from the tarball
 
-The tarball has the four binaries in one folder, and the link
-`git-remote-sandpit` to `sandpit`. The daemon finds `sandpit-vmm` and
-`sandpit-init` next to its own binary. The files of the libkrun backend are
-in the `lib/sandpit` folder of the tarball. For the folders where the
-daemon looks for them, see
-[The files of the libkrun backend](#the-files-of-the-libkrun-backend). The
-tarball does not contain `runsc`.
+The tarball has the binaries in one folder: `sandpit`, `sandpitd`,
+`sandpit-vmm`, `sandpit-init` and the five built-in credential helpers
+`sandpit-credential-<name>`. It also has the link `git-remote-sandpit` to
+`sandpit`. The daemon finds `sandpit-vmm`, `sandpit-init` and the
+credential helpers next to its own binary. Keep them in the same folder as
+`sandpitd`. The files of the libkrun backend are in the `lib/sandpit`
+folder of the tarball. For the folders where the daemon looks for them,
+see [The files of the libkrun backend](#the-files-of-the-libkrun-backend).
+The tarball does not contain `runsc`.
 
 1. Download `sandpit_0.1.0_linux_amd64.tar.gz` (or `_arm64`) and verify it.
    See [Verify a release](#verify-a-release).
@@ -572,10 +574,10 @@ when `cp` changes them.
    $ sudo make install
    ```
 
-   This command installs `sandpit`, `sandpitd` and the link
-   `git-remote-sandpit` in `/usr/local/bin`, `sandpit-vmm` and
-   `sandpit-init` in `/usr/lib/sandpit`, and the user unit in
-   `/usr/local/lib/systemd/user`.
+   This command installs `sandpit`, `sandpitd`, the built-in credential
+   helpers and the link `git-remote-sandpit` in `/usr/local/bin`,
+   `sandpit-vmm` and `sandpit-init` in `/usr/lib/sandpit`, and the user
+   unit in `/usr/local/lib/systemd/user`.
 
 5. Optional: for the libkrun backend, build the guest artefacts. See
    [packaging/guest/README.md](../packaging/guest/README.md). Then install
@@ -606,6 +608,21 @@ folder:
 $ make install PREFIX=$HOME/.local LIBDIR=$HOME/.local/bin \
     SYSTEMD_USER_DIR=$HOME/.config/systemd/user
 ```
+
+### Install the SDKs from source
+
+Sandpit has SDKs for TypeScript and Python. The npm package
+`sandpit-sdk` and the PyPI package `sandpit-sdk` are not published yet.
+Build and install them from the source folder. See
+[Install the SDKs](sdks.md#install-the-sdks) for the commands. For the Go
+SDK, see [Go SDK](api.md#go-sdk).
+
+- The TypeScript SDK needs Node.js 20.18.1 or later.
+- The Python SDK needs Python 3.11 or later. Its import name is `sandpit`.
+- The SDKs read `SANDPIT_HOST`, `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and
+  `SANDPIT_SSH_COMMAND`, as the CLI does. They do not read the saved hosts
+  of `sandpit host add`. See
+  [Connect to a daemon](sdks.md#connect-to-a-daemon).
 
 ### Change the default base template
 
@@ -1052,11 +1069,12 @@ in step 3 below. Also do step 4 if you installed the AppArmor profile.
 
 For a tarball install, remove the files that you copied:
 
-1. Remove the binaries and the Git remote helper:
+1. Remove the binaries, the credential helpers and the Git remote helper:
 
    ```console
    $ rm -f ~/.local/bin/sandpit ~/.local/bin/sandpitd ~/.local/bin/sandpit-vmm \
-       ~/.local/bin/sandpit-init ~/.local/bin/git-remote-sandpit
+       ~/.local/bin/sandpit-init ~/.local/bin/sandpit-credential-* \
+       ~/.local/bin/git-remote-sandpit
    ```
 
 2. Remove the systemd user unit:
