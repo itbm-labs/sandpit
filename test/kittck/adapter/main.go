@@ -1,9 +1,10 @@
 // Command adapter is the runtime adapter of Sandpit for the conformance
 // suite of the Docker Sandbox Kit Specification (kit-tck runtime).
 //
-// The suite runs the adapter as "adapter VERB ARGS..." for each step of a
-// check: capabilities, create, exec, stop, start, recreate, rm,
-// volume-paths, volume-storage, volume-rm, wait-idle, status, host-mounts,
+// scripts/kit-tck.sh builds the adapter as kit-tck-adapter. The suite runs
+// it as "kit-tck-adapter VERB ARGS..." for each step of a check:
+// capabilities, create, exec, stop, start, recreate, rm, volume-paths,
+// volume-storage, volume-rm, wait-idle, status, host-mounts,
 // host-mount-read, host-mount-rm, selection and selection-policy (see
 // docs/spec/conformance.md of the pinned specification). The adapter does
 // each step with the sandpit CLI, and with the Go SDK (pkg/client) where it

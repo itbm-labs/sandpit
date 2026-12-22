@@ -333,8 +333,17 @@ gets the tokens.
 
 The login methods are `browser` and `manual`. The default is `manual` in
 an SSH session, on Linux with no display and on a remote host. The
-`browser` method does not work on a remote host. A login of a definition
-that is not approved fails: approve the server first.
+`browser` method does not work on a remote host.
+
+With the `manual` method, `sandpit mcp login` shows the address of the
+sign-in page. Open it in a browser and sign in. The browser then goes to
+an address on `127.0.0.1` that does not open. Copy the full address from
+the address bar of the browser, and paste it at the `Address (no echo):`
+prompt. When stdin is not a terminal, the command reads the address from
+the first line of stdin.
+
+A login of a definition that is not approved fails: approve the server
+first.
 
 When the authorisation server refuses a refresh, the auth state is
 `login_expired`. Log in again. When a refresh fails for another reason,
@@ -349,6 +358,18 @@ or of its sandbox also removes the login.
 The setting `credentials.rate_limits` can limit the requests that get the
 credential of a server. The key is `mcp:<server>`, for example
 `mcp:search`. See [Configuration](configuration.md#keys).
+
+- Each message that the gateway sends to the server (a `POST`) counts for
+  `mcp:<server>`. The event stream of the server and the end of a session
+  do not count.
+- A secret of the sandbox in a tool argument also counts for its own
+  limit.
+- Over a limit, the gateway does not send the message. The agent gets
+  the MCP error `-32003`, and the policy log gets a deny record with the
+  rule `builtin:credential-rate-limit`. The server stays ready.
+
+See [Rate limits](credentials.md#rate-limits) in the page about
+credentials.
 
 ## Network policy
 
@@ -503,6 +524,7 @@ the rules of the records:
 | `mcp:tool-denied` | The tool filter of the definition blocked the call. |
 | `mcp:not-approved` | The definition waits for an approval. |
 | `builtin:credential-misuse` | The call had a secret for another host. |
+| `builtin:credential-rate-limit` | A credential of the call is over its rate limit. The gateway did not send the call. The agent gets the MCP error `-32003`. |
 
 A record never has the arguments, the result or a header value of a call.
 The records of refused calls are limited to 50 a second for each sandbox,

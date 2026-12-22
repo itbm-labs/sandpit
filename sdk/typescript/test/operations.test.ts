@@ -16,7 +16,8 @@ interface Case {
   body?: unknown;
 }
 
-// The stream operations of a later version: events, attach, SSH and files.
+// The stream operations: events, attach, SSH and files. The cases below
+// leave them out. The stream tests (streams.test.ts and others) test them.
 const streamOperations: OperationId[] = ["attachExec", "connectSandboxSSH", "getEvents", "getFiles", "putFiles"];
 
 // readAll reads a stream to the end.

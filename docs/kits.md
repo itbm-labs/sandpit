@@ -16,7 +16,7 @@ section gives the command first, then the API. See
 A kit is an OCI image with a kit descriptor in the image annotation
 `vnd.docker.sandbox.kit.descriptor`. The descriptor follows the Docker
 Sandbox Kit Specification v3. This version of Sandpit uses version
-3.0.0-m.14 of the specification. `GET /v1/system` gives the version in
+3.0.0-m.14 of the specification. `GET /v1/system/info` gives the version in
 `kit_spec_version`.
 
 There are two kinds of kit:
@@ -29,7 +29,7 @@ There are two kinds of kit:
 
 A kit asks for **capabilities**. Each capability request has a type, for
 example `network-policy@2` or `credential@1`. The daemon applies only the
-types that it supports. `GET /v1/system` gives these types in
+types that it supports. `GET /v1/system/info` gives these types in
 `kit_capabilities`. See [Capability types](#capability-types).
 
 - A required request of a type that the daemon does not support stops the
@@ -333,7 +333,7 @@ See [Image user and hooks](#image-user-and-hooks-sbx1-lifecycle1).
 
 ## Capability types
 
-`GET /v1/system` lists the types that the daemon applies in
+`GET /v1/system/info` lists the types that the daemon applies in
 `kit_capabilities`. The daemon claims some types only when the host can
 apply them. For example, it claims `clipboard@1` only when the sandbox
 clipboard can work.
@@ -627,6 +627,10 @@ hooks run, and it needs no network rule.
   start with the code `conflict`.
 - Each connection or UDP flow gives one policy log record, with the path
   type `host-port` and the rule `kit:host-port`.
+- Sandpit refuses a connection to the host address of a published port of
+  a sandbox (rule `builtin:published-port`), and a TCP connection to the
+  TLS listener of the daemon (rule `builtin:daemon-api`). No kit approval
+  can allow them.
 - A UDP flow ends after one minute with no datagram.
 - A host port that the guest agent does not open in 30 seconds stops the
   start with the code `unavailable`.
@@ -1015,7 +1019,7 @@ specification module with the latest version.
 | --- | --- |
 | `KIT_TCK_VERSION` | The version of the suites. |
 | `KIT_TCK_TIMEOUT` | The time limit of the runtime suite. The default is `9h`. |
-| `KIT_TCK_WAIVERS` | The waiver file. The default is `test/kittck/adapter/waivers.txt`. An empty value uses no waivers. |
+| `KIT_TCK_WAIVERS` | The waiver file. The default is `test/kittck/adapter/waivers.txt`. For a user that is not root and does not have the UID 1000, the default also has the lines of `test/kittck/adapter/waivers-rootless.txt` (see [Waivers](#waivers)). An empty value uses no waivers. |
 | `KIT_TCK_KITS` | The test kits of the suite that `validate` builds. The default is `workload egress`. |
 | `KIT_TCK_EXAMPLES` | The example kits of the specification that `validate` builds. The default is `claude codex`. An empty value builds no example. |
 | `SANDPIT_KIT_TCK_CLAIM` | The types that the adapter claims, for example `sbx@1,volume@1`. The adapter turns off all other types. |
@@ -1073,6 +1077,19 @@ waiver.
 
 A check name can have a space, as in `SPEC-v3 §7.1.2/exact-version`.
 
+A daemon that does not run as root runs the agent with the UID of its
+user, so that the files of a workspace keep their owner on the host. Two
+checks want the agent user of the kit (UID 1000), so they fail for such a
+daemon. `test/kittck/adapter/waivers-rootless.txt` names them.
+`scripts/kit-tck.sh` adds this file to the default waivers when it runs as
+a user that is not root and does not have the UID 1000. It does not add
+the file when you set `KIT_TCK_WAIVERS`.
+
+| Check | Reason with a daemon that does not run as root |
+| --- | --- |
+| `host-mount@1/agent-writable-root` | `id -u` of the agent gives the UID of the daemon user, not 1000. The specification asks for UID 1000 with a SHOULD. |
+| `volume@1/undeclared-retained` | After the kit removes the volume declaration, the agent cannot write to the old folder of the volume ("Permission denied"). The agent has the UID of the daemon user, not 1000. |
+
 Some checks need a feature of the host, and fail when the host does not
 have it. These failures are not faults of Sandpit. On such a host, copy
 the waiver file, add the checks, and set `KIT_TCK_WAIVERS` to the copy.
@@ -1093,7 +1110,7 @@ host-port@1/family-honored
 
 ### Results
 
-The suites ran on 21 and 22 December 2026 with the specification
+The suites ran from 21 to 23 December 2026 with the specification
 `v3.0.0-m.14`. The runtime suite ran as root on the gVisor backend, on a
 host with 4 shared CPUs and no IPv6. The run used the default waiver file
 and the line for a host with no IPv6.
@@ -1105,6 +1122,21 @@ and the line for a host with no IPv6.
 | `kit-tck runtime` with one condition of `SPEC-v3 §7.1.2/exact-version` changed, with `SANDPIT_KIT_TCK_CLAIM=agent-context@1,agent-context@2` | 177 checks: 11 passed, 0 failed, 166 skipped. | 1 h 32 min |
 | `make kit-tck`, all types, after the corrections | 177 checks: 151 passed, 13 failed, 13 skipped. All 13 failures have a waiver. | 6 h 23 min |
 | `make kit-tck-validate`, with `KIT_TCK_EXAMPLES=` | The test kits `workload` and `egress` passed all 19 checks. | 36 min |
+| `make kit-tck`, all types, a second time | 177 checks: 151 passed, 13 failed, 13 skipped. All 13 failures have a waiver. | 6 h 31 min |
+| `make kit-tck-validate`, with `KIT_TCK_EXAMPLES=`, a second time | The test kits `workload` and `egress` passed all 19 checks. | 31 min |
+
+The suites also ran as a user that is not root (rootless), with
+`TestKitTCK` and the waiver file of the repository, the line for a host
+with no IPv6, `KIT_TCK_EXAMPLES=` and `KIT_TCK_TIMEOUT=11h`:
+
+| Run | Result | Time |
+| --- | --- | --- |
+| Runtime suite, rootless, all types | 177 checks: 148 passed, 15 failed, 1 warning, 13 skipped. 13 failures had a waiver. The other two are the checks of `waivers-rootless.txt` (see [Waivers](#waivers)). | 6 h 13 min |
+| Validator suite, rootless, with `KIT_TCK_EXAMPLES=` | The test kits `workload` and `egress` passed all 19 checks. | 20 min |
+
+The warning is `resources@1/limit-applied`: the kit asks for a memory
+limit of 2 GiB, but a rootless gVisor sandbox on this host has no memory
+limit.
 
 The run before the last corrections had 4 failures with no waiver.
 The corrections of Sandpit and of the adapter for them are in the same
@@ -1158,6 +1190,12 @@ on a manual run. Its jobs run only when the repository variable
 | `kit-tck-validate` | Runs `make kit-tck-validate`. Without the secrets `DHI_USERNAME` and `DHI_TOKEN`, it validates the test kits only. |
 | `kit-tck-microvm` | Runs `make kit-tck` on the libkrun backend. It needs a self-hosted Linux runner with `/dev/kvm`, and runs only on a manual run. |
 | `kit-spec-drift` | Fails when a newer version of the specification module is available. |
+
+The job `kit-tck-runtime` runs on a GitHub-hosted runner, with a time
+limit of 6 hours. A run of all types took more than 6 hours on the host of
+the [results](#results), so the job can stop before the end. Run the
+runtime suite on a faster runner, or with `SANDPIT_KIT_TCK_CLAIM` for a
+part of the types.
 
 ## Correct problems
 

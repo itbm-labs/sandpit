@@ -224,10 +224,14 @@ tabs:
   **Allow** and **Deny** buttons. They add a rule for the host and port of
   the row, for this sandbox or for all sandboxes. A row of an MCP call
   shows the server and the tool. A network rule does not change an MCP
-  call, so this row has no rule buttons. A row of a connection of the MCP
-  gateway to a remote server shows the host with an **MCP** badge. A rule
-  that denies this host also blocks the gateway. Select **MCP gateway** in
-  **Show** to see only the rows of the MCP gateway.
+  call, so this row has no rule buttons. A network rule also does not
+  change a DNS query, a connection to a kit host port or a blocked
+  secret. On such a row, **Allow** and **Deny** show an error and add no
+  rule. For a DNS query, use the row of the connection to the host. A
+  row of a connection of the MCP gateway to a remote server shows the
+  host with an **MCP** badge. A rule that denies this host also blocks
+  the gateway. Select **MCP gateway** in **Show** to see only the rows of
+  the MCP gateway.
 - **Changes**: only for a sandbox in review mode. The tab lists the changes
   in the review copy of the workspace. Select the changes, then show their
   patch, apply them to your workspace, or discard them. The patch and the

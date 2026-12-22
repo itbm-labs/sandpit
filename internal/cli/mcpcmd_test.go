@@ -1142,7 +1142,7 @@ func TestMCPLoginManualPrompt(t *testing.T) {
 	}
 	good := mcpGoodCode("mcp-op-1")
 	errs := h.errs()
-	if strings.Count(errs, "Code (no echo): \n") != 2 || !strings.Contains(errs, "the code is not valid") ||
+	if strings.Count(errs, "Address (no echo): \n") != 2 || strings.Contains(errs, "Code (no echo)") || !strings.Contains(errs, "the code is not valid") ||
 		!strings.Contains(errs, "https://auth.example.test/authorize?state=mcp-state-mcp-op-1") || !strings.Contains(errs, "the MCP server linear") {
 		t.Errorf("stderr %q", errs)
 	}
@@ -1175,7 +1175,7 @@ func TestMCPLoginManualStdin(t *testing.T) {
 	h.env["DISPLAY"], h.env["WAYLAND_DISPLAY"] = "", ""
 	overSSH(h)
 	h.mustRun(0, "mcp", "login", "linear", "--sandbox", "box")
-	if strings.Contains(h.errs(), "Code (no echo)") {
+	if strings.Contains(h.errs(), "(no echo)") {
 		t.Errorf("a prompt without a terminal: %q", h.errs())
 	}
 	if h.out() != "Logged in to the MCP server linear for sandbox box (account user@example.com).\n" {
@@ -1220,7 +1220,7 @@ func TestMCPLoginBrowser(t *testing.T) {
 	h.mustRun(0, "mcp", "login", "linear", "--no-browser")
 	errs := h.errs()
 	if !strings.Contains(errs, "open this URL in a browser on this computer") || !strings.Contains(errs, "Waiting for the login") ||
-		strings.Contains(errs, "Code (no echo)") || strings.Contains(errs, "opened the URL") {
+		strings.Contains(errs, "(no echo)") || strings.Contains(errs, "opened the URL") {
 		t.Errorf("stderr %q", errs)
 	}
 	if !strings.HasPrefix(h.out(), "Logged in to the MCP server linear for global") {

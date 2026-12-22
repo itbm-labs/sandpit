@@ -121,20 +121,22 @@ func TestCheckReportVerb(t *testing.T) {
 	}
 }
 
-// TestShippedWaivers checks that waivers.txt parses and that each waiver
-// names a check of the pinned runtime suite.
+// TestShippedWaivers checks that waivers.txt and waivers-rootless.txt
+// parse and that each waiver names a check of the pinned runtime suite.
 func TestShippedWaivers(t *testing.T) {
-	waivers, err := readWaivers("waivers.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(waivers) == 0 {
-		t.Fatal("waivers.txt has no waiver")
-	}
 	reqs := tcksandbox.Requirements()
-	for _, w := range waivers {
-		if !slices.ContainsFunc(reqs, func(r string) bool { return w.matches(r, r) }) {
-			t.Errorf("the waiver %q names no check of the suite", w.pattern)
+	for _, file := range []string{"waivers.txt", "waivers-rootless.txt"} {
+		waivers, err := readWaivers(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(waivers) == 0 {
+			t.Fatalf("%s has no waiver", file)
+		}
+		for _, w := range waivers {
+			if !slices.ContainsFunc(reqs, func(r string) bool { return w.matches(r, r) }) {
+				t.Errorf("%s: the waiver %q names no check of the suite", file, w.pattern)
+			}
 		}
 	}
 }

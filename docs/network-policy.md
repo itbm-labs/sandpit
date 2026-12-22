@@ -612,10 +612,18 @@ the decision.
 The hook receives this JSON (on stdin for `exec`, as a POST body for `url`):
 
 ```json
-{"sandbox": "claude-my-app", "host": "api.example.com", "ip": "203.0.113.7", "port": 443, "method": "GET", "path": "/v1/items"}
+{"sandbox": "claude-my-app", "phase": "http", "host": "api.example.com", "ip": "203.0.113.7", "port": 443, "method": "GET", "path": "/v1/items"}
 ```
 
-`method` and `path` are present only for a decision about one HTTP request.
+- `phase` is `connection`, `http` or `dns`.
+- `method` and `path` are present only for a decision about one HTTP
+  request (the `http` phase). `path` has no query string, because a query
+  string can hold a secret.
+- At the `dns` phase, the sandbox asks for the address of a name that no
+  rule lets resolve. Then `port` is 0, and the input has no `ip`, `method`
+  or `path`. The daemon asks the hooks at this phase only when approvals
+  are off. When a hook allows the name, the hooks still decide each
+  connection to that name.
 
 The hook returns this JSON (on stdout for `exec`, as the response body for
 `url`):
@@ -627,6 +635,19 @@ The hook returns this JSON (on stdout for `exec`, as the response body for
 `decision` is `allow`, `deny` or an empty string. An empty string means that
 the hook does not decide. A failure, a timeout or bad output also means that
 the hook does not decide. The default timeout is 2 seconds.
+
+An `exec` hook runs with no shell. It gets a small environment: the
+variable `SANDPIT_HOOK=decision` and some variables of the daemon, for
+example `PATH`, `HOME` and `LANG`. It does not get the other variables of
+the daemon. [Decision hooks](configuration.md#decision-hooks) in the page
+about the configuration gives the list.
+
+Before each run of an `exec` hook, the daemon checks the program and its
+folder, as for a [lifecycle hook](configuration.md#lifecycle-hooks). On
+Linux and macOS, they must belong to the daemon user or to root, and group
+and others must not have write access. When a check fails, the hook does
+not decide. Keep the program in a folder that only you can write, for
+example `~/bin` with mode 0755.
 
 An example hook in shell:
 
@@ -817,6 +838,9 @@ Built-in rule IDs:
 | `builtin:stream-limit` | The sandbox reached its limit of open connections or upstream connections. |
 | `builtin:invalid-request` | The request has no valid destination, or the gateway cannot handle it, for example a `CONNECT` in HTTP/2. |
 | `builtin:mirror` | The registry mirror answered the request itself, with no request to a registry. Examples are the version check and data from the cache. |
+| `builtin:oauth-blocked` | The request went to an OAuth endpoint that the gateway blocks, for example an endpoint that makes an API key. See [Credentials](credentials.md). |
+| `builtin:daemon-api` | The destination is the TLS listener of the Sandpit daemon. No rule can allow it. See [Remote access](remote.md). |
+| `builtin:credential-rate-limit` | A credential binding of the sandbox is over its rate limit (`credentials.rate_limits`). The gateway did not send the request. It answers with HTTP 429 and a `Retry-After` header. An MCP call gets the MCP error `-32003`. See [Credentials](credentials.md). |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |
@@ -900,7 +924,8 @@ All records have these fields:
 - For an event, `metadata.event_code` is the event type, and
   `metadata.uid` and `metadata.sequence` hold the sequence number.
 - `metadata.original_time` is the time of the record, with nanoseconds.
-  `time` has milliseconds.
+  `time` has milliseconds since 1970. For a time before 1970, `time` is
+  0.
 - `device.hostname` is the host name of the computer of the daemon.
 - `unmapped.sandpit` holds the Sandpit fields that have no OCSF attribute.
 

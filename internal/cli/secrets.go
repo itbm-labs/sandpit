@@ -758,7 +758,7 @@ func (a *app) runLogin(ctx context.Context, c *client.Client, op *api.Operation,
 		return nil, err
 	}
 	if l.Method == api.SecretLoginMethodManual {
-		if err := a.sendLoginCode(ctx, c, op.Id); err != nil {
+		if err := a.sendLoginCode(ctx, c, op.Id, op.Kind == api.OperationKindMcpLogin); err != nil {
 			return nil, err
 		}
 	}
@@ -826,11 +826,17 @@ func (a *app) showLoginSteps(ctx context.Context, c *client.Client, service stri
 // sendLoginCode reads the code of a manual login and gives it to the
 // operation opID. In a terminal, it asks for the code with no echo, and
 // asks again when the code is not valid. Else it reads one line of stdin.
-// The code goes only to the daemon.
-func (a *app) sendLoginCode(ctx context.Context, c *client.Client, opID string) error {
+// The code goes only to the daemon. mcp is true for the login of an MCP
+// server: its answer is the address that the browser shows after the
+// sign-in, so the prompt asks for the address.
+func (a *app) sendLoginCode(ctx context.Context, c *client.Client, opID string, mcp bool) error {
 	interactive := a.term.StdinIsTerminal()
+	prompt := "Code (no echo): "
+	if mcp {
+		prompt = "Address (no echo): "
+	}
 	for try := 1; ; try++ {
-		code, err := a.readLoginCode(ctx, interactive)
+		code, err := a.readLoginCode(ctx, interactive, prompt)
 		if err == nil {
 			_, err = c.SubmitOperationCode(ctx, opID, string(code))
 			wipe(code)
@@ -850,10 +856,11 @@ func (a *app) sendLoginCode(ctx context.Context, c *client.Client, opID string) 
 }
 
 // readLoginCode reads the code of a manual login: from the terminal with
-// no echo when interactive is true, else one line of stdin. The read runs
-// in a goroutine, so that Ctrl-C and the timeout stop the wait. The code
-// has no white space around it, and has 1 to maxLoginCode bytes.
-func (a *app) readLoginCode(ctx context.Context, interactive bool) ([]byte, error) {
+// no echo after prompt when interactive is true, else one line of stdin.
+// The read runs in a goroutine, so that Ctrl-C and the timeout stop the
+// wait. The code has no white space around it, and has 1 to maxLoginCode
+// bytes.
+func (a *app) readLoginCode(ctx context.Context, interactive bool, prompt string) ([]byte, error) {
 	type result struct {
 		b   []byte
 		err error
@@ -861,7 +868,7 @@ func (a *app) readLoginCode(ctx context.Context, interactive bool) ([]byte, erro
 	ch := make(chan result, 1)
 	var restore func() error
 	if interactive {
-		fmt.Fprint(a.errOut, "Code (no echo): ")
+		fmt.Fprint(a.errOut, prompt)
 		// MakeRaw keeps the mode of the terminal. ReadPassword changes
 		// the mode while it reads, and sets it back only when it returns.
 		// When Ctrl-C stops the wait first, restore sets the mode back, so

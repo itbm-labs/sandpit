@@ -1926,7 +1926,7 @@ export interface components {
             disk_bytes?: number;
         };
         SandboxCreate: {
-            /** @description Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or `shell`. */
+            /** @description Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`. */
             agent: string;
             /** @description Sandbox name. The default is `<agent>-<workspace folder name>`. */
             name?: string;

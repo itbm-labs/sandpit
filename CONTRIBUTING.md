@@ -428,6 +428,13 @@ Some variables make the script do more:
 - With `SANDPIT_E2E_SSHD`, the script checks that the user can run that
   `sshd`, that `ssh` is in `/usr/local/bin`, `/usr/bin` or `/bin`, and that
   the login shell of the user is not `nologin` or `false`.
+- With `SANDPIT_E2E_KIT_TCK=1`, the user must be able to read the
+  repository, because `TestKitTCK` builds the adapter and `kit-tck` in it.
+  The script gives the run a copy of the Go toolchain when the user cannot
+  run `GO`, and keeps the `KIT_TCK_*` variables. It copies the file of
+  `KIT_TCK_WAIVERS` to `DIR` when the user cannot read it. The time limit
+  of the test binary is 13 hours. Select the suite with
+  `-r '^TestKitTCK$/^runtime$'`.
 
 The exit code is the exit code of the tests. The script also fails when
 processes of the tests stay after the run.

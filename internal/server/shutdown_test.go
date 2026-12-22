@@ -58,7 +58,7 @@ func TestShutdownDaemon(t *testing.T) {
 	if beforeAnswer.Load() {
 		t.Error("the server stopped the daemon before the client had the answer")
 	}
-	if n := calls.Load(); n != 1 {
+	if n := waitCalls(&calls, 1); n != 1 {
 		t.Errorf("%d Shutdown calls, want 1", n)
 	}
 	if !strings.Contains(h.logs.String(), "daemon shutdown requested over the API") {
@@ -69,11 +69,11 @@ func TestShutdownDaemon(t *testing.T) {
 	// Shutdown again. Another key calls it again; the function of the
 	// daemon stops the daemon one time.
 	h.expect(http.StatusAccepted, "POST", "/v1/system/shutdown", nil, &res, "Idempotency-Key", "k1")
-	if n := calls.Load(); n != 1 {
+	if n := waitCalls(&calls, 1); n != 1 {
 		t.Errorf("%d Shutdown calls after a repeated key, want 1", n)
 	}
 	h.expect(http.StatusAccepted, "POST", "/v1/system/shutdown", nil, &res, "Idempotency-Key", "k2")
-	if n := calls.Load(); n != 2 {
+	if n := waitCalls(&calls, 2); n != 2 {
 		t.Errorf("%d Shutdown calls after a new key, want 2", n)
 	}
 
@@ -81,8 +81,22 @@ func TestShutdownDaemon(t *testing.T) {
 	if err := serveUnix(t, h).ShutdownDaemon(context.Background()); err != nil {
 		t.Fatalf("SDK: %v", err)
 	}
-	if n := calls.Load(); n != 3 {
+	if n := waitCalls(&calls, 3); n != 3 {
 		t.Errorf("%d Shutdown calls after the SDK call, want 3", n)
+	}
+}
+
+// waitCalls waits until calls is at least want, for at most 5 seconds,
+// and returns the count. The server calls Shutdown after it sends the
+// answer, so the client can have the answer before the call.
+func waitCalls(calls *atomic.Int32, want int32) int32 {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n := calls.Load()
+		if n >= want || time.Now().After(deadline) {
+			return n
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

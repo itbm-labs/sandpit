@@ -47,6 +47,22 @@
 # sshd, that ssh is in /usr/local/bin, /usr/bin or /bin, and that the login
 # shell of USER is not nologin or false.
 #
+# With SANDPIT_E2E_KIT_TCK=1, TestKitTCK builds the adapter and kit-tck in
+# the repository as USER (see test/e2e/kits_tck_test.go), so USER must be
+# able to read the repository. The script then also does these steps:
+#
+#   - When USER cannot run the go command of GO, it copies the Go toolchain
+#     (GOROOT) to DIR/go. The run gets that go command as GO and in PATH,
+#     with GOTOOLCHAIN=local and -buildvcs=false in GOFLAGS (the repository
+#     belongs to root, so git refuses to read it as USER).
+#   - It keeps each KIT_TCK_* variable that is set (also an empty value,
+#     for example KIT_TCK_EXAMPLES=), SANDPIT_KIT_TCK_CLAIM, SSL_CERT_FILE
+#     and the GOPROXY, GOSUMDB, GOPRIVATE, GONOPROXY and GONOSUMDB
+#     variables. It copies the files of KIT_TCK_WAIVERS and SSL_CERT_FILE to
+#     DIR when USER cannot read them.
+#   - The time limit of the test binary is 13h, not 30m. A -test.timeout
+#     TESTFLAG changes it.
+#
 # Example (sudo -E keeps the environment, and GO gives the go command,
 # because sudo can change PATH):
 #   sudo -E GO="$(command -v go)" scripts/e2e-rootless.sh -r 'TestLifecycle|TestWorkspace' sandtest
@@ -169,6 +185,50 @@ if [ -n "${SANDPIT_E2E_SSHD:-}" ]; then
 	esac
 fi
 
+# The kit conformance suites (test/e2e/kits_tck_test.go) run go as USER.
+TIMEOUT=30m
+GORUN=""
+KITVARS=""
+if [ "${SANDPIT_E2E_KIT_TCK:-}" = 1 ]; then
+	TIMEOUT=13h
+	as_user test -r "$REPO/scripts/kit-tck.sh" ||
+		die "$USER_ARG cannot read $REPO, but the kit conformance suites build in the repository as $USER_ARG"
+	goroot=$("$GO" env GOROOT) || die "cannot find the GOROOT of $GO"
+	if as_user test -x "$goroot/bin/go"; then
+		GORUN=$goroot/bin
+	else
+		echo "e2e-rootless: copy the Go toolchain to $DIR/go"
+		rm -rf "$DIR/go"
+		cp -R "$goroot" "$DIR/go"
+		chown -R "$TUID:$TGID" "$DIR/go"
+		chmod -R a+rX "$DIR/go"
+		GORUN=$DIR/go/bin
+	fi
+	# copy_readable prints FILE, or the path of a copy in DIR that USER
+	# can read.
+	copy_readable() {
+		if as_user test -r "$1"; then
+			printf '%s' "$1"
+			return
+		fi
+		[ -r "$1" ] || die "cannot read $1"
+		install -m 0644 -o "$TUID" -g "$TGID" "$1" "$DIR/$2"
+		printf '%s' "$DIR/$2"
+	}
+	if [ -n "${KIT_TCK_WAIVERS:-}" ]; then
+		KIT_TCK_WAIVERS=$(copy_readable "$KIT_TCK_WAIVERS" kit-tck-waivers.txt)
+	fi
+	if [ -n "${SSL_CERT_FILE:-}" ]; then
+		SSL_CERT_FILE=$(copy_readable "$SSL_CERT_FILE" ca-bundle.pem)
+		KITVARS="SSL_CERT_FILE"
+	fi
+	# A name has only A-Z, 0-9 and "_". An empty KIT_TCK_* value counts.
+	KITVARS="$KITVARS $(env | sed -n 's/^\(KIT_TCK_[A-Z0-9_]*\)=.*/\1/p' | sort -u | tr '\n' ' ')"
+	for v in SANDPIT_KIT_TCK_CLAIM GOPROXY GOSUMDB GOPRIVATE GONOPROXY GONOSUMDB; do
+		[ -z "$(eval "printf '%s' \"\${$v:-}\"")" ] || KITVARS="$KITVARS $v"
+	done
+fi
+
 # The tests compile into a folder of root, so that root runs only its own
 # copy of the test binary.
 echo "e2e-rootless: compile the tests into $DIR/e2e.test"
@@ -213,7 +273,7 @@ done
 # The environment of the run. Each value is one argument of env, so spaces
 # in a value are safe. SET has the names of the variables that the script
 # sets.
-set -- -test.v -test.count=1 -test.timeout 30m ${RUN:+-test.run} ${RUN:+"$RUN"} "$@"
+set -- -test.v -test.count=1 -test.timeout "$TIMEOUT" ${RUN:+-test.run} ${RUN:+"$RUN"} "$@"
 set -- "SANDPIT_E2E_BIN=$DIR/bin" "$DIR/e2e.test" "$@"
 SET="SANDPIT_E2E_BIN SANDPIT_E2E_UPSTREAM_CA SANDPIT_E2E_RUNSC SANDPIT_E2E_ORG_BUNDLES SANDPIT_E2E_ORG_PREPARE"
 for prog in $PROGS; do
@@ -234,9 +294,18 @@ for v in $(env | sed -n 's/^\(SANDPIT_E2E_[A-Z0-9_]*\)=.*/\1/p' | sort -u) SANDP
 	[ -z "$val" ] || set -- "$v=$val" "$@"
 done
 
+# The variables of the kit conformance suites. A name has only A-Z, 0-9
+# and "_", so eval is safe.
+for v in $KITVARS; do
+	set -- "$v=$(eval "printf '%s' \"\${$v}\"")" "$@"
+done
+if [ -n "$GORUN" ]; then
+	set -- "GO=$GORUN/go" "GOTOOLCHAIN=local" "GOFLAGS=${GOFLAGS:+$GOFLAGS }-buildvcs=false" "$@"
+fi
+
 # TestCredentialHelperAWS with SANDPIT_E2E_MOTO=1 starts moto_server and
 # runs aws from PATH.
-RUNPATH=$DIR/bin:/usr/local/bin:/usr/bin:/bin
+RUNPATH=$DIR/bin:${GORUN:+$GORUN:}/usr/local/bin:/usr/bin:/bin
 if [ "${SANDPIT_E2E_MOTO:-}" = 1 ]; then
 	for tool in moto_server aws; do
 		p=$(command -v "$tool" 2>/dev/null) || die "SANDPIT_E2E_MOTO=1, but $tool is not in PATH"

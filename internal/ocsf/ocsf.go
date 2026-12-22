@@ -473,7 +473,11 @@ func newRecord(classUID, activity int, label string, t time.Time, m Meta, src so
 	}
 	if !t.IsZero() {
 		r.Metadata.OriginalTime = t.UTC().Format(time.RFC3339Nano)
-	} else {
+	}
+	if r.Time < 0 {
+		// The OCSF time is in milliseconds since the Unix epoch, so a
+		// time before 1970 (also the zero time) has no OCSF time.
+		// original_time keeps a time that is not zero as text.
 		r.Time = 0
 	}
 	if src.seq > 0 {

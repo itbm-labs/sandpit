@@ -23,6 +23,10 @@ import (
 // the user (see guestproto.AgentFile.Under and OwnedPrefix). The shell
 // agent has no adapter: a program in a shell sandbox reads the variables.
 //
+// The entry of an MCP adapter holds the token, so the guest agent writes
+// the file with mode 0600. The token works only in its own sandbox: the
+// gateway of another sandbox refuses it.
+//
 // Docker Agent ("docker-agent") also has no adapter. Its configuration
 // file is also its agent file, and an entry in that file must have a
 // reference from an agent. Thus the guest agent cannot remove a stale
@@ -33,10 +37,6 @@ import (
 // private address without it. When the gateway is off, the variables
 // are not set, so the entry cannot start. Docker Agent then shows a
 // warning and continues with its other tools. The file holds no token.
-//
-// The entry holds the token, so the guest agent writes the file with mode
-// 0600. The token works only in its own sandbox: the gateway of another
-// sandbox refuses it.
 
 // MCPEntryName is the name of the MCP server entry that Sandpit writes
 // into the configuration of an agent.

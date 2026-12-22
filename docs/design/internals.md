@@ -1969,7 +1969,7 @@ data is untrusted: each read has a limit, and each error is clean.
 - Each capability type has a handler (`kitHandler` in
   `internal/sandbox/kits.go`). Each file `kit_<name>.go` registers its
   handler in an `init` function. A handler claims its types (`kits.Claim`)
-  only when it can apply them on this host. `GET /v1/system` lists the
+  only when it can apply them on this host. `GET /v1/system/info` lists the
   claimed types in `kit_capabilities`.
 - A `kits.Selector` accepts the requests of the claimed types that the
   create does not turn off. The library refuses a required request that
@@ -2123,7 +2123,9 @@ Other rules of the authentication:
   `sandpit:token:<token ID>`. On a connection with that certificate, the
   daemon accepts only the token with that ID.
 - The gateway refuses each connection from a sandbox to the port of the
-  TLS listener (rule `builtin:daemon-api`).
+  TLS listener (rule `builtin:daemon-api`). The daemon gives the same
+  check to the sandbox manager (`sandbox.Options.ReservedPort`), which
+  refuses a TCP kit host port (`host-port@1`) to the listener.
 - The daemon reads `remote.ssh` and `remote.tls` only at its start. A
   remote part that does not start does not stop the daemon: the log tells
   why, and the local socket works.

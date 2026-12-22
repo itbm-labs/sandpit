@@ -77,8 +77,11 @@ import (
 //   - In layer mode, the shadow folders and the Docker data start empty.
 //   - The labels move, except the labels of an environment file
 //     (io.sandpit.env.*).
-//   - The rules of the sandbox scope move with new IDs. A rule of an
-//     environment file becomes a user rule. A locked rule does not move.
+//   - The rules of the sandbox scope move. A rule ID is a hash of the rule
+//     and of the sandbox name, so a rule keeps its ID when the sandbox keeps
+//     its name, and gets a new ID under a new name. A rule of an
+//     environment file becomes a user rule, with a new ID. A locked rule
+//     does not move.
 //   - Secret values, OAuth records, MCP servers of the sandbox scope and
 //     the MCP gateway token never move. The sandbox gets new placeholders
 //     for its credential services and custom secrets.

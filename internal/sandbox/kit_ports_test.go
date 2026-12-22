@@ -343,6 +343,21 @@ func TestCheckKitHostPort(t *testing.T) {
 		t.Fatalf("UDP: %v", err)
 	}
 
+	// The host address is the TLS listener of the daemon. UDP is not.
+	m.reservedPort = func(ip netip.Addr, port uint16) bool { return ip.IsLoopback() && port == 5432 }
+	m.portReg = portfwd.NewRegistry()
+	err = m.checkKitHostPort(kv, rm, addr)
+	if !errors.As(err, &d) || d.rule != policy.RuleDaemonAPI || !strings.Contains(d.reason, "TLS listener") {
+		t.Fatalf("the TLS listener of the daemon: %v", err)
+	}
+	if err := m.checkKitHostPort(kv, udp, addr); err != nil {
+		t.Fatalf("UDP to the port of the TLS listener: %v", err)
+	}
+	if err := m.checkKitHostPort(kv, rm, netip.MustParseAddrPort("[::1]:5433")); err != nil {
+		t.Fatalf("an address that is not the TLS listener: %v", err)
+	}
+	m.reservedPort = nil
+
 	// A kit run that is not active any more.
 	e.kitRun = &kitRun{}
 	if err := m.checkKitHostPort(kv, udp, addr); !errors.As(err, &d) || d.rule != ruleKitHostPortRemoved {

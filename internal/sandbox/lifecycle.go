@@ -657,6 +657,9 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	}
 	m.setState(e, StateStopping, "")
 	if rt != nil {
+		// Before the guest shutdown: the guest can close the SSH
+		// connections before the sessions stop.
+		rt.stopping.Store(true)
 		if timeout > 0 {
 			rt.shutdownGuest(ctx, timeout)
 		}

@@ -487,6 +487,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		CustomSecrets: custom,
 		// The same registry as the gateway.
 		PortRegistry: ports,
+		// The same TLS listener check as the gateway, for the kit host
+		// ports.
+		ReservedPort: d.remote.reserved,
 		// Each signature with a forwarded SSH key of a sandbox that asks
 		// first is an ssh-sign approval. While the organisation policy
 		// turns approvals off, it asks nothing and is a deny.

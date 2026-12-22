@@ -327,7 +327,8 @@ See [Remote daemons](remote.md).
   `sandpit system tls client create NAME`. See
   [Connect over TLS](remote.md#connect-over-tls).
 - A sandbox cannot connect to the address of the TLS listener. The gateway
-  refuses the connection with the rule `builtin:daemon-api`.
+  refuses the connection with the rule `builtin:daemon-api`. The daemon
+  also refuses a kit host port (`host-port@1`) to the TLS listener.
 - A change of a `remote` key applies at the next start of the daemon.
 
 ### The MCP gateway

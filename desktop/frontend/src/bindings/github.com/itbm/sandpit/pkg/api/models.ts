@@ -2274,7 +2274,7 @@ export interface Sandbox {
  */
 export interface SandboxCreate {
     /**
-     * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or `shell`.
+     * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
      */
     "agent": string;
     "agent_args"?: string[] | null;

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/itbm/sandpit/internal/approvals"
@@ -104,6 +105,11 @@ type runtime struct {
 
 	sessOnce sync.Once
 	stopOnce sync.Once
+
+	// stopping is true from the start of a stop of the sandbox (doStop).
+	// The guest can close its streams before the sessions stop, so the
+	// SSH connections read it to report the stop (sshserver.go).
+	stopping atomic.Bool
 }
 
 // guardRun is a Git guard and the context of its Run.

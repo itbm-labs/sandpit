@@ -38,7 +38,12 @@
 #   KIT_TCK_TIMEOUT    the time limit of the runtime suite (default 9h).
 #   KIT_TCK_WAIVERS    the waiver file of check-report (default
 #                      test/kittck/adapter/waivers.txt). An empty value
-#                      uses no waivers.
+#                      uses no waivers. When the variable is not set and
+#                      the script runs as a user that is not root and does
+#                      not have the UID 1000, the default also has the
+#                      lines of test/kittck/adapter/waivers-rootless.txt:
+#                      the daemon of the user runs the agent with the UID
+#                      of the user.
 #   KIT_TCK_KITS       the fixture kits of the suite for validate (default
 #                      "workload egress").
 #   KIT_TCK_EXAMPLES   the example kits of the specification for validate
@@ -139,6 +144,11 @@ fi
 
 if [ "$MODE" = runtime ]; then
 	waivers=${KIT_TCK_WAIVERS-$ROOT/test/kittck/adapter/waivers.txt}
+	uid=$(id -u)
+	if [ -z "${KIT_TCK_WAIVERS+set}" ] && [ "$uid" -ne 0 ] && [ "$uid" -ne 1000 ]; then
+		waivers="$OUT/waivers.txt"
+		cat "$ROOT/test/kittck/adapter/waivers.txt" "$ROOT/test/kittck/adapter/waivers-rootless.txt" >"$waivers"
+	fi
 	rm -rf "$OUT/state"
 	mkdir -p "$OUT/state"
 	chmod 700 "$OUT/state"

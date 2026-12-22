@@ -382,9 +382,11 @@ func (c *sshConn) finish() {
 	c.srv.release()
 	msg := ""
 	switch {
-	case c.rt.ctx.Err() != nil:
+	case c.rt.ctx.Err() != nil || c.rt.stopping.Load():
 		// The end of the runtime closes the sessions before the close
-		// of the connection, so a read or a write can fail first.
+		// of the connection, so a read or a write can fail first. In a
+		// stop, the guest can also close the connection before the end
+		// of the runtime.
 		msg = "the sandbox stopped"
 	case err != nil:
 		// The errors of the stream come from the daemon, not from the

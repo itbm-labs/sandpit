@@ -1477,10 +1477,10 @@ The methods are:
   - browser: login opens the sign-in page in a browser on this computer.
     After the sign-in, the page sends the browser to a loopback address of
     the daemon.
-  - manual: you open the sign-in page, and after the sign-in you copy a
-    code from the browser. Login asks for the code with no echo, and never
-    shows it. When stdin is not a terminal, login reads the code from the
-    first line of stdin.
+  - manual: you open the sign-in page, and after the sign-in you copy the
+    full address from the address bar of the browser. Login asks for the
+    address with no echo, and never shows it. When stdin is not a
+    terminal, login reads the address from the first line of stdin.
 
 The default method is browser. In an SSH session, on Linux with no DISPLAY
 and no WAYLAND_DISPLAY, and on a remote host (--host), the default is
@@ -1546,8 +1546,8 @@ func (a *app) mcpLogin(cmd *cobra.Command, name string, o loginOpts) error {
 	}
 	if method == api.McpLoginRequestMethodManual && a.noInput && a.term.StdinIsTerminal() {
 		return &cmdError{
-			msg:  "a manual login needs the code from the browser, and --no-input does not let the CLI ask for it",
-			hint: "Run the command without --no-input, or write the code to stdin.",
+			msg:  "a manual login needs the address from the browser, and --no-input does not let the CLI ask for it",
+			hint: "Run the command without --no-input, or write the address to stdin.",
 		}
 	}
 

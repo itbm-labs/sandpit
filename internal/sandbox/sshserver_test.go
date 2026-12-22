@@ -696,6 +696,46 @@ func TestSSHConnEndedRuntime(t *testing.T) {
 	}
 }
 
+func TestSSHConnGuestCloseInStop(t *testing.T) {
+	// In a stop, the guest can close the stream after the shutdown call
+	// and before the end of the runtime. The closed event still reports
+	// the stop.
+	te := newTestEnv(t)
+	evs, unsub := te.bus.Subscribe(events.Filter{Types: []string{events.TypeSSHSession}})
+	defer unsub()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rt := &runtime{ctx: ctx}
+	srv := &sshServerRun{}
+	if !srv.acquire() {
+		t.Fatal("no slot")
+	}
+	daemon, guest := net.Pipe()
+	c := te.mi.openSSHConn(rt, srv, &Sandbox{ID: "0123456789ab", Name: "box"}, daemon)
+	rt.stopping.Store(true)
+	_ = guest.Close()
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Fatal("read after the close of the guest: no error")
+	}
+	_ = c.Close()
+	var closed events.SSHSessionEvent
+	timeout := time.After(10 * time.Second)
+	for closed.State != events.SSHSessionClosed {
+		select {
+		case ev := <-evs:
+			closed, _ = ev.Data.(events.SSHSessionEvent)
+		case <-timeout:
+			t.Fatal("no closed event")
+		}
+	}
+	if closed.Error != "the sandbox stopped" {
+		t.Errorf("closed event %+v, want the error of a stop", closed)
+	}
+	if n := srv.open.Load(); n != 0 {
+		t.Errorf("%d slots stay in use", n)
+	}
+}
+
 func TestSSHHostKeyRemove(t *testing.T) {
 	// A new key needs the review lock: a remove holds it while the
 	// folders go. A key that exists needs no lock.

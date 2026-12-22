@@ -36,6 +36,15 @@ seconds. To change this time, use `--refresh`. The minimum is 500ms:
 $ sandpit tui --refresh 5s
 ```
 
+The key `e` opens a sandbox in VS Code or Cursor. To choose the editor,
+use `--editor` with `code` (VS Code) or `cursor` (Cursor). With no
+`--editor`, the dashboard uses VS Code if it is on this computer, else
+Cursor:
+
+```console
+$ sandpit tui --editor cursor
+```
+
 ## The parts of the screen
 
 The screen has these parts, from the top to the bottom:
@@ -104,6 +113,7 @@ calculates it from two lists, so it shows `-` until the second list.
 | `Enter` | Show the details of the selected sandbox. |
 | `a` | Attach to the agent session of the selected sandbox. |
 | `t` | Open a login shell in the selected sandbox. |
+| `e` | Open the selected sandbox in VS Code or Cursor, as `sandpit editor open` does. See [Open a sandbox in an editor](#open-a-sandbox-in-an-editor). |
 | `s` | Start the selected sandbox. |
 | `S` | Stop the selected sandbox. |
 | `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. |
@@ -135,6 +145,19 @@ the dashboard starts it first. A shell also ends when you exit it.
 If an end signal, for example `SIGINT` or `SIGTERM`, stops an attach, the
 dashboard also stops. The exit code of the command is the exit code of
 that signal.
+
+### Open a sandbox in an editor
+
+1. In the Sandboxes tab, select the sandbox.
+2. Press `e`. The dashboard gives the terminal to `sandpit editor open`
+   for a short time.
+3. If the command asks to add the `Include` line to `~/.ssh/config`,
+   answer the question.
+4. If the command shows a warning or an error, or `~/.ssh/config` does
+   not have the `Include` line, press `Enter` to go back to the
+   dashboard.
+
+The editor opens in a window of its own. See [Editors](editors.md).
 
 ## The Approvals tab
 

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,10 +155,12 @@ type manager struct {
 	sec      secrets.Store
 	custom   customStore
 	portReg  *portfwd.Registry
-	bus      *events.Bus
-	gw       gatewayAPI
-	caPEM    []byte
-	log      *slog.Logger
+	// reservedPort is Options.ReservedPort, or nil.
+	reservedPort func(ip netip.Addr, port uint16) bool
+	bus          *events.Bus
+	gw           gatewayAPI
+	caPEM        []byte
+	log          *slog.Logger
 	// signConfirmer is Options.SignConfirmer (sshagent.go).
 	signConfirmer func(sandbox string) sshagent.Confirmer
 	// fsrc is Options.FileEvents (fsevents.go), or nil.
@@ -259,6 +262,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		sec:            opts.Secrets,
 		custom:         opts.CustomSecrets,
 		portReg:        opts.PortRegistry,
+		reservedPort:   opts.ReservedPort,
 		bus:            opts.Bus,
 		caPEM:          slices.Clone(opts.CACertPEM),
 		log:            opts.Logger,

@@ -297,7 +297,15 @@ make sdk-fake        # builds bin/sandpit-sdk-fake, a fake daemon for the tests
 make sdk-generate    # writes src/sandpit/_generated from api/openapi.yaml
 make sdk-check       # generates the code and runs ruff, mypy and pytest
 make sdk-test        # runs pytest against the fake daemon
+python -m pytest e2e # runs the e2e tests against the daemon of SANDPIT_HOST
 ```
+
+Run the e2e tests in `sdk/python`, with the packages of
+`requirements-dev.txt` and `src` in `PYTHONPATH`. The e2e tests make one
+mountless sandbox from `SANDPIT_E2E_TEMPLATE` (the default is
+`alpine:3.22`), and remove it at the end. They skip when `SANDPIT_HOST` is
+not set. With `SANDPIT_E2E_REQUIRE=1`, a missing `SANDPIT_HOST` is a
+failure. `make sdk-test` does not run them.
 
 The Makefile installs the tools of `requirements-dev.txt` in
 `.cache/sdk-venv`. Commit the files in `src/sandpit/_generated`.

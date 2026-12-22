@@ -415,14 +415,15 @@ return true;`, 3*time.Minute)
 		t.Errorf("the sandbox has the mode %s, want review", sb.Mode)
 	}
 
-	// 2. Open the terminal and run commands. The second command asks for
-	// a host that no rule allows, so the daemon denies it. The third
-	// writes a file in the review copy of the workspace.
+	// 2. Open the terminal and run commands. The second command looks up
+	// a host that no rule allows, then asks the proxy for a page of that
+	// host. The daemon denies the lookup and the connection. The third
+	// command writes a file in the review copy of the workspace.
 	a.Go(t, "/sandboxes/"+sb.Id+"/terminal", "screen-sandbox")
 	a.Eval(t, "main", `await waitFor(() => norm($('[data-testid="screen-sandbox"]').textContent).includes("Connected"), 30000, "the terminal connects"); return true;`)
 	typeTerminal(t, a, "echo desktop-e2e-$((6*7))\n")
 	waitTerminal(t, a, "desktop-e2e-42")
-	typeTerminal(t, a, "nslookup example.com; echo lookup-done\n")
+	typeTerminal(t, a, "nslookup example.com; wget -q -T 10 -O /dev/null http://example.com/; echo lookup-done\n")
 	waitTerminal(t, a, "lookup-done")
 	target := filepath.Join(ws, "desktop-e2e.txt")
 	typeTerminal(t, a, "echo hello from the sandbox > "+target+" && echo write-done\n")
@@ -432,11 +433,18 @@ return true;`, 3*time.Minute)
 	}
 	t.Log("the terminal ran the commands")
 
-	// 3. The Network tab shows the denied lookup. Allow makes a rule for
-	// the sandbox.
+	// 3. The Network tab shows the denied lookup and the denied
+	// connection. A network rule does not change a DNS query, so Allow on
+	// the row of the lookup shows an error. Allow on the row of the
+	// connection makes a rule for the sandbox.
 	a.Go(t, "/sandboxes/"+sb.Id+"/network", "screen-sandbox")
-	a.Eval(t, "main", `const row = await waitFor(() => $$('[data-testid="network-row"][data-decision="deny"]').find((r) => norm(r.textContent).includes("example.com")), 30000, "a denied row of example.com");
-click($$("button", row).find((b) => norm(b.textContent) === "Allow"));
+	a.Eval(t, "main", `const denied = (dns) => $$('[data-testid="network-row"][data-decision="deny"]').find((r) => norm(r.textContent).includes("example.com") && (norm(r.cells[3].textContent) === "dns") === dns);
+const lookup = await waitFor(() => denied(true), 30000, "a denied lookup of example.com");
+click($$("button", lookup).find((b) => norm(b.textContent) === "Allow"));
+await waitFor(() => norm($('[data-testid="network-tab"]').textContent).includes("Cannot add the rule"), 10000, "the error of a rule for a lookup");
+if ($('[data-testid="rule-made"]')) throw new Error("a rule for a lookup was made");
+const conn = await waitFor(() => denied(false), 30000, "a denied connection to example.com");
+click($$("button", conn).find((b) => norm(b.textContent) === "Allow"));
 await waitFor(() => $('[data-testid="rule-made"]'), 10000, "the note of the new rule");
 return true;`)
 	poll(t, 10*time.Second, "the rule for example.com", func() error {
