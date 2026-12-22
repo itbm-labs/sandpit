@@ -68,10 +68,22 @@ func TestJudge(t *testing.T) {
 }
 
 func TestParseWaiversRefuses(t *testing.T) {
-	for _, in := range []string{"a b\n", "*\n", "a*b\n", "a**\n", "x\x1b[2J\n"} {
+	for _, in := range []string{"a\tb\n", "a  b\n", "*\n", "a*b\n", "a**\n", "x\x1b[2J\n"} {
 		if _, err := parseWaivers([]byte(in)); err == nil {
 			t.Errorf("parseWaivers(%q) takes it", in)
 		}
+	}
+}
+
+// A check name of the suite can have a space.
+func TestParseWaiversSpace(t *testing.T) {
+	waivers, err := parseWaivers([]byte("SPEC-v3 §7.1.2/exact-version # reason\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(waivers) != 1 || !waivers[0].matches("SPEC-v3 §7.1.2/exact-version", "") ||
+		waivers[0].matches("SPEC-v3 §6/env-expanded", "SPEC-v3 §6/env-expanded") {
+		t.Fatalf("waivers %+v", waivers)
 	}
 }
 

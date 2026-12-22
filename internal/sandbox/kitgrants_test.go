@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,6 +138,43 @@ func TestPutKitGrant(t *testing.T) {
 	}
 	_, err = te.m.PutKitGrant(ctx, KitGrantRequest{Kits: []kits.RefArgs{{Ref: ref}}})
 	wantSandboxError(t, err, CodeConflict, "")
+}
+
+// TestPutKitGrantKitEnv checks that a grant and an inspection expand the
+// kit.env references of the runtime variables, as a create does. HOME is
+// the home folder of the agent user when no kit asks for sbx@1.
+func TestPutKitGrantKitEnv(t *testing.T) {
+	te := newTestEnv(t, withKitGrants)
+	ctx := context.Background()
+	lc, err := spec.CapabilityWithConfig(kitCap(t, "lifecycle@1", false),
+		spec.Lifecycle{Files: []spec.File{{Path: "${{ kit.env.HOME }}/.config/kit-env", Content: "x"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	desc, err := json.Marshal(&spec.Descriptor{SchemaVersion: spec.SchemaVersion, Kind: spec.KindWorkload,
+		DisplayName: "Env test", Provides: []string{"agent@1.0.0"}, Capabilities: []spec.Capability{*lc}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref := writeKitLayout(t, string(desc))
+	if _, err := te.m.PutKitGrant(ctx, KitGrantRequest{Kits: []kits.RefArgs{{Ref: ref}}}); err != nil {
+		t.Fatalf("grant: %v", err)
+	}
+	if _, err := te.m.InspectKit(ctx, KitInspectRequest{Kits: []kits.RefArgs{{Ref: ref}}, Remote: true}); err != nil {
+		t.Fatalf("inspect: %v", err)
+	}
+	if got := kitPlanEnv(nil, kits.Workload{}); !maps.Equal(got, map[string]string{"HOME": agentHome}) {
+		t.Errorf("plan environment with no sbx@1: %v", got)
+	}
+	sel, err := kits.NewSelector(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sel.Claimed[spec.CapabilitySbx] = true
+	want := map[string]string{"IS_SANDBOX": "1", "SANDBOX_NAME": "", "SANDBOX_ID": "", "WORKSPACE_DIR": "/home/sbxagent/project"}
+	if got := kitPlanEnv(sel, kits.Workload{Sbx: true, WorkingDir: "/home/sbxagent/project"}); !maps.Equal(got, want) {
+		t.Errorf("plan environment with sbx@1: %v, want %v", got, want)
+	}
 }
 
 func TestPutKitGrantNoStore(t *testing.T) {

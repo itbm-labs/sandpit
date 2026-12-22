@@ -153,6 +153,12 @@ set that names a kit without a digest, always build again.
 --arg gives a build argument of the kit (an argument with buildArg). Give
 the create arguments of the kit at create, with --kit DIR,NAME=VALUE.
 
+--layout OUT also writes the kit as an OCI layout to the folder OUT on this
+computer. OUT must be empty or not exist. In the layout, the annotation
+org.opencontainers.image.ref.name names the kit with the reference of -t, or
+with the default reference. Tools that read the layout find the kit by this
+name, for example kit-tck validate --layout OUT NAME.
+
 You can also give a kit folder to --kit of run, create and recreate, and
 to kit inspect and kit grant. The command then builds the folder first.`,
 		Example: `  sandpit kit build ./hello
@@ -348,11 +354,11 @@ func (a *app) buildKit(cmd *cobra.Command, o kitBuildOpts) (*builtKit, error) {
 		},
 		finish: func(ctx context.Context, c *client.Client, archive string) (*api.Operation, error) {
 			if layout != "" {
-				d, err := writeKitLayout(ctx, archive, layout)
+				d, err := writeKitLayout(ctx, archive, layout, kitLayoutName{refName: tag, imageName: ref})
 				if err != nil {
 					return nil, err
 				}
-				a.infof("Wrote the OCI layout %s (image %s).", layout, d)
+				a.infof("Wrote the OCI layout %s with the name %s (image %s).", layout, clean(tag), d)
 			}
 			return a.importFile(ctx, c, archive, ref, api.ImportTemplateParamsFormatOciLayout)
 		},
@@ -589,12 +595,26 @@ func checkLayoutOut(dir string) error {
 	return nil
 }
 
+// kitLayoutName is the name of the kit in the OCI layout of --layout.
+type kitLayoutName struct {
+	// refName is the value of org.opencontainers.image.ref.name: the
+	// reference of -t as the user gave it, or the default reference.
+	// kit-tck validate --layout and other OCI tools find the kit in the
+	// layout by this name.
+	refName string
+	// imageName is the value of io.containerd.image.name: the normal form
+	// of the reference. The template import of Sandpit, containerd and
+	// Docker read this name.
+	imageName string
+}
+
 // writeKitLayout writes the OCI layout in the tar file archive to the
 // folder out, and returns the digest of the image. The tar file comes from
 // the builder sandbox, so layoutstage checks each file and the layout. The
 // layout goes into a temporary folder next to out first, so that out gets
-// only a complete layout.
-func writeKitLayout(ctx context.Context, archive, out string) (string, error) {
+// only a complete layout. The entry of the image in index.json gets the
+// annotations of name.
+func writeKitLayout(ctx context.Context, archive, out string, name kitLayoutName) (string, error) {
 	if err := checkLayoutOut(out); err != nil {
 		return "", &cmdError{msg: err.Error()}
 	}
@@ -622,6 +642,10 @@ func writeKitLayout(ctx context.Context, archive, out string) (string, error) {
 		return "", &sandpitError{msg: fmt.Sprintf("the kit of the builder is not a valid OCI layout: %s", oneLine(err.Error())),
 			hint: "Look at the build output above, and build again."}
 	}
+	if err := nameKitLayout(tmp, name); err != nil {
+		return "", &sandpitError{msg: fmt.Sprintf("cannot name the kit in the OCI layout: %s", oneLine(err.Error())),
+			hint: "Look at the build output above, and build again."}
+	}
 	if err := os.Chmod(tmp, 0o755); err != nil {
 		return "", err
 	}
@@ -634,6 +658,67 @@ func writeKitLayout(ctx context.Context, archive, out string) (string, error) {
 	}
 	done = true
 	return d, nil
+}
+
+// nameKitLayout adds the annotations of name to the entry of the image in
+// index.json of the staged layout in the folder dir. layoutstage checked
+// the layout, so index.json has exactly one entry.
+func nameKitLayout(dir string, name kitLayoutName) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := root.Open(layoutstage.IndexFile)
+	if err != nil {
+		return err
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, layoutstage.MaxIndex+1))
+	f.Close()
+	if err != nil {
+		return err
+	}
+	if len(raw) > layoutstage.MaxIndex {
+		return fmt.Errorf("%s has more than %d bytes", layoutstage.IndexFile, layoutstage.MaxIndex)
+	}
+	out, err := setKitLayoutName(raw, name)
+	if err != nil {
+		return err
+	}
+	return root.WriteFile(layoutstage.IndexFile, out, 0o600)
+}
+
+// setKitLayoutName returns the index.json raw with the annotations of name
+// on its only entry. The other fields of the file and of the entry do not
+// change. Earlier values of the two annotations are replaced.
+func setKitLayoutName(raw []byte, name kitLayoutName) ([]byte, error) {
+	var idx map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &idx); err != nil || idx == nil {
+		return nil, fmt.Errorf("%s is not a JSON object", layoutstage.IndexFile)
+	}
+	var entries []map[string]json.RawMessage
+	if err := json.Unmarshal(idx["manifests"], &entries); err != nil || len(entries) != 1 || entries[0] == nil {
+		return nil, fmt.Errorf("%s does not have exactly one image", layoutstage.IndexFile)
+	}
+	var ann map[string]string
+	if a, ok := entries[0]["annotations"]; ok {
+		if err := json.Unmarshal(a, &ann); err != nil {
+			return nil, fmt.Errorf("the annotations of the image in %s are not valid", layoutstage.IndexFile)
+		}
+	}
+	if ann == nil {
+		ann = map[string]string{}
+	}
+	ann[annotationRefName] = name.refName
+	ann[annotationImageName] = name.imageName
+	var err error
+	if entries[0]["annotations"], err = json.Marshal(ann); err != nil {
+		return nil, err
+	}
+	if idx["manifests"], err = json.Marshal(entries); err != nil {
+		return nil, err
+	}
+	return json.Marshal(idx)
 }
 
 // folderKit builds the kit folder of a --kit value, and returns the

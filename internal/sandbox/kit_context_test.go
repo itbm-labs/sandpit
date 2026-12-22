@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -332,6 +333,21 @@ func TestComposeKitSkills(t *testing.T) {
 			in:      kitSkillsInput{bundles: []spec.AgentSkillCapability{skillBundle("/s/lint", "", true)}},
 			skipped: 1,
 		},
+		{
+			name: "optional skill with the name of an image entry below the store",
+			in: kitSkillsInput{dests: []spec.AgentSkillsCapability{skillsDest("/a", "readonly")}, bundles: []spec.AgentSkillCapability{skillBundle("/s/lint", "", true), skillBundle("/s/other", "", false)},
+				store: store, image: map[string]map[string]bool{"/a": {"lint": true}}},
+			stores:  []string{"/a"},
+			targets: []string{"/a/other"},
+			skipped: 1,
+		},
+		{
+			// With no store on the folder, the guest agent sees the
+			// image entry and refuses the skill itself.
+			name:    "image entry in a folder with no store",
+			in:      kitSkillsInput{dests: []spec.AgentSkillsCapability{skillsDest("/a", "readonly")}, bundles: []spec.AgentSkillCapability{skillBundle("/s/lint", "", false)}, image: map[string]map[string]bool{"/a": {"lint": true}}},
+			targets: []string{"/a/lint"},
+		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			p, err := composeKitSkills(tt.in)
@@ -375,6 +391,8 @@ func TestComposeKitSkillsRefused(t *testing.T) {
 		{"two skills with one name", kitSkillsInput{dests: dest, bundles: []spec.AgentSkillCapability{skillBundle("/s/lint", "", false), skillBundle("/t/lint", "", false)}}, CodeInvalid, ReasonKitInvalid},
 		{"optional skill with the name of another", kitSkillsInput{dests: dest, bundles: []spec.AgentSkillCapability{skillBundle("/s/lint", "", false), skillBundle("/t/lint", "", true)}}, CodeInvalid, ReasonKitInvalid},
 		{"name of a store entry", kitSkillsInput{dests: dest, bundles: []spec.AgentSkillCapability{skillBundle("/s/review", "", false)}, store: map[string]bool{"review": true}}, CodeConflict, ReasonKitInvalid},
+		{"name of an image entry below the store", kitSkillsInput{dests: dest, bundles: []spec.AgentSkillCapability{skillBundle("/s/review", "", false)},
+			store: map[string]bool{"marker": true}, image: map[string]map[string]bool{"/a": {"review": true}}}, CodeConflict, ReasonKitInvalid},
 		{"name not valid", kitSkillsInput{dests: dest, bundles: []spec.AgentSkillCapability{skillBundle("/s/lint", "-x", true)}}, CodeInvalid, ReasonKitInvalid},
 		{"name with a slash", kitSkillsInput{dests: dest, bundles: []spec.AgentSkillCapability{skillBundle("/s/lint", "a/b", false)}}, CodeInvalid, ReasonKitInvalid},
 		{"mode not valid", kitSkillsInput{dests: []spec.AgentSkillsCapability{skillsDest("/a", "write")}}, CodeInvalid, ReasonKitInvalid},
@@ -386,6 +404,59 @@ func TestComposeKitSkillsRefused(t *testing.T) {
 				t.Errorf("message %q quotes a skill name", e.Message)
 			}
 		})
+	}
+}
+
+// TestReadImageSkills checks the names of the entries of the image in
+// the skills folders, and that a missing folder, a file, a folder that is
+// off and a link out of the root file system give none.
+func TestReadImageSkills(t *testing.T) {
+	te := newTestEnv(t)
+	rootfs := t.TempDir()
+	outside := t.TempDir()
+	for _, d := range []string{"home/agent/skills/review", "home/agent/skills/lint", "home/agent/off/x", filepath.Join(outside, "leak")} {
+		p := d
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(rootfs, d)
+		}
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(rootfs, "home/agent/file"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(rootfs, "home/agent/out")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("skills", filepath.Join(rootfs, "home/agent/inside")); err != nil {
+		t.Fatal(err)
+	}
+	got := te.mi.readImageSkills("sb", rootfs, []spec.AgentSkillsCapability{
+		skillsDest("/home/agent/skills", "readonly"),
+		skillsDest("/home/agent/inside", "readwrite"),
+		skillsDest("/home/agent/off", "off"),
+		skillsDest("/home/agent/missing", "readonly"),
+		skillsDest("/home/agent/file", "readonly"),
+		skillsDest("/home/agent/out", "readonly"),
+	})
+	want := map[string]map[string]bool{
+		"/home/agent/skills":  {"review": true, "lint": true},
+		"/home/agent/inside":  {"review": true, "lint": true},
+		"/home/agent/missing": {},
+		"/home/agent/file":    {},
+		"/home/agent/out":     {},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("folders %v, want %v", got, want)
+	}
+	for d, names := range want {
+		if !maps.Equal(got[d], names) {
+			t.Errorf("folder %s: names %v, want %v", d, got[d], names)
+		}
+	}
+	if got := te.mi.readImageSkills("sb", filepath.Join(rootfs, "none"), []spec.AgentSkillsCapability{skillsDest("/home/agent/skills", "readonly")}); got != nil {
+		t.Errorf("a missing root file system gives %v, want nil", got)
 	}
 }
 

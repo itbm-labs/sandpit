@@ -1044,33 +1044,40 @@ func TestRedactKitState(t *testing.T) {
 		Kits: []kits.StateKit{{Reference: "example.com/kits/a:1", Args: map[string]string{"token": "verysecret"}, Env: map[string]string{"TOKEN": "exported-value"}}},
 		Surface: spec.Surface{
 			NetworkRuntimeAllow: []string{"verysecret.example.com", "api.example.com"},
+			HostMountPaths:      []string{"/srv/verysecret"},
+			HostPorts:           []string{"5432->5432/tcp/ipv4"},
 			Services:            []string{"x", "ab"},
 		},
 		Descriptor: json.RawMessage(`{"secret":"verysecret"}`),
 		LockJSON:   json.RawMessage(`not a lock`),
 	}
 	got := redactKitState(st)
+	// The surface is the grant, as the approval and the stored grant
+	// show it: it keeps the values.
+	if !slices.Equal(got.Surface.NetworkRuntimeAllow, []string{"verysecret.example.com", "api.example.com"}) ||
+		!slices.Equal(got.Surface.HostMountPaths, []string{"/srv/verysecret"}) ||
+		!slices.Equal(got.Surface.HostPorts, []string{"5432->5432/tcp/ipv4"}) {
+		t.Errorf("surface %+v", got.Surface)
+	}
+	surface := got.Surface
+	got.Surface = spec.Surface{}
 	b, err := json.Marshal(got)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"verysecret", "exported-value"} {
 		if strings.Contains(string(b), s) {
-			t.Errorf("the redacted state holds %q: %s", s, b)
+			t.Errorf("the redacted state holds %q outside the surface: %s", s, b)
 		}
 	}
 	if got.Descriptor != nil || got.LockJSON != nil {
 		t.Errorf("descriptor %s, lock %s", got.Descriptor, got.LockJSON)
 	}
-	if !slices.Equal(got.Surface.NetworkRuntimeAllow, []string{RedactedValue + ".example.com", "api.example.com"}) {
-		t.Errorf("surface %+v", got.Surface)
-	}
-	// A short value is not replaced in texts.
-	if !slices.Equal(got.Surface.Services, []string{"x", "ab"}) {
-		t.Errorf("services %q", got.Surface.Services)
-	}
+	// The copy has its own lists.
+	surface.HostMountPaths[0] = "/changed"
 	// The input does not change.
-	if st.Refs[0].Args["token"] != "verysecret" || st.Surface.NetworkRuntimeAllow[0] != "verysecret.example.com" {
+	if st.Refs[0].Args["token"] != "verysecret" || st.Surface.NetworkRuntimeAllow[0] != "verysecret.example.com" ||
+		st.Surface.HostMountPaths[0] != "/srv/verysecret" {
 		t.Error("redactKitState changed its input")
 	}
 
@@ -1087,6 +1094,7 @@ func TestRedactKitState(t *testing.T) {
 	st.LockJSON = lock
 	st.WorkingDir = "/home/verysecret/app"
 	got = redactKitState(st)
+	got.Surface = spec.Surface{}
 	if b, err = json.Marshal(got); err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/itbm/sandpit/internal/kits"
@@ -104,7 +105,7 @@ func (a *adapter) create(ctx context.Context, inv *invocation) error {
 		return err
 	}
 	if err := a.grant(ctx, refs, rejects); err != nil {
-		return err
+		return withOperands(err, inv.Kits, refs)
 	}
 	start := o.ClipboardIsolated == ""
 	mode := api.WorkspaceMode("mountless")
@@ -125,10 +126,10 @@ func (a *adapter) create(ctx context.Context, inv *invocation) error {
 	}
 	op, err := a.d.CreateSandbox(ctx, req)
 	if err != nil {
-		return err
+		return withOperands(err, inv.Kits, refs)
 	}
 	if _, err := a.d.Wait(ctx, op.Id); err != nil {
-		return err
+		return withOperands(err, inv.Kits, refs)
 	}
 	if !start {
 		if err := a.bindClipboard(ctx, name, o.ClipboardIsolated); err != nil {
@@ -209,14 +210,14 @@ func (a *adapter) recreate(ctx context.Context, inv *invocation) error {
 		send = &r
 	}
 	if err := a.grant(ctx, refs, rejects); err != nil {
-		return err
+		return withOperands(err, operands, refs)
 	}
 	op, err := a.d.RecreateSandbox(ctx, inv.ID, api.SandboxRecreate{Kits: &refs, RejectCapabilities: send})
 	if err != nil {
-		return err
+		return withOperands(err, operands, refs)
 	}
 	if _, err := a.d.Wait(ctx, op.Id); err != nil {
-		return err
+		return withOperands(err, operands, refs)
 	}
 	rec.Kits, rec.Refs, rec.Args, rec.Rejects, rec.Policy = operands, refNames(refs), args, rejects, nil
 	return a.st.save(rec)
@@ -552,6 +553,101 @@ func operandNames(rec *record) map[string]string {
 		}
 	}
 	return names
+}
+
+// operandError is an error of the daemon with the kit operands in place of
+// the kit references in its text. The suite finds the kit that a refusal
+// names by its operand (Kit Specification, SPEC-v3 §7.1.2). The error of
+// the daemon stays in the chain, so the exit code does not change.
+type operandError struct {
+	err error
+	msg string
+}
+
+func (e *operandError) Error() string { return e.msg }
+
+func (e *operandError) Unwrap() error { return e.err }
+
+// withOperands returns err with the kit operand in place of each kit
+// reference of refs in its text. operands and refs have the same order.
+// It returns err itself when the text names no kit reference.
+func withOperands(err error, operands []string, refs []api.KitRefArgs) error {
+	if err == nil {
+		return nil
+	}
+	names := operandNames(&record{Kits: operands, Refs: refNames(refs)})
+	for ref, op := range names {
+		if ref == op {
+			delete(names, ref)
+		}
+	}
+	msg := replaceRefs(err.Error(), names)
+	if msg == err.Error() {
+		return err
+	}
+	return &operandError{err: err, msg: msg}
+}
+
+// replaceRefs puts names[ref] in place of each whole kit reference ref in
+// s. A reference is whole when no reference character is next to it; a
+// ":" or a "." after it that ends a sentence or a clause also ends it. The
+// longest reference that matches at a place wins.
+func replaceRefs(s string, names map[string]string) string {
+	if len(names) == 0 {
+		return s
+	}
+	keys := make([]string, 0, len(names))
+	for k := range names {
+		if k != "" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		if len(keys[i]) != len(keys[j]) {
+			return len(keys[i]) > len(keys[j])
+		}
+		return keys[i] < keys[j]
+	})
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		k := ""
+		if i == 0 || !refChar(s[i-1]) {
+			for _, c := range keys {
+				if strings.HasPrefix(s[i:], c) && refEnd(s, i+len(c)) {
+					k = c
+					break
+				}
+			}
+		}
+		if k == "" {
+			b.WriteByte(s[i])
+			i++
+			continue
+		}
+		b.WriteString(names[k])
+		i += len(k)
+	}
+	return b.String()
+}
+
+// refEnd tells if a kit reference can end at the byte j of s.
+func refEnd(s string, j int) bool {
+	switch {
+	case j >= len(s) || !refChar(s[j]):
+		return true
+	case s[j] == ':' || s[j] == '.':
+		return j+1 >= len(s) || !refChar(s[j+1])
+	}
+	return false
+}
+
+// refChar tells if c can be part of a kit reference.
+func refChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	}
+	return strings.IndexByte("._-/:@+", c) >= 0
 }
 
 // renameKits puts the kit operand in place of the kit reference in the

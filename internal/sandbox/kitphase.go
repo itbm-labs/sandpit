@@ -3,6 +3,7 @@ package sandbox
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -83,13 +84,11 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 		return nil, &Error{Code: CodeConflict, Reason: ReasonKitInvalid, Hint: kitRecreateHint(sb.Name),
 			Message: "sandbox " + sb.Name + ": " + cleanText(msg, maxErrText)}
 	}
-	var env map[string]string
 	var launch []string
 	if tpl != nil {
-		env = imageEnv(tpl.Config.Env)
 		launch = append(slices.Clone(tpl.Config.Entrypoint), tpl.Config.Cmd...)
 	}
-	tr, err := kitTranslation(comp, sb, env)
+	tr, err := kitTranslation(comp, sb, kitStartEnv(tpl, comp, sb))
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +115,25 @@ func (m *manager) kitRunFor(e *entry, sb *Sandbox, tpl *templates.Template) (*ki
 	if o := sb.Kit.Options.clone(); o != nil {
 		opts = *o
 	}
-	return &kitRun{m: m, e: e, sb: sb, state: st, comp: comp, tr: tr, opts: opts}, nil
+	kr := &kitRun{m: m, e: e, sb: sb, state: st, comp: comp, tr: tr, opts: opts}
+	if tpl != nil {
+		kr.rootfs = tpl.RootfsDir
+	}
+	return kr, nil
+}
+
+// kitStartEnv returns the environment of the container for the hooks of
+// one start (Kit Specification, SPEC-v3 §6.1): the image defaults of tpl,
+// then the argument exports of the kits, then the environment of the
+// sandbox. The sandbox variables of sbx@1 come from the translation.
+func kitStartEnv(tpl *templates.Template, comp *kits.Composition, sb *Sandbox) map[string]string {
+	env := map[string]string{}
+	if tpl != nil {
+		env = imageEnv(tpl.Config.Env)
+	}
+	maps.Copy(env, comp.ContainerEnv)
+	maps.Copy(env, sb.Env)
+	return env
 }
 
 // imageEnv converts the NAME=VALUE items of an image configuration to a

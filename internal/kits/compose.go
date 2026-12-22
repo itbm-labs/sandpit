@@ -217,14 +217,14 @@ func composeError(err error, refused *refusals, private []string) error {
 	case len(unsupported) > 0:
 		return &Error{
 			Reason:  ReasonCapabilityUnsupported,
-			Message: cleanText(fmt.Sprintf("the kits need capability types that Sandpit does not support: %s", strings.Join(unsupported, ", ")), maxErrText),
+			Message: cleanText(fmt.Sprintf("the kits need capability types that Sandpit does not support: %s", refused.places(true, unsupported)), maxErrText),
 			Types:   unsupported,
 			err:     err,
 		}
 	case len(rejected) > 0:
 		return &Error{
 			Reason:  ReasonInvalid,
-			Message: cleanText(fmt.Sprintf("the kits need these capability types, so you cannot turn them off: %s", strings.Join(rejected, ", ")), maxErrText),
+			Message: cleanText(fmt.Sprintf("the kits need these capability types, so you cannot turn them off: %s", refused.places(false, rejected)), maxErrText),
 			err:     err,
 		}
 	case errors.As(err, &argErr):

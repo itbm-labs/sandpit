@@ -41,7 +41,13 @@ import (
 //     the store is read-only. It makes a read-only view in
 //     guestproto.KitDir instead: each entry of the store (bind mounts) and
 //     the links of the skills. Then it puts the view over the skill
-//     folder.
+//     folder. The mount of the store hides the entries of the image in the
+//     skill folder. A skill must not take the name of one of them either.
+//     In a real kernel, the guest agent reads them through a bind mount
+//     of the parent folder without its sub-mounts. gVisor mounts the store
+//     in the host side of the sandbox, so that bind mount shows the store
+//     again. For gVisor, the daemon reads the entries in the root file
+//     system of the template instead.
 //
 // No log line or error holds a path, a section or a skill name: a path
 // can hold a kit argument value. They give the number of the profile or
@@ -376,6 +382,10 @@ func (a *agent) viewSkillStore(n int, dest string, skills []guestproto.KitSkillM
 		return nil, fmt.Errorf("open the skills folder: %w", err)
 	}
 	defer unix.Close(destfd)
+	var destSt unix.Stat_t
+	if err := unix.Fstat(destfd, &destSt); err != nil {
+		return nil, fmt.Errorf("examine the skills folder: %w", err)
+	}
 	destPath := a.sys.path(dest)
 	names, err := storeEntries(destfd)
 	if err != nil {
@@ -389,9 +399,13 @@ func (a *agent) viewSkillStore(n int, dest string, skills []guestproto.KitSkillM
 			return nil, err
 		}
 	}
+	hidden, err := imageEntries(base, n, path.Dir(destPath), path.Base(dest), &destSt)
+	if err != nil {
+		return nil, err
+	}
 	for j, s := range skills {
 		name := path.Base(s.Target)
-		if slices.Contains(names, name) {
+		if slices.Contains(names, name) || slices.Contains(hidden, name) {
 			results[j] = errSkillTaken
 			continue
 		}
@@ -405,6 +419,57 @@ func (a *agent) viewSkillStore(n int, dest string, skills []guestproto.KitSkillM
 		return nil, err
 	}
 	return results, nil
+}
+
+// imageEntries returns the names of at most maxStoreEntries entries of
+// the image in the skills folder name of the real folder parent: the
+// entries below the mount of the skill store. A bind mount of parent
+// without its sub-mounts (no MS_REC) shows them in the folder
+// base/N.image. store is the stat of the mount of the store, which must
+// not show in the bind mount. A skills folder that is not in the image
+// has no entries. Under gVisor, the bind mount can show the entries of
+// the store with another inode: the names are then the names of the store,
+// which the caller checks already, and the daemon checks the image.
+func imageEntries(base string, n int, parent, name string, store *unix.Stat_t) ([]string, error) {
+	under := path.Join(base, strconv.Itoa(n)+".image")
+	if err := os.Mkdir(under, 0o700); err != nil {
+		return nil, fmt.Errorf("make the folder of the image entries: %w", err)
+	}
+	defer os.Remove(under)
+	var want unix.Stat_t
+	if err := unix.Lstat(parent, &want); err != nil {
+		return nil, fmt.Errorf("examine the parent of the skills folder: %w", err)
+	}
+	if want.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return nil, errors.New("the parent of the skills folder is not a folder")
+	}
+	if err := unix.Mount(parent, under, "", unix.MS_BIND, ""); err != nil {
+		return nil, fmt.Errorf("mount the parent of the skills folder: %w", err)
+	}
+	defer func() { _ = unix.Unmount(under, unix.MNT_DETACH) }()
+	// The mount must be the folder that the guest agent examined.
+	var got unix.Stat_t
+	if err := unix.Lstat(under, &got); err != nil || got.Dev != want.Dev || got.Ino != want.Ino {
+		return nil, errors.New("the parent of the skills folder changed while the guest agent mounted it")
+	}
+	fd, err := unix.Open(under+"/"+name, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open the skills folder of the image: %w", err)
+	}
+	defer unix.Close(fd)
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return nil, fmt.Errorf("examine the skills folder of the image: %w", err)
+	}
+	if st.Dev == store.Dev && st.Ino == store.Ino {
+		// The bind mount has the mount of the store: the kernel does not
+		// give the folder below it.
+		return nil, errors.New("the guest agent cannot read the skills folder of the image below the skill store")
+	}
+	return storeEntries(fd)
 }
 
 // sameFile tells if the real paths a and b, without their last symbolic

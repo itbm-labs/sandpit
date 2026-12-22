@@ -15,7 +15,7 @@ import (
 // kitTCKTimeout is the longest run of one suite when the test has no
 // deadline. The runtime suite builds each fixture kit of the suite in a
 // builder sandbox, so it takes hours.
-const kitTCKTimeout = 8 * time.Hour
+const kitTCKTimeout = 10 * time.Hour
 
 // TestKitTCK runs the conformance suites of the Kit Specification with
 // scripts/kit-tck.sh against a daemon of the harness:
@@ -39,7 +39,11 @@ func TestKitTCK(t *testing.T) {
 		t.Skip("set SANDPIT_E2E_KIT_TCK=1 to run the kit conformance suites (they take hours)")
 	}
 	requireSuite(t)
-	d := NewDaemon(t)
+	// The host of the test has no desktop, so no program of the host can
+	// open a web page. open-url@1 needs one, so the daemon gets a program
+	// that records the URLs (open-url@1/guest-helper).
+	opener, _ := recordingOpener(t)
+	d := NewDaemon(t, WithSettings(map[string]any{"oauth": map[string]any{"open_command": []string{opener}}}))
 	builder := DockerTemplate()
 	d.PullTemplateRef(t, builder)
 

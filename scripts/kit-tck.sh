@@ -35,7 +35,7 @@
 #   GO                 the go command (default go).
 #   KIT_TCK_VERSION    the version of the specification module (default: the
 #                      version in go.mod).
-#   KIT_TCK_TIMEOUT    the time limit of the runtime suite (default 6h).
+#   KIT_TCK_TIMEOUT    the time limit of the runtime suite (default 9h).
 #   KIT_TCK_WAIVERS    the waiver file of check-report (default
 #                      test/kittck/adapter/waivers.txt). An empty value
 #                      uses no waivers.
@@ -148,7 +148,7 @@ if [ "$MODE" = runtime ]; then
 	set +e
 	SANDPIT_KIT_TCK_SANDPIT="$SANDPIT" SANDPIT_KIT_TCK_STATE="$OUT/state" \
 		"$BIN/kit-tck" runtime --adapter "$BIN/kit-tck-adapter" --format json \
-		--timeout "${KIT_TCK_TIMEOUT:-6h}" >"$report"
+		--timeout "${KIT_TCK_TIMEOUT:-9h}" >"$report"
 	code=$?
 	set -e
 	# kit-tck exits with 1 when the runtime does not conform. The report
@@ -197,23 +197,11 @@ for dir in $kits; do
 		failed="$failed $name"
 		continue
 	fi
-	# kit-tck finds the kit in the layout by the name in index.json
-	# (org.opencontainers.image.ref.name), or by the digest of a
-	# manifest. The layout of sandpit kit build can have no name, so the
-	# script gives the name when there is one, else the first digest.
-	ref=$(sed -n 's/.*"org\.opencontainers\.image\.ref\.name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-		"$layout/index.json" | head -n 1)
-	if [ -z "$ref" ]; then
-		ref=$(grep -o '"digest"[[:space:]]*:[[:space:]]*"sha256:[0-9a-f]\{64\}"' "$layout/index.json" |
-			head -n 1 | sed 's/.*"\(sha256:[0-9a-f]*\)"$/\1/')
-	fi
-	if [ -z "$ref" ]; then
-		echo "kit-tck: the layout of $name has no manifest" >&2
-		failed="$failed $name"
-		continue
-	fi
-	echo "kit-tck: validating $name ($ref)"
-	if ! "$BIN/kit-tck" validate --layout "$layout" "$ref"; then
+	# sandpit kit build names the kit in the layout with the reference
+	# of -t (the annotation org.opencontainers.image.ref.name of the
+	# entry in index.json). kit-tck finds the kit by this name.
+	echo "kit-tck: validating $name ($tag)"
+	if ! "$BIN/kit-tck" validate --layout "$layout" "$tag"; then
 		failed="$failed $name"
 	fi
 done

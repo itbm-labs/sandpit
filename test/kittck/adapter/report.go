@@ -187,7 +187,8 @@ func parseWaivers(data []byte) ([]*waiver, error) {
 		if text == "" {
 			continue
 		}
-		if strings.ContainsAny(text, " \t") || strings.Count(text, "*") > 1 ||
+		// A check name can have a space, as in "SPEC-v3 §6/env-expanded".
+		if strings.Contains(text, "\t") || strings.Contains(text, "  ") || strings.Count(text, "*") > 1 ||
 			strings.Contains(text, "*") && !strings.HasSuffix(text, "*") || text == "*" ||
 			termtext.OneLine(text, 400) != text {
 			return nil, fmt.Errorf("waiver file line %d: give one check name, or one prefix that ends with *", line)

@@ -48,6 +48,12 @@ set that names a kit without a digest, always build again.
 --arg gives a build argument of the kit (an argument with buildArg). Give
 the create arguments of the kit at create, with --kit DIR,NAME=VALUE.
 
+--layout OUT also writes the kit as an OCI layout to the folder OUT on this
+computer. OUT must be empty or not exist. In the layout, the annotation
+org.opencontainers.image.ref.name names the kit with the reference of -t, or
+with the default reference. Tools that read the layout find the kit by this
+name, for example kit-tck validate --layout OUT NAME.
+
 You can also give a kit folder to --kit of run, create and recreate, and
 to kit inspect and kit grant. The command then builds the folder first.
 

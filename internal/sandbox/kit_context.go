@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
@@ -108,13 +109,13 @@ func (kitAgentHandler) Types() []string {
 // Prepare checks the context and the skills before a create changes
 // anything.
 func (kitAgentHandler) Prepare(_ context.Context, kc *kitCreate) error {
-	_, err := kc.m.kitAgentPlan(kc.sb, kc.comp, kc.tr, kc.opts)
+	_, err := kc.m.kitAgentPlan(kc.sb, kc.comp, kc.tr, kc.opts, "")
 	return err
 }
 
 // Recreate checks the context and the skills of the new kits.
 func (kitAgentHandler) Recreate(_ context.Context, kc *kitCreate, _ *kits.KitState) error {
-	_, err := kc.m.kitAgentPlan(kc.sb, kc.comp, kc.tr, kc.opts)
+	_, err := kc.m.kitAgentPlan(kc.sb, kc.comp, kc.tr, kc.opts, "")
 	return err
 }
 
@@ -128,7 +129,7 @@ func (kitAgentHandler) Phase(_ context.Context, kr *kitRun, phase string) error 
 	if phase != kitStartPhase(kr) {
 		return nil
 	}
-	p, err := kr.m.kitAgentPlan(kr.sb, kr.comp, kr.tr, kr.opts)
+	p, err := kr.m.kitAgentPlan(kr.sb, kr.comp, kr.tr, kr.opts, kr.rootfs)
 	if err != nil {
 		return err
 	}
@@ -217,8 +218,10 @@ func (p *kitAgentPlan) apply(cfg *guestproto.KitConfig) {
 
 // kitAgentPlan makes the plan of the context and the skills of the
 // sandbox sb, and checks it with the guest config of tr. It reads the
-// skill store of the host.
-func (m *manager) kitAgentPlan(sb *Sandbox, comp *kits.Composition, tr *kits.Translation, opts KitOptions) (*kitAgentPlan, error) {
+// skill store of the host. rootfs is the root file system of the template
+// on the host, or "": with it, the plan also reads the entries of the
+// image in the skills folders (readImageSkills).
+func (m *manager) kitAgentPlan(sb *Sandbox, comp *kits.Composition, tr *kits.Translation, opts KitOptions, rootfs string) (*kitAgentPlan, error) {
 	if tr == nil {
 		return &kitAgentPlan{}, nil
 	}
@@ -236,6 +239,9 @@ func (m *manager) kitAgentPlan(sb *Sandbox, comp *kits.Composition, tr *kits.Tra
 		if sin.store, err = m.readSkillStore(sb.Name, opts.SkillsHostStore); err != nil {
 			return nil, err
 		}
+	}
+	if len(sin.store) > 0 && rootfs != "" {
+		sin.image = m.readImageSkills(sb.Name, rootfs, tr.AgentSkills)
 	}
 	sp, err := composeKitSkills(sin)
 	if err != nil {
@@ -559,6 +565,10 @@ type kitSkillsInput struct {
 	// store has the names of the entries of the skill store of the host.
 	// It is empty when Sandpit does not mount the store.
 	store map[string]bool
+	// image has the names of the entries of the image in each skills
+	// folder, by the guest path of the folder. The mount of the store
+	// hides them, so a skill must not take one of their names either.
+	image map[string]map[string]bool
 }
 
 // kitSkillsPlan is the result of composeKitSkills.
@@ -617,6 +627,8 @@ func composeKitSkills(in kitSkillsInput) (kitSkillsPlan, error) {
 			problem = "no kit gives a skills folder (agent-skills@1)"
 		case len(out.stores) > 0 && in.store[name]:
 			problem = "the skill store of the host has an entry with the same name"
+		case imageHasSkill(in.image, out.stores, name):
+			problem = "the image has an entry with the same name in a skills folder"
 		}
 		if problem != "" {
 			if b.Optional {
@@ -624,8 +636,11 @@ func composeKitSkills(in kitSkillsInput) (kitSkillsPlan, error) {
 				continue
 			}
 			reason, hint := ReasonKitInvalid, "Rename the entry of the host skill store, or turn the host skill store off: --kit-skills-host-mode off"
-			if len(dests) == 0 {
+			switch {
+			case len(dests) == 0:
 				reason, hint = ReasonKitCapabilityUnsupported, "Add a kit that gives the skills folder of the agent (agent-skills@1), or turn the capability off: --reject-capability agent-skill@1"
+			case !in.store[name]:
+				hint = "Use kits whose skills do not have the names of the entries in the skills folders of the image."
 			}
 			return out, &Error{Code: CodeConflict, Reason: reason, Hint: hint,
 				Message: fmt.Sprintf("agent-skill@1 request %d of the kits cannot show its skill: %s", i, problem)}
@@ -638,6 +653,91 @@ func composeKitSkills(in kitSkillsInput) (kitSkillsPlan, error) {
 		}
 	}
 	return out, nil
+}
+
+// imageHasSkill tells if the image has an entry with the name name in one
+// of the skills folders stores.
+func imageHasSkill(image map[string]map[string]bool, stores []string, name string) bool {
+	for _, d := range stores {
+		if image[d][name] {
+			return true
+		}
+	}
+	return false
+}
+
+// readImageSkills returns the names of the entries of the image in each
+// skills folder of dests that is not off, at most maxStoreNames for each
+// folder. rootfs is the root file system of the template on the host. The
+// mount of the host skill store hides these entries. A guest agent in a
+// real kernel reads them below the mount, but gVisor mounts the store in
+// the host side of the sandbox, so the guest agent cannot see them there.
+// os.Root keeps each read in rootfs: a symbolic link out of it gives no
+// names. A folder that is missing or not readable gives no names. The log
+// never gives a path.
+func (m *manager) readImageSkills(sandbox, rootfs string, dests []spec.AgentSkillsCapability) map[string]map[string]bool {
+	root, err := os.OpenRoot(rootfs)
+	if err != nil {
+		m.log.Warn("cannot open the root file system of the template; the start does not check the skills folders of the image", "sandbox", sandbox, "err", pathErrText(err))
+		return nil
+	}
+	defer root.Close()
+	out := map[string]map[string]bool{}
+	for _, d := range dests {
+		if spec.SkillsMode(d.AgentSkills) == spec.SkillsOff || !path.IsAbs(d.Path) {
+			continue
+		}
+		if _, seen := out[d.Path]; seen {
+			continue
+		}
+		rel := strings.TrimPrefix(path.Clean(d.Path), "/")
+		if rel == "" {
+			rel = "."
+		}
+		names, err := readRootNames(root, rel)
+		switch {
+		case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		case err != nil:
+			m.log.Warn("cannot read a skills folder of the image; the start does not check its entries", "sandbox", sandbox, "err", pathErrText(err))
+		}
+		set := make(map[string]bool, len(names))
+		for _, n := range names {
+			set[n] = true
+		}
+		out[d.Path] = set
+	}
+	return out
+}
+
+// readRootNames returns the names of at most maxStoreNames entries of the
+// folder rel of root. The kits give the files of the root file system, and
+// the unpack of a template makes FIFOs and device nodes. An open of a FIFO
+// waits for a writer, and an open of a device node can have an effect on
+// the host. Thus it opens rel only when rel is a folder. The root file
+// system of a template does not change after the unpack.
+func readRootNames(root *os.Root, rel string) ([]string, error) {
+	if fi, err := root.Stat(rel); err != nil {
+		return nil, err
+	} else if !fi.IsDir() {
+		return nil, syscall.ENOTDIR
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.IsDir() {
+		return nil, syscall.ENOTDIR
+	}
+	names, err := f.Readdirnames(maxStoreNames)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return names, nil
 }
 
 // validKitSkillName tells if s is a valid skill name of agent-skill@1.

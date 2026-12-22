@@ -5,10 +5,14 @@ package agent
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/itbm/sandpit/internal/guestproto"
 )
@@ -295,5 +299,92 @@ func TestKitContextFeature(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("features %q", resp.Features)
+	}
+}
+
+// imageEntriesChildEnv tells TestImageEntries that it runs in its child
+// process with its own mount namespace.
+const imageEntriesChildEnv = "SANDPIT_TEST_IMAGE_ENTRIES_CHILD"
+
+// TestImageEntries checks that imageEntries gives the entries of the image
+// below the mount of a skill store, and no entries for a skills folder
+// that the image does not have. It runs in a child process with its own
+// mount namespace, so no mount stays on the host.
+func TestImageEntries(t *testing.T) {
+	if os.Getenv(imageEntriesChildEnv) == "1" {
+		imageEntriesChild(t)
+		return
+	}
+	if os.Geteuid() != 0 {
+		t.Skip("a bind mount needs root")
+	}
+	cmd := exec.Command(os.Args[0], "-test.run=^TestImageEntries$", "-test.count=1", "-test.v")
+	cmd.Env = append(os.Environ(), imageEntriesChildEnv+"=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS, Pdeathsig: syscall.SIGKILL}
+	out, err := cmd.CombinedOutput()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		t.Skipf("start the child in a new mount namespace: %v", err)
+	}
+	text := string(out)
+	switch {
+	case err == nil && strings.Contains(text, "--- PASS: TestImageEntries"):
+	case err == nil && strings.Contains(text, "--- SKIP: TestImageEntries"):
+		t.Skipf("the child skipped:\n%s", text)
+	default:
+		t.Fatalf("the child failed: %v\n%s", err, text)
+	}
+}
+
+// imageEntriesChild runs in the child process of TestImageEntries.
+func imageEntriesChild(t *testing.T) {
+	// No mount of this namespace goes to the namespace of the host.
+	if err := unix.Mount("", "/", "", unix.MS_REC|unix.MS_PRIVATE, ""); err != nil {
+		t.Fatalf("make the mounts private: %v", err)
+	}
+	root := t.TempDir()
+	parent := filepath.Join(root, "home", "agent")
+	skills := filepath.Join(parent, "skills")
+	if err := os.MkdirAll(filepath.Join(skills, "review"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(root, "store")
+	if err := os.MkdirAll(filepath.Join(store, "shared"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mount(store, skills, "", unix.MS_BIND, ""); err != nil {
+		t.Skipf("bind mount: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(skills, unix.MNT_DETACH) })
+	var st unix.Stat_t
+	if err := unix.Stat(skills, &st); err != nil {
+		t.Fatal(err)
+	}
+	base := filepath.Join(root, "views")
+	if err := os.Mkdir(base, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := imageEntries(base, 0, parent, "skills", &st)
+	if err != nil || !slices.Equal(got, []string{"review"}) {
+		t.Fatalf("entries %q, %v; want the entry of the image", got, err)
+	}
+	// The folder of the bind mount goes.
+	if _, err := os.Stat(filepath.Join(base, "0.image")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the folder of the image entries stays: %v", err)
+	}
+	// A skills folder that the image does not have has no entries.
+	if got, err := imageEntries(base, 1, parent, "other", &st); err != nil || len(got) != 0 {
+		t.Errorf("missing folder: %q, %v", got, err)
+	}
+	// With no mount of the store, the bind mount shows the store: the
+	// guest agent cannot see below it, so it refuses.
+	if err := unix.Unmount(skills, unix.MNT_DETACH); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Stat(skills, &st); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := imageEntries(base, 2, parent, "skills", &st); err == nil {
+		t.Error("a skills folder with no mount passed")
 	}
 }

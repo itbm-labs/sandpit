@@ -237,7 +237,9 @@ func TestComposeUnsupported(t *testing.T) {
 		optional("privileged@1", nil),
 	)})
 	_, err := Compose(context.Background(), []RefArgs{{Ref: agentRef}}, ComposeOptions{Source: src})
-	wantReason(t, err, ReasonCapabilityUnsupported, "example.com/gadget@2, kvm@1")
+	// The error names each refused request: the type, the path and the
+	// kit (SPEC-v3 §7.1).
+	wantReason(t, err, ReasonCapabilityUnsupported, "does not support: example.com/gadget@2 (request capabilities[2].group.capabilities[0] of the kit "+agentRef+"), kvm@1 (request capabilities[1] of the kit "+agentRef+")")
 	var e *Error
 	if !errors.As(err, &e) || !slices.Equal(e.Types, []string{"example.com/gadget@2", "kvm@1"}) {
 		t.Errorf("Types = %v", e.Types)
@@ -254,7 +256,10 @@ func TestComposeRejectRequired(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = Compose(context.Background(), agentRefs(), ComposeOptions{Source: newTestSource(t), Selector: sel})
-	wantReason(t, err, ReasonInvalid, "cannot turn them off: volume@1")
+	wantReason(t, err, ReasonInvalid, "cannot turn them off: volume@1 (request capabilities[")
+	if !strings.Contains(err.Error(), " of the kit ") {
+		t.Errorf("the error does not name the kit: %v", err)
+	}
 	if strings.Contains(err.Error(), "port@1") {
 		t.Errorf("the error names an optional type: %v", err)
 	}
@@ -641,5 +646,31 @@ func TestComposeLifecycleLimits(t *testing.T) {
 	}
 	if err := checkLifecycle(nil); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestRefusalPlaces checks the names of refused requests: the cleaned
+// path and reference, the limit, and the types that no place names.
+func TestRefusalPlaces(t *testing.T) {
+	if got := refusalPlace("com.docker.sandbox/volume@1", spec.SelectionTarget{}); got != "volume@1" {
+		t.Errorf("no target: %q", got)
+	}
+	got := refusalPlace("com.docker.sandbox/volume@1", spec.SelectionTarget{Reference: "k\x1b[31m:1", Path: "capabilities[0]"})
+	if strings.ContainsRune(got, 0x1b) || !strings.HasPrefix(got, "volume@1 (request capabilities[0] of the kit ") {
+		t.Errorf("place %q", got)
+	}
+	var r refusals
+	for i := range maxRefusalPlaces + 4 {
+		r.rejectedAt = appendPlace(r.rejectedAt, fmt.Sprintf("volume@1 (request capabilities[%02d])", i))
+	}
+	r.rejectedAt = appendPlace(r.rejectedAt, "volume@1 (request capabilities[00])")
+	if len(r.rejectedAt) != maxRefusalPlaces {
+		t.Errorf("%d places, want %d", len(r.rejectedAt), maxRefusalPlaces)
+	}
+	if got := r.places(false, []string{"port@1", "volume@1"}); !strings.HasPrefix(got, "volume@1 (request capabilities[00]), ") || !strings.HasSuffix(got, ", port@1") {
+		t.Errorf("places %q", got)
+	}
+	if got := r.places(true, []string{"kvm@1"}); got != "kvm@1" {
+		t.Errorf("unsupported places %q", got)
 	}
 }

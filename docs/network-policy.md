@@ -122,6 +122,7 @@ rules. The daemon uses the preset of its own version.
 | --- | --- |
 | `1` | The rules of phase 1. |
 | `2` | Adds the rule `balanced:aws-bedrock` for the Amazon Bedrock runtime API. |
+| `3` | Adds `cdn.alpinelinux.org` to the rule `balanced:alpine`. New Alpine releases get their packages from this host. |
 
 A host pattern cannot have `*` in the middle of a name, so the
 `balanced:aws-bedrock` rule names the host of each region. It does not have

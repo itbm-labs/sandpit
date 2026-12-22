@@ -117,7 +117,9 @@ The create does these steps:
    [Permissions](#permissions-grants-and-approvals)).
 6. It writes the composed image to the template store. This image is the
    template of the sandbox. `sandpit template ls` does not show it, and
-   it stays while the sandbox uses it.
+   it stays while a sandbox uses it. The image holds a full root file
+   system. When the last sandbox that uses it goes, the daemon removes
+   it. The next create with the same kits makes it again.
 7. It gives the plan to the handler of each selected capability type.
 8. It writes the kit state of the sandbox.
 
@@ -187,8 +189,17 @@ not build again. `--no-cache` builds again. A build with `--layout`, and a
 set that names a kit with no digest, always build again.
 
 `--layout OUT` also writes the kit as an OCI layout to the empty folder
-OUT. The command prints the digest of the image. The layout has no tag, so
-give the folder and the digest to `kit-tck validate` (see
+OUT. In `index.json` of the layout, the entry of the kit has two
+annotations:
+
+- `org.opencontainers.image.ref.name` names the kit with the reference of
+  `-t`, as you gave it. Without `-t`, it has the default reference.
+- `io.containerd.image.name` has the full form of the reference, for
+  example `docker.io/library/my-kit:1` for `my-kit:1`.
+
+The command prints the name and the digest of the image. Tools that read
+the layout find the kit by the name. For example, give the folder and the
+name to `kit-tck validate --layout OUT NAME` (see
 [Conformance](#conformance)). You can also copy the folder to another host.
 
 You can give a kit folder to `--kit` of `run`, `create` and `recreate`,
@@ -367,14 +378,26 @@ workload, the hooks and the execs:
 - `IS_SANDBOX`, `SANDBOX_NAME`, `SANDBOX_ID` and `WORKSPACE_DIR` come
   after all other environment layers. A value of the image or of `-e` for
   these names goes.
-- The workspace of a direct, review or clone sandbox stays at its host
-  path. Sandpit does not map the UID of the image user to the host user.
+- `WORKSPACE_DIR` is the workspace folder of the agent. The workspace of
+  a direct, review or clone sandbox stays at its host path. A sandbox
+  with no workspace uses the `WORKDIR` of the image, or
+  `/home/agent/workspace` when the image has no absolute `WORKDIR`.
+  Sandpit does not map the UID of the image user to the host user.
 
 The hooks and the files of `lifecycle@1` apply in the guest, never on the
 host:
 
 - A hook gets only `PATH`, `HOME`, `HOSTNAME` and the variables that it
-  declares.
+  declares. A declared variable comes from the image, from an argument of
+  a kit (`env` of an argument), or from `-e`.
+- A `${{ kit.env.NAME }}` value in a file path, a file body or a hook
+  gets the final environment of the agent: the image, the arguments of
+  the kits and `-e`. Without `sbx@1`, `HOME` is `/home/agent`. With
+  `sbx@1`, the four names above have their sandbox values.
+- `sandpit kit inspect`, a stored grant and the plan of an import have no
+  sandbox yet. They expand `kit.env` with the image and the arguments of
+  the kits, with no value of `-e`. Without `sbx@1`, `HOME` is
+  `/home/agent`. With `sbx@1`, `SANDBOX_NAME` and `SANDBOX_ID` are empty.
 - A hook user of `0` or `root` runs as root. A hook user of `1000` or
   `agent` runs as the agent user. Sandpit refuses other users.
 - By default, an install hook has a time limit of 30 minutes, and a
@@ -713,7 +736,9 @@ a link `FOLDER/NAME` in each skill folder.
   a store in a Sandpit folder, stops the create with the reason
   `kit_invalid`.
 - A required skill with no skill folder, or with the name of an entry of
-  the mounted store, stops the create. An optional skill is skipped.
+  the mounted store, stops the create. The same applies to the name of an
+  entry that the image has in the skill folder below the mount of the
+  store. An optional skill is skipped.
 
 ### Sessions (agent-sessions@1, agent-sessions@2, agent-interactive-sessions@1, acp@1)
 
@@ -819,7 +844,10 @@ and the kit phase.
   did not change, keep it.
 - `selection`: the selected and the skipped capability requests of each
   kit.
-- `surface`: the permission surface of the selected requests.
+- `surface`: the permission surface of the selected requests. It shows
+  each entry as the approval and the stored grant show it, also an entry
+  that comes from an argument value (for example a host path or a host
+  port).
 - `phase`: `install` or `runtime`.
 - `retained_volumes`: the kept volumes of an earlier sandbox with the same
   name that the sandbox got again.
@@ -938,7 +966,7 @@ The Kit Specification has two conformance suites, in the program
   claims. The checks of the other types skip.
 - The **validator suite** (`kit-tck validate`) checks a kit image. Sandpit
   runs it on kits that `sandpit kit build --layout` makes. The script gives
-  the suite the digest of the image in the layout.
+  the suite the reference of `-t`, which names the kit in the layout.
 
 ### Run the suites
 
@@ -986,7 +1014,7 @@ specification module with the latest version.
 | Variable | Use |
 | --- | --- |
 | `KIT_TCK_VERSION` | The version of the suites. |
-| `KIT_TCK_TIMEOUT` | The time limit of the runtime suite. The default is `6h`. |
+| `KIT_TCK_TIMEOUT` | The time limit of the runtime suite. The default is `9h`. |
 | `KIT_TCK_WAIVERS` | The waiver file. The default is `test/kittck/adapter/waivers.txt`. An empty value uses no waivers. |
 | `KIT_TCK_KITS` | The test kits of the suite that `validate` builds. The default is `workload egress`. |
 | `KIT_TCK_EXAMPLES` | The example kits of the specification that `validate` builds. The default is `claude codex`. An empty value builds no example. |
@@ -1000,7 +1028,10 @@ logins of the host. Log in to `dhi.io` first, or set `KIT_TCK_EXAMPLES=`
 to validate the test kits only. The daemon of `make kit-tck-validate` has
 another home folder, so it does not see a login in `~/.docker`. Set
 `DOCKER_CONFIG` to a folder before you log in, and keep it set for
-`make kit-tck-validate`.
+`make kit-tck-validate`. The network policy of the builder sandbox must
+also allow `dhi.io`. The `balanced` preset does not allow it, so the
+mirror refuses the pull with `DENIED`, and the policy log shows a deny
+record for `dhi.io`.
 
 ### The adapter
 
@@ -1035,9 +1066,12 @@ waiver.
 
 | Check | Reason |
 | --- | --- |
-| `agent-skills@1/readwrite-granted-when-both-allow`, `agent-skills@1/shared-path-widest-mode` | Sandpit mounts the host skill store read-only, also for a kit that asks for `readwrite`. |
+| `agent-skills@1/readwrite-granted-when-both-allow`, `agent-skills@1/same-store-at-every-path`, `agent-skills@1/shared-path-widest-mode` | Sandpit mounts the host skill store read-only, also for a kit that asks for `readwrite`. |
 | `agent-skill@1/unavailable` | Sandpit skips an optional `agent-skill@1` request with no skills folder when the sandbox starts. The selection record shows the request as selected, not as skipped. |
 | `docker-auth@1/*` | The checks send the registry requests of the sandbox to a test registry of the suite, with the `routes` and the `trust` of the binding file. Sandpit has no host route and no extra certificate authority for one sandbox, so the adapter ignores these fields. |
+| `SPEC-v3 §7.1.2/exact-version` | The check wants the body of the test kits `exact-context-v2-optional` and `exact-context-v2-required` directly in the profile. These kits are mixins and give no `delivery`, so the body is progressive (`agent-context@2/delivery`): Sandpit writes it to a file of the kit and puts a link to the file in the profile. The check `agent-context@2/delivery` passes. |
+
+A check name can have a space, as in `SPEC-v3 §7.1.2/exact-version`.
 
 Some checks need a feature of the host, and fail when the host does not
 have it. These failures are not faults of Sandpit. On such a host, copy
@@ -1056,6 +1090,61 @@ The lines to add for a host with no IPv6:
 # This host has no IPv6.
 host-port@1/family-honored
 ```
+
+### Results
+
+The suites ran on 21 and 22 December 2026 with the specification
+`v3.0.0-m.14`. The runtime suite ran as root on the gVisor backend, on a
+host with 4 shared CPUs and no IPv6. The run used the default waiver file
+and the line for a host with no IPv6.
+
+| Run | Result | Time |
+| --- | --- | --- |
+| `make kit-tck`, all types, before the last corrections | 177 checks: 148 passed, 16 failed, 13 skipped. 12 failures have a waiver. | 5 h 26 min |
+| `make kit-tck`, after the corrections, with `SANDPIT_KIT_TCK_CLAIM=agent-skill@1,agent-skills@1,lifecycle@1,agent-context@1,agent-context@2` | 177 checks: 39 passed, 5 failed, 133 skipped. 4 failures have a waiver. The fifth failure is `SPEC-v3 §7.1.2/exact-version`, which now has a waiver. | 2 h 16 min |
+| `kit-tck runtime` with one condition of `SPEC-v3 §7.1.2/exact-version` changed, with `SANDPIT_KIT_TCK_CLAIM=agent-context@1,agent-context@2` | 177 checks: 11 passed, 0 failed, 166 skipped. | 1 h 32 min |
+| `make kit-tck`, all types, after the corrections | 177 checks: 151 passed, 13 failed, 13 skipped. All 13 failures have a waiver. | 6 h 23 min |
+| `make kit-tck-validate`, with `KIT_TCK_EXAMPLES=` | The test kits `workload` and `egress` passed all 19 checks. | 36 min |
+
+The run before the last corrections had 4 failures with no waiver.
+The corrections of Sandpit and of the adapter for them are in the same
+change:
+
+- `SPEC-v3 §6/env-expanded` and `lifecycle@1/files-written`: the kit grant
+  of the adapter failed, because the grant did not give `HOME` to the
+  `kit.env` expansion. A grant now expands `kit.env` as a create does.
+- `agent-skill@1/existing-conflict`: on gVisor, the guest agent cannot
+  read the entries of the image below the mount of the host skill store.
+  The daemon now reads them in the root file system of the template.
+- `SPEC-v3 §7.1.2/exact-version`: the refusal named the reference that the
+  adapter built, not the kit folder of the suite. The adapter now puts the
+  kit folder in place of the reference in the text of an error. After
+  this correction, the check failed at a later case. That case wants a
+  progressive body in the profile, so the check has a waiver (see
+  [Waivers](#waivers)).
+
+To test the other cases of `SPEC-v3 §7.1.2/exact-version`, a copy of the
+suite also accepted the body in a file of the kit that the profile links
+to. With this one change, all cases of the check passed.
+
+The example kits `claude` and `codex` did not build. The builder sandbox
+had no login for `dhi.io`, and the `balanced` preset does not allow
+`dhi.io` (see [Run the suites](#run-the-suites)).
+
+These checks skip on Sandpit:
+
+| Checks | Why they skip |
+| --- | --- |
+| `kvm@1/*` (7 checks) | Sandpit does not claim `kvm@1`: a sandbox has no nested KVM. |
+| `sbx@1/environment-host`, `sbx@1/environment-cloned`, `sbx@1/environment-none`, `sbx@1/environment-process-none`, `sbx@1/environment-hooks-none` | The adapter supports only the workspace mode `internal` (see [The adapter](#the-adapter)). |
+| `host-mount@1/unadvertised-is-unmet` | Sandpit can share host folders, so the check of a runtime that cannot does not apply. |
+
+A run of all types took more than 6 hours on the host of these results.
+The default `KIT_TCK_TIMEOUT` is `9h`, and the default `KIT_TCK_FLAGS`
+give `go test` the time limit `10h`. On a slower host, set a longer
+`KIT_TCK_TIMEOUT`. Also set a longer `-timeout` in `KIT_TCK_FLAGS`, and
+keep `-count=1`, for example
+`KIT_TCK_TIMEOUT=11h KIT_TCK_FLAGS='-v -count=1 -timeout 12h'`.
 
 ### Continuous integration
 

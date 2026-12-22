@@ -699,6 +699,106 @@ func TestKitSourceLeaseAndCommitAssembled(t *testing.T) {
 	}
 }
 
+// TestPruneComposed checks that PruneComposed removes a composed image
+// that no sandbox uses, with its root file system, and keeps the kit and
+// its layers.
+func TestPruneComposed(t *testing.T) {
+	s, _, _ := openStore(t)
+	host := testRegistry(t)
+	ref := host + "/kits/prune:1"
+	img := kitImage(t, kitDescriptor(t, spec.KindWorkload, "Prune"), map[string]string{"opt/prune": "prune"})
+	push(t, ref, img)
+	k, err := s.PullKit(context.Background(), ref, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := s.KitSource(KitSourceOptions{})
+	c, err := kits.Compose(context.Background(), []kits.RefArgs{{Ref: ref}}, kits.ComposeOptions{Source: src, VerifyLayers: true})
+	src.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := AssembledOptions{Image: c.Image, Tag: c.Tag(), Kits: []string{c.Kits[0].Digest}}
+	tm, err := s.CommitAssembled(context.Background(), o, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// No composed image: nothing to do. A template that is not composed
+	// stays.
+	inUse := func(d string) bool { return d == tm.Digest }
+	if freed, err := s.PruneComposed(inUse); err != nil || freed != 0 {
+		t.Fatalf("PruneComposed with a sandbox = %d, %v", freed, err)
+	}
+	if _, err := s.Get(tm.Ref); err != nil {
+		t.Fatalf("PruneComposed removed an image in use: %v", err)
+	}
+
+	// A lease of Acquire keeps the image.
+	_, release, err := s.Acquire(context.Background(), tm.Digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PruneComposed(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(tm.Ref); err != nil {
+		t.Fatalf("PruneComposed removed an image with a lease: %v", err)
+	}
+	release()
+
+	// Another reference keeps the image.
+	s.impl.mu.Lock()
+	r := s.impl.recs[tm.Digest]
+	r.Refs = append(r.Refs, "example.com/saved:1")
+	s.impl.mu.Unlock()
+	if _, err := s.PruneComposed(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(tm.Ref); err != nil {
+		t.Fatalf("PruneComposed removed an image with another reference: %v", err)
+	}
+	s.impl.mu.Lock()
+	r.Refs = r.Refs[:len(r.Refs)-1]
+	s.impl.mu.Unlock()
+
+	freed, err := s.PruneComposed(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if freed <= 0 {
+		t.Errorf("PruneComposed freed %d bytes", freed)
+	}
+	if _, err := s.Get(tm.Ref); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get after PruneComposed = %v, want ErrNotFound", err)
+	}
+	if _, err := os.Stat(tm.RootfsDir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the root file system stays: %v", err)
+	}
+	if _, err := s.FindKit(ref); err != nil {
+		t.Errorf("PruneComposed removed the kit: %v", err)
+	}
+	for _, d := range layerDigests(t, img) {
+		if !blobExists(t, s, d) {
+			t.Errorf("PruneComposed removed the layer %s of the kit", d)
+		}
+	}
+	if users := s.KitUsers(k); len(users) != 0 {
+		t.Errorf("KitUsers after PruneComposed = %v", users)
+	}
+	if freed, err := s.PruneComposed(nil); err != nil || freed != 0 {
+		t.Errorf("second PruneComposed = %d, %v", freed, err)
+	}
+
+	// The same composition makes the image again.
+	if _, err := s.CommitAssembled(context.Background(), o, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Get(tm.Ref); err != nil {
+		t.Errorf("Get after a new CommitAssembled = %v", err)
+	}
+}
+
 func TestCommitAssembledChecks(t *testing.T) {
 	s, _, _ := openStore(t)
 	if _, err := s.CommitAssembled(context.Background(), AssembledOptions{}, nil); err == nil {

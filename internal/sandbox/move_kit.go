@@ -379,7 +379,8 @@ func (m *manager) planKitGrant(ctx context.Context, pl *planner, ks *moveKitSpec
 		return kitRequestError(err)
 	}
 	m.backendKitClaims(ctx, sb, sel)
-	c, err := kits.Compose(ctx, ks.refs, kits.ComposeOptions{Source: src, Selector: sel})
+	wl, _ := kits.PeekWorkload(ctx, ks.refs, src)
+	c, err := kits.Compose(ctx, ks.refs, kits.ComposeOptions{Source: src, Selector: sel, Env: kitPlanEnv(sel, wl)})
 	if err != nil {
 		return asError(kitError(err, CodeUnavailable, ""), CodeUnavailable)
 	}
@@ -462,13 +463,14 @@ func (m *manager) composeMovedKits(ctx context.Context, e *entry, ks *moveKitSpe
 	src := m.tpl.KitSource(templates.KitSourceOptions{})
 	defer src.Close()
 	rec := &recordingSource{src: src, got: map[string]*kits.Stored{}}
+	wl, _ := kits.PeekWorkload(ctx, ks.refs, rec)
 	compose := func(ctx context.Context, reject []string) (*kits.Composition, error) {
 		sel, err := kits.NewSelector(reject)
 		if err != nil {
 			return nil, err
 		}
 		m.backendKitClaims(ctx, sb, sel)
-		return kits.Compose(ctx, ks.refs, kits.ComposeOptions{Source: rec, Selector: sel, VerifyLayers: true})
+		return kits.Compose(ctx, ks.refs, kits.ComposeOptions{Source: rec, Selector: sel, VerifyLayers: true, Env: kitComposeEnv(sb, sel, wl)})
 	}
 	progress("composing the kits")
 	c, err := compose(ctx, ks.reject)

@@ -791,6 +791,32 @@ func (m *manager) pruneTemplates() {
 	if freed > 0 {
 		m.log.Info("removed the templates that no sandbox uses", "bytes", freed)
 	}
+	// The composed image of the kits of a removed sandbox. Each one holds
+	// a full root file system. A recreate makes its image before it holds
+	// the image with a lease (composeKits), so the images stay while a
+	// recreate runs.
+	if m.recreating() {
+		return
+	}
+	freed, err = m.tpl.PruneComposed(m.digestInUse)
+	if err != nil {
+		m.log.Warn("cannot remove the kit images that no sandbox uses", "err", err)
+	}
+	if freed > 0 {
+		m.log.Info("removed the kit images that no sandbox uses", "bytes", freed)
+	}
+}
+
+// recreating reports whether a recreate (OpRecreate) is pending or runs.
+func (m *manager) recreating() bool {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	for _, o := range m.ops {
+		if o.Kind == OpRecreate && (o.State == OpPending || o.State == OpRunning) {
+			return true
+		}
+	}
+	return false
 }
 
 // setTemplateRules sets the template rules of a sandbox: one network allow

@@ -1207,3 +1207,58 @@ func (s *store) commitAssembled(ctx context.Context, o AssembledOptions, progres
 	emit(fmt.Sprintf("composed %s (%s)", ref, t.ID))
 	return t, nil
 }
+
+// PruneComposed removes the images that CommitAssembled made and whose
+// digest no sandbox uses, with their root file systems and base disks. It
+// returns the freed bytes. A nil inUse means that no sandbox uses an
+// image. The layers stay while a kit or another template uses them. An
+// image that also has a reference outside KitComposeRepository stays.
+// inUse must not call the Store.
+//
+// Each composition has its own image, and the image holds a full root
+// file system. A create or a recreate with the same kits makes the image
+// again.
+func (s *Store) PruneComposed(inUse func(digest string) bool) (int64, error) {
+	return s.impl.pruneComposed(inUse)
+}
+
+// composedOnly reports whether r is an image of CommitAssembled with no
+// reference outside KitComposeRepository.
+func composedOnly(r *record) bool {
+	if r.Kit == nil || !r.Kit.Composed {
+		return false
+	}
+	for _, ref := range r.Refs {
+		if !strings.HasPrefix(ref, KitComposeRepository+":") {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *store) pruneComposed(inUse func(string) bool) (int64, error) {
+	s.mu.Lock()
+	var composed []string
+	for d, r := range s.recs {
+		if composedOnly(r) {
+			composed = append(composed, d)
+		}
+	}
+	s.mu.Unlock()
+	slices.Sort(composed)
+	// inUse runs with no lock of the store, as in pruneDangling.
+	var unused []string
+	for _, d := range composed {
+		if inUse == nil || !inUse(d) {
+			unused = append(unused, d)
+		}
+	}
+	if len(unused) == 0 {
+		return 0, nil
+	}
+	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+	// A pull can give an image another reference before the lock.
+	freed, _, err := s.deleteUnused(context.Background(), unused, inUse, func(r *record) bool { return !composedOnly(r) })
+	return freed, err
+}

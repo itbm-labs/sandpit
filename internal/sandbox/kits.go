@@ -290,6 +290,10 @@ type kitRun struct {
 	comp  *kits.Composition
 	tr    *kits.Translation
 	opts  KitOptions
+	// rootfs is the unpacked root file system of the template on the
+	// host (templates.Template.RootfsDir), or "" when the backend uses a
+	// base disk.
+	rootfs string
 }
 
 // registeredHandler is a kitHandler with its types in full form.
@@ -518,6 +522,9 @@ func (m *manager) composeKits(ctx context.Context, e *entry, kr *kitRequest, ref
 	src := m.tpl.KitSource(templates.KitSourceOptions{})
 	defer src.Close()
 	rec := &recordingSource{src: src, got: map[string]*kits.Stored{}}
+	// The kit.env expansion needs facts of the workload kit before the
+	// composition. A kit that cannot load gives its error in Compose.
+	wl, _ := kits.PeekWorkload(cctx, kr.refs, rec)
 	compose := func(ctx context.Context, reject []string) (*kits.Composition, error) {
 		sel, err := kits.NewSelector(reject)
 		if err != nil {
@@ -525,7 +532,7 @@ func (m *manager) composeKits(ctx context.Context, e *entry, kr *kitRequest, ref
 		}
 		m.backendKitClaims(ctx, sb, sel)
 		withheld := m.kitHostClaims(ctx, sb, kr.opts, sel)
-		c, err := kits.Compose(ctx, kr.refs, kits.ComposeOptions{Source: rec, Selector: sel, VerifyLayers: true})
+		c, err := kits.Compose(ctx, kr.refs, kits.ComposeOptions{Source: rec, Selector: sel, VerifyLayers: true, Env: kitComposeEnv(sb, sel, wl)})
 		return c, kitHostError(err, withheld)
 	}
 	progress("composing the kits")
@@ -690,14 +697,74 @@ func (m *manager) pullKits(ctx context.Context, refs []kits.RefArgs, refresh boo
 	return nil
 }
 
+// kitComposeEnv returns the runtime overrides of the kit.env expansion of
+// the kits of sb (Kit Specification, SPEC-v3 §6.1). wl holds the facts of
+// the workload kit. The layers are, in order:
+//
+//   - HOME, when the agent user runs the workload (no sbx@1): the guest
+//     sets HOME to the home of that user.
+//   - The environment of the sandbox.
+//   - With sbx@1, when the host gives it and the user did not turn it off,
+//     the sandbox variables: IS_SANDBOX, SANDBOX_NAME, SANDBOX_ID and
+//     WORKSPACE_DIR. The workspace is the workdir of the sandbox: the
+//     guest path of the host workspace, or for a mountless sandbox the
+//     WORKDIR of the workload kit (or /home/agent/workspace).
+//
+// With sbx@1, the image user runs the workload. The daemon does not know
+// the home of that user before the guest starts, so HOME then comes only
+// from the image config or the environment of the sandbox.
+func kitComposeEnv(sb *Sandbox, sel *kits.Selector, wl kits.Workload) map[string]string {
+	sbx := wl.Sbx && sel != nil && sel.Claimed[spec.CapabilitySbx] && !sel.Reject[spec.CapabilitySbx]
+	env := map[string]string{}
+	if !sbx {
+		env["HOME"] = agentHome
+	}
+	maps.Copy(env, sb.Env)
+	if !sbx {
+		return env
+	}
+	env["IS_SANDBOX"] = "1"
+	env["SANDBOX_NAME"] = sb.Name
+	delete(env, "SANDBOX_ID")
+	if sb.ID != "" {
+		env["SANDBOX_ID"] = sb.ID
+	}
+	delete(env, "WORKSPACE_DIR")
+	switch {
+	case sb.Mode != ModeMountless:
+		if sb.Workdir != "" {
+			env["WORKSPACE_DIR"] = sb.Workdir
+		}
+	case isAbsClean(wl.WorkingDir) && wl.WorkingDir != "/":
+		env["WORKSPACE_DIR"] = wl.WorkingDir
+	default:
+		env["WORKSPACE_DIR"] = defaultAgentWorkdir
+	}
+	return env
+}
+
+// kitPlanEnv is the environment of a composition that has no sandbox yet:
+// a kit grant, an inspection or the plan of an import. It is the
+// environment of kitComposeEnv for a mountless sandbox with no name, no ID
+// and no variables, so each kit.env reference of a runtime variable
+// expands. With sbx@1, SANDBOX_NAME and SANDBOX_ID are empty.
+func kitPlanEnv(sel *kits.Selector, wl kits.Workload) map[string]string {
+	env := kitComposeEnv(&Sandbox{Mode: ModeMountless}, sel, wl)
+	if _, sbx := env["IS_SANDBOX"]; sbx {
+		if _, ok := env["SANDBOX_ID"]; !ok {
+			env["SANDBOX_ID"] = ""
+		}
+	}
+	return env
+}
+
 // kitTranslation translates a composition for the sandbox sb. env is the
 // environment of the container, or nil for the environment of the
-// composition.
+// composition. The workspace of sbx@1 (WORKSPACE_DIR) is the workdir of
+// the sandbox: the guest path of the host workspace, or the WORKDIR of the
+// image for a mountless sandbox.
 func kitTranslation(c *kits.Composition, sb *Sandbox, env map[string]string) (*kits.Translation, error) {
-	o := kits.TranslateOptions{Sandbox: sb.Name, SandboxID: sb.ID, Env: env}
-	if sb.Mode != ModeMountless {
-		o.WorkspaceDir = sb.Workdir
-	}
+	o := kits.TranslateOptions{Sandbox: sb.Name, SandboxID: sb.ID, Env: env, WorkspaceDir: sb.Workdir}
 	tr, err := kits.Translate(c, o)
 	if err != nil {
 		return nil, grantKitError(err)
@@ -833,7 +900,8 @@ func readKitState(dir string, sb *Sandbox) (*kits.KitState, error) {
 // KitState returns the kit state of a sandbox (an ID or a name): the
 // references, the lock, the selection records, the surface and the phase.
 // Each argument value is RedactedValue, and the copy has no descriptors,
-// so that it can go to the API. A sandbox with no kits gives CodeNotFound.
+// so that it can go to the API. The surface stays as it is. A sandbox
+// with no kits gives CodeNotFound.
 func (m *Manager) KitState(key string) (*kits.KitState, error) { return m.impl.kitState(key) }
 
 func (m *manager) kitState(key string) (*kits.KitState, error) {
@@ -861,8 +929,11 @@ const minRedact = 4
 
 // redactKitState returns a copy of st with each argument value and each
 // argument export replaced by RedactedValue, and with no descriptors. The
-// surface and the selection records can repeat a value in a longer text:
-// redactText replaces it there too.
+// selection records can repeat a value in a longer text: redactText
+// replaces it there too. The surface stays as it is: it is the grant that
+// the user approves, with the host paths and the host ports that the kits
+// get. The approval (kits.Plan) and the stored grant show the same
+// entries.
 func redactKitState(st *kits.KitState) *kits.KitState {
 	c := *st
 	private := kitPrivateValues(st)
@@ -878,7 +949,7 @@ func redactKitState(st *kits.KitState) *kits.KitState {
 		})
 	}
 	c.Selections = redactJSON(st.Selections, private)
-	c.Surface = redactJSON(st.Surface, private)
+	c.Surface = redactJSON(st.Surface, nil) // a copy
 	c.Rejected = slices.Clone(st.Rejected)
 	return &c
 }

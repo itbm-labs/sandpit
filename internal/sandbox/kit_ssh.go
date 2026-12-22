@@ -124,23 +124,32 @@ func kitHostError(err error, withheld map[string]string) error {
 		return err
 	}
 	var parts, hints []string
+	named := make(map[string]string, len(ke.Types))
 	for _, t := range ke.Types {
 		reason, ok := withheld[t]
 		if !ok {
 			return err
 		}
-		parts = append(parts, t+" ("+reason+")")
+		named[t] = reason
+		// The message names the full type, as the kit specification
+		// asks. The hint gives the short form that the CLI accepts.
+		full, ferr := kits.FullType(t)
+		if ferr != nil {
+			full = t
+		}
+		parts = append(parts, full+" ("+reason+")")
 		hints = append(hints, "--reject-capability "+t)
 	}
 	hint := "Turn the capability off: " + strings.Join(hints, " ") + "."
-	switch withheld[kits.ShortType(spec.CapabilitySSHAgent)] {
+	// Give advice only for the types that the error names.
+	switch named[kits.ShortType(spec.CapabilitySSHAgent)] {
 	case "":
 	case kitSSHOrgOff:
 		hint = "Ask your administrator (sandpit policy org show). " + hint
 	default:
 		hint = "Start an SSH agent on the daemon host, or give its socket with --kit-ssh-agent-socket. " + hint
 	}
-	switch withheld[kits.ShortType(spec.CapabilityGitIdentity)] {
+	switch named[kits.ShortType(spec.CapabilityGitIdentity)] {
 	case "", kitGitIdentityOffText:
 	default:
 		hint = "Set user.name and user.email in the Git configuration of the host, or give a file with --kit-git-identity-config. " + hint

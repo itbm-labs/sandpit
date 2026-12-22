@@ -8,11 +8,18 @@
 # Sandpit mounts the skill store of the host read-only, also for a kit
 # that asks for readwrite (agent-skills@1).
 agent-skills@1/readwrite-granted-when-both-allow
+agent-skills@1/same-store-at-every-path
 agent-skills@1/shared-path-widest-mode
 
 # Sandpit skips an optional agent-skill@1 request with no skills folder
 # when the sandbox starts, but the selection record shows it as selected.
 agent-skill@1/unavailable
+
+# The check wants the body of the agent-context@2 kits exact-context-v2-*
+# in the profile. These kits are mixins and give no delivery, so the body
+# is progressive (agent-context@2/delivery): Sandpit writes it to a file of
+# the kit and puts a link to the file in the profile.
+SPEC-v3 §7.1.2/exact-version
 
 # The checks of docker-auth@1 send the requests of the sandbox to the test
 # registry of the suite (the routes and the trust of the binding file).

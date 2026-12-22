@@ -339,7 +339,8 @@ func (m *manager) inspectKit(ctx context.Context, req KitInspectRequest) (*KitIn
 	defer src.Close()
 	rec := &recordingSource{src: src, got: map[string]*kits.Stored{}}
 
-	c, err := kits.Compose(ctx, norm, kits.ComposeOptions{Source: rec, Selector: sel})
+	wl, _ := kits.PeekWorkload(ctx, norm, rec)
+	c, err := kits.Compose(ctx, norm, kits.ComposeOptions{Source: rec, Selector: sel, Env: kitPlanEnv(sel, wl)})
 	if err != nil {
 		if types, ok := unsupportedTypes(err); ok {
 			return m.unsupportedInspection(norm, rec, types), nil

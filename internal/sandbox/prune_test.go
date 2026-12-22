@@ -11,6 +11,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/templates"
 )
 
@@ -56,6 +57,62 @@ func TestRemovePrunesDanglingTemplate(t *testing.T) {
 	}
 	if _, err := te.tpl.Get(newDigest); err != nil {
 		t.Errorf("the new template of the tag: %v", err)
+	}
+}
+
+// The composed image of the kits goes when the last sandbox that uses it
+// goes. The kit stays. While a recreate runs, the images stay.
+func TestRemovePrunesKitImage(t *testing.T) {
+	te := newTestEnv(t)
+	ref := writeGrantKitLayout(t)
+	a := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "kit-a"), Kits: []kits.RefArgs{{Ref: ref}}})
+	b := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "kit-b"), Kits: []kits.RefArgs{{Ref: ref}}})
+	if a.ID == b.ID || a.Template.Digest != b.Template.Digest {
+		t.Fatalf("two sandboxes with the same kits: %+v, %+v", a.Template, b.Template)
+	}
+	img, err := te.tpl.Get(a.Template.Digest)
+	if err != nil || img.Kit == nil || !img.Kit.Composed {
+		t.Fatalf("composed image = %+v, %v", img, err)
+	}
+
+	// b still uses the image. The prune runs in the background after a
+	// remove; the test runs it again to know that it ran.
+	te.mustOp(te.m.Remove(bg, a.Name, false))
+	te.mi.pruneTemplates()
+	if _, err := te.tpl.Get(img.Digest); err != nil {
+		t.Fatalf("the image went while a sandbox uses it: %v", err)
+	}
+
+	// A recreate holds the images.
+	te.mi.opMu.Lock()
+	te.mi.ops["op-recreate"] = &Operation{ID: "op-recreate", Kind: OpRecreate, State: OpRunning}
+	te.mi.opMu.Unlock()
+	te.mustOp(te.m.Remove(bg, b.Name, false))
+	te.mi.pruneTemplates()
+	if _, err := te.tpl.Get(img.Digest); err != nil {
+		t.Fatalf("the image went while a recreate runs: %v", err)
+	}
+	te.mi.opMu.Lock()
+	te.mi.ops["op-recreate"].State = OpSucceeded
+	te.mi.opMu.Unlock()
+
+	te.mi.pruneTemplates()
+	if _, err := te.tpl.Get(img.Digest); !errors.Is(err, templates.ErrNotFound) {
+		t.Fatalf("the image of removed sandboxes stays: %v", err)
+	}
+	if _, err := os.Stat(img.RootfsDir); !os.IsNotExist(err) {
+		t.Errorf("the root file system of the image stays: %v", err)
+	}
+	if got := te.tpl.Kits(); len(got) != 1 {
+		t.Errorf("kits after the prune: %d, want 1", len(got))
+	}
+	// A new sandbox with the same kits makes the image again.
+	c := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "kit-c"), Kits: []kits.RefArgs{{Ref: ref}}})
+	if c.Template.Digest != img.Digest {
+		t.Errorf("new image %s, want %s", c.Template.Digest, img.Digest)
+	}
+	if _, err := te.tpl.Get(img.Digest); err != nil {
+		t.Errorf("the image of a new sandbox: %v", err)
 	}
 }
 

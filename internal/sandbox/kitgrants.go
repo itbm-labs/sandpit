@@ -70,7 +70,10 @@ func (m *manager) putKitGrant(ctx context.Context, req KitGrantRequest) (*kits.G
 	if err != nil {
 		return nil, err
 	}
-	c, err := kits.Compose(ctx, refs, kits.ComposeOptions{Source: src, Selector: sel})
+	// The kit.env expansion needs facts of the workload kit. A kit that
+	// cannot load gives its error in Compose.
+	wl, _ := kits.PeekWorkload(ctx, refs, src)
+	c, err := kits.Compose(ctx, refs, kits.ComposeOptions{Source: src, Selector: sel, Env: kitPlanEnv(sel, wl)})
 	if err != nil {
 		return nil, grantKitError(err)
 	}

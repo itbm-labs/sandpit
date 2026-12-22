@@ -560,7 +560,7 @@ func TestKitHostError(t *testing.T) {
 	if !errors.As(got, &e) || e.Code != CodeInvalid || e.Reason != kits.ReasonCapabilityUnsupported {
 		t.Fatalf("error %v", got)
 	}
-	for _, s := range []string{"git-identity@1 (", "ssh-agent@1 (the organisation"} {
+	for _, s := range []string{"com.docker.sandbox/git-identity@1 (", "com.docker.sandbox/ssh-agent@1 (the organisation"} {
 		if !strings.Contains(e.Message, s) {
 			t.Errorf("message %q does not have %q", e.Message, s)
 		}
@@ -569,6 +569,18 @@ func TestKitHostError(t *testing.T) {
 		if !strings.Contains(e.Hint, s) {
 			t.Errorf("hint %q does not have %q", e.Hint, s)
 		}
+	}
+	// The hint gives advice only for the types that the error names.
+	ke.Types = []string{"open-url@1"}
+	got = kitHostError(ke, map[string]string{"open-url@1": "no program", "ssh-agent@1": kitSSHUnavailable, "git-identity@1": kitGitIdentityNotFound})
+	if !errors.As(got, &e) {
+		t.Fatalf("error %v", got)
+	}
+	if !strings.Contains(e.Message, "com.docker.sandbox/open-url@1 (no program)") {
+		t.Errorf("message %q", e.Message)
+	}
+	if e.Hint != "Turn the capability off: --reject-capability open-url@1." {
+		t.Errorf("hint %q", e.Hint)
 	}
 	if kitHostError(nil, map[string]string{"ssh-agent@1": "x"}) != nil {
 		t.Error("no error became an error")

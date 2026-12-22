@@ -219,6 +219,49 @@ func TestCreateRefusal(t *testing.T) {
 	}
 }
 
+// TestRefusalNamesOperand checks that the text of a refusal names a built
+// kit by its folder, not by the reference that the adapter built.
+func TestRefusalNamesOperand(t *testing.T) {
+	h := newHarness(t)
+	h.cli.answer = buildAnswer
+	work := writeKit(t, t.TempDir(), "hello", testWorkload)
+	h.d.createErr = &client.Error{Status: 409, Code: "conflict", Reason: client.ReasonKitInvalid,
+		Message: "agent-context@1 (request capabilities[0] of the kit sandpit.invalid/kit/hello:abc), and sandpit.invalid/kit/hello:abc: no"}
+	h.d.keepOnError = true
+	if code := h.run("create", work, "--name", "kit-tck-N1"); code != exitRefused {
+		t.Fatalf("exit %d, want %d (%s)", code, exitRefused, h.stderr.String())
+	}
+	want := "agent-context@1 (request capabilities[0] of the kit " + work + "), and " + work + ": no"
+	if got := h.stderr.String(); !strings.Contains(got, want) || strings.Contains(got, "sandpit.invalid") {
+		t.Fatalf("stderr %q, want %q", got, want)
+	}
+}
+
+// TestReplaceRefs checks that only whole kit references change.
+func TestReplaceRefs(t *testing.T) {
+	names := map[string]string{"r.io/k:1": "/f/k", "r.io/k:1.2": "/f/k2", "docker.io/x/kit:1": "x/kit:1"}
+	for _, tc := range []struct{ in, want string }{
+		{"kit r.io/k:1 is bad", "kit /f/k is bad"},
+		{"kit r.io/k:1: bad. r.io/k:1.", "kit /f/k: bad. /f/k."},
+		{"kit r.io/k:1.2 wins", "kit /f/k2 wins"},
+		{"kit r.io/k:10 and xr.io/k:1 and r.io/k:1x stay", "kit r.io/k:10 and xr.io/k:1 and r.io/k:1x stay"},
+		{"kit r.io/k:1:2 stays", "kit r.io/k:1:2 stays"},
+		{`kit "docker.io/x/kit:1"`, `kit "x/kit:1"`},
+		{"", ""},
+	} {
+		if got := replaceRefs(tc.in, names); got != tc.want {
+			t.Errorf("replaceRefs(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	base := &client.Error{Status: 409, Reason: client.ReasonKitInvalid, Message: "no kit"}
+	if err := withOperands(base, []string{"/f/k"}, []api.KitRefArgs{{Ref: "r.io/k:1"}}); err != error(base) {
+		t.Errorf("an error with no reference changed: %v", err)
+	}
+	if withOperands(nil, nil, nil) != nil {
+		t.Error("no error gave an error")
+	}
+}
+
 func TestCreateClipboard(t *testing.T) {
 	h := newHarness(t)
 	clip := t.TempDir()

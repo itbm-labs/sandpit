@@ -78,7 +78,16 @@ type refusals struct {
 	mu          sync.Mutex
 	unsupported []string
 	rejected    []string
+	// places name each refused request for the error: the type, the path
+	// of the request and the reference of its kit. The Kit Specification
+	// asks that a refusal identifies the request (SPEC-v3 §7.1).
+	unsupportedAt []string
+	rejectedAt    []string
 }
+
+// maxRefusalPlaces is the largest number of refused requests that an error
+// names. The error gives the types of the others only.
+const maxRefusalPlaces = 16
 
 // wrap returns a spec.SelectCapability that calls sel and records each
 // refused request that is required.
@@ -90,13 +99,41 @@ func (r *refusals) wrap(sel *Selector) spec.SelectCapability {
 		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		place := refusalPlace(c.Type, target)
 		if !sel.Claimed[c.Type] {
 			r.unsupported = append(r.unsupported, ShortType(c.Type))
+			r.unsupportedAt = appendPlace(r.unsupportedAt, place)
 		} else {
 			r.rejected = append(r.rejected, ShortType(c.Type))
+			r.rejectedAt = appendPlace(r.rejectedAt, place)
 		}
 		return d
 	}
+}
+
+// refusalPlace names a refused request: "TYPE (request PATH of the kit
+// REF)". The path and the reference are cleaned and cut. A part that is
+// empty is left out.
+func refusalPlace(t string, target spec.SelectionTarget) string {
+	var parts []string
+	if p := cleanText(target.Path, 200); p != "" {
+		parts = append(parts, "request "+p)
+	}
+	if ref := cleanText(target.Reference, 300); ref != "" {
+		parts = append(parts, "of the kit "+ref)
+	}
+	if len(parts) == 0 {
+		return ShortType(t)
+	}
+	return ShortType(t) + " (" + strings.Join(parts, " ") + ")"
+}
+
+// appendPlace adds place to places, up to maxRefusalPlaces items.
+func appendPlace(places []string, place string) []string {
+	if len(places) >= maxRefusalPlaces || slices.Contains(places, place) {
+		return places
+	}
+	return append(places, place)
 }
 
 // result returns the recorded types, sorted and without duplicates.
@@ -108,6 +145,29 @@ func (r *refusals) result() (unsupported, rejected []string) {
 	slices.Sort(u)
 	slices.Sort(j)
 	return slices.Compact(u), slices.Compact(j)
+}
+
+// places returns the text that names the refused requests of one kind:
+// the places, sorted, and then each type that no place names.
+func (r *refusals) places(unsupported bool, types []string) string {
+	r.mu.Lock()
+	at := slices.Clone(r.rejectedAt)
+	if unsupported {
+		at = slices.Clone(r.unsupportedAt)
+	}
+	r.mu.Unlock()
+	slices.Sort(at)
+	named := map[string]bool{}
+	for _, p := range at {
+		t, _, _ := strings.Cut(p, " ")
+		named[t] = true
+	}
+	for _, t := range types {
+		if !named[t] {
+			at = append(at, t)
+		}
+	}
+	return strings.Join(at, ", ")
 }
 
 // required reports whether the request at path (for example

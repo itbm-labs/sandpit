@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -272,5 +273,98 @@ func TestKitRuntimeTypesClaimed(t *testing.T) {
 	}
 	if got := interactiveLaunch(nil, nil); got != nil {
 		t.Errorf("interactiveLaunch(nil, nil) = %q", got)
+	}
+}
+
+// TestKitSbxEnvironment checks the environment of sbx@1 (SPEC-v3 §6.1):
+// the expansion of kit.env at create sees the sandbox variables after the
+// environment of the sandbox, a hook gets the variables that it declares
+// from the environment of the sandbox, and WORKSPACE_DIR is the workdir
+// of a mountless sandbox.
+func TestKitSbxEnvironment(t *testing.T) {
+	te := newTestEnv(t)
+	declared := []string{"SANDBOX_NAME", "GREETING", "WORKSPACE_DIR"}
+	ref := writeRuntimeKitLayout(t, func(c *v1.Config) {
+		c.User = "sbxagent"
+	}, kitCap(t, "sbx@1", false), lifecycleCap(t, spec.Lifecycle{
+		Install: []spec.InstallHook{{Command: spec.CommandLine{"true"}, Env: declared}},
+		Files: []spec.File{
+			{Path: "/home/sbxagent/name", Content: "${{ kit.env.SANDBOX_NAME }}"},
+			{Path: "/home/sbxagent/greeting", Content: "${{ kit.env.GREETING }}"},
+		},
+	}))
+	sb := te.create(CreateRequest{Agent: "shell", Name: "sbxenv", Kits: []kits.RefArgs{{Ref: ref}},
+		Env: map[string]string{"SANDBOX_NAME": "conflict", "GREETING": "hello"}})
+	te.setKitGuest(sb.ID, nil)
+	te.mustOp(te.m.Start(bg, "sbxenv"))
+	kc := te.drv.spec(sb.ID).Guest.Kit
+	if kc == nil {
+		t.Fatal("the guest config has no kit part")
+	}
+	got := te.get("sbxenv")
+	if got.Workdir == "" || kc.RuntimeEnv["WORKSPACE_DIR"] != got.Workdir {
+		t.Errorf("WORKSPACE_DIR %q, workdir %q", kc.RuntimeEnv["WORKSPACE_DIR"], got.Workdir)
+	}
+	files := map[string]string{}
+	for _, f := range kc.Files {
+		files[f.Path] = string(f.Content)
+	}
+	if files["/home/sbxagent/name"] != "sbxenv" || files["/home/sbxagent/greeting"] != "hello" {
+		t.Errorf("expanded files %q", files)
+	}
+	if len(kc.Install) != 1 {
+		t.Fatalf("install hooks %+v", kc.Install)
+	}
+	want := []string{"SANDBOX_NAME=sbxenv", "GREETING=hello", "WORKSPACE_DIR=" + got.Workdir}
+	if !slices.Equal(kc.Install[0].Env, want) {
+		t.Errorf("hook environment %q, want %q", kc.Install[0].Env, want)
+	}
+}
+
+// TestKitComposeEnv checks the runtime overrides of the kit.env expansion.
+func TestKitComposeEnv(t *testing.T) {
+	withSbx, err := kits.NewSelector(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	withSbx.Claimed[spec.CapabilitySbx] = true
+	off, err := kits.NewSelector([]string{"sbx@1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	off.Claimed[spec.CapabilitySbx] = true
+	sbxKit := kits.Workload{Sbx: true, WorkingDir: "/home/sbxagent/project"}
+	sb := &Sandbox{Name: "box", ID: "0123456789ab", Mode: ModeDirect, Workdir: "/work",
+		Env: map[string]string{"A": "1", "IS_SANDBOX": "", "WORKSPACE_DIR": "/elsewhere"}}
+	got := kitComposeEnv(sb, withSbx, sbxKit)
+	want := map[string]string{"A": "1", "IS_SANDBOX": "1", "SANDBOX_NAME": "box", "SANDBOX_ID": "0123456789ab", "WORKSPACE_DIR": "/work"}
+	if !maps.Equal(got, want) {
+		t.Errorf("with sbx@1: %v, want %v", got, want)
+	}
+	if sb.Env["IS_SANDBOX"] != "" {
+		t.Error("kitComposeEnv changed the environment of the sandbox")
+	}
+	sb.Mode = ModeMountless
+	if got := kitComposeEnv(sb, withSbx, sbxKit)["WORKSPACE_DIR"]; got != "/home/sbxagent/project" {
+		t.Errorf("mountless WORKSPACE_DIR %q", got)
+	}
+	if got := kitComposeEnv(sb, withSbx, kits.Workload{Sbx: true})["WORKSPACE_DIR"]; got != defaultAgentWorkdir {
+		t.Errorf("mountless WORKSPACE_DIR with no WORKDIR %q", got)
+	}
+	// With no sbx@1, the agent user runs the workload: HOME is its home,
+	// and the environment of the sandbox can replace it.
+	for _, tc := range []struct {
+		sel *kits.Selector
+		wl  kits.Workload
+	}{{withSbx, kits.Workload{}}, {off, sbxKit}, {nil, sbxKit}} {
+		got := kitComposeEnv(sb, tc.sel, tc.wl)
+		want := map[string]string{"HOME": agentHome, "A": "1", "IS_SANDBOX": "", "WORKSPACE_DIR": "/elsewhere"}
+		if !maps.Equal(got, want) {
+			t.Errorf("no sbx@1 (%+v): %v, want %v", tc.wl, got, want)
+		}
+	}
+	sb.Env["HOME"] = "/root"
+	if got := kitComposeEnv(sb, nil, kits.Workload{})["HOME"]; got != "/root" {
+		t.Errorf("HOME of the sandbox environment %q", got)
 	}
 }

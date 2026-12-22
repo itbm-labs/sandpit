@@ -135,7 +135,9 @@ func guestFails(t *testing.T, d *Daemon, name, user, script string) {
 //     the context file in the image and to the inline body of a mixin; with
 //     the store off, the skill is a link in the skills folder.
 //   - A create fails with selected agent-context@1 and agent-context@2
-//     requests, and with a required skill whose name is in the store.
+//     requests, with a required skill whose name is in the store, and
+//     with a required skill whose name is an entry of the image below the
+//     store.
 func TestKitContext(t *testing.T) {
 	d := NewDaemon(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*kitTestTimeout)
@@ -288,6 +290,19 @@ func TestKitContext(t *testing.T) {
 		err = createContextSandbox(ctx, t, d, UniqueName("kitctxno"), &api.KitOptions{SkillsHostStore: &taken}, refs...)
 		e := wantClientErr(t, err, client.CodeConflict, client.ReasonKitInvalid)
 		if strings.Contains(e.Message, taken) || strings.Contains(e.Message, "lint") {
+			t.Errorf("message %q has the host path or the skill name", e.Message)
+		}
+
+		// A required skill with the name of an entry of the image in a
+		// skills folder below the mount of the store. The store hides the
+		// entry, but the skill must not take its name (agent-skill@1,
+		// existing-conflict).
+		image := newMixinKit(t, base, "image-entry", nil, skillFiles(strings.TrimPrefix(skills, "/")+"/lint", "image entry\n"))
+		refs = []api.KitRefArgs{{Ref: newRuntimeKit(t, d, e2eKit{version: "5.0.0", caps: []spec.Capability{skillsCap, lintCap}}, lintFiles, nil)}, {Ref: image}}
+		grant(t, refs)
+		err = createContextSandbox(ctx, t, d, UniqueName("kitctxim"), &api.KitOptions{SkillsHostStore: &store}, refs...)
+		e = wantClientErr(t, err, client.CodeConflict, client.ReasonKitInvalid)
+		if strings.Contains(e.Message, store) || strings.Contains(e.Message, "lint") {
 			t.Errorf("message %q has the host path or the skill name", e.Message)
 		}
 	})

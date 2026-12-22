@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
+	tckkit "github.com/docker/sandbox-kit-spec/v3/tck/kit"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
@@ -258,7 +260,7 @@ func TestKitBuildLayout(t *testing.T) {
 	h.srv.AddKit(api.Kit{Ref: ref})
 	out := filepath.Join(h.wd, "out", "hello")
 	h.mustRun(0, "kit", "build", "--layout", "out/hello", "hello")
-	if !strings.Contains(h.errs(), "Wrote the OCI layout "+out+" (image sha256:") {
+	if !strings.Contains(h.errs(), "Wrote the OCI layout "+out+" with the name "+ref+" (image sha256:") {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	for _, f := range []string{"oci-layout", "index.json"} {
@@ -266,15 +268,8 @@ func TestKitBuildLayout(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	p, err := layout.FromPath(out)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if idx, err := p.ImageIndex(); err != nil {
-		t.Fatal(err)
-	} else if m, err := idx.IndexManifest(); err != nil || len(m.Manifests) != 1 {
-		t.Fatalf("index %+v, %v", m, err)
-	}
+	// The entry of the kit has the name of the default reference.
+	checkKitLayoutName(t, out, ref, ref)
 	// A layout build does not use the cache, and the folder must be empty.
 	creates := builderSandboxes(h)
 	if code := h.run("kit", "build", "--layout", "out/hello", "hello"); code == 0 || !strings.Contains(h.errs(), "is not empty") {
@@ -294,6 +289,127 @@ func TestKitBuildLayout(t *testing.T) {
 	}
 	if n := len(h.srv.Imports()); n != 1 {
 		t.Errorf("%d imports", n)
+	}
+}
+
+// checkKitLayoutName checks that the OCI layout in the folder dir has one
+// image, with the annotations refName and imageName, and that kit-tck
+// finds the kit in the layout by refName.
+func checkKitLayoutName(t *testing.T, dir, refName, imageName string) {
+	t.Helper()
+	p, err := layout.FromPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := p.ImageIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := idx.IndexManifest()
+	if err != nil || len(m.Manifests) != 1 {
+		t.Fatalf("index %+v, %v", m, err)
+	}
+	ann := m.Manifests[0].Annotations
+	if ann[annotationRefName] != refName || ann[annotationImageName] != imageName {
+		t.Errorf("annotations %v, want %s=%q and %s=%q", ann, annotationRefName, refName, annotationImageName, imageName)
+	}
+	arts, err := tckkit.FromLayoutAll(context.Background(), dir, refName)
+	if err != nil {
+		t.Fatalf("kit-tck cannot find the kit %s in the layout: %v", refName, err)
+	}
+	if len(arts) != 1 {
+		t.Errorf("kit-tck found %d images", len(arts))
+	}
+}
+
+func TestKitBuildLayoutTag(t *testing.T) {
+	h := newHarness(t)
+	kitBuildSetup(t, h)
+	// The layout has the reference as the user gave it, and its normal
+	// form for containerd and the template import.
+	h.srv.AddKit(api.Kit{Ref: "docker.io/library/my-kit:1"})
+	out := filepath.Join(h.wd, "out")
+	h.mustRun(0, "kit", "build", "-t", "my-kit:1", "--layout", "out", "hello")
+	if !strings.Contains(h.errs(), "Wrote the OCI layout "+out+" with the name my-kit:1 (image sha256:") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	checkKitLayoutName(t, out, "my-kit:1", "docker.io/library/my-kit:1")
+	// The layout selects the same image by its tag, as the template
+	// import of an OCI layout does.
+	raw, err := os.ReadFile(filepath.Join(out, "index.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, named, err := selectLayoutImage(raw, "1"); err != nil || !named {
+		t.Errorf("select the tag 1: named %v, %v", named, err)
+	}
+}
+
+func TestSetKitLayoutName(t *testing.T) {
+	name := kitLayoutName{refName: "my-kit:1", imageName: "docker.io/library/my-kit:1"}
+	const entry = `"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:` + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" + `","size":10`
+	for _, tc := range []struct {
+		name, in string
+		want     map[string]string
+	}{
+		{"no annotations", `{"schemaVersion":2,"manifests":[{` + entry + `}]}`, nil},
+		{"null annotations", `{"schemaVersion":2,"manifests":[{` + entry + `,"annotations":null}]}`, nil},
+		{"other annotations stay", `{"schemaVersion":2,"manifests":[{` + entry + `,"annotations":{"a":"b"}}]}`, map[string]string{"a": "b"}},
+		{"earlier names are replaced", `{"schemaVersion":2,"manifests":[{` + entry + `,"annotations":{"org.opencontainers.image.ref.name":"old","io.containerd.image.name":"old:1"}}]}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := setKitLayoutName([]byte(tc.in), name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var idx struct {
+				SchemaVersion int `json:"schemaVersion"`
+				Manifests     []struct {
+					MediaType   string            `json:"mediaType"`
+					Digest      string            `json:"digest"`
+					Size        int64             `json:"size"`
+					Annotations map[string]string `json:"annotations"`
+				} `json:"manifests"`
+			}
+			if err := json.Unmarshal(out, &idx); err != nil {
+				t.Fatal(err)
+			}
+			if idx.SchemaVersion != 2 || len(idx.Manifests) != 1 {
+				t.Fatalf("index %s", out)
+			}
+			e := idx.Manifests[0]
+			if e.MediaType != "application/vnd.oci.image.manifest.v1+json" || e.Size != 10 || !strings.HasPrefix(e.Digest, "sha256:0123") {
+				t.Errorf("entry %s", out)
+			}
+			want := map[string]string{annotationRefName: name.refName, annotationImageName: name.imageName}
+			for k, v := range tc.want {
+				want[k] = v
+			}
+			if fmt.Sprint(e.Annotations) != fmt.Sprint(want) {
+				t.Errorf("annotations %v, want %v", e.Annotations, want)
+			}
+		})
+	}
+	// An unknown field of index.json stays.
+	out, err := setKitLayoutName([]byte(`{"schemaVersion":2,"x-other":{"k":1},"manifests":[{`+entry+`,"x-entry":true}]}`), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(out), `"x-other":{"k":1}`) || !strings.Contains(string(out), `"x-entry":true`) {
+		t.Errorf("index %s", out)
+	}
+	for _, bad := range []string{
+		``,
+		`null`,
+		`[]`,
+		`{"manifests":[]}`,
+		`{"manifests":[{` + entry + `},{` + entry + `}]}`,
+		`{"manifests":[null]}`,
+		`{"manifests":[{` + entry + `,"annotations":{"a":1}}]}`,
+	} {
+		if _, err := setKitLayoutName([]byte(bad), name); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
 	}
 }
 
