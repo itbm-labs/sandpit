@@ -225,7 +225,7 @@ func (g *guard) addDir(p string, flags int) *dirGuard {
 			root.Close()
 			return nil
 		}
-		id, hasID = fileID(st)
+		id, hasID = rootFileID(root, st)
 	}
 	if hasID {
 		for _, d := range g.dirs {
@@ -583,7 +583,7 @@ func (d *dirGuard) samePath() bool {
 	if !d.hasID {
 		return true
 	}
-	id, ok := fileID(fi)
+	id, ok := pathFileID(d.path, fi)
 	return !ok || id == d.id
 }
 

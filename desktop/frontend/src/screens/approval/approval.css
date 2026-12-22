@@ -1,0 +1,87 @@
+/* Styles of the approval window and of the Approvals view. */
+
+.approval-window {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.approval-window > p {
+  margin: 0;
+}
+
+.approval-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 760px;
+}
+
+.approval-card {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.approval-card header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.approval-card h2 {
+  font-size: 15px;
+  margin: 0;
+}
+
+.approval-message {
+  margin: 0;
+}
+
+.approval-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.approval-details > div {
+  display: contents;
+}
+
+.approval-details dt {
+  color: var(--muted);
+}
+
+.approval-details dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* A long value, for example the full URL of a browser request: it wraps
+   at any character and scrolls when it is higher than a few lines. */
+.approval-details .approval-block {
+  display: block;
+  max-height: 7.5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.approval-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.approval-note {
+  margin: 0;
+  font-size: 12.5px;
+}

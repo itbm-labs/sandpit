@@ -1,0 +1,262 @@
+# End-to-end tests of the openvmm backend (OpenVMM on the Windows
+# Hypervisor Platform).
+#
+# The GitHub Windows runners have no Windows Hypervisor Platform (WHP), so
+# they cannot boot a microVM. This workflow needs a self-hosted runner on
+# Windows 11 x64 or Windows Server 2025 x64, with the labels self-hosted,
+# Windows and X64. Prepare the runner as follows:
+#
+#   - Turn on the Windows feature "Windows Hypervisor Platform".
+#   - Install Git for Windows.
+#   - Run the runner as a standard user, not as an administrator. The
+#     daemon makes its folders in %TEMP% of this user. These folders must
+#     be private to the user, as %TEMP% in the user profile is. Keep the
+#     path of %TEMP% short, because a socket path has at most 107 bytes.
+#
+# The workflow runs only when the repository variable SANDPIT_E2E_WINDOWS
+# is true. Set it only when each self-hosted Windows x64 runner of the
+# repository has WHP.
+#
+# A maintainer starts the workflow by hand (workflow_dispatch), or the
+# schedule starts it each night on the default branch. Only users with
+# write access to the repository can start it. The workflow never runs for
+# a pull request, because a pull request from a fork must not run code on
+# the self-hosted runner.
+#
+# The guest job calls guest.yml, which builds the guest artefacts on a
+# GitHub Linux runner or takes them from its cache. The openvmm backend
+# uses the amd64 kernel (vmlinux) and the guest tools (mke2fs) of the
+# artefact sandpit-guest-linux-amd64. The openvmm job builds openvmm.exe on
+# a GitHub Windows runner with packaging/windows/build-openvmm.ps1, or
+# takes it from its cache. The self-hosted runner thus needs no Rust and no
+# C++ build tools.
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: E2E (openvmm)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "A go test -run pattern. Empty runs the default tests. A dot (.) runs all tests."
+        required: false
+        default: ""
+  schedule:
+    - cron: "17 2 * * *"
+
+permissions:
+  contents: read
+
+# One run at a time on the self-hosted runner.
+concurrency:
+  group: e2e-openvmm
+  cancel-in-progress: false
+
+env:
+  GOTOOLCHAIN: auto
+
+jobs:
+  guest:
+    name: Guest artefacts
+    if: vars.SANDPIT_E2E_WINDOWS == 'true'
+    uses: ./.github/workflows/guest.yml
+
+  openvmm:
+    name: openvmm.exe (amd64)
+    if: vars.SANDPIT_E2E_WINDOWS == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The cache key has the OpenVMM commit, the cargo features and the
+      # Rust version of packaging/guest/VERSIONS, and a hash of the build
+      # script. Another change of VERSIONS does not build openvmm.exe again.
+      - name: Read the OpenVMM version
+        id: version
+        run: |
+          Set-StrictMode -Version 3.0
+          $versions = [System.IO.File]::ReadAllLines((Join-Path $PWD 'packaging/guest/VERSIONS'))
+          $values = @{}
+          foreach ($line in $versions) {
+            if ($line -cmatch '^(OPENVMM_COMMIT|OPENVMM_FEATURES|RUST_VERSION)=([0-9A-Za-z._+-]+)$') {
+              $values[$Matches[1]] = $Matches[2]
+            }
+          }
+          foreach ($name in 'OPENVMM_COMMIT', 'OPENVMM_FEATURES', 'RUST_VERSION') {
+            if (-not $values.ContainsKey($name)) { throw "packaging/guest/VERSIONS has no $name" }
+          }
+          $key = "openvmm-windows-amd64-$($values['OPENVMM_COMMIT'])-$($values['OPENVMM_FEATURES'])-rust-$($values['RUST_VERSION'])"
+          Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "key=$key"
+
+      - name: Restore openvmm.exe
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/openvmm
+          key: ${{ steps.version.outputs.key }}-${{ hashFiles('packaging/windows/build-openvmm.ps1') }}
+
+      # The script checks the SHA-256 of the OpenVMM archive and of protoc
+      # against packaging/guest/VERSIONS, and cargo checks each crate
+      # against Cargo.lock.
+      - name: Build openvmm.exe
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          ./packaging/windows/build-openvmm.ps1 -Arch amd64 `
+            -OutDir (Join-Path $env:RUNNER_TEMP 'openvmm') `
+            -WorkDir (Join-Path $env:RUNNER_TEMP 'ovmm')
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-openvmm-windows-amd64
+          path: ${{ runner.temp }}/openvmm/
+          if-no-files-found: error
+          retention-days: 7
+
+  e2e-openvmm:
+    name: End-to-end tests (openvmm)
+    needs: [guest, openvmm]
+    # The job needs only the amd64 guest artefacts, so a failed Arm64
+    # build or a failed smoke test does not stop it. When the amd64 build
+    # or the openvmm job fails, a download fails.
+    if: ${{ !cancelled() && vars.SANDPIT_E2E_WINDOWS == 'true' }}
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # Git for Windows changes LF to CRLF in a checkout. The test files
+      # that go into the Linux guest need LF.
+      - name: Keep the line endings of the repository
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-guest-linux-amd64
+          path: ${{ runner.temp }}/guest-download
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-openvmm-windows-amd64
+          path: ${{ runner.temp }}/openvmm-download
+
+      # The layout is the layout of the installation (see
+      # packaging/windows/sandpit.wxs): the programs in bin, and the guest
+      # files in lib\guest\amd64. The daemon finds openvmm.exe next to
+      # sandpitd.exe.
+      - name: Build and install
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-StrictMode -Version 3.0
+
+          # Test-Sha256Sum checks each file of SHA256SUMS in a folder.
+          function Test-Sha256Sum([string] $Dir) {
+            $sums = Join-Path $Dir 'SHA256SUMS'
+            $lines = @([System.IO.File]::ReadAllLines($sums) | Where-Object { $_ -ne '' })
+            if ($lines.Count -eq 0) { throw "$sums is empty" }
+            foreach ($line in $lines) {
+              if ($line -cnotmatch '^([0-9a-f]{64}) [ *]([A-Za-z0-9._+-]+)$') {
+                throw "$sums has a line that is not in the format of sha256sum"
+              }
+              $want = $Matches[1]
+              $name = $Matches[2]
+              if ($name -eq '.' -or $name -eq '..') { throw "$sums names a folder" }
+              $got = (Get-FileHash -LiteralPath (Join-Path $Dir $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+              if ($got -cne $want) { throw "the SHA-256 of $name in $Dir does not agree with SHA256SUMS" }
+            }
+          }
+
+          $stage = Join-Path $env:RUNNER_TEMP 'sandpit'
+          $bin = Join-Path $stage 'bin'
+          $guestDir = Join-Path $stage 'lib\guest\amd64'
+          $unpack = Join-Path $env:RUNNER_TEMP 'guest'
+          Remove-Item -LiteralPath $stage, $unpack -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path $bin, $guestDir, $unpack | Out-Null
+
+          $env:CGO_ENABLED = '0'
+          go build -trimpath -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+          Copy-Item -LiteralPath (Join-Path $bin 'sandpit.exe') -Destination (Join-Path $bin 'git-remote-sandpit.exe')
+          $env:GOOS = 'linux'
+          $env:GOARCH = 'amd64'
+          go build -trimpath -o (Join-Path $guestDir 'sandpit-init') ./cmd/sandpit-init
+          Remove-Item Env:GOOS, Env:GOARCH
+
+          $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
+          & $tar -xzf (Join-Path $env:RUNNER_TEMP 'guest-download\sandpit-guest-linux-amd64.tar.gz') -C $unpack
+          Test-Sha256Sum $unpack
+          Copy-Item -LiteralPath (Join-Path $unpack 'vmlinux'), (Join-Path $unpack 'mke2fs') -Destination $guestDir
+
+          $ovmm = Join-Path $env:RUNNER_TEMP 'openvmm-download'
+          Test-Sha256Sum $ovmm
+          Copy-Item -LiteralPath (Join-Path $ovmm 'openvmm.exe') -Destination $bin
+
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "SANDPIT_E2E_BIN=$bin"
+          Get-ChildItem -Recurse $stage | Format-Table -AutoSize FullName, Length
+
+      # The probe checks WHP and openvmm.exe, and boots a test VM. The
+      # daemon runs the probe in the jail of a helper. This step runs it
+      # without the jail, so the check of the jail fails here, and the
+      # step shows that result only as a notice.
+      - name: Probe the openvmm backend
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-StrictMode -Version 3.0
+          $dir = Join-Path $env:RUNNER_TEMP 'ovprobe'
+          Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $vmm = Join-Path $env:SANDPIT_E2E_BIN 'sandpit-vmm.exe'
+          $kernel = [System.IO.Path]::GetFullPath((Join-Path $env:SANDPIT_E2E_BIN '..\lib\guest\amd64\vmlinux'))
+          $exe = Join-Path $env:SANDPIT_E2E_BIN 'openvmm.exe'
+          $out = & $vmm openvmm --probe --dir $dir --kernel $kernel --openvmm $exe
+          Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+          $out
+          $r = $out | ConvertFrom-Json
+          if ($r.PSObject.Properties['jail']) {
+            Write-Output "::notice::The probe runs without the jail of a helper here: $($r.jail)"
+          }
+          $bad = @('whp', 'openvmm', 'boot' | Where-Object { $r.PSObject.Properties[$_] })
+          foreach ($k in $bad) { Write-Output "::error::probe ${k}: $($r.$k)" }
+          if ($bad.Count -gt 0) { exit 1 }
+
+      # The default tests cover the life cycle, exec, copy, the workspace,
+      # file events, the network policy, credentials, published ports,
+      # Docker, review mode and the shutdown of the daemon.
+      - name: Run the end-to-end tests
+        env:
+          # All test sandboxes are microVMs of the openvmm backend.
+          SANDPIT_E2E_BACKEND: openvmm
+          # A missing backend fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
+          RUN: ${{ inputs.run || '^(TestHarness|TestVersion|TestLifecycle|TestRun|TestCreateNoStartAndDefaultName|TestStopStartKeepsDisk|TestExec[A-Za-z]*|TestCopy[A-Za-z]*|TestWorkspace(Direct|Isolation|Mountless|Shadow|ExtraMounts)|TestFileEvents|TestPolicy(Rules|HTTPRules)|TestDNSFiltering|TestCredentials|TestCustomSecrets|TestPortPublish|TestDocker|TestReview[A-Za-z]*|TestDaemonShutdownAPI|TestDaemonRestart)$' }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          go test -tags e2e -v -count=1 -timeout 170m -run $env:RUN ./test/e2e/...
+
+      # The helper of a sandbox keeps running when its daemon stops: it has
+      # its own job object. A self-hosted runner keeps its processes
+      # between runs. This step stops each program of this run that still
+      # runs, for example after a failed test. openvmm.exe stops with its
+      # helper.
+      - name: Stop the programs of the run
+        if: always()
+        run: |
+          if (-not $env:SANDPIT_E2E_BIN) { exit 0 }
+          $dir = [System.IO.Path]::GetFullPath($env:SANDPIT_E2E_BIN).TrimEnd('\') + '\'
+          Get-CimInstance Win32_Process |
+            Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [System.StringComparison]::OrdinalIgnoreCase) } |
+            ForEach-Object {
+              Write-Output "stop $($_.Name) ($($_.ProcessId))"
+              Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
+            }

@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -23,6 +25,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/overlay"
 	"github.com/itbm/sandpit/internal/vmm/vmmconf"
 )
 
@@ -547,6 +550,228 @@ func TestStage0SandboxErrors(t *testing.T) {
 	})
 }
 
+// reviewBootConfig is the boot configuration of a sandbox in review mode:
+// the workspace is the review share m0, with a read-only share and a
+// shadow folder in it.
+func reviewBootConfig() guestproto.BootConfig {
+	bc := sandboxBootConfig()
+	bc.Shares = []guestproto.Share{
+		{Tag: "m1", Path: "/home/me/src/app/data", ReadOnly: true},
+		{Tag: "m0", Path: guestproto.ReviewLowerDir, ReadOnly: true},
+		{Tag: "src", Path: "/run/sandbox/source", ReadOnly: true},
+	}
+	bc.Review = &guestproto.BootReview{Share: "m0", Path: "/home/me/src/app"}
+	bc.Shadows = []guestproto.Shadow{{Index: 0, GuestPath: "/home/me/src/app/web/node_modules"}}
+	return bc
+}
+
+// fdNumber matches the file descriptor of the lower layer in the mount
+// options of the review overlay.
+var fdNumber = regexp.MustCompile(`/proc/self/fd/[0-9]+`)
+
+// reviewCalls returns the calls of the recorder with the file descriptor
+// numbers replaced by N.
+func reviewCalls(r *sysRecorder) []string {
+	out := make([]string, len(r.calls))
+	for i, c := range r.calls {
+		out[i] = fdNumber.ReplaceAllString(c, "/proc/self/fd/N")
+	}
+	return out
+}
+
+// owner returns the UID and GID of a file.
+func owner(t *testing.T, p string) (uint32, uint32) {
+	t.Helper()
+	fi, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	return st.Uid, st.Gid
+}
+
+// The mount plan of a sandbox in review mode on its first boot: the review
+// share first, the overlay at the depth of the workspace, the upper layer
+// read-only at ReviewUpperDir, then the share in the workspace and the
+// shadow folder in the merged view.
+func TestStage0ReviewPlan(t *testing.T) {
+	v := newFakeVM(t, reviewBootConfig(), guestproto.Config{AgentUser: "agent", AgentUID: 4321})
+	if _, err := v.s.stage0(); err != nil {
+		t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+	}
+	luid, lgid := owner(t, filepath.Join(v.root, guestproto.ReviewLowerDir))
+	wuid, wgid := owner(t, filepath.Join(v.root, "home/me/src/app"))
+	calls := reviewCalls(v.rec)
+	start := slices.Index(calls, "mount tmpfs tmpfs R/run nosuid,nodev mode=0755")
+	end := slices.Index(calls, "mount tmpfs tmpfs R/.sandpit nosuid,nodev,noexec mode=0755")
+	if start < 0 || end < start {
+		t.Fatalf("calls:\n%s", strings.Join(calls, "\n"))
+	}
+	want := []string{
+		"mount tmpfs tmpfs R/run nosuid,nodev mode=0755",
+		"mount ext4 R/dev/vdb R/.sandpit - -",
+		"mount - R/.sandpit/docker R/var/lib/docker bind -",
+		"mount virtiofs m0 R/run/sandpit-review/lower ro -",
+		"mount virtiofs src R/run/sandbox/source ro -",
+		fmt.Sprintf("chown R/.sandpit/review/upper %d:%d", luid, lgid),
+		"mount overlay overlay R/home/me/src/app nosuid,nodev lowerdir=/proc/self/fd/N,upperdir=R/.sandpit/review/upper," +
+			"workdir=R/.sandpit/review/work,redirect_dir=nofollow,metacopy=off,index=off",
+		"mount - R/.sandpit/review/upper R/run/sandpit-review/upper bind -",
+		"mount - - R/run/sandpit-review/upper bind,remount,ro -",
+		fmt.Sprintf("chown R/home/me/src/app/data %d:%d", wuid, wgid),
+		"mount virtiofs m1 R/home/me/src/app/data ro -",
+		"chown R/.sandpit/shadow/0 4321:4321",
+		fmt.Sprintf("chown R/home/me/src/app/web %d:%d", wuid, wgid),
+		fmt.Sprintf("chown R/home/me/src/app/web/node_modules %d:%d", wuid, wgid),
+		"mount - R/.sandpit/shadow/0 R/home/me/src/app/web/node_modules bind -",
+		"unmount R/.sandpit",
+	}
+	if got := calls[start:end]; !slices.Equal(got, want) {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	// Only root can see the layers. The new upper folder has the mode of
+	// the root of the lower layer.
+	fi, err := os.Stat(filepath.Join(v.root, guestproto.ReviewDir))
+	if err != nil || fi.Mode().Perm() != 0o700 {
+		t.Errorf("%s: %v, %v; want mode 0700", guestproto.ReviewDir, fi, err)
+	}
+	lower, err := os.Stat(filepath.Join(v.root, guestproto.ReviewLowerDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	upper, err := os.Stat(filepath.Join(v.root, ".sandpit/review/upper"))
+	if err != nil || upper.Mode() != lower.Mode() {
+		t.Errorf("upper: %v, %v; want the mode %v of the lower layer", upper, err, lower.Mode())
+	}
+	if work, err := os.Stat(filepath.Join(v.root, ".sandpit/review/work")); err != nil || work.Mode().Perm() != 0o700 {
+		t.Errorf("work: %v, %v", work, err)
+	}
+	// The mount points are in the merged view, not in the lower layer.
+	if entries, err := os.ReadDir(filepath.Join(v.root, guestproto.ReviewLowerDir)); err != nil || len(entries) != 0 {
+		t.Errorf("stage 0 wrote to the lower layer: %v, %v", entries, err)
+	}
+	if strings.Contains(v.log.String(), "prune") {
+		t.Errorf("a prune with no prune list:\n%s", v.log.String())
+	}
+}
+
+// On a later boot, stage 0 keeps the upper folder and removes the entries
+// of the prune list that did not change. A bad prune list does not stop
+// the boot.
+func TestStage0ReviewPrune(t *testing.T) {
+	applied, changed := "applied\n", "changed in the sandbox\n"
+	prep := func(t *testing.T, list string) *fakeVM {
+		v := newFakeVM(t, reviewBootConfig(), guestproto.Config{})
+		sb := make([]byte, 8192)
+		sb[ext4MagicOffset], sb[ext4MagicOffset+1] = 0x53, 0xef
+		if err := os.WriteFile(filepath.Join(v.boot, "dev/vdb"), sb, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// The upper layer of the first boot, as the fake temporary mount
+		// of the rw disk on /.sandpit shows it.
+		upper := filepath.Join(v.root, ".sandpit/review/upper")
+		writeTestFile(t, filepath.Join(upper, "gone.txt"), applied, 0o644)
+		writeTestFile(t, filepath.Join(upper, "kept.txt"), changed, 0o644)
+		writeTestFile(t, filepath.Join(v.boot, guestproto.ReviewPruneName), list, 0o644)
+		return v
+	}
+	list, err := guestproto.MarshalReviewPrune([]guestproto.ReviewPrune{
+		{Path: "gone.txt", Type: guestproto.ReviewFile, SHA256: sha256Hex(applied)},
+		{Path: "kept.txt", Type: guestproto.ReviewFile, SHA256: sha256Hex("the version that apply copied\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Run("prune", func(t *testing.T) {
+		v := prep(t, string(list))
+		if _, err := v.s.stage0(); err != nil {
+			t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+		}
+		upper := filepath.Join(v.root, ".sandpit/review/upper")
+		if _, err := os.Lstat(filepath.Join(upper, "gone.txt")); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("the applied file is still in the upper layer: %v", err)
+		}
+		if data, err := os.ReadFile(filepath.Join(upper, "kept.txt")); err != nil || string(data) != changed {
+			t.Errorf("the changed file: %q, %v", data, err)
+		}
+		if !strings.Contains(v.log.String(), "pruned 1 of 2 entries of the review overlay") {
+			t.Errorf("no prune log line:\n%s", v.log.String())
+		}
+		for _, c := range v.rec.calls {
+			if strings.HasPrefix(c, "chown R/.sandpit/review/upper ") {
+				t.Errorf("stage 0 changed the owner of the upper folder of the first boot: %q", c)
+			}
+		}
+	})
+	t.Run("bad list", func(t *testing.T) {
+		v := prep(t, `[{"path":"../x","type":"file"}]`)
+		if _, err := v.s.stage0(); err != nil {
+			t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+		}
+		if !strings.Contains(v.log.String(), "read the prune list of the review overlay") ||
+			strings.Contains(v.log.String(), "../x") {
+			t.Errorf("log:\n%s", v.log.String())
+		}
+		if _, err := os.Lstat(filepath.Join(v.root, ".sandpit/review/upper/gone.txt")); err != nil {
+			t.Errorf("stage 0 pruned with a bad list: %v", err)
+		}
+	})
+	t.Run("no list", func(t *testing.T) {
+		v := prep(t, "")
+		if err := os.Remove(filepath.Join(v.boot, guestproto.ReviewPruneName)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := v.s.stage0(); err != nil {
+			t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+		}
+		if strings.Contains(v.log.String(), "prune") {
+			t.Errorf("log:\n%s", v.log.String())
+		}
+	})
+}
+
+func TestStage0ReviewErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		prep func(v *fakeVM) error
+		want string
+	}{
+		{"overlay mount fails", func(v *fakeVM) error {
+			v.rec.mountErr = map[string]error{"R/home/me/src/app": unix.EINVAL}
+			return nil
+		}, "mount overlay on "},
+		{"review folder is a link", func(v *fakeVM) error {
+			if err := os.MkdirAll(filepath.Join(v.root, ".sandpit"), 0o755); err != nil {
+				return err
+			}
+			return os.Symlink("/etc", filepath.Join(v.root, ".sandpit/review"))
+		}, "on the read-write disk is not a folder"},
+		{"upper folder is a file", func(v *fakeVM) error {
+			if err := os.MkdirAll(filepath.Join(v.root, ".sandpit/review"), 0o755); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(v.root, ".sandpit/review/upper"), nil, 0o644)
+		}, "on the read-write disk is not a folder"},
+		{"shadow under a link in the merged view", func(v *fakeVM) error {
+			if err := os.MkdirAll(filepath.Join(v.root, "home/me/src/app"), 0o755); err != nil {
+				return err
+			}
+			return os.Symlink("/etc", filepath.Join(v.root, "home/me/src/app/web"))
+		}, "web is a symbolic link or a file in the share /home/me/src/app"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := newFakeVM(t, reviewBootConfig(), guestproto.Config{})
+			if err := tc.prep(v); err != nil {
+				t.Fatal(err)
+			}
+			_, err := v.s.stage0()
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+}
+
 // The plan of a builder VM: a file system with no journal on its one disk,
 // mounted on /mnt/target. The root does not change.
 func TestStage0BuildPlan(t *testing.T) {
@@ -588,6 +813,78 @@ func TestStage0BuildOldData(t *testing.T) {
 	want := "run B/bin/mke2fs -q -F -t ext4 -m 0 -L sandpit-base -E nodiscard -O ^has_journal -i 8192 B/dev/vda"
 	if !slices.Contains(v.rec.calls, want) {
 		t.Fatalf("calls:\n%s\nwant %q", strings.Join(v.rec.calls, "\n"), want)
+	}
+}
+
+// Stage 0 of an export VM reads no guest configuration and finds its one
+// disk. The disk of the test is all zero, so it has no file system: stage 0
+// mounts only the staging tmpfs, and the layer has no entries. See
+// vminit_export_linux_test.go for the other cases.
+func TestStage0Export(t *testing.T) {
+	bc := guestproto.BootConfig{Mode: guestproto.BootModeExport, RWSerial: guestproto.DiskSerialRW}
+	v := newFakeVM(t, bc, guestproto.Config{})
+	if err := os.Remove(filepath.Join(v.boot, bootConfigFile)); err != nil {
+		t.Fatal(err)
+	}
+	r, err := v.s.stage0()
+	if err != nil || r.export == nil || r.export.dir != filepath.Join(v.boot, "mnt/source") || r.build != nil || r.env != nil {
+		t.Fatalf("got %+v, %v", r, err)
+	}
+	if upper, err := r.export.upper(); upper != "" || err != nil {
+		t.Errorf("the empty disk has the upper layer %q, %v", upper, err)
+	}
+	want := []string{
+		"mount proc proc B/proc nosuid,nodev,noexec -",
+		"mount sysfs sysfs B/sys nosuid,nodev,noexec -",
+		"mount devtmpfs devtmpfs B/dev nosuid mode=0755",
+		"mount tmpfs tmpfs B/mnt nosuid,nodev mode=0700",
+	}
+	if !slices.Equal(v.rec.calls, want) {
+		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(v.rec.calls, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A network card with the vsock transport goes to the network bridge, and
+// not to configureNet. A bridge error does not stop the boot.
+func TestBootVMNetworkTransport(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		transport string
+		want      string
+	}{
+		{"virtio-net", "", "network"},
+		{"vsock", guestproto.NetTransportVsock, "bridge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bc := sandboxBootConfig()
+			bc.Net.MAC = "02:00:00:00:00:01"
+			bc.Net.Transport = tc.transport
+			v := newFakeVM(t, bc, guestproto.Config{})
+			var called []string
+			var gotNet guestproto.NetConfig
+			code := bootVM(options{stderr: io.Discard}, v.s, vmHooks{
+				listen: func() (net.Listener, error) { return nil, errors.New("no listener") },
+				network: func(n guestproto.NetConfig) error {
+					called, gotNet = append(called, "network"), n
+					return nil
+				},
+				netBridge: func(n guestproto.NetConfig) error {
+					called, gotNet = append(called, "bridge"), n
+					return errors.New("no bridge")
+				},
+				setEnv:   func([]string) {},
+				powerOff: func() {},
+			})
+			if code != 1 {
+				t.Fatalf("bootVM returned %d", code)
+			}
+			if !slices.Equal(called, []string{tc.want}) || gotNet != bc.Net {
+				t.Fatalf("called %q with %+v", called, gotNet)
+			}
+			if tc.want == "bridge" && !strings.Contains(v.log.String(), "configure the network: no bridge") {
+				t.Fatalf("log:\n%s", v.log.String())
+			}
+		})
 	}
 }
 
@@ -737,7 +1034,7 @@ const stage0ChildEnv = "SANDPIT_TEST_STAGE0_CHILD"
 
 // stage0Child is the job of a child process of TestStage0Loop.
 type stage0Child struct {
-	Mode     string `json:"mode"` // "build", "sandbox" or "again"
+	Mode     string `json:"mode"` // "build", "sandbox", "again", "review" or "review-again"
 	Boot     string `json:"boot"`
 	SysBlock string `json:"sys_block"`
 	Layer    string `json:"layer,omitempty"`
@@ -748,7 +1045,9 @@ type stage0Child struct {
 // in child processes with their own mount namespace (unshare -m). The first
 // child builds a base disk as a builder VM does. The second child boots a
 // sandbox on the base disk and a new read-write disk, switches its root and
-// checks the result. The third child boots the same disks again.
+// checks the result. The third child boots the same disks again. The
+// fourth child boots a sandbox in review mode on another new read-write
+// disk, and the fifth child boots it again with a prune list.
 func TestStage0Loop(t *testing.T) {
 	if spec := os.Getenv(stage0ChildEnv); spec != "" {
 		runStage0Child(spec)
@@ -906,6 +1205,58 @@ func TestStage0Loop(t *testing.T) {
 	if strings.Contains(out, "making the file system") {
 		t.Fatal("stage 0 made a file system on the second boot")
 	}
+
+	// 4. Boot a sandbox in review mode on a new rw disk. The workspace is
+	// an overlay with the read-only share as its lower layer.
+	rw2Img := filepath.Join(dir, "rw2.img")
+	if f, err := os.Create(rw2Img); err != nil {
+		t.Fatal(err)
+	} else {
+		if err := f.Truncate(256 << 20); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+	}
+	rw2Dev := attach(rw2Img, false)
+	rbc := bc
+	rbc.Shares = []guestproto.Share{
+		{Tag: "source", Path: "/run/sandbox/source", ReadOnly: true},
+		{Tag: "work", Path: guestproto.ReviewLowerDir, ReadOnly: true},
+	}
+	rbc.Review = &guestproto.BootReview{Share: "work", Path: "/work"}
+	rboot := makeBoot("review-boot", rbc)
+	for _, name := range []string{bootConfigFile, bootCAFile, bootResolvFile, bootHostsFile} {
+		data, err := os.ReadFile(filepath.Join(boot, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeTestFile(t, filepath.Join(rboot, name), string(data), 0o644)
+	}
+	rjob := stage0Child{
+		Mode:     "review",
+		Boot:     rboot,
+		SysBlock: sysBlock("review-sys", map[string]string{baseDev: guestproto.DiskSerialBase, rw2Dev: guestproto.DiskSerialRW}),
+		RWDev:    filepath.Base(rw2Dev),
+	}
+	out = runChild(rjob)
+	t.Logf("review child:\n%s", out)
+
+	// 5. Boot again with a prune list: apply copied new.txt to the host,
+	// and README changed again after the copy.
+	prune, err := guestproto.MarshalReviewPrune([]guestproto.ReviewPrune{
+		{Path: "new.txt", Type: guestproto.ReviewFile, SHA256: sha256Hex("new\n")},
+		{Path: "README", Type: guestproto.ReviewFile, SHA256: sha256Hex("an older version\n")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(rboot, guestproto.ReviewPruneName), string(prune), 0o644)
+	rjob.Mode = "review-again"
+	out = runChild(rjob)
+	t.Logf("second review child:\n%s", out)
+	if !strings.Contains(out, "pruned 1 of 2 entries of the review overlay") {
+		t.Fatal("stage 0 did not prune the review overlay")
+	}
 }
 
 // runStage0Child runs in a child process of TestStage0Loop. It ends the
@@ -1000,6 +1351,11 @@ func runStage0Child(spec string) {
 	check(err == nil && string(data) == "nameserver 192.168.127.1\n", "resolv.conf: %q %v", data, err)
 	err = os.WriteFile("/etc/resolv.conf", []byte("x"), 0o644)
 	check(errors.Is(err, unix.EROFS), "/etc/resolv.conf is not read-only: %v", err)
+	if strings.HasPrefix(job.Mode, "review") {
+		checkReviewChild(job, check, fail)
+		fmt.Println("STAGE0-CHILD-OK")
+		os.Exit(0)
+	}
 	// The shares, in depth sequence: the source share in the /run tmpfs.
 	data, err = os.ReadFile("/run/sandbox/source/file")
 	check(err == nil && string(data) == "source", "source share: %q %v", data, err)
@@ -1028,6 +1384,89 @@ func runStage0Child(spec string) {
 	_ = unix.Unmount("/run/check", 0)
 	fmt.Println("STAGE0-CHILD-OK")
 	os.Exit(0)
+}
+
+// checkReviewChild checks a boot in review mode in a child process of
+// TestStage0Loop, after the switch of the root.
+func checkReviewChild(job stage0Child, check func(bool, string, ...any), fail func(string, ...any)) {
+	fsType := func(p string) int64 {
+		var st unix.Statfs_t
+		if err := unix.Statfs(p, &st); err != nil {
+			fail("statfs %s: %v", p, err)
+		}
+		return st.Type
+	}
+	read := func(p string) string {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			fail("%v", err)
+		}
+		return string(data)
+	}
+	// The workspace is the overlay. The lower layer and the view of the
+	// upper layer are read-only, and only root can see them.
+	check(fsType("/work") == unix.OVERLAYFS_SUPER_MAGIC, "/work is not an overlay")
+	check(read(guestproto.ReviewLowerDir+"/README") == "workspace", "the lower layer has no README")
+	err := os.WriteFile(guestproto.ReviewLowerDir+"/x", nil, 0o644)
+	check(errors.Is(err, unix.EROFS), "the lower layer is not read-only: %v", err)
+	err = os.WriteFile(guestproto.ReviewUpperDir+"/x", nil, 0o644)
+	check(errors.Is(err, unix.EROFS), "the view of the upper layer is not read-only: %v", err)
+	fi, err := os.Stat(guestproto.ReviewDir)
+	check(err == nil && fi.Mode().Perm() == 0o700, "%s: %v %v", guestproto.ReviewDir, fi, err)
+	data, err := os.ReadFile("/run/sandbox/source/file")
+	check(err == nil && string(data) == "source", "source share: %q %v", data, err)
+	// The shadow folder is on the rw disk. Its mount point is in the
+	// upper layer, not in the share.
+	check(fsType("/work/node_modules") == unix.EXT4_SUPER_MAGIC, "the shadow folder is not on the ext4 disk")
+	_, err = os.Stat(guestproto.ReviewLowerDir + "/node_modules")
+	check(errors.Is(err, os.ErrNotExist), "stage 0 made the mount point in the share: %v", err)
+	list := func() map[string]guestproto.ReviewEntry {
+		out := map[string]guestproto.ReviewEntry{}
+		_, err := overlay.ReviewList(context.Background(), guestproto.ReviewUpperDir, overlay.ReviewOptions{},
+			func(e guestproto.ReviewEntry) error {
+				out[e.Path] = e
+				return nil
+			})
+		if err != nil {
+			fail("list the upper layer: %v", err)
+		}
+		return out
+	}
+	if job.Mode == "review" {
+		check(read("/work/README") == "workspace", "the merged view has no README")
+		check(os.WriteFile("/work/README", []byte("changed\n"), 0o644) == nil, "change README")
+		check(os.WriteFile("/work/new.txt", []byte("new\n"), 0o644) == nil, "write new.txt")
+		check(os.Mkdir("/work/sub", 0o755) == nil, "mkdir /work/sub")
+		check(os.WriteFile("/work/sub/file", []byte("sub\n"), 0o644) == nil, "write sub/file")
+		check(read(guestproto.ReviewUpperDir+"/README") == "changed\n", "the upper layer has no README")
+		check(read(guestproto.ReviewLowerDir+"/README") == "workspace", "the change went to the lower layer")
+		entries := list()
+		check(entries["README"].SHA256 == sha256Hex("changed\n"), "README in the list: %+v", entries["README"])
+		check(entries["new.txt"].Type == guestproto.ReviewFile, "new.txt in the list: %+v", entries["new.txt"])
+		check(entries["sub/file"].Type == guestproto.ReviewFile, "sub/file in the list: %+v", entries["sub/file"])
+		check(entries["node_modules"].Type == guestproto.ReviewDirectory, "node_modules in the list: %+v", entries["node_modules"])
+		// The layers are on the rw disk.
+		check(os.Mkdir("/run/check", 0o755) == nil, "mkdir /run/check")
+		if err := unix.Mount("/dev/"+job.RWDev, "/run/check", "ext4", 0, ""); err != nil {
+			fail("mount the rw disk again: %v", err)
+		}
+		data, err := os.ReadFile("/run/check/review/upper/new.txt")
+		check(err == nil && string(data) == "new\n", "new.txt on the rw disk: %q %v", data, err)
+		fi, err := os.Stat("/run/check/review/work")
+		check(err == nil && fi.Mode().Perm() == 0o700, "the work folder: %v %v", fi, err)
+		_ = unix.Unmount("/run/check", 0)
+		return
+	}
+	// The second boot: stage 0 pruned new.txt and kept README.
+	_, err = os.Stat("/work/new.txt")
+	check(errors.Is(err, os.ErrNotExist), "new.txt is still in the merged view: %v", err)
+	check(read("/work/README") == "changed\n", "the second boot lost the change of README")
+	check(read("/work/sub/file") == "sub\n", "the second boot lost sub/file")
+	check(os.Remove("/work/README") == nil, "remove README")
+	entries := list()
+	check(entries["README"].Type == guestproto.ReviewWhiteout, "README in the list: %+v", entries["README"])
+	_, ok := entries["new.txt"]
+	check(!ok, "new.txt is still in the upper layer")
 }
 
 func TestPowerOffCmd(t *testing.T) {

@@ -2,8 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -268,36 +270,51 @@ func TestStopRmPrune(t *testing.T) {
 	}
 }
 
+// TestPhaseErrors checks the gates of the phase 4 features. Some features
+// keep the test of their gate in a file of their own
+// (gate_<feature>_test.go). The change that ships such a feature deletes
+// its file, and does not change this test.
 func TestPhaseErrors(t *testing.T) {
 	h := newHarness(t)
 	tests := []struct {
-		args []string
-		msg  string
+		args    []string
+		feature string
 	}{
-		{[]string{"create", "claude", "--mode", "review"}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		{[]string{"diff", "box"}, "Review mode comes in phase 3"},
-		{[]string{"apply", "box"}, "Review mode comes in phase 3"},
-		{[]string{"secret", "login", "openai"}, "OAuth login comes in phase 3"},
-		{[]string{"template", "save", "box", "t"}, "Saving a sandbox as a template comes in phase 3"},
-		{[]string{"kit", "add", "x"}, "Kit support comes in phase 4"},
-		{[]string{"env", "up"}, "Environment files (sandpit.yaml) support comes in phase 3"},
-		{[]string{"env", "down"}, "Environment files (sandpit.yaml) support comes in phase 3"},
-		{[]string{"mcp", "serve"}, "The MCP server comes in phase 4"},
-		{[]string{"tui"}, "The TUI dashboard comes in phase 4"},
-		{[]string{"move", "box", "server"}, "Moving a sandbox between hosts comes in phase 4"},
-		{[]string{"system", "dial-stdio"}, "Remote host access (ssh:// and tcp://) comes in phase 4"},
-		{[]string{"--host", "ssh://me@server", "ls"}, "Remote host access (ssh:// and tcp://) comes in phase 4"},
-		{[]string{"--host", "tcp://server:2376", "ls"}, "Remote host access (ssh:// and tcp://) comes in phase 4"},
+		{[]string{"kit", "add", "x"}, "Kit support"},
+		{[]string{"mcp", "serve"}, "The MCP server"},
+		{[]string{"tui"}, "The TUI dashboard"},
+		{[]string{"move", "box", "server"}, "Moving a sandbox between hosts"},
+		{[]string{"system", "dial-stdio"}, "Remote host access (ssh:// and tcp://)"},
+		{[]string{"--host", "ssh://me@server", "ls"}, "Remote host access (ssh:// and tcp://)"},
+		{[]string{"--host", "tcp://server:2376", "ls"}, "Remote host access (ssh:// and tcp://)"},
 	}
 	for _, tt := range tests {
-		code := h.run(tt.args...)
-		if code != 125 || !strings.Contains(h.errs(), "Error: "+tt.msg) {
-			t.Errorf("%v: exit %d, stderr %q", tt.args, code, h.errs())
-		}
+		checkPhaseGate(t, h, tt.feature, 4, tt.args...)
 	}
 	h.env["SANDPIT_HOST"] = "ssh://me@server"
 	if code := h.run("ls"); code != 125 || !strings.Contains(h.errs(), "phase 4") {
 		t.Errorf("SANDPIT_HOST=ssh: exit %d %q", code, h.errs())
+	}
+}
+
+// checkPhaseGate runs the CLI with args. It checks that the CLI gives exit
+// code 125 and the roadmap message of feature and phase n, and that the
+// daemon gets no request: each gate is in the CLI.
+func checkPhaseGate(t *testing.T, h *harness, feature string, n int, args ...string) {
+	t.Helper()
+	h.srv.Lock()
+	before := len(h.srv.Requests)
+	h.srv.Unlock()
+	code := h.run(args...)
+	want := fmt.Sprintf("Error: %s comes in phase %d of the Sandpit roadmap.", feature, n)
+	if code != 125 || !strings.Contains(h.errs(), want) {
+		t.Errorf("sandpit %s: exit %d, stderr %q; want exit 125 and %q", strings.Join(args, " "), code, h.errs(), want)
+	}
+	h.srv.Lock()
+	sent := slices.Clone(h.srv.Requests[before:])
+	h.srv.Unlock()
+	for _, r := range sent {
+		t.Errorf("sandpit %s: the CLI sent %s %s to the daemon", strings.Join(args, " "), r.Method, r.Path)
 	}
 }
 
@@ -417,7 +434,7 @@ func TestRunCloneMode(t *testing.T) {
 			t.Errorf("%v: exit %d, stderr %q", args, code, h.errs())
 		}
 	}
-	if !strings.Contains(h.errs(), "use direct, mountless or clone") {
+	if !strings.Contains(h.errs(), "use direct, mountless, clone or review") {
 		t.Errorf("bad mode: stderr %q", h.errs())
 	}
 }

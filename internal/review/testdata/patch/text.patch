@@ -1,0 +1,19 @@
+diff --git a/a.go b/a.go
+--- a/a.go
++++ b/a.go
+@@ -1,6 +1,6 @@
+ line 01
+ line 02
+-line 03
++line three
+ line 04
+ line 05
+ line 06
+@@ -15,6 +15,6 @@
+ line 15
+ line 16
+ line 17
+-line 18
+ line 19
++line 19b
+ line 20

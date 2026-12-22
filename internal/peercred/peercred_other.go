@@ -1,4 +1,4 @@
-//go:build !linux && !darwin
+//go:build !linux && !darwin && !windows
 
 package peercred
 
@@ -10,8 +10,8 @@ import (
 
 func myUID() int { return os.Getuid() }
 
-// get is implemented for Linux (SO_PEERCRED) and macOS (LOCAL_PEERCRED).
-// The Windows named pipe check comes with that host.
+// get is implemented for Linux (SO_PEERCRED), macOS (LOCAL_PEERCRED) and
+// Windows (the token of the peer process).
 func get(net.Conn) (Cred, error) {
-	return Cred{}, errors.New("peer credentials are not supported on this OS yet")
+	return Cred{}, errors.New("peer credentials are not supported on this OS")
 }

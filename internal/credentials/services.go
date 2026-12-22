@@ -17,15 +17,20 @@ import (
 // specification, "Built-in services in phase 1". Phase 2 adds aws, and the
 // services of the agents Copilot CLI (copilot) and Kiro CLI (kiro). Set
 // available to true only when this version of Sandpit supports the
-// service. A guest variable must not be in two services.
+// service. A guest variable must not be in two services. OAuth names a
+// provider of package oauth whose Service is the name of the service.
 var builtin = []Service{
 	{
+		// Claude Code. An OAuth record (a Claude.ai or Console login) binds
+		// api.anthropic.com and the token hosts platform.claude.com and
+		// console.anthropic.com.
 		Name:              "anthropic",
 		EnvVars:           []string{"ANTHROPIC_API_KEY"},
 		Hosts:             []string{"api.anthropic.com"},
 		Inject:            []InjectRule{{Kind: InjectAnthropic}},
 		OwnedHeaders:      []string{"x-api-key", "authorization"},
 		PlaceholderFormat: "sk-ant-sandpit-%s",
+		OAuth:             "anthropic",
 		Phase:             1,
 		available:         true,
 	},
@@ -83,12 +88,18 @@ var builtin = []Service{
 		available:         true,
 	},
 	{
+		// Gemini CLI. An API key binds generativelanguage.googleapis.com.
+		// An OAuth record (a login with a Google account) binds the Code
+		// Assist API cloudcode-pa.googleapis.com and oauth2.googleapis.com,
+		// which has the token endpoint and the tokeninfo endpoint. Other
+		// Google hosts that take the access token are not bound.
 		Name:              "google",
 		EnvVars:           []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
 		Hosts:             []string{"generativelanguage.googleapis.com"},
 		Inject:            []InjectRule{{Kind: InjectHeader, Header: "x-goog-api-key", QueryParam: "key"}},
 		OwnedHeaders:      []string{"x-goog-api-key"},
 		PlaceholderFormat: "AIzaSandpit%s",
+		OAuth:             "google",
 		Phase:             1,
 		available:         true,
 	},
@@ -132,12 +143,15 @@ var builtin = []Service{
 		available:         true,
 	},
 	{
+		// Codex. An OAuth record (a ChatGPT login) binds chatgpt.com and
+		// the token host auth.openai.com, but not api.openai.com.
 		Name:              "openai",
 		EnvVars:           []string{"OPENAI_API_KEY"},
 		Hosts:             []string{"api.openai.com"},
 		Inject:            []InjectRule{{Kind: InjectBearer}},
 		OwnedHeaders:      []string{"authorization"},
 		PlaceholderFormat: "sk-sandpit-%s",
+		OAuth:             "openai",
 		Phase:             1,
 		available:         true,
 	},
@@ -394,8 +408,15 @@ func (b Binding) varPlaceholder(name string) string {
 // from "echo" often ends with a new line. A missing or empty value gives
 // secrets.ErrNotFound.
 func lookupSecret(store secrets.Store, sandbox, service string) ([]byte, error) {
+	v, _, err := lookupSecretScope(store, sandbox, service)
+	return v, err
+}
+
+// lookupSecretScope is lookupSecret, and it also returns the scope of the
+// value.
+func lookupSecretScope(store secrets.Store, sandbox, service string) ([]byte, string, error) {
 	if store == nil {
-		return nil, secrets.ErrNotFound
+		return nil, "", secrets.ErrNotFound
 	}
 	scopes := []string{secrets.ScopeGlobal}
 	if validSandboxScope(sandbox) {
@@ -407,15 +428,15 @@ func lookupSecret(store secrets.Store, sandbox, service string) ([]byte, error) 
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read the secret of service %s: %w", service, err)
+			return nil, "", fmt.Errorf("read the secret of service %s: %w", service, err)
 		}
 		v = bytes.TrimSpace(v)
 		if len(v) == 0 {
 			continue
 		}
-		return v, nil
+		return v, scope, nil
 	}
-	return nil, secrets.ErrNotFound
+	return nil, "", secrets.ErrNotFound
 }
 
 // activeBindings returns the bindings of available services whose secret
@@ -444,7 +465,15 @@ func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 func (s *Sandbox) env(store secrets.Store) map[string]string {
 	out := make(map[string]string)
 	for _, b := range s.activeBindings(store) {
-		for _, v := range compiled[b.Service].svc.EnvVars {
+		svc := compiled[b.Service].svc
+		if svc.OAuth != "" {
+			// An OAuth record gives the agent placeholder tokens in its
+			// credential files, never an API key variable.
+			if v, err := lookupSecret(store, s.Name, b.Service); err == nil && ValueFormatOf(svc, v) == ValueOAuth {
+				continue
+			}
+		}
+		for _, v := range svc.EnvVars {
 			out[v] = b.varPlaceholder(v)
 		}
 	}

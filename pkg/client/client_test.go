@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -821,3 +824,335 @@ func TestIdempotencyKeyContext(t *testing.T) {
 }
 
 func ptrTo[T any](v T) *T { return &v }
+
+// shapeRequest is a request that the shape server got.
+type shapeRequest struct {
+	method, path, query, key, contentType string
+	body                                  []byte
+}
+
+// newShapeClient serves h on a Unix socket, and returns a client for it
+// and the requests that h got.
+func newShapeClient(t *testing.T, h http.HandlerFunc) (*Client, func() []shapeRequest) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "sp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu   sync.Mutex
+		reqs []shapeRequest
+	)
+	srv := &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		mu.Lock()
+		reqs = append(reqs, shapeRequest{method: r.Method, path: r.URL.Path, query: r.URL.RawQuery,
+			key: r.Header.Get("Idempotency-Key"), contentType: r.Header.Get("Content-Type"), body: body})
+		mu.Unlock()
+		h(w, r)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	c, err := New("unix://" + sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, func() []shapeRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(reqs)
+	}
+}
+
+func writeTestJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// TestRequestShapes checks the requests of the calls of review mode, OAuth
+// logins, template save, the mirror, the daemon settings, the shutdown and
+// the list filters, and the parse of their answers.
+func TestRequestShapes(t *testing.T) {
+	const patchHead = "diff --git a/a.go b/a.go\n"
+	const patchTail = "--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n"
+	release := make(chan struct{})
+	var tailSent atomic.Bool
+	now := time.Now().UTC().Truncate(time.Second)
+	c, requests := newShapeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/sandboxes":
+			writeTestJSON(w, http.StatusOK, []api.Sandbox{})
+		case "GET /v1/sandboxes/box/diff":
+			writeTestJSON(w, http.StatusOK, api.ReviewDiff{Sandbox: "box", Workspace: "/src/app",
+				Changes: []api.ReviewChange{{Path: "a.go", Kind: api.ReviewChangeKindModified,
+					New: &api.ReviewSide{Type: api.ReviewSideTypeFile, Mode: ptr(0o644)}}},
+				Totals: api.ReviewTotals{Files: 1, Modified: 1}})
+		case "GET /v1/sandboxes/box/diff/patch":
+			w.Header().Set("Content-Type", "text/x-diff; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, patchHead)
+			w.(http.Flusher).Flush()
+			if r.URL.Query().Has("context") {
+				// Hold the rest until the client has read the first
+				// part. A client that waits for the whole body gets it
+				// after the timeout, and the test sees tailSent.
+				select {
+				case <-release:
+				case <-time.After(10 * time.Second):
+				}
+				tailSent.Store(true)
+			}
+			_, _ = io.WriteString(w, patchTail)
+		case "POST /v1/sandboxes/box/apply":
+			writeTestJSON(w, http.StatusOK, api.ReviewApplyResult{DryRun: true, Refused: 1,
+				Items: []api.ReviewApplyItem{{Path: "evil", Action: api.ReviewApplyItemActionSymlink, Status: api.ReviewApplyItemStatusRefused}}})
+		case "POST /v1/secrets/global/anthropic/login":
+			writeTestJSON(w, http.StatusAccepted, api.Operation{Id: "op-1", Kind: api.OperationKindSecretLogin,
+				State: api.OperationStateRunning, CreatedAt: now,
+				Login: &api.SecretLogin{Method: api.SecretLoginMethodManual, Scope: "global", Service: "anthropic",
+					AuthorizeUrl: ptr("https://auth.example.com/oauth/authorize?client_id=x")}})
+		case "POST /v1/operations/op-1/code":
+			writeTestJSON(w, http.StatusOK, api.Operation{Id: "op-1", Kind: api.OperationKindSecretLogin,
+				State: api.OperationStateRunning, CreatedAt: now})
+		case "DELETE /v1/operations/op-1":
+			writeTestJSON(w, http.StatusAccepted, api.Operation{Id: "op-1", Kind: api.OperationKindSecretLogin,
+				State: api.OperationStateFailed, CreatedAt: now,
+				Error: &api.Error{Code: CodeConflict, Message: "the operation was cancelled"}})
+		case "POST /v1/templates/save":
+			writeTestJSON(w, http.StatusAccepted, api.Operation{Id: "op-2", Kind: api.OperationKindTemplateSave,
+				State: api.OperationStatePending, Target: ptr("box"), CreatedAt: now})
+		case "DELETE /v1/system/mirror":
+			writeTestJSON(w, http.StatusOK, api.MirrorClear{FreedBytes: 123})
+		case "GET /v1/system/settings":
+			writeTestJSON(w, http.StatusOK, api.DaemonSettings{Backend: "auto", File: "/home/me/.config/sandpit/settings.yaml",
+				Resources: api.Resources{Cpus: ptr(2)}})
+		case "PUT /v1/system/settings":
+			var u api.DaemonSettingsUpdate
+			_ = json.Unmarshal(mustRead(r), &u)
+			writeTestJSON(w, http.StatusOK, api.DaemonSettings{Backend: *u.Backend, File: "/s.yaml"})
+		case "POST /v1/system/shutdown":
+			writeTestJSON(w, http.StatusAccepted, api.ShutdownResult{Status: api.ShutdownResultStatusStopping})
+		default:
+			writeTestJSON(w, http.StatusNotFound, api.Error{Code: CodeNotFound, Message: "no route"})
+		}
+	})
+	ctx := context.Background()
+	last := func() shapeRequest {
+		t.Helper()
+		r := requests()
+		if len(r) == 0 {
+			t.Fatal("no request")
+		}
+		return r[len(r)-1]
+	}
+	query := func(r shapeRequest) url.Values {
+		t.Helper()
+		v, err := url.ParseQuery(r.query)
+		if err != nil {
+			t.Fatalf("query %q: %v", r.query, err)
+		}
+		return v
+	}
+
+	// The list filters: repeated label, and usage.
+	if _, err := c.ListSandboxes(ctx, &api.ListSandboxesParams{Label: &[]string{"io.sandpit.env.key=web", "team=a b"}, Usage: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if q := query(last()); !slices.Equal(q["label"], []string{"io.sandpit.env.key=web", "team=a b"}) || q.Get("usage") != "true" {
+		t.Errorf("list query %q", last().query)
+	}
+
+	// Diff: repeated path and stat; no query with nil options.
+	d, err := c.SandboxDiff(ctx, "box", &DiffOptions{Paths: []string{"src/a.go", "docs"}, Stat: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.method != "GET" || !slices.Equal(query(r)["path"], []string{"src/a.go", "docs"}) || query(r).Get("stat") != "true" {
+		t.Errorf("diff request %+v", r)
+	}
+	if len(d.Changes) != 1 || d.Changes[0].Kind != api.ReviewChangeKindModified || d.Changes[0].New == nil || *d.Changes[0].New.Mode != 0o644 || d.Totals.Modified != 1 {
+		t.Errorf("diff %+v", d)
+	}
+	if _, err := c.SandboxDiff(ctx, "box", nil); err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.query != "" {
+		t.Errorf("diff with no options sent the query %q", r.query)
+	}
+
+	// Patch: context 0 is sent, the body streams before the daemon ends it.
+	rc, err := c.SandboxPatch(ctx, "box", &PatchOptions{Paths: []string{"a.go"}, Context: ptr(0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := query(last()); q.Get("context") != "0" || !slices.Equal(q["path"], []string{"a.go"}) {
+		t.Errorf("patch query %q", last().query)
+	}
+	head := make([]byte, len(patchHead))
+	if _, err := io.ReadFull(rc, head); err != nil || string(head) != patchHead {
+		t.Fatalf("first part of the patch %q, %v", head, err)
+	}
+	if tailSent.Load() {
+		t.Error("SandboxPatch read the whole body before it returned")
+	}
+	close(release)
+	tail, err := io.ReadAll(rc)
+	rc.Close()
+	if err != nil || string(tail) != patchTail {
+		t.Fatalf("rest of the patch %q, %v", tail, err)
+	}
+	rc, err = c.SandboxPatch(ctx, "box", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, _ := io.ReadAll(rc)
+	rc.Close()
+	if r := last(); r.query != "" || string(all) != patchHead+patchTail {
+		t.Errorf("patch with no options: query %q, body %q", r.query, all)
+	}
+
+	// POST calls send a JSON body and an Idempotency-Key.
+	res, err := c.ApplySandboxChanges(ctx, "box", api.ReviewApply{Paths: &[]string{"a.go"}, DryRun: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.method != "POST" || len(r.key) != 32 || r.contentType != "application/json" || !jsonEqual(t, r.body, `{"paths":["a.go"],"dry_run":true}`) {
+		t.Errorf("apply request %+v, body %s", r, r.body)
+	}
+	if !res.DryRun || res.Refused != 1 || len(res.Items) != 1 || res.Items[0].Status != api.ReviewApplyItemStatusRefused {
+		t.Errorf("apply result %+v", res)
+	}
+
+	kctx := WithIdempotencyKey(ctx, "job-7")
+	op, err := c.StartSecretLogin(kctx, "global", "anthropic", api.SecretLoginRequest{Method: api.SecretLoginMethodManual})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.key != "job-7" || !jsonEqual(t, r.body, `{"method":"manual"}`) {
+		t.Errorf("login request %+v, body %s", r, r.body)
+	}
+	if op.Kind != api.OperationKindSecretLogin || op.Login == nil || op.Login.Method != api.SecretLoginMethodManual || op.Login.AuthorizeUrl == nil {
+		t.Errorf("login operation %+v", op)
+	}
+	if _, err := c.SubmitOperationCode(kctx, "op-1", "the-code#the-state"); err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.key != "job-7" || r.method != "POST" || !jsonEqual(t, r.body, `{"code":"the-code#the-state"}`) {
+		t.Errorf("code request %+v, body %s", r, r.body)
+	}
+	op, err = c.CancelOperation(ctx, "op-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.method != "DELETE" || len(r.body) != 0 {
+		t.Errorf("cancel request %+v", r)
+	}
+	if op.State != api.OperationStateFailed || op.Error == nil || op.Error.Code != CodeConflict {
+		t.Errorf("cancelled operation %+v", op)
+	}
+	op, err = c.SaveTemplate(ctx, api.TemplateSave{Sandbox: "box", Ref: "my-template:1", Stop: ptr(true), Exclude: &[]string{"/var/cache"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); len(r.key) != 32 || !jsonEqual(t, r.body, `{"sandbox":"box","ref":"my-template:1","stop":true,"exclude":["/var/cache"]}`) {
+		t.Errorf("save request %+v, body %s", r, r.body)
+	}
+	if op.Kind != api.OperationKindTemplateSave || op.Id != "op-2" {
+		t.Errorf("save operation %+v", op)
+	}
+
+	// The system calls.
+	if n, err := c.ClearMirror(ctx); err != nil || n != 123 {
+		t.Errorf("clear mirror %d, %v", n, err)
+	}
+	if r := last(); r.method != "DELETE" || r.path != "/v1/system/mirror" {
+		t.Errorf("clear request %+v", r)
+	}
+	ds, err := c.DaemonSettings(ctx)
+	if err != nil || ds.Backend != "auto" || ds.Resources.Cpus == nil || *ds.Resources.Cpus != 2 {
+		t.Errorf("settings %+v, %v", ds, err)
+	}
+	ds, err = c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{Backend: ptr("gvisor")})
+	if err != nil || ds.Backend != "gvisor" {
+		t.Errorf("updated settings %+v, %v", ds, err)
+	}
+	if r := last(); r.method != "PUT" || !jsonEqual(t, r.body, `{"backend":"gvisor"}`) {
+		t.Errorf("settings request %+v, body %s", r, r.body)
+	}
+	if err := c.ShutdownDaemon(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r := last(); r.method != "POST" || r.path != "/v1/system/shutdown" || len(r.key) != 32 {
+		t.Errorf("shutdown request %+v", r)
+	}
+}
+
+// mustRead reads a small request body.
+func mustRead(r *http.Request) []byte {
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	return b
+}
+
+// jsonEqual tells if the JSON document got has the same value as want.
+func jsonEqual(t *testing.T, got []byte, want string) bool {
+	t.Helper()
+	var g, w any
+	if err := json.Unmarshal(got, &g); err != nil {
+		t.Errorf("bad JSON %q: %v", got, err)
+		return false
+	}
+	if err := json.Unmarshal([]byte(want), &w); err != nil {
+		t.Fatal(err)
+	}
+	gb, _ := json.Marshal(g)
+	wb, _ := json.Marshal(w)
+	return bytes.Equal(gb, wb)
+}
+
+// TestLoginCodeNotInErrors checks that the code of a manual login is not
+// in the error of SubmitOperationCode: an error answer, a broken
+// connection and no daemon.
+func TestLoginCodeNotInErrors(t *testing.T) {
+	const code = "auth-code-0123456789#state-abcdef"
+	c, _ := newShapeClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Idempotency-Key") == "drop" {
+			if hj, ok := w.(http.Hijacker); ok {
+				if conn, _, err := hj.Hijack(); err == nil {
+					conn.Close()
+					return
+				}
+			}
+		}
+		writeTestJSON(w, http.StatusConflict, api.Error{Code: CodeConflict, Message: "the operation does not wait for a code"})
+	})
+	ctx := context.Background()
+	_, err := c.SubmitOperationCode(ctx, "op-1", code)
+	if !IsConflict(err) || strings.Contains(fmt.Sprintf("%v %#v", err, err), "auth-code") {
+		t.Errorf("error answer: %v", err)
+	}
+	_, err = c.SubmitOperationCode(WithIdempotencyKey(ctx, "drop"), "op-1", code)
+	if err == nil || strings.Contains(fmt.Sprintf("%v %#v", err, err), "auth-code") {
+		t.Errorf("broken connection: %v", err)
+	}
+	dir, err := os.MkdirTemp("", "sp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	gone, err := New("unix://" + filepath.Join(dir, "none.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = gone.SubmitOperationCode(ctx, "op-1", code)
+	if !errors.Is(err, ErrUnreachable) || strings.Contains(err.Error(), "auth-code") {
+		t.Errorf("no daemon: %v", err)
+	}
+}

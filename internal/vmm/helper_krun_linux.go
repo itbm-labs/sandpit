@@ -370,6 +370,11 @@ func (h *krunHelper) control(req helperproto.ControlRequest) helperproto.Control
 		if rss, ok := readRSS(h.status); ok {
 			resp.MemoryBytes, resp.MemorySource = rss, helperproto.MemorySourceRSS
 		}
+		// The virtual CPUs run in threads of the helper, so the CPU
+		// time of the helper is the CPU time of the sandbox.
+		if n, ok := rusageNanos(); ok {
+			resp.CPUNanos, resp.CPUSource = n, helperproto.CPUSourceRusage
+		}
 		return resp
 	case helperproto.OpShutdown:
 		// The daemon asks the guest agent to power off first. Then

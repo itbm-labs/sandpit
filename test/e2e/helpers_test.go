@@ -23,10 +23,8 @@ import (
 	"regexp"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -36,6 +34,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
+	"github.com/itbm/sandpit/internal/workspace"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -217,24 +216,28 @@ const (
 	backendGVisor  = "gvisor"
 	backendLibkrun = "libkrun"
 	backendVZ      = "vz"
+	backendOpenVMM = "openvmm"
 )
 
 // parseBackend returns the backend for the value of SANDPIT_E2E_BACKEND.
 // An empty value gives gvisor. The value microvm gives the microVM backend
-// of the host: vz on macOS, libkrun on other hosts.
+// of the host: vz on macOS, openvmm on Windows, libkrun on other hosts.
 func parseBackend(v string) (string, error) {
 	switch v = strings.TrimSpace(v); v {
 	case "":
 		return backendGVisor, nil
-	case backendGVisor, backendLibkrun, backendVZ:
+	case backendGVisor, backendLibkrun, backendVZ, backendOpenVMM:
 		return v, nil
 	case "microvm":
-		if runtime.GOOS == "darwin" {
+		switch runtime.GOOS {
+		case "darwin":
 			return backendVZ, nil
+		case "windows":
+			return backendOpenVMM, nil
 		}
 		return backendLibkrun, nil
 	}
-	return "", fmt.Errorf("SANDPIT_E2E_BACKEND is %q: use gvisor, libkrun, vz or microvm", v)
+	return "", fmt.Errorf("SANDPIT_E2E_BACKEND is %q: use gvisor, libkrun, vz, openvmm or microvm", v)
 }
 
 // backendMissing returns why the host cannot run sandboxes of a microVM
@@ -255,8 +258,31 @@ func backendMissing(backend string) string {
 		if runtime.GOOS != "darwin" {
 			return "vz needs a macOS host"
 		}
+	case backendOpenVMM:
+		if runtime.GOOS != "windows" {
+			return "openvmm needs a Windows host"
+		}
+		// Windows has WinHvPlatform.dll only when the feature Windows
+		// Hypervisor Platform is on.
+		dll := filepath.Join(os.Getenv("SystemRoot"), "System32", "WinHvPlatform.dll")
+		if _, err := os.Stat(dll); err != nil {
+			return "the Windows Hypervisor Platform is not installed (" + err.Error() + ")"
+		}
 	}
 	return ""
+}
+
+// GuestPath returns the path at which the guest sees the host folder
+// hostPath. It is hostPath on Linux and macOS. On Windows, it is the
+// /c/... form of the openvmm backend: C:\Users\me\ws is /c/Users/me/ws.
+// Use it for a host path in a command that runs in the sandbox.
+func GuestPath(t testing.TB, hostPath string) string {
+	t.Helper()
+	p, err := workspace.GuestPathFor(runtime.GOOS, hostPath)
+	if err != nil {
+		t.Fatalf("the guest path of %s: %v", hostPath, err)
+	}
+	return p
 }
 
 // Backend returns the backend of the test sandboxes (SANDPIT_E2E_BACKEND).
@@ -585,7 +611,7 @@ func (d *Daemon) CleanupSandbox(t testing.TB, id string) {
 		if r := d.run(RunOptions{}, "rm", "-f", sb.Id); r.Code != 0 && !strings.Contains(r.Stderr, "no sandbox") {
 			t.Errorf("remove sandbox %s: %s", sb.Name, r)
 		}
-		if left := waitNoProcesses(d.Paths.SandboxRuntimeDir(sb.Id)+"/", processTimeout); len(left) > 0 {
+		if left := waitNoProcesses(d.Paths.SandboxRuntimeDir(sb.Id)+string(filepath.Separator), processTimeout); len(left) > 0 {
 			killProcesses(left)
 			t.Errorf("processes of sandbox %s were left after sandpit rm -f (now killed):\n%s", sb.Name, formatProcs(left))
 		}
@@ -660,11 +686,15 @@ type Term struct {
 }
 
 // StartTerm starts "sandpit ARGS..." in a pseudo terminal of 120x40. The
-// cleanup kills the command if it still runs.
+// cleanup kills the command if it still runs. The harness has no pseudo
+// terminal on Windows, so the test skips there.
 func (d *Daemon) StartTerm(t testing.TB, args ...string) *Term {
 	t.Helper()
 	cmd := d.Command(context.Background(), args...)
 	f, err := pty.StartWithSize(cmd, &pty.Winsize{Rows: 40, Cols: 120})
+	if errors.Is(err, pty.ErrUnsupported) {
+		t.Skipf("the harness has no pseudo terminal on %s", runtime.GOOS)
+	}
 	if err != nil {
 		t.Fatalf("start sandpit %s in a terminal: %v", strings.Join(args, " "), err)
 	}
@@ -783,26 +813,13 @@ type proc struct {
 	cmdline string
 }
 
-// processesWith returns the host processes whose command line has substr.
+// processesWith returns the host processes whose command line has the
+// path substr (see hasPath).
 func processesWith(substr string) []proc {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return nil
-	}
-	self := os.Getpid()
 	var out []proc
-	for _, e := range entries {
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil || pid == self {
-			continue
-		}
-		b, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
-		if err != nil || len(b) == 0 {
-			continue
-		}
-		cl := strings.TrimSpace(strings.ReplaceAll(string(b), "\x00", " "))
-		if strings.Contains(cl, substr) {
-			out = append(out, proc{pid: pid, cmdline: cl})
+	for _, p := range allProcesses() {
+		if hasPath(p.cmdline, substr) {
+			out = append(out, p)
 		}
 	}
 	return out
@@ -823,7 +840,7 @@ func waitNoProcesses(substr string, timeout time.Duration) []proc {
 
 func killProcesses(ps []proc) {
 	for _, p := range ps {
-		_ = syscall.Kill(p.pid, syscall.SIGKILL)
+		killPID(p.pid)
 	}
 }
 
@@ -843,7 +860,7 @@ func formatProcs(ps []proc) string {
 // (its sandpit-vmm, runsc and gVisor processes).
 func (d *Daemon) ProcessesOf(id string) []string {
 	var out []string
-	for _, p := range processesWith(d.Paths.SandboxRuntimeDir(id) + "/") {
+	for _, p := range processesWith(d.Paths.SandboxRuntimeDir(id) + string(filepath.Separator)) {
 		out = append(out, p.cmdline)
 	}
 	return out
@@ -891,22 +908,68 @@ func mustNotExist(path string) error {
 // tests skip.
 func TestHarness(t *testing.T) {
 	t.Run("backend", func(t *testing.T) {
-		microVM := backendLibkrun
-		if runtime.GOOS == "darwin" {
-			microVM = backendVZ
+		microVM := map[string]string{"darwin": backendVZ, "windows": backendOpenVMM}[runtime.GOOS]
+		if microVM == "" {
+			microVM = backendLibkrun
 		}
 		for in, want := range map[string]string{
 			"": backendGVisor, " gvisor ": backendGVisor, "libkrun": backendLibkrun,
-			"vz": backendVZ, "microvm": microVM,
+			"vz": backendVZ, "openvmm": backendOpenVMM, "microvm": microVM,
 		} {
 			if got, err := parseBackend(in); err != nil || got != want {
 				t.Errorf("parseBackend(%q) = %q, %v; want %q", in, got, err, want)
 			}
 		}
-		for _, in := range []string{"auto", "openvmm", "GVISOR", "kvm"} {
+		for _, in := range []string{"auto", "GVISOR", "OpenVMM", "kvm"} {
 			if got, err := parseBackend(in); err == nil {
 				t.Errorf("parseBackend(%q) = %q, want an error", in, got)
 			}
+		}
+		// A microVM backend of another OS is always missing.
+		for b, goos := range map[string]string{backendLibkrun: "linux", backendVZ: "darwin", backendOpenVMM: "windows"} {
+			if runtime.GOOS != goos && backendMissing(b) == "" {
+				t.Errorf("backendMissing(%s) on %s gives no reason", b, runtime.GOOS)
+			}
+		}
+	})
+	t.Run("host programs", func(t *testing.T) {
+		if got := hostBinaries("windows"); !slices.Equal(got, []string{"sandpit.exe", "sandpitd.exe", "sandpit-vmm.exe"}) {
+			t.Errorf("hostBinaries(windows) = %q", got)
+		}
+		if got := hostBinaries("linux"); !slices.Equal(got, []string{"sandpit", "sandpitd", "sandpit-vmm", "sandpit-init"}) {
+			t.Errorf("hostBinaries(linux) = %q", got)
+		}
+		if got, want := programFile("sandpitd"), "sandpitd"+exeSuffix; got != want {
+			t.Errorf("programFile(sandpitd) = %q, want %q", got, want)
+		}
+	})
+	t.Run("host URL", func(t *testing.T) {
+		for in, want := range map[string]string{
+			`\\.\pipe\sandpitd-S-1-5-21-1-2-3-1001-0123abcd`: "npipe:////./pipe/sandpitd-S-1-5-21-1-2-3-1001-0123abcd",
+			"/tmp/spe2e-1/sandpitd.sock":                     "unix:///tmp/spe2e-1/sandpitd.sock",
+		} {
+			if got := hostURL(in); got != want {
+				t.Errorf("hostURL(%q) = %q, want %q", in, got, want)
+			}
+		}
+	})
+	t.Run("guest path", func(t *testing.T) {
+		host, want := "/home/me/ws", "/home/me/ws"
+		if runtime.GOOS == "windows" {
+			host, want = `C:\Users\me\ws`, "/c/Users/me/ws"
+		}
+		if got := GuestPath(t, host); got != want {
+			t.Errorf("GuestPath(%q) = %q, want %q", host, got, want)
+		}
+	})
+	t.Run("processes", func(t *testing.T) {
+		for _, p := range allProcesses() {
+			if p.pid == os.Getpid() {
+				t.Errorf("allProcesses has the test process: %+v", p)
+			}
+		}
+		if !hasPath("/usr/bin/x --config /tmp/a/b", "/tmp/a/") || hasPath("x", "/tmp/a/") {
+			t.Errorf("hasPath does not find a path in a command line")
 		}
 	})
 	t.Run("agent templates", func(t *testing.T) {

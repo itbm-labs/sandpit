@@ -7,7 +7,12 @@ import (
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
@@ -39,6 +44,10 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
+	if sb.CPUUsage > 0 {
+		cu := sb.CPUUsage
+		out.CpuUsageNs = &cu
+	}
 	if sb.MemoryUsage > 0 {
 		mu := sb.MemoryUsage
 		out.MemoryUsageBytes = &mu
@@ -57,6 +66,114 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	if c := sb.Clone; c != nil {
 		out.Clone = &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready}
 	}
+	if sb.Mode == sandbox.ModeReview {
+		out.Review = apiReviewInfo(sb.Review)
+	}
+	if len(sb.Labels) > 0 {
+		l := maps.Clone(sb.Labels)
+		out.Labels = &l
+	}
+	return out
+}
+
+// apiReviewInfo converts the summary of the review state of a sandbox in
+// review mode. A sandbox with no summary yet has no pending changes.
+func apiReviewInfo(st *review.State) *api.ReviewInfo {
+	out := &api.ReviewInfo{}
+	if st != nil {
+		out.Pending = max(st.Pending, 0)
+		out.CheckedAt = timePtr(st.CheckedAt)
+		out.AppliedAt = timePtr(st.AppliedAt)
+	}
+	return out
+}
+
+// apiReviewDiff converts the changes of a sandbox in review mode. name and
+// workspace are the sandbox name and the host workspace. With stat, each
+// change that is not binary has line counts. The paths and the link
+// targets come from the guest: the API sends them as data.
+func apiReviewDiff(name, workspace string, d *review.Diff, stat bool) api.ReviewDiff {
+	out := api.ReviewDiff{Sandbox: name, Workspace: workspace, Changes: []api.ReviewChange{}}
+	if d == nil {
+		return out
+	}
+	for i := range d.Changes {
+		out.Changes = append(out.Changes, apiReviewChange(&d.Changes[i], stat))
+	}
+	t := d.Totals()
+	out.Totals = api.ReviewTotals{
+		Files:        t.Files,
+		Added:        t.Added,
+		Modified:     t.Modified,
+		Deleted:      t.Deleted,
+		TypeChanged:  t.TypeChanged,
+		Conflicts:    t.Conflicts,
+		Refused:      t.Refused,
+		LinesAdded:   t.LinesAdded,
+		LinesDeleted: t.LinesDeleted,
+	}
+	out.Truncated = ptrIf(d.Truncated)
+	out.Hidden = ptrIf(max(d.Hidden, 0))
+	out.Warnings = slicePtr(d.Warnings)
+	return out
+}
+
+func apiReviewChange(c *review.Change, stat bool) api.ReviewChange {
+	out := api.ReviewChange{
+		Path:      c.Path,
+		Kind:      api.ReviewChangeKind(c.Kind),
+		Old:       apiReviewSide(c.Old),
+		New:       apiReviewSide(c.New),
+		Binary:    ptrIf(c.Binary),
+		Conflict:  ptrIf(c.Conflict),
+		Refused:   ptrIf(c.Refused),
+		Notes:     slicePtr(c.Notes),
+		OldDigest: ptrIf(c.OldDigest),
+		NewDigest: ptrIf(c.NewDigest),
+	}
+	if stat && !c.Binary {
+		out.LinesAdded = ptr(max(c.LinesAdded, 0))
+		out.LinesDeleted = ptr(max(c.LinesDeleted, 0))
+	}
+	return out
+}
+
+// apiReviewSide converts one side of a change. A symbolic link has no
+// mode, and only a file has a size.
+func apiReviewSide(s *review.Side) *api.ReviewSide {
+	if s == nil {
+		return nil
+	}
+	out := &api.ReviewSide{Type: api.ReviewSideType(s.Type), Sha256: ptrIf(s.SHA256)}
+	switch s.Type {
+	case review.TypeSymlink:
+		out.Link = ptr(s.Link)
+	case review.TypeFile:
+		out.Size = ptr(max(s.Size, 0))
+		out.Mode = ptr(int(review.UnixMode(s.Mode)))
+	default:
+		out.Mode = ptr(int(review.UnixMode(s.Mode)))
+	}
+	return out
+}
+
+// apiReviewApplyResult converts the result of an apply or a discard.
+func apiReviewApplyResult(res *review.ApplyResult) api.ReviewApplyResult {
+	out := api.ReviewApplyResult{
+		Items:     make([]api.ReviewApplyItem, 0, len(res.Items)),
+		DryRun:    res.DryRun,
+		Applied:   res.Applied,
+		Refused:   res.Refused,
+		Conflicts: res.Conflicts,
+	}
+	for _, it := range res.Items {
+		out.Items = append(out.Items, api.ReviewApplyItem{
+			Path:   it.Path,
+			Action: api.ReviewApplyItemAction(it.Action),
+			Status: api.ReviewApplyItemStatus(it.Status),
+			Reason: ptrIf(it.Reason),
+		})
+	}
 	return out
 }
 
@@ -68,6 +185,17 @@ func apiSSHAgent(c *sandbox.SSHAgentConfig) *api.SSHAgentConfig {
 	}
 	keys := append([]string{}, c.Keys...)
 	return &api.SSHAgentConfig{Enabled: ptr(true), Keys: &keys, Confirm: ptr(c.Confirms())}
+}
+
+// apiAddress converts the API socket of the daemon (paths.Paths.Socket) to
+// the form of SystemInfo.api_address, which a client can give as its host:
+// npipe:////./pipe/NAME for a named pipe on Windows, else unix:// and the
+// path of the Unix socket.
+func apiAddress(socket string) string {
+	if len(socket) > len(paths.PipePrefix) && strings.EqualFold(socket[:len(paths.PipePrefix)], paths.PipePrefix) {
+		return "npipe:////./pipe/" + socket[len(paths.PipePrefix):]
+	}
+	return "unix://" + socket
 }
 
 // apiSSHAgentInfo converts the state of the SSH agent of the host to the
@@ -87,6 +215,19 @@ func apiSSHAgentInfo(info sshagent.Info) *api.SSHAgentInfo {
 		out.Keys = &keys
 	}
 	return out
+}
+
+// apiMirrorInfo converts the registry mirror of the daemon to the API
+// model: the mirror settings, the address of the mirror in the guest and
+// the size of its cache.
+func apiMirrorInfo(s config.Settings, url string, usage int64) *api.MirrorInfo {
+	return &api.MirrorInfo{
+		Enabled:         s.MirrorEnabled(),
+		Url:             url,
+		Bytes:           usage,
+		MaxBytes:        s.MirrorMaxBytes(),
+		HostCredentials: s.MirrorHostCredentials(),
+	}
 }
 
 // apiPort converts a published port and its live state to the API model.
@@ -122,7 +263,7 @@ func apiResources(r backend.Resources) api.Resources {
 func apiMounts(ms []backend.Mount) []api.Mount {
 	out := make([]api.Mount, 0, len(ms))
 	for _, m := range ms {
-		out = append(out, api.Mount{Source: m.Source, Destination: m.Destination, ReadOnly: ptr(m.ReadOnly)})
+		out = append(out, api.Mount{Source: m.Source, Destination: m.Destination, ReadOnly: ptr(m.ReadOnly), Review: ptrIf(m.Review)})
 	}
 	return out
 }
@@ -174,6 +315,9 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		sb := apiSandbox(op.Sandbox)
 		out.Sandbox = &sb
 	}
+	if op.Login != nil {
+		out.Login = apiSecretLogin(op.Login)
+	}
 	if t := op.Template; t != nil {
 		info := sandbox.TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]}
 		if s.mgr != nil {
@@ -188,6 +332,71 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		out.Template = &at
 	}
 	return out
+}
+
+// saveRequest converts the request body of SaveTemplate.
+func saveRequest(body api.TemplateSave) sandbox.SaveRequest {
+	req := sandbox.SaveRequest{
+		Sandbox:          strings.TrimSpace(body.Sandbox),
+		Ref:              strings.TrimSpace(body.Ref),
+		Stop:             deref(body.Stop),
+		IncludeWorkspace: deref(body.IncludeWorkspace),
+	}
+	if body.Exclude != nil {
+		req.Exclude = append([]string(nil), (*body.Exclude)...)
+	}
+	return req
+}
+
+// apiSecretLogin converts the OAuth login of a secret.login operation to
+// the API model. The model has no token. Its authorize URL has the state
+// value of the login, because the user must open it.
+func apiSecretLogin(l *oauth.HostLogin) *api.SecretLogin {
+	return &api.SecretLogin{
+		Method:          api.SecretLoginMethod(l.Method),
+		Scope:           l.Scope,
+		Service:         l.Service,
+		AuthorizeUrl:    ptrIf(l.AuthorizeURL),
+		RedirectUri:     ptrIf(l.RedirectURI),
+		UserCode:        ptrIf(l.UserCode),
+		VerificationUri: ptrIf(l.VerificationURI),
+		ExpiresAt:       timePtr(l.ExpiresAt),
+		AccountEmail:    ptrIf(l.AccountEmail),
+	}
+}
+
+// apiSecretOAuth converts an OAuth record to the API model. The model has
+// no token.
+func apiSecretOAuth(t oauth.Token) *api.SecretOAuth {
+	origin := api.SecretOAuthOriginHost
+	if t.Origin == oauth.OriginSandbox {
+		origin = api.SecretOAuthOriginSandbox
+	}
+	return &api.SecretOAuth{
+		Provider:     t.Provider,
+		ExpiresAt:    timePtr(t.ExpiresAt),
+		RefreshedAt:  timePtr(t.RefreshedAt),
+		AccountEmail: ptrIf(t.Account.Email),
+		Origin:       origin,
+		NeedsLogin:   t.NeedsLogin,
+	}
+}
+
+// apiLoginMethods returns the methods of the OAuth logins on the host of a
+// service, or nil when the service has no OAuth provider.
+func apiLoginMethods(svc credentials.Service) *[]api.SecretLoginMethod {
+	if svc.OAuth == "" {
+		return nil
+	}
+	p, ok := oauth.LookupProvider(svc.OAuth)
+	if !ok {
+		return nil
+	}
+	var out []api.SecretLoginMethod
+	for _, m := range p.LoginMethods() {
+		out = append(out, api.SecretLoginMethod(m))
+	}
+	return slicePtr(out)
 }
 
 func apiTemplate(ti sandbox.TemplateInfo) api.Template {
@@ -220,6 +429,7 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 var backendKinds = map[string]api.BackendInfoKind{
 	"gvisor":  api.BackendInfoKindGvisor,
 	"libkrun": api.BackendInfoKindMicrovm,
+	"openvmm": api.BackendInfoKindMicrovm,
 	"vz":      api.BackendInfoKindMicrovm,
 }
 
@@ -287,6 +497,11 @@ func apiApproval(p approvals.Pending) api.Approval {
 			Namespace:      ptrIf(sg.Namespace),
 			ServerHostKey:  ptrIf(sg.ServerHostKey),
 		}
+	}
+	if b := p.Browser; b != nil {
+		// The URL is the full URL that the daemon opens after an allow. The
+		// user must see it to decide.
+		out.Browser = &api.BrowserApproval{Url: b.URL, Host: b.Host, Path: b.Path, Login: b.Login}
 	}
 	return out
 }

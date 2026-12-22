@@ -144,6 +144,10 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	b.running = true
 	b.startedAt = time.Now()
 	b.guest.reset()
+	if spec.Guest.Review != nil {
+		// As a backend does before it mounts the review overlay.
+		b.guest.upper.prune(spec.ReviewPrune)
+	}
 	d.starts[spec.ID]++
 	d.specs[spec.ID] = *spec
 	return nil
@@ -381,13 +385,93 @@ type fakeGuest struct {
 	forwardHold chan struct{}
 	// forwards counts the OpPortForward streams that are open.
 	forwards atomic.Int32
+	// browser serves the OpBrowserAccept calls. The calls need
+	// guestproto.FeatureBrowser in features.
+	browser *fakeBrowser
+	// upper is the upper layer of the review overlay. It serves the
+	// OpReviewList and OpReviewGet calls, which need
+	// guestproto.FeatureReview in features (reviewmode_test.go).
+	upper *fakeUpper
+}
+
+// fakeBrowser is the BROWSER socket of the fake guest. It serves each
+// OpBrowserAccept call as the guest agent does: it answers OK, waits for a
+// frame of the test or for the end of the call, writes the frame, and
+// reads the result of the daemon.
+type fakeBrowser struct {
+	// off makes each call answer that the BROWSER shim is off.
+	off atomic.Bool
+	// frames gets the raw frames that the calls write, one for each URL
+	// of the shim.
+	frames chan []byte
+	// results gets the result of the daemon for each frame, or the error
+	// of the read.
+	results chan browserAnswer
+	// accepts counts the calls, waiting the calls that wait for a frame,
+	// and ended the calls that the daemon ended before a frame.
+	accepts, waiting, ended atomic.Int32
+}
+
+// browserAnswer is the answer of the daemon to one frame.
+type browserAnswer struct {
+	res guestproto.BrowserResult
+	err error
+}
+
+// serve handles one OpBrowserAccept call.
+func (b *fakeBrowser) serve(st net.Conn) {
+	b.accepts.Add(1)
+	if b.off.Load() {
+		_ = guestproto.WriteJSON(st, guestproto.Response{Error: "the BROWSER shim is off in this sandbox"})
+		return
+	}
+	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
+		return
+	}
+	// Data or the end of the data from the daemon before the frame ends
+	// the call.
+	type firstRead struct {
+		buf []byte
+		err error
+	}
+	first := make(chan firstRead, 1)
+	go func() {
+		buf := make([]byte, 16<<10)
+		n, err := st.Read(buf)
+		first <- firstRead{buf[:n], err}
+	}()
+	b.waiting.Add(1)
+	var frame []byte
+	select {
+	case frame = <-b.frames:
+		b.waiting.Add(-1)
+	case <-first:
+		b.waiting.Add(-1)
+		b.ended.Add(1)
+		return
+	}
+	if _, err := st.Write(frame); err != nil {
+		b.results <- browserAnswer{err: err}
+		return
+	}
+	r := <-first
+	var rest io.Reader = st
+	if r.err != nil {
+		rest = bytes.NewReader(nil)
+	}
+	res, err := guestproto.ReadBrowserResult(io.MultiReader(bytes.NewReader(r.buf), rest))
+	b.results <- browserAnswer{res: res, err: err}
 }
 
 // refusedGuestPort is a guest port with no listener in the fake guest.
 const refusedGuestPort = 1
 
 func newFakeGuest() *fakeGuest {
-	g := &fakeGuest{features: []string{guestproto.FeaturePortForward}}
+	g := &fakeGuest{
+		features: []string{guestproto.FeaturePortForward},
+		browser:  &fakeBrowser{frames: make(chan []byte, 64), results: make(chan browserAnswer, 64)},
+		upper:    newFakeUpper(),
+	}
 	g.reset()
 	return g
 }
@@ -554,6 +638,24 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		_ = guestproto.WriteJSON(st, ok)
+	case guestproto.OpBrowserAccept:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeatureBrowser)
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		g.browser.serve(st)
+	case guestproto.OpReviewList, guestproto.OpReviewGet:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeatureReview)
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		g.upper.serve(req, st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:
@@ -621,6 +723,9 @@ type testEnv struct {
 	tpl    *templates.Store
 	paths  paths.Paths
 	layout string
+	// rr, when it is not nil, is the driver of the manager in place of
+	// drv: drv with backend.ReviewReader (withReviewReader).
+	rr *reviewDriver
 
 	smu      sync.Mutex
 	settings config.Settings
@@ -742,10 +847,14 @@ func newTestEnv(t *testing.T, opts ...envOpt) *testEnv {
 }
 
 func (te *testEnv) options() Options {
+	var drv backend.Driver = te.drv
+	if te.rr != nil {
+		drv = te.rr
+	}
 	return Options{
 		Paths:     te.paths,
 		Settings:  te.getSettings,
-		Drivers:   map[string]backend.Driver{"gvisor": te.drv},
+		Drivers:   map[string]backend.Driver{"gvisor": drv},
 		Templates: te.tpl,
 		Policy:    te.pol,
 		Secrets:   te.sec,

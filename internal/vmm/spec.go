@@ -22,6 +22,13 @@ const (
 	// sshAgentDirBytes is the size of the tmpfs at
 	// guestproto.SSHAgentSocketDir. The folder holds only the socket.
 	sshAgentDirBytes = "size=64k"
+	// browserDirBytes is the size of the tmpfs at
+	// guestproto.BrowserSocketDir. The folder holds only the socket of the
+	// BROWSER shim and the link of the shim.
+	browserDirBytes = "size=64k"
+	// reviewDirBytes is the size of the tmpfs at guestproto.ReviewDir. The
+	// folder holds only the mount point of the view of the upper layer.
+	reviewDirBytes = "size=64k"
 )
 
 // allCaps is the capability set of the guest init. The guest is root in its
@@ -142,9 +149,26 @@ func buildMounts(c *vmmconf.Config) []specs.Mount {
 		// there also with no SSH agent forwarding, because vmm.json does
 		// not tell the forwarding.
 		specs.Mount{Destination: guestproto.SSHAgentSocketDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "noexec", "mode=700", sshAgentDirBytes}},
+		// The socket of the BROWSER shim also goes on a tmpfs of gVisor,
+		// for the same reason. The shim is a symbolic link to
+		// sandpit-init in GuestDir, so noexec does not stop it. The
+		// folder stays empty while the BROWSER shim is off.
+		specs.Mount{Destination: guestproto.BrowserSocketDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "noexec", "mode=755", browserDirBytes}},
 		bind(filepath.Join(files, vmmconf.ResolvConfFile), "/etc/resolv.conf", true),
 		bind(filepath.Join(files, vmmconf.HostsFile), "/etc/hosts", true),
 	)
+	if r := c.Review; r != nil {
+		// The review overlay. guestproto.ReviewDir is a small tmpfs of
+		// gVisor with mode 700, so that only guest root can see the
+		// upper layer: the guest agent reads it there, read-only. The
+		// merged view takes the place of the workspace mount, before
+		// the extra mounts and the shadow folders.
+		ms = append(ms,
+			specs.Mount{Destination: guestproto.ReviewDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "noexec", "mode=700", reviewDirBytes}},
+			bind(c.DataPath(filepath.Join(vmmconf.ReviewDir, vmmconf.UpperDir)), guestproto.ReviewUpperDir, true),
+			bind(c.Path(vmmconf.ReviewDir), r.Target, false),
+		)
+	}
 	for _, m := range c.Mounts {
 		ms = append(ms, bind(m.Source, m.Destination, m.ReadOnly))
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/itbm/sandpit/internal/vmm/openvmm"
 	"github.com/itbm/sandpit/internal/vmm/vz"
 )
 
@@ -17,11 +18,28 @@ Commands:
   vz --config <vmm.json>              run the helper of one
                                       Virtualization.framework microVM
                                       (macOS)
+  openvmm --config <vmm.json>         run the helper of one OpenVMM microVM
+                                      (Windows)
   unpack --dst <dir> --plan <json> -- <layer>...
                                       unpack image layers with guest owners
   rm -- <dir>...                      remove sandbox folders
   du -- <dir>                         print the bytes that a folder uses on
                                       the disk
+  export --src <dir> --plan <json> [--userxattr] [--exclude <path>]...
+         [--max-bytes <n>] [--max-entries <n>] [--stats-fd <n>]
+                                      write the changes of a stopped gVisor
+                                      sandbox as an image layer (tar) to
+                                      standard output
+  review-list --src <dir> --plan <json>
+                                      write the entries of the review
+                                      overlay of a stopped gVisor sandbox
+                                      to standard output
+  review-get --src <dir> --plan <json>
+                                      read a JSON path list on standard
+                                      input and write these entries of the
+                                      review overlay of a stopped gVisor
+                                      sandbox as a tar stream to standard
+                                      output
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
   probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>
                                       check KVM, libkrun and the jail of the
@@ -30,6 +48,10 @@ Commands:
                                       check Virtualization.framework, the
                                       entitlement, a test VM and the
                                       Seatbelt profile (macOS)
+  openvmm --probe --dir <dir> --kernel <file> --openvmm <file>
+                                      check the Windows Hypervisor Platform,
+                                      openvmm.exe, a test boot and the jail
+                                      of the probe (Windows)
   connect --path <socket>             connect to a Unix socket and send the
                                       connection on file descriptor 4
 `
@@ -46,12 +68,20 @@ func main(args []string) int {
 		return runKrun(args[1:])
 	case "vz":
 		return vz.Main(args[1:])
+	case "openvmm":
+		return openvmm.Main(args[1:])
 	case "unpack":
 		return runUnpack(args[1:])
 	case "rm":
 		return runRemove(args[1:])
 	case "du":
 		return runDiskUsage(args[1:])
+	case "export":
+		return runExport(args[1:])
+	case "review-list":
+		return runReviewList(args[1:])
+	case "review-get":
+		return runReviewGet(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "connect":

@@ -125,10 +125,19 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		sb, ag = m.snapshot(e)
 	}
 	spec := m.buildSpec(ctx, sb, ag, tpl)
+	// The agent files only at a start: GuestTokens can refresh a token,
+	// and Prepare at a create does not need the files.
+	spec.Guest.Files = m.startFiles(sb)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
 	}
+	// The gateway serves the mirror to this start only when the guest
+	// config names it (startRuntime). Keep the choice before the guest
+	// runs, so that a daemon that stops during the start does not give a
+	// guest with no mirror config the mirror of an earlier start.
+	withMirror := spec.Guest.RegistryMirror != ""
+	m.update(e, func(s *Sandbox) { s.Mirror = withMirror })
 	// The Git guard takes its snapshot before the guest can change files,
 	// and keeps it as the baseline for a reconnect.
 	guard := m.startGuard(sb)
@@ -352,6 +361,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	}
 	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
 	user, home, uid, gid := m.agentIdentity(sb)
+	browser := m.browserShim()
 	// In clone mode, the agent starts after the clone (finishClone).
 	autostart := !needsClone(sb)
 	return &backend.Spec{
@@ -377,18 +387,32 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
-			Env:            guestEnv(sb, ag, m.sec, m.custom),
+			Env:            guestEnv(sb, ag, m.sec, m.custom, browser),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
 			Sudo:           true,
 			SSHAgent:       sshForwarding(sb),
+			Browser:        browser,
+			Review:         reviewConfig(sb),
+			RegistryMirror: m.registryMirror(),
 		},
-		CACertPEM:  slices.Clone(m.caPEM),
-		DataDir:    data,
-		RuntimeDir: m.paths.SandboxRuntimeDir(sb.ID),
-		Docker:     docker,
+		ReviewPrune: m.reviewPrune(sb),
+		CACertPEM:   slices.Clone(m.caPEM),
+		DataDir:     data,
+		RuntimeDir:  m.paths.SandboxRuntimeDir(sb.ID),
+		Docker:      docker,
 	}
+}
+
+// registryMirror returns the address of the registry mirror for the guest
+// config of a start (guestproto.Config.RegistryMirror): netconf.MirrorURL
+// when the daemon has a mirror and mirror.enabled is on, else "".
+func (m *manager) registryMirror() string {
+	if m.mirror == nil || !m.settings().MirrorEnabled() {
+		return ""
+	}
+	return netconf.MirrorURL
 }
 
 // agentIdentity returns the user that runs the agent in the guest. The
@@ -399,12 +423,13 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 // workspace. (The agent user has sudo in the guest, so this gives it no new
 // power.) A mountless sandbox of a root daemon gets the default agent user.
 // In clone mode, the owner of the host repository runs the agent, so that
-// git in the guest can read the repository.
+// git in the guest can read the repository. In review mode, the owner of
+// the workspace runs the agent, as in direct mode.
 func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 	if m.uid != 0 {
 		return agentUser, agentHome, m.uid, m.gid
 	}
-	if (sb.Mode != ModeDirect && sb.Mode != ModeClone) || len(sb.Mounts) == 0 {
+	if !hasWorkspace(sb.Mode) || len(sb.Mounts) == 0 {
 		return agentUser, agentHome, 0, 0 // the guest agent picks its default UID
 	}
 	ouid, ogid, ok := fileOwner(sb.Mounts[0].Source)
@@ -419,11 +444,13 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
 // variables, the credential placeholders (of the services, then of the
-// custom secrets), the adapter environment, the user environment, then
-// SANDPIT and SANDPIT_SANDBOX. A later value wins. With SSH agent
-// forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and the user
-// environment cannot change it.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup) map[string]string {
+// custom secrets), BROWSER, the adapter environment, the user environment,
+// then SANDPIT and SANDPIT_SANDBOX. A later value wins. BROWSER is
+// guestproto.BrowserShim when browser is true (the BROWSER shim of the
+// guest is on), so the adapter or the user can give another value. With
+// SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
+// the user environment cannot change it.
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
@@ -432,6 +459,9 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	env["no_proxy"] = netconf.NoProxy
 	if sb.Creds != nil {
 		maps.Copy(env, sb.Creds.EnvWith(store, custom))
+	}
+	if browser {
+		env["BROWSER"] = guestproto.BrowserShim
 	}
 	maps.Copy(env, ag.Env)
 	maps.Copy(env, sb.Env)
@@ -484,6 +514,10 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 		defer waitDone()
 		if xerr := m.checkGone(e); xerr != nil {
 			return nil, nil, xerr
+		}
+		if timeout > 0 {
+			// A stop with a timeout of 0 kills the guest at once.
+			m.reviewAtStop(ctx, e)
 		}
 		err := m.doStop(ctx, e, timeout)
 		sb, _ := m.snapshot(e)
@@ -650,6 +684,13 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		return nil, newError(CodeConflict, "Stop it first (sandpit stop "+sb.Name+"), or remove it with force (sandpit rm -f "+sb.Name+").",
 			"sandbox %s is running", sb.Name)
 	}
+	// No change of the review state may write its file while the folders
+	// of the sandbox go (reviewmode.go). Only a short step of a diff can
+	// hold the lock, because the remove holds the operation lock.
+	if err := lockReview(ctx, e); err != nil {
+		return nil, asError(err, CodeUnavailable)
+	}
+	defer unlockReview(e)
 	m.setState(e, StateRemoving, "")
 	failHint := func(hint, format string, args ...any) error {
 		xerr := newError(CodeInternal, hint, format, args...)
@@ -708,12 +749,21 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		}
 		_ = m.setTemplateRules(sb.Name, nil)
 	}
+	// The OAuth placeholders go with the secrets, so that a new sandbox
+	// with the same name never gets them. They go before the secrets:
+	// Forget cancels the host logins of the scope and waits for a login
+	// that is saving its record, so that removeSecrets deletes that
+	// record too.
+	m.forgetOAuth(sb.Name)
 	if err := m.removeSecrets(sb.Name); err != nil {
 		return nil, fail("cannot remove the secrets of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
 	// The remote of the host repository stays when its URL changed, with
 	// a warning.
 	warnings := m.removeRemoteWarnings(sb)
+	if w := reviewRemoveWarning(sb); w != "" {
+		warnings = append(warnings, w)
+	}
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {
 			return nil, fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))

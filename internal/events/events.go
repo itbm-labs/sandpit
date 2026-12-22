@@ -34,6 +34,21 @@ const (
 	// "decision", "scope"}. The data never contains the data to sign or
 	// the signature.
 	TypeSSHSignature = "ssh.signature"
+	// TypeReview is sent after an apply or a discard of the changes of a
+	// sandbox in review mode. Data: a Review as JSON. The data never
+	// contains the content of a file or a link target.
+	TypeReview = "review"
+	// TypeOAuthBrowser is sent for each URL that the BROWSER shim of a
+	// sandbox sends to the daemon, also when the daemon does not open it.
+	// Data: an OAuthBrowser as JSON.
+	TypeOAuthBrowser = "oauth.browser"
+	// TypeOAuthLogin is sent when an OAuth login starts and ends. Data: an
+	// OAuthLogin as JSON. The data never contains a token, a code, a
+	// verifier or a state value.
+	TypeOAuthLogin = "oauth.login"
+	// TypeOAuthRefresh is sent after the host refreshes an OAuth token.
+	// Data: an OAuthRefresh as JSON. The data never contains a token.
+	TypeOAuthRefresh = "oauth.refresh"
 )
 
 // Alert kinds.
@@ -44,7 +59,108 @@ const (
 	AlertHardLink         = "hard-link"
 	AlertNetworkFolder    = "network-folder"
 	AlertDiskLimit        = "disk-limit"
+	// AlertOAuthNeedsLogin tells that an OAuth login expired, and that the
+	// user must log in again.
+	AlertOAuthNeedsLogin = "oauth-needs-login"
 )
+
+// Review actions of the Review event.
+const (
+	ReviewActionApply   = "apply"
+	ReviewActionDiscard = "discard"
+)
+
+// Review is the data of a TypeReview event.
+type Review struct {
+	Sandbox string `json:"sandbox"`
+	// Action is ReviewActionApply or ReviewActionDiscard.
+	Action string `json:"action"`
+	// Applied is the number of changes that the action copied to the
+	// host workspace.
+	Applied int `json:"applied"`
+	// Discarded is the number of changes that the action discarded.
+	Discarded int `json:"discarded"`
+	// Refused is the number of changes that Sandpit refused to apply.
+	Refused int `json:"refused"`
+	// Conflicts is the number of changes whose host file changed.
+	Conflicts int `json:"conflicts"`
+}
+
+// Decisions of the OAuthBrowser event.
+const (
+	// OAuthBrowserOpened: the host browser opened the URL.
+	OAuthBrowserOpened = "opened"
+	// OAuthBrowserNotOpened: the URL is allowed, but the daemon could not
+	// open a browser, for example on a host with no desktop.
+	OAuthBrowserNotOpened = "not-opened"
+	// OAuthBrowserDenied: the policy, the URL checks or the user refused
+	// the URL.
+	OAuthBrowserDenied = "denied"
+	// OAuthBrowserAsked: the daemon asks the user with a browser approval.
+	OAuthBrowserAsked = "asked"
+)
+
+// OAuthBrowser is the data of a TypeOAuthBrowser event. The URL comes from
+// the guest and is untrusted.
+type OAuthBrowser struct {
+	Sandbox string `json:"sandbox"`
+	// Decision is OAuthBrowserOpened, OAuthBrowserNotOpened,
+	// OAuthBrowserDenied or OAuthBrowserAsked.
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+	// Host and Path are the host and the path of the URL, with no query.
+	Host string `json:"host"`
+	Path string `json:"path"`
+	// Login tells that the URL is a login URL of a known provider.
+	Login bool `json:"login"`
+	// RedirectPort is the guest port of the login redirect, or zero.
+	RedirectPort int `json:"redirect_port,omitempty"`
+	// URL is the full URL. It is set only when Decision is
+	// OAuthBrowserNotOpened and Login is true, so that the desktop app
+	// can open the login URL.
+	URL string `json:"url,omitempty"`
+}
+
+// Origins of an OAuth login.
+const (
+	// OAuthOriginHost: the user logged in on the host, with "sandpit
+	// secret login" or the desktop app.
+	OAuthOriginHost = "host"
+	// OAuthOriginSandbox: an agent in a sandbox logged in.
+	OAuthOriginSandbox = "sandbox"
+)
+
+// States of the OAuthLogin event.
+const (
+	OAuthLoginStarted   = "started"
+	OAuthLoginSucceeded = "succeeded"
+	OAuthLoginFailed    = "failed"
+	OAuthLoginCancelled = "cancelled"
+)
+
+// OAuthLogin is the data of a TypeOAuthLogin event.
+type OAuthLogin struct {
+	// ID is the ID of the operation of a host login, or empty.
+	ID string `json:"id,omitempty"`
+	// Origin is OAuthOriginHost or OAuthOriginSandbox.
+	Origin string `json:"origin"`
+	// Scope and Service name the secret of the login.
+	Scope   string `json:"scope"`
+	Service string `json:"service"`
+	// State is OAuthLoginStarted, OAuthLoginSucceeded, OAuthLoginFailed or
+	// OAuthLoginCancelled.
+	State        string `json:"state"`
+	Error        string `json:"error,omitempty"`
+	AccountEmail string `json:"account_email,omitempty"`
+}
+
+// OAuthRefresh is the data of a TypeOAuthRefresh event.
+type OAuthRefresh struct {
+	Scope   string `json:"scope"`
+	Service string `json:"service"`
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
+}
 
 // Alert is the data of a TypeAlert event.
 type Alert struct {

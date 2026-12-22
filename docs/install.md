@@ -2,8 +2,10 @@
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
 and libkrun backends, and start the daemon. The releases are for Linux
-hosts. The code also has the vz backend for macOS, but the releases have no
-macOS files yet (see [macOS](#macos)).
+hosts. The code also has the vz backend for macOS and the openvmm backend
+for Windows. The releases have no macOS or Windows files yet (see
+[macOS](#macos) and [Windows](#windows)). The optional desktop app has its
+own packages (see [Install the desktop app](#install-the-desktop-app)).
 
 ## Requirements
 
@@ -18,6 +20,7 @@ macOS files yet (see [macOS](#macos)).
 | Service manager | A systemd user session is recommended. Without it, use `sandpit daemon start`. |
 | Keychain | Optional: a Secret Service provider, such as GNOME Keyring or KeePassXC. Without it, Sandpit uses a file. See [Credentials](credentials.md#secret-store). |
 | Git | Optional: `git` on the host, for [clone mode](workspaces.md#clone-mode). Clone mode also needs the Git remote helper `git-remote-sandpit` in `PATH`. The packages, the tarball and `make install` have it. |
+| Desktop app | Optional: GTK 4 and WebKitGTK 6.0, for example on Ubuntu 24.04 or Fedora 40 and later. See [Install the desktop app](#install-the-desktop-app). |
 
 The daemon runs as your user, not as root. You need `sudo` only to install
 the package and to add subordinate IDs.
@@ -148,6 +151,284 @@ $ out/sandpit-vmm vz --probe --dir "$dir" --kernel out/lib/sandpit/Image
 - Until the Seatbelt profile of the helper applies, the helper has the
   network of your user, because macOS has no network namespaces. See
   [The vz backend on macOS](security.md#the-vz-backend-on-macos).
+
+## Windows
+
+The openvmm backend runs each sandbox in a microVM with OpenVMM on the
+Windows Hypervisor Platform (WHP). It is in the code, but the releases
+have no Windows files yet. The project publishes the Windows installer
+and the winget package only when the openvmm backend is ready. The
+end-to-end tests of the openvmm backend (`.github/workflows/e2e-openvmm.yml`)
+run on a self-hosted Windows host with WHP.
+
+The CI job `windows` builds the Windows programs on x64 and Arm64, and runs
+the unit tests of the Windows code. It cannot boot a microVM, because the
+Windows runners of GitHub have no WHP.
+
+### Requirements on Windows
+
+| Item | Requirement |
+| --- | --- |
+| Windows | Windows 10 version 2004 (build 19041) or later, or Windows 11. The installer does not start on an older version. |
+| Processor | x64 or Arm64, with the virtualisation support of the processor turned on in the firmware settings. In a virtual machine, the host must give nested virtualisation. |
+| Windows Hypervisor Platform | The Windows feature "Windows Hypervisor Platform". The installer can turn it on. See [Turn on the Windows Hypervisor Platform](#turn-on-the-windows-hypervisor-platform). |
+| Administrator rights | Only for the installer and for the Windows feature. The daemon runs as your user. |
+| Desktop app | Optional: the Microsoft Edge WebView2 Runtime. Windows 11 has it. |
+| Git | Optional: Git for Windows, for [clone mode](workspaces.md#clone-mode). The installer puts the Git remote helper `git-remote-sandpit.exe` next to `sandpit.exe`. |
+| SSH agent | Optional: the OpenSSH agent of Windows (service `ssh-agent`), for [SSH agent forwarding](credentials.md#ssh-agent-forwarding). |
+
+On Windows, the daemon has one backend, `openvmm`. The backend settings
+`auto` and `microvm` select it. The backends `gvisor`, `libkrun` and `vz`
+need Linux or macOS.
+
+### Install with the installer
+
+The installer is an MSI file for all users of the computer:
+`sandpit_<version>_windows_amd64.msi` for x64, and
+`sandpit_<version>_windows_arm64.msi` for Arm64.
+
+1. Download the MSI file of your architecture from the
+   [releases page](https://github.com/itbm/sandpit/releases).
+2. Open the MSI file. Windows asks for administrator rights.
+3. Select the features. The installer has these features:
+
+   | Feature | Contents |
+   | --- | --- |
+   | Sandpit | The `sandpit` command, the daemon and the openvmm backend. The installer always installs this feature. |
+   | Sandpit app | The desktop app and a Start menu shortcut. It needs the Microsoft Edge WebView2 Runtime. Without the runtime, the installer stops with an error. |
+   | Windows Hypervisor Platform | Turns on the Windows feature "Windows Hypervisor Platform" when it is off. Windows must then restart one time. |
+
+4. When the installer asks for a restart, restart Windows.
+
+The installer puts the files in `%ProgramFiles%\Sandpit`:
+
+| Folder | Contents |
+| --- | --- |
+| `bin` | `sandpit.exe`, `git-remote-sandpit.exe` (a copy of `sandpit.exe`), `sandpitd.exe`, `sandpit-vmm.exe`, `openvmm.exe` and `sandpit-desktop.exe`. The installer adds this folder to the system `PATH`. |
+| `lib\guest\<arch>` | The guest kernel (`vmlinux` on x64, `Image` on Arm64), `sandpit-init` and `mke2fs`. |
+| `licenses` | The licences, and the note about the source code of the guest files. |
+
+Keep the files in `%ProgramFiles%\Sandpit`. The AppContainer jail
+(`microvm.windows_appcontainer`) can read only folders that all
+application packages can read, and Program Files is such a folder.
+
+To install with no questions, run `msiexec` in a terminal with
+administrator rights:
+
+```console
+> msiexec /i sandpit_<version>_windows_amd64.msi /quiet
+```
+
+A silent install stops with an error when the WebView2 Runtime is not
+installed. To install without the desktop app, give the other features
+with `ADDLOCAL`:
+
+```console
+> msiexec /i sandpit_<version>_windows_amd64.msi ADDLOCAL=Core,WHP /quiet
+```
+
+### Install with winget
+
+The winget package of Sandpit has the ID `Sandpit.Sandpit`. It installs
+the MSI file of your architecture:
+
+```console
+> winget install --id Sandpit.Sandpit -e
+```
+
+winget installs all features. The installer asks for administrator rights
+itself. The feature "Sandpit app" needs the WebView2 Runtime. Without the
+runtime, winget stops with an error. Then install without the desktop app:
+
+```console
+> winget install --id Sandpit.Sandpit -e --custom ADDLOCAL=Core,WHP
+```
+
+### Turn on the Windows Hypervisor Platform
+
+The feature "Windows Hypervisor Platform" of the installer turns on WHP for
+you. To turn it on yourself:
+
+1. Open PowerShell as an administrator.
+2. Turn on the feature:
+
+   ```console
+   > Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All
+   ```
+
+3. Restart Windows.
+
+You can also select "Windows Hypervisor Platform" in the Windows dialog
+"Turn Windows features on or off".
+
+The line `whp` of `sandpit doctor` shows if the hypervisor runs. WHP can
+be on while the hypervisor does not run. Then turn on the virtualisation
+support of the processor (Intel VT-x or AMD-V) in the firmware settings.
+
+### Start the daemon on Windows
+
+Start the daemon as your user. Do not use a terminal with administrator
+rights:
+
+```console
+> sandpit daemon start
+```
+
+To start the daemon when you sign in to Windows, open the desktop app. In
+the settings, go to "Start at login" and select "Install the service". The
+app then writes the start-up entry `Sandpit Daemon` in the `Run` key of
+your user (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`). The
+installer does not write this entry.
+
+The daemon listens on a named pipe of your user:
+`\\.\pipe\sandpitd-<SID>-<hash>`. The access list of the pipe gives
+access only to your user and to LocalSystem. Windows refuses connections
+from other computers.
+
+To stop the daemon, use `sandpit daemon stop`. Windows has no signals for a
+reload, so restart the daemon after you change `policy.yaml` or
+`settings.yaml`:
+
+```console
+> sandpit daemon stop
+> sandpit daemon start
+```
+
+A stop or a restart of the daemon does not stop the sandboxes. The helper
+of each sandbox has its own job object, and a new daemon finds the helpers
+again.
+
+The daemon keeps its files in `%LOCALAPPDATA%\sandpit`. The settings and
+the policy are in `config`, and the templates and the sandboxes are in
+`data`. The log is `state\sandpitd.log`.
+
+### Check the host on Windows
+
+Run `sandpit doctor`:
+
+```console
+> sandpit doctor
+```
+
+On Windows, doctor does not do the checks of the Linux backends. These
+lines are for Windows:
+
+| Line | Check |
+| --- | --- |
+| `whp` | WHP is installed, and the hypervisor runs. |
+| `daemon` | The daemon answers. |
+| `pipe` | The named pipe of the daemon, and the user of the daemon. |
+| `backend openvmm` | The daemon booted a test VM in the jail of a helper. |
+| `openvmm` | The `openvmm.exe` program that the daemon uses, and its version. |
+| `guest kernel` | The guest kernel that the daemon uses. |
+| `jail` | The jail of each helper: a restricted token and a job object, and the AppContainer when it is on. |
+| `git helper` | `git-remote-sandpit.exe` is a copy of this `sandpit.exe`. |
+| `secret store` | The Credential Manager, or the secret file. See [Secret store](credentials.md#secret-store). |
+
+When the line `backend openvmm` shows `helper-jail` as a limited feature,
+the AppContainer is off. Set `microvm.windows_appcontainer: true` in
+`settings.yaml` for the stronger jail. See the
+[settings](configuration.md#keys).
+
+To check the helper without the daemon, run its probe. The probe checks
+WHP and `openvmm.exe`, boots a test VM, and writes one JSON object. Empty
+`whp`, `openvmm` and `boot` fields tell that the checks passed. Outside the
+daemon, the probe has no jail, so the field `jail` shows an error:
+
+```console
+> $dir = "$env:TEMP\ovprobe"
+> New-Item -ItemType Directory -Path $dir | Out-Null
+> sandpit-vmm openvmm --probe --dir $dir --kernel "$env:ProgramFiles\Sandpit\lib\guest\amd64\vmlinux" --openvmm "$env:ProgramFiles\Sandpit\bin\openvmm.exe"
+```
+
+On Arm64, the kernel is `lib\guest\arm64\Image`. Remove the folder after
+the probe.
+
+### Limits on Windows
+
+- The daemon uses the manual proxy of the Windows proxy settings of your
+  user when `network.upstream_proxy` and the proxy variables are not set.
+  It reads these settings again each 30 seconds. It ignores a setup script
+  (PAC), the automatic detection of a proxy (WPAD) and SOCKS proxies.
+- The workspace has some limits on Windows. See
+  [Workspaces on Windows](workspaces.md#workspaces-on-windows).
+- By default, SSH agent forwarding uses the pipe of the OpenSSH agent of
+  Windows. See
+  [The SSH agent of the host on Windows](credentials.md#the-ssh-agent-of-the-host-on-windows).
+
+### Update Sandpit on Windows
+
+Install the new MSI file, or run `winget upgrade --id Sandpit.Sandpit -e`.
+The installer replaces the old version. It does not stop the daemon or the
+sandboxes. Files that are in use can stay in use until Windows restarts.
+The installer can then ask for a restart.
+
+After the update, do one of these steps:
+
+- When the installer asks for a restart, restart Windows.
+- Else restart the daemon:
+
+  ```console
+  > sandpit daemon stop
+  > sandpit daemon start
+  ```
+
+A pre-release and its final release have the same version number in
+Windows. The installer of the final release replaces the pre-release.
+
+### Remove Sandpit on Windows
+
+1. Stop and remove your sandboxes:
+
+   ```console
+   > sandpit ls --all
+   > sandpit rm -f NAME
+   ```
+
+2. Remove your templates:
+
+   ```console
+   > sandpit template ls
+   > sandpit template rm REF
+   ```
+
+3. Optional: remove your secrets:
+
+   ```console
+   > sandpit secret ls
+   > sandpit secret rm anthropic
+   ```
+
+4. Remove the start-up entry. In the desktop app, go to "Start at login" in
+   the settings, and select "Remove the service". Or remove the entry in
+   PowerShell:
+
+   ```console
+   > Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -Name 'Sandpit Daemon'
+   ```
+
+5. Stop the daemon:
+
+   ```console
+   > sandpit daemon stop
+   ```
+
+6. Remove Sandpit in the Apps page of the Windows settings, or with winget:
+
+   ```console
+   > winget uninstall --id Sandpit.Sandpit -e
+   ```
+
+7. Optional: remove your settings, your policy, your data and the logs:
+
+   ```console
+   > Remove-Item -Recurse -Force "$env:LOCALAPPDATA\sandpit"
+   ```
+
+The removal of Sandpit does not turn off WHP. Other programs can need it.
+To turn it off, run
+`Disable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform` in
+PowerShell as an administrator, then restart Windows.
 
 ## Install from a package
 
@@ -575,9 +856,13 @@ The command checks these items:
 - the secret store (the keychain, or the file fallback),
 - the SSH agent of the host: the socket that the daemon forwards to
   sandboxes, where the daemon found it, and the public keys of the agent.
-  See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+  See [SSH agent forwarding](credentials.md#ssh-agent-forwarding),
+- the registry mirror: on or off, its address, and the size of its cache.
+  A mirror that is on in the settings but does not work gives a warning.
+  See [Registry mirror](templates.md#registry-mirror).
 
-For each problem, it shows a hint.
+For each problem, it shows a hint. For the lines on Windows, see
+[Check the host on Windows](#check-the-host-on-windows).
 
 ## The first run of an agent
 
@@ -597,6 +882,43 @@ happens once for each Sandpit version.
 
 To change an agent template, see
 [Customise an agent template](templates.md#customise-an-agent-template).
+
+## Install the desktop app
+
+The desktop app is optional. It is a client of the daemon, as the CLI is.
+It shows the sandboxes, the network policy, the secrets and the templates,
+and it asks you to approve connections. For the steps and the screens,
+see [The desktop app](desktop.md).
+
+The app is in the code, but the releases have no desktop files yet. The
+project publishes them when the app is ready.
+
+| System | Release files | Requirements |
+| --- | --- | --- |
+| Debian and Ubuntu | `sandpit-desktop_<version>_<arch>.deb` | The `sandpit` package of the same version, glibc 2.34 or later, `libgtk-4-1` and `libwebkitgtk-6.0-4`. Ubuntu 24.04 and later have them. Ubuntu 22.04 does not have WebKitGTK 6.0. |
+| Fedora | The `sandpit-desktop` `.rpm` package | The `sandpit` package of the same version, GTK 4 and WebKitGTK 6.0. Fedora 40 and later have them. RHEL 9 does not have WebKitGTK 6.0. |
+| Other Linux distributions | `sandpit-desktop_<version>_linux_<arch>.tar.gz`, for your user only | The CLI and the daemon of the same release, GTK 4 and WebKitGTK 6.0. |
+| macOS | `Sandpit_<version>_darwin_arm64.dmg` with `Sandpit.app` | macOS 13 or later on Apple silicon. The app bundle holds the CLI and the daemon. |
+| Windows | The feature "Sandpit app" of the MSI installer | The Microsoft Edge WebView2 Runtime. See [Install with the installer](#install-with-the-installer). |
+
+The `.deb` and `.rpm` packages install these files:
+
+| Path | Contents |
+| --- | --- |
+| `/usr/bin/sandpit-desktop` | The app. |
+| `/usr/share/applications/io.github.itbm.sandpit.desktop.desktop` | The menu entry. |
+| `/usr/share/metainfo/io.github.itbm.sandpit.desktop.metainfo.xml` | The description for software centres. |
+| `/usr/share/icons/hicolor/*/apps/` | The icons. |
+
+To install the package on Debian or Ubuntu, install the `sandpit` package
+first. Then install the app package of the same version:
+
+```console
+$ sudo apt install ./sandpit-desktop_<version>_amd64.deb
+```
+
+The app keeps its settings in `<config>/desktop.yaml`. See
+[The settings of the desktop app](configuration.md#the-settings-of-the-desktop-app).
 
 ## Verify a release
 
@@ -652,12 +974,16 @@ and libkrun files.
 For a tarball install, install the new files with `install`, as in
 [Install from the tarball](#install-from-the-tarball). Do not use `cp`.
 
+On Windows, see [Update Sandpit on Windows](#update-sandpit-on-windows).
+
 A new Sandpit version can change the official agent templates. The first
 `sandpit run` or `sandpit create` of each agent after the update then builds
 the new template once. Existing sandboxes keep their template. See
 [Names of the official templates](templates.md#names-of-the-official-templates).
 
 ## Remove Sandpit
+
+On Windows, see [Remove Sandpit on Windows](#remove-sandpit-on-windows).
 
 1. Stop and remove your sandboxes:
 
@@ -686,13 +1012,16 @@ the new template once. Existing sandboxes keep their template. See
    $ systemctl --user disable --now sandpitd
    ```
 
-5. Remove the package:
+5. Remove the packages. The desktop app package needs the `sandpit`
+   package, so remove the app first:
 
    ```console
+   $ sudo apt remove sandpit-desktop
    $ sudo apt remove sandpit
    ```
 
-   On Fedora or RHEL, use `sudo dnf remove sandpit`. For a tarball
+   On Fedora or RHEL, use `sudo dnf remove sandpit-desktop` and
+   `sudo dnf remove sandpit`. For a tarball
    install or a source install, see
    [Remove the files of a tarball or a source install](#remove-the-files-of-a-tarball-or-a-source-install).
 

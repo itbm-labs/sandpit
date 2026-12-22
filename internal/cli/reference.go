@@ -26,8 +26,9 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
 - ` + "`--no-input`" + ` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
 - ` + "`--host`" + ` selects the daemon. The ` + "`SANDPIT_HOST`" + ` variable does the same. Only
-  the local daemon (` + "`unix:///path`" + `) is supported. Remote daemons (` + "`ssh://`" + ` and
-  ` + "`tcp://`" + `) come in phase 4.
+  the local daemon is supported: ` + "`unix:///path`" + ` on Linux and macOS, and
+  ` + "`npipe:////./pipe/NAME`" + ` or ` + "`npipe://./pipe/NAME`" + ` on Windows. Remote daemons
+  (` + "`ssh://`" + ` and ` + "`tcp://`" + `) come in phase 4.
 - A command for a feature of a later phase stops with exit code 125 and the
   message "<feature> comes in phase N of the Sandpit roadmap."
 

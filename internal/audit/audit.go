@@ -23,6 +23,7 @@ const (
 	PathTransparent PathType = "transparent" // no proxy settings; host from SNI or Host
 	PathTCP         PathType = "tcp"         // raw TCP; host from the DNS map or the IP
 	PathDNS         PathType = "dns"         // a DNS query
+	PathMirror      PathType = "mirror"      // the registry mirror of the gateway
 )
 
 // Record kinds.

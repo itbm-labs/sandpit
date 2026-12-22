@@ -1,0 +1,41 @@
+diff --git a/l1 b/l1
+new file mode 120000
+--- /dev/null
++++ b/l1
+@@ -0,0 +1,1 @@
++target
+\ No newline at end of file
+diff --git a/l2 b/l2
+--- a/l2
++++ b/l2
+@@ -1,1 +1,1 @@
+-old
+\ No newline at end of file
++new
+\ No newline at end of file
+diff --git a/p b/p
+deleted file mode 100644
+--- a/p
++++ /dev/null
+@@ -1,1 +0,0 @@
+-file
+diff --git a/p b/p
+new file mode 120000
+--- /dev/null
++++ b/p
+@@ -0,0 +1,1 @@
++elsewhere
+\ No newline at end of file
+diff --git a/q b/q
+deleted file mode 120000
+--- a/q
++++ /dev/null
+@@ -1,1 +0,0 @@
+-target
+\ No newline at end of file
+diff --git a/q b/q
+new file mode 100644
+--- /dev/null
++++ b/q
+@@ -0,0 +1,1 @@
++now a file

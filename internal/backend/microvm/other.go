@@ -5,6 +5,7 @@ package microvm
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -46,3 +47,8 @@ func (d *driver) Check(context.Context) backend.Check {
 
 // BuildDisk needs Linux.
 func (d *driver) BuildDisk(context.Context, []templates.Layer, string) error { return errNeedsLinux }
+
+// ExportChanges needs Linux.
+func (d *driver) ExportChanges(context.Context, string, backend.ExportOptions, io.Writer) (backend.ExportStats, error) {
+	return backend.ExportStats{}, errNeedsLinux
+}

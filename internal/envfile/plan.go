@@ -1,0 +1,1223 @@
+package envfile
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"net/netip"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/templates/imageref"
+	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
+)
+
+// How NewPlan found a sandbox (Item.FoundBy).
+const (
+	// FoundByLabels: the sandbox has the labels of the entry.
+	FoundByLabels = "labels"
+	// FoundByName: the sandbox has the name of the entry, and no labels
+	// of an environment file.
+	FoundByName = "name"
+	// FoundByWorkspace: the sandbox has the workspace, the agent and the
+	// mode of the entry, and no labels of an environment file.
+	FoundByWorkspace = "workspace"
+)
+
+// Action is what Apply does to the sandbox of an item.
+type Action string
+
+// The actions of an item.
+const (
+	// ActionCreate: the sandbox does not exist.
+	ActionCreate Action = "create"
+	// ActionUpdate: rules, ports or secrets change. A stopped sandbox
+	// also starts.
+	ActionUpdate Action = "update"
+	// ActionStart: only the start of a stopped sandbox.
+	ActionStart Action = "start"
+	// ActionNone: the sandbox is as the file tells.
+	ActionNone Action = "none"
+)
+
+// maxLabelValue is the longest label value of the daemon.
+const maxLabelValue = 512
+
+// userHomeDir finds the home folder for "~" in a path. Tests replace it.
+var userHomeDir = os.UserHomeDir
+
+// Plan is the difference between a file and the daemon.
+type Plan struct {
+	// File is the environment file.
+	File *File
+	// Digest is the digest to keep in the TrustStore: the SHA-256 digest
+	// of File.Digest and of the real host paths (with no symbolic links)
+	// of the workspaces and the mount sources of all entries. An agent
+	// can change a symbolic link in the folder of the file, and the file
+	// stays the same. A changed link changes Digest, so that the user
+	// sees the plan again.
+	Digest string
+	// Items has one item for each selected entry, in the order of the
+	// file.
+	Items []*Item
+}
+
+// Item is the plan of one entry.
+type Item struct {
+	// Key is the key of the entry.
+	Key string
+	// Spec is the entry.
+	Spec *Spec
+	// Request is the create request of a new sandbox, with the labels
+	// LabelFile and LabelKey and start false.
+	Request api.SandboxCreate
+	// Sandbox is the sandbox that exists, or nil.
+	Sandbox *api.Sandbox
+	// FoundBy tells how NewPlan found Sandbox: FoundByLabels, FoundByName or
+	// FoundByWorkspace.
+	FoundBy string
+	// Drift lists the create-time fields of Sandbox that differ from the
+	// file. Only a new sandbox can change them.
+	Drift []Drift
+	// AddRules and RemoveRules are the changes of the env rules.
+	AddRules    []api.PolicyRuleCreate
+	RemoveRules []api.PolicyRule
+	// AddPorts and RemovePorts are the changes of the published ports.
+	// RemovePorts are ports that overlap a port of the file.
+	AddPorts    []api.Port
+	RemovePorts []api.Port
+	// Secrets are the custom secrets that Apply defines. Apply asks for
+	// each value.
+	Secrets []SecretChange
+	// MissingSecrets are the names in secrets.require that do not exist.
+	// Apply stops for this entry until they exist.
+	MissingSecrets []string
+	// Sensitive lists the parts of the entry that widen what the sandbox
+	// can do. A caller shows them before it asks the user.
+	Sensitive []string
+	// Warnings are notes for the user, for example a sandbox with no
+	// labels.
+	Warnings []string
+
+	// realPaths are the real host paths of the workspace and the mount
+	// sources of Request when NewPlan made the item. Apply refuses to
+	// create the sandbox when they changed.
+	realPaths []string
+}
+
+// Drift is a create-time field that differs.
+type Drift struct {
+	// Field is the key in the file, for example "template".
+	Field string
+	// File is the value in the file.
+	File string
+	// Sandbox is the value of the sandbox.
+	Sandbox string
+}
+
+// String returns the drift as one line.
+func (d Drift) String() string {
+	return fmt.Sprintf("%s is %s in the sandbox, and %s in the file", d.Field, d.Sandbox, d.File)
+}
+
+// The reasons of a SecretChange.
+const (
+	SecretNew     = "new"      // the scope has no secret with the name
+	SecretChanged = "changed"  // the host or the guest variables differ
+	SecretNoValue = "no value" // the definition has no value
+)
+
+// SecretChange is a custom secret that Apply defines in the scope of the
+// sandbox.
+type SecretChange struct {
+	Name string
+	Spec api.CustomSecretSpec
+	// Reason is SecretNew, SecretChanged or SecretNoValue.
+	Reason string
+}
+
+// Change is one line of the plan of an item, for the user.
+type Change struct {
+	Text string
+	// Sensitive is true for a change that widens what the sandbox can do.
+	Sensitive bool
+}
+
+// Item returns the item of the entry key, or nil.
+func (p *Plan) Item(key string) *Item {
+	for _, it := range p.Items {
+		if it.Key == key {
+			return it
+		}
+	}
+	return nil
+}
+
+// Name returns the name of the sandbox of the item: the name of the
+// sandbox that exists, else the name of the entry. It is empty when the
+// daemon selects the name at create.
+func (it *Item) Name() string {
+	if it.Sandbox != nil {
+		return it.Sandbox.Name
+	}
+	return str(it.Request.Name)
+}
+
+// Action returns what Apply does to the sandbox, with no recreate.
+func (it *Item) Action() Action {
+	switch {
+	case it.Sandbox == nil:
+		return ActionCreate
+	case len(it.AddRules)+len(it.RemoveRules)+len(it.AddPorts)+len(it.RemovePorts)+len(it.Secrets) > 0:
+		return ActionUpdate
+	case it.Sandbox.State != api.SandboxStateRunning:
+		return ActionStart
+	}
+	return ActionNone
+}
+
+// Changes returns the plan of the item as lines for the user.
+func (it *Item) Changes() []Change {
+	var out []Change
+	add := func(sensitive bool, format string, args ...any) {
+		out = append(out, Change{Text: fmt.Sprintf(format, args...), Sensitive: sensitive})
+	}
+	s := it.Spec
+	if it.Sandbox == nil {
+		what := "create a sandbox for the agent " + it.Request.Agent
+		if n := str(it.Request.Name); n != "" {
+			what += " with the name " + n
+		}
+		if it.Request.Workspace != nil {
+			what += " in " + cleanText(*it.Request.Workspace, 1024)
+		}
+		if s.Mode != "" {
+			what += " (mode " + s.Mode + ")"
+		}
+		add(false, "%s", what)
+		for _, x := range it.Sensitive {
+			if strings.HasPrefix(x, "the workspace") || strings.HasPrefix(x, "the mount") ||
+				strings.HasPrefix(x, "forwards") || strings.HasPrefix(x, "uses the gvisor") {
+				add(true, "%s", x)
+			}
+		}
+	} else if it.Sandbox.State != api.SandboxStateRunning {
+		add(false, "start the sandbox %s", cleanText(it.Sandbox.Name, 128))
+	}
+	for _, d := range it.Drift {
+		add(false, "drift: %s", d)
+	}
+	for _, r := range it.RemoveRules {
+		add(false, "remove the env rule %s: %s", cleanText(r.Id, 64), ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
+	}
+	for _, r := range it.AddRules {
+		add(true, "add the env rule: %s", ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
+	}
+	for _, p := range it.RemovePorts {
+		add(false, "remove the published port %s", portText(p))
+	}
+	for _, p := range it.AddPorts {
+		add(!portLoopback(p), "publish the port %s", portText(p))
+	}
+	for _, sc := range it.Secrets {
+		add(true, "define the custom secret %s for the host %s (%s; asks for the value)", sc.Name, quote(sc.Spec.Host, 128), sc.Reason)
+	}
+	for _, name := range it.MissingSecrets {
+		add(true, "the required secret %s does not exist; set it first", name)
+	}
+	if it.Sandbox == nil {
+		for _, line := range s.Setup {
+			add(false, "run once in the guest: %s", quote(line, 256))
+		}
+	}
+	return out
+}
+
+// selectSpecs returns the entries of keys in the order of the file, or all
+// entries when keys is empty.
+func (f *File) selectSpecs(keys []string) ([]*Spec, error) {
+	var out []*Spec
+	for _, k := range keys {
+		if f.Lookup(k) == nil {
+			return nil, fmt.Errorf("the file %s has no entry %s; the entries are %s", f.Path, quote(k, 64), strings.Join(f.Keys(), ", "))
+		}
+	}
+	for i := range f.Sandboxes {
+		s := &f.Sandboxes[i]
+		if len(keys) == 0 || slices.Contains(keys, s.Key) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+// NewPlan compares the entries keys of f with the daemon. With no keys, it
+// plans all entries. It reads the sandboxes, the env rules, the ports, the
+// secrets and the services, and changes nothing. It refuses an env
+// variable that is a guest variable of a credential service or of a
+// custom secret that exists.
+func NewPlan(ctx context.Context, c *client.Client, f *File, keys []string) (*Plan, error) {
+	specs, err := f.selectSpecs(keys)
+	if err != nil {
+		return nil, err
+	}
+	services, err := c.ListServices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	secrets, err := c.ListSecrets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// One read of the symbolic links gives the digest, the sensitive
+	// items and the paths that Apply checks. So the user accepts the
+	// paths that Apply uses.
+	paths := f.allHostPaths()
+	p := &Plan{File: f, Digest: f.digestOf(paths)}
+	var errs []error
+	for _, s := range specs {
+		it, err := planItem(ctx, c, f, s, paths[s.Key], services, secrets)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		p.Items = append(p.Items, it)
+	}
+	if len(errs) > 0 {
+		return nil, errors.Join(errs...)
+	}
+	return p, nil
+}
+
+// planItem plans the entry s. real are the real host paths of its
+// workspace and mount sources (hostPaths).
+func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []string, services []api.Service, secrets []api.Secret) (*Item, error) {
+	req, err := f.request(s)
+	if err != nil {
+		return nil, err
+	}
+	it := &Item{Key: s.Key, Spec: s, Request: req, Sensitive: f.sensitive(s, req, real), realPaths: real}
+	if s.Mode == "mountless" && s.Workspace != "" {
+		it.Warnings = append(it.Warnings, "a mountless sandbox has no workspace, so env up ignores the workspace of the entry")
+	}
+	sb, foundBy, warn, err := find(ctx, c, f, s, req)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", s.Key, err)
+	}
+	it.Sandbox, it.FoundBy = sb, foundBy
+	if warn != "" {
+		it.Warnings = append(it.Warnings, warn)
+	}
+	scope := it.Name()
+	if err := f.checkEnv(s, services, secrets, scope); err != nil {
+		return nil, err
+	}
+	if sb == nil {
+		it.MissingSecrets = missingSecrets(s, scope, secrets)
+		it.AddRules = desiredRules(s, scope)
+		for _, p := range desiredPorts(s) {
+			it.AddPorts = append(it.AddPorts, portRequest(p))
+		}
+		it.Secrets = diffSecrets(s, "", nil)
+		return it, nil
+	}
+	it.Drift = drift(req, s, sb)
+	if err := it.diffLive(ctx, c, secrets); err != nil {
+		return nil, fmt.Errorf("%s: %w", s.Key, err)
+	}
+	return it, nil
+}
+
+// diffLive reads the env rules and the ports of the sandbox of the item,
+// and sets the changes of the rules, the ports and the secrets.
+func (it *Item) diffLive(ctx context.Context, c *client.Client, secrets []api.Secret) error {
+	name := it.Sandbox.Name
+	rules, err := c.ListPolicyRules(ctx, &api.ListPolicyRulesParams{Sandbox: &name})
+	if err != nil {
+		return err
+	}
+	it.AddRules, it.RemoveRules = diffRules(desiredRules(it.Spec, name), envRules(rules, name))
+	ports, err := c.ListPorts(ctx, name)
+	if err != nil {
+		return err
+	}
+	it.AddPorts, it.RemovePorts = diffPorts(desiredPorts(it.Spec), ports)
+	it.Secrets = diffSecrets(it.Spec, name, secrets)
+	it.MissingSecrets = missingSecrets(it.Spec, name, secrets)
+	return nil
+}
+
+// errAt returns an error of the file at the position of field.
+func (f *File) errAt(field, format string, args ...any) error {
+	return &Error{File: f.Path, Pos: f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)}
+}
+
+// resolvePath returns the host path of a path in the file: "~" and "~/"
+// start at the home folder, and a relative path starts at dir.
+func resolvePath(dir, p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := userHomeDir(); err == nil && home != "" {
+			return filepath.Join(home, filepath.FromSlash(p[1:]))
+		}
+	}
+	p = filepath.FromSlash(p)
+	if filepath.IsAbs(p) {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(dir, p)
+}
+
+// printableLabel tells if s is a valid label value for the daemon.
+func printableLabel(s string) bool {
+	if len(s) > maxLabelValue || !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// request returns the create request of an entry. It checks that the
+// workspace and the sources of the mounts exist.
+func (f *File) request(s *Spec) (api.SandboxCreate, error) {
+	field := join("sandboxes", s.Key)
+	req := api.SandboxCreate{Agent: s.agentOf(), Start: ptr(false)}
+	if !printableLabel(f.Path) {
+		return req, &Error{File: f.Path, Msg: fmt.Sprintf("the path of the file must be printable text of at most %d bytes, because it becomes the label %s", maxLabelValue, LabelFile)}
+	}
+	req.Labels = &map[string]string{LabelFile: f.Path, LabelKey: s.Key}
+	if s.Name != "" {
+		req.Name = ptr(s.Name)
+	}
+	// With a workspace, the daemon uses the mode direct by default. The
+	// request gives the mode, so that NewPlan finds only a sandbox in that
+	// mode.
+	req.Mode = ptr(api.WorkspaceMode(defaultString(s.Mode, string(api.Direct))))
+	if s.Mode != "mountless" {
+		ws := resolvePath(f.Dir, defaultString(s.Workspace, "."))
+		fi, err := os.Stat(ws)
+		switch {
+		case err != nil:
+			return req, f.errAt(field+".workspace", "the workspace %s does not exist", cleanText(ws, 1024))
+		case !fi.IsDir():
+			return req, f.errAt(field+".workspace", "the workspace %s is not a folder", cleanText(ws, 1024))
+		}
+		req.Workspace = &ws
+	}
+	if len(s.Mounts) > 0 {
+		mounts := make([]api.Mount, 0, len(s.Mounts))
+		for i, m := range s.Mounts {
+			src := resolvePath(f.Dir, m.Source)
+			if _, err := os.Stat(src); err != nil {
+				return req, f.errAt(index(field+".mounts", i)+".source", "the mount source %s does not exist", cleanText(src, 1024))
+			}
+			mt := api.Mount{Source: src, Destination: path.Clean(m.Target)}
+			if m.ReadOnly {
+				mt.ReadOnly = ptr(true)
+			}
+			mounts = append(mounts, mt)
+		}
+		req.Mounts = &mounts
+	}
+	if s.Template != "" {
+		req.Template = ptr(s.Template)
+	}
+	if s.Backend != "" {
+		req.Backend = ptr(s.Backend)
+	}
+	if res := s.resources(); res != nil {
+		req.Resources = res
+	}
+	if len(s.Shadows) > 0 {
+		req.Shadows = ptr(slices.Clone(s.Shadows))
+	}
+	if len(s.Env) > 0 {
+		req.Env = ptr(maps.Clone(s.Env))
+	}
+	if len(s.AgentArgs) > 0 {
+		req.AgentArgs = ptr(slices.Clone(s.AgentArgs))
+	}
+	if a := s.SSHAgent; a != nil {
+		if !a.Enabled {
+			req.SshAgent = &api.SSHAgentConfig{Enabled: ptr(false)}
+		} else {
+			keys := make([]string, 0, len(a.Keys))
+			for _, k := range a.Keys {
+				keys = append(keys, f.sshKey(k))
+			}
+			req.SshAgent = &api.SSHAgentConfig{Enabled: ptr(true), Keys: &keys, Confirm: ptr(a.Confirm == nil || *a.Confirm)}
+		}
+	}
+	return req, nil
+}
+
+// sshKey returns the form of an SSH key selector for the daemon. A path
+// that starts with "~/", "./" or "../" becomes an absolute path. All other
+// values go to the daemon with no change.
+func (f *File) sshKey(k string) string {
+	if strings.HasPrefix(k, "~/") || strings.HasPrefix(k, "./") || strings.HasPrefix(k, "../") {
+		return resolvePath(f.Dir, k)
+	}
+	return k
+}
+
+// resources returns the resources of the entry, or nil for the defaults.
+// Validate checked the sizes.
+func (s *Spec) resources() *api.Resources {
+	var res api.Resources
+	set := false
+	if s.Resources.CPUs > 0 {
+		res.Cpus, set = ptr(s.Resources.CPUs), true
+	}
+	for _, sz := range []struct {
+		val string
+		dst **int64
+	}{{s.Resources.Memory, &res.MemoryBytes}, {s.Resources.Disk, &res.DiskBytes}} {
+		if n, err := config.ParseByteSize(sz.val); sz.val != "" && err == nil && n > 0 {
+			*sz.dst, set = ptr(n), true
+		}
+	}
+	if !set {
+		return nil
+	}
+	return &res
+}
+
+// realPath returns p with no symbolic links when p exists, else the clean
+// path.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
+// hostPaths returns the real host paths of the workspace and the mount
+// sources of an entry, in the order of requestPaths.
+func (f *File) hostPaths(s *Spec) []string {
+	var out []string
+	if s.Mode != "mountless" {
+		out = append(out, realPath(resolvePath(f.Dir, defaultString(s.Workspace, "."))))
+	}
+	for _, m := range s.Mounts {
+		out = append(out, realPath(resolvePath(f.Dir, m.Source)))
+	}
+	return out
+}
+
+// requestPaths returns the real host paths of the workspace and the mount
+// sources of a create request.
+func requestPaths(req api.SandboxCreate) []string {
+	var out []string
+	if req.Workspace != nil {
+		out = append(out, realPath(*req.Workspace))
+	}
+	if req.Mounts != nil {
+		for _, m := range *req.Mounts {
+			out = append(out, realPath(m.Source))
+		}
+	}
+	return out
+}
+
+// allHostPaths returns the hostPaths of all entries, by key.
+func (f *File) allHostPaths() map[string][]string {
+	paths := make(map[string][]string, len(f.Sandboxes))
+	for i := range f.Sandboxes {
+		paths[f.Sandboxes[i].Key] = f.hostPaths(&f.Sandboxes[i])
+	}
+	return paths
+}
+
+// trustDigest returns Plan.Digest: the SHA-256 digest of File.Digest and
+// of the real host paths of the workspaces and the mount sources of all
+// entries.
+func (f *File) trustDigest() string {
+	return f.digestOf(f.allHostPaths())
+}
+
+// digestOf returns the trust digest of the file with paths, the result of
+// allHostPaths.
+func (f *File) digestOf(paths map[string][]string) string {
+	b, err := json.Marshal(struct {
+		File  string              `json:"file"`
+		Paths map[string][]string `json:"paths"`
+	}{f.Digest(), paths})
+	if err != nil {
+		// Strings and a map with string keys do not fail.
+		panic("envfile: " + err.Error())
+	}
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+// within tells if p is dir or in dir.
+func within(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// sensitive returns the parts of an entry that widen what the sandbox can
+// do. real are the real host paths of the workspace and the mount sources
+// of req, in the order of requestPaths.
+func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string {
+	var out []string
+	dir := realPath(f.Dir)
+	n := 0
+	// outside tells if the next path of real is outside dir. A missing
+	// path is outside.
+	outside := func() bool {
+		n++
+		return n > len(real) || !within(real[n-1], dir)
+	}
+	if req.Workspace != nil && outside() {
+		out = append(out, fmt.Sprintf("the workspace %s is outside the folder of the file", cleanText(*req.Workspace, 1024)))
+	}
+	if req.Mounts != nil {
+		for _, m := range *req.Mounts {
+			if !outside() {
+				continue
+			}
+			access := "with write access"
+			if m.ReadOnly != nil && *m.ReadOnly {
+				access = "read-only"
+			}
+			out = append(out, fmt.Sprintf("the mount %s -> %s (%s) is outside the folder of the file",
+				cleanText(m.Source, 1024), cleanText(m.Destination, 1024), access))
+		}
+	}
+	for _, h := range s.Network.Allow {
+		out = append(out, "network rule: allow "+quote(h, 256))
+	}
+	for _, h := range s.Network.Deny {
+		out = append(out, "network rule: deny "+quote(h, 256))
+	}
+	for _, r := range s.Network.HTTP {
+		out = append(out, "network rule: "+ruleText(defaultString(r.Decision, "allow"), "http", r.Hosts, r.Methods, r.Paths))
+	}
+	for _, name := range s.Secrets.Require {
+		out = append(out, "uses the secret "+name)
+	}
+	for _, name := range sortedKeys(s.Secrets.Custom) {
+		out = append(out, fmt.Sprintf("defines the custom secret %s for the host %s", name, quote(s.Secrets.Custom[name].Host, 256)))
+	}
+	if s.sshEnabled() {
+		keys := make([]string, 0, len(s.SSHAgent.Keys))
+		for _, k := range s.SSHAgent.Keys {
+			keys = append(keys, quote(k, 256))
+		}
+		text := "forwards the SSH agent of the host with the keys " + strings.Join(keys, ", ")
+		if s.SSHAgent.Confirm != nil && !*s.SSHAgent.Confirm {
+			text += ", with no approval before each signature"
+		}
+		out = append(out, text)
+		// The daemon reads a public key file at each use of the agent,
+		// and an agent in a sandbox can change a file in the folder of
+		// the environment file.
+		for _, k := range s.SSHAgent.Keys {
+			if p := f.sshKey(k); filepath.IsAbs(p) && within(realPath(p), dir) {
+				out = append(out, fmt.Sprintf("forwards the SSH key of the file %s, which is in the folder of the file, so an agent can change it; "+
+					"give the SHA256 fingerprint of the key", cleanText(p, 1024)))
+			}
+		}
+	}
+	for _, p := range desiredPorts(s) {
+		if ip := p.Mapping().HostIP; !ip.IsLoopback() {
+			out = append(out, fmt.Sprintf("publishes the port %s on an address that other computers can connect to", p.Mapping().HostAddr()))
+		}
+	}
+	if s.Backend == "gvisor" {
+		out = append(out, "uses the gvisor backend, which isolates the sandbox less strongly than a microVM")
+	}
+	return out
+}
+
+// checkEnv refuses an env variable that is a guest variable of a
+// credential service, or of a custom secret that exists in the global
+// scope or in the scope of the sandbox. It also refuses a custom secret
+// with the name of a credential service.
+func (f *File) checkEnv(s *Spec, services []api.Service, secrets []api.Secret, scope string) error {
+	owner := map[string]string{}
+	for _, svc := range services {
+		for _, e := range svc.Env {
+			owner[e] = "the service " + cleanText(svc.Name, 64)
+		}
+	}
+	for _, sec := range secrets {
+		if sec.Kind != api.SecretKindCustom || sec.Scope != "global" && (scope == "" || sec.Scope != scope) {
+			continue
+		}
+		for _, e := range strs(sec.Env) {
+			owner[e] = "the custom secret " + cleanText(sec.Name, 64)
+		}
+	}
+	var errs []error
+	for _, k := range sortedKeys(s.Env) {
+		if o, ok := owner[k]; ok {
+			field := join(join("sandboxes", s.Key)+".env", k)
+			errs = append(errs, f.errAt(field, "%s is a guest variable of %s; the file must not hold its value. Use secrets: instead", k, o))
+		}
+	}
+	// The daemon refuses a custom secret with the name of a service.
+	for _, name := range sortedKeys(s.Secrets.Custom) {
+		if slices.ContainsFunc(services, func(svc api.Service) bool { return svc.Name == name }) {
+			field := join(join("sandboxes", s.Key)+".secrets.custom", name)
+			errs = append(errs, f.errAt(field, "%s is the name of a credential service; give the custom secret another name, or put the service in secrets.require", name))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// missingSecrets returns the names in secrets.require that are not a
+// secret of the global scope or of scope, and not a custom secret of the
+// entry.
+func missingSecrets(s *Spec, scope string, secrets []api.Secret) []string {
+	var out []string
+	for _, name := range s.Secrets.Require {
+		if _, ok := s.Secrets.Custom[name]; ok {
+			continue
+		}
+		found := slices.ContainsFunc(secrets, func(e api.Secret) bool {
+			return e.Name == name && (e.Scope == "global" || scope != "" && e.Scope == scope)
+		})
+		if !found && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// find finds the sandbox of an entry: by its labels, else by the name of
+// the entry, else by the workspace, the agent and the mode. It returns the
+// sandbox or nil, how it found it, and a warning.
+func find(ctx context.Context, c *client.Client, f *File, s *Spec, req api.SandboxCreate) (*api.Sandbox, string, string, error) {
+	list, err := c.ListSandboxes(ctx, &api.ListSandboxesParams{Label: &[]string{LabelFile + "=" + f.Path, LabelKey + "=" + s.Key}})
+	if err != nil {
+		return nil, "", "", err
+	}
+	switch len(list) {
+	case 0:
+	case 1:
+		return &list[0], FoundByLabels, "", nil
+	default:
+		return nil, "", "", fmt.Errorf("more than one sandbox has the labels of this entry: %s; remove the extra sandboxes", names(list))
+	}
+	noLabels := func(sb *api.Sandbox, how string) string {
+		return fmt.Sprintf("sandbox %s has no labels of an environment file, so env up found it by its %s. "+
+			"Labels are fixed at create: recreate the sandbox to add them", cleanText(sb.Name, 128), how)
+	}
+	if s.Name != "" {
+		sb, err := c.GetSandbox(ctx, s.Name)
+		if client.IsNotFound(err) {
+			return nil, "", "", nil
+		}
+		if err != nil {
+			return nil, "", "", err
+		}
+		if o := envOwner(sb); o != "" {
+			return nil, "", "", fmt.Errorf("sandbox %s belongs to %s; give this entry another name", cleanText(sb.Name, 128), o)
+		}
+		if sb.Agent != req.Agent {
+			return nil, "", "", fmt.Errorf("sandbox %s exists for the agent %s, not %s; give this entry another name",
+				cleanText(sb.Name, 128), cleanText(sb.Agent, 64), req.Agent)
+		}
+		if req.Mode != nil && sb.Mode != *req.Mode {
+			return nil, "", "", fmt.Errorf("sandbox %s exists in the mode %s, not %s; give this entry another name",
+				cleanText(sb.Name, 128), cleanText(string(sb.Mode), 32), *req.Mode)
+		}
+		return sb, FoundByName, noLabels(sb, "name"), nil
+	}
+	params := &api.ListSandboxesParams{Agent: &req.Agent, Workspace: req.Workspace}
+	if list, err = c.ListSandboxes(ctx, params); err != nil {
+		return nil, "", "", err
+	}
+	var free, owned []api.Sandbox
+	for _, sb := range list {
+		switch {
+		case sb.Agent != req.Agent:
+			continue
+		case req.Mode != nil && sb.Mode != *req.Mode:
+			continue
+		case req.Workspace == nil && (str(sb.Workspace) != "" || sb.Mode != api.Mountless):
+			continue
+		case req.Workspace != nil && !sameHostFolder(str(sb.Workspace), *req.Workspace):
+			continue
+		}
+		if envOwner(&sb) != "" {
+			owned = append(owned, sb)
+		} else {
+			free = append(free, sb)
+		}
+	}
+	switch {
+	case len(free) == 1:
+		return &free[0], FoundByWorkspace, noLabels(&free[0], "workspace, agent and mode"), nil
+	case len(free) > 1:
+		return nil, "", "", fmt.Errorf("more than one sandbox has the workspace, the agent and the mode of this entry: %s; give the entry a name", names(free))
+	case len(owned) > 0:
+		return nil, "", "", fmt.Errorf("sandbox %s has the workspace, the agent and the mode of this entry, and belongs to %s; give this entry a name",
+			cleanText(owned[0].Name, 128), envOwner(&owned[0]))
+	}
+	return nil, "", "", nil
+}
+
+// envOwner returns "the entry KEY of FILE" for a sandbox with the labels
+// of an environment file, or "".
+func envOwner(sb *api.Sandbox) string {
+	if sb.Labels == nil {
+		return ""
+	}
+	file, ok := (*sb.Labels)[LabelFile]
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("the entry %s of %s", cleanText((*sb.Labels)[LabelKey], 64), cleanText(file, 1024))
+}
+
+// names returns the names of sandboxes, separated by commas.
+func names(list []api.Sandbox) string {
+	out := make([]string, 0, len(list))
+	for _, sb := range list {
+		out = append(out, cleanText(sb.Name, 128))
+	}
+	return strings.Join(out, ", ")
+}
+
+// sameHostFolder tells if the host paths a and b are the same folder: the
+// same path, or two paths with the same real path.
+func sameHostFolder(a, b string) bool {
+	if a == "" || b == "" {
+		return a == b
+	}
+	if a == b {
+		return true
+	}
+	ra, err1 := filepath.EvalSymlinks(a)
+	rb, err2 := filepath.EvalSymlinks(b)
+	return err1 == nil && err2 == nil && ra == rb
+}
+
+// drift returns the create-time fields of sb that differ from the entry.
+// It compares only the fields that the file sets and that the API shows:
+// the env variables and the agent arguments are not in the API.
+func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
+	var out []Drift
+	add := func(field, file, have string) {
+		out = append(out, Drift{Field: field, File: file, Sandbox: cleanText(have, 256)})
+	}
+	if sb.Agent != req.Agent {
+		add("agent", req.Agent, sb.Agent)
+	}
+	// A sandbox that NewPlan found by its labels can have another name.
+	if s.Name != "" && sb.Name != s.Name {
+		add("name", s.Name, sb.Name)
+	}
+	if req.Mode != nil && sb.Mode != *req.Mode {
+		add("mode", string(*req.Mode), string(sb.Mode))
+	}
+	if req.Workspace != nil && !sameHostFolder(str(sb.Workspace), *req.Workspace) {
+		add("workspace", cleanText(*req.Workspace, 256), defaultString(str(sb.Workspace), "none"))
+	}
+	if s.Template != "" {
+		want := s.Template
+		if n, err := imageref.Normalise(want); err == nil {
+			want = n
+		}
+		if want != sb.Template.Ref && s.Template != sb.Template.Ref {
+			add("template", quote(s.Template, 256), sb.Template.Ref)
+		}
+	}
+	switch s.Backend {
+	case "", "auto":
+	case "microvm":
+		if sb.Backend == "gvisor" {
+			add("backend", s.Backend, sb.Backend)
+		}
+	default:
+		if sb.Backend != s.Backend {
+			add("backend", s.Backend, sb.Backend)
+		}
+	}
+	if res := req.Resources; res != nil {
+		if res.Cpus != nil && intOr(sb.Resources.Cpus) != *res.Cpus {
+			add("resources.cpus", strconv.Itoa(*res.Cpus), strconv.Itoa(intOr(sb.Resources.Cpus)))
+		}
+		if res.MemoryBytes != nil && int64Or(sb.Resources.MemoryBytes) != *res.MemoryBytes {
+			add("resources.memory", s.Resources.Memory, sizeText(int64Or(sb.Resources.MemoryBytes)))
+		}
+		if res.DiskBytes != nil && int64Or(sb.Resources.DiskBytes) != *res.DiskBytes {
+			add("resources.disk", s.Resources.Disk, sizeText(int64Or(sb.Resources.DiskBytes)))
+		}
+	}
+	if req.Mounts != nil {
+		for _, m := range *req.Mounts {
+			want := mountText(m)
+			i := slices.IndexFunc(sb.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination })
+			if i < 0 {
+				add("mounts", want, "no mount at "+m.Destination)
+				continue
+			}
+			h := sb.Mounts[i]
+			if !sameHostFolder(realPath(m.Source), h.Source) || boolOr(m.ReadOnly) != boolOr(h.ReadOnly) {
+				add("mounts", want, mountText(h))
+			}
+		}
+	}
+	if !sameShadows(s.Shadows, strs(sb.Shadows)) {
+		add("shadows", strings.Join(s.Shadows, ", "), defaultString(strings.Join(strs(sb.Shadows), ", "), "none"))
+	}
+	haveSSH := sb.SshAgent != nil && boolOr(sb.SshAgent.Enabled)
+	switch {
+	case s.sshEnabled() != haveSSH:
+		add("ssh_agent.enabled", strconv.FormatBool(s.sshEnabled()), strconv.FormatBool(haveSSH))
+	case haveSSH:
+		want := slices.Sorted(slices.Values(strs(req.SshAgent.Keys)))
+		have := slices.Sorted(slices.Values(strs(sb.SshAgent.Keys)))
+		if !slices.Equal(want, have) {
+			add("ssh_agent.keys", strings.Join(want, ", "), strings.Join(have, ", "))
+		}
+		if wantC, haveC := boolOr(req.SshAgent.Confirm), sb.SshAgent.Confirm == nil || *sb.SshAgent.Confirm; wantC != haveC {
+			add("ssh_agent.confirm", strconv.FormatBool(wantC), strconv.FormatBool(haveC))
+		}
+	}
+	return out
+}
+
+// sameShadows tells if the shadow folders of the file (workspace paths)
+// are the shadow folders of the sandbox (guest paths).
+func sameShadows(want, have []string) bool {
+	if len(want) != len(have) {
+		return false
+	}
+	used := make([]bool, len(have))
+	for _, w := range want {
+		w = path.Clean(filepath.ToSlash(w))
+		found := false
+		for i, h := range have {
+			if !used[i] && (h == w || strings.HasSuffix(h, "/"+w)) {
+				used[i], found = true, true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func mountText(m api.Mount) string {
+	s := cleanText(m.Source, 512) + " -> " + cleanText(m.Destination, 512)
+	if boolOr(m.ReadOnly) {
+		s += " (read-only)"
+	}
+	return s
+}
+
+// sizeText returns a size in bytes as text, for example 8GiB.
+func sizeText(n int64) string {
+	for _, u := range []struct {
+		suffix string
+		shift  uint
+	}{{"TiB", 40}, {"GiB", 30}, {"MiB", 20}, {"KiB", 10}} {
+		if n > 0 && n%(1<<u.shift) == 0 {
+			return strconv.FormatInt(n>>u.shift, 10) + u.suffix
+		}
+	}
+	return strconv.FormatInt(n, 10)
+}
+
+// desiredRules returns the env rules of an entry for the sandbox name:
+// one network rule for each allow and deny host, and one HTTP rule for
+// each http item.
+func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
+	src := api.PolicyRuleCreateSourceEnv
+	rule := func(decision api.RuleDecision, kind api.RuleKind, hosts, methods, paths []string) api.PolicyRuleCreate {
+		r := api.PolicyRuleCreate{Decision: decision, Kind: kind, Hosts: slices.Clone(hosts), Source: &src}
+		if sandbox != "" {
+			r.Sandbox = ptr(sandbox)
+		}
+		if len(methods) > 0 {
+			r.Methods = ptr(slices.Clone(methods))
+		}
+		if len(paths) > 0 {
+			r.Paths = ptr(slices.Clone(paths))
+		}
+		return r
+	}
+	var out []api.PolicyRuleCreate
+	seen := map[string]bool{}
+	add := func(r api.PolicyRuleCreate) {
+		// The daemon keeps one rule for two rules with the same
+		// canonical form, so a second one would be added again at each
+		// Apply.
+		k := ruleKey(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths))
+		if !seen[k] {
+			seen[k] = true
+			out = append(out, r)
+		}
+	}
+	for _, h := range s.Network.Allow {
+		add(rule(api.RuleDecisionAllow, api.Network, []string{h}, nil, nil))
+	}
+	for _, h := range s.Network.Deny {
+		add(rule(api.RuleDecisionDeny, api.Network, []string{h}, nil, nil))
+	}
+	for _, r := range s.Network.HTTP {
+		add(rule(api.RuleDecision(defaultString(r.Decision, "allow")), api.Http, r.Hosts, r.Methods, r.Paths))
+	}
+	return out
+}
+
+// envRules returns the env rules of the sandbox name.
+func envRules(rules []api.PolicyRule, name string) []api.PolicyRule {
+	var out []api.PolicyRule
+	for _, r := range rules {
+		if r.Source == api.PolicyRuleSourceEnv && r.Sandbox != nil && *r.Sandbox == name {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ruleKey returns the canonical form of a rule, to compare rules: the
+// decision, the kind, and the sorted canonical hosts, methods and paths.
+// No method or ANY means all methods. A path has no "/" at the end, as in
+// the daemon.
+func ruleKey(decision, kind string, hosts, methods, paths []string) string {
+	ch := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		if p, err := policy.ParsePattern(h); err == nil {
+			h = p.String()
+		}
+		ch = append(ch, h)
+	}
+	slices.Sort(ch)
+	ch = slices.Compact(ch)
+	var cm []string
+	if !slices.Contains(methods, "ANY") {
+		cm = slices.Compact(slices.Sorted(slices.Values(methods)))
+	}
+	cp := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if len(p) > 1 {
+			p = strings.TrimSuffix(p, "/")
+		}
+		cp = append(cp, p)
+	}
+	slices.Sort(cp)
+	cp = slices.Compact(cp)
+	return decision + " " + kind + "\n" + strings.Join(ch, ",") + "\n" + strings.Join(cm, ",") + "\n" + strings.Join(cp, ",")
+}
+
+// diffRules returns the rules of want that have no match in have, and the
+// rules of have that have no match in want.
+func diffRules(want []api.PolicyRuleCreate, have []api.PolicyRule) (add []api.PolicyRuleCreate, remove []api.PolicyRule) {
+	used := make([]bool, len(have))
+	keys := make([]string, len(have))
+	for i, h := range have {
+		keys[i] = ruleKey(string(h.Decision), string(h.Kind), h.Hosts, strs(h.Methods), strs(h.Paths))
+	}
+	for _, w := range want {
+		k := ruleKey(string(w.Decision), string(w.Kind), w.Hosts, strs(w.Methods), strs(w.Paths))
+		found := false
+		for i := range have {
+			if !used[i] && keys[i] == k {
+				used[i], found = true, true
+				break
+			}
+		}
+		if !found {
+			add = append(add, w)
+		}
+	}
+	for i, h := range have {
+		if !used[i] {
+			remove = append(remove, h)
+		}
+	}
+	return add, remove
+}
+
+// ruleText returns a rule as text for the user, for example
+// `allow network "example.com"`.
+func ruleText(decision, kind string, hosts, methods, paths []string) string {
+	q := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		q = append(q, quote(h, 256))
+	}
+	s := decision + " " + kind + " " + strings.Join(q, ", ")
+	if len(methods) > 0 {
+		s += " methods " + quote(strings.Join(methods, ","), 128)
+	}
+	if len(paths) > 0 {
+		pq := make([]string, 0, len(paths))
+		for _, p := range paths {
+			pq = append(pq, quote(p, 256))
+		}
+		s += " paths " + strings.Join(pq, ", ")
+	}
+	return s
+}
+
+// desiredPorts returns the port specs of an entry. Validate checked them.
+func desiredPorts(s *Spec) []portfwd.Spec {
+	var out []portfwd.Spec
+	for _, p := range s.Ports {
+		if spec, err := portfwd.ParseSpec(p); err == nil {
+			out = append(out, spec)
+		}
+	}
+	return out
+}
+
+// portRequest returns the publish request of a port spec. With no host
+// address, the daemon uses 127.0.0.1.
+func portRequest(p portfwd.Spec) api.Port {
+	out := api.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort), Protocol: ptr(api.PortProtocolTcp)}
+	if p.HostIP.IsValid() {
+		out.HostIp = ptr(p.HostIP.String())
+	}
+	return out
+}
+
+// apiMapping returns the mapping of a published port. An empty or bad host
+// address gives DefaultHostIP.
+func apiMapping(p api.Port) portfwd.Mapping {
+	ip := portfwd.DefaultHostIP()
+	if s := str(p.HostIp); s != "" {
+		if a, err := netip.ParseAddr(s); err == nil {
+			ip = a.Unmap()
+		}
+	}
+	m := portfwd.Mapping{HostIP: ip, HostPort: uint16(min(max(p.HostPort, 0), 65535)), GuestPort: uint16(min(max(p.GuestPort, 0), 65535))}
+	if p.Protocol != nil {
+		m.Protocol = string(*p.Protocol)
+	}
+	return m
+}
+
+// diffPorts returns the ports of want that are not published, and the
+// published ports that overlap a port of want with another mapping.
+func diffPorts(want []portfwd.Spec, have []api.Port) (add, remove []api.Port) {
+	removed := make([]bool, len(have))
+	for _, w := range want {
+		m := w.Mapping()
+		if slices.ContainsFunc(have, func(h api.Port) bool { return apiMapping(h).SameAs(m) }) {
+			continue
+		}
+		add = append(add, portRequest(w))
+		for i, h := range have {
+			if !removed[i] && apiMapping(h).Overlaps(m) {
+				removed[i] = true
+				remove = append(remove, h)
+			}
+		}
+	}
+	return add, remove
+}
+
+// portText returns a port as text, for example 127.0.0.1:8080 -> 3000/tcp.
+func portText(p api.Port) string { return apiMapping(p).String() }
+
+// portLoopback tells if a port listens on a loopback address only.
+func portLoopback(p api.Port) bool { return apiMapping(p).HostIP.IsLoopback() }
+
+// diffSecrets returns the custom secrets of the entry that Apply defines
+// in scope. An empty scope means a new sandbox: all secrets are new.
+func diffSecrets(s *Spec, scope string, secrets []api.Secret) []SecretChange {
+	var out []SecretChange
+	for _, name := range sortedKeys(s.Secrets.Custom) {
+		c := s.Secrets.Custom[name]
+		spec := api.CustomSecretSpec{Host: c.Host, Prefix: c.Prefix}
+		if len(c.Env) > 0 {
+			spec.Env = ptr(slices.Clone(c.Env))
+		}
+		ch := SecretChange{Name: name, Spec: spec, Reason: SecretNew}
+		i := -1
+		if scope != "" {
+			i = slices.IndexFunc(secrets, func(e api.Secret) bool { return e.Scope == scope && e.Name == name })
+		}
+		if i >= 0 {
+			e := secrets[i]
+			hosts := strs(e.Hosts)
+			wantEnv := slices.Sorted(slices.Values(customEnv(name, c)))
+			haveEnv := slices.Sorted(slices.Values(strs(e.Env)))
+			switch {
+			case e.Kind != api.SecretKindCustom || len(hosts) != 1 || normHost(hosts[0]) != normHost(c.Host) || !slices.Equal(wantEnv, haveEnv):
+				ch.Reason = SecretChanged
+			case e.Store == nil:
+				ch.Reason = SecretNoValue
+			default:
+				continue
+			}
+		}
+		out = append(out, ch)
+	}
+	return out
+}
+
+// normHost returns a host of a custom secret in its normal form: lower
+// case with no trailing dot.
+func normHost(h string) string {
+	h = strings.ToLower(h)
+	if host, port, ok := strings.Cut(h, ":"); ok && !strings.Contains(port, ":") && !strings.HasPrefix(h, "[") {
+		return strings.TrimSuffix(host, ".") + ":" + port
+	}
+	return strings.TrimSuffix(h, ".")
+}
+
+// sortedKeys returns the keys of a map in order.
+func sortedKeys[V any](m map[string]V) []string {
+	return slices.SortedFunc(maps.Keys(m), cmp.Compare[string])
+}
+
+func ptr[T any](v T) *T { return &v }
+
+func str(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func strs(p *[]string) []string {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func boolOr(p *bool) bool { return p != nil && *p }
+
+func intOr(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func int64Or(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}

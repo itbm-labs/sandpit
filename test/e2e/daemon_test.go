@@ -30,7 +30,8 @@ import (
 const (
 	// daemonStartTimeout is the time for a daemon to answer after its start.
 	daemonStartTimeout = 60 * time.Second
-	// daemonStopTimeout is the time for a daemon to stop after SIGTERM.
+	// daemonStopTimeout is the time for a daemon to stop after SIGTERM (on
+	// Windows, after POST /v1/system/shutdown).
 	daemonStopTimeout = 30 * time.Second
 	// cliTimeout is the default time for one CLI command.
 	cliTimeout = 3 * time.Minute
@@ -129,10 +130,9 @@ func newDaemon(name string, opts ...DaemonOption) (*Daemon, error) {
 	if err != nil {
 		return nil, err
 	}
-	// Unix socket paths must be shorter than 108 bytes, and the runtime
-	// folder holds the sockets of each sandbox. TMPDIR can be long, so
-	// the runtime folder is in /tmp.
-	rt, err := os.MkdirTemp("/tmp", "spe2e-")
+	// The runtime folder holds the sockets of each sandbox, so it needs a
+	// short path (see runtimeBase).
+	rt, err := os.MkdirTemp(runtimeBase, "spe2e-")
 	if err != nil {
 		os.RemoveAll(base)
 		return nil, err
@@ -167,13 +167,16 @@ func newDaemon(name string, opts ...DaemonOption) (*Daemon, error) {
 	if err := d.writeSettings(d.settings); err != nil {
 		return nil, err
 	}
+	if err := prepareSecretStore(d.Paths.SecretsFile()); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
 // baseSettings are the settings of each test daemon: the backend of the
-// run (SANDPIT_E2E_BACKEND), runsc.path and network.upstream_ca_file. The
-// backend is always explicit, so that "auto" does not select another
-// backend on a host that has more than one.
+// run (SANDPIT_E2E_BACKEND), runsc.path, network.upstream_ca_file and
+// microvm.openvmm_path. The backend is always explicit, so that "auto"
+// does not select another backend on a host that has more than one.
 func baseSettings() map[string]any {
 	s := map[string]any{"backend": suite.backend}
 	if suite.runsc != "" {
@@ -181,6 +184,9 @@ func baseSettings() map[string]any {
 	}
 	if suite.upstreamCA != "" {
 		s["network"] = map[string]any{"upstream_ca_file": suite.upstreamCA}
+	}
+	if suite.openvmm != "" {
+		s["microvm"] = map[string]any{"openvmm_path": suite.openvmm}
 	}
 	return s
 }
@@ -240,21 +246,21 @@ func (d *Daemon) writeSettings(s map[string]any) error {
 }
 
 // env returns the environment of the daemon and of the CLI: the
-// environment of the test without the Sandpit, XDG and D-Bus variables,
-// plus the folders of the daemon.
+// environment of the test without the Sandpit, XDG, D-Bus and home
+// variables, plus the home folder and the folders of the daemon.
 func (d *Daemon) env() []string {
 	var out []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		switch {
 		case strings.HasPrefix(k, "SANDPIT_"), strings.HasPrefix(k, "XDG_"),
-			k == "DBUS_SESSION_BUS_ADDRESS", k == "HOME":
+			k == "DBUS_SESSION_BUS_ADDRESS", homeVar(k):
 			continue
 		}
 		out = append(out, kv)
 	}
+	out = append(out, homeEnv(d.Home)...)
 	return append(out,
-		"HOME="+d.Home,
 		"SANDPIT_CONFIG_DIR="+d.Paths.ConfigDir,
 		"SANDPIT_DATA_DIR="+d.Paths.DataDir,
 		"SANDPIT_STATE_DIR="+d.Paths.StateDir,
@@ -318,13 +324,11 @@ func (d *Daemon) spawnLocked() (*exec.Cmd, chan struct{}, error) {
 		d.logOffset = fi.Size()
 	}
 	fmt.Fprintf(logf, "=== e2e: start sandpitd at %s\n", time.Now().UTC().Format(time.RFC3339Nano))
-	cmd := exec.Command(filepath.Join(suite.binDir, "sandpitd"), "--log-stderr", "--log-level", "debug")
+	cmd := exec.Command(filepath.Join(suite.binDir, programFile("sandpitd")), "--log-stderr", "--log-level", "debug")
 	cmd.Env = append(d.env(), d.extraEnv...)
-	cmd.Dir = "/"
+	cmd.Dir = daemonDir
 	cmd.Stdout, cmd.Stderr = logf, logf
-	// A process group of its own: a Ctrl-C on the test does not reach
-	// the daemon, so that the cleanup can still remove the sandboxes.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = daemonProcAttr()
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err
 	}
@@ -375,8 +379,9 @@ func (d *Daemon) PID() int {
 	return d.cmd.Process.Pid
 }
 
-// Stop stops the daemon with SIGTERM and waits until it exits. The
-// sandboxes keep running.
+// Stop stops the daemon with SIGTERM (on Windows, with the request POST
+// /v1/system/shutdown) and waits until it exits. The sandboxes keep
+// running.
 func (d *Daemon) Stop(t testing.TB) {
 	t.Helper()
 	if err := d.stop(syscall.SIGTERM); err != nil {
@@ -384,8 +389,8 @@ func (d *Daemon) Stop(t testing.TB) {
 	}
 }
 
-// Kill stops the daemon with SIGKILL, as a crash does. The sandboxes keep
-// running.
+// Kill stops the daemon with SIGKILL (on Windows, with TerminateProcess),
+// as a crash does. The sandboxes keep running.
 func (d *Daemon) Kill(t testing.TB) {
 	t.Helper()
 	if err := d.stop(syscall.SIGKILL); err != nil {
@@ -393,7 +398,7 @@ func (d *Daemon) Kill(t testing.TB) {
 	}
 }
 
-// Restart stops the daemon with SIGTERM and starts it again.
+// Restart stops the daemon as Stop does and starts it again.
 func (d *Daemon) Restart(t testing.TB) {
 	t.Helper()
 	d.Stop(t)
@@ -408,8 +413,15 @@ func (d *Daemon) stop(sig syscall.Signal) error {
 	}
 	cmd, exited := d.cmd, d.exited
 	d.stateMu.Unlock()
-	if err := cmd.Process.Signal(sig); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		return err
+	if err := sendStop(d, cmd.Process, sig); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		select {
+		case <-exited:
+			// The daemon stopped anyway.
+		default:
+			_ = cmd.Process.Kill()
+			<-exited
+			return fmt.Errorf("stop sandpitd with %v: %w; it was killed", sig, err)
+		}
 	}
 	select {
 	case <-exited:
@@ -427,39 +439,37 @@ func (d *Daemon) stop(sig syscall.Signal) error {
 	return nil
 }
 
-// Reload sends SIGHUP and waits until the log shows that the daemon read
-// the settings and the policy again.
+// Reload makes the daemon read the settings and the policy again. On Unix,
+// it sends SIGHUP and waits until the log shows the reload. Windows has no
+// SIGHUP, so there the daemon restarts (see Restart).
 func (d *Daemon) Reload(t testing.TB) {
 	t.Helper()
-	pid := d.PID()
-	if pid == 0 {
-		t.Fatalf("reload daemon %s: it does not run", d.Name)
-	}
-	from := d.logSize()
-	if err := syscall.Kill(pid, syscall.SIGHUP); err != nil {
-		t.Fatalf("reload daemon %s: %v", d.Name, err)
-	}
-	Poll(t, 30*time.Second, "the daemon reloads", func() error {
-		s := d.logTail(from)
-		if strings.Contains(s, `"policy reloaded"`) || strings.Contains(s, `"reload the policy`) {
-			return nil
-		}
-		return errors.New("no reload in the log yet")
-	})
+	d.reload(t)
 }
 
-// Client returns a Go SDK client of the daemon.
+// Client returns a Go SDK client of the daemon. It connects to the Unix
+// socket of the daemon, or to its named pipe on Windows.
 func (d *Daemon) Client() *client.Client {
 	d.clientMu.Lock()
 	defer d.clientMu.Unlock()
 	if d.sdk == nil {
-		c, err := client.New("unix://"+d.Paths.Socket(), client.WithUserAgent("sandpit-e2e"))
+		c, err := client.New(hostURL(d.Paths.Socket()), client.WithUserAgent("sandpit-e2e"))
 		if err != nil {
 			panic(fmt.Sprintf("e2e: make a client for %s: %v", d.Paths.Socket(), err))
 		}
 		d.sdk = c
 	}
 	return d.sdk
+}
+
+// hostURL returns the host value of the SDK for the socket of a daemon:
+// npipe:////./pipe/NAME for a named pipe (\\.\pipe\NAME on Windows), else
+// unix:// and the socket path.
+func hostURL(socket string) string {
+	if name, ok := strings.CutPrefix(socket, paths.PipePrefix); ok {
+		return "npipe:////./pipe/" + name
+	}
+	return "unix://" + socket
 }
 
 // Context returns a context for SDK calls that ends with the test or after
@@ -530,7 +540,7 @@ func (d *Daemon) shutdown() error {
 			errs = append(errs, err)
 		}
 	}
-	if left := waitNoProcesses(d.Paths.RuntimeDir+"/", processTimeout); len(left) > 0 {
+	if left := waitNoProcesses(d.Paths.RuntimeDir+string(filepath.Separator), processTimeout); len(left) > 0 {
 		killProcesses(left)
 		errs = append(errs, fmt.Errorf("processes of the daemon were left after the removal of all sandboxes (now killed):\n%s", formatProcs(left)))
 	}
@@ -678,7 +688,7 @@ func (d *Daemon) run(o RunOptions, args ...string) Result {
 // Command returns an exec.Cmd for the sandpit CLI with the environment of
 // the daemon. Use it for a command that needs a terminal (see StartTerm).
 func (d *Daemon) Command(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, filepath.Join(suite.binDir, "sandpit"), args...)
+	cmd := exec.CommandContext(ctx, filepath.Join(suite.binDir, programFile("sandpit")), args...)
 	cmd.Env = d.env()
 	cmd.Dir = d.Home
 	return cmd

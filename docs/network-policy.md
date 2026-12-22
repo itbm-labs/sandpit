@@ -2,8 +2,8 @@
 
 This page explains how Sandpit controls the network traffic of a sandbox:
 the presets, the rule syntax, the scopes, the order of the rules, DNS
-filtering, host services, published ports, connection limits, approvals,
-decision hooks and the policy log.
+filtering, host services, published ports, the registry mirror,
+connection limits, approvals, decision hooks and the policy log.
 
 ## How a connection goes out
 
@@ -143,6 +143,26 @@ of the agent or from the labels of its template. They apply only to the
 sandboxes of that agent, also with `deny-all`. The daemon does not write
 them to the policy file.
 
+| Agent | Agent rules |
+| --- | --- |
+| `claude` | `api.anthropic.com:443`, `claude.com:443`, `platform.claude.com:443`, `console.anthropic.com:443` |
+| `codex` | `api.openai.com:443`, `auth.openai.com:443`, `chatgpt.com:443` |
+| `gemini` | `generativelanguage.googleapis.com:443`, `accounts.google.com:443`, `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443` |
+| `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
+| `opencode` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of its model providers |
+| `kiro` | The hosts of the `kiro` service. See [Kiro CLI](credentials.md#kiro-cli). |
+| `shell` | None |
+
+The rules of `claude`, `codex` and `gemini` include the login and token
+hosts of their OAuth provider, so that an
+[OAuth login](credentials.md#oauth-logins) works. Codex sends its requests
+to `chatgpt.com` with a ChatGPT login. Gemini CLI sends its requests to
+`cloudcode-pa.googleapis.com` with a Google login. The rules of `gemini`
+do not include other Google hosts. A sandbox keeps the agent rules of
+its create. A sandbox that you made with an earlier version of Sandpit has
+only the API host, for example `api.anthropic.com:443`. To get the new
+rules, make the sandbox again, or add the rules for the sandbox.
+
 `sandpit policy rm` cannot remove an agent rule, because the daemon sets the
 agent rules again at each start. To block a host of an agent rule, add a
 deny rule for the sandbox, for example
@@ -194,8 +214,8 @@ the same kind, hosts and scope as an existing rule. Remove the old rule
 first.
 
 `sandpit policy rm --sandbox NAME` removes all your rules of one sandbox.
-`sandpit policy reset` removes all your rules and the approval rules, global
-and for each sandbox, and sets the `balanced` preset.
+`sandpit policy reset` removes all your rules, the approval rules and the env
+rules, global and for each sandbox, and sets the `balanced` preset.
 
 ### Host patterns
 
@@ -400,6 +420,36 @@ To reach a server of the sandbox from the sandbox itself, connect to the
 guest port on `127.0.0.1`. A connection from one sandbox to a server in
 another sandbox is not possible.
 
+## Registry mirror
+
+Docker Engine in a sandbox pulls images through the registry mirror of the
+gateway at `http://registry.sandpit.internal:5000`. See
+[Registry mirror](templates.md#registry-mirror). The mirror sends its
+requests to the registries on the host, and the policy of the sandbox
+applies to each of them:
+
+- The gateway asks the policy for the host and the port of each request to
+  a registry. This applies also to a token server and to a redirect host,
+  for example the CDN of a registry. Each of these hosts needs its own
+  allow rule. The `balanced` preset allows the hosts of the public
+  container registries.
+- When the policy refuses a host, the mirror answers 403 `DENIED`, and the
+  pull fails. The deny record names the refused host and the image that
+  the mirror needed it for.
+- The private address block, the published port block, the upstream proxy
+  and the connection limits apply as for other connections.
+- The policy log has one record for each request of the guest to the
+  mirror, with the path type `mirror`. A request that went to a registry
+  has the rule of the registry host, or the first deny. A request that the
+  mirror answered itself has the rule ID `builtin:mirror`. Examples are the
+  version check (`/v2/`), data from the cache, and a request that the
+  mirror does not serve. As for DNS records and deny records, the gateway
+  writes at most 50 of these records each second for a sandbox, after a
+  burst of 500. It counts the others in a summary record.
+- The mirror is off for a sandbox when `mirror.enabled` was `false` at its
+  start, or when the cache did not open. Then the gateway denies each
+  connection to the mirror with the rule ID `builtin:gateway`.
+
 ## Connection limits
 
 - A sandbox can have at most 1024 open connections and 1024 upstream
@@ -483,8 +533,8 @@ The API refuses a deny with the scope `sandbox` or `always`.
 By default, a sandbox with SSH agent forwarding asks for an approval
 before each signature, also when `approvals.enabled` is `false`. A sandbox
 that you make with `--ssh-confirm=false` does not ask. `sandpit approvals`
-shows these requests with the kind `ssh-sign`. The other requests have the
-kind `network`.
+shows these requests with the kind `ssh-sign`. Connections have the kind
+`network`.
 
 - For a signature, the scope `sandbox` allows the key until the sandbox
   stops, and adds no rule. The scope `always` is not valid.
@@ -496,6 +546,42 @@ kind `network`.
   sends an `ssh.signature` event.
 
 See [Approve signatures](credentials.md#approve-signatures).
+
+### Approvals of URLs
+
+A program in the sandbox can open a URL with the browser shim of Sandpit,
+for example for an OAuth login. The daemon then decides if it opens the
+URL in a browser on the host. See
+[Log in in the sandbox](credentials.md#log-in-in-the-sandbox).
+
+1. The daemon refuses a URL that is not `https`, has a port other than
+   443, has user information or a fragment, has a host that is not ASCII,
+   or has more than 8192 bytes.
+2. The network policy of the sandbox decides as for an HTTP `GET` request
+   to the host and the path of the URL. A deny rule always wins.
+3. A login URL of a service of the sandbox opens when a rule allows its
+   host.
+4. A URL to a host that you allowed for the sandbox before opens.
+5. With `approvals.enabled: true`, each other URL waits for your answer.
+   With approvals off, the URL does not open.
+
+`sandpit approvals` shows these requests with the kind `browser`. The
+`TARGET` column shows the URL. A long URL is cut in the table, and the full
+URL follows on its own line. Read the full URL before you allow it, because
+the URL comes from the sandbox.
+
+- `sandpit approve ID` opens this URL only. With `--scope sandbox`, later
+  URLs to the same host from that sandbox open with no question until the
+  sandbox stops. The scope `always` is not valid. A URL approval adds no
+  rule.
+- `sandpit deny ID` refuses this URL only. The next URL asks again.
+- With no answer before the timeout, the URL does not open.
+- A sandbox can send at most 5 URLs in each minute. The daemon handles at
+  most 2 URLs of one sandbox at the same time.
+- URLs and connections count in the same limit of 5 approvals that wait
+  for each sandbox.
+- The event stream sends an `oauth.browser` event with the decision for
+  each URL. Above the rate limit, it sends one event in each minute.
 
 ## Decision hooks
 
@@ -578,13 +664,13 @@ Each record has these fields:
 | `time` | The time of the decision. |
 | `sandbox` | The sandbox name. |
 | `host`, `ip`, `port` | The destination. |
-| `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP) or `dns`. |
+| `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP), `dns`, or `mirror` (a request to the [registry mirror](#registry-mirror)). |
 | `decision` | `allow` or `deny`. |
 | `rule_id` | The rule that made the decision, or a built-in ID. |
 | `reason` | The reason in plain words. |
 | `kind` | `network`, or `credential-misuse` for a blocked secret. |
 | `bytes_sent`, `bytes_received`, `duration_ms` | The size and the duration of the connection. |
-| `method`, `path`, `status` | The HTTP request, for intercepted requests only. |
+| `method`, `path`, `status` | The HTTP request, for intercepted requests and mirror requests only. |
 
 Built-in rule IDs:
 
@@ -600,6 +686,7 @@ Built-in rule IDs:
 | `builtin:dns-approvals` | A DNS answer with a placeholder address, because approvals are on. |
 | `builtin:stream-limit` | The sandbox reached its limit of open connections or upstream connections. |
 | `builtin:invalid-request` | The request has no valid destination, or the gateway cannot handle it, for example a `CONNECT` in HTTP/2. |
+| `builtin:mirror` | The registry mirror answered the request itself, with no request to a registry. Examples are the version check and data from the cache. |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |

@@ -1,0 +1,12 @@
+diff --git a/d/a b/d/a
+deleted file mode 100644
+--- a/d/a
++++ /dev/null
+@@ -1,1 +0,0 @@
+-a
+diff --git a/d b/d
+new file mode 100644
+--- /dev/null
++++ b/d
+@@ -0,0 +1,1 @@
++file

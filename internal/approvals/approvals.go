@@ -1,15 +1,19 @@
 // Package approvals holds connections that no rule matches while approvals
 // are on, and asks the user to decide. It also asks the user before a
-// signature with a forwarded SSH key.
+// signature with a forwarded SSH key, and before the daemon opens a URL
+// from the BROWSER shim of a sandbox.
 //
 // # Kinds
 //
-// An approval has one of two kinds:
+// An approval has one of three kinds:
 //
 //   - KindNetwork: a connection that the gateway holds. Ask makes it.
 //   - KindSSHSign: a signature request through the forwarded SSH agent of
 //     a sandbox. AskSignature makes it, and SignConfirmer connects it to
 //     package sshagent.
+//   - KindBrowser: a URL that a program in a sandbox wants to open in the
+//     browser of the host, and that is not a login URL of a known OAuth
+//     provider (see package oauth). AskBrowser makes it.
 //
 // # Answers
 //
@@ -20,6 +24,11 @@
 // A "sandbox" allow adds no rule. The caller keeps a grant for the key
 // until the sandbox stops. The scope "always" is not valid for a signature.
 //
+// For a browser approval, the user can allow once, allow for this sandbox
+// or deny. "once" opens this URL only. A "sandbox" allow adds no rule. The
+// caller keeps a grant for the host of the URL until the sandbox stops.
+// The scope "always" is not valid for a browser approval.
+//
 // A deny answers one request only, so its scope is always "once". With no
 // answer before the timeout, the decision is deny.
 //
@@ -27,16 +36,19 @@
 //
 // The manager limits the rate of prompts. It joins network requests for
 // the same sandbox, host and port into one approval. It never joins
-// signature requests. Both kinds count in one limit of approvals that wait
-// for each sandbox (MaxPendingPerSandbox, 5 by default). A new request
-// over the limit gets a deny at once.
+// signature or browser requests. All kinds count in one limit of
+// approvals that wait for each sandbox (MaxPendingPerSandbox, 5 by
+// default). A new request over the limit gets a deny at once.
 //
 // # Guest data
 //
-// The process data and the purpose of a signature come from the guest. The
-// manager removes control characters from all text, and limits its length,
-// before the text goes into an approval or an event. An approval never
-// holds the data to sign.
+// The process data, the purpose of a signature and the URL of a browser
+// approval come from the guest. The manager removes control characters
+// from all text, and limits its length, before the text goes into an
+// approval or an event. An approval never holds the data to sign. The URL
+// of a browser approval is the exception: the manager refuses a URL with a
+// control character and never cuts it, because the user must see the full
+// URL that opens.
 package approvals
 
 import (
@@ -62,6 +74,10 @@ const (
 	KindNetwork = "network"
 	// KindSSHSign is a signature with a forwarded SSH key.
 	KindSSHSign = "ssh-sign"
+	// KindBrowser is a URL from the BROWSER shim of a sandbox that is not
+	// a login URL of a known provider. Its answer scope is "once" or
+	// "sandbox".
+	KindBrowser = "browser"
 )
 
 // Approval states.
@@ -121,10 +137,12 @@ type SSHSign struct {
 	ServerHostKeyVerified bool `json:"-"`
 }
 
-// Request describes a held connection, or a signature request.
+// Request describes a held connection, a signature request or a browser
+// request.
 type Request struct {
-	// Kind is KindNetwork or KindSSHSign. Ask takes KindNetwork or "",
-	// and AskSignature sets KindSSHSign.
+	// Kind is KindNetwork, KindSSHSign or KindBrowser. Ask takes
+	// KindNetwork or "", AskSignature sets KindSSHSign, and AskBrowser
+	// sets KindBrowser.
 	Kind     string
 	Sandbox  string
 	Host     string
@@ -135,25 +153,31 @@ type Request struct {
 	// SSH describes a signature request. AskSignature needs it, and Ask
 	// ignores it.
 	SSH *SSHSign
+	// Browser describes a browser request. AskBrowser needs it, and Ask
+	// and AskSignature ignore it.
+	Browser *BrowserRequest
 }
 
 // Pending is an approval. It is also the data of approval events. A
-// signature approval has an empty Host and a Port of 0.
+// signature approval has an empty Host and a Port of 0. A browser approval
+// has the host of the URL and the port BrowserPort.
 type Pending struct {
 	ID string `json:"id"`
-	// Kind is KindNetwork or KindSSHSign.
-	Kind      string       `json:"kind"`
-	Sandbox   string       `json:"sandbox"`
-	Host      string       `json:"host"`
-	IP        string       `json:"ip,omitempty"`
-	Port      uint16       `json:"port"`
-	PathType  string       `json:"path_type,omitempty"`
-	Process   *ProcessInfo `json:"process,omitempty"`
-	SSH       *SSHSign     `json:"ssh,omitempty"`
-	Warning   string       `json:"warning,omitempty"`
-	State     string       `json:"state"`
-	CreatedAt time.Time    `json:"created_at"`
-	ExpiresAt time.Time    `json:"expires_at"`
+	// Kind is KindNetwork, KindSSHSign or KindBrowser.
+	Kind     string       `json:"kind"`
+	Sandbox  string       `json:"sandbox"`
+	Host     string       `json:"host"`
+	IP       string       `json:"ip,omitempty"`
+	Port     uint16       `json:"port"`
+	PathType string       `json:"path_type,omitempty"`
+	Process  *ProcessInfo `json:"process,omitempty"`
+	SSH      *SSHSign     `json:"ssh,omitempty"`
+	// Browser is set for a browser approval. It holds the full URL.
+	Browser   *BrowserRequest `json:"browser,omitempty"`
+	Warning   string          `json:"warning,omitempty"`
+	State     string          `json:"state"`
+	CreatedAt time.Time       `json:"created_at"`
+	ExpiresAt time.Time       `json:"expires_at"`
 }
 
 // Answer is the answer of the user.
@@ -161,7 +185,7 @@ type Answer struct {
 	Decision policy.Action // policy.Allow or policy.Deny
 	// Scope is ScopeOnce, ScopeSandbox or ScopeAlways. A deny answers the
 	// connection only, so its scope must be ScopeOnce (or empty). A
-	// signature approval takes ScopeOnce or ScopeSandbox only.
+	// signature or browser approval takes ScopeOnce or ScopeSandbox only.
 	Scope string
 }
 
@@ -218,5 +242,5 @@ func (m *Manager) List() []Pending { return m.impl.list() }
 
 // Answer answers an approval. For a network approval, a "sandbox" or
 // "always" allow adds a rule with source policy.SourceApproval. A signature
-// approval adds no rule, and "always" gives ErrInvalidAnswer.
+// or browser approval adds no rule, and "always" gives ErrInvalidAnswer.
 func (m *Manager) Answer(id string, a Answer) (Pending, error) { return m.impl.answer(id, a) }

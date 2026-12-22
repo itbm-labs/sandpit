@@ -15,6 +15,7 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/secrets"
 )
 
@@ -55,6 +56,22 @@ type value struct {
 	// valid.
 	aws    AWSSecret
 	awsErr error
+
+	// scope is the secret scope of real.
+	scope string
+	// prov is the OAuth provider of the service, or nil.
+	prov *oauthProvider
+	// format is ValueOAuth when real is an OAuth record, else "".
+	format string
+	// tok is the parsed OAuth record, and tokErr the parse error.
+	tok    oauth.Token
+	tokErr error
+	// known are the OAuth placeholders that the sandbox got for the
+	// service, of all generations. access are the ones that stand for an
+	// access token. current are the current placeholders.
+	known   []string
+	access  []string
+	current oauth.GuestTokens
 }
 
 // secretPart is one secret text of a value.
@@ -66,8 +83,9 @@ type secretPart struct {
 	placeholder string
 }
 
-// load reads the bindings of the sandbox and their secrets.
-func (i *Injector) load(sb *Sandbox) ([]value, error) {
+// load reads the bindings of the sandbox and their secrets. With refresh,
+// it refreshes the OAuth records that expire soon (see loadOAuth).
+func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value, error) {
 	if sb == nil {
 		return nil, nil
 	}
@@ -87,14 +105,19 @@ func (i *Injector) load(sb *Sandbox) ([]value, error) {
 		if !ok {
 			continue
 		}
-		v := value{b: b, cs: cs}
-		real, err := lookupSecret(i.store, sb.Name, b.Service)
+		v := value{b: b, cs: cs, prov: i.provider(cs.svc)}
+		real, scope, err := lookupSecretScope(i.store, sb.Name, b.Service)
 		switch {
 		case err == nil:
-			v.real = real
-			v.split()
+			v.real, v.scope = real, scope
 		case !errors.Is(err, secrets.ErrNotFound):
 			return nil, err
+		}
+		if v.prov != nil {
+			i.loadOAuth(ctx, sb.Name, &v, refresh)
+		}
+		if v.real != nil {
+			v.split()
 		}
 		out = append(out, v)
 	}
@@ -127,6 +150,10 @@ func (i *Injector) loadCustom(sandbox string, b Binding) (value, bool, error) {
 // that is not valid stays one part, so that the misuse checks still find
 // it.
 func (v *value) split() {
+	if v.format == ValueOAuth {
+		v.splitOAuth()
+		return
+	}
 	if v.cs.svc.ValueFormat == ValueAWS {
 		k, err := ParseAWSSecret(v.real)
 		if err == nil {
@@ -176,7 +203,15 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 			_, err = lookupCustomValue(i.store, c)
 		} else {
 			cs, ok := compiled[b.Service]
-			if !ok || !cs.svc.Available() || !cs.matchHost(h, port) {
+			if !ok || !cs.svc.Available() {
+				continue
+			}
+			if p := i.provider(cs.svc); p != nil && p.matchHost(h, port) {
+				// The first login of an agent goes to these hosts, before
+				// the secret exists.
+				return true
+			}
+			if !cs.matchHost(h, port) {
 				continue
 			}
 			_, err = lookupSecret(i.store, sb.Name, b.Service)
@@ -206,7 +241,7 @@ func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) 
 	if r == nil || r.URL == nil {
 		return nil, errors.New("credentials: request has no URL")
 	}
-	v, err := i.values(sb)
+	v, err := i.values(r.Context(), sb, true)
 	if err != nil {
 		return nil, err
 	}
@@ -234,12 +269,20 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 	var owners []value
 	var needles []needle
 	for _, v := range vals {
-		owns := tls && v.cs.svc.Available() && v.cs.matchHost(h, port)
+		owns := tls && v.cs.svc.Available() && v.ownsHost(h, port)
 		if owns {
 			owners = append(owners, v)
 			continue
 		}
-		for _, p := range v.b.placeholders() {
+		// The OAuth placeholders of the sandbox can go to the API and
+		// token hosts of the provider also when the secret is now an API
+		// key: an agent can still have the placeholders of an earlier
+		// login, and the gateway answers its refresh.
+		oauthHost := tls && v.cs.svc.Available() && v.prov != nil && v.prov.matchHost(h, port)
+		for _, p := range v.placeholders() {
+			if oauthHost && slices.Contains(v.known, p) && !slices.Contains(v.b.placeholders(), p) {
+				continue
+			}
 			needles = append(needles, needle{s: p, service: v.b.Service, custom: v.b.Custom})
 		}
 		for _, p := range v.parts {
@@ -267,8 +310,29 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 	var signer *value
 	var replace []value
 	for i, o := range owners {
+		if o.prov != nil && o.format != ValueOAuth && o.prov.p.IsBlocked(r.Method, h, r.URL.EscapedPath()) {
+			// A blocked endpoint of the provider would make a real
+			// credential for the guest: it gets no API key either, and
+			// it loses the owned headers of the service, also when the
+			// binding has no secret. injectOAuth does the same for an
+			// OAuth record.
+			for k := range r.Header {
+				for _, oh := range o.cs.svc.OwnedHeaders {
+					if strings.EqualFold(k, oh) {
+						delete(r.Header, k)
+					}
+				}
+			}
+			continue
+		}
 		if o.real == nil {
 			// No secret: leave the request as the guest made it.
+			continue
+		}
+		if o.format == ValueOAuth {
+			if err := injectOAuth(r, o, h, port); err != nil {
+				return nil, err
+			}
 			continue
 		}
 		rule, ok := o.cs.rule(h, port)
@@ -358,7 +422,7 @@ func selectOwner(r *http.Request, owners []value, host string, port uint16) []va
 // parameter of its rule for host. In a Basic auth value, it looks in the
 // decoded credentials.
 func carriesPlaceholder(r *http.Request, o value, host string, port uint16) bool {
-	phs := o.b.placeholders()
+	phs := o.placeholders()
 	if len(phs) == 0 {
 		return false
 	}
@@ -655,7 +719,7 @@ func (i *Injector) scrubResponse(resp *http.Response, sb *Sandbox) {
 	}
 	// On a store error, v knows no value, and its scrub replaces the
 	// response.
-	v, _ := i.values(sb)
+	v, _ := i.values(context.Background(), sb, false)
 	v.scrubResponse(resp)
 }
 

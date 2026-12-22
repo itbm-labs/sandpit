@@ -7,8 +7,10 @@ info:
     The sandpitd API is the only control path to sandboxes. The `sandpit` CLI,
     the desktop app and the SDKs use only this API.
 
-    Transport: HTTP with JSON over a Unix socket. The default socket is
-    `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. The daemon accepts connections
+    Transport: HTTP with JSON over a Unix socket on macOS and Linux, and over
+    a named pipe on Windows. The default socket is
+    `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. The default named pipe is
+    `\\.\pipe\sandpitd-<user SID>-<8 hex>`. The daemon accepts connections
     only from the same OS user. It checks the peer credentials of each
     connection.
 
@@ -24,7 +26,10 @@ info:
     identifier: Apache-2.0
 servers:
   - url: http://sandpitd/v1
-    description: Local daemon over a Unix socket. The host name is ignored.
+    description: >-
+      Local daemon over a Unix socket on macOS and Linux, or over the named
+      pipe `\\.\pipe\sandpitd-<user SID>-<8 hex>` on Windows. The host name
+      is ignored.
 tags:
   - name: sandboxes
   - name: execs
@@ -52,6 +57,22 @@ paths:
           in: query
           description: Show only sandboxes for this agent.
           schema: {type: string}
+        - name: label
+          in: query
+          description: |
+            Show only sandboxes with this label, as `key=value`. Repeat the
+            parameter for more labels. A sandbox must have all of them.
+          schema:
+            type: array
+            maxItems: 32
+            items: {type: string}
+        - name: usage
+          in: query
+          description: |
+            Measure the CPU and memory use of each running sandbox
+            (`cpu_usage_ns` and `memory_usage_bytes`). This makes the answer
+            slower.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           description: The sandboxes.
@@ -267,6 +288,139 @@ paths:
         "204":
           description: The guest extracted the stream into `path`.
         default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/diff:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [files]
+      operationId: getSandboxDiff
+      summary: List the changes of a sandbox in review mode.
+      description: |
+        Compares the upper layer of the review overlay with the host
+        workspace now. A sandbox entry that is the same as the host file is
+        not a change. The paths, link targets and line counts come from the
+        guest, so they are untrusted data. Show them only as escaped text.
+
+        The sandbox must be in `review` mode (else `invalid_argument`).
+        A stopped gVisor sandbox works. A stopped microVM sandbox gives
+        `conflict`: start it first.
+      parameters:
+        - name: path
+          in: query
+          description: |
+            Show only the changes at these paths, or in these folders. A path
+            is relative to the workspace, or absolute in the workspace. Repeat
+            the parameter for more paths. With no path, all changes.
+          schema:
+            type: array
+            items: {type: string}
+        - name: stat
+          in: query
+          description: Count the added and deleted lines of each text file.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The changes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReviewDiff"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/diff/patch:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [files]
+      operationId: getSandboxPatch
+      summary: Get the changes of a sandbox in review mode as a patch.
+      description: |
+        Streams the changes as a patch in the format of `git diff`. `git
+        apply` can read it. The daemon finds the changes and reads the first
+        4 MiB of the patch before it sends the status, so an error in that
+        part comes as a normal error answer. When a larger patch fails after
+        its first 4 MiB, the daemon breaks the connection. Do not use a
+        patch that you could not read to the end.
+
+        The body comes from the guest, so it is untrusted data. On a
+        terminal, show control characters only in escaped form.
+      parameters:
+        - name: path
+          in: query
+          description: |
+            Show only the changes at these paths, or in these folders. A path
+            is relative to the workspace, or absolute in the workspace. Repeat
+            the parameter for more paths. With no path, all changes.
+          schema:
+            type: array
+            items: {type: string}
+        - name: context
+          in: query
+          description: The number of context lines around each change.
+          schema: {type: integer, minimum: 0, maximum: 100, default: 3}
+      responses:
+        "200":
+          description: The patch, as UTF-8 text.
+          content:
+            text/x-diff; charset=utf-8:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [files]
+      operationId: postSandboxPatch
+      summary: Get the patch of the changes that the client saw.
+      description: |
+        The same as `GET`, with the options in the body. With `expect`,
+        the daemon first checks that the changes are exactly the changes
+        of `expect`, with the digests that `GET /v1/sandboxes/{id}/diff`
+        gave. Else the answer is `conflict`, and there is no patch. The
+        guest reads the files again for the patch, and the daemon checks
+        the files against these digests. So when you send the same
+        `expect` items to `POST /v1/sandboxes/{id}/apply`, the apply
+        writes only the content that the patch showed. The largest
+        request body is 8 MiB.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReviewPatch"}
+      responses:
+        "200":
+          description: The patch, as UTF-8 text.
+          content:
+            text/x-diff; charset=utf-8:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/apply:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [files]
+      operationId: applySandboxChanges
+      summary: Copy the changes of a sandbox in review mode to the host.
+      description: |
+        Copies the selected changes from the sandbox to the host workspace,
+        or discards them (`discard`). The daemon first checks each change.
+        It never applies a refused change, for example a symbolic link that
+        points out of the workspace, or a path in `.git`. When a change is
+        in conflict with the host, the daemon writes nothing, unless
+        `overwrite` is true.
+
+        The answer is 200 also when changes are refused or in conflict. The
+        status of each item tells the result. The largest request body is
+        8 MiB.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ReviewApply"}
+      responses:
+        "200":
+          description: The result of each change.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ReviewApplyResult"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/sandboxes/{id}/ports:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -386,6 +540,52 @@ paths:
       tags: [operations]
       operationId: getOperation
       summary: Get a long operation.
+      responses:
+        "200":
+          description: The operation.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [operations]
+      operationId: cancelOperation
+      summary: Cancel a long operation.
+      description: |
+        Cancels an operation of the kind `secret.login` or `template.save`
+        that has not ended. The operation then ends in the state `failed`,
+        with the error code `conflict` and the message "the operation was
+        cancelled". An operation of another kind, or an operation that has
+        ended, gives `conflict`.
+      responses:
+        "202":
+          description: The operation. It ends soon after the answer.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/operations/{id}/code:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+    post:
+      tags: [operations]
+      operationId: submitOperationCode
+      summary: Give the code of a manual OAuth login.
+      description: |
+        Gives the authorisation code to a `secret.login` operation with the
+        method `manual` that waits for it. The provider shows the code in the
+        browser after the sign-in. Another operation gives `conflict`. The
+        daemon never puts the code in a log, an event or an error.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LoginCode"}
       responses:
         "200":
           description: The operation.
@@ -587,6 +787,55 @@ paths:
         "204":
           description: The secret is removed.
         default: {$ref: "#/components/responses/Error"}
+  /v1/secrets/{scope}/{name}/login:
+    parameters:
+      - name: scope
+        in: path
+        required: true
+        description: "`global`, or the name of a sandbox."
+        schema: {type: string}
+      - name: name
+        in: path
+        required: true
+        description: The name of a built-in service with an OAuth login, for example `anthropic`.
+        schema: {type: string}
+    post:
+      tags: [secrets]
+      operationId: startSecretLogin
+      summary: Start an OAuth login on the host for a credential service.
+      description: |
+        Starts the OAuth login of a service on the host. The tokens stay on
+        the host, in the keychain. The guest gets only placeholders.
+
+        The operation has the kind `secret.login`. Its `login` field tells
+        what to do:
+
+        - `browser`: open `login.authorize_url` in a browser on the host.
+          The provider sends the browser back to `login.redirect_uri`, a
+          loopback address of the daemon.
+        - `manual`: open `login.authorize_url` in any browser, then give the
+          code that the provider shows with
+          `POST /v1/operations/{id}/code`.
+        - `device`: open `login.verification_uri` in any browser, and type
+          `login.user_code`.
+
+        The operation ends when the login is complete, fails, expires or is
+        cancelled. A new login for the same scope and service cancels the
+        old one. A service with no OAuth login gives `invalid_argument`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SecretLoginRequest"}
+      responses:
+        "202":
+          description: The operation of the login.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/services:
     get:
       tags: [secrets]
@@ -670,6 +919,37 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Operation"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/templates/save:
+    post:
+      tags: [templates]
+      operationId: saveTemplate
+      summary: Save a sandbox as a template.
+      description: |
+        Makes a new template from a sandbox: the template of the sandbox,
+        plus one layer with the changes of the sandbox to its file system.
+        The layer does not have the files of Sandpit, the agent credentials
+        or the workspace (unless `include_workspace` is true). The daemon
+        refuses the save when the layer holds a secret value or a
+        placeholder.
+
+        A running sandbox gives `conflict`, unless `stop` is true. With
+        `stop`, the daemon stops the sandbox first and starts it again after
+        the save. The operation has the kind `template.save`, and its
+        `template` field has the new template when it ends.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TemplateSave"}
+      responses:
+        "202":
+          description: The operation that saves the template.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/templates/{id}:
     parameters:
       - name: id
@@ -695,8 +975,9 @@ paths:
         type) and `data` (an `Event` object as JSON). Send `Last-Event-ID` to
         continue after a sequence number. The event types are
         `sandbox.state`, `network.decision`, `approval.requested`,
-        `approval.resolved`, `alert`, `operation`, `port.state` and
-        `ssh.signature`.
+        `approval.resolved`, `alert`, `operation`, `port.state`,
+        `ssh.signature`, `review`, `oauth.browser`, `oauth.login` and
+        `oauth.refresh`.
 
         `port.state` tells that a published port changed its state. Its data
         has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
@@ -706,6 +987,32 @@ paths:
         forwarded SSH agent of a sandbox. Its data has `sandbox`,
         `fingerprint`, `comment`, `purpose`, `decision` and `scope`. It never
         has the data to sign.
+
+        `review` tells that the daemon applied or discarded changes of a
+        sandbox in review mode. Its data has `sandbox`, `action` (`apply` or
+        `discard`), `applied`, `discarded`, `refused` and `conflicts`.
+
+        `oauth.browser` tells what the daemon did with a URL that a program
+        in a sandbox wanted to open in the browser of the host. Its data has
+        `sandbox`, `decision` (`opened`, `not-opened`, `denied` or `asked`),
+        `reason`, `host`, `path`, `login` (true for a login URL of a known
+        provider), `redirect_port` and `url`. `url` is set only when
+        `decision` is `not-opened` and `login` is true, so that the desktop
+        app can open the URL.
+
+        `oauth.login` tells the state of an OAuth login. Its data has `id`,
+        `origin` (`host` or `sandbox`), `scope`, `service`, `state`
+        (`started`, `succeeded`, `failed` or `cancelled`), `error` and
+        `account_email`.
+
+        `oauth.refresh` tells the result of a token refresh on the host. Its
+        data has `scope`, `service`, `ok` and `error`.
+
+        An `alert` with the kind `oauth-needs-login` tells that the tokens of
+        an OAuth login do not work any more. Sign in again.
+
+        No event has a token, an authorisation code or the content of a
+        file.
       parameters:
         - name: types
           in: query
@@ -760,6 +1067,72 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/DiskUsage"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/system/mirror:
+    delete:
+      tags: [system]
+      operationId: clearMirror
+      summary: Remove all data from the cache of the registry mirror.
+      responses:
+        "200":
+          description: The cache is empty.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/MirrorClear"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/settings:
+    get:
+      tags: [system]
+      operationId: getDaemonSettings
+      summary: Get the default backend and resources of new sandboxes.
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DaemonSettings"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [system]
+      operationId: updateDaemonSettings
+      summary: Change the default backend and resources of new sandboxes.
+      description: |
+        Writes the changes to the settings file, and keeps its comments. A
+        change applies to the sandboxes that you create after it. A field
+        that the request does not have does not change.
+
+        An unknown backend, more than 256 CPUs, a memory size below 256 MiB
+        or a disk size below 1 GiB gives `invalid_argument`. The value 0
+        means the default. When the settings file has an error, the daemon
+        does not change it, and the answer is `conflict`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DaemonSettingsUpdate"}
+      responses:
+        "200":
+          description: The new settings.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DaemonSettings"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/shutdown:
+    post:
+      tags: [system]
+      operationId: shutdownDaemon
+      summary: Stop the daemon.
+      description: |
+        Stops the daemon as SIGTERM does. The daemon sends the answer first.
+        The sandboxes keep running.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "202":
+          description: The daemon stops.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ShutdownResult"}
+        default: {$ref: "#/components/responses/Error"}
 components:
   parameters:
     SandboxID:
@@ -800,8 +1173,14 @@ components:
     WorkspaceMode:
       type: string
       description: |
-        `direct`, `mountless` and `clone` are available. `review` comes in
-        phase 3.
+        `direct`, `mountless`, `clone` and `review` are available.
+
+        In `review` mode, the host workspace is the read-only lower layer of
+        an overlay, and the writes of the sandbox go to an upper layer on the
+        sandbox disk. The host gets the changes only when you apply them.
+        `GET /v1/sandboxes/{id}/diff` shows the changes, and
+        `POST /v1/sandboxes/{id}/apply` copies the accepted changes to the
+        host. Extra mounts must be read-only.
 
         In `clone` mode, the workspace must be the top folder of a Git
         repository. The guest gets the workspace read-only at
@@ -824,6 +1203,10 @@ components:
         source: {type: string, description: Absolute host path.}
         destination: {type: string, description: Absolute guest path.}
         read_only: {type: boolean, default: false}
+        review:
+          type: boolean
+          readOnly: true
+          description: True when the mount is the read-only lower layer of the review overlay.
     Resources:
       type: object
       properties:
@@ -850,11 +1233,11 @@ components:
         backend:
           type: string
           description: |
-            Backend name: `auto`, `gvisor`, `libkrun`, `vz` or `microvm`. The
-            default comes from the settings. `auto` selects the microVM
-            backend of the host when it is available, and `gvisor` when it is
-            not. `microvm` is the microVM backend of the host: `libkrun` on
-            Linux and `vz` on macOS.
+            Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
+            `microvm`. The default comes from the settings. `auto` selects
+            the microVM backend of the host when it is available, and
+            `gvisor` when it is not. `microvm` is the microVM backend of the
+            host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
         resources: {$ref: "#/components/schemas/Resources"}
         mounts:
           type: array
@@ -873,6 +1256,18 @@ components:
         agent_args:
           type: array
           items: {type: string}
+        labels:
+          type: object
+          description: |
+            Labels of the sandbox, for tools such as `sandpit env up`. A
+            sandbox has at most 32 labels. A key has 1 to 128 characters:
+            lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
+            and ends with a letter or a digit. A value has at most 512 bytes
+            of printable text.
+          maxProperties: 32
+          propertyNames:
+            pattern: "^[a-z0-9]([a-z0-9._/-]{0,126}[a-z0-9])?$"
+          additionalProperties: {type: string, maxLength: 512}
         start:
           type: boolean
           default: true
@@ -935,6 +1330,7 @@ components:
         resources: {$ref: "#/components/schemas/Resources"}
         mounts:
           type: array
+          description: The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace.
           items: {$ref: "#/components/schemas/Mount"}
         shadows:
           type: array
@@ -974,6 +1370,26 @@ components:
           items: {$ref: "#/components/schemas/Port"}
         clone: {$ref: "#/components/schemas/CloneInfo"}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
+        labels:
+          type: object
+          description: |
+            Labels of the sandbox, for tools such as `sandpit env up`. A
+            sandbox has at most 32 labels. A key has 1 to 128 characters:
+            lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
+            and ends with a letter or a digit. A value has at most 512 bytes
+            of printable text.
+          maxProperties: 32
+          propertyNames:
+            pattern: "^[a-z0-9]([a-z0-9._/-]{0,126}[a-z0-9])?$"
+          additionalProperties: {type: string, maxLength: 512}
+        cpu_usage_ns:
+          type: integer
+          format: int64
+          readOnly: true
+          description: |
+            The CPU time that the sandbox used on the host since it started,
+            in nanoseconds. Not set when the daemon cannot measure it.
+        review: {$ref: "#/components/schemas/ReviewInfo"}
     TemplateRef:
       type: object
       required: [ref]
@@ -990,13 +1406,16 @@ components:
         id: {type: string}
         kind:
           type: string
-          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull]
-        target: {type: string, description: Sandbox ID or template reference.}
+          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save]
+        target:
+          type: string
+          description: Sandbox ID, template reference, or for `secret.login` the secret as `<scope>/<name>`.
         state: {$ref: "#/components/schemas/OperationState"}
         progress: {type: string}
         error: {$ref: "#/components/schemas/Error"}
         sandbox: {$ref: "#/components/schemas/Sandbox"}
         template: {$ref: "#/components/schemas/Template"}
+        login: {$ref: "#/components/schemas/SecretLogin"}
         created_at: {type: string, format: date-time}
         finished_at: {type: [string, "null"], format: date-time}
     ExecCreate:
@@ -1131,7 +1550,10 @@ components:
         sandbox: {type: string, description: Empty for a global rule.}
         source:
           type: string
-          enum: [user, preset, template, approval, org]
+          description: |
+            Where the rule comes from. `env` is a rule of an environment file
+            (`sandpit env up`). It always has a sandbox.
+          enum: [user, preset, template, approval, org, env]
         locked: {type: boolean}
     PolicyRuleCreate:
       type: object
@@ -1150,6 +1572,14 @@ components:
           type: array
           items: {type: string}
         sandbox: {type: string}
+        source:
+          type: string
+          description: |
+            `user` (the default), or `env` for a rule of an environment file.
+            A rule with the source `env` must have a sandbox.
+          enum: [user, env]
+          default: user
+          x-enum-varnames: [PolicyRuleCreateSourceUser, PolicyRuleCreateSourceEnv]
     PolicyCheckRequest:
       type: object
       properties:
@@ -1174,7 +1604,10 @@ components:
           description: True when the proxy decrypts TLS for this host.
     PathType:
       type: string
-      enum: [forward, intercepted, transparent, tcp, dns]
+      description: |
+        How the connection reached the gateway. `mirror` is a request of the
+        guest to the registry mirror (`registry.sandpit.internal:5000`).
+      enum: [forward, intercepted, transparent, tcp, dns, mirror]
     NetworkRecord:
       type: object
       required: [time, sandbox, host, port, path_type, decision, rule_id]
@@ -1210,7 +1643,8 @@ components:
           description: The guest variables that hold the placeholder of the secret.
           items: {type: string}
         updated_at: {type: string, format: date-time}
-        store: {type: string, description: "`keychain`, `file` or `file+systemd-creds`."}
+        store: {type: string, description: "`keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows."}
+        oauth: {$ref: "#/components/schemas/SecretOAuth"}
     CustomSecretSpec:
       type: object
       description: |
@@ -1257,6 +1691,10 @@ components:
         available:
           type: boolean
           description: True when this version of the daemon supports the service. `phase` tells when an unavailable service comes.
+        login_methods:
+          type: array
+          description: The OAuth login methods of the service. Empty when the service has no OAuth login.
+          items: {$ref: "#/components/schemas/SecretLoginMethod"}
     ProcessInfo:
       type: object
       properties:
@@ -1268,9 +1706,12 @@ components:
       description: |
         What an approval is for. `network`: a connection to a host that no
         rule allows. `ssh-sign`: a signature with a forwarded SSH key.
-      enum: [network, ssh-sign]
+        `browser`: a URL that a program in the sandbox wants to open in the
+        browser of the host, and that is not a known login URL. A `browser`
+        approval allows only the scopes `once` and `sandbox`.
+      enum: [network, ssh-sign, browser]
       default: network
-      x-enum-varnames: [ApprovalKindNetwork, ApprovalKindSSHSign]
+      x-enum-varnames: [ApprovalKindNetwork, ApprovalKindSSHSign, ApprovalKindBrowser]
     SSHSignRequest:
       type: object
       description: |
@@ -1292,12 +1733,13 @@ components:
         id: {type: string}
         kind: {$ref: "#/components/schemas/ApprovalKind"}
         sandbox: {type: string}
-        host: {type: string, description: "The host of a `network` approval. Empty for `ssh-sign`."}
+        host: {type: string, description: "The host of a `network` or `browser` approval. Empty for `ssh-sign`."}
         ip: {type: string}
         port: {type: integer, description: "The port of a `network` approval. 0 for `ssh-sign`."}
         path_type: {$ref: "#/components/schemas/PathType"}
         process: {$ref: "#/components/schemas/ProcessInfo"}
         ssh: {$ref: "#/components/schemas/SSHSignRequest"}
+        browser: {$ref: "#/components/schemas/BrowserApproval"}
         warning: {type: string, description: "A warning to show, for example for a wildcard."}
         state: {type: string, enum: [pending, allowed, denied, expired]}
         created_at: {type: string, format: date-time}
@@ -1322,6 +1764,10 @@ components:
             `sandbox` allows all signatures with this key until the sandbox
             stops. `always` gives `invalid_argument`. An `ssh-sign` answer
             adds no rule.
+
+            For a `browser` approval, `once` opens this URL only. `sandbox`
+            lasts until the sandbox stops. `always` gives
+            `invalid_argument`. A `browser` answer adds no rule.
 
             A deny blocks this request only and adds no rule, so its scope
             must be `once`; another scope gives `invalid_argument`.
@@ -1403,6 +1849,13 @@ components:
         sandboxes_total: {type: integer}
         sandboxes_running: {type: integer}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentInfo"}
+        mirror: {$ref: "#/components/schemas/MirrorInfo"}
+        user_sid:
+          type: string
+          description: The security identifier (SID) of the daemon user. Set only on Windows, where `uid` is not set.
+        api_address:
+          type: string
+          description: "The address of the API: `unix:///path/to/sandpitd.sock`, or `npipe:////./pipe/NAME` on Windows."
     SSHKey:
       type: object
       description: A public key in the SSH agent of the host. No field holds private data.
@@ -1447,4 +1900,320 @@ components:
         sandboxes:
           type: array
           items: {$ref: "#/components/schemas/SandboxUsage"}
+        mirror_bytes:
+          type: integer
+          format: int64
+          description: The size of the cache of the registry mirror. `total_bytes` includes it.
         total_bytes: {type: integer, format: int64}
+    ReviewSide:
+      type: object
+      description: |
+        One side of a change: the host entry (`old`) or the sandbox entry
+        (`new`). The `new` side comes from the guest, so it is untrusted.
+      required: [type]
+      properties:
+        type:
+          type: string
+          enum: [file, dir, symlink, other]
+          x-enum-varnames: [ReviewSideTypeFile, ReviewSideTypeDir, ReviewSideTypeSymlink, ReviewSideTypeOther]
+        mode:
+          type: integer
+          minimum: 0
+          maximum: 4095
+          description: The permission bits, for example 420 (octal 0644).
+        size: {type: integer, format: int64, minimum: 0, description: The size of a file in bytes.}
+        link: {type: string, description: The target of a symbolic link.}
+        sha256: {type: string, description: "The SHA-256 of the content of a file, as hex. Empty when the daemon did not read the file."}
+    ReviewChangeKind:
+      type: string
+      description: |
+        `added`: the host has no entry at the path. `modified`: the content
+        or the mode is not the same. `deleted`: the sandbox removed the
+        entry. `type_changed`: for example a file became a folder or a
+        symbolic link.
+      enum: [added, modified, deleted, type_changed]
+      x-enum-varnames: [ReviewChangeKindAdded, ReviewChangeKindModified, ReviewChangeKindDeleted, ReviewChangeKindTypeChanged]
+    ReviewChange:
+      type: object
+      description: One change of a sandbox in review mode. The path and the `new` side come from the guest, so they are untrusted.
+      required: [path, kind]
+      properties:
+        path: {type: string, description: The path relative to the workspace.}
+        kind: {$ref: "#/components/schemas/ReviewChangeKind"}
+        old: {$ref: "#/components/schemas/ReviewSide"}
+        new: {$ref: "#/components/schemas/ReviewSide"}
+        binary: {type: boolean, description: "True when the daemon shows no line diff for the file, because it is binary or too large."}
+        lines_added: {type: integer, minimum: 0, description: The number of added lines. Set only with `stat`.}
+        lines_deleted: {type: integer, minimum: 0, description: The number of deleted lines. Set only with `stat`.}
+        conflict:
+          type: string
+          description: Why the change is in conflict with the host, for example "the host file changed after the sandbox read it". Empty when there is no conflict.
+        refused:
+          type: string
+          description: Why the daemon never applies the change, for example a symbolic link that points out of the workspace. Empty when the change can be applied.
+        notes:
+          type: array
+          description: |
+            Things to check before you apply the change: `mode` (the mode
+            changed), `executable` (the change adds the execute bit),
+            `setuid-dropped` (apply removes a set-user-ID or set-group-ID
+            bit), `host-code` (a file that host tools can run, for example
+            `Makefile` or `.envrc`) and `large`.
+          items: {type: string}
+        old_digest:
+          type: string
+          description: The digest of the host entry, as `sha256:<hex>` (of the target for a symbolic link), or `absent`. Give it back in `ReviewApply.expect`.
+        new_digest:
+          type: string
+          description: The digest of the sandbox entry, in the same form as `old_digest`.
+    ReviewTotals:
+      type: object
+      required: [files, added, modified, deleted, type_changed, conflicts, refused, lines_added, lines_deleted]
+      properties:
+        files: {type: integer, minimum: 0, description: The number of changes.}
+        added: {type: integer, minimum: 0}
+        modified: {type: integer, minimum: 0}
+        deleted: {type: integer, minimum: 0}
+        type_changed: {type: integer, minimum: 0}
+        conflicts: {type: integer, minimum: 0}
+        refused: {type: integer, minimum: 0}
+        lines_added: {type: integer, minimum: 0}
+        lines_deleted: {type: integer, minimum: 0}
+    ReviewDiff:
+      type: object
+      description: The changes of a sandbox in review mode.
+      required: [sandbox, workspace, changes, totals]
+      properties:
+        sandbox: {type: string, description: The name of the sandbox.}
+        workspace: {type: string, description: The host workspace.}
+        changes:
+          type: array
+          items: {$ref: "#/components/schemas/ReviewChange"}
+        totals: {$ref: "#/components/schemas/ReviewTotals"}
+        truncated:
+          type: boolean
+          description: True when the sandbox has more changes than the daemon can list. Give paths to see the other changes.
+        hidden:
+          type: integer
+          minimum: 0
+          description: The number of sandbox entries that are the same as the host entry, and so are not changes.
+        warnings:
+          type: array
+          items: {type: string}
+    ReviewExpect:
+      type: object
+      description: The digests of a change that the client saw. When they are not the digests of the change now, the change is a conflict.
+      required: [path]
+      properties:
+        path: {type: string}
+        old_digest: {type: string}
+        new_digest: {type: string}
+    ReviewPatch:
+      type: object
+      properties:
+        paths:
+          type: array
+          maxItems: 100000
+          description: Show only the changes at these paths, or in these folders, relative to the workspace or absolute in the workspace. Empty means all changes.
+          items: {type: string}
+        context:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 3
+          description: The number of context lines around each change.
+        expect:
+          type: array
+          maxItems: 100000
+          description: The digests of the changes that the client saw. With items, each change of the patch must be one of them, with the same digests.
+          items: {$ref: "#/components/schemas/ReviewExpect"}
+    ReviewApply:
+      type: object
+      properties:
+        paths:
+          type: array
+          maxItems: 100000
+          description: The changes to apply, as paths or folders relative to the workspace. Empty means all changes.
+          items: {type: string}
+        discard:
+          type: boolean
+          default: false
+          description: |
+            Discard the selected changes, and do not apply them. They leave
+            the diff at once. The next start of the sandbox removes them, so
+            the sandbox sees the host files again.
+        dry_run:
+          type: boolean
+          default: false
+          description: Check the changes and tell what the daemon would do. Write nothing.
+        overwrite:
+          type: boolean
+          default: false
+          description: Apply also the changes that are in conflict with the host.
+        expect:
+          type: array
+          maxItems: 100000
+          items: {$ref: "#/components/schemas/ReviewExpect"}
+    ReviewApplyItem:
+      type: object
+      required: [path, action, status]
+      properties:
+        path: {type: string}
+        action:
+          type: string
+          enum: [write, delete, mkdir, symlink, chmod, discard]
+          x-enum-varnames: [ReviewApplyItemActionWrite, ReviewApplyItemActionDelete, ReviewApplyItemActionMkdir, ReviewApplyItemActionSymlink, ReviewApplyItemActionChmod, ReviewApplyItemActionDiscard]
+        status:
+          type: string
+          description: "`planned` is for a dry run. `skipped`: the daemon wrote nothing, because another change is in conflict."
+          enum: [applied, planned, skipped, refused, conflict]
+          x-enum-varnames: [ReviewApplyItemStatusApplied, ReviewApplyItemStatusPlanned, ReviewApplyItemStatusSkipped, ReviewApplyItemStatusRefused, ReviewApplyItemStatusConflict]
+        reason: {type: string, description: "Why the change is refused, in conflict or skipped."}
+    ReviewApplyResult:
+      type: object
+      required: [items, dry_run, applied, refused, conflicts]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/ReviewApplyItem"}
+        dry_run: {type: boolean}
+        applied: {type: integer, minimum: 0}
+        refused: {type: integer, minimum: 0}
+        conflicts: {type: integer, minimum: 0}
+    ReviewInfo:
+      type: object
+      readOnly: true
+      description: The state of a sandbox in review mode. Set only in `review` mode.
+      required: [pending]
+      properties:
+        pending:
+          type: integer
+          minimum: 0
+          description: The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox.
+        checked_at: {type: string, format: date-time, description: The time of the last check of the changes.}
+        applied_at: {type: string, format: date-time, description: The time of the last apply or discard.}
+    SecretLoginMethod:
+      type: string
+      description: |
+        How an OAuth login gets the answer of the provider. `browser`: the
+        browser of the host goes back to a loopback address of the daemon.
+        `manual`: you copy a code from the browser. `device`: you type a
+        code on a page of the provider.
+      enum: [browser, manual, device]
+      x-enum-varnames: [SecretLoginMethodBrowser, SecretLoginMethodManual, SecretLoginMethodDevice]
+    SecretLoginRequest:
+      type: object
+      required: [method]
+      properties:
+        method: {$ref: "#/components/schemas/SecretLoginMethod"}
+    SecretLogin:
+      type: object
+      description: An OAuth login on the host. No field has a token.
+      required: [method, scope, service]
+      properties:
+        method: {$ref: "#/components/schemas/SecretLoginMethod"}
+        scope: {type: string, description: "`global`, or the name of a sandbox."}
+        service: {type: string}
+        authorize_url: {type: string, description: "The URL to open in a browser (`browser` and `manual`)."}
+        redirect_uri: {type: string, description: The address that gets the answer of the provider.}
+        user_code: {type: string, description: "The code to type on the verification page (`device`)."}
+        verification_uri: {type: string, description: "The page where you type `user_code` (`device`)."}
+        expires_at: {type: string, format: date-time, description: The time when the login stops if it is not complete.}
+        account_email: {type: string, description: The email address of the account. Set when the login is complete.}
+    LoginCode:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 4096
+          description: The code that the provider showed after the sign-in.
+    SecretOAuth:
+      type: object
+      description: The OAuth record of a secret. The tokens stay on the host, and no field has a token.
+      required: [provider, origin, needs_login]
+      properties:
+        provider: {type: string, description: "The OAuth provider, for example `anthropic`, `openai` or `google`."}
+        expires_at: {type: string, format: date-time, description: The time when the access token expires. The daemon refreshes it on the host.}
+        refreshed_at: {type: string, format: date-time}
+        account_email: {type: string}
+        origin:
+          type: string
+          description: "`host`: a login with `sandpit secret login`. `sandbox`: a login of the agent in the sandbox."
+          enum: [host, sandbox]
+          x-enum-varnames: [SecretOAuthOriginHost, SecretOAuthOriginSandbox]
+        needs_login:
+          type: boolean
+          description: True when the tokens do not work any more. Sign in again.
+    BrowserApproval:
+      type: object
+      description: |
+        A URL that a program in the sandbox wants to open in the browser of
+        the host. The URL comes from the guest, so it is untrusted. Show it
+        only as escaped text.
+      required: [url, host, path, login]
+      properties:
+        url: {type: string, description: The URL that the daemon opens after an allow.}
+        host: {type: string}
+        path: {type: string}
+        login: {type: boolean, description: True when the URL is on the login page of a known OAuth provider.}
+    TemplateSave:
+      type: object
+      required: [sandbox, ref]
+      properties:
+        sandbox: {type: string, description: Sandbox ID or name.}
+        ref: {type: string, description: "The reference of the new template, for example `my-template:1`."}
+        stop:
+          type: boolean
+          default: false
+          description: Stop a running sandbox first, and start it again after the save.
+        include_workspace:
+          type: boolean
+          default: false
+          description: Also save the workspace. Only for a sandbox in `mountless` or `clone` mode.
+        exclude:
+          type: array
+          maxItems: 64
+          description: Guest paths to leave out of the template.
+          items: {type: string}
+    MirrorInfo:
+      type: object
+      description: The pull-through registry mirror of the daemon.
+      required: [enabled, url, bytes, max_bytes, host_credentials]
+      properties:
+        enabled: {type: boolean, description: True when new sandboxes use the mirror (`mirror.enabled`).}
+        url: {type: string, description: "The address of the mirror in the guest, `http://registry.sandpit.internal:5000`."}
+        bytes: {type: integer, format: int64, description: The size of the cache.}
+        max_bytes: {type: integer, format: int64, description: "The size limit of the cache (`mirror.max_size`)."}
+        host_credentials: {type: boolean, description: "True when the mirror uses the registry credentials of the host user (`mirror.host_credentials`)."}
+    MirrorClear:
+      type: object
+      required: [freed_bytes]
+      properties:
+        freed_bytes: {type: integer, format: int64, description: The bytes that the daemon removed.}
+    DaemonSettings:
+      type: object
+      description: The settings of new sandboxes.
+      required: [backend, resources, file]
+      properties:
+        backend:
+          type: string
+          description: "The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`."
+        resources: {$ref: "#/components/schemas/Resources"}
+        file: {type: string, description: The path of the settings file.}
+    DaemonSettingsUpdate:
+      type: object
+      properties:
+        backend:
+          type: string
+          description: "The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`."
+        resources: {$ref: "#/components/schemas/Resources"}
+    ShutdownResult:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [stopping]
+          x-enum-varnames: [ShutdownResultStatusStopping]

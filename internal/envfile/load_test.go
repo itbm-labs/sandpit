@@ -1,0 +1,412 @@
+package envfile
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/itbm/sandpit/internal/credentials"
+)
+
+// parseText parses text as the file sandpit.yaml in a new folder.
+func parseText(t *testing.T, text string) (*File, error) {
+	t.Helper()
+	return Parse(filepath.Join(t.TempDir(), FileName), []byte(text))
+}
+
+// leafErrors returns the *Error values of err, which can be joined.
+func leafErrors(t *testing.T, err error) []*Error {
+	t.Helper()
+	var out []*Error
+	var walk func(error)
+	walk = func(e error) {
+		if j, ok := e.(interface{ Unwrap() []error }); ok {
+			for _, x := range j.Unwrap() {
+				walk(x)
+			}
+			return
+		}
+		var fe *Error
+		if !errors.As(e, &fe) {
+			t.Fatalf("error %T %q is not an *Error", e, e)
+		}
+		out = append(out, fe)
+	}
+	walk(err)
+	return out
+}
+
+const goodFile = `# The sandboxes of the project.
+version: 1
+sandboxes:
+  web:
+    agent: claude
+    name: web-dev
+    mode: direct
+    template: ghcr.io/sandpit/claude:1
+    backend: auto
+    resources: {cpus: 2, memory: 4GiB, disk: 20GiB}
+    mounts:
+      - source: ./data
+        target: /data
+        read_only: true
+    shadows: [node_modules]
+    env:
+      NODE_ENV: development
+    agent_args: ["--verbose"]
+    ports: ["8080:3000", "127.0.0.1:9229:9229/tcp"]
+    network:
+      allow: ["registry.npmjs.org", "*.github.com"]
+      deny: ["ads.example.com"]
+      http:
+        - hosts: ["api.example.com"]
+          methods: [GET, POST]
+          paths: ["/v1/*"]
+        - decision: deny
+          hosts: ["admin.example.com"]
+          paths: ["/admin/*"]
+    secrets:
+      require: [github]
+      custom:
+        stripe-key:
+          host: api.stripe.com
+          env: [STRIPE_KEY]
+          prefix: sk_test_
+    ssh_agent:
+      keys: ["~/.ssh/id_ed25519.pub"]
+    setup:
+      - npm ci
+      - "make build"
+  api:
+    agent: codex
+    mode: mountless
+`
+
+func TestParseGood(t *testing.T) {
+	f, err := parseText(t, goodFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Keys(); strings.Join(got, ",") != "web,api" {
+		t.Fatalf("keys %v", got)
+	}
+	web := f.Lookup("web")
+	if web == nil || web.Agent != "claude" || web.Name != "web-dev" || web.Resources.CPUs != 2 || web.Resources.Memory != "4GiB" {
+		t.Fatalf("web %+v", web)
+	}
+	if len(web.Mounts) != 1 || !web.Mounts[0].ReadOnly || web.Mounts[0].Target != "/data" {
+		t.Fatalf("mounts %+v", web.Mounts)
+	}
+	if len(web.Network.HTTP) != 2 || web.Network.HTTP[1].Decision != "deny" {
+		t.Fatalf("http %+v", web.Network.HTTP)
+	}
+	c := web.Secrets.Custom["stripe-key"]
+	if c.Host != "api.stripe.com" || c.Prefix == nil || *c.Prefix != "sk_test_" {
+		t.Fatalf("custom %+v", c)
+	}
+	if web.SSHAgent == nil || !web.SSHAgent.Enabled || web.SSHAgent.Confirm != nil {
+		t.Fatalf("ssh agent %+v: enabled must be true by default", web.SSHAgent)
+	}
+	if api := f.Lookup("api"); api.agentOf() != "codex" || api.Mode != "mountless" {
+		t.Fatalf("api %+v", api)
+	}
+	if f.Lookup("nope") != nil {
+		t.Fatal("Lookup of a missing key")
+	}
+	if f.Dir != filepath.Dir(f.Path) || !filepath.IsAbs(f.Path) {
+		t.Fatalf("path %q dir %q", f.Path, f.Dir)
+	}
+	// The positions of the values, from 1.
+	for field, want := range map[string]Pos{
+		"version":                        {2, 10},
+		"sandboxes.web":                  {5, 5},
+		"sandboxes.web.ports[1]":         {19, 26},
+		"sandboxes.web.mounts[0].target": {13, 17},
+		"sandboxes.api.mode":             {44, 11},
+	} {
+		if got := f.Position(field); got != want {
+			t.Errorf("Position(%s) = %v, want %v", field, got, want)
+		}
+	}
+}
+
+func TestDigest(t *testing.T) {
+	a, err := parseText(t, goodFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Comments, the layout and the folder do not change the digest.
+	other := strings.ReplaceAll(goodFile, "# The sandboxes of the project.\n", "") + "# end\n"
+	other = strings.Replace(other, `ports: ["8080:3000", "127.0.0.1:9229:9229/tcp"]`, "ports:\n      - \"8080:3000\"\n      - 127.0.0.1:9229:9229/tcp", 1)
+	b, err := parseText(t, other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest() != b.Digest() {
+		t.Fatal("a change of the layout changed the digest")
+	}
+	if !digestRE.MatchString(a.Digest()) {
+		t.Fatalf("digest %q", a.Digest())
+	}
+	c, err := parseText(t, strings.Replace(goodFile, "npm ci", "npm install", 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest() == c.Digest() {
+		t.Fatal("a change of a setup line kept the digest")
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	entry := func(body string) string {
+		return "version: 1\nsandboxes:\n  web:\n" + body
+	}
+	big := "version: 1\n#" + strings.Repeat("x", MaxFileSize) + "\n"
+	many := "version: 1\nsandboxes:\n"
+	for i := range MaxSandboxes + 1 {
+		many += "  s" + string(rune('a'+i)) + ": {name: n" + string(rune('a'+i)) + "x}\n"
+	}
+	for _, tc := range []struct {
+		name, text string
+		// pos is the start of the error text after the file name, for
+		// example ":4:5: ". An empty pos is not checked.
+		pos, want string
+	}{
+		{"empty", "", "", "the file is empty"},
+		{"comment only", "# nothing\n", "", "the file is empty"},
+		{"not a mapping", "- a\n", ":1:1: ", "must be a mapping"},
+		{"too large", big, "", "larger than 256 KiB"},
+		{"not utf-8", "version: 1\n\xff\n", "", "not UTF-8"},
+		{"syntax", "version: 1\nsandboxes:\n  web: [\n", ":3: ", "did not find"},
+		{"second document", "version: 1\nsandboxes: {web: {}}\n---\nversion: 1\n", ":3:1: ", "only one YAML document"},
+		{"unknown top key", "version: 1\nhooks: x\n", ":2:1: ", `unknown key "hooks"`},
+		{"host command", entry("    on_up: [make]\n"), ":4:5: sandboxes.web: ", `unknown key "on_up"`},
+		{"secret value", entry("    secrets:\n      custom:\n        tok:\n          host: a.example\n          value: hunter22\n"),
+			":8:11: sandboxes.web.secrets.custom.tok: ", `unknown key "value"`},
+		{"duplicate key", "version: 1\nversion: 1\n", ":2:1: ", `the key "version" is given more than once`},
+		{"duplicate entry", "version: 1\nsandboxes:\n  web: {}\n  web: {}\n", ":4:3: sandboxes: ", `the key "web" is given more than once`},
+		{"alias", "version: 1\nsandboxes:\n  web: &a {agent: claude}\n  api: *a\n", ":4:8: ", "YAML aliases are not supported"},
+		{"binary tag", "version: !!binary AQ==\n", ":1:10: ", "the YAML tag"},
+		{"custom tag", "version: 1\nsandboxes:\n  web: !thing {}\n", ":3:8: ", "the YAML tag"},
+		{"version text", "version: \"1\"\nsandboxes: {web: {}}\n", ":1:10: version: ", "must be a whole number"},
+		{"version 2", "version: 2\nsandboxes: {web: {}}\n", ":1:10: version: ", "version 2 is not supported"},
+		{"no version", "sandboxes: {web: {}}\n", "", "the file has no version"},
+		{"no sandboxes", "version: 1\n", "", "the file has no sandboxes"},
+		{"too many sandboxes", many, ":3:3: sandboxes: ", "the limit is 16"},
+		{"bad key", "version: 1\nsandboxes:\n  Web: {}\n", ":3:8: sandboxes.Web: ", "the key \"Web\" is not valid"},
+		{"bad agent", entry("    agent: Claude Code\n"), ":4:12: sandboxes.web.agent: ", "the agent"},
+		{"bad name", entry("    name: -x\n"), ":4:11: sandboxes.web.name: ", "not valid"},
+		{"reserved name", entry("    name: default\n"), ":4:11: ", "reserved"},
+		{"id name", entry("    name: 0123456789ab\n"), ":4:11: ", "looks like a sandbox ID"},
+		{"bad mode", entry("    mode: copy\n"), ":4:11: sandboxes.web.mode: ", "unknown mode"},
+		{"bad backend", entry("    backend: docker\n"), ":4:14: ", "unknown backend"},
+		{"template space", entry("    template: a b\n"), ":4:15: ", "no spaces"},
+		{"cpus", entry("    resources: {cpus: -1}\n"), ":4:23: sandboxes.web.resources.cpus: ", "cpus must be"},
+		{"cpus text", entry("    resources: {cpus: two}\n"), ":4:23: ", "must be a whole number"},
+		{"memory", entry("    resources: {memory: lots}\n"), ":4:25: ", "bad size"},
+		{"memory control", entry("    resources: {memory: \"\\r8GiB\"}\n"), ":4:25: sandboxes.web.resources.memory: ", "control character"},
+		{"mount target", entry("    mounts: [{source: ., target: data}]\n"), ":4:34: sandboxes.web.mounts[0].target: ", "absolute guest path"},
+		{"mount no source", entry("    mounts: [{target: /data}]\n"), "", "the mount has no source"},
+		{"mount twice", entry("    mounts: [{source: a, target: /d}, {source: b, target: /d/}]\n"), "", "another mount has the target"},
+		{"read_only text", entry("    mounts: [{source: a, target: /d, read_only: yes}]\n"), "", "must be true or false"},
+		{"review mount", entry("    mode: review\n    mounts: [{source: a, target: /d}]\n"), ":5:14: sandboxes.web.mounts[0].read_only: ", "only read-only mounts"},
+		{"clone shadows", entry("    mode: clone\n    shadows: [node_modules]\n"), ":5:14: ", "shadows do not work in clone mode"},
+		{"shadow up", entry("    shadows: [../x]\n"), ":4:15: ", "must be a path in the workspace"},
+		{"shadow absolute", entry("    shadows: [/x]\n"), "", "must be a path in the workspace"},
+		{"env name", entry("    env: {1A: x}\n"), "", "the variable name \"1A\" is not valid"},
+		{"env list", entry("    env: [A]\n"), ":4:10: ", "must be a mapping"},
+		{"env control", entry("    env: {A: \"x\\u001by\"}\n"), ":4:14: sandboxes.web.env.A: ", "control character"},
+		{"bidi", entry("    agent_args: [\"a\\u202eb\"]\n"), ":4:18: ", "control character"},
+		{"credential env", entry("    env:\n      GH_TOKEN: abc\n    secrets:\n      custom:\n        gh-token: {host: api.github.com}\n"),
+			":5:17: sandboxes.web.env.GH_TOKEN: ", "GH_TOKEN is a guest variable of the custom secret gh-token"},
+		{"bad port", entry("    ports: [\"99999:80\"]\n"), ":4:13: sandboxes.web.ports[0]: ", "bad port"},
+		{"udp port", entry("    ports: [\"80:80/udp\"]\n"), "", "bad port"},
+		{"port overlap", entry("    ports: [\"8080:80\", \"8080:81\"]\n"), ":4:24: ", "overlaps"},
+		{"bad pattern", entry("    network: {allow: [\"http://x.example/\"]}\n"), "", "bad host pattern"},
+		{"allow and deny", entry("    network: {allow: [a.example], deny: [a.example]}\n"), "", "is in allow and in deny"},
+		{"allow and deny canonical", entry("    network: {allow: [a.example], deny: [A.Example.]}\n"), ":4:42: sandboxes.web.network.deny[0]: ", "is in allow and in deny"},
+		{"http allow and deny", entry("    network:\n      http:\n        - {hosts: [a.example, b.example], paths: [/a]}\n        - {decision: deny, hosts: [b.example, a.example], paths: [/b]}\n"),
+			":7:11: sandboxes.web.network.http[1]: ", "the same hosts as the HTTP rule sandboxes.web.network.http[0]"},
+		{"http path segment", entry("    network: {http: [{hosts: [a.example], paths: [/a//b]}]}\n"), "", "has an empty segment"},
+		{"http path dots", entry("    network: {http: [{hosts: [a.example], paths: [/a/../b]}]}\n"), "", "must not have . or .. segments"},
+		{"http path query", entry("    network: {http: [{hosts: [a.example], paths: [\"/a?b=1\"]}]}\n"), "", "no query string"},
+		{"http path space", entry("    network: {http: [{hosts: [a.example], paths: [\"/a b\"]}]}\n"), "", "no space"},
+		{"http path stars", entry("    network: {http: [{hosts: [a.example], paths: [\"/a**\"]}]}\n"), "", "only as a full segment"},
+		{"http decision", entry("    network: {http: [{decision: maybe, hosts: [a.example]}]}\n"), "", "the decision must be allow or deny"},
+		{"http no hosts", entry("    network: {http: [{methods: [GET]}]}\n"), "", "needs at least one host"},
+		{"http method", entry("    network: {http: [{hosts: [a.example], methods: [get]}]}\n"), "", "unknown HTTP method"},
+		{"http path", entry("    network: {http: [{hosts: [a.example], paths: [v1]}]}\n"), "", "must start with /"},
+		{"require name", entry("    secrets: {require: [\"bad name\"]}\n"), "", "the secret name"},
+		{"custom no host", entry("    secrets: {custom: {tok: {env: [TOK]}}}\n"), "", "has no host"},
+		{"custom host path", entry("    secrets: {custom: {tok: {host: a.example/x}}}\n"), "", "must be one host name"},
+		{"custom prefix", entry("    secrets: {custom: {tok: {host: a.example, prefix: \"a b\"}}}\n"), "", "the prefix must have"},
+		{"custom env lower case", entry("    secrets: {custom: {tok: {host: a.example, env: [tok]}}}\n"), "", "the guest variable \"tok\" is not valid"},
+		{"custom env reserved", entry("    secrets: {custom: {tok: {host: a.example, env: [HTTPS_PROXY]}}}\n"), "", "the guest variable \"HTTPS_PROXY\" is not valid"},
+		{"custom default env", entry("    secrets: {custom: {path: {host: a.example}}}\n"), ":4:30: sandboxes.web.secrets.custom.path: ", "does not give a valid guest variable"},
+		{"custom env twice", entry("    secrets: {custom: {a-b: {host: a.example}, a.b: {host: b.example}}}\n"), "", "is also a variable of the custom secret"},
+		{"ssh no keys", entry("    ssh_agent: {confirm: true}\n"), "", "needs at least one key"},
+		{"ssh disabled keys", entry("    ssh_agent: {enabled: false, keys: [a]}\n"), "", "keys and confirm need enabled: true"},
+		{"setup empty", entry("    setup: [\"  \"]\n"), ":4:13: sandboxes.web.setup[0]: ", "the setup line is empty"},
+		{"setup long", entry("    setup: [\"" + strings.Repeat("x", MaxSetupLine+1) + "\"]\n"), "", "the limit is 4096"},
+		{"setup map", entry("    setup: {a: b}\n"), ":4:12: ", "must be a list"},
+		{"same identity", "version: 1\nsandboxes:\n  web: {agent: claude}\n  api: {agent: claude, mode: direct}\n", "", "each one needs a name"},
+		{"same name", "version: 1\nsandboxes:\n  web: {name: dev}\n  api: {name: dev}\n", ":4:15: ", "the entry \"web\" has the same name \"dev\""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := parseText(t, tc.text)
+			if err == nil {
+				t.Fatalf("no error; file %+v", f)
+			}
+			var hit bool
+			for _, e := range leafErrors(t, err) {
+				text := e.Error()
+				i := strings.Index(text, FileName)
+				if i < 0 {
+					t.Fatalf("error %q does not name the file", text)
+				}
+				rest := text[i+len(FileName):]
+				if strings.HasPrefix(rest, tc.pos) && strings.Contains(rest, tc.want) {
+					hit = true
+				}
+			}
+			if !hit {
+				t.Fatalf("error %q: want position %q and text %q", err, tc.pos, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseManyErrors(t *testing.T) {
+	text := "version: 1\nsandboxes:\n  web:\n    mode: copy\n    ports: [x]\n  api:\n    backend: docker\n"
+	_, err := parseText(t, text)
+	errs := leafErrors(t, err)
+	if len(errs) != 3 {
+		t.Fatalf("got %d errors, want 3: %v", len(errs), err)
+	}
+	for i := 1; i < len(errs); i++ {
+		if errs[i].Pos.Line < errs[i-1].Pos.Line {
+			t.Fatalf("errors not in the order of the file: %v", err)
+		}
+	}
+}
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, FileName)
+	if err := os.WriteFile(p, []byte(goodFile), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.Path != p {
+		t.Fatalf("path %q", f.Path)
+	}
+	if _, err := Load(filepath.Join(dir, "missing.yaml")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("missing file: %v", err)
+	}
+	if _, err := Load(dir); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("folder: %v", err)
+	}
+	big := filepath.Join(dir, "big.yaml")
+	if err := os.WriteFile(big, []byte("version: 1\n#"+strings.Repeat("x", 2*MaxFileSize)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(big); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("large file: %v", err)
+	}
+}
+
+func TestFind(t *testing.T) {
+	root := t.TempDir()
+	mk := func(parts ...string) string {
+		p := filepath.Join(append([]string{root}, parts...)...)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	write := func(dir string) string {
+		p := filepath.Join(dir, FileName)
+		if err := os.WriteFile(p, []byte(goodFile), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	home := mk("home")
+	repo := mk("home", "repo")
+	deep := mk("home", "repo", "a", "b")
+	mk("home", "repo", ".git")
+
+	// No file: the search stops at the Git work tree.
+	write(home)
+	if _, err := Find(deep, home); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "Git work tree") {
+		t.Fatalf("stop at .git: %v", err)
+	}
+	// A file in the work tree.
+	want := write(repo)
+	if got, err := Find(deep, home); err != nil || got != want {
+		t.Fatalf("Find = %q, %v; want %q", got, err, want)
+	}
+	// A file in the folder itself.
+	want = write(deep)
+	if got, err := Find(deep, home); err != nil || got != want {
+		t.Fatalf("Find = %q, %v; want %q", got, err, want)
+	}
+	// With no .git, the search stops after the home folder.
+	other := mk("home", "x", "y")
+	if got, err := Find(other, home); err != nil || got != filepath.Join(home, FileName) {
+		t.Fatalf("Find = %q, %v", got, err)
+	}
+	above := mk("top")
+	write(root)
+	inner := mk("top", "home2", "z")
+	if _, err := Find(inner, filepath.Join(above, "home2")); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("stop at home: %v", err)
+	}
+	// A folder with the name of the file is an error.
+	mk("dirfile", FileName)
+	if _, err := Find(filepath.Join(root, "dirfile"), ""); err == nil || errors.Is(err, ErrNotFound) {
+		t.Fatalf("folder named %s: %v", FileName, err)
+	}
+}
+
+func TestCleanText(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain":           "plain",
+		"a\x1b[31mb":      "a [31mb",
+		"a\u202eb\nc":     "a b c",
+		"bad \xff utf":    "bad   utf",
+		"  trim  ":        "trim",
+		"line\u2028break": "line break",
+	} {
+		if got := cleanText(in, 100); got != want {
+			t.Errorf("cleanText(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := cleanText(strings.Repeat("x", 20), 10); got != "xxxxxxxxxx..." {
+		t.Errorf("cut: %q", got)
+	}
+	if got := quote("a\u202eb", 10); got != `"a\u202eb"` {
+		t.Errorf("quote: %s", got)
+	}
+}
+
+// TestCustomEnvRules compares the rules for the guest variables of a
+// custom secret with the rules of the daemon.
+func TestCustomEnvRules(t *testing.T) {
+	names := []string{
+		"STRIPE_KEY", "A", "_X", "X1", "stripe_key", "1A", "A-B", "A.B", "", strings.Repeat("A", 128), strings.Repeat("A", 129),
+		"SANDPIT", "SANDPIT_X", "LD_PRELOAD", "LD", "PATHS",
+	}
+	names = append(names, reservedCustomEnv...)
+	for _, name := range names {
+		_, err := credentials.ValidateCustom(credentials.Custom{Scope: "global", Name: "x", Host: "a.example", Env: []string{name}})
+		if got, want := validCustomEnv(name), err == nil; got != want {
+			t.Errorf("validCustomEnv(%q) = %v; the daemon accepts it: %v (%v)", name, got, want, err)
+		}
+	}
+}

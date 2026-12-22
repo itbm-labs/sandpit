@@ -13,6 +13,13 @@
 // the adapter, and its env label is a subset of the adapter environment.
 // A test checks this.
 //
+// Claude Code, Codex and Gemini CLI have an OAuth adapter (OAuth): the
+// agent can sign in with an account, and the daemon keeps the real tokens
+// on the host. The adapter makes the credential files of the agent from the
+// placeholder tokens of a sandbox (AgentFiles). The rules of such an agent
+// have each authorize, token and API host of its OAuth provider, so that a
+// login in the sandbox works with the default policy.
+//
 // Each built-in adapter has a phase and an availability flag. Available
 // tells if this version of Sandpit supports the adapter. Phase is data for
 // the documentation and the API: it tells when an adapter that is not
@@ -38,6 +45,16 @@ type Agent struct {
 	Env map[string]string `json:"env,omitempty"`
 	// Phase is the roadmap phase that supports the agent.
 	Phase int `json:"phase"`
+	// StatePaths are the guest paths of the agent state, for example the
+	// session history and the credential files. A template save leaves
+	// them out of the template. A path is absolute, or it starts with
+	// "~/", which is the home folder of the agent user. The template
+	// labels do not change them.
+	StatePaths []string `json:"state_paths,omitempty"`
+	// OAuth is the OAuth adapter, or nil when the agent has no
+	// subscription login that Sandpit supports. The template labels do
+	// not change it. See AgentFiles.
+	OAuth *OAuth `json:"-"`
 
 	// available is true when this version of Sandpit supports the agent.
 	// Only the built-in table sets it.

@@ -50,6 +50,13 @@ func TestValidateSample(t *testing.T) {
 	if err := p.Validate(); err != nil {
 		t.Fatal(err)
 	}
+	// A stream network card (OpenVMM): no descriptor and no path.
+	s := sample()
+	s.Net = &Net{Stream: true, MAC: "5a:94:ef:e4:0c:de"}
+	s.Libkrun, s.Libkrunfw, s.Kernel = "", "", "/lib/sandpit/guest/vmlinux"
+	if err := s.Validate(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestValidateErrors(t *testing.T) {
@@ -107,6 +114,10 @@ func TestValidateErrors(t *testing.T) {
 		{"net and console on one fd", func(v *VM) { v.Console.FD = v.Net.FD }, "same descriptor"},
 		{"net with a big fd", func(v *VM) { v.Net.FD = 1 << 40 }, "file descriptor"},
 		{"net with a long path", func(v *VM) { v.Net.FD, v.Net.Path = 0, sock }, "too long"},
+		{"stream net with fd", func(v *VM) { v.Net.Stream = true }, "no fd and no path"},
+		{"stream net with path", func(v *VM) { v.Net.FD, v.Net.Path, v.Net.Stream = 0, "/run/net.sock", true }, "no fd and no path"},
+		{"stream net with no MAC", func(v *VM) { v.Net.FD, v.Net.Stream, v.Net.MAC = 0, true, "" }, "bad MAC"},
+		{"stream net with gateway MAC", func(v *VM) { v.Net.FD, v.Net.Stream, v.Net.MAC = 0, true, netconf.GatewayMAC }, "gateway"},
 		{"no MAC", func(v *VM) { v.Net.MAC = "" }, "bad MAC"},
 		{"upper-case MAC", func(v *VM) { v.Net.MAC = "5A:94:EF:E4:0C:DE" }, "bad MAC"},
 		{"long MAC", func(v *VM) { v.Net.MAC = "00:00:00:00:fe:80:00:00:00:00:00:00:02:00:5e:10:00:00:00:01" }, "bad MAC"},
@@ -157,6 +168,20 @@ func TestParseRoundTrip(t *testing.T) {
 		if !bytes.Contains(data, []byte(name)) {
 			t.Errorf("the JSON text has no %s:\n%s", name, data)
 		}
+	}
+	// A stream network card keeps its flag, and a card of another kind has
+	// no "stream" name.
+	if bytes.Contains(data, []byte(`"stream"`)) {
+		t.Errorf("the JSON text has \"stream\":\n%s", data)
+	}
+	st := sample()
+	st.Net = &Net{Stream: true, MAC: "5a:94:ef:e4:0c:de"}
+	data, err = st.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Parse(data); err != nil || !reflect.DeepEqual(got, st) || !bytes.Contains(data, []byte(`"stream": true`)) {
+		t.Errorf("stream round trip: %+v %v\n%s", got, err, data)
 	}
 	// Empty optional parts are left out.
 	min := sample()

@@ -15,8 +15,9 @@
 // instance, because the host limit fs.inotify.max_user_instances is 128
 // by default. On macOS, the Source makes one FSEvents stream for each
 // Watch (see "macOS" below). The macOS Source needs cgo: a build with
-// CGO_ENABLED=0 gets ErrUnsupported. On other systems, New returns
-// ErrUnsupported.
+// CGO_ENABLED=0 gets ErrUnsupported. On Windows, the Source opens one
+// folder handle for each root (see "Windows" below). On other systems,
+// New returns ErrUnsupported.
 //
 // Source.Watch starts a Watch for one sandbox. Options.Roots gives the
 // host folders, usually the sources of the mounts. The index of a root is
@@ -155,4 +156,38 @@
 // the time of Replayed. The Source then drops the event. On a file system
 // with a resolution of one second (HFS+), a write in the same second as
 // the replay can look like an echo.
+//
+// # Windows
+//
+// The Source opens a folder handle for each root, and reads its changes
+// with ReadDirectoryChangesW. One call reports the changes of the root and
+// of all folders under it, so the Source keeps no watch for each folder.
+// Watches gives the number of roots, and Limited stays false. The handle
+// lets other programs remove and rename the root. But while the Watch is
+// open, Windows does not let a program rename a folder above the root.
+//
+//   - The handle must name the folder of the open os.Root of the root.
+//     When a link took the place of the folder between the two opens,
+//     Watch fails.
+//   - Each change record gives an action and the path relative to the
+//     root. parseNotify checks the size of each record. The Source maps
+//     the actions as the macOS Source maps the flags, and it looks at the
+//     path through the os.Root: added gives FSCreate, a new name gives
+//     FSRename, modified gives FSWrite, and a path that is gone gives
+//     FSRemove.
+//   - A record has no flag that tells a change of the data from a change
+//     of the metadata. Thus a modified record in EchoWindow after
+//     Replayed is an echo when the write time of the path is not after
+//     the time of Replayed.
+//   - A name with a stream ("file.txt:Zone.Identifier") gives a change of
+//     the file, because the guest sees no streams.
+//   - A name that is not valid UTF-16 gives an FSWrite event for the
+//     parent folder.
+//   - For a folder that comes later or moves into the root, the Source
+//     gives an FSCreate event for each entry in it, as on macOS. It does
+//     not go into a link or a junction.
+//   - A full buffer (64 KiB) means that Windows lost changes. It gives
+//     FSOverflow, and the guest replays each root. A handle that fails,
+//     for example because the root is gone, also gives FSOverflow. The
+//     root then has no events.
 package fsevents

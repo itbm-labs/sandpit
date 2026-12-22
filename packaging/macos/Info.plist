@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Info.plist file of Sandpit.app, the desktop app for macOS.
+     make-dmg.sh copies it into the app bundle and sets the two version keys
+     to the version of the release. The bundle identifier is the
+     application ID of the app. The launchd agent of the daemon names the
+     same ID (internal/service). -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>Sandpit</string>
+	<key>CFBundleExecutable</key>
+	<string>sandpit-desktop</string>
+	<key>CFBundleIconFile</key>
+	<string>Sandpit</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.itbm.sandpit.desktop</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Sandpit</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.0.0</string>
+	<key>CFBundleVersion</key>
+	<string>0.0.0</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.developer-tools</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright The Sandpit Authors. Licensed under the Apache License, Version 2.0.</string>
+	<key>NSSupportsAutomaticGraphicsSwitching</key>
+	<true/>
+</dict>
+</plist>

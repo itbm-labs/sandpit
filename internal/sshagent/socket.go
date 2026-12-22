@@ -111,11 +111,14 @@ type env struct {
 	// launchd returns the SSH_AUTH_SOCK value of launchd. It is nil when
 	// the host has no launchd.
 	launchd func(context.Context) (string, error)
+	// first are the entries of the discovery list that only this OS has,
+	// for example the agent pipe of Windows. They come first.
+	first []Candidate
 }
 
 func hostEnv() env {
 	home, _ := os.UserHomeDir()
-	return env{uid: os.Getuid(), home: home, runtimeDir: runtimeDir(), launchd: launchdSocket}
+	return env{uid: os.Getuid(), home: home, runtimeDir: runtimeDir(), launchd: launchdSocket, first: osCandidates}
 }
 
 // Candidates returns the fixed discovery list for this host, with no
@@ -124,7 +127,7 @@ func hostEnv() env {
 func Candidates() []Candidate { return hostEnv().candidates() }
 
 func (e env) candidates() []Candidate {
-	var c []Candidate
+	c := append([]Candidate(nil), e.first...)
 	if e.runtimeDir != "" {
 		c = append(c,
 			Candidate{filepath.Join(e.runtimeDir, "ssh-agent.socket"), SourceSystemd},
@@ -235,8 +238,12 @@ func (s Socket) Dial(ctx context.Context) (net.Conn, error) {
 }
 
 // dial checks the socket at path, connects to it and checks the peer. uid is
-// the user ID of the daemon.
+// the user ID of the daemon. A named pipe path (\\.\pipe\NAME, Windows only)
+// goes to dialPipe, which checks the process that serves the pipe.
 func dial(ctx context.Context, path string, uid int) (net.Conn, error) {
+	if isPipePath(path) {
+		return dialPipe(ctx, path)
+	}
 	resolved, err := checkSocket(path, uid)
 	if err != nil {
 		return nil, err

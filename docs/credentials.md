@@ -1,9 +1,9 @@
 # Credentials
 
 This page explains how Sandpit keeps your API keys, tokens and SSH keys out
-of the sandbox: the built-in services, the custom secrets, the placeholders,
-the injection on the host, the blocks for misuse, the secret store, and SSH
-agent forwarding.
+of the sandbox: the built-in services, the OAuth logins, the custom secrets,
+the placeholders, the injection on the host, the blocks for misuse, the
+secret store, and SSH agent forwarding.
 
 ## How credential injection works
 
@@ -54,6 +54,9 @@ You can use all the services in this table now. `sandpit services` lists
 the services, and the `AVAILABLE` column shows `yes` for each of them. The
 `PHASE` column tells the roadmap phase that added the service. The API
 lists the services at `GET /v1/services`.
+
+The services `anthropic`, `openai` and `google` also take an OAuth login in
+place of an API key. See [OAuth logins](#oauth-logins).
 
 An agent gets the placeholders of the services of its adapter or template.
 A sandbox gets a placeholder only for a service that has a secret in the
@@ -283,7 +286,8 @@ $ sandpit secret set github --sandbox claude-my-app
 
 A secret has a scope: `global`, or the name of a sandbox. A sandbox secret
 wins over a global secret. `sandpit rm NAME` removes the sandbox secrets and
-the sandbox custom secrets of that sandbox.
+the sandbox custom secrets of that sandbox. It also cancels the OAuth logins
+on the host for that sandbox. A create that fails does the same.
 
 ## List and remove secrets
 
@@ -292,10 +296,22 @@ $ sandpit secret ls
 $ sandpit secret rm anthropic
 ```
 
-`sandpit secret ls` shows the names, the scopes, the kinds (`service` or
-`custom`), the guest variables and the hosts, never the values. No command
-and no API endpoint returns a secret value. For a custom secret,
-`sandpit secret rm` also removes the definition.
+`sandpit secret ls` shows the names, the scopes, the kinds, the guest
+variables and the hosts, never the values. No command and no API endpoint
+returns a secret value. For a custom secret, `sandpit secret rm` also
+removes the definition.
+
+| Kind | Secret |
+| --- | --- |
+| `service` | A value of a built-in service, for example an API key. |
+| `custom` | A custom secret. See [Custom secrets](#custom-secrets). |
+| `oauth` | An OAuth login. See [OAuth logins](#oauth-logins). |
+
+For an OAuth login, the `EXPIRES` column shows when the access token
+expires, for example `in 7 hours`. The daemon refreshes the token before
+that time. `expired` tells you that the access token has expired. The
+gateway refreshes it at the next request of the agent. `login needed` tells
+you to log in again.
 
 ## Copy a secret from your shell
 
@@ -320,6 +336,297 @@ After that, you can remove the variable from your shell.
 
 For the `aws` service, `import-env` reads the three variables of an AWS key
 together. See [Amazon Bedrock](#amazon-bedrock).
+
+## OAuth logins
+
+Claude Code, Codex and Gemini CLI can use an account in place of an API key:
+a Claude account for Claude Code, a ChatGPT account for Codex, and a Google
+account for Gemini CLI. With an OAuth login, the real tokens stay on the
+host, in the secret store. The sandbox gets only placeholder tokens. The
+gateway writes the real access token into the requests to the API host of
+the provider. The daemon refreshes the tokens on the host.
+
+| Service | Agent | Methods on the host | API host | Token hosts |
+| --- | --- | --- | --- | --- |
+| `anthropic` | `claude` | `browser`, `manual` | `api.anthropic.com` | `platform.claude.com`, `console.anthropic.com` |
+| `openai` | `codex` | `browser`, `device` | `chatgpt.com` | `auth.openai.com` |
+| `google` | `gemini` | `browser`, `manual` | `cloudcode-pa.googleapis.com`, `oauth2.googleapis.com` | `oauth2.googleapis.com` |
+
+For `google`, `oauth2.googleapis.com` is a token host and an API host.
+Its token endpoint gets no token. Its token information endpoint
+(`/tokeninfo`), which Gemini CLI uses to check the access token, gets the
+real token.
+
+The `LOGIN` column of `sandpit services` shows the services that have a
+login, and their methods. The other services take only a value.
+
+You can log in on the host or in the sandbox. A login on the host is
+better: it works for all sandboxes, and it needs no browser URL from the
+sandbox.
+
+### Log in on the host
+
+1. Start the login:
+
+   ```console
+   $ sandpit secret login anthropic
+   ```
+
+2. Sign in on the page of the provider.
+3. Wait until the CLI shows that the secret is set:
+
+   ```console
+   Secret anthropic is set for global with an OAuth login (account you@example.com).
+   ```
+
+The login goes to the global scope. To log in for one sandbox only, give
+the sandbox name:
+
+```console
+$ sandpit secret login openai --sandbox codex-my-app
+```
+
+A login replaces the secret of the service in its scope, also an API key.
+`sandpit secret set SERVICE --oauth` does the same as
+`sandpit secret login SERVICE`.
+
+| Method | What you do |
+| --- | --- |
+| `browser` | The CLI opens the page of the provider in a browser on the host. After the sign-in, the page sends the browser to a loopback port of the host, where the daemon gets the code. |
+| `manual` | You open the URL in a browser on any computer. After the sign-in, the page shows a code. You paste the code when the CLI asks for it. |
+| `device` | You open the page of the provider on any computer. You type the code that the CLI shows. |
+
+- The default method is `browser`. In an SSH session, the default is
+  `manual` for `anthropic` and `google`, and `device` for `openai`. On
+  Linux with no `DISPLAY` and no `WAYLAND_DISPLAY`, the default is also
+  `manual` or `device`.
+- To select a method, give `--method`, for example
+  `sandpit secret login openai --method device`.
+- To get the URL and not open a browser, give `--no-browser`.
+- The CLI opens the URL with the program of the setting
+  `oauth.open_command`. When the setting is empty, the CLI uses `BROWSER`,
+  `xdg-open`, `open` or `rundll32`. See [Settings](configuration.md).
+- A browser login listens on a loopback port of the host for the redirect
+  of the provider. `anthropic` and `google` use a free port. `openai` uses
+  port 1455, or port 1457 when 1455 is in use. When both ports are in use,
+  the login fails. Stop the program that uses the port, or use the `device`
+  method.
+- For a manual login of `anthropic`, the page shows the code and the state
+  value of the login. For a manual login of `google`, the page shows only
+  the code. Copy all of the text that the page shows. The PKCE verifier of
+  the login binds the code to the login.
+- For a manual login, the CLI asks for the code with no echo. In a
+  terminal, it asks again after a code that is not valid, at most 3 times.
+- When stdin is not a terminal, the CLI reads the code from the first line
+  of stdin. With `--no-input` in a terminal, a manual login fails.
+- The CLI waits for the login for at most 10 minutes. To change this time,
+  give `--timeout`, for example `--timeout 15m`. With `--timeout 0`, only
+  the time limit of the daemon applies.
+- The daemon stops a browser or manual login after 10 minutes, and a device
+  login after 15 minutes.
+- Press Ctrl-C to cancel the login. The CLI then also cancels the login on
+  the daemon.
+- A new login for the same scope and service cancels a login that still
+  waits. The daemon runs at most 16 logins on the host at the same time.
+- With `--format json`, the CLI writes the login operation as one JSON line
+  when the login starts, and again when it is complete. The steps go to
+  stderr.
+
+The API starts a login with `POST /v1/secrets/{scope}/{name}/login`. The
+[OpenAPI file](api.md#the-openapi-file) describes the request.
+
+### Log in in the sandbox
+
+The agent can also log in itself in the sandbox, for example with `/login`
+in Claude Code, with `codex login` in Codex, or with `/auth` in Gemini
+CLI. The agent opens the login URL with the browser shim of Sandpit.
+
+The sandbox gets the variable
+`BROWSER=/run/sandpit-browser/sandpit-browser` when the setting
+`oauth.browser_shim` is on. It is on by default. The shim sends each URL
+that a program in the sandbox opens to the daemon.
+
+1. The agent opens the login URL of its provider with the shim.
+2. The daemon checks the URL. A login URL of a service of the sandbox opens
+   in a browser on the host when the network policy allows its host.
+3. When the URL has a loopback redirect, the daemon first forwards the same
+   port of the host to the sandbox. The redirect of the browser then
+   reaches the agent.
+4. The agent sends the code to the token endpoint of the provider. The
+   gateway does the exchange, keeps the real tokens and gives the agent
+   placeholder tokens.
+
+- A login in the sandbox goes to the scope of that sandbox, never to the
+  global scope. An API key of the service in the scope of the sandbox
+  blocks the login. The agent then gets the error `access_denied`.
+- A sandbox has at most 2 open redirect forwards. A forward closes
+  60 seconds after the login, after 10 minutes with no login, or when the
+  sandbox stops.
+- When another program uses the host port of the redirect, the URL does
+  not open. For example, a login of Codex on the host uses port 1455.
+- When no program on the host can open the URL, the shim writes a message
+  and the URL to stderr. Open the URL in a browser on the host.
+- A sandbox can send at most 5 URLs in each minute.
+- Other URLs, and login URLs of hosts that no rule allows, need an
+  approval. See [Approvals of URLs](network-policy.md#approvals-of-urls).
+- After the login, the daemon sends the agent files with the new
+  placeholders to the sandbox.
+
+In a manual or device login of the agent, you type the code in the agent.
+The gateway also does the token exchange of these logins.
+
+Gemini CLI uses its manual login in a sandbox, because the sandbox has no
+display:
+
+1. Gemini CLI shows the login URL.
+2. Open the URL in a browser on the host, and sign in.
+3. Copy the code that the page of Google shows.
+4. Paste the code in Gemini CLI.
+
+After this login, Gemini CLI asks `www.googleapis.com` for the account
+with the access placeholder. No agent rule allows that host, and the login
+does not bind it. So the network policy refuses the request. When approvals
+are on, the gateway asks you first. You can deny the request. When a rule
+allows the host, Google gets only the placeholder and refuses the request.
+The gateway never writes the real token into a request to that host.
+Gemini CLI continues, and the daemon writes the account to
+`~/.gemini/google_accounts.json`. A login on the host does not cause this
+request.
+
+### Placeholders and agent files
+
+At each start, a sandbox gets placeholder tokens of the login in the files
+of its agent. The real tokens never go into the sandbox.
+
+| Agent | Files |
+| --- | --- |
+| `claude` | `~/.claude/.credentials.json` (mode 0600), and the key `oauthAccount` in `~/.claude.json` |
+| `codex` | `~/.codex/auth.json` (mode 0600) |
+| `gemini` | `~/.gemini/oauth_creds.json` (mode 0600), the auth type `oauth-personal` in `~/.gemini/settings.json`, and the account in `~/.gemini/google_accounts.json` |
+
+- The files go to the home folder of the agent user. Sandpit does not
+  follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
+- Each object that Sandpit writes for `claude` and `codex` has the key
+  `"sandpit_placeholders": true`. When a key holds a value that Sandpit did
+  not write, the guest agent keeps the file. An example is a login or an
+  API key that you made in the sandbox.
+- The files of `gemini` have no such key. Sandpit writes a key of these
+  files only when the file does not have the key. So a login that you made
+  in the sandbox stays, and an auth type that you selected in Gemini CLI
+  stays.
+- After a Google login, Gemini CLI uses the login and not the API key. To
+  use an API key again, select it with `/auth` in Gemini CLI.
+- A running sandbox gets new files at once after a login on the host. A
+  stopped sandbox gets them at its next start.
+- With a login, the sandbox gets no `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,
+  `GEMINI_API_KEY` or `GOOGLE_API_KEY` variable for that service.
+- The access placeholder of `anthropic` starts with
+  `sk-ant-oat01-sandpit`. The placeholders of `openai` are JSON Web Tokens
+  with the real header and claims and a placeholder signature. Codex can
+  then read the claims, and the expiry is the same as the real token.
+- The access placeholder of `google` starts with `ya29.sandpit`, and its
+  refresh placeholder starts with `1//sandpit`.
+
+### Token refresh
+
+The daemon refreshes the tokens on the host:
+
+- The gateway refreshes a login when its access token expires within
+  1 minute. While the access token works, the request continues and the
+  refresh runs in the background.
+- For each login, the daemon makes at most one refresh at a time, and at
+  most one in each 30 seconds.
+- When the agent asks for a refresh, the host answers. The daemon refreshes
+  the login when it expires within 5 minutes. The agent gets new
+  placeholders. A placeholder refresh token never goes to the provider.
+- For `google`, the refresh placeholder stays the same after a refresh,
+  because Gemini CLI keeps its first refresh token. Google also keeps the
+  refresh token of a login.
+- A refresh request with a refresh token that the sandbox did not get from
+  Sandpit gets 400 `invalid_grant`.
+- Each refresh on the host sends an `oauth.refresh` event.
+- When the provider refuses the refresh token, you must log in again. The
+  daemon sends the alert `oauth-needs-login` with the command to run.
+  `sandpit secret ls` shows `login needed` in the `EXPIRES` column. The
+  daemon tries no refresh until a new login replaces the old one.
+- When the stored login is not valid, requests to the API host fail with
+  an error that tells you to log in again. Requests to a token host
+  continue with no token, so that the agent can log in in the sandbox.
+
+To log in again, run the same `sandpit secret login` command.
+
+### Blocked OAuth endpoints
+
+The gateway blocks the requests that could give the sandbox a real token
+or an API key:
+
+| Request | Answer |
+| --- | --- |
+| `POST api.anthropic.com/api/oauth/claude_cli/create_api_key` (makes an API key) | 403 `access_denied` |
+| A token exchange, for example Codex asks for an API key with its ID token | 400 `unsupported_grant_type` |
+| Another grant type | 400 `unsupported_grant_type` |
+| A code exchange with the client ID of another program | 400 `invalid_client` |
+
+- Each blocked request has a record in the policy log with the decision
+  `deny` and the rule `builtin:oauth-blocked`.
+- A revoke request of the agent gets a local answer. The daemon forgets the
+  placeholders of the sandbox. It revokes and removes only a login that the
+  agent made in the sandbox.
+- With an `openai` login, `api.openai.com` gets no token. An `openai`
+  placeholder sent there is misuse.
+- With a `google` login, `generativelanguage.googleapis.com` gets no token.
+  A `google` placeholder sent there is misuse. The other Google hosts also
+  get no token.
+- Each placeholder of a login is misuse outside the API and token hosts of
+  its provider. See [Misuse blocks](#misuse-blocks).
+
+### Network rules for a login
+
+The `claude`, `codex` and `gemini` agents have the network rules of the
+login hosts.
+See [Agent rules](network-policy.md#agent-rules). A sandbox keeps the rules
+of its create. A sandbox that you made with an earlier version of Sandpit
+does not have these rules. Make the sandbox again, or add the rules:
+
+```console
+$ sandpit policy allow network claude.com:443 platform.claude.com:443 console.anthropic.com:443 --sandbox claude-my-app
+$ sandpit policy allow network auth.openai.com:443 chatgpt.com:443 --sandbox codex-my-app
+$ sandpit policy allow network accounts.google.com:443 oauth2.googleapis.com:443 cloudcode-pa.googleapis.com:443 --sandbox gemini-my-app
+```
+
+A `codex` sandbox needs `chatgpt.com` also for a login on the host, because
+Codex sends its requests there with a ChatGPT login. A `gemini` sandbox
+needs `cloudcode-pa.googleapis.com` and `oauth2.googleapis.com` also for a
+login on the host, because Gemini CLI sends its requests there with a
+Google login.
+
+### Remove a login
+
+```console
+$ sandpit secret rm openai
+```
+
+`sandpit secret rm` removes the tokens from the host. For `openai`, the
+daemon also asks the provider to revoke the tokens, for at most 15 seconds.
+It removes the tokens also when the revoke fails. For `anthropic` and
+`google`, the daemon sends no revoke request. To end a Google login, remove
+the access of Gemini CLI in your Google account. `sandpit rm NAME` removes
+the logins in the scope of the sandbox.
+
+### Limits of OAuth logins
+
+- Sandpit uses the public client IDs of Claude Code, Codex and Gemini CLI,
+  and the public client secret of Gemini CLI. When a provider changes its
+  login, a new version of Sandpit can be necessary. Until then, use an API
+  key.
+- Only the `claude`, `codex` and `gemini` agents get agent files. Other
+  agents, for example `opencode`, get no variable for a service with a
+  login. Give such a sandbox an API key in its own scope.
+- The daemon refuses an access or ID token of more than 16 KiB, a refresh
+  token of more than 4 KiB, and a login record of more than 64 KiB.
+- The daemon does not open a browser for a login on the host. The CLI
+  opens it, so a login with the `browser` method needs the CLI and the
+  daemon on the same computer.
 
 ## Custom secrets
 
@@ -655,6 +962,54 @@ when the agent of your shell is not the agent that the daemon uses. When
 the daemon cannot connect to the agent of the host, it closes the guest
 connection.
 
+### The SSH agent of the host on Windows
+
+On Windows, the daemon uses named pipes, not Unix sockets. With no
+`ssh_agent.socket` setting, it uses the pipe of the OpenSSH agent of
+Windows, `\\.\pipe\openssh-ssh-agent`. It does not look for other pipes,
+for example the pipe of Pageant. Another agent, for example 1Password, can
+serve the OpenSSH pipe. To use another pipe, put its name in
+`ssh_agent.socket`, for example `\\.\pipe\my-agent`.
+
+To use the OpenSSH agent of Windows:
+
+1. Open PowerShell as an administrator.
+2. Set the agent service to start automatically:
+
+   ```console
+   > Set-Service -Name ssh-agent -StartupType Automatic
+   ```
+
+3. Start the service:
+
+   ```console
+   > Start-Service ssh-agent
+   ```
+
+4. In a usual terminal, add your key to the agent:
+
+   ```console
+   > ssh-add $env:USERPROFILE\.ssh\id_ed25519
+   ```
+
+The daemon checks the process that serves the pipe for each connection.
+It accepts these processes:
+
+- a process of the daemon user, with a token that is not restricted, not
+  in an AppContainer, and of Medium integrity or higher;
+- the `ssh-agent` service of Windows. It runs as LocalSystem, and its
+  program must be `%SystemRoot%\System32\OpenSSH\ssh-agent.exe`. An
+  OpenSSH agent from another folder, for example Program Files, does not
+  pass.
+
+The daemon usually cannot read the token of a process that runs with
+administrator rights. Thus it refuses an agent of your user that runs
+with administrator rights. Start the agent in a usual terminal.
+
+Windows has no user IDs, so the daemon does not read public key files. To
+select keys for a sandbox, give the fingerprint or the comment of each
+key, not a file. See [Select the keys](#select-the-keys).
+
 ### Limits and risks
 
 - The daemon serves at most 8 guest connections to the agent at the same
@@ -710,7 +1065,8 @@ and `GET /v1/system/info` show the store that the daemon uses.
 
 - The keychain has no list operation. The daemon also keeps
   `~/.config/sandpit/secrets-index.json` with the names and the scopes of
-  the secrets, with no values.
+  the secrets, with no values. On Windows, this file is in
+  `%LOCALAPPDATA%\sandpit\config`.
 - The private key of the Sandpit CA is also in the store, in the scope
   `system`. `sandpit secret ls` does not show it.
 - On a headless server, the store is a file. Protect the home folder of the
@@ -719,9 +1075,35 @@ and `GET /v1/system/info` show the store that the daemon uses.
 Credential helpers for 1Password, Vault and cloud secret managers come in
 phase 4.
 
+### The secret store on Windows
+
+On Windows, the daemon uses these stores:
+
+| Store | When | Where |
+| --- | --- | --- |
+| `keychain` | The Windows Credential Manager works in the logon session of the daemon. | Your Credential Manager, as generic credentials with the names `sandpit:<scope>/<name>`. |
+| `file+dpapi` | The Credential Manager did not work when the daemon selected the store, and DPAPI works for your user. An example is an OpenSSH logon with a key, where Windows has no password for the session. | `%LOCALAPPDATA%\sandpit\config\secrets.json`, encrypted with the data protection API (DPAPI) of Windows for your user. |
+| `file` | Neither the Credential Manager nor DPAPI worked when the daemon selected the store. | `%LOCALAPPDATA%\sandpit\config\secrets.json`. The file is not encrypted. |
+
+- One Credential Manager item holds at most 2560 bytes, and a secret value
+  can have 64 KiB. Sandpit stores a long value in parts of at most 1800
+  bytes. The main item then holds a header, and the parts have the names
+  `sandpit:<scope>/<name>#<generation>.<part>`. Do not change or remove
+  these items yourself.
+- The daemon keeps the store that it selected first. When it uses the
+  secret file, it keeps the file also in a later session where the
+  Credential Manager works. When DPAPI works in that session, the daemon
+  encrypts a file that is not encrypted.
+- A file that DPAPI encrypted in a logon with a password cannot be
+  decrypted in a logon with a key. The daemon then does not start, and its
+  log says "the secret file is encrypted with DPAPI, but DPAPI cannot
+  decrypt it". Start the daemon in a session where you signed in to
+  Windows with your password.
+- The secret file has no access list of its own. It is in your profile
+  folder, which only you, the administrators and LocalSystem can read.
+
 ## Features of later phases
 
 | Feature | Phase |
 | --- | --- |
-| OAuth logins on the host for Claude Code and Codex (`sandpit secret login`) | Phase 3 |
 | Credential helpers (`sandpit-credential-<name>`) | Phase 4 |

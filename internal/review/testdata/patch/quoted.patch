@@ -1,0 +1,36 @@
+diff --git "a/esc\033[31m" "b/esc\033[31m"
+new file mode 100644
+--- /dev/null
++++ "b/esc\033[31m"
+@@ -0,0 +1,1 @@
++e
+diff --git "a/new\nline" "b/new\nline"
+new file mode 100644
+--- /dev/null
++++ "b/new\nline"
+@@ -0,0 +1,1 @@
++n
+diff --git "a/quote\"d" "b/quote\"d"
+new file mode 100644
+--- /dev/null
++++ "b/quote\"d"
+@@ -0,0 +1,1 @@
++q
+diff --git a/sp ace.txt b/sp ace.txt
+new file mode 100644
+--- /dev/null
++++ b/sp ace.txt	
+@@ -0,0 +1,1 @@
++s
+diff --git "a/tab\there" "b/tab\there"
+new file mode 100644
+--- /dev/null
++++ "b/tab\there"
+@@ -0,0 +1,1 @@
++t
+diff --git "a/\303\274n\303\257" "b/\303\274n\303\257"
+new file mode 100644
+--- /dev/null
++++ "b/\303\274n\303\257"
+@@ -0,0 +1,1 @@
++u

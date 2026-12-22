@@ -34,9 +34,7 @@ func TestStopSignals(t *testing.T) {
 				}
 				time.Sleep(20 * time.Millisecond)
 			}
-			if err := syscall.Kill(os.Getpid(), sig); err != nil {
-				t.Fatal(err)
-			}
+			raise(t, sig)
 			select {
 			case err := <-done:
 				if err != nil {
@@ -66,9 +64,7 @@ func TestSIGHUPRestartKeys(t *testing.T) {
 	if err := os.WriteFile(p.SettingsFile(), []byte(settings), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
-		t.Fatal(err)
-	}
+	raise(t, syscall.SIGHUP)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		b, _ := os.ReadFile(p.DaemonLog())

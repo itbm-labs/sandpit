@@ -186,7 +186,8 @@ func NewForwarder(d Dialer, opts Options) *Forwarder {
 //
 // Open returns an error that wraps ErrConflict when m overlaps another
 // mapping of the Forwarder (see Mapping.Overlaps), and when the Forwarder
-// already has MaxMappings mappings. Then Open changes nothing.
+// already has MaxMappings mappings that are not transient. Then Open
+// changes nothing.
 //
 // When the bind fails, the Forwarder keeps m in StateFailed with the
 // error, and Status shows it. Call Open again to try the bind again, or
@@ -200,7 +201,9 @@ func (f *Forwarder) Open(ctx context.Context, m Mapping) error {
 // OpenTransient is the same as Open, but Status marks the mapping as
 // Transient. The daemon does not save a transient mapping, for example
 // the redirect port of a login. Open of the same mapping makes it a normal
-// mapping. OpenTransient of a normal mapping changes nothing.
+// mapping. OpenTransient of a normal mapping changes nothing. The
+// transient mappings do not count in MaxMappings: the Forwarder has at
+// most MaxTransient of them.
 func (f *Forwarder) OpenTransient(ctx context.Context, m Mapping) error {
 	return f.open(ctx, m, true)
 }
@@ -237,14 +240,27 @@ func (f *Forwarder) open(ctx context.Context, m Mapping, transient bool) error {
 			return nil
 		}
 	default:
+		// Transient mappings have their own limit, MaxTransient, as in
+		// the Registry. So a login does not take the place of a
+		// published port, and a published port does not take the place
+		// of a login.
+		n := 0
 		for a, o := range f.entries {
 			if o.m.Overlaps(m) {
 				f.mu.Unlock()
 				return errConflict("Remove the old port first.",
 					"the host address %s overlaps %s, which this sandbox already publishes", addr, a)
 			}
+			if o.transient == transient {
+				n++
+			}
 		}
-		if len(f.entries) >= f.maxMappings {
+		switch {
+		case transient && n >= MaxTransient:
+			f.mu.Unlock()
+			return errConflict("Wait until a login of the sandbox ends.",
+				"the sandbox already has %d transient ports, the maximum", MaxTransient)
+		case !transient && n >= f.maxMappings:
 			f.mu.Unlock()
 			return errConflict("Remove a port first.",
 				"the sandbox already has %d published ports, the maximum", f.maxMappings)

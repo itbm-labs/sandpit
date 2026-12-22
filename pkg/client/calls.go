@@ -436,6 +436,81 @@ func (c *Client) DiskUsage(ctx context.Context) (*api.DiskUsage, error) {
 	return resp.JSON200, nil
 }
 
+// SaveTemplate starts the operation that saves a sandbox as a template.
+// The Template field of the operation has the new template when the
+// operation ends. A running sandbox gives an *Error with the code
+// conflict, unless req.Stop is true.
+func (c *Client) SaveTemplate(ctx context.Context, req api.TemplateSave) (*api.Operation, error) {
+	return withRetry(ctx, func(key string) (*api.Operation, error) {
+		resp, err := c.api.SaveTemplateWithResponse(ctx, &api.SaveTemplateParams{IdempotencyKey: &key}, req)
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+}
+
+// ClearMirror removes all data from the cache of the registry mirror. It
+// returns the number of bytes that the daemon removed.
+func (c *Client) ClearMirror(ctx context.Context) (int64, error) {
+	resp, err := c.api.ClearMirrorWithResponse(ctx)
+	if err != nil {
+		return 0, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return 0, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200.FreedBytes, nil
+}
+
+// DaemonSettings gets the default backend and resources of new sandboxes,
+// and the path of the settings file.
+func (c *Client) DaemonSettings(ctx context.Context) (*api.DaemonSettings, error) {
+	resp, err := c.api.GetDaemonSettingsWithResponse(ctx)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// UpdateDaemonSettings changes the default backend or resources of new
+// sandboxes. The daemon writes the change to the settings file. A field
+// that u does not set does not change.
+func (c *Client) UpdateDaemonSettings(ctx context.Context, u api.DaemonSettingsUpdate) (*api.DaemonSettings, error) {
+	resp, err := c.api.UpdateDaemonSettingsWithResponse(ctx, u)
+	if err != nil {
+		return nil, c.transportErr(err)
+	}
+	if resp.JSON200 == nil {
+		return nil, responseError(resp.HTTPResponse, resp.Body)
+	}
+	return resp.JSON200, nil
+}
+
+// ShutdownDaemon tells the daemon to stop, as SIGTERM does. The sandboxes
+// keep running. The daemon answers first, then stops. A daemon that does
+// not have this call gives an *Error with the code not_found or
+// not_implemented: stop it with a signal.
+func (c *Client) ShutdownDaemon(ctx context.Context) error {
+	_, err := withRetry(ctx, func(key string) (*api.ShutdownResult, error) {
+		resp, err := c.api.ShutdownDaemonWithResponse(ctx, &api.ShutdownDaemonParams{IdempotencyKey: &key})
+		if err != nil {
+			return nil, c.transportErr(err)
+		}
+		if resp.JSON202 == nil {
+			return nil, responseError(resp.HTTPResponse, resp.Body)
+		}
+		return resp.JSON202, nil
+	})
+	return err
+}
+
 func noContent(resp *http.Response, body []byte) error {
 	if resp != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		return nil

@@ -14,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
@@ -45,8 +48,9 @@ const (
 )
 
 // systemPaths are guest paths that a mount must not cover, because the
-// guest needs them.
-var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, "/etc/resolv.conf", "/etc/hosts"}
+// guest needs them. Sandpit makes the SSH agent, BROWSER and review
+// folders in the guest.
+var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // createPlan is a checked create request.
 type createPlan struct {
@@ -97,6 +101,10 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if xerr != nil {
 		return nil, xerr
 	}
+	labels, xerr := checkLabels(req.Labels)
+	if xerr != nil {
+		return nil, xerr
+	}
 	ref := req.Template
 	if ref == "" {
 		ref = s.Agents[ag.Name]
@@ -116,16 +124,21 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if xerr != nil {
 		return nil, xerr
 	}
+	if mode == ModeReview {
+		if xerr := checkReviewMounts(extra); xerr != nil {
+			return nil, xerr
+		}
+	}
 	if len(req.Shadows) > maxShadows {
 		return nil, errInvalid("", "too many shadow folders: %d (the limit is %d)", len(req.Shadows), maxShadows)
 	}
 	if len(req.Shadows) > 0 && mode == ModeClone {
 		return nil, errInvalid("Shadow folders work only in the mode direct. The clone is on the sandbox disk.", "a sandbox in clone mode cannot have shadow folders")
 	}
-	if len(req.Shadows) > 0 && mode != ModeDirect {
+	if len(req.Shadows) > 0 && mode != ModeDirect && mode != ModeReview {
 		return nil, errInvalid("Shadow folders are paths in the workspace.", "a mountless sandbox cannot have shadow folders")
 	}
-	if req.Worktree != "" && mode != ModeDirect {
+	if req.Worktree != "" && mode != ModeDirect && mode != ModeReview {
 		return nil, errInvalid("Give the repository as the workspace.", "--worktree needs a workspace")
 	}
 	beName, drv, chk, xerr := m.resolveBackend(ctx, req.Backend, s)
@@ -140,7 +153,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			return nil, xerr
 		}
 	}
-	if mode == ModeDirect {
+	if mode == ModeDirect || mode == ModeReview {
 		if ws, xerr = m.inspectWorkspace(req.Workspace); xerr != nil {
 			return nil, xerr
 		}
@@ -152,7 +165,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 			if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
-			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, ws, extra); xerr != nil {
+			if ws, xerr = m.makeWorktree(ctx, req, ag.Name, mode, ws, extra); xerr != nil {
 				return nil, xerr
 			}
 		}
@@ -164,6 +177,11 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	mounts, gitDirs, warnings, xerr := m.buildMounts(mode, ws, extra)
 	if xerr != nil {
 		return nil, xerr
+	}
+	if beName == backendOpenVMM {
+		if xerr := checkOpenVMMMounts(mounts); xerr != nil {
+			return nil, xerr
+		}
 	}
 	docker := s.DockerEnabled()
 	limited := slices.Clone(chk.Limited)
@@ -203,6 +221,11 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 	if reuse != nil {
 		// The SSH agent settings are fixed at create.
 		if xerr := checkReuseSSH(reuse.sb, req.SSHAgent != nil, sshCfg); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
+		// The labels are also fixed at create.
+		if xerr := checkReuseLabels(reuse.sb, labels); xerr != nil {
 			m.mu.Unlock()
 			return nil, xerr
 		}
@@ -249,17 +272,24 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 		GitDirs:   gitDirs,
 		Docker:    &docker,
 		SSHAgent:  sshCfg,
+		Labels:    labels,
 	}
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}
-	if mode == ModeDirect || mode == ModeClone {
-		sb.Workdir = ws.Path
+	if mode == ModeDirect || mode == ModeClone || mode == ModeReview {
+		sb.Workdir = guestPath(ws.Path)
 	}
 	if mode == ModeClone {
-		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: ws.Path}
+		sb.Clone = &CloneState{Source: ws.Path, Remote: cloneRemote(name), Path: guestPath(ws.Path)}
+	}
+	if mode == ModeReview {
+		sb.Review = &review.State{}
 	}
 	e := newEntry(sb, agentState{})
+	if mode == ModeReview {
+		e.review = &review.State{}
+	}
 	// The create holds the operation lock from the start, so that another
 	// create for the same workspace waits for it and never sees the
 	// creating state. Nobody else has the new entry, so this does not wait.
@@ -351,13 +381,14 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if w := copilotSecretWarning(m.sec, name, services); w != "" {
 		warnings = append(warnings, w)
 	}
-	if p.mode == ModeDirect {
+	if p.mode == ModeDirect || p.mode == ModeReview {
 		progress("checking the workspace")
 		var rel []string
+		gws := guestPath(p.ws.Path)
 		for _, s := range p.shadows {
-			rel = append(rel, strings.TrimPrefix(s, p.ws.Path+"/"))
+			rel = append(rel, strings.TrimPrefix(s, gws+"/"))
 		}
-		for _, w := range workspace.Check(ctx, p.ws.Path, rel, 0) {
+		for _, w := range checkWorkspace(ctx, p.mode, p.ws.Path, rel) {
 			msg := cleanText(w.Message, maxErrText)
 			warnings = append(warnings, msg)
 			m.alert(name, w.Kind, msg, map[string]string{"sandbox": name, "workspace": p.ws.Path})
@@ -466,6 +497,11 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 		}
 	}
 	_ = m.setTemplateRules(name, nil)
+	// As in doRemove, the OAuth placeholders go before the secrets: a
+	// client can start a host login for a sandbox that is being created,
+	// and Forget cancels it, so that a new sandbox with the same name
+	// never gets its record.
+	m.forgetOAuth(name)
 	if err := m.removeSecrets(name); err != nil {
 		m.log.Warn("cannot remove the secrets of a sandbox whose create failed", "sandbox", name, "err", err)
 	}
@@ -779,7 +815,7 @@ func lookupAgent(name string) (agents.Agent, *Error) {
 }
 
 func resolveMode(req CreateRequest) (Mode, *Error) {
-	const hint = "Use the mode direct, mountless or clone."
+	const hint = "Use the mode direct, mountless, clone or review."
 	switch req.Mode {
 	case "":
 		if req.Workspace != "" || req.Worktree != "" {
@@ -809,7 +845,11 @@ func resolveMode(req CreateRequest) (Mode, *Error) {
 		}
 		return ModeClone, nil
 	case ModeReview:
-		return "", errPhase("Review mode", 3)
+		if req.Workspace == "" {
+			return "", errInvalid("Give a workspace folder. Review mode shows the changes of the sandbox to the files of that folder.",
+				"a sandbox in review mode needs a workspace")
+		}
+		return ModeReview, nil
 	}
 	return "", errInvalid(hint, "unknown workspace mode %q", cleanText(string(req.Mode), 64))
 }
@@ -819,19 +859,23 @@ const (
 	backendGVisor  = "gvisor"
 	backendLibkrun = "libkrun"
 	backendVZ      = "vz"
+	backendOpenVMM = "openvmm"
 )
 
 // autoBackends are the backends that the value auto selects from, in this
 // order. The microVM backends come first, because each microVM has its own
 // guest kernel.
-var autoBackends = []string{backendLibkrun, backendVZ, backendGVisor}
+var autoBackends = []string{backendLibkrun, backendVZ, backendOpenVMM, backendGVisor}
 
 // microVMBackend returns the backend that the value microvm names on the
-// operating system goos (runtime.GOOS): vz on macOS, libkrun on the other
-// systems.
+// operating system goos (runtime.GOOS): vz on macOS, openvmm on Windows,
+// libkrun on the other systems.
 func microVMBackend(goos string) string {
-	if goos == "darwin" {
+	switch goos {
+	case "darwin":
 		return backendVZ
+	case "windows":
+		return backendOpenVMM
 	}
 	return backendLibkrun
 }
@@ -887,24 +931,22 @@ func (m *manager) defaultBackend(ctx context.Context) string {
 
 // DefaultBackend returns the backend that a create with no backend gets
 // now. The value auto of the backend setting selects the first backend of
-// libkrun, vz and gvisor that the daemon has and that works on this host.
-// It uses the cached availability checks of the manager. The value
-// microvm selects the microVM backend of the host: libkrun on Linux, vz
-// on macOS. When no backend works, DefaultBackend returns gvisor (or the
-// microVM backend on a host with no gVisor backend), and a create gives
-// the reason. ctx limits a check that is not in the cache.
+// libkrun, vz, openvmm and gvisor that the daemon has and that works on
+// this host. It uses the cached availability checks of the manager. The
+// value microvm selects the microVM backend of the host: libkrun on Linux,
+// vz on macOS, openvmm on Windows. When no backend works, DefaultBackend
+// returns gvisor (or the microVM backend on a host with no gVisor
+// backend), and a create gives the reason. ctx limits a check that is not
+// in the cache.
 func (m *Manager) DefaultBackend(ctx context.Context) string { return m.impl.defaultBackend(ctx) }
 
 // resolveBackend finds the driver of a backend and checks that it works.
 func (m *manager) resolveBackend(ctx context.Context, name string, s config.Settings) (string, backend.Driver, backend.Check, *Error) {
 	name = m.backendName(ctx, name, s)
-	if name == "openvmm" {
-		return "", nil, backend.Check{}, errPhase("The OpenVMM backend", 3)
-	}
 	drv := m.drivers[name]
 	if drv == nil && len(m.drivers) == 0 && (name == backendGVisor || name == microVMBackend(hostOS)) {
-		// This version has no backend for the system of the host: gVisor
-		// and libkrun work only on Linux.
+		// This version has no backend for the system of the host, for
+		// example FreeBSD.
 		if xerr := NoBackendError(hostOS); xerr != nil {
 			return "", nil, backend.Check{}, xerr
 		}
@@ -1024,6 +1066,109 @@ func checkArgs(args []string) ([]string, *Error) {
 	return slices.Clone(args), nil
 }
 
+// Limits of the labels of a sandbox (see CheckLabels).
+const (
+	// MaxLabels is the largest number of labels of a sandbox.
+	MaxLabels = 32
+	// MaxLabelKey is the longest label key in bytes.
+	MaxLabelKey = 128
+	// MaxLabelValue is the longest label value in bytes.
+	MaxLabelValue = 512
+)
+
+// CheckLabels checks the labels of a sandbox, or the labels of a list
+// filter. These are the rules:
+//   - at most MaxLabels labels;
+//   - a key has 1 to MaxLabelKey bytes: lower-case ASCII letters, digits,
+//     ".", "_", "/" and "-", and it starts and ends with a letter or a
+//     digit;
+//   - a value has at most MaxLabelValue bytes of printable UTF-8 text: no
+//     control character, no format character (for example a bidi control)
+//     and no space other than U+0020. An empty value is allowed.
+//
+// The error is an *Error with CodeInvalid. It names the key, never the
+// value.
+func CheckLabels(labels map[string]string) error {
+	if _, xerr := checkLabels(labels); xerr != nil {
+		return xerr
+	}
+	return nil
+}
+
+// checkLabels checks labels with the rules of CheckLabels and returns a
+// copy. No labels give nil.
+func checkLabels(labels map[string]string) (map[string]string, *Error) {
+	if len(labels) == 0 {
+		return nil, nil
+	}
+	if len(labels) > MaxLabels {
+		return nil, errInvalid("", "too many labels: %d (the limit is %d)", len(labels), MaxLabels)
+	}
+	// Check the keys in order, so that the error is the same each time.
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
+		if !validLabelKey(k) {
+			return nil, errInvalid(fmt.Sprintf("A label key has 1 to %d lower-case letters, digits, '.', '_', '/' and '-', and starts and ends with a letter or a digit. For example: io.sandpit.env.key", MaxLabelKey),
+				"bad label key %q", cleanText(k, 64))
+		}
+		v := labels[k]
+		if len(v) > MaxLabelValue {
+			return nil, errInvalid("", "the value of the label %s is longer than %d bytes", k, MaxLabelValue)
+		}
+		if !printableText(v) {
+			return nil, errInvalid("Use printable text with no control characters, tabs or line breaks.",
+				"the value of the label %s is not printable text", k)
+		}
+	}
+	return maps.Clone(labels), nil
+}
+
+// validLabelKey tells if k is a valid label key:
+// ^[a-z0-9]([a-z0-9._/-]{0,126}[a-z0-9])?$.
+func validLabelKey(k string) bool {
+	if k == "" || len(k) > MaxLabelKey {
+		return false
+	}
+	alnum := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+	if !alnum(k[0]) || !alnum(k[len(k)-1]) {
+		return false
+	}
+	for i := 1; i < len(k)-1; i++ {
+		c := k[i]
+		if !alnum(c) && c != '.' && c != '_' && c != '/' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// printableText tells if s is valid UTF-8 and has only printable runes
+// (unicode.IsPrint): letters, marks, numbers, punctuation, symbols and the
+// ASCII space.
+func printableText(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, r := range s {
+		if !unicode.IsPrint(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// checkReuseLabels checks the labels of a create request against the
+// sandbox that the request finds. Labels that are not empty must be the
+// same as the labels of the sandbox, because the labels are fixed at
+// create.
+func checkReuseLabels(sb *Sandbox, want map[string]string) *Error {
+	if len(want) == 0 || maps.Equal(sb.Labels, want) {
+		return nil
+	}
+	return newError(CodeConflict,
+		"The labels are fixed at create. Remove the sandbox (sandpit rm "+sb.Name+") and make it again, or give another name.",
+		"sandbox %s exists with other labels", sb.Name)
+}
+
 // inspectWorkspace checks a workspace path and resolves it.
 func (m *manager) inspectWorkspace(p string) (workspace.Info, *Error) {
 	if strings.IndexByte(p, 0) >= 0 {
@@ -1036,7 +1181,11 @@ func (m *manager) inspectWorkspace(p string) (workspace.Info, *Error) {
 	if err != nil {
 		return workspace.Info{}, errInvalid("Give a folder that exists.", "%s", cleanText(err.Error(), maxErrText))
 	}
-	if xerr := checkDestination(info.Path); xerr != nil {
+	g, err := workspace.GuestPathFor(hostOS, info.Path)
+	if err != nil {
+		return workspace.Info{}, errInvalid("Use a folder on a local drive as the workspace.", "%s", cleanText(err.Error(), maxErrText))
+	}
+	if xerr := checkDestination(g); xerr != nil {
 		return workspace.Info{}, errInvalid("Use another folder as the workspace.", "the workspace %s would cover a system folder of the sandbox", info.Path)
 	}
 	if xerr := m.checkProtected(info.RealPath); xerr != nil {
@@ -1049,7 +1198,7 @@ func (m *manager) inspectWorkspace(p string) (workspace.Info, *Error) {
 // the workspace. Before it runs git, it checks the repository
 // configuration, and it checks the request with the folder that the
 // worktree gets, so that a refused create leaves no worktree and no branch.
-func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent string, repo workspace.Info, extra []backend.Mount) (workspace.Info, *Error) {
+func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent string, mode Mode, repo workspace.Info, extra []backend.Mount) (workspace.Info, *Error) {
 	branch := req.Worktree
 	const hint = "Check the branch name and the repository."
 	if !plausibleBranch(branch) {
@@ -1058,7 +1207,7 @@ func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent str
 	if xerr := checkWorktreeRepo(repo); xerr != nil {
 		return workspace.Info{}, xerr
 	}
-	if xerr := m.precheckWorktree(req, agent, repo, extra); xerr != nil {
+	if xerr := m.precheckWorktree(req, agent, mode, repo, extra); xerr != nil {
 		return workspace.Info{}, xerr
 	}
 	wctx, cancel := context.WithTimeout(ctx, worktreeLimit)
@@ -1094,8 +1243,9 @@ func plausibleBranch(b string) bool {
 
 // precheckWorktree checks a create request with the folder that its new
 // worktree gets: the guest paths, the Sandpit folders, the shadow folders,
-// the guest paths of the mounts and the name.
-func (m *manager) precheckWorktree(req CreateRequest, agent string, repo workspace.Info, extra []backend.Mount) *Error {
+// the guest paths of the mounts and the name. mode is ModeDirect or
+// ModeReview.
+func (m *manager) precheckWorktree(req CreateRequest, agent string, mode Mode, repo workspace.Info, extra []backend.Mount) *Error {
 	p := predictWorktree(repo, req.Worktree)
 	common := repo.CommonDir
 	if common == "" {
@@ -1103,7 +1253,8 @@ func (m *manager) precheckWorktree(req CreateRequest, agent string, repo workspa
 	}
 	ws := workspace.Info{Path: p, RealPath: p, WorkTree: p, CommonDir: common,
 		GitDir: filepath.Join(common, "worktrees", filepath.Base(p))}
-	if xerr := checkDestination(ws.Path); xerr != nil {
+	gws := guestPath(ws.Path)
+	if xerr := checkDestination(gws); xerr != nil {
 		return errInvalid("Use another folder as the workspace.", "the worktree %s would cover a system folder of the sandbox", ws.Path)
 	}
 	if xerr := m.checkProtected(ws.RealPath); xerr != nil {
@@ -1112,12 +1263,12 @@ func (m *manager) precheckWorktree(req CreateRequest, agent string, repo workspa
 	if _, xerr := resolveShadows(req.Shadows, ws); xerr != nil {
 		return xerr
 	}
-	dsts := []string{ws.Path}
+	dsts := []string{gws}
 	if real, err := filepath.EvalSymlinks(common); err == nil && !within(real, ws.RealPath) {
 		if xerr := m.checkProtected(real); xerr != nil {
 			return xerr
 		}
-		if dst := filepath.Clean(common); checkDestination(dst) == nil && !within(dst, ws.Path) {
+		if dst := guestPath(common); checkDestination(dst) == nil && !within(dst, gws) {
 			dsts = append(dsts, dst)
 		}
 	}
@@ -1132,7 +1283,7 @@ func (m *manager) precheckWorktree(req CreateRequest, agent string, repo workspa
 		return errClosed()
 	}
 	if req.Name != "" {
-		if _, xerr := m.checkNameLocked(req.Name, agent, ModeDirect, ws); xerr != nil {
+		if _, xerr := m.checkNameLocked(req.Name, agent, mode, ws); xerr != nil {
 			return xerr
 		}
 	}
@@ -1175,6 +1326,36 @@ func checkDockerDir(mounts []backend.Mount, shadows []string) *Error {
 	for _, p := range shadows {
 		if within(guestDockerDir, p) {
 			return errInvalid(hint, "the shadow folder %s would hide the Docker folder %s of the sandbox", p, guestDockerDir)
+		}
+	}
+	return nil
+}
+
+// guestPath returns the path at which the guest sees the host folder p
+// (workspace.GuestPathFor for the host system). On Linux and macOS, it is
+// the clean form of p. On Windows, C:\Users\me\src gives /c/Users/me/src.
+// It returns "" for a folder that has no guest path, for example a
+// network share on Windows: checkDestination refuses "".
+func guestPath(p string) string {
+	g, err := workspace.GuestPathFor(hostOS, p)
+	if err != nil {
+		return ""
+	}
+	return g
+}
+
+// isHostAbsClean tells if the host path p is absolute and clean. On Linux
+// and macOS, it is isAbsClean. On Windows, p is a path such as C:\x.
+func isHostAbsClean(p string) bool {
+	return p != "" && filepath.IsAbs(p) && filepath.Clean(p) == p
+}
+
+// checkOpenVMMMounts refuses a host folder that the openvmm backend cannot
+// share: OpenVMM splits the value of its --virtio-fs option at each comma.
+func checkOpenVMMMounts(mounts []backend.Mount) *Error {
+	for _, mt := range mounts {
+		if strings.ContainsRune(mt.Source, ',') {
+			return errInvalid("Use a folder with no comma in its path.", "the openvmm backend cannot share the folder %s, because its path has a comma", mt.Source)
 		}
 	}
 	return nil
@@ -1240,6 +1421,8 @@ func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
 // extra mounts. It also returns the Git directories to watch. In clone
 // mode, the workspace and the main Git directory are read-only, the
 // workspace is at cloneSourceDir, and the Git guard does not watch them.
+// In review mode, the workspace is the lower layer of the review overlay
+// (reviewMounts), and the Git guard watches nothing.
 func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Mount) ([]backend.Mount, []string, []string, *Error) {
 	mounts := []backend.Mount{}
 	var warnings []string
@@ -1251,7 +1434,8 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 		}
 	}
 	if mode == ModeDirect {
-		mounts = append(mounts, backend.Mount{Source: ws.RealPath, Destination: ws.Path})
+		gws := guestPath(ws.Path)
+		mounts = append(mounts, backend.Mount{Source: ws.RealPath, Destination: gws})
 		var trusted bool
 		if common, trusted = trustedCommonDir(ws); !trusted {
 			m.log.Warn("the Git files of a workspace name a main Git directory that is not trusted",
@@ -1263,8 +1447,8 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 				if xerr := m.checkProtected(real); xerr != nil {
 					return nil, nil, nil, xerr
 				}
-				dst := filepath.Clean(common)
-				if checkDestination(dst) == nil && !within(dst, ws.Path) {
+				dst := guestPath(common)
+				if checkDestination(dst) == nil && !within(dst, gws) {
 					mounts = append(mounts, backend.Mount{Source: real, Destination: dst})
 					warnings = append(warnings, fmt.Sprintf("The workspace is a linked Git worktree, so the sandbox can also change the main Git directory %s.", dst))
 				}
@@ -1272,6 +1456,12 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 		}
 		if ws.WorkTree != "" && ws.WorkTree != ws.RealPath {
 			warnings = append(warnings, fmt.Sprintf("The workspace is a subfolder of the Git work tree %s, so Git does not work in the sandbox. Use %s as the workspace.", ws.WorkTree, ws.WorkTree))
+		}
+	}
+	if mode == ModeReview {
+		var xerr *Error
+		if mounts, warnings, xerr = m.reviewMounts(ws); xerr != nil {
+			return nil, nil, nil, xerr
 		}
 	}
 	for i, mt := range extra {
@@ -1299,6 +1489,11 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 			}
 		}
 	}
+	if mode == ModeReview {
+		// All mounts are read-only, so the guest cannot change a host
+		// Git directory.
+		return mounts, nil, warnings, nil
+	}
 	if mode == ModeDirect {
 		add(ws.GitDir)
 		add(common)
@@ -1316,23 +1511,34 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 }
 
 // resolveShadows returns the guest paths of the shadow folders, sorted, so
-// that a parent folder comes before its subfolders.
+// that a parent folder comes before its subfolders. A shadow folder is a
+// path relative to the workspace, a guest path in the workspace, or a host
+// path in the workspace. On Windows, a relative path can have
+// backslashes.
 func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
 	var out []string
+	gws := guestPath(ws.Path)
 	for _, s := range in {
 		if s == "" || strings.IndexByte(s, 0) >= 0 {
 			return nil, errInvalid("Give a path in the workspace, for example node_modules.", "bad shadow folder %q", cleanText(s, 256))
 		}
 		var guest string
-		c := path.Clean(s)
+		c := path.Clean(filepath.ToSlash(s))
+		h := filepath.Clean(s)
 		switch {
-		case path.IsAbs(c) && within(c, ws.Path) && c != ws.Path:
+		case gws != "" && path.IsAbs(c) && strings.HasPrefix(c, gws+"/"):
+			// A guest path. The guest is Linux, so the compare is case
+			// sensitive, also on Windows, where within is not.
 			guest = c
-		case path.IsAbs(c) && within(c, ws.RealPath) && c != ws.RealPath:
-			rel, _ := filepath.Rel(ws.RealPath, c)
-			guest = path.Join(ws.Path, filepath.ToSlash(rel))
-		case !path.IsAbs(c) && c != "." && c != ".." && !strings.HasPrefix(c, "../"):
-			guest = path.Join(ws.Path, c)
+		case gws != "" && filepath.IsAbs(h) && within(h, ws.RealPath) && h != ws.RealPath:
+			rel, _ := filepath.Rel(ws.RealPath, h)
+			guest = path.Join(gws, filepath.ToSlash(rel))
+		case gws != "" && filepath.IsAbs(h) && within(h, ws.Path) && h != ws.Path:
+			rel, _ := filepath.Rel(ws.Path, h)
+			guest = path.Join(gws, filepath.ToSlash(rel))
+		case gws != "" && !path.IsAbs(c) && !filepath.IsAbs(h) && filepath.VolumeName(h) == "" &&
+			c != "." && c != ".." && !strings.HasPrefix(c, "../"):
+			guest = path.Join(gws, c)
 		default:
 			return nil, errInvalid("Give a path in the workspace, for example node_modules.",
 				"the shadow folder %q is not in the workspace %s", cleanText(s, 256), ws.Path)
@@ -1346,13 +1552,13 @@ func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
 	return out, nil
 }
 
-// sameKey tells if a sandbox has the same workspace key: the same
-// workspace for a sandbox in direct or clone mode, or no workspace.
+// sameKey tells if a sandbox has the same workspace key: the same mode,
+// and the same workspace for a sandbox in direct, clone or review mode.
 func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 	if sb.Mode != mode {
 		return false
 	}
-	if mode != ModeDirect && mode != ModeClone {
+	if !hasWorkspace(mode) {
 		return true
 	}
 	return sameWorkspace(sb, ws.Path, ws.RealPath)

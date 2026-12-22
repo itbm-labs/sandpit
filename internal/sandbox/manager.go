@@ -20,10 +20,13 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
@@ -109,10 +112,20 @@ type entry struct {
 	// portsMu serialises the changes of the published ports and of their
 	// listeners (ports.go). Take it before manager.mu.
 	portsMu sync.Mutex
+
+	// review is the review state of a sandbox in review mode, with the
+	// records of the applied and the discarded changes (reviewmode.go), or
+	// nil. It is guarded by manager.mu, and nobody changes the State that
+	// it points to: a change makes a new State (updateReview).
+	review *review.State
+	// reviewLock serialises the changes of the review state and of its
+	// file. It has a capacity of one. Take it after the operation lock
+	// and before manager.mu.
+	reviewLock chan struct{}
 }
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
-	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
+	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
 }
 
 type manager struct {
@@ -132,6 +145,12 @@ type manager struct {
 	signConfirmer func(sandbox string) sshagent.Confirmer
 	// fsrc is Options.FileEvents (fsevents.go), or nil.
 	fsrc fsevents.Source
+	// oauth is Options.OAuth (oauthfiles.go), or nil.
+	oauth OAuthHooks
+	// oauthAll is Options.OAuthPlaceholders (save.go), or nil.
+	oauthAll func() []string
+	// mirror is Options.Mirror (lifecycle.go), or nil.
+	mirror *mirror.Mirror
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -154,6 +173,9 @@ type manager struct {
 
 	opMu sync.Mutex
 	ops  map[string]*Operation
+	// opCancels holds the cancel function of the context of each
+	// operation that runs, by operation ID (hostops.go). Guarded by opMu.
+	opCancels map[string]context.CancelCauseFunc
 
 	checkMu sync.Mutex
 	checks  map[string]*checkState
@@ -177,6 +199,11 @@ type manager struct {
 	// portListen, when it is not nil, opens the listeners of the
 	// published ports (portfwd.Options.Listen).
 	portListen func(ctx context.Context, network, address string) (net.Listener, error)
+	// saveTimeout limits a template save (save.go).
+	saveTimeout time.Duration
+	// diskFree returns the free disk space of the file system of a
+	// folder (save.go).
+	diskFree func(dir string) (int64, error)
 }
 
 func newManager(ctx context.Context, opts Options) (*Manager, error) {
@@ -203,9 +230,13 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		log:            opts.Logger,
 		signConfirmer:  opts.SignConfirmer,
 		fsrc:           opts.FileEvents,
+		oauth:          opts.OAuth,
+		oauthAll:       opts.OAuthPlaceholders,
+		mirror:         opts.Mirror,
 		byID:           map[string]*entry{},
 		byName:         map[string]*entry{},
 		ops:            map[string]*Operation{},
+		opCancels:      map[string]context.CancelCauseFunc{},
 		checks:         map[string]*checkState{},
 		startTimeout:   defaultStartTimeout,
 		pullTimeout:    defaultPullTimeout,
@@ -213,11 +244,12 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		hookTimeout:    defaultHookTimeout,
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,
-		uid:            os.Getuid(),
-		gid:            os.Getgid(),
 		gitIdentity:    workspace.GitIdentity,
 		createWorktree: workspace.CreateWorktree,
+		saveTimeout:    defaultSaveTimeout,
+		diskFree:       diskFree,
 	}
+	m.uid, m.gid = hostIDs(hostOS)
 	if m.settings == nil {
 		m.settings = config.Defaults
 	}
@@ -328,6 +360,9 @@ func (m *manager) load(ctx context.Context) error {
 		}
 		m.reservePorts(sb)
 		e := newEntry(sb, ag)
+		if sb.Mode == ModeReview {
+			m.loadReview(e)
+		}
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
 		if migrate {
@@ -714,10 +749,15 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if sb.State == StateRunning {
 		// The two calls go to different processes, so they run at the
 		// same time.
-		mem := make(chan int64, 1)
-		go func() { mem <- m.memoryUsage(ctx, e) }()
+		type usage struct{ mem, cpu int64 }
+		u := make(chan usage, 1)
+		go func() {
+			mem, cpu := m.helperUsage(ctx, e)
+			u <- usage{mem, cpu}
+		}()
 		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
-		sb.MemoryUsage = <-mem
+		got := <-u
+		sb.MemoryUsage, sb.CPUUsage = got.mem, got.cpu
 	}
 	sb.PortStatus = m.portStatus(e)
 	return sb, nil
@@ -727,26 +767,68 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 // accepts, 1 PiB. A larger value is not real.
 const maxMemoryUsage = 1 << 50
 
+// maxCPUUsage is the largest CPU time of a helper that the manager accepts,
+// in nanoseconds (about 146 years). A larger value is not real.
+const maxCPUUsage = 1 << 62
+
 // memoryUsage returns the bytes of memory that a running sandbox uses on
 // the host, from the helper (OpStats), or 0 when the helper cannot tell.
 func (m *manager) memoryUsage(ctx context.Context, e *entry) int64 {
+	mem, _ := m.helperUsage(ctx, e)
+	return mem
+}
+
+// helperUsage asks the helper of a running sandbox for its counters
+// (OpStats), and returns the bytes of memory that the sandbox uses on the
+// host and the CPU time in nanoseconds that it used. A value is 0 when the
+// helper cannot tell. The answer comes from the helper, so helperUsage
+// accepts only a known source and a value that can be real.
+func (m *manager) helperUsage(ctx context.Context, e *entry) (mem, cpu int64) {
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
-		return 0
+		return 0, 0
 	}
 	resp, ok := rt.helperStats(ctx)
 	if !ok {
-		return 0
+		return 0, 0
 	}
 	switch resp.MemorySource {
 	case helperproto.MemorySourceCgroup, helperproto.MemorySourcePSS, helperproto.MemorySourceRSS:
-	default:
-		return 0
+		if resp.MemoryBytes > 0 && resp.MemoryBytes <= maxMemoryUsage {
+			mem = resp.MemoryBytes
+		}
 	}
-	if resp.MemoryBytes <= 0 || resp.MemoryBytes > maxMemoryUsage {
-		return 0
+	switch resp.CPUSource {
+	case helperproto.CPUSourceCgroup, helperproto.CPUSourceProc, helperproto.CPUSourceRusage:
+		if resp.CPUNanos > 0 && resp.CPUNanos <= maxCPUUsage {
+			cpu = resp.CPUNanos
+		}
 	}
-	return resp.MemoryBytes
+	return mem, cpu
+}
+
+// maxUsageCalls is the largest number of helpers that List with Usage asks
+// at the same time.
+const maxUsageCalls = 8
+
+// listUsage fills MemoryUsage and CPUUsage of the running sandboxes in out.
+// out[i] is the copy of es[i]. It asks at most maxUsageCalls helpers at the
+// same time, and each call waits up to statusTimeout (see helperStats).
+func (m *manager) listUsage(ctx context.Context, es []*entry, out []*Sandbox) {
+	sem := make(chan struct{}, maxUsageCalls)
+	var wg sync.WaitGroup
+	for i, sb := range out {
+		if sb.State != StateRunning {
+			continue
+		}
+		e := es[i]
+		sem <- struct{}{}
+		wg.Go(func() {
+			defer func() { <-sem }()
+			sb.MemoryUsage, sb.CPUUsage = m.helperUsage(ctx, e)
+		})
+	}
+	wg.Wait()
 }
 
 func (m *manager) lookupCopy(key string) (*Sandbox, error) {
@@ -778,6 +860,9 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		if f.Workspace != "" && !sameWorkspace(e.sb, wsClean, wsReal) {
 			continue
 		}
+		if !matchLabels(e.sb, f.Labels) {
+			continue
+		}
 		es = append(es, e)
 	}
 	m.mu.Unlock()
@@ -791,14 +876,29 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 		sb.PortStatus = m.portStatus(e)
 		out = append(out, sb)
 	}
+	if f.Usage {
+		m.listUsage(ctx, es, out)
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
+// matchLabels tells if a sandbox has all the labels of a filter, each with
+// the same value. An empty filter matches all sandboxes.
+func matchLabels(sb *Sandbox, filter map[string]string) bool {
+	for k, v := range filter {
+		if got, ok := sb.Labels[k]; !ok || got != v {
+			return false
+		}
+	}
+	return true
+}
+
 // sameWorkspace tells if a sandbox has the workspace with the clean path or
-// the real path. Only a sandbox in direct or clone mode has a workspace.
+// the real path. Only a sandbox in direct, clone or review mode has a
+// workspace.
 func sameWorkspace(sb *Sandbox, clean, real string) bool {
-	if (sb.Mode != ModeDirect && sb.Mode != ModeClone) || sb.Workspace == "" {
+	if !hasWorkspace(sb.Mode) || sb.Workspace == "" {
 		return false
 	}
 	if sb.Workspace == clean {
@@ -928,7 +1028,8 @@ func (m *manager) diskUsage(ctx context.Context) (int64, []Usage) {
 }
 
 // within tells if p is base or a path in base. Both paths are clean and
-// absolute.
+// absolute. On Windows, filepath.Rel gives a relative path with
+// backslashes, also for two slash paths of the guest.
 func within(p, base string) bool {
 	if p == base {
 		return true
@@ -937,7 +1038,20 @@ func within(p, base string) bool {
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, "../") && rel != "."
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != "."
+}
+
+// hostIDs returns the user and group IDs of the guest agent on the host
+// system goos (runtime.GOOS). On Unix, they are the IDs of the user of the
+// daemon, so that the files that the agent makes in a workspace belong to
+// that user on the host. Windows has no such IDs (os.Getuid returns -1),
+// so the agent gets guestproto.DefaultAgentUID and DefaultAgentGID: the
+// openvmm backend shows the files of each share with these IDs.
+func hostIDs(goos string) (uid, gid int) {
+	if goos == "windows" {
+		return guestproto.DefaultAgentUID, guestproto.DefaultAgentGID
+	}
+	return os.Getuid(), os.Getgid()
 }
 
 // checkDriver returns the cached availability check of a driver. The check

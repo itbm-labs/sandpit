@@ -5,6 +5,7 @@ package gvisor
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"time"
 
@@ -39,3 +40,17 @@ func (driver) UnpackLayers(context.Context, []string, string) error { return err
 // RemoveTree removes a folder that can hold files of subordinate IDs. It
 // needs Linux.
 func (driver) RemoveTree(context.Context, string) error { return errNeedsLinux }
+
+// ExportChanges writes the changes of a stopped sandbox as one OCI layer.
+// It needs Linux.
+func (driver) ExportChanges(context.Context, string, backend.ExportOptions, io.Writer) (backend.ExportStats, error) {
+	return backend.ExportStats{}, errNeedsLinux
+}
+
+// ReviewList writes the entries of the review overlay of a stopped sandbox.
+// It needs Linux.
+func (driver) ReviewList(context.Context, string, io.Writer) error { return errNeedsLinux }
+
+// ReviewGet writes a tar stream of entries of the review overlay of a
+// stopped sandbox. It needs Linux.
+func (driver) ReviewGet(context.Context, string, []string, io.Writer) error { return errNeedsLinux }

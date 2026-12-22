@@ -45,13 +45,27 @@ func (s *server) ListSandboxes(w http.ResponseWriter, r *http.Request, params ap
 	if !ok {
 		return
 	}
-	f := sandbox.ListFilter{Workspace: deref(params.Workspace), Agent: deref(params.Agent)}
+	f := sandbox.ListFilter{Workspace: deref(params.Workspace), Agent: deref(params.Agent), Usage: deref(params.Usage)}
+	// A label filter that is not valid gives an error, never the list of
+	// all sandboxes.
+	labels, none, err := labelFilter(params.Label)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	f.Labels = labels
 	if f.Workspace != "" {
 		if !filepath.IsAbs(f.Workspace) {
 			s.writeError(w, r, invalid("the workspace filter must be an absolute path"))
 			return
 		}
 		f.Workspace = filepath.Clean(f.Workspace)
+	}
+	// Check all the filters before the answer for a filter that matches
+	// no sandbox.
+	if none {
+		writeJSON(w, http.StatusOK, []api.Sandbox{})
+		return
 	}
 	list := m.List(r.Context(), f)
 	out := make([]api.Sandbox, 0, len(list))
@@ -86,6 +100,39 @@ func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	s.writeOperation(w, op)
 }
 
+// labelExample is the hint for a label filter that is not correct.
+const labelExample = "Give each label as key=value, for example label=io.sandpit.env.key=web."
+
+// labelFilter reads the label parameters of a list request: each one is
+// key=value, and a sandbox must have all of them. A key that is given
+// again with another value matches no sandbox: then none is true. No
+// parameters give a nil filter.
+func labelFilter(list *[]string) (filter map[string]string, none bool, err error) {
+	if list == nil {
+		return nil, false, nil
+	}
+	if len(*list) > sandbox.MaxLabels {
+		return nil, false, invalid("too many label filters: %d (the limit is %d)", len(*list), sandbox.MaxLabels)
+	}
+	filter = make(map[string]string, len(*list))
+	for _, item := range *list {
+		k, v, ok := strings.Cut(item, "=")
+		if !ok || k == "" {
+			return nil, false, invalid("a label filter must be key=value").withHint(labelExample)
+		}
+		if old, seen := filter[k]; seen && old != v {
+			none = true
+		}
+		filter[k] = v
+	}
+	// The same rules as for the labels of a sandbox: a filter that breaks
+	// them could match no sandbox.
+	if err := sandbox.CheckLabels(filter); err != nil {
+		return nil, false, err
+	}
+	return filter, none, nil
+}
+
 // createRequest checks a create body and converts it. The manager checks
 // the rest, for example the agent name and the mounts.
 func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
@@ -100,6 +147,7 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		Worktree:  deref(b.Worktree),
 		Env:       deref(b.Env),
 		AgentArgs: deref(b.AgentArgs),
+		Labels:    deref(b.Labels),
 		Start:     true,
 	}
 	if b.Start != nil {
@@ -108,12 +156,15 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 	if req.Agent == "" {
 		return req, invalid("agent is required").withHint(`Give an agent, for example {"agent": "claude"}.`)
 	}
+	// The manager checks the labels again. The check here gives the error
+	// before any other work.
+	if err := sandbox.CheckLabels(req.Labels); err != nil {
+		return req, err
+	}
 	switch req.Mode {
-	case "", sandbox.ModeDirect, sandbox.ModeMountless, sandbox.ModeClone:
-	case sandbox.ModeReview:
-		return req, phaseError("Review mode", 3)
+	case "", sandbox.ModeDirect, sandbox.ModeMountless, sandbox.ModeClone, sandbox.ModeReview:
 	default:
-		return req, invalid("mode must be direct, mountless or clone, not %q", req.Mode)
+		return req, invalid("mode must be direct, mountless, clone or review, not %q", req.Mode)
 	}
 	if req.Workspace != "" {
 		if !filepath.IsAbs(req.Workspace) {

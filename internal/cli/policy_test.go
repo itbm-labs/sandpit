@@ -168,6 +168,10 @@ func TestPolicyLsRmReset(t *testing.T) {
 	if code := h.run("--no-input", "policy", "reset"); code != 1 || !strings.Contains(h.errs(), "Run: sandpit policy reset -f") {
 		t.Errorf("reset --no-input: exit %d, %q", code, h.errs())
 	}
+	// reset also removes the env rules of a scope that has no other rules.
+	h.srv.Lock()
+	h.srv.Rules = append(h.srv.Rules, api.PolicyRule{Id: "r-5", Decision: api.RuleDecisionAllow, Kind: api.Network, Hosts: []string{"e.com"}, Sandbox: ptr("envbox"), Source: api.PolicyRuleSourceEnv})
+	h.srv.Unlock()
 	h.mustRun(0, "policy", "reset", "-f")
 	h.srv.Lock()
 	defer h.srv.Unlock()

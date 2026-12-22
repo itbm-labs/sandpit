@@ -236,7 +236,10 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 	}
 	name := strings.ToLower(strings.TrimSuffix(qq.Name, "."))
 	switch name {
-	case netconf.GatewayName:
+	case netconf.GatewayName, netconf.MirrorName:
+		// The registry mirror is a service of the gateway. Its name
+		// resolves also when the mirror is off: the gateway then denies
+		// the connection with policy.RuleGateway.
 		if qq.Qtype == dns.TypeA {
 			resp.Answer = []dns.RR{aRecord(qq.Name, netconf.GatewayIP)}
 		}

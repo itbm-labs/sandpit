@@ -294,7 +294,7 @@ func TestPhaseErrors(t *testing.T) {
 	// not available.
 	lookupBuiltinAgent = func(name string) (agents.Agent, bool) {
 		if name == "future" {
-			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}, Phase: 3}, true
+			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}, Phase: 4}, true
 		}
 		return agents.Lookup(name)
 	}
@@ -303,10 +303,9 @@ func TestPhaseErrors(t *testing.T) {
 		req  CreateRequest
 		want string
 	}{
-		{CreateRequest{Agent: "claude", Workspace: ws, Mode: ModeReview}, "Review mode comes in phase 3 of the Sandpit roadmap."},
-		// The microVM backends are no phase errors (TestBackendSelection).
-		{CreateRequest{Agent: "claude", Workspace: ws, Backend: "openvmm"}, "The OpenVMM backend comes in phase 3 of the Sandpit roadmap."},
-		{CreateRequest{Agent: "future", Workspace: ws}, "The future agent comes in phase 3 of the Sandpit roadmap."},
+		// The microVM backends are no phase errors (TestBackendSelection,
+		// TestOpenVMMBackend).
+		{CreateRequest{Agent: "future", Workspace: ws}, "The future agent comes in phase 4 of the Sandpit roadmap."},
 	}
 	for _, c := range cases {
 		_, err := te.m.Create(bg, c.req)

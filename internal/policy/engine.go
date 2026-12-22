@@ -13,7 +13,7 @@ import (
 // engine installs it; a change makes a new state.
 type state struct {
 	preset Preset
-	// file are the user and approval rules, in file order.
+	// file are the user, approval and env rules, in file order.
 	file []*cRule
 	// template are the template rules of each sandbox.
 	template map[string][]*cRule
@@ -178,7 +178,7 @@ func (e *engine) addRule(r Rule) (Rule, error) {
 	switch r.Source {
 	case "":
 		r.Source = SourceUser
-	case SourceUser, SourceApproval:
+	case SourceUser, SourceApproval, SourceEnv:
 	case SourceTemplate:
 		return Rule{}, fmt.Errorf("%w: use SetTemplateRules for template rules", ErrInvalid)
 	default:

@@ -6,15 +6,20 @@
 // <data>/sandboxes/<id>/sandbox.json, and finds running sandboxes again
 // after a daemon restart.
 //
-// Long operations (create, start, stop, remove, template pull) run in the
-// background. They return an Operation at once.
+// Long operations (create, start, stop, remove, template pull, template
+// save) run in the background. They return an Operation at once.
+// RunHostOp runs a long operation that belongs to no sandbox, for example
+// an OAuth login on the host (OpSecretLogin). CancelOperation cancels an
+// operation of the kind OpSecretLogin or OpTemplateSave that has not
+// ended.
 //
 // # Backends
 //
 // A create uses the backend of the request, else the backend setting. The
-// value auto selects the first backend of libkrun, vz and gvisor that the
-// daemon has and whose cached check passes. The value microvm is libkrun
-// on Linux and vz on macOS. The sandbox keeps its backend.
+// value auto selects the first backend of libkrun, vz, openvmm and gvisor
+// that the daemon has and whose cached check passes. The value microvm is
+// libkrun on Linux, vz on macOS and openvmm on Windows. The sandbox keeps
+// its backend.
 //
 // A driver that implements backend.DiskImager starts a sandbox from the
 // base disk of the template: a pull for it makes only the base disk
@@ -78,6 +83,61 @@
 // file_events settings of its start. When the watch gets to its cap, the
 // sandbox gets the limited feature LimitedFileEvents.
 //
+// # OAuth logins
+//
+// The daemon keeps the real tokens of the OAuth login of an agent on the
+// host (Options.OAuth, package oauth). The guest gets placeholder tokens.
+// At each start, the manager gets the placeholders of the sandbox for the
+// OAuth service of its agent adapter, when the sandbox binds that service.
+// The adapter makes the credential files of the agent
+// (agents.Agent.AgentFiles). They go to the guest in
+// guestproto.Config.Files, and the guest agent writes them before the
+// agent starts. PushAgentFiles sends them to a running sandbox. When the
+// setting oauth.browser_shim is on, the guest gets the BROWSER shim
+// (guestproto.Config.Browser) and BROWSER=guestproto.BrowserShim, before
+// the adapter and user variables. Remove forgets the placeholders of the
+// sandbox. With no OAuth hooks, a sandbox gets no agent files and no
+// BROWSER shim. No log line, event or error contains a placeholder or the
+// data of an agent file.
+//
+// The API server runs an OAuth login on the host in a host operation
+// (RunHostOp with OpSecretLogin). After a login, PushOAuthFiles sends the
+// new agent files to the running sandboxes that use the login.
+//
+// # Review mode
+//
+// In review mode (ModeReview), the host workspace is the read-only lower
+// layer of an overlay in the sandbox. The writes of the guest go to the
+// upper layer on the sandbox disk, and the host files do not change. The
+// mount of the workspace has ReadOnly and Review set, and the backend makes
+// the overlay. Extra mounts must be read-only, and shadow folders and
+// Worktree are allowed. For a linked worktree, the guest also gets the main
+// Git folder read-only at its own path, so that git status and git diff
+// work. git commit then fails in the guest, and the create gives a
+// warning. The Git guard watches no folder, because the guest cannot write
+// a host folder. The manager does not replay host file events in review
+// mode, because a replay would copy each file to the upper layer.
+//
+// Diff compares the upper layer with the host workspace (package review).
+// Patch writes the changes as a patch, and Apply copies the selected
+// changes to the host or discards them. The upper layer comes from the
+// guest agent of a running sandbox (guestproto.OpReviewList and
+// guestproto.OpReviewGet, feature guestproto.FeatureReview), or from the
+// driver of a stopped sandbox that implements backend.ReviewReader (the
+// gVisor backend). Apply holds the operation lock of the sandbox, so a
+// start, a stop or a remove waits for it. Each apply or discard sends an
+// events.TypeReview event.
+//
+// The review state (review.State) records the applied and the discarded
+// changes. The manager keeps these records in the file review-state.json
+// in the data folder of the sandbox, and gives them to the backend as the
+// prune list of the next start (backend.Spec.ReviewPrune). The state file
+// keeps only the summary (Sandbox.Review): the number of changes at the
+// last check, and the times of the last check and the last apply. Diff,
+// Apply and a stop update the summary. A stop with a timeout lists the
+// changes one time, for at most 10 seconds, before it stops the guest.
+// Remove gives a warning when changes were not applied at the last check.
+//
 // # Clone mode
 //
 // In clone mode (ModeClone), the workspace must be the top folder of a Git
@@ -109,6 +169,63 @@
 // changes the config of a host repository, the Git guard of each running
 // sandbox takes the sums of that config again, so that the change gives no
 // alert after a restart of the daemon.
+//
+// # Template save
+//
+// SaveTemplate makes a new template from a stopped sandbox: the template of
+// the sandbox, plus one layer with the changes of the sandbox to its root
+// file system (operation OpTemplateSave). The driver must implement
+// backend.ChangeExporter. A running sandbox gives CodeConflict, unless
+// SaveRequest.Stop is set: the manager then stops the sandbox first and
+// starts it again after the save. A restart that fails is a warning of the
+// operation; the new template stays.
+//
+// The layer leaves out these paths: the files that Sandpit writes in the
+// guest, the shell history files in the home folders, the mounts, the
+// shadow folders, the state paths of the agent adapter
+// (agents.Agent.StatePaths), the paths of the template label
+// templates.LabelSaveExclude and the paths of the request. In mountless
+// and clone mode, the workspace on the sandbox disk is also left out,
+// unless SaveRequest.IncludeWorkspace is set. In review mode, the changes
+// that wait for a review are never in the template: they are on the upper
+// layer of the review overlay, not on the root file system, and the
+// workspace path is left out.
+//
+// Package savelayer reads the layer from the driver again. It removes the
+// Sandpit CA and the host Git identity, and scans each entry for the
+// placeholders and the secret values of the sandbox, for the placeholders
+// of all sandboxes and for the OAuth placeholders of the daemon. A finding
+// makes the save fail with CodeConflict. The error names at most 20 paths
+// and the kind of each finding, never a value. A free disk space of less
+// than the disk usage of the sandbox plus 1 GiB in the templates folder
+// gives CodeUnavailable. CancelOperation stops a save: the export stops,
+// and the store removes the part of the layer that it wrote.
+//
+// # Labels
+//
+// A sandbox can have labels (Sandbox.Labels), for example the labels
+// io.sandpit.env.file and io.sandpit.env.key that "sandpit env up" sets to
+// find the sandboxes of an environment file. The create sets the labels,
+// and they are fixed from then on. CheckLabels gives the rules: at most
+// MaxLabels labels, a key of 1 to MaxLabelKey lower-case letters, digits,
+// ".", "_", "/" and "-" that starts and ends with a letter or a digit, and
+// a value of at most MaxLabelValue bytes of printable text. A create that
+// finds the sandbox for the same workspace and agent, or the sandbox with
+// the same name, uses that sandbox only when the request has no labels or
+// the same labels. Other labels give CodeConflict. The manager keeps the
+// labels in the state file. List with ListFilter.Labels returns only the
+// sandboxes that have all the labels of the filter.
+//
+// # Registry mirror
+//
+// The daemon has one pull-through registry mirror (Options.Mirror, package
+// mirror), and the gateway serves it at netconf.MirrorURL. When the daemon
+// has a mirror and the setting mirror.enabled is on at the start of a
+// sandbox, the guest gets guestproto.Config.RegistryMirror, and Docker
+// Engine in the guest pulls images through the mirror. The sandbox keeps
+// this choice until its next start (Sandbox.Mirror), also after a restart
+// of the daemon. For a sandbox that started without the mirror, the
+// gateway denies connections to the mirror (gateway.Sandbox.NoMirror).
 package sandbox
 
 import (
@@ -125,9 +242,12 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/mirror"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
@@ -156,13 +276,12 @@ func (e *Error) Error() string { return e.Message }
 // Mode is the workspace mode. It is fixed at create time.
 type Mode string
 
-// Modes. ModeDirect, ModeMountless and ModeClone are available.
-// ModeReview comes in phase 3.
+// Modes. All four modes are available.
 const (
 	ModeDirect    Mode = "direct"
 	ModeMountless Mode = "mountless"
 	ModeClone     Mode = "clone"
-	ModeReview    Mode = "review" // phase 3
+	ModeReview    Mode = "review"
 )
 
 // State is the state of a sandbox.
@@ -229,13 +348,25 @@ type Sandbox struct {
 	// Clone is the clone of a sandbox in clone mode, and nil in the other
 	// modes.
 	Clone *CloneState `json:"clone,omitempty"`
+	// Review is the summary of the review state of a sandbox in review
+	// mode, and nil in the other modes. It has only Pending, CheckedAt and
+	// AppliedAt. The manager keeps the records of the applied and the
+	// discarded changes in another file (see the package documentation),
+	// so Applied and Discarded are always nil here.
+	Review *review.State `json:"review,omitempty"`
 	// DiskUsage is filled by Get and List.
 	DiskUsage int64 `json:"-"`
-	// MemoryUsage is filled by Get when the sandbox runs: the bytes of
-	// memory that the sandbox uses on the host, as the helper measures
-	// them (helperproto.ControlResponse.MemoryBytes). Zero means that the
-	// daemon cannot measure it.
+	// MemoryUsage is filled by Get, and by List with Usage, when the
+	// sandbox runs: the bytes of memory that the sandbox uses on the host,
+	// as the helper measures them (helperproto.ControlResponse.MemoryBytes).
+	// Zero means that the daemon cannot measure it.
 	MemoryUsage int64 `json:"-"`
+	// CPUUsage is filled by Get, and by List with Usage, when the sandbox
+	// runs: the CPU time in nanoseconds that the sandbox used on the host
+	// since its start, as the helper measures it
+	// (helperproto.ControlResponse.CPUNanos). Zero means that the daemon
+	// cannot measure it, for example on the vz backend.
+	CPUUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
 	// AgentSession is filled by Get when the sandbox runs.
@@ -243,6 +374,14 @@ type Sandbox struct {
 	// PortStatus is filled by Get, List and the start and stop
 	// operations: the live state of each port of Ports, in the same order.
 	PortStatus []PortStatus `json:"-"`
+	// Labels are the labels of the sandbox (see CheckLabels). The create
+	// sets them, and they are fixed from then on. Nil means no labels.
+	Labels map[string]string `json:"labels,omitempty"`
+	// Mirror tells that the current start of the sandbox has the registry
+	// mirror: the guest config names it, and the gateway serves it. Each
+	// start sets it from mirror.enabled. A running sandbox keeps it, also
+	// after a restart of the daemon.
+	Mirror bool `json:"mirror,omitempty"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -271,7 +410,8 @@ type CreateRequest struct {
 	Workspace string
 	// Mode is optional: direct when Workspace is set, else mountless.
 	// ModeClone needs a Workspace that is the top folder of a Git
-	// repository, and no Shadows and no Worktree.
+	// repository, and no Shadows and no Worktree. ModeReview needs a
+	// Workspace, and accepts only read-only Mounts.
 	Mode      Mode
 	Template  string
 	Backend   string
@@ -289,6 +429,10 @@ type CreateRequest struct {
 	// workspace and agent exists, an SSHAgent that is not nil must be the
 	// same as the settings of that sandbox.
 	SSHAgent *SSHAgentConfig
+	// Labels are the labels of the new sandbox. The create checks them
+	// with CheckLabels. When the request finds a sandbox that exists, Labels
+	// that are not empty must be the same as the labels of that sandbox.
+	Labels map[string]string
 }
 
 // SSHAgentConfig is the SSH agent forwarding of a sandbox. The settings
@@ -314,6 +458,14 @@ func (c SSHAgentConfig) Confirms() bool { return c.Confirm == nil || *c.Confirm 
 type ListFilter struct {
 	Workspace string
 	Agent     string
+	// Usage makes List ask the helper of each running sandbox for its
+	// memory and CPU use (MemoryUsage and CPUUsage). This makes List
+	// slower: List asks at most 8 helpers at the same time, and waits up
+	// to 2 seconds for each.
+	Usage bool
+	// Labels selects the sandboxes that have all these labels, each with
+	// the same value. Empty selects all sandboxes.
+	Labels map[string]string
 }
 
 // OpState is the state of an operation.
@@ -334,6 +486,10 @@ const (
 	OpStop         = "sandbox.stop"
 	OpRemove       = "sandbox.remove"
 	OpTemplatePull = "template.pull"
+	// OpSecretLogin is an OAuth login on the host.
+	OpSecretLogin = "secret.login"
+	// OpTemplateSave saves a sandbox as a template.
+	OpTemplateSave = "template.save"
 )
 
 // Operation is a long operation.
@@ -348,6 +504,13 @@ type Operation struct {
 	Template   *templates.Template `json:"template,omitempty"`
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
+	// Login is the OAuth login on the host of an operation of the kind
+	// OpSecretLogin, or nil. The function of RunHostOp sets it with
+	// SetOperationLogin. Its AuthorizeURL has the state value of the
+	// login, and its UserCode is the code of a device login. So Login is
+	// not in the JSON form of the operation, and an operation event never
+	// shows it. Only the API answers of the operation show it.
+	Login *oauth.HostLogin `json:"-"`
 }
 
 // ExecRequest is the input of Exec.
@@ -430,6 +593,22 @@ type Options struct {
 	// FileEventsStart). Give one Source for the daemon, and close it after
 	// Close of the Manager. Nil means no replay.
 	FileEvents fsevents.Source
+	// OAuth connects the manager to the OAuth logins of the daemon: the
+	// placeholder tokens for the agent files, the BROWSER shim, and the
+	// placeholders to forget at Remove. Nil means no OAuth logins: no
+	// sandbox gets agent files or the BROWSER shim.
+	OAuth OAuthHooks
+	// OAuthPlaceholders returns each OAuth placeholder that the daemon
+	// gave to a sandbox, of all sandboxes (oauth.State.KnownAll). A
+	// template save refuses a layer that holds one of them. Nil means
+	// only the placeholders of the saved sandbox (OAuth).
+	OAuthPlaceholders func() []string
+	// Mirror is the registry mirror of the daemon. Give the same mirror to
+	// the gateway. When mirror.enabled is on at the start of a sandbox,
+	// the guest gets the address of the mirror, and Docker Engine in the
+	// guest pulls images through it. Nil means no mirror: no sandbox gets
+	// it.
+	Mirror *mirror.Mirror
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
@@ -470,17 +649,20 @@ func (m *Manager) Remove(ctx context.Context, key string, force bool) (*Operatio
 }
 
 // Get returns a copy of a sandbox. It fills DiskUsage, Services and
-// AgentSession, and MemoryUsage, so it can measure the disk and call the
-// guest and the helper.
+// AgentSession, and MemoryUsage and CPUUsage, so it can measure the disk
+// and call the guest and the helper.
 func (m *Manager) Get(ctx context.Context, key string) (*Sandbox, error) { return m.impl.get(ctx, key) }
 
 // Lookup returns a copy of a sandbox by ID or name, from the memory of the
 // manager. It does not measure the disk and does not call the guest, so it
-// is fast. The copy has no DiskUsage, MemoryUsage, Services or
+// is fast. The copy has no DiskUsage, MemoryUsage, CPUUsage, Services or
 // AgentSession.
 func (m *Manager) Lookup(key string) (*Sandbox, error) { return m.impl.lookupCopy(key) }
 
-// List returns copies of the sandboxes, sorted by name.
+// List returns copies of the sandboxes, sorted by name. It fills
+// DiskUsage (the last measurement), Services and PortStatus. With
+// f.Usage, it also fills MemoryUsage and CPUUsage of the running
+// sandboxes.
 func (m *Manager) List(ctx context.Context, f ListFilter) []*Sandbox { return m.impl.list(ctx, f) }
 
 // Operation returns an operation. Finished operations stay for 1 hour.
@@ -514,9 +696,139 @@ func (m *Manager) CopyTo(ctx context.Context, key, path string, tar io.Reader) e
 	return m.impl.copyTo(ctx, key, path, tar)
 }
 
+// PushAgentFiles sends the credential files of the OAuth adapter of the
+// agent to a running sandbox, for example after a login. key is an ID or
+// a name. The guest agent merges the files into the home folder of the
+// agent user (guestproto.OpAgentFiles). It waits while another operation
+// of the sandbox runs. A sandbox that does not run, or that has no OAuth
+// login, gets nothing, and the result is nil.
+func (m *Manager) PushAgentFiles(ctx context.Context, key string) error {
+	e, xerr := m.impl.lookup(key)
+	if xerr != nil {
+		return xerr
+	}
+	return m.impl.pushAgentFiles(ctx, e)
+}
+
+// DiffOptions are the options of Diff.
+type DiffOptions struct {
+	// Paths selects the changes at these paths or under these folders.
+	// With no paths, Diff gives all changes. A path is relative to the
+	// workspace, or an absolute path in the workspace (the guest path or
+	// the real host path). The path "." selects all changes.
+	Paths []string
+	// Stat also counts the added and deleted lines of each change
+	// (review.Stat). This reads the content of the changed files.
+	Stat bool
+}
+
+// PatchOptions are the options of Patch.
+type PatchOptions struct {
+	// Paths selects the changes, as DiffOptions.Paths does.
+	Paths []string
+	// Context is the number of context lines around each change, from 0
+	// to review.MaxContext. The API default is review.DefaultContext.
+	Context int
+	// Expect holds the digests of the changes that the client saw, in the
+	// form of review.ApplyRequest.Expect. With expect items, Patch first
+	// checks that the changes are exactly these changes
+	// (review.CheckSeen). The guest tar stream must then match the
+	// SHA-256 of these digests, so the patch shows the content that an
+	// apply with the same expect items writes.
+	Expect []review.Expect
+}
+
+// Diff compares the changes of a sandbox in review mode with the host
+// workspace, and returns them. key is an ID or a name. A running sandbox
+// needs a guest agent with guestproto.FeatureReview. A stopped sandbox
+// needs a backend that can read its upper layer (backend.ReviewReader).
+// Diff updates the summary of the review state when it compares all
+// changes (Sandbox.Review).
+//
+// The error codes: CodeInvalid for a sandbox in another mode or a bad
+// path; CodeConflict for a stopped sandbox whose backend cannot read the
+// upper layer, and while an operation changes the state of the sandbox;
+// CodeUnavailable when the guest agent cannot list the changes. The paths
+// and link targets of the result come from the guest, so show them only in
+// an escaped form.
+func (m *Manager) Diff(ctx context.Context, key string, o DiffOptions) (*review.Diff, error) {
+	return m.impl.diff(ctx, key, o)
+}
+
+// Patch writes the changes of a sandbox in review mode as a patch in the
+// format of "git diff" (review.WritePatch). key is an ID or a name. Patch
+// compares the changes first, so the errors of Diff come before the body.
+// Patch also reads the first 4 MiB of the patch before it returns, so the
+// error of a patch of up to 4 MiB also comes before the body. After that,
+// the rest of the patch streams, and a Read of the stream returns an error
+// that stops the patch, for example review.ErrPatchLimit. The caller
+// closes the stream, and ctx must stay valid until then. The patch is
+// guest data. With o.Expect, a change that is not a change of o.Expect
+// gives CodeConflict, and there is no patch.
+func (m *Manager) Patch(ctx context.Context, key string, o PatchOptions) (io.ReadCloser, error) {
+	return m.impl.patch(ctx, key, o)
+}
+
+// Apply copies the selected changes of a sandbox in review mode to the
+// host workspace, or discards them (review.Apply). key is an ID or a name.
+// Apply holds the operation lock of the sandbox, so a start, a stop and a
+// remove wait for it. It records the applied and the discarded changes in
+// the review state, and sends an events.TypeReview event after each apply
+// or discard that is not a dry run. A path of req.Paths has the forms of
+// DiffOptions.Paths.
+//
+// The result lists each change, also the refused changes and the
+// conflicts. When an I/O error stops the apply, Apply returns the result
+// and the error: the result tells what Apply did. The error codes are as
+// for Diff, and also CodeInvalid for a request that review.CheckApplyRequest
+// refuses, for a path that selects no change, and for an apply of all
+// changes when the list of the changes is not complete.
+func (m *Manager) Apply(ctx context.Context, key string, req review.ApplyRequest) (*review.ApplyResult, error) {
+	return m.impl.apply(ctx, key, req)
+}
+
 // PullTemplate starts a template pull operation.
 func (m *Manager) PullTemplate(ctx context.Context, ref string) (*Operation, error) {
 	return m.impl.pullTemplate(ctx, ref)
+}
+
+// SaveRequest is the request of SaveTemplate.
+type SaveRequest struct {
+	// Sandbox is the name or the ID of the sandbox.
+	Sandbox string
+	// Ref is the reference of the new template, for example
+	// "my-template:1". It must be a registry reference with no digest,
+	// and not the name of an official template.
+	Ref string
+	// Stop stops a running sandbox first, and starts it again after the
+	// save.
+	Stop bool
+	// IncludeWorkspace also saves the workspace on the sandbox disk. Only
+	// a sandbox in mountless or clone mode can use it.
+	IncludeWorkspace bool
+	// Exclude are more guest paths to leave out of the template. Each
+	// path is absolute or starts with "~/", the home folder of the agent
+	// user. At most 64 paths.
+	Exclude []string
+}
+
+// SaveTemplate starts an operation of the kind OpTemplateSave, which saves
+// a sandbox as a template (see the section Template save of the package
+// documentation). Its Target is the normalised reference of the new
+// template. When it succeeds, Operation.Template is the new template, and
+// Operation.Sandbox is the sandbox, with a warning for the entries that
+// the template cannot hold and for a restart that failed.
+//
+// The error codes before the operation starts: CodeInvalid for a bad
+// request, CodeNotFound for an unknown sandbox, CodeNotImplemented for a
+// backend that cannot export the changes of a sandbox, CodeConflict for a
+// running sandbox without Stop and for a sandbox that is being created or
+// removed, and CodeUnavailable when the template store or the backend is
+// not available. The operation fails with CodeConflict when the layer has
+// secret material, or when it is larger than a limit or not valid. It
+// fails with CodeUnavailable when the disk has too little free space.
+func (m *Manager) SaveTemplate(ctx context.Context, req SaveRequest) (*Operation, error) {
+	return m.impl.saveTemplate(ctx, req)
 }
 
 // Templates returns the templates and their use.

@@ -1,0 +1,803 @@
+package envfile
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
+)
+
+// The actions of a ResultItem.
+const (
+	ResultCreated   = "created"   // Apply created the sandbox
+	ResultRecreated = "recreated" // Apply removed the sandbox and created it again
+	ResultUpdated   = "updated"   // Apply changed rules, ports or secrets
+	ResultStarted   = "started"   // Apply only started the sandbox
+	ResultUnchanged = "unchanged" // nothing changed
+	ResultStopped   = "stopped"   // Down stopped the sandbox
+	ResultRemoved   = "removed"   // Down removed the sandbox
+	ResultMissing   = "missing"   // Down found no sandbox
+	ResultFailed    = "failed"    // an error stopped the work for the entry
+)
+
+// minCustomValue is the shortest value of a custom secret, after the white
+// space at the start and the end is removed, as in the daemon.
+const minCustomValue = 8
+
+var (
+	// ErrDeclined is the error when the user answers no.
+	ErrDeclined = errors.New("the user did not confirm")
+	// ErrNeedInput is the error when Apply or Down must ask the user, and
+	// has no Prompter. The error text names what is needed, for example
+	// the custom secret, never a value.
+	ErrNeedInput = errors.New("an answer of the user is needed")
+)
+
+// ApplyOptions change Apply.
+type ApplyOptions struct {
+	// Prompter asks for the values of custom secrets, and for the
+	// confirmation of a recreate. With no Prompter, a question gives an
+	// error that wraps ErrNeedInput.
+	Prompter Prompter
+	// Output receives the progress. Nil drops it.
+	Output Output
+	// Recreate removes each sandbox with drift and creates it again,
+	// after a confirmation. Its disk and the changes in it are lost.
+	Recreate bool
+	// Yes answers yes to each confirmation. It does not answer the
+	// questions for secret values.
+	Yes bool
+	// BeforeCreate, when set, runs before each create. For example, the
+	// CLI builds an official agent template that the host does not have.
+	BeforeCreate func(ctx context.Context, req api.SandboxCreate) error
+}
+
+// DownOptions change Down.
+type DownOptions struct {
+	// Remove removes the sandboxes and their disks, in place of a stop.
+	Remove bool
+	// Yes answers yes to the confirmation of a removal.
+	Yes bool
+	// Prompter asks for the confirmation of a removal.
+	Prompter Prompter
+	// Output receives the progress. Nil drops it.
+	Output Output
+}
+
+// Result is the result of Apply or Down.
+type Result struct {
+	Items []ResultItem `json:"items"`
+}
+
+// ResultItem is the result for one entry.
+type ResultItem struct {
+	Key string `json:"key"`
+	// Name is the sandbox name. It is empty when no sandbox exists.
+	Name string `json:"name,omitempty"`
+	// State is the state of the sandbox at the end, for example running.
+	State string `json:"state,omitempty"`
+	// Action is one of the Result constants.
+	Action string `json:"action"`
+	// Setup is the number of setup lines that ran with success.
+	Setup int `json:"setup,omitempty"`
+	// Warnings are notes for the user, for example drift.
+	Warnings []string `json:"warnings,omitempty"`
+	// Error tells why the work for the entry stopped.
+	Error string `json:"error,omitempty"`
+	// Sandbox is the sandbox at the end, or nil.
+	Sandbox *api.Sandbox `json:"-"`
+}
+
+// applier holds the state of one Apply or Down.
+type applier struct {
+	c   *client.Client
+	o   ApplyOptions
+	out Output
+	// values holds the values of the custom secrets of the current item,
+	// by name, from the time the user gives them until the item is done.
+	values map[string]string
+}
+
+func outputOf(o Output) Output {
+	if o == nil {
+		return nopOutput{}
+	}
+	return o
+}
+
+// confirm asks the user, or answers yes with Yes.
+func (a *applier) confirm(ctx context.Context, question string) (bool, error) {
+	if a.o.Yes {
+		return true, nil
+	}
+	if a.o.Prompter == nil {
+		return false, fmt.Errorf("%w: %s", ErrNeedInput, question)
+	}
+	return a.o.Prompter.Confirm(ctx, question)
+}
+
+// Apply makes the sandboxes of p as the file tells: see the package
+// documentation. It works on each item in order, and continues with the
+// next item after an error. It returns the result of each item, and the
+// errors joined with errors.Join, each one with the key of its entry.
+// The caller must check the trust of the file first (TrustStore).
+func Apply(ctx context.Context, c *client.Client, p *Plan, o ApplyOptions) (*Result, error) {
+	a := &applier{c: c, o: o, out: outputOf(o.Output)}
+	res := &Result{Items: []ResultItem{}}
+	var errs []error
+	for _, it := range p.Items {
+		ri, err := a.item(ctx, it)
+		if err != nil {
+			if ri.Action == "" {
+				ri.Action = ResultFailed
+			}
+			ri.Error = cleanText(err.Error(), 2048)
+			errs = append(errs, fmt.Errorf("%s: %w", it.Key, err))
+		}
+		res.Items = append(res.Items, ri)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return res, errors.Join(errs...)
+}
+
+func (a *applier) warn(ri *ResultItem, msg string) {
+	ri.Warnings = append(ri.Warnings, msg)
+	a.out.Warn(ri.Key, msg)
+}
+
+func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
+	ri := ResultItem{Key: it.Key, Name: it.Name()}
+	a.values = map[string]string{}
+	defer func() { a.values = nil }()
+	for _, w := range it.Warnings {
+		a.warn(&ri, w)
+	}
+	secrets, err := a.c.ListSecrets(ctx)
+	if err != nil {
+		return ri, err
+	}
+	if missing := missingSecrets(it.Spec, it.Name(), secrets); len(missing) > 0 {
+		return ri, fmt.Errorf("the required secrets %s do not exist; set them first", strings.Join(missing, ", "))
+	}
+	sb := it.Sandbox
+	action := ""
+	if sb != nil && len(it.Drift) > 0 {
+		recreate := false
+		if a.o.Recreate {
+			ok, err := a.confirm(ctx, fmt.Sprintf("Remove sandbox %s and create it again? Its disk and the changes in it are lost.", cleanText(sb.Name, 128)))
+			if err != nil {
+				return ri, err
+			}
+			recreate = ok
+		}
+		if recreate {
+			// The daemon removes the secrets of the sandbox scope with
+			// the sandbox, so all custom secrets need a value. Ask
+			// before the removal, so that the sandbox stays when the
+			// user gives no answer.
+			if err := a.askSecrets(ctx, it.Key, diffSecrets(it.Spec, "", nil)); err != nil {
+				return ri, err
+			}
+			// Check the paths of the create before the removal too.
+			if err := checkPaths(it); err != nil {
+				return ri, err
+			}
+			a.out.Progress(it.Key, "Removing sandbox "+cleanText(sb.Name, 128))
+			if err := a.remove(ctx, sb.Name); err != nil {
+				return ri, err
+			}
+			sb, action = nil, ResultRecreated
+		} else {
+			for _, d := range it.Drift {
+				a.warn(&ri, "drift: "+d.String()+". Recreate the sandbox to change it")
+			}
+		}
+	}
+	if sb == nil {
+		if action == "" {
+			// Ask before the create, so that no sandbox stays when the
+			// user gives no answer. The scope of a new name can already
+			// have some of the secrets.
+			if err := a.askSecrets(ctx, it.Key, diffSecrets(it.Spec, it.Name(), secrets)); err != nil {
+				return ri, err
+			}
+		}
+		return a.createItem(ctx, it, ri, action)
+	}
+	ri.Name, ri.Sandbox, ri.State = sb.Name, sb, string(sb.State)
+	changed, err := a.reconcile(ctx, it.Spec, sb, secrets, &ri)
+	if err != nil {
+		return ri, err
+	}
+	sb, started, err := a.run(ctx, it.Key, sb, &ri)
+	if err != nil {
+		return ri, err
+	}
+	if err := a.startAgent(ctx, it.Key, sb, &ri); err != nil {
+		return ri, err
+	}
+	switch {
+	case changed:
+		ri.Action = ResultUpdated
+	case started:
+		ri.Action = ResultStarted
+	default:
+		ri.Action = ResultUnchanged
+	}
+	return ri, nil
+}
+
+// createItem creates the sandbox of an item and makes it as the entry
+// tells: secrets, env rules, ports, start, setup and agent. When a step
+// before the setup fails, it removes the new sandbox again, so that the
+// next Apply creates it again and runs the setup. When the setup fails,
+// the sandbox stays.
+func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, action string) (ResultItem, error) {
+	if action == "" {
+		action = ResultCreated
+	}
+	sb, err := a.create(ctx, it, &ri)
+	if err != nil {
+		return ri, err
+	}
+	ri.Name, ri.Sandbox, ri.State = sb.Name, sb, string(sb.State)
+	for _, w := range strs(sb.Warnings) {
+		a.warn(&ri, cleanText(w, 1024))
+	}
+	undo := func(err error) (ResultItem, error) {
+		a.out.Progress(it.Key, "Removing the new sandbox "+cleanText(sb.Name, 128)+", because it is not complete")
+		// Remove the sandbox also when ctx is cancelled.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+		defer cancel()
+		if rerr := a.remove(rctx, sb.Name); rerr != nil {
+			a.warn(&ri, "cannot remove the new sandbox "+cleanText(sb.Name, 128)+": "+cleanText(rerr.Error(), 512))
+			ri.Action = action
+			return ri, err
+		}
+		ri.Sandbox, ri.State = nil, ""
+		return ri, err
+	}
+	// Read the secrets again: a removal before a recreate removed the
+	// secrets of the scope.
+	secrets, err := a.c.ListSecrets(ctx)
+	if err != nil {
+		return undo(err)
+	}
+	if _, err := a.reconcile(ctx, it.Spec, sb, secrets, &ri); err != nil {
+		return undo(err)
+	}
+	sb, _, err = a.run(ctx, it.Key, sb, &ri)
+	if err != nil {
+		return undo(err)
+	}
+	ri.Action = action
+	if len(it.Spec.Setup) > 0 {
+		n, err := a.setup(ctx, it.Key, sb, it.Spec.Setup)
+		ri.Setup = n
+		if err != nil {
+			return ri, err
+		}
+	}
+	if err := a.startAgent(ctx, it.Key, sb, &ri); err != nil {
+		return ri, err
+	}
+	return ri, nil
+}
+
+// run waits until the state of sb settles, and starts sb when it does not
+// run. It tells if it started sb.
+func (a *applier) run(ctx context.Context, key string, sb *api.Sandbox, ri *ResultItem) (*api.Sandbox, bool, error) {
+	sb, err := a.settle(ctx, sb)
+	if err != nil {
+		return nil, false, err
+	}
+	started := false
+	if sb.State != api.SandboxStateRunning {
+		a.out.Progress(key, "Starting sandbox "+cleanText(sb.Name, 128))
+		if sb, err = a.start(ctx, sb.Name); err != nil {
+			return nil, false, err
+		}
+		started = true
+		a.warnFailedPorts(ri, sb)
+	}
+	ri.Sandbox, ri.State = sb, string(sb.State)
+	return sb, started, nil
+}
+
+// startAgent starts the agent session of sb when it does not run, with no
+// terminal attached, and reads the sandbox again.
+func (a *applier) startAgent(ctx context.Context, key string, sb *api.Sandbox, ri *ResultItem) error {
+	if s := sb.AgentSession; s == nil || !s.Running {
+		a.out.Progress(key, "Starting the agent")
+		if _, err := a.c.CreateExec(ctx, sb.Name, api.ExecCreate{Agent: ptr(true), Tty: ptr(true), Stdin: ptr(true)}); err != nil {
+			return fmt.Errorf("start the agent: %w", err)
+		}
+	}
+	if nsb, err := a.c.GetSandbox(ctx, sb.Name); err == nil {
+		ri.Sandbox, ri.State = nsb, string(nsb.State)
+	}
+	return nil
+}
+
+// createWait limits the wait for the end of a create after Apply stopped
+// to wait for it, for example after Ctrl-C. Then Apply removes the new
+// sandbox.
+const createWait = 5 * time.Minute
+
+// create creates the sandbox of an item, stopped, and returns it. When it
+// cannot return the new sandbox, or when the daemon shares other host
+// folders than the plan, it removes the new sandbox again. So the next
+// Apply creates it again and runs the setup.
+func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sandbox, error) {
+	if err := checkPaths(it); err != nil {
+		return nil, err
+	}
+	if a.o.BeforeCreate != nil {
+		if err := a.o.BeforeCreate(ctx, it.Request); err != nil {
+			return nil, err
+		}
+	}
+	a.out.Progress(it.Key, "Creating the sandbox")
+	op, err := a.c.CreateSandbox(ctx, it.Request)
+	if err != nil {
+		return nil, err
+	}
+	done, err := a.c.Wait(ctx, op.Id)
+	if err != nil {
+		if done != nil && done.State == api.OperationStateFailed {
+			// The daemon removed the sandbox again.
+			return nil, err
+		}
+		// Ctrl-C or a failed poll: the daemon continues the create.
+		if done == nil {
+			done = op
+		}
+		a.discard(ctx, it.Key, done, ri)
+		return nil, err
+	}
+	sb, err := a.newSandbox(ctx, done)
+	if err == nil {
+		err = checkCreated(it, sb)
+	}
+	if err != nil {
+		a.discard(ctx, it.Key, done, ri)
+		return nil, err
+	}
+	return sb, nil
+}
+
+// newSandbox returns the sandbox of a create operation that succeeded.
+func (a *applier) newSandbox(ctx context.Context, op *api.Operation) (*api.Sandbox, error) {
+	if op.Sandbox != nil {
+		return op.Sandbox, nil
+	}
+	if op.Target == nil {
+		return nil, errors.New("the daemon did not return the new sandbox")
+	}
+	return a.c.GetSandbox(ctx, *op.Target)
+}
+
+// discard removes the sandbox of the create operation op, also when ctx is
+// cancelled. When op did not end, discard first waits for its end, for at
+// most createWait. When the sandbox stays, it adds a warning to ri.
+func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri *ResultItem) {
+	name := ""
+	switch {
+	case op.Sandbox != nil:
+		name = op.Sandbox.Name
+	case op.Target != nil:
+		name = *op.Target
+	}
+	if op.State != api.OperationStateSucceeded {
+		a.out.Progress(key, "Waiting for the end of the create, to remove the new sandbox")
+		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createWait)
+		done, err := a.c.Wait(wctx, op.Id)
+		cancel()
+		switch {
+		case done != nil && done.State == api.OperationStateFailed:
+			// The daemon removed the sandbox.
+			return
+		case err != nil:
+			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays, and the next env up does not run its setup lines. Remove it (sandpit rm -f "+
+				cleanText(name, 128)+"): "+cleanText(err.Error(), 512))
+			return
+		case done.Sandbox != nil:
+			name = done.Sandbox.Name
+		}
+	}
+	if name == "" {
+		return
+	}
+	a.out.Progress(key, "Removing the new sandbox "+cleanText(name, 128)+", because it is not complete")
+	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	if err := a.remove(rctx, name); err != nil {
+		a.warn(ri, "cannot remove the new sandbox "+cleanText(name, 128)+": "+cleanText(err.Error(), 512))
+	}
+}
+
+// checkPaths refuses a create when the real host path of the workspace or
+// of a mount source is not the path of the plan. An agent can change a
+// symbolic link in the folder of the file after the user accepted the
+// plan.
+func checkPaths(it *Item) error {
+	if it.realPaths == nil || slices.Equal(requestPaths(it.Request), it.realPaths) {
+		return nil
+	}
+	return errors.New("the workspace or a mount source of the entry is now another folder, because a symbolic link changed after the plan. " +
+		"Make the plan again and examine it")
+}
+
+// checkCreated refuses a new sandbox when the real host path of its
+// workspace or of a mount source is not the path of the plan. The daemon
+// resolves the symbolic links of the request again, and an agent can
+// change a link after checkPaths. The first mount of a sandbox with a
+// workspace is the workspace, and its source is the real path.
+func checkCreated(it *Item, sb *api.Sandbox) error {
+	if it.realPaths == nil {
+		return nil
+	}
+	var have []string
+	if it.Request.Workspace != nil {
+		src := ""
+		if len(sb.Mounts) > 0 {
+			src = sb.Mounts[0].Source
+		}
+		have = append(have, src)
+	}
+	if it.Request.Mounts != nil {
+		for _, m := range *it.Request.Mounts {
+			src := ""
+			if i := slices.IndexFunc(sb.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination }); i >= 0 {
+				src = sb.Mounts[i].Source
+			}
+			have = append(have, src)
+		}
+	}
+	if slices.Equal(have, it.realPaths) {
+		return nil
+	}
+	return errors.New("the workspace or a mount source of the new sandbox is another folder than in the plan, because a symbolic link changed during the create. " +
+		"Make the plan again and examine it")
+}
+
+// reconcile defines the custom secrets, and changes the env rules and the
+// published ports of sb as the entry tells. It tells if it changed
+// something.
+func (a *applier) reconcile(ctx context.Context, s *Spec, sb *api.Sandbox, secrets []api.Secret, ri *ResultItem) (bool, error) {
+	live := &Item{Key: s.Key, Spec: s, Sandbox: sb}
+	if err := live.diffLive(ctx, a.c, secrets); err != nil {
+		return false, err
+	}
+	name := sb.Name
+	changed := false
+	for _, sc := range live.Secrets {
+		if err := a.defineSecret(ctx, s.Key, name, sc); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	for _, r := range live.RemoveRules {
+		a.out.Progress(s.Key, "Removing the env rule "+cleanText(r.Id, 64))
+		if err := a.c.DeletePolicyRules(ctx, api.DeletePolicyRulesParams{Id: ptr(r.Id)}); err != nil && !client.IsNotFound(err) {
+			return changed, err
+		}
+		changed = true
+	}
+	for _, r := range live.AddRules {
+		a.out.Progress(s.Key, "Adding the env rule: "+ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
+		if _, err := a.c.CreatePolicyRule(ctx, r); err != nil {
+			return changed, err
+		}
+		changed = true
+	}
+	for _, p := range live.RemovePorts {
+		a.out.Progress(s.Key, "Removing the published port "+portText(p))
+		m := apiMapping(p)
+		if err := a.c.UnpublishPortAddr(ctx, name, m.HostIP.String(), int(m.HostPort)); err != nil && !client.IsNotFound(err) {
+			return changed, err
+		}
+		changed = true
+	}
+	for _, p := range live.AddPorts {
+		a.out.Progress(s.Key, "Publishing the port "+portText(p))
+		got, err := a.c.PublishPort(ctx, name, p)
+		if err != nil {
+			return changed, err
+		}
+		if got != nil && got.State != nil && *got.State == api.PortStateFailed {
+			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(*got)+portError(*got))
+		}
+		changed = true
+	}
+	return changed, nil
+}
+
+// askSecrets asks for the value of each custom secret of changes that has
+// no value yet. A value stays only in memory, until the item is done.
+func (a *applier) askSecrets(ctx context.Context, key string, changes []SecretChange) error {
+	for _, sc := range changes {
+		if _, ok := a.values[sc.Name]; ok {
+			continue
+		}
+		if a.o.Prompter == nil {
+			return fmt.Errorf("%w: the custom secret %s of the entry %s needs a value", ErrNeedInput, sc.Name, key)
+		}
+		prompt := fmt.Sprintf("Value of the custom secret %s for the host %s (entry %s)", sc.Name, quote(sc.Spec.Host, 128), key)
+		value, err := a.o.Prompter.Secret(ctx, prompt)
+		if err != nil {
+			return err
+		}
+		if len(strings.TrimSpace(value)) < minCustomValue {
+			return fmt.Errorf("the value of the custom secret %s must have at least %d bytes", sc.Name, minCustomValue)
+		}
+		a.values[sc.Name] = value
+	}
+	return nil
+}
+
+// defineSecret defines a custom secret in the scope of the sandbox name.
+// The value goes only to the daemon.
+func (a *applier) defineSecret(ctx context.Context, key, name string, sc SecretChange) error {
+	if err := a.askSecrets(ctx, key, []SecretChange{sc}); err != nil {
+		return err
+	}
+	a.out.Progress(key, "Defining the custom secret "+sc.Name)
+	if _, err := a.c.PutCustomSecret(ctx, name, sc.Name, a.values[sc.Name], sc.Spec); err != nil {
+		return err
+	}
+	return nil
+}
+
+// portError returns ": " and the error of a failed port, or "".
+func portError(p api.Port) string {
+	if e := str(p.Error); e != "" {
+		return ": " + cleanText(e, 512)
+	}
+	return ""
+}
+
+// warnFailedPorts adds a warning for each port of sb that the daemon could
+// not open.
+func (a *applier) warnFailedPorts(ri *ResultItem, sb *api.Sandbox) {
+	if sb.Ports == nil {
+		return
+	}
+	for _, p := range *sb.Ports {
+		if p.State != nil && *p.State == api.PortStateFailed {
+			a.warn(ri, "sandbox "+cleanText(sb.Name, 128)+" cannot open the published port "+portText(p)+portError(p))
+		}
+	}
+}
+
+// transient tells if a state changes by itself.
+func transient(s api.SandboxState) bool {
+	return s == api.SandboxStateCreating || s == api.SandboxStateStarting || s == api.SandboxStateStopping || s == api.SandboxStateRemoving
+}
+
+// settle waits until the state of sb does not change by itself.
+func (a *applier) settle(ctx context.Context, sb *api.Sandbox) (*api.Sandbox, error) {
+	delay := 100 * time.Millisecond
+	for transient(sb.State) {
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return nil, ctx.Err()
+		case <-t.C:
+		}
+		delay = min(delay*2, 2*time.Second)
+		nsb, err := a.c.GetSandbox(ctx, sb.Name)
+		if err != nil {
+			return nil, err
+		}
+		sb = nsb
+	}
+	return sb, nil
+}
+
+// start starts a sandbox and returns it.
+func (a *applier) start(ctx context.Context, name string) (*api.Sandbox, error) {
+	op, err := a.c.StartSandbox(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	if op, err = a.c.Wait(ctx, op.Id); err != nil {
+		return nil, err
+	}
+	if op.Sandbox != nil {
+		return op.Sandbox, nil
+	}
+	return a.c.GetSandbox(ctx, name)
+}
+
+// stop stops a sandbox and returns it.
+func (a *applier) stop(ctx context.Context, name string) (*api.Sandbox, error) {
+	op, err := a.c.StopSandbox(ctx, name, nil)
+	if err != nil {
+		return nil, err
+	}
+	if op, err = a.c.Wait(ctx, op.Id); err != nil {
+		return nil, err
+	}
+	if op.Sandbox != nil {
+		return op.Sandbox, nil
+	}
+	return a.c.GetSandbox(ctx, name)
+}
+
+// remove removes a sandbox and its disk, also when it runs.
+func (a *applier) remove(ctx context.Context, name string) error {
+	op, err := a.c.RemoveSandbox(ctx, name, true)
+	if err != nil {
+		return err
+	}
+	_, err = a.c.Wait(ctx, op.Id)
+	return err
+}
+
+// setup runs the setup lines in the guest with "sh -c", as the agent user
+// in the work folder of the sandbox. It stops at the first line that
+// fails, and returns the number of lines that ran with success.
+func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, lines []string) (int, error) {
+	stdout, stderr := a.out.SetupOutput(key)
+	for i, line := range lines {
+		a.out.Progress(key, fmt.Sprintf("Running setup line %d of %d", i+1, len(lines)))
+		req := api.ExecCreate{Cmd: &[]string{"sh", "-c", line}}
+		if wd := str(sb.Workdir); wd != "" {
+			req.Workdir = &wd
+		}
+		x, err := a.c.CreateExec(ctx, sb.Name, req)
+		if err != nil {
+			return i, fmt.Errorf("setup line %d: %w", i+1, err)
+		}
+		sess, err := a.c.Attach(ctx, x.Id, client.AttachOptions{Stdout: stdout, Stderr: stderr})
+		if err != nil {
+			return i, fmt.Errorf("setup line %d: %w", i+1, err)
+		}
+		code, err := sess.Wait()
+		if err != nil {
+			return i, fmt.Errorf("setup line %d: %w", i+1, err)
+		}
+		if code != 0 {
+			return i, fmt.Errorf("setup line %d exited with code %d. The sandbox stays, and the setup does not run again: "+
+				"fix the line, remove the sandbox and apply the file again", i+1, code)
+		}
+	}
+	return len(lines), nil
+}
+
+// Down stops the sandboxes of the entries keys of f, or removes them with
+// o.Remove. With no keys, it works on all entries. It finds each sandbox
+// by its labels, else by the name of the entry. A missing sandbox is not
+// an error. Before a removal, it asks one time for all sandboxes, unless
+// o.Yes is set. When the user answers no, Down changes nothing and
+// returns ErrDeclined.
+func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownOptions) (*Result, error) {
+	specs, err := f.selectSpecs(keys)
+	if err != nil {
+		return nil, err
+	}
+	a := &applier{c: c, o: ApplyOptions{Prompter: o.Prompter, Yes: o.Yes}, out: outputOf(o.Output)}
+	res := &Result{Items: []ResultItem{}}
+	var errs []error
+	found := map[string]*api.Sandbox{}
+	var names []string
+	for _, s := range specs {
+		sb, err := findDown(ctx, c, f, s)
+		if err != nil {
+			res.Items = append(res.Items, ResultItem{Key: s.Key, Action: ResultFailed, Error: cleanText(err.Error(), 2048)})
+			errs = append(errs, fmt.Errorf("%s: %w", s.Key, err))
+			continue
+		}
+		if sb == nil {
+			res.Items = append(res.Items, ResultItem{Key: s.Key, Action: ResultMissing})
+			continue
+		}
+		found[s.Key] = sb
+		names = append(names, cleanText(sb.Name, 128))
+	}
+	if o.Remove && len(names) > 0 {
+		ok, err := a.confirm(ctx, fmt.Sprintf("Remove the sandboxes %s and their disks? The changes in them are lost.", strings.Join(names, ", ")))
+		if err != nil {
+			return res, err
+		}
+		if !ok {
+			return res, ErrDeclined
+		}
+	}
+	for _, s := range specs {
+		sb := found[s.Key]
+		if sb == nil {
+			continue
+		}
+		ri := ResultItem{Key: s.Key, Name: sb.Name, State: string(sb.State), Sandbox: sb}
+		err := a.down(ctx, &ri, o.Remove)
+		if err != nil {
+			ri.Action = ResultFailed
+			ri.Error = cleanText(err.Error(), 2048)
+			errs = append(errs, fmt.Errorf("%s: %w", s.Key, err))
+		}
+		res.Items = append(res.Items, ri)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	// Keep the order of the file.
+	order := map[string]int{}
+	for i, s := range specs {
+		order[s.Key] = i
+	}
+	sortItems(res.Items, order)
+	return res, errors.Join(errs...)
+}
+
+// down stops or removes the sandbox of ri.
+func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
+	sb, err := a.settle(ctx, ri.Sandbox)
+	if err != nil {
+		return err
+	}
+	if remove {
+		a.out.Progress(ri.Key, "Removing sandbox "+cleanText(sb.Name, 128))
+		if err := a.remove(ctx, sb.Name); err != nil {
+			return err
+		}
+		ri.Action, ri.State, ri.Sandbox = ResultRemoved, "", nil
+		return nil
+	}
+	if sb.State != api.SandboxStateRunning {
+		ri.Action, ri.State, ri.Sandbox = ResultUnchanged, string(sb.State), sb
+		return nil
+	}
+	a.out.Progress(ri.Key, "Stopping sandbox "+cleanText(sb.Name, 128))
+	if sb, err = a.stop(ctx, sb.Name); err != nil {
+		return err
+	}
+	ri.Action, ri.State, ri.Sandbox = ResultStopped, string(sb.State), sb
+	return nil
+}
+
+// findDown finds the sandbox of an entry for Down: by its labels, else by
+// the name of the entry. A sandbox with the name that belongs to another
+// entry, or that has another agent, is an error.
+func findDown(ctx context.Context, c *client.Client, f *File, s *Spec) (*api.Sandbox, error) {
+	list, err := c.ListSandboxes(ctx, &api.ListSandboxesParams{Label: &[]string{LabelFile + "=" + f.Path, LabelKey + "=" + s.Key}})
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case len(list) == 1:
+		return &list[0], nil
+	case len(list) > 1:
+		return nil, fmt.Errorf("more than one sandbox has the labels of this entry: %s", names(list))
+	case s.Name == "":
+		return nil, nil
+	}
+	sb, err := c.GetSandbox(ctx, s.Name)
+	if client.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if o := envOwner(sb); o != "" {
+		return nil, fmt.Errorf("sandbox %s belongs to %s", cleanText(sb.Name, 128), o)
+	}
+	if sb.Agent != s.agentOf() {
+		return nil, fmt.Errorf("sandbox %s exists for the agent %s, not %s", cleanText(sb.Name, 128), cleanText(sb.Agent, 64), s.agentOf())
+	}
+	return sb, nil
+}
+
+// sortItems sorts result items by the order of their keys.
+func sortItems(items []ResultItem, order map[string]int) {
+	slices.SortStableFunc(items, func(x, y ResultItem) int { return order[x.Key] - order[y.Key] })
+}

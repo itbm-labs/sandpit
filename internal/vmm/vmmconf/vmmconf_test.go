@@ -126,3 +126,63 @@ func TestProbeResultOK(t *testing.T) {
 		}
 	}
 }
+
+// reviewSample is sample in review mode: the workspace is the lower layer
+// of the review overlay, not a mount.
+func reviewSample(dir string) *Config {
+	c := sample(dir)
+	c.Mounts = c.Mounts[1:]
+	c.Review = &Review{Lower: "/home/me/my,app:x", Target: "/home/me/app"}
+	return c
+}
+
+func TestValidateReview(t *testing.T) {
+	dir := t.TempDir()
+	// A comma and a colon in the workspace path work: the helper gives
+	// overlayfs a file descriptor of the workspace.
+	if err := reviewSample(dir).Validate(); err != nil {
+		t.Fatal(err)
+	}
+	c := reviewSample(dir)
+	p := filepath.Join(dir, ConfigFile)
+	if err := c.Write(p); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Load(p); err != nil || !reflect.DeepEqual(got.Review, c.Review) {
+		t.Fatalf("round trip: %+v, %v", got, err)
+	}
+	tests := []struct {
+		name   string
+		change func(*Config)
+		want   string
+	}{
+		{"relative lower", func(c *Config) { c.Review.Lower = "app" }, "review.lower"},
+		{"unclean lower", func(c *Config) { c.Review.Lower = "/home/me/app/" }, "review.lower"},
+		{"empty lower", func(c *Config) { c.Review.Lower = "" }, "review.lower"},
+		{"root lower", func(c *Config) { c.Review.Lower = "/" }, "cannot be /"},
+		{"relative target", func(c *Config) { c.Review.Target = "app" }, "review.target"},
+		{"unclean target", func(c *Config) { c.Review.Target = "/a/./b" }, "review.target"},
+		{"root target", func(c *Config) { c.Review.Target = "/" }, "cannot be /"},
+		{"nul", func(c *Config) { c.Review.Lower = "/a\x00b" }, "NUL"},
+		{"review folder", func(c *Config) { c.Review.Target = "/run/sandpit-review" }, "review folder"},
+		{"in review folder", func(c *Config) { c.Review.Target = "/run/sandpit-review/upper" }, "review folder"},
+		{"over review folder", func(c *Config) { c.Review.Target = "/run" }, "review folder"},
+		{"same as a mount", func(c *Config) { c.Review.Target = "/ref" }, "mounts[0]"},
+		{"review mount", func(c *Config) { c.Mounts[0].Review = true }, "review mount"},
+		{"microVM", func(c *Config) { c.Kind = KindLibkrun }, "no review section"},
+	}
+	for _, tt := range tests {
+		c := reviewSample(dir)
+		tt.change(c)
+		err := c.Validate()
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+	// A mount in the workspace is still fine.
+	c = reviewSample(dir)
+	c.Mounts = append(c.Mounts, backend.Mount{Source: "/data", Destination: "/home/me/app/data", ReadOnly: true})
+	if err := c.Validate(); err != nil {
+		t.Errorf("a mount in the review workspace: %v", err)
+	}
+}

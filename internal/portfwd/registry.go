@@ -28,7 +28,17 @@ func (o Owner) name() string {
 type record struct {
 	owner Owner
 	m     Mapping
+	// transient is not nil for a mapping of ReserveTransient. It is a
+	// unique token, so that its release func removes only this record.
+	transient *transientToken
 }
+
+// transientToken names one transient record of a Registry.
+type transientToken struct{ _ byte }
+
+// MaxTransient is the largest number of transient mappings
+// (ReserveTransient) of one sandbox. They do not count in MaxMappings.
+const MaxTransient = 4
 
 // Registry records the mappings of all sandboxes of a daemon: of the
 // running sandboxes and of the stopped ones. A host address and port
@@ -74,6 +84,9 @@ func (r *Registry) Reserve(owner Owner, m Mapping) (Mapping, bool, error) {
 			continue
 		}
 		old := rec.m.HostAddr()
+		if rec.transient != nil {
+			return Mapping{}, false, transientConflict(rec, m)
+		}
 		rm := "sandpit port rm " + rec.owner.name() + " " + hostSpec(old)
 		switch {
 		case rec.owner.ID != owner.ID && old == m.HostAddr():
@@ -92,15 +105,7 @@ func (r *Registry) Reserve(owner Owner, m Mapping) (Mapping, bool, error) {
 				"the host address %s overlaps %s, which this sandbox already publishes", m.HostAddr(), old)
 		}
 	}
-	n := 0
-	for _, recs := range r.byPort {
-		for _, rec := range recs {
-			if rec.owner.ID == owner.ID {
-				n++
-			}
-		}
-	}
-	if n >= MaxMappings {
+	if r.countLocked(owner.ID, false) >= MaxMappings {
 		return Mapping{}, false, errConflict("Remove a port first: sandpit port rm "+owner.name()+" PORT",
 			"sandbox %s already has %d published ports, the maximum", owner.name(), MaxMappings)
 	}
@@ -114,17 +119,100 @@ func (r *Registry) Reserve(owner Owner, m Mapping) (Mapping, bool, error) {
 	return m, false, nil
 }
 
+// ReserveTransient records m for the sandbox owner as a transient
+// mapping: a mapping that the daemon does not save, for example the
+// redirect port of an OAuth login in the sandbox. It validates m first
+// (see Mapping.Validate).
+//
+// A transient mapping holds its host address as a published mapping
+// does: Lookup finds it, so that the gateway refuses guest connections to
+// it, and Reserve of an overlapping mapping fails. A transient mapping
+// never joins another mapping. So ReserveTransient returns an error that
+// wraps ErrConflict when m overlaps any mapping, also the same mapping of
+// the same sandbox, and when the sandbox already has MaxTransient
+// transient mappings. Transient mappings do not count in MaxMappings.
+//
+// The caller calls release to remove the mapping. More calls of release
+// do nothing. Release does not remove a transient mapping, and ReleaseAll
+// removes it but does not return it.
+func (r *Registry) ReserveTransient(owner Owner, m Mapping) (release func(), err error) {
+	if owner.ID == "" {
+		return nil, errInvalid("", "a port mapping needs a sandbox ID")
+	}
+	m, err = m.Validate()
+	if err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, rec := range r.byPort[m.HostPort] {
+		if !rec.m.Overlaps(m) {
+			continue
+		}
+		if rec.transient != nil {
+			return nil, transientConflict(rec, m)
+		}
+		old := rec.m.HostAddr()
+		return nil, errConflict("Remove the published port first ("+
+			"sandpit port rm "+rec.owner.name()+" "+hostSpec(old)+"), or give the login another port.",
+			"the host address %s is in use by a published port of sandbox %s", m.HostAddr(), rec.owner.name())
+	}
+	if r.countLocked(owner.ID, true) >= MaxTransient {
+		return nil, errConflict("Wait until a login of the sandbox ends, and try again.",
+			"sandbox %s already has %d transient ports, the maximum", owner.name(), MaxTransient)
+	}
+	if m.CreatedAt.IsZero() {
+		m.CreatedAt = time.Now().UTC()
+	}
+	if r.byPort == nil {
+		r.byPort = make(map[uint16][]record)
+	}
+	tok := &transientToken{}
+	r.byPort[m.HostPort] = append(r.byPort[m.HostPort], record{owner: owner, m: m, transient: tok})
+	var once sync.Once
+	port := m.HostPort
+	return func() {
+		once.Do(func() {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.setPort(port, slices.DeleteFunc(r.byPort[port], func(rec record) bool { return rec.transient == tok }))
+		})
+	}, nil
+}
+
+// transientConflict returns the error for a mapping m that overlaps the
+// transient record rec.
+func transientConflict(rec record, m Mapping) error {
+	return errConflict("Wait until the login of sandbox "+rec.owner.name()+" ends (at most 10 minutes), and try again.",
+		"the host address %s is in use by a login of sandbox %s", m.HostAddr(), rec.owner.name())
+}
+
+// countLocked returns the number of mappings of the sandbox with ID
+// ownerID: of the transient mappings when transient is true, else of the
+// other mappings. The caller holds r.mu.
+func (r *Registry) countLocked(ownerID string, transient bool) int {
+	n := 0
+	for _, recs := range r.byPort {
+		for _, rec := range recs {
+			if rec.owner.ID == ownerID && (rec.transient != nil) == transient {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // Release removes the mapping of the sandbox with ID ownerID on the host
 // address hostIP and port hostPort. A zero hostIP means DefaultHostIP. It
 // reports whether the registry had that mapping. A mapping of another
-// sandbox stays.
+// sandbox and a transient mapping stay.
 func (r *Registry) Release(ownerID string, hostIP netip.Addr, hostPort uint16) bool {
 	addr := Mapping{HostIP: hostIP, HostPort: hostPort}.HostAddr()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	recs := r.byPort[hostPort]
 	i := slices.IndexFunc(recs, func(rec record) bool {
-		return rec.owner.ID == ownerID && rec.m.HostAddr() == addr
+		return rec.owner.ID == ownerID && rec.transient == nil && rec.m.HostAddr() == addr
 	})
 	if i < 0 {
 		return false
@@ -133,8 +221,8 @@ func (r *Registry) Release(ownerID string, hostIP netip.Addr, hostPort uint16) b
 	return true
 }
 
-// ReleaseAll removes all mappings of the sandbox with ID ownerID, and
-// returns them.
+// ReleaseAll removes all mappings of the sandbox with ID ownerID, also
+// the transient ones, and returns the mappings that are not transient.
 func (r *Registry) ReleaseAll(ownerID string) []Mapping {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -142,7 +230,9 @@ func (r *Registry) ReleaseAll(ownerID string) []Mapping {
 	for port, recs := range r.byPort {
 		recs = slices.DeleteFunc(recs, func(rec record) bool {
 			if rec.owner.ID == ownerID {
-				out = append(out, rec.m)
+				if rec.transient == nil {
+					out = append(out, rec.m)
+				}
 				return true
 			}
 			return false
@@ -164,7 +254,8 @@ func (r *Registry) setPort(port uint16, recs []record) {
 }
 
 // Lookup reports whether a published listener accepts TCP connections to
-// ip and port, and returns the name of its sandbox. The gateway calls it
+// ip and port, and returns the name of its sandbox. A transient mapping
+// (ReserveTransient) counts as a published listener. The gateway calls it
 // before it connects to ip and port for a guest.
 //
 // A listener accepts the connections to its own address. A listener on

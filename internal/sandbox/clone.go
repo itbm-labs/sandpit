@@ -85,7 +85,7 @@ func checkCloneState(sb *Sandbox) error {
 	}
 	c := sb.Clone
 	switch {
-	case !isAbsClean(sb.Workspace):
+	case !isHostAbsClean(sb.Workspace):
 		return errors.New("a sandbox in clone mode needs an absolute workspace path")
 	case c == nil:
 		return errors.New("a sandbox in clone mode has no clone state")
@@ -112,7 +112,7 @@ func checkCloneState(sb *Sandbox) error {
 func checkCloneWorkspace(ws workspace.Info) (string, *Error) {
 	const other = "Give the top folder of a Git repository, or use the mode direct."
 	for _, d := range cloneVolatileDirs {
-		if within(ws.Path, d) {
+		if within(guestPath(ws.Path), d) {
 			return "", errInvalid("Move the repository to a folder that is not in "+d+", for example in your home folder. Or use the mode direct.",
 				"the clone of the workspace %s would be in %s, which is a tmpfs in the sandbox, so each stop would remove the clone", ws.Path, d)
 		}
@@ -162,6 +162,7 @@ func (m *manager) cloneMounts(ws workspace.Info, extra []backend.Mount) ([]backe
 	if xerr != nil {
 		return nil, xerr
 	}
+	gws := guestPath(ws.Path)
 	mounts := []backend.Mount{{Source: ws.RealPath, Destination: cloneSourceDir, ReadOnly: true}}
 	if common != "" {
 		real, err := filepath.EvalSymlinks(common)
@@ -171,19 +172,19 @@ func (m *manager) cloneMounts(ws workspace.Info, extra []backend.Mount) ([]backe
 		if xerr := m.checkProtected(real); xerr != nil {
 			return nil, xerr
 		}
-		dst := filepath.Clean(common)
+		dst := guestPath(common)
 		if checkDestination(dst) != nil {
-			return nil, errInvalid("Use the mode direct.", "the main Git directory %s of the workspace would cover a system folder of the sandbox", dst)
+			return nil, errInvalid("Use the mode direct.", "the main Git directory %s of the workspace would cover a system folder of the sandbox", filepath.Clean(common))
 		}
-		if within(dst, ws.Path) || within(ws.Path, dst) {
-			return nil, errInvalid("Use the mode direct.", "the main Git directory %s would cover the clone at %s", dst, ws.Path)
+		if within(dst, gws) || within(gws, dst) {
+			return nil, errInvalid("Use the mode direct.", "the main Git directory %s would cover the clone at %s", dst, gws)
 		}
 		mounts = append(mounts, backend.Mount{Source: real, Destination: dst, ReadOnly: true})
 	}
 	for i, mt := range extra {
-		if within(mt.Destination, ws.Path) || within(ws.Path, mt.Destination) {
+		if within(mt.Destination, gws) || within(gws, mt.Destination) {
 			return nil, errInvalid("Give the mount another guest path.",
-				"mount %d: the guest path %s would cover the clone at %s", i+1, mt.Destination, ws.Path)
+				"mount %d: the guest path %s would cover the clone at %s", i+1, mt.Destination, gws)
 		}
 	}
 	return mounts, nil

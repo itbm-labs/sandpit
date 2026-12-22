@@ -1,0 +1,441 @@
+# The desktop app
+
+This page explains the Sandpit desktop app. It tells how to install and
+start the app, and how the app starts the daemon. It also explains the
+screens, the tray icon, the approvals, the notifications and the updates,
+and how to correct problems.
+
+The desktop app is a client of the daemon, as the CLI is. It uses only the
+API of the daemon (see [api.md](api.md)). All that you do in the app, you
+can also do with the CLI. The sandboxes keep running when you close the app.
+
+![The Sandboxes screen of the desktop app](images/desktop/sandboxes.png)
+
+## Install the app
+
+The app needs the CLI and the daemon of the same version. The app is in the
+code, but the releases have no desktop files yet. The project publishes them
+when the app is ready. Until then, build the packages from the source with
+`make desktop-deb`, `make desktop-rpm` or `make desktop-tarball` (see
+[CONTRIBUTING.md](../CONTRIBUTING.md)). The steps below are for the release
+packages.
+
+### Linux
+
+The app needs GTK 4 and WebKitGTK 6.0. Ubuntu 24.04 and Fedora 40 and
+later have them. Ubuntu 22.04 and Red Hat Enterprise Linux 9
+do not have WebKitGTK 6.0, so the app does not work there. Use the CLI on
+these systems.
+
+To install the app from a package:
+
+1. Install the `sandpit` package of the release (see
+   [install.md](install.md)).
+2. Download the `sandpit-desktop` package of the same release for your
+   system and architecture.
+3. Install the package. On Debian and Ubuntu:
+
+   ```console
+   $ sudo apt install ./sandpit-desktop_<version>_amd64.deb
+   ```
+
+   On Fedora, give the path of the .rpm file:
+
+   ```console
+   $ sudo dnf install ./sandpit-desktop-<version>.rpm
+   ```
+
+The package needs the `sandpit` package of the same version, GTK 4 and
+WebKitGTK 6.0. It installs these files:
+
+| File | Content |
+| --- | --- |
+| `/usr/bin/sandpit-desktop` | The app. |
+| `/usr/share/applications/io.github.itbm.sandpit.desktop.desktop` | The entry of the app in the menu of your desktop. |
+| `/usr/share/metainfo/io.github.itbm.sandpit.desktop.metainfo.xml` | The description of the app for software centres. |
+| `/usr/share/icons/hicolor/*/apps/io.github.itbm.sandpit.desktop.*` | The icons of the app. |
+
+To install the app for your user only, use the tarball
+`sandpit-desktop_<version>_linux_<arch>.tar.gz`:
+
+1. Install the CLI and the daemon of the same release.
+2. Extract the tarball:
+
+   ```console
+   $ tar -xzf sandpit-desktop_<version>_linux_amd64.tar.gz
+   ```
+
+3. Copy the app to a folder in your `PATH`:
+
+   ```console
+   $ install -m 0755 sandpit-desktop_<version>_linux_amd64/sandpit-desktop ~/.local/bin/
+   ```
+
+4. Copy the menu entry and the icons:
+
+   ```console
+   $ cp -r sandpit-desktop_<version>_linux_amd64/share/. ~/.local/share/
+   ```
+
+### macOS
+
+The app needs macOS 13 or later on a Mac with Apple silicon. The disk
+image `Sandpit_<version>_darwin_arm64.dmg` holds `Sandpit.app`. The app
+bundle also holds the CLI, the daemon and the guest files of the vz
+backend.
+
+1. Open the disk image.
+2. Drag `Sandpit.app` to the Applications folder.
+3. Start Sandpit from the Applications folder.
+
+### Windows
+
+The MSI installer of Sandpit installs the app with the CLI and the daemon.
+The app needs the Microsoft Edge WebView2 Runtime. See
+[install.md](install.md) for the installer and its features.
+
+## Start the app for the first time
+
+Start Sandpit from the menu of your desktop, or run `sandpit-desktop`.
+
+The app connects to the daemon of your user. It uses the same socket as
+the CLI. To connect to another socket, start the app with the `--host`
+option, as with `sandpit --host`.
+
+When the daemon does not run, the app shows the message "The app cannot
+reach the Sandpit daemon." To start the daemon:
+
+1. Select **Start the daemon**.
+2. Wait until the message goes away.
+
+The app starts the daemon with the service manager when the service is
+installed. Else it starts `sandpitd` as a background process.
+
+When you start the app again while it runs, the app that runs shows its
+main window. The second start does nothing more.
+
+## Start the daemon at login
+
+The daemon can start each time you log in. To set this up:
+
+1. Go to **Settings** > **Daemon**.
+2. Under **Start at login**, select **Install the service**.
+
+The app installs a per-user service:
+
+| System | Service |
+| --- | --- |
+| Linux | The systemd user unit `sandpitd.service`. |
+| macOS | The launchd agent `io.github.itbm.sandpit.sandpitd` in `~/Library/LaunchAgents`. |
+| Windows | The start-up entry "Sandpit Daemon" in the Run key of your user. |
+
+A computer with no per-user service manager, for example a container, has
+no service. The app then starts the daemon as a process, and the daemon
+does not start at login.
+
+When you stop the daemon, the sandboxes keep running. The app cannot
+control them until the daemon runs again.
+
+## The screens
+
+The bar on the left side of the window opens the screens. The bottom of the
+bar shows the state and the version of the daemon.
+
+### Sandboxes
+
+The **Sandboxes** screen lists all sandboxes, with their agent, workspace,
+backend, state and resource use. Each row has buttons to open a terminal,
+to start or stop the sandbox, and a **More** menu. The menu opens the
+workspace folder, opens the workspace in your editor, or removes the
+sandbox.
+
+To make a sandbox:
+
+1. Select **New sandbox**.
+2. Select the agent.
+3. Select the workspace mode.
+4. Select the workspace folder.
+5. Optional: type a name.
+6. Optional: select a backend.
+7. Select **Create**.
+
+![The New sandbox dialog](images/desktop/new-sandbox.png)
+
+See [workspaces.md](workspaces.md) for the workspace modes.
+
+### A sandbox
+
+Select the name of a sandbox to open its screen. The screen has these
+tabs:
+
+- **Terminal**: a terminal in the sandbox. Select **Agent session** or
+  **Shell**. The terminal shows the exit code when the session ends.
+- **Network**: the network decisions of the sandbox. Each row has
+  **Allow** and **Deny** buttons. They add a rule for the host and port of
+  the row, for this sandbox or for all sandboxes.
+- **Changes**: only for a sandbox in review mode. The tab lists the changes
+  in the review copy of the workspace. Select the changes, then show their
+  patch, apply them to your workspace, or discard them. The patch and the
+  apply send the digests of the list, so the apply writes only the
+  content that the patch showed. When the sandbox changed a file after
+  the list, the patch fails. Select **Refresh** to load the list again.
+- **Settings**: the details of the sandbox, its published ports, its rules
+  and its secrets.
+
+![The terminal of a sandbox](images/desktop/terminal.png)
+
+![The Network tab of a sandbox](images/desktop/network.png)
+
+![The Changes tab of a sandbox in review mode](images/desktop/changes.png)
+
+![The Settings tab of a sandbox](images/desktop/sandbox-settings.png)
+
+### Network policy
+
+The **Network policy** screen shows the preset and the global rules. Use it
+to change the preset and to add or remove rules. See
+[network-policy.md](network-policy.md).
+
+![The Network policy screen](images/desktop/policy.png)
+
+### Secrets, Templates and Settings
+
+- **Secrets** lists the services, the custom secrets and the secrets of
+  one sandbox, with their hosts. Use **Set key** to set the key of a
+  service, **Add a custom secret** to give a key to one host, and
+  **Remove** to remove a secret. Use **Sign in** to log in to a service
+  with OAuth, with the browser, manual or device method. The app never
+  shows a secret value. See [credentials.md](credentials.md) and
+  [OAuth logins](credentials.md#oauth-logins).
+- **Templates** lists the templates and the saved templates. Use **Pull a
+  template** and **Build a template** to get a template, and **Remove** to
+  remove one. Use **Save a sandbox** to save a sandbox as a template. You
+  can stop a running sandbox first, leave out paths, and also save the
+  workspace of a sandbox in mountless or clone mode. You can cancel a save
+  or a build. See [templates.md](templates.md) and
+  [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
+- **Settings** has the settings of the daemon and of the app, the daemon
+  log and the results of `sandpit doctor`.
+
+![The Secrets screen](images/desktop/secrets.png)
+
+![The Templates screen](images/desktop/templates.png)
+
+## The tray icon
+
+The app shows an icon in the tray (the notification area) of your desktop.
+The icon shows the number of sandboxes that run, and a mark when an
+approval waits. The tooltip tells the same, for example "Sandpit: 2
+running, 1 approval waits".
+
+The menu of the icon has these items:
+
+- A summary line, for example "2 running, 1 stopped".
+- **Approvals**: shows the approval window, or the Approvals view when no
+  request waits in the window. The number of approvals that wait is in
+  brackets.
+- A submenu for each sandbox, with **Open terminal**, **Open folder**, and
+  **Stop** or **Start**.
+- **Open Sandpit**: shows the main window.
+- **Settings**: shows the settings.
+- **Quit Sandpit**: stops the app. The daemon and the sandboxes keep
+  running.
+
+When you close the main window, the app keeps running in the tray. To
+stop the app when you close the window:
+
+1. Go to **Settings** > **App**.
+2. Clear **Keep the app in the tray when I close the window**.
+3. Select **Save**.
+
+On GNOME, the tray icon needs an extension (see
+[GNOME and the tray icon](#gnome-and-the-tray-icon)).
+
+## Approvals
+
+With approvals on, a sandbox asks you before it connects to a host that no
+rule allows. The connection waits for your answer. When the time ends, the
+daemon denies the connection. To turn approvals on, and to set the time:
+
+1. Go to **Settings** > **Approvals**.
+2. Select **Ask before a sandbox connects to a host that no rule allows**.
+3. Set **Time to answer (seconds)**.
+4. Select **Save**.
+
+![The approval settings](images/desktop/settings-approvals.png)
+
+Other requests also come to the app. A sandbox can ask for an SSH
+signature with a forwarded key. It can also ask to open a web page or a
+login page in your browser. An alert tells you when Sandpit blocked a
+credential.
+
+### The approval window
+
+When a request arrives, the app shows a small approval window on top of
+the other windows. The window shows the oldest request: the sandbox, the
+host and port, and the process in the sandbox that made the request. The
+window shows the number of the other requests that wait.
+
+![The approval window](images/desktop/approval-window.png)
+
+The buttons of a network request are:
+
+| Button | Result |
+| --- | --- |
+| **Allow once** | Allows this connection only. This is the default. |
+| **Allow for this sandbox** | Allows the connection, and adds an allow rule for the sandbox. |
+| **Allow always** | Allows the connection, and adds an allow rule for all sandboxes. |
+| **Deny** | Blocks this connection only. A deny adds no rule. |
+
+A rule that an answer adds has the exact host and port of the request. It
+never has a wildcard.
+
+An SSH signature has **Allow once**, **Allow until the sandbox stops** and
+**Deny**. A web page has **Allow once**, **Allow for this sandbox** and
+**Deny**, with no **Allow always**.
+
+To protect you from a click by mistake, the buttons stay off for a short
+time (750 ms) after the window shows. The app also refuses an allow in
+this time. Press Escape to deny the request at the top of the window.
+
+### The Approvals view
+
+The **Approvals** screen of the main window lists all requests that wait,
+with the same buttons. The number of the requests that wait shows next to
+**Approvals** in the bar.
+
+![The Approvals screen](images/desktop/approvals.png)
+
+## Notifications
+
+The app also shows a notification for each request. A notification of a
+network request or an SSH signature has two actions:
+
+- **Allow once** allows this request only.
+- **Deny** blocks this request.
+
+A notification of a web page has only **Deny**. To allow a web page, open
+the app. A click on the notification shows the approval window. When more
+than three approvals wait, the app shows one summary notification and no
+notification for each request.
+
+The notification shows the text from the sandbox as plain text. When the
+approval window has just opened, the app refuses an allow from a
+notification and shows the window.
+
+To turn the notifications off:
+
+1. Go to **Settings** > **App**.
+2. Clear **Show notifications for approvals and alerts**.
+3. Select **Save**.
+
+## Updates
+
+The app looks for a new version 1 minute after it starts, and then once a
+day. It installs a new version only when you tell it to. Before the
+install, it checks the signature of the download.
+
+![The Updates settings](images/desktop/settings-updates.png)
+
+To look for a new version now:
+
+1. Go to **Settings** > **Updates**.
+2. Select **Check now**.
+3. If a new version is available, select **Install the update**.
+4. Select **Restart the app**.
+
+The update channel decides which releases the app looks for:
+
+| Channel | Releases |
+| --- | --- |
+| Stable | The app looks for new releases. This is the default. |
+| Beta | The app also looks for test releases. |
+| Off | The app does not look for new releases. |
+
+To change the update channel:
+
+1. Go to **Settings** > **App**.
+2. Select the channel.
+3. Select **Save**.
+
+The app cannot replace its own files when a package manager installed
+them, for example from a .deb, .rpm or MSI package. The app then tells you
+that it cannot install the update. Select **Open the releases page…** to
+get the new version. Update the app with the package manager, or install
+the new version in the same way as before.
+
+A build of the app with no release key does not look for updates.
+
+## GNOME and the tray icon
+
+GNOME shows no tray icons. To see the tray icon of Sandpit on GNOME,
+install an extension that shows them, for example "AppIndicator and
+KStatusNotifierItem Support". Ubuntu has this extension on by default.
+
+With no tray, the app works without the icon:
+
+- The approvals show in the approval window, in the Approvals view and in
+  the notifications.
+- When you close the main window, the app keeps running. It shows a note
+  about this one time. To show the window again, start Sandpit again.
+
+## Security of the app
+
+- The app opens no network port. It talks to the daemon on its socket.
+  Its page talks to the app through the app itself, not through a network
+  port.
+- The page of the app loads only its own files. Its
+  Content-Security-Policy blocks other scripts, frames, plugins and forms.
+- The app never shows its pages in a frame. It refuses a request for a
+  frame with "403 Forbidden".
+- The app shows all text from a sandbox as plain text, also in the tray
+  menu and in the notifications.
+
+## Correct problems
+
+The window of the app is empty or white on Linux.
+:   The renderer of WebKitGTK can fail with some graphics drivers. Start the
+    app with this variable:
+
+    ```console
+    $ WEBKIT_DISABLE_DMABUF_RENDERER=1 sandpit-desktop
+    ```
+
+The app shows "The app cannot reach the Sandpit daemon".
+:   Select **Start the daemon**. If the daemon does not start, run
+    `sandpit doctor`, and read the daemon log in **Settings** > **Daemon
+    log**. See [troubleshooting.md](troubleshooting.md).
+
+The tray icon does not show.
+:   Install a tray extension on GNOME (see
+    [GNOME and the tray icon](#gnome-and-the-tray-icon)).
+
+The app does not start on Ubuntu 22.04 or Red Hat Enterprise Linux 9.
+:   These systems do not have WebKitGTK 6.0. Use the CLI.
+
+## Test the app
+
+The end-to-end tests of the app run the real app under Xvfb on Linux. The
+tests use a fake daemon, and one test uses a real daemon with the gVisor
+backend. The screenshots on this page come from these tests.
+
+1. Build the front end of the app:
+
+   ```console
+   $ make desktop-frontend
+   ```
+
+2. Run the tests:
+
+   ```console
+   $ SANDPIT_E2E_RUNSC=/usr/local/bin/runsc make desktop-e2e
+   ```
+
+3. Optional: write the screenshots of this page again:
+
+   ```console
+   $ SANDPIT_DESKTOP_E2E_SHOTS=$PWD/docs/images/desktop make desktop-e2e
+   ```
+
+The package documentation of `desktop/test/e2e` lists the variables of the
+tests.

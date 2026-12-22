@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package microvm
 
@@ -28,7 +28,8 @@ import (
 // kernel of the sandboxes. The VM has 1 vCPU, 512 MiB of memory, no network
 // card and one disk: the target file of the template store. The TSI
 // network of libkrun is off, as in each VM. On macOS, the builder VM is a
-// vz helper too. The guest agent makes the file system on the disk,
+// vz helper too, and on Windows an openvmm helper in a job object that
+// ends with the daemon. The guest agent makes the file system on the disk,
 // receives the layer blobs over vsock (guestproto.OpDiskBuild) and unpacks
 // them. The host thus never parses the tar streams of an image.
 //
@@ -124,7 +125,7 @@ func (d *driver) BuildDisk(ctx context.Context, layers []templates.Layer, dst st
 	if err != nil {
 		return fmt.Errorf("make %s: %w", logPath, err)
 	}
-	c, err := d.startHelper(id, t.vmm, cfgPath, logf, true)
+	c, err := d.startHelper(id, t.vmm, cfgPath, logf, true, helperJail{memoryMiB: builderMemoryMiB})
 	logf.Close()
 	if err != nil {
 		return fmt.Errorf("start the builder VM: %w%s", err, logTail(logPath))

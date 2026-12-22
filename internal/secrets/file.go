@@ -100,6 +100,11 @@ func fixMode(path string) error {
 }
 
 func (b *fileBackend) name() string {
+	// A crypter other than systemd-creds gives its own name, for example
+	// BackendFileDPAPI.
+	if n, ok := b.crypt.(interface{ backendName() string }); ok {
+		return n.backendName()
+	}
 	if b.crypt != nil {
 		return BackendFileSDCreds
 	}

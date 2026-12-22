@@ -13,8 +13,9 @@ Do not edit this page. The command `make docs` writes it from the code.
 - `--no-input` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
 - `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Only
-  the local daemon (`unix:///path`) is supported. Remote daemons (`ssh://` and
-  `tcp://`) come in phase 4.
+  the local daemon is supported: `unix:///path` on Linux and macOS, and
+  `npipe:////./pipe/NAME` or `npipe://./pipe/NAME` on Windows. Remote daemons
+  (`ssh://` and `tcp://`) come in phase 4.
 - A command for a feature of a later phase stops with exit code 125 and the
   message "<feature> comes in phase N of the Sandpit roadmap."
 
@@ -38,7 +39,7 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 | Option | Description |
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
-| `--host STRING` | Daemon to connect to: unix:///path (the default is the local daemon; also SANDPIT_HOST). |
+| `--host STRING` | Daemon to connect to: unix:///path, or npipe:////./pipe/NAME on Windows (the default is the local daemon; also SANDPIT_HOST). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
 
@@ -65,16 +66,21 @@ sandpit create AGENT [PATH...] [-- AGENT_ARGS...] [flags]
 Create makes a sandbox for a folder (default: the current folder) and an
 agent, and starts it. If the sandbox exists, create returns it.
 
+The mode of the workspace is fixed when create makes the sandbox. In review
+mode (--mode review), the writes of the sandbox go to an overlay, and the
+host folder does not change. See the changes with sandpit diff NAME. Copy
+them to the host with sandpit apply NAME. Extra mounts must be read-only.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend: auto, gvisor, libkrun, vz or microvm (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--memory STRING` | Memory limit, for example 4GiB. |
-| `--mode STRING` | Workspace mode: direct, mountless or clone (review comes later). |
+| `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-start` | Create the sandbox but do not start it. |
@@ -84,6 +90,14 @@ Options:
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
 | `--template STRING` | Template image (default from the agent). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
+
+Examples:
+
+```console
+$ sandpit create claude
+$ sandpit create codex ~/src/api --mode clone
+$ sandpit create claude --mode review --shadow node_modules
+```
 
 ### sandpit inspect
 
@@ -119,6 +133,10 @@ Remove all stopped sandboxes.
 sandpit prune [flags]
 ```
 
+Prune removes all stopped sandboxes and their disks. It asks first. The
+question gives the number of changes of review mode that are not applied:
+these changes are lost with the disks.
+
 Options:
 
 | Option | Description |
@@ -143,11 +161,15 @@ the host repository, but only when its URL is still sandpit::NAME. Commits
 that you did not fetch are lost with the disk. Fetch them first:
 git fetch sandpit-NAME
 
+For a sandbox in review mode, rm asks first when the sandbox has changes
+that you did not apply. The changes are lost with the disk. The count comes
+from the last check of the changes: a diff, an apply or a stop.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-f, --force` | Stop a running sandbox first. |
+| `-f, --force` | Stop a running sandbox first, and do not ask about changes that are not applied. |
 
 ### sandpit run
 
@@ -165,10 +187,15 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+In review mode (--mode review), the writes of the sandbox go to an overlay,
+and the host folder does not change. See the changes with sandpit diff NAME.
+Copy them to the host with sandpit apply NAME. Extra mounts must be
+read-only.
+
 The backend of a new sandbox comes from --backend, else from the backend
-setting. microvm is the microVM backend of the host: libkrun on Linux and
-vz on macOS. auto selects the microVM backend when it works on the host.
-Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
+setting. microvm is the microVM backend of the host: libkrun on Linux, vz
+on macOS and openvmm on Windows. auto selects the microVM backend when it
+works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
@@ -178,13 +205,13 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend: auto, gvisor, libkrun, vz or microvm (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--memory STRING` | Memory limit, for example 4GiB. |
-| `--mode STRING` | Workspace mode: direct, mountless or clone (review comes later). |
+| `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
@@ -201,6 +228,7 @@ $ sandpit run claude
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
+$ sandpit run claude --mode review
 $ sandpit run claude --worktree feature-x -- --model opus
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 ```
@@ -234,10 +262,57 @@ Options:
 
 ### sandpit apply
 
-Copy the changes of a review-mode sandbox to the host (phase 3).
+Copy the changes of a sandbox in review mode to the host.
 
 ```text
-sandpit apply NAME [PATH...]
+sandpit apply NAME [PATH...] [flags]
+```
+
+Apply copies the changes of a sandbox in review mode to the host workspace.
+A PATH selects a change, or all the changes in a folder. A PATH is relative
+to the workspace, or an absolute path in the workspace. With no PATH, apply
+copies all changes. It then shows the number of changes and asks first.
+
+Apply writes nothing when a change is in conflict with the host, for
+example when the host file changed after the sandbox read it. Examine the
+change with sandpit diff. Then use --overwrite to write over the host
+version.
+
+Apply never copies these changes, and shows them as refused: a symbolic link
+that points out of the workspace, a device or a FIFO, a name that is not
+valid UTF-8, and a path in a .git folder. To get Git commits out of a
+sandbox, use clone mode.
+
+With --discard, apply removes the selected changes from the diff, and does
+not copy them. The next start of the sandbox removes them from the sandbox,
+so that the sandbox sees the host files again.
+
+With -i, apply asks about each change: y copies it, n skips it, d shows its
+patch and q stops. Apply then copies only the changes that you accepted.
+Apply copies a change of a folder only when you accept all the changes in
+the folder.
+
+Apply exits with code 1 when a change is refused or in conflict.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--discard` | Discard the selected changes, and do not copy them. |
+| `-n, --dry-run` | Show what apply would do, and write nothing. |
+| `-f, --force` | Do not ask for a confirmation. |
+| `-i, --interactive` | Ask about each change. |
+| `--overwrite` | Copy also the changes that are in conflict with the host. |
+
+Examples:
+
+```console
+$ sandpit apply claude-my-app
+$ sandpit apply claude-my-app src/main.go docs/
+$ sandpit apply claude-my-app --dry-run
+$ sandpit apply claude-my-app README.md --overwrite
+$ sandpit apply claude-my-app build/ --discard
+$ sandpit apply claude-my-app -i
 ```
 
 ### sandpit cp
@@ -284,10 +359,59 @@ $ sandpit cp claude-my-app:/var/log - > logs.tar
 
 ### sandpit diff
 
-Show the changes of a review-mode sandbox (phase 3).
+Show the changes of a sandbox in review mode.
 
 ```text
-sandpit diff NAME
+sandpit diff NAME [PATH...] [flags]
+```
+
+Diff shows the changes of a sandbox in review mode. In review mode, the
+writes of the sandbox go to an overlay, and the host workspace does not
+change. Diff compares the overlay with the host workspace as it is now.
+
+With no PATH, diff shows all changes. A PATH is relative to the workspace,
+or an absolute path in the workspace. A folder selects all the changes in
+it.
+
+The default output is a patch in the format of git diff. You can give the
+patch to git apply. The patch comes from the sandbox, so it is untrusted.
+On a terminal, and with colour, diff shows each control character as an
+escape sequence, for example \x1b. To a file or a pipe with no colour, diff
+writes the bytes of the patch with no change.
+
+The other outputs:
+
+  - --stat: the number of changed lines of each file, and a summary line.
+  - --name-only: only the paths. -q gives the same output.
+  - --name-status: a letter for the kind of each change (A added, M
+    modified, D deleted, T type changed), a mark (! in conflict with the
+    host, x refused) and the path.
+  - --format json: the list of changes, with the digests that apply uses.
+
+Diff puts a path that has a special character in double quotes, as Git
+does. A change in conflict with the host, and a change that apply refuses,
+get a warning on stderr.
+
+Diff needs a running sandbox. For the gvisor backend, diff also works on a
+stopped sandbox.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--color STRING` | Colour the patch and the --stat output: auto, always or never (auto: only on a terminal, and only when NO_COLOR is empty and TERM is not dumb). The default is `auto`. |
+| `--name-only` | Show only the paths of the changes (the same as -q). |
+| `--name-status` | Show the kind, a conflict mark and the path of each change. |
+| `--stat` | Show the number of changed lines of each file, and a summary line. |
+| `-U, --unified N` | Number of context lines in the patch, from 0 to 100. The default is `3`. |
+
+Examples:
+
+```console
+$ sandpit diff claude-my-app
+$ sandpit diff claude-my-app --stat
+$ sandpit diff claude-my-app src/ README.md
+$ sandpit diff claude-my-app > changes.patch
 ```
 
 ### sandpit exec
@@ -329,7 +453,7 @@ $ echo data | sandpit exec -i claude-my-app -- wc -c
 
 ### sandpit approvals
 
-List the connections and SSH signatures that wait for approval.
+List the connections, SSH signatures and URLs that wait for approval.
 
 ```text
 sandpit approvals [flags]
@@ -346,6 +470,11 @@ The KIND column tells the type of each request:
   - ssh-sign: a sandbox with SSH agent forwarding asks for a signature.
     TARGET is the key and what the signature is for. The guest supplies
     the purpose, so do not trust it fully.
+  - browser: a program in the sandbox wants to open a URL in the browser of
+    the host, and the URL is not a login URL that the daemon opens with no
+    question. TARGET is the URL. The table cuts a long URL, and shows the
+    full URL under the table. The URL comes from the sandbox: allow it only
+    when you expect it.
 
 With --format json and --follow, each line is one approval object, for the
 list and for the new requests and answers. Its state tells a request
@@ -359,7 +488,7 @@ Options:
 
 ### sandpit approve
 
-Allow a connection or an SSH signature that waits for approval.
+Allow a connection, an SSH signature or a URL that waits for approval.
 
 ```text
 sandpit approve ID [--scope once|sandbox|always] [flags]
@@ -373,6 +502,11 @@ For an SSH signature (kind ssh-sign), "once" allows this signature only.
 "sandbox" allows all signatures with this key until the sandbox stops. It
 adds no rule. The scope "always" is not valid for a signature.
 
+For a URL (kind browser), the daemon opens the URL in the browser of the
+host. "once" opens this URL only. "sandbox" also opens the later URLs of
+the sandbox to the same host with no question, until the sandbox stops. It
+adds no rule. The scope "always" is not valid for a URL.
+
 Options:
 
 | Option | Description |
@@ -381,7 +515,7 @@ Options:
 
 ### sandpit deny
 
-Deny a connection or an SSH signature that waits for approval.
+Deny a connection, an SSH signature or a URL that waits for approval.
 
 ```text
 sandpit deny ID
@@ -393,6 +527,8 @@ sandpit policy deny.
 
 For an SSH signature, deny refuses this signature only. The next signature
 with the key asks again.
+
+For a URL, deny refuses to open this URL only. The next URL asks again.
 
 ### sandpit policy
 
@@ -687,6 +823,10 @@ secret in the OS keychain (or in an encrypted file on a headless host). The
 proxy writes the secret into the requests to the bound hosts. A sandbox sees
 only a placeholder. No command shows a secret value.
 
+For a service with an OAuth login, for example a Claude or ChatGPT
+subscription or a Google account, "sandpit secret login" runs the login on
+the host. The tokens stay on the host.
+
 ### sandpit secret import-env
 
 Copy an environment variable of this shell into the secret store.
@@ -721,10 +861,61 @@ $ sandpit secret import-env AWS_ACCESS_KEY_ID
 
 ### sandpit secret login
 
-Log in with OAuth on the host (phase 3).
+Log in to a service with OAuth on the host.
 
 ```text
-sandpit secret login SERVICE
+sandpit secret login SERVICE [--sandbox NAME] [--method browser|manual|device] [--no-browser] [--timeout 10m] [flags]
+```
+
+Login runs an OAuth login of a service on the host, for example with your
+Claude or ChatGPT subscription or your Google account. The daemon keeps the
+tokens in the secret store. A sandbox gets only placeholder tokens. The
+daemon refreshes the tokens on the host. The LOGIN column of "sandpit
+services" shows the services that have a login, and their methods.
+
+The methods are:
+
+  - browser: login opens the page of the provider in a browser on this
+    computer. After the sign-in, the page sends the browser to a loopback
+    address of the daemon.
+  - manual: you open the page of the provider, and after the sign-in the
+    page shows a code. Login asks for the code with no echo. When stdin is
+    not a terminal, login reads the code from the first line of stdin.
+  - device: you open a page of the provider on any computer, and type the
+    code that login shows.
+
+The default method is browser. In an SSH session, and on Linux with no
+DISPLAY and no WAYLAND_DISPLAY, the default is the manual or the device
+method of the service, because these methods need no browser on this
+computer. With --no-browser, login shows the URL and does not open it.
+
+The scope is global, or one sandbox with --sandbox. A login replaces the
+secret of the service in that scope, also an API key. Running sandboxes
+that use the login get its agent files at once. Other sandboxes get them at
+their next start.
+
+Login waits until the login is complete, at most for the time of
+--timeout. With --timeout 0, only the time limit of the daemon applies.
+Ctrl-C cancels the login. With --format json, login writes the operation
+of the login as one JSON line when the login starts, and again when the
+login is complete.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--method STRING` | The method: browser, manual or device (default: browser, or the method that needs no browser on this computer). |
+| `--no-browser` | Show the URL, and do not open a browser. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--timeout DURATION` | The longest time to wait for the login; 0 means the time limit of the daemon. The default is `10m0s`. |
+
+Examples:
+
+```console
+$ sandpit secret login anthropic
+$ sandpit secret login openai --method device
+$ sandpit secret login anthropic --sandbox claude-my-app --method manual
+$ sandpit secret login google --method manual
 ```
 
 ### sandpit secret ls
@@ -736,6 +927,15 @@ sandpit secret ls
 ```
 
 Aliases: `list`.
+
+Ls lists the secrets: the names, the scopes, the kinds, the guest variables
+and the hosts, never the values. The KIND column shows service, custom, or
+oauth for the OAuth login of a service (sandpit secret login).
+
+For an OAuth login, the EXPIRES column tells when the access token expires.
+The daemon refreshes the token on the host when a sandbox uses it, so an
+expired token is not an error. "login needed" tells that the refresh
+failed: log in again with "sandpit secret login".
 
 ### sandpit secret rm
 
@@ -749,6 +949,10 @@ Aliases: `remove`.
 
 Rm removes the secrets of services and custom secrets from the store. For a
 custom secret, rm also removes the definition: the host and the variables.
+
+For an OAuth login, rm removes the tokens from the host. For openai, the
+daemon also tells the provider to revoke the tokens. The daemon tries this
+for at most 15 seconds, and removes the tokens also when it fails.
 
 Options:
 
@@ -769,12 +973,16 @@ column shows the roadmap phase of each service. The AVAILABLE column shows
 "yes" for a service that you can use now. It shows "later" for a service
 that comes in a later phase. You cannot set a secret for that service yet.
 
+The LOGIN column shows the methods of the OAuth login of a service, for
+"sandpit secret login". A service with no methods takes only an API key or
+a token.
+
 ### sandpit secret set
 
 Set the secret of a service.
 
 ```text
-sandpit secret set SERVICE [--sandbox NAME] [--value-stdin] [flags]
+sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --oauth] [flags]
 ```
 
 Set stores the secret of a built-in service, for example anthropic, in the
@@ -793,10 +1001,15 @@ For a custom secret that exists, set changes only the value. The host and
 the variables stay the same. To make a custom secret, use
 "sandpit secret set-custom".
 
+With --oauth, set takes no value. It runs an OAuth login on the host with
+the default method, as "sandpit secret login SERVICE" does. For the other
+options of a login, use "sandpit secret login".
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--oauth` | Run an OAuth login on the host in place of a value (see: sandpit secret login). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
 
@@ -805,6 +1018,7 @@ Examples:
 ```console
 $ sandpit secret set anthropic
 $ sandpit secret set github --sandbox claude-my-app
+$ sandpit secret set openai --oauth
 $ pass show openai | sandpit secret set openai --value-stdin
 $ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
 ```
@@ -872,6 +1086,10 @@ Services lists the built-in credential services of the daemon. The PHASE
 column shows the roadmap phase of each service. The AVAILABLE column shows
 "yes" for a service that you can use now. It shows "later" for a service
 that comes in a later phase. You cannot set a secret for that service yet.
+
+The LOGIN column shows the methods of the OAuth login of a service, for
+"sandpit secret login". A service with no methods takes only an API key or
+a token.
 
 ## Templates and kits
 
@@ -976,36 +1194,171 @@ Aliases: `remove`.
 
 ### sandpit template save
 
-Save a sandbox as a template (phase 3).
+Save a sandbox as a template.
 
 ```text
-sandpit template save NAME TEMPLATE
+sandpit template save [--stop] [--exclude PATH]... [--include-workspace] NAME TEMPLATE [flags]
+```
+
+Save makes a new template from the changes on the disk of sandbox NAME.
+TEMPLATE is the name of the new template, for example my-template:1. The
+new template has the layers of the template of the sandbox and one new
+layer with the changes. Save shows the progress and waits until the
+template is ready. A TEMPLATE name that another template has moves to the
+new template.
+
+Save needs a stopped sandbox. With --stop, save stops a running sandbox
+first, and starts it again after the save.
+
+The new layer does not include these paths: the files that Sandpit writes
+in the sandbox, the shell history files, the state and login files of the
+agent, the mounts and the workspace. With --include-workspace, the layer
+includes the workspace of a sandbox in mountless or clone mode. Each
+--exclude PATH leaves out one more guest path. A PATH starts with / or
+with ~/, the home folder of the agent user. Put quotes around a ~/ path, so
+that your shell does not change it. In review mode, the changes that you
+did not apply never go into the template.
+
+Before the template is ready, the daemon examines the new layer for secret
+material: the placeholders and the secret values of the sandbox, the
+placeholders of other sandboxes and the OAuth placeholders. When the
+daemon finds secret material, save stops and names the files. Remove the
+files in the sandbox, or exclude them with --exclude PATH. Then save again.
+
+Press Ctrl-C to cancel the save. The daemon then stops the save. When save
+stopped the sandbox, the daemon starts it again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--exclude STRING` | Guest PATH to leave out of the template, absolute or ~/... (repeatable). |
+| `--include-workspace` | Also save the workspace (mountless and clone mode only). |
+| `--stop` | Stop a running sandbox first, and start it again after the save. |
+
+Examples:
+
+```console
+$ sandpit template save claude-my-app my-claude:1
+$ sandpit template save --stop claude-my-app my-claude:1
+$ sandpit template save claude-my-app my-claude:2 --exclude '~/.cache' --exclude /var/cache/apt
+$ sandpit run claude --template my-claude:1
 ```
 
 ## Projects and integrations
 
 ### sandpit env
 
-Start and stop the sandboxes of a sandpit.yaml file (phase 3).
+Start and stop the sandboxes of a sandpit.yaml file.
 
 ```text
 sandpit env
 ```
 
+An environment file (sandpit.yaml) lists the sandboxes of a project: the
+agent, the workspace, the template, the network rules, the ports, the
+secrets and the setup lines of each sandbox. Put the file in the folder of
+the project. Then "sandpit env up" makes and starts the sandboxes, and
+"sandpit env down" stops them.
+
+The file cannot run a command on the host and cannot hold a secret value.
+See docs/environment-files.md for the keys of the file.
+
 ### sandpit env down
 
-Stop the sandboxes of sandpit.yaml (phase 3).
+Stop the sandboxes of sandpit.yaml.
 
 ```text
-sandpit env down
+sandpit env down [KEY...] [-f FILE] [--rm] [--yes] [flags]
+```
+
+Down stops the sandboxes of an environment file. With KEYs, down works only
+on these entries. Down finds the file as up does.
+
+Down finds each sandbox by the labels that up gave it, else by the name
+of the entry. A sandbox that does not exist is not an error.
+
+With --rm, down removes the sandboxes and their disks, after one question
+for all of them. The changes in the sandboxes are lost. The daemon also
+removes the network rules and the secrets of each sandbox. With --yes,
+down asks no question.
+
+The output has one row for each entry: KEY, NAME, STATE and ACTION.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `--rm` | Remove the sandboxes and their disks, after a question. |
+| `--yes` | Do not ask before a removal. |
+
+Examples:
+
+```console
+$ sandpit env down
+$ sandpit env down web
+$ sandpit env down --rm
 ```
 
 ### sandpit env up
 
-Start the sandboxes of sandpit.yaml (phase 3).
+Create and start the sandboxes of sandpit.yaml.
 
 ```text
-sandpit env up
+sandpit env up [KEY...] [-f FILE] [--yes] [--dry-run] [--recreate] [flags]
+```
+
+Up makes the sandboxes of an environment file as the file tells, and starts
+them. Each entry of the file is one sandbox. With KEYs, up works only on
+these entries.
+
+Up looks for sandpit.yaml in the current folder, then in each parent
+folder. The search stops after the first folder that has .git, or at your
+home folder. Give another file with -f FILE.
+
+An agent in a sandbox can change the file. So up shows the plan and asks
+before it applies a file that is new, or that changed after you accepted
+it. A line of the plan that starts with ! widens what a sandbox can do.
+Examine these lines. With --yes, up accepts the plan and does not ask.
+When up cannot ask (with --no-input, or when stdin is not a terminal) and
+you did not give --yes, up stops and changes nothing. With --dry-run, up
+shows the plan and changes nothing.
+
+For a sandbox that does not exist, up creates it, defines its custom
+secrets, adds its network rules, publishes its ports and starts it. Then up
+runs the setup lines of the entry one time, and starts the agent. For a
+sandbox that exists, up changes its network rules, ports and custom
+secrets as the file tells, starts it and starts the agent. The setup lines
+do not run again.
+
+Up asks for the value of each custom secret that has no value, with no
+echo. The file never holds a secret value, and up never shows one.
+
+A create-time field of the file that is not the same in the sandbox, for
+example the template, is drift. Up shows a warning for drift. With
+--recreate, up asks, removes each sandbox with drift and creates it again.
+Its disk and the changes in it are lost.
+
+The output has one row for each entry: KEY, NAME, STATE and ACTION.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--dry-run` | Show the plan and change nothing. |
+| `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `--recreate` | Remove each sandbox with drift and create it again, after a question. |
+| `--yes` | Accept the plan and answer yes to each question; up still asks for secret values. |
+
+Examples:
+
+```console
+$ sandpit env up
+$ sandpit env up --dry-run
+$ sandpit env up web -f ~/src/app/sandpit.yaml
+$ sandpit env up --yes --format json
+$ sandpit env up --recreate
 ```
 
 ### sandpit mcp
@@ -1207,10 +1560,22 @@ Start the daemon.
 sandpit daemon start [flags]
 ```
 
-Start starts sandpitd. If the systemd user unit sandpitd.service exists,
-start uses "systemctl --user start sandpitd". Else it starts sandpitd in the
-background, with its output in the daemon log. Start waits until the daemon
-answers.
+Start starts sandpitd. When the per-user service of the daemon is
+installed, start uses the service manager:
+
+  - Linux: the systemd user unit sandpitd.service, with
+    "systemctl --user start sandpitd".
+  - macOS: the launchd agent io.github.itbm.sandpit.sandpitd in
+    ~/Library/LaunchAgents, with "launchctl bootstrap" and "launchctl
+    kickstart".
+
+Else start runs sandpitd in the background, with its output in the daemon
+log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
+at login, so start also runs sandpitd in the background. Start waits until
+the daemon answers.
+
+The desktop app installs the service. A package or "make install" can also
+install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
@@ -1238,9 +1603,20 @@ Stop the daemon (the sandboxes keep running).
 sandpit daemon stop
 ```
 
+Stop stops sandpitd. The sandboxes keep running, and the next daemon
+finds them again.
+
+When systemd or launchd runs the daemon as a per-user service, stop uses
+the service manager. Else stop asks the daemon to stop over the API (POST
+/v1/system/shutdown), and waits until the daemon process ends. A daemon
+that does not answer, that does not have this call, or that does not end
+in 15 seconds, gets a signal: stop finds its process in the PID file of
+the runtime folder. Windows has no signal for this, so there stop ends the
+process (TerminateProcess), but only when its program is sandpitd.exe.
+
 ### sandpit df
 
-Show the disk usage of templates and sandboxes.
+Show the disk usage of templates, sandboxes and the registry mirror.
 
 ```text
 sandpit df
@@ -1256,10 +1632,11 @@ sandpit doctor
 
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, Git and the Git remote helper
-git-remote-sandpit, the daemon, the backends, the resource limits, the
-secret store and the SSH agent of the host. Each check shows ok, warn,
-fail or info, and a hint. Doctor returns exit code 1 when a check fails.
+Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
+Git and the Git remote helper git-remote-sandpit, the daemon, the
+backends, the resource limits, the secret store, the registry mirror and
+the SSH agent of the host. Each check shows ok, warn, fail or info, and a
+hint. Doctor returns exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -1275,10 +1652,25 @@ the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
 checks are for the Linux backends. The "backend vz" line shows if the vz
 backend works.
 
+On Windows, the daemon has only the openvmm backend: OpenVMM on the
+Windows Hypervisor Platform (WHP). Doctor does not do the checks of the
+Linux backends there. The "whp" line shows if the hypervisor runs. The
+"backend openvmm" line shows if the daemon can boot a test VM in the jail
+of a helper. The "openvmm", "guest kernel" and "jail" lines show the
+openvmm.exe program, the guest kernel and the jail that the daemon uses.
+The "pipe" line shows the named pipe of the daemon and the user of the
+daemon. The release puts git-remote-sandpit.exe next to sandpit.exe as a
+copy, because Windows has no symbolic links for all users.
+
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
+
+The "mirror" line shows if new sandboxes pull container images through
+the registry mirror of the daemon, the size of its cache, and if the
+mirror uses the registry credentials of the host. The mirror is not
+available when its cache does not open. Then the daemon log tells why.
 
 The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
@@ -1288,13 +1680,15 @@ the hint tells you to set ssh_agent.socket in settings.yaml.
 
 ### sandpit reset
 
-Remove all sandboxes and reset the policy.
+Remove all sandboxes, reset the policy and empty the registry mirror.
 
 ```text
 sandpit reset [flags]
 ```
 
-Reset removes all sandboxes and their disks, removes all user rules and sets the balanced preset. Secrets and templates stay.
+Reset removes all sandboxes and their disks. It removes your rules, the
+approval rules and the env rules, and sets the balanced preset. It also
+empties the cache of the registry mirror. Secrets and templates stay.
 
 Options:
 

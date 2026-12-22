@@ -32,6 +32,16 @@
 //     stays end to end between the guest and the server.
 //  5. Writes an audit record for each decision.
 //
+// OAuth endpoints: with Options.OAuth, the gateway gives the token, revoke
+// and blocked endpoints of the OAuth provider of each credential service
+// that the sandbox binds to the OAuth endpoints (see package oauth), after
+// the credential check of the request and before the response scrub. The
+// injector makes these hosts bound also when the binding has no secret, so
+// the gateway decrypts TLS for the first login of an agent. A guest login
+// then gives the guest placeholders, a refresh is answered on the host, and
+// a request that would make a real credential for the guest gets an error
+// answer with an audit record of the rule policy.RuleOAuthBlocked.
+//
 // DNS: the gateway answers all queries. In balanced and deny-all mode, it
 // resolves only names that an allow rule can match (policy.DNSAllowed), and
 // answers NXDOMAIN for other names. When approvals are on, a name that no
@@ -43,11 +53,30 @@
 // records, because the guest has no IPv6 route; an AAAA query for an allowed
 // name gets an empty answer. It records each answer in the DNS map of the
 // sandbox. gateway.sandpit.internal and host.sandpit.internal resolve to
-// netconf.GatewayIP and netconf.HostServicesIP.
+// netconf.GatewayIP and netconf.HostServicesIP, and
+// registry.sandpit.internal resolves to netconf.GatewayIP.
 //
 // Host services: a connection to netconf.HostServicesIP:PORT goes to
 // localhost:PORT on the host only when a rule allows
 // host.sandpit.internal:PORT.
+//
+// Registry mirror: with Options.Mirror, the gateway serves the registry
+// mirror (see package mirror) with plain HTTP/1.1 at
+// registry.sandpit.internal:5000 (netconf.MirrorName and
+// netconf.MirrorPort). The name resolves to netconf.GatewayIP. An
+// absolute-form request and a CONNECT tunnel for the name on the forward
+// proxy go to the mirror too. For each request of the mirror to a
+// registry, also for each redirect and each token request, the gateway
+// asks the policy of the sandbox for the host and the port (path type
+// "mirror"), and checks the HTTP rules of the host. A host that the policy
+// refuses makes the mirror answer 403 DENIED. The gateway dials the
+// registry as it dials other upstreams (dialUpstream), but never adds
+// credentials: the mirror adds the registry credentials of the host user
+// itself. The gateway writes one audit record for each guest request. A
+// request that the mirror answered with no request to a registry has the
+// rule ID "builtin:mirror", and the rate limit of denied records applies
+// to it. With no mirror, or for a sandbox with Sandbox.NoMirror, a
+// connection to the mirror is denied with policy.RuleGateway.
 //
 // Published ports: a published port forwards a host address into a
 // sandbox. The gateway refuses each upstream connection to the host
@@ -63,8 +92,9 @@
 // The helper drops them and counts them. QUIC clients then use TCP.
 //
 // The sandbox network: a TCP connection to netconf.GatewayIP on a port
-// other than netconf.ProxyPort, or to another address of
-// netconf.GuestPrefix, is denied with the rule ID policy.RuleGateway.
+// other than netconf.ProxyPort and (with a mirror) netconf.MirrorPort, or
+// to another address of netconf.GuestPrefix, is denied with the rule ID
+// policy.RuleGateway.
 //
 // Limits: each sandbox can have at most MaxStreams streams and MaxStreams
 // upstream connections at a time. The gateway closes extra streams and
@@ -98,6 +128,8 @@ import (
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/mirror"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/policy"
 )
 
@@ -110,6 +142,12 @@ type Sandbox struct {
 	// ProcessLookup finds the guest process that owns a TCP source port, for
 	// approval prompts. It can be nil.
 	ProcessLookup func(ctx context.Context, srcPort uint16) *approvals.ProcessInfo
+	// NoMirror turns the registry mirror off for this sandbox, also when
+	// Options.Mirror is set. The gateway then denies connections to the
+	// mirror with policy.RuleGateway, as with no mirror. The sandbox
+	// manager sets it when mirror.enabled was off at the start of the
+	// sandbox.
+	NoMirror bool
 }
 
 // Resolver resolves host names on the host. *net.Resolver satisfies it.
@@ -125,6 +163,21 @@ type PortLookup interface {
 	// stopped sandbox and a port in the state failed also count, because
 	// the address stays reserved for that sandbox.
 	Lookup(ip netip.Addr, port uint16) (string, bool)
+}
+
+// OAuthEndpoints handle the OAuth endpoints of the providers of the
+// credential services that a sandbox binds. *oauth.Proxy satisfies it.
+// The methods must be safe for concurrent use.
+type OAuthEndpoints interface {
+	// Match tells if the request goes to an OAuth endpoint that RoundTrip
+	// handles. host is the host of the request with its port.
+	Match(sb *oauth.Sandbox, host string, r *http.Request) bool
+	// RoundTrip handles a request that Match accepts. next sends a
+	// request upstream, as the gateway sends other requests. A
+	// *oauth.BlockedError makes the gateway answer with its status and
+	// body, and write an audit record of the rule
+	// policy.RuleOAuthBlocked.
+	RoundTrip(r *http.Request, sb *oauth.Sandbox, host string, next func(*http.Request) (*http.Response, error)) (*http.Response, error)
 }
 
 // Options configure a Gateway.
@@ -154,7 +207,16 @@ type Options struct {
 	// port. For host.sandpit.internal, it checks 127.0.0.1. Nil turns the
 	// check off.
 	PublishedPorts PortLookup
-	Logger         *slog.Logger
+	// OAuth handles the OAuth endpoints in the requests that the gateway
+	// decrypts. Nil sends these requests upstream as other requests. The
+	// gateway gives OAuth only TLS requests of a sandbox with credential
+	// bindings, so it needs Injector.
+	OAuth OAuthEndpoints
+	// Mirror is the registry mirror that the gateway serves at
+	// netconf.MirrorName:netconf.MirrorPort. Nil turns the mirror off: the
+	// gateway then denies connections to it with policy.RuleGateway.
+	Mirror *mirror.Mirror
+	Logger *slog.Logger
 }
 
 // Gateway is the egress proxy. It is safe for concurrent use.

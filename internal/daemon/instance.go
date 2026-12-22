@@ -82,19 +82,10 @@ func acquireInstance(p paths.Paths, log *slog.Logger) (*instance, error) {
 		return nil, anotherDaemon(pid, sock)
 	}
 	removePID = true
-	if fi, err := os.Lstat(sock); err == nil {
-		if fi.Mode()&os.ModeSocket == 0 {
-			return nil, fmt.Errorf("%s exists and is not a socket; remove it", sock)
-		}
-		if old := readPID(f); old > 0 && old != os.Getpid() && processAlive(old) {
-			log.Warn("the process of the PID file runs, but it does not answer on the socket", "pid", old)
-		}
-		if err := os.Remove(sock); err != nil {
-			return nil, fmt.Errorf("remove the stale socket %s: %w", sock, err)
-		}
-		log.Info("removed a stale socket", "socket", sock)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("check the socket %s: %w", sock, err)
+	// A Unix socket file stays after a crash. A named pipe on Windows
+	// goes away with the last handle to it.
+	if err := removeStaleSocket(sock, readPID(f), log); err != nil {
+		return nil, err
 	}
 	if err := f.Truncate(0); err != nil {
 		return nil, fmt.Errorf("write the PID file: %w", err)
@@ -114,7 +105,7 @@ func acquireInstance(p paths.Paths, log *slog.Logger) (*instance, error) {
 // hold the lock of the path.
 func lockPIDFile(pidPath, sock string) (*os.File, error) {
 	for try := 1; ; try++ {
-		f, err := os.OpenFile(pidPath, os.O_RDWR|os.O_CREATE, 0o600)
+		f, err := openPIDFile(pidPath)
 		if err != nil {
 			return nil, fmt.Errorf("open the PID file: %w", err)
 		}
@@ -154,6 +145,9 @@ func isFileAt(f *os.File, path string) bool {
 type folderLock struct {
 	PID    int    `json:"pid"`
 	Socket string `json:"socket"`
+	// RuntimeDir is the runtime folder of the daemon. On Windows, the
+	// socket is a named pipe, which is not in the runtime folder.
+	RuntimeDir string `json:"runtime_dir,omitempty"`
 }
 
 // lockFolders locks the lock files of the config, data and state folders,
@@ -170,7 +164,7 @@ func lockFolders(p paths.Paths, log *slog.Logger) (_ []*os.File, err error) {
 			}
 		}
 	}()
-	content, err := json.Marshal(folderLock{PID: os.Getpid(), Socket: p.Socket()})
+	content, err := json.Marshal(folderLock{PID: os.Getpid(), Socket: p.Socket(), RuntimeDir: p.RuntimeDir})
 	if err != nil {
 		return nil, err
 	}
@@ -251,8 +245,13 @@ func folderInUse(dir, name string, other folderLock) error {
 	if other.Socket == "" {
 		return fmt.Errorf("%s uses the %s folder %s; run one daemon for each user: stop it first (sandpit daemon stop)", who, name, dir)
 	}
+	// An older daemon wrote no runtime folder. Its socket is in it.
+	run := other.RuntimeDir
+	if run == "" {
+		run = filepath.Dir(other.Socket)
+	}
 	return fmt.Errorf("%s uses the %s folder %s, with the socket %s; run one daemon for each user: use that daemon (set SANDPIT_RUNTIME_DIR=%s, or the XDG_RUNTIME_DIR of its session), or stop it first",
-		who, name, dir, other.Socket, filepath.Dir(other.Socket))
+		who, name, dir, other.Socket, run)
 }
 
 func anotherDaemon(pid int, sock string) error {
@@ -265,7 +264,7 @@ func anotherDaemon(pid int, sock string) error {
 // release removes the socket and the PID file, and drops the lock.
 func (i *instance) release() {
 	if i.socketMade {
-		if err := os.Remove(i.paths.Socket()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := removeSocket(i.paths.Socket()); err != nil && !errors.Is(err, os.ErrNotExist) {
 			i.log.Warn("remove the socket", "error", err)
 		}
 	}
@@ -298,17 +297,14 @@ func readPID(f *os.File) int {
 	return pid
 }
 
-// healthy tells if a daemon answers GET /v1/system/health on sock.
+// healthy tells if a daemon answers GET /v1/system/health on sock: a Unix
+// socket, or a named pipe on Windows.
 func healthy(sock string) bool {
-	if _, err := os.Lstat(sock); err != nil {
-		return false
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), healthTimeout)
 	defer cancel()
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "unix", sock)
+			return dialAPI(ctx, sock)
 		},
 		DisableKeepAlives: true,
 	}

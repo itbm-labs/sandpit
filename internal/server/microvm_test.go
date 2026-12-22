@@ -41,7 +41,7 @@ func TestBackendKind(t *testing.T) {
 			t.Errorf("%s: kind %v, want %q", b.Name, b.Kind, *w)
 		}
 	}
-	for name, kind := range map[string]api.BackendInfoKind{"gvisor": api.BackendInfoKindGvisor, "libkrun": api.BackendInfoKindMicrovm, "vz": api.BackendInfoKindMicrovm} {
+	for name, kind := range map[string]api.BackendInfoKind{"gvisor": api.BackendInfoKindGvisor, "libkrun": api.BackendInfoKindMicrovm, "openvmm": api.BackendInfoKindMicrovm, "vz": api.BackendInfoKindMicrovm} {
 		if k := apiBackendKind(name); k == nil || *k != kind {
 			t.Errorf("apiBackendKind(%q) = %v, want %q", name, k, kind)
 		}

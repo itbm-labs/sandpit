@@ -46,3 +46,15 @@ func fileOwner(fi fs.FileInfo) (int, int, bool) {
 	}
 	return 0, 0, false
 }
+
+// pathLinkCount returns the number of hard links of the file p. fi is the
+// Lstat of p.
+func pathLinkCount(_ string, fi fs.FileInfo) uint64 { return linkCount(fi) }
+
+// pathFileID returns the device and inode of the file p. fi is the Lstat
+// of p.
+func pathFileID(_ string, fi fs.FileInfo) ([2]uint64, bool) { return fileID(fi) }
+
+// rootFileID returns the device and inode of the folder of the open root.
+// fi is the Stat of "." in the root.
+func rootFileID(_ *os.Root, fi fs.FileInfo) ([2]uint64, bool) { return fileID(fi) }

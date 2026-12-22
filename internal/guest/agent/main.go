@@ -33,7 +33,7 @@ const (
 	// readyTimeout limits how long a request waits for the boot steps.
 	readyTimeout = 5 * time.Minute
 	// defaultAgentID is the agent UID and GID when the config has none.
-	defaultAgentID = 1000
+	defaultAgentID = guestproto.DefaultAgentUID
 )
 
 // options are the settings of one run. Tests change the paths.
@@ -62,6 +62,10 @@ type options struct {
 	// build is the disk of a builder VM. With it, sandpit-init reads no
 	// config, runs no boot steps and serves only the disk build.
 	build *buildTarget
+	// export is the disk of an export VM (vminit_export_linux.go). With
+	// it, sandpit-init reads no config, runs no boot steps and serves only
+	// the layer export.
+	export *exportTarget
 }
 
 func main(args []string) int {
@@ -158,7 +162,7 @@ func run(o options) int {
 	defer a.reaper.close()
 
 	a.log.printf("sandpit-init %s starts (pid %d)", version.String(), os.Getpid())
-	if o.build == nil {
+	if o.build == nil && o.export == nil {
 		cfg, err := readConfig(o.configPath)
 		if err != nil {
 			a.log.printf("read the config: %v", err)
@@ -187,11 +191,11 @@ func run(o options) int {
 		o.started(a)
 	}
 
-	if o.build == nil {
+	if o.build == nil && o.export == nil {
 		a.boot()
 	} else {
-		// A builder VM has no template root file system, so it has no
-		// boot steps.
+		// A builder VM and an export VM have no template root file
+		// system, so they have no boot steps.
 		close(a.ready)
 	}
 
@@ -308,6 +312,8 @@ func (a *agent) boot() {
 	a.step("make the working folder", a.bootWorkdir)
 	a.step("write the Git identity", a.bootGit)
 	a.step("prepare the SSH agent socket", a.bootSSHAgent)
+	a.step("start the BROWSER shim", a.startBrowser)
+	a.step("write the agent files", a.writeAgentFiles)
 	close(a.ready)
 	if a.cfg.AgentAutostart {
 		a.step("start the agent session", func() {
@@ -490,6 +496,10 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		_ = guestproto.WriteJSON(st, errResp("a builder VM does not serve %s", req.Op))
 		return
 	}
+	if a.opts.export != nil && req.Op != guestproto.OpLayerExport {
+		_ = guestproto.WriteJSON(st, errResp("an export VM does not serve %s", req.Op))
+		return
+	}
 	switch req.Op {
 	case guestproto.OpExecStart:
 		_ = guestproto.WriteJSON(st, a.execs.start(req))
@@ -519,6 +529,16 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.fsEvents(req, st)
 	case guestproto.OpDiskBuild:
 		a.diskBuild(req, st)
+	case guestproto.OpReviewList:
+		a.reviewList(req, st)
+	case guestproto.OpReviewGet:
+		a.reviewGet(req, st)
+	case guestproto.OpBrowserAccept:
+		a.browserAccept(req, st)
+	case guestproto.OpAgentFiles:
+		a.agentFiles(req, st)
+	case guestproto.OpLayerExport:
+		a.layerExport(req, st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}

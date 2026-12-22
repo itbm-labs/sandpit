@@ -283,9 +283,7 @@ func TestSIGHUPReloads(t *testing.T) {
 	if err := os.WriteFile(p.SettingsFile(), []byte("approvals:\n  enabled: true\n  timeout: 12s\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
-		t.Fatal(err)
-	}
+	raise(t, syscall.SIGHUP)
 	c := unixClient(p.Socket())
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -358,7 +356,7 @@ func TestBadSettings(t *testing.T) {
 	if err := p.Ensure(); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(p.SettingsFile(), []byte("backend: openvmm\n"), 0o600); err != nil {
+	if err := os.WriteFile(p.SettingsFile(), []byte("backend: krun\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	err := Run(context.Background(), Options{Paths: p})

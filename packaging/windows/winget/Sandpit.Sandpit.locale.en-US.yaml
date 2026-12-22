@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
+#
+# The template of the winget default locale manifest of Sandpit.
+# scripts/winget-manifest.sh replaces each name in double braces.
+PackageIdentifier: Sandpit.Sandpit
+PackageVersion: "{{VERSION}}"
+PackageLocale: en-US
+Publisher: The Sandpit Authors
+PublisherUrl: https://github.com/itbm/sandpit
+PublisherSupportUrl: https://github.com/itbm/sandpit/issues
+PackageName: Sandpit
+PackageUrl: https://github.com/itbm/sandpit
+License: Apache-2.0
+LicenseUrl: https://github.com/itbm/sandpit/blob/main/LICENSE
+ShortDescription: Sandboxes for coding agents.
+Description: |-
+  Sandpit runs coding agents in isolated microVM sandboxes with a
+  deny-by-default network policy. Real credentials stay on the host. The
+  package has the sandpit command, the daemon, the desktop app and the
+  openvmm backend on the Windows Hypervisor Platform.
+Moniker: sandpit
+Tags:
+  - sandbox
+  - coding-agent
+  - microvm
+  - security
+  - developer-tools
+ReleaseNotesUrl: "{{RELEASE_NOTES_URL}}"
+ManifestType: defaultLocale
+ManifestVersion: 1.10.0

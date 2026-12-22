@@ -11,8 +11,22 @@
 #   make generate    generate pkg/api from api/openapi.yaml
 #   make docs        write docs/cli.md from the CLI code
 #   make lint        check gofmt and go vet
+#   make vet-windows run go vet for Windows on amd64 and arm64
+#   make actionlint  check the GitHub workflows with actionlint
+#   make nfpm        run nfpm (NFPM_ARGS), the tool of the desktop packages
 #   make install     install the binaries (PREFIX, DESTDIR, GUEST_DIR)
 #   make clean       remove the build output
+#
+# Desktop app (the nested module in desktop/):
+#   make desktop          build bin/sandpit-desktop (GTK=3 for GTK 3)
+#   make desktop-frontend build the web front end (needs npm)
+#   make desktop-bindings generate the TypeScript bindings of the services
+#   make desktop-test     run go vet, the unit tests and the fuzz targets
+#   make desktop-e2e      run the end-to-end tests under Xvfb
+#   make desktop-check-release check that bin/sandpit-desktop is a release build
+#   make desktop-deb      build the app and its .deb package into bin/desktop
+#   make desktop-rpm      build the app and its .rpm package into bin/desktop
+#   make desktop-tarball  build the app and its tarballs into bin/desktop
 
 SHELL := /bin/sh
 .DEFAULT_GOAL := build
@@ -87,6 +101,18 @@ GUEST_LIBS := libkrun.so.1 libkrunfw.so.5
 GUEST_TOOLS := mke2fs
 RELEASE_ARCHES := amd64 arm64
 
+# The Windows architectures that make vet-windows checks.
+WINDOWS_ARCHES := amd64 arm64
+
+# make actionlint checks the files in .github/workflows. ACTIONLINT runs
+# actionlint at ACTIONLINT_VERSION. actionlint also runs shellcheck on the
+# run scripts when shellcheck is in PATH. This version of actionlint does
+# not know the ubuntu-26.04 runner labels, so ACTIONLINT_FLAGS ignores
+# that one error. Remove the flag when a new version knows these labels.
+ACTIONLINT_VERSION ?= v1.7.12
+ACTIONLINT ?= $(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
+ACTIONLINT_FLAGS ?= -ignore 'label "ubuntu-26\.04(-arm)?" is unknown'
+
 # The newest glibc symbol version that the released sandpit-vmm and
 # libkrun files may need (make check-glibc). glibc 2.34 is the C library of
 # RHEL 9. Ubuntu 22.04 has 2.35 and Debian 12 has 2.36. The value "off"
@@ -94,6 +120,23 @@ RELEASE_ARCHES := amd64 arm64
 # distribution. GLIBC_CHECK_FILES are the files that the check reads.
 GLIBC_MAX ?= 2.34
 GLIBC_CHECK_FILES ?= $(BIN_DIR)/$(VMM_BIN)
+
+# desktop_nfpm runs nfpm with packaging/desktop/nfpm.yaml for the packager
+# $(1) (deb or rpm). It writes the package to DESKTOP_DIST with the usual
+# file name of the packager. go run builds nfpm for this host.
+desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
+		echo "error: the desktop packages are for Linux; GOOS is $(DESKTOP_GOOS)" >&2; exit 1; }; \
+	case '$(DESKTOP_ARCH)' in amd64|arm64) ;; *) \
+		echo "error: the desktop packages are for amd64 and arm64; GOARCH is $(DESKTOP_ARCH)" >&2; exit 1;; esac; \
+	mkdir -p '$(DESKTOP_DIST)' && \
+	echo "nfpm package --packager $(1) --target $(DESKTOP_DIST)/" && \
+	DESKTOP_PKG_ARCH='$(DESKTOP_ARCH)' DESKTOP_PKG_VERSION='$(VERSION)' \
+	DESKTOP_PKG_BIN='$(BIN_DIR)/$(DESKTOP_BIN)' \
+	SANDPIT_DEB_VERSION='$(SANDPIT_DEB_VERSION)' SANDPIT_RPM_VERSION='$(SANDPIT_RPM_VERSION)' \
+	DESKTOP_PKG_GLIBC='$(DESKTOP_GLIBC)' \
+	$(if $(SOURCE_DATE_EPOCH),SOURCE_DATE_EPOCH='$(SOURCE_DATE_EPOCH)') \
+	GOOS= GOARCH= CGO_ENABLED=0 $(NFPM) package --config packaging/desktop/nfpm.yaml \
+		--packager $(1) --target '$(DESKTOP_DIST)/'
 
 # install_file installs the file $(2) as $(3) with the mode $(1). It writes
 # a temporary file in the folder of $(3), then renames it to $(3). A
@@ -104,6 +147,66 @@ install_file = install -m $(1) $(2) $(dir $(3)).$(notdir $(3)).new && mv -f $(di
 
 FUZZTIME ?= 10s
 E2E_FLAGS ?= -v -count=1 -timeout 30m
+
+# The desktop app is the nested Go module in desktop/. It uses Wails v3 and
+# needs cgo. On Linux, it needs GTK 4 and WebKitGTK 6.0. GTK=3 builds with
+# GTK 3 and WebKit2GTK 4.1 instead. The production tag turns off the
+# developer tools of the web view. DESKTOP_FUZZTIME is the time for each
+# fuzz target of make desktop-test. WAILS3 runs the Wails command-line
+# tool, which generates the bindings. NPM builds the front end.
+#
+# DESKTOP_UPDATE_KEY is the public release key of the updater of the app:
+# the standard base64 form of the 32 bytes of the ed25519 key. The command
+# "sandpit-update-manifest public-key" writes it. With no key, the app
+# never looks for updates and never installs one.
+DESKTOP_DIR := desktop
+DESKTOP_BIN := sandpit-desktop
+DESKTOP_MODULE := $(MODULE)/desktop
+GTK ?= 4
+DESKTOP_TAGS := production$(if $(filter 3,$(GTK)), gtk3)
+DESKTOP_GOOS = $(shell $(GO) env GOOS 2>/dev/null)
+DESKTOP_ARCH = $(shell $(GO) env GOARCH 2>/dev/null)
+DESKTOP_EXE = $(shell $(GO) env GOEXE 2>/dev/null)
+DESKTOP_UPDATE_KEY ?=
+DESKTOP_LDFLAGS = $(LDFLAGS)$(if $(filter windows,$(DESKTOP_GOOS)), -H windowsgui)$(if $(DESKTOP_UPDATE_KEY), \
+	-X $(DESKTOP_MODULE)/internal/update.publicKeyB64=$(DESKTOP_UPDATE_KEY))
+DESKTOP_FUZZTIME ?= 5s
+WAILS3 ?= $(GO) run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+NPM ?= npm
+
+# make desktop-check-release checks DESKTOP_CHECK_FILE: a production build
+# of the app with the built front end, with no test tags (mcp, server,
+# devtools, desktope2e) and no race detector. With
+# DESKTOP_REQUIRE_UPDATE_KEY=1, DESKTOP_UPDATE_KEY must be set, and the app
+# must have that key.
+DESKTOP_CHECK_FILE ?= $(BIN_DIR)/$(DESKTOP_BIN)$(DESKTOP_EXE)
+DESKTOP_REQUIRE_UPDATE_KEY ?=
+
+# The Linux packages of the desktop app (make desktop-deb, desktop-rpm and
+# desktop-tarball) go to DESKTOP_DIST. NFPM runs nfpm at NFPM_VERSION, and
+# make nfpm runs it with NFPM_ARGS. packaging/desktop/nfpm.yaml has the
+# contents of the .deb and .rpm packages. The packages need the sandpit
+# package of the same version. nfpm and GoReleaser write a pre-release
+# version such as 1.4.0-rc.1 as 1.4.0~rc.1. For rpm, each "-" of the
+# pre-release part becomes "_". SANDPIT_DEB_VERSION and SANDPIT_RPM_VERSION
+# follow these rules. The files get the time of the last commit
+# (SOURCE_DATE_EPOCH), so that a build of the same commit gives the same
+# packages. DESKTOP_GLIBC is the oldest glibc that the packages ask for:
+# the targets check that the app needs no newer glibc (check-glibc).
+NFPM_VERSION ?= v2.49.0
+NFPM ?= $(GO) run github.com/goreleaser/nfpm/v2/cmd/nfpm@$(NFPM_VERSION)
+NFPM_ARGS ?= --version
+DESKTOP_DIST := $(BIN_DIR)/desktop
+DESKTOP_APP_ID := io.github.itbm.sandpit.desktop
+DESKTOP_ICON_SIZES := 16 24 32 48 64 128 256 512
+DESKTOP_GLIBC ?= 2.34
+SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null)
+DESKTOP_VCORE = $(firstword $(subst +, ,$(VERSION)))
+DESKTOP_VMETA = $(patsubst $(DESKTOP_VCORE)%,%,$(VERSION))
+DESKTOP_VNUM = $(firstword $(subst -, ,$(DESKTOP_VCORE)))
+DESKTOP_VPRE = $(if $(findstring -,$(DESKTOP_VCORE)),$(patsubst $(DESKTOP_VNUM)-%,%,$(DESKTOP_VCORE)))
+SANDPIT_DEB_VERSION = $(DESKTOP_VNUM)$(if $(DESKTOP_VPRE),~$(DESKTOP_VPRE))$(DESKTOP_VMETA)
+SANDPIT_RPM_VERSION = $(DESKTOP_VNUM)$(if $(DESKTOP_VPRE),~$(subst -,_,$(DESKTOP_VPRE)))$(DESKTOP_VMETA)
 
 # The benchmarks (make bench). BENCH_BACKEND sets SANDPIT_E2E_BACKEND.
 # BENCH_COUNT is the number of runs of each benchmark. BENCH_PATTERN
@@ -119,7 +222,9 @@ BENCH_HOST ?= $(shell uname -n 2>/dev/null | cut -d. -f1)
 BENCH_OUT = $(BENCH_DIR)/$(BENCH_BACKEND)-$(or $(BENCH_HOST),host).txt
 
 .PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
-	generate docs lint fmt vet install uninstall completions clean help
+	generate docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
+	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
+	desktop-deb desktop-rpm desktop-tarball
 
 all: lint build test
 
@@ -258,14 +363,192 @@ docs:
 ## lint: check the format and run go vet.
 lint: fmt vet
 
+# fmt checks the Go files that Git knows: the tracked files and the new
+# files that .gitignore does not ignore. So it skips the Go files in
+# desktop/frontend/node_modules. Outside a Git work tree, it checks all Go
+# files except node_modules.
 fmt:
-	@out="$$(gofmt -l .)"; \
+	@files="$$(git ls-files -co --exclude-standard -- '*.go' 2>/dev/null)" || files=""; \
+	if [ -z "$$files" ]; then \
+		files="$$(find . -name '*.go' -not -path '*/node_modules/*' -not -path './.git/*')"; \
+	fi; \
+	out="$$(printf '%s\n' "$$files" | while read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | \
+		xargs gofmt -l)"; \
 	if [ -n "$$out" ]; then \
 		echo "These files need gofmt:"; echo "$$out"; exit 1; \
 	fi
 
 vet:
 	$(GO) vet ./...
+
+## vet-windows: run go vet for Windows (amd64 and arm64) on all packages and their tests.
+# This host cannot run the Windows code, but go vet type-checks it. The
+# checks run with CGO_ENABLED=0, as the Windows builds do.
+vet-windows:
+	@for a in $(WINDOWS_ARCHES); do \
+		echo "GOOS=windows GOARCH=$$a $(GO) vet ./..."; \
+		GOOS=windows GOARCH=$$a $(GO) vet ./... || exit 1; \
+	done
+
+## actionlint: check the GitHub workflows with actionlint (ACTIONLINT_VERSION).
+actionlint:
+	$(ACTIONLINT) $(ACTIONLINT_FLAGS)
+
+## nfpm: run nfpm (NFPM_VERSION) with NFPM_ARGS (default: --version).
+# go run builds nfpm for this host, also when GOOS or GOARCH is set for
+# the other targets.
+nfpm:
+	GOOS= GOARCH= CGO_ENABLED=0 $(NFPM) $(NFPM_ARGS)
+
+## desktop: build the desktop app into bin/sandpit-desktop (GTK=3 builds with GTK 3).
+# Without make desktop-frontend first, the app shows a page that tells you
+# to build the front end.
+desktop: export CGO_ENABLED := 1
+desktop:
+	@key='$(DESKTOP_UPDATE_KEY)'; \
+	if [ -n "$$key" ] && ! printf '%s\n' "$$key" | grep -Eqx '[A-Za-z0-9+/]{43}='; then \
+		echo "error: DESKTOP_UPDATE_KEY must be the base64 form of a 32-byte ed25519 public key" >&2; exit 1; fi
+	@mkdir -p $(BIN_DIR)
+	cd $(DESKTOP_DIR) && $(GO) build -trimpath -tags '$(DESKTOP_TAGS)' -ldflags '$(DESKTOP_LDFLAGS)' \
+		-o ../$(BIN_DIR)/$(DESKTOP_BIN)$(DESKTOP_EXE) .
+
+## desktop-frontend: build the web front end of the desktop app into desktop/frontend/dist (needs Node.js and npm).
+# npm runs no install scripts of the packages. No package of
+# package-lock.json needs one on Linux or Windows. On macOS, only the
+# optional package fsevents has one, and the build does not use it.
+desktop-frontend:
+	@[ -f $(DESKTOP_DIR)/frontend/package.json ] || { \
+		echo "error: $(DESKTOP_DIR)/frontend/package.json does not exist, so there is no front end to build" >&2; exit 1; }
+	cd $(DESKTOP_DIR)/frontend && $(NPM) ci --ignore-scripts && $(NPM) run build
+
+## desktop-bindings: generate the TypeScript bindings of the bound services into desktop/frontend/src/bindings.
+# The generator reads the services that package app binds, and the events
+# that it registers. Commit the result.
+desktop-bindings: export CGO_ENABLED := 1
+desktop-bindings:
+	cd $(DESKTOP_DIR) && $(WAILS3) generate bindings -ts -i -d frontend/src/bindings .
+
+## desktop-test: run go vet, the unit tests with the race detector and the fuzz targets (DESKTOP_FUZZTIME) of the desktop module.
+desktop-test: export CGO_ENABLED := 1
+desktop-test:
+	cd $(DESKTOP_DIR) && $(GO) vet ./...
+	cd $(DESKTOP_DIR) && $(GO) test -race ./...
+	FUZZTIME=$(DESKTOP_FUZZTIME) GO=$(GO) sh scripts/fuzz.sh $$(grep -rlE --include='*_test.go' \
+		--exclude-dir=node_modules '^func Fuzz[A-Za-z0-9_]*\(' $(DESKTOP_DIR) | grep -v '^$(DESKTOP_DIR)/test/e2e/' | \
+		xargs -n1 dirname | sort -u)
+
+## desktop-e2e: run the end-to-end tests of the desktop app under Xvfb (build tag desktope2e).
+desktop-e2e: export CGO_ENABLED := 1
+desktop-e2e: desktop
+	@[ -d $(DESKTOP_DIR)/test/e2e ] || { \
+		echo "error: $(DESKTOP_DIR)/test/e2e does not exist, so there are no desktop end-to-end tests" >&2; exit 1; }
+	cd $(DESKTOP_DIR) && $(GO) test -tags desktope2e $(E2E_FLAGS) ./test/e2e/...
+
+## desktop-check-release: check that the desktop app (DESKTOP_CHECK_FILE) is a release build.
+# A release build has the production tag, the built front end, -trimpath
+# and cgo on Linux and macOS. It has no tag of the test builds: mcp and
+# server open a network port, devtools turns on the developer tools of the
+# web view, and desktope2e adds the test hooks. It also has no race
+# detector. The check reads the build information of the program with go
+# version -m, so it also checks a program for another OS. The front end is
+# in the program when the embedded file dist/index.html is in it. With
+# DESKTOP_UPDATE_KEY, the program must have that key. A program for this
+# host must give VERSION with --version.
+desktop-check-release:
+	@f='$(DESKTOP_CHECK_FILE)'; \
+	[ -f "$$f" ] || { echo "error: $$f does not exist; run 'make desktop' first" >&2; exit 1; }; \
+	info="$$($(GO) version -m "$$f")" || { echo "error: $$f is not a Go program" >&2; exit 1; }; \
+	field() { printf '%s\n' "$$info" | sed -n "s/^[[:space:]]*build[[:space:]]*$$1=//p"; }; \
+	printf '%s\n' "$$info" | grep -Eq '^[[:space:]]*path[[:space:]]+$(DESKTOP_MODULE)$$' || \
+		{ echo "error: $$f is not the desktop app ($(DESKTOP_MODULE))" >&2; exit 1; }; \
+	tags=",$$(field -tags),"; \
+	case "$$tags" in *,production,*) ;; *) \
+		echo "error: $$f has no production tag (tags: $$(field -tags))" >&2; exit 1;; esac; \
+	for t in mcp server devtools desktope2e; do \
+		case "$$tags" in *",$$t,"*) \
+			echo "error: $$f has the tag $$t, which is only for tests" >&2; exit 1;; esac; \
+	done; \
+	[ "$$(field -race)" != true ] || { echo "error: $$f has the race detector" >&2; exit 1; }; \
+	[ "$$(field -trimpath)" = true ] || { echo "error: $$f is not a -trimpath build" >&2; exit 1; }; \
+	goos="$$(field GOOS)"; goarch="$$(field GOARCH)"; \
+	case "$$goos" in linux|darwin) \
+		[ "$$(field CGO_ENABLED)" = 1 ] || { echo "error: $$f is not a cgo build; the app needs cgo on $$goos" >&2; exit 1; };; esac; \
+	LC_ALL=C grep -aqF 'dist/index.html' "$$f" || \
+		{ echo "error: $$f has no front end; run 'make desktop-frontend', then 'make desktop'" >&2; exit 1; }; \
+	key='$(DESKTOP_UPDATE_KEY)'; \
+	if [ -n "$$key" ]; then \
+		LC_ALL=C grep -aqF "$$key" "$$f" || \
+			{ echo "error: $$f does not have the update key DESKTOP_UPDATE_KEY" >&2; exit 1; }; \
+		key=yes; \
+	elif [ "$(DESKTOP_REQUIRE_UPDATE_KEY)" = 1 ]; then \
+		echo "error: DESKTOP_REQUIRE_UPDATE_KEY=1 needs DESKTOP_UPDATE_KEY" >&2; exit 1; \
+	else key="not checked"; fi; \
+	if [ "$$goos/$$goarch" = "$$($(GO) env GOHOSTOS)/$$($(GO) env GOHOSTARCH)" ]; then \
+		v="$$("$$f" --version)" || { echo "error: $$f --version failed" >&2; exit 1; }; \
+		[ "$$v" = '$(DESKTOP_BIN) $(VERSION)' ] || \
+			{ echo "error: $$f gives the version '$$v', not '$(DESKTOP_BIN) $(VERSION)'" >&2; exit 1; }; \
+	else v="not checked (the program is for $$goos/$$goarch)"; fi; \
+	echo "$$f: release build for $$goos/$$goarch; version: $$v; update key: $$key"
+
+## desktop-deb: build the desktop app and its .deb package into bin/desktop (Linux).
+# When dpkg-deb is installed, the target checks the version of the
+# package: it must be SANDPIT_DEB_VERSION, the version that the package
+# needs of the sandpit package.
+desktop-deb: desktop
+	@$(MAKE) --no-print-directory desktop-check-release DESKTOP_CHECK_FILE=$(BIN_DIR)/$(DESKTOP_BIN)
+	@$(MAKE) --no-print-directory check-glibc GLIBC_CHECK_FILES=$(BIN_DIR)/$(DESKTOP_BIN) GLIBC_MAX=$(DESKTOP_GLIBC)
+	$(call desktop_nfpm,deb)
+	@if command -v dpkg-deb >/dev/null 2>&1; then \
+		deb='$(DESKTOP_DIST)/$(DESKTOP_BIN)_$(SANDPIT_DEB_VERSION)_$(DESKTOP_ARCH).deb'; \
+		[ -f "$$deb" ] || { echo "error: nfpm did not write $$deb" >&2; exit 1; }; \
+		v="$$(dpkg-deb -f "$$deb" Version)"; \
+		[ "$$v" = '$(SANDPIT_DEB_VERSION)' ] || { \
+			echo "error: the version of $$deb is $$v, not $(SANDPIT_DEB_VERSION)" >&2; exit 1; }; \
+		dpkg-deb -f "$$deb" Package Version Architecture Depends; \
+	fi
+
+## desktop-rpm: build the desktop app and its .rpm package into bin/desktop (Linux).
+desktop-rpm: desktop
+	@$(MAKE) --no-print-directory desktop-check-release DESKTOP_CHECK_FILE=$(BIN_DIR)/$(DESKTOP_BIN)
+	@$(MAKE) --no-print-directory check-glibc GLIBC_CHECK_FILES=$(BIN_DIR)/$(DESKTOP_BIN) GLIBC_MAX=$(DESKTOP_GLIBC)
+	$(call desktop_nfpm,rpm)
+
+## desktop-tarball: build the desktop app and its tarballs into bin/desktop (Linux, needs GNU tar).
+# sandpit-desktop_<version>_linux_<arch>.tar.gz has a folder with the app,
+# the licence and, in share/, the desktop entry, the AppStream metadata and
+# the icons. sandpit-desktop_<version>_linux_<arch>_update.tar.gz has only
+# the app: it is the artefact of the updater, which puts the one file of
+# the archive in the place of the program file of the app. The target
+# makes the files in DESKTOP_STAGE, then removes that folder.
+DESKTOP_STAGE := $(DESKTOP_DIST)/stage
+desktop-tarball: desktop
+	@$(MAKE) --no-print-directory desktop-check-release DESKTOP_CHECK_FILE=$(BIN_DIR)/$(DESKTOP_BIN)
+	@$(MAKE) --no-print-directory check-glibc GLIBC_CHECK_FILES=$(BIN_DIR)/$(DESKTOP_BIN) GLIBC_MAX=$(DESKTOP_GLIBC)
+	@[ "$(DESKTOP_GOOS)" = linux ] || { echo "error: the desktop tarball is for Linux; GOOS is $(DESKTOP_GOOS)" >&2; exit 1; }
+	@tar --version 2>/dev/null | grep -q 'GNU tar' || { echo "error: desktop-tarball needs GNU tar" >&2; exit 1; }
+	@set -e; \
+	name='$(DESKTOP_BIN)_$(VERSION)_linux_$(DESKTOP_ARCH)'; \
+	stage='$(DESKTOP_STAGE)'/"$$name"; share="$$stage/share"; \
+	epoch='$(SOURCE_DATE_EPOCH)'; [ -n "$$epoch" ] || epoch="$$(date +%s)"; \
+	rm -rf '$(DESKTOP_STAGE)'; \
+	install -d "$$share/applications" "$$share/metainfo" "$$share/icons/hicolor/scalable/apps"; \
+	install -m 0755 '$(BIN_DIR)/$(DESKTOP_BIN)' "$$stage/$(DESKTOP_BIN)"; \
+	install -m 0644 LICENSE NOTICE "$$stage/"; \
+	install -m 0644 packaging/desktop/$(DESKTOP_APP_ID).desktop "$$share/applications/"; \
+	install -m 0644 packaging/desktop/$(DESKTOP_APP_ID).metainfo.xml "$$share/metainfo/"; \
+	install -m 0644 packaging/desktop/icons/sandpit.svg "$$share/icons/hicolor/scalable/apps/$(DESKTOP_APP_ID).svg"; \
+	for s in $(DESKTOP_ICON_SIZES); do \
+		install -d "$$share/icons/hicolor/$${s}x$${s}/apps"; \
+		install -m 0644 "packaging/desktop/icons/sandpit-$$s.png" "$$share/icons/hicolor/$${s}x$${s}/apps/$(DESKTOP_APP_ID).png"; \
+	done; \
+	out='$(DESKTOP_DIST)'; \
+	tarflags="--sort=name --owner=0 --group=0 --numeric-owner --mtime=@$$epoch --format=gnu"; \
+	rm -f "$$out/$$name.tar" "$$out/$$name.tar.gz" "$$out/$${name}_update.tar" "$$out/$${name}_update.tar.gz"; \
+	tar $$tarflags -C '$(DESKTOP_STAGE)' -cf "$$out/$$name.tar" "$$name"; \
+	tar $$tarflags -C "$$stage" -cf "$$out/$${name}_update.tar" '$(DESKTOP_BIN)'; \
+	gzip -9n "$$out/$$name.tar" "$$out/$${name}_update.tar"; \
+	rm -rf '$(DESKTOP_STAGE)'; \
+	ls -l "$$out/$$name.tar.gz" "$$out/$${name}_update.tar.gz"
 
 ## completions: write the shell completion files to bin/completions.
 completions:

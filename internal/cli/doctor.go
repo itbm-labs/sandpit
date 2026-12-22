@@ -3,8 +3,10 @@ package cli
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -22,6 +24,7 @@ import (
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm/sandpit/pkg/client"
 )
 
 // probes are the host checks of doctor and daemon start. Tests replace
@@ -55,6 +58,12 @@ type probes struct {
 	// goos is the operating system of the host, as runtime.GOOS. When it
 	// is empty, doctor runs the checks of Linux.
 	goos string
+	// whp checks the Windows Hypervisor Platform (see checkHypervisor).
+	// When it is nil, doctor uses checkHypervisor.
+	whp func() error
+	// sameContent tells if two files have the same bytes. When it is nil,
+	// doctor uses sameFileContent.
+	sameContent func(a, b string) (bool, error)
 }
 
 func defaultProbes() *probes {
@@ -88,6 +97,8 @@ func defaultProbes() *probes {
 		evalSymlinks: filepath.EvalSymlinks,
 		gid:          os.Getgid,
 		goos:         runtime.GOOS,
+		whp:          checkHypervisor,
+		sameContent:  sameFileContent,
 	}
 }
 
@@ -115,10 +126,11 @@ func (a *app) doctorCmd() *cobra.Command {
 		Short: "Check the host for Sandpit",
 		Long: `Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
-Ubuntu AppArmor restriction, /dev/kvm, Git and the Git remote helper
-git-remote-sandpit, the daemon, the backends, the resource limits, the
-secret store and the SSH agent of the host. Each check shows ok, warn,
-fail or info, and a hint. Doctor returns exit code 1 when a check fails.
+Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
+Git and the Git remote helper git-remote-sandpit, the daemon, the
+backends, the resource limits, the secret store, the registry mirror and
+the SSH agent of the host. Each check shows ok, warn, fail or info, and a
+hint. Doctor returns exit code 1 when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -134,10 +146,25 @@ the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
 checks are for the Linux backends. The "backend vz" line shows if the vz
 backend works.
 
+On Windows, the daemon has only the openvmm backend: OpenVMM on the
+Windows Hypervisor Platform (WHP). Doctor does not do the checks of the
+Linux backends there. The "whp" line shows if the hypervisor runs. The
+"backend openvmm" line shows if the daemon can boot a test VM in the jail
+of a helper. The "openvmm", "guest kernel" and "jail" lines show the
+openvmm.exe program, the guest kernel and the jail that the daemon uses.
+The "pipe" line shows the named pipe of the daemon and the user of the
+daemon. The release puts git-remote-sandpit.exe next to sandpit.exe as a
+copy, because Windows has no symbolic links for all users.
+
 Clone mode needs git on the host, and git-remote-sandpit in PATH: git
 fetch runs it for a remote with a sandpit:: URL. The release packages and
 make install add it as a link to sandpit. A missing helper gives a
 warning, because only clone mode needs it.
+
+The "mirror" line shows if new sandboxes pull container images through
+the registry mirror of the daemon, the size of its cache, and if the
+mirror uses the registry credentials of the host. The mirror is not
+available when its cache does not open. Then the daemon log tells why.
 
 The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
@@ -186,6 +213,15 @@ the hint tells you to set ssh_agent.socket in settings.yaml.`,
 func (a *app) runChecks(ctx context.Context) []check {
 	p := a.probes
 	var out []check
+	if p.goos == "windows" {
+		// On Windows, the daemon has only the openvmm backend. The checks
+		// of gVisor, the user namespaces and /dev/kvm are for Linux, so
+		// doctor does not run them.
+		out = append(out, check{Name: "host", Status: checkInfo,
+			Message: "Windows: the daemon has only the openvmm backend. The line \"backend openvmm\" tells if it works."})
+		out = append(out, a.checkWHP(), a.checkGit(), a.checkGitHelper())
+		return append(out, a.checkDaemon(ctx)...)
+	}
 	if p.goos == "darwin" {
 		// On macOS, the daemon has only the vz backend. The checks of
 		// gVisor, the user namespaces and /dev/kvm are for Linux, so
@@ -422,7 +458,7 @@ func isMicroVM(b api.BackendInfo) bool {
 	if b.Kind != nil {
 		return *b.Kind == api.BackendInfoKindMicrovm
 	}
-	return b.Name == "libkrun" || b.Name == "vz"
+	return b.Name == "libkrun" || b.Name == "vz" || b.Name == backendOpenVMM
 }
 
 // limitedHint returns the explanations of the limited features of a
@@ -436,6 +472,7 @@ func limitedHint(b api.BackendInfo) string {
 	for _, f := range []struct{ feature, key, prefix string }{
 		{"file-ownership", "file_ownership", "File ownership: "},
 		{"helper-jail", "landlock", "Landlock: "},
+		{"helper-jail", "appcontainer", "AppContainer: "},
 	} {
 		if v := details[f.key]; v != "" && slices.Contains(strs(b.Limited), f.feature) {
 			out = append(out, f.prefix+clean(v)+".")
@@ -472,6 +509,133 @@ func checkMicroVMFiles(b api.BackendInfo) (check, bool) {
 	return check{Name: "libkrun", Status: checkOK, Message: clean(lib) + "; guest kernel " + clean(fw)}, true
 }
 
+// backendOpenVMM is the name of the backend of the daemon on Windows.
+const backendOpenVMM = "openvmm"
+
+// The results of checkHypervisor.
+var (
+	// errWHPMissing tells that WinHvPlatform.dll does not load, because
+	// the Windows feature "Windows Hypervisor Platform" is off.
+	errWHPMissing = errors.New("the Windows Hypervisor Platform is not installed")
+	// errHypervisorOff tells that the Windows Hypervisor Platform is
+	// installed, but the hypervisor does not run.
+	errHypervisorOff = errors.New("the hypervisor does not run")
+)
+
+// checkWHP checks the Windows Hypervisor Platform, which the openvmm
+// backend needs. The daemon has no other backend on Windows, so a host
+// with no hypervisor fails the check. The "backend openvmm" line of the
+// daemon tells if a test VM boots.
+func (a *app) checkWHP() check {
+	c := check{Name: "whp"}
+	f := a.probes.whp
+	if f == nil {
+		f = checkHypervisor
+	}
+	err := f()
+	switch {
+	case err == nil:
+		c.Status, c.Message = checkOK, "the Windows Hypervisor Platform runs"
+	case errors.Is(err, errWHPMissing):
+		c.Status, c.Message = checkFail, "the Windows Hypervisor Platform is not installed. The openvmm backend needs it."
+		c.Hint = `Turn on the Windows feature "Windows Hypervisor Platform", or select the WHP feature of the Sandpit installer. Then restart Windows. ` +
+			"In PowerShell as an administrator, the command is: Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform -All"
+	case errors.Is(err, errHypervisorOff):
+		c.Status, c.Message = checkFail, "the Windows Hypervisor Platform is installed, but the hypervisor does not run"
+		c.Hint = "Turn on the virtualisation support of the processor (Intel VT-x or AMD-V) in the firmware settings. Then restart Windows. " +
+			"In a virtual machine, turn on nested virtualisation."
+	default:
+		c.Status, c.Message = checkFail, "cannot check the Windows Hypervisor Platform: "+clean(err.Error())
+		c.Hint = `Make sure that the Windows feature "Windows Hypervisor Platform" is on. Then restart Windows.`
+	}
+	return c
+}
+
+// checkOpenVMM returns the lines of the files and the jail of the openvmm
+// backend, from the details of its check in the daemon. The daemon gives
+// a detail only for a file that it found and that is correct. Thus the
+// lines also show for a backend that does not work. They tell which files
+// the daemon uses. The reason of the backend line tells the problems.
+func checkOpenVMM(b api.BackendInfo) []check {
+	if b.Details == nil || b.Name != backendOpenVMM {
+		return nil
+	}
+	details := *b.Details
+	var out []check
+	if exe := details["openvmm"]; exe != "" {
+		msg := clean(exe)
+		if v := details["openvmm_version"]; v != "" {
+			msg += " (" + clean(truncate(v, 80)) + ")"
+		}
+		out = append(out, check{Name: "openvmm", Status: checkOK, Message: msg})
+	}
+	if k := details["kernel"]; k != "" {
+		out = append(out, check{Name: "guest kernel", Status: checkOK, Message: clean(k)})
+	}
+	if ac, ok := details["appcontainer"]; ok {
+		jail := check{Name: "jail", Status: checkOK,
+			Message: "a restricted token and a job object restrict the helper of each sandbox, and an AppContainer with no capabilities too"}
+		if ac != "on" {
+			jail.Status = checkInfo
+			jail.Message = "a restricted token and a job object restrict the helper of each sandbox. The AppContainer is off, so the helper has the file access of this user."
+			jail.Hint = "Set microvm.windows_appcontainer: true in settings.yaml when the openvmm backend works with it. Restart the daemon to apply the setting."
+		}
+		out = append(out, jail)
+	}
+	return out
+}
+
+// checkPipe returns the line of the named pipe of the daemon on Windows.
+// Before the first request, the client checked that the process on the
+// pipe runs as this user. The access list of the pipe lets only this user
+// and LocalSystem connect.
+func checkPipe(socket string, info *api.SystemInfo) check {
+	c := check{Name: "pipe", Status: checkOK, Message: clean(socket)}
+	if info.UserSid != nil && *info.UserSid != "" {
+		c.Message += "; the daemon runs as this user (SID " + clean(*info.UserSid) + ")"
+	}
+	return c
+}
+
+// sameFileContent tells if the files a and b have the same bytes. It
+// compares the sizes, then the SHA-256 sums.
+func sameFileContent(a, b string) (bool, error) {
+	sum := func(p string) ([sha256.Size]byte, error) {
+		var s [sha256.Size]byte
+		f, err := os.Open(p)
+		if err != nil {
+			return s, err
+		}
+		defer f.Close()
+		h := sha256.New()
+		if _, err := io.Copy(h, f); err != nil {
+			return s, err
+		}
+		copy(s[:], h.Sum(nil))
+		return s, nil
+	}
+	fa, err := os.Stat(a)
+	if err != nil {
+		return false, err
+	}
+	fb, err := os.Stat(b)
+	if err != nil {
+		return false, err
+	}
+	if fa.Size() != fb.Size() {
+		return false, nil
+	}
+	sa, err := sum(a)
+	if err != nil {
+		return false, err
+	}
+	sb, err := sum(b)
+	if err != nil {
+		return false, err
+	}
+	return sa == sb, nil
+}
+
 // checkGit checks that git is on the host. Only clone mode needs it, so a
 // missing git gives a warning.
 func (a *app) checkGit() check {
@@ -480,6 +644,9 @@ func (a *app) checkGit() check {
 	if err != nil {
 		c.Status, c.Message = checkWarn, "git is not in PATH. Clone mode needs it on the host."
 		c.Hint = "Install Git, for example: sudo apt install git"
+		if a.probes.goos == "windows" {
+			c.Hint = "Install Git for Windows, for example: winget install --id Git.Git -e"
+		}
 		return c
 	}
 	c.Status, c.Message = checkOK, path
@@ -495,6 +662,9 @@ func (a *app) checkGit() check {
 // git-remote-sandpit, and that it is this sandpit. git fetch from a sandbox
 // in clone mode runs it.
 func (a *app) checkGitHelper() check {
+	if a.probes.goos == "windows" {
+		return a.checkGitHelperCopy()
+	}
 	c := check{Name: "git helper"}
 	exe, exeErr := a.probes.executable()
 	link := "ln -s $(command -v sandpit) /usr/local/bin/" + GitRemoteHelper
@@ -528,6 +698,46 @@ func (a *app) checkGitHelper() check {
 		return c
 	}
 	c.Message = path + ", a link to " + exe
+	return c
+}
+
+// checkGitHelperCopy is checkGitHelper on Windows. A program on Windows
+// cannot see the name of a link to it, and only some users can make
+// symbolic links. Thus git-remote-sandpit.exe is a copy of sandpit.exe.
+// The check compares the bytes of the two files.
+func (a *app) checkGitHelperCopy() check {
+	c := check{Name: "git helper"}
+	exe, exeErr := a.probes.executable()
+	path, err := a.probes.lookPath(GitRemoteHelper)
+	if err != nil {
+		c.Status = checkWarn
+		c.Message = GitRemoteHelper + ".exe is not in PATH, so git fetch from a sandbox in clone mode does not work"
+		c.Hint = "Install Sandpit with the installer or with winget."
+		if exeErr == nil && exe != "" {
+			c.Hint += " Or copy sandpit.exe in PowerShell: Copy-Item '" + exe + "' '" + filepath.Join(filepath.Dir(exe), GitRemoteHelper+".exe") + "'"
+		}
+		return c
+	}
+	c.Status, c.Message = checkOK, path
+	if exeErr != nil || exe == "" {
+		return c
+	}
+	same := a.probes.sameContent
+	if same == nil {
+		same = sameFileContent
+	}
+	ok, err := same(path, exe)
+	switch {
+	case err != nil:
+		c.Status = checkWarn
+		c.Message = fmt.Sprintf("cannot compare %s with this sandpit (%s): %s", path, exe, clean(err.Error()))
+	case !ok:
+		c.Status = checkWarn
+		c.Message = fmt.Sprintf("%s at %s is not a copy of this sandpit (%s); its version can be different", GitRemoteHelper, path, exe)
+		c.Hint = "Copy this sandpit over it in PowerShell: Copy-Item -Force '" + exe + "' '" + path + "'"
+	default:
+		c.Message = path + ", a copy of " + exe
+	}
 	return c
 }
 
@@ -573,11 +783,22 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	defer cancel()
 	info, err := cl.SystemInfo(cctx)
 	if err != nil {
+		var fe *client.ForeignDaemonError
+		if errors.As(err, &fe) {
+			// The client sent nothing: the process at the daemon address is
+			// another user, or on Windows a process with less access.
+			d.Status, d.Message = checkFail, clean(fe.Error())
+			d.Hint = "Stop that process. Then start the daemon with: sandpit daemon start"
+			return []check{d, a.checkSSHAgent(ctx, nil)}
+		}
 		d.Status, d.Message, d.Hint = checkWarn, "not reachable at "+cl.Socket(), "Start the daemon with: sandpit daemon start"
 		return []check{d, a.checkSSHAgent(ctx, nil)}
 	}
 	d.Status, d.Message = checkOK, fmt.Sprintf("version %s at %s", info.Version, cl.Socket())
 	out := []check{d}
+	if a.probes.goos == "windows" {
+		out = append(out, checkPipe(cl.Socket(), info))
+	}
 	for _, b := range info.Backends {
 		bc := check{Name: "backend " + b.Name}
 		switch {
@@ -589,7 +810,10 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			}
 		case b.Name == info.DefaultBackend:
 			bc.Status, bc.Message = checkFail, "not available: "+str(b.Reason)
-			if isMicroVM(b) {
+			switch {
+			case b.Name == backendOpenVMM:
+				bc.Hint = "Correct the problems. The daemon has no other backend on Windows."
+			case isMicroVM(b):
 				bc.Hint = "Correct the problems, or set backend: auto in settings.yaml to use another backend."
 			}
 		default:
@@ -599,6 +823,7 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			}
 		}
 		out = append(out, bc)
+		out = append(out, checkOpenVMM(b)...)
 		if b.Available {
 			if fc, ok := checkMicroVMFiles(b); ok {
 				out = append(out, fc)
@@ -615,21 +840,71 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	switch info.SecretStore {
 	case "keychain":
 		sc.Status, sc.Message = checkOK, "the OS keychain"
+		if a.probes.goos == "windows" {
+			sc.Message = "the Windows Credential Manager"
+		}
 	case "file+systemd-creds":
 		sc.Status, sc.Message = checkOK, "a file encrypted with systemd-creds"
+	case "file+dpapi":
+		// The daemon uses this file on Windows when the Credential Manager
+		// does not work, for example in an OpenSSH session with key
+		// authentication.
+		sc.Status, sc.Message = checkOK, "a file encrypted with the Windows data protection API (DPAPI) for this user"
 	case "file":
 		sc.Status, sc.Message = checkWarn, "a mode-0600 file that is not encrypted"
 		// A daemon with no root needs the per-user key of systemd-creds
 		// (--user, systemd 256 and later). The host key of older versions
 		// needs root.
 		sc.Hint = "Run a Secret Service (for example gnome-keyring) to use the keychain, or install systemd 256 or later for systemd-creds --user."
-		if a.probes.goos == "darwin" {
+		switch a.probes.goos {
+		case "darwin":
 			sc.Hint = "The daemon cannot use the login keychain. Unlock the login keychain, then restart the daemon."
+		case "windows":
+			sc.Message = "a file that is not encrypted"
+			sc.Hint = "The daemon cannot use the Credential Manager or DPAPI in this logon session, for example an OpenSSH session with key authentication. " +
+				"Sign in to Windows with a password, then restart the daemon. The daemon then encrypts the file with DPAPI."
 		}
 	default:
 		sc.Status, sc.Message = checkInfo, info.SecretStore
 	}
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
-	return append(out, sc, a.checkSSHAgent(ctx, info.SshAgent))
+	return append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+}
+
+// checkMirror checks the registry mirror of the daemon. m is nil when the
+// daemon has no mirror: its cache did not open, or the daemon is older.
+// A mirror that is off gives an info line, because sandboxes then pull
+// images from the registries themselves.
+func checkMirror(m *api.MirrorInfo) check {
+	c := check{Name: "mirror"}
+	switch {
+	case m == nil:
+		c.Status, c.Message = checkWarn, "not available"
+		c.Hint = "Sandboxes pull images from the registries themselves. Look for the cause in the daemon log (sandpit daemon logs), then restart the daemon."
+	case !m.Enabled:
+		c.Status, c.Message = checkInfo, "off; "+mirrorCache(m)
+		c.Hint = "Set mirror.enabled: true in settings.yaml. New sandboxes then pull images through the mirror."
+	case m.MaxBytes <= 0:
+		c.Status, c.Message = checkInfo, "on at "+m.Url+"; no cache"
+		c.Hint = "The mirror gets each image from the registry again. Set mirror.max_size in settings.yaml to keep a cache."
+	default:
+		c.Status, c.Message = checkOK, "on at "+m.Url+"; "+mirrorCache(m)
+	}
+	if m != nil {
+		if m.HostCredentials {
+			c.Message += "; uses the registry credentials of the host"
+		} else {
+			c.Message += "; uses no registry credentials"
+		}
+	}
+	return c
+}
+
+// mirrorCache describes the cache of the registry mirror.
+func mirrorCache(m *api.MirrorInfo) string {
+	if m.MaxBytes <= 0 {
+		return "no cache"
+	}
+	return fmt.Sprintf("cache %s of %s", humanSize(m.Bytes), humanSize(m.MaxBytes))
 }

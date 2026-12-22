@@ -9,13 +9,27 @@ Sandpit is open source (Apache 2.0). It is an alternative to Docker
 Sandboxes, with the same command style. It needs no account and no sign-in,
 and it sends no telemetry.
 
+You control Sandpit with the `sandpit` CLI, with the local REST API or
+with the desktop app. The desktop app shows your sandboxes, a terminal for
+each sandbox, the network decisions, the changes of review mode and the
+approvals. The releases do not contain the desktop app yet. See
+[docs/desktop.md](docs/desktop.md) and [Status](#status).
+
+![The Sandboxes screen of the Sandpit desktop app](docs/images/desktop/sandboxes.png)
+
 ## How Sandpit keeps the host safe
 
 - **Isolation.** Each sandbox has its own kernel boundary. On a Linux host
   with KVM, each sandbox is a microVM with its own Linux kernel (libkrun).
   On a Linux host with no KVM, Sandpit uses gVisor, a user-space kernel.
+  On macOS, the microVM uses Virtualization.framework (vz). On Windows, it
+  uses OpenVMM on the Windows Hypervisor Platform (openvmm).
 - **Only the workspace.** The sandbox sees your project folder and the
   folders that you add. It does not see the other files of the host.
+- **Review before your files change.** In review mode, the writes of the
+  agent go to an overlay, and your project folder does not change.
+  `sandpit diff` shows the changes. `sandpit apply` copies the changes that
+  you accept to the host.
 - **One network path.** The only network card of a sandbox connects to a
   gateway on the host. The gateway applies your network policy and blocks
   each host that the policy does not allow. The default preset, `balanced`,
@@ -25,6 +39,10 @@ and it sends no telemetry.
   keychain. The agent sees only a placeholder. The gateway writes the real
   key into requests to the correct host only. This also applies to the
   custom secrets that you make for one host.
+- **Logins stay on the host.** Claude Code, Codex and Gemini CLI can use
+  your account in place of an API key. The daemon keeps the OAuth tokens
+  on the host and refreshes them there. The agent gets only placeholder
+  tokens.
 - **SSH keys stay on the host.** SSH agent forwarding is off by default.
   When you turn it on, the sandbox sees only the keys that you select, and
   each signature waits for your approval.
@@ -36,8 +54,7 @@ limits.
 
 ## Status
 
-Sandpit is in **phase 2**. The current release is for Linux on x86-64 and
-Arm64. It has:
+The current release is for Linux on x86-64 and Arm64. It has:
 
 - the libkrun microVM backend for hosts with KVM, and the gVisor backend
   for all Linux hosts,
@@ -46,49 +63,64 @@ Arm64. It has:
 - credential injection for the built-in services (Anthropic, OpenAI, Google,
   GitHub, GitHub Copilot, Kiro, Mistral, Groq, xAI, OpenRouter, and Amazon
   Bedrock with AWS SigV4), and custom secrets for one host,
+- OAuth logins for Claude Code (a Claude account), Codex (a ChatGPT
+  account) and Gemini CLI (a Google account), on the host or in the
+  sandbox,
 - SSH agent forwarding, with a key filter and an approval for each
   signature,
-- direct-mount, mountless and clone workspaces, and the replay of host file
-  events in direct mode,
+- direct-mount, mountless, clone and review workspaces, and the replay of
+  host file events in direct mode,
 - published ports,
 - the agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode and
   Kiro CLI, and a plain shell,
 - Docker Engine in each sandbox: the full Docker Engine in a microVM, and
   Docker with bridge networks and Compose service names on gVisor,
-- the memory use of each running sandbox in `sandpit inspect`,
+- a pull-through registry mirror on the host, so that the Docker Engines
+  of all sandboxes share one cache of image data,
+- `sandpit template save`, which makes a template from the disk of a
+  sandbox,
+- environment files (`sandpit.yaml`), with `sandpit env up` and
+  `sandpit env down`,
+- the CPU and memory use of each running sandbox,
 - the `sandpit` CLI, the local REST API over a Unix socket, an OpenAPI file
   and a Go SDK.
 
-The code also has the vz backend for macOS on Apple silicon
-(Virtualization.framework). The releases do not contain it yet. See
-[macOS](docs/install.md#macos).
+The code also has these parts, but the releases do not contain them yet:
 
-The rows of phase 2 in the roadmap:
+- the vz backend for macOS on Apple silicon. See
+  [macOS](docs/install.md#macos).
+- the openvmm backend for Windows, the Windows installer and the winget
+  package. See [Windows](docs/install.md#windows).
+- the desktop app for Linux, macOS and Windows. See
+  [The desktop app](docs/desktop.md).
+
+The status of the microVM backends and of the newest features:
 
 | Feature | Status |
 | --- | --- |
-| HTTP method and path rules | Done. They came early, in phase 1. |
-| Custom secrets for one host | Done. See [Custom secrets](docs/credentials.md#custom-secrets). |
-| SSH agent forwarding | Done. See [SSH agent forwarding](docs/credentials.md#ssh-agent-forwarding). |
-| More agents: Copilot CLI, OpenCode and Kiro CLI | Done. Other agents run with the `shell` agent and a template of your own. See [Other agents](docs/templates.md#other-agents). |
-| Port publishing | Done. See [Published ports](docs/ports.md). |
-| Clone mode | Done. See [Clone mode](docs/workspaces.md#clone-mode). |
-| Amazon Bedrock with AWS SigV4 | Done. See [Amazon Bedrock](docs/credentials.md#amazon-bedrock). |
-| Replay of host file events | Done for direct mode. On macOS, the daemon gets the host changes from FSEvents. See [File watchers](docs/workspaces.md#file-watchers). |
 | MicroVMs: libkrun on Linux | Done. The Linux packages contain the libkrun files. The backend `auto` selects libkrun when the host has KVM. Only CI boots a microVM in the tests, because a boot needs `/dev/kvm`: see the jobs `kvm-smoke` and `e2e-libkrun`. These jobs run on x86-64 only. For Linux on Arm64, CI only builds the programs and the guest files, and boots no libkrun microVM. See [Prepare the host for the libkrun backend](docs/install.md#prepare-the-host-for-the-libkrun-backend). |
 | MicroVMs: Virtualization.framework on macOS | In the code, not in the releases. The `macos` CI job builds the vz backend and runs its unit tests. Only a self-hosted Mac with Apple silicon can boot it (`e2e-vz.yml`). The releases get macOS files after `e2e-vz.yml` passes once. See [macOS](docs/install.md#macos). |
-| Private Docker Engine | Done. A microVM runs the full Docker Engine with its own network rules. On gVisor, Docker works with limits. |
-| Memory use and benchmarks | Done. See [The sandbox object](docs/api.md#the-sandbox-object) and [docs/design/benchmark.md](docs/design/benchmark.md). |
+| MicroVMs: OpenVMM on Windows | In the code, not in the releases. The `windows` CI job builds the Windows programs on x64 and Arm64 and runs their unit tests. The GitHub runners have no Windows Hypervisor Platform, so only a self-hosted Windows host can boot a microVM (`e2e-openvmm.yml`). The releases get Windows files after these tests pass on a Windows host with the Windows Hypervisor Platform. See [Windows](docs/install.md#windows). |
+| Review mode | Done. `sandpit diff` and `sandpit apply` work on a running sandbox of each backend, and on a stopped gVisor sandbox. Start a stopped microVM sandbox first. See [Review mode](docs/workspaces.md#review-mode). |
+| OAuth logins | Done for Claude Code, Codex and Gemini CLI. See [OAuth logins](docs/credentials.md#oauth-logins). |
+| Save a sandbox as a template | Done. The gVisor backend reads the changes on the host. The microVM backends read them in an export VM. See [Save a sandbox as a template](docs/templates.md#save-a-sandbox-as-a-template). |
+| Pull-through registry mirror | Done. It uses the registry credentials of the host user, and the guest never gets them. The setting `mirror.host_credentials: false` turns this off. See [Registry mirror](docs/templates.md#registry-mirror). |
+| Environment files | Done. See [Environment files](docs/environment-files.md). |
+| Desktop app | In the code, not in the releases. Build it from source with `make desktop-frontend` and `make desktop`. The end-to-end tests run the app under Xvfb, also with a real gVisor daemon. See [The desktop app](docs/desktop.md). |
 
-Later phases add Windows (phase 3), review mode (phase 3), OAuth logins
-(phase 3), a desktop app (phase 3), kits (phase 4) and remote daemons
-(phase 4).
+The benchmarks of the backends are in
+[docs/design/benchmark.md](docs/design/benchmark.md).
+
+Phase 4 adds kits, the terminal dashboard (`sandpit tui`), an MCP server
+for orchestrator agents, remote daemons, scoped API tokens, and
+TypeScript and Python SDKs.
 
 ## Install
 
 You need Linux on x86-64 or Arm64. For the libkrun backend, the host also
-needs `/dev/kvm`. The releases have no files for macOS yet. See
-[docs/install.md](docs/install.md) for the full requirements.
+needs `/dev/kvm`. The releases have no files for macOS or Windows yet, and
+no desktop app. See [docs/install.md](docs/install.md) for the full
+requirements.
 
 ### From a package
 
@@ -139,6 +171,15 @@ libkrun, the guest kernel and `mke2fs`.
    $ systemctl --user enable --now sandpitd
    ```
 
+5. Optional: build the desktop app. It needs Node.js and npm, and the
+   development files of GTK 4 and WebKitGTK 6.0. The app is
+   `bin/sandpit-desktop`:
+
+   ```console
+   $ make desktop-frontend
+   $ make desktop
+   ```
+
 ## A first session
 
 ```console
@@ -166,23 +207,44 @@ $ sandpit stop claude-my-app
 5. `sandpit stop` stops the sandbox. Its disk stays. The next
    `sandpit run claude` in the same folder uses the same sandbox again.
 
+To use your Claude account in place of an API key, log in on the host in
+place of step 1:
+
+```console
+$ sandpit secret login anthropic       # opens the sign-in page in your browser
+```
+
+The tokens stay on the host. See
+[OAuth logins](docs/credentials.md#oauth-logins).
+
+To examine the changes of the agent before they reach your files, start
+the sandbox in review mode:
+
+```console
+$ sandpit run claude --mode review --name claude-review
+$ sandpit diff claude-review           # shows the changes as a patch
+$ sandpit apply claude-review          # copies the changes to ~/src/my-app
+```
+
 See [docs/quickstart.md](docs/quickstart.md) for more.
 
 ## Documentation
 
 | Page | Contents |
 | --- | --- |
-| [Install](docs/install.md) | Requirements, packages, build from source, the daemon service. |
+| [Install](docs/install.md) | Requirements, packages, build from source, the daemon service, macOS and Windows. |
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
-| [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, the daemon and the helper. |
-| [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, approvals and the policy log. |
-| [Credentials](docs/credentials.md) | Built-in services, custom secrets, placeholders, the secret store and SSH agent forwarding. |
-| [Workspaces](docs/workspaces.md) | Workspace modes, clone mode, mounts, Git protection, worktrees and file watchers. |
+| [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, environment files, the daemon, the helper, the gateway and the desktop app. |
+| [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
+| [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, the registry mirror, approvals and the policy log. |
+| [Credentials](docs/credentials.md) | Built-in services, OAuth logins, custom secrets, placeholders, the secret store and SSH agent forwarding. |
+| [Workspaces](docs/workspaces.md) | Workspace modes, clone mode, review mode, mounts, Git protection, worktrees and file watchers. |
+| [Environment files](docs/environment-files.md) | `sandpit.yaml`: the sandboxes of a project, `sandpit env up` and `sandpit env down`. |
 | [Published ports](docs/ports.md) | Make a server in a sandbox available on the host. |
-| [Templates](docs/templates.md) | The base template, the agent templates, custom templates and their labels. |
+| [Templates](docs/templates.md) | The base template, the agent templates, custom templates, saved templates, the registry mirror and the labels. |
 | [CLI reference](docs/cli.md) | All the commands and options of the `sandpit` CLI. |
 | [Configuration](docs/configuration.md) | `settings.yaml` and the file locations. |
-| [API](docs/api.md) | The local REST API and the Go SDK. |
+| [API](docs/api.md) | The local REST API, the event stream and the Go SDK. |
 | [Security](docs/security.md) | The threat model and its limits. |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and their solutions. |
 

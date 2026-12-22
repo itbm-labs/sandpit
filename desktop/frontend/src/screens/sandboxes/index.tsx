@@ -1,0 +1,227 @@
+// The Sandboxes screen: the list of the sandboxes with their agent,
+// workspace, backend, state, CPU and memory, and the actions: open a
+// terminal, start or stop, remove, open the folder and open in an editor.
+// It lists the sandboxes every 3 seconds while it shows, and at once after
+// a change of a sandbox state, or when an operation starts or ends.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
+import { ErrorNote } from "../../components/ErrorNote.tsx";
+import { Page } from "../../components/Page.tsx";
+import { Untrusted } from "../../components/Untrusted.tsx";
+import { attempt } from "../../lib/call.ts";
+import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
+import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
+import { EventTypes, useEvents } from "../../lib/events.ts";
+import { usePoll } from "../../lib/poll.ts";
+import { navigate, pathFor } from "../../lib/router.ts";
+import { type api, SandboxService, type SandboxRow } from "../../lib/services.ts";
+import type { ScreenProps } from "../../routes.tsx";
+import { NewSandboxDialog } from "./NewSandboxDialog.tsx";
+import { type Action, isRunning, listChanges, PollInterval, sortRows, summary } from "./model.ts";
+import { SandboxTable } from "./SandboxTable.tsx";
+
+interface Failure {
+  title: string;
+  error: AppError;
+}
+
+export default function SandboxesScreen(_props: ScreenProps) {
+  const daemon = useDaemon();
+  const [rows, setRows] = useState<SandboxRow[] | null>(null);
+  const [loadError, setLoadError] = useState<AppError | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const [busy, setBusy] = useState<Record<string, string>>({});
+  const [removing, setRemoving] = useState<api.Sandbox | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [pending, setPending] = useState<string[]>([]);
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+    };
+  }, []);
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const p = SandboxService.List();
+      const list = await (signal ? p.cancelOn(signal) : p);
+      if (signal?.aborted) {
+        return;
+      }
+      setRows(sortRows(list ?? []));
+      setLoadError(null);
+    } catch (err) {
+      if (signal?.aborted) {
+        return;
+      }
+      const e = toAppError(err);
+      setLoadError(e);
+      if (e.code === Codes.unavailable) {
+        void checkDaemon();
+      }
+    }
+  }, []);
+
+  // While the daemon is down, the list waits: the banner shows, and the
+  // poll starts again when the daemon answers.
+  const refresh = usePoll(load, PollInterval, !daemon.known || daemon.connected);
+  useEvents(
+    { types: [EventTypes.sandboxState, EventTypes.operation] },
+    (ev) => {
+      if (listChanges(ev)) {
+        refresh();
+      }
+    },
+    refresh,
+  );
+
+  const setBusyFor = (id: string, label: string | null) => {
+    setBusy((b) => {
+      const next = { ...b };
+      if (label) {
+        next[id] = label;
+      } else {
+        delete next[id];
+      }
+      return next;
+    });
+  };
+
+  // runOp runs an action that returns an operation, waits for its end, and
+  // lists the sandboxes again.
+  const runOp = async (sb: api.Sandbox, label: string, title: string, call: () => PromiseLike<api.Operation | null>) => {
+    setFailure(null);
+    setBusyFor(sb.id, label);
+    try {
+      const op = await call();
+      refresh();
+      if (op?.id) {
+        await SandboxService.Wait(op.id);
+      }
+    } catch (err) {
+      if (live.current) {
+        setFailure({ title, error: toAppError(err) });
+      }
+    } finally {
+      setBusyFor(sb.id, null);
+      refresh();
+    }
+  };
+
+  const onAction = async (action: Action, sb: api.Sandbox) => {
+    switch (action) {
+      case "terminal":
+        navigate(pathFor("/sandboxes/:id/:tab", { id: sb.id, tab: "terminal" }));
+        return;
+      case "stop":
+        await runOp(sb, "Stopping", "Cannot stop the sandbox", () => SandboxService.Stop(sb.id));
+        return;
+      case "start":
+        await runOp(sb, "Starting", "Cannot start the sandbox", () => SandboxService.Start(sb.id));
+        return;
+      case "remove":
+        setRemoving(sb);
+        return;
+      case "folder": {
+        setFailure(null);
+        const r = await attempt(SandboxService.OpenFolder(sb.id));
+        if (r.error) {
+          setFailure({ title: "Cannot open the folder", error: r.error });
+        }
+        return;
+      }
+      case "editor": {
+        setFailure(null);
+        const r = await attempt(SandboxService.OpenInEditor(sb.id));
+        if (r.error) {
+          setFailure({ title: "Cannot open the editor", error: r.error });
+        }
+        return;
+      }
+    }
+  };
+
+  const confirmRemove = () => {
+    const sb = removing;
+    if (!sb) {
+      return;
+    }
+    setRemoving(null);
+    void runOp(sb, "Removing", "Cannot remove the sandbox", () => SandboxService.Remove(sb.id, isRunning(sb) || sb.state === "starting"));
+  };
+
+  const onCreated = async (op: api.Operation, name: string) => {
+    setCreating(false);
+    setPending((p) => [...p, name]);
+    refresh();
+    try {
+      await SandboxService.Wait(op.id);
+    } catch (err) {
+      setFailure({ title: "Cannot create the sandbox", error: toAppError(err) });
+    } finally {
+      setPending((p) => p.filter((n) => n !== name));
+      refresh();
+    }
+  };
+
+  const sorted = useMemo(() => rows ?? [], [rows]);
+
+  return (
+    <Page
+      title="Sandboxes"
+      testId="screen-sandboxes"
+      subtitle={rows ? summary(rows) : "Loading the sandboxes…"}
+      actions={
+        <>
+          <button type="button" className="btn" onClick={() => refresh()} disabled={!daemon.connected}>
+            Refresh
+          </button>
+          <button type="button" className="btn primary" onClick={() => setCreating(true)} disabled={!daemon.connected}>
+            New sandbox
+          </button>
+        </>
+      }
+    >
+      {loadError && daemon.connected ? <ErrorNote error={loadError} title="Cannot list the sandboxes" /> : null}
+      {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
+      {pending.length > 0 ? (
+        <div className="note info" role="status" data-testid="creating-note">
+          <p>
+            Creating the sandbox{" "}
+            {pending.map((n, i) => (
+              <span key={n}>
+                {i > 0 ? ", " : ""}
+                <Untrusted value={n} max={64} />
+              </span>
+            ))}
+            …
+          </p>
+        </div>
+      ) : null}
+      <SandboxTable rows={sorted} loaded={rows !== null} busy={busy} onAction={(a, sb) => void onAction(a, sb)} />
+      {removing ? (
+        <ConfirmDialog
+          title="Remove the sandbox?"
+          confirmLabel="Remove"
+          danger
+          onConfirm={confirmRemove}
+          onCancel={() => setRemoving(null)}
+        >
+          <p>
+            Sandpit removes the sandbox <strong><Untrusted value={removing.name} max={64} /></strong> and its disk.
+            {isRunning(removing) ? " The sandbox runs now. Sandpit stops it first." : ""}
+          </p>
+          {removing.mode === "review" ? (
+            <p className="muted">The changes that you did not apply go away with the sandbox.</p>
+          ) : null}
+          {removing.mode === "direct" ? (
+            <p className="muted">The files in the workspace folder on the host stay.</p>
+          ) : null}
+        </ConfirmDialog>
+      ) : null}
+      {creating ? <NewSandboxDialog onClose={() => setCreating(false)} onCreated={(op, name) => void onCreated(op, name)} /> : null}
+    </Page>
+  );
+}

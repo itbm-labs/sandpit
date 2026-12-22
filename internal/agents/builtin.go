@@ -56,7 +56,11 @@ var builtins = []Agent{
 		Template:    officialRef("claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "aws", "github"},
-		Rules:       []string{"api.anthropic.com:443"},
+		// The API host, then the authorize and token hosts of the
+		// anthropic OAuth provider, so that a login in the sandbox works.
+		// console.anthropic.com is the token host of earlier versions of
+		// Claude Code.
+		Rules: []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
 		// The template turns off the auto-updater and the telemetry, so
 		// that the agent needs only its API host. IS_SANDBOX tells Claude
 		// Code that it runs in a sandbox, so that it accepts
@@ -64,8 +68,15 @@ var builtins = []Agent{
 		// daemon with a workspace that root owns). The aws service is for
 		// Amazon Bedrock: the user sets CLAUDE_CODE_USE_BEDROCK=1 and
 		// AWS_REGION with --env.
-		Env:       map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
-		Phase:     1,
+		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
+		Phase: 1,
+		OAuth: &OAuth{Service: "anthropic", Files: claudeFiles},
+		// The session history, the task lists, the shell snapshots, the
+		// feature flag cache and the credential file of Claude Code.
+		StatePaths: []string{
+			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
+			"~/.claude/statsig", "~/.claude/.credentials.json",
+		},
 		available: true,
 	},
 	{
@@ -74,9 +85,16 @@ var builtins = []Agent{
 		Template:    officialRef("codex"),
 		Command:     []string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
 		Services:    []string{"openai", "github"},
-		Rules:       []string{"api.openai.com:443"},
-		Phase:       1,
-		available:   true,
+		// The API host of an API key, then the authorize and token host
+		// and the API host of the openai OAuth provider (a ChatGPT
+		// login).
+		Rules: []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"},
+		Phase: 1,
+		OAuth: &OAuth{Service: "openai", Files: codexFiles},
+		// The sessions, the logs, the prompt history and the credential
+		// file of Codex.
+		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
+		available:  true,
 	},
 	{
 		Name:        "gemini",
@@ -84,9 +102,19 @@ var builtins = []Agent{
 		Template:    officialRef("gemini"),
 		Command:     []string{"gemini", "--yolo"},
 		Services:    []string{"google", "github"},
-		Rules:       []string{"generativelanguage.googleapis.com:443"},
-		Phase:       1,
-		available:   true,
+		// The API host of an API key, then the authorize host, the token
+		// and tokeninfo host and the Code Assist API host of the google
+		// OAuth provider (a login with a Google account).
+		Rules: []string{
+			"generativelanguage.googleapis.com:443", "accounts.google.com:443",
+			"oauth2.googleapis.com:443", "cloudcode-pa.googleapis.com:443",
+		},
+		Phase: 1,
+		OAuth: &OAuth{Service: "google", Files: geminiFiles},
+		// The chat history, the OAuth credential file and the Google
+		// account of the login of Gemini CLI.
+		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
+		available:  true,
 	},
 	{
 		Name:        "shell",
@@ -191,6 +219,11 @@ func (a Agent) clone() Agent {
 	a.Services = slices.Clone(a.Services)
 	a.Rules = slices.Clone(a.Rules)
 	a.Env = maps.Clone(a.Env)
+	a.StatePaths = slices.Clone(a.StatePaths)
+	if a.OAuth != nil {
+		o := *a.OAuth
+		a.OAuth = &o
+	}
 	return a
 }
 

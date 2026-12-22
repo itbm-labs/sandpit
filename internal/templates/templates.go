@@ -16,6 +16,11 @@
 // that lost their last reference and that no sandbox uses. Both remove all
 // artefacts of a template.
 //
+// Commit makes a new template from a template in the store and one more
+// layer, for a template save. Package savelayer checks that layer first.
+// The new image keeps the layers, the config and the labels of the base
+// template. The labels never come from the layer.
+//
 // OCI labels of a template give the agent start command, the services whose
 // placeholders the agent needs, and the default network rules:
 //
@@ -25,6 +30,12 @@
 //	io.sandpit.agent.rules     = ["api.anthropic.com:443"]                      (JSON host patterns)
 //	io.sandpit.agent.env       = {"DISABLE_AUTOUPDATER": "1"}                   (JSON)
 //	io.sandpit.template.version = "1"
+//
+// A saved template also has these labels:
+//
+//	org.opencontainers.image.base.digest = "sha256:..."                         (the base template)
+//	org.opencontainers.image.base.name   = "docker.io/library/ubuntu:24.04"     (the base template)
+//	io.sandpit.save.exclude    = ["~/.cache", "/opt/data"]                      (JSON, optional)
 package templates
 
 import (

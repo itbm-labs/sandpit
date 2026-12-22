@@ -20,14 +20,18 @@
 # in internal/vmm). The init also writes a file in a virtio-fs share. The
 # job checks that the helper process ends when the guest powers off, and
 # it shows the system calls and paths that the jail of the helper refuses.
+# The job then boots sandboxes in the microVM driver (the TestKVM tests in
+# internal/backend/microvm): the real sandpit-init with a small base disk,
+# the overlay of the review mode, and the export VM of a template save.
 # The Arm64 runners have no KVM.
 #
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 
 name: Guest artefacts
 
-# A change of the libkrun helper or of the guest agent also runs the
-# workflow, for the kvm-smoke job. The build jobs then use the cache.
+# A change of the libkrun helper, of the microVM driver or of the guest
+# agent also runs the workflow, for the kvm-smoke job. The build jobs then
+# use the cache.
 on:
   push:
     branches: [main]
@@ -35,6 +39,7 @@ on:
       - "packaging/guest/**"
       - ".github/workflows/guest.yml"
       - "internal/vmm/**"
+      - "internal/backend/microvm/**"
       - "internal/guestproto/**"
       - "internal/guest/agent/**"
   pull_request:
@@ -42,6 +47,7 @@ on:
       - "packaging/guest/**"
       - ".github/workflows/guest.yml"
       - "internal/vmm/**"
+      - "internal/backend/microvm/**"
       - "internal/guestproto/**"
       - "internal/guest/agent/**"
   workflow_dispatch:
@@ -172,7 +178,7 @@ jobs:
     # not stop it. When the amd64 build fails, the cache restore fails.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       GOTOOLCHAIN: auto
       CGO_ENABLED: "1"
@@ -233,6 +239,15 @@ jobs:
         run: |
           go test -count=1 -v -timeout 15m \
             -run '^(TestKVMSmoke|TestKrunHelperReal.*|TestKrunProbeReal)$' ./internal/vmm
+
+      # The tests build sandpit-vmm, sandpit-init and a test tool with Go,
+      # and take mke2fs from the folder of libkrun.so.1. They boot a
+      # sandbox in review mode (TestKVMReviewOverlay) and an export VM
+      # (TestKVMExportVM). The step also runs when the smoke test fails, so
+      # the job shows both results.
+      - name: Boot sandboxes in the microVM driver
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        run: go test -count=1 -v -timeout 25m -run '^TestKVM' ./internal/backend/microvm
 
       # In the log mode (vm.seccomp_log), the seccomp filter of the helper
       # allows each system call that it would refuse, and the kernel logs

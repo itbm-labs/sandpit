@@ -1,0 +1,277 @@
+// The logic of the Settings screen that needs no React: the forms of the
+// daemon defaults and the approvals, the editor choice, and the filter of
+// the daemon log. Values from the daemon, the log and the doctor are
+// untrusted: show them only through cleanText or <Untrusted>.
+
+import type { api, doctor, logs } from "../../lib/services.ts";
+
+export const MiB = 1024 * 1024;
+export const GiB = 1024 * MiB;
+
+/** Limits of the daemon defaults, as in the daemon. */
+export const SettingsLimits = {
+  maxCPUs: 256,
+  minMemory: 256 * MiB,
+  minDisk: GiB,
+  maxSize: 1024 * 1024 * GiB,
+} as const;
+
+/** Backends are the backend names that the settings take. */
+export const Backends = ["auto", "gvisor", "libkrun", "vz", "microvm", "openvmm"] as const;
+
+/** Limits of the approval timeout in seconds. */
+export const TimeoutLimits = { min: 1, max: 86400 } as const;
+
+/** UpdateChannels are the update channels of the app. */
+export const UpdateChannels = [
+  { value: "stable", label: "Stable", help: "The app looks for new releases." },
+  { value: "beta", label: "Beta", help: "The app also looks for test releases." },
+  { value: "off", label: "Off", help: "The app does not look for new releases." },
+] as const;
+
+/** MaxLogLines is the number of log lines that the log viewer keeps. */
+export const MaxLogLines = 5000;
+
+/** gibText returns a size in GiB for a form field: "" for 0 or no value. */
+export function gibText(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) {
+    return "";
+  }
+  const v = bytes / GiB;
+  return Number.isInteger(v) ? String(v) : String(Math.round(v * 100) / 100);
+}
+
+/** cpuText returns a CPU count for a form field: "" for 0 or no value. */
+export function cpuText(n: number | null | undefined): string {
+  return n && n > 0 ? String(n) : "";
+}
+
+/**
+ * parseSize reads a size in GiB. An empty field is 0, the host default.
+ * It returns the size in bytes, or a problem.
+ */
+export function parseSize(text: string, min: number, what: string): { bytes: number; problem: string } {
+  const t = text.trim();
+  if (t === "") {
+    return { bytes: 0, problem: "" };
+  }
+  if (!/^\d+(\.\d+)?$/.test(t)) {
+    return { bytes: 0, problem: `Type the ${what} in GiB, for example 8.` };
+  }
+  const bytes = Math.round(Number(t) * GiB);
+  if (bytes === 0) {
+    return { bytes: 0, problem: "" };
+  }
+  if (bytes < min || bytes > SettingsLimits.maxSize) {
+    return { bytes: 0, problem: `The ${what} must be empty, or from ${sizeName(min)} to 1 PiB.` };
+  }
+  return { bytes, problem: "" };
+}
+
+function sizeName(bytes: number): string {
+  return bytes >= GiB ? `${bytes / GiB} GiB` : `${bytes / MiB} MiB`;
+}
+
+/** parseCPUs reads a CPU count. An empty field is 0, the host default. */
+export function parseCPUs(text: string): { cpus: number; problem: string } {
+  const t = text.trim();
+  if (t === "") {
+    return { cpus: 0, problem: "" };
+  }
+  if (!/^\d+$/.test(t) || Number(t) > SettingsLimits.maxCPUs) {
+    return { cpus: 0, problem: `The CPUs must be empty, or a whole number from 1 to ${SettingsLimits.maxCPUs}.` };
+  }
+  return { cpus: Number(t), problem: "" };
+}
+
+/** DefaultsForm is the form of the daemon defaults. */
+export interface DefaultsForm {
+  backend: string;
+  cpus: string;
+  memory: string;
+  disk: string;
+}
+
+/** defaultsForm makes the form from the settings of the daemon. */
+export function defaultsForm(s: api.DaemonSettings): DefaultsForm {
+  return {
+    backend: s.backend || "auto",
+    cpus: cpuText(s.resources?.cpus),
+    memory: gibText(s.resources?.memory_bytes),
+    disk: gibText(s.resources?.disk_bytes),
+  };
+}
+
+/**
+ * defaultsUpdate checks the form and returns the update with only the
+ * fields that changed. update is null when nothing changed.
+ */
+export function defaultsUpdate(s: api.DaemonSettings, f: DefaultsForm): { update: api.DaemonSettingsUpdate | null; problem: string } {
+  if (!(Backends as readonly string[]).includes(f.backend)) {
+    return { update: null, problem: "Select a backend." };
+  }
+  const cpus = parseCPUs(f.cpus);
+  const mem = parseSize(f.memory, SettingsLimits.minMemory, "memory");
+  const disk = parseSize(f.disk, SettingsLimits.minDisk, "disk size");
+  const problem = cpus.problem || mem.problem || disk.problem;
+  if (problem) {
+    return { update: null, problem };
+  }
+  const u: api.DaemonSettingsUpdate = {};
+  if (f.backend !== (s.backend || "auto")) {
+    u.backend = f.backend;
+  }
+  const r: api.Resources = {};
+  if (cpus.cpus !== (s.resources?.cpus ?? 0)) {
+    r.cpus = cpus.cpus;
+  }
+  // A size that the form shows rounded does not change when the field
+  // does not change.
+  if (f.memory.trim() !== gibText(s.resources?.memory_bytes)) {
+    r.memory_bytes = mem.bytes;
+  }
+  if (f.disk.trim() !== gibText(s.resources?.disk_bytes)) {
+    r.disk_bytes = disk.bytes;
+  }
+  if (Object.keys(r).length > 0) {
+    u.resources = r;
+  }
+  return { update: Object.keys(u).length > 0 ? u : null, problem: "" };
+}
+
+/** BackendOption is a choice of the backend field. */
+export interface BackendOption {
+  value: string;
+  label: string;
+  available: boolean;
+  reason: string;
+}
+
+/** backendOptions returns the choices of the backend field. */
+export function backendOptions(info: api.SystemInfo | null, current: string): BackendOption[] {
+  const out: BackendOption[] = [{ value: "auto", label: "Automatic", available: true, reason: "" }];
+  const listed = new Map((info?.backends ?? []).map((b) => [b.name, b]));
+  for (const name of Backends) {
+    if (name === "auto") {
+      continue;
+    }
+    const b = listed.get(name);
+    if (!b && name !== current) {
+      continue;
+    }
+    out.push({
+      value: name,
+      label: name,
+      available: b?.available ?? false,
+      reason: b ? (b.available ? "" : (b.reason ?? "")) : "The daemon does not report this backend.",
+    });
+  }
+  return out;
+}
+
+/** parseTimeout reads the approval timeout in seconds. */
+export function parseTimeout(text: string): { seconds: number; problem: string } {
+  const t = text.trim();
+  if (!/^\d+$/.test(t) || Number(t) < TimeoutLimits.min || Number(t) > TimeoutLimits.max) {
+    return { seconds: 0, problem: `The timeout must be a whole number of seconds from ${TimeoutLimits.min} to ${TimeoutLimits.max}.` };
+  }
+  return { seconds: Number(t), problem: "" };
+}
+
+/** editorBase returns the command name of an editor path, as the Go side does. */
+export function editorBase(path: string): string {
+  const base = path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1);
+  return /\.exe$/i.test(base) ? base.slice(0, -4).toLowerCase() : base;
+}
+
+/**
+ * editorProblem checks a program that the user selected for the editor:
+ * its file name must be one of the editors.
+ */
+export function editorProblem(path: string, names: readonly string[]): string {
+  if (!/^(\/|[A-Za-z]:\\)/.test(path)) {
+    return "Select a program file.";
+  }
+  if (!names.includes(editorBase(path))) {
+    return `Select the program of one of these editors: ${names.join(", ")}.`;
+  }
+  return "";
+}
+
+/** LogLevel is a level filter of the log viewer. */
+export type LogLevel = "all" | "info" | "warn" | "error";
+
+const levelRank: Record<string, number> = { DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3 };
+const filterRank: Record<LogLevel, number> = { all: 0, info: 1, warn: 2, error: 3 };
+
+/**
+ * passes tells if a log line passes the filter. A line with no level is
+ * not a JSON record, for example a crash: it always passes.
+ */
+export function passes(line: logs.Line, filter: LogLevel): boolean {
+  const level = (line.level ?? "").toUpperCase();
+  if (level === "" || filter === "all") {
+    return true;
+  }
+  return (levelRank[level] ?? 1) >= filterRank[filter];
+}
+
+/** appendLines adds new log lines and keeps the last MaxLogLines. */
+export function appendLines(old: readonly logs.Line[], add: readonly logs.Line[] | null | undefined): logs.Line[] {
+  const all = add && add.length > 0 ? [...old, ...add] : [...old];
+  return all.length > MaxLogLines ? all.slice(all.length - MaxLogLines) : all;
+}
+
+/** levelBadge returns the badge class of a log level. */
+export function levelBadge(level: string | undefined): string {
+  switch ((level ?? "").toUpperCase()) {
+    case "ERROR":
+      return "bad";
+    case "WARN":
+      return "warn";
+    case "INFO":
+      return "info";
+    default:
+      return "";
+  }
+}
+
+/** DoctorStatusText are the labels of the doctor states. */
+export const DoctorStatusText: Record<string, string> = { ok: "OK", warn: "Warning", fail: "Failed", info: "Info" };
+
+/** doctorBadge returns the badge class of a doctor state. */
+export function doctorBadge(status: string): string {
+  switch (status) {
+    case "ok":
+      return "ok";
+    case "fail":
+      return "bad";
+    case "info":
+      return "info";
+    default:
+      return "warn";
+  }
+}
+
+/** doctorSummary counts the checks by state. */
+export function doctorSummary(checks: readonly doctor.Check[]): string {
+  const n = (s: string) => checks.filter((c) => c.status === s).length;
+  const fail = n("fail");
+  const warn = checks.filter((c) => c.status !== "ok" && c.status !== "fail" && c.status !== "info").length;
+  const parts = [`${n("ok")} OK`];
+  if (warn > 0) {
+    parts.push(`${warn} ${warn === 1 ? "warning" : "warnings"}`);
+  }
+  if (fail > 0) {
+    parts.push(`${fail} failed`);
+  }
+  return parts.join(", ");
+}
+
+/** ServiceKindText tells what each kind of service is. */
+export const ServiceKindText: Record<string, string> = {
+  systemd: "systemd user service",
+  launchd: "launchd agent",
+  startup: "Windows start-up entry",
+  process: "No service manager",
+};

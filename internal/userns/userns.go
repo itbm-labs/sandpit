@@ -55,5 +55,11 @@ func (p Plan) InnerMappings() (uid, gid []specs.LinuxIDMapping) { return p.inner
 // false when the guest ID cannot be mapped.
 func (p Plan) GuestToHost(uid, gid int) (int, int, bool) { return p.guestToHost(uid, gid) }
 
+// HostToGuest is the inverse of GuestToHost. It maps the owner that a file
+// has in the outer namespace (rootless) or on the host (root) to the guest
+// ID that the guest sees. The exporter of a template save uses it to set
+// the owners in the layer. It returns false when the ID has no guest ID.
+func (p Plan) HostToGuest(uid, gid int) (int, int, bool) { return p.hostToGuest(uid, gid) }
+
 // WriteMappings runs newuidmap and newgidmap for pid with the outer maps.
 func (p Plan) WriteMappings(pid int) error { return p.writeMappings(pid) }

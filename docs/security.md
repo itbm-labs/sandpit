@@ -21,7 +21,9 @@ Sandpit protects these assets:
 Sandpit does not protect the workspace from the agent in direct mode. The
 agent can change workspace files by design. Use Git to review and undo the
 changes. Clone mode keeps the host repository read-only, and you fetch the
-commits of the agent. Review mode (phase 3) gives more recovery options.
+commits of the agent. Review mode keeps the changes of the agent on the
+sandbox disk, and you apply only the changes that you accept. See
+[Review mode](#review-mode).
 
 ## Threat model
 
@@ -30,20 +32,24 @@ phases have their phase.
 
 | Threat | Controls | Residual risk |
 | --- | --- | --- |
-| Escape from the guest to the host | On a Linux host with KVM: a microVM with its own kernel behind hardware virtualisation (libkrun). On other Linux hosts: the gVisor user-space kernel. A jailed helper process for each sandbox, with Landlock and seccomp (also for the system calls of other architectures), in its own network namespace. As root, the gVisor helper keeps no capabilities but `CAP_KILL`. User namespaces with no root. See [gVisor and virtual machines](#gvisor-and-virtual-machines). | A bug in KVM, libkrun, gVisor or the host kernel. gVisor gives a weaker boundary than a virtual machine. With no Landlock in the kernel, only seccomp restricts a rootless helper (`helper-jail`). A daemon that runs as root gives the guest the user IDs of the host, so root in the sandbox makes root files, setuid programs included, in the workspace and the mounts (`file-ownership`). |
+| Escape from the guest to the host | On a Linux host with KVM: a microVM with its own kernel behind hardware virtualisation (libkrun). On other Linux hosts: the gVisor user-space kernel. A jailed helper process for each sandbox, with Landlock and seccomp (also for the system calls of other architectures), in its own network namespace. As root, the gVisor helper keeps no capabilities but `CAP_KILL`. User namespaces with no root. On macOS: a microVM of Virtualization.framework (vz), with a Seatbelt profile on the helper. On Windows: a microVM of OpenVMM on the Windows Hypervisor Platform, in a restricted process with no network card. See [gVisor and virtual machines](#gvisor-and-virtual-machines). | A bug in KVM, libkrun, gVisor, Virtualization.framework, the Windows Hypervisor Platform, OpenVMM or the host kernel. gVisor gives a weaker boundary than a virtual machine. With no Landlock in the kernel, only seccomp restricts a rootless helper (`helper-jail`). A daemon that runs as root gives the guest the user IDs of the host, so root in the sandbox makes root files, setuid programs included, in the workspace and the mounts (`file-ownership`). On Windows without AppContainer, an attacker in the OpenVMM process keeps some rights of your user (see [The openvmm backend on Windows](#the-openvmm-backend-on-windows)). |
 | Read of host files | Only the workspace and the mounts that you give are visible. | The agent can read all workspace files, `.env` files included. |
-| Code that runs on the host later | Host-side checks of the Git hooks and config of each Git directory that the sandbox can write, submodules and nested repositories included. Clone mode: the host repository is read-only in the sandbox, and a fetch writes only `refs/remotes/sandpit-<name>/*`. Review mode (phase 3). | You can still run changed build scripts, for example npm scripts or a `Makefile`. Review them first. A Git directory past the search limits gets an alert, not a check. In clone mode, the commits that you fetch and merge can contain such changes. |
-| Theft of credentials | Placeholders in the guest, injection on the host, removal of secrets from responses, and blocks for misuse. A custom secret goes only into HTTPS requests to its one host. For Amazon Bedrock, the gateway signs each request again with SigV4, so the guest never gets the AWS key. When two services bind one host, only one service writes its value into a request. | The agent can use a credential with its bound hosts, for example to spend API credit. HTTP path rules reduce this risk. Sandpit has no rate limit for a binding. A server that sends a value back in another encoding, for example the base64 form of an `Authorization: Basic` header, can show the value to the guest. |
+| Code that runs on the host later | Host-side checks of the Git hooks and config of each Git directory that the sandbox can write, submodules and nested repositories included. Clone mode: the host repository is read-only in the sandbox, and a fetch writes only `refs/remotes/sandpit-<name>/*`. Review mode: the changes stay on the sandbox disk until you apply them, and the apply refuses `.git` paths, links out of the workspace and special files (see [Review mode](#review-mode)). | You can still run changed build scripts, for example npm scripts or a `Makefile`. Review them first. A Git directory past the search limits gets an alert, not a check. In clone mode, the commits that you fetch and merge can contain such changes. In review mode, the changes that you apply can contain such changes. |
+| Theft of credentials | Placeholders in the guest, injection on the host, removal of secrets from responses, and blocks for misuse. A custom secret goes only into HTTPS requests to its one host. For Amazon Bedrock, the gateway signs each request again with SigV4, so the guest never gets the AWS key. When two services bind one host, only one service writes its value into a request. OAuth tokens stay on the host: the guest gets placeholders, and only the host refreshes a token (see [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim)). The registry mirror keeps the registry credentials of the host in the daemon (see [Registry mirror](#registry-mirror)). | The agent can use a credential with its bound hosts, for example to spend API credit. HTTP path rules reduce this risk. Sandpit has no rate limit for a binding. A server that sends a value back in another encoding, for example the base64 form of an `Authorization: Basic` header, can show the value to the guest. The agent can pull the private images that your registry credentials allow through the mirror. |
 | Data exfiltration | Deny-by-default egress, DNS filtering, and an audit record for each connection. | Data can leave through an allowed host. HTTP rules, for example a deny for `POST` to a paste API, reduce this risk. |
 | Access to the host network | Loopback, private, link-local and metadata ranges are blocked. Host ports need a rule. | Hosts on your intranet that a rule allows. |
 | Traffic of containers in the sandbox | Containers use the gateway of the sandbox. On gVisor, a source NAT rule in the guest gives their traffic the address of the guest. | The policy log cannot tell which container made a connection. |
 | Attack on another sandbox | A separate helper, disk, network namespace and gateway for each sandbox. The gateway refuses the host address of each published port (`builtin:published-port`), also for a stopped sandbox. | None known in the design. |
 | Use of the SSH keys of the host | SSH agent forwarding is off by default. A filter agent on the host shows the guest only the keys that you select, and refuses requests to add, remove or lock keys. By default, each signature waits for your approval. | A program in the sandbox can use an allowed signature to log in to each server that the policy allows. An approval with the scope `sandbox` allows the key until the sandbox stops. With `--ssh-confirm=false`, the guest can sign at any time. The guest supplies the purpose, the user name and the server host key in the approval. |
 | Access to a published port | A published port listens on `127.0.0.1` by default. Only the API and the CLI publish ports. The guest agent connects only to the loopback address of the guest. | Other users and programs of the host can connect to a loopback port. On another host address, other computers can connect. Browsers send the cookies of other local services on the same host name to the server in the sandbox. |
-| Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. | Other processes of the same host user can use the API, as with the Docker socket. |
+| Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. On Windows, the API is a named pipe that only your user and LocalSystem can open, and the daemon refuses restricted and AppContainer clients (see [The API on Windows](#the-api-on-windows)). | Other processes of the same host user can use the API, as with the Docker socket. |
 | A malicious template | A signed base template. Sandpit builds the agent templates on your computer from files in the Sandpit binaries, and the daemon never pulls an official agent template name. Kits with an approval for each capability come in phase 4. | Sandpit does not check template signatures when it pulls. A template that you choose runs with the rights of a sandbox. |
-| Abuse of resources | A CPU, memory and disk limit for each sandbox. A microVM has the CPUs and the memory of the limits, and a disk of the size of the disk limit. On gVisor, a process limit also applies, and with no root a systemd user scope applies the CPU, memory and process limits. On gVisor, the daemon checks the disk use and stops a sandbox above its disk limit. | On gVisor with no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A sandbox can load the shared host network link. |
-| Manipulation of the user | Approval prompts show the exact scope, default to "once" and warn about wildcards. The daemon limits the number of prompts. | A user can approve a broad rule. |
+| Secrets in a saved template | A save leaves out the files of agent logins, removes the Sandpit CA and the mirror settings, and looks for the secret values that Sandpit knows. A finding stops the save. See [Template saves](#template-saves). | The save finds only the values that Sandpit knows. It does not find a secret that you typed into the sandbox. |
+| A URL from the sandbox in the host browser | The browser shim sends each URL to the daemon. The daemon opens only HTTPS URLs that the policy allows. It asks you about each URL that is not a login URL of a service of the sandbox, unless you allowed the host for the sandbox before. See [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim). | A page that you approve opens with the cookies and the logins of your host browser. |
+| A changed environment file | `sandpit env up` shows a plan and asks for trust when the file or its real paths change. See [Environment files](#environment-files). | A user can trust a file without a check. `--yes` trusts the file with no question. |
+| Attack on the desktop app | No network port, a strict Content-Security-Policy, plain text for all data from a sandbox, and a native question before a link opens. See [Desktop app](#desktop-app). | Other processes of your user can call some D-Bus interfaces of the app on Linux. |
+| Abuse of resources | A CPU, memory and disk limit for each sandbox. A microVM has the CPUs and the memory of the limits, and a disk of the size of the disk limit. On gVisor, a process limit also applies, and with no root a systemd user scope applies the CPU, memory and process limits. On gVisor, the daemon checks the disk use and stops a sandbox above its disk limit. On Windows, a job object limits the helper and `openvmm.exe` to two processes and to the guest memory plus 1 GiB. | On gVisor with no root and no systemd user manager with cgroup v2, a sandbox has no CPU, memory or process limits. On the gVisor backend the sandbox disk has no fixed size: a sandbox can write more than its limit between two disk checks (at most 30 seconds apart, less near the limit) before the daemon stops it. A sandbox can load the shared host network link. On Windows, the memory limit counts committed memory, and guest memory that `openvmm.exe` maps can count in a different way. |
+| Manipulation of the user | Approval prompts show the exact scope, default to "once" and warn about wildcards. The daemon limits the number of prompts. The desktop app turns on the buttons of an approval only after a short delay, and Escape denies. | A user can approve a broad rule. |
 
 ## Rules for the code
 
@@ -51,13 +57,18 @@ phases have their phase.
   agent replies, tar streams for `sandpit cp`, URLs and file paths. It also
   includes the data of published ports, the SSH agent requests and the
   process data of the guest socket, the answers to file event batches, and
-  the output of `git upload-pack` in clone mode. `sandpit cp` from a
-  sandbox refuses path traversal, links that point out of the target
-  folder, more than one top entry, and links that the sandbox can make at
-  the destination (see [Copy files](workspaces.md#copy-files)).
+  the output of `git upload-pack` in clone mode. It also includes the
+  file lists and the file data of review mode, the URLs of the browser
+  shim, the redirects of OAuth logins, the files of a template save, and
+  the answers of registries to the mirror. `sandpit cp` from a sandbox
+  refuses path traversal, links that point out of the target folder, more
+  than one top entry, and links that the sandbox can make at the
+  destination (see [Copy files](workspaces.md#copy-files)).
 - **No secret in logs.** The proxy removes auth headers and known secret
   values from all logs and events. Logs record only the names of the
-  headers that the proxy changed.
+  headers that the proxy changed. No log, event or error contains an OAuth
+  token, an authorisation code, a PKCE verifier or a state value. Logs of
+  a browser URL contain only its host and path.
 - **The CA key stays in the secret store.** Leaf certificates are valid for
   24 hours and stay only in memory.
 - **The daemon runs as the user, not as root.** The gVisor backend uses the
@@ -73,7 +84,10 @@ phases have their phase.
   input, the DNS server, the HTTP and TLS sniffers, the guest agent protocol,
   the tar extraction, the port forward frames, the SSH agent filter, the
   file event batches and the output of `git upload-pack` in the Git remote
-  helper.
+  helper. It also includes the review lists and patches, the browser shim
+  requests and URLs, the OAuth redirects and token answers, the template
+  save scanner and layer filter, the mirror requests and manifests, the
+  environment files and the Windows file events.
 - **Releases are reproducible and signed.** Each release has an SBOM and a
   Sigstore signature. An external security audit comes before version 1.0.
 - **No telemetry.** Sandpit sends no telemetry.
@@ -82,7 +96,9 @@ phases have their phase.
 
 The current release has two backends for Linux. The backend `auto` selects
 the libkrun microVM backend when the host has KVM, and gVisor on the other
-hosts. `sandpit inspect NAME` shows the backend of a sandbox.
+hosts. The code also has the vz microVM backend for macOS and the openvmm
+microVM backend for Windows. `sandpit inspect NAME` shows the backend of a
+sandbox.
 
 gVisor is a user-space kernel. It receives the system calls of the sandbox
 and implements them, so the sandbox does not use the host kernel directly.
@@ -132,6 +148,64 @@ can write only in its runtime folder, and it cannot read in `/Users` and
 - A process of Virtualization.framework, not the helper, serves the shared
   folders. macOS can ask you for permission when a workspace is in
   Documents, Desktop, Downloads or iCloud Drive.
+
+### The openvmm backend on Windows
+
+The openvmm backend is in the code, but the releases do not contain it yet
+(see [Windows](install.md#windows)). The helper `sandpit-vmm.exe` starts
+`openvmm.exe`, which runs the microVM on the Windows Hypervisor Platform.
+Windows has no namespaces, seccomp or Landlock. So the daemon starts the
+helper in a jail of a restricted access token and a job object:
+
+- The token keeps only the privilege `SeChangeNotifyPrivilege`. The group
+  Administrators and the group `S-1-5-114` (local accounts in the
+  Administrators group) are deny-only.
+- The token has restricting SIDs: your user, the logon session, Everyone,
+  Authenticated Users, INTERACTIVE, Users and RESTRICTED. Windows checks
+  each access a second time against these SIDs. So the helper cannot use
+  an object that only another group of your user can open, for example a
+  domain group.
+- The integrity level is Medium, or the level of the daemon when it is
+  lower.
+- The job object allows two processes, the helper and `openvmm.exe`. The
+  processes can commit the guest memory plus 1 GiB. No process can leave
+  the job. Windows stops the processes of the job when the helper ends.
+- The UI limits of the job block the clipboard, the desktop, the display
+  settings and the windows of other processes.
+- The access list of the job gives your user only query and synchronise
+  access. So the helper cannot change the limits of its job.
+- The helper has no console and no window. Its standard input is the
+  `NUL` device.
+- `openvmm.exe` has no network card on the host. The network frames of the
+  guest go over vsock to the user-space network stack of the helper, so
+  all traffic goes to the gateway.
+- The daemon denies the RESTRICTED SID all access to its own process and
+  threads. So the helper cannot open the daemon.
+- The API refuses a client with a restricted token, so the helper cannot
+  use the API (see [The API on Windows](#the-api-on-windows)).
+
+With `microvm.windows_appcontainer: true`, the helper also runs in an
+AppContainer with no capabilities, at Low integrity. The profile has the
+name `Sandpit.Sandbox.<id>`. The helper then has no network access and no
+access to the files of your user. The daemon gives the AppContainer access
+only to the files and folders of the sandbox. It writes an entry into the
+access list of each file of a shared folder. So the start of a sandbox
+with a large workspace takes longer. When you remove the sandbox, the
+daemon removes these entries and the profile. This mode is off by default. See
+[The OpenVMM backend](configuration.md#the-openvmm-backend).
+
+Without an AppContainer, the jail is weaker than the jails on Linux and
+macOS. A process that escapes from the microVM into the helper or into
+`openvmm.exe` can:
+
+- read and change the files of your user, and open network connections;
+- possibly read your entries in the Credential Manager;
+- open the other processes of your user at the same integrity level, and
+  act as you through them (this also gets past the peer check of the API);
+- ask a service, for example WMI or the Task Scheduler, to start a program
+  outside the job and its limits.
+
+Use AppContainer mode when it works on your host.
 
 ## Clone mode
 
@@ -217,6 +291,298 @@ Containers do not trust the Sandpit CA. HTTPS from a container to a host
 that the gateway decrypts fails, so the container cannot use an injected
 credential.
 
+## Review mode
+
+In review mode, the agent writes to an overlay. The host workspace changes
+only when you apply a change. See [Review mode](workspaces.md#review-mode).
+
+- The patch, the file list, the digests and the times come from the
+  sandbox. The daemon treats them as untrusted data.
+- The upper layer is read-only in the sandbox, at
+  `/run/sandpit-review/upper`. Only root in the sandbox can read it.
+- For a stopped sandbox on the `gvisor` backend, the helper program
+  `sandpit-vmm` reads the upper layer on the host. It never follows a
+  symbolic link.
+- Apply never copies a symbolic link with an absolute target or a target
+  out of the workspace, a FIFO, a socket or a device file. It refuses a
+  name that is not valid UTF-8 or that has a backslash.
+- Apply refuses each path with a `.git` name, in all forms that a host can
+  read as `.git`: other case, dots or spaces at the end, NTFS streams and
+  Windows short names. So apply never writes Git metadata, hooks or
+  configuration.
+- Apply refuses an overlay redirect, and on Windows a name that Windows
+  cannot use.
+- Apply writes each file to a temporary name (`.sandpit-apply-…`), checks
+  its SHA-256 against the list of the sandbox, and then renames it over
+  the target. It never writes through a symbolic link.
+- Apply removes the set-user-ID, set-group-ID and sticky bits.
+- The CLI sends the digests of the changes that you saw. When the sandbox
+  changed an entry after that, the change is in conflict, also with
+  `--overwrite`. So apply never writes a version that you did not see.
+  When the list of changes is too large to send, the CLI warns, and apply
+  uses the changes of the sandbox at the time of the apply.
+- The `d` answer of `sandpit apply -i` and the patch of the desktop app
+  send the same digests. The daemon reads the sandbox again for the
+  patch, and refuses it when a change is not the change of the digests.
+  So the sandbox cannot show you one file and then apply another.
+- With the digests, apply refuses a file that has no SHA-256 from the
+  sandbox, because it cannot check the content. Give the path of such a
+  file to apply it.
+- The JSON output marks changes that need care: `host-code`, `executable`,
+  `setuid-dropped`, `mode` and `large`.
+
+Risks that stay:
+
+- Apply does not check the content of a file. A change to a build script
+  or to a file with the note `host-code` can run code on the host when you
+  build. Examine these changes before you apply them.
+- The conflict check uses times from the sandbox. A wrong time can hide a
+  conflict. The patch always shows the real host content.
+
+## Text from a sandbox
+
+File names, process names, URLs and messages from a sandbox can contain
+terminal escape sequences. Sandpit does not let them reach your terminal:
+
+- The CLI tables and error messages show control characters, bidirectional
+  text controls and the separators U+2028 and U+2029 as escapes.
+- `sandpit diff` shows control characters as escapes on a terminal and
+  with colour. To a file or a pipe with no colour, the patch keeps its
+  bytes, so that `git apply` can read it. Do not send such a patch to a
+  terminal with `cat`.
+- A path with a special character is in double quotes, with C escapes.
+- The JSON output writes DEL, the C1 control characters, the bidirectional
+  text controls, U+2028 and U+2029 as `\uXXXX` escapes.
+- The desktop app shows all text from a sandbox as plain text.
+- The browser shim refuses a URL with a control character.
+
+## OAuth logins and the browser shim
+
+The real OAuth tokens stay on the host. See
+[OAuth logins](credentials.md#oauth-logins).
+
+- The sandbox gets only placeholder tokens. The gateway writes the real
+  access token only into requests to the API hosts of the provider.
+- Only the host refreshes a token. The sandbox gets only a placeholder of
+  the refresh token.
+- The gateway blocks the requests that can give the sandbox a real token
+  or an API key (`builtin:oauth-blocked`). See
+  [Blocked OAuth endpoints](credentials.md#blocked-oauth-endpoints).
+- A login in a sandbox goes to the scope of that sandbox, never to the
+  global scope.
+- Sandpit uses the public client IDs of the agents. The client secret of
+  Gemini CLI is the public secret of an installed application. It does not
+  protect the login.
+
+### URLs from the sandbox
+
+The browser shim (`BROWSER` in the sandbox) sends each URL to the daemon.
+The guest agent does not log the URL. The daemon opens a URL in the host
+browser only when all these rules pass:
+
+1. The URL is `https`, with port 443, no user information, no fragment and
+   an ASCII host. It has at most 8192 bytes and no control characters.
+2. The host is an ASCII name, an IPv4 address in dotted decimal form, or an
+   IPv6 address in brackets. Other numeric forms, such as `127.1` or
+   `0x7f000001`, are refused. A name of the sandbox network
+   (`*.sandpit.internal`) is refused.
+3. The network policy of the sandbox allows an HTTP `GET` request to the
+   host and the path. A deny rule always wins.
+4. The URL is the login URL of a service of the sandbox, or you approve
+   it. A login URL must have the exact host and path of the provider, its
+   client ID, `response_type=code`, a PKCE challenge with the method
+   `S256`, a state value and the known scopes. It can have no other
+   parameters, and its redirect URI must follow the rules of the provider.
+5. The sandbox sent at most 5 URLs in the last minute, and at most 2 URLs
+   at the same time.
+
+A URL approval with the scope `sandbox` allows later URLs to the same host
+until the sandbox stops. A sandbox can have such approvals for at most 64
+hosts. With approvals off, a URL that needs an approval does not open. See
+[Approvals of URLs](network-policy.md#approvals-of-urls).
+
+- For a login with a loopback redirect, the daemon forwards the same port
+  of the host to the sandbox before the URL opens. A sandbox has at most 2
+  such forwards. A forward closes 60 seconds after the login, after
+  10 minutes with no login, or when the sandbox stops.
+- The daemon starts the browser with the URL as one argument, with no
+  shell. With `oauth.open_command`, the URL is the last argument.
+- Logs and the policy log record only the host and the path of a URL. The
+  `oauth.browser` event has the full URL only for a login URL that did not
+  open, so that you can open it yourself.
+
+Risks that stay:
+
+- A page that you approve opens in your host browser, with the cookies and
+  the logins of that browser. Read the full URL before you approve it.
+- An approved page can ask you for data or offer a download. Treat it as
+  any other link from an unknown source.
+- A mount of the agent folder of the host, for example `~/.claude` or
+  `~/.gemini`, lets the guest agent write placeholder files into these
+  host folders.
+- `sandpit secret rm google` sends no revoke request to Google. Remove the
+  access of Gemini CLI in your Google account to end the login.
+
+## Template saves
+
+`sandpit template save` makes a template from the disk of a sandbox. See
+[Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
+
+- The new layer never has the login files and the state of the agents,
+  shell history files, the files that `sandpit-init` writes, or the paths
+  that you exclude.
+- The daemon removes the Sandpit CA from the CA bundles, the host Git
+  identity from the `.gitconfig` files, and the registry mirror file that
+  `sandpit-init` wrote.
+- The daemon scans each file, link target, name and extended attribute of
+  the new layer. A finding stops the save. The scan looks for:
+  - the placeholders of the sandbox;
+  - the secret values of the sandbox with 8 bytes or more, also the OAuth
+    tokens and each part of an AWS key;
+  - the placeholders of all sandboxes;
+  - the OAuth placeholders of the daemon.
+- The error names at most 20 files and the kind of material in each file.
+  It never shows a value.
+- The layer keeps only the extended attribute `security.capability`. It
+  has no devices and no sockets.
+- On a microVM backend, the export VM has no network card and no shared
+  folders.
+- A layer has at most 2,000,000 entries. Its size is at most the disk limit
+  of the sandbox, or 64 GiB when that is smaller.
+
+The scan finds only the values that Sandpit knows. It does not find a
+token that you or the agent typed into the sandbox, an SSH key that you
+made there, or a value in another encoding. Examine a sandbox before you
+save it, and before you give a saved template to other people.
+
+## Registry mirror
+
+The registry mirror lets Docker Engine in a sandbox pull images through the
+daemon. See [Registry mirror](templates.md#registry-mirror).
+
+- The registry credentials of the host stay in the daemon. The mirror reads
+  them from the Docker configuration of the host (`DOCKER_CONFIG` or
+  `~/.docker/config.json`, with its credential helpers). The credentials and
+  the registry tokens never go into a sandbox.
+- The policy of the sandbox applies to each registry host, also to token
+  servers and to the CDN hosts of redirects.
+- A sandbox gets data from the cache only when two conditions are true.
+  The policy of the sandbox let the mirror reach the same repository in
+  the last 30 seconds. The registry confirmed in the last 24 hours that the
+  repository has the data. So a sandbox cannot read a private layer
+  through another repository, and a sandbox with `deny-all` cannot read
+  the cache.
+- The mirror checks the SHA-256 digest of each manifest and blob. It keeps
+  no tags on disk.
+- The mirror uses HTTPS to the registries, also for redirects. It answers
+  404 for a registry on `localhost`, on a private address or in the sandbox
+  network.
+- The link from the sandbox to the mirror uses plain HTTP. This link is the
+  private link of the sandbox to the gateway.
+- With `mirror.host_credentials: false`, the mirror sends no
+  `Authorization` header to a registry.
+- A sandbox that started with the mirror off cannot reach the mirror
+  (`builtin:gateway`).
+
+Risks that stay:
+
+- With `mirror.host_credentials: true`, each sandbox can pull each private
+  image that your host credentials can pull, when its policy allows the
+  registry. The agent can read the files of these images. Set
+  `mirror.host_credentials: false` when a sandbox must not get your private
+  images.
+- The misuse blocks do not check the repository and tag names of a pull.
+
+## Environment files
+
+An agent in direct mode can change `sandpit.yaml` in the workspace. See
+[Trust and the plan](environment-files.md#trust-and-the-plan).
+
+- `sandpit env up` shows a plan and asks before it applies a file that is
+  new or that changed after you accepted it.
+- The trust store `<config>/env-trust.json` (mode 0600) keeps a digest of
+  the decoded file and of the real host paths of the workspaces and the
+  mounts.
+- The plan marks with `!` each item that widens what a sandbox can do.
+  See [Sensitive items](environment-files.md#sensitive-items).
+- When a real path changes after the plan, `env up` refuses to make the
+  sandbox.
+
+Risks that stay:
+
+- `--yes` trusts a new or changed file with no question. Do not use `--yes`
+  in a folder where an agent can write.
+- A symbolic link can change in the short time after the last path check
+  and before the daemon reads the path.
+- The daemon reads an SSH public key file at each use of the SSH agent.
+  An agent can change a key file in the folder of the environment file,
+  and so select another key. The plan marks such a file. Give the SHA256
+  fingerprint of the key in place of the file.
+- The trust store has no file lock. Two `env up` commands at the same time
+  can lose the trust of one file. The next `env up` then asks again.
+- `sandpit env down` does not check trust. Only `--rm` asks first.
+
+## Desktop app
+
+The desktop app is a client of the daemon API. See
+[Security of the app](desktop.md#security-of-the-app).
+
+- The app opens no network port.
+- The Content-Security-Policy of the page is
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'none'; child-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`.
+  The app also sends `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`.
+- The app refuses a request for a frame with 403. The page can call only
+  the runtime functions that the app allows.
+- The app opens only `https` links, and asks you in a native dialogue
+  first: "Open this link in your browser?".
+- The app opens only the folders that the daemon reports, and only an
+  editor from a fixed list.
+- The app does not keep a secret value after you submit it. Its log does
+  not record the arguments or the results of calls.
+- The buttons of an approval stay off for 750 ms. Escape denies. A
+  notification of a browser approval has only **Deny**.
+- The updater checks an ed25519 signature with a key that the build pins.
+  The signed statement covers the channel, the version, the platform, the
+  architecture, the file name, the size, the SHA-256 of the file and the
+  SHA-256 of the release notes. The updater uses `https` only. It never
+  replaces files that a package manager installed, and it never installs
+  as root or on Windows.
+
+Risks that stay:
+
+- On Linux, the app has D-Bus interfaces for its tray menu and for the
+  single-instance check. Each process of your user can call them.
+- Code that takes control of the page of the app has the same API rights
+  as the app.
+
+## The API on Windows
+
+On Windows, the daemon API is a named pipe,
+`\\.\pipe\sandpitd-<SID>-<8 hex digits>`.
+
+- The access list of the pipe is `D:P(A;;GA;;;<SID>)(A;;GA;;;SY)`. Only your
+  user and LocalSystem can open it.
+- The pipe refuses clients on other computers.
+- The daemon makes the pipe with the first-instance flag. When another
+  process owns the pipe name, the daemon does not start. So a process that
+  made the pipe first cannot get the API connections.
+- The daemon accepts a client only with the same user SID, with no
+  restricted token, outside an AppContainer and at Medium integrity or
+  higher.
+- The CLI checks the server of the pipe with the same rules before it
+  sends a request.
+
+Risks that stay:
+
+- The access list of the pipe does not deny restricted tokens. The peer
+  check of the daemon refuses them.
+- The daemon finds the client process by its process ID. A process ID that
+  Windows gives again in the short time of the check can make the daemon
+  check the wrong process.
+- Each process of your user at Medium integrity can use the API, as on
+  Linux and macOS.
+
 ## What Sandpit protects against
 
 - The agent deletes or changes files outside the workspace and the mounts.
@@ -237,6 +603,18 @@ credential.
 - The agent signs with an SSH key that you did not select, or with no
   approval when the approvals are on.
 - The agent changes the host repository in clone mode.
+- The agent writes a host file in review mode before you apply the change.
+- The agent writes Git metadata, a link out of the workspace or a special
+  file through an apply.
+- The agent opens a URL in your host browser that the policy denies, or
+  that you did not approve.
+- The agent gets a real OAuth token from a login in the sandbox.
+- The agent reads the registry credentials of the host.
+- The agent leaves a known secret value or placeholder in a saved
+  template.
+- The agent changes `sandpit.yaml` and `env up` applies it with no plan.
+- The agent sends terminal escape sequences to your terminal through the
+  output of the CLI.
 
 ## What Sandpit does not protect against
 
@@ -294,6 +672,32 @@ credential.
 - **WebSocket messages on intercepted hosts.** The daemon removes secret
   values from HTTP responses, but not from WebSocket messages after the
   upgrade.
+- **Changes that you apply in review mode.** Apply copies the content of a
+  file with no check. Examine the patch, and the changes with the note
+  `host-code`, before you apply them.
+- **URLs that you approve.** An approved page opens in your host browser
+  with its cookies and logins.
+- **Private images through the mirror.** With
+  `mirror.host_credentials: true`, each sandbox can pull each private image
+  that your host credentials can pull, when the policy allows the
+  registry.
+- **Unknown secrets in a saved template.** The scan of a save finds only
+  the values that Sandpit knows.
+- **A plan that you accept without a check.** `sandpit env up --yes`
+  trusts a changed `sandpit.yaml` with no question.
+- **The D-Bus interfaces of the desktop app.** On Linux, each process of
+  your user can call the D-Bus interfaces of the app for its tray menu and
+  its single-instance check.
+- **Windows without AppContainer.** A process that escapes from the
+  microVM keeps the file and network access of your user. See
+  [The openvmm backend on Windows](#the-openvmm-backend-on-windows).
+- **Secrets in the file store on Windows.** With the store `file`, the
+  secret file is not encrypted. With `file+dpapi`, each process of your
+  user can decrypt it.
+- **Old parts of a long secret in the keychain.** A long value is in parts.
+  When you replace a long value with a short value and the removal of the
+  old parts fails, the old parts can stay in the keychain. Delete the
+  secret with `sandpit secret rm` before you set a new short value.
 
 ## Recommendations
 
@@ -306,8 +710,8 @@ credential.
 6. Watch `sandpit policy log --follow` when an agent works on sensitive
    code.
 7. Review the changes of the agent before you build or run them on the
-   host. Use clone mode when you want to review commits before they reach
-   your repository.
+   host. Use review mode or clone mode when you want to review the changes
+   before they reach your workspace.
 8. Forward the SSH agent only when the sandbox needs it. Select only the
    keys that it needs, and keep the approval for each signature.
 9. Publish ports only on `127.0.0.1`, and remove them when you do not need
@@ -316,3 +720,11 @@ credential.
 11. Update Sandpit and the templates regularly. CI builds the base template
     again each week. See
     [Security updates of the base template](templates.md#security-updates-of-the-base-template).
+12. Log in on the host when you can. Approve a URL from a sandbox only
+    after you read the full URL.
+13. Set `mirror.host_credentials: false` when the sandboxes must not pull
+    your private images.
+14. Read the plan of `sandpit env up` before you accept it. Do not use
+    `--yes` in a folder where an agent can write.
+15. Examine a sandbox before you save it as a template.
+16. On Windows, use AppContainer mode when it works on your host.

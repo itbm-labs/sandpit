@@ -1,0 +1,168 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// launchdManager manages the launchd agent of the daemon.
+type launchdManager struct {
+	o Options
+}
+
+func newLaunchd(o Options) Manager { return &launchdManager{o: o} }
+
+func (m *launchdManager) Kind() Kind { return KindLaunchd }
+
+// plistPath is the property list of the agent.
+func (m *launchdManager) plistPath() string {
+	return filepath.Join(m.o.HomeDir, "Library", "LaunchAgents", LaunchdLabel+".plist")
+}
+
+// domain is the launchd domain of the GUI session of the user.
+func (m *launchdManager) domain() string { return "gui/" + strconv.Itoa(m.o.UID) }
+
+// target names the agent in the launchd domain.
+func (m *launchdManager) target() string { return m.domain() + "/" + LaunchdLabel }
+
+// installed tells if the property list exists.
+func (m *launchdManager) installed() bool {
+	fi, err := os.Lstat(m.plistPath())
+	return err == nil && fi.Mode().IsRegular()
+}
+
+// print returns the state of the loaded agent. ok is false when launchd
+// has not loaded it.
+func (m *launchdManager) print(ctx context.Context) (out string, ok bool) {
+	out, err := m.o.Run.Run(ctx, "launchctl", "print", m.target())
+	return out, err == nil
+}
+
+// Install writes the property list and enables the agent. When launchd
+// has the agent loaded already, it keeps the old property list until Stop
+// and Start (or the next login).
+func (m *launchdManager) Install(ctx context.Context) error {
+	if m.o.privileged() {
+		return ErrRoot
+	}
+	data, err := LaunchdPlist(LaunchdLabel, m.o.DaemonPath, m.o.LogDir)
+	if err != nil {
+		return err
+	}
+	if err := m.prepareLog(); err != nil {
+		return err
+	}
+	if _, err := writeFile(m.plistPath(), data); err != nil {
+		return fmt.Errorf("write the launchd agent: %w", err)
+	}
+	// An earlier "launchctl disable" stops the agent at login. Undo it.
+	_, err = m.o.run(ctx, "launchctl", "enable", m.target())
+	return err
+}
+
+// prepareLog makes the log folder (mode 0700) and the daemon log (mode
+// 0600). launchd opens StandardOutPath when it starts the daemon. It does
+// not make the folder, and it makes a new file that other users can read.
+func (m *launchdManager) prepareLog() error {
+	if err := os.MkdirAll(m.o.LogDir, 0o700); err != nil {
+		return fmt.Errorf("make the log folder: %w", err)
+	}
+	f, err := os.OpenFile(m.o.logFile(), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("open the daemon log: %w", err)
+	}
+	return f.Close()
+}
+
+func (m *launchdManager) Uninstall(ctx context.Context) error {
+	if _, ok := m.print(ctx); ok {
+		if _, err := m.o.run(ctx, "launchctl", "bootout", m.target()); err != nil {
+			return err
+		}
+	}
+	if err := os.Remove(m.plistPath()); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove the launchd agent: %w", err)
+	}
+	return nil
+}
+
+func (m *launchdManager) Start(ctx context.Context) error {
+	if !m.installed() {
+		return ErrNotInstalled
+	}
+	if err := m.prepareLog(); err != nil {
+		return err
+	}
+	if _, ok := m.print(ctx); !ok {
+		// Load the agent. RunAtLoad starts the daemon.
+		if _, err := m.o.run(ctx, "launchctl", "bootstrap", m.domain(), m.plistPath()); err != nil {
+			return err
+		}
+	}
+	// Start the daemon when the agent is loaded but the daemon does not
+	// run. Without -k, kickstart does not stop a daemon that runs.
+	_, err := m.o.run(ctx, "launchctl", "kickstart", m.target())
+	return err
+}
+
+func (m *launchdManager) Stop(ctx context.Context) error {
+	if _, ok := m.print(ctx); !ok {
+		return nil
+	}
+	// bootout unloads the agent, so KeepAlive does not start the daemon
+	// again. AbandonProcessGroup keeps the sandbox helpers running. Start
+	// loads the agent again.
+	_, err := m.o.run(ctx, "launchctl", "bootout", m.target())
+	return err
+}
+
+func (m *launchdManager) Status(ctx context.Context) (Status, error) {
+	st := Status{Kind: KindLaunchd, Path: m.plistPath()}
+	st.Installed = m.installed()
+	if st.Installed {
+		st.Enabled = true
+		if out, err := m.o.Run.Run(ctx, "launchctl", "print-disabled", m.domain()); err == nil && launchdDisabled(out, LaunchdLabel) {
+			st.Enabled = false
+			st.Detail = "launchd has the agent disabled, so it does not start at login"
+		}
+	}
+	if out, ok := m.print(ctx); ok {
+		st.Running = launchdRunning(out)
+	}
+	return st, nil
+}
+
+// launchdDisabled tells if the output of "launchctl print-disabled"
+// marks the label as disabled. macOS 11 and later write
+// `"label" => disabled`; older versions write `"label" => true`.
+func launchdDisabled(out, label string) bool {
+	want := `"` + label + `"`
+	for line := range strings.Lines(out) {
+		name, value, ok := strings.Cut(strings.TrimSpace(line), "=>")
+		if !ok || strings.TrimSpace(name) != want {
+			continue
+		}
+		switch strings.TrimSpace(value) {
+		case "disabled", "true":
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// launchdRunning tells if the output of "launchctl print" shows a job
+// that runs. The top-level block has the line "state = running".
+func launchdRunning(out string) bool {
+	for line := range strings.Lines(out) {
+		if strings.TrimSpace(line) == "state = running" {
+			return true
+		}
+	}
+	return false
+}

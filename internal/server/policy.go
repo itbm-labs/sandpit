@@ -124,6 +124,21 @@ func (s *server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		s.writeError(w, r, invalid("hosts must have at least one host pattern"))
 		return
 	}
+	source := policy.SourceUser
+	switch src := deref(body.Source); src {
+	case "", api.PolicyRuleCreateSourceUser:
+	case api.PolicyRuleCreateSourceEnv:
+		// A rule of an environment file is for one sandbox only.
+		if deref(body.Sandbox) == "" {
+			s.writeError(w, r, invalid("a rule with the source env must have a sandbox").
+				withHint(`Give the sandbox, for example {"source": "env", "sandbox": "my-sandbox"}.`))
+			return
+		}
+		source = policy.SourceEnv
+	default:
+		s.writeError(w, r, invalid("source must be user or env, not %q", src))
+		return
+	}
 	rule := policy.Rule{
 		Action:  policy.Action(body.Decision),
 		Kind:    policy.Kind(body.Kind),
@@ -131,14 +146,14 @@ func (s *server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		Methods: deref(body.Methods),
 		Paths:   deref(body.Paths),
 		Sandbox: s.sandboxName(r.Context(), deref(body.Sandbox)),
-		Source:  policy.SourceUser,
+		Source:  source,
 	}
 	added, err := s.opts.Policy.AddRule(rule)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	s.log.Info("policy rule added", "id", added.ID, "decision", string(added.Action), "kind", string(added.Kind), "sandbox", added.Sandbox)
+	s.log.Info("policy rule added", "id", added.ID, "decision", string(added.Action), "kind", string(added.Kind), "sandbox", added.Sandbox, "source", string(added.Source))
 	writeJSON(w, http.StatusCreated, apiRule(added))
 }
 

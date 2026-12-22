@@ -223,6 +223,34 @@ func (p Plan) guestToHost(uid, gid int) (int, int, bool) {
 	return hu, hg, true
 }
 
+func (p Plan) hostToGuest(uid, gid int) (int, int, bool) {
+	if uid < 0 || gid < 0 || uid > maxID || gid > maxID {
+		return 0, 0, false
+	}
+	if !p.Rootless {
+		return uid, gid, true
+	}
+	um, gm := p.innerMappings()
+	gu, ok1 := unmapID(um, uid)
+	gg, ok2 := unmapID(gm, gid)
+	if !ok1 || !ok2 {
+		return 0, 0, false
+	}
+	return gu, gg, true
+}
+
+// unmapID maps an outer namespace ID back to the guest ID through
+// mappings.
+func unmapID(m []specs.LinuxIDMapping, id int) (int, bool) {
+	for _, e := range m {
+		start := int(e.HostID)
+		if id >= start && id-start < int(e.Size) {
+			return int(e.ContainerID) + id - start, true
+		}
+	}
+	return 0, false
+}
+
 // mapID maps a guest ID through mappings.
 func mapID(m []specs.LinuxIDMapping, id int) (int, bool) {
 	for _, e := range m {

@@ -32,6 +32,12 @@ import (
 // the disk limit, Manager.Close) closes all listeners. A recover after a
 // daemon restart opens them again. Remove releases the host addresses.
 //
+// The redirect forward of an OAuth login in a sandbox (OpenRedirect,
+// browser.go) uses the same registry and Forwarder with transient
+// mappings. The daemon does not save them, and they are not in
+// Sandbox.Ports or in the port events. A transient mapping does not take
+// portsMu: the registry gives its host address to one mapping only.
+//
 // Each connection to a host port gets its own guest stream: an
 // OpPortForward call on the forward session of the runtime. The forward
 // session is a second guestproto.Client with a smaller stream window, so

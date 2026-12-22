@@ -1,0 +1,170 @@
+# Checks the official agent templates with the latest npm versions of the
+# agents, so that a change in a new agent version shows before an upgrade
+# of the pinned version.
+#
+# The workflow runs each week and on a manual run. It covers the agents
+# that have an OAuth login in Sandpit: claude-code, codex and gemini.
+#   - The drift job runs scripts/oauth-drift.sh --latest. The script
+#     downloads the latest npm packages, and checks that they still have
+#     the OAuth values of Sandpit: the client IDs, the endpoints, the
+#     authorize parameters and the names of the agent files.
+#   - The smoke job builds each agent template with the latest version of
+#     the agent (templates/docker-bake.hcl, the version build argument of
+#     the Dockerfile). It runs the agent smoke test and the agent OAuth test
+#     (TestAgentSmoke and TestAgentOAuth in test/e2e) on the agent image.
+#     The tests use fake secrets, a fake API host and a fake OAuth
+#     provider. They do not connect to the real API hosts or OAuth
+#     providers.
+# The workflow does not push or sign an image, and it does not change the
+# pinned versions.
+#
+# Set-up:
+#   - The jobs run only when the repository variable SANDPIT_AGENTS_LATEST
+#     is "true". Set it in the settings of the repository (Secrets and
+#     variables, Actions, Variables).
+#
+# The actions are pinned to full commit SHAs. Dependabot updates them.
+
+name: Agents latest
+
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agents-latest-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: OAuth drift check
+    if: vars.SANDPIT_AGENTS_LATEST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The runner image has Node.js and npm. The script downloads the
+      # packages with npm pack, and does not install or run them.
+      - name: Check the latest versions
+        run: sh scripts/oauth-drift.sh --latest claude-code codex gemini
+
+  # "agent" is the agent name of the template. "package" is the npm
+  # package of the agent, and "version-arg" is the build argument of the
+  # Dockerfile that sets its version.
+  smoke:
+    name: Smoke test ${{ matrix.template }} (latest)
+    if: vars.SANDPIT_AGENTS_LATEST == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - template: claude-code
+            agent: claude
+            package: "@anthropic-ai/claude-code"
+            version-arg: CLAUDE_CODE_VERSION
+          - template: codex
+            agent: codex
+            package: "@openai/codex"
+            version-arg: CODEX_VERSION
+          - template: gemini
+            agent: gemini
+            package: "@google/gemini-cli"
+            version-arg: GEMINI_CLI_VERSION
+    env:
+      # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
+      PLATFORMS: linux/amd64
+    steps:
+      # The base image is large. Remove tools that the job does not use, to
+      # get disk space for the build cache, the archive and the test daemon.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The version must look like a semantic version, because it goes into
+      # a build argument and the summary of the run.
+      - name: Latest version
+        id: version
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          PACKAGE: ${{ matrix.package }}
+          VERSION_ARG: ${{ matrix.version-arg }}
+        run: |
+          latest="$(npm view "$PACKAGE" version)"
+          case "$latest" in
+          "" | *[!0-9A-Za-z.+-]*)
+            echo "::error::npm gave a bad version for ${PACKAGE}."
+            exit 1
+            ;;
+          esac
+          pinned="$(sed -n "s/^ARG ${VERSION_ARG}=//p" "templates/${TEMPLATE}/Dockerfile")"
+          echo "${TEMPLATE}: pinned ${pinned}, latest ${latest}"
+          echo "${TEMPLATE}: pinned ${pinned}, latest ${latest}" >> "$GITHUB_STEP_SUMMARY"
+          echo "version=${latest}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      # Bake builds the base target and then the agent target on it, with
+      # the latest version of the agent. The Dockerfile stops the build if
+      # npm installs another version. The docker output writes the agent
+      # image to a Docker archive, and does not load it into Docker. The
+      # prune removes the build cache, because the test needs the disk
+      # space.
+      - name: Build
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          VERSION_ARG: ${{ matrix.version-arg }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          docker buildx bake --progress plain --pull --provenance=false --file templates/docker-bake.hcl \
+            --set "${TEMPLATE}.args.${VERSION_ARG}=${VERSION}" \
+            --set "${TEMPLATE}.output=type=docker,name=sandpit-latest/${TEMPLATE}:ci,dest=${RUNNER_TEMP}/${TEMPLATE}.tar" "${TEMPLATE}"
+          ls -l "${RUNNER_TEMP}/${TEMPLATE}.tar"
+          docker buildx prune --all --force
+          df -h /
+      # The next steps prepare the host for rootless sandboxes, as the smoke
+      # job in templates.yml does.
+      - name: Install newuidmap and newgidmap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends uidmap
+      - name: Give the runner user subordinate IDs
+        run: |
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+      - name: Permit unprivileged user namespaces
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
+      - name: Install gVisor runsc
+        run: |
+          sh scripts/fetch-runsc.sh -a host "$RUNNER_TEMP/gvisor"
+          arch="$(go env GOARCH)"
+          echo "$RUNNER_TEMP/gvisor/$arch" >> "$GITHUB_PATH"
+          echo "SANDPIT_E2E_RUNSC=$RUNNER_TEMP/gvisor/$arch/runsc" >> "$GITHUB_ENV"
+      # The tests give the agent fake secrets and fake OAuth tokens. A test
+      # proxy answers the requests to the API hosts and the OAuth
+      # providers, so the agent makes no real API call.
+      - name: Smoke test and OAuth test
+        env:
+          TEMPLATE: ${{ matrix.template }}
+          AGENT: ${{ matrix.agent }}
+          # A missing runsc fails the run. Without it, the tests skip.
+          SANDPIT_E2E_REQUIRE: "1"
+        run: |
+          export SANDPIT_E2E_AGENT_TEMPLATES="${AGENT}=docker-archive:${RUNNER_TEMP}/${TEMPLATE}.tar"
+          make e2e E2E_FLAGS="-v -count=1 -timeout 60m -run 'TestAgentSmoke|TestAgentOAuth'"

@@ -13,10 +13,16 @@
 //     share one store of custom secret definitions. The sandbox manager and
 //     the gateway share one port registry.
 //  3. Listens on the Unix socket with mode 0600 and checks the peer
-//     credentials of each connection.
-//  4. Reloads the policy and the settings on SIGHUP, and stops on SIGTERM or
-//     SIGINT. Sandboxes keep running when the daemon stops. With systemd
-//     (Type=notify), it sends READY=1 when the API listens.
+//     credentials of each connection. On Windows, it listens on a named
+//     pipe (paths.PipeName) that only the user and LocalSystem can open,
+//     and the peer check also refuses a process of the user with a
+//     restricted token, an AppContainer token or an integrity level below
+//     Medium. When the pipe exists, the start fails.
+//  4. Reloads the policy and the settings on SIGHUP, and stops on SIGTERM,
+//     SIGINT or POST /v1/system/shutdown. Windows has no SIGTERM, so there
+//     the API call is the way to stop the daemon. Sandboxes keep running
+//     when the daemon stops. With systemd (Type=notify), it sends READY=1
+//     when the API listens.
 //
 // A reload does not change decision_hooks and network.upstream_ca_file.
 // The daemon reads these settings only at start. When a reload finds a

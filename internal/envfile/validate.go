@@ -1,0 +1,666 @@
+package envfile
+
+import (
+	"errors"
+	"fmt"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/portfwd"
+)
+
+// maxErrors is the largest number of errors that Validate returns.
+const maxErrors = 20
+
+// Value limits of an entry.
+const (
+	maxText       = 4 << 10 // an env value, an agent argument, a path
+	maxShortText  = 512     // a template, a host, an SSH key selector
+	maxAgentArgs  = 64
+	maxShadows    = 32
+	maxSSHKeys    = 16
+	maxHTTPHosts  = 64
+	maxHTTPPaths  = 64
+	maxMethods    = 16
+	maxPathLen    = 1024
+	maxCPUs       = 1024
+	maxEnvName    = 128
+	maxCustomEnv  = 32
+	maxPrefix     = 32
+	maxCustomHost = 253 + len(":65535")
+)
+
+var (
+	keyRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+	agentRe   = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}$`)
+	envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+	prefixRe  = regexp.MustCompile(`^[A-Za-z0-9._~-]*$`)
+	hexIDRe   = regexp.MustCompile(`^[0-9a-f]{12}$`)
+)
+
+// Values of the enumerated keys.
+var (
+	modes    = []string{"direct", "clone", "mountless", "review"}
+	backends = []string{"auto", "gvisor", "libkrun", "vz", "microvm", "openvmm"}
+	methods  = []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "CONNECT", "TRACE", "ANY"}
+)
+
+// validator collects the errors of Validate.
+type validator struct {
+	f    *File
+	errs []error
+}
+
+func (v *validator) add(field, format string, args ...any) {
+	if len(v.errs) >= maxErrors {
+		return
+	}
+	v.errs = append(v.errs, &Error{File: v.f.Path, Pos: v.f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)})
+}
+
+// posOf returns the position of a field. For a field that the file does
+// not give, for example a missing read_only, it returns the position of
+// the nearest parent field.
+func (f *File) posOf(field string) Pos {
+	for field != "" {
+		if p, ok := f.pos[field]; ok {
+			return p
+		}
+		i := strings.LastIndexAny(field, ".[")
+		if i <= 0 {
+			break
+		}
+		field = field[:i]
+	}
+	return Pos{}
+}
+
+// Validate checks the values of the file. It returns nil, or up to 20
+// errors joined with errors.Join. Each error is an *Error. Load and Parse
+// call Validate. Checks that need the daemon, for example the guest
+// variables of the credential services, are part of NewPlan.
+func (f *File) Validate() error {
+	v := &validator{f: f}
+	switch {
+	case f.Version == 0:
+		v.add("version", "the file has no version; add version: %d", Version)
+	case f.Version != Version:
+		v.add("version", "version %d is not supported; use version: %d", f.Version, Version)
+	}
+	switch n := len(f.Sandboxes); {
+	case n == 0:
+		v.add("sandboxes", "the file has no sandboxes; add at least one entry under sandboxes")
+	case n > MaxSandboxes:
+		v.add("sandboxes", "the file has %d sandboxes; the limit is %d", n, MaxSandboxes)
+	}
+	keys := map[string]bool{}
+	names := map[string]string{}
+	type identity struct{ agent, ws, mode string }
+	same := map[identity][]string{}
+	var ids []identity
+	for i := range f.Sandboxes {
+		s := &f.Sandboxes[i]
+		field := join("sandboxes", s.Key)
+		if keys[s.Key] {
+			v.add(field, "the key is given more than once")
+		}
+		keys[s.Key] = true
+		v.spec(s, field)
+		if s.Name != "" {
+			if other, ok := names[s.Name]; ok {
+				v.add(field+".name", "the entry %s has the same name %s", quote(other, 64), quote(s.Name, 64))
+			}
+			names[s.Name] = s.Key
+		}
+		ws := ""
+		if s.Mode != "mountless" {
+			ws = resolvePath(f.Dir, defaultString(s.Workspace, "."))
+		}
+		// With a workspace, the daemon uses the mode direct by default.
+		id := identity{s.agentOf(), ws, defaultString(s.Mode, "direct")}
+		if _, ok := same[id]; !ok {
+			ids = append(ids, id)
+		}
+		same[id] = append(same[id], s.Key)
+	}
+	for _, id := range ids {
+		list := same[id]
+		if len(list) < 2 {
+			continue
+		}
+		quoted := make([]string, 0, 5)
+		for _, k := range list[:min(len(list), 4)] {
+			quoted = append(quoted, quote(k, 64))
+		}
+		if len(list) > 4 {
+			quoted = append(quoted, fmt.Sprintf("and %d more", len(list)-4))
+		}
+		for _, k := range list {
+			if f.Lookup(k).Name == "" {
+				v.add(join("sandboxes", k), "the entries %s have the same agent, workspace and mode, so each one needs a name",
+					strings.Join(quoted, ", "))
+			}
+		}
+	}
+	if len(v.errs) == 0 {
+		return nil
+	}
+	slices.SortStableFunc(v.errs, func(a, b error) int {
+		var ea, eb *Error
+		errors.As(a, &ea)
+		errors.As(b, &eb)
+		if ea.Pos.Line != eb.Pos.Line {
+			return ea.Pos.Line - eb.Pos.Line
+		}
+		return ea.Pos.Col - eb.Pos.Col
+	})
+	return errors.Join(v.errs...)
+}
+
+func defaultString(s, def string) string {
+	if s == "" {
+		return def
+	}
+	return s
+}
+
+// text checks a text value: at most max bytes, and no character that can
+// hide text in a terminal. tab allows the tab character.
+func (v *validator) text(field, s string, max int, tab bool) bool {
+	if len(s) > max {
+		v.add(field, "the value has %d bytes; the limit is %d", len(s), max)
+		return false
+	}
+	for i, r := range s {
+		if r == '\t' && tab {
+			continue
+		}
+		if badRune(r, utf8.RuneLen(r)) || r == utf8.RuneError {
+			v.add(field, "the value has the control character %q at byte %d; remove it", r, i)
+			return false
+		}
+	}
+	return true
+}
+
+func (v *validator) spec(s *Spec, field string) {
+	if !keyRe.MatchString(s.Key) {
+		v.add(field, "the key %s is not valid: use 1 to 31 lower-case letters, digits and hyphens, and start with a letter or a digit",
+			quote(s.Key, 64))
+	}
+	if s.Agent != "" && !agentRe.MatchString(s.Agent) {
+		v.add(field+".agent", "the agent %s is not valid: use lower-case letters, digits, '.', '_' and '-'", quote(s.Agent, 64))
+	}
+	if s.Name != "" {
+		if msg := checkName(s.Name); msg != "" {
+			v.add(field+".name", "%s", msg)
+		}
+	}
+	if s.Mode != "" && !slices.Contains(modes, s.Mode) {
+		v.add(field+".mode", "unknown mode %s; use %s", quote(s.Mode, 32), strings.Join(modes, ", "))
+	}
+	if s.Workspace != "" {
+		v.text(field+".workspace", s.Workspace, maxText, false)
+	}
+	if s.Template != "" && v.text(field+".template", s.Template, maxShortText, false) && strings.ContainsAny(s.Template, " \t") {
+		v.add(field+".template", "the template must have no spaces")
+	}
+	if s.Backend != "" && !slices.Contains(backends, s.Backend) {
+		v.add(field+".backend", "unknown backend %s; use %s", quote(s.Backend, 32), strings.Join(backends, ", "))
+	}
+	v.resources(s, field+".resources")
+	v.mounts(s, field+".mounts")
+	v.shadows(s, field+".shadows")
+	v.env(s, field+".env")
+	if len(s.AgentArgs) > maxAgentArgs {
+		v.add(field+".agent_args", "the entry has %d agent arguments; the limit is %d", len(s.AgentArgs), maxAgentArgs)
+	}
+	for i, a := range s.AgentArgs {
+		v.text(index(field+".agent_args", i), a, maxText, true)
+	}
+	v.ports(s, field+".ports")
+	v.network(s, field+".network")
+	v.secrets(s, field+".secrets")
+	v.sshAgent(s, field+".ssh_agent")
+	if len(s.Setup) > MaxSetupLines {
+		v.add(field+".setup", "the entry has %d setup lines; the limit is %d", len(s.Setup), MaxSetupLines)
+	}
+	for i, line := range s.Setup {
+		sub := index(field+".setup", i)
+		if strings.TrimSpace(line) == "" {
+			v.add(sub, "the setup line is empty")
+			continue
+		}
+		v.text(sub, line, MaxSetupLine, true)
+	}
+}
+
+// checkName checks a sandbox name with the rules of the daemon, and
+// returns an error text or "".
+func checkName(name string) string {
+	if len(name) < 2 || len(name) > 63 {
+		return fmt.Sprintf("the sandbox name %s must have 2 to 63 characters", quote(name, 80))
+	}
+	alnum := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' }
+	for _, part := range strings.Split(name, ".") {
+		if part == "" || !alnum(part[0]) || !alnum(part[len(part)-1]) {
+			return fmt.Sprintf("the sandbox name %s is not valid: each part between periods must start and end with a letter or a digit", quote(name, 80))
+		}
+		for i := 0; i < len(part); i++ {
+			if !alnum(part[i]) && part[i] != '-' {
+				return fmt.Sprintf("the sandbox name %s is not valid: use only letters, digits, hyphens and periods", quote(name, 80))
+			}
+		}
+	}
+	switch {
+	case slices.Contains([]string{"default", "global", "system"}, strings.ToLower(name)):
+		return fmt.Sprintf("the sandbox name %s is reserved", name)
+	case hexIDRe.MatchString(name):
+		return fmt.Sprintf("the sandbox name %s looks like a sandbox ID; use another name", name)
+	}
+	return ""
+}
+
+func (v *validator) resources(s *Spec, field string) {
+	r := s.Resources
+	if r.CPUs < 0 || r.CPUs > maxCPUs {
+		v.add(field+".cpus", "cpus must be from 0 to %d", maxCPUs)
+	}
+	for _, sz := range []struct{ key, val string }{{"memory", r.Memory}, {"disk", r.Disk}} {
+		// ParseByteSize ignores white space at the start and the end,
+		// also a carriage return, so check the text first: the plan
+		// shows the value.
+		if sz.val == "" || !v.text(field+"."+sz.key, sz.val, maxShortText, false) {
+			continue
+		}
+		if n, err := config.ParseByteSize(sz.val); err != nil || n <= 0 {
+			v.add(field+"."+sz.key, "bad size %s; use a size such as 8GiB", quote(sz.val, 64))
+		}
+	}
+}
+
+func (v *validator) mounts(s *Spec, field string) {
+	if len(s.Mounts) > MaxMounts {
+		v.add(field, "the entry has %d mounts; the limit is %d", len(s.Mounts), MaxMounts)
+	}
+	targets := map[string]bool{}
+	for i, m := range s.Mounts {
+		sub := index(field, i)
+		switch {
+		case m.Source == "":
+			v.add(sub+".source", "the mount has no source")
+		default:
+			v.text(sub+".source", m.Source, maxText, false)
+		}
+		switch {
+		case m.Target == "":
+			v.add(sub+".target", "the mount has no target")
+		case !strings.HasPrefix(m.Target, "/"):
+			v.add(sub+".target", "the target %s must be an absolute guest path", quote(m.Target, 128))
+		case v.text(sub+".target", m.Target, maxText, false):
+			t := path.Clean(m.Target)
+			if targets[t] {
+				v.add(sub+".target", "another mount has the target %s", quote(t, 128))
+			}
+			targets[t] = true
+		}
+		if s.Mode == "review" && !m.ReadOnly {
+			v.add(sub+".read_only", "a sandbox in review mode can have only read-only mounts; add read_only: true")
+		}
+	}
+}
+
+func (v *validator) shadows(s *Spec, field string) {
+	if len(s.Shadows) == 0 {
+		return
+	}
+	if s.Mode == "clone" {
+		v.add(field, "shadows do not work in clone mode; the clone is on the sandbox disk")
+	}
+	if len(s.Shadows) > maxShadows {
+		v.add(field, "the entry has %d shadows; the limit is %d", len(s.Shadows), maxShadows)
+	}
+	for i, sh := range s.Shadows {
+		sub := index(field, i)
+		if !v.text(sub, sh, maxText, false) {
+			continue
+		}
+		clean := path.Clean(filepath.ToSlash(sh))
+		if sh == "" || clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
+			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules", quote(sh, 128))
+		}
+	}
+}
+
+// reservedCustomEnv are the guest variables that the daemon refuses for a
+// custom secret, because Sandpit or the guest needs them. The names that
+// start with SANDPIT or LD_ are also reserved. A test compares these rules
+// with the rules of the daemon.
+var reservedCustomEnv = []string{
+	"PATH", "HOME", "SSH_AUTH_SOCK",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+	"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "SSL_CERT_DIR",
+	"REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE", "GIT_SSL_CAINFO",
+}
+
+// customEnvRule tells the rules of validCustomEnv, for the errors.
+const customEnvRule = "use A to Z, 0 to 9 and '_', do not start with a digit, and do not use PATH, HOME, SSH_AUTH_SOCK, " +
+	"a proxy or CA variable, or a name that starts with SANDPIT or LD_"
+
+// validCustomEnv tells if the daemon accepts name as a guest variable of a
+// custom secret.
+func validCustomEnv(name string) bool {
+	if name == "" || len(name) > maxEnvName || name[0] >= '0' && name[0] <= '9' {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return !strings.HasPrefix(name, "SANDPIT") && !strings.HasPrefix(name, "LD_") && !slices.Contains(reservedCustomEnv, name)
+}
+
+// customEnv returns the guest variables of a custom secret: its env, or
+// the name in upper case with "_" for each "-" and ".".
+func customEnv(name string, c CustomSecret) []string {
+	if len(c.Env) > 0 {
+		return c.Env
+	}
+	return []string{strings.NewReplacer("-", "_", ".", "_").Replace(strings.ToUpper(name))}
+}
+
+func (v *validator) env(s *Spec, field string) {
+	if len(s.Env) > MaxEnv {
+		v.add(field, "the entry has %d env variables; the limit is %d", len(s.Env), MaxEnv)
+	}
+	secretVars := map[string]string{}
+	for name, c := range s.Secrets.Custom {
+		for _, e := range customEnv(name, c) {
+			secretVars[e] = name
+		}
+	}
+	for _, k := range sortedKeys(s.Env) {
+		sub := join(field, k)
+		switch {
+		case len(k) > maxEnvName || !envNameRe.MatchString(k):
+			v.add(sub, "the variable name %s is not valid: use letters, digits and '_', and do not start with a digit", quote(k, 64))
+			continue
+		case secretVars[k] != "":
+			v.add(sub, "%s is a guest variable of the custom secret %s; the file must not hold its value. Use secrets: instead", k, secretVars[k])
+			continue
+		}
+		v.text(sub, s.Env[k], maxText, true)
+	}
+}
+
+func (v *validator) ports(s *Spec, field string) {
+	if len(s.Ports) > portfwd.MaxMappings {
+		v.add(field, "the entry has %d ports; the limit is %d", len(s.Ports), portfwd.MaxMappings)
+	}
+	var seen []portfwd.Mapping
+	for i, p := range s.Ports {
+		sub := index(field, i)
+		spec, err := portfwd.ParseSpec(p)
+		if err != nil {
+			var pe *portfwd.Error
+			if errors.As(err, &pe) && pe.Hint != "" {
+				v.add(sub, "%s. %s", pe.Message, pe.Hint)
+			} else {
+				v.add(sub, "%v", err)
+			}
+			continue
+		}
+		m := spec.Mapping()
+		for _, o := range seen {
+			if o.Overlaps(m) {
+				v.add(sub, "the port %s overlaps the port %s", m.HostAddr(), o.HostAddr())
+				break
+			}
+		}
+		seen = append(seen, m)
+	}
+}
+
+func (v *validator) hosts(field string, hosts []string) {
+	for i, h := range hosts {
+		sub := index(field, i)
+		if !v.text(sub, h, maxShortText, false) {
+			continue
+		}
+		if _, err := policy.ParsePattern(h); err != nil {
+			v.add(sub, "bad host pattern %s: %s", quote(h, 128), cleanText(err.Error(), 256))
+		}
+	}
+}
+
+// hostsKey returns the canonical hosts of a rule, as the daemon compares
+// them: the sorted canonical patterns with no duplicates. ok is false when
+// a host is not a valid pattern.
+func hostsKey(hosts []string) (key string, ok bool) {
+	ch := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		p, err := policy.ParsePattern(h)
+		if err != nil {
+			return "", false
+		}
+		ch = append(ch, p.String())
+	}
+	slices.Sort(ch)
+	return strings.Join(slices.Compact(ch), ","), true
+}
+
+// ruleConflicts refuses an allow rule and a deny rule of the same kind for
+// the same hosts. The daemon refuses them in one sandbox, also when the
+// methods or the paths of HTTP rules differ.
+func (v *validator) ruleConflicts(n Network, field string) {
+	type key struct{ kind, hosts string }
+	type first struct{ decision, field string }
+	seen := map[key]first{}
+	check := func(kind, decision string, hosts []string, sub string) {
+		hk, ok := hostsKey(hosts)
+		if !ok || len(hosts) == 0 {
+			return
+		}
+		k := key{kind, hk}
+		f, found := seen[k]
+		switch {
+		case !found:
+			seen[k] = first{decision, sub}
+		case f.decision != decision && kind == "network":
+			v.add(sub, "the host %s is in allow and in deny (%s)", quote(hosts[0], 128), f.field)
+		case f.decision != decision:
+			v.add(sub, "the HTTP rule has the same hosts as the HTTP rule %s, with the other decision. "+
+				"A sandbox cannot have an allow rule and a deny rule for the same hosts: give the rules other hosts", f.field)
+		}
+	}
+	for i, h := range n.Allow {
+		check("network", "allow", []string{h}, index(field+".allow", i))
+	}
+	for i, h := range n.Deny {
+		check("network", "deny", []string{h}, index(field+".deny", i))
+	}
+	for i, r := range n.HTTP {
+		check("http", defaultString(r.Decision, "allow"), r.Hosts, index(field+".http", i))
+	}
+}
+
+// rulePathError checks a path of an HTTP rule with the rules of the
+// daemon, and returns an error text or "".
+func rulePathError(p string) string {
+	switch {
+	case !strings.HasPrefix(p, "/"):
+		return "must start with /"
+	case strings.ContainsAny(p, " ?#"):
+		return "must have no space, no query string and no fragment"
+	}
+	clean := p
+	if len(clean) > 1 {
+		clean = strings.TrimSuffix(clean, "/")
+	}
+	if clean == "/" {
+		return ""
+	}
+	for _, seg := range strings.Split(clean[1:], "/") {
+		switch {
+		case seg == "":
+			return "has an empty segment"
+		case seg == "." || seg == "..":
+			return "must not have . or .. segments"
+		case strings.Contains(seg, "**") && seg != "**":
+			return `must have "**" only as a full segment`
+		}
+	}
+	return ""
+}
+
+func (v *validator) network(s *Spec, field string) {
+	n := s.Network
+	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP); total > MaxRules {
+		v.add(field, "the entry has %d network rules; the limit is %d", total, MaxRules)
+		return
+	}
+	v.hosts(field+".allow", n.Allow)
+	v.hosts(field+".deny", n.Deny)
+	v.ruleConflicts(n, field)
+	for i, r := range n.HTTP {
+		sub := index(field+".http", i)
+		if r.Decision != "" && r.Decision != "allow" && r.Decision != "deny" {
+			v.add(sub+".decision", "the decision must be allow or deny, not %s", quote(r.Decision, 32))
+		}
+		switch {
+		case len(r.Hosts) == 0:
+			v.add(sub+".hosts", "an HTTP rule needs at least one host")
+		case len(r.Hosts) > maxHTTPHosts:
+			v.add(sub+".hosts", "an HTTP rule can have at most %d hosts", maxHTTPHosts)
+		default:
+			v.hosts(sub+".hosts", r.Hosts)
+		}
+		if len(r.Methods) > maxMethods {
+			v.add(sub+".methods", "an HTTP rule can have at most %d methods", maxMethods)
+		}
+		for j, m := range r.Methods {
+			if !slices.Contains(methods, m) {
+				v.add(index(sub+".methods", j), "unknown HTTP method %s; write it in upper case, for example GET", quote(m, 32))
+			}
+		}
+		if len(r.Paths) > maxHTTPPaths {
+			v.add(sub+".paths", "an HTTP rule can have at most %d paths", maxHTTPPaths)
+		}
+		for j, p := range r.Paths {
+			psub := index(sub+".paths", j)
+			if !v.text(psub, p, maxPathLen, false) {
+				continue
+			}
+			if msg := rulePathError(p); msg != "" {
+				v.add(psub, "the path %s %s", quote(p, 128), msg)
+			}
+		}
+	}
+}
+
+// validSecretName tells if s is a valid secret name, as for the daemon: 1
+// to 128 letters, digits, '.', '_' and '-' that start with a letter or a
+// digit.
+func validSecretName(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case (c == '.' || c == '_' || c == '-') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (v *validator) secrets(s *Spec, field string) {
+	sec := s.Secrets
+	if len(sec.Require) > MaxSecrets {
+		v.add(field+".require", "the entry requires %d secrets; the limit is %d", len(sec.Require), MaxSecrets)
+	}
+	for i, name := range sec.Require {
+		if !validSecretName(name) {
+			v.add(index(field+".require", i), "the secret name %s is not valid", quote(name, 64))
+		}
+	}
+	if len(sec.Custom) > MaxSecrets {
+		v.add(field+".custom", "the entry defines %d custom secrets; the limit is %d", len(sec.Custom), MaxSecrets)
+	}
+	vars := map[string]string{}
+	for _, name := range sortedKeys(sec.Custom) {
+		c := sec.Custom[name]
+		sub := join(field+".custom", name)
+		if !validSecretName(name) {
+			v.add(sub, "the secret name %s is not valid: use 1 to 128 letters, digits, '.', '_' and '-', and start with a letter or a digit",
+				quote(name, 64))
+			continue
+		}
+		switch {
+		case c.Host == "":
+			v.add(sub+".host", "the custom secret has no host")
+		case len(c.Host) > maxCustomHost || strings.ContainsAny(c.Host, "*/ \t@?#") || strings.Contains(c.Host, "://"):
+			v.add(sub+".host", "the host %s must be one host name or IP address, with an optional :port", quote(c.Host, 128))
+		default:
+			v.text(sub+".host", c.Host, maxShortText, false)
+		}
+		if len(c.Env) > maxCustomEnv {
+			v.add(sub+".env", "a custom secret can have at most %d guest variables", maxCustomEnv)
+		}
+		for i, e := range c.Env {
+			if !validCustomEnv(e) {
+				v.add(index(sub+".env", i), "the guest variable %s is not valid: %s", quote(e, 64), customEnvRule)
+			}
+		}
+		if len(c.Env) == 0 && !validCustomEnv(customEnv(name, c)[0]) {
+			v.add(sub, "the name of the custom secret does not give a valid guest variable; give its guest variables in env (%s)", customEnvRule)
+		}
+		for _, e := range customEnv(name, c) {
+			if other, ok := vars[e]; ok && other != name {
+				v.add(sub+".env", "the guest variable %s is also a variable of the custom secret %s", e, other)
+			}
+			vars[e] = name
+		}
+		if c.Prefix != nil && (len(*c.Prefix) > maxPrefix || !prefixRe.MatchString(*c.Prefix)) {
+			v.add(sub+".prefix", "the prefix must have 0 to %d letters, digits, '.', '_', '~' and '-'", maxPrefix)
+		}
+	}
+}
+
+func (v *validator) sshAgent(s *Spec, field string) {
+	a := s.SSHAgent
+	if a == nil {
+		return
+	}
+	if !a.Enabled {
+		if len(a.Keys) > 0 || a.Confirm != nil {
+			v.add(field, "keys and confirm need enabled: true")
+		}
+		return
+	}
+	switch {
+	case len(a.Keys) == 0:
+		v.add(field+".keys", "SSH agent forwarding needs at least one key: a SHA256 fingerprint, the path of a public key file or the comment of a key")
+	case len(a.Keys) > maxSSHKeys:
+		v.add(field+".keys", "the entry has %d SSH keys; the limit is %d", len(a.Keys), maxSSHKeys)
+	}
+	for i, k := range a.Keys {
+		sub := index(field+".keys", i)
+		if strings.TrimSpace(k) == "" {
+			v.add(sub, "the key is empty")
+			continue
+		}
+		v.text(sub, k, maxShortText, false)
+	}
+}

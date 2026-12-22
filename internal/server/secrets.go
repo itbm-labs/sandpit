@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -26,6 +27,9 @@ func (s *server) apiSecret(e secrets.Entry) api.Secret {
 		out.Kind = secretKindService
 		out.Hosts = slicePtr(svc.Hosts)
 		out.Env = slicePtr(svc.EnvVars)
+		if svc.OAuth != "" {
+			out.Oauth = s.secretOAuth(e.Scope, e.Name)
+		}
 	} else if c, ok := s.opts.CustomSecrets.Get(e.Scope, e.Name); ok {
 		out.Hosts = &[]string{c.Host}
 		out.Env = slicePtr(c.Env)
@@ -38,6 +42,27 @@ func (s *server) apiSecret(e secrets.Entry) api.Secret {
 		out.UpdatedAt = &t
 	}
 	return out
+}
+
+// secretOAuth returns the API model of the OAuth record of a secret, or nil
+// when the value is an API key or cannot be read. It reads the value, and
+// keeps no token. A record keeps the kind service (Secret.oauth tells that
+// it is a login).
+func (s *server) secretOAuth(scope, name string) *api.SecretOAuth {
+	v, err := s.opts.Secrets.Get(scope, name)
+	if err != nil {
+		return nil
+	}
+	defer clear(v)
+	if !oauth.IsToken(v) {
+		return nil
+	}
+	tok, err := oauth.ParseToken(v)
+	if err != nil {
+		s.log.Debug("an OAuth record does not parse", "scope", scope, "name", name)
+		return nil
+	}
+	return apiSecretOAuth(tok)
 }
 
 // apiCustom returns the API model of the definition of a custom secret
@@ -352,13 +377,25 @@ func (s *server) DeleteSecret(w http.ResponseWriter, r *http.Request, scope stri
 	// The definition goes first, so that the binding is not active while
 	// the value goes.
 	s.customMu.Lock()
-	defer s.customMu.Unlock()
 	removed, err := s.opts.CustomSecrets.Delete(sc, name)
 	if err != nil {
+		s.customMu.Unlock()
 		s.writeError(w, r, err)
 		return
 	}
-	if err := s.opts.Secrets.Delete(sc, name); err != nil && !(removed && errors.Is(err, secrets.ErrNotFound)) {
+	if svc, ok := credentials.LookupService(name); ok && svc.OAuth != "" && s.logins != nil {
+		// A built-in service has no custom definition, so the changes of
+		// the custom secrets do not wait for the revoke, which can take
+		// 15 seconds. The OAuth manager takes the lock of the record, so
+		// that a refresh does not write it again, and revokes an OAuth
+		// record at the provider.
+		s.customMu.Unlock()
+		err = s.logins.RemoveRecord(r.Context(), sc, name)
+	} else {
+		err = s.opts.Secrets.Delete(sc, name)
+		s.customMu.Unlock()
+	}
+	if err != nil && !(removed && errors.Is(err, secrets.ErrNotFound)) {
 		s.writeError(w, r, err)
 		return
 	}
@@ -377,18 +414,24 @@ func injectionText(svc credentials.Service) string {
 	return strings.Join(kinds, ",")
 }
 
+// ListServices implements api.ServerInterface. A service with an OAuth
+// provider lists its login methods when the daemon can run OAuth logins.
 func (s *server) ListServices(w http.ResponseWriter, _ *http.Request) {
 	svcs := credentials.Services()
 	out := make([]api.Service, 0, len(svcs))
 	for _, svc := range svcs {
-		out = append(out, api.Service{
+		a := api.Service{
 			Name:      svc.Name,
 			Env:       nonNil(append([]string(nil), svc.EnvVars...)),
 			Hosts:     nonNil(append([]string(nil), svc.Hosts...)),
 			Injection: ptrIf(injectionText(svc)),
 			Phase:     svc.Phase,
 			Available: ptr(svc.Available()),
-		})
+		}
+		if s.logins != nil && svc.Available() {
+			a.LoginMethods = apiLoginMethods(svc)
+		}
+		out = append(out, a)
 	}
 	writeJSON(w, http.StatusOK, out)
 }

@@ -17,6 +17,13 @@
 //     port, so port 0 is not correct.
 //   - The protocol is tcp. UDP is not supported.
 //
+// ParseSpec parses a port spec of the user, for example "8080:3000" or
+// "127.0.0.1:8080:3000/tcp", in the form [HOST_IP:]HOST_PORT:GUEST_PORT[/tcp].
+// An IPv6 HOST_IP is in brackets. ParseHostSpec parses the host part only,
+// [HOST_IP:]HOST_PORT. The CLI and package envfile use them, so that a spec
+// has the same rules everywhere. Their errors are of the kind ErrInvalid,
+// and quote the spec with at most MaxSpec bytes.
+//
 // Two mappings overlap (Mapping.Overlaps) when they have the same host port
 // and their host addresses overlap. 0.0.0.0 overlaps each IPv4 address. ::
 // overlaps each IPv6 address and each IPv4 address, because a listener on
@@ -31,7 +38,10 @@
 // same mapping again is not an error. Release and ReleaseAll remove
 // mappings. Lookup tells the gateway that a guest connection goes to a
 // published listener, so that the gateway can refuse it. This keeps the
-// sandboxes apart.
+// sandboxes apart. ReserveTransient holds a host address for a mapping
+// that the daemon does not save, for example the redirect port of an
+// OAuth login in a sandbox. A transient mapping never joins another
+// mapping, and its release func removes it.
 //
 // # Forwarder
 //
@@ -56,7 +66,8 @@
 //
 // # Limits
 //
-//   - MaxMappings (32) mappings for each sandbox.
+//   - MaxMappings (32) mappings for each sandbox, and MaxTransient (4)
+//     transient mappings in addition.
 //   - MaxConns (256) open connections for each sandbox. The Forwarder
 //     accepts a connection over the limit and resets it at once. It
 //     writes a warning at most one time in 10 seconds.

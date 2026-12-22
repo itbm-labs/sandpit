@@ -1,0 +1,45 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+#
+# The template of the winget installer manifest of Sandpit.
+# scripts/winget-manifest.sh replaces each name in double braces.
+#
+# The MSI is per-machine (packaging/windows/sandpit.wxs). It asks for
+# administrator rights itself. Its feature WHP turns on the Windows
+# Hypervisor Platform, and then Windows must restart one time.
+PackageIdentifier: Sandpit.Sandpit
+PackageVersion: "{{VERSION}}"
+MinimumOSVersion: 10.0.19041.0
+InstallerType: wix
+Scope: machine
+InstallModes:
+  - interactive
+  - silent
+  - silentWithProgress
+UpgradeBehavior: install
+ElevationRequirement: elevatesSelf
+Commands:
+  - sandpit
+ReleaseDate: "{{RELEASE_DATE}}"
+Installers:
+  - Architecture: x64
+    InstallerUrl: "{{AMD64_URL}}"
+    InstallerSha256: "{{AMD64_SHA256}}"
+    ProductCode: "{{AMD64_PRODUCT_CODE}}"
+    AppsAndFeaturesEntries:
+      - DisplayName: Sandpit
+        Publisher: The Sandpit Authors
+        DisplayVersion: "{{MSI_VERSION}}"
+        ProductCode: "{{AMD64_PRODUCT_CODE}}"
+        UpgradeCode: "{{UPGRADE_CODE}}"
+  - Architecture: arm64
+    InstallerUrl: "{{ARM64_URL}}"
+    InstallerSha256: "{{ARM64_SHA256}}"
+    ProductCode: "{{ARM64_PRODUCT_CODE}}"
+    AppsAndFeaturesEntries:
+      - DisplayName: Sandpit
+        Publisher: The Sandpit Authors
+        DisplayVersion: "{{MSI_VERSION}}"
+        ProductCode: "{{ARM64_PRODUCT_CODE}}"
+        UpgradeCode: "{{UPGRADE_CODE}}"
+ManifestType: installer
+ManifestVersion: 1.10.0

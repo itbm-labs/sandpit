@@ -1,0 +1,34 @@
+[
+  {
+    "path": ".claude.json",
+    "marker": "sandpit_placeholders",
+    "merge": {
+      "oauthAccount": {
+        "accountUuid": "00000000-0000-4000-8000-000000000001",
+        "emailAddress": "user@example.com",
+        "organizationUuid": "00000000-0000-4000-8000-000000000002",
+        "organizationName": "Example \u003cOrg\u003e \u0026 Co",
+        "sandpit_placeholders": true
+      }
+    }
+  },
+  {
+    "path": ".claude/.credentials.json",
+    "mode": "0600",
+    "marker": "sandpit_placeholders",
+    "merge": {
+      "claudeAiOauth": {
+        "accessToken": "sk-ant-oat01-sandpitAccessAccessAccessAccessAccessAccessAcc",
+        "refreshToken": "sk-ant-ort01-sandpitRefreshRefreshRefreshRefreshRefreshRefr",
+        "expiresAt": 1796560200000,
+        "scopes": [
+          "user:inference",
+          "user:profile"
+        ],
+        "subscriptionType": "max",
+        "rateLimitTier": "default_claude_max_5x",
+        "sandpit_placeholders": true
+      }
+    }
+  }
+]

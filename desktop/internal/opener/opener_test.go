@@ -1,0 +1,294 @@
+package opener
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeRunner records the programs that the opener starts.
+type fakeRunner struct {
+	calls [][]string
+	fail  map[string]error
+}
+
+func (f *fakeRunner) Start(_ context.Context, name string, args ...string) error {
+	f.calls = append(f.calls, append([]string{name}, args...))
+	return f.fail[filepath.Base(name)]
+}
+
+// pathOf returns a LookPath that finds only the given names, in /fake/bin.
+func pathOf(names ...string) func(string) (string, error) {
+	return func(n string) (string, error) {
+		if slices.Contains(names, n) {
+			return "/fake/bin/" + n, nil
+		}
+		return "", errors.New("not found")
+	}
+}
+
+func TestCheckEditor(t *testing.T) {
+	good := []string{"", "code", "cursor", "zed", "subl", "idea", "goland", "/usr/bin/code", "/opt/My Apps/zed", "/home/u/.local/bin/idea"}
+	for _, e := range good {
+		if err := checkEditor(e, "linux"); err != nil {
+			t.Errorf("checkEditor(%q) = %v, want nil", e, err)
+		}
+	}
+	bad := []string{
+		"vim", "/usr/bin/vim", "code --wait", "code;rm -rf ~", "/usr/bin/code --new-window",
+		"bin/code", "./code", "/usr/bin/../bin/code", "/usr/bin//code", "/usr/bin/code/",
+		"/usr/bin/co\nde", "/usr/bin/code\x00", "\u202ecode", "Code", "sh -c code", "$(code)",
+		"/" + strings.Repeat("a", MaxPath) + "/code",
+	}
+	for _, e := range bad {
+		if err := checkEditor(e, "linux"); !errors.Is(err, ErrEditor) {
+			t.Errorf("checkEditor(%q) = %v, want ErrEditor", e, err)
+		}
+	}
+	win := map[string]bool{
+		`C:\Program Files\Microsoft VS Code\Code.exe`: true,
+		`C:\Tools\zed.exe`:                            true,
+		`\\server\share\subl.exe`:                     true,
+		`C:\Tools\code.cmd`:                           false,
+		`C:\Tools\code.bat`:                           false,
+		`code.exe`:                                    false,
+		`C:\Tools\..\code.exe`:                        false,
+		`C:\Tools\notepad.exe`:                        false,
+	}
+	for e, ok := range win {
+		err := checkEditor(e, "windows")
+		if ok != (err == nil) {
+			t.Errorf("checkEditor(%q, windows) = %v, want ok=%v", e, err, ok)
+		}
+	}
+}
+
+func TestFolder(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "f")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRunner{}
+	o := &Opener{Runner: r, LookPath: pathOf("xdg-open"), GOOS: "linux"}
+	if err := o.Folder(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{"/fake/bin/xdg-open", dir}}
+	if !slices.EqualFunc(r.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q, want %q", r.calls, want)
+	}
+	for _, p := range []string{"", "relative/dir", dir + "/../" + filepath.Base(dir), dir + "/missing", file, dir + "/\x1b[31m"} {
+		r.calls = nil
+		if err := o.Folder(context.Background(), p); err == nil {
+			t.Errorf("Folder(%q) = nil, want an error", p)
+		}
+		if len(r.calls) != 0 {
+			t.Errorf("Folder(%q) started %q", p, r.calls)
+		}
+	}
+}
+
+func TestFolderFallback(t *testing.T) {
+	dir := t.TempDir()
+	r := &fakeRunner{}
+	o := &Opener{Runner: r, LookPath: pathOf("gio"), GOOS: "linux"}
+	if err := o.Folder(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"/fake/bin/gio", "open", dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q, want %q", r.calls, want)
+	}
+	o = &Opener{Runner: r, LookPath: pathOf(), GOOS: "linux"}
+	if err := o.Folder(context.Background(), dir); !errors.Is(err, ErrNoProgram) {
+		t.Fatalf("Folder with no program = %v, want ErrNoProgram", err)
+	}
+	r.calls = nil
+	o = &Opener{Runner: r, LookPath: pathOf(), GOOS: "darwin"}
+	if err := o.Folder(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"/usr/bin/open", dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
+		t.Fatalf("darwin calls = %q, want %q", r.calls, want)
+	}
+}
+
+func TestEditor(t *testing.T) {
+	dir := t.TempDir()
+	ctx := context.Background()
+
+	// The automatic choice takes the first editor of the list in PATH.
+	r := &fakeRunner{}
+	o := &Opener{Runner: r, LookPath: pathOf("zed", "subl"), GOOS: "linux"}
+	if err := o.Editor(ctx, "", dir); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"/fake/bin/zed", dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q, want %q", r.calls, want)
+	}
+
+	// With no editor in PATH, the file manager opens the folder.
+	r.calls = nil
+	o = &Opener{Runner: r, LookPath: pathOf("xdg-open", "idea"), GOOS: "linux"}
+	if err := o.Editor(ctx, "", dir); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"/fake/bin/xdg-open", dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q, want %q", r.calls, want)
+	}
+
+	// A named editor must be in PATH.
+	r.calls = nil
+	if err := o.Editor(ctx, "code", dir); err == nil {
+		t.Fatal("Editor(code) with no code in PATH = nil, want an error")
+	}
+	if err := o.Editor(ctx, "idea", dir); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{"/fake/bin/idea", dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q, want %q", r.calls, want)
+	}
+
+	// Refused settings start nothing.
+	r.calls = nil
+	for _, e := range []string{"vim", "code --wait", "/bin/sh", "sh"} {
+		if err := o.Editor(ctx, e, dir); !errors.Is(err, ErrEditor) {
+			t.Errorf("Editor(%q) = %v, want ErrEditor", e, err)
+		}
+	}
+	if err := o.Editor(ctx, "idea", "relative"); err == nil {
+		t.Error("Editor with a relative folder = nil, want an error")
+	}
+	if len(r.calls) != 0 {
+		t.Errorf("refused settings started %q", r.calls)
+	}
+}
+
+func TestEditorAbsolutePath(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(t.TempDir(), "code")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := &fakeRunner{}
+	o := &Opener{Runner: r, LookPath: pathOf(), GOOS: "linux"}
+	if err := o.Editor(context.Background(), bin, dir); err != nil {
+		t.Fatal(err)
+	}
+	if want := [][]string{{bin, dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q, want %q", r.calls, want)
+	}
+	if err := os.Chmod(bin, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Editor(context.Background(), bin, dir); err == nil {
+		t.Fatal("Editor with a file that is not executable = nil, want an error")
+	}
+	if err := o.Editor(context.Background(), filepath.Dir(bin)+"/zed", dir); err == nil {
+		t.Fatal("Editor with a missing file = nil, want an error")
+	}
+}
+
+type fakeInfo struct {
+	fs.FileInfo
+	mode fs.FileMode
+}
+
+func (f fakeInfo) Mode() fs.FileMode { return f.mode }
+func (f fakeInfo) IsDir() bool       { return f.mode.IsDir() }
+
+func TestWindowsRefusesBatchFiles(t *testing.T) {
+	r := &fakeRunner{}
+	o := &Opener{
+		Runner: r, GOOS: "windows",
+		LookPath: func(n string) (string, error) {
+			return `C:\Users\u\AppData\Local\Programs\VS Code\bin\` + n + ".cmd", nil
+		},
+		Stat: func(p string) (fs.FileInfo, error) {
+			if strings.HasSuffix(p, ".exe") {
+				return fakeInfo{mode: 0o755}, nil
+			}
+			return fakeInfo{mode: fs.ModeDir | 0o755}, nil
+		},
+		Getenv: func(string) string { return `C:\Windows` },
+	}
+	if err := o.Editor(context.Background(), "code", `C:\work`); err == nil {
+		t.Fatal("Editor with code.cmd = nil, want an error")
+	}
+	if err := o.Editor(context.Background(), `C:\Tools\Code.exe`, `C:\work`); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Folder(context.Background(), `C:\work`); err != nil {
+		t.Fatal(err)
+	}
+	want := [][]string{{`C:\Tools\Code.exe`, `C:\work`}, {`C:\Windows\explorer.exe`, `C:\work`}}
+	if !slices.EqualFunc(r.calls, want, slices.Equal) {
+		t.Fatalf("calls = %q, want %q", r.calls, want)
+	}
+}
+
+func TestURL(t *testing.T) {
+	var got []string
+	o := &Opener{OpenURL: func(_ context.Context, u *url.URL) error {
+		got = append(got, u.String())
+		return nil
+	}}
+	good := []string{"https://example.com", "https://example.com/a/b?c=d&e=f#top", "https://login.example.com:443/oauth/authorize?state=x", "HTTPS://example.com/"}
+	for _, u := range good {
+		if err := o.URL(context.Background(), u); err != nil {
+			t.Errorf("URL(%q) = %v, want nil", u, err)
+		}
+	}
+	if len(got) != len(good) {
+		t.Fatalf("opened %d URLs, want %d", len(got), len(good))
+	}
+	got = nil
+	bad := []string{
+		"", "http://example.com", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,<b>x</b>",
+		"https://", "https:///path", "https://user:pass@example.com/", "https://user@example.com/",
+		"https://example.com/a b", "https://exa\nmple.com", "https://ex\u00e4mple.com/", "https:example.com",
+		"https://example.com\\@evil.com", "ftp://example.com", "  https://example.com", "https://example.com:0/",
+		"https://example.com:99999/", "https://example.com:-1/", "https://" + strings.Repeat("a", MaxURL),
+		"vbscript:msgbox", "sandpit://open",
+	}
+	for _, u := range bad {
+		err := o.URL(context.Background(), u)
+		if !errors.Is(err, ErrURL) {
+			t.Errorf("URL(%q) = %v, want ErrURL", u, err)
+		}
+		if err != nil && len(u) > 12 && strings.Contains(err.Error(), u[8:]) {
+			t.Errorf("the error of URL(%q) contains the URL", u)
+		}
+	}
+	if len(got) != 0 {
+		t.Fatalf("refused URLs were opened: %q", got)
+	}
+}
+
+func TestExecRunner(t *testing.T) {
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh")
+	}
+	out := filepath.Join(t.TempDir(), "out")
+	if err := (ExecRunner{}).Start(context.Background(), "/bin/sh", "-c", `printf '%s' "$1" > "$2"`, "sh", "a b;c", out); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		b, err := os.ReadFile(out)
+		if err == nil && string(b) == "a b;c" {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the program did not write its argument: %q, %v", b, err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

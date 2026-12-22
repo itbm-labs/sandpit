@@ -37,11 +37,14 @@ RUN set -eux; \
     rm -rf "${tmp}"
 
 # The sandbox is the isolation boundary, so Codex runs with no approval
-# prompts and with its own sandbox off.
+# prompts and with its own sandbox off. The rules allow the API host of an
+# API key, and the hosts of a ChatGPT login (OAuth): the authorize and
+# token host auth.openai.com and the API host chatgpt.com. The daemon keeps
+# the real tokens of a login on the host.
 LABEL io.sandpit.agent.name="codex" \
       io.sandpit.agent.command='["codex","--dangerously-bypass-approvals-and-sandbox"]' \
       io.sandpit.agent.services='["openai","github"]' \
-      io.sandpit.agent.rules='["api.openai.com:443"]' \
+      io.sandpit.agent.rules='["api.openai.com:443","auth.openai.com:443","chatgpt.com:443"]' \
       org.opencontainers.image.title="Sandpit template for Codex CLI" \
       org.opencontainers.image.description="OpenAI Codex CLI on the Sandpit base template" \
       org.opencontainers.image.source="https://github.com/itbm/sandpit" \

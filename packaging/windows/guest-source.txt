@@ -1,0 +1,22 @@
+The source code of the GPL parts of Sandpit for Windows
+
+The folder lib\guest of this installation has two programs that use the
+GNU General Public License, version 2 (GPL-2.0):
+
+  vmlinux or Image   The Linux kernel of the guest.
+  mke2fs             The mke2fs program of e2fsprogs. Some of its
+                     libraries use LGPL-2.0, BSD-3-Clause or MIT.
+
+The source code of these programs is in the file
+sandpit-guest-src_VERSION.tar of the Sandpit release with the same
+version as this installation. VERSION is the Sandpit version, for example
+1.2.3. The releases are on this page:
+
+  https://github.com/itbm/sandpit/releases
+
+The README file in that archive tells you how to build the programs again.
+
+sandpit-init in the same folder is a part of Sandpit (Apache-2.0). Its
+source code is in the Sandpit repository:
+
+  https://github.com/itbm/sandpit

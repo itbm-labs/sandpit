@@ -104,6 +104,65 @@ func TestPlanMaps(t *testing.T) {
 	}
 }
 
+// TestHostToGuest checks that HostToGuest is the inverse of GuestToHost,
+// for a host user below and above the size of the subordinate range.
+func TestHostToGuest(t *testing.T) {
+	for _, p := range []Plan{
+		{Rootless: true, HostUID: 30033, HostGID: 30034,
+			SubUID: Range{Start: 100000, Count: 65536}, SubGID: Range{Start: 200000, Count: 65536}},
+		{Rootless: true, HostUID: 1000, HostGID: 1000,
+			SubUID: Range{Start: 100000, Count: 65536}, SubGID: Range{Start: 100000, Count: 65536}},
+		{Rootless: true, HostUID: 70000, HostGID: 70001,
+			SubUID: Range{Start: 100000, Count: 65536}, SubGID: Range{Start: 100000, Count: 65536}},
+		{HostUID: 0, HostGID: 0},
+	} {
+		for _, guest := range []int{0, 1, 999, 1000, 1001, 30032, 30033, 30034, 65534, 65535, 70000, 70001} {
+			hu, hg, ok := p.GuestToHost(guest, guest)
+			if !ok {
+				continue
+			}
+			gu, gg, ok := p.HostToGuest(hu, hg)
+			if !ok || gu != guest || gg != guest {
+				t.Errorf("plan %+v: HostToGuest(%d, %d) = %d, %d, %v; want %d", p, hu, hg, gu, gg, ok, guest)
+			}
+		}
+	}
+	p := Plan{Rootless: true, HostUID: 30033, HostGID: 30034,
+		SubUID: Range{Start: 100000, Count: 65536}, SubGID: Range{Start: 200000, Count: 65536}}
+	tests := []struct {
+		outerUID, outerGID int
+		guestUID, guestGID int
+		ok                 bool
+	}{
+		{0, 0, 30033, 30034, true},         // the host user
+		{1, 1, 0, 0, true},                 // the first subordinate ID is guest root
+		{1001, 1001, 1000, 1000, true},     // below the host ID: shifted by one
+		{30034, 30035, 30034, 30035, true}, // above the host ID: same guest ID
+		{65536, 65536, 65536, 65536, true}, // the last mapped ID
+		{65537, 0, 0, 0, false},            // above the range
+		{0, 70000, 0, 0, false},            // gid not mapped
+		{-1, 0, 0, 0, false},               // negative
+		{0, 1 << 33, 0, 0, false},          // out of range
+	}
+	for _, tt := range tests {
+		gu, gg, ok := p.HostToGuest(tt.outerUID, tt.outerGID)
+		if ok != tt.ok || (ok && (gu != tt.guestUID || gg != tt.guestGID)) {
+			t.Errorf("HostToGuest(%d, %d) = %d, %d, %v; want %d, %d, %v",
+				tt.outerUID, tt.outerGID, gu, gg, ok, tt.guestUID, tt.guestGID, tt.ok)
+		}
+	}
+	// A host user above the range: the outer IDs above the range have no
+	// guest ID.
+	big := Plan{Rootless: true, HostUID: 70000, HostGID: 70000,
+		SubUID: Range{Start: 100000, Count: 65536}, SubGID: Range{Start: 100000, Count: 65536}}
+	if gu, gg, ok := big.HostToGuest(0, 0); !ok || gu != 70000 || gg != 70000 {
+		t.Errorf("HostToGuest(0, 0) = %d, %d, %v; want the host user", gu, gg, ok)
+	}
+	if _, _, ok := big.HostToGuest(65537, 65537); ok {
+		t.Error("HostToGuest mapped an ID above the range")
+	}
+}
+
 func TestRootPlan(t *testing.T) {
 	p := Plan{HostUID: 0, HostGID: 0}
 	if p.OuterUIDMap() != nil || p.OuterGIDMap() != nil {
@@ -117,6 +176,12 @@ func TestRootPlan(t *testing.T) {
 	}
 	if _, _, ok := p.GuestToHost(-5, 0); ok {
 		t.Error("negative ID mapped")
+	}
+	if gu, gg, ok := p.HostToGuest(1000, 1001); !ok || gu != 1000 || gg != 1001 {
+		t.Errorf("HostToGuest = %d, %d, %v", gu, gg, ok)
+	}
+	if _, _, ok := p.HostToGuest(0, -5); ok {
+		t.Error("negative ID mapped back")
 	}
 	if err := p.WriteMappings(1); err == nil {
 		t.Error("WriteMappings of a root plan did not fail")

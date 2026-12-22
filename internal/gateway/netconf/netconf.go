@@ -39,8 +39,18 @@ const (
 	HostName = "host.sandpit.internal"
 	// ProxyURL is the value of HTTP_PROXY and HTTPS_PROXY in the guest.
 	ProxyURL = "http://gateway.sandpit.internal:3128"
-	// NoProxy is the value of NO_PROXY in the guest.
-	NoProxy = "localhost,127.0.0.1,::1"
+	// MirrorPort is the port of the registry mirror on the gateway.
+	MirrorPort = 5000
+	// MirrorName resolves to GatewayIP in the guest. The gateway serves the
+	// registry mirror at MirrorName:MirrorPort, with plain HTTP.
+	MirrorName = "registry.sandpit.internal"
+	// MirrorURL is the URL of the registry mirror in the guest. The daemon
+	// puts it in the guest config when the mirror is on.
+	MirrorURL = "http://registry.sandpit.internal:5000"
+	// NoProxy is the value of NO_PROXY in the guest. It has MirrorName, so
+	// that clients connect to the mirror directly and not through the
+	// forward proxy.
+	NoProxy = "localhost,127.0.0.1,::1,registry.sandpit.internal"
 )
 
 // GuestPrefixLen is the prefix length of the guest address.

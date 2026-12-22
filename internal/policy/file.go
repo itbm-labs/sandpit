@@ -222,8 +222,8 @@ func parseRuleNode(n *yaml.Node, kind ruleFileKind) (*cRule, error) {
 			if err != nil {
 				return nil, err
 			}
-			if s != string(SourceUser) && s != string(SourceApproval) {
-				return nil, nodeErr(v, "source must be user or approval, not %q", s)
+			if s != string(SourceUser) && s != string(SourceApproval) && s != string(SourceEnv) {
+				return nil, nodeErr(v, "source must be user, approval or env, not %q", s)
 			}
 			source = &s
 		default:
@@ -314,7 +314,8 @@ const fileHeader = `Sandpit network policy.
 default: allow-all | balanced | deny-all
 Each rule has "allow: network|http" or "deny: network|http", and hosts.
 HTTP rules can also have methods and paths. "sandbox" limits a rule to one
-sandbox. "source: approval" marks a rule that an approval added.`
+sandbox. "source: approval" marks a rule that an approval added, and
+"source: env" a rule of an environment file (it needs a sandbox).`
 
 func marshalFile(f *File) ([]byte, error) {
 	preset, rules, err := f.compiled()
@@ -325,7 +326,7 @@ func marshalFile(f *File) ([]byte, error) {
 }
 
 // compiled validates the file for Marshal. It skips rules with a source
-// other than user and approval.
+// other than user, approval and env.
 func (f *File) compiled() (Preset, []*cRule, error) {
 	preset := f.Default
 	if preset == "" {
@@ -340,7 +341,7 @@ func (f *File) compiled() (Preset, []*cRule, error) {
 	ids := map[string]bool{}
 	for i, r := range f.Rules {
 		switch r.Source {
-		case "", SourceUser, SourceApproval:
+		case "", SourceUser, SourceApproval, SourceEnv:
 		default:
 			continue
 		}
@@ -440,8 +441,8 @@ func fileNode(preset Preset, rules []*cRule) *yaml.Node {
 		if r.explicitID {
 			add("id", str(r.ID))
 		}
-		if r.Source == SourceApproval {
-			add("source", str(string(SourceApproval)))
+		if r.Source == SourceApproval || r.Source == SourceEnv {
+			add("source", str(string(r.Source)))
 		}
 		seq.Content = append(seq.Content, m)
 	}

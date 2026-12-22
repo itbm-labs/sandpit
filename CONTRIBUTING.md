@@ -34,6 +34,22 @@ Follow [SECURITY.md](SECURITY.md).
   helpers (package `uidmap` on Debian and Ubuntu, `shadow-utils` on Fedora),
   and subordinate IDs for your user in `/etc/subuid` and `/etc/subgid`. See
   [docs/install.md](docs/install.md).
+- For the desktop app (the Go module in `desktop/`): Node.js 22 (22.22.2
+  or later) with npm, and the development packages of GTK 4 and WebKitGTK
+  6.0. On Debian and Ubuntu 24.04 or later, install `libgtk-4-dev` and
+  `libwebkitgtk-6.0-dev`. See [Build the desktop app](#build-the-desktop-app).
+- For the end-to-end tests of the desktop app: Xvfb, `xauth` and
+  `dbus-daemon` (packages `xvfb`, `xauth` and `dbus` on Debian and
+  Ubuntu).
+- For the Linux packages of the desktop app: GNU tar. To make the PNG icons
+  again after a change of `packaging/desktop/icons/sandpit.svg`:
+  `rsvg-convert` (package `librsvg2-bin`) and
+  `packaging/desktop/render-icons.sh`.
+- To boot the openvmm backend: Windows 11 or Windows Server 2025 with the
+  Windows Hypervisor Platform. To build `openvmm.exe` with
+  `packaging/windows/build-openvmm.ps1`: PowerShell 7.2 or later, rustup,
+  and the Visual Studio C++ build tools with the Windows SDK. See
+  [Check the Windows code](#check-the-windows-code).
 
 ## Build
 
@@ -104,6 +120,84 @@ To check the macOS code on Linux, run `GOOS=darwin CGO_ENABLED=0 go vet
 ./...`. The cgo files of the vz helper and of the FSEvents source need a
 Mac.
 
+### Build the desktop app
+
+The desktop app is the separate Go module in `desktop/`. It uses Wails
+v3.1.0, and it needs cgo on Linux and macOS. The front end is a React
+project in `desktop/frontend`. [docs/desktop.md](docs/desktop.md) tells
+users how to install and use the app.
+
+1. Build the front end into `desktop/frontend/dist`:
+
+   ```console
+   $ make desktop-frontend
+   ```
+
+2. Build the app into `bin/sandpit-desktop`:
+
+   ```console
+   $ make desktop
+   ```
+
+`make desktop-frontend` runs `npm ci --ignore-scripts`, so npm runs no
+install script of a package. The app embeds the front end. An app without
+the front end shows a page that tells you to build it. `GTK=3` builds the
+app with GTK 3 and WebKit2GTK 4.1. `DESKTOP_UPDATE_KEY` puts the public
+release key of the updater into the app. Without the key, the app never
+looks for updates.
+
+`make test` and `make vet` do not include the desktop module. Use
+`make desktop-test` for its unit tests. `make fmt` and `make fuzz`
+include the desktop module. After a change of a bound service or of an
+event of package `app`, run `make desktop-bindings` and commit
+`desktop/frontend/src/bindings`.
+
+### Check the Windows code
+
+The Windows programs build without cgo. A Linux host cannot run them, but
+Go can check and build them.
+
+1. Run `go vet` for Windows on amd64 and arm64:
+
+   ```console
+   $ make vet-windows
+   ```
+
+2. Build the Windows programs:
+
+   ```console
+   $ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o /tmp/sandpit-windows/ ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
+   ```
+
+3. Check the desktop app for Windows:
+
+   ```console
+   $ GOOS=windows CGO_ENABLED=0 go -C desktop vet ./...
+   ```
+
+The unit tests of the Windows code run only on Windows. The `windows` job
+of `ci.yml` runs them on x64 and Arm64 (see
+[Continuous integration](#continuous-integration)). On a Windows
+computer, run the commands of that job. Set `SANDPIT_TEST_KEYCHAIN=1` to
+run `TestRealKeychain` and `TestRealKeychainChunks` against the real
+Credential Manager.
+
+The openvmm backend boots only on a Windows host with the Windows
+Hypervisor Platform. The GitHub Windows runners do not have it.
+`e2e-openvmm.yml` shows the steps of an end-to-end run on such a host:
+
+1. Build `openvmm.exe` with `packaging/windows/build-openvmm.ps1`.
+2. Build `sandpit.exe`, `sandpitd.exe` and `sandpit-vmm.exe` into a
+   `bin` folder, and put `openvmm.exe` next to them.
+3. Put `vmlinux` and `mke2fs` of the amd64 guest artefacts and a Linux
+   build of `sandpit-init` into `lib\guest\amd64` next to the `bin`
+   folder.
+4. Run the tests with `SANDPIT_E2E_BIN` set to the `bin` folder and
+   `SANDPIT_E2E_BACKEND=openvmm`.
+
+Run the tests as a standard user. Keep the path of `%TEMP%` short,
+because a socket path has at most 107 bytes.
+
 ### Other make targets
 
 | Command | What it does |
@@ -116,6 +210,16 @@ Mac.
 | `make guest-tree GUEST_DIR=<dir>` | Copies the guest artefacts of amd64 and arm64 to `bin/guest/<arch>/lib/sandpit` for GoReleaser. When an architecture folder has a `SHA256SUMS` file, the target checks the files against it. It also runs `make check-glibc` on the libraries. |
 | `make docs` | Writes `docs/cli.md` from the commands of the CLI. Run it after each change of the CLI. `TestReference` in `internal/cli` fails when the file is not current. |
 | `make completions` | Writes the shell completion files to `bin/completions`. |
+| `make vet-windows` | Runs `go vet` with `GOOS=windows` and `CGO_ENABLED=0` for each architecture of `WINDOWS_ARCHES` (amd64 and arm64). See [Check the Windows code](#check-the-windows-code). |
+| `make actionlint` | Checks the files in `.github/workflows` with actionlint at `ACTIONLINT_VERSION`. When `shellcheck` is in `PATH`, actionlint also checks the `run` scripts. `ACTIONLINT_FLAGS` ignores the runner labels `ubuntu-26.04`, which this version does not know. |
+| `make nfpm` | Runs nfpm at `NFPM_VERSION` with `NFPM_ARGS` (default `--version`). |
+| `make desktop` | Builds the desktop app into `bin/sandpit-desktop`. `GTK=3` builds with GTK 3. `DESKTOP_UPDATE_KEY` is the public release key of the updater. See [Build the desktop app](#build-the-desktop-app). |
+| `make desktop-frontend` | Builds the front end of the desktop app into `desktop/frontend/dist` with npm. |
+| `make desktop-bindings` | Writes the TypeScript bindings of the bound services into `desktop/frontend/src/bindings` with the Wails command-line tool. CI fails when the committed files are not current. |
+| `make desktop-check-release` | Checks that `DESKTOP_CHECK_FILE` (default `bin/sandpit-desktop`) is a release build: the tag `production`, the built front end, `-trimpath`, no test tag (`mcp`, `server`, `devtools`, `desktope2e`) and no race detector. With `DESKTOP_REQUIRE_UPDATE_KEY=1`, the app must have the key of `DESKTOP_UPDATE_KEY`. |
+| `make desktop-deb` | Builds the app and its `.deb` package into `bin/desktop` with nfpm and `packaging/desktop/nfpm.yaml`. It runs `desktop-check-release` and checks that the app needs glibc `DESKTOP_GLIBC` (default 2.34) or earlier. Linux only. |
+| `make desktop-rpm` | Builds the app and its `.rpm` package into `bin/desktop`, with the same checks. Linux only. |
+| `make desktop-tarball` | Builds the app, its tarball and its update archive (`_update.tar.gz`, only the program) into `bin/desktop`, with the same checks. Linux only. It needs GNU tar. |
 | `make clean` | Removes `bin/` and `dist/`. |
 
 `make install` replaces each file in `LIBDIR` by rename. A running
@@ -132,6 +236,8 @@ write into the old file would stop it with `SIGBUS`.
 | `make e2e` | Runs the end-to-end tests in `test/e2e` (build tag `e2e`). |
 | `make bench` | Runs the benchmarks in `test/e2e` (build tags `e2e` and `bench`). See [Benchmarks](#benchmarks). |
 | `make lint` | Checks the format with `gofmt` and runs `go vet`. |
+| `make desktop-test` | Runs `go vet`, the unit tests with the race detector and each fuzz target of the desktop module for `DESKTOP_FUZZTIME` (default 5 seconds). |
+| `make desktop-e2e` | Builds the desktop app and runs its end-to-end tests in `desktop/test/e2e` (build tag `desktope2e`) under Xvfb. See [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app). |
 
 The host can have few CPUs. To test one package, run Go directly:
 
@@ -211,12 +317,13 @@ These variables change the end-to-end tests:
 
 | Variable | Use |
 | --- | --- |
-| `SANDPIT_E2E_BACKEND` | The backend of the test sandboxes: `gvisor` (the default), `libkrun` or `vz`. The value `microvm` selects `libkrun` on Linux and `vz` on macOS. The tests write the backend to the `backend` setting of each test daemon. The `libkrun` backend needs `/dev/kvm`, and `vz` needs macOS. |
+| `SANDPIT_E2E_BACKEND` | The backend of the test sandboxes: `gvisor` (the default), `libkrun`, `vz` or `openvmm`. The value `microvm` selects `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows. The tests write the backend to the `backend` setting of each test daemon. The `libkrun` backend needs `/dev/kvm`, `vz` needs macOS, and `openvmm` needs Windows with the Windows Hypervisor Platform. |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary. The default is `runsc` in `PATH`. The `gvisor-bin` folder must be next to it. A path that is not an executable file counts as no `runsc`. The `gvisor` backend needs it. |
-| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing backend a failure: no `runsc` for `gvisor`, or no `/dev/kvm` for `libkrun`. Without it, the tests skip when the backend is missing. CI sets it. |
+| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing backend a failure: no `runsc` for `gvisor`, no `/dev/kvm` for `libkrun`, or no Windows Hypervisor Platform for `openvmm`. Without it, the tests skip when the backend is missing. CI sets it. |
 | `SANDPIT_E2E_UPSTREAM_CA` | A PEM file with the CA certificates of a TLS proxy between your host and the internet. The tests write it to `network.upstream_ca_file`. |
 | `SANDPIT_E2E_TEMPLATE` | The template of the test sandboxes. The default is `alpine:3.22`. The tests pull it one time for each run. |
-| `SANDPIT_E2E_BIN` | The folder with `sandpit`, `sandpitd`, `sandpit-vmm` and `sandpit-init`. The default is the `bin` folder of the repository. |
+| `SANDPIT_E2E_BIN` | The folder with `sandpit`, `sandpitd`, `sandpit-vmm` and `sandpit-init`. The default is the `bin` folder of the repository. On Windows, the programs have the `.exe` suffix, and the daemon also finds `sandpit-init` in `lib\guest\<arch>` next to the folder. |
+| `SANDPIT_E2E_OPENVMM` | The `openvmm.exe` program of the openvmm backend. The tests write it to `microvm.openvmm_path`. Without it, the daemon finds `openvmm.exe` next to `sandpitd.exe`. |
 | `SANDPIT_E2E_<NAME>` | A built copy of a test program in `test/e2e/testdata/<name>`. The variable has the name in upper case, with `_` for `-`. See the table of test programs below. |
 | `SANDPIT_E2E_DOCKER_TEMPLATE` | The template of the Docker Engine tests. The default is `docker:29.10.1-dind`, pinned by digest. |
 | `SANDPIT_E2E_GIT_TEMPLATE` | The template of the clone mode tests. It must have Git. The default is `alpine/git:v2.54.1`, pinned by digest. |
@@ -233,6 +340,8 @@ each run. When there is no `go` command, the test skips.
 | `test/e2e/testdata/portsrv` | `SANDPIT_E2E_PORTSRV` | The port publishing tests |
 | `test/e2e/testdata/sshagent` | `SANDPIT_E2E_SSHAGENT` | The SSH agent tests |
 | `test/e2e/testdata/fsbench` | `SANDPIT_E2E_FSBENCH` | The benchmarks |
+| `test/e2e/testdata/fakebrowser` | `SANDPIT_E2E_FAKEBROWSER` | The OAuth tests. The test daemon runs it as `oauth.open_command`, in place of the web browser of the host. |
+| `test/e2e/testdata/oauthclient` | `SANDPIT_E2E_OAUTHCLIENT` | The OAuth tests. It is a small OAuth client in the guest, in place of an agent. |
 
 The tests pass as root and as a normal user. CI runs them as a normal user
 (rootless). To run them as another user, compile the tests, then run the
@@ -337,9 +446,91 @@ Some tests need more than a gVisor host:
   signs and probes the helper and runs the unit tests. `e2e-vz.yml` runs
   the end-to-end tests on a self-hosted runner.
 
-Each parser of guest data has a fuzz target. To fuzz the targets of some
-packages for a longer time, give the package folders to
-`scripts/fuzz.sh`:
+### Test the phase 3 features
+
+This table tells which tests cover each feature of phase 3. The unit tests
+run with `make test`, and the unit tests of the desktop module run with
+`make desktop-test`. Run the end-to-end tests of each feature as root and
+as a normal user, as for phase 2.
+
+| Feature | Unit tests (packages) | End-to-end tests |
+| --- | --- | --- |
+| Review mode | `internal/overlay`, `internal/review`, `internal/guestproto`, `internal/guest/agent`, `internal/vmm`, `internal/backend/gvisor`, `internal/backend/microvm`, `internal/sandbox`, `internal/server`, `internal/cli`, `pkg/client` | `TestReviewDiffApply`, `TestReviewConflict`, `TestReviewDiscard`, `TestReviewStopped`, `TestReviewRemove`; `TestKVMReviewOverlay` in `internal/backend/microvm` (needs `/dev/kvm`) |
+| OAuth logins | `internal/oauth`, `internal/credentials`, `internal/agents`, `internal/hostopen`, `internal/secrets`, `internal/gateway`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestOAuthHostLogin`, `TestOAuthGuestLogin`, `TestOAuthCodexGuest`, `TestOAuthFilesAtStart`, `TestOAuthBrowserPolicy`, `TestOAuthGeminiGuest`, `TestOAuthGeminiHost`; `TestAgentOAuth` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Template save | `internal/overlay`, `internal/templates`, `internal/templates/savelayer`, `internal/agents`, `internal/guest/agent`, `internal/vmm`, `internal/backend/gvisor`, `internal/backend/microvm`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestTemplateSave`, `TestTemplateSaveRunning`, `TestTemplateSaveReview`; `TestKVMExportVM` in `internal/backend/microvm` (needs `/dev/kvm`) |
+| Registry mirror | `internal/mirror`, `internal/gateway`, `internal/guest/agent`, `internal/sandbox`, `internal/daemon`, `internal/server`, `internal/cli` | `TestMirror`, `TestMirrorAllRegistries` |
+| Environment files and sandbox labels | `internal/envfile`, `internal/policy`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestEnvFile`, `TestSandboxLabels` |
+| Daemon settings, CPU use and the stop of the daemon | `internal/config`, `internal/daemon`, `internal/vmm`, `internal/sandbox`, `internal/server`, `pkg/client` | `TestDaemonSettings`, `TestSandboxCPUUsage`, `TestDaemonShutdownAPI` |
+| Daemon user service | `internal/service`, `internal/cli` | `TestServiceE2E` in `internal/service` (see [Other tests on the host](#other-tests-on-the-host)) |
+| Desktop app | All packages of `desktop/`, and the front end in `desktop/frontend` (Vitest and Playwright) | `TestDesktopNoSockets`, `TestDesktopTray`, `TestDesktopApproval`, `TestDesktopTerminal`, `TestDesktopNoFrames`, `TestDesktopScreens`, `TestDesktopRealDaemon` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
+| openvmm backend (Windows) | `internal/vmm/openvmm`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/gateway/netstack`, `internal/winsec`, `internal/winjail`, `internal/peercred`, `internal/paths`, `internal/secrets`, `internal/fsevents`, `internal/workspace`, `internal/sshagent`, `internal/daemon`, `pkg/client`. Most of these tests run only on Windows. | The suite with `SANDPIT_E2E_BACKEND=openvmm` on a Windows host with the Windows Hypervisor Platform (`e2e-openvmm.yml`); `TestOpenVMMNeedsWindows` on Linux and macOS |
+
+Only CI boots the export VM and the review overlay of a microVM: the
+`kvm-smoke` job of `guest.yml` runs the `TestKVM` tests of
+`internal/backend/microvm` on x86-64 with `/dev/kvm`. These tests use the
+variables of [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun).
+
+### End-to-end tests of the desktop app
+
+The end-to-end tests of the desktop app are in `desktop/test/e2e`, with the
+build tag `desktope2e`. They run the real app on Linux under Xvfb, on a
+private D-Bus session bus. Most tests use a fake daemon
+(`desktop/cmd/sandpit-desktop-fake`). `TestDesktopRealDaemon` uses a real
+`sandpitd` with the gVisor backend.
+
+1. Build the front end:
+
+   ```console
+   $ make desktop-frontend
+   ```
+
+2. Run the tests:
+
+   ```console
+   $ SANDPIT_E2E_RUNSC=/tmp/gvisor/amd64/runsc make desktop-e2e
+   ```
+
+The tests start their own Xvfb server and their own bus, so they do not
+need `xvfb-run`. They build `sandpit-desktop` (tag `production`),
+`sandpit-desktop-e2e` (tags `production` and `desktope2e`) and
+`sandpit-desktop-fake`. The test build has a hook on a Unix socket that
+runs JavaScript in the windows of the app (see `internal/app/e2ehook.go`).
+`make desktop-check-release` refuses a program with the tag `desktope2e`.
+
+These variables change the tests:
+
+| Variable | Use |
+| --- | --- |
+| `SANDPIT_DESKTOP_E2E_BIN` | A folder with `sandpit-desktop`, `sandpit-desktop-e2e` and `sandpit-desktop-fake`. The tests then build none of them. |
+| `SANDPIT_DESKTOP_E2E_SHOTS` | A folder for the screenshots of the tests. The screenshots of `docs/desktop.md` come from this folder (`docs/images/desktop`). |
+| `SANDPIT_DESKTOP_E2E_ROOT` | Set it to `1` to run `TestDesktopRealDaemon` as root, with a daemon that runs as root. Without it, the test runs only as a user that is not root, with a rootless daemon, because the app never runs as root. |
+| `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing Xvfb, `dbus-daemon` or `runsc` a failure. |
+| `SANDPIT_TEST_REQUIRE_DBUS` | Set it to `1` to make a missing `dbus-daemon` a failure in the tests of the private bus. |
+| `SANDPIT_E2E_RUNSC`, `SANDPIT_E2E_UPSTREAM_CA`, `SANDPIT_E2E_TEMPLATE`, `SANDPIT_E2E_BIN` | The same as for the end-to-end tests. `TestDesktopRealDaemon` uses them. Without `SANDPIT_E2E_BIN`, the test builds `sandpit`, `sandpitd`, `sandpit-init` and `sandpit-vmm`. |
+
+To run the tests as another user, compile them, build the programs into a
+folder that the user can read, and run the test binary as that user:
+
+```console
+$ cd desktop && go test -c -tags desktope2e -o /tmp/desktop-e2e/e2e.test ./test/e2e
+$ SANDPIT_DESKTOP_E2E_BIN=/tmp/desktop-e2e/bin SANDPIT_E2E_BIN=/tmp/e2e/bin /tmp/desktop-e2e/e2e.test -test.v -test.run TestDesktopRealDaemon
+```
+
+### Other tests on the host
+
+These tests change a part of the host, so they do not run by default:
+
+| Test | How to run it |
+| --- | --- |
+| `TestServiceE2E` in `internal/service` | Installs, starts, stops and removes the daemon as a per-user service (systemd on Linux, launchd on macOS). Run it as a normal user: `go test -tags servicee2e -run TestServiceE2E -v ./internal/service`. `SANDPIT_SERVICE_E2E_DAEMON` names a `sandpitd` to use. `SANDPIT_SERVICE_E2E_REQUIRE=1` makes a host with no service manager a failure. The `service-linux` job of `desktop.yml` runs it. |
+| `TestRealKeychain` and `TestRealKeychainChunks` in `internal/secrets` | Use the real keychain of the user: the keychain of macOS or the Credential Manager of Windows, for example. Set `SANDPIT_TEST_KEYCHAIN=1`. The tests skip when there is no keychain. The `macos` and `windows` jobs of `ci.yml` run them. |
+
+### Fuzz targets
+
+Each parser of guest data and of other untrusted input has a fuzz target.
+`make fuzz` runs all fuzz targets of the module and of the desktop module.
+To fuzz the targets of some packages for a longer time, give the package
+folders to `scripts/fuzz.sh`:
 
 ```console
 $ FUZZTIME=1m scripts/fuzz.sh ./internal/guestproto ./internal/sshagent
@@ -352,7 +543,7 @@ These are the fuzz targets of phase 2:
 | `internal/approvals` | `FuzzSignatureText` |
 | `internal/backend/helperproc` | `FuzzCleanLogTail`, `FuzzParsePID`, `FuzzParseProcArgs` |
 | `internal/backend/microvm` | `FuzzCleanLogTail`, `FuzzParseProbe`, `FuzzParseVZProbe` |
-| `internal/cli` | `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzParsePortSpec`, `FuzzStoreManifest` |
+| `internal/cli` | `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzStoreManifest` |
 | `internal/credentials` | `FuzzParseAWSSecret`, `FuzzPrepareAWS`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzSigV4Canonical` |
 | `internal/fsevents` | `FuzzParseEvents`, `FuzzStreamEvent` |
 | `internal/gateway/netstack` | `FuzzDgramFrame` |
@@ -364,6 +555,42 @@ These are the fuzz targets of phase 2:
 | `internal/sshagent` | `FuzzAgentFrame`, `FuzzParseSignData`, `FuzzSessionBind` |
 | `internal/vmm` | `FuzzLineLog`, `FuzzParseCgroupBytes`, `FuzzParseProcCgroup`, `FuzzParsePss` |
 | `internal/vmm/vmspec` | `FuzzParse` |
+
+These are the fuzz targets of phase 3. `FuzzParseSpec` of
+`internal/portfwd` replaces `FuzzParsePortSpec` of `internal/cli`. The
+packages in `desktop/` are in the desktop module. To fuzz one of them, run
+`go test -C desktop`, for example
+`go test -C desktop -run '^$' -fuzz '^FuzzParseOpen$' -fuzztime 30s ./internal/bridge`.
+
+| Package | Fuzz targets |
+| --- | --- |
+| `internal/backend/microvm` | `FuzzParseOpenVMMProbe` |
+| `internal/cli` | `FuzzEscapeTerminal` |
+| `internal/credentials` | `FuzzPrepareOAuth` |
+| `internal/daemon` | `FuzzParseWinProxy` |
+| `internal/envfile` | `FuzzLoad` |
+| `internal/fsevents` | `FuzzParseNotify` |
+| `internal/gateway/netstack` | `FuzzStreamLink` |
+| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzMergeAgentFile` |
+| `internal/guestproto` | `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzReadNetFrame`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune` |
+| `internal/mirror` | `FuzzManifestCheck`, `FuzzParseRequest` |
+| `internal/oauth` | `FuzzCallbackQuery`, `FuzzDeviceAnswer`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |
+| `internal/overlay` | `FuzzOverlayWalk`, `FuzzWriteLayer` |
+| `internal/portfwd` | `FuzzParseSpec` |
+| `internal/review` | `FuzzApplyRequest`, `FuzzCompare`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzUnified` |
+| `internal/sandbox` | `FuzzLabelKey`, `FuzzReadBrowserOpen`, `FuzzReviewState`, `FuzzSaveExcludes` |
+| `internal/secrets` | `FuzzChunkHeader` |
+| `internal/service` | `FuzzSystemdUnit` |
+| `internal/templates/savelayer` | `FuzzFilter`, `FuzzScanner` |
+| `internal/vmm` | `FuzzParseCPUStat`, `FuzzParseProcStatTimes`, `FuzzReviewGetPaths` |
+| `internal/vmm/openvmm` | `FuzzParseHybridOK` |
+| `pkg/client` | `FuzzCheckWindowsName` |
+| `desktop/internal/bridge` | `FuzzDecodeClientFrame`, `FuzzParseOpen` |
+| `desktop/internal/doctor` | `FuzzParseDoctor` |
+| `desktop/internal/logs` | `FuzzParseLogLine` |
+| `desktop/internal/notify` | `FuzzNotifyText` |
+| `desktop/internal/security` | `FuzzParseRuntimeCall` |
+| `desktop/internal/update` | `FuzzCheckRelease`, `FuzzParseManifest` |
 
 ### Benchmarks
 
@@ -432,28 +659,78 @@ commit SHAs.
 
 | Workflow | Job | What it does |
 | --- | --- | --- |
-| `ci.yml` | Format, vet and generated code | `make fmt` and `make vet`, then `make generate` with a check that the committed files did not change. |
+| `ci.yml` | Format, vet and generated code | `make fmt`, `make vet` and `make vet-windows`, then `make generate` with a check that the committed files did not change. |
 | `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The job installs the OpenSSH client. |
 | `ci.yml` | Fuzz (short) | `make fuzz FUZZTIME=20s`. |
 | `ci.yml` | Build | `make build` for amd64 and arm64 (with the cross compiler). It checks the architecture of each binary and the `git-remote-sandpit` link. |
-| `ci.yml` | macOS (vz backend) | On an Apple-silicon macOS runner: `go vet` with and without cgo, the build of the macOS programs, an ad hoc signature of `sandpit-vmm` with a check of the entitlement, the probe of the helper, and the unit tests of the macOS code with the race detector. The other unit tests also run, but their result does not fail the job. The job cannot boot a VM. |
+| `ci.yml` | macOS (vz backend) | On an Apple-silicon macOS runner: `go vet` with and without cgo, the build of the macOS programs, an ad hoc signature of `sandpit-vmm` with a check of the entitlement, the probe of the helper, and the unit tests of the macOS code with the race detector. `TestRealKeychain` and `TestRealKeychainChunks` run against the login keychain of the runner. The other unit tests also run, but their result does not fail the job. The job cannot boot a VM. |
+| `ci.yml` | Windows | On `windows-latest` (amd64) and `windows-11-arm` (arm64), with `CGO_ENABLED=0`: `go vet`, the build of the Windows programs with a check of the architecture, the unit tests of the Windows code (no race detector), and `TestRealKeychain` and `TestRealKeychainChunks` against the Credential Manager. `sandpit doctor` and all other unit tests also run, but their result does not fail the job. The job cannot boot a VM. |
 | `ci.yml` | End-to-end tests (gVisor) | `make e2e` as a normal user (rootless), with `SANDPIT_E2E_REQUIRE=1` and `SANDPIT_TEST_REQUIRE_IPV6=1`. |
 | `ci.yml` | Guest artefacts | Calls `guest.yml`, so that a change of `packaging/guest` is tested in the same run. |
 | `ci.yml` | End-to-end tests (libkrun) | The whole end-to-end suite with `SANDPIT_E2E_BACKEND=libkrun` on `ubuntu-26.04` with `/dev/kvm`, with the amd64 guest artefacts in `/usr/lib/sandpit`. It also installs `runsc`, `uidmap` and subordinate IDs, because `sandpit doctor` checks them. The test timeout is 100 minutes. |
 | `guest.yml` | Build | Builds the guest artefacts for amd64 and arm64 with the scripts in `packaging/guest`, or gets them from the cache. The cache key is a hash of the inputs. |
-| `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). It shows the seccomp and Landlock records of the jail. |
+| `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). Then it boots sandboxes in the microVM driver: the `TestKVM` tests of `internal/backend/microvm`, for example the review overlay (`TestKVMReviewOverlay`) and the export VM (`TestKVMExportVM`). It shows the seccomp and Landlock records of the jail. |
 | `e2e-vz.yml` | End-to-end tests (vz) | A maintainer starts it by hand (`workflow_dispatch`). It runs the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on a self-hosted runner with the labels `self-hosted`, `macOS` and `ARM64`. At the end, it stops each program of the run that still runs, because the helper of a sandbox keeps running when the daemon stops. It never runs for a pull request. |
 | `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](#benchmarks). |
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
 | `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. |
 | `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image. It pushes no image. |
-| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` on it. |
-| `release.yml` | Guest artefacts, macOS tarball, GoReleaser | See [Releases](#releases). |
+| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` and `TestAgentOAuth` on it. |
+| `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
+| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke` and `TestAgentOAuth` on them. It pushes no image. |
+| `e2e-openvmm.yml` | Guest artefacts, `openvmm.exe` (amd64) | Calls `guest.yml`, and builds `openvmm.exe` on a GitHub Windows runner with `packaging/windows/build-openvmm.ps1`, or gets it from the cache. |
+| `e2e-openvmm.yml` | End-to-end tests (openvmm) | Each night and on a manual run (with an optional `-run` pattern): the probe of the openvmm backend, then the end-to-end tests with `SANDPIT_E2E_BACKEND=openvmm` on a self-hosted runner with the labels `self-hosted`, `Windows` and `X64` and the Windows Hypervisor Platform. The runner runs as a standard user. The repository variable `SANDPIT_E2E_WINDOWS=true` turns the job on. It never runs for a pull request. |
+| `desktop.yml` | Desktop unit tests (no GTK) | `go vet`, the unit tests (race) and the fuzz targets of the desktop packages that do not need Wails. |
+| `desktop.yml` | Desktop front end | `npm ci --ignore-scripts`, `npm audit` (information only), ESLint, the TypeScript check, Vitest, the build, and the Playwright tests against the mock build of the front end. |
+| `desktop.yml` | Desktop bindings are up to date | `make desktop-bindings` must give no change in `desktop/frontend/src/bindings`. |
+| `desktop.yml` | Desktop app on Linux (GTK 4) | On Ubuntu 24.04: the tests of the Wails packages, a release build with a test release key (`make desktop-check-release`), the `.deb`, `.rpm` and tarballs with an update manifest, an install of the `.deb`, and `make desktop-e2e` against a rootless gVisor daemon. |
+| `desktop.yml` | Desktop app on macOS | The unit tests, a release build, and `Sandpit.app` and its disk image with an ad hoc signature and no guest files. |
+| `desktop.yml` | Desktop app on Windows | The unit tests, a release build, an MSI with placeholder files for `openvmm.exe` and the guest files, an install of the MSI, and `sandpit-desktop.exe --version` from the installed files. |
+| `desktop.yml` | Daemon user service on Linux (systemd) | `TestServiceE2E` with the systemd user manager of the runner user. |
+| `release.yml` | Guest artefacts, macOS tarball, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, update manifests | See [Releases](#releases). |
 
-`guest.yml` also runs when `internal/vmm`, `internal/guestproto` or
-`internal/guest/agent` changes, for the KVM smoke test. `templates.yml`
-runs when `templates/` changes. All end-to-end jobs set
-`SANDPIT_TEST_REQUIRE_IPV6=1`.
+`guest.yml` also runs when `internal/vmm`, `internal/backend/microvm`,
+`internal/guestproto` or `internal/guest/agent` changes, for the KVM smoke
+test. `templates.yml` runs when `templates/` changes. All end-to-end jobs
+on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. The jobs of `desktop.yml` run
+only when the repository variable `SANDPIT_DESKTOP_CI` is `true`.
+
+These repository variables and secrets turn on jobs or give them keys:
+
+| Name | Kind | Use |
+| --- | --- | --- |
+| `SANDPIT_DESKTOP_CI` | Variable | `true` turns on the jobs of `desktop.yml`. |
+| `SANDPIT_AGENTS_LATEST` | Variable | `true` turns on `agents-latest.yml`. |
+| `SANDPIT_E2E_WINDOWS` | Variable | `true` turns on the end-to-end job of `e2e-openvmm.yml`. Set it only when each self-hosted Windows x64 runner has the Windows Hypervisor Platform. |
+| `SANDPIT_RELEASE_DARWIN` | Variable | `true` turns on the macOS tarball of `release.yml`. The disk image of the desktop app also needs it. |
+| `SANDPIT_RELEASE_WINDOWS` | Variable | `true` turns on the jobs `openvmm` and `windows` of `release.yml`. |
+| `SANDPIT_RELEASE_DESKTOP` | Variable | `true` turns on the desktop jobs of `release.yml`. |
+| `SANDPIT_UPDATE_PUBLIC_KEY` | Variable | The public release key of the updater of the desktop app (the output of `sandpit-update-manifest public-key`). Without it, the released apps never look for updates. |
+| `SANDPIT_UPDATE_KEY` | Secret | The ed25519 private release key in the PKCS#8 PEM form. Only the job `desktop-update-manifest` gets it. |
+| `SANDPIT_WINDOWS_CERT_PFX`, `SANDPIT_WINDOWS_CERT_PASSWORD` | Secrets | The Authenticode certificate (a PFX file in base64) and its password. Without them, the Windows files have no signature. |
+| `SANDPIT_WINDOWS_TIMESTAMP_URL` | Variable | Another time-stamp service for the Authenticode signature. The default is `http://timestamp.digicert.com`. |
+
+### The OAuth drift check
+
+Sandpit copies some OAuth values from the agents: the client IDs, the
+endpoints, the authorize parameters, the redirect forms and the names of
+the agent files. A new agent version can change them.
+`scripts/oauth-drift.sh` checks the values against the npm packages of
+the agents. It downloads the packages with `npm pack`. It never installs
+or runs a package.
+
+```console
+$ scripts/oauth-drift.sh
+$ scripts/oauth-drift.sh --latest codex
+$ scripts/oauth-drift.sh gemini@0.71.1
+```
+
+With no agent, the script checks `claude-code`, `codex` and `gemini`.
+Without `--latest`, it checks the pinned version of the Dockerfile of the
+official template. The exit code is 0 when the packages have all values,
+1 when a value is missing or a download fails, and 2 for a usage error.
+Run the script before you change the pinned version of one of these
+agents. It needs `npm` and `node`.
 
 ## Code rules
 
@@ -569,7 +846,7 @@ By making a contribution to this project, I certify that:
 ## Releases
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has three jobs:
+(`.github/workflows/release.yml`) has eight jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
@@ -586,9 +863,35 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
    `APPLE_DEVELOPER_ID_PASSWORD` and `APPLE_DEVELOPER_ID_NAME` exist. It
    notarises only when `APPLE_NOTARY_KEY`, `APPLE_NOTARY_KEY_ID` and
    `APPLE_NOTARY_ISSUER` also exist. Without them, it signs ad hoc.
-3. GoReleaser (`.goreleaser.yaml`) runs in an Ubuntu 22.04 container, so
+3. `openvmm.exe`: `packaging/windows/build-openvmm.ps1` builds
+   `openvmm.exe` for amd64 and arm64 from the OpenVMM source that
+   `packaging/guest/VERSIONS` pins.
+4. Windows installers: the MSI installers for amd64 and arm64
+   (`packaging/windows/sandpit.wxs`) and the winget manifests
+   (`scripts/winget-manifest.sh`). The jobs 3 and 4 are off. The
+   repository variable `SANDPIT_RELEASE_WINDOWS=true` turns them on. The
+   project publishes no Windows files until the openvmm backend is ready.
+   The job signs with Authenticode only when the secrets
+   `SANDPIT_WINDOWS_CERT_PFX` and `SANDPIT_WINDOWS_CERT_PASSWORD` exist.
+5. Desktop app packages: the `.deb` and `.rpm` packages and the tarballs
+   of the desktop app for amd64 and arm64, built on Ubuntu 24.04. Ubuntu
+   22.04 does not have GTK 4 and WebKitGTK 6.0.
+6. Desktop app disk image: `Sandpit.app` with the CLI, the daemon and
+   `sandpit-vmm`, its update archive and the disk image
+   (`packaging/macos/make-dmg.sh`). It signs and notarises as the macOS
+   tarball job does. The jobs 5 and 6 are off. The repository variable
+   `SANDPIT_RELEASE_DESKTOP=true` turns them on. Job 6 also needs
+   `SANDPIT_RELEASE_DARWIN=true`.
+7. GoReleaser (`.goreleaser.yaml`) runs in an Ubuntu 22.04 container, so
    that `sandpit-vmm` needs only glibc 2.34. `make check-glibc` stops the
-   release when `sandpit-vmm` or libkrun needs a newer glibc.
+   release when `sandpit-vmm` or libkrun needs a newer glibc. The job
+   also adds the files of the jobs 2 to 6 that ran to the release.
+8. Desktop app update manifests: after the release, the job writes and
+   signs the update manifests of the desktop app with
+   `sandpit-update-manifest` and the secret `SANDPIT_UPDATE_KEY`. It
+   uploads `stable.json` and `beta.json` to the GitHub release with the
+   tag `desktop-updates`. A final release goes to the channels stable and
+   beta, a pre-release only to beta.
 
 The release is for Linux on x86-64 and Arm64. It has tarballs, `.deb` and
 `.rpm` packages, SBOMs, `checksums.txt` and a keyless cosign signature of
@@ -598,7 +901,18 @@ The release is for Linux on x86-64 and Arm64. It has tarballs, `.deb` and
 `sandpit-guest-src_<version>.tar`, the GPL and LGPL source of the guest
 kernel, libkrunfw and e2fsprogs (see
 [packaging/guest/README.md](packaging/guest/README.md#the-source-archive)).
-The release has no macOS files while the macOS job is off.
+The release has no macOS, Windows or desktop files while their jobs are
+off.
+
+The Windows installer puts the programs, `openvmm.exe` and
+`sandpit-desktop.exe` into `bin`, and the guest kernel (`vmlinux` on x64,
+`Image` on Arm64), `sandpit-init` and `mke2fs` into `lib\guest\<arch>`.
+Its `licenses` folder has `LICENSE.txt`, `NOTICE.txt`,
+`openvmm-LICENSE.txt`, `openvmm-third-party.txt` (the licences of the
+Rust crates in `openvmm.exe`) and `guest-source.txt`. The Linux packages
+and the tarball of the desktop app and `Sandpit.app` have `LICENSE` and
+`NOTICE`. When a module or an npm package of the desktop app changes,
+update `NOTICE`.
 
 The builds are reproducible: the same commit gives the same static
 binaries. `sandpit-vmm` is a cgo build, so its result also depends on the

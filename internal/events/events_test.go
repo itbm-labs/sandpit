@@ -1,6 +1,7 @@
 package events
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -86,5 +87,62 @@ func TestBusSeqFitsJavaScript(t *testing.T) {
 	e := NewBus(1).Publish(Event{Type: TypeAlert})
 	if e.Seq <= 0 || e.Seq >= 1<<53 {
 		t.Fatalf("seq %d", e.Seq)
+	}
+}
+
+// eventJSON writes v as JSON, checks the text, and reads it back into a
+// new value of the same type.
+func eventJSON[T comparable](t *testing.T, v T, want string) {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != want {
+		t.Errorf("%T as JSON:\n got %s\nwant %s", v, b, want)
+	}
+	var back T
+	if err := json.Unmarshal(b, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back != v {
+		t.Errorf("%T after a round trip: got %+v, want %+v", v, back, v)
+	}
+}
+
+// The data of the review and OAuth events keeps its JSON keys, which the
+// API documents for GET /v1/events.
+func TestNewEventData(t *testing.T) {
+	eventJSON(t, Review{Sandbox: "s1", Action: ReviewActionApply, Applied: 3, Refused: 1, Conflicts: 2},
+		`{"sandbox":"s1","action":"apply","applied":3,"discarded":0,"refused":1,"conflicts":2}`)
+	eventJSON(t, Review{Sandbox: "s1", Action: ReviewActionDiscard, Discarded: 4},
+		`{"sandbox":"s1","action":"discard","applied":0,"discarded":4,"refused":0,"conflicts":0}`)
+	eventJSON(t, OAuthBrowser{Sandbox: "s1", Decision: OAuthBrowserNotOpened, Host: "claude.com", Path: "/oauth/authorize",
+		Login: true, RedirectPort: 54545, URL: "https://claude.com/oauth/authorize?x=1"},
+		`{"sandbox":"s1","decision":"not-opened","host":"claude.com","path":"/oauth/authorize","login":true,`+
+			`"redirect_port":54545,"url":"https://claude.com/oauth/authorize?x=1"}`)
+	eventJSON(t, OAuthBrowser{Sandbox: "s1", Decision: OAuthBrowserDenied, Reason: "policy", Host: "example.com", Path: "/"},
+		`{"sandbox":"s1","decision":"denied","reason":"policy","host":"example.com","path":"/","login":false}`)
+	eventJSON(t, OAuthLogin{ID: "op1", Origin: OAuthOriginHost, Scope: "global", Service: "anthropic", State: OAuthLoginSucceeded, AccountEmail: "me@example.com"},
+		`{"id":"op1","origin":"host","scope":"global","service":"anthropic","state":"succeeded","account_email":"me@example.com"}`)
+	eventJSON(t, OAuthLogin{Origin: OAuthOriginSandbox, Scope: "s1", Service: "openai", State: OAuthLoginFailed, Error: "denied"},
+		`{"origin":"sandbox","scope":"s1","service":"openai","state":"failed","error":"denied"}`)
+	eventJSON(t, OAuthRefresh{Scope: "global", Service: "anthropic", OK: true},
+		`{"scope":"global","service":"anthropic","ok":true}`)
+
+	for _, c := range []struct{ got, want string }{
+		{TypeReview, "review"},
+		{TypeOAuthBrowser, "oauth.browser"},
+		{TypeOAuthLogin, "oauth.login"},
+		{TypeOAuthRefresh, "oauth.refresh"},
+		{AlertOAuthNeedsLogin, "oauth-needs-login"},
+		{OAuthBrowserOpened, "opened"},
+		{OAuthBrowserAsked, "asked"},
+		{OAuthLoginStarted, "started"},
+		{OAuthLoginCancelled, "cancelled"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
 	}
 }

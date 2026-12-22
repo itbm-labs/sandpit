@@ -1,0 +1,14 @@
+diff --git a/run.sh b/run.sh
+old mode 100644
+new mode 100755
+diff --git a/strip b/strip
+old mode 100755
+new mode 100644
+diff --git a/tool b/tool
+old mode 100644
+new mode 100755
+--- a/tool
++++ b/tool
+@@ -1,1 +1,1 @@
+-v1
++v2

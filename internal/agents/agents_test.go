@@ -2,8 +2,10 @@ package agents
 
 import (
 	"encoding/json"
+	"path"
 	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -60,22 +62,34 @@ func TestBuiltin(t *testing.T) {
 		Template:    mustRef(t, "claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
 		Services:    []string{"anthropic", "aws", "github"},
-		Rules:       []string{"api.anthropic.com:443"},
+		Rules:       []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:       1,
-		available:   true,
+		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
+		StatePaths: []string{
+			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
+			"~/.claude/statsig", "~/.claude/.credentials.json",
+		},
+		available: true,
 	}
-	if !reflect.DeepEqual(claude, wantClaude) {
+	if !sameAgent(claude, wantClaude) {
 		t.Errorf("claude = %+v", claude)
 	}
 	codex, _ := Lookup("codex")
 	if codex.Template != mustRef(t, "codex") || !reflect.DeepEqual(codex.Command, []string{"codex", "--dangerously-bypass-approvals-and-sandbox"}) ||
-		!reflect.DeepEqual(codex.Services, []string{"openai", "github"}) || !reflect.DeepEqual(codex.Rules, []string{"api.openai.com:443"}) {
+		!reflect.DeepEqual(codex.Services, []string{"openai", "github"}) ||
+		!reflect.DeepEqual(codex.Rules, []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"}) ||
+		!sameAgent(Agent{OAuth: codex.OAuth}, Agent{OAuth: &OAuth{Service: "openai", Files: codexFiles}}) {
 		t.Errorf("codex = %+v", codex)
 	}
 	gemini, _ := Lookup("gemini")
+	wantGeminiRules := []string{
+		"generativelanguage.googleapis.com:443", "accounts.google.com:443",
+		"oauth2.googleapis.com:443", "cloudcode-pa.googleapis.com:443",
+	}
 	if gemini.Template != mustRef(t, "gemini") || !reflect.DeepEqual(gemini.Command, []string{"gemini", "--yolo"}) ||
-		!reflect.DeepEqual(gemini.Services, []string{"google", "github"}) || !reflect.DeepEqual(gemini.Rules, []string{"generativelanguage.googleapis.com:443"}) {
+		!reflect.DeepEqual(gemini.Services, []string{"google", "github"}) || !reflect.DeepEqual(gemini.Rules, wantGeminiRules) ||
+		!sameAgent(Agent{OAuth: gemini.OAuth}, Agent{OAuth: &OAuth{Service: "google", Files: geminiFiles}}) {
 		t.Errorf("gemini = %+v", gemini)
 	}
 	shell, _ := Lookup("shell")
@@ -154,6 +168,27 @@ func TestBuiltin(t *testing.T) {
 	if Builtin()[0].Rules[0] == "x" {
 		t.Error("Builtin returns shared slices")
 	}
+	claude.OAuth.Service = "evil"
+	if again, _ := Lookup("claude"); again.OAuth.Service != "anthropic" {
+		t.Error("Lookup returns a shared OAuth adapter")
+	}
+	for _, a := range all {
+		if (a.OAuth != nil) != (a.Name == "claude" || a.Name == "codex" || a.Name == "gemini") {
+			t.Errorf("%s: OAuth adapter %v", a.Name, a.OAuth)
+		}
+	}
+}
+
+// sameAgent tells if two adapters are equal. reflect.DeepEqual is false
+// for two func values that are not nil, so the OAuth adapters compare by
+// their service and by the address of their Files function.
+func sameAgent(a, b Agent) bool {
+	oa, ob := a.OAuth, b.OAuth
+	a.OAuth, b.OAuth = nil, nil
+	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
+		return false
+	}
+	return oa == nil || (oa.Service == ob.Service && reflect.ValueOf(oa.Files).Pointer() == reflect.ValueOf(ob.Files).Pointer())
 }
 
 func TestWithLabels(t *testing.T) {
@@ -164,7 +199,7 @@ func TestWithLabels(t *testing.T) {
 		check  func(t *testing.T, a Agent)
 	}{
 		{"none", nil, func(t *testing.T, a Agent) {
-			if !reflect.DeepEqual(a, base) {
+			if !sameAgent(a, base) {
 				t.Errorf("changed: %+v", a)
 			}
 		}},
@@ -209,7 +244,7 @@ func TestWithLabels(t *testing.T) {
 			"io.sandpit.agent.rules":    `["bad host"]`,
 			"io.sandpit.agent.env":      `{"1BAD": "x"}`,
 		}, func(t *testing.T, a Agent) {
-			if !reflect.DeepEqual(a, base) {
+			if !sameAgent(a, base) {
 				t.Errorf("invalid labels were applied: %+v", a)
 			}
 		}},
@@ -218,7 +253,7 @@ func TestWithLabels(t *testing.T) {
 			"io.sandpit.agent.env":     `{"A": 1}`,
 			"io.sandpit.agent.rules":   `null`,
 		}, func(t *testing.T, a Agent) {
-			if !reflect.DeepEqual(a, base) {
+			if !sameAgent(a, base) {
 				t.Errorf("broken labels were applied: %+v", a)
 			}
 		}},
@@ -226,7 +261,7 @@ func TestWithLabels(t *testing.T) {
 			"io.sandpit.agent.command": `["a\u0000b"]`,
 			"io.sandpit.agent.env":     `{"A": "x\u0000"}`,
 		}, func(t *testing.T, a Agent) {
-			if !reflect.DeepEqual(a, base) {
+			if !sameAgent(a, base) {
 				t.Errorf("NUL labels were applied: %+v", a)
 			}
 		}},
@@ -286,7 +321,7 @@ func FuzzWithLabels(f *testing.F) {
 				t.Fatalf("invalid env %q=%q", k, v)
 			}
 		}
-		if again, _ := Lookup("claude"); !reflect.DeepEqual(again, base) {
+		if again, _ := Lookup("claude"); !sameAgent(again, base) {
 			t.Fatal("WithLabels changed the built-in adapter")
 		}
 	})
@@ -331,5 +366,43 @@ func TestTemplateFor(t *testing.T) {
 	old := Agent{Name: "claude", Template: "sandpit.invalid/claude-code:0123456789ab"}
 	if old.TemplateFor(base) != old.Template {
 		t.Errorf("old name: TemplateFor = %q", old.TemplateFor(base))
+	}
+}
+
+// Each state path is absolute or starts with "~/", and is clean. The
+// credential files of the OAuth adapters are state paths, so that a
+// template save leaves them out. Lookup returns a copy.
+func TestStatePaths(t *testing.T) {
+	for _, a := range Builtin() {
+		for _, p := range a.StatePaths {
+			rest, home := strings.CutPrefix(p, "~/")
+			if !home && !strings.HasPrefix(p, "/") {
+				t.Errorf("%s: state path %q is not absolute and does not start with ~/", a.Name, p)
+				continue
+			}
+			if home && (rest == "" || path.Clean(rest) != rest || strings.HasPrefix(rest, "../") || rest == "..") {
+				t.Errorf("%s: state path %q is not clean", a.Name, p)
+			}
+			if !home && (p == "/" || path.Clean(p) != p) {
+				t.Errorf("%s: state path %q is not clean", a.Name, p)
+			}
+		}
+	}
+	for _, c := range []struct{ name, want string }{
+		{"claude", "~/.claude/.credentials.json"},
+		{"codex", "~/.codex/auth.json"},
+		{"gemini", "~/.gemini/oauth_creds.json"},
+		// The account of the Google login, which the adapter writes.
+		{"gemini", "~/.gemini/google_accounts.json"},
+	} {
+		a, _ := Lookup(c.name)
+		if !slices.Contains(a.StatePaths, c.want) {
+			t.Errorf("%s: state paths %q, want %q in them", c.name, a.StatePaths, c.want)
+		}
+	}
+	a, _ := Lookup("claude")
+	a.StatePaths[0] = "/changed"
+	if again, _ := Lookup("claude"); again.StatePaths[0] == "/changed" {
+		t.Error("Lookup did not copy the state paths")
 	}
 }

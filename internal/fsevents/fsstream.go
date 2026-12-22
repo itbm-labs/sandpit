@@ -1,4 +1,4 @@
-//go:build linux || darwin
+//go:build linux || darwin || windows
 
 package fsevents
 
@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/itbm/sandpit/internal/guestproto"
@@ -20,7 +19,8 @@ import (
 // Watch. The stream watches the roots and all folders under them. For each
 // changed item, it gives the absolute path and the flags. This file maps a
 // stream event to the FSEvent of a Watch. It has no cgo, so that its tests
-// also run on Linux.
+// also run on Linux. The Windows Source uses the same mapping for its
+// change records (see notify.go).
 //
 // The flags of an item can also tell the older changes of the same path,
 // because the system merges the events of a path. Thus the kind does not
@@ -74,10 +74,6 @@ const (
 	// reads at a time.
 	streamReadBatch = 256
 )
-
-// streamDirFlags are the flags to open a folder in reportTree. O_NOFOLLOW
-// refuses a link, and O_DIRECTORY refuses a file that is not a folder.
-const streamDirFlags = os.O_RDONLY | syscall.O_DIRECTORY | syscall.O_NOFOLLOW
 
 // streamWatch maps the events of the stream of one Watch.
 type streamWatch struct {
@@ -342,7 +338,7 @@ func (sw *streamWatch) reportTree(root uint16, rel string) {
 	for len(dirs) > 0 && n <= MaxPending {
 		dir := dirs[len(dirs)-1]
 		dirs = dirs[:len(dirs)-1]
-		f, err := sr.open.OpenFile(dir, streamDirFlags, 0)
+		f, err := openStreamDir(sr.open, dir)
 		if err != nil {
 			continue
 		}

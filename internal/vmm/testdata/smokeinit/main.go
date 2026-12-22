@@ -10,14 +10,25 @@
 //  4. On OpShutdown, it powers the VM off with the reboot command of the
 //     guest agent (see powerOffCmd in package guest/agent).
 //
+// It also writes "report" lines with facts about the VM: the number of
+// CPUs, the mode of the init file and the virtio-blk disks. The Windows
+// spike (scripts/windows/spike.ps1) reads these lines from the console.
+// When the kernel command line has spikeParam, the init also checks the
+// read-write share for the spike (see spikeShare). TestKVMSmoke ignores
+// the report lines.
+//
 // The test builds it as a static binary.
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -35,12 +46,20 @@ const (
 	shareFile = "smoke"
 )
 
+// spikeParam turns on the share checks of the Windows spike. The kernel
+// gives a command line parameter "name=value" that it does not know to
+// init as an environment variable. A name with a dot is a module
+// parameter, so the name has no dot.
+const spikeParam = "sandpit_spike"
+
 func main() {
 	_ = unix.Mount("devtmpfs", "/dev", "devtmpfs", unix.MS_NOSUID, "")
 	_ = unix.Mount("sysfs", "/sys", "sysfs", unix.MS_NOSUID|unix.MS_NODEV|unix.MS_NOEXEC, "")
 	logf("started")
-	if err := writeShare(); err != nil {
-		logf("share %s: %v", shareTag, err)
+	report()
+	shareErr := writeShare()
+	if shareErr != nil {
+		logf("share %s: %v", shareTag, shareErr)
 	}
 	ln, err := listen(guestproto.VsockPort)
 	if err != nil {
@@ -48,6 +67,11 @@ func main() {
 		powerOff()
 	}
 	logf("listening on vsock port %d", guestproto.VsockPort)
+	if os.Getenv(spikeParam) == "1" {
+		// The checks run after the listen, so that they do not change the
+		// time to the first hello.
+		go spikeShare(shareErr == nil)
+	}
 	h := handler{stop: make(chan struct{})}
 	go func() {
 		for {
@@ -92,6 +116,148 @@ func writeShare() error {
 		return err
 	}
 	return os.WriteFile("/mnt/"+shareFile, []byte(Agent+"\n"), 0o644)
+}
+
+// report writes the report lines that need no share: "report cpus N",
+// "report init-mode MODE" and one "report disk NAME serial=S ro=0|1" line
+// for each virtio-blk disk.
+func report() {
+	logf("report cpus %d", runtime.NumCPU())
+	if fi, err := os.Stat(os.Args[0]); err != nil {
+		logf("report init-mode error %v", err)
+	} else {
+		logf("report init-mode %04o", fi.Mode().Perm())
+	}
+	entries, err := os.ReadDir("/sys/block")
+	if err != nil {
+		logf("report disk error %v", err)
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, "vd") {
+			continue
+		}
+		logf("report disk %s serial=%s ro=%s", name, readSys("/sys/block/"+name+"/serial"), readSys("/sys/block/"+name+"/ro"))
+	}
+}
+
+// readSys reads a short sysfs value. It gives "-" when the file cannot be
+// read, and it replaces each space and control character with "_".
+func readSys(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return "-"
+	}
+	v := strings.TrimSpace(string(b))
+	if len(v) > 64 {
+		v = v[:64]
+	}
+	v = strings.Map(func(r rune) rune {
+		if r <= ' ' || r == 0x7f {
+			return '_'
+		}
+		return r
+	}, v)
+	if v == "" {
+		return "-"
+	}
+	return v
+}
+
+// spikeShare checks the read-write share for check S6 of the Windows spike.
+// It writes these report lines, and "report done" at the end:
+//
+//   - "exec-before MODE|none": the mode of the file smoke-exec at the start.
+//     The spike starts the VM two times with the same share, so the second
+//     start shows if the mode of the first start stays.
+//   - "exec-after MODE": the mode of smoke-exec after chmod 0755.
+//   - "case sensitive|insensitive": whether "CaseTest" is also "casetest".
+//   - "rename-open ok|error ...": a rename over a file that is open.
+//   - "walk files=N dirs=N ms=N" or "walk none": the time of a walk with
+//     lstat over the folder tree, as "git status" does. The spike script
+//     makes the tree.
+func spikeShare(mounted bool) {
+	defer logf("report done")
+	if !mounted {
+		logf("report share error not mounted")
+		return
+	}
+	exe := "/mnt/smoke-exec"
+	before := "none"
+	if fi, err := os.Lstat(exe); err == nil {
+		before = fmt.Sprintf("%04o", fi.Mode().Perm())
+	}
+	logf("report exec-before %s", before)
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o644); err != nil {
+		logf("report exec-after error %v", err)
+	} else if err := os.Chmod(exe, 0o755); err != nil {
+		logf("report exec-after error %v", err)
+	} else if fi, err := os.Lstat(exe); err != nil {
+		logf("report exec-after error %v", err)
+	} else {
+		logf("report exec-after %04o", fi.Mode().Perm())
+	}
+
+	if err := os.WriteFile("/mnt/CaseTest", []byte("case\n"), 0o644); err != nil {
+		logf("report case error %v", err)
+	} else {
+		_, err := os.Lstat("/mnt/casetest")
+		switch {
+		case err == nil:
+			logf("report case insensitive")
+		case errors.Is(err, fs.ErrNotExist):
+			logf("report case sensitive")
+		default:
+			logf("report case error %v", err)
+		}
+		_ = os.Remove("/mnt/CaseTest")
+	}
+
+	a, b := "/mnt/rename-a", "/mnt/rename-b"
+	err := os.WriteFile(a, []byte("a\n"), 0o644)
+	if err == nil {
+		err = os.WriteFile(b, []byte("b\n"), 0o644)
+	}
+	if err == nil {
+		var f *os.File
+		if f, err = os.Open(a); err == nil {
+			err = os.Rename(b, a)
+			f.Close()
+		}
+	}
+	if err != nil {
+		logf("report rename-open error %v", err)
+	} else {
+		logf("report rename-open ok")
+	}
+	_ = os.Remove(a)
+	_ = os.Remove(b)
+
+	start := time.Now()
+	files, dirs := 0, 0
+	err = filepath.WalkDir("/mnt/tree", func(_ string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if _, err := d.Info(); err != nil {
+			return err
+		}
+		if d.IsDir() {
+			dirs++
+		} else {
+			files++
+		}
+		return nil
+	})
+	switch {
+	case errors.Is(err, fs.ErrNotExist) && files == 0 && dirs == 0:
+		logf("report walk none")
+	case err != nil:
+		logf("report walk error %v", err)
+	default:
+		logf("report walk files=%d dirs=%d ms=%d", files, dirs, time.Since(start).Milliseconds())
+	}
 }
 
 // logf writes a kernel log message. The level 2 (critical) puts it on the

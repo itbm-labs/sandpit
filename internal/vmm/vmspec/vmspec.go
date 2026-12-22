@@ -1,11 +1,13 @@
 // Package vmspec is the description of one microVM. The daemon fills a VM
 // and gives it to the VMM helper in its configuration file (vmm.json of
-// "sandpit-vmm krun --config" or "sandpit-vmm vz --config"). The helper
-// gives the VM to the VMM binding.
+// "sandpit-vmm krun --config", "sandpit-vmm vz --config" or "sandpit-vmm
+// openvmm --config"). The helper gives the VM to the VMM binding.
 //
-// One description serves both VMMs: libkrun on Linux (package vmm/krun) and
-// Virtualization.framework on macOS (package vmm/vz). Only these binding
-// packages make VMM calls. A change of a VMM API thus changes one package.
+// One description serves all three VMMs: libkrun on Linux (package
+// vmm/krun), Virtualization.framework on macOS (package vmm/vz) and
+// openvmm.exe on Windows (package vmm/openvmm, which turns the description
+// into the command line of openvmm.exe). Only these binding packages make
+// VMM calls. A change of a VMM API thus changes one package.
 //
 // A VM has these parts:
 //
@@ -20,7 +22,10 @@
 //   - The agent channel: one vsock port. The VMM listens on a Unix socket
 //     on the host and sends each connection to the guest agent.
 //   - The network card (optional). It is attached to the user-space
-//     network stack of the helper through a SOCK_DGRAM Unix socket.
+//     network stack of the helper through a SOCK_DGRAM Unix socket. On
+//     OpenVMM, the guest has no network card in the VMM: the guest sends
+//     its Ethernet frames over a vsock stream to the network stack (see
+//     Net.Stream).
 //   - The console (optional).
 //
 // The description has no setting for a network path that does not go
@@ -112,8 +117,8 @@ type VM struct {
 	// library holds the guest kernel.
 	Libkrunfw string `json:"libkrunfw,omitempty"`
 	// Kernel is the absolute path of the uncompressed guest kernel image
-	// (macOS). The libkrun binding refuses it, because libkrun takes the
-	// kernel from libkrunfw.
+	// (macOS and Windows). The libkrun binding refuses it, because libkrun
+	// takes the kernel from libkrunfw.
 	Kernel string `json:"kernel,omitempty"`
 }
 
@@ -150,7 +155,8 @@ type Agent struct {
 	Socket string `json:"socket"`
 }
 
-// Net is the network card of the guest. Give FD or Path, not both.
+// Net is the network card of the guest. Give FD or Path, not both, or
+// set Stream and give neither.
 type Net struct {
 	// FD is a file descriptor of the helper: a connected SOCK_DGRAM Unix
 	// socket. Each datagram is one Ethernet frame. 0 means no descriptor.
@@ -160,6 +166,15 @@ type Net struct {
 	// socket in the temporary folder ($TMPDIR or /tmp), so the helper
 	// gives FD where it can.
 	Path string `json:"path,omitempty"`
+	// Stream tells that the VMM has no network card for the guest. The
+	// guest makes its own network device and sends its Ethernet frames
+	// over a vsock stream to guestproto.NetVsockPort, one frame after
+	// another with a 2-byte length before each frame (see
+	// guestproto.WriteNetFrame). The helper connects to that port and
+	// gives the connection to its network stack. The OpenVMM helper uses
+	// this, because OpenVMM has no network card that sends all frames to
+	// one peer. A stream network card has no FD and no Path.
+	Stream bool `json:"stream,omitempty"`
 	// MAC is the link address of the guest, in the lower-case form
 	// "5a:94:ef:e4:0c:de". It must be a unicast address, and it must not
 	// be the gateway address.
@@ -323,6 +338,9 @@ func (a *Agent) validate() error {
 
 func (n *Net) validate() error {
 	switch {
+	case n.Stream && (n.FD != 0 || n.Path != ""):
+		return errors.New("net: a stream network card has no fd and no path")
+	case n.Stream:
 	case n.FD != 0 && n.Path != "":
 		return errors.New("net: give fd or path, not both")
 	case n.FD != 0:
@@ -334,7 +352,7 @@ func (n *Net) validate() error {
 			return err
 		}
 	default:
-		return errors.New("net: give fd or path")
+		return errors.New("net: give fd or path, or set stream")
 	}
 	hw, err := net.ParseMAC(n.MAC)
 	if err != nil || len(hw) != 6 || hw.String() != n.MAC {

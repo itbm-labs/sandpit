@@ -319,3 +319,169 @@ func TestRegistryConcurrent(t *testing.T) {
 		t.Errorf("Lookup() = %q, %v; want %s", name, ok, wins[0])
 	}
 }
+
+// TestRegistryTransient checks ReserveTransient: a transient mapping holds
+// its host address against all other mappings, Lookup finds it, and only
+// its release func removes it.
+func TestRegistryTransient(t *testing.T) {
+	r := NewRegistry()
+	rel, err := r.ReserveTransient(ownerA, mp("127.0.0.1:1455", 1455))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name, ok := r.Lookup(DefaultHostIP(), 1455); !ok || name != "alpha" {
+		t.Errorf("Lookup() of a transient mapping = %q, %v", name, ok)
+	}
+
+	// No mapping joins a transient mapping: not the same mapping of the
+	// same sandbox, not an overlap, not another sandbox.
+	for _, tt := range []struct {
+		owner Owner
+		m     Mapping
+	}{
+		{ownerA, mp("127.0.0.1:1455", 1455)},
+		{ownerA, mp("0.0.0.0:1455", 1455)},
+		{ownerB, mp("127.0.0.1:1455", 1455)},
+		{ownerB, mp("[::]:1455", 80)},
+	} {
+		_, _, err := r.Reserve(tt.owner, tt.m)
+		var e *Error
+		if !errors.As(err, &e) || !errors.Is(err, ErrConflict) || !strings.Contains(e.Message, "in use by a login of sandbox alpha") ||
+			!strings.Contains(e.Hint, "10 minutes") {
+			t.Errorf("Reserve(%s, %s) error = %v, want a login conflict", tt.owner.Name, tt.m, err)
+		}
+		if _, err := r.ReserveTransient(tt.owner, tt.m); !errors.Is(err, ErrConflict) {
+			t.Errorf("ReserveTransient(%s, %s) error = %v, want a conflict", tt.owner.Name, tt.m, err)
+		}
+	}
+	// Another address does not overlap.
+	relV6, err := r.ReserveTransient(ownerA, mp("[::1]:1455", 1455))
+	if err != nil {
+		t.Fatalf("ReserveTransient() of [::1]: %v", err)
+	}
+
+	// Release and ReleaseAll keep a transient mapping; ReleaseAll of
+	// another sandbox too.
+	if r.Release(ownerA.ID, DefaultHostIP(), 1455) {
+		t.Error("Release() removed a transient mapping")
+	}
+	if got := r.ReleaseAll(ownerB.ID); len(got) != 0 {
+		t.Errorf("ReleaseAll() of another sandbox = %v", got)
+	}
+	if _, ok := r.Lookup(DefaultHostIP(), 1455); !ok {
+		t.Fatal("the transient mapping is gone")
+	}
+
+	// The release func removes it, and a second call does nothing.
+	rel()
+	rel()
+	if _, ok := r.Lookup(DefaultHostIP(), 1455); ok {
+		t.Error("Lookup() after the release found the mapping")
+	}
+	if _, ok := r.Lookup(netip.IPv6Loopback(), 1455); !ok {
+		t.Error("the release removed the other transient mapping")
+	}
+	// A published port can now take the address. The old release func
+	// does not remove the new mapping.
+	if _, _, err := r.Reserve(ownerB, mp("127.0.0.1:1455", 3000)); err != nil {
+		t.Fatalf("Reserve() after the release: %v", err)
+	}
+	rel()
+	if name, ok := r.Lookup(DefaultHostIP(), 1455); !ok || name != "beta" {
+		t.Errorf("an old release func removed the new mapping: %q, %v", name, ok)
+	}
+	// A transient mapping cannot take a published address.
+	_, err = r.ReserveTransient(ownerA, mp("127.0.0.1:1455", 1455))
+	var e *Error
+	if !errors.As(err, &e) || !errors.Is(err, ErrConflict) || !strings.Contains(e.Message, "published port of sandbox beta") ||
+		!strings.Contains(e.Hint, "sandpit port rm beta") {
+		t.Errorf("ReserveTransient() of a published address: %v", err)
+	}
+
+	// ReleaseAll removes the transient mappings but does not return them.
+	if got := r.ReleaseAll(ownerA.ID); len(got) != 0 {
+		t.Errorf("ReleaseAll() returned transient mappings: %v", got)
+	}
+	if _, ok := r.Lookup(netip.IPv6Loopback(), 1455); ok {
+		t.Error("ReleaseAll() kept a transient mapping")
+	}
+	relV6()
+
+	// Bad input.
+	if _, err := r.ReserveTransient(Owner{Name: "no-id"}, mp("127.0.0.1:2000", 2000)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("ReserveTransient() with no owner ID: %v", err)
+	}
+	if _, err := r.ReserveTransient(ownerA, mp("127.0.0.1:0", 1)); !errors.Is(err, ErrInvalid) {
+		t.Errorf("ReserveTransient() of port 0: %v", err)
+	}
+}
+
+// TestRegistryTransientLimit checks MaxTransient, and that transient
+// mappings do not count in MaxMappings.
+func TestRegistryTransientLimit(t *testing.T) {
+	r := NewRegistry()
+	var rels []func()
+	for i := range MaxTransient {
+		rel, err := r.ReserveTransient(ownerA, Mapping{HostPort: uint16(40000 + i), GuestPort: 1})
+		if err != nil {
+			t.Fatalf("transient %d: %v", i, err)
+		}
+		rels = append(rels, rel)
+	}
+	if _, err := r.ReserveTransient(ownerA, Mapping{HostPort: 41000, GuestPort: 1}); !errors.Is(err, ErrConflict) ||
+		!strings.Contains(err.Error(), "transient ports, the maximum") {
+		t.Fatalf("transient over the limit: %v", err)
+	}
+	if _, err := r.ReserveTransient(ownerB, Mapping{HostPort: 41000, GuestPort: 1}); err != nil {
+		t.Errorf("another sandbox has its own limit: %v", err)
+	}
+	for i := range MaxMappings {
+		if _, _, err := r.Reserve(ownerA, Mapping{HostPort: uint16(10000 + i), GuestPort: 3000}); err != nil {
+			t.Fatalf("published %d with transient mappings: %v", i, err)
+		}
+	}
+	rels[0]()
+	if _, err := r.ReserveTransient(ownerA, Mapping{HostPort: 41001, GuestPort: 1}); err != nil {
+		t.Errorf("after a release: %v", err)
+	}
+}
+
+// TestRegistryTransientConcurrent reserves and releases transient
+// mappings from many goroutines; at most one holds an address at a time.
+func TestRegistryTransientConcurrent(t *testing.T) {
+	r := NewRegistry()
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		held int
+		peak int
+	)
+	for i := range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			owner := Owner{ID: fmt.Sprintf("id-%d", i), Name: fmt.Sprintf("sb-%d", i)}
+			for range 50 {
+				rel, err := r.ReserveTransient(owner, mp("127.0.0.1:1455", 1455))
+				if err != nil {
+					continue
+				}
+				mu.Lock()
+				held++
+				peak = max(peak, held)
+				mu.Unlock()
+				mu.Lock()
+				held--
+				mu.Unlock()
+				rel()
+			}
+		}()
+	}
+	wg.Wait()
+	if peak != 1 {
+		t.Errorf("%d holders of one address at a time", peak)
+	}
+	if _, ok := r.Lookup(DefaultHostIP(), 1455); ok {
+		t.Error("a mapping stayed after all releases")
+	}
+}

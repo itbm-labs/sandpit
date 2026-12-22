@@ -146,7 +146,7 @@ func TestParseFileErrors(t *testing.T) {
 		{"rules:\n  - allow: network\n    hosts: [a.example]\n    id: \"\"\n", "id must not be empty"},
 		{"rules:\n  - allow: network\n    hosts: [a.example]\n    id: \"preset:x\"\n", "only letters"},
 		{"rules:\n  - allow: network\n    hosts: [a.example]\n    id: -x\n", "must start with"},
-		{"rules:\n  - allow: network\n    hosts: [a.example]\n    source: preset\n", "source must be user or approval"},
+		{"rules:\n  - allow: network\n    hosts: [a.example]\n    source: preset\n", "source must be user, approval or env"},
 		{"rules:\n  - allow: network\n    hosts: [a.example]\n    id: same\n  - deny: network\n    hosts: [b.example]\n    id: same\n", "same ID"},
 		{"rules:\n  - allow: network\n    hosts: [a.example]\n  - allow: network\n    hosts: [A.example]\n", "same ID"},
 		{"default: balanced\n---\ndefault: deny-all\n", "only one YAML document"},

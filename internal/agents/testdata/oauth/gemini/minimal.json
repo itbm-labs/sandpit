@@ -1,0 +1,23 @@
+[
+  {
+    "path": ".gemini/oauth_creds.json",
+    "mode": "0600",
+    "keep_if_set": true,
+    "merge": {
+      "access_token": "ya29.sandpitOnlyAccessOnlyAccessOnlyAccessOnlyAcce",
+      "scope": "https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile",
+      "token_type": "Bearer"
+    }
+  },
+  {
+    "path": ".gemini/settings.json",
+    "keep_if_set": true,
+    "merge": {
+      "security": {
+        "auth": {
+          "selectedType": "oauth-personal"
+        }
+      }
+    }
+  }
+]

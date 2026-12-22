@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -24,6 +25,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/itbm/sandpit/internal/templates/imageref"
 	"github.com/itbm/sandpit/pkg/api"
@@ -63,6 +66,9 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// FailLogin, if set, makes the OAuth logins on the host fail with this
+	// error at their end. See login.go for the login rules.
+	FailLogin *api.Error
 	// FailPublish, if set, makes POST /v1/sandboxes/{id}/ports of a sandbox
 	// that exists fail with this error. The HTTP status comes from the
 	// code, as in the daemon. See ports.go for the port rules.
@@ -103,10 +109,42 @@ type Server struct {
 	Templates []api.Template
 	// Pulls records the references of template pulls.
 	Pulls []string
+	// Saves records the template saves that the fake accepted (see
+	// templatesave.go).
+	Saves []api.TemplateSave
+	// FailSave, if set, makes the template save operations fail with this
+	// error at their end.
+	FailSave *api.Error
 	// Info is the answer of GET /v1/system/info.
 	Info api.SystemInfo
+	// MirrorBytes is the size of the cache of the registry mirror (see
+	// mirror.go).
+	MirrorBytes int64
+	// NoMirror makes the fake a daemon with no registry mirror (see
+	// mirror.go).
+	NoMirror bool
+	// mirrorClears counts the clears of the mirror cache.
+	mirrorClears int
+	// Settings are the daemon settings of GET and PUT
+	// /v1/system/settings.
+	Settings api.DaemonSettings
+	// FailSettings, if set, makes PUT /v1/system/settings with good values
+	// fail with this error. The HTTP status comes from the code, as in the
+	// daemon. For example, the daemon answers conflict when the settings
+	// file has an error.
+	FailSettings *api.Error
+	// CPUUsage holds the CPU time in nanoseconds of running sandboxes, by
+	// sandbox ID or name. The fake sets cpu_usage_ns from it in GET
+	// /v1/sandboxes/{id}, and in GET /v1/sandboxes with usage=true, as the
+	// daemon does. A sandbox that has cpu_usage_ns keeps its value.
+	CPUUsage map[string]int64
 	// Requests records all requests.
 	Requests []Request
+	// reviews holds the review mode data of sandboxes by name or ID (see
+	// SetReview in review.go).
+	reviews map[string]*reviewData
+	// logins holds the OAuth logins on the host (login.go).
+	logins loginState
 
 	// DropEventsAfter closes an event stream after this number of events,
 	// once for each value. Zero turns it off.
@@ -174,8 +212,10 @@ func StartAt(socket string) (*Server, error) {
 			Approvals:     api.ApprovalSettings{Enabled: false, TimeoutSeconds: 30},
 		},
 		Services: []api.Service{
-			{Name: "anthropic", Env: []string{"ANTHROPIC_API_KEY"}, Hosts: []string{"api.anthropic.com"}, Injection: ptr("anthropic"), Phase: 1},
-			{Name: "openai", Env: []string{"OPENAI_API_KEY"}, Hosts: []string{"api.openai.com"}, Injection: ptr("bearer"), Phase: 1},
+			{Name: "anthropic", Env: []string{"ANTHROPIC_API_KEY"}, Hosts: []string{"api.anthropic.com"}, Injection: ptr("anthropic"), Phase: 1,
+				LoginMethods: &[]api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodManual}},
+			{Name: "openai", Env: []string{"OPENAI_API_KEY"}, Hosts: []string{"api.openai.com"}, Injection: ptr("bearer"), Phase: 1,
+				LoginMethods: &[]api.SecretLoginMethod{api.SecretLoginMethodBrowser, api.SecretLoginMethodDevice}},
 			{Name: "github", Env: []string{"GH_TOKEN", "GITHUB_TOKEN"}, Hosts: []string{"api.github.com", "github.com"}, Injection: ptr("bearer"), Phase: 1},
 		},
 		Info: api.SystemInfo{
@@ -189,6 +229,8 @@ func StartAt(socket string) (*Server, error) {
 			Approvals:      api.ApprovalSettings{TimeoutSeconds: 30},
 			SecretStore:    "file",
 		},
+		Settings: defaultSettings(),
+		CPUUsage: map[string]int64{},
 	}
 	s.CustomSecrets = map[string]api.CustomSecretSpec{}
 	ln, err := net.Listen("unix", s.Socket)
@@ -247,8 +289,14 @@ func (s *Server) record(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body []byte
 		if r.Body != nil && r.Header.Get("Content-Type") != "application/x-tar" {
+			// The record keeps the first 1 MiB of the body. The handler
+			// reads all of it, because some bodies are larger (an apply
+			// body can have 8 MiB).
 			body, _ = io.ReadAll(io.LimitReader(r.Body, 1<<20))
-			r.Body = io.NopCloser(bytes.NewReader(body))
+			r.Body = struct {
+				io.Reader
+				io.Closer
+			}{io.MultiReader(bytes.NewReader(body), r.Body), r.Body}
 		}
 		s.mu.Lock()
 		s.Requests = append(s.Requests, Request{Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery, Header: r.Header.Clone(), Body: body})
@@ -271,6 +319,14 @@ func writeError(w http.ResponseWriter, status int, code, msg, hint string) {
 		e.Hint = &hint
 	}
 	writeJSON(w, status, e)
+}
+
+// phaseError writes the answer of the daemon for a feature of a later
+// phase of the roadmap: 501 with the code not_implemented and the same
+// message.
+func phaseError(w http.ResponseWriter, feature string, phase int) {
+	writeError(w, http.StatusNotImplemented, "not_implemented",
+		fmt.Sprintf("%s comes in phase %d of the Sandpit roadmap.", feature, phase), "")
 }
 
 func (s *Server) nextID(prefix string) string {
@@ -367,8 +423,31 @@ func (s *Server) publish(typ, sandbox string, data map[string]any) api.Event {
 
 // ---- Sandboxes ----
 
-// ListSandboxes implements api.ServerInterface.
+// ListSandboxes implements api.ServerInterface. As in the daemon, each
+// label parameter is key=value, and a sandbox must have all of them. With
+// usage=true, the fake sets cpu_usage_ns of the running sandboxes from
+// CPUUsage.
 func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params api.ListSandboxesParams) {
+	var filter [][2]string
+	if params.Label != nil {
+		if len(*params.Label) > maxLabels {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("too many label filters: %d (the limit is %d)", len(*params.Label), maxLabels), "")
+			return
+		}
+		for _, item := range *params.Label {
+			k, v, ok := strings.Cut(item, "=")
+			if !ok || k == "" {
+				writeError(w, http.StatusBadRequest, "invalid_argument", "a label filter must be key=value",
+					"Give each label as key=value, for example label=io.sandpit.env.key=web.")
+				return
+			}
+			if msg := checkLabel(k, v); msg != "" {
+				writeError(w, http.StatusBadRequest, "invalid_argument", msg, "")
+				return
+			}
+			filter = append(filter, [2]string{k, v})
+		}
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := []api.Sandbox{}
@@ -379,10 +458,71 @@ func (s *Server) ListSandboxes(w http.ResponseWriter, _ *http.Request, params ap
 		if params.Agent != nil && sb.Agent != *params.Agent {
 			continue
 		}
-		out = append(out, *sb)
+		if !hasLabels(sb, filter) {
+			continue
+		}
+		if params.Usage != nil && *params.Usage {
+			out = append(out, s.withCPUUsage(sb))
+		} else {
+			out = append(out, *sb)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	writeJSON(w, http.StatusOK, out)
+}
+
+// Label limits of the daemon (sandbox.CheckLabels).
+const (
+	maxLabels     = 32
+	maxLabelKey   = 128
+	maxLabelValue = 512
+)
+
+// checkLabel checks a label with the rules of the daemon, and returns an
+// error message or "".
+func checkLabel(k, v string) string {
+	ok := k != "" && len(k) <= maxLabelKey
+	alnum := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+	for i := 0; ok && i < len(k); i++ {
+		c := k[i]
+		edge := i == 0 || i == len(k)-1
+		ok = alnum(c) || !edge && (c == '.' || c == '_' || c == '/' || c == '-')
+	}
+	switch {
+	case !ok:
+		return fmt.Sprintf("bad label key %q", k)
+	case len(v) > maxLabelValue:
+		return fmt.Sprintf("the value of the label %s is longer than %d bytes", k, maxLabelValue)
+	case !utf8.ValidString(v) || strings.IndexFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) >= 0:
+		return fmt.Sprintf("the value of the label %s is not printable text", k)
+	}
+	return ""
+}
+
+// hasLabels tells if a sandbox has all the labels of a filter.
+func hasLabels(sb *api.Sandbox, filter [][2]string) bool {
+	for _, l := range filter {
+		if sb.Labels == nil {
+			return false
+		}
+		if v, ok := (*sb.Labels)[l[0]]; !ok || v != l[1] {
+			return false
+		}
+	}
+	return true
+}
+
+// cloneSourceDir is the guest path of the workspace of a sandbox in clone
+// mode, as in the daemon.
+const cloneSourceDir = "/run/sandbox/source"
+
+// realPath returns p with no symbolic links when p exists, else the clean
+// path.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // sameFolder tells if two host paths are the same folder, as the daemon
@@ -407,6 +547,21 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")
 		return
 	}
+	var labels *map[string]string
+	if req.Labels != nil && len(*req.Labels) > 0 {
+		if len(*req.Labels) > maxLabels {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("too many labels: %d (the limit is %d)", len(*req.Labels), maxLabels), "")
+			return
+		}
+		for _, k := range slices.Sorted(maps.Keys(*req.Labels)) {
+			if msg := checkLabel(k, (*req.Labels)[k]); msg != "" {
+				writeError(w, http.StatusBadRequest, "invalid_argument", msg, "")
+				return
+			}
+		}
+		l := maps.Clone(*req.Labels)
+		labels = &l
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	name := req.Agent + "-sandbox"
@@ -423,14 +578,37 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		State:     api.SandboxStateCreating,
 		Shadows:   req.Shadows,
 		Warnings:  &[]string{},
+		Labels:    labels,
 	}
 	if req.Mode != nil {
 		sb.Mode = *req.Mode
 	} else if req.Workspace == nil {
 		sb.Mode = api.Mountless
 	}
+	if req.Workspace != nil && sb.Mode != api.Mountless {
+		// As in the daemon, the first mount is the workspace, with its
+		// real path as the source.
+		ws := api.Mount{Source: realPath(*req.Workspace), Destination: filepath.ToSlash(filepath.Clean(*req.Workspace))}
+		switch sb.Mode {
+		case api.Review:
+			ws.ReadOnly, ws.Review = ptr(true), ptr(true)
+		case api.Clone:
+			ws.Destination, ws.ReadOnly = cloneSourceDir, ptr(true)
+		}
+		sb.Mounts = append(sb.Mounts, ws)
+	}
 	if req.Mounts != nil {
-		sb.Mounts = *req.Mounts
+		// As in the daemon, the source of a mount is its real path, and a
+		// create request cannot set the review flag of a mount.
+		for _, mt := range *req.Mounts {
+			mt.Source = realPath(mt.Source)
+			mt.Review = nil
+			sb.Mounts = append(sb.Mounts, mt)
+		}
+	}
+	if sb.Mode == api.Review {
+		// As in the daemon, a sandbox in review mode has a review summary.
+		sb.Review = &api.ReviewInfo{}
 	}
 	if req.Resources != nil {
 		sb.Resources = *req.Resources
@@ -474,7 +652,22 @@ func (s *Server) GetSandbox(w http.ResponseWriter, _ *http.Request, id string) {
 		notFound(w, "sandbox", id)
 		return
 	}
-	writeJSON(w, http.StatusOK, sb)
+	writeJSON(w, http.StatusOK, s.withCPUUsage(sb))
+}
+
+// withCPUUsage returns a copy of a sandbox. When the sandbox runs and has
+// no cpu_usage_ns, the copy gets the value of CPUUsage for its ID or name.
+func (s *Server) withCPUUsage(sb *api.Sandbox) api.Sandbox {
+	c := *sb
+	if c.State != api.SandboxStateRunning || c.CpuUsageNs != nil {
+		return c
+	}
+	if v, ok := s.CPUUsage[c.Id]; ok {
+		c.CpuUsageNs = ptr(v)
+	} else if v, ok := s.CPUUsage[c.Name]; ok {
+		c.CpuUsageNs = ptr(v)
+	}
+	return c
 }
 
 // DeleteSandbox implements api.ServerInterface.
@@ -538,7 +731,8 @@ func (s *Server) StopSandbox(w http.ResponseWriter, _ *http.Request, id string, 
 }
 
 // GetOperation implements api.ServerInterface. An operation finishes after
-// OpPolls polls.
+// OpPolls polls. A manual OAuth login finishes only after its code (see
+// login.go).
 func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -547,7 +741,7 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 		notFound(w, "operation", id)
 		return
 	}
-	if op.State == api.OperationStatePending || op.State == api.OperationStateRunning {
+	if (op.State == api.OperationStatePending || op.State == api.OperationStateRunning) && !s.loginWaits(op) {
 		s.opSeen[id]++
 		if s.opSeen[id] > s.OpPolls {
 			op.State = api.OperationStateSucceeded
@@ -669,9 +863,18 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
 		return
 	}
-	if len(c.Hosts) == 0 || !c.Decision.Valid() || !c.Kind.Valid() {
+	if len(c.Hosts) == 0 || !c.Decision.Valid() || !c.Kind.Valid() || (c.Source != nil && !c.Source.Valid()) {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad rule", "")
 		return
+	}
+	source := api.PolicyRuleSourceUser
+	if c.Source != nil && *c.Source == api.PolicyRuleCreateSourceEnv {
+		// As in the daemon, a rule of an environment file needs a sandbox.
+		if c.Sandbox == nil || *c.Sandbox == "" {
+			writeError(w, http.StatusBadRequest, "invalid_argument", "a rule with the source env must have a sandbox", "")
+			return
+		}
+		source = api.PolicyRuleSourceEnv
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -683,7 +886,7 @@ func (s *Server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 		Methods:  c.Methods,
 		Paths:    c.Paths,
 		Sandbox:  c.Sandbox,
-		Source:   api.PolicyRuleSourceUser,
+		Source:   source,
 	}
 	s.Rules = append(s.Rules, rule)
 	writeJSON(w, http.StatusCreated, rule)
@@ -1133,6 +1336,7 @@ func (s *Server) GetSystemInfo(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	info := s.Info
+	info.Mirror = s.mirrorInfoLocked()
 	info.SandboxesTotal = len(s.Sandboxes)
 	for _, sb := range s.Sandboxes {
 		if sb.State == api.SandboxStateRunning {
@@ -1156,6 +1360,10 @@ func (s *Server) GetDiskUsage(w http.ResponseWriter, _ *http.Request) {
 	for _, sb := range s.Sandboxes {
 		du.Sandboxes = append(du.Sandboxes, api.SandboxUsage{Id: sb.Id, Name: sb.Name, Bytes: 1 << 20})
 		du.TotalBytes += 1 << 20
+	}
+	if !s.NoMirror {
+		du.MirrorBytes = ptr(s.MirrorBytes)
+		du.TotalBytes += s.MirrorBytes
 	}
 	writeJSON(w, http.StatusOK, du)
 }

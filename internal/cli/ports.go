@@ -17,20 +17,14 @@ import (
 )
 
 // This file has the port commands: port publish, port ls and port rm. The
-// daemon applies the rules of package portfwd. The CLI uses the same rules
-// for the address in a port spec, so that a bad spec fails before the
-// first API call.
+// daemon applies the rules of package portfwd. The CLI parses a port spec
+// with portfwd.ParseSpec, so that a bad spec fails before the first API
+// call.
 
-// maxPortSpec is the longest port spec that the CLI reads. The longest
-// correct spec is shorter than 64 bytes.
-const maxPortSpec = 128
-
-// The forms and the examples of a port spec, for the hints.
+// The forms of a port spec, for the help texts.
 const (
-	publishSpecForm    = "[HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]"
-	publishSpecExample = "8080:3000"
-	hostSpecForm       = "[HOST_IP:]HOST_PORT"
-	hostSpecExample    = "8080"
+	publishSpecForm = portfwd.SpecForm
+	hostSpecForm    = portfwd.HostSpecForm
 )
 
 // portSpec is a port spec from the command line, in the normal form of
@@ -44,23 +38,18 @@ type portSpec struct {
 	guestPort uint16
 }
 
+// spec returns p as a portfwd.Spec.
+func (p portSpec) spec() portfwd.Spec {
+	return portfwd.Spec{HostIP: p.hostIP, HostPort: p.hostPort, GuestPort: p.guestPort}
+}
+
 // host returns the host part of p: the port alone when p has no host
 // address, else the address and the port, for example [::1]:8080.
-func (p portSpec) host() string {
-	if !p.hostIP.IsValid() {
-		return strconv.Itoa(int(p.hostPort))
-	}
-	return netip.AddrPortFrom(p.hostIP, p.hostPort).String()
-}
+func (p portSpec) host() string { return p.spec().Host() }
 
 // String returns p in the form of port publish, for example
 // 127.0.0.1:8080:3000/tcp. For a host spec, it returns the host part.
-func (p portSpec) String() string {
-	if p.guestPort == 0 {
-		return p.host()
-	}
-	return fmt.Sprintf("%s:%d/%s", p.host(), p.guestPort, portfwd.ProtocolTCP)
-}
+func (p portSpec) String() string { return p.spec().String() }
 
 // apiPort returns the publish request of p. With no host address, the
 // daemon uses 127.0.0.1.
@@ -81,190 +70,30 @@ func (p portSpec) matches(pt api.Port) bool {
 	return !p.hostIP.IsValid() || portHostIP(pt) == p.hostIP
 }
 
-// specParser parses one port spec and makes its errors.
-type specParser struct {
-	spec string
-	// hostOnly is true for a spec of port rm.
-	hostOnly bool
-}
-
-// example returns the example of the form of the spec, for the hints.
-func (sp specParser) example() string {
-	if sp.hostOnly {
-		return hostSpecExample
-	}
-	return publishSpecExample
-}
-
-// fail returns the error for a bad spec. The error is a Sandpit error
-// (exit code 125), as a bad command line is. An empty hint gives the hint
-// with the form of the spec.
-func (sp specParser) fail(hint, format string, args ...any) error {
-	if hint == "" {
-		form := publishSpecForm
-		if sp.hostOnly {
-			form = hostSpecForm
-		}
-		hint = "Use " + form + ", for example " + sp.example() + "."
-	}
-	spec := sp.spec
-	if len(spec) > maxPortSpec {
-		spec = spec[:maxPortSpec] + "..."
-	}
-	return &sandpitError{msg: fmt.Sprintf("bad port %q: %s", spec, fmt.Sprintf(format, args...)), hint: hint}
-}
-
-// parsePortSpec parses a spec of port publish:
-// [HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]. An IPv6 HOST_IP is in brackets,
-// for example [::1]:8080:3000. HOST_IP must be an IP address, so localhost
-// is not correct.
+// parsePortSpec parses a spec of port publish with portfwd.ParseSpec:
+// [HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]. The error is a Sandpit error (exit
+// code 125), as a bad command line is.
 func parsePortSpec(s string) (portSpec, error) {
-	sp := specParser{spec: s}
-	if len(s) > maxPortSpec {
-		return portSpec{}, sp.fail("", "the spec is longer than %d bytes", maxPortSpec)
-	}
-	body, proto, hasProto := strings.Cut(s, "/")
-	switch {
-	case hasProto && proto == "":
-		return portSpec{}, sp.fail("Write /tcp, or leave out the protocol.", "the protocol after / is empty")
-	case strings.ContainsRune(proto, ':'):
-		return portSpec{}, sp.fail("", "the protocol must come last, after the guest port")
-	}
-	i := strings.LastIndexByte(body, ':')
-	if i < 0 {
-		return portSpec{}, sp.fail("", "give a host port and a guest port")
-	}
-	p, err := sp.parseHost(body[:i])
-	if err != nil {
-		return portSpec{}, err
-	}
-	if p.guestPort, err = sp.parsePort(body[i+1:], "guest port"); err != nil {
-		return portSpec{}, err
-	}
-	return sp.validate(p, proto)
+	return fromSpec(portfwd.ParseSpec(s))
 }
 
-// parseHostSpec parses a spec of port rm: [HOST_IP:]HOST_PORT. An IPv6
-// HOST_IP is in brackets, for example [::1]:8080.
+// parseHostSpec parses a spec of port rm with portfwd.ParseHostSpec:
+// [HOST_IP:]HOST_PORT.
 func parseHostSpec(s string) (portSpec, error) {
-	sp := specParser{spec: s, hostOnly: true}
-	if len(s) > maxPortSpec {
-		return portSpec{}, sp.fail("", "the spec is longer than %d bytes", maxPortSpec)
-	}
-	if q, err := parsePortSpec(s); err == nil {
-		return portSpec{}, sp.fail("Use "+hostSpecForm+", for example "+q.host()+".", "give only the host part of the port, with no guest port")
-	}
-	if strings.Contains(s, "/") {
-		return portSpec{}, sp.fail("", "give only the host part of the port, with no protocol")
-	}
-	p, err := sp.parseHost(s)
-	if err != nil {
-		return portSpec{}, err
-	}
-	return sp.validate(p, "")
+	return fromSpec(portfwd.ParseHostSpec(s))
 }
 
-// parseHost parses [HOST_IP:]HOST_PORT.
-func (sp specParser) parseHost(s string) (portSpec, error) {
-	var (
-		p       portSpec
-		ip      string
-		port    string
-		hasIP   bool
-		bracket bool
-	)
-	switch {
-	case strings.HasPrefix(s, "["):
-		end := strings.IndexByte(s, ']')
-		if end < 0 {
-			return p, sp.fail("Put an IPv6 address in brackets, for example [::1]:"+sp.example()+".", "the IPv6 address has no closing bracket")
-		}
-		rest, ok := strings.CutPrefix(s[end+1:], ":")
-		if !ok {
-			return p, sp.fail("Give the host port after the address, for example [::1]:"+sp.example()+".", "no host port after the address")
-		}
-		ip, port, hasIP, bracket = s[1:end], rest, true, true
-	case strings.Count(s, ":") == 0:
-		port = s
-	case strings.Count(s, ":") == 1:
-		ip, port, _ = strings.Cut(s, ":")
-		hasIP = true
-	default:
-		return p, sp.fail("Put an IPv6 address in brackets, for example [::1]:"+sp.example()+".", "an IPv6 address must be in brackets")
-	}
-	if hasIP {
-		addr, err := sp.parseIP(ip, bracket)
-		if err != nil {
-			return p, err
-		}
-		p.hostIP = addr
-	}
-	var err error
-	p.hostPort, err = sp.parsePort(port, "host port")
-	return p, err
-}
-
-// parseIP parses the host address of a spec. bracket tells if the address
-// was in brackets.
-func (sp specParser) parseIP(s string, bracket bool) (netip.Addr, error) {
-	switch {
-	case s == "":
-		return netip.Addr{}, sp.fail("Leave out HOST_IP to use 127.0.0.1, or give an IP address.", "the host address is empty")
-	case strings.EqualFold(s, "localhost"):
-		return netip.Addr{}, sp.fail("Use 127.0.0.1 or [::1], for example 127.0.0.1:"+sp.example()+".",
-			"the host address must be an IP address, not localhost")
-	}
-	ip, err := netip.ParseAddr(s)
-	if err != nil {
-		return netip.Addr{}, sp.fail("Use an IP address, for example 127.0.0.1 or [::1]. A host name is not correct.",
-			"the host address %q is not an IP address", s)
-	}
-	if bracket != ip.Is6() {
-		if bracket {
-			return netip.Addr{}, sp.fail("Write an IPv4 address with no brackets, for example 127.0.0.1:"+sp.example()+".",
-				"brackets are only for an IPv6 address")
-		}
-		return netip.Addr{}, sp.fail("Put an IPv6 address in brackets, for example [::1]:"+sp.example()+".", "an IPv6 address must be in brackets")
-	}
-	return ip, nil
-}
-
-// parsePort parses a port from 1 to 65535. what is "host port" or "guest
-// port".
-func (sp specParser) parsePort(s, what string) (uint16, error) {
-	if s == "" {
-		return 0, sp.fail("", "the %s is empty", what)
-	}
-	if len(s) > 5 || strings.Trim(s, "0123456789") != "" {
-		return 0, sp.fail("", "the %s %q is not a number from 1 to 65535", what, s)
-	}
-	n, _ := strconv.Atoi(s)
-	if n == 0 && what == "host port" {
-		return 0, sp.fail("Give a host port from 1 to 65535. Sandpit does not select a free host port.", "host port 0 is not correct")
-	}
-	if n < 1 || n > 65535 {
-		return 0, sp.fail("", "the %s %s is not from 1 to 65535", what, s)
-	}
-	return uint16(n), nil
-}
-
-// validate applies the rules of the daemon to p with portfwd, and returns
-// p in their normal form. For example, an IPv4-mapped IPv6 address becomes
-// the IPv4 address.
-func (sp specParser) validate(p portSpec, proto string) (portSpec, error) {
-	m := portfwd.Mapping{HostIP: p.hostIP, HostPort: p.hostPort, GuestPort: max(p.guestPort, 1), Protocol: proto}
-	v, err := m.Validate()
+// fromSpec converts the result of a portfwd spec parser. An error becomes a
+// Sandpit error with the message and the hint of portfwd.
+func fromSpec(p portfwd.Spec, err error) (portSpec, error) {
 	if err != nil {
 		var pe *portfwd.Error
 		if errors.As(err, &pe) {
-			return portSpec{}, sp.fail(pe.Hint, "%s", pe.Message)
+			return portSpec{}, &sandpitError{msg: pe.Message, hint: pe.Hint}
 		}
-		return portSpec{}, sp.fail("", "%v", err)
+		return portSpec{}, &sandpitError{msg: err.Error()}
 	}
-	if p.hostIP.IsValid() {
-		p.hostIP = v.HostIP
-	}
-	return p, nil
+	return portSpec{hostIP: p.HostIP, hostPort: p.HostPort, guestPort: p.GuestPort}, nil
 }
 
 // parseSpecs parses all specs with parse, before the first API call.

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -228,6 +229,11 @@ func TestCheckSpec(t *testing.T) {
 		{"over run", func(s *backend.Spec) { s.Mounts[0].Destination = "/run" }, "system path /run/sandpit"},
 		{"ssh agent", func(s *backend.Spec) { s.Mounts[0].Destination = "/run/sandpit-ssh" }, "system path /run/sandpit-ssh"},
 		{"in ssh agent", func(s *backend.Spec) { s.Mounts[0].Destination = "/run/sandpit-ssh/x" }, "system path /run/sandpit-ssh"},
+		{"browser", func(s *backend.Spec) { s.Mounts[0].Destination = "/run/sandpit-browser" }, "system path /run/sandpit-browser"},
+		{"in browser", func(s *backend.Spec) { s.Mounts[0].Destination = "/run/sandpit-browser/x" }, "system path /run/sandpit-browser"},
+		{"review", func(s *backend.Spec) { s.Mounts[0].Destination = "/run/sandpit-review" }, "system path /run/sandpit-review"},
+		{"review lower", func(s *backend.Spec) { s.Mounts[0].Destination = "/run/sandpit-review/lower" }, "system path /run/sandpit-review"},
+		{"next to run sandpit", func(s *backend.Spec) { s.Mounts[1].Destination = "/run/sandpit-other" }, ""},
 		{"guest dir", func(s *backend.Spec) { s.Mounts[0].Destination = "/.sandpit" }, "system path /.sandpit"},
 		{"hosts", func(s *backend.Spec) { s.Mounts[0].Destination = "/etc/hosts" }, "system path /etc/hosts"},
 		{"root", func(s *backend.Spec) { s.Mounts[0].Destination = "/" }, "destination cannot be /"},
@@ -239,6 +245,8 @@ func TestCheckSpec(t *testing.T) {
 		{"same path", func(s *backend.Spec) { s.Mounts[1].Destination = "/home/me/app" }, "same guest path"},
 		{"shadow on mount", func(s *backend.Spec) { s.Shadows[0].GuestPath = "/home/me/app/data" }, "same guest path"},
 		{"shadow dev", func(s *backend.Spec) { s.Shadows[0].GuestPath = "/dev/shm" }, "system path /dev"},
+		{"shadow browser", func(s *backend.Spec) { s.Shadows[0].GuestPath = "/run/sandpit-browser" }, "system path /run/sandpit-browser"},
+		{"shadow review", func(s *backend.Spec) { s.Shadows[0].GuestPath = "/run/sandpit-review/upper" }, "system path /run/sandpit-review"},
 		{"shadow docker", func(s *backend.Spec) { s.Shadows[0].GuestPath = "/var/lib" }, "Docker folder"},
 		{"shadow no docker", func(s *backend.Spec) { s.Shadows[0].GuestPath = "/var/lib"; s.Docker = false }, ""},
 		{"shadow relative", func(s *backend.Spec) { s.Shadows[0].GuestPath = "x/y" }, "bad guest path"},
@@ -246,6 +254,25 @@ func TestCheckSpec(t *testing.T) {
 			s.Shadows = make([]backend.Shadow, guestproto.MaxBootShadows+1)
 		}, "shadow folders"},
 		{"data dir", func(s *backend.Spec) { s.DataDir = "/tmp/elsewhere" }, "data folder"},
+		{"review", reviewSpec, ""},
+		{"review with prune list", func(s *backend.Spec) {
+			reviewSpec(s)
+			s.ReviewPrune = testPrune()
+		}, ""},
+		{"review read-write", func(s *backend.Spec) {
+			reviewSpec(s)
+			s.Mounts[0].ReadOnly = false
+		}, "must be read-only"},
+		{"review second mount", func(s *backend.Spec) { s.Mounts[1].Review = true }, "only the first mount"},
+		{"review over docker", func(s *backend.Spec) {
+			reviewSpec(s)
+			s.Mounts[0].Destination = "/var/lib"
+		}, "Docker folder"},
+		{"review on review dir", func(s *backend.Spec) {
+			reviewSpec(s)
+			s.Mounts[0].Destination = "/run/sandpit-review/lower"
+		}, "system path /run/sandpit-review"},
+		{"prune list without review", func(s *backend.Spec) { s.ReviewPrune = testPrune() }, "no review overlay"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -356,7 +383,8 @@ func TestBootShare(t *testing.T) {
 			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
 		}
 	}
-	if hosts, _ := os.ReadFile(filepath.Join(dir, vmmconf.HostsFile)); !strings.Contains(string(hosts), "192.168.127.2\ttest-box\n") {
+	if hosts, _ := os.ReadFile(filepath.Join(dir, vmmconf.HostsFile)); !strings.Contains(string(hosts), "192.168.127.2\ttest-box\n") ||
+		!strings.Contains(string(hosts), "192.168.127.1\tgateway.sandpit.internal registry.sandpit.internal\n") {
 		t.Errorf("hosts = %q", hosts)
 	}
 	if fi, err := os.Stat(filepath.Join(dir, "bin", "mke2fs")); err != nil || fi.Mode().Perm() != 0o755 {
@@ -414,6 +442,180 @@ func TestMakeMountPoints(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
 		t.Errorf("makeMountPoints wrote out of the workspace: %v", entries)
+	}
+}
+
+// reviewSpec makes the workspace of a test spec the lower layer of the
+// review overlay, as the sandbox manager does in review mode.
+func reviewSpec(s *backend.Spec) {
+	s.Mounts[0].ReadOnly = true
+	s.Mounts[0].Review = true
+}
+
+// testPrune returns a prune list with each entry type that has data.
+func testPrune() []guestproto.ReviewPrune {
+	return []guestproto.ReviewPrune{
+		{Path: "src/main.go", Type: guestproto.ReviewFile, SHA256: strings.Repeat("ab", 32)},
+		{Path: "lnk", Type: guestproto.ReviewSymlink, Link: "src/main.go"},
+		{Path: "old", Type: guestproto.ReviewWhiteout},
+		{Path: "src", Type: guestproto.ReviewDirectory},
+	}
+}
+
+// readBootShare reads vm.json and config.json of a boot share.
+func readBootShare(t *testing.T, dir string) (*guestproto.BootConfig, guestproto.Config) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "vm.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot, err := guestproto.ParseBootConfig(data)
+	if err != nil {
+		t.Fatalf("the guest refuses vm.json: %v", err)
+	}
+	data, err = os.ReadFile(filepath.Join(dir, vmmconf.GuestConfigFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var g guestproto.Config
+	if err := json.Unmarshal(data, &g); err != nil {
+		t.Fatal(err)
+	}
+	return boot, g
+}
+
+// TestBootShareReview checks the boot share of a sandbox in review mode:
+// the review share, BootReview, Config.Review and the prune list.
+func TestBootShareReview(t *testing.T) {
+	d := testDriver(t)
+	mke2fs, err := d.findMke2fs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := testSpec(t, d)
+	reviewSpec(spec)
+	spec.ReviewPrune = testPrune()
+	// The driver sets Config.Review from the review mount, whatever the
+	// spec has.
+	spec.Guest.Review = &guestproto.ReviewConfig{Path: "/elsewhere", Upper: "/tmp/upper", UserXattr: true}
+	dir := filepath.Join(t.TempDir(), "guest-files")
+	if err := writeSandboxShare(dir, spec, bootConfig(spec), mke2fs); err != nil {
+		t.Fatal(err)
+	}
+	boot, g := readBootShare(t, dir)
+	wantShares := []guestproto.Share{
+		{Tag: "m0", Path: guestproto.ReviewLowerDir, ReadOnly: true},
+		{Tag: "m1", Path: "/home/me/app/data", ReadOnly: true},
+	}
+	if !slices.Equal(boot.Shares, wantShares) {
+		t.Errorf("vm.json shares: %+v, want %+v", boot.Shares, wantShares)
+	}
+	if boot.Review == nil || *boot.Review != (guestproto.BootReview{Share: "m0", Path: "/home/me/app"}) {
+		t.Errorf("vm.json review: %+v", boot.Review)
+	}
+	if len(boot.Shadows) != 1 || boot.Shadows[0].GuestPath != "/home/me/app/node_modules" {
+		t.Errorf("vm.json shadows: %+v", boot.Shadows)
+	}
+	if g.Review == nil || *g.Review != (guestproto.ReviewConfig{Path: "/home/me/app", Upper: guestproto.ReviewUpperDir}) {
+		t.Errorf("config.json review: %+v", g.Review)
+	}
+	got, err := guestproto.ReadReviewPrune(filepath.Join(dir, guestproto.ReviewPruneName))
+	if err != nil || !slices.Equal(got, spec.ReviewPrune) {
+		t.Errorf("the prune list: %+v, %v; want %+v", got, err, spec.ReviewPrune)
+	}
+
+	// With no prune items, the list is an empty JSON array.
+	spec.ReviewPrune = nil
+	if err := writeSandboxShare(dir, spec, bootConfig(spec), mke2fs); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, guestproto.ReviewPruneName)); err != nil || string(data) != "[]" {
+		t.Errorf("the empty prune list: %q, %v", data, err)
+	}
+
+	// A prune list that the guest would refuse stops the start.
+	spec.ReviewPrune = []guestproto.ReviewPrune{{Path: "../x", Type: guestproto.ReviewFile}}
+	if err := writeSandboxShare(dir, spec, bootConfig(spec), mke2fs); err == nil || !strings.Contains(err.Error(), "prune list") {
+		t.Errorf("a bad prune list: %v", err)
+	}
+
+	// A sandbox that is not in review mode has no prune list and no
+	// Config.Review.
+	spec = testSpec(t, d)
+	spec.Guest.Review = &guestproto.ReviewConfig{Path: "/home/me/app", Upper: guestproto.ReviewUpperDir}
+	dir = filepath.Join(t.TempDir(), "guest-files")
+	if err := writeSandboxShare(dir, spec, bootConfig(spec), mke2fs); err != nil {
+		t.Fatal(err)
+	}
+	boot, g = readBootShare(t, dir)
+	if boot.Review != nil || g.Review != nil {
+		t.Errorf("review settings in direct mode: boot %+v, guest %+v", boot.Review, g.Review)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, guestproto.ReviewPruneName)); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a prune list in direct mode: %v", err)
+	}
+}
+
+// In review mode, the driver never writes to the host workspace: stage 0
+// makes the mount points in the merged view of the overlay.
+func TestMakeMountPointsReview(t *testing.T) {
+	d := testDriver(t)
+	spec := testSpec(t, d)
+	reviewSpec(spec)
+	spec.Shadows[0].GuestPath = "/home/me/app/web/node_modules"
+	if err := makeMountPoints(spec); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := os.ReadDir(spec.Mounts[0].Source); err != nil || len(entries) != 0 {
+		t.Errorf("makeMountPoints wrote to the host workspace of a review sandbox: %v, %v", entries, err)
+	}
+	// A shadow folder in another share still gets its mount point there.
+	spec.Shadows[0].GuestPath = "/home/me/app/data/cache"
+	if err := makeMountPoints(spec); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(filepath.Join(spec.Mounts[1].Source, "cache")); err != nil || !fi.IsDir() {
+		t.Errorf("no mount point in the nested share: %v", err)
+	}
+}
+
+// TestStartReview starts a sandbox in review mode with the fake helper. The
+// share of the workspace is read-only for the VMM too.
+func TestStartReview(t *testing.T) {
+	shortTimeouts(t)
+	setMode(t, modeSandbox)
+	d := testDriver(t)
+	killLeftover(t, d)
+	spec := testSpec(t, d)
+	reviewSpec(spec)
+	spec.ReviewPrune = testPrune()
+	ctx := context.Background()
+	if err := d.Prepare(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := vmmconf.Load(filepath.Join(spec.RuntimeDir, vmmconf.ConfigFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sh := cfg.VM.Shares; len(sh) != 2 || sh[0].Tag != "m0" || sh[0].Path != spec.Mounts[0].Source || !sh[0].ReadOnly {
+		t.Errorf("vmm.json shares: %+v", sh)
+	}
+	bootDir := filepath.Join(spec.DataDir, vmmconf.GuestFilesDir)
+	boot, g := readBootShare(t, bootDir)
+	if boot.Review == nil || g.Review == nil {
+		t.Errorf("no review settings: boot %+v, guest %+v", boot.Review, g.Review)
+	}
+	if got, err := guestproto.ReadReviewPrune(filepath.Join(bootDir, guestproto.ReviewPruneName)); err != nil || len(got) != len(spec.ReviewPrune) {
+		t.Errorf("the prune list: %+v, %v", got, err)
+	}
+	if _, err := os.Lstat(filepath.Join(spec.Mounts[0].Source, "node_modules")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Start made a mount point in the host workspace of a review sandbox: %v", err)
+	}
+	if err := d.Stop(ctx, testID, 5*time.Second); err != nil {
+		t.Fatal(err)
 	}
 }
 

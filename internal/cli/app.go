@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"strings"
 	"time"
 
@@ -99,10 +98,10 @@ func newApp(d Deps) *app {
 		d.Terminal = newFileTerminal(d.Stdin, d.Stdout)
 	}
 	if d.Notify == nil {
-		d.Notify = signal.Notify
+		d.Notify = notifySignals
 	}
 	if d.StopNotify == nil {
-		d.StopNotify = signal.Stop
+		d.StopNotify = stopSignals
 	}
 	if d.Paths == nil {
 		d.Paths = paths.Default
@@ -156,7 +155,7 @@ the credentials on the host.`,
 		return &usageError{msg: err.Error(), cmd: cmd.CommandPath()}
 	})
 	pf := root.PersistentFlags()
-	pf.StringVar(&a.host, "host", "", "daemon to connect to: unix:///path (the default is the local daemon; also SANDPIT_HOST)")
+	pf.StringVar(&a.host, "host", "", "daemon to connect to: unix:///path, or npipe:////./pipe/NAME on Windows (the default is the local daemon; also SANDPIT_HOST)")
 	pf.StringVar(&a.format, "format", "table", "output format: table or json")
 	pf.BoolVarP(&a.quiet, "quiet", "q", false, "print only names or IDs (list commands)")
 	pf.BoolVar(&a.noInput, "no-input", false, "never ask a question; stop and print the command to run")
@@ -219,7 +218,7 @@ func (a *app) client() (*client.Client, error) {
 		if errors.As(err, &ud) {
 			return nil, &sandpitError{msg: err.Error(), hint: ud.Hint()}
 		}
-		return nil, &sandpitError{msg: err.Error(), hint: "Use --host unix:///path/to/sandpitd.sock, or leave it empty for the local daemon."}
+		return nil, &sandpitError{msg: err.Error(), hint: "Use --host unix:///path/to/sandpitd.sock (npipe:////./pipe/NAME on Windows), or leave it empty for the local daemon."}
 	}
 	a.c = c
 	return c, nil

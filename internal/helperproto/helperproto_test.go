@@ -128,3 +128,42 @@ func TestHelloFeatures(t *testing.T) {
 		t.Errorf("hello %+v", h)
 	}
 }
+
+// The CPU fields of a stats answer have snake_case keys, survive a round
+// trip, and are not in the JSON when they are not set, as in the answer of
+// an older helper.
+func TestControlResponseCPU(t *testing.T) {
+	resp := ControlResponse{OK: true, MemoryBytes: 1 << 20, MemorySource: MemorySourceCgroup, CPUNanos: 1234567, CPUSource: CPUSourceCgroup}
+	var buf bytes.Buffer
+	if err := WriteJSON(&buf, resp); err != nil {
+		t.Fatal(err)
+	}
+	const want = `{"ok":true,"memory_bytes":1048576,"memory_source":"cgroup","cpu_nanos":1234567,"cpu_source":"cgroup"}`
+	if got := string(buf.Bytes()[4:]); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	var back ControlResponse
+	if err := ReadJSON(&buf, &back); err != nil {
+		t.Fatal(err)
+	}
+	if back != resp {
+		t.Fatalf("got %+v after a round trip, want %+v", back, resp)
+	}
+
+	buf.Reset()
+	if err := WriteJSON(&buf, ControlResponse{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(buf.Bytes()[4:]); got != `{"ok":true}` {
+		t.Fatalf("an answer with no CPU time is %s", got)
+	}
+	for _, c := range []struct{ got, want string }{
+		{CPUSourceCgroup, "cgroup"},
+		{CPUSourceProc, "proc"},
+		{CPUSourceRusage, "rusage"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}

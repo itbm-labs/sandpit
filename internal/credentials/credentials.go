@@ -35,6 +35,20 @@
 // The limits are 32 MiB for one body and 128 MiB for the bodies that one
 // sandbox has in the proxy at the same time. A larger body gets HTTP 413.
 //
+// The services anthropic, openai and google also take an OAuth record
+// (ValueOAuth) in place of an API key: the tokens of an agent login, which
+// the daemon keeps on the host (see package oauth). The guest never gets a
+// real token and gets no API key variable for such a record. The daemon
+// gives the agent placeholder tokens in its credential files instead. The
+// proxy writes "Authorization: Bearer" with the real access token for each
+// request to an API host of the provider, and it refreshes the record on
+// the host shortly before the access token expires (OAuthHooks). Each
+// placeholder that the sandbox got for the login, also of an earlier
+// generation, is a value that must not leave the sandbox. A binding of
+// such a service makes the API and token hosts of the provider bound even
+// with no secret, so that the gateway decrypts the first login of an
+// agent.
+//
 // A custom secret is a secret of the user for one host. Its definition
 // (Custom) gives the host, the guest variables and the start of the
 // placeholder. A CustomStore keeps the definitions in a file with no
@@ -48,6 +62,7 @@
 package credentials
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -65,6 +80,10 @@ const (
 	InjectBasicPassword = "basic-password"
 	// InjectAnthropic writes x-api-key for an API key, or Authorization:
 	// Bearer for an OAuth token (a value that starts with "sk-ant-oat").
+	// For an OAuth record (ValueOAuth), it writes Authorization: Bearer
+	// with the access token, and adds the anthropic-beta value
+	// oauth.AnthropicBeta when the request has no known access
+	// placeholder.
 	InjectAnthropic = "anthropic"
 	// InjectSigV4 signs the request again with AWS Signature Version 4,
 	// with a value in the format ValueAWS. The signer runs after all other
@@ -89,6 +108,13 @@ const (
 	// ParseAWSSecret). The proxy finds, scrubs and redacts each part of
 	// the key: the access key ID, the secret key and the session token.
 	ValueAWS = "aws"
+	// ValueOAuth is an OAuth record in the stored form of oauth.Token.
+	// It is never the ValueFormat of a service: a service with an OAuth
+	// provider (Service.OAuth) keeps an OAuth record or an API key, and
+	// ValueFormatOf tells which one a value is. The proxy finds, scrubs
+	// and redacts the access token, the refresh token and the ID token of
+	// the record.
+	ValueOAuth = "oauth"
 )
 
 // InjectRule tells how to write a secret for some hosts.
@@ -131,6 +157,11 @@ type Service struct {
 	// ValueFormat is the format of the secret value: ValueText or
 	// ValueAWS.
 	ValueFormat string `json:"value_format,omitempty"`
+	// OAuth is the name of the OAuth provider of the service (package
+	// oauth), or empty. A service with a provider can keep an OAuth
+	// record (ValueOAuth) in place of an API key. The API hosts and the
+	// token hosts of the provider are then the hosts of the value.
+	OAuth string `json:"oauth,omitempty"`
 	// Phase is the roadmap phase that supports the service.
 	Phase int `json:"phase"`
 
@@ -193,7 +224,8 @@ type Sandbox struct {
 func NewSandbox(name string, services []string) (*Sandbox, error) { return newSandbox(name, services) }
 
 // Env returns the guest variables for the bindings whose secret exists in
-// the store (sandbox scope first, then global).
+// the store (sandbox scope first, then global). A binding whose secret is
+// an OAuth record (ValueOAuth) gives no variable.
 func (s *Sandbox) Env(store secrets.Store) map[string]string { return s.env(store) }
 
 // Services returns the service names that have a secret in the store.
@@ -256,10 +288,18 @@ type Injector struct {
 	// replace counts the request bodies that the custom replacement holds
 	// in memory for each sandbox.
 	replace sigV4Budget
+	// oauth gives the OAuth placeholders and refreshes the records. It
+	// can be nil.
+	oauth OAuthHooks
+	// providers are the OAuth providers by name. Nil means the built-in
+	// providers.
+	providers map[string]*oauthProvider
 }
 
 // NewInjector returns an injector that reads values from store. Its
-// custom secret bindings are not active; see NewInjectorWith.
+// custom secret bindings are not active; see NewInjectorWith. It knows no
+// OAuth placeholder and refreshes no OAuth record; see
+// NewInjectorOptions.
 func NewInjector(store secrets.Store) *Injector { return newInjector(store, nil) }
 
 // NewInjectorWith returns an injector that reads values from store and the
@@ -275,7 +315,9 @@ func newInjector(store secrets.Store, custom CustomLookup) *Injector {
 }
 
 // Bound tells if host has a binding with a secret in the sandbox. The proxy
-// decrypts TLS for bound hosts.
+// decrypts TLS for bound hosts. The API and token hosts of the OAuth
+// provider of a service are bound for each binding of the service, also
+// with no secret.
 func (i *Injector) Bound(sb *Sandbox, host string) bool { return i.bound(sb, host) }
 
 // Prepare changes an outbound request to host, before the proxy sends it.
@@ -298,6 +340,16 @@ func (i *Injector) Bound(sb *Sandbox, host string) bool { return i.bound(sb, hos
 // that does not own host makes the body read fail with an error that wraps
 // ErrMisuse. Plain HTTP requests (not TLS) never get real values: call
 // Prepare with tls=false to check misuse only.
+//
+// A binding with an OAuth record owns the API and token hosts of its
+// provider. It writes "Authorization: Bearer" with the access token only
+// for an API host (see InjectAnthropic), never for a token host or a
+// blocked endpoint of the provider. A blocked endpoint gets no API key
+// either, and loses the owned headers of the service, also when the
+// binding has no secret. Each OAuth
+// placeholder of the sandbox is a misuse outside these hosts. Prepare first refreshes an
+// OAuth record that expires within OAuthRefreshMargin, as LoadContext
+// does, with the context of r.
 //
 // A binding with the injection kind InjectSigV4 signs the request last.
 // Prepare then reads the whole body through the misuse check, so a misuse
@@ -327,8 +379,13 @@ func (i *Injector) ScrubResponse(resp *http.Response, sb *Sandbox) { i.scrubResp
 // store fails or a value changes in between. On a store error, Load
 // returns the error and Values that know no value: their Prepare returns
 // the error, their ScrubResponse replaces the response with an error, and
-// their Redact replaces all text.
-func (i *Injector) Load(sb *Sandbox) (*Values, error) { return i.values(sb) }
+// their Redact replaces all text. Load never refreshes an OAuth record, so
+// it never waits for an OAuth provider: the proxy also uses it for its
+// records. For a proxied request, use LoadContext, which refreshes a record
+// that expires soon.
+func (i *Injector) Load(sb *Sandbox) (*Values, error) {
+	return i.values(context.Background(), sb, false)
+}
 
 // Redact replaces each placeholder and each real value of the bindings of
 // the sandbox in s with Redacted. It reads the values; see Values.Redact.

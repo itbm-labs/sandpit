@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +33,8 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/mirror"
+	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/policy"
@@ -70,6 +74,9 @@ var (
 	newManager  = sandbox.NewManager
 	openSecrets = secrets.Open
 	newFSEvents = fsevents.New
+	// systemProxy returns the proxy function of the system settings, or
+	// nil when the system has none (see upstreamProxyOS).
+	systemProxy = upstreamProxyOS
 )
 
 func run(ctx context.Context, opts Options) (err error) {
@@ -180,16 +187,30 @@ type daemon struct {
 	// fsrc is the host file watcher for the replay of file events in all
 	// sandboxes, or nil. close closes it after the manager.
 	fsrc fsevents.Source
+	// mirror is the registry mirror of the gateway, or nil when its cache
+	// does not open. close closes it after the manager.
+	mirror *mirror.Mirror
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
 	// notifySocket is NOTIFY_SOCKET of systemd, or "".
 	notifySocket string
+	// apiStop closes when a client asks the daemon to stop over the API
+	// (POST /v1/system/shutdown). requestStop closes it.
+	apiStop  chan struct{}
+	stopOnce sync.Once
+}
+
+// requestStop asks the daemon to stop, as SIGTERM does. The shutdown
+// endpoint of the API calls it. It does not block, and a second call does
+// nothing.
+func (d *daemon) requestStop() {
+	d.stopOnce.Do(func() { close(d.apiStop) })
 }
 
 // assemble opens and connects all parts of the daemon.
 func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, err error) {
-	d := &daemon{paths: p, log: log}
+	d := &daemon{paths: p, log: log, apiStop: make(chan struct{})}
 	defer func() {
 		if err != nil {
 			d.close()
@@ -267,16 +288,56 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// refuses guest connections to them, so that there is no route
 	// between sandboxes.
 	ports := portfwd.NewRegistry()
+
+	// The OAuth logins of the agents. The real tokens stay on the host:
+	// the guests get placeholders, and the gateway puts the real tokens
+	// in the requests. The refresh requests use the upstream proxy and
+	// the upstream CA of the gateway. The OAuth manager needs the sandbox
+	// manager for the redirect forwards and the agent files, and the
+	// daemon makes the sandbox manager later, so link connects them.
+	ostate, err := oauth.OpenState(p.OAuthStateFile())
+	if err != nil {
+		return nil, fmt.Errorf("open the OAuth placeholders: %w; move the file away to start the daemon, and the sandboxes get new placeholders at their next start", err)
+	}
+	link := &sandboxLink{}
+	om, err := oauth.NewManager(oauth.Options{
+		Store:      d.store,
+		State:      ostate,
+		HTTPClient: oauthClient(proxy, roots),
+		Bus:        d.bus,
+		Policy:     d.policy,
+		Approvals:  d.appr,
+		Settings:   d.live.Get,
+		Redirector: link,
+		AgentFiles: link.pushAgentFiles,
+		Logger:     log.With("part", "oauth"),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("start the OAuth manager: %w", err)
+	}
+
+	// The registry mirror. Its cache is on the host, in the data folder.
+	// The mirror reads mirror.max_size and mirror.host_credentials each
+	// time it uses them. It uses the Docker configuration and the
+	// credential helpers of the host user, as the template pulls do.
+	d.mirror = openMirror(p, d.live.Get, log.With("part", "mirror"))
+
 	gw, err := newGateway(gateway.Options{
-		Policy:          d.policy,
-		Approvals:       d.appr,
-		Audit:           d.audit,
-		Bus:             d.bus,
-		Injector:        credentials.NewInjectorWith(d.store, custom),
+		Policy:    d.policy,
+		Approvals: d.appr,
+		Audit:     d.audit,
+		Bus:       d.bus,
+		Injector: credentials.NewInjectorOptions(credentials.InjectorOptions{
+			Store:  d.store,
+			Custom: custom,
+			OAuth:  om.InjectorHooks(),
+		}),
+		OAuth:           om.Proxy(),
 		CA:              authority,
 		UpstreamProxy:   proxy,
 		UpstreamRootCAs: roots,
 		PublishedPorts:  ports,
+		Mirror:          d.mirror,
 		Logger:          log.With("part", "gateway"),
 	})
 	if err != nil {
@@ -310,10 +371,20 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		SignConfirmer: d.appr.SignConfirmer,
 		// The host file events of sandboxes in direct mode.
 		FileEvents: d.fsrc,
+		// The placeholders and agent files of the OAuth logins, and the
+		// BROWSER shim.
+		OAuth: om,
+		// A template save looks for the OAuth placeholders of all
+		// sandboxes in the files of a sandbox.
+		OAuthPlaceholders: ostate.KnownAll,
+		// The same mirror as the gateway: a sandbox that starts with
+		// mirror.enabled gets its address.
+		Mirror: d.mirror,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
 	}
+	link.set(d.manager)
 
 	d.handler, err = server.New(server.Options{
 		Manager:        d.manager,
@@ -329,6 +400,15 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,
+		// POST /v1/system/shutdown stops the daemon as SIGTERM does.
+		// Windows has no SIGTERM.
+		Shutdown: d.requestStop,
+		// The OAuth logins on the host (secret login) and the revoke of
+		// an OAuth record at secret rm.
+		OAuth: om,
+		// The size of the cache of the mirror (system info, df) and
+		// DELETE /v1/system/mirror.
+		Mirror: d.mirror,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
@@ -356,6 +436,14 @@ func (d *daemon) close() {
 		d.mgrClose()
 		d.mgrClose = nil
 	}
+	// After the manager: the sandboxes stop using the mirror. The cache
+	// stays on disk.
+	if d.mirror != nil {
+		if err := d.mirror.Close(); err != nil {
+			d.log.Warn("close the registry mirror", "error", err)
+		}
+		d.mirror = nil
+	}
 	// After the manager: its Close stops the watches of all sandboxes.
 	if d.fsrc != nil {
 		if err := d.fsrc.Close(); err != nil {
@@ -369,6 +457,24 @@ func (d *daemon) close() {
 		}
 		d.audit = nil
 	}
+}
+
+// openMirror opens the registry mirror with its cache in p.MirrorDir(). It
+// returns nil when the cache does not open: the daemon then runs with no
+// mirror, and Docker Engine in the sandboxes pulls from the registries
+// itself, through the policy.
+func openMirror(p paths.Paths, settings func() config.Settings, log *slog.Logger) *mirror.Mirror {
+	m, err := mirror.Open(mirror.Options{
+		Dir:             p.MirrorDir(),
+		MaxBytes:        func() int64 { return settings().MirrorMaxBytes() },
+		HostCredentials: func() bool { return settings().MirrorHostCredentials() },
+		Logger:          log,
+	})
+	if err != nil {
+		log.Warn("the registry mirror is off, because its cache does not open; sandboxes pull images from the registries themselves", "error", err)
+		return nil
+	}
+	return m
 }
 
 // fileEventSource makes the host file watcher of the daemon. It returns nil
@@ -414,6 +520,50 @@ func redactURL(s string) string {
 	u.RawQuery = ""
 	u.Fragment = ""
 	return u.String()
+}
+
+// oauthClient returns the HTTP client of the OAuth refresh requests. It
+// uses the upstream proxy and the upstream roots of the gateway, so that a
+// refresh works where the gateway works.
+func oauthClient(proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return &http.Client{Transport: tr}
+}
+
+// errNoSandboxManager tells that the OAuth manager needs the sandbox
+// manager before the daemon made it.
+var errNoSandboxManager = errors.New("the sandbox manager is not ready")
+
+// sandboxLink gives the OAuth manager the sandbox manager, which the daemon
+// makes after the OAuth manager. Before set, it opens no redirect forward
+// and sends no agent files.
+type sandboxLink struct {
+	m atomic.Pointer[sandbox.Manager]
+}
+
+// set gives the link the sandbox manager.
+func (l *sandboxLink) set(m *sandbox.Manager) { l.m.Store(m) }
+
+// OpenRedirect implements oauth.Redirector with
+// sandbox.Manager.OpenRedirect.
+func (l *sandboxLink) OpenRedirect(ctx context.Context, sb string, port uint16, v6 bool) (func(), error) {
+	m := l.m.Load()
+	if m == nil {
+		return nil, errNoSandboxManager
+	}
+	return m.OpenRedirect(ctx, sb, port, v6)
+}
+
+// pushAgentFiles sends the agent files of the sandbox to its guest
+// (sandbox.Manager.PushAgentFiles).
+func (l *sandboxLink) pushAgentFiles(ctx context.Context, sb string) error {
+	m := l.m.Load()
+	if m == nil {
+		return errNoSandboxManager
+	}
+	return m.PushAgentFiles(ctx, sb)
 }
 
 // upstreamRoots returns the system roots and the certificates of the
@@ -464,12 +614,22 @@ func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
 
 // upstreamProxy returns the proxy function of the gateway: the proxy of the
 // settings when it is set, else the proxy of the daemon environment
-// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY). It reads the settings at each
+// (HTTPS_PROXY, HTTP_PROXY and NO_PROXY), else the proxy of the system
+// settings (upstreamProxyOS, only on Windows). It reads the settings at each
 // call, so a reload changes the proxy. The gateway connects through HTTP
 // and HTTPS proxies only: upstreamProxy refuses another proxy of the
 // settings, and of the environment when the settings have no proxy.
 func upstreamProxy(settings func() config.Settings) (func(*url.URL) (*url.URL, error), error) {
-	env := httpproxy.FromEnvironment().ProxyFunc()
+	envCfg := httpproxy.FromEnvironment()
+	env := envCfg.ProxyFunc()
+	// With no proxy variables, the gateway uses the proxy of the system
+	// settings of the user, when the system has one (Windows). A daemon
+	// that the start-up entry starts at login has no proxy variables.
+	if envCfg.HTTPProxy == "" && envCfg.HTTPSProxy == "" {
+		if sys := systemProxy(); sys != nil {
+			env = sys
+		}
+	}
 	if s := settings().Network.UpstreamProxy; s != "" {
 		if _, err := parseProxyURL(s); err != nil {
 			return nil, err
@@ -575,8 +735,12 @@ func (d *daemon) serve(ctx context.Context, inst *instance, logHandler slog.Hand
 		return err
 	}
 	inst.socketMade = true
+	// The peer check refuses another user. On Windows, it also refuses a
+	// process of this user with a restricted token, an AppContainer token
+	// or an integrity level below Medium, for example the jailed helper
+	// of a sandbox.
 	pl := &peercred.Listener{Listener: ln, OnReject: func(err error) {
-		d.log.Warn("refused an API connection from another user", "error", err)
+		d.log.Warn("refused an API connection: the peer is not this user with full access", "error", err)
 	}}
 
 	baseCtx, cancelBase := context.WithCancel(context.WithoutCancel(ctx))
@@ -606,6 +770,9 @@ loop:
 		select {
 		case <-ctx.Done():
 			d.log.Info("stop requested")
+			break loop
+		case <-d.apiStop:
+			d.log.Info("stop requested over the API (POST /v1/system/shutdown)", "cause", "api")
 			break loop
 		case err := <-serveErr:
 			if !errors.Is(err, http.ErrServerClosed) {
@@ -685,20 +852,4 @@ func (d *daemon) reload() {
 	} else {
 		d.log.Info("policy reloaded", "preset", string(d.policy.Preset()))
 	}
-}
-
-// listen makes the API socket with mode 0600.
-func listen(sock string) (net.Listener, error) {
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		return nil, fmt.Errorf("listen on %s: %w", sock, err)
-	}
-	// The runtime folder has mode 0700 and the listener checks the peer, so
-	// the short time before the chmod is not a risk. No connection is
-	// accepted before the chmod.
-	if err := os.Chmod(sock, 0o600); err != nil {
-		ln.Close()
-		return nil, fmt.Errorf("set the mode of %s: %w", sock, err)
-	}
-	return ln, nil
 }

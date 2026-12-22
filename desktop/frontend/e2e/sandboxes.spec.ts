@@ -1,0 +1,211 @@
+// The Sandboxes screen in the mock build: the table, the actions and the
+// "New sandbox" dialog. The screenshot of the table goes to
+// test-results/screens/sandboxes.png.
+
+import { expect, type Page, test } from "@playwright/test";
+
+test.beforeEach(async ({ page }) => {
+  page.on("pageerror", (err) => {
+    throw err;
+  });
+});
+
+function row(page: Page, name: string) {
+  return page.getByTestId("sandbox-row").filter({ has: page.getByTestId("sandbox-name").getByText(name, { exact: true }) });
+}
+
+async function more(page: Page, name: string, item: string) {
+  await row(page, name).getByRole("button", { name: `More actions for ${name}` }).click();
+  await page.getByRole("menuitem", { name: item }).click();
+}
+
+async function calls(page: Page, method: string): Promise<unknown[][]> {
+  return page.evaluate((m) => window.__sandpitMock!.calls(m).map((c) => c.args), method);
+}
+
+test("the table shows the columns of each sandbox", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  const table = page.getByTestId("sandboxes-table");
+  await expect(table.locator("thead th")).toHaveText(["Name", "Agent", "Workspace", "Backend", "State", "CPU", "Memory", "Actions"]);
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  await expect(page.getByText("4 sandboxes, 2 running")).toBeVisible();
+  await page.screenshot({ path: "test-results/screens/sandboxes.png" });
+
+  const claude = row(page, "claude-sandpit");
+  await expect(claude.locator("td").nth(1)).toHaveText("claude");
+  await expect(claude.locator("td").nth(2)).toHaveText("/home/dev/src/sandpit");
+  await expect(claude.locator("td").nth(3)).toHaveText("gvisor");
+  await expect(claude.locator("td").nth(4)).toHaveText("Running");
+  await expect(claude.getByTestId("sandbox-cpu")).toHaveText("23 %");
+  await expect(claude.getByTestId("sandbox-memory")).toHaveText("1.40 GiB");
+
+  const codex = row(page, "codex-webapp");
+  await expect(codex).toContainText("review");
+  await expect(codex.locator("td").nth(3)).toHaveText("libkrun");
+
+  const shell = row(page, "shell-scratch");
+  await expect(shell.locator("td").nth(2)).toHaveText("No folder");
+  await expect(shell.locator("td").nth(4)).toHaveText("Error");
+  await expect(shell.getByTestId("sandbox-cpu")).toHaveText("-");
+  await shell.getByRole("button", { name: "More actions for shell-scratch" }).click();
+  await expect(page.getByRole("menuitem", { name: "Open the folder" })).toBeDisabled();
+  await expect(page.getByRole("menuitem", { name: "Open in the editor" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+test("the dark theme shows the table", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/#/sandboxes");
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  await page.screenshot({ path: "test-results/screens/sandboxes-dark.png" });
+});
+
+test("the screen lists the sandboxes every 3 seconds while it shows", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  const first = (await calls(page, "SandboxService.List")).length;
+  await page.waitForTimeout(3500);
+  const second = (await calls(page, "SandboxService.List")).length;
+  expect(second).toBeGreaterThan(first);
+  // Another screen stops the list.
+  await page.getByTestId("nav-policy").click();
+  await page.waitForTimeout(500);
+  const third = (await calls(page, "SandboxService.List")).length;
+  await page.waitForTimeout(3500);
+  expect((await calls(page, "SandboxService.List")).length).toBe(third);
+});
+
+test("a hidden window stops the list", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.waitForTimeout(3200);
+  const n = (await calls(page, "SandboxService.List")).length;
+  await page.waitForTimeout(3500);
+  expect((await calls(page, "SandboxService.List")).length).toBe(n);
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect.poll(async () => (await calls(page, "SandboxService.List")).length).toBeGreaterThan(n);
+});
+
+test("Stop stops a running sandbox and Start starts it again", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  const claude = row(page, "claude-sandpit");
+  await claude.getByRole("button", { name: "Stop claude-sandpit" }).click();
+  await expect(claude.locator("td").nth(4)).toHaveText("Stopped");
+  expect(await calls(page, "SandboxService.Stop")).toEqual([["sb-7f3a9c"]]);
+  await expect(claude.getByRole("button", { name: /^Open a terminal/ })).toBeDisabled();
+  await claude.getByRole("button", { name: "Start claude-sandpit" }).click();
+  await expect(claude.locator("td").nth(4)).toHaveText("Running");
+  expect(await calls(page, "SandboxService.Start")).toEqual([["sb-7f3a9c"]]);
+});
+
+test("Remove asks first and removes a running sandbox with force", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await more(page, "claude-sandpit", "Remove…");
+  const dialog = page.getByTestId("confirm-dialog");
+  await expect(dialog).toContainText("Sandpit stops it first");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(await calls(page, "SandboxService.Remove")).toEqual([]);
+
+  await more(page, "claude-sandpit", "Remove…");
+  await page.getByTestId("confirm-dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(3);
+  expect(await calls(page, "SandboxService.Remove")).toEqual([["sb-7f3a9c", true]]);
+});
+
+test("Escape closes the remove question", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await more(page, "gemini-docs", "Remove…");
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("confirm-dialog")).toHaveCount(0);
+  expect(await calls(page, "SandboxService.Remove")).toEqual([]);
+});
+
+test("Terminal opens the terminal tab of the sandbox", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await row(page, "claude-sandpit").getByRole("button", { name: "Open a terminal in claude-sandpit" }).click();
+  await expect(page).toHaveURL(/#\/sandboxes\/sb-7f3a9c\/terminal$/);
+});
+
+test("Folder and Editor send only the sandbox ID", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await more(page, "gemini-docs", "Open the folder");
+  await more(page, "gemini-docs", "Open in the editor");
+  await expect.poll(() => calls(page, "SandboxService.OpenInEditor")).toEqual([["sb-c4e512"]]);
+  expect(await calls(page, "SandboxService.OpenFolder")).toEqual([["sb-c4e512"]]);
+});
+
+test("an error of an action shows its message and hint", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  // The workspace goes away, so the mock refuses the folder.
+  await page.evaluate(() => {
+    const sb = window.__sandpitMock!.state().sandboxes.find((s) => s.id === "sb-c4e512")!;
+    sb.workspace = "";
+    sb.clone = undefined;
+  });
+  await more(page, "gemini-docs", "Open the folder");
+  const note = page.getByTestId("error-note");
+  await expect(note).toContainText("Cannot open the folder");
+  await expect(note).toContainText('the sandbox "gemini-docs" has no host folder');
+  await expect(note).not.toContainText("raw Go error");
+  await note.getByRole("button", { name: "Close the error message" }).click();
+  await expect(note).toHaveCount(0);
+});
+
+test("New sandbox creates a sandbox", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await page.getByRole("button", { name: "New sandbox" }).click();
+  const dialog = page.getByTestId("new-sandbox");
+  await expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
+  await dialog.getByLabel("Agent").selectOption("codex");
+  await dialog.getByRole("button", { name: "Select…" }).click();
+  await expect(dialog.getByLabel("Workspace folder")).toHaveValue("/home/dev/src/new-project");
+  await expect(dialog.getByLabel("Name")).toHaveAttribute("placeholder", "codex-new-project");
+  await dialog.getByLabel("Mode").selectOption("review");
+  await dialog.getByLabel("Backend").selectOption("libkrun");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog).toHaveCount(0);
+  const created = row(page, "codex-new-project");
+  await expect(created.locator("td").nth(4)).toHaveText("Running");
+  await expect(created).toContainText("review");
+  expect(await calls(page, "SandboxService.Create")).toEqual([
+    [{ agent: "codex", mode: "review", start: true, workspace: "/home/dev/src/new-project", backend: "libkrun" }],
+  ]);
+});
+
+test("New sandbox shows the error of the daemon", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await page.getByRole("button", { name: "New sandbox" }).click();
+  const dialog = page.getByTestId("new-sandbox");
+  await dialog.getByLabel("Workspace folder").fill("/home/dev/src/sandpit");
+  await dialog.getByLabel("Name").fill("claude-sandpit");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByTestId("error-note")).toContainText('a sandbox with the name "claude-sandpit" exists');
+});
+
+test("the empty list tells how to make a sandbox", async ({ page }) => {
+  await page.goto("/?mock=empty#/sandboxes");
+  await expect(page.getByTestId("sandboxes-empty")).toContainText("You have no sandboxes.");
+  await expect(page.getByText("0 sandboxes, 0 running")).toBeVisible();
+});
+
+test("a sandbox.state event lists the sandboxes at once", async ({ page }) => {
+  await page.goto("/#/sandboxes");
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  await page.evaluate(() => {
+    const m = window.__sandpitMock!;
+    m.state().sandboxes[2].state = "running" as never;
+    m.sendEvents([{ type: "sandbox.state", sandbox: "sb-c4e512", data: { state: "running" } }]);
+  });
+  await expect(row(page, "gemini-docs").locator("td").nth(4)).toHaveText("Running", { timeout: 1500 });
+});

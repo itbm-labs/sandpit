@@ -1,24 +1,27 @@
 # Concepts
 
-This page explains the parts of Sandpit and how they work together: the
-sandbox, the agent, the template, the workspace, the daemon, the helper,
-the guest, the gateway and the published ports.
+This page explains the parts of Sandpit and how they work together. The
+parts are the sandbox, the backend, the agent, the template, the workspace
+and the environment file. The other parts are the daemon, the helper, the
+guest, the gateway, the published ports and the desktop app.
 
 ## Overview
 
 ```text
-  sandpit CLI, Go SDK, curl
+  sandpit CLI, desktop app, Go SDK, curl
            |
-           |  REST API over a Unix socket (same user only)
+           |  REST API over a Unix socket, or a named pipe on Windows
+           |  (same user only)
            v
 +------------------ sandpitd (one for each user) ------------------+
-| API, policy engine, secret store, egress proxy,                  |
-| sandbox manager, audit log                                       |
+| API, policy engine, secret store, egress proxy, registry mirror, |
+| sandbox manager, OAuth logins, audit log                         |
 +------------------------------------------------------------------+
            |  helper socket               ^  guest TCP and DNS streams
            v                              |
 +--------------- sandpit-vmm (one for each sandbox) ---------------+
-| user-space network stack; on Linux also a network namespace.     |
+| user-space network stack; on Linux also a network namespace,     |
+| on Windows a job object with a restricted token.                 |
 | No secrets, no outbound network.                                 |
 |                                                                  |
 |   +--------- guest: gVisor runsc, or a microVM ----------+       |
@@ -92,12 +95,12 @@ feature. See
 
 The backend gives the isolation boundary.
 
-| Backend | Hosts | Phase |
+| Backend | Hosts | Releases |
 | --- | --- | --- |
-| gVisor (`gvisor`) | Linux with or without KVM | Phase 1 |
-| MicroVM with libkrun (`libkrun`) | Linux with KVM | Phase 2 |
-| MicroVM with Virtualization.framework (`vz`) | macOS 13 or later on Apple silicon. The releases do not contain it yet. | Phase 2 |
-| MicroVM with OpenVMM | Windows | Phase 3 |
+| gVisor (`gvisor`) | Linux with or without KVM | In the Linux packages. |
+| MicroVM with libkrun (`libkrun`) | Linux with KVM | In the Linux packages. |
+| MicroVM with Virtualization.framework (`vz`) | macOS 13 or later on Apple silicon | Not yet. See [macOS](install.md#macos). |
+| MicroVM with OpenVMM (`openvmm`) | Windows 10 version 2004 or later, or Windows 11, with the Windows Hypervisor Platform | Not yet. See [Windows](install.md#windows). |
 
 A microVM is a small virtual machine with its own Linux kernel. The guest
 runs behind hardware virtualisation, so an attacker must find a bug in the
@@ -105,8 +108,11 @@ hypervisor or in the virtual machine monitor. On Linux, the libkrun backend
 needs `/dev/kvm` (see
 [Prepare the host for the libkrun backend](install.md#prepare-the-host-for-the-libkrun-backend)).
 On macOS, the vz backend uses Virtualization.framework (see
-[macOS](install.md#macos)). Each microVM starts from the read-only base
-disk of its template (see [Base disks](templates.md#base-disks)).
+[macOS](install.md#macos)). On Windows, the openvmm backend runs OpenVMM
+on the Windows Hypervisor Platform (see
+[Turn on the Windows Hypervisor Platform](install.md#turn-on-the-windows-hypervisor-platform)).
+Each microVM starts from the read-only base disk of its template (see
+[Base disks](templates.md#base-disks)).
 
 gVisor is a user-space kernel. It receives the system calls of the sandbox,
 so the sandbox does not use the host kernel directly. Sandpit uses the
@@ -118,15 +124,16 @@ gVisor gives a weaker boundary than a virtual machine. See
 [Security](security.md).
 
 `--backend` selects the backend of a new sandbox. The `backend` setting
-gives the default. The values are `auto`, `gvisor`, `libkrun`, `vz` and
-`microvm`:
+gives the default. The values are `auto`, `gvisor`, `libkrun`, `vz`,
+`openvmm` and `microvm`:
 
 - `auto`, the default, selects the first backend that works on the host:
-  `libkrun`, then `vz`, then `gvisor`.
-- `microvm` is the microVM backend of the host: `libkrun` on Linux and `vz`
-  on macOS.
-- `vz` gives an error on Linux. `gvisor` and `libkrun` give an error on
-  macOS.
+  `libkrun`, then `vz`, then `openvmm`, then `gvisor`.
+- `microvm` is the microVM backend of the host: `libkrun` on Linux, `vz`
+  on macOS and `openvmm` on Windows.
+- A backend of another operating system gives an error. `vz` works only
+  on macOS, and `openvmm` works only on Windows. `gvisor` and `libkrun`
+  work only on Linux.
 
 A sandbox keeps the backend of its create. A change of the setting applies
 only to new sandboxes. `sandpit doctor` shows the backends that work on the
@@ -141,15 +148,23 @@ for each agent. The adapter gives:
 - the start command,
 - the credential services whose placeholders the agent gets,
 - the hosts that the sandbox allows by default,
-- extra environment variables.
+- extra environment variables,
+- the guest paths of the agent state, which a template save leaves out,
+- for an agent with an OAuth login, the agent files that get the
+  placeholder tokens of the login.
 
-| Agent | Program | Default template | Phase |
-| --- | --- | --- | --- |
-| `claude` | Claude Code | The official template `claude-code` | Phase 1 |
-| `codex` | OpenAI Codex CLI | The official template `codex` | Phase 1 |
-| `gemini` | Gemini CLI | The official template `gemini` | Phase 1 |
-| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/sandpit/base:1` | Phase 1 |
-| `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` | Phase 2 |
+| Agent | Program | Default template |
+| --- | --- | --- |
+| `claude` | Claude Code | The official template `claude-code` |
+| `codex` | OpenAI Codex CLI | The official template `codex` |
+| `gemini` | Gemini CLI | The official template `gemini` |
+| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/sandpit/base:1` |
+| `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
+
+Claude Code, Codex and Gemini CLI can use an account in place of an API
+key. With an OAuth login, the real tokens stay on the host, and the
+sandbox gets only placeholder tokens. See
+[OAuth logins](credentials.md#oauth-logins).
 
 The official agent templates are not published. The CLI builds the
 template of an agent on your computer the first time that you use the
@@ -199,42 +214,84 @@ an agent template on your computer the first time that you use the agent,
 once for each Sandpit version. The daemon never pulls or builds an official
 agent template.
 
-`sandpit template ls`, `pull`, `build` and `rm` manage the templates on the
-host. See [Templates](templates.md).
+`sandpit template ls`, `pull`, `build`, `save` and `rm` manage the
+templates on the host. `sandpit template save` makes a template from a
+sandbox. See [Templates](templates.md) and
+[Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
+
+The daemon can keep a cache of the images that Docker in the sandboxes
+pulls. See [Registry mirror](templates.md#registry-mirror).
 
 ## Workspace
 
 The workspace is the host folder that the agent works in.
 
-| Mode | How it works | Phase |
-| --- | --- | --- |
-| `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. This is the default. | Phase 1 |
-| `mountless` | No host files. The agent works in the template working folder, `/home/agent/workspace`. | Phase 1 |
-| `clone` | The repository is read-only in the sandbox, at `/run/sandbox/source`. The agent works in a private clone on the sandbox disk. You get its commits with `git fetch sandpit-<name>` on the host. | Phase 2 |
-| `review` | Writes go to an overlay. `sandpit diff` shows them, and `sandpit apply` copies them to the host. | Phase 3 |
+| Mode | How it works |
+| --- | --- |
+| `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. This is the default. |
+| `mountless` | No host files. The agent works in the template working folder, `/home/agent/workspace`. |
+| `clone` | The repository is read-only in the sandbox, at `/run/sandbox/source`. The agent works in a private clone on the sandbox disk. You get its commits with `git fetch sandpit-<name>` on the host. |
+| `review` | The sandbox sees the host folder at the same absolute path, through an overlay. The host folder is the read-only lower layer. The writes of the sandbox go to the upper layer on the sandbox disk. `sandpit diff` shows the changes, and `sandpit apply` copies them to the host folder. |
 
-The mode is fixed when you make the sandbox. See [Workspaces](workspaces.md)
-and [Clone mode](workspaces.md#clone-mode).
+The mode is fixed when you make the sandbox. See [Workspaces](workspaces.md),
+[Clone mode](workspaces.md#clone-mode) and
+[Review mode](workspaces.md#review-mode).
+
+On Windows, the workspace path in the sandbox is the host path in the form
+`/c/Users/...`. See
+[Workspaces on Windows](workspaces.md#workspaces-on-windows).
 
 In direct mode, the daemon watches the host folders of the sandbox. The
 guest agent replays each host change in the sandbox, so that file watchers
 in the sandbox see your changes. See [File watchers](workspaces.md#file-watchers).
+
+## Environment file
+
+An environment file, `sandpit.yaml`, lists the sandboxes of a project. Put
+it in the folder of the project, and add it to version control.
+
+- `sandpit env up` makes and starts the sandboxes of the file.
+  `sandpit env down` stops them.
+- An entry describes one sandbox: its agent, workspace, template, network
+  rules, published ports, secret names and setup commands.
+- The file holds no secret values, and it cannot run a command on the
+  host.
+- `env up` shows a plan and asks before it applies a file that is new or
+  that changed. An agent in direct mode can change the file, so examine
+  the plan.
+- The network rules of the file get the rule source `env`, and apply only
+  to the sandbox of the entry.
+- `env up` gives each sandbox the labels `io.sandpit.env.file` and
+  `io.sandpit.env.key`, and finds the sandbox again by these labels.
+
+See [Environment files](environment-files.md).
 
 ## Daemon
 
 `sandpitd` is the daemon. Each user runs one daemon, as that user, not as
 root.
 
-- It serves the REST API on the Unix socket
-  `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. The CLI and the SDK use only
-  this API.
+- On Linux and macOS, it serves the REST API on the Unix socket
+  `<runtime>/sandpitd.sock`, for example
+  `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. On Windows, it serves the API
+  on the named pipe `\\.\pipe\sandpitd-<SID>-<hash>` of your user. The
+  CLI, the desktop app and the SDK use only this API. See
+  [Local API](api.md).
 - It owns the policy engine, the secret store, the egress proxy and the
   sandbox manager.
 - It opens the host ports of [published ports](#published-ports).
 - It runs the SSH agent filter of the sandboxes with SSH agent forwarding.
   See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+- It runs the OAuth logins on the host, and refreshes the OAuth tokens.
+  See [OAuth logins](credentials.md#oauth-logins).
+- It gets the URLs that programs in a sandbox open with the browser shim.
+  It opens a URL in a browser on the host only after it checks the URL and
+  the network policy, or after your approval.
+- It runs the [registry mirror](templates.md#registry-mirror) and keeps
+  its cache.
 - It writes the audit log of network decisions.
-- It reads `policy.yaml` and `settings.yaml` again on `SIGHUP`.
+- It reads `policy.yaml` and `settings.yaml` again on `SIGHUP`. Windows has
+  no `SIGHUP`, so restart the daemon there.
 - It sends no telemetry.
 
 The sandboxes keep running when the daemon stops or restarts. A new daemon
@@ -259,8 +316,8 @@ On the gVisor backend, the helper:
 5. Runs the user-space network stack. The stack ends each guest TCP
    connection and sends the stream to the daemon.
 
-On the microVM backends, the helper holds one microVM. The only network
-card of the microVM connects to the user-space network stack of the helper.
+On the microVM backends, the helper holds one microVM. The network of the
+microVM connects only to the user-space network stack of the helper.
 
 - On Linux, the helper runs in its own network namespace with no network
   card. It loads libkrun, and locks itself down with Landlock, seccomp and
@@ -269,6 +326,15 @@ card of the microVM connects to the user-space network stack of the helper.
   starts. The profile refuses IP networks and new processes. The helper
   can write only in its runtime folder. In `/Users` and `/Volumes`, it can
   read only the folders of the sandbox.
+- On Windows, the daemon starts the helper in a job object with a
+  restricted token. The helper runs `openvmm.exe` as a child process in
+  the same job. The microVM has no network card: the guest sends its
+  Ethernet frames over vsock to the network stack of the helper.
+
+In [review mode](workspaces.md#review-mode), the helper of a gVisor
+sandbox mounts the overlay of the workspace on the host before gVisor
+starts. In a microVM, the guest agent mounts the overlay in the guest
+kernel.
 
 The helper has no secrets and no outbound network. A crash of one helper
 does not stop the daemon or the other sandboxes.
@@ -281,8 +347,9 @@ PID 1 of the guest, a static Go binary. At start, it:
 - installs the Sandpit CA certificate, so that the guest trusts the proxy
   for intercepted hosts,
 - gives the `agent` user the UID of your host user, so that file ownership
-  stays correct in the workspace,
+  stays correct in the workspace (UID and GID 1000 on Windows),
 - writes the Git `user.name` and `user.email` of your host,
+- writes the agent files with the placeholder tokens of an OAuth login,
 - starts the agent in a terminal session,
 - starts `dockerd` on the first use of the Docker socket.
 
@@ -296,7 +363,7 @@ The guest gets these environment variables:
 | Variable | Value |
 | --- | --- |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` | `http://gateway.sandpit.internal:3128` |
-| `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1` |
+| `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1,registry.sandpit.internal` |
 | `SANDPIT` | `1` |
 | `SANDPIT_SANDBOX` | The sandbox name. |
 | `NODE_EXTRA_CA_CERTS` | `/.sandpit/ca.pem` |
@@ -304,6 +371,7 @@ The guest gets these environment variables:
 | Credential variables, for example `ANTHROPIC_API_KEY` | A placeholder. See [Credentials](credentials.md). |
 | The variables of your custom secrets | A placeholder, when the secret has a value. See [Custom secrets](credentials.md#custom-secrets). |
 | `SSH_AUTH_SOCK` | `/run/sandpit-ssh/agent.sock`. Only a sandbox with SSH agent forwarding gets it. |
+| `BROWSER` | `/run/sandpit-browser/sandpit-browser`, the browser shim, when the setting `oauth.browser_shim` is on. It is on by default. A `BROWSER` value of the agent adapter, or of the `env` of the sandbox (`sandpit run --env`), has priority. See [Log in in the sandbox](credentials.md#log-in-in-the-sandbox). |
 
 ## Gateway
 
@@ -319,6 +387,9 @@ proxy in the daemon. It is the only network path out of a sandbox.
 - Each sandbox has its own gateway. There is no route between sandboxes.
   The gateway also refuses the host addresses of published ports. See
   [Published ports of other sandboxes](network-policy.md#published-ports-of-other-sandboxes).
+- The gateway serves the registry mirror of the daemon at
+  `http://registry.sandpit.internal:5000`. See
+  [Registry mirror](network-policy.md#registry-mirror).
 
 See [Network policy](network-policy.md).
 
@@ -370,8 +441,30 @@ not trust the Sandpit CA, so HTTPS from a container to a host that the
 gateway decrypts fails. See
 [TLS errors on intercepted hosts](troubleshooting.md#tls-errors-on-intercepted-hosts).
 
+## Desktop app
+
+The desktop app is a client of the daemon, as the CLI is. It uses only the
+API of the daemon. It shows the sandboxes, a terminal in a sandbox, the
+changes of a review sandbox, the network policy, the secrets, the
+templates and the settings. Its tray icon shows the approvals that wait.
+The sandboxes keep running when you close the app.
+
+The app opens no network port. It can start the daemon, and it can install
+a per-user service that starts the daemon at login. The releases do not
+contain the app yet. See [The desktop app](desktop.md).
+
+The program of the app is `sandpit-desktop`. It has these options:
+
+| Option | What it does |
+| --- | --- |
+| `--host HOST` | Connects to another daemon, as `sandpit --host` does. The default is the daemon of your user, or the value of `SANDPIT_HOST`. |
+| `--hidden` | Starts the app with no visible window. |
+| `--version` | Shows the version, and stops. |
+
 ## Long operations
 
-Create, start, stop, remove and template pull are long operations. The API
-returns an operation object at once, and the work runs in the background.
-The CLI waits for the operation and shows its progress.
+Create, start, stop, remove, template pull, template save and an OAuth
+login on the host are long operations. The API returns an operation object
+at once, and the work runs in the background. The CLI waits for the
+operation and shows its progress. You can cancel a template save or a
+login that has not ended. See [Long operations](api.md#long-operations).
