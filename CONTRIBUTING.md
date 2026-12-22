@@ -968,7 +968,7 @@ already runs for the script. The output folder (`-o`, default
 | Variable | Use |
 | --- | --- |
 | `KIT_TCK_VERSION` | The version of the specification module. The default is the version in `go.mod`. Another version builds `kit-tck` in a temporary module, which needs the network. |
-| `KIT_TCK_TIMEOUT` | The time limit of the runtime suite. The default is `6h`. |
+| `KIT_TCK_TIMEOUT` | The time limit of the runtime suite. The default is `9h`. |
 | `KIT_TCK_WAIVERS` | The waiver file. The default is `test/kittck/adapter/waivers.txt`. An empty value uses no waivers. |
 | `KIT_TCK_KITS` | The test kits of the validator suite. The default is `workload egress`. |
 | `KIT_TCK_EXAMPLES` | The example kits of the validator suite. The default is `claude codex`. An empty value builds no example. |
