@@ -15,17 +15,20 @@ import (
 // lists the sinks of the settings and of the organisation policy, with
 // their state. PUT /v1/system/sinks/{name}/credential sets the credential
 // headers of a sink of type otlp or http. The daemon keeps the header
-// values in the secret store. No answer, log message or error holds a
-// header value.
+// values in the secret store. An organisation sink and a sink of the
+// settings with the same name have separate credentials, so a credential
+// never goes from one owner to the endpoint of the other. No answer, log
+// message or error holds a header value.
 
 // SinkService gives the event sinks (Options.Sinks).
 type SinkService interface {
 	// SinkStatus returns the state of each event sink: the sinks of the
 	// organisation policy first, then the sinks of the settings.
 	SinkStatus() []sinks.Status
-	// SetSinkCredential stores the credential headers of the sink with
-	// this name. No headers remove the credential. The error never holds
-	// a header value.
+	// SetSinkCredential stores the credential headers of the sink that
+	// has this name now: of the organisation sink when there is one,
+	// else of the sink of the settings. No headers remove the credential.
+	// The error never holds a header value.
 	SetSinkCredential(name string, headers map[string]string) error
 }
 

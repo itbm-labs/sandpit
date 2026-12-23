@@ -280,8 +280,9 @@ The daemon log also tells why.
 
 An `otlp` or `http` sink can send credential headers with each request,
 for example an `Authorization` header or the API key of a collector. The
-daemon keeps the values in its secret store, in the scope `system`, with
-the name `sink-<name>`. No command, API answer, log message or record
+daemon keeps the values in its secret store, in the scope `system`. The
+name is `sink-<name>` for a sink of the settings, and `org-sink-<name>`
+for an organisation sink. No command, API answer, log message or record
 shows a value.
 
 To set the `Authorization` header of the sink `siem`:
@@ -317,8 +318,16 @@ sandpit system sinks credential siem --remove
 - A new credential replaces all headers of the old credential.
 - The sink uses the new credential at its next send. You do not have to
   reload the settings.
-- The credential belongs to the sink name. When you rename a sink, set
-  the credential again.
+- The credential belongs to the sink name and to the source of the sink.
+  When you rename a sink, set the credential again.
+- An organisation sink and a sink of the settings with the same name have
+  separate credentials. The command sets the credential of the sink that
+  `sandpit system sinks ls` shows with the name. So the credential of a
+  sink of the settings never goes to the endpoint of an organisation
+  sink, and the credential of an organisation sink never goes to the
+  endpoint of a sink of the settings.
+- `--remove` removes the credential of the sink that has the name. When
+  no sink has the name, it removes both credentials of the name.
 - A credential has at most 16 headers. A header value has at most 8 KiB
   of printable ASCII.
 - A header name has letters, digits, `.`, `_` and `-`. You cannot set
@@ -356,6 +365,10 @@ event_sinks:
 - You cannot change or remove an organisation sink in the settings. When
   the settings have a sink with the same name, the organisation sink
   replaces it, and the daemon log tells this.
+- The organisation sink does not use the credential of the sink of the
+  settings that it replaces. That credential stays in the secret store.
+  When the organisation sink stops, the sink of the settings uses its own
+  credential again.
 - The daemon reads the organisation sinks again when the policy changes
   and when you reload the settings.
 - When the policy bundle is not valid or expires, the daemon keeps the
@@ -364,7 +377,10 @@ event_sinks:
 - When the daemon starts with a bundle that is not valid or expired, no
   organisation sink runs until the daemon loads a valid bundle.
 - The policy holds no secrets. To give an organisation sink a credential,
-  use `sandpit system sinks credential` on each host.
+  use `sandpit system sinks credential` on each host while the organisation
+  sink runs. A credential that you set before the organisation sink runs
+  is the credential of a sink of the settings, and the organisation sink
+  does not use it.
 
 ## Problems
 

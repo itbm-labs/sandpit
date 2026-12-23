@@ -305,3 +305,136 @@ func TestEventSinksHTTP(t *testing.T) {
 		t.Errorf("the log holds the credential:\n%s", logs.String())
 	}
 }
+
+// TestEventSinksCredentialOwner checks that the credential of a sink of
+// the settings never goes to the endpoint of an organisation sink with
+// the same name, and that the credential of the organisation sink never
+// goes to the endpoint of the sink of the settings.
+func TestEventSinksCredentialOwner(t *testing.T) {
+	type request struct{ auth, body string }
+	collector := func() (*httptest.Server, chan request) {
+		ch := make(chan request, 64)
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			ch <- request{auth: r.Header.Get("Authorization"), body: string(b)}
+		}))
+		t.Cleanup(srv.Close)
+		return srv, ch
+	}
+	userSrv, userGot := collector()
+	orgSrv, orgGot := collector()
+	// alert sends an alert with the message msg, and returns the
+	// Authorization header of the request with msg at the collector ch.
+	bus := events.NewBus(100)
+	alert := func(ch chan request, msg string) string {
+		t.Helper()
+		bus.Alert("", events.Alert{Kind: events.AlertEventSink, Message: msg})
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case r := <-ch:
+				if strings.Contains(r.body, msg) {
+					return r.auth
+				}
+			case <-deadline:
+				t.Fatalf("the collector got no request with %q", msg)
+			}
+		}
+	}
+	store := secrets.NewMemory()
+	stored := func(name string) string {
+		t.Helper()
+		b, err := store.Get(secrets.ScopeSystem, name)
+		if errors.Is(err, secrets.ErrNotFound) {
+			return ""
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := sinks.DecodeCredential(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h["Authorization"]
+	}
+
+	settings := &sinkSettings{}
+	settings.set(config.EventSink{Name: "siem", Type: config.SinkHTTP, Endpoint: userSrv.URL + "/ingest", Types: []string{events.TypeAlert}})
+	var logs sinkLogBuffer
+	es, err := newEventSinks(sinkOptions{Bus: bus, Store: store, Settings: settings.get, Log: slog.New(slog.NewJSONHandler(&logs, nil))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer es.close()
+	waitSinks(t, es, "siem")
+	const userToken, orgToken = "Bearer sk-user-personal", "Bearer sk-org-collector"
+	if err := es.SetSinkCredential("siem", map[string]string{"Authorization": userToken}); err != nil {
+		t.Fatal(err)
+	}
+	if got := alert(userGot, "alert one"); got != userToken {
+		t.Errorf("the sink of the settings sent %q", got)
+	}
+
+	// The organisation sink siem replaces the sink of the settings. It
+	// does not get the credential of the sink of the settings.
+	org := &fakeSinkOrg{}
+	org.set(orgpolicy.Status{State: orgpolicy.StateActive, Name: "acme", Serial: 1}, &orgpolicy.Constraints{Sinks: []config.EventSink{
+		{Name: "siem", Type: config.SinkHTTP, Endpoint: orgSrv.URL + "/org", Types: []string{events.TypeAlert}},
+	}})
+	es.setOrg(org)
+	waitSinks(t, es, "siem(locked)")
+	if got := alert(orgGot, "alert two"); got != "" {
+		t.Errorf("the organisation endpoint got the credential of the sink of the settings: %q", got)
+	}
+
+	// While the organisation sink has the name, a credential is the
+	// credential of the organisation sink. The credential of the sink of
+	// the settings stays.
+	if err := es.SetSinkCredential("siem", map[string]string{"Authorization": orgToken}); err != nil {
+		t.Fatal(err)
+	}
+	if got := alert(orgGot, "alert three"); got != orgToken {
+		t.Errorf("the organisation sink sent %q", got)
+	}
+	if got := stored("sink-siem"); got != userToken {
+		t.Errorf("the credential of the sink of the settings is %q", got)
+	}
+	if got := stored("org-sink-siem"); got != orgToken {
+		t.Errorf("the credential of the organisation sink is %q", got)
+	}
+
+	// With no bundle, the sink of the settings runs again with its own
+	// credential, not with the credential of the organisation sink.
+	org.set(orgpolicy.Status{State: orgpolicy.StateNone}, nil)
+	es.apply()
+	waitSinks(t, es, "siem")
+	if got := alert(userGot, "alert four"); got != userToken {
+		t.Errorf("the sink of the settings sent %q after the organisation sink stopped", got)
+	}
+
+	// A remove removes the credential of the sink that has the name now.
+	if err := es.SetSinkCredential("siem", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := alert(userGot, "alert five"); got != "" {
+		t.Errorf("the sink of the settings sent %q after the remove", got)
+	}
+	if stored("sink-siem") != "" || stored("org-sink-siem") != orgToken {
+		t.Errorf("after the remove: settings %q, organisation %q", stored("sink-siem"), stored("org-sink-siem"))
+	}
+	// When no sink has the name, a remove removes both credentials.
+	settings.set()
+	es.apply()
+	waitSinks(t, es, "")
+	if err := es.SetSinkCredential("siem", nil); err != nil {
+		t.Fatal(err)
+	}
+	if stored("sink-siem") != "" || stored("org-sink-siem") != "" {
+		t.Errorf("after the remove with no sink: settings %q, organisation %q", stored("sink-siem"), stored("org-sink-siem"))
+	}
+	for _, v := range []string{userToken, orgToken} {
+		if strings.Contains(logs.String(), v) {
+			t.Errorf("the log holds a credential:\n%s", logs.String())
+		}
+	}
+}

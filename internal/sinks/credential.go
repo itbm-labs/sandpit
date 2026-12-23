@@ -20,8 +20,17 @@ import (
 // A sink of type otlp or http can send credential headers with each
 // request, for example an Authorization header or the API key of a
 // collector. The values of these headers are never in the settings. The
-// daemon keeps them in the secret store: scope secrets.ScopeSystem, name
-// CredentialName(sink), and a JSON value {"headers": {"Name": "value"}}.
+// daemon keeps them in the secret store: scope secrets.ScopeSystem, and a
+// JSON value {"headers": {"Name": "value"}}.
+//
+// A credential belongs to its owner, not only to the sink name. The name
+// of the secret is CredentialName(sink) for a sink of the settings, and
+// OrgCredentialName(sink) for a sink of the organisation policy
+// (Spec.Locked). An organisation sink can replace a sink of the settings
+// with the same name. With separate secrets, the credential of the user
+// never goes to the endpoint of the organisation, and the credential of
+// the organisation never goes to the endpoint of the user when the
+// organisation sink stops.
 //
 // A sender reads the headers from a CredentialSource before each request,
 // so a new credential applies at the next send. No log message, error,
@@ -42,8 +51,14 @@ const (
 	// maxCredentialJSON is the largest stored credential in bytes: the
 	// largest value of the secret store.
 	maxCredentialJSON = secrets.MaxValueSize
-	// credentialPrefix is the start of the secret name of a credential.
+	// credentialPrefix is the start of the secret name of the credential
+	// of a sink of the settings.
 	credentialPrefix = "sink-"
+	// orgCredentialPrefix is the start of the secret name of the
+	// credential of a sink of the organisation policy. Neither prefix
+	// starts with the other, so a settings sink and an organisation sink
+	// never share a secret.
+	orgCredentialPrefix = "org-sink-"
 	// minScrub is the shortest header value that scrub removes from a
 	// text. A shorter value would remove common words.
 	minScrub = 4
@@ -53,16 +68,33 @@ const (
 // implementation is safe for concurrent use.
 type CredentialSource interface {
 	// SinkHeaders returns the credential headers of the sink with this
-	// name: the header names and their values. A sink with no credential
-	// gives an empty map and a nil error. The error must not hold a
-	// header value.
-	SinkHeaders(ctx context.Context, sink string) (map[string]string, error)
+	// name: the header names and their values. org tells that the sink
+	// is a sink of the organisation policy (Spec.Locked): an
+	// organisation sink and a sink of the settings with the same name
+	// have separate credentials. A sink with no credential gives an
+	// empty map and a nil error. The error must not hold a header value.
+	SinkHeaders(ctx context.Context, sink string, org bool) (map[string]string, error)
 }
 
 // CredentialName returns the name of the secret that holds the credential
-// headers of the sink with this name. The scope of the secret is
-// secrets.ScopeSystem.
+// headers of the sink of the settings with this name. The scope of the
+// secret is secrets.ScopeSystem.
 func CredentialName(sink string) string { return credentialPrefix + sink }
+
+// OrgCredentialName returns the name of the secret that holds the
+// credential headers of the sink of the organisation policy with this
+// name. The scope of the secret is secrets.ScopeSystem. It is never the
+// same as a name of CredentialName.
+func OrgCredentialName(sink string) string { return orgCredentialPrefix + sink }
+
+// credentialSecret returns the name of the secret of the credential of a
+// sink: OrgCredentialName for an organisation sink, else CredentialName.
+func credentialSecret(sink string, org bool) string {
+	if org {
+		return OrgCredentialName(sink)
+	}
+	return CredentialName(sink)
+}
 
 // reservedHeaders are the headers that a sender sets itself, or that HTTP
 // or gRPC do not allow in a credential. The keys are in lower case.
@@ -216,8 +248,8 @@ func StoreCredentials(store secrets.Store) CredentialSource { return storeCreden
 type storeCredentials struct{ store secrets.Store }
 
 // SinkHeaders implements CredentialSource.
-func (s storeCredentials) SinkHeaders(_ context.Context, sink string) (map[string]string, error) {
-	b, err := s.store.Get(secrets.ScopeSystem, CredentialName(sink))
+func (s storeCredentials) SinkHeaders(_ context.Context, sink string, org bool) (map[string]string, error) {
+	b, err := s.store.Get(secrets.ScopeSystem, credentialSecret(sink, org))
 	if errors.Is(err, secrets.ErrNotFound) {
 		return nil, nil
 	}
@@ -232,14 +264,17 @@ func (s storeCredentials) SinkHeaders(_ context.Context, sink string) (map[strin
 }
 
 // SetCredential stores the credential headers of the sink with this name
-// in the secret store. No headers remove the credential. The error never
-// holds a value.
-func SetCredential(store secrets.Store, sink string, headers map[string]string) error {
-	if !secrets.ValidName(CredentialName(sink)) {
+// in the secret store. org tells that the sink is a sink of the
+// organisation policy: its credential is separate from the credential of
+// a sink of the settings with the same name. No headers remove the
+// credential. The error never holds a value.
+func SetCredential(store secrets.Store, sink string, org bool, headers map[string]string) error {
+	name := credentialSecret(sink, org)
+	if !secrets.ValidName(name) {
 		return errors.New("the sink name is not valid")
 	}
 	if len(headers) == 0 {
-		err := store.Delete(secrets.ScopeSystem, CredentialName(sink))
+		err := store.Delete(secrets.ScopeSystem, name)
 		if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 			return fmt.Errorf("remove the credential of the sink from the secret store: %w", err)
 		}
@@ -249,7 +284,7 @@ func SetCredential(store secrets.Store, sink string, headers map[string]string) 
 	if err != nil {
 		return err
 	}
-	if err := store.Set(secrets.ScopeSystem, CredentialName(sink), b); err != nil {
+	if err := store.Set(secrets.ScopeSystem, name, b); err != nil {
 		return fmt.Errorf("put the credential of the sink in the secret store: %w", err)
 	}
 	return nil
@@ -257,10 +292,10 @@ func SetCredential(store secrets.Store, sink string, headers map[string]string) 
 
 // CredentialHeaderNames returns the names of the credential headers of the
 // sink with this name, in canonical form (for example "Authorization"),
-// sorted. A sink with no credential gives no names. It never returns a
-// value.
-func CredentialHeaderNames(ctx context.Context, src CredentialSource, sink string) ([]string, error) {
-	h, err := src.SinkHeaders(ctx, sink)
+// sorted. org tells that the sink is a sink of the organisation policy. A
+// sink with no credential gives no names. It never returns a value.
+func CredentialHeaderNames(ctx context.Context, src CredentialSource, sink string, org bool) ([]string, error) {
+	h, err := src.SinkHeaders(ctx, sink, org)
 	if err != nil {
 		return nil, err
 	}
@@ -272,13 +307,14 @@ func CredentialHeaderNames(ctx context.Context, src CredentialSource, sink strin
 	return names, nil
 }
 
-// headers reads the credential headers of a sink for one send. A nil
+// headers reads the credential headers of a sink for one send. org tells
+// that the sink is a sink of the organisation policy (Spec.Locked). A nil
 // source gives no headers.
-func headers(ctx context.Context, src CredentialSource, sink string) (map[string]string, error) {
+func headers(ctx context.Context, src CredentialSource, sink string, org bool) (map[string]string, error) {
 	if src == nil {
 		return nil, nil
 	}
-	h, err := src.SinkHeaders(ctx, sink)
+	h, err := src.SinkHeaders(ctx, sink, org)
 	if err != nil {
 		return nil, fmt.Errorf("read the sink credential: %w", err)
 	}

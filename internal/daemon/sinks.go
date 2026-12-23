@@ -32,7 +32,11 @@ import (
 // events. When the bundle is removed, its sinks stop.
 //
 // The credential headers of the otlp and http sinks are in the secret
-// store (scope system, name sink-<name>). No log message holds a value.
+// store (scope system). A sink of the settings and an organisation sink
+// with the same name have separate credentials: sink-<name> and
+// org-sink-<name>. So the credential of the user never goes to the
+// endpoint of the organisation, and the reverse. No log message holds a
+// value.
 
 // sinkCloseTimeout is how long the sinks can send the events that wait
 // when the daemon stops.
@@ -167,10 +171,30 @@ func (es *eventSinks) close() {
 // SinkStatus implements server.SinkService.
 func (es *eventSinks) SinkStatus() []sinks.Status { return es.m.Status() }
 
-// SetSinkCredential implements server.SinkService. The error never holds
-// a header value.
+// SetSinkCredential implements server.SinkService. The headers are the
+// credential of the sink that has the name now: of the organisation sink
+// when there is one, else of the sink of the settings. No headers remove
+// that credential. When no sink has the name, no headers remove both
+// credentials of the name, and headers set the credential of a sink of
+// the settings. The error never holds a header value.
 func (es *eventSinks) SetSinkCredential(name string, headers map[string]string) error {
-	return sinks.SetCredential(es.store, name, headers)
+	// es.mu orders the change with apply, so that the owner is the owner
+	// of the sink that runs.
+	es.mu.Lock()
+	defer es.mu.Unlock()
+	org, found := false, false
+	for _, st := range es.m.Status() {
+		if st.Name == name {
+			org, found = st.Locked, true
+			break
+		}
+	}
+	if !found && len(headers) == 0 {
+		if err := sinks.SetCredential(es.store, name, true, nil); err != nil {
+			return err
+		}
+	}
+	return sinks.SetCredential(es.store, name, org, headers)
 }
 
 // sinkHostname and sinkUser are the host name and the user name of the

@@ -127,10 +127,10 @@ func TestCredentialStoredSize(t *testing.T) {
 			t.Fatal(err)
 		}
 		store := secrets.NewMemory()
-		if err := SetCredential(store, "otel", h); err != nil {
+		if err := SetCredential(store, "otel", false, h); err != nil {
 			t.Fatalf("%q: SetCredential() = %v", c, err)
 		}
-		got, err := StoreCredentials(store).SinkHeaders(context.Background(), "otel")
+		got, err := StoreCredentials(store).SinkHeaders(context.Background(), "otel", false)
 		if err != nil || fmt.Sprint(got) != fmt.Sprint(h) {
 			t.Errorf("%q: SinkHeaders() = %d headers, %v", c, len(got), err)
 		}
@@ -154,56 +154,139 @@ func TestStoreCredentials(t *testing.T) {
 	store := secrets.NewMemory()
 	src := StoreCredentials(store)
 	ctx := context.Background()
-	if h, err := src.SinkHeaders(ctx, "otel"); h != nil || err != nil {
+	if h, err := src.SinkHeaders(ctx, "otel", false); h != nil || err != nil {
 		t.Errorf("no credential: %v, %v", h, err)
 	}
-	if err := SetCredential(store, "otel", map[string]string{"authorization": "Bearer abc", "X-Api-Key": "k"}); err != nil {
+	if err := SetCredential(store, "otel", false, map[string]string{"authorization": "Bearer abc", "X-Api-Key": "k"}); err != nil {
 		t.Fatal(err)
 	}
 	if b, err := store.Get(secrets.ScopeSystem, "sink-otel"); err != nil || !strings.Contains(string(b), "Bearer abc") {
 		t.Errorf("stored %s, %v", b, err)
 	}
-	h, err := src.SinkHeaders(ctx, "otel")
+	h, err := src.SinkHeaders(ctx, "otel", false)
 	if err != nil || h["authorization"] != "Bearer abc" || h["X-Api-Key"] != "k" {
 		t.Errorf("SinkHeaders() = %v, %v", h, err)
 	}
-	names, err := CredentialHeaderNames(ctx, src, "otel")
+	names, err := CredentialHeaderNames(ctx, src, "otel", false)
 	if err != nil || fmt.Sprint(names) != "[Authorization X-Api-Key]" {
 		t.Errorf("CredentialHeaderNames() = %v, %v", names, err)
 	}
 	// The credential of another sink is separate.
-	if h, _ := src.SinkHeaders(ctx, "other"); h != nil {
+	if h, _ := src.SinkHeaders(ctx, "other", false); h != nil {
 		t.Errorf("sink other: %v", h)
 	}
 	// A bad credential is refused, and the stored one stays.
-	err = SetCredential(store, "otel", map[string]string{"X-Key": "bad\nvalue"})
+	err = SetCredential(store, "otel", false, map[string]string{"X-Key": "bad\nvalue"})
 	if err == nil || strings.Contains(err.Error(), "bad") {
 		t.Errorf("SetCredential() with a bad value: %v", err)
 	}
-	if h, _ := src.SinkHeaders(ctx, "otel"); h["X-Api-Key"] != "k" {
+	if h, _ := src.SinkHeaders(ctx, "otel", false); h["X-Api-Key"] != "k" {
 		t.Errorf("the stored credential changed: %v", h)
 	}
-	if err := SetCredential(store, "Bad Name", map[string]string{"X-Key": "v"}); err == nil {
+	if err := SetCredential(store, "Bad Name", false, map[string]string{"X-Key": "v"}); err == nil {
 		t.Error("SetCredential() took a bad sink name")
 	}
 	// No headers remove the credential, also when there is none.
 	for i := 0; i < 2; i++ {
-		if err := SetCredential(store, "otel", nil); err != nil {
+		if err := SetCredential(store, "otel", false, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if h, err := src.SinkHeaders(ctx, "otel"); h != nil || err != nil {
+	if h, err := src.SinkHeaders(ctx, "otel", false); h != nil || err != nil {
 		t.Errorf("removed credential: %v, %v", h, err)
 	}
-	if names, err := CredentialHeaderNames(ctx, src, "otel"); len(names) != 0 || err != nil {
+	if names, err := CredentialHeaderNames(ctx, src, "otel", false); len(names) != 0 || err != nil {
 		t.Errorf("CredentialHeaderNames() = %v, %v", names, err)
 	}
 	// A stored value that is not valid gives an error with no value.
 	if err := store.Set(secrets.ScopeSystem, "sink-otel", []byte(`{"headers":{"X-Key":"s3cr3t`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := src.SinkHeaders(ctx, "otel"); err == nil || strings.Contains(err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "set it again") {
+	if _, err := src.SinkHeaders(ctx, "otel", false); err == nil || strings.Contains(err.Error(), "s3cr3t") || !strings.Contains(err.Error(), "set it again") {
 		t.Errorf("bad stored credential: %v", err)
+	}
+}
+
+// TestCredentialOwner checks that a sink of the settings and an
+// organisation sink with the same name have separate credentials, and
+// that each sender sends only the credential of its own sink.
+func TestCredentialOwner(t *testing.T) {
+	if CredentialName("siem") != "sink-siem" || OrgCredentialName("siem") != "org-sink-siem" {
+		t.Fatalf("secret names %q and %q", CredentialName("siem"), OrgCredentialName("siem"))
+	}
+	ctx := context.Background()
+	store := secrets.NewMemory()
+	src := StoreCredentials(store)
+	const user, org = "Bearer user-token-123", "Bearer org-token-456"
+	if err := SetCredential(store, "siem", false, map[string]string{"Authorization": user}); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := src.SinkHeaders(ctx, "siem", true); h != nil || err != nil {
+		t.Errorf("the organisation sink has the credential of the sink of the settings: %v, %v", h, err)
+	}
+	if names, err := CredentialHeaderNames(ctx, src, "siem", true); len(names) != 0 || err != nil {
+		t.Errorf("CredentialHeaderNames() of the organisation sink = %v, %v", names, err)
+	}
+
+	c := newFakeCollector(t, nil)
+	g := newFakeGRPCCollector(t, nil)
+	specs := []Spec{
+		httpSpec("siem", c.srv.URL+"/http"),
+		otlpSpec("siem", config.OTLPHTTPProtobuf, c.srv.URL+"/otlp"),
+		otlpSpec("siem", config.OTLPGRPC, "http://"+g.addr),
+	}
+	// send sends one record with the sender of sp, and returns the
+	// Authorization header that the collector got.
+	send := func(sp Spec, locked bool) string {
+		t.Helper()
+		sp.Locked = locked
+		s := newTestSender(t, sp, SenderOptions{Credentials: src, Hostname: "testhost"})
+		if _, err := s.Send(ctx, []Record{rec(1)}); err != nil {
+			t.Fatalf("%s %s locked %v: %v", sp.Type, sp.Protocol, locked, err)
+		}
+		if sp.Protocol == config.OTLPGRPC {
+			calls := g.calls()
+			return strings.Join(calls[len(calls)-1].md.Get("authorization"), ",")
+		}
+		reqs := c.requests()
+		return reqs[len(reqs)-1].header.Get("Authorization")
+	}
+	for _, sp := range specs {
+		if got := send(sp, true); got != "" {
+			t.Errorf("%s %s: the organisation sink sent the credential of the sink of the settings: %q", sp.Type, sp.Protocol, got)
+		}
+		if got := send(sp, false); got != user {
+			t.Errorf("%s %s: the sink of the settings sent %q", sp.Type, sp.Protocol, got)
+		}
+	}
+
+	if err := SetCredential(store, "siem", true, map[string]string{"Authorization": org}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := store.Get(secrets.ScopeSystem, "org-sink-siem"); err != nil || !strings.Contains(string(b), org) {
+		t.Errorf("stored %s, %v", b, err)
+	}
+	for _, sp := range specs {
+		if got := send(sp, true); got != org {
+			t.Errorf("%s %s: the organisation sink sent %q", sp.Type, sp.Protocol, got)
+		}
+		if got := send(sp, false); got != user {
+			t.Errorf("%s %s: the sink of the settings sent %q", sp.Type, sp.Protocol, got)
+		}
+	}
+
+	// A remove removes only the credential of its owner.
+	if err := SetCredential(store, "siem", true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if h, _ := src.SinkHeaders(ctx, "siem", true); h != nil {
+		t.Errorf("the organisation credential after the remove: %v", h)
+	}
+	if h, _ := src.SinkHeaders(ctx, "siem", false); h["Authorization"] != user {
+		t.Errorf("the credential of the sink of the settings after the remove of the organisation credential: %v", h)
+	}
+	if err := SetCredential(store, "Bad Name", true, map[string]string{"X-Key": "v"}); err == nil {
+		t.Error("SetCredential() took a bad name for an organisation sink")
 	}
 }
 
@@ -269,7 +352,7 @@ func TestNoHeaderValueInLogs(t *testing.T) {
 		httpSpec("hook", srv.URL),
 	}
 	for _, sp := range specs {
-		if err := SetCredential(store, sp.Name, map[string]string{"Authorization": "Bearer " + secret, "X-Api-Key": key}); err != nil {
+		if err := SetCredential(store, sp.Name, sp.Locked, map[string]string{"Authorization": "Bearer " + secret, "X-Api-Key": key}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -352,11 +435,11 @@ func TestNoHeaderValueInLogs(t *testing.T) {
 }
 
 func TestHeadersNilSource(t *testing.T) {
-	h, err := headers(context.Background(), nil, "x")
+	h, err := headers(context.Background(), nil, "x", false)
 	if h != nil || err != nil {
 		t.Errorf("headers() = %v, %v", h, err)
 	}
-	_, err = headers(context.Background(), staticCredentials{err: errors.New("locked")}, "x")
+	_, err = headers(context.Background(), staticCredentials{err: errors.New("locked")}, "x", false)
 	if err == nil || !strings.Contains(err.Error(), "locked") {
 		t.Errorf("headers() error %v", err)
 	}

@@ -393,7 +393,8 @@ func TestEventSinks(t *testing.T) {
 	bearer := sinkSecretValue(t, "Bearer e2e-sink-")
 	scope := sinkSecretValue(t, "team-")
 	apiKey := sinkSecretValue(t, "key-")
-	secrets := []string{bearer, strings.TrimPrefix(bearer, "Bearer "), scope, apiKey}
+	orgBearer := sinkSecretValue(t, "Bearer e2e-org-sink-")
+	secrets := []string{bearer, strings.TrimPrefix(bearer, "Bearer "), scope, apiKey, orgBearer, strings.TrimPrefix(orgBearer, "Bearer ")}
 	noSecret := func(t *testing.T, what, s string) {
 		t.Helper()
 		for _, v := range secrets {
@@ -694,22 +695,43 @@ event_sinks:
 			t.Errorf("sinks ls shows no org source:\n%s", r.Stdout)
 		}
 
-		// The organisation sink web uses the credential of the name web.
-		before := web.count()
-		token := d.newToken(t)
-		Poll(t, sinkTimeout, "the token event and the credential at the organisation endpoint", func() error {
-			for _, r := range orgWeb.requests("/org") {
-				if r.header.Get("Authorization") != bearer {
-					continue
-				}
-				for _, l := range strings.Split(strings.TrimSuffix(string(r.body), "\n"), "\n") {
-					if tokenRecord(l, token) {
-						return nil
+		// orgRequest waits for the request of the organisation sink with
+		// the token event, and returns its Authorization and
+		// X-Scope-OrgID headers.
+		orgRequest := func(token string) (auth, scope string) {
+			t.Helper()
+			Poll(t, sinkTimeout, "the token event at the organisation endpoint", func() error {
+				for _, r := range orgWeb.requests("/org") {
+					for _, l := range strings.Split(strings.TrimSuffix(string(r.body), "\n"), "\n") {
+						if tokenRecord(l, token) {
+							auth, scope = r.header.Get("Authorization"), r.header.Get("X-Scope-OrgID")
+							return nil
+						}
 					}
 				}
-			}
-			return errors.New("no token event with the credential yet")
-		})
+				return errors.New("no token event yet")
+			})
+			return auth, scope
+		}
+
+		// The organisation sink web does not use the credential of the
+		// sink web of the settings.
+		before := web.count()
+		token := d.newToken(t)
+		if auth, scope := orgRequest(token); auth != "" || scope != "" {
+			t.Errorf("the organisation endpoint got the credential of the sink of the settings")
+		}
+		// A credential set while the organisation sink runs is the
+		// credential of the organisation sink.
+		r = d.RunWith(t, RunOptions{Stdin: strings.NewReader(orgBearer + "\n")}, "system", "sinks", "credential", "web", "--value-stdin")
+		if r.Code != 0 {
+			t.Fatalf("%s", r)
+		}
+		noSecret(t, "the output of sinks credential", r.Stdout+r.Stderr)
+		token = d.newToken(t)
+		if auth, _ := orgRequest(token); auth != orgBearer {
+			t.Errorf("the organisation sink did not send its own credential")
+		}
 		Poll(t, sinkTimeout, "the token event in the organisation file", func() error {
 			if slices.ContainsFunc(sinkFileLines(t, orgFile), func(l string) bool { return tokenRecord(l, token) }) {
 				return nil
@@ -739,6 +761,22 @@ event_sinks:
 			}
 			return nil
 		})
+		// The sink of the settings uses its own credential again, not the
+		// credential of the organisation sink.
+		token = d.newToken(t)
+		var auth string
+		Poll(t, sinkTimeout, "the token event at the endpoint of the settings", func() error {
+			for _, r := range web.requests("/ingest") {
+				if strings.Contains(string(r.body), token) {
+					auth = r.header.Get("Authorization")
+					return nil
+				}
+			}
+			return errors.New("no token event yet")
+		})
+		if auth != bearer {
+			t.Errorf("the sink of the settings did not send its own credential after the organisation sink stopped")
+		}
 	})
 
 	t.Run("remove-credential", func(t *testing.T) {

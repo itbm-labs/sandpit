@@ -133,8 +133,11 @@ history or the process list.
 A new credential replaces all headers of the old credential. The sink uses
 it at its next send. --remove removes the credential.
 
-The credential belongs to the sink name. A sink of the organisation policy
-can also get a credential: the organisation policy holds no secrets.`,
+The credential belongs to the sink that "sandpit system sinks ls" shows
+with the name. A sink of the organisation policy can also get a
+credential: the organisation policy holds no secrets. An organisation sink
+and a sink of the settings with the same name have separate credentials,
+so a credential never goes to the endpoint of the other sink.`,
 		Example: `  sandpit system sinks credential siem
   sandpit system sinks credential siem --header Authorization --header X-Scope-OrgID
   printf 'Bearer %s\n' "$TOKEN" | sandpit system sinks credential siem --value-stdin

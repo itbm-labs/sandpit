@@ -84,12 +84,16 @@ func (c *fakeCollector) requests() []collectorRequest {
 }
 
 // staticCredentials is a CredentialSource with fixed headers for each sink.
+// The key of an organisation sink is "org/" and the name.
 type staticCredentials struct {
 	headers map[string]map[string]string
 	err     error
 }
 
-func (s staticCredentials) SinkHeaders(_ context.Context, sink string) (map[string]string, error) {
+func (s staticCredentials) SinkHeaders(_ context.Context, sink string, org bool) (map[string]string, error) {
+	if org {
+		sink = "org/" + sink
+	}
 	return s.headers[sink], s.err
 }
 

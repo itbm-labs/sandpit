@@ -334,7 +334,10 @@ func finish(log *slog.Logger, sink string, done, dropped int, err error) (int, e
 
 // poster sends HTTP POST requests to the endpoint of one sink.
 type poster struct {
-	sink   string
+	sink string
+	// org tells that the sink is a sink of the organisation policy. It
+	// selects the credential of the sink.
+	org    bool
 	ep     endpoint
 	caFile string
 	creds  CredentialSource
@@ -461,13 +464,13 @@ func newHTTP(s Spec, o SenderOptions) (Sender, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &httpSender{p: poster{sink: s.Name, ep: ep, caFile: s.TLSCAFile, creds: o.Credentials}, log: o.Log}, nil
+	return &httpSender{p: poster{sink: s.Name, org: s.Locked, ep: ep, caFile: s.TLSCAFile, creds: o.Credentials}, log: o.Log}, nil
 }
 
 // Send sends the records as JSON lines, in requests of at most
 // maxRequest bytes.
 func (s *httpSender) Send(ctx context.Context, batch []Record) (int, error) {
-	h, err := headers(ctx, s.p.creds, s.p.sink)
+	h, err := headers(ctx, s.p.creds, s.p.sink, s.p.org)
 	if err != nil {
 		return 0, err
 	}

@@ -946,8 +946,12 @@ example a SIEM. See [Event sinks](event-sinks.md).
   URL.
 - The process of an approval keeps only the program, not its arguments.
 - The credentials of a sink are in the secret store, in the scope
-  `system`, with the name `sink-<name>`. No command, API answer, log line,
-  error or record shows them.
+  `system`, with the name `sink-<name>`, or `org-sink-<name>` for an
+  organisation sink. No command, API answer, log line, error or record
+  shows them.
+- An organisation sink and a sink of the settings with the same name have
+  separate credentials. The credential of a user never goes to the
+  endpoint of an organisation sink, and the reverse.
 - An `otlp` or `http` sink uses `https://`, or `http://` only for a
   loopback address. The TLS connections of the sinks use TLS 1.2 or
   later, and check the certificate of the server.

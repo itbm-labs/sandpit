@@ -40,7 +40,10 @@ import (
 // otlpGRPCSender is the Sender of a sink of type otlp with the protocol
 // grpc.
 type otlpGRPCSender struct {
-	sink   string
+	sink string
+	// org tells that the sink is a sink of the organisation policy. It
+	// selects the credential of the sink.
+	org    bool
 	ep     endpoint
 	caFile string
 	creds  CredentialSource
@@ -61,7 +64,7 @@ func newOTLPGRPC(s Spec, o SenderOptions, enc *otlpEncoder) (Sender, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &otlpGRPCSender{sink: s.Name, ep: ep, caFile: s.TLSCAFile, creds: o.Credentials, enc: enc, log: o.Log}, nil
+	return &otlpGRPCSender{sink: s.Name, org: s.Locked, ep: ep, caFile: s.TLSCAFile, creds: o.Credentials, enc: enc, log: o.Log}, nil
 }
 
 // dial makes the client connection. gRPC connects at the first call.
@@ -97,7 +100,7 @@ func (s *otlpGRPCSender) dial() error {
 // Send calls Export with the records, in requests of at most maxRequest
 // bytes.
 func (s *otlpGRPCSender) Send(ctx context.Context, batch []Record) (int, error) {
-	h, err := headers(ctx, s.creds, s.sink)
+	h, err := headers(ctx, s.creds, s.sink, s.org)
 	if err != nil {
 		return 0, err
 	}

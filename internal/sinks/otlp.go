@@ -192,7 +192,7 @@ func newOTLP(s Spec, o SenderOptions) (Sender, error) {
 			return nil, err
 		}
 		return &otlpHTTPSender{
-			p:    poster{sink: s.Name, ep: ep, caFile: s.TLSCAFile, creds: o.Credentials},
+			p:    poster{sink: s.Name, org: s.Locked, ep: ep, caFile: s.TLSCAFile, creds: o.Credentials},
 			enc:  enc,
 			json: p == config.OTLPHTTPJSON,
 			log:  o.Log,
@@ -213,7 +213,7 @@ type otlpHTTPSender struct {
 
 // Send sends the records in requests of at most maxRequest bytes.
 func (s *otlpHTTPSender) Send(ctx context.Context, batch []Record) (int, error) {
-	h, err := headers(ctx, s.p.creds, s.p.sink)
+	h, err := headers(ctx, s.p.creds, s.p.sink, s.p.org)
 	if err != nil {
 		return 0, err
 	}
