@@ -17,6 +17,9 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/text/cases"
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/itbm/sandpit/internal/guestproto"
 )
 
@@ -428,6 +431,9 @@ type item struct {
 	// change of a host entry that is not a folder. Phase 2 compares it
 	// with the host entry then, to find a host change during the apply.
 	host fs.FileInfo
+	// keeps tells that the host folder, or a folder in it, has an entry
+	// that the diff does not show, so phase 2 cannot remove the folder.
+	keeps bool
 	// removed tells that phase 2 removed the host entry for a change that
 	// then makes a new entry.
 	removed bool
@@ -619,15 +625,9 @@ func (a *applier) plan() error {
 		if err := a.checkParents(); err != nil {
 			return err
 		}
-		if caseFold {
-			if err := a.checkCase(); err != nil {
-				return err
-			}
-		}
-		if err := a.checkFolders(); err != nil {
+		if err := a.checkNames(); err != nil {
 			return err
 		}
-		a.checkMkdirs()
 		a.dropAuto()
 	}
 	slices.SortFunc(a.items, func(x, y *item) int { return strings.Compare(pathKey(x.path), pathKey(y.path)) })
@@ -921,6 +921,47 @@ func (a *applier) checkParents() error {
 	return nil
 }
 
+// checkNames does checkCase, checkFolders and checkMkdirs. The result of
+// each check can change the result of the others. For example, when the
+// sandbox renamed the folder "docs" to "Docs" and the host folder keeps an
+// entry, Apply cannot make "Docs". It must then keep each entry in "docs"
+// too. So on a host that ignores case, checkNames repeats the checks until
+// nothing changes.
+func (a *applier) checkNames() error {
+	if !caseFold {
+		if err := a.checkFolders(); err != nil {
+			return err
+		}
+		a.checkMkdirs()
+		return nil
+	}
+	stopped := func() int {
+		n := 0
+		for _, it := range a.items {
+			if it.status == StatusRefused {
+				n++
+			}
+			if it.keeps {
+				n++
+			}
+		}
+		return n
+	}
+	for {
+		before := stopped()
+		if err := a.checkCase(); err != nil {
+			return err
+		}
+		if err := a.checkFolders(); err != nil {
+			return err
+		}
+		a.checkMkdirs()
+		if stopped() == before {
+			return nil
+		}
+	}
+}
+
 // checkCase refuses the names that a host that ignores case cannot tell
 // apart:
 //
@@ -1000,12 +1041,12 @@ func (a *applier) caseHost(it *item) (string, error) {
 		return "", err
 	}
 	same := names[foldKey(base)]
-	if slices.Contains(same, base) {
+	if slices.ContainsFunc(same, func(n string) bool { return sameName(n, base) }) {
 		return "", nil
 	}
 	for _, n := range same {
 		q := joinPath(parent, n)
-		if r, ok := a.byPath[q]; ok && r.deletes() && r.status != StatusRefused {
+		if r, ok := a.byPath[q]; ok && r.deletes() && r.doable() && !r.keeps {
 			continue
 		}
 		return fmt.Sprintf(refusedCaseHost, quote(q)), nil
@@ -1020,7 +1061,7 @@ func (a *applier) caseUpper(it *item, same []string) string {
 		if q == it.path {
 			continue
 		}
-		if w, ok := a.byPath[q]; ok && w.writes() && w.status != StatusRefused {
+		if w, ok := a.byPath[q]; ok && w.writes() && w.doable() {
 			continue
 		}
 		return fmt.Sprintf(refusedCaseUpper, quote(q))
@@ -1055,8 +1096,14 @@ func (a *applier) listing(dir string) (map[string][]string, error) {
 }
 
 // foldKey gives a key of p for a case-insensitive comparison: two paths
-// have the same key when strings.EqualFold tells that they are equal.
+// have the same key when strings.EqualFold tells that their decomposed
+// forms are equal. The file systems of macOS ignore the Unicode form of a
+// name too: for them, "\u00e9" and "e\u0301" are one name. APFS also uses the
+// full case folding of Unicode, so "\u00df" and "ss" have the same key.
 func foldKey(p string) string {
+	if strings.IndexFunc(p, func(r rune) bool { return r >= 0x80 }) >= 0 {
+		p = norm.NFD.String(cases.Fold().String(norm.NFD.String(p)))
+	}
 	return strings.Map(func(r rune) rune {
 		m := r
 		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
@@ -1064,6 +1111,12 @@ func foldKey(p string) string {
 		}
 		return m
 	}, p)
+}
+
+// sameName tells if two names differ only in their Unicode form, or not at
+// all.
+func sameName(x, y string) bool {
+	return x == y || norm.NFC.String(x) == norm.NFC.String(y)
 }
 
 // checkFolders checks each removal of a host folder, deepest first. Each
@@ -1092,6 +1145,7 @@ func (a *applier) checkFolders() error {
 			return err
 		}
 		if truncated {
+			it.keeps = true
 			it.conflict(conflictNotEmpty, false)
 			continue
 		}
@@ -1100,6 +1154,8 @@ func (a *applier) checkFolders() error {
 			ci, ok := a.byPath[q]
 			if ok && ci.deletes() {
 				if ci.doable() {
+					// A folder that stays also keeps its parent folder.
+					it.keeps = it.keeps || ci.keeps
 					continue
 				}
 				it.refuse(fmt.Sprintf(refusedKeeps, quote(q)))
@@ -1109,6 +1165,7 @@ func (a *applier) checkFolders() error {
 				it.refuse(fmt.Sprintf(refusedKeeps, quote(q)))
 				break
 			}
+			it.keeps = true
 			it.conflict(conflictNotEmpty, false)
 		}
 	}
@@ -1478,15 +1535,38 @@ func hasEntries(r *os.Root, name string) bool {
 	return len(names) > 0
 }
 
+// hasName tells if the folder r has an entry with the exact name. When it
+// cannot read the folder, it gives false.
+func hasName(r *os.Root, name string) bool {
+	f, err := r.Open(".")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	for {
+		names, err := f.Readdirnames(readDirBatch)
+		if slices.ContainsFunc(names, func(n string) bool { return sameName(n, name) }) {
+			return true
+		}
+		if err != nil || len(names) == 0 {
+			return false
+		}
+	}
+}
+
 // mkdir makes the folder of the item (step 3). The folder gets its mode in
-// step 5.
+// step 5. On a host that ignores case, a folder with another name is not the
+// folder of the item: the item is then in conflict. That folder is new, or
+// step 2 could not remove it because it got a new entry. The files of the
+// item go into it, so that the host does not lose the files that step 1
+// removed.
 func (a *applier) mkdir(it *item) error {
 	r, name, fi, ok, err := a.lstatParent(it)
 	if err != nil || !ok {
 		return err
 	}
 	if fi != nil {
-		if !fi.IsDir() {
+		if !fi.IsDir() || caseFold && !hasName(r, name) {
 			a.changed(it, conflictDuring)
 			return nil
 		}
@@ -1618,8 +1698,8 @@ func (a *applier) fileMode(c *Change) fs.FileMode {
 
 // checkTarget checks the host entry at the path of an item that writes a
 // file or a symbolic link, before the rename. It gives false when the item
-// is in conflict now.
-func (a *applier) checkTarget(it *item, fi fs.FileInfo) bool {
+// is in conflict now. r is the parent folder, and name is the name in it.
+func (a *applier) checkTarget(it *item, r *os.Root, name string, fi fs.FileInfo) bool {
 	old := it.c.Old
 	switch {
 	case fi == nil:
@@ -1632,7 +1712,9 @@ func (a *applier) checkTarget(it *item, fi fs.FileInfo) bool {
 		// A rename cannot replace a folder.
 		return false
 	case old == nil || old.Type == TypeDir:
-		return a.req.Overwrite
+		// The host entry is new. On a host that ignores case, it can be an
+		// entry with another name, which Apply never replaces.
+		return a.req.Overwrite && (!caseFold || hasName(r, name))
 	}
 	return sameHost(it, fi, a.req.Overwrite)
 }
@@ -1705,7 +1787,7 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 	if err != nil {
 		return err
 	}
-	if !ok || !a.checkTarget(it, fi) {
+	if !ok || !a.checkTarget(it, r, name, fi) {
 		if ok {
 			a.changed(it, conflictDuring)
 		}
@@ -1820,7 +1902,7 @@ func (a *applier) symlink(it *item) error {
 	if err != nil || !ok {
 		return err
 	}
-	if !a.checkTarget(it, fi) {
+	if !a.checkTarget(it, r, name, fi) {
 		a.changed(it, conflictDuring)
 		return nil
 	}

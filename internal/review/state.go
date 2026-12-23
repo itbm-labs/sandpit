@@ -130,6 +130,38 @@ func pruneItem(p string, r Record) (guestproto.ReviewPrune, bool) {
 	return item, true
 }
 
+// PrunedState gives the state of a sandbox whose upper layer still has the
+// entries of list. Each item becomes a record of Discarded with the time
+// at: Compare hides the entry while it is the same, and the next start
+// removes it. The import of a moved disk uses it with the PruneList of the
+// source. PrunedState leaves out an item that guestproto.CheckReviewPrune
+// refuses, and a file with no SHA-256.
+func PrunedState(list []guestproto.ReviewPrune, at time.Time) *State {
+	s := &State{AppliedAt: at}
+	for _, p := range list {
+		if guestproto.CheckReviewPrune(p) != nil {
+			continue
+		}
+		r := Record{Type: p.Type, Link: p.Link, At: at}
+		if p.Type == guestproto.ReviewFile {
+			if p.SHA256 == "" {
+				continue
+			}
+			r.Guest = "sha256:" + p.SHA256
+		} else {
+			r.Guest = entryDigest(&guestproto.ReviewEntry{Path: p.Path, Type: p.Type, Link: p.Link})
+		}
+		if s.Discarded == nil {
+			s.Discarded = map[string]Record{}
+		}
+		s.Discarded[p.Path] = r
+	}
+	if s.Discarded == nil {
+		return &State{}
+	}
+	return s
+}
+
 // Observe updates s after a Compare that gave d, at the time at:
 //
 //   - When the guest list was complete, it drops each record of Applied
