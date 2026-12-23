@@ -43,6 +43,9 @@ import (
 // The daemon checks each guest connection before it connects to the
 // host:
 //
+//   - the organisation policy must be valid and allow host-port@1
+//     (policy.RuleOrgInvalid when it fails closed, ruleKitHostPortRemoved
+//     when it denies the capability),
 //   - the mapping must be in the approved permission surface of the kit
 //     run that is active (KitState.Surface.HostPorts),
 //   - the host address must not be a published port of a sandbox, so that
@@ -484,6 +487,18 @@ func (d *hostPortDenied) Error() string { return d.reason }
 // checkKitHostPort decides on one guest connection of the mapping rm to
 // the host address addr (portfwd.ReverseOptions.Check).
 func (m *manager) checkKitHostPort(kv *kitReverse, rm portfwd.ReverseMapping, addr netip.AddrPort) error {
+	// A host port does not go through the gateway, so the organisation
+	// policy applies here, to each connection. As in the gateway, a policy
+	// that is not valid or expired denies all traffic of a running
+	// sandbox. A policy that denies host-port@1 now also denies it.
+	if oc := m.orgConstraints(); !oc.KitCapabilityAllowed(spec.CapabilityHostPort) {
+		if oc.FailClosed() {
+			return &hostPortDenied{rule: policy.RuleOrgInvalid,
+				reason: "The organisation policy is not valid or expired, so Sandpit denies all network traffic, also to the host port " + rm.String() + ". Ask your administrator."}
+		}
+		return &hostPortDenied{rule: ruleKitHostPortRemoved,
+			reason: "The organisation policy does not allow host-port@1, so Sandpit denies the host port " + rm.String() + ". Ask your administrator."}
+	}
 	m.mu.Lock()
 	active := kv.kr.e.kitRun == kv.kr
 	m.mu.Unlock()

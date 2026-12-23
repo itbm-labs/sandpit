@@ -515,7 +515,8 @@ setting.
 When the bundle is not valid or expired:
 
 - The gateway denies all network traffic of each sandbox with the rule
-  `org:invalid`. This includes host services.
+  `org:invalid`. This includes host services. The daemon also denies each
+  new connection of a kit host port (`host-port@1`) with `org:invalid`.
 - The daemon refuses to make or start a sandbox. The API answers 403 with
   the reason `org_policy_invalid`, and the CLI exits with code 125.
 - Running sandboxes keep running, with no network. `sandpit exec` still
@@ -542,7 +543,7 @@ sandboxes get their network back at once.
 | `plugins: off` | The daemon does not start driver plug-ins. After you allow them again, restart the daemon. A sandbox on a plug-in backend fails with `org_locked`. |
 | `helpers` | `sandpit secret set --helper H` fails when H is not in the list. |
 | `import_env: off` | `sandpit secret import-env` fails. The CLI checks this, because the daemon cannot tell where a secret value comes from. |
-| `kits.allowed`, `kits.denied_capabilities` | A kit or a capability that is not allowed fails with `org_locked`. |
+| `kits.allowed`, `kits.denied_capabilities` | A kit or a capability that is not allowed fails with `org_locked`. When the policy denies `host-port@1`, a running sandbox cannot open new connections of its kit host ports. |
 | `mirror.host_credentials: off` | The registry mirror does not use the registry credentials of the host. |
 
 ## Threat model

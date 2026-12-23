@@ -644,6 +644,10 @@ hooks run, and it needs no network rule.
   a sandbox (rule `builtin:published-port`), and a TCP connection to the
   TLS listener of the daemon (rule `builtin:daemon-api`). No kit approval
   can allow them.
+- The organisation policy applies to each new connection. When the policy
+  is not valid or expired, Sandpit refuses the connection with the rule
+  `org:invalid`. When the policy denies `host-port@1`, Sandpit refuses the
+  connection with the rule `kit:host-port-removed`.
 - A UDP flow ends after one minute with no datagram.
 - A host port that the guest agent does not open in 30 seconds stops the
   start with the code `unavailable`.

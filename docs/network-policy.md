@@ -786,6 +786,11 @@ active kits do not have the host port any more. It gets
 `builtin:published-port` when the host address is a published port of a
 sandbox.
 
+The organisation policy applies to each new connection of a host port. A
+connection gets `org:invalid` when the organisation policy is not valid
+or expired. It gets `kit:host-port-removed` when the organisation policy
+denies `host-port@1`.
+
 ## Policy log
 
 The daemon writes a record for each network decision.

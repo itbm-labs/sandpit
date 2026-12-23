@@ -817,8 +817,8 @@ Risks that stay:
   browser shim until its next start, also when the policy turns them off.
 - When approvals turn off, the approvals that wait are not cancelled.
   They end at their timeout.
-- A proxied connection that opened before the policy failed closed stays
-  open.
+- A proxied connection or a kit host port connection that opened before
+  the policy failed closed stays open.
 - A user can remove the state file with the serial. The expiry date is
   then the only limit of an old bundle.
 

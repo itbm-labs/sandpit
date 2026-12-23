@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/audit"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
 )
@@ -365,6 +366,61 @@ func TestCheckKitHostPort(t *testing.T) {
 	}
 }
 
+// TestCheckKitHostPortOrg checks that the organisation policy applies to
+// each guest connection of a running sandbox: a policy that is not valid
+// or expired denies it with org:invalid, and a policy that denies
+// host-port@1 denies it too.
+func TestCheckKitHostPortOrg(t *testing.T) {
+	var org orgLimits
+	m := &manager{portReg: portfwd.NewRegistry(), org: org.get}
+	rm := portfwd.ReverseMapping{Proto: "tcp", GuestPort: 15432, HostPort: 5432, Family: "ipv4"}
+	udp := rm
+	udp.Proto = "udp"
+	e := &entry{}
+	kr := &kitRun{e: e, state: &kits.KitState{Surface: spec.Surface{HostPorts: []string{rm.String(), udp.String()}}}}
+	e.kitRun = kr
+	kv := &kitReverse{kr: kr}
+	addr := netip.MustParseAddrPort("127.0.0.1:5432")
+
+	// No organisation policy, and a policy that allows host-port@1.
+	if err := m.checkKitHostPort(kv, rm, addr); err != nil {
+		t.Fatalf("no organisation policy: %v", err)
+	}
+	org.set(&orgpolicy.Constraints{DeniedKitCapabilities: []string{"port@1"}})
+	if err := m.checkKitHostPort(kv, rm, addr); err != nil {
+		t.Fatalf("a policy that allows host-port@1: %v", err)
+	}
+
+	// The policy fails closed while the sandbox runs.
+	org.set(&orgpolicy.Constraints{Closed: "the bundle expired"})
+	var d *hostPortDenied
+	for _, m2 := range []portfwd.ReverseMapping{rm, udp} {
+		err := m.checkKitHostPort(kv, m2, addr)
+		if !errors.As(err, &d) || d.rule != policy.RuleOrgInvalid || !strings.Contains(d.reason, m2.String()) {
+			t.Fatalf("%s with a policy that is not valid: %v", m2, err)
+		}
+	}
+	// org:invalid also wins over a mapping that the kits do not have.
+	other := rm
+	other.HostPort = 22
+	if err := m.checkKitHostPort(kv, other, netip.MustParseAddrPort("127.0.0.1:22")); !errors.As(err, &d) || d.rule != policy.RuleOrgInvalid {
+		t.Fatalf("a mapping outside the surface with a policy that is not valid: %v", err)
+	}
+
+	// A valid policy that denies host-port@1.
+	org.set(&orgpolicy.Constraints{DeniedKitCapabilities: []string{"host-port"}})
+	err := m.checkKitHostPort(kv, rm, addr)
+	if !errors.As(err, &d) || d.rule != ruleKitHostPortRemoved || !strings.Contains(d.reason, "host-port@1") {
+		t.Fatalf("a policy that denies host-port@1: %v", err)
+	}
+
+	// A valid policy again.
+	org.set(nil)
+	if err := m.checkKitHostPort(kv, rm, addr); err != nil {
+		t.Fatalf("after the policy is valid again: %v", err)
+	}
+}
+
 // TestKitPortPublish checks that port@1 publishes the TCP ports of the
 // kits, and that a recreate keeps them.
 func TestKitPortPublish(t *testing.T) {
@@ -586,6 +642,75 @@ func TestKitHostPortDenied(t *testing.T) {
 	if a.r.Decision != string(policy.Deny) || a.r.RuleID != ruleKitHostPortRemoved || a.failed ||
 		!strings.Contains(a.r.Reason, fmt.Sprintf("%d->15432/tcp/ipv4", echoPort)) {
 		t.Fatalf("audit record %+v", a)
+	}
+}
+
+// TestKitHostPortOrgFailClosed checks that a running sandbox cannot use
+// its host ports while the organisation policy is not valid or expired,
+// and that it can use them again when the policy is valid again.
+func TestKitHostPortOrgFailClosed(t *testing.T) {
+	var org orgLimits
+	org.set(&orgpolicy.Constraints{})
+	te := newTestEnv(t, withKitGrants, withOrg(&org))
+	ag := newAuditGateway(te.gw)
+	te.mi.gw = ag
+	echoPort := hostEcho(t)
+	ref := writeRuntimeKitLayout(t, nil, hostPortCap(t, spec.HostPort{Host: int(echoPort), Container: 15432}))
+	grantKit(te, ref)
+	sb := te.create(CreateRequest{Agent: "shell", Name: "closed", Kits: []kits.RefArgs{{Ref: ref}}})
+	calls := te.setReverseGuest(sb.ID, nil)
+	te.mustOp(te.m.Start(bg, "closed"))
+
+	// echo sends one guest connection, and checks that it reaches the
+	// host service.
+	echo := func(when string) {
+		t.Helper()
+		c := nextReverse(t, calls)
+		defer close(c.done)
+		if err := guestproto.WriteJSON(c.st, guestproto.Response{OK: true}); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.st.SetDeadline(time.Now().Add(10 * time.Second))
+		fc := guestproto.NewForwardConn(c.st)
+		if _, err := fc.Write([]byte("ping")); err != nil {
+			t.Fatalf("%s: write: %v", when, err)
+		}
+		got := make([]byte, 4)
+		if _, err := io.ReadFull(fc, got); err != nil || string(got) != "ping" {
+			t.Fatalf("%s: echo %q, %v", when, got, err)
+		}
+		_ = fc.CloseWrite()
+		_ = fc.Close()
+	}
+
+	echo("with a valid policy")
+	if a := ag.next(t); a.r.Decision != string(policy.Allow) || a.r.RuleID != ruleKitHostPort {
+		t.Fatalf("audit record with a valid policy %+v", a)
+	}
+
+	// The bundle expires while the sandbox runs. The next guest
+	// connection is aborted, and the host service gets nothing.
+	org.set(&orgpolicy.Constraints{Closed: "the organisation policy expired"})
+	c := nextReverse(t, calls)
+	if err := guestproto.WriteJSON(c.st, guestproto.Response{OK: true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = c.st.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.ReadAll(guestproto.NewForwardConn(c.st)); !errors.Is(err, guestproto.ErrForwardAborted) {
+		t.Fatalf("read a connection while the policy is not valid: %v", err)
+	}
+	close(c.done)
+	a := ag.next(t)
+	if a.r.Decision != string(policy.Deny) || a.r.RuleID != policy.RuleOrgInvalid || a.failed || a.id != sb.ID ||
+		!strings.Contains(a.r.Reason, fmt.Sprintf("%d->15432/tcp/ipv4", echoPort)) {
+		t.Fatalf("audit record with a policy that is not valid %+v", a)
+	}
+
+	// A valid bundle again.
+	org.set(&orgpolicy.Constraints{})
+	echo("after the policy is valid again")
+	if a := ag.next(t); a.r.Decision != string(policy.Allow) || a.r.RuleID != ruleKitHostPort {
+		t.Fatalf("audit record after the policy is valid again %+v", a)
 	}
 }
 
