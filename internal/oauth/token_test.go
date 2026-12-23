@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 const (

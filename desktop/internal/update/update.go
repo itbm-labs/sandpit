@@ -5,14 +5,14 @@
 //
 //   - The release key is an ed25519 key. The build pins its public key
 //     with the linker flag
-//     -X github.com/itbm/sandpit/desktop/internal/update.publicKeyB64=KEY,
+//     -X github.com/itbm-labs/sandpit/desktop/internal/update.publicKeyB64=KEY,
 //     where KEY is the standard base64 form of the 32 bytes of the key
 //     ("sandpit-update-manifest public-key" writes it). With no key, the
 //     app never looks for updates and never installs one.
 //   - The update channel is a preference of the app: stable, beta or off.
 //     With off, the app makes no request to the update server.
 //   - The manifest of a channel is
-//     https://github.com/itbm/sandpit/releases/download/desktop-updates/<channel>.json
+//     https://github.com/itbm-labs/sandpit/releases/download/desktop-updates/<channel>.json
 //     ("sandpit-update-manifest write" makes it). The app refuses a
 //     release when the manifest names another channel, when a signature
 //     does not agree with the release key, or when a URL is not https.
@@ -52,11 +52,11 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 
-	"github.com/itbm/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
 )
 
 // publicKeyB64 is the public release key, set at build time with
-// -ldflags "-X github.com/itbm/sandpit/desktop/internal/update.publicKeyB64=KEY".
+// -ldflags "-X github.com/itbm-labs/sandpit/desktop/internal/update.publicKeyB64=KEY".
 var publicKeyB64 string
 
 // BuildKey returns the public release key of this build. It returns
@@ -79,9 +79,9 @@ func ValidChannel(c string) bool { return c == ChannelStable || c == ChannelBeta
 const (
 	// DefaultURL is the manifest URL. The updater puts the channel in
 	// the place of {{channel}}.
-	DefaultURL = "https://github.com/itbm/sandpit/releases/download/desktop-updates/{{channel}}.json"
+	DefaultURL = "https://github.com/itbm-labs/sandpit/releases/download/desktop-updates/{{channel}}.json"
 	// ReleasesURL is the page of the releases, for a manual install.
-	ReleasesURL = "https://github.com/itbm/sandpit/releases"
+	ReleasesURL = "https://github.com/itbm-labs/sandpit/releases"
 	// DefaultFirstCheck is the time from the start of the app to the
 	// first automatic check.
 	DefaultFirstCheck = time.Minute

@@ -7,7 +7,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/link/fdbased"
 	tstack "gvisor.dev/gvisor/pkg/tcpip/stack"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // testLinks are the links that the tests of the stack run on.

@@ -11,8 +11,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // stubKVM makes the KVM check of Check return err.

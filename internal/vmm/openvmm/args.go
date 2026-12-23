@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // bootTag is the virtio-fs tag of the boot share. The guest kernel mounts

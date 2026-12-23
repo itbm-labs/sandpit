@@ -13,11 +13,11 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/internal/display/displaytest"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display/displaytest"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // fakeDisplayManager adds the display methods to the fake manager.

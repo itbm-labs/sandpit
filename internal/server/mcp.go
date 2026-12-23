@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/internal/mcpgw"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/mcpgw"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The MCP gateway: the MCP server definitions, the MCP state of a sandbox

@@ -24,8 +24,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/tokens"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the TLS listener of the fake. It acts as the TLS listener

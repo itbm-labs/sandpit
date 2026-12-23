@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // CompareOptions are the options of Compare.

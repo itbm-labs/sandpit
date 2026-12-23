@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
 // The authorize URL of the test logins. Its state value must never be in

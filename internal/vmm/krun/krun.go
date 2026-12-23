@@ -22,7 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/vmm/vmspec"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
 )
 
 // Lib is a loaded libkrun with its kernel library. A process keeps the

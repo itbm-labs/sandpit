@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // sessionKit returns a kit config with all the session verbs except the

@@ -17,9 +17,9 @@ import (
 
 	"github.com/miekg/dns"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 // Tests of the life of streams and sessions that the conformance review
@@ -84,7 +84,7 @@ func gatewayGoroutines() []string {
 // count it, because its only frames are in the test files.
 func waitHarnessServe(t *testing.T) {
 	t.Helper()
-	const creator = "created by github.com/itbm/sandpit/internal/gateway.(*harness).startSession"
+	const creator = "created by github.com/itbm-labs/sandpit/internal/gateway.(*harness).startSession"
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		for _, g := range gatewayGoroutines() {

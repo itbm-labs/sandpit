@@ -18,9 +18,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The tests in this file are for the libkrun backend. They run only when

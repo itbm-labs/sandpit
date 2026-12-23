@@ -11,7 +11,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 // The CPU measurement of the helpers, for OpStats.

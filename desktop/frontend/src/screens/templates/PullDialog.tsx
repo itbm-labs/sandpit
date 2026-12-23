@@ -66,7 +66,7 @@ export function PullDialog({ onClose, onStarted }: PullDialogProps) {
             value={ref}
             maxLength={MaxRef}
             onChange={(e) => setRef(e.target.value)}
-            placeholder="ghcr.io/itbm/sandpit-templates/codex:latest"
+            placeholder="ghcr.io/itbm-labs/sandpit-templates/codex:latest"
             autoComplete="off"
             spellCheck={false}
             data-autofocus

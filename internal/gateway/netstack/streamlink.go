@@ -17,7 +17,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/link/ethernet"
 	tstack "gvisor.dev/gvisor/pkg/tcpip/stack"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // Limits of the stream link. Variables, so that tests can change them.

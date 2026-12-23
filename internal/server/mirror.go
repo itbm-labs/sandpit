@@ -3,9 +3,9 @@ package server
 import (
 	"net/http"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // errNoMirror is the error of a mirror request when the daemon has no

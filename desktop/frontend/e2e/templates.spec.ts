@@ -46,7 +46,7 @@ async function addSaved(page: Page): Promise<void> {
       in_use: false,
       pulled_at: new Date().toISOString(),
       size_bytes: 1400 << 20,
-      labels: { "org.opencontainers.image.base.name": "ghcr.io/itbm/sandpit-templates/claude-code:latest" },
+      labels: { "org.opencontainers.image.base.name": "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest" },
     });
   });
 }
@@ -57,7 +57,7 @@ test("the Templates screen lists the templates and the saved templates", async (
   await page.goto("/#/templates");
   await expect(page.getByTestId("template-row")).toHaveCount(3);
   await expect(page.getByTestId("saved-row")).toHaveCount(1);
-  await expect(page.getByTestId("saved-base")).toHaveText("ghcr.io/itbm/sandpit-templates/claude-code:latest");
+  await expect(page.getByTestId("saved-base")).toHaveText("ghcr.io/itbm-labs/sandpit-templates/claude-code:latest");
   await page.screenshot({ path: "test-results/screens/templates.png", fullPage: true });
 });
 

@@ -16,8 +16,8 @@ import (
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
 // Kits on the host.

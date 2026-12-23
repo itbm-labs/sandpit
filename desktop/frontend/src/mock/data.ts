@@ -308,7 +308,7 @@ function sandbox(now: number, s: Partial<api.Sandbox> & Pick<api.Sandbox, "id" |
     resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB },
     started_at: iso(now, 42),
     state: "running" as api.SandboxState,
-    template: { ref: `ghcr.io/itbm/sandpit-templates/${s.agent}:latest` },
+    template: { ref: `ghcr.io/itbm-labs/sandpit-templates/${s.agent}:latest` },
     ...s,
   };
 }
@@ -478,9 +478,9 @@ export function demoState(now: number): MockState {
       { name: "github", env: ["GH_TOKEN", "GITHUB_TOKEN"], hosts: ["api.github.com", "github.com"], phase: 1, available: true },
     ],
     templates: [
-      { id: "tpl-1", ref: "ghcr.io/itbm/sandpit-templates/claude-code:latest", digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB) },
-      { id: "tpl-2", ref: "ghcr.io/itbm/sandpit-templates/codex:latest", digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB) },
-      { id: "tpl-3", ref: "ghcr.io/itbm/sandpit-templates/shell:latest", digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB },
+      { id: "tpl-1", ref: "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest", digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB) },
+      { id: "tpl-2", ref: "ghcr.io/itbm-labs/sandpit-templates/codex:latest", digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB) },
+      { id: "tpl-3", ref: "ghcr.io/itbm-labs/sandpit-templates/shell:latest", digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB },
     ],
     info: {
       version: "0.3.0",
@@ -566,7 +566,7 @@ export function demoState(now: number): MockState {
       },
       can_install: true,
       checked_at: iso(now, 30),
-      releases_url: "https://github.com/itbm/sandpit/releases",
+      releases_url: "https://github.com/itbm-labs/sandpit/releases",
     },
     kits: [
       {

@@ -12,14 +12,14 @@ import (
 	"reflect"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/internal/secrets"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // maxJSONBody is the largest JSON request body.

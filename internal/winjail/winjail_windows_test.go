@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // envChild makes the test binary act as a jailed child process. The value

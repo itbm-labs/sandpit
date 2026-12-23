@@ -16,8 +16,8 @@ import (
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/itbm/sandpit/internal/sshagent"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 const (

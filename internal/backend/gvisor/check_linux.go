@@ -18,9 +18,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/userns"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // Timeouts of Check. Variables, so that tests can change them.

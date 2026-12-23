@@ -9,7 +9,7 @@ get security fixes, and what Sandpit protects. The full threat model is in
 Do not report a vulnerability in a public issue, a pull request or a
 discussion.
 
-1. Go to the [Security tab](https://github.com/itbm/sandpit/security) of the
+1. Go to the [Security tab](https://github.com/itbm-labs/sandpit/security) of the
    repository.
 2. Select **Report a vulnerability**. This opens a private report that only
    the maintainers can see.
@@ -71,7 +71,7 @@ phase 1.
 
 Each release has a `checksums.txt` file with a keyless cosign (Sigstore)
 signature, and an SBOM for each archive and package. The base template on
-`ghcr.io/itbm/sandpit` has a cosign signature. The agent templates are not
+`ghcr.io/itbm-labs/sandpit` has a cosign signature. The agent templates are not
 published: Sandpit builds them on your computer from files in the Sandpit
 binaries. See [docs/install.md](docs/install.md#verify-a-release) to verify
 a release.

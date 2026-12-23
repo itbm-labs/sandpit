@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/credhelper"
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/credhelper"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // HelperRef tells which credential helper gives the value of a secret: a

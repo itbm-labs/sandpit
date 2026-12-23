@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 )
 
 // Reverse ports (host-port@1, see guestproto/kit.go and portfwd/reverse.go).

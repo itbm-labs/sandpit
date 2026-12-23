@@ -3,7 +3,7 @@ package approvals
 import (
 	"context"
 
-	"github.com/itbm/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/internal/sshagent"
 )
 
 // SignConfirmer returns a Confirmer of package sshagent for the sandbox

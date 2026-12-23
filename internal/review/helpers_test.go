@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // future is a Since value after each host change of a test, so that the

@@ -9,8 +9,8 @@ import (
 
 	"github.com/miekg/dns"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // recordingHook is a decision hook that records its requests. It allows

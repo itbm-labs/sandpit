@@ -12,8 +12,8 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/itbm/sandpit/desktop/internal/notify/dbustest"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify/dbustest"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The names of the tray item and its menu on the bus (StatusNotifierItem

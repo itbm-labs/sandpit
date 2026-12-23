@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 func TestLockFile(t *testing.T) {

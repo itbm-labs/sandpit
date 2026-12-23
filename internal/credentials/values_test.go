@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 func TestRedact(t *testing.T) {

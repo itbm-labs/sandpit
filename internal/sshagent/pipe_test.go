@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 func TestIsPipePath(t *testing.T) {

@@ -21,7 +21,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/vmm/vmspec"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
 )
 
 // The environment of the fake libkrun (testdata/fakekrun.c).

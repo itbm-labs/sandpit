@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // applyNow is the time of the records of the apply tests.

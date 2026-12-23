@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 func TestBlockedPageMisuseHint(t *testing.T) {

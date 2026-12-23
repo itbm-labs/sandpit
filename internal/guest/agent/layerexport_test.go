@@ -16,9 +16,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/overlay"
-	"github.com/itbm/sandpit/internal/templates/savelayer"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/templates/savelayer"
 )
 
 // The limits of the layer export are the same in guestproto, in the

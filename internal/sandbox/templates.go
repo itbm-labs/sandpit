@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
 func (m *manager) pullTemplate(ctx context.Context, ref string) (*Operation, error) {

@@ -8,8 +8,8 @@ import (
 	"net/netip"
 	"slices"
 
-	"github.com/itbm/sandpit/internal/portfwd"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Published ports.

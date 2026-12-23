@@ -24,11 +24,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/agents"
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/pkg/api"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The formats of the placeholders of the services of the agents of

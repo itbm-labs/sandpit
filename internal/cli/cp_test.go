@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // ent is one entry of a test tar stream.

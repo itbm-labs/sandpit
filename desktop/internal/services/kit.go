@@ -9,8 +9,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/templates/imageref"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // EventKitBuild carries the output of kit builds (BuildEvent).

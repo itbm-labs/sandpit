@@ -24,7 +24,7 @@ import * as $models from "./models.js";
  * CancelLogin cancels a login that did not end.
  */
 export function CancelLogin(opID: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(2490411440, opID);
+    return $Call.ByID(3471842903, opID);
 }
 
 /**
@@ -35,7 +35,7 @@ export function CancelLogin(opID: string): $CancellablePromise<api$0.Operation |
  * the key.
  */
 export function HelperKeys(name: string): $CancellablePromise<$models.HelperKeys | null> {
-    return $Call.ByID(2514713181, name);
+    return $Call.ByID(4086541196, name);
 }
 
 /**
@@ -44,14 +44,14 @@ export function HelperKeys(name: string): $CancellablePromise<$models.HelperKeys
  * sandpit-credential-NAME. The text in the result is clean and has limits.
  */
 export function Helpers(): $CancellablePromise<api$0.SecretHelper[] | null> {
-    return $Call.ByID(3539995954);
+    return $Call.ByID(2568700673);
 }
 
 /**
  * List returns the secrets, with no values.
  */
 export function List(): $CancellablePromise<api$0.Secret[] | null> {
-    return $Call.ByID(1693018313);
+    return $Call.ByID(1293080416);
 }
 
 /**
@@ -60,21 +60,21 @@ export function List(): $CancellablePromise<api$0.Secret[] | null> {
  * device code; give its ID to Wait, SubmitLoginCode or CancelLogin.
  */
 export function Login(scope: string, service: string, method: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(3977961066, scope, service, method);
+    return $Call.ByID(3817209269, scope, service, method);
 }
 
 /**
  * Remove removes a secret.
  */
 export function Remove(scope: string, name: string): $CancellablePromise<void> {
-    return $Call.ByID(3960723589, scope, name);
+    return $Call.ByID(42139520, scope, name);
 }
 
 /**
  * Services returns the built-in credential services.
  */
 export function Services(): $CancellablePromise<api$0.Service[] | null> {
-    return $Call.ByID(2775193229);
+    return $Call.ByID(261657192);
 }
 
 /**
@@ -82,14 +82,14 @@ export function Services(): $CancellablePromise<api$0.Service[] | null> {
  * sandbox name.
  */
 export function Set(scope: string, name: string, value: string): $CancellablePromise<api$0.Secret | null> {
-    return $Call.ByID(3777139067, scope, name, value);
+    return $Call.ByID(3980236184, scope, name, value);
 }
 
 /**
  * SetCustom sets a custom secret: a value and its definition.
  */
 export function SetCustom(scope: string, name: string, value: string, spec: api$0.CustomSecretSpec): $CancellablePromise<api$0.Secret | null> {
-    return $Call.ByID(3422532008, scope, name, value, spec);
+    return $Call.ByID(1587777587, scope, name, value, spec);
 }
 
 /**
@@ -101,7 +101,7 @@ export function SetCustom(scope: string, name: string, value: string, spec: api$
  * is, so that its value is never lost.
  */
 export function SetCustomHelper(scope: string, name: string, spec: api$0.CustomSecretSpec, ref: api$0.SecretHelperRef): $CancellablePromise<api$0.Secret | null> {
-    return $Call.ByID(4167909976, scope, name, spec, ref);
+    return $Call.ByID(2551807431, scope, name, spec, ref);
 }
 
 /**
@@ -109,7 +109,7 @@ export function SetCustomHelper(scope: string, name: string, spec: api$0.CustomS
  * login.
  */
 export function SubmitLoginCode(opID: string, code: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(3736128487, opID, code);
+    return $Call.ByID(3294341916, opID, code);
 }
 
 /**
@@ -121,5 +121,5 @@ export function SubmitLoginCode(opID: string, code: string): $CancellablePromise
  * an error text.
  */
 export function UseHelper(scope: string, name: string, ref: api$0.SecretHelperRef): $CancellablePromise<api$0.Secret | null> {
-    return $Call.ByID(1691719300, scope, name, ref);
+    return $Call.ByID(914295071, scope, name, ref);
 }

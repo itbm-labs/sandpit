@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/desktop/internal/doctor"
-	"github.com/itbm/sandpit/internal/service"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/desktop/internal/doctor"
+	"github.com/itbm-labs/sandpit/internal/service"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // downClient is a client of a daemon that does not run.

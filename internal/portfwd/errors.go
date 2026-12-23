@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/neterr"
+	"github.com/itbm-labs/sandpit/internal/neterr"
 )
 
 // The kinds of an Error. errors.Is(err, ErrConflict) is true for an Error of

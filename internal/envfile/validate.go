@@ -12,11 +12,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 )
 
 // maxErrors is the largest number of errors that Validate returns.

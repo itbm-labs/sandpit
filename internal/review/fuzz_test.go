@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // unquotePath reads the C-style quoting of QuotePath back, as Git does.

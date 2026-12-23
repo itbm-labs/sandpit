@@ -32,7 +32,7 @@
 //	  enabled: true
 //	  max_watches: 65536
 //	templates:
-//	  base_image: ghcr.io/itbm/sandpit/base:1
+//	  base_image: ghcr.io/itbm-labs/sandpit/base:1
 //	oauth:
 //	  browser_shim: true
 //	  open_command: []        # empty: $BROWSER, xdg-open, open or rundll32
@@ -97,7 +97,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	officialtemplates "github.com/itbm/sandpit/templates"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Settings are the daemon settings.
@@ -627,7 +627,7 @@ type Templates struct {
 	// BaseImage is the reference of the base image: the template of the
 	// shell agent and of the builder sandbox, and the base of the official
 	// agent templates. It must be a registry reference. Empty means the
-	// default of the build, ghcr.io/itbm/sandpit/base:1 (see package
+	// default of the build, ghcr.io/itbm-labs/sandpit/base:1 (see package
 	// officialtemplates). The reference is part of the name of each
 	// official agent template, so a new value gives new names, and the
 	// next use of an agent builds its template again.

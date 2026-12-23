@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // fakeDockerd records its environment, its arguments and fd 3, accepts the

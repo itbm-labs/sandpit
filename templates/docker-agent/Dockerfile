@@ -18,7 +18,7 @@
 # for Linux from GitHub and checks its SHA-256. GitHub sends the download
 # to its asset host, release-assets.githubusercontent.com.
 
-ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -125,7 +125,7 @@ LABEL io.sandpit.agent.name="docker-agent" \
       io.sandpit.agent.env='{"TELEMETRY_ENABLED":"false","DOCKER_AGENT_HIDE_TELEMETRY_BANNER":"1","DOCKER_AGENT_NO_TOUR":"1"}' \
       org.opencontainers.image.title="Sandpit template for Docker Agent" \
       org.opencontainers.image.description="Docker Agent on the Sandpit base template" \
-      org.opencontainers.image.source="https://github.com/itbm/sandpit" \
+      org.opencontainers.image.source="https://github.com/itbm-labs/sandpit" \
       org.opencontainers.image.vendor="The Sandpit Authors"
 
 USER agent

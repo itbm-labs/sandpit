@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // maxStateBytes limits the size of a runsc state file that the helper reads.

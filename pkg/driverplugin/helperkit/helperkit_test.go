@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 const testID = "0123456789ab"

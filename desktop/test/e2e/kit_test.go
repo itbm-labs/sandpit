@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/notify/dbustest"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify/dbustest"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // kitTypes are the capability types of the test kit approval.

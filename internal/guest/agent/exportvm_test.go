@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // An export VM reads no config, runs no boot steps and serves only hello,

@@ -48,8 +48,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
-	"github.com/itbm/sandpit/internal/templates/savelayer"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/internal/templates/savelayer"
 )
 
 // Format is the format of a move bundle.

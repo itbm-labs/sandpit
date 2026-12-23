@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/orgpolicy"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/tokens"
 )
 
 // ocsfLine is the part of an OCSF record that the tests read.

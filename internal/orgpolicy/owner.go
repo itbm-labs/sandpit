@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // CheckOwner checks that only an administrator can change the bundle in

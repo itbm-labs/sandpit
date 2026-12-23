@@ -30,7 +30,7 @@ test = [
 ]
 
 [project.urls]
-Source = "https://github.com/itbm/sandpit/tree/main/sdk/python"
+Source = "https://github.com/itbm-labs/sandpit/tree/main/sdk/python"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/sandpit"]

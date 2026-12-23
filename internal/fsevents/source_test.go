@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // absPath makes the slash path p absolute on this OS: C:\w for /w on Windows.

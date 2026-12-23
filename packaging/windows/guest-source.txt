@@ -12,11 +12,11 @@ sandpit-guest-src_VERSION.tar of the Sandpit release with the same
 version as this installation. VERSION is the Sandpit version, for example
 1.2.3. The releases are on this page:
 
-  https://github.com/itbm/sandpit/releases
+  https://github.com/itbm-labs/sandpit/releases
 
 The README file in that archive tells you how to build the programs again.
 
 sandpit-init in the same folder is a part of Sandpit (Apache-2.0). Its
 source code is in the Sandpit repository:
 
-  https://github.com/itbm/sandpit
+  https://github.com/itbm-labs/sandpit

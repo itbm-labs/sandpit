@@ -11,7 +11,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // The checks of the vz and openvmm backends that do not need macOS or

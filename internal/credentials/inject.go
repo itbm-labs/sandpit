@@ -15,8 +15,8 @@ import (
 
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 var errMisuse = errors.New("credential misuse")

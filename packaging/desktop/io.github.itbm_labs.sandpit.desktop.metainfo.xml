@@ -2,7 +2,7 @@
 <!-- The AppStream metadata of the Sandpit desktop app. Software centres
      show it. The ID is the application ID of the app. -->
 <component type="desktop-application">
-  <id>io.github.itbm.sandpit.desktop</id>
+  <id>io.github.itbm_labs.sandpit.desktop</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>Apache-2.0</project_license>
   <name>Sandpit</name>
@@ -21,12 +21,12 @@
       connections and SSH signatures.
     </p>
   </description>
-  <launchable type="desktop-id">io.github.itbm.sandpit.desktop.desktop</launchable>
-  <icon type="stock">io.github.itbm.sandpit.desktop</icon>
-  <url type="homepage">https://github.com/itbm/sandpit</url>
-  <url type="bugtracker">https://github.com/itbm/sandpit/issues</url>
-  <url type="vcs-browser">https://github.com/itbm/sandpit</url>
-  <developer id="io.github.itbm">
+  <launchable type="desktop-id">io.github.itbm_labs.sandpit.desktop.desktop</launchable>
+  <icon type="stock">io.github.itbm_labs.sandpit.desktop</icon>
+  <url type="homepage">https://github.com/itbm-labs/sandpit</url>
+  <url type="bugtracker">https://github.com/itbm-labs/sandpit/issues</url>
+  <url type="vcs-browser">https://github.com/itbm-labs/sandpit</url>
+  <developer id="io.github.itbm_labs">
     <name>The Sandpit Authors</name>
   </developer>
   <categories>

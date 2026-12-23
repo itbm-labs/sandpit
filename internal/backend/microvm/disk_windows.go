@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/itbm/sandpit/internal/vmm/diskusage"
+	"github.com/itbm-labs/sandpit/internal/vmm/diskusage"
 )
 
 // The file operations of the driver that differ between Unix and Windows.

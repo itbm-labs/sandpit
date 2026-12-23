@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The endpoints of the daemon settings. The fake keeps the settings in

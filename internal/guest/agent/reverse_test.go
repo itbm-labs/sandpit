@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 )
 
 // openReverse makes an OpPortReverse call, as the daemon does. It returns

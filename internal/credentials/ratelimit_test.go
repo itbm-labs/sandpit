@@ -12,10 +12,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // fakeClock is a clock that moves only when the test moves it.

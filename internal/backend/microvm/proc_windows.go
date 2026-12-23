@@ -16,9 +16,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/itbm/sandpit/internal/backend/helperproc"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
-	"github.com/itbm/sandpit/internal/winjail"
+	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/winjail"
 )
 
 // On Windows, the VMM is OpenVMM on the Windows Hypervisor Platform (WHP).

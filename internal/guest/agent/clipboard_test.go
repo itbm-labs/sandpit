@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 func TestParseClipArgs(t *testing.T) {

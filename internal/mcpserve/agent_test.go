@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/agents"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // agentExec runs the commands of the agent_run tests: each command writes

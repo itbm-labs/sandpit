@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // Spec is one event sink for the manager: an entry of the event_sinks

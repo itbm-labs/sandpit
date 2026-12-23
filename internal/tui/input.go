@@ -10,7 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/itbm/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // textField is one line of text in a form.

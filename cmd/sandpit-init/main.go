@@ -25,8 +25,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/itbm/sandpit/internal/guest/agent"
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guest/agent"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 func main() {

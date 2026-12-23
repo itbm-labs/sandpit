@@ -47,10 +47,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/gateway/netstack"
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/internal/peercred"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/gateway/netstack"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/peercred"
 )
 
 // Link selects the kind of the guest link.

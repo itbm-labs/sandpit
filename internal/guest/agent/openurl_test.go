@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // startOpenURLGuest starts a guest with the config cfg and a short root

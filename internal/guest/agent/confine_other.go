@@ -6,7 +6,7 @@ import (
 	"errors"
 	"syscall"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // This guest agent has no seccomp tables for its architecture, so it

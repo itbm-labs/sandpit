@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 // otherRuntime returns p with a new runtime folder: the paths of a daemon

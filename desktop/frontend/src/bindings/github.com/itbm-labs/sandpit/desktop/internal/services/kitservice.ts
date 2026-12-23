@@ -26,7 +26,7 @@ import * as $models from "./models.js";
  * value can be private.
  */
 export function Build(req: $models.KitBuildRequest): $CancellablePromise<string> {
-    return $Call.ByID(3057002463, req);
+    return $Call.ByID(2453729302, req);
 }
 
 /**
@@ -34,14 +34,14 @@ export function Build(req: $models.KitBuildRequest): $CancellablePromise<string>
  * 10 000 lines.
  */
 export function BuildLog(id: string): $CancellablePromise<$models.BuildLog | null> {
-    return $Call.ByID(1470461967, id);
+    return $Call.ByID(2971680092, id);
 }
 
 /**
  * Builds returns the running kit builds and the last finished kit builds.
  */
 export function Builds(): $CancellablePromise<$models.BuildInfo[] | null> {
-    return $Call.ByID(2202039236);
+    return $Call.ByID(2704961279);
 }
 
 /**
@@ -49,7 +49,7 @@ export function Builds(): $CancellablePromise<$models.BuildInfo[] | null> {
  * sandbox.
  */
 export function CancelBuild(id: string): $CancellablePromise<void> {
-    return $Call.ByID(1741068437, id);
+    return $Call.ByID(3424643444, id);
 }
 
 /**
@@ -59,14 +59,14 @@ export function CancelBuild(id: string): $CancellablePromise<void> {
  * type, the daemon stores no grant and the error has the code conflict.
  */
 export function Grant(req: api$0.KitGrantRequest): $CancellablePromise<$models.KitGrant | null> {
-    return $Call.ByID(2113248777, req);
+    return $Call.ByID(3653433084, req);
 }
 
 /**
  * Grants returns the stored kit grants.
  */
 export function Grants(): $CancellablePromise<$models.KitGrant[] | null> {
-    return $Call.ByID(3282598414);
+    return $Call.ByID(1558848285);
 }
 
 /**
@@ -74,7 +74,7 @@ export function Grants(): $CancellablePromise<$models.KitGrant[] | null> {
  * reference, or empty for all kits.
  */
 export function HostMounts(ref: string): $CancellablePromise<api$0.HostMount[] | null> {
-    return $Call.ByID(1857009973, ref);
+    return $Call.ByID(1181021186, ref);
 }
 
 /**
@@ -83,14 +83,14 @@ export function HostMounts(ref: string): $CancellablePromise<api$0.HostMount[] |
  * that is not in the kit store from its registry, and does not store it.
  */
 export function Inspect(req: api$0.KitInspectRequest): $CancellablePromise<$models.KitInspection | null> {
-    return $Call.ByID(2155448131, req);
+    return $Call.ByID(2132449746, req);
 }
 
 /**
  * List returns the kits in the kit store.
  */
 export function List(): $CancellablePromise<api$0.Kit[] | null> {
-    return $Call.ByID(1595929197);
+    return $Call.ByID(865754618);
 }
 
 /**
@@ -98,7 +98,7 @@ export function List(): $CancellablePromise<api$0.Kit[] | null> {
  * SandboxService.Wait.
  */
 export function Pull(ref: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(2625660626, ref);
+    return $Call.ByID(4168211229, ref);
 }
 
 /**
@@ -106,14 +106,14 @@ export function Pull(ref: string): $CancellablePromise<api$0.Operation | null> {
  * a reference.
  */
 export function Remove(id: string): $CancellablePromise<void> {
-    return $Call.ByID(4120093585, id);
+    return $Call.ByID(3893753482, id);
 }
 
 /**
  * RemoveHostMount removes a host-mount folder and its content.
  */
 export function RemoveHostMount(id: string): $CancellablePromise<void> {
-    return $Call.ByID(3513419124, id);
+    return $Call.ByID(2079863665, id);
 }
 
 /**
@@ -122,7 +122,7 @@ export function RemoveHostMount(id: string): $CancellablePromise<void> {
  * this name.
  */
 export function RemoveVolume(name: string, sandbox: string): $CancellablePromise<void> {
-    return $Call.ByID(1295186331, name, sandbox);
+    return $Call.ByID(1655244828, name, sandbox);
 }
 
 /**
@@ -130,7 +130,7 @@ export function RemoveVolume(name: string, sandbox: string): $CancellablePromise
  * approval again.
  */
 export function Revoke(id: string): $CancellablePromise<void> {
-    return $Call.ByID(2476469295, id);
+    return $Call.ByID(3378357980, id);
 }
 
 /**
@@ -138,7 +138,7 @@ export function Revoke(id: string): $CancellablePromise<void> {
  * phase, the kept volumes and the permission surface.
  */
 export function SandboxKit(id: string): $CancellablePromise<$models.SandboxKit | null> {
-    return $Call.ByID(2093648628, id);
+    return $Call.ByID(2905059099, id);
 }
 
 /**
@@ -146,5 +146,5 @@ export function SandboxKit(id: string): $CancellablePromise<$models.SandboxKit |
  * for all sandboxes.
  */
 export function Volumes(sandbox: string): $CancellablePromise<api$0.Volume[] | null> {
-    return $Call.ByID(1452624776, sandbox);
+    return $Call.ByID(1333025785, sandbox);
 }

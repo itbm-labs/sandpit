@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/editor"
+	"github.com/itbm-labs/sandpit/internal/editor"
 )
 
 // The tests of sandpit editor with the OpenSSH client (docs/editors.md).

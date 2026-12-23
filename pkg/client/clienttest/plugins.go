@@ -7,7 +7,7 @@ import (
 	"sync"
 	"weak"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The driver plug-ins. The fake keeps the list in memory. With no

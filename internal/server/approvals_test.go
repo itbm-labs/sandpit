@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 type signAnswer struct {

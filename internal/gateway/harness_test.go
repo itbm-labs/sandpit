@@ -24,15 +24,15 @@ import (
 
 	"github.com/miekg/dns"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/ca"
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/ca"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // Test secrets. They are long enough for the injector.

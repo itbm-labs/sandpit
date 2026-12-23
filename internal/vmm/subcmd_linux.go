@@ -18,12 +18,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/overlay"
-	"github.com/itbm/sandpit/internal/templates/unpack"
-	"github.com/itbm/sandpit/internal/userns"
-	"github.com/itbm/sandpit/internal/vmm/diskusage"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
+	"github.com/itbm-labs/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/internal/vmm/diskusage"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // runUnpack unpacks image layers into a folder. The driver starts it in the

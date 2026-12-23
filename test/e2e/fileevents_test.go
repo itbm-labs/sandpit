@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The file event tests watch the workspace in the guest with BusyBox

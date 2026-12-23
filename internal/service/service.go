@@ -8,7 +8,7 @@
 //     the unit to ~/.config/systemd/user. Install does not change a unit in
 //     that folder that the user wrote or changed. With no systemd user
 //     manager (for example in a container), the kind is "process".
-//   - macOS: a launchd agent with the label io.github.itbm.sandpit.sandpitd
+//   - macOS: a launchd agent with the label io.github.itbm-labs.sandpit.sandpitd
 //     in ~/Library/LaunchAgents. The agent has AbandonProcessGroup, so the
 //     sandbox helpers keep running when the daemon stops.
 //   - Windows: the start-up entry "Sandpit Daemon" in the Run key of the
@@ -47,7 +47,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 // Kind is the kind of per-user service.
@@ -71,12 +71,12 @@ const (
 	// UnitName is the name of the systemd user unit.
 	UnitName = "sandpitd.service"
 	// LaunchdLabel is the label of the launchd agent.
-	LaunchdLabel = "io.github.itbm.sandpit.sandpitd"
+	LaunchdLabel = "io.github.itbm-labs.sandpit.sandpitd"
 	// StartupValueName is the name of the value in the HKCU Run key.
 	StartupValueName = "Sandpit Daemon"
 	// DesktopBundleID is the bundle ID of the desktop app. The launchd
 	// agent names it, so that macOS shows the agent with the app.
-	DesktopBundleID = "io.github.itbm.sandpit.desktop"
+	DesktopBundleID = "io.github.itbm-labs.sandpit.desktop"
 )
 
 // Errors of the package.

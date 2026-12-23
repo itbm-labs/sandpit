@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // OAuthRefreshMargin is the time before the expiry of an access token at

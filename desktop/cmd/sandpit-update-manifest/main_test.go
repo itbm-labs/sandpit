@@ -20,7 +20,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 
-	"github.com/itbm/sandpit/desktop/internal/update"
+	"github.com/itbm-labs/sandpit/desktop/internal/update"
 )
 
 // testKeyPEM returns a release key and its PKCS#8 PEM form.
@@ -114,7 +114,7 @@ func TestWriteVerify(t *testing.T) {
 	}
 	out := filepath.Join(dir, "stable.json")
 	code, _, stderr := runCmd(t, env(map[string]string{KeyEnv: keyPEM}), "write",
-		"--version", "1.4.0", "--channel", "stable", "--base-url", "https://github.com/itbm/sandpit/releases/download/v1.4.0",
+		"--version", "1.4.0", "--channel", "stable", "--base-url", "https://github.com/itbm-labs/sandpit/releases/download/v1.4.0",
 		"--notes-file", notes, "--published", "2026-12-01T10:00:00Z", "--output", out,
 		"linux/amd64="+linux, "darwin/arm64="+mac)
 	if code != 0 {
@@ -135,7 +135,7 @@ func TestWriteVerify(t *testing.T) {
 		t.Fatalf("Verify: %v", err)
 	}
 	if m.Version != "1.4.0" || m.Channel != "stable" || m.Notes != "## Changes\n- Faster start.\n" || m.PublishedAt != "2026-12-01T10:00:00Z" ||
-		len(m.Artifacts) != 2 || m.Artifacts[0].URL != "https://github.com/itbm/sandpit/releases/download/v1.4.0/sandpit-desktop_1.4.0_linux_amd64.tar.gz" ||
+		len(m.Artifacts) != 2 || m.Artifacts[0].URL != "https://github.com/itbm-labs/sandpit/releases/download/v1.4.0/sandpit-desktop_1.4.0_linux_amd64.tar.gz" ||
 		m.Artifacts[1].Key() != "darwin/arm64" || m.Artifacts[1].Filename != "Sandpit_1.4.0_darwin_arm64.app.zip" {
 		t.Errorf("manifest = %+v", m)
 	}

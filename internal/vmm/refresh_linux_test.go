@@ -19,9 +19,9 @@ import (
 	seccomp "github.com/elastic/go-seccomp-bpf"
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/internal/userns"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 func TestRefreshSeccompPolicy(t *testing.T) {

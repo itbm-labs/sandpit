@@ -9,8 +9,8 @@ import (
 	"io"
 	"os"
 
-	"github.com/itbm/sandpit/desktop/internal/app"
-	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/desktop/internal/app"
+	"github.com/itbm-labs/sandpit/internal/version"
 )
 
 func main() {

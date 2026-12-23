@@ -11,9 +11,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/pkg/driverplugin"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin"
 )
 
 // The methods of backend.Driver and of the optional interfaces. Each call

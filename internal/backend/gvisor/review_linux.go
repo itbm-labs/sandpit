@@ -12,11 +12,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/overlay"
-	"github.com/itbm/sandpit/internal/userns"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // Review mode in the gVisor backend.

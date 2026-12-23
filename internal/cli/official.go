@@ -21,12 +21,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/templates/imageref"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The official agent templates are not published. The CLI builds an

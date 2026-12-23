@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/cli"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/cli"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // When the attach stream ends with no exit frame, the output can be

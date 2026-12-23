@@ -152,15 +152,15 @@ import (
 	"net/netip"
 	"net/url"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/ca"
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/internal/mirror"
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/ca"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/mirror"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // Sandbox is what the gateway needs to know about one sandbox.

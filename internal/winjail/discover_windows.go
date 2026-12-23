@@ -8,9 +8,9 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/itbm/sandpit/internal/backend/helperproc"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // clockSlack allows for a small step of the clock between the start of

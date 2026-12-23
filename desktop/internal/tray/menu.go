@@ -5,8 +5,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/itbm/sandpit/desktop/internal/security"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // MaxMenuSandboxes is the most sandboxes in the tray menu. The running

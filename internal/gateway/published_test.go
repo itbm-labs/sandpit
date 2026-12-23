@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 )
 
 // The registry of the daemon is the PortLookup of the gateway.

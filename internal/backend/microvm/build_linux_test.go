@@ -14,8 +14,8 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 const layerType = "application/vnd.oci.image.layer.v1.tar+gzip"

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/kits"
 )
 
 // Kept volumes of a kit sandbox.

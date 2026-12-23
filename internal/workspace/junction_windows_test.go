@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // TestWindowsGitJunction checks that Inspect and the search follow a .git

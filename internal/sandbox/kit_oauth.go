@@ -6,10 +6,10 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
 // The oauth form of credential@1 (see kitCredentialHandler).

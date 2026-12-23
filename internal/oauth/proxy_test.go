@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // The secrets of the proxy tests. Each test checks that no answer, log line

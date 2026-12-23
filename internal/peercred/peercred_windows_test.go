@@ -10,7 +10,7 @@ import (
 
 	"github.com/Microsoft/go-winio"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // testPipe returns a named pipe name for one test.

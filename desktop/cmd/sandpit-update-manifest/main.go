@@ -23,7 +23,7 @@
 //
 // "public-key" writes the public release key of SANDPIT_UPDATE_KEY in
 // base64. Give it to the build of the app with the linker flag
-// -X github.com/itbm/sandpit/desktop/internal/update.publicKeyB64=KEY.
+// -X github.com/itbm-labs/sandpit/desktop/internal/update.publicKeyB64=KEY.
 //
 // The command never writes the private key or a part of it.
 package main
@@ -50,7 +50,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/desktop/internal/update"
+	"github.com/itbm-labs/sandpit/desktop/internal/update"
 )
 
 // KeyEnv is the environment variable with the private release key.
@@ -150,7 +150,7 @@ func write(args []string, getenv func(string) string, stdout, stderr io.Writer) 
 	fs := newFlags("write", stderr)
 	version := fs.String("version", "", "the version of the release, for example 1.4.0 (no v in front)")
 	channel := fs.String("channel", "", "the update channel: stable or beta")
-	baseURL := fs.String("base-url", "", "the https URL of the folder of the artefacts, for example https://github.com/itbm/sandpit/releases/download/v1.4.0/")
+	baseURL := fs.String("base-url", "", "the https URL of the folder of the artefacts, for example https://github.com/itbm-labs/sandpit/releases/download/v1.4.0/")
 	notesFile := fs.String("notes-file", "", "a text file with the release notes")
 	published := fs.String("published", "", "the publication time in the RFC 3339 form (default: now)")
 	output := fs.String("output", "", "the manifest file to write (default: the standard output)")

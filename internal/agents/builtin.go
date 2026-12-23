@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	officialtemplates "github.com/itbm/sandpit/templates"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Label names. They are the same as the constants of package templates,

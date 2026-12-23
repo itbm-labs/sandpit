@@ -26,8 +26,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 var started = time.Now()

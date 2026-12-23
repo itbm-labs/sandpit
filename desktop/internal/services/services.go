@@ -40,12 +40,12 @@ import (
 	"errors"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/locate"
-	"github.com/itbm/sandpit/desktop/internal/opener"
-	"github.com/itbm/sandpit/desktop/internal/prefs"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/service"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/desktop/internal/locate"
+	"github.com/itbm-labs/sandpit/desktop/internal/opener"
+	"github.com/itbm-labs/sandpit/desktop/internal/prefs"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/service"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Names of the Wails events and streams of the app.

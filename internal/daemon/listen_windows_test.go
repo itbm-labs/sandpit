@@ -16,9 +16,9 @@ import (
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 
-	"github.com/itbm/sandpit/internal/peercred"
-	"github.com/itbm/sandpit/internal/winjail"
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/peercred"
+	"github.com/itbm-labs/sandpit/internal/winjail"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // envPipeChild makes the test binary act as a jailed client of a pipe in

@@ -17,8 +17,8 @@ import (
 	"golang.org/x/crypto/blake2b"
 	"golang.org/x/crypto/scrypt"
 
-	"github.com/itbm/sandpit/internal/orgpolicy"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // orgTestDoc returns a valid organisation policy document that expires

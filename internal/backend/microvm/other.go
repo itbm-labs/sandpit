@@ -10,9 +10,9 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // On a Unix system other than Linux and macOS, the driver has no VMM. The

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
 // opFunc is the work of an operation. It returns the sandbox or the

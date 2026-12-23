@@ -14,7 +14,7 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // Test values. They are long enough for minRealLen.
@@ -352,7 +352,7 @@ func TestInjectServices(t *testing.T) {
 		},
 		{
 			service:  "github",
-			url:      "https://github.com/itbm/sandpit.git/info/refs?service=git-upload-pack",
+			url:      "https://github.com/itbm-labs/sandpit.git/info/refs?service=git-upload-pack",
 			guestHdr: map[string]string{},
 			wantHdr:  map[string]string{"Authorization": "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+realGitHub))},
 		},

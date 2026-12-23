@@ -18,12 +18,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/overlay"
-	"github.com/itbm/sandpit/internal/secrets"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/internal/templates/savelayer"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/templates/savelayer"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // exportDriver is the fake driver with backend.ChangeExporter. Its export

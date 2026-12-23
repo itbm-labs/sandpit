@@ -6,12 +6,12 @@ PackageIdentifier: Sandpit.Sandpit
 PackageVersion: "{{VERSION}}"
 PackageLocale: en-US
 Publisher: The Sandpit Authors
-PublisherUrl: https://github.com/itbm/sandpit
-PublisherSupportUrl: https://github.com/itbm/sandpit/issues
+PublisherUrl: https://github.com/itbm-labs/sandpit
+PublisherSupportUrl: https://github.com/itbm-labs/sandpit/issues
 PackageName: Sandpit
-PackageUrl: https://github.com/itbm/sandpit
+PackageUrl: https://github.com/itbm-labs/sandpit
 License: Apache-2.0
-LicenseUrl: https://github.com/itbm/sandpit/blob/main/LICENSE
+LicenseUrl: https://github.com/itbm-labs/sandpit/blob/main/LICENSE
 ShortDescription: Sandboxes for coding agents.
 Description: |-
   Sandpit runs coding agents in isolated microVM sandboxes with a

@@ -14,7 +14,7 @@
 # published one, replace the context "sandpit-base":
 #
 #   docker buildx bake --file templates/docker-bake.hcl \
-#     --set copilot.contexts.sandpit-base=docker-image://ghcr.io/itbm/sandpit/base:1 copilot
+#     --set copilot.contexts.sandpit-base=docker-image://ghcr.io/itbm-labs/sandpit/base:1 copilot
 
 variable "PLATFORMS" {
   default = "linux/amd64,linux/arm64"

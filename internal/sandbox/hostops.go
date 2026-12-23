@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/secrets"
-	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
 // Host operations.

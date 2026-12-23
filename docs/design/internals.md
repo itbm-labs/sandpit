@@ -1146,7 +1146,7 @@ and `sandpit template build --official`.
   pulls an official name. A create for an official name that the store does
   not have gives `not_found` with a build hint.
 - The build runs in a builder sandbox from the base image
-  (`templates.base_image`, default `ghcr.io/itbm/sandpit/base:1`). The CLI copies
+  (`templates.base_image`, default `ghcr.io/itbm-labs/sandpit/base:1`). The CLI copies
   the base image from the template store into the builder sandbox, and
   gives it to the bake file as the build context `sandpit-base`. The
   builder runs the target of the template in the embedded bake file, as CI
@@ -1494,7 +1494,7 @@ is [Templates](../templates.md).
   virtual CPUs). The vz and openvmm helpers report no CPU time.
 - Package `service` installs and controls the daemon as a service of the
   user: the systemd user unit `sandpitd.service` on Linux, the launchd
-  agent `io.github.itbm.sandpit.sandpitd` on macOS, and the value
+  agent `io.github.itbm-labs.sandpit.sandpitd` on macOS, and the value
   `Sandpit Daemon` in the Run key of the user (HKCU) on Windows. The unit
   has `KillMode=process`, and the agent has `AbandonProcessGroup`, so a
   stop of the service never stops the sandboxes. The kinds `startup`

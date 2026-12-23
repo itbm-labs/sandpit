@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // TestResetRoot checks the root reset of a recreate: the marker refuses

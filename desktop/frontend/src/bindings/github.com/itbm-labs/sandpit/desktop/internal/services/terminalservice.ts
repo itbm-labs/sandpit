@@ -21,7 +21,7 @@ import * as $models from "./models.js";
  * unknown session does nothing.
  */
 export function Close(execID: string): $CancellablePromise<void> {
-    return $Call.ByID(4046568083, execID);
+    return $Call.ByID(1419886776, execID);
 }
 
 /**
@@ -31,5 +31,5 @@ export function Close(execID: string): $CancellablePromise<void> {
  * command starts when the front end attaches.
  */
 export function Open(sandbox: string, kind: string, cols: number, rows: number): $CancellablePromise<$models.TerminalInfo | null> {
-    return $Call.ByID(1377951385, sandbox, kind, cols, rows);
+    return $Call.ByID(2467038116, sandbox, kind, cols, rows);
 }

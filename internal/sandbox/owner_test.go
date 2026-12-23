@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/backend"
 )
 
 func TestAgentIdentity(t *testing.T) {

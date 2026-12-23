@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // maxLine is the longest command line of the demo shell.

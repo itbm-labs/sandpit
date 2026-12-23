@@ -13,11 +13,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // mgrState is the state value of the login URLs of the manager tests

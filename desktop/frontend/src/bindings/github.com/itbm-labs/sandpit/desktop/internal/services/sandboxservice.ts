@@ -22,14 +22,14 @@ import * as $models from "./models.js";
  * Apply applies or discards changes of a sandbox in review mode.
  */
 export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<api$0.ReviewApplyResult | null> {
-    return $Call.ByID(2410475734, id, req);
+    return $Call.ByID(2736976831, id, req);
 }
 
 /**
  * Create creates a sandbox. It returns the operation; give its ID to Wait.
  */
 export function Create(req: api$0.SandboxCreate): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(2247253450, req);
+    return $Call.ByID(2938757305, req);
 }
 
 /**
@@ -38,21 +38,21 @@ export function Create(req: api$0.SandboxCreate): $CancellablePromise<api$0.Oper
  * deleted lines.
  */
 export function Diff(id: string, paths: string[] | null, stat: boolean): $CancellablePromise<api$0.ReviewDiff | null> {
-    return $Call.ByID(4260300317, id, paths, stat);
+    return $Call.ByID(3674852918, id, paths, stat);
 }
 
 /**
  * Get returns one sandbox.
  */
 export function Get(id: string): $CancellablePromise<api$0.Sandbox | null> {
-    return $Call.ByID(2335638554, id);
+    return $Call.ByID(1868275051, id);
 }
 
 /**
  * List returns all sandboxes with their CPU and memory use.
  */
 export function List(): $CancellablePromise<$models.SandboxRow[] | null> {
-    return $Call.ByID(192330554);
+    return $Call.ByID(1772618549);
 }
 
 /**
@@ -71,7 +71,7 @@ export function List(): $CancellablePromise<$models.SandboxRow[] | null> {
  * The front end gives only the sandbox ID.
  */
 export function OpenEditor(id: string): $CancellablePromise<$models.EditorResult> {
-    return $Call.ByID(4080286639, id);
+    return $Call.ByID(3239201416, id);
 }
 
 /**
@@ -81,7 +81,7 @@ export function OpenEditor(id: string): $CancellablePromise<$models.EditorResult
  * sandbox ID, never a path.
  */
 export function OpenFolder(id: string): $CancellablePromise<void> {
-    return $Call.ByID(3415699678, id);
+    return $Call.ByID(988804685, id);
 }
 
 /**
@@ -89,7 +89,7 @@ export function OpenFolder(id: string): $CancellablePromise<void> {
  * OpenEditor does, and drops the notes of the result.
  */
 export function OpenInEditor(id: string): $CancellablePromise<void> {
-    return $Call.ByID(1288465988, id);
+    return $Call.ByID(729591407, id);
 }
 
 /**
@@ -99,7 +99,7 @@ export function OpenInEditor(id: string): $CancellablePromise<void> {
  * 8 MiB.
  */
 export function Patch(id: string, paths: string[] | null, contextLines: number): $CancellablePromise<$models.PatchText | null> {
-    return $Call.ByID(1445172836, id, paths, contextLines);
+    return $Call.ByID(2840414893, id, paths, contextLines);
 }
 
 /**
@@ -110,21 +110,21 @@ export function Patch(id: string, paths: string[] | null, contextLines: number):
  * that the patch showed.
  */
 export function PatchSeen(id: string, paths: string[] | null, expect: api$0.ReviewExpect[] | null, contextLines: number): $CancellablePromise<$models.PatchText | null> {
-    return $Call.ByID(1736878099, id, paths, expect, contextLines);
+    return $Call.ByID(3308013442, id, paths, expect, contextLines);
 }
 
 /**
  * Ports returns the published ports of a sandbox.
  */
 export function Ports(id: string): $CancellablePromise<api$0.Port[] | null> {
-    return $Call.ByID(2159288206, id);
+    return $Call.ByID(694896747, id);
 }
 
 /**
  * PublishPort publishes a port of a sandbox on the host.
  */
 export function PublishPort(id: string, p: api$0.Port): $CancellablePromise<api$0.Port | null> {
-    return $Call.ByID(820641774, id, p);
+    return $Call.ByID(2443228991, id, p);
 }
 
 /**
@@ -132,21 +132,21 @@ export function PublishPort(id: string, p: api$0.Port): $CancellablePromise<api$
  * sandbox.
  */
 export function Remove(id: string, force: boolean): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(366974410, id, force);
+    return $Call.ByID(2202682937, id, force);
 }
 
 /**
  * Start starts a sandbox.
  */
 export function Start(id: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(2494004190, id);
+    return $Call.ByID(3232411883, id);
 }
 
 /**
  * Stop stops a sandbox.
  */
 export function Stop(id: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(3784467430, id);
+    return $Call.ByID(1583928665, id);
 }
 
 /**
@@ -154,7 +154,7 @@ export function Stop(id: string): $CancellablePromise<api$0.Operation | null> {
  * the port is published on more than one address; it can be empty.
  */
 export function UnpublishPort(id: string, hostIP: string, hostPort: number): $CancellablePromise<void> {
-    return $Call.ByID(469555451, id, hostIP, hostPort);
+    return $Call.ByID(2776908110, id, hostIP, hostPort);
 }
 
 /**
@@ -162,5 +162,5 @@ export function UnpublishPort(id: string, hostIP: string, hostPort: number): $Ca
  * operation also gives its error.
  */
 export function Wait(opID: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(953440451, opID);
+    return $Call.ByID(458802532, opID);
 }

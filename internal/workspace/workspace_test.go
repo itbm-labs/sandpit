@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 func needGit(t *testing.T) {

@@ -28,7 +28,7 @@ import * as $models from "./models.js";
  * a definition. The new definition is on and approved.
  */
 export function AddRemote(req: $models.McpRemoteRequest): $CancellablePromise<$models.McpServer | null> {
-    return $Call.ByID(2932316822, req);
+    return $Call.ByID(960263799, req);
 }
 
 /**
@@ -37,21 +37,21 @@ export function AddRemote(req: $models.McpRemoteRequest): $CancellablePromise<$m
  * environment file of a project that the user does not control.
  */
 export function Approve(scope: string, name: string): $CancellablePromise<$models.McpServer | null> {
-    return $Call.ByID(3368001070, scope, name);
+    return $Call.ByID(376850403, scope, name);
 }
 
 /**
  * CancelLogin cancels a login that did not end.
  */
 export function CancelLogin(opID: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(3763691068, opID);
+    return $Call.ByID(4246332869, opID);
 }
 
 /**
  * Get returns one MCP server definition.
  */
 export function Get(scope: string, name: string): $CancellablePromise<$models.McpServer | null> {
-    return $Call.ByID(111174171, scope, name);
+    return $Call.ByID(3279048854, scope, name);
 }
 
 /**
@@ -60,7 +60,7 @@ export function Get(scope: string, name: string): $CancellablePromise<$models.Mc
  * sandbox scope hides the global one with the same name.
  */
 export function List(sandbox: string): $CancellablePromise<$models.McpServerList | null> {
-    return $Call.ByID(2259884645, sandbox);
+    return $Call.ByID(1803294582, sandbox);
 }
 
 /**
@@ -71,14 +71,14 @@ export function List(sandbox: string): $CancellablePromise<$models.McpServerList
  * daemon.
  */
 export function Login(scope: string, name: string, method: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(3010264254, scope, name, method);
+    return $Call.ByID(4019501231, scope, name, method);
 }
 
 /**
  * Logout removes the OAuth tokens of a remote MCP server.
  */
 export function Logout(scope: string, name: string): $CancellablePromise<void> {
-    return $Call.ByID(1405369599, scope, name);
+    return $Call.ByID(2310051988, scope, name);
 }
 
 /**
@@ -87,7 +87,7 @@ export function Logout(scope: string, name: string): $CancellablePromise<void> {
  * tokens.
  */
 export function Remove(scope: string, name: string): $CancellablePromise<void> {
-    return $Call.ByID(1381366441, scope, name);
+    return $Call.ByID(391617438, scope, name);
 }
 
 /**
@@ -96,7 +96,7 @@ export function Remove(scope: string, name: string): $CancellablePromise<void> {
  * server that is ready, which can take up to 30 seconds.
  */
 export function Sandbox(id: string, tools: boolean): $CancellablePromise<$models.SandboxMcp | null> {
-    return $Call.ByID(2297868152, id, tools);
+    return $Call.ByID(2240403989, id, tools);
 }
 
 /**
@@ -109,7 +109,7 @@ export function Sandbox(id: string, tools: boolean): $CancellablePromise<$models
  * waits for an approval.
  */
 export function SetEnabled(scope: string, name: string, on: boolean): $CancellablePromise<$models.McpChange | null> {
-    return $Call.ByID(470235348, scope, name, on);
+    return $Call.ByID(3252765975, scope, name, on);
 }
 
 /**
@@ -118,5 +118,5 @@ export function SetEnabled(scope: string, name: string, on: boolean): $Cancellab
  * error text contains the answer.
  */
 export function SubmitLoginCode(opID: string, code: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(1745575803, opID, code);
+    return $Call.ByID(2266516678, opID, code);
 }

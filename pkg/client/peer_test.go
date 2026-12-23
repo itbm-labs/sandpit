@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 // impostorUID is the user of the impostor daemon in the tests as root.

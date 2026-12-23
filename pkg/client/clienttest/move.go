@@ -19,9 +19,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/itbm/sandpit/internal/move"
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/move"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Sandbox move.

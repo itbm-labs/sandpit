@@ -91,8 +91,8 @@ builds:
       - -trimpath
     ldflags: &build_ldflags
       - -s -w -buildid=
-      - -X github.com/itbm/sandpit/internal/version.Version={{ .Version }}
-      - -X github.com/itbm/sandpit/internal/version.Commit={{ slice .FullCommit 0 12 }}
+      - -X github.com/itbm-labs/sandpit/internal/version.Version={{ .Version }}
+      - -X github.com/itbm-labs/sandpit/internal/version.Commit={{ slice .FullCommit 0 12 }}
     mod_timestamp: "{{ .CommitTimestamp }}"
 
   - id: sandpitd
@@ -247,7 +247,7 @@ nfpms:
       - sandpit-credential-azure
     file_name_template: "{{ .ConventionalFileName }}"
     vendor: The Sandpit Authors
-    homepage: https://github.com/itbm/sandpit
+    homepage: https://github.com/itbm-labs/sandpit
     maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
     description: |-
       Sandboxes for coding agents.
@@ -487,7 +487,7 @@ changelog:
 
 release:
   github:
-    owner: itbm
+    owner: itbm-labs
     name: sandpit
   prerelease: auto
   extra_files: *extra_files
@@ -499,7 +499,7 @@ release:
     ```sh
     cosign verify-blob \
       --bundle checksums.txt.sigstore.json \
-      --certificate-identity-regexp '^https://github.com/itbm/sandpit/\.github/workflows/release\.yml@refs/tags/v' \
+      --certificate-identity-regexp '^https://github.com/itbm-labs/sandpit/\.github/workflows/release\.yml@refs/tags/v' \
       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
       checksums.txt
     sha256sum --ignore-missing -c checksums.txt

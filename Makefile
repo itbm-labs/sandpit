@@ -44,7 +44,7 @@ GO ?= go
 # PATH. The two can be different versions: with GOTOOLCHAIN=auto, the go
 # command changes to the toolchain of go.mod, but gofmt does not.
 GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
-MODULE := github.com/itbm/sandpit
+MODULE := github.com/itbm-labs/sandpit
 
 # The version comes from the latest Git tag (v1.2.3 gives 1.2.3). With no
 # tag, the version is the default of internal/version.
@@ -234,7 +234,7 @@ NFPM_VERSION ?= v2.49.0
 NFPM ?= $(GO) run github.com/goreleaser/nfpm/v2/cmd/nfpm@$(NFPM_VERSION)
 NFPM_ARGS ?= --version
 DESKTOP_DIST := $(BIN_DIR)/desktop
-DESKTOP_APP_ID := io.github.itbm.sandpit.desktop
+DESKTOP_APP_ID := io.github.itbm_labs.sandpit.desktop
 DESKTOP_ICON_SIZES := 16 24 32 48 64 128 256 512
 DESKTOP_GLIBC ?= 2.34
 SOURCE_DATE_EPOCH ?= $(shell git log -1 --format=%ct 2>/dev/null)

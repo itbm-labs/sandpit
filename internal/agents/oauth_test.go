@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/agents"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
 // update writes the golden files of the OAuth adapters again:

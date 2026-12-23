@@ -18,7 +18,7 @@
 # LICENSE.md. The image keeps the LICENSE.md files of the npm packages, and
 # the build stops if one is missing.
 
-ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 # The npm version of Copilot CLI. Change it only when you upgrade Sandpit.
@@ -53,7 +53,7 @@ LABEL io.sandpit.agent.name="copilot" \
       io.sandpit.agent.env='{"COPILOT_ALLOW_ALL":"true","COPILOT_AUTO_UPDATE":"false","COPILOT_TELEMETRY_DISABLED":"true"}' \
       org.opencontainers.image.title="Sandpit template for GitHub Copilot CLI" \
       org.opencontainers.image.description="GitHub Copilot CLI on the Sandpit base template" \
-      org.opencontainers.image.source="https://github.com/itbm/sandpit" \
+      org.opencontainers.image.source="https://github.com/itbm-labs/sandpit" \
       org.opencontainers.image.vendor="The Sandpit Authors"
 
 USER agent

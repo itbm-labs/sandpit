@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // stateTimeout is the time for a sandbox to reach a state.

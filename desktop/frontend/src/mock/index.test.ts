@@ -8,7 +8,7 @@ import { SandboxService, SystemService } from "../lib/services.ts";
 import { mockCalls, resetMock, servicesPkg } from "./index.ts";
 import { fnv32a, registeredMethods } from "./runtime.ts";
 
-const bindings = join(__dirname, "..", "bindings", "github.com", "itbm", "sandpit", "desktop", "internal", "services");
+const bindings = join(__dirname, "..", "bindings", "github.com", "itbm-labs", "sandpit", "desktop", "internal", "services");
 
 function boundMethods(): Array<{ file: string; fn: string; id: number }> {
   const out: Array<{ file: string; fn: string; id: number }> = [];

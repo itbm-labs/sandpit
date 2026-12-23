@@ -11,7 +11,7 @@ package audit
 import (
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // PathType is the path of a connection through the gateway.

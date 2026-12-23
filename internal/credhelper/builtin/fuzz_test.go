@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/credhelper"
+	"github.com/itbm-labs/sandpit/internal/credhelper"
 )
 
 // FuzzParseRequest checks that parseRequest does not panic, accepts only

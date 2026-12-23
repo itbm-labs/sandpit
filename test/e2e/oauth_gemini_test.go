@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The Gemini CLI tests use the google provider of FakeOAuth. With no

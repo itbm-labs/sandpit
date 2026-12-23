@@ -22,7 +22,7 @@ const methods = new Map<number, Method>();
 /**
  * fnv32a returns the FNV-1a hash of the UTF-8 bytes of a text. The binding
  * generator uses it to make the ID of a method from its full name, for
- * example "github.com/itbm/sandpit/desktop/internal/services.SandboxService.List".
+ * example "github.com/itbm-labs/sandpit/desktop/internal/services.SandboxService.List".
  */
 export function fnv32a(s: string): number {
   let h = 0x811c9dc5;

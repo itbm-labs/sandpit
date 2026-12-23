@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // TestServicesAvailable checks the available field of GET /v1/services.

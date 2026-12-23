@@ -52,8 +52,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // The names of the lines that the fake writes when it is ready. The ssh

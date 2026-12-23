@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 )
 
 func TestParseDocumentFull(t *testing.T) {

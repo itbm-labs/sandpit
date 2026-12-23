@@ -12,7 +12,7 @@ const secret = "sk-ant-api03-SECRET-VALUE"
 func TestLogHandlerDropsCallRecords(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(NewLogHandler(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	method := "github.com/itbm/sandpit/desktop/internal/services.SecretService.Set"
+	method := "github.com/itbm-labs/sandpit/desktop/internal/services.SecretService.Set"
 	args := `["user","anthropic","` + secret + `"]`
 
 	// The records of Wails v3.1.0 (messageprocessor_call.go and

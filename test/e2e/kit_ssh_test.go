@@ -20,8 +20,8 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"golang.org/x/crypto/ssh"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The tests of ssh-agent@1 and git-identity@1. An SSH agent in the test

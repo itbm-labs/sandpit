@@ -17,8 +17,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/version"
 )
 
 // The http sink (type http) sends the records in HTTP POST requests to

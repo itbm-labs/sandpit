@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/sinks"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/sinks"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The event sinks (Options.Sinks, package sinks). GET /v1/system/sinks

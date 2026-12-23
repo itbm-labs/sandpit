@@ -24,14 +24,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/userns"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 var (
@@ -67,7 +67,7 @@ func testBinaries(t *testing.T) (vmm, init string) {
 		}
 		if binVMM == "" {
 			binVMM = filepath.Join(dir, "sandpit-vmm")
-			if binErr = build(binVMM, "github.com/itbm/sandpit/cmd/sandpit-vmm"); binErr != nil {
+			if binErr = build(binVMM, "github.com/itbm-labs/sandpit/cmd/sandpit-vmm"); binErr != nil {
 				return
 			}
 		}
@@ -691,7 +691,7 @@ func sandpitInitBinary(t *testing.T) string {
 			testBinDir = dir
 		}
 		bin := filepath.Join(dir, "sandpit-init")
-		cmd := exec.Command("go", "build", "-trimpath", "-o", bin, "github.com/itbm/sandpit/cmd/sandpit-init")
+		cmd := exec.Command("go", "build", "-trimpath", "-o", bin, "github.com/itbm-labs/sandpit/cmd/sandpit-init")
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 		if b, err := cmd.CombinedOutput(); err != nil {
 			sandpitInitErr = fmt.Errorf("go build sandpit-init: %w\n%s", err, b)

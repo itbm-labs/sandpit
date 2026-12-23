@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // setFakeHelpers gives the fake daemon the helpers vault and pass, and

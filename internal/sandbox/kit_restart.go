@@ -6,7 +6,7 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/kits"
 )
 
 // auto-restart@1: a sandbox whose kits select auto-restart@1 starts again

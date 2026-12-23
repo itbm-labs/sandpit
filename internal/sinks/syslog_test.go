@@ -25,8 +25,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // syslogMsg is a parsed RFC 5424 message.

@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 const testBrowserURL = "https://github.com/login/device?code=ABCD-1234&state=s1"

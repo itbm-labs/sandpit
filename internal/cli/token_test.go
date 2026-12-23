@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // TestTokenCreate checks token create: the value goes to stdout once, and

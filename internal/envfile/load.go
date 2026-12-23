@@ -15,7 +15,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/itbm/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display"
 )
 
 // ErrNotFound is the error of Find when no folder has a file.

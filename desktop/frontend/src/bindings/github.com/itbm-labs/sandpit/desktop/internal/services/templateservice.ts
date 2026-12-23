@@ -24,7 +24,7 @@ import * as $models from "./models.js";
  * events.
  */
 export function Build(req: $models.BuildRequest): $CancellablePromise<string> {
-    return $Call.ByID(2619998809, req);
+    return $Call.ByID(3939562450, req);
 }
 
 /**
@@ -32,21 +32,21 @@ export function Build(req: $models.BuildRequest): $CancellablePromise<string> {
  * lines.
  */
 export function BuildLog(id: string): $CancellablePromise<$models.BuildLog | null> {
-    return $Call.ByID(1114260421, id);
+    return $Call.ByID(3838149880, id);
 }
 
 /**
  * Builds returns the running builds and the last finished builds.
  */
 export function Builds(): $CancellablePromise<$models.BuildInfo[] | null> {
-    return $Call.ByID(2189342);
+    return $Call.ByID(1206879859);
 }
 
 /**
  * CancelBuild stops a build. The CLI then removes its builder sandbox.
  */
 export function CancelBuild(id: string): $CancellablePromise<void> {
-    return $Call.ByID(1040383251, id);
+    return $Call.ByID(4160101448, id);
 }
 
 /**
@@ -55,14 +55,14 @@ export function CancelBuild(id: string): $CancellablePromise<void> {
  * conflict.
  */
 export function CancelSave(opID: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(4066085304, opID);
+    return $Call.ByID(4273202325, opID);
 }
 
 /**
  * List returns the templates.
  */
 export function List(): $CancellablePromise<api$0.Template[] | null> {
-    return $Call.ByID(3496941659);
+    return $Call.ByID(3937536230);
 }
 
 /**
@@ -70,14 +70,14 @@ export function List(): $CancellablePromise<api$0.Template[] | null> {
  * SandboxService.Wait.
  */
 export function Pull(ref: string): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(4286954556, ref);
+    return $Call.ByID(1135943777, ref);
 }
 
 /**
  * Remove removes a template.
  */
 export function Remove(id: string): $CancellablePromise<void> {
-    return $Call.ByID(334814655, id);
+    return $Call.ByID(3408690574, id);
 }
 
 /**
@@ -85,5 +85,5 @@ export function Remove(id: string): $CancellablePromise<void> {
  * its ID to SandboxService.Wait, or to CancelSave to stop the save.
  */
 export function Save(req: api$0.TemplateSave): $CancellablePromise<api$0.Operation | null> {
-    return $Call.ByID(627764846, req);
+    return $Call.ByID(2999960183, req);
 }

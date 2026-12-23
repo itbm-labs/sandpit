@@ -18,7 +18,7 @@
 # Linux with glibc ("headless" variant) from the Kiro download host and
 # checks its SHA-256.
 
-ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -90,7 +90,7 @@ LABEL io.sandpit.agent.name="kiro" \
       io.sandpit.agent.env='{"KIRO_DEFAULT_SETTINGS":"/etc/kiro-cli/defaults.json"}' \
       org.opencontainers.image.title="Sandpit template for Kiro CLI" \
       org.opencontainers.image.description="Kiro CLI on the Sandpit base template" \
-      org.opencontainers.image.source="https://github.com/itbm/sandpit" \
+      org.opencontainers.image.source="https://github.com/itbm-labs/sandpit" \
       org.opencontainers.image.vendor="The Sandpit Authors"
 
 USER agent

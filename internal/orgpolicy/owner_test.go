@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // TestWinProblem checks the Windows rules with fixed security data, so

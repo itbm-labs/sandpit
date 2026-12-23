@@ -27,8 +27,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // t0 is the start time of the tests.

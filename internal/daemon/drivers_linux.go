@@ -7,11 +7,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/backend/gvisor"
-	"github.com/itbm/sandpit/internal/backend/microvm"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/backend/gvisor"
+	"github.com/itbm-labs/sandpit/internal/backend/microvm"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 // errNoBackend is the error of a template unpack with no backend.

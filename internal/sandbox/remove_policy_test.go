@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // TestRemoveWithInvalidPolicyFile checks that a policy file with an error

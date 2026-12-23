@@ -6,7 +6,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Parts of a test AWS key. They are not real keys.

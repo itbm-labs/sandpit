@@ -24,7 +24,7 @@
 # package names.
 #
 # The desktop entry, the AppStream metadata and the icons use the
-# application ID of the app (io.github.itbm.sandpit.desktop). dpkg and rpm
+# application ID of the app (io.github.itbm_labs.sandpit.desktop). dpkg and rpm
 # run the triggers of the icon cache and of the desktop database, so the
 # packages have no scripts.
 
@@ -37,7 +37,7 @@ section: devel
 priority: optional
 maintainer: The Sandpit Authors <sandpit@users.noreply.github.com>
 vendor: The Sandpit Authors
-homepage: https://github.com/itbm/sandpit
+homepage: https://github.com/itbm-labs/sandpit
 license: Apache-2.0
 description: |-
   Desktop app of Sandpit.
@@ -69,50 +69,50 @@ contents:
       mode: 0755
 
   # The menu entry and the metadata for software centres.
-  - src: packaging/desktop/io.github.itbm.sandpit.desktop.desktop
-    dst: /usr/share/applications/io.github.itbm.sandpit.desktop.desktop
+  - src: packaging/desktop/io.github.itbm_labs.sandpit.desktop.desktop
+    dst: /usr/share/applications/io.github.itbm_labs.sandpit.desktop.desktop
     file_info:
       mode: 0644
-  - src: packaging/desktop/io.github.itbm.sandpit.desktop.metainfo.xml
-    dst: /usr/share/metainfo/io.github.itbm.sandpit.desktop.metainfo.xml
+  - src: packaging/desktop/io.github.itbm_labs.sandpit.desktop.metainfo.xml
+    dst: /usr/share/metainfo/io.github.itbm_labs.sandpit.desktop.metainfo.xml
     file_info:
       mode: 0644
 
   # The icons of the app in the hicolor icon theme.
   - src: packaging/desktop/icons/sandpit.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/io.github.itbm.sandpit.desktop.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/io.github.itbm_labs.sandpit.desktop.svg
     file_info:
       mode: 0644
   - src: packaging/desktop/icons/sandpit-16.png
-    dst: /usr/share/icons/hicolor/16x16/apps/io.github.itbm.sandpit.desktop.png
+    dst: /usr/share/icons/hicolor/16x16/apps/io.github.itbm_labs.sandpit.desktop.png
     file_info:
       mode: 0644
   - src: packaging/desktop/icons/sandpit-24.png
-    dst: /usr/share/icons/hicolor/24x24/apps/io.github.itbm.sandpit.desktop.png
+    dst: /usr/share/icons/hicolor/24x24/apps/io.github.itbm_labs.sandpit.desktop.png
     file_info:
       mode: 0644
   - src: packaging/desktop/icons/sandpit-32.png
-    dst: /usr/share/icons/hicolor/32x32/apps/io.github.itbm.sandpit.desktop.png
+    dst: /usr/share/icons/hicolor/32x32/apps/io.github.itbm_labs.sandpit.desktop.png
     file_info:
       mode: 0644
   - src: packaging/desktop/icons/sandpit-48.png
-    dst: /usr/share/icons/hicolor/48x48/apps/io.github.itbm.sandpit.desktop.png
+    dst: /usr/share/icons/hicolor/48x48/apps/io.github.itbm_labs.sandpit.desktop.png
     file_info:
       mode: 0644
   - src: packaging/desktop/icons/sandpit-64.png
-    dst: /usr/share/icons/hicolor/64x64/apps/io.github.itbm.sandpit.desktop.png
+    dst: /usr/share/icons/hicolor/64x64/apps/io.github.itbm_labs.sandpit.desktop.png
     file_info:
       mode: 0644
   - src: packaging/desktop/icons/sandpit-128.png
-    dst: /usr/share/icons/hicolor/128x128/apps/io.github.itbm.sandpit.desktop.png
+    dst: /usr/share/icons/hicolor/128x128/apps/io.github.itbm_labs.sandpit.desktop.png
     file_info:
       mode: 0644
   - src: packaging/desktop/icons/sandpit-256.png
-    dst: /usr/share/icons/hicolor/256x256/apps/io.github.itbm.sandpit.desktop.png
+    dst: /usr/share/icons/hicolor/256x256/apps/io.github.itbm_labs.sandpit.desktop.png
     file_info:
       mode: 0644
   - src: packaging/desktop/icons/sandpit-512.png
-    dst: /usr/share/icons/hicolor/512x512/apps/io.github.itbm.sandpit.desktop.png
+    dst: /usr/share/icons/hicolor/512x512/apps/io.github.itbm_labs.sandpit.desktop.png
     file_info:
       mode: 0644
 

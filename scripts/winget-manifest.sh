@@ -18,7 +18,7 @@
 #   -d DATE          The release date (YYYY-MM-DD). The default is today
 #                    (UTC).
 #   -u URL           The base URL of the downloads. The default is
-#                    https://github.com/itbm/sandpit/releases/download/vVERSION.
+#                    https://github.com/itbm-labs/sandpit/releases/download/vVERSION.
 #
 # The script writes these files to OUTDIR:
 #
@@ -133,7 +133,7 @@ matches "$DATE" '[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])' ||
 	die "the date must be YYYY-MM-DD"
 
 if [ -z "$BASE_URL" ]; then
-	BASE_URL="https://github.com/itbm/sandpit/releases/download/v$VERSION"
+	BASE_URL="https://github.com/itbm-labs/sandpit/releases/download/v$VERSION"
 fi
 BASE_URL=${BASE_URL%/}
 URL_CHARS='[A-Za-z0-9._~/%:+-]'
@@ -172,7 +172,7 @@ ARM64_SHA256=$(sha256 "$ARM64_MSI" | tr '[:lower:]' '[:upper:]')
 matches "$AMD64_SHA256" '[0-9A-F]{64}' || die "cannot calculate the SHA-256 of $AMD64_MSI"
 matches "$ARM64_SHA256" '[0-9A-F]{64}' || die "cannot calculate the SHA-256 of $ARM64_MSI"
 
-RELEASE_NOTES_URL="https://github.com/itbm/sandpit/releases/tag/v$VERSION"
+RELEASE_NOTES_URL="https://github.com/itbm-labs/sandpit/releases/tag/v$VERSION"
 
 mkdir -p "$OUTDIR"
 for name in $NAMES; do

@@ -309,9 +309,9 @@ func TestTemplatesBaseImage(t *testing.T) {
 	for _, tc := range []struct {
 		in, want, err string
 	}{
-		{"", "ghcr.io/itbm/sandpit/base:1", ""},
-		{"templates:\n", "ghcr.io/itbm/sandpit/base:1", ""},
-		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm/sandpit/base:1", ""},
+		{"", "ghcr.io/itbm-labs/sandpit/base:1", ""},
+		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
+		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
 		{"templates:\n  base_image: registry.example.com/sandpit/base:1\n", "registry.example.com/sandpit/base:1", ""},
 		{"templates:\n  base_image: localhost:5000/base@sha256:" + strings.Repeat("a", 64) + "\n", "localhost:5000/base@sha256:" + strings.Repeat("a", 64), ""},
 		{"templates:\n  base_image: Bad/Name:1\n", "", "templates.base_image: the base image reference \"Bad/Name:1\" is not valid"},
@@ -333,7 +333,7 @@ func TestTemplatesBaseImage(t *testing.T) {
 			t.Errorf("%q: BaseImage = %q, want %q", tc.in, s.BaseImage(), tc.want)
 		}
 	}
-	if (Settings{}).BaseImage() != "ghcr.io/itbm/sandpit/base:1" {
+	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1" {
 		t.Errorf("zero settings: BaseImage = %q", (Settings{}).BaseImage())
 	}
 }

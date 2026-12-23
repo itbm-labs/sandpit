@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/hostcreds"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/hostcreds"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // TestHostAddSSH checks host add over a fake ssh: it makes a token on the

@@ -51,7 +51,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/version"
 )
 
 // The protocol of package credhelper. The package does not import

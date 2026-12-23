@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/locate"
+	"github.com/itbm-labs/sandpit/desktop/internal/locate"
 )
 
 // Limits of the CLI runner.

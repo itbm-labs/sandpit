@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/itbm/sandpit/internal/cli"
+	"github.com/itbm-labs/sandpit/internal/cli"
 )
 
 func TestProgramName(t *testing.T) {

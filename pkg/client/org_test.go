@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // TestOrgShapes checks the requests of the organisation policy calls.

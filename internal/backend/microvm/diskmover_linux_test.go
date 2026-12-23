@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/backend"
 )
 
 func TestDiskFile(t *testing.T) {

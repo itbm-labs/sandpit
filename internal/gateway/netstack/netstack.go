@@ -24,7 +24,7 @@ import (
 	"log/slog"
 	"net"
 
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 // LinkKind selects the link endpoint that reads and writes the Ethernet

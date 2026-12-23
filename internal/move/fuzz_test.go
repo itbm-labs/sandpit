@@ -7,7 +7,7 @@ import (
 	"io"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
 )
 
 // fuzzLimits are small limits, so that the fuzzer reaches them.

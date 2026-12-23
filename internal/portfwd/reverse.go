@@ -16,8 +16,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/neterr"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/neterr"
 )
 
 // Reverse forwards.

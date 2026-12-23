@@ -15,8 +15,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/neterr"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/neterr"
 )
 
 // The syslog sink (type syslog) sends each record as one RFC 5424

@@ -21,7 +21,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/templates/unpack"
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 )
 
 // writeLayer runs WriteLayer and checks that the stats match the stream.

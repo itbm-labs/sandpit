@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/driverplugin/internal/driverpb"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin/internal/driverpb"
 )
 
 // The conversions between the public types and the protocol messages.

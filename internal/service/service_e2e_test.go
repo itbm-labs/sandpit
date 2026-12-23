@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // TestServiceE2E installs, starts, stops and removes the real per-user
@@ -35,7 +35,7 @@ func TestServiceE2E(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			bin += ".exe"
 		}
-		out, err := exec.Command("go", "build", "-o", bin, "github.com/itbm/sandpit/cmd/sandpitd").CombinedOutput()
+		out, err := exec.Command("go", "build", "-o", bin, "github.com/itbm-labs/sandpit/cmd/sandpitd").CombinedOutput()
 		if err != nil {
 			t.Fatalf("build sandpitd: %v\n%s", err, out)
 		}

@@ -11,7 +11,7 @@ import (
 	"hash"
 	"io"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // readGuestTar reads the tar stream of guestproto.OpReviewGet from r. The

@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // FuzzMcpText reads MCP data as JSON, as the daemon sends it: the MCP

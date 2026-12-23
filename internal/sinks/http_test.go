@@ -18,8 +18,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/version"
 )
 
 // collectorRequest is a request that a fake collector got.

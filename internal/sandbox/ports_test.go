@@ -19,10 +19,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/neterr"
-	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/neterr"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 )
 
 // freeHostPort returns a TCP port of 127.0.0.1 that is free now.

@@ -14,11 +14,11 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/internal/hostopen"
-	"github.com/itbm/sandpit/internal/mcpserve"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/hostopen"
+	"github.com/itbm-labs/sandpit/internal/mcpserve"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Limits of the viewer port of "sandpit display".

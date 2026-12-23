@@ -22,9 +22,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The OAuth tests use a FakeOAuth on a FakeNet, and set the

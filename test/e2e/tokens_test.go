@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/tokens"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The tests of the token commands of the CLI (docs/remote.md). They use

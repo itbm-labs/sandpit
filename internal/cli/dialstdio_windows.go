@@ -7,7 +7,7 @@ import (
 
 	"github.com/Microsoft/go-winio"
 
-	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 // dialDaemonSocket connects to the daemon: to a named pipe (\\.\pipe\NAME),

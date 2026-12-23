@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // builder is a fake builder sandbox: it records the commands, and "sh"
@@ -31,7 +31,7 @@ func (b *builder) exec(x *clienttest.ExecIO) int {
 	code := b.code
 	b.mu.Unlock()
 	if len(x.Cmd) > 0 && x.Cmd[0] == "sh" {
-		fmt.Fprintln(x.Stdout, "Step 1/2 : FROM ghcr.io/itbm/sandpit/base:1")
+		fmt.Fprintln(x.Stdout, "Step 1/2 : FROM ghcr.io/itbm-labs/sandpit/base:1")
 		if code != 0 {
 			fmt.Fprintln(x.Stderr, "ERROR: failed to solve")
 		}
@@ -55,7 +55,7 @@ func buildSetup(t *testing.T, h *harness) (*builder, string) {
 	h.srv.Unlock()
 	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["sandpit-build:latest"],"Layers":[]}]`)
 	ctx := h.workspace("app")
-	for p, body := range map[string]string{"Dockerfile": "FROM ghcr.io/itbm/sandpit/base:1\n", "main.go": "package main\n"} {
+	for p, body := range map[string]string{"Dockerfile": "FROM ghcr.io/itbm-labs/sandpit/base:1\n", "main.go": "package main\n"} {
 		if err := os.WriteFile(filepath.Join(ctx, p), []byte(body), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +107,7 @@ func TestTemplateBuild(t *testing.T) {
 	pulls := len(h.srv.Pulls)
 	left := len(h.srv.Sandboxes)
 	h.srv.Unlock()
-	if len(puts) != 1 || puts[0].Path != "/work" || strings.Join(tarNames(t, puts[0].Tar), ",") != "Dockerfile=FROM ghcr.io/itbm/sandpit/base:1\n,main.go=package main\n" {
+	if len(puts) != 1 || puts[0].Path != "/work" || strings.Join(tarNames(t, puts[0].Tar), ",") != "Dockerfile=FROM ghcr.io/itbm-labs/sandpit/base:1\n,main.go=package main\n" {
 		t.Errorf("puts = %+v", puts)
 	}
 	// The CLI sends the image to the daemon with a template import, not
@@ -126,7 +126,7 @@ func TestTemplateBuild(t *testing.T) {
 	if !strings.HasPrefix(h.out(), "Built my-tools:1 (template 000000000001, sha256:") {
 		t.Errorf("output = %q", h.out())
 	}
-	if !strings.Contains(h.errs(), "Step 1/2 : FROM ghcr.io/itbm/sandpit/base:1") {
+	if !strings.Contains(h.errs(), "Step 1/2 : FROM ghcr.io/itbm-labs/sandpit/base:1") {
 		t.Errorf("the build output is not on stderr: %q", h.errs())
 	}
 }
@@ -166,8 +166,8 @@ func TestTemplateBuildForeignTags(t *testing.T) {
 	h := newHarness(t)
 	buildSetup(t, h)
 	for _, manifest := range []string{
-		`[{"Config":"c.json","RepoTags":["my-tools:1","ghcr.io/itbm/sandpit/base:1"],"Layers":[]}]`,
-		`[{"Config":"c.json","RepoTags":["ghcr.io/itbm/sandpit/base:1"],"Layers":[]}]`,
+		`[{"Config":"c.json","RepoTags":["my-tools:1","ghcr.io/itbm-labs/sandpit/base:1"],"Layers":[]}]`,
+		`[{"Config":"c.json","RepoTags":["ghcr.io/itbm-labs/sandpit/base:1"],"Layers":[]}]`,
 		`[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]},{"Config":"d.json","RepoTags":["ubuntu:latest"],"Layers":[]}]`,
 		`[{"Config":"c.json","RepoTags":[],"Layers":[]}]`,
 		`[{"Config":"c.json","RepoTags":["my-tools@sha256:` + strings.Repeat("a", 64) + `"],"Layers":[]}]`,

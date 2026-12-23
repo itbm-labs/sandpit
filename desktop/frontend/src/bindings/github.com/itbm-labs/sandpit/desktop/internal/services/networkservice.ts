@@ -22,14 +22,14 @@ import * as $models from "./models.js";
  * AddRule adds a rule.
  */
 export function AddRule(r: api$0.PolicyRuleCreate): $CancellablePromise<api$0.PolicyRule | null> {
-    return $Call.ByID(1843335916, r);
+    return $Call.ByID(608472669, r);
 }
 
 /**
  * Check tells what the policy does with a request.
  */
 export function Check(req: api$0.PolicyCheckRequest): $CancellablePromise<api$0.PolicyCheckResult | null> {
-    return $Call.ByID(4135558865, req);
+    return $Call.ByID(1269716152, req);
 }
 
 /**
@@ -39,7 +39,7 @@ export function Check(req: api$0.PolicyCheckRequest): $CancellablePromise<api$0.
  * sandbox, Log uses the value as it is.
  */
 export function Log(p: api$0.GetPolicyLogParams): $CancellablePromise<api$0.NetworkRecord[] | null> {
-    return $Call.ByID(2116815055, p);
+    return $Call.ByID(2326970018, p);
 }
 
 /**
@@ -50,14 +50,14 @@ export function Log(p: api$0.GetPolicyLogParams): $CancellablePromise<api$0.Netw
  * because the bundle comes from a file on the host.
  */
 export function OrgPolicy(): $CancellablePromise<api$0.OrgPolicy | null> {
-    return $Call.ByID(807651477);
+    return $Call.ByID(1271915152);
 }
 
 /**
  * Policy returns the policy settings.
  */
 export function Policy(): $CancellablePromise<api$0.Policy | null> {
-    return $Call.ByID(2953573425);
+    return $Call.ByID(2172201450);
 }
 
 /**
@@ -66,14 +66,14 @@ export function Policy(): $CancellablePromise<api$0.Policy | null> {
  * every 30 seconds. A bundle that is not valid gives the state invalid.
  */
 export function ReloadOrgPolicy(): $CancellablePromise<api$0.OrgPolicy | null> {
-    return $Call.ByID(3822640734);
+    return $Call.ByID(617099347);
 }
 
 /**
  * RemoveRule removes a rule by its ID.
  */
 export function RemoveRule(id: string): $CancellablePromise<void> {
-    return $Call.ByID(2780434141, id);
+    return $Call.ByID(233277750, id);
 }
 
 /**
@@ -82,7 +82,7 @@ export function RemoveRule(id: string): $CancellablePromise<void> {
  * has no host name. It never makes a wildcard rule.
  */
 export function RuleForRecord(r: $models.RecordRule): $CancellablePromise<api$0.PolicyRule | null> {
-    return $Call.ByID(4064697745, r);
+    return $Call.ByID(4174630748, r);
 }
 
 /**
@@ -91,7 +91,7 @@ export function RuleForRecord(r: $models.RecordRule): $CancellablePromise<api$0.
  * of the preset.
  */
 export function Rules(sandbox: string, includePreset: boolean): $CancellablePromise<api$0.PolicyRule[] | null> {
-    return $Call.ByID(1202518326, sandbox, includePreset);
+    return $Call.ByID(193823127, sandbox, includePreset);
 }
 
 /**
@@ -99,12 +99,12 @@ export function Rules(sandbox: string, includePreset: boolean): $CancellableProm
  * seconds.
  */
 export function SetApprovals(enabled: boolean, timeoutSeconds: number): $CancellablePromise<api$0.Policy | null> {
-    return $Call.ByID(55843407, enabled, timeoutSeconds);
+    return $Call.ByID(3955713552, enabled, timeoutSeconds);
 }
 
 /**
  * SetPreset sets the default preset: balanced, allow-all or deny-all.
  */
 export function SetPreset(preset: string): $CancellablePromise<api$0.Policy | null> {
-    return $Call.ByID(3247699102, preset);
+    return $Call.ByID(2512645695, preset);
 }

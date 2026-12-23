@@ -168,9 +168,9 @@ describe("client on a Unix socket", () => {
     const refs = (await sp.listTemplates()).map((t) => t.ref);
     expect(refs).toEqual(
       expect.arrayContaining([
-        "ghcr.io/itbm/sandpit/claude-code:1",
-        "ghcr.io/itbm/sandpit/codex:1",
-        "ghcr.io/itbm/sandpit/base:1",
+        "ghcr.io/itbm-labs/sandpit/claude-code:1",
+        "ghcr.io/itbm-labs/sandpit/codex:1",
+        "ghcr.io/itbm-labs/sandpit/base:1",
       ]),
     );
     const rules = (await sp.listPolicyRules()).map((r) => r.id);
@@ -258,7 +258,7 @@ describe("client on a Unix socket", () => {
   });
 
   it("cancels a waiting call with an AbortSignal", async () => {
-    const op = await sp.pullTemplate("ghcr.io/itbm/sandpit/base:1");
+    const op = await sp.pullTemplate("ghcr.io/itbm-labs/sandpit/base:1");
     const ac = new AbortController();
     ac.abort(new Error("stop now"));
     await expect(sp.wait(op.id, { signal: ac.signal })).rejects.toThrow("stop now");

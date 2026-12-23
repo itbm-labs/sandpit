@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // A settings file that SetApprovals cannot change is a conflict, not an

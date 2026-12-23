@@ -13,7 +13,7 @@ import (
 	specs "github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
-	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/kits"
 )
 
 // safeKitText reports whether s has no control character, no bidi control,

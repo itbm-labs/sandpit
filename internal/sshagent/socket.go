@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // Sources of an agent socket.

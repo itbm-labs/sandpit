@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // TestSandboxMemoryUsage checks memory_usage_bytes: set only when the

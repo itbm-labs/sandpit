@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Kinds of the items of the approval queue. An approval has the kind of

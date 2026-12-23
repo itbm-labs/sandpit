@@ -8,8 +8,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/pkg/driverplugin"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin"
 )
 
 // Limits of the text from a plug-in.

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 // TestGetCPUUsage checks that Get gives the CPU time that the helper

@@ -6,7 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
-	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
+	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
 )
 
 // libDir holds the binaries of a package install.

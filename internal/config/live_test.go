@@ -490,7 +490,7 @@ func TestSetDefaultsKeepsOtherKeys(t *testing.T) {
 		"decision_hooks:\n  # first\n  - exec: /bin/a # a\n    timeout: 5s\n  - url: https://h.example.com/x\n    # foot\nhooks:\n  start:\n  - /bin/s\n  stop: [\"/bin/t\"]\nresources:\n  cpus: 2\n",
 		"network:\n    upstream_proxy: http://p.example.com:3128\nrunsc:\n    extra_flags:\n        - --debug\n        - --x # y\nresources:\n    memory: 4g\nmirror:\n    max_size: 0\n",
 		"resources:\r\n  cpus: 2\r\n  memory: 4g\r\n# crlf\r\noauth:\r\n  open_command: [/usr/bin/firefox, --new-window]\r\n",
-		"templates:\n  base_image: >-\n    ghcr.io/itbm/sandpit/base:1\nresources: {cpus: 1}\nagents:\n  claude: ghcr.io/example/claude:1\n",
+		"templates:\n  base_image: >-\n    ghcr.io/itbm-labs/sandpit/base:1\nresources: {cpus: 1}\nagents:\n  claude: ghcr.io/example/claude:1\n",
 		"x: &r\n  cpus: 2\nresources: *r\n'approvals':\n  \"enabled\": true\n",
 		"{backend: gvisor, mirror: {enabled: false}, microvm: {windows_appcontainer: true}}\n",
 	} {

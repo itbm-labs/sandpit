@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // addDisplaySandbox adds a running sandbox with a display of 800x600 to

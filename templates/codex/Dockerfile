@@ -14,7 +14,7 @@
 # template. CI builds this image on the base target of
 # templates/docker-bake.hcl.
 
-ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 # The npm version of the Codex CLI (the package @openai/codex). Change it
@@ -47,7 +47,7 @@ LABEL io.sandpit.agent.name="codex" \
       io.sandpit.agent.rules='["api.openai.com:443","auth.openai.com:443","chatgpt.com:443"]' \
       org.opencontainers.image.title="Sandpit template for Codex CLI" \
       org.opencontainers.image.description="OpenAI Codex CLI on the Sandpit base template" \
-      org.opencontainers.image.source="https://github.com/itbm/sandpit" \
+      org.opencontainers.image.source="https://github.com/itbm-labs/sandpit" \
       org.opencontainers.image.vendor="The Sandpit Authors"
 
 USER agent

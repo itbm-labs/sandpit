@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/notify/dbustest"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify/dbustest"
 )
 
 // TestHostRegistered checks the watcher check in a private session bus:

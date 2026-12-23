@@ -10,8 +10,8 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/exp/teatest/v2"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // systemTabOf returns the System tab.
@@ -35,7 +35,7 @@ func TestSystem(t *testing.T) {
 	h.srv.Info.Backends = append(h.srv.Info.Backends, api.BackendInfo{Name: "libkrun", Reason: ptr("/dev/kvm is not available")})
 	h.srv.Info.Approvals = api.ApprovalSettings{Enabled: true, TimeoutSeconds: 30}
 	h.srv.MirrorBytes = 5 << 20
-	h.srv.Settings.Agents = &map[string]string{"claude": "ghcr.io/itbm/sandpit-claude:2026.12"}
+	h.srv.Settings.Agents = &map[string]string{"claude": "ghcr.io/itbm-labs/sandpit-claude:2026.12"}
 	h.srv.Unlock()
 	h.start()
 	h.waitReady()
@@ -43,7 +43,7 @@ func TestSystem(t *testing.T) {
 	h.waitText("0.1.0-fake (abc1234)")
 	h.goldenSub("top")
 	h.press("G")
-	h.waitText("ghcr.io/itbm/sandpit-claude:2026.12")
+	h.waitText("ghcr.io/itbm-labs/sandpit-claude:2026.12")
 	h.goldenSub("end")
 
 	reads := len(h.srv.RequestsTo("GET", "/v1/system/info"))

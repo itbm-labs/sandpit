@@ -17,7 +17,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // Limits of decision hooks.

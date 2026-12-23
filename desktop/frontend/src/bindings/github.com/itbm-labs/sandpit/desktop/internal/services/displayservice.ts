@@ -37,7 +37,7 @@ import * as $models from "./models.js";
  * session does nothing.
  */
 export function Close(sessionID: string): $CancellablePromise<void> {
-    return $Call.ByID(2535143741, sessionID);
+    return $Call.ByID(3656298780, sessionID);
 }
 
 /**
@@ -49,7 +49,7 @@ export function Close(sessionID: string): $CancellablePromise<void> {
  * not ready (unavailable).
  */
 export function Open(sandbox: string): $CancellablePromise<$models.DisplayInfo | null> {
-    return $Call.ByID(3804057867, sandbox);
+    return $Call.ByID(1547034160, sandbox);
 }
 
 /**
@@ -58,5 +58,5 @@ export function Open(sandbox: string): $CancellablePromise<$models.DisplayInfo |
  * enabled false and the state off. The texts of the daemon are cleaned.
  */
 export function Status(sandbox: string): $CancellablePromise<api$0.SandboxDisplay | null> {
-    return $Call.ByID(16279153, sandbox);
+    return $Call.ByID(813948618, sandbox);
 }

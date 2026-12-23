@@ -60,7 +60,7 @@ test("the Updates part tells that a build has no release key", async ({ page }) 
   await page.emulateMedia({ colorScheme: "dark" });
   await page.screenshot({ path: "test-results/screens/settings-updates-off-dark.png", fullPage: true });
   await page.getByTestId("updates-releases").click();
-  await expect.poll(() => calls(page, "AppService.OpenURL")).toEqual([["https://github.com/itbm/sandpit/releases"]]);
+  await expect.poll(() => calls(page, "AppService.OpenURL")).toEqual([["https://github.com/itbm-labs/sandpit/releases"]]);
 });
 
 test("the Updates part shows the probes as text", async ({ page }) => {

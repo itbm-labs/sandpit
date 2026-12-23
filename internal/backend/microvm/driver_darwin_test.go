@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // vzTestDriver returns a driver with short folders, a fake sandpit-vmm

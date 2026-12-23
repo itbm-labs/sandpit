@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // TestDaemonShutdownAPI checks that sandpit daemon stop stops a daemon

@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 func TestEnsureDir(t *testing.T) {

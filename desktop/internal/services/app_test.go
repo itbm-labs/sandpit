@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/desktop/internal/prefs"
+	"github.com/itbm-labs/sandpit/desktop/internal/prefs"
 )
 
 func TestOpenURLRefusesOtherSchemes(t *testing.T) {

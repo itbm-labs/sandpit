@@ -5,7 +5,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Limits of the terminal sessions.

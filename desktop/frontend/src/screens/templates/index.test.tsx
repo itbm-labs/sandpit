@@ -35,12 +35,12 @@ function addSaved(): void {
     in_use: false,
     pulled_at: new Date().toISOString(),
     size_bytes: 900 << 20,
-    labels: { "org.opencontainers.image.base.name": "ghcr.io/itbm/sandpit-templates/claude-code:latest" },
+    labels: { "org.opencontainers.image.base.name": "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest" },
   });
 }
 
-const claude = "ghcr.io/itbm/sandpit-templates/claude-code:latest";
-const shell = "ghcr.io/itbm/sandpit-templates/shell:latest";
+const claude = "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest";
+const shell = "ghcr.io/itbm-labs/sandpit-templates/shell:latest";
 
 describe("Templates screen", () => {
   it("lists the templates and the saved templates", async () => {
@@ -140,7 +140,7 @@ describe("Templates screen", () => {
     await waitFor(() => expect(within(out).getByTestId("build-log-text").textContent).toContain("Built codex"), { timeout: 3000 });
     expect(within(out).getByTestId("build-log-text").textContent).toBe(
       [
-        "Step 1/3: FROM ghcr.io/itbm/sandpit-templates/base:latest",
+        "Step 1/3: FROM ghcr.io/itbm-labs/sandpit-templates/base:latest",
         "Step 2/3: RUN apt-get install -y ripgrep",
         "Step 3/3: COPY . /opt/tools",
         "Built codex",
@@ -243,7 +243,7 @@ describe("Templates screen", () => {
     ]);
     await waitFor(() => expect(screen.getAllByTestId("saved-row").map((r) => r.dataset.ref)).toEqual(["claude-sandpit:1"]));
     // The base is the template of the sandbox.
-    expect(within(screen.getByTestId("saved-row")).getByTestId("saved-base").textContent).toBe("ghcr.io/itbm/sandpit-templates/claude:latest");
+    expect(within(screen.getByTestId("saved-row")).getByTestId("saved-base").textContent).toBe("ghcr.io/itbm-labs/sandpit-templates/claude:latest");
     expect(screen.getByTestId("templates-note").textContent).toContain("Saved the sandbox claude-sandpit as claude-sandpit:1");
   });
 

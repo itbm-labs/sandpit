@@ -1,6 +1,6 @@
 # Sandpit base template
 
-`ghcr.io/itbm/sandpit/base:1` is the base image of all official Sandpit
+`ghcr.io/itbm-labs/sandpit/base:1` is the base image of all official Sandpit
 templates. Use it as the base image of your own templates.
 
 ## Contents
@@ -225,13 +225,13 @@ $ docker buildx bake --file templates/docker-bake.hcl
 Start your Dockerfile with this line:
 
 ```dockerfile
-FROM ghcr.io/itbm/sandpit/base:1
+FROM ghcr.io/itbm-labs/sandpit/base:1
 ```
 
 Change to `root` to install packages, and change back to `agent` at the end:
 
 ```dockerfile
-FROM ghcr.io/itbm/sandpit/base:1
+FROM ghcr.io/itbm-labs/sandpit/base:1
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends libpq-dev \
  && rm -rf /var/lib/apt/lists/*

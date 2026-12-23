@@ -15,13 +15,13 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
-	"github.com/itbm/sandpit/desktop/internal/notify"
-	"github.com/itbm/sandpit/desktop/internal/security"
-	"github.com/itbm/sandpit/desktop/internal/services"
-	"github.com/itbm/sandpit/desktop/internal/tray"
-	"github.com/itbm/sandpit/desktop/internal/update"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/desktop/internal/tray"
+	"github.com/itbm-labs/sandpit/desktop/internal/update"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func TestOptions(t *testing.T) {
@@ -202,7 +202,7 @@ func TestLoggerHidesCallArguments(t *testing.T) {
 	const value = "sk-ant-api03-not-a-real-key"
 	var buf bytes.Buffer
 	logger := NewLogger(&buf)
-	method := "github.com/itbm/sandpit/desktop/internal/services.SecretService.Set"
+	method := "github.com/itbm-labs/sandpit/desktop/internal/services.SecretService.Set"
 	for _, l := range []slog.Level{slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError} {
 		logger.Log(context.Background(), l, "Binding call started:", "id", "c1", "method", method)
 		logger.Log(context.Background(), l, "Binding call complete:", "id", "c1", "method", method,

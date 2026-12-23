@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/itbm/sandpit/internal/vmm/openvmm"
-	"github.com/itbm/sandpit/internal/vmm/vz"
+	"github.com/itbm-labs/sandpit/internal/vmm/openvmm"
+	"github.com/itbm-labs/sandpit/internal/vmm/vz"
 )
 
 const usage = `usage: sandpit-vmm <command> [arguments]

@@ -51,9 +51,9 @@ WebKitGTK 6.0. It installs these files:
 | File | Content |
 | --- | --- |
 | `/usr/bin/sandpit-desktop` | The app. |
-| `/usr/share/applications/io.github.itbm.sandpit.desktop.desktop` | The entry of the app in the menu of your desktop. |
-| `/usr/share/metainfo/io.github.itbm.sandpit.desktop.metainfo.xml` | The description of the app for software centres. |
-| `/usr/share/icons/hicolor/*/apps/io.github.itbm.sandpit.desktop.*` | The icons of the app. |
+| `/usr/share/applications/io.github.itbm_labs.sandpit.desktop.desktop` | The entry of the app in the menu of your desktop. |
+| `/usr/share/metainfo/io.github.itbm_labs.sandpit.desktop.metainfo.xml` | The description of the app for software centres. |
+| `/usr/share/icons/hicolor/*/apps/io.github.itbm_labs.sandpit.desktop.*` | The icons of the app. |
 
 To install the app for your user only, use the tarball
 `sandpit-desktop_<version>_linux_<arch>.tar.gz`:
@@ -135,7 +135,7 @@ The app installs a per-user service:
 | System | Service |
 | --- | --- |
 | Linux | The systemd user unit `sandpitd.service`. |
-| macOS | The launchd agent `io.github.itbm.sandpit.sandpitd` in `~/Library/LaunchAgents`. |
+| macOS | The launchd agent `io.github.itbm-labs.sandpit.sandpitd` in `~/Library/LaunchAgents`. |
 | Windows | The start-up entry "Sandpit Daemon" in the Run key of your user. |
 
 A computer with no per-user service manager, for example a container, has

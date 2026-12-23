@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/internal/neterr"
+	"github.com/itbm-labs/sandpit/internal/neterr"
 )
 
 // Limits of a Forwarder.

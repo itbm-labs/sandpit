@@ -18,12 +18,12 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/realpath"
-	"github.com/itbm/sandpit/internal/service"
-	"github.com/itbm/sandpit/internal/version"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/service"
+	"github.com/itbm-labs/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func (a *app) daemonCmd() *cobra.Command {
@@ -222,7 +222,7 @@ installed, start uses the service manager:
 
   - Linux: the systemd user unit sandpitd.service, with
     "systemctl --user start sandpitd".
-  - macOS: the launchd agent io.github.itbm.sandpit.sandpitd in
+  - macOS: the launchd agent io.github.itbm-labs.sandpit.sandpitd in
     ~/Library/LaunchAgents, with "launchctl bootstrap" and "launchctl
     kickstart".
 

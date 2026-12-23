@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/itbm/sandpit/internal/vmm/vmspec"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
 )
 
 // Lib is a loaded libkrun. This build has no libkrun support, so Open

@@ -18,7 +18,7 @@ import (
 	"google.golang.org/grpc"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
-	"github.com/itbm/sandpit/pkg/driverplugin"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin"
 )
 
 // process is one running program of a plug-in. The goroutine that

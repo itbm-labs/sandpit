@@ -188,7 +188,7 @@ the names of plug-ins.
 
 ## Write a plug-in
 
-Use the Go SDK `github.com/itbm/sandpit/pkg/driverplugin`:
+Use the Go SDK `github.com/itbm-labs/sandpit/pkg/driverplugin`:
 
 1. Implement the interface `driverplugin.Driver`.
 2. Call `driverplugin.Serve` in the function `main` of the program.

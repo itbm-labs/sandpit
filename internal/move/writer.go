@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
-	"github.com/itbm/sandpit/internal/templates/savelayer"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/internal/templates/savelayer"
 )
 
 // The parts of a bundle, in their order.

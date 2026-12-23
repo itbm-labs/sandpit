@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/opener"
-	"github.com/itbm/sandpit/internal/editor"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/desktop/internal/opener"
+	"github.com/itbm-labs/sandpit/internal/editor"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // fakeFile is the information of a fake executable file.

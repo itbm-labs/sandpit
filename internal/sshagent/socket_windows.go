@@ -13,8 +13,8 @@ import (
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 
-	"github.com/itbm/sandpit/internal/peercred"
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/peercred"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // openNoWait is 0: Windows has no FIFOs in the file system.

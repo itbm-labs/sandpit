@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // addTemplates adds two templates to the fake daemon. A sandbox uses the
@@ -16,7 +16,7 @@ func (h *harness) addTemplates() {
 	h.srv.Lock()
 	defer h.srv.Unlock()
 	h.srv.Templates = []api.Template{
-		{Id: "a1b2c3d4e5f6", Ref: "ghcr.io/itbm/sandpit-claude:2026.12", Digest: "sha256:" + strings.Repeat("a1", 32),
+		{Id: "a1b2c3d4e5f6", Ref: "ghcr.io/itbm-labs/sandpit-claude:2026.12", Digest: "sha256:" + strings.Repeat("a1", 32),
 			Agent: ptr("claude"), SizeBytes: 812 << 20, BaseDiskBytes: ptr(int64(1 << 30)), Workdir: ptr("/workspace"),
 			PulledAt: at, InUse: true, Labels: &map[string]string{"org.opencontainers.image.version": "2026.12"}},
 		{Id: "0f9e8d7c6b5a", Ref: "registry.example.com/team/tools:1", Digest: "sha256:" + strings.Repeat("0f", 32),
@@ -55,7 +55,7 @@ func TestTemplates(t *testing.T) {
 
 	// A template in use cannot be removed.
 	h.press("x")
-	h.waitText("A sandbox uses ghcr.io/itbm/sandpit-claude:2026.12. Remove the sandboxes that use it first.")
+	h.waitText("A sandbox uses ghcr.io/itbm-labs/sandpit-claude:2026.12. Remove the sandboxes that use it first.")
 	if n := len(h.srv.RequestsTo("DELETE", "/v1/templates/a1b2c3d4e5f6")); n != 0 {
 		t.Fatal("x removed a template in use")
 	}

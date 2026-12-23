@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 // socketPair returns the two ends of a Unix datagram socket pair.

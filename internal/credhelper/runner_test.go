@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 func skipNoUnix(t *testing.T) {

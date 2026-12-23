@@ -19,12 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // kvmReviewSysProcAttr is the real process attributes of the helper.
@@ -123,8 +123,8 @@ func TestKVMReviewOverlay(t *testing.T) {
 	}
 	t.Cleanup(func() { os.RemoveAll(base) })
 	bin := filepath.Join(base, "bin")
-	vmmPath := kvmReviewBuild(t, bin, "sandpit-vmm", "", true, "github.com/itbm/sandpit/cmd/sandpit-vmm")
-	initPath := kvmReviewBuild(t, bin, "sandpit-init", "", false, "github.com/itbm/sandpit/cmd/sandpit-init")
+	vmmPath := kvmReviewBuild(t, bin, "sandpit-vmm", "", true, "github.com/itbm-labs/sandpit/cmd/sandpit-vmm")
+	initPath := kvmReviewBuild(t, bin, "sandpit-init", "", false, "github.com/itbm-labs/sandpit/cmd/sandpit-init")
 	toolSrc := filepath.Join(base, "tool")
 	for name, data := range map[string]string{"go.mod": "module sandpitreviewtool\n\ngo 1.24\n", "main.go": kvmReviewTool} {
 		if err := os.MkdirAll(toolSrc, 0o755); err != nil {

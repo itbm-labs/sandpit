@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/move"
-	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/move"
+	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
 // Sandbox move.

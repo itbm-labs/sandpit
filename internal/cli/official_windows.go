@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // lockPoll is the time between two tries to take a build lock.

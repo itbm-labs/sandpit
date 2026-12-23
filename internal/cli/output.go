@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 func (a *app) jsonOut() bool { return a.format == "json" }

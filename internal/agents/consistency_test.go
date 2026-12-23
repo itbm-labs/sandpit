@@ -13,10 +13,10 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/itbm/sandpit/internal/agents"
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/policy"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The tests in this file check that the adapters, the template Dockerfiles
@@ -25,7 +25,7 @@ import (
 const (
 	// baseImage is the published base template, the default of
 	// ARG BASE_IMAGE in each agent Dockerfile.
-	baseImage    = "ghcr.io/itbm/sandpit/base:1"
+	baseImage    = "ghcr.io/itbm-labs/sandpit/base:1"
 	baseTemplate = "base"
 	bakeFile     = "templates/docker-bake.hcl"
 	workflowFile = ".github/workflows/templates.yml"
@@ -471,7 +471,7 @@ RUN echo LABEL x=y
 	if d, ok := templateDir(baseImage); !ok || d != baseTemplate {
 		t.Errorf("templateDir(%s) = %q, %v", baseImage, d, ok)
 	}
-	for _, ref := range []string{"ghcr.io/itbm/sandpit/copilot:1", "sandpit.invalid/copilot:0123456789ab", "sandpit.invalid/x:1", "docker.io/x:1", "ghcr.io/itbm/sandpit/base:2"} {
+	for _, ref := range []string{"ghcr.io/itbm-labs/sandpit/copilot:1", "sandpit.invalid/copilot:0123456789ab", "sandpit.invalid/x:1", "docker.io/x:1", "ghcr.io/itbm-labs/sandpit/base:2"} {
 		if d, ok := templateDir(ref); ok {
 			t.Errorf("templateDir(%q) = %q", ref, d)
 		}

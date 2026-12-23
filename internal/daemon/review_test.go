@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 )
 
 // The daemon stops on SIGTERM and on SIGINT, with no error.

@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

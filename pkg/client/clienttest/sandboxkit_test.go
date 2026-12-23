@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // wantStatus checks that err is a *client.Error with this HTTP status.

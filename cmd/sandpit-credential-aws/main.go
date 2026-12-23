@@ -11,7 +11,7 @@ package main
 import (
 	"os"
 
-	"github.com/itbm/sandpit/internal/credhelper/builtin"
+	"github.com/itbm-labs/sandpit/internal/credhelper/builtin"
 )
 
 func main() {

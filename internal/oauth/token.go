@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // TokenMarker is the key that marks the stored form of a Token. Its value

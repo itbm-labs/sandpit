@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/backend"
 )
 
 var _ backend.DiskMover = (*driver)(nil)

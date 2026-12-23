@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // TestAttachTTYSignalsEndAttach checks that a signal to the CLI, for example

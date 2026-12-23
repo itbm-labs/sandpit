@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
-	"github.com/itbm/sandpit/internal/vmm/vmspec"
-	"github.com/itbm/sandpit/internal/winjail"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
+	"github.com/itbm-labs/sandpit/internal/winjail"
 )
 
 // Settings of Check. Variables, so that tests can change them.

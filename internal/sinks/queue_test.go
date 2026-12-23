@@ -3,7 +3,7 @@ package sinks
 import (
 	"testing"
 
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // seqs returns the sequence numbers of events.

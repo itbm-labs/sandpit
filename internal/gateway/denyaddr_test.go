@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/audit"
 )
 
 // denyRangePolicy allows all hosts, but denies the public range of the

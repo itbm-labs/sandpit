@@ -188,7 +188,7 @@ The installer is an MSI file for all users of the computer:
 `sandpit_<version>_windows_arm64.msi` for Arm64.
 
 1. Download the MSI file of your architecture from the
-   [releases page](https://github.com/itbm/sandpit/releases).
+   [releases page](https://github.com/itbm-labs/sandpit/releases).
 2. Open the MSI file. Windows asks for administrator rights.
 3. Select the features. The installer has these features:
 
@@ -437,7 +437,7 @@ GitHub releases page, and you install each new version yourself. The
 packages have no package signature: verify the signed `checksums.txt`
 before you install a package.
 
-1. Go to the [releases page](https://github.com/itbm/sandpit/releases).
+1. Go to the [releases page](https://github.com/itbm-labs/sandpit/releases).
 2. Download the package for your system and the files `checksums.txt` and
    `checksums.txt.sigstore.json`.
 3. Verify the files. See [Verify a release](#verify-a-release).
@@ -558,7 +558,7 @@ when `cp` changes them.
 2. Get the source code:
 
    ```console
-   $ git clone https://github.com/itbm/sandpit.git
+   $ git clone https://github.com/itbm-labs/sandpit.git
    $ cd sandpit
    ```
 
@@ -627,13 +627,13 @@ SDK, see [Go SDK](api.md#go-sdk).
 ### Change the default base template
 
 The official agent templates build on the base template
-`ghcr.io/itbm/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
+`ghcr.io/itbm-labs/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
 A packager or a mirror can change this default at build time. Add this
 flag to the `-ldflags` of the Go build of `sandpit` and of `sandpitd`, with
 the same value for both:
 
 ```text
--X github.com/itbm/sandpit/templates.defaultBaseImage=registry.example.com/mirror/sandpit-base:1
+-X github.com/itbm-labs/sandpit/templates.defaultBaseImage=registry.example.com/mirror/sandpit-base:1
 ```
 
 - The value must be a registry reference. The image must have Docker
@@ -883,7 +883,7 @@ For each problem, it shows a hint. For the lines on Windows, see
 
 ## The first run of an agent
 
-The base template `ghcr.io/itbm/sandpit/base:1` is published and signed. The
+The base template `ghcr.io/itbm-labs/sandpit/base:1` is published and signed. The
 agent templates are not published. The first `sandpit run AGENT` builds
 the template of the agent on your computer, from the base template. This
 happens once for each Sandpit version.
@@ -923,8 +923,8 @@ The `.deb` and `.rpm` packages install these files:
 | Path | Contents |
 | --- | --- |
 | `/usr/bin/sandpit-desktop` | The app. |
-| `/usr/share/applications/io.github.itbm.sandpit.desktop.desktop` | The menu entry. |
-| `/usr/share/metainfo/io.github.itbm.sandpit.desktop.metainfo.xml` | The description for software centres. |
+| `/usr/share/applications/io.github.itbm_labs.sandpit.desktop.desktop` | The menu entry. |
+| `/usr/share/metainfo/io.github.itbm_labs.sandpit.desktop.metainfo.xml` | The description for software centres. |
 | `/usr/share/icons/hicolor/*/apps/` | The icons. |
 
 To install the package on Debian or Ubuntu, install the `sandpit` package
@@ -948,7 +948,7 @@ the signature. You need [cosign](https://docs.sigstore.dev/cosign/system_config/
    ```console
    $ cosign verify-blob \
        --bundle checksums.txt.sigstore.json \
-       --certificate-identity-regexp '^https://github.com/itbm/sandpit/\.github/workflows/release\.yml@refs/tags/v' \
+       --certificate-identity-regexp '^https://github.com/itbm-labs/sandpit/\.github/workflows/release\.yml@refs/tags/v' \
        --certificate-oidc-issuer https://token.actions.githubusercontent.com \
        checksums.txt
    ```
@@ -972,7 +972,7 @@ and the `README` file in the archive.
 
 Sandpit has no package repository yet, so `apt upgrade` and `dnf upgrade`
 do not find new versions. Watch the
-[releases page](https://github.com/itbm/sandpit/releases). Only the latest
+[releases page](https://github.com/itbm-labs/sandpit/releases). Only the latest
 release gets security fixes.
 
 1. Download and verify the new package, and install it with your package

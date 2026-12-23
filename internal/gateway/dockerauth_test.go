@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/credentials"
 )
 
 // Addresses of the fake hosts of docker-auth@1.

@@ -1,5 +1,5 @@
 # The desktop entry of the Sandpit desktop app. The file name is the
-# application ID of the app (io.github.itbm.sandpit.desktop) and
+# application ID of the app (io.github.itbm_labs.sandpit.desktop) and
 # ".desktop", so that the desktop shows the icon of this entry for the
 # windows of the app.
 [Desktop Entry]
@@ -10,7 +10,7 @@ GenericName=Sandbox manager
 Comment=Run AI coding agents in sandboxes
 Exec=sandpit-desktop
 TryExec=sandpit-desktop
-Icon=io.github.itbm.sandpit.desktop
+Icon=io.github.itbm_labs.sandpit.desktop
 Terminal=false
 Categories=Development;
 Keywords=sandbox;agent;coding;virtual machine;gVisor;

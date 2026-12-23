@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // Parts of the test aws key. They are long enough for minRealLen.

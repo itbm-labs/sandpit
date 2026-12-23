@@ -10,8 +10,8 @@ import (
 	"sync"
 	"weak"
 
-	"github.com/itbm/sandpit/internal/tokens"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The API tokens. The fake keeps its tokens in memory only. It checks the

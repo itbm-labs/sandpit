@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // State is the review state of a sandbox. The sandbox manager keeps it in

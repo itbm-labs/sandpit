@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/kits"
 )
 
 func TestVersionTag(t *testing.T) {

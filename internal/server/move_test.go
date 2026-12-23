@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/move"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/move"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // moveMarker is a value that must never be in a log line.
@@ -146,7 +146,7 @@ func testManifest() *move.Manifest {
 		Source: move.Source{DaemonID: strings.Repeat("a", 32), Version: "0.4.0", OS: "linux", Arch: "amd64", Backend: "gvisor"},
 		Sandbox: move.Sandbox{
 			Name: "box", Agent: "shell", Mode: "direct", Workspace: "/src/box",
-			Template:  move.TemplateRef{Ref: "ghcr.io/itbm/sandpit/shell:1"},
+			Template:  move.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/shell:1"},
 			Env:       map[string]string{"NOTE": moveMarker},
 			CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		},

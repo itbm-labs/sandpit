@@ -9,11 +9,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/credhelper"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/credhelper"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // fakeHelperScript is a credential helper that gives one value for each

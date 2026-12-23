@@ -19,8 +19,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // TestGVisor runs sandpit-init as PID 1 in gVisor. It needs root, runsc and
@@ -45,7 +45,7 @@ func TestGVisor(t *testing.T) {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 
 	initBin := filepath.Join(dir, "sandpit-init")
-	build := exec.Command("go", "build", "-o", initBin, "github.com/itbm/sandpit/cmd/sandpit-init")
+	build := exec.Command("go", "build", "-o", initBin, "github.com/itbm-labs/sandpit/cmd/sandpit-init")
 	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)

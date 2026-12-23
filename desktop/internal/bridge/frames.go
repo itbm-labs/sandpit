@@ -8,9 +8,9 @@ import (
 	"io"
 	"slices"
 
-	"github.com/itbm/sandpit/desktop/internal/security"
-	"github.com/itbm/sandpit/desktop/internal/services"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Frame types of the attach stream. The first byte of each frame is the

@@ -9,8 +9,8 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
 )
 
 // capWithConfig returns a request of the type typ with the config cfg.

@@ -23,7 +23,7 @@ import * as $models from "./models.js";
  * order of the automatic choice.
  */
 export function Editors(): $CancellablePromise<$models.EditorInfo[] | null> {
-    return $Call.ByID(3383289479);
+    return $Call.ByID(2966214930);
 }
 
 /**
@@ -31,7 +31,7 @@ export function Editors(): $CancellablePromise<$models.EditorInfo[] | null> {
  * returns the defaults and tells the problem in PrefsState.Problem.
  */
 export function Get(): $CancellablePromise<$models.PrefsState> {
-    return $Call.ByID(2305709861);
+    return $Call.ByID(3811742728);
 }
 
 /**
@@ -40,5 +40,5 @@ export function Get(): $CancellablePromise<$models.PrefsState> {
  * step fails.
  */
 export function Set(p: prefs$0.Prefs): $CancellablePromise<$models.PrefsState> {
-    return $Call.ByID(2767214105, p);
+    return $Call.ByID(3360581076, p);
 }

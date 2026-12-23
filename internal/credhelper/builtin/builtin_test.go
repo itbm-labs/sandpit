@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/credhelper"
+	"github.com/itbm-labs/sandpit/internal/credhelper"
 )
 
 // The files in testdata are the output of the real tools: vault 2.2.2

@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/orgpolicy"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The tests of the organisation policy. They need two things:

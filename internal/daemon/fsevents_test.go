@@ -6,8 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/fsevents"
-	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/fsevents"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
 )
 
 // countSource is an fsevents.Source that counts the calls of Close.

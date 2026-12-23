@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/credhelper"
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/credhelper"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // testKey is the helper key of the tests. It must never be in a log, an

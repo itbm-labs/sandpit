@@ -37,8 +37,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/editor"
-	"github.com/itbm/sandpit/internal/hostopen"
+	"github.com/itbm-labs/sandpit/internal/editor"
+	"github.com/itbm-labs/sandpit/internal/hostopen"
 )
 
 // Editors are the editors that the app can run, by the name of their

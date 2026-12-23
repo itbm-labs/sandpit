@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/templates/imageref"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Template save.

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // ocsfRecord returns an OCSF record as one line. A seq of 0 gives a record

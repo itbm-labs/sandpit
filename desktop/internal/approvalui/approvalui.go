@@ -46,10 +46,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/notify"
-	"github.com/itbm/sandpit/desktop/internal/security"
-	"github.com/itbm/sandpit/desktop/internal/services"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Limits and times of the queue.

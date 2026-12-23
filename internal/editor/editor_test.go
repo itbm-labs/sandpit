@@ -18,8 +18,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 var update = flag.Bool("update", false, "write the golden files in testdata again")

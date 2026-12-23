@@ -1,9 +1,9 @@
 package sinks
 
 import (
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/ocsf"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/ocsf"
 )
 
 // FormatOCSF returns the formatter of the ocsf format. Its record is the

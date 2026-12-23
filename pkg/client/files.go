@@ -8,7 +8,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // CopyFrom returns a tar stream of path in a sandbox. The top entry has the

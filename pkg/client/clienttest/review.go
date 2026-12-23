@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Review mode.

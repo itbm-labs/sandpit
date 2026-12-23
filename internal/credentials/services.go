@@ -10,7 +10,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // builtin are the built-in services, sorted by name. The table follows the

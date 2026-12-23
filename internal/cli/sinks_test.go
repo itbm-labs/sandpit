@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // testSinks are the event sinks of the fake daemon in the sink tests.

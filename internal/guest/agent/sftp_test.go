@@ -18,7 +18,7 @@ import (
 
 	"github.com/pkg/sftp"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // The test binary runs as the SFTP child when the agent starts it with

@@ -15,8 +15,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/itbm/sandpit/internal/ocsf"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/ocsf"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // This file has the command sandpit system events and the helpers that

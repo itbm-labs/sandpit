@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // fakePrompter answers the questions of Apply and Down.
@@ -439,9 +439,9 @@ func TestApplyDrift(t *testing.T) {
 	setup := func(t *testing.T) (*testEnv, *File) {
 		e := newTestEnv(t)
 		e.recorder(t)
-		f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    template: ghcr.io/itbm/sandpit/claude:2\n    setup: [\"echo hi\"]\n")
+		f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    template: ghcr.io/itbm-labs/sandpit/claude:2\n    setup: [\"echo hi\"]\n")
 		e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), Labels: labels(f, "web"),
-			Template: api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/claude:1"}})
+			Template: api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/claude:1"}})
 		return e, f
 	}
 	t.Run("warn", func(t *testing.T) {
@@ -487,7 +487,7 @@ func TestApplyDrift(t *testing.T) {
 			t.Fatalf("%d sandboxes", len(e.srv.Sandboxes))
 		}
 		for _, sb := range e.srv.Sandboxes {
-			if sb.Template.Ref != "ghcr.io/itbm/sandpit/claude:2" {
+			if sb.Template.Ref != "ghcr.io/itbm-labs/sandpit/claude:2" {
 				t.Fatalf("template %s", sb.Template.Ref)
 			}
 		}

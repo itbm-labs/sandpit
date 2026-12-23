@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

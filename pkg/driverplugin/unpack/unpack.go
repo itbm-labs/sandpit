@@ -30,7 +30,7 @@ import (
 	"context"
 	"io"
 
-	"github.com/itbm/sandpit/internal/templates/unpack"
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 )
 
 // DefaultMaxBytes is the default limit of the bytes that one call writes.

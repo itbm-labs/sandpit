@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // sidTrustedInstaller is the SID of the TrustedInstaller service (NT

@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // maxSaveExcludes is the largest number of paths in TemplateSave.exclude,

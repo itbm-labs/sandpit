@@ -220,8 +220,8 @@ jobs:
             desktop-file-utils appstream
       - name: Check the desktop entry and the AppStream metadata
         run: |
-          desktop-file-validate packaging/desktop/io.github.itbm.sandpit.desktop.desktop
-          appstreamcli validate --no-net packaging/desktop/io.github.itbm.sandpit.desktop.metainfo.xml
+          desktop-file-validate packaging/desktop/io.github.itbm_labs.sandpit.desktop.desktop
+          appstreamcli validate --no-net packaging/desktop/io.github.itbm_labs.sandpit.desktop.metainfo.xml
 
       # desktop-unit tests the other packages.
       - name: go vet and the tests of the Wails packages (race)
@@ -271,9 +271,9 @@ jobs:
           set -euo pipefail
           sudo dpkg --ignore-depends=sandpit -i bin/desktop/sandpit-desktop_*.deb
           sandpit-desktop --version
-          desktop-file-validate /usr/share/applications/io.github.itbm.sandpit.desktop.desktop
-          test -f /usr/share/icons/hicolor/scalable/apps/io.github.itbm.sandpit.desktop.svg
-          test -f /usr/share/icons/hicolor/256x256/apps/io.github.itbm.sandpit.desktop.png
+          desktop-file-validate /usr/share/applications/io.github.itbm_labs.sandpit.desktop.desktop
+          test -f /usr/share/icons/hicolor/scalable/apps/io.github.itbm_labs.sandpit.desktop.svg
+          test -f /usr/share/icons/hicolor/256x256/apps/io.github.itbm_labs.sandpit.desktop.png
           sudo dpkg --purge sandpit-desktop
           if [ -e /usr/bin/sandpit-desktop ]; then
             echo "::error::/usr/bin/sandpit-desktop is still there after the removal."
@@ -372,7 +372,7 @@ jobs:
           sh packaging/macos/make-dmg.sh app -v "$version" -b "$DESKTOP_BIN" "$out"
           sh packaging/macos/make-dmg.sh dmg -v "$version" "$out"
           app="$out/Sandpit.app"
-          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = io.github.itbm.sandpit.desktop ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = io.github.itbm-labs.sandpit.desktop ]
           [ "$(readlink "$app/Contents/lib")" = Resources/lib ]
           test -f "$app/Contents/Resources/lib/sandpit/sandpit-init"
           test -f "$app/Contents/Resources/Sandpit.icns"
@@ -454,7 +454,7 @@ jobs:
           $guestDir = Join-Path $stage 'lib\guest\amd64'
           $licenses = Join-Path $stage 'licenses'
           New-Item -ItemType Directory -Force -Path $bin, $guestDir, $licenses | Out-Null
-          $ldflags = "-s -w -X github.com/itbm/sandpit/internal/version.Version=$env:CI_VERSION"
+          $ldflags = "-s -w -X github.com/itbm-labs/sandpit/internal/version.Version=$env:CI_VERSION"
           go build -trimpath -ldflags $ldflags -o $bin ./cmd/sandpit ./cmd/sandpitd ./cmd/sandpit-vmm
           go -C desktop build -trimpath -tags production -ldflags "$ldflags -H windowsgui" -o (Join-Path $bin 'sandpit-desktop.exe') .
           Copy-Item -LiteralPath (Join-Path $bin 'sandpit.exe') -Destination (Join-Path $bin 'git-remote-sandpit.exe')
@@ -480,7 +480,7 @@ jobs:
           $exe = Join-Path $env:STAGE 'bin\sandpit-desktop.exe'
           $info = go version -m $exe
           if ($LASTEXITCODE -ne 0) { throw "go version -m $exe failed" }
-          if (-not ($info -match '^\s*path\s+github.com/itbm/sandpit/desktop$')) { throw "$exe is not the desktop app" }
+          if (-not ($info -match '^\s*path\s+github.com/itbm-labs/sandpit/desktop$')) { throw "$exe is not the desktop app" }
           $tags = ($info | Where-Object { $_ -match '^\s*build\s+-tags=' }) -replace '^\s*build\s+-tags=', ''
           if (",$tags," -notmatch ',production,') { throw "$exe has no production tag" }
           foreach ($t in 'mcp', 'server', 'devtools', 'desktope2e') {

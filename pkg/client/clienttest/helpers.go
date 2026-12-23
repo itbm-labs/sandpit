@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 	"weak"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The credential helpers. The fake keeps the helpers, their keys and the

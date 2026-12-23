@@ -16,7 +16,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
-	"github.com/itbm/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 )
 
 const (

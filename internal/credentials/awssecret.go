@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // AWSSecret is the value of the aws service: the parts of an AWS access

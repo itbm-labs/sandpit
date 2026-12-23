@@ -14,8 +14,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/overlay"
-	"github.com/itbm/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/userns"
 )
 
 // runExportHere runs "export" in this process with the arguments, and

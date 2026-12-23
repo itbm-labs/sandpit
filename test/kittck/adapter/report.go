@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // The size limits of check-report.
