@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
+	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/winsec"
 )
 
@@ -101,10 +102,6 @@ type fileAttributeTagInfo struct {
 	ReparseTag     uint32
 }
 
-// sioAFUnixGetPeerPID is SIO_AF_UNIX_GETPEERPID: the process ID of the
-// peer of an AF_UNIX socket.
-const sioAFUnixGetPeerPID = windows.IOC_OUT | windows.IOC_VENDOR | 256
-
 // DialUnixNoFollow connects to the AF_UNIX socket at p. An AF_UNIX socket
 // on Windows is a reparse point with the tag IO_REPARSE_TAG_AF_UNIX.
 // DialUnixNoFollow refuses each other reparse point (a symbolic link or a
@@ -164,30 +161,15 @@ func checkPeer(c net.Conn, p string) error {
 	if !ok {
 		return fmt.Errorf("%s: not a Unix connection", p)
 	}
-	raw, err := uc.SyscallConn()
+	pid, err := peercred.UnixPeerPID(uc)
 	if err != nil {
-		return err
-	}
-	var pid uint32
-	var ierr error
-	if err := raw.Control(func(fd uintptr) {
-		var n uint32
-		ierr = windows.WSAIoctl(windows.Handle(fd), sioAFUnixGetPeerPID, nil, 0,
-			(*byte)(unsafe.Pointer(&pid)), uint32(unsafe.Sizeof(pid)), &n, nil, 0)
-		if ierr == nil && n != uint32(unsafe.Sizeof(pid)) {
-			ierr = errors.New("short answer")
-		}
-	}); err != nil {
-		return err
-	}
-	if ierr != nil {
-		return fmt.Errorf("%s: read the peer process: %w", p, ierr)
+		return fmt.Errorf("%s: %w", p, err)
 	}
 	sid, err := winsec.CurrentUserSID()
 	if err != nil {
 		return err
 	}
-	info, err := winsec.TokenInfo(int(pid))
+	info, err := winsec.TokenInfo(pid)
 	if err != nil {
 		return fmt.Errorf("%s: read the user of the peer process: %w", p, err)
 	}

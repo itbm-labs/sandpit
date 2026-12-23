@@ -13,15 +13,20 @@ func TestSameUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l := &Listener{Listener: ln}
+	// Accept skips a refused connection and waits for the next one. Close
+	// the listener then, so that the test fails at once and does not hang.
+	l := &Listener{Listener: ln, OnReject: func(err error) {
+		t.Errorf("the listener refused this process: %v", err)
+		ln.Close()
+	}}
 	defer l.Close()
-	go func() {
-		c, err := net.Dial("unix", p)
-		if err == nil {
-			defer c.Close()
-			c.Write([]byte("x"))
-		}
-	}()
+	// The client stays open until the end of the test: macOS gives the
+	// process ID of a peer only while the peer is connected.
+	client, err := net.Dial("unix", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
 	c, err := l.Accept()
 	if err != nil {
 		t.Fatal(err)
@@ -31,7 +36,7 @@ func TestSameUser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cr.UID != os.Getuid() || cr.PID == 0 {
+	if cr.UID != os.Getuid() || cr.PID != os.Getpid() {
 		t.Fatalf("bad cred %+v", cr)
 	}
 }
