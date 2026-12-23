@@ -380,3 +380,14 @@ func TestLayerExportStreamClosed(t *testing.T) {
 		t.Errorf("an export after a closed stream: %v", err)
 	}
 }
+
+// The agent frees the export VM before it sends the end frame, so that the
+// daemon can start the next export as soon as it has the end of a layer.
+func TestLayerExportBackToBack(t *testing.T) {
+	g := exportGuest(t, t.TempDir())
+	for i := range 200 {
+		if _, _, end, err := exportLayer(t, g); err != nil || !end.OK {
+			t.Fatalf("export %d right after the end frame of the last one: %+v, %v", i+1, end, err)
+		}
+	}
+}
