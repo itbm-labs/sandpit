@@ -917,9 +917,9 @@ These repository variables and secrets turn on jobs or give them keys:
 | --- | --- | --- |
 | `SANDPIT_DESKTOP_CI` | Variable | `true` turns on the jobs of `desktop.yml`. |
 | `SANDPIT_AGENTS_LATEST` | Variable | `true` turns on `agents-latest.yml`. |
-| `GHCR_TOKEN` | Secret | A token with the `write:packages` scope, for the push of the base template to `TEMPLATE_REGISTRY`. The workflow does not need it when the registry is `ghcr.io/<owner of the repository>`. |
-| `GHCR_USER` | Variable | The user name of `GHCR_TOKEN`. |
-| `TEMPLATE_REGISTRY` | Variable | The registry of the base template. The default is `ghcr.io/sandpit`. |
+| `GHCR_TOKEN` | Secret | A token with the `write:packages` scope, for the push of the base template to `TEMPLATE_REGISTRY`. The workflow does not use it when the registry is in `ghcr.io/<owner of the repository>`. |
+| `GHCR_USER` | Variable | The user name of `GHCR_TOKEN`. The workflow uses it only with that token. |
+| `TEMPLATE_REGISTRY` | Variable | The registry of the base template. The default is `ghcr.io/itbm/sandpit`. |
 | `SANDPIT_CI_SDK` | Variable | `true` turns on the jobs `sdk`, `sdk-macos` and `sdk-windows` of `ci.yml`. |
 | `SANDPIT_CI_KITS` | Variable | `true` turns on the jobs of `kits.yml`. |
 | `SANDPIT_HELPERS_LATEST` | Variable | `true` turns on `helpers-latest.yml`. |
@@ -1239,8 +1239,8 @@ artefacts in a folder (see the top of `.goreleaser.yaml`), then run:
 $ SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off goreleaser release --snapshot --clean --skip=publish,sign
 ```
 
-The base template in `templates/base` goes to `ghcr.io/sandpit`. CI builds
-it again each week and signs it with cosign. CI builds the agent templates
+The base template in `templates/base` goes to `ghcr.io/itbm/sandpit`. CI
+builds it again each week and signs it with cosign. CI builds the agent templates
 only to check their Dockerfiles. The Sandpit binaries embed the agent
 folders and `templates/docker-bake.hcl` (the Go package in `templates/`),
 and Sandpit builds each agent template on the computer of the user. A

@@ -108,7 +108,7 @@ func TestRefStable(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, err := RefFor(tp.Name, "  ghcr.io/sandpit/base:1 ")
+		b, err := RefFor(tp.Name, "  ghcr.io/itbm/sandpit/base:1 ")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,7 +122,7 @@ func TestRefStable(t *testing.T) {
 			t.Errorf("%s and %s have the same name %s", tp.Name, o, a)
 		}
 		seen[a] = tp.Name
-		if !IsCurrent(a, DefaultBaseImage()) || !IsCurrent(" "+a+" ", "ghcr.io/sandpit/base:1") {
+		if !IsCurrent(a, DefaultBaseImage()) || !IsCurrent(" "+a+" ", "ghcr.io/itbm/sandpit/base:1") {
 			t.Errorf("%s: IsCurrent(%q) = false", tp.Name, a)
 		}
 	}
@@ -141,15 +141,15 @@ func TestRefChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := "ghcr.io/sandpit/base:1"
+	base := "ghcr.io/itbm/sandpit/base:1"
 	orig := derive(tp.Name, base, fl)
 	if want, _ := tp.Ref(DefaultBaseImage()); orig != want {
 		t.Fatalf("derive = %q, Ref = %q", orig, want)
 	}
 	changes := map[string]func(map[string][]byte) (string, string){
-		"base reference": func(m map[string][]byte) (string, string) { return tp.Name, "ghcr.io/sandpit/base:2" },
+		"base reference": func(m map[string][]byte) (string, string) { return tp.Name, "ghcr.io/itbm/sandpit/base:2" },
 		"base digest": func(m map[string][]byte) (string, string) {
-			return tp.Name, "ghcr.io/sandpit/base@sha256:" + strings.Repeat("a", 64)
+			return tp.Name, "ghcr.io/itbm/sandpit/base@sha256:" + strings.Repeat("a", 64)
 		},
 		"base registry": func(m map[string][]byte) (string, string) { return tp.Name, "registry.example.com/sandpit/base:1" },
 		"Dockerfile": func(m map[string][]byte) (string, string) {
@@ -223,7 +223,7 @@ func TestParseRef(t *testing.T) {
 		{"sandpit.invalid/codex@sha256:" + strings.Repeat("b", 64), "", "", false},
 		{"sandpit.invalid/base:1", "", "", false},
 		{"sandpit.invalid/a/codex:1", "", "", false},
-		{"ghcr.io/sandpit/codex:1", "", "", false},
+		{"ghcr.io/itbm/sandpit/codex:1", "", "", false},
 		{"sandpit/codex:1", "", "", false},
 		{"codex", "", "", false},
 		{"", "", "", false},
@@ -237,23 +237,23 @@ func TestParseRef(t *testing.T) {
 	if IsCurrent("sandpit.invalid/kiro:0123456789ab", DefaultBaseImage()) {
 		t.Errorf("an old name is current")
 	}
-	if IsCurrent(cur, "ghcr.io/sandpit/base:2") {
+	if IsCurrent(cur, "ghcr.io/itbm/sandpit/base:2") {
 		t.Errorf("the name of another base is current")
 	}
-	if IsCurrent("ghcr.io/sandpit/base:1", DefaultBaseImage()) {
+	if IsCurrent("ghcr.io/itbm/sandpit/base:1", DefaultBaseImage()) {
 		t.Errorf("the base is current")
 	}
 }
 
 func TestBaseImage(t *testing.T) {
-	if DefaultBaseImage() != "ghcr.io/sandpit/base:1" {
+	if DefaultBaseImage() != "ghcr.io/itbm/sandpit/base:1" {
 		t.Errorf("DefaultBaseImage = %q", DefaultBaseImage())
 	}
 	if BaseImage("") != DefaultBaseImage() || BaseImage(" ") != DefaultBaseImage() || BaseImage(" x/y:1 ") != "x/y:1" {
 		t.Errorf("BaseImage does not use the setting")
 	}
 	for base, want := range map[string][]string{
-		"ghcr.io/sandpit/base:1":                                             {"ghcr.io:443", "pkg-containers.githubusercontent.com:443"},
+		"ghcr.io/itbm/sandpit/base:1":                                        {"ghcr.io:443", "pkg-containers.githubusercontent.com:443"},
 		"sandpit/base:1":                                                     FrontendHosts(),
 		"index.docker.io/sandpit/base:1":                                     FrontendHosts(),
 		"registry.example.com/sandpit/base:1":                                {"registry.example.com:443"},
@@ -344,8 +344,8 @@ func TestDockerfiles(t *testing.T) {
 			t.Errorf("%s: the Dockerfile does not start with the syntax line of FrontendHosts", tp.Name)
 		}
 		ins := instructions(df)
-		if !slices.Contains(ins, "ARG BASE_IMAGE=ghcr.io/sandpit/base:1") || !slices.Contains(ins, "FROM ${BASE_IMAGE}") {
-			t.Errorf("%s: no ARG BASE_IMAGE=ghcr.io/sandpit/base:1 and FROM ${BASE_IMAGE}", tp.Name)
+		if !slices.Contains(ins, "ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1") || !slices.Contains(ins, "FROM ${BASE_IMAGE}") {
+			t.Errorf("%s: no ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1 and FROM ${BASE_IMAGE}", tp.Name)
 		}
 		hosts := map[string]bool{}
 		for _, in := range ins {

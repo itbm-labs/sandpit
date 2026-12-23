@@ -1715,7 +1715,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--arg STRING` | Build argument of the kit NAME=VALUE (repeatable). |
-| `--base STRING` | Template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default. The default is `ghcr.io/sandpit/base:1`. |
+| `--base STRING` | Template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default. The default is `ghcr.io/itbm/sandpit/base:1`. |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
 | `--layout STRING` | Also write the kit as an OCI layout to the folder OUT on this computer. |
 | `--no-cache` | Build again, also when the kit store has the kit of an earlier build. |
@@ -1980,7 +1980,7 @@ sandpit template
 Aliases: `templates`.
 
 A template is an OCI image with an agent and tools. The daemon pulls
-templates on the host. Start a Dockerfile with FROM ghcr.io/sandpit/base:1.
+templates on the host. Start a Dockerfile with FROM ghcr.io/itbm/sandpit/base:1.
 
 The official agent templates are not published. The CLI builds each one
 from the files in the Sandpit binary the first time that a sandbox needs it,
@@ -2017,7 +2017,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--base STRING` | Template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default. The default is `ghcr.io/sandpit/base:1`. |
+| `--base STRING` | Template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default. The default is `ghcr.io/itbm/sandpit/base:1`. |
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |

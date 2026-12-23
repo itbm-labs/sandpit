@@ -48,7 +48,7 @@ sandboxes:
     agent: claude
     name: web-dev
     mode: direct
-    template: ghcr.io/sandpit/claude:1
+    template: ghcr.io/itbm/sandpit/claude:1
     backend: auto
     resources: {cpus: 2, memory: 4GiB, disk: 20GiB}
     mounts:

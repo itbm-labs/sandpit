@@ -167,7 +167,7 @@ func TestParseSource(t *testing.T) {
 		{"docker.io/ubuntu", "docker.io/library/ubuntu:latest"},
 		{"index.docker.io/library/ubuntu:latest", "docker.io/library/ubuntu:latest"},
 		{"docker.io/library/ubuntu:latest", "docker.io/library/ubuntu:latest"},
-		{"ghcr.io/sandpit/base:1", "ghcr.io/sandpit/base:1"},
+		{"ghcr.io/itbm/sandpit/base:1", "ghcr.io/itbm/sandpit/base:1"},
 		{"sandpit.invalid/claude-code:0123456789ab", "sandpit.invalid/claude-code:0123456789ab"},
 		{"localhost:5000/x", "localhost:5000/x:latest"},
 		{"ubuntu@" + dig, "docker.io/library/ubuntu@" + dig},

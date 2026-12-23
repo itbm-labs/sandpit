@@ -1,7 +1,7 @@
 # Builds the official Sandpit templates for linux/amd64 and linux/arm64.
 #
 # Only the base template is published. The workflow pushes it to
-# ghcr.io/sandpit and signs it with cosign (keyless, Sigstore). The agent
+# ghcr.io/itbm/sandpit and signs it with cosign (keyless, Sigstore). The agent
 # templates are not published: each user builds them from the Dockerfiles
 # in templates/, FROM the published base image. This workflow builds the
 # agent templates only to check the Dockerfiles. It does not push or sign
@@ -35,11 +35,13 @@
 #     real API hosts or OAuth providers.
 #
 # Set-up:
-#   - The push needs write access to the packages of the "sandpit" GitHub
-#     organisation. If this repository is not in that organisation, add a
-#     token with the write:packages scope as the secret GHCR_TOKEN, and its
-#     user name as the variable GHCR_USER. Without the secret, the workflow
-#     does not publish the base image.
+#   - The push to ghcr.io/<owner of this repository> uses the token of the
+#     workflow and needs no set-up. After the first push, make the package
+#     public in its settings on GitHub.
+#   - For another registry on ghcr.io, add a token with the write:packages
+#     scope as the secret GHCR_TOKEN, and its user name as the variable
+#     GHCR_USER. Without the secret, the workflow does not publish the base
+#     image there.
 #   - The variable TEMPLATE_REGISTRY changes the registry, for example for a
 #     fork.
 #
@@ -69,7 +71,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGISTRY: ${{ vars.TEMPLATE_REGISTRY || 'ghcr.io/sandpit' }}
+  REGISTRY: ${{ vars.TEMPLATE_REGISTRY || 'ghcr.io/itbm/sandpit' }}
   TEMPLATE_VERSION: "1"
   PLATFORMS: linux/amd64,linux/arm64
 
@@ -109,7 +111,9 @@ jobs:
         with:
           persist-credentials: false
       # The GITHUB_TOKEN can push only to the packages of the owner of this
-      # repository. For another registry, the job needs GHCR_TOKEN.
+      # repository. The jobs log in with it when the registry has the same
+      # owner, so GitHub links the package to this repository. For another
+      # registry, the jobs need GHCR_TOKEN.
       - name: Check if this repository can push to the registry
         id: publish
         env:
@@ -135,8 +139,8 @@ jobs:
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
-          username: ${{ vars.GHCR_USER || github.actor }}
-          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
+          password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
       - name: Build, and push if possible
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -202,8 +206,8 @@ jobs:
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
-          username: ${{ vars.GHCR_USER || github.actor }}
-          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
+          password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
       # The context "sandpit-base" replaces the base target of the bake
       # file, so the job does not build the base again. With no published
       # base image, BASE is empty and bake builds the base target. Bake reads

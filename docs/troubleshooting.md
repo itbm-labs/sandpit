@@ -441,7 +441,7 @@ minutes." This is correct. Sandpit does not publish the agent templates.
 See [Agent templates on first use](templates.md#agent-templates-on-first-use).
 
 - The build takes some minutes. The first build also downloads the base
-  template `ghcr.io/sandpit/base:1`: 1.47 GB for x86-64.
+  template `ghcr.io/itbm/sandpit/base:1`: 1.47 GB for x86-64.
 - The builder sandbox needs about 9 GB of free disk until the build ends.
 - When a second command needs the same template, it waits for the first
   build.
@@ -469,7 +469,7 @@ template:
 1. Pull the new base template:
 
    ```console
-   $ sandpit template pull ghcr.io/sandpit/base:1
+   $ sandpit template pull ghcr.io/itbm/sandpit/base:1
    ```
 
 2. Build the agent template again:

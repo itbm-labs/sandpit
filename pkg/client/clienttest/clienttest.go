@@ -371,7 +371,7 @@ func (s *Server) addSandbox(sb api.Sandbox) *api.Sandbox {
 		sb.State = api.SandboxStateRunning
 	}
 	if sb.Template.Ref == "" {
-		sb.Template.Ref = "ghcr.io/sandpit/" + sb.Agent + ":1"
+		sb.Template.Ref = "ghcr.io/itbm/sandpit/" + sb.Agent + ":1"
 	}
 	if sb.Mounts == nil {
 		sb.Mounts = []api.Mount{}

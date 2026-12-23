@@ -49,7 +49,7 @@ func kitBuildSetup(t *testing.T, h *harness) (*builder, string) {
 	dir := h.workspace("hello")
 	for p, body := range map[string]string{
 		"hello.yaml":       testKitFolderYAML,
-		"hello.dockerfile": "FROM ghcr.io/sandpit/base:1\nARG GREETING\n",
+		"hello.dockerfile": "FROM ghcr.io/itbm/sandpit/base:1\nARG GREETING\n",
 		"payload.txt":      "payload\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, p), []byte(body), 0o644); err != nil {
@@ -572,7 +572,7 @@ func TestKitFolderInCreate(t *testing.T) {
 		want string
 	}{
 		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--kit", ",x=1"}, "bad --kit value 2"},
-		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--template", "ghcr.io/sandpit/base:1"}, "--template does not work with --kit"},
+		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--template", "ghcr.io/itbm/sandpit/base:1"}, "--template does not work with --kit"},
 		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--kit-open-url-budget", "-1"}, "--kit-open-url-budget"},
 		{[]string{"recreate", "k1", "--kit", "./hello", "--kit-open-url-budget", "-1"}, "--kit-open-url-budget"},
 		{[]string{"kit", "inspect", "./hello", ",x=1"}, "bad kit value 2"},

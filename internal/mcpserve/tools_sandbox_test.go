@@ -231,7 +231,7 @@ func TestParseSize(t *testing.T) {
 }
 
 func TestCheckTemplate(t *testing.T) {
-	for _, ref := range []string{"ghcr.io/sandpit/shell:1", "docker.io/library/alpine:3.20", "registry.local:5000/a/b@sha256:abc"} {
+	for _, ref := range []string{"ghcr.io/itbm/sandpit/shell:1", "docker.io/library/alpine:3.20", "registry.local:5000/a/b@sha256:abc"} {
 		if err := checkTemplate(ref); err != nil {
 			t.Errorf("checkTemplate(%q): %v", ref, err)
 		}

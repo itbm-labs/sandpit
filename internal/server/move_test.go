@@ -146,7 +146,7 @@ func testManifest() *move.Manifest {
 		Source: move.Source{DaemonID: strings.Repeat("a", 32), Version: "0.4.0", OS: "linux", Arch: "amd64", Backend: "gvisor"},
 		Sandbox: move.Sandbox{
 			Name: "box", Agent: "shell", Mode: "direct", Workspace: "/src/box",
-			Template:  move.TemplateRef{Ref: "ghcr.io/sandpit/shell:1"},
+			Template:  move.TemplateRef{Ref: "ghcr.io/itbm/sandpit/shell:1"},
 			Env:       map[string]string{"NOTE": moveMarker},
 			CreatedAt: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
 		},

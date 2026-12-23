@@ -270,7 +270,7 @@ labels.
 ### Pull a template
 
 1. In the Templates tab, press `p`.
-2. Type the image reference, for example `ghcr.io/sandpit/base:1`.
+2. Type the image reference, for example `ghcr.io/itbm/sandpit/base:1`.
 3. Press `Enter`.
 
 Above the list, the tab shows the progress of each pull. When the pull is

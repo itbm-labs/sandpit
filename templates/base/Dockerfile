@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# Sandpit base template: ghcr.io/sandpit/base:1
+# Sandpit base template: ghcr.io/itbm/sandpit/base:1
 #
 # Debian stable with the tools that coding agents use:
 #   - Docker Engine with the Buildx and Compose plugins, Git, GitHub CLI,
@@ -16,7 +16,7 @@
 #     fonts, xdotool, xsetroot and xwd. The guest agent starts Xvnc only in
 #     a sandbox that has a display ("sandpit run --display").
 # The non-root user "agent" has password-less sudo. The agent templates and
-# custom templates start with "FROM ghcr.io/sandpit/base:1".
+# custom templates start with "FROM ghcr.io/itbm/sandpit/base:1".
 #
 # At sandbox start, sandpit-init (PID 1 of the guest) gives the "agent" user
 # the UID of the host user, so that file ownership stays correct on the host.

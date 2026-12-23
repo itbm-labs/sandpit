@@ -1146,7 +1146,7 @@ and `sandpit template build --official`.
   pulls an official name. A create for an official name that the store does
   not have gives `not_found` with a build hint.
 - The build runs in a builder sandbox from the base image
-  (`templates.base_image`, default `ghcr.io/sandpit/base:1`). The CLI copies
+  (`templates.base_image`, default `ghcr.io/itbm/sandpit/base:1`). The CLI copies
   the base image from the template store into the builder sandbox, and
   gives it to the bake file as the build context `sandpit-base`. The
   builder runs the target of the template in the embedded bake file, as CI

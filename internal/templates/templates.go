@@ -76,7 +76,7 @@ type Template struct {
 	// ID is the first 12 hex digits of the digest.
 	ID string `json:"id"`
 	// Ref is the reference that the user pulled, for example
-	// "ghcr.io/sandpit/base:1".
+	// "ghcr.io/itbm/sandpit/base:1".
 	Ref string `json:"ref"`
 	// Refs are all references that point to this digest.
 	Refs []string `json:"refs,omitempty"`

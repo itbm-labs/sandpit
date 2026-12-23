@@ -18,7 +18,7 @@
 # for Linux from GitHub and checks its SHA-256. GitHub sends the download
 # to its asset host, release-assets.githubusercontent.com.
 
-ARG BASE_IMAGE=ghcr.io/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH

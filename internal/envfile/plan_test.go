@@ -268,7 +268,7 @@ sandboxes:
   web:
     agent: claude
     mode: direct
-    template: ghcr.io/sandpit/claude:2
+    template: ghcr.io/itbm/sandpit/claude:2
     backend: libkrun
     resources: {cpus: 4, memory: 8GiB}
     mounts: [{source: ./data, target: /data, read_only: true}]
@@ -278,7 +278,7 @@ sandboxes:
 	other := t.TempDir()
 	e.srv.AddSandbox(api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(other), Mode: api.Clone,
 		Labels: labels(f, "web"), Backend: "gvisor",
-		Template:  api.TemplateRef{Ref: "ghcr.io/sandpit/claude:1"},
+		Template:  api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/claude:1"},
 		Resources: api.Resources{Cpus: ptr(2), MemoryBytes: ptr(int64(8 << 30))},
 		Mounts:    []api.Mount{{Source: data, Destination: "/data"}, {Source: "/x", Destination: "/workspace"}},
 	})

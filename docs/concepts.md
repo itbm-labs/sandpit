@@ -165,7 +165,7 @@ for each agent. The adapter gives:
 | `claude` | Claude Code | The official template `claude-code` |
 | `codex` | OpenAI Codex CLI | The official template `codex` |
 | `gemini` | Gemini CLI | The official template `gemini` |
-| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/sandpit/base:1` |
+| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/itbm/sandpit/base:1` |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
 | `docker-agent` | Docker Agent | The official template `docker-agent` |
 
@@ -208,7 +208,7 @@ build it with any OCI tool, for example Docker Buildx, Podman or Buildah.
    disk. All sandboxes of the template share the result, read-only.
 3. Each sandbox writes its changes to its own disk, over the template files.
 
-The base template `ghcr.io/sandpit/base:1` is published and signed. It has
+The base template `ghcr.io/itbm/sandpit/base:1` is published and signed. It has
 Docker Engine with Buildx and Compose, Git, GitHub CLI, Node.js, Python
 with uv, Go, PHP, Ruby, Java, Rust, the database servers PostgreSQL,
 MariaDB and Valkey (the BSD-licensed fork of Redis), SQLite, and Playwright

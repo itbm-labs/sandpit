@@ -18,7 +18,7 @@
 # LICENSE.md. The image keeps the LICENSE.md files of the npm packages, and
 # the build stops if one is missing.
 
-ARG BASE_IMAGE=ghcr.io/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 # The npm version of Copilot CLI. Change it only when you upgrade Sandpit.
