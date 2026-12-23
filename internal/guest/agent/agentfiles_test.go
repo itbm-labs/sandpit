@@ -1075,6 +1075,7 @@ func FuzzMergeAgentFileUnder(f *testing.F) {
 	f.Add([]byte(`{"a":"s"}`), true, "a", "s", "k", []byte(`"s1"`))
 	f.Add([]byte(``), false, "mcp", "http://", "mcp-gateway", []byte(ours))
 	f.Add([]byte(`{"mcp":{"k":{"a":"pre"}}}`), true, "mcp", "pre", "k", []byte(`null`))
+	f.Add([]byte(`{"a":1,"k":2}`), true, "", "", "k", []byte(`3`))
 	f.Fuzz(func(t *testing.T, old []byte, exists bool, under, owned, key string, value []byte) {
 		file := guestproto.AgentFile{
 			Path:        "f.json",
@@ -1146,9 +1147,10 @@ func FuzzMergeAgentFileUnder(f *testing.F) {
 				t.Fatalf("the entry %q changed", om.key)
 			}
 		}
-		// The other keys of the file stay.
+		// The other keys of the file stay. With no path, the merge location
+		// is the file itself, and the loop above did this check.
 		for _, om := range oldMembers {
-			if om.key == path[0] {
+			if len(path) == 0 || om.key == path[0] {
 				continue
 			}
 			if v, ok := jsonMemberValue(members, om.key); !ok || !jsonEqual(v, om.value) {
