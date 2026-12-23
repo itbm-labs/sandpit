@@ -9,6 +9,7 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -202,6 +203,10 @@ func TestWriteRefuses(t *testing.T) {
 		der, _ := x509.MarshalPKIXPublicKey(ed25519.PublicKey(make([]byte, 32)))
 		return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
 	}()
+	// The text for a missing file is not the same on each system.
+	missing := filepath.Join(dir, "missing")
+	_, err := os.Stat(missing)
+	noFile := errors.Unwrap(err).Error()
 	secret := "-----BEGIN PRIVATE KEY-----\nU0VDUkVUU0VDUkVU\n-----END PRIVATE KEY-----\n"
 	cases := []struct {
 		name string
@@ -223,7 +228,7 @@ func TestWriteRefuses(t *testing.T) {
 		{"platform", good, append(flags, "freebsd/amd64="+linux), 2, "platform"},
 		{"arch", good, append(flags, "linux/386="+linux), 2, "architecture"},
 		{"twice", good, append(flags, "linux/amd64="+linux, "linux/amd64="+plain), 1, "two artefacts"},
-		{"missing", good, append(flags, "linux/amd64="+filepath.Join(dir, "missing")), 1, "no such file"},
+		{"missing", good, append(flags, "linux/amd64="+missing), 1, noFile},
 		{"folder", good, append(flags, "linux/amd64="+dir), 1, "not a regular file"},
 		{"empty", good, append(flags, "linux/amd64="+empty), 1, "size"},
 		{"two entries", good, append(flags, "linux/amd64="+badTar), 1, "exactly one entry"},

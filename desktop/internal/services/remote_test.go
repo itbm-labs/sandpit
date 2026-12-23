@@ -41,7 +41,7 @@ func TestTokens(t *testing.T) {
 	if err != nil || list == nil || len(list) != 0 {
 		t.Fatalf("Tokens = %#v, %v, want an empty list", list, err)
 	}
-	tok, value, err := e.srv.AddToken("laptop", api.TokenScope("run"), "/home/dev/src")
+	tok, value, err := e.srv.AddToken("laptop", api.TokenScope("run"), t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

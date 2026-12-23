@@ -24,23 +24,23 @@ func (fakeFile) Mode() fs.FileMode { return 0o755 }
 func (fakeFile) IsDir() bool       { return false }
 
 // fakeCLIPath is the path of the sandpit program in the SSH tests.
-const fakeCLIPath = "/opt/sandpit/bin/sandpit"
+var fakeCLIPath = fakeProgram("sandpit")
 
 // sshEnv is an env for "Open in an editor" over SSH: the editors code and
-// zed are files in /usr/bin, the sandpit program is fakeCLIPath, and the
+// zed are files in the folder of fakeProgram, the sandpit program is fakeCLIPath, and the
 // home folder is a new temporary folder.
 func sshEnv(t *testing.T, mod ...func(*Deps)) (*env, string) {
 	t.Helper()
 	home := t.TempDir()
 	base := func(d *Deps) {
 		d.Opener.Stat = func(p string) (fs.FileInfo, error) {
-			if p == "/usr/bin/code" || p == "/usr/bin/zed" {
+			if p == fakeProgram("code") || p == fakeProgram("zed") {
 				return fakeFile{}, nil
 			}
 			return os.Stat(p)
 		}
 		d.Opener.Getenv = func(k string) string {
-			if k == "HOME" {
+			if k == "HOME" || k == "USERPROFILE" {
 				return home
 			}
 			return ""
@@ -80,7 +80,7 @@ func TestOpenEditorSSH(t *testing.T) {
 		t.Fatalf("OpenEditor = %+v", res)
 	}
 	uri := "vscode-remote://ssh-remote+claude-my-app.sandpit/home/agent/my%20project"
-	want := [][]string{{"/usr/bin/code", "--folder-uri", uri}}
+	want := [][]string{{fakeProgram("code"), "--folder-uri", uri}}
 	if got := e.runner.all(); !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("runs = %q, want %q", got, want)
 	}
@@ -295,7 +295,7 @@ func TestOpenEditorHostFolder(t *testing.T) {
 	if _, err := e.set.Sandbox.OpenEditor(ctx, "ws1"); err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"/usr/bin/zed", ws}, {"/usr/bin/code", ws}}
+	want := [][]string{{fakeProgram("zed"), ws}, {fakeProgram("code"), ws}}
 	if got := e.runner.all(); !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("runs = %q, want %q", got, want)
 	}

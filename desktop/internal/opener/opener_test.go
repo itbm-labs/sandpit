@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -78,10 +79,15 @@ func TestFolder(t *testing.T) {
 	}
 	r := &fakeRunner{}
 	o := &Opener{Runner: r, LookPath: pathOf("xdg-open"), GOOS: "linux"}
+	want := [][]string{{"/fake/bin/xdg-open", dir}}
+	if runtime.GOOS == "windows" {
+		// The folder is real, so its path has the form of this computer.
+		o = &Opener{Runner: r, GOOS: "windows", Getenv: func(string) string { return `C:\Windows` }}
+		want = [][]string{{`C:\Windows\explorer.exe`, dir}}
+	}
 	if err := o.Folder(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"/fake/bin/xdg-open", dir}}
 	if !slices.EqualFunc(r.calls, want, slices.Equal) {
 		t.Fatalf("calls = %q, want %q", r.calls, want)
 	}
@@ -96,22 +102,26 @@ func TestFolder(t *testing.T) {
 	}
 }
 
+// statDir is a Stat for which each path is a folder. With it, a test of the
+// Linux and macOS programs also runs on Windows.
+func statDir(string) (fs.FileInfo, error) { return fakeInfo{mode: fs.ModeDir | 0o755}, nil }
+
 func TestFolderFallback(t *testing.T) {
-	dir := t.TempDir()
+	const dir = "/work"
 	r := &fakeRunner{}
-	o := &Opener{Runner: r, LookPath: pathOf("gio"), GOOS: "linux"}
+	o := &Opener{Runner: r, LookPath: pathOf("gio"), GOOS: "linux", Stat: statDir}
 	if err := o.Folder(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
 	if want := [][]string{{"/fake/bin/gio", "open", dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
 		t.Fatalf("calls = %q, want %q", r.calls, want)
 	}
-	o = &Opener{Runner: r, LookPath: pathOf(), GOOS: "linux"}
+	o = &Opener{Runner: r, LookPath: pathOf(), GOOS: "linux", Stat: statDir}
 	if err := o.Folder(context.Background(), dir); !errors.Is(err, ErrNoProgram) {
 		t.Fatalf("Folder with no program = %v, want ErrNoProgram", err)
 	}
 	r.calls = nil
-	o = &Opener{Runner: r, LookPath: pathOf(), GOOS: "darwin"}
+	o = &Opener{Runner: r, LookPath: pathOf(), GOOS: "darwin", Stat: statDir}
 	if err := o.Folder(context.Background(), dir); err != nil {
 		t.Fatal(err)
 	}
@@ -121,12 +131,12 @@ func TestFolderFallback(t *testing.T) {
 }
 
 func TestEditor(t *testing.T) {
-	dir := t.TempDir()
+	const dir = "/work"
 	ctx := context.Background()
 
 	// The automatic choice takes the first editor of the list in PATH.
 	r := &fakeRunner{}
-	o := &Opener{Runner: r, LookPath: pathOf("zed", "subl"), GOOS: "linux"}
+	o := &Opener{Runner: r, LookPath: pathOf("zed", "subl"), GOOS: "linux", Stat: statDir}
 	if err := o.Editor(ctx, "", dir); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +146,7 @@ func TestEditor(t *testing.T) {
 
 	// With no editor in PATH, the file manager opens the folder.
 	r.calls = nil
-	o = &Opener{Runner: r, LookPath: pathOf("xdg-open", "idea"), GOOS: "linux"}
+	o = &Opener{Runner: r, LookPath: pathOf("xdg-open", "idea"), GOOS: "linux", Stat: statDir}
 	if err := o.Editor(ctx, "", dir); err != nil {
 		t.Fatal(err)
 	}
@@ -173,25 +183,32 @@ func TestEditor(t *testing.T) {
 
 func TestEditorAbsolutePath(t *testing.T) {
 	dir := t.TempDir()
-	bin := filepath.Join(t.TempDir(), "code")
+	goos, name := "linux", "code"
+	if runtime.GOOS == "windows" {
+		goos, name = "windows", "code.exe"
+	}
+	bin := filepath.Join(t.TempDir(), name)
 	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	r := &fakeRunner{}
-	o := &Opener{Runner: r, LookPath: pathOf(), GOOS: "linux"}
+	o := &Opener{Runner: r, LookPath: pathOf(), GOOS: goos}
 	if err := o.Editor(context.Background(), bin, dir); err != nil {
 		t.Fatal(err)
 	}
 	if want := [][]string{{bin, dir}}; !slices.EqualFunc(r.calls, want, slices.Equal) {
 		t.Fatalf("calls = %q, want %q", r.calls, want)
 	}
-	if err := os.Chmod(bin, 0o644); err != nil {
-		t.Fatal(err)
+	// Windows has no execute bit.
+	if goos != "windows" {
+		if err := os.Chmod(bin, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.Editor(context.Background(), bin, dir); err == nil {
+			t.Fatal("Editor with a file that is not executable = nil, want an error")
+		}
 	}
-	if err := o.Editor(context.Background(), bin, dir); err == nil {
-		t.Fatal("Editor with a file that is not executable = nil, want an error")
-	}
-	if err := o.Editor(context.Background(), filepath.Dir(bin)+"/zed", dir); err == nil {
+	if err := o.Editor(context.Background(), filepath.Join(filepath.Dir(bin), strings.Replace(name, "code", "zed", 1)), dir); err == nil {
 		t.Fatal("Editor with a missing file = nil, want an error")
 	}
 }

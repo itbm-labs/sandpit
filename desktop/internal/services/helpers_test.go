@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"testing"
@@ -66,7 +67,13 @@ func newEnv(t *testing.T, mod ...func(*Deps)) *env {
 		Opener: &opener.Opener{
 			Runner:   e.runner,
 			LookPath: func(name string) (string, error) { return fakeLookPath(name) },
-			GOOS:     "linux",
+			GOOS:     openerGOOS,
+			Getenv: func(k string) string {
+				if k == "SystemRoot" {
+					return `C:\Windows`
+				}
+				return os.Getenv(k)
+			},
 			OpenURL: func(_ context.Context, u *url.URL) error {
 				e.mu.Lock()
 				defer e.mu.Unlock()
@@ -100,11 +107,38 @@ func (e *env) openedURLs() []string {
 	return slices.Clone(e.urls)
 }
 
+// openerGOOS is the operating system of the opener in the tests: windows on
+// Windows, else linux. The tests open real temporary folders, so the form of
+// a path must be the form of this computer.
+var openerGOOS = func() string {
+	if runtime.GOOS == "windows" {
+		return "windows"
+	}
+	return "linux"
+}()
+
+// fakeFileManager is the program that opens a folder in the tests.
+var fakeFileManager = func() string {
+	if openerGOOS == "windows" {
+		return `C:\Windows\explorer.exe`
+	}
+	return fakeProgram("xdg-open")
+}()
+
+// fakeProgram returns the path of a program that does not exist, in the
+// form of this computer.
+func fakeProgram(name string) string {
+	if openerGOOS == "windows" {
+		return `C:\Program Files\Fake\` + name + ".exe"
+	}
+	return "/usr/bin/" + name
+}
+
 // fakeLookPath finds xdg-open and the editors code and zed.
 func fakeLookPath(name string) (string, error) {
 	switch name {
 	case "xdg-open", "code", "zed":
-		return "/usr/bin/" + name, nil
+		return fakeProgram(name), nil
 	}
 	return "", errors.New("not in PATH")
 }
