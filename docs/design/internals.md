@@ -230,6 +230,7 @@ only CI, a self-hosted runner or a person on a real host tests them:
 | Builder VM | `sandpit-vmm krun`, `vz` or `openvmm` | the user (rootless) or root | one VM that makes the base disk of a template; it stops with the daemon |
 | Export VM | the same as a builder VM | the same as a builder VM | one VM that reads the upper layer of a stopped microVM sandbox for a template save (see [Template save](#template-save)) |
 | Review and export readers (gVisor, rootless) | `sandpit-vmm review-list`, `review-get` and `export` | root in the outer user namespace of the sandbox | read the upper layer of a stopped sandbox; one short process for each call |
+| Review refresher (gVisor, review mode) | `sandpit-vmm review-refresh` | as the helper, with only `CAP_SYS_ADMIN` | a child of the helper that refreshes the review overlay (see [File event replay](#file-event-replay)) |
 | Desktop app | `sandpit-desktop` | the user | Wails app; an API client of the daemon, like the CLI (see [Desktop app](#desktop-app)) |
 | Driver plug-in | the program of `drivers.plugins` | the user of the daemon | a backend over gRPC; it starts a helper for each sandbox (see [Driver plug-ins](#driver-plug-ins)) |
 | Credential helper | `sandpit-credential-<name>` | the user of the daemon | one short process for each `get`, `list` or `version` call (see [Credential helpers](#credential-helpers)) |
@@ -474,7 +475,9 @@ the runsc state in the same way.
     700; `review/upper` of the data folder, read-only at
     `/run/sandpit-review/upper`; and the merged view of the review overlay
     in the runtime folder at the workspace path, in the place of the
-    workspace mount (see [Review mode](#review-mode)).
+    workspace mount (see [Review mode](#review-mode)). The merged view has
+    the option `dcache=0`, so that runsc keeps no file that the guest does
+    not use.
   - The workspace and the extra mounts, at their destinations (`rbind`). In
     clone mode, the workspace is read-only at `/run/sandbox/source` (see
     [Clone mode](#clone-mode)).
@@ -985,9 +988,10 @@ batch and the end of the guest connection set the backoff back to 0.2 s.
 The watch and the batch that the guest did not confirm stay.
 
 The replay runs in direct mode, and in review mode on a microVM backend
-(see below). `file_events.enabled` must be on at the start of the sandbox,
-and the guest agent must list `fs-events`. In direct mode, the
-roots are the folder mounts that the guest can write, in the order of
+(see below). In review mode on the gVisor backend, the daemon watches the
+workspace too, but it asks the helper for a refresh of the overlay.
+`file_events.enabled` must be on at the start of the sandbox. For the
+replay, the guest agent must list `fs-events`. In direct mode, the roots are the folder mounts that the guest can write, in the order of
 `Sandbox.Mounts` (the workspace first), at most 256. Each root excludes the
 shadow folders and the guest paths of the other mounts under it. The
 watcher does not watch `.git/objects`. A sandbox keeps the
@@ -1026,6 +1030,36 @@ remove or an overflow, the replay thus remounts the overlay with the same
 options. After an overflow, it also remounts the lower layer, because it
 does not know which names changed. A remount drops all names that no
 program uses.
+
+In review mode on the gVisor backend, the host kernel has the overlay, with
+the same problem: the guest sees the old file. The guest agent gets no
+events. After such a batch, the daemon sends the control request
+`review-refresh` to the helper. It also sends one when the watch starts, and
+one 2 s after the last such batch, because a name that the guest uses during the
+refresh stays. A helper that refuses the request gets no more requests from
+this runtime.
+
+Two parts are necessary:
+
+- The kernel must drop the names of the overlay. A reconfiguration of the
+  overlay with no new option does this. It changes no option and no mount
+  flag, and the open files, the whiteouts and the upper layer stay. The jail
+  of the helper does not allow it: Landlock refuses each remount. So before
+  its jail, the helper opens a configuration context of the overlay with
+  `fspick`, and starts the refresher, `sandpit-vmm review-refresh`, with this
+  context and two pipes. The refresher keeps only `CAP_SYS_ADMIN`. Its
+  seccomp filter allows the calls of the Go runtime, `read`, `write`, and
+  `fsconfig` only with `FSCONFIG_CMD_RECONFIGURE` on the context. It cannot
+  open files, mount, or start a process, and it gets only one byte for each
+  refresh. It has no Landlock rules, because Landlock would refuse the
+  reconfiguration. It stops with the helper. Rootless, it is root only in the
+  user namespace of the sandbox, which owns the overlay.
+- runsc must not hold the names. It keeps up to 1000 files of each mount open
+  after their last use, and a file that is open keeps its name in the
+  overlay. With the mount option `dcache=0`, runsc closes a file after its
+  last use. The cost is a new lookup on the host for each use: a repeated
+  `stat` takes about twice the time, and a read of many files about the same
+  time as before.
 
 gVisor keeps its host file open and can close it much later. Thus the host
 watcher uses `IN_MODIFY`, not `IN_CLOSE_WRITE`, to find writes.

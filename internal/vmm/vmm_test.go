@@ -520,7 +520,7 @@ func TestBuildSpecReview(t *testing.T) {
 			guestproto.ReviewUpperDir: {Destination: guestproto.ReviewUpperDir, Type: "bind",
 				Source: c.DataDir + "/review/upper", Options: []string{"rbind", "ro"}},
 			"/home/me/app": {Destination: "/home/me/app", Type: "bind",
-				Source: c.RuntimeDir + "/review", Options: []string{"rbind", "rw"}},
+				Source: c.RuntimeDir + "/review", Options: []string{"rbind", "rw", "dcache=0"}},
 		}
 		for dst, w := range want {
 			i, ok := idx[dst]
@@ -995,12 +995,20 @@ func makeRemovable(dir string) {
 // its results. It skips the test when the child cannot run.
 func runReviewMountChild(t *testing.T, base string) map[string]string {
 	t.Helper()
+	return runReviewChild(t, base, "review-mount")
+}
+
+// runReviewChild runs the child mode child in new namespaces with the test
+// folder base, and returns its results. It skips the test when the child
+// cannot run.
+func runReviewChild(t *testing.T, base, child string) map[string]string {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(exe)
-	cmd.Env = append(os.Environ(), "SANDPIT_JAIL_CHILD=review-mount", "SANDPIT_REVIEW_BASE="+base)
+	cmd.Env = append(os.Environ(), "SANDPIT_JAIL_CHILD="+child, "SANDPIT_REVIEW_BASE="+base)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Cloneflags: syscall.CLONE_NEWNS}
 	if os.Geteuid() != 0 {
 		cmd.SysProcAttr.Cloneflags |= syscall.CLONE_NEWUSER

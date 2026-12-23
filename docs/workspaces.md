@@ -432,11 +432,19 @@ changes that the stopped sandboxes lose.
   because Sandpit does not replay host file events in review mode. For a
   microVM, see also [Host changes in a microVM](#host-changes-in-a-microvm).
 - On the `gvisor` backend, the overlay keeps the names that the sandbox
-  looked for. When a host program then replaces or removes such a file, the
-  sandbox can see the old file until its next start. Most editors replace a
-  file when they save it. A new host file can also stay hidden, when the
-  sandbox looked for its name before. To correct this, stop the sandbox and
-  start it again.
+  looked for. When a host program replaces a file, as most editors do,
+  removes it or makes a new one, the daemon thus refreshes the overlay. The
+  sandbox then sees the change, usually in less than one second. In these
+  conditions, the sandbox can see the old file, or not see a new file:
+  - A program in the sandbox has the old file open, or watches this file (not
+    only its folder). After the program closes the file, the sandbox sees the
+    new file at the next change of a host file name in the workspace.
+  - `file_events.enabled` is `false`.
+  - The daemon does not watch the folder (see
+    [Large workspaces](#large-workspaces)).
+  - The host has a Linux kernel older than 5.2.
+
+  To correct this, stop the sandbox and start it again.
 - The sandbox can have only read-only extra folders.
 - Apply never writes a path in `.git`. Commits that the agent makes in the
   sandbox stay in the sandbox. To get the commits of the agent, use
@@ -815,9 +823,9 @@ host change in the sandbox.
 
 The replay gives events only to a sandbox in direct mode. A sandbox in
 review mode gets no events (see
-[Limits of review mode](#limits-of-review-mode)). But on a microVM backend,
-the daemon also watches the workspace of a sandbox in review mode (see
-[Host changes in a microVM](#host-changes-in-a-microvm)). In direct mode:
+[Limits of review mode](#limits-of-review-mode)). But the daemon also watches
+the workspace of a sandbox in review mode, so that the sandbox sees the
+files that a host program replaced. In direct mode:
 
 - The daemon watches the workspace and the extra folders that the sandbox
   can write.

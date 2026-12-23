@@ -40,6 +40,8 @@ Commands:
                                       review overlay of a stopped gVisor
                                       sandbox as a tar stream to standard
                                       output
+  review-refresh                      refresh the review overlay of a running
+                                      gVisor sandbox for its helper
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
   probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>
                                       check KVM, libkrun and the jail of the
@@ -55,6 +57,9 @@ Commands:
   connect --path <socket>             connect to a Unix socket and send the
                                       connection on file descriptor 4
 `
+
+// refreshCommand is the command of the refresher (refresh_linux.go).
+const refreshCommand = "review-refresh"
 
 func main(args []string) int {
 	if len(args) == 0 {
@@ -82,6 +87,8 @@ func main(args []string) int {
 		return runReviewList(args[1:])
 	case "review-get":
 		return runReviewGet(args[1:])
+	case refreshCommand:
+		return runReviewRefresh(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "connect":

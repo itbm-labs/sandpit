@@ -171,11 +171,16 @@ func buildMounts(c *vmmconf.Config) []specs.Mount {
 		// gVisor with mode 700, so that only guest root can see the
 		// upper layer: the guest agent reads it there, read-only. The
 		// merged view takes the place of the workspace mount, before
-		// the extra mounts and the shadow folders.
+		// the extra mounts and the shadow folders. With dcache=0, runsc
+		// keeps no file of the merged view that no guest program uses.
+		// Such a file would hold its name in the overlay of the host, and
+		// the refresh could not drop it (see refresh_linux.go).
+		merged := bind(c.Path(vmmconf.ReviewDir), r.Target, false)
+		merged.Options = append(merged.Options, "dcache=0")
 		ms = append(ms,
 			specs.Mount{Destination: guestproto.ReviewDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "noexec", "mode=700", reviewDirBytes}},
 			bind(c.DataPath(filepath.Join(vmmconf.ReviewDir, vmmconf.UpperDir)), guestproto.ReviewUpperDir, true),
-			bind(c.Path(vmmconf.ReviewDir), r.Target, false),
+			merged,
 		)
 	}
 	for _, m := range c.Mounts {

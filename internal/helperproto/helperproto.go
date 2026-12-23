@@ -36,6 +36,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
+	"time"
 )
 
 // Version is the protocol version.
@@ -111,12 +112,24 @@ const (
 	OpStatus   = "status"
 	OpStats    = "stats"
 	OpShutdown = "shutdown"
+	// OpReviewRefresh makes the kernel forget the names that the review
+	// overlay of a gVisor sandbox keeps and that no program uses. The
+	// sandbox then sees the files that a host program replaced, made or
+	// removed. The answer is not OK for a sandbox with no review overlay,
+	// and from an older helper.
+	OpReviewRefresh = "review-refresh"
 )
+
+// ReviewRefreshTimeout limits the time of one OpReviewRefresh in the helper.
+// It is long, because a sync of the host can hold the overlay while it
+// writes much data to a slow disk.
+const ReviewRefreshTimeout = 2 * time.Minute
 
 // ControlRequest is a control request from the daemon.
 type ControlRequest struct {
 	Op string `json:"op"`
 	// TimeoutMS is the time that the guest gets to stop, for OpShutdown.
+	// For all operations, the daemon waits this time longer for the answer.
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 }
 
