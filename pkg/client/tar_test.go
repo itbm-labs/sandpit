@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -88,6 +89,22 @@ func checkOutsideUnchanged(t *testing.T, outside string) {
 	}
 }
 
+// osPerm gives the mode bits that the system shows for a file or a folder
+// with the mode perm. Windows keeps only the read-only attribute.
+func osPerm(perm fs.FileMode, dir bool) fs.FileMode {
+	if runtime.GOOS != "windows" {
+		return perm
+	}
+	out := fs.FileMode(0o444)
+	if perm&0o200 != 0 {
+		out = 0o666
+	}
+	if dir {
+		out |= 0o111
+	}
+	return out
+}
+
 func TestExtractTarGood(t *testing.T) {
 	dst, outside := sandboxDirs(t)
 	data := makeTar(t,
@@ -111,8 +128,8 @@ func TestExtractTarGood(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 || fi.Mode().Perm() != 0o755 {
-		t.Fatalf("mode of a.txt = %v, want 0755 with no setuid", fi.Mode())
+	if fi.Mode()&(fs.ModeSetuid|fs.ModeSetgid|fs.ModeSticky) != 0 || fi.Mode().Perm() != osPerm(0o755, false) {
+		t.Fatalf("mode of a.txt = %v, want %v with no setuid", fi.Mode(), osPerm(0o755, false))
 	}
 	if !fi.ModTime().Equal(time.Unix(1700000000, 0)) {
 		t.Errorf("mtime = %v", fi.ModTime())
@@ -122,7 +139,7 @@ func TestExtractTarGood(t *testing.T) {
 		t.Fatalf("hard link: %q", b)
 	}
 	fi, _ = os.Stat(filepath.Join(dst, "top", "ro"))
-	if fi.Mode().Perm() != 0o555 {
+	if fi.Mode().Perm() != osPerm(0o555, true) {
 		t.Errorf("mode of ro = %v", fi.Mode())
 	}
 	_ = os.Chmod(filepath.Join(dst, "top", "ro"), 0o755)
@@ -322,6 +339,9 @@ func TestWriteTarRoundTrip(t *testing.T) {
 	if err := os.Symlink("a", filepath.Join(src, "proj", "l")); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Symlink(filepath.FromSlash("../a"), filepath.Join(src, "proj", "sub", "up")); err != nil {
+		t.Fatal(err)
+	}
 	var buf bytes.Buffer
 	if err := WriteTar(&buf, filepath.Join(src, "proj"), TarOptions{}); err != nil {
 		t.Fatal(err)
@@ -334,8 +354,12 @@ func TestWriteTarRoundTrip(t *testing.T) {
 			break
 		}
 		names = append(names, h.Name)
+		// The guest is Linux: a target with a backslash does not work there.
+		if h.Name == "proj/sub/up" && h.Linkname != "../a" {
+			t.Errorf("link target %q, want ../a", h.Linkname)
+		}
 	}
-	want := "proj/ proj/a proj/l proj/sub/ proj/sub/b"
+	want := "proj/ proj/a proj/l proj/sub/ proj/sub/b proj/sub/up"
 	if got := strings.Join(names, " "); got != want {
 		t.Fatalf("names = %q, want %q", got, want)
 	}
@@ -346,7 +370,18 @@ func TestWriteTarRoundTrip(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dst, "copy", "l")); string(b) != "A" {
 		t.Fatalf("copy/l = %q", b)
 	}
-	if fi, _ := os.Stat(filepath.Join(dst, "copy", "a")); fi.Mode().Perm() != 0o640 {
+	if b, err := os.ReadFile(filepath.Join(dst, "copy", "sub", "up")); string(b) != "A" {
+		t.Fatalf("copy/sub/up = %q, %v", b, err)
+	}
+	// One link.
+	buf.Reset()
+	if err := WriteTar(&buf, filepath.Join(src, "proj", "sub", "up"), TarOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := tar.NewReader(bytes.NewReader(buf.Bytes())).Next(); err != nil || h.Linkname != "../a" {
+		t.Fatalf("one link: header %+v, %v", h, err)
+	}
+	if fi, _ := os.Stat(filepath.Join(dst, "copy", "a")); fi.Mode().Perm() != osPerm(0o640, false) {
 		t.Fatalf("mode = %v", fi.Mode())
 	}
 	// Contents only.
@@ -380,8 +415,14 @@ func TestExtractTarKeepsExistingFolders(t *testing.T) {
 	if err := os.Mkdir(ssh, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	before, err := os.Stat(ssh)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A mode with no write bit: it changes the read-only attribute of
+	// Windows too, so the check below works on each system.
 	data := makeTar(t,
-		entry{name: ".ssh/", typ: tar.TypeDir, mode: 0o777},
+		entry{name: ".ssh/", typ: tar.TypeDir, mode: 0o555},
 		entry{name: ".ssh/new/", typ: tar.TypeDir, mode: 0o750},
 		entry{name: ".ssh/new/deep/f", typ: tar.TypeReg, body: "f"},
 		entry{name: ".ssh/new/deep/", typ: tar.TypeDir, mode: 0o710},
@@ -393,13 +434,13 @@ func TestExtractTarKeepsExistingFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fi.Mode().Perm() != 0o700 {
+	if fi.Mode().Perm() != before.Mode().Perm() || fi.Mode().Perm() != osPerm(0o700, true) {
 		t.Errorf("the mode of the folder that existed changed: %v", fi.Mode())
 	}
 	for p, want := range map[string]fs.FileMode{".ssh/new": 0o750, ".ssh/new/deep": 0o710} {
 		fi, err := os.Stat(filepath.Join(dst, p))
-		if err != nil || fi.Mode().Perm() != want {
-			t.Errorf("%s: %v %v, want %v", p, fi, err, want)
+		if err != nil || fi.Mode().Perm() != osPerm(want, true) {
+			t.Errorf("%s: %v %v, want %v", p, fi, err, osPerm(want, true))
 		}
 	}
 	checkOutsideUnchanged(t, outside)

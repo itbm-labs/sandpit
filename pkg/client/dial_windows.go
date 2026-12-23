@@ -3,12 +3,14 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"strings"
 	"syscall"
 
 	"github.com/Microsoft/go-winio"
+	"golang.org/x/sys/windows"
 
 	"github.com/itbm/sandpit/internal/paths"
 )
@@ -30,7 +32,11 @@ func (e *noPipeError) Unwrap() []error { return []error{errNoPipe, e.err} }
 func dialDaemon(ctx context.Context, socket string) (net.Conn, error) {
 	if !isPipe(socket) {
 		d := &net.Dialer{Timeout: dialTimeout}
-		return d.DialContext(ctx, "unix", socket)
+		c, err := d.DialContext(ctx, "unix", socket)
+		if err != nil {
+			return nil, socketError(socket, err)
+		}
+		return c, nil
 	}
 	dctx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
@@ -39,6 +45,20 @@ func dialDaemon(ctx context.Context, socket string) (net.Conn, error) {
 		return nil, &noPipeError{err: err}
 	}
 	return c, err
+}
+
+// socketError adds the portable error of a failed dial of an AF_UNIX
+// socket. Windows gives a Winsock error that syscall.ENOENT and
+// syscall.ECONNREFUSED do not match, and the error of a missing socket file
+// does not tell that the file is missing.
+func socketError(socket string, err error) error {
+	if _, serr := os.Lstat(socket); errors.Is(serr, os.ErrNotExist) {
+		return fmt.Errorf("%w: %w", syscall.ENOENT, err)
+	}
+	if errors.Is(err, windows.WSAECONNREFUSED) {
+		return fmt.Errorf("%w: %w", syscall.ECONNREFUSED, err)
+	}
+	return err
 }
 
 // isPipe tells if socket is the name of a named pipe on this computer.

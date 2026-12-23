@@ -55,11 +55,23 @@ func swapToLink(p, target string) error {
 		return err
 	}
 	if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
-		if err := os.Rename(p, p+".real"); err != nil {
+		if err := rename(p, p+".real"); err != nil {
 			return err
 		}
 	}
-	return os.Rename(tmp, p)
+	return rename(tmp, p)
+}
+
+// rename renames oldpath to newpath, a name in the same folder. It can
+// replace a file that is open, also on Windows: os.Root uses the POSIX
+// rename of Windows, and os.Rename does not.
+func rename(oldpath, newpath string) error {
+	root, err := os.OpenRoot(filepath.Dir(oldpath))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return root.Rename(filepath.Base(oldpath), filepath.Base(newpath))
 }
 
 // hookWriter calls fn with each write, before it keeps the bytes.
@@ -124,18 +136,23 @@ func TestWriteTarConcurrentSwaps(t *testing.T) {
 	build, ssh := raceTree(t)
 	notes, zzz := filepath.Join(build, "notes.txt"), filepath.Join(build, "zzz")
 	var stop atomic.Bool
+	var files, folders atomic.Int64
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		for !stop.Load() {
-			_ = swapToLink(notes, filepath.Join(ssh, "id_ed25519"))
-			_ = swapToLink(zzz, ssh)
+			if swapToLink(notes, filepath.Join(ssh, "id_ed25519")) == nil {
+				files.Add(1)
+			}
+			if swapToLink(zzz, ssh) == nil {
+				folders.Add(1)
+			}
 			// Swap back: a real file and a real folder again.
 			_ = os.WriteFile(notes+".new", []byte("notes, and some more text"), 0o600)
-			_ = os.Rename(notes+".new", notes)
+			_ = rename(notes+".new", notes)
 			_ = os.Remove(zzz)
-			_ = os.Rename(zzz+".real", zzz)
+			_ = rename(zzz+".real", zzz)
 		}
 	}()
 	defer func() {
@@ -154,7 +171,10 @@ func TestWriteTarConcurrentSwaps(t *testing.T) {
 			t.Fatalf("run %d: the stream holds the host secret (err %v): %q", runs, err, tarSummary(buf.Bytes()))
 		}
 	}
-	t.Logf("%d runs, %d stopped with an error", runs, fails)
+	t.Logf("%d runs, %d stopped with an error; %d swaps of the file, %d of the folder", runs, fails, files.Load(), folders.Load())
+	if files.Load() == 0 || folders.Load() == 0 {
+		t.Error("no swap worked, so the test checked nothing")
+	}
 }
 
 // TestWriteTarFIFOSwap checks that a FIFO that replaces a file after the

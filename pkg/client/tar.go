@@ -749,7 +749,8 @@ type TarOptions struct {
 
 // WriteTar writes the file or the folder src as a tar stream to w. It
 // writes regular files, folders and symbolic links. It keeps the mode bits
-// without setuid, setgid and sticky bits.
+// without setuid, setgid and sticky bits. The target of a link has slashes,
+// also on Windows, where the file system keeps it with backslashes.
 //
 // A sandbox can change src while WriteTar reads it, for example when src is
 // in a workspace. So WriteTar reads a folder through an os.Root, and a link
@@ -831,7 +832,7 @@ func (w *tarWalker) top(src, name string, fi fs.FileInfo) error {
 		if err != nil {
 			return err
 		}
-		return w.header(name, fi, l)
+		return w.header(name, fi, filepath.ToSlash(l))
 	case fi.Mode().IsRegular():
 		flag := os.O_RDONLY | openNonblock
 		if !w.opts.FollowLinks {
@@ -884,7 +885,7 @@ func (w *tarWalker) dir(root *os.Root, p, name string, fi fs.FileInfo) error {
 			if err != nil {
 				return err
 			}
-			err = w.header(child, li, l)
+			err = w.header(child, li, filepath.ToSlash(l))
 			if err != nil {
 				return err
 			}
