@@ -25,7 +25,11 @@ func TestBinaryNextToApp(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test uses Unix file modes")
 	}
-	root := t.TempDir()
+	// Binary gives the path after links. On macOS, /tmp is itself a link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	app := filepath.Join(root, "app", "sandpit-desktop")
 	writeExe(t, app, 0o755)
 	writeExe(t, filepath.Join(root, "app", "sandpit"), 0o755)
