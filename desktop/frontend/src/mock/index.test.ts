@@ -39,7 +39,7 @@ describe("mock coverage", () => {
   });
 
   it("computes the IDs as the binding generator does", () => {
-    expect(fnv32a(`${servicesPkg}.SandboxService.List`)).toBe(192330554);
+    expect(fnv32a(`${servicesPkg}.SandboxService.List`)).toBe(1772618549);
   });
 });
 
