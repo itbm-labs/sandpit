@@ -16,7 +16,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // Default limits of ExtractTar.

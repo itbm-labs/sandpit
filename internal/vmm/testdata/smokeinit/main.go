@@ -33,7 +33,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // Agent is the agent name in the hello answer.

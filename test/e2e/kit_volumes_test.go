@@ -13,8 +13,8 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The tests of the kit storage: volume@1 and host-mount@1.

@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // gitUserKeys reports whether a Git configuration file sets user.name and

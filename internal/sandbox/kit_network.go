@@ -6,8 +6,8 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // The handler of network-policy@1 and network-policy@2.

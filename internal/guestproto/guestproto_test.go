@@ -12,7 +12,7 @@ import (
 
 	"github.com/hashicorp/yamux"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 type echo struct{}

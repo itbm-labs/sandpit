@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // Limits of the protocol. Both sides check them.

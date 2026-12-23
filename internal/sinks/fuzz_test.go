@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // FuzzSyslogFrame checks that any event text gives a frame of one valid

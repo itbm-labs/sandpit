@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/desktop/internal/update"
+	"github.com/itbm-labs/sandpit/desktop/internal/update"
 )
 
 // fakeUpdater is an Updater for the tests.

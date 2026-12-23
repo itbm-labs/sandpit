@@ -19,8 +19,8 @@ import (
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
 )
 
 // Template import.

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // TestInspectMemory checks the Memory row of inspect: shown when the

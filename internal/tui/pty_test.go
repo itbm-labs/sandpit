@@ -13,7 +13,7 @@ import (
 	"github.com/creack/pty"
 	"golang.org/x/term"
 
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // TestRunPTY runs the dashboard on a pseudo-terminal, as sandpit tui does:

@@ -12,8 +12,8 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // The tokens of the kit OAuth tests.

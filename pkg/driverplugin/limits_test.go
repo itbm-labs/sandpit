@@ -15,7 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
-	"github.com/itbm/sandpit/pkg/driverplugin/internal/driverpb"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin/internal/driverpb"
 )
 
 // bigSpec returns a valid spec whose request is larger than

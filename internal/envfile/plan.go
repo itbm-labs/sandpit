@@ -21,15 +21,15 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/portfwd"
-	"github.com/itbm/sandpit/internal/realpath"
-	"github.com/itbm/sandpit/internal/templates/imageref"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // How NewPlan found a sandbox (Item.FoundBy).

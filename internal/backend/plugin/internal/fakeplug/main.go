@@ -34,8 +34,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/pkg/driverplugin"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin"
 )
 
 func main() {

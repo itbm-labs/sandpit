@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"
 	"google.golang.org/grpc"

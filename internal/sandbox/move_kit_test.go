@@ -12,12 +12,12 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/move"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/move"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // newKitMoveSource returns a source host whose driver exports layers, with

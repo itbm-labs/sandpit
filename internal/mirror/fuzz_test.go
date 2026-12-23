@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // FuzzParseRequest checks that ParseRequest never panics, that it gives

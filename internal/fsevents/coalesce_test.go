@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // fakeClock is a clock that tests move by hand.

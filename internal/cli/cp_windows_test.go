@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // TestWindowsResolveDst checks that resolveDst finds the workspace of a

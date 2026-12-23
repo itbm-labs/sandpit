@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/net/idna"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // Limits of host patterns and host names.

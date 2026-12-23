@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/audit"
 )
 
 // FromAudit maps a record of the policy log to an OCSF record:

@@ -8,8 +8,8 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // netKitCap returns a network-policy@2 request: dl.example.com in the

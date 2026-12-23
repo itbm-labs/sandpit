@@ -22,12 +22,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/gateway/netstack"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/internal/peercred"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
-	"github.com/itbm/sandpit/internal/vmm/vmspec"
+	"github.com/itbm-labs/sandpit/internal/gateway/netstack"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/peercred"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
 )
 
 // Timeouts of the helper. Variables, so that tests can change them.

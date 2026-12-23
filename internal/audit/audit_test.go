@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 func openTest(t *testing.T, opts Options) *Log {

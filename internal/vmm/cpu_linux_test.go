@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 func TestParseCPUStat(t *testing.T) {

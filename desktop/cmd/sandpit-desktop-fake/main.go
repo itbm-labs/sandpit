@@ -25,7 +25,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 func main() {

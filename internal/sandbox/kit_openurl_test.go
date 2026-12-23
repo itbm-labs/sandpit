@@ -12,11 +12,11 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/orgpolicy"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // hostOpens records the URLs that kitHostOpen gets in a test.

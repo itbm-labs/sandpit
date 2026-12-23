@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // fileOwner returns the UID and GID of a host file.

@@ -8,7 +8,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the calls of the display of a sandbox. A sandbox made

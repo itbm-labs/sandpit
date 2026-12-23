@@ -23,8 +23,8 @@ import (
 	specs "github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
 // testKitDescriptor returns a published descriptor of a workload kit.

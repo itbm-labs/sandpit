@@ -12,7 +12,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // tapQueueLen is the queue length of the TAP device. A longer queue drops

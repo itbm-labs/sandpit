@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
 )
 
 // member is a raw member of a test bundle.

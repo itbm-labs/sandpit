@@ -22,12 +22,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/hostcreds"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/secrets"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/internal/hostcreds"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // remoteURL is the remote host of a mappedHarness: an ssh:// host whose

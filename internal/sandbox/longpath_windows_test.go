@@ -9,7 +9,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/backend"
 )
 
 // shortPath returns the path p with short names (8.3). It skips the test

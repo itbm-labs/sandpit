@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 )
 
 func setDocker(te *testEnv, on bool) {

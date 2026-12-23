@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"os"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // Usage is the usage text of "sandpit-vmm openvmm".

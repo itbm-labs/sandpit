@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // importTar returns a tar stream with the files, in the order of names.

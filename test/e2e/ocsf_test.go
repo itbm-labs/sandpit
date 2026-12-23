@@ -18,7 +18,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The tests of this file check the OCSF export (docs/network-policy.md,

@@ -10,9 +10,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/itbm/sandpit/internal/daemon"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/daemon"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/version"
 )
 
 func main() {

@@ -10,7 +10,7 @@ import (
 	"maps"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
 )
 
 // PartKind tells what a Part is.

@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The addresses of the sandbox network (see docs/network-policy.md).

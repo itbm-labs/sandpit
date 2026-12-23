@@ -28,7 +28,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/itbm/sandpit/desktop/internal/opener"
+	"github.com/itbm-labs/sandpit/desktop/internal/opener"
 )
 
 // The update channels.

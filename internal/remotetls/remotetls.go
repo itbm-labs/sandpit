@@ -50,8 +50,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // Names of the private keys in the secret store (scope

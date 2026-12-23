@@ -6,7 +6,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // The optional features of this guest agent. The hello and health answers

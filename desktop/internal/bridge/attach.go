@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/services"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // MaxStreams is the most attach streams that the app keeps open at the

@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/service"
-	"github.com/itbm/sandpit/internal/sshagent"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/internal/service"
+	"github.com/itbm-labs/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // noSocket points the CLI at a socket that does not exist, in a short
@@ -486,7 +486,7 @@ func TestDaemonStartStopLaunchd(t *testing.T) {
 	useService(t, f)
 
 	h.mustRun(0, "daemon", "start")
-	if !strings.Contains(h.errs(), "Starting io.github.itbm.sandpit.sandpitd with launchd...") || !strings.Contains(h.errs(), "The daemon runs.") {
+	if !strings.Contains(h.errs(), "Starting io.github.itbm-labs.sandpit.sandpitd with launchd...") || !strings.Contains(h.errs(), "The daemon runs.") {
 		t.Errorf("start: %q", h.errs())
 	}
 	if f.opts.LogDir != h.paths.StateDir || f.opts.UID != 1000 || f.opts.Run == nil || f.opts.Stop == nil || f.opts.Running == nil {

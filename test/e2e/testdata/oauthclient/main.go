@@ -76,7 +76,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
 // Limits of the client.

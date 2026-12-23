@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"slices"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the calls of review mode. In review mode, the writes of a

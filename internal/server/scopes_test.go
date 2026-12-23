@@ -6,8 +6,8 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
-	"github.com/itbm/sandpit/internal/tokens"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // patternRecorder records the patterns that the generated router

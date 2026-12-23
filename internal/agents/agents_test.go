@@ -10,14 +10,14 @@ import (
 	"strings"
 	"testing"
 
-	officialtemplates "github.com/itbm/sandpit/templates"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // mustRef returns the derived name of an official agent template for the
 // default base image.
 func mustRef(t *testing.T, name string) string {
 	t.Helper()
-	ref, err := officialtemplates.RefFor(name, "ghcr.io/itbm/sandpit/base:1")
+	ref, err := officialtemplates.RefFor(name, "ghcr.io/itbm-labs/sandpit/base:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestBuiltin(t *testing.T) {
 		t.Errorf("gemini = %+v", gemini)
 	}
 	shell, _ := Lookup("shell")
-	if shell.Template != "ghcr.io/itbm/sandpit/base:1" || !reflect.DeepEqual(shell.Command, ShellCommand()) ||
+	if shell.Template != "ghcr.io/itbm-labs/sandpit/base:1" || !reflect.DeepEqual(shell.Command, ShellCommand()) ||
 		!reflect.DeepEqual(shell.Services, []string{"github"}) || len(shell.Rules) != 0 {
 		t.Errorf("shell = %+v", shell)
 	}
@@ -383,7 +383,7 @@ func TestTemplateFor(t *testing.T) {
 		if got := a.TemplateFor(base); got != want || got == a.Template {
 			t.Errorf("%s: TemplateFor = %q, want %q", name, got, want)
 		}
-		for _, b := range []string{"", " ", "ghcr.io/itbm/sandpit/base:1"} {
+		for _, b := range []string{"", " ", "ghcr.io/itbm-labs/sandpit/base:1"} {
 			if got := a.TemplateFor(b); got != a.Template {
 				t.Errorf("%s: TemplateFor(%q) = %q, want %q", name, b, got, a.Template)
 			}
@@ -395,7 +395,7 @@ func TestTemplateFor(t *testing.T) {
 		}
 	}
 	shell, _ := Lookup("shell")
-	if shell.TemplateFor(base) != base || shell.TemplateFor("") != "ghcr.io/itbm/sandpit/base:1" {
+	if shell.TemplateFor(base) != base || shell.TemplateFor("") != "ghcr.io/itbm-labs/sandpit/base:1" {
 		t.Errorf("shell: TemplateFor = %q, %q", shell.TemplateFor(base), shell.TemplateFor(""))
 	}
 	custom := Agent{Name: "claude", Template: "registry.example.com/team/claude:1"}

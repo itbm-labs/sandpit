@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func TestExecExitCodes(t *testing.T) {

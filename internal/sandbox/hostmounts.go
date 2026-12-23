@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/kits"
 )
 
 // Host mounts of kits (host-mount@1).

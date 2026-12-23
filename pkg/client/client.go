@@ -61,12 +61,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/neterr"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/peercred"
-	"github.com/itbm/sandpit/internal/version"
-	"github.com/itbm/sandpit/internal/winsec"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/neterr"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/peercred"
+	"github.com/itbm-labs/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // ErrRemoteHost tells that a host value has a scheme that the client does

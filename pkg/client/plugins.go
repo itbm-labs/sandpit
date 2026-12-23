@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // DriverPlugins lists the backend driver plug-ins of the settings

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 )
 
 // setProxyEnv sets the proxy variables of the daemon environment for the

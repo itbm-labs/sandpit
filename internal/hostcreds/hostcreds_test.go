@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // newTestStore returns a Store in a temporary folder, with a secret store

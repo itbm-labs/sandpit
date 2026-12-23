@@ -12,8 +12,8 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The tests of the session capabilities of the kits: agent-sessions@1

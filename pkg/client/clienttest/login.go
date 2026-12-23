@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // OAuth logins on the host.

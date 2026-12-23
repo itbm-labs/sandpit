@@ -4,10 +4,10 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/internal/tokens"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The remote access of the daemon: the remote socket for SSH, and the TLS

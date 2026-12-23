@@ -42,10 +42,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/version"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )

@@ -86,7 +86,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // Kind is the kind of a change.

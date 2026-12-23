@@ -9,9 +9,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/templates"
 )
 
 // maxErrText limits the length of an error text from another package or

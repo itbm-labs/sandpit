@@ -11,8 +11,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/version"
 	collogspb "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	commonpb "go.opentelemetry.io/proto/otlp/common/v1"
 	logspb "go.opentelemetry.io/proto/otlp/logs/v1"

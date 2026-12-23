@@ -8,7 +8,7 @@ import { SandboxService, SystemService } from "../lib/services.ts";
 import { mockCalls, resetMock, servicesPkg } from "./index.ts";
 import { fnv32a, registeredMethods } from "./runtime.ts";
 
-const bindings = join(__dirname, "..", "bindings", "github.com", "itbm", "sandpit", "desktop", "internal", "services");
+const bindings = join(__dirname, "..", "bindings", "github.com", "itbm-labs", "sandpit", "desktop", "internal", "services");
 
 function boundMethods(): Array<{ file: string; fn: string; id: number }> {
   const out: Array<{ file: string; fn: string; id: number }> = [];
@@ -39,7 +39,7 @@ describe("mock coverage", () => {
   });
 
   it("computes the IDs as the binding generator does", () => {
-    expect(fnv32a(`${servicesPkg}.SandboxService.List`)).toBe(192330554);
+    expect(fnv32a(`${servicesPkg}.SandboxService.List`)).toBe(1772618549);
   });
 });
 

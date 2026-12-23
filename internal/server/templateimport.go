@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The import of a template from an image stream, and the template fields

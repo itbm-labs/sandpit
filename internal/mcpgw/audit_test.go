@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
 

@@ -19,17 +19,17 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
-	"github.com/itbm/sandpit/internal/agents"
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/orgpolicy"
-	"github.com/itbm/sandpit/internal/realpath"
-	"github.com/itbm/sandpit/internal/review"
-	"github.com/itbm/sandpit/internal/secrets"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/internal/workspace"
+	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
 // Limits of a create request.

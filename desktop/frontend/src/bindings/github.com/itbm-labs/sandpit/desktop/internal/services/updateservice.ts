@@ -23,7 +23,7 @@ import * as update$0 from "../update/models.js";
  * its message tells what went wrong.
  */
 export function Check(): $CancellablePromise<update$0.Status> {
-    return $Call.ByID(3081741968);
+    return $Call.ByID(1463080903);
 }
 
 /**
@@ -34,7 +34,7 @@ export function Check(): $CancellablePromise<update$0.Status> {
  * wrong.
  */
 export function Install(): $CancellablePromise<update$0.Status> {
-    return $Call.ByID(1193748987);
+    return $Call.ByID(1845938464);
 }
 
 /**
@@ -42,12 +42,12 @@ export function Install(): $CancellablePromise<update$0.Status> {
  * keep running.
  */
 export function Restart(): $CancellablePromise<void> {
-    return $Call.ByID(1082544803);
+    return $Call.ByID(3896441196);
 }
 
 /**
  * State returns the state of the updater.
  */
 export function State(): $CancellablePromise<update$0.Status> {
-    return $Call.ByID(764369517);
+    return $Call.ByID(469036662);
 }

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // TestStartEnsuresServices checks that a sandbox of an earlier version,

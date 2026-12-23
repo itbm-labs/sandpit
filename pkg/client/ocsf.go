@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the calls of the OCSF export: the network decision records

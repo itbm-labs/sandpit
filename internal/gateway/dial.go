@@ -15,8 +15,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // upstream is the destination of an allowed stream.

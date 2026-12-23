@@ -17,10 +17,10 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/authn"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/mirror"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/mirror"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // Public test addresses of the registry, its token server and its CDN.

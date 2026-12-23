@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/agents"
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
 // OAuth logins of agents.

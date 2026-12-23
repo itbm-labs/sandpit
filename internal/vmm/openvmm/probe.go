@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // Limits of the probe. Variables, so that tests can change them.

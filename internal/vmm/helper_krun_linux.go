@@ -25,12 +25,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/gateway/netstack"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/internal/vmm/krun"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
-	"github.com/itbm/sandpit/internal/vmm/vmspec"
+	"github.com/itbm-labs/sandpit/internal/gateway/netstack"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/vmm/krun"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
 )
 
 // The libkrun helper ("sandpit-vmm krun") holds one microVM. One process

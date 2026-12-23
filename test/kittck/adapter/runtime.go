@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/termtext"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // daemon is the part of the Sandpit Go SDK (pkg/client) that the adapter

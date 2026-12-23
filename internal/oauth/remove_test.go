@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // The tokens of the remove tests. The test checks that no log line has

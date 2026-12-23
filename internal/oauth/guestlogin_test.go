@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/approvals"
 )
 
 // A sandbox has at most MaxGuestLogins forwards. A login URL with the port

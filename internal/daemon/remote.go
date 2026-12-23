@@ -16,12 +16,12 @@ import (
 
 	"golang.org/x/net/netutil"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/peercred"
-	"github.com/itbm/sandpit/internal/remotetls"
-	"github.com/itbm/sandpit/internal/secrets"
-	"github.com/itbm/sandpit/internal/server"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/peercred"
+	"github.com/itbm-labs/sandpit/internal/remotetls"
+	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/server"
 )
 
 // The remote access of the daemon: the remote socket for SSH and the TLS

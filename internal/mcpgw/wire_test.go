@@ -14,13 +14,13 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/gateway"
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // fakeSandboxes is the sandbox manager of the Service tests.
@@ -195,7 +195,7 @@ func (h *serviceHarness) forgotten() []string {
 
 func stdioServer(name, scope string) mcpdef.Server {
 	return mcpdef.Server{Name: name, Scope: scope, Source: mcpdef.SourceUser, Enabled: true,
-		Transport: mcpdef.TransportStdio, Command: []string{"npx", "-y", "server"}, Image: "ghcr.io/itbm/sandpit/node:1"}
+		Transport: mcpdef.TransportStdio, Command: []string{"npx", "-y", "server"}, Image: "ghcr.io/itbm-labs/sandpit/node:1"}
 }
 
 func TestNewServiceNeedsParts(t *testing.T) {
@@ -298,14 +298,14 @@ func TestServiceDefinitions(t *testing.T) {
 	if _, err := s.Put(st); err != nil {
 		t.Fatal(err)
 	}
-	if _, pulls := h.sbx.state(); !slices.Equal(pulls, []string{"ghcr.io/itbm/sandpit/node:1"}) {
+	if _, pulls := h.sbx.state(); !slices.Equal(pulls, []string{"ghcr.io/itbm-labs/sandpit/node:1"}) {
 		t.Errorf("pulls = %q", pulls)
 	}
 	// A failed pull does not fail the put.
 	h.sbx.mu.Lock()
 	h.sbx.pullErr = &sandbox.Error{Code: sandbox.CodeInternal, Message: "no network"}
 	h.sbx.mu.Unlock()
-	st.Image = "ghcr.io/itbm/sandpit/python:1"
+	st.Image = "ghcr.io/itbm-labs/sandpit/python:1"
 	if _, err := s.Put(st); err != nil {
 		t.Fatal(err)
 	}

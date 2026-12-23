@@ -24,8 +24,8 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/network/ipv4"
 	tstack "gvisor.dev/gvisor/pkg/tcpip/stack"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 // nopDispatcher takes the frames that a link gives to the stack, and drops

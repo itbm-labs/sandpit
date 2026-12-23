@@ -7,7 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/itbm/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 func init() { attachSandbox = attachCmd }

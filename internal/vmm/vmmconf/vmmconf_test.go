@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/userns"
 )
 
 func sample(dir string) *Config {

@@ -16,9 +16,9 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/overlay"
-	"github.com/itbm/sandpit/pkg/driverplugin/internal/driverpb"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin/internal/driverpb"
 )
 
 const testID = "0123456789ab"

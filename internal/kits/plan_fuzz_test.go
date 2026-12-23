@@ -9,7 +9,7 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // maxFuzzGrant is the largest grant that FuzzKitPlan decodes.

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 // TestGetMemoryUsage checks that Get gives the memory that the helper

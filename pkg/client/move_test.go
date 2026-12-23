@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/move"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/internal/move"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // moveSetup returns a client and a fake daemon for the source and for the
@@ -182,7 +182,7 @@ func TestMoveStoppedSandbox(t *testing.T) {
 	srcSrv.Unlock()
 	// The target has the template, so the bundle does not.
 	dstSrv.Lock()
-	dstSrv.Templates = append(dstSrv.Templates, api.Template{Ref: "ghcr.io/itbm/sandpit/shell:1", Digest: "sha256:" + strings.Repeat("1", 64)})
+	dstSrv.Templates = append(dstSrv.Templates, api.Template{Ref: "ghcr.io/itbm-labs/sandpit/shell:1", Digest: "sha256:" + strings.Repeat("1", 64)})
 	dstSrv.Unlock()
 	other := t.TempDir()
 	res, err := Move(ctx, src, dst, "box", MoveOptions{Name: "copy", Workspace: other})

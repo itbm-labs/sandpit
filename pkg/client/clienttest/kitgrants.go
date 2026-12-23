@@ -13,7 +13,7 @@ import (
 	"time"
 	"weak"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The kit grants and the kit approvals. The fake keeps the grants in

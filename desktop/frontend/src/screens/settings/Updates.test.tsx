@@ -100,7 +100,7 @@ describe("Updates part", () => {
     expect(screen.queryByTestId("updates-install")).toBeNull();
     expect(screen.queryByTestId("updates-checked")).toBeNull();
     fireEvent.click(screen.getByTestId("updates-releases"));
-    await waitFor(() => expect(mockCalls("AppService.OpenURL").map((c) => c.args)).toEqual([["https://github.com/itbm/sandpit/releases"]]));
+    await waitFor(() => expect(mockCalls("AppService.OpenURL").map((c) => c.args)).toEqual([["https://github.com/itbm-labs/sandpit/releases"]]));
   });
 
   it("tells that the channel is off", async () => {

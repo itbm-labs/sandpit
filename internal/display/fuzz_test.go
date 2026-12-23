@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display"
 )
 
 // FuzzDisplaySize reads a size text. ParseSize must not panic. A size that

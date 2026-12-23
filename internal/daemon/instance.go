@@ -14,7 +14,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 // errLocked is returned by lockFile when another process holds the lock.

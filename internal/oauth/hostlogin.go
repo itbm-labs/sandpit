@@ -21,8 +21,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/neterr"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/neterr"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // Logins on the host.

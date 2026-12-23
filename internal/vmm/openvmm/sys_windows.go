@@ -5,7 +5,7 @@ import (
 
 	"golang.org/x/sys/windows"
 
-	"github.com/itbm/sandpit/internal/winjail"
+	"github.com/itbm-labs/sandpit/internal/winjail"
 )
 
 // sysProcAttr returns the process attributes of openvmm.exe: no console

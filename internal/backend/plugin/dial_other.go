@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/itbm/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
 )
 
 // dialEndpoint connects to the socket p below the folder dir. Each folder

@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 )
 
 func TestParseProcCgroup(t *testing.T) {

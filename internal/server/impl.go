@@ -14,12 +14,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/portfwd"
-	"github.com/itbm/sandpit/internal/review"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // sandboxManager is the part of *sandbox.Manager that the server uses.

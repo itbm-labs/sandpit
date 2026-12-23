@@ -18,14 +18,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/agents"
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/agents"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 var bg = context.Background()

@@ -11,7 +11,7 @@ import (
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/sys/windows"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // pipeBufferSize is the size of the input and the output buffer of each

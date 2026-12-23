@@ -41,7 +41,7 @@ import (
 	vz "github.com/Code-Hex/vz/v3"
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // The binding of the helper to Virtualization.framework, through

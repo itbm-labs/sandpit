@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"runtime"
 
-	"github.com/itbm/sandpit/desktop/internal/opener"
+	"github.com/itbm-labs/sandpit/desktop/internal/opener"
 )
 
 // maxTitle is the longest dialog title in bytes that the front end can set.

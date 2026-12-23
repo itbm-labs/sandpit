@@ -30,7 +30,7 @@ version for an existing sandbox, remove the sandbox and make a new one.
 
 ## Official templates
 
-The base template `ghcr.io/itbm/sandpit/base:1` is on `ghcr.io/itbm/sandpit`. The
+The base template `ghcr.io/itbm-labs/sandpit/base:1` is on `ghcr.io/itbm-labs/sandpit`. The
 agent templates are not published. Each agent template is a Dockerfile in
 the `templates/` folder of the repository, and it starts from the base
 template. The Sandpit binaries contain these files, and Sandpit builds an
@@ -39,7 +39,7 @@ See [Agent templates on first use](#agent-templates-on-first-use).
 
 | Template | Contents | Agent | Published |
 | --- | --- | --- | --- |
-| `ghcr.io/itbm/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, make, jq, ripgrep, curl, the C compiler. Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby with Bundler, Java with Maven, Rust. PostgreSQL, MariaDB, Valkey (a fork of Redis), SQLite. Playwright with Chromium. The non-root user `agent` with `sudo`. See [Contents of the base template](#contents-of-the-base-template). | `shell` | Yes |
+| `ghcr.io/itbm-labs/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, make, jq, ripgrep, curl, the C compiler. Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby with Bundler, Java with Maven, Rust. PostgreSQL, MariaDB, Valkey (a fork of Redis), SQLite. Playwright with Chromium. The non-root user `agent` with `sudo`. See [Contents of the base template](#contents-of-the-base-template). | `shell` | Yes |
 | `claude-code` | The base template and Claude Code. | `claude` | No |
 | `codex` | The base template and the OpenAI Codex CLI. | `codex` | No |
 | `gemini` | The base template and Gemini CLI. | `gemini` | No |
@@ -131,8 +131,8 @@ Sandpit does not check the signature when it pulls a template. To check it
 yourself, use [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```console
-$ cosign verify ghcr.io/itbm/sandpit/base:1 \
-    --certificate-identity-regexp '^https://github.com/itbm/sandpit/\.github/workflows/templates\.yml@' \
+$ cosign verify ghcr.io/itbm-labs/sandpit/base:1 \
+    --certificate-identity-regexp '^https://github.com/itbm-labs/sandpit/\.github/workflows/templates\.yml@' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -146,7 +146,7 @@ output, and then makes the sandbox:
 ```console
 $ sandpit run claude
 Building the claude-code template. This happens once for each Sandpit version and can take some minutes.
-Making the builder sandbox sandpit-build-85520e from ghcr.io/itbm/sandpit/base:1...
+Making the builder sandbox sandpit-build-85520e from ghcr.io/itbm-labs/sandpit/base:1...
 ...
 Built sandpit.invalid/claude-code:3f9a1c2b7d4e (template dac15bdb4c4e, 1.8 GiB).
 Creating sandbox claude-my-app for the agent claude...
@@ -179,7 +179,7 @@ A build takes some minutes. Docker in the builder sandbox first loads and
 unpacks the base template, and then downloads the agent. The build needs
 free disk until it ends. The builder sandbox holds the base template, its
 unpacked files and the image archive: about 9 GB for
-`ghcr.io/itbm/sandpit/base:1`. The computer of the CLI holds a copy of the
+`ghcr.io/itbm-labs/sandpit/base:1`. The computer of the CLI holds a copy of the
 archive in its temporary folder until the import ends.
 
 On a remote host (`--host`), the build has the same steps. The CLI cannot
@@ -236,7 +236,7 @@ $ sandpit policy allow network prod.download.cli.kiro.dev:443
 The CLI reads the base template from the template store of the daemon.
 When it cannot, for example when the daemon runs as another user, the
 build downloads the base template again from its registry. The CLI then
-also checks the hosts of that registry: for `ghcr.io/itbm/sandpit/base:1`,
+also checks the hosts of that registry: for `ghcr.io/itbm-labs/sandpit/base:1`,
 `ghcr.io` and `pkg-containers.githubusercontent.com`.
 
 ### Security updates of the base template
@@ -246,7 +246,7 @@ template does not change when the base template changes. To get the new
 base template in your agent templates:
 
 ```console
-$ sandpit template pull ghcr.io/itbm/sandpit/base:1
+$ sandpit template pull ghcr.io/itbm-labs/sandpit/base:1
 $ sandpit template build --official claude-code
 ```
 
@@ -288,7 +288,7 @@ template each time, set it as the default of the agent. See
 [Use a custom template as the default of an agent](#use-a-custom-template-as-the-default-of-an-agent).
 
 For larger changes, copy the Dockerfile from `templates/NAME/` and change
-it. Start it from the base template, `FROM ghcr.io/itbm/sandpit/base:1`, not
+it. Start it from the base template, `FROM ghcr.io/itbm-labs/sandpit/base:1`, not
 from an official agent template name: the name changes with each Sandpit
 version, and the builder sandbox does not have the image.
 
@@ -297,7 +297,7 @@ version, and the builder sandbox does not have the image.
 | Task | Command |
 | --- | --- |
 | List the templates on the host | `sandpit template ls` |
-| Pull a template | `sandpit template pull ghcr.io/itbm/sandpit/base:1` |
+| Pull a template | `sandpit template pull ghcr.io/itbm-labs/sandpit/base:1` |
 | Build an official agent template | `sandpit template build --official claude-code` |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
 | Remove a template that no sandbox uses | `sandpit template rm copilot:1` |
@@ -360,7 +360,7 @@ The microVM backends keep one base disk for each template image, in
 1. Write a Dockerfile that starts from the base template:
 
    ```dockerfile
-   FROM ghcr.io/itbm/sandpit/base:1
+   FROM ghcr.io/itbm-labs/sandpit/base:1
 
    USER root
    RUN apt-get update \
@@ -422,7 +422,7 @@ To make a template from the changes on the disk of a sandbox, use
 
 ### Rules for a custom template
 
-- Start from `ghcr.io/itbm/sandpit/base:1`, or make sure that the image has a
+- Start from `ghcr.io/itbm-labs/sandpit/base:1`, or make sure that the image has a
   non-root user `agent` and `sudo`. `sandpit-init` makes the `agent` user if
   the image has none.
 - Install tools system-wide, for example in `/usr/local`. At start,
@@ -778,7 +778,7 @@ To run an agent that has no adapter, make a template with the agent and a
 command label, and use it with the `shell` agent:
 
 ```dockerfile
-FROM ghcr.io/itbm/sandpit/base:1
+FROM ghcr.io/itbm-labs/sandpit/base:1
 
 USER root
 RUN npm install --global --prefix /usr/local my-agent@1.2.3

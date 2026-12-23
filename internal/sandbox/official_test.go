@@ -10,9 +10,9 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/templates"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // importOfficial imports a test image with the tag ref into the template
@@ -106,7 +106,7 @@ func TestOfficialTemplateBuilt(t *testing.T) {
 
 // refuseOfficialPull keeps all other references.
 func TestRefuseOfficialPull(t *testing.T) {
-	for _, ref := range []string{"ghcr.io/itbm/sandpit/base:1", "oci-layout:/x:y", "docker-archive:/x.tar", "sandpit.invalid/nope:1", "ghcr.io/itbm/sandpit/kiro:1"} {
+	for _, ref := range []string{"ghcr.io/itbm-labs/sandpit/base:1", "oci-layout:/x:y", "docker-archive:/x.tar", "sandpit.invalid/nope:1", "ghcr.io/itbm-labs/sandpit/kiro:1"} {
 		if e := refuseOfficialPull(ref, officialtemplates.DefaultBaseImage()); e != nil {
 			t.Errorf("%s: %v", ref, e)
 		}

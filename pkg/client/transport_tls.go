@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the transport of a tcp:// host: mutual TLS 1.3 to the TLS

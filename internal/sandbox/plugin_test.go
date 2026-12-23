@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // TestWarnPluginGuest checks the warning of a sandbox on a driver plug-in

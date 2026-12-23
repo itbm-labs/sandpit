@@ -8,7 +8,7 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/itbm/sandpit/desktop/internal/notify/dbustest"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify/dbustest"
 )
 
 type actionRecord struct{ id, action string }

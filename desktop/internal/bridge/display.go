@@ -8,8 +8,8 @@ import (
 	"net"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/security"
-	"github.com/itbm/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
 )
 
 // Frame types of the display stream (services.StreamDisplay). The first

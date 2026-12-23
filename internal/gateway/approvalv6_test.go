@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // TestApprovalIPv6Literal checks that an "always" answer for CONNECT to an

@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // awsSecretErrors are the fixed errors of ParseAWSSecret and

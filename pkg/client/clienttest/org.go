@@ -9,7 +9,7 @@ import (
 	"sync"
 	"weak"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The organisation policy. The fake keeps the policy in memory, and it

@@ -27,7 +27,7 @@ syntax = "proto3";
 
 package sandpit.driver.v1;
 
-option go_package = "github.com/itbm/sandpit/pkg/driverplugin/internal/driverpb;driverpb";
+option go_package = "github.com/itbm-labs/sandpit/pkg/driverplugin/internal/driverpb;driverpb";
 
 // DriverService is an isolation backend in a plug-in.
 service DriverService {

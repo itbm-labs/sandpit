@@ -3,7 +3,7 @@ package client
 import (
 	"context"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the calls of OAuth logins on the host. The tokens stay on

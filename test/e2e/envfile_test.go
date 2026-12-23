@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // envOutcome is the JSON result of "sandpit env up" and "sandpit env down".

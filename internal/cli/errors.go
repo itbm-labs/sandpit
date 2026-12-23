@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Exit codes.

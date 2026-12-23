@@ -21,12 +21,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/helperproto"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/pkg/driverplugin"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin"
 )
 
 // The fake plug-in program, built once for the tests.
@@ -58,7 +58,7 @@ func fakeplug(t *testing.T) (string, string) {
 		}
 		fakeBuild.dir = dir
 		bin := filepath.Join(dir, "fakeplug")
-		out, err := exec.Command("go", "build", "-o", bin, "github.com/itbm/sandpit/internal/backend/plugin/internal/fakeplug").CombinedOutput()
+		out, err := exec.Command("go", "build", "-o", bin, "github.com/itbm-labs/sandpit/internal/backend/plugin/internal/fakeplug").CombinedOutput()
 		if err != nil {
 			fakeBuild.err = fmt.Errorf("build the fake plug-in: %v\n%s", err, out)
 			return

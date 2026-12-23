@@ -26,8 +26,8 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
 )
 
 // newImportEnv returns a test manager with a lot of free disk space.

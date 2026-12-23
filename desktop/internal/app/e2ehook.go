@@ -52,7 +52,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
-	"github.com/itbm/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
 )
 
 // Names and limits of the test hook.

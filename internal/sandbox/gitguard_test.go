@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/workspace"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
 func gone(p string) bool {

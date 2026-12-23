@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/internal/display/displaytest"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display/displaytest"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 )
 
 // dispGuestState is the display of the fake guests of a dispDriver.

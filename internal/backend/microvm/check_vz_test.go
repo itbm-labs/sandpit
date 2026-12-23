@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // elfHeader returns the 64-byte header of a little-endian ELF64 file with

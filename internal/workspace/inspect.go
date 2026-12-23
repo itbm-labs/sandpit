@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // maxGitFile limits the size of a ".git" file and of a "commondir" file.

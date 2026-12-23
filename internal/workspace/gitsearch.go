@@ -11,7 +11,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // Limits of the search for Git directories. A sandbox can write the

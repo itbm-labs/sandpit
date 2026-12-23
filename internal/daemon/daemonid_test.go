@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/internal/tokens"
 )
 
 func TestLoadDaemonID(t *testing.T) {

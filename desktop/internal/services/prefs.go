@@ -5,8 +5,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/itbm/sandpit/desktop/internal/opener"
-	"github.com/itbm/sandpit/desktop/internal/prefs"
+	"github.com/itbm-labs/sandpit/desktop/internal/opener"
+	"github.com/itbm-labs/sandpit/desktop/internal/prefs"
 )
 
 // PrefsState is the preferences of the app and the state of their file.

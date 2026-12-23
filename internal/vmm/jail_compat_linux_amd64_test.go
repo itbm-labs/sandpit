@@ -15,7 +15,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/itbm/sandpit/internal/vmm/internal/compat32"
+	"github.com/itbm-labs/sandpit/internal/vmm/internal/compat32"
 )
 
 func init() { jailChildren["compat32"] = compat32Child }

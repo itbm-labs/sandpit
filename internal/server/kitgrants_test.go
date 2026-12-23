@@ -14,11 +14,11 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"github.com/opencontainers/go-digest"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 func TestKitGrantsHooks(t *testing.T) {

@@ -9,7 +9,7 @@ package ca
 import (
 	"crypto/tls"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // SecretName is the name of the CA key in the secret store.

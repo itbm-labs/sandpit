@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 )
 
 // shellVars are variables that /bin/sh can add to the environment of a

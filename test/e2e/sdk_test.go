@@ -21,7 +21,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // The tests of the TypeScript SDK (sdk/typescript) and the Python SDK

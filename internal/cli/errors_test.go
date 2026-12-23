@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func TestClassifyUnsafeEntry(t *testing.T) {

@@ -59,14 +59,23 @@ func (b keychainBackend) svc() string {
 
 func (keychainBackend) name() string { return BackendKeychain }
 
-// maxChunkReads is how many times get reads a chunked value when a write
-// changes it during the read.
-const maxChunkReads = 5
+// Limits of the reads of a chunked value. A write can replace the parts
+// during a read, and then get reads the value again.
+const (
+	// maxChunkReads is how many times get reads a chunked value.
+	maxChunkReads = 25
+	// maxSameHeaderReads is how many times in a row get reads the parts of
+	// the same header before it says that they are damaged. One time is not
+	// enough: the generation starts again at 1 after a single value, so
+	// some fast writes can put the same header back.
+	maxSameHeaderReads = 5
+)
 
 func (b keychainBackend) get(k key) ([]byte, error) {
 	user := k.String()
 	var last string
 	var lastErr error
+	same := 0
 	for range maxChunkReads {
 		s, err := b.read(user)
 		if errors.Is(err, ErrNotFound) {
@@ -81,11 +90,15 @@ func (b keychainBackend) get(k key) ([]byte, error) {
 			}
 			return decodeKeychainValue(s)
 		}
-		if lastErr != nil && s == last {
-			// The header did not change, so no write replaced the
+		if s != last {
+			same = 0
+		}
+		if same == maxSameHeaderReads {
+			// The header does not change, so no write replaces the
 			// parts: they are damaged.
 			break
 		}
+		same++
 		h, err := parseChunkHeader(s)
 		if err != nil {
 			return nil, fmt.Errorf("read secret %s from the keychain: %w", k, err)

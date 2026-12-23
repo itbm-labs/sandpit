@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/hostcreds"
-	"github.com/itbm/sandpit/internal/secrets"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/hostcreds"
+	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // This file selects the daemon of the CLI: the local daemon, a socket, an

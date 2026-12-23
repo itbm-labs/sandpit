@@ -13,7 +13,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
-	"github.com/itbm/sandpit/pkg/driverplugin/internal/driverpb"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin/internal/driverpb"
 )
 
 // server is the plug-in side of the protocol: it checks each request,

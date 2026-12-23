@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/driverplugin"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin"
 )
 
 func TestParseFlags(t *testing.T) {

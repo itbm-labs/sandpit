@@ -9,7 +9,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/itbm/sandpit/pkg/driverplugin/internal/driverpb"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin/internal/driverpb"
 )
 
 // FuzzSpecFromProto checks the conversion of the Spec of a request on the

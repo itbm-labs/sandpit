@@ -14,7 +14,7 @@ import (
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 var pipeCount atomic.Int64

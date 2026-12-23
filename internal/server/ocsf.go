@@ -11,12 +11,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/ocsf"
-	"github.com/itbm/sandpit/internal/orgpolicy"
-	"github.com/itbm/sandpit/internal/version"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/ocsf"
+	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The OCSF export of the audit log and of the event stream (package

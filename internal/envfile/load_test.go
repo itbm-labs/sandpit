@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/credentials"
-	"github.com/itbm/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/credentials"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
 )
 
 // parseText parses text as the file sandpit.yaml in a new folder.
@@ -48,7 +48,7 @@ sandboxes:
     agent: claude
     name: web-dev
     mode: direct
-    template: ghcr.io/itbm/sandpit/claude:1
+    template: ghcr.io/itbm-labs/sandpit/claude:1
     backend: auto
     resources: {cpus: 2, memory: 4GiB, disk: 20GiB}
     mounts:

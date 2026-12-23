@@ -13,8 +13,8 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"golang.org/x/net/http/httpguts"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // Kit credentials.

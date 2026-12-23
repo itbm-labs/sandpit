@@ -9,7 +9,7 @@
 // top approval, or dismisses the top alert or login page. The Go side
 // refuses an allow in the same short time, as a second check.
 
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { pathFor } from "../../lib/router.ts";
 import { AppService } from "../../lib/services.ts";
@@ -34,7 +34,9 @@ export default function ApprovalScreen(_props: ScreenProps) {
     document.title = "Approval - Sandpit";
   }, []);
 
-  useEffect(() => {
+  // A layout effect runs before the window shows the new state. So Escape
+  // works from the moment that the buttons show enabled.
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.repeat || !top || !armed || busy !== null) {
         return;

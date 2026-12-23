@@ -5,7 +5,7 @@ package main
 import (
 	"os"
 
-	"github.com/itbm/sandpit/internal/vmm"
+	"github.com/itbm-labs/sandpit/internal/vmm"
 )
 
 func main() { os.Exit(vmm.Main(os.Args[1:])) }

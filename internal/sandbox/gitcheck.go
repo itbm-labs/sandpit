@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/realpath"
-	"github.com/itbm/sandpit/internal/workspace"
+	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
 // Limits of the Git files that the manager reads in a workspace. The files

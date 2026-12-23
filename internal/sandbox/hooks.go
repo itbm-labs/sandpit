@@ -9,7 +9,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // Lifecycle hook events.

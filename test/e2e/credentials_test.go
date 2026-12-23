@@ -24,9 +24,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // placeholderRE is the format of the anthropic placeholder in the guest.

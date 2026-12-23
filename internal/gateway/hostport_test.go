@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/audit"
 )
 
 // hostPortRec returns a host port record of the test sandbox.

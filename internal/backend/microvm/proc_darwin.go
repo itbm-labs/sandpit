@@ -12,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/itbm/sandpit/internal/backend/helperproc"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // On macOS, the VMM is Virtualization.framework. The helper is

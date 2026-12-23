@@ -23,9 +23,9 @@ import (
 
 	"github.com/miekg/dns"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // Regression tests for the findings of the security and conformance

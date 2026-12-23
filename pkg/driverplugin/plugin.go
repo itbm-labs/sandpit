@@ -9,7 +9,7 @@ import (
 	"github.com/hashicorp/go-plugin"
 	"google.golang.org/grpc"
 
-	"github.com/itbm/sandpit/pkg/driverplugin/internal/driverpb"
+	"github.com/itbm-labs/sandpit/pkg/driverplugin/internal/driverpb"
 )
 
 // The go-plugin handshake of a driver plug-in. go-plugin refuses a program

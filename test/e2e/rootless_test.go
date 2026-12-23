@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/userns"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The tests in this file check the behaviour that differs between a daemon

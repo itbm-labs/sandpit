@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The tests of the Display tab of a sandbox. The tab shows the screen of

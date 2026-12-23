@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 func TestGitIdentityAppend(t *testing.T) {

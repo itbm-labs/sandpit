@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/portfwd"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 func TestSandboxLifecycle(t *testing.T) {

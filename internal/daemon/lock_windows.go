@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // lockFile takes an exclusive lock on f with no wait (LockFileEx). The lock

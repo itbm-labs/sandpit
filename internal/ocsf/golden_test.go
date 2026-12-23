@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 var update = flag.Bool("update", false, "write the golden records")
@@ -42,10 +42,10 @@ var goldenAudit = map[string]audit.Record{
 		PathType: audit.PathHostPort, Decision: "allow", RuleID: "r-host", Kind: audit.KindNetwork, BytesSent: 10, BytesReceived: 20},
 	"audit_http_get": {Time: testTime, Sandbox: "claude-app", Host: "api.github.com", IP: "140.82.112.6", Port: 443,
 		PathType: audit.PathIntercepted, Decision: "allow", RuleID: "balanced:github", Kind: audit.KindNetwork,
-		Method: "GET", Path: "/repos/itbm/sandpit", Status: 200, BytesSent: 300, BytesReceived: 4000, DurationMS: 120},
+		Method: "GET", Path: "/repos/itbm-labs/sandpit", Status: 200, BytesSent: 300, BytesReceived: 4000, DurationMS: 120},
 	"audit_http_post_deny": {Time: testTime, Sandbox: "claude-app", Host: "api.github.com", Port: 443,
 		PathType: audit.PathIntercepted, Decision: "deny", RuleID: "r-no-push", Reason: "Rule r-no-push denies POST.", Kind: audit.KindNetwork,
-		Method: "POST", Path: "/repos/itbm/sandpit/git/refs", Status: 403},
+		Method: "POST", Path: "/repos/itbm-labs/sandpit/git/refs", Status: 403},
 	"audit_http_other_method": {Time: testTime, Sandbox: "claude-app", Host: "dav.example.com", Port: 80,
 		PathType: audit.PathForward, Decision: "allow", RuleID: "r-dav", Kind: audit.KindNetwork, Method: "PURGE", Path: "/cache"},
 	"audit_dns_allow": {Time: testTime, Sandbox: "claude-app", Host: "api.example.com", IP: "203.0.113.10", Port: 53,

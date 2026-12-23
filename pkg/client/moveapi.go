@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the calls that move a sandbox or a template between

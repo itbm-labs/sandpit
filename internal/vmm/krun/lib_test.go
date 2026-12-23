@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/vmm/vmspec"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmspec"
 )
 
 // upstreamHeaderSHA256 is the SHA-256 of include/libkrun.h at libkrun tag

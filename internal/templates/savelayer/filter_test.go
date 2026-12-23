@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/templates/unpack"
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 )
 
 // ent is one tar entry of a test.

@@ -1020,7 +1020,7 @@ An approval has a `kind`:
 | Task | Request |
 | --- | --- |
 | List the templates | `GET /v1/templates` |
-| Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/itbm/sandpit/base:1"}`. The daemon does not pull or build an official agent template (`sandpit.invalid/...`): the CLI builds it (see [Templates](templates.md#agent-templates-on-first-use)). |
+| Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/itbm-labs/sandpit/base:1"}`. The daemon does not pull or build an official agent template (`sandpit.invalid/...`): the CLI builds it (see [Templates](templates.md#agent-templates-on-first-use)). |
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
 | Import a template from a tar stream | `POST /v1/templates/import?format=docker-archive&tag=my-template:1` with an `application/x-tar` body |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
@@ -1537,8 +1537,8 @@ value of a login or the content of a file. The `operation` events of a
 
 ## Go SDK
 
-The Go SDK is the package `github.com/itbm/sandpit/pkg/client`. The types
-of the API are in `github.com/itbm/sandpit/pkg/api`. The SDK uses the local
+The Go SDK is the package `github.com/itbm-labs/sandpit/pkg/client`. The types
+of the API are in `github.com/itbm-labs/sandpit/pkg/api`. The SDK uses the local
 socket, the named pipe on Windows, SSH or mutual TLS. It has helpers for
 long operations, the attach WebSocket, the SSH WebSocket, the event stream,
 file copy and moves between daemons.
@@ -1553,8 +1553,8 @@ import (
 	"fmt"
 	"log"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func main() {
@@ -1708,5 +1708,5 @@ its own scope gives an error that matches `client.ErrSecretsStay`, unless
 See the package documentation for all helpers:
 
 ```console
-$ go doc github.com/itbm/sandpit/pkg/client
+$ go doc github.com/itbm-labs/sandpit/pkg/client
 ```

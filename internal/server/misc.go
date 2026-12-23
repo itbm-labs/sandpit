@@ -16,13 +16,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/approvals"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/policy"
-	"github.com/itbm/sandpit/internal/sshagent"
-	"github.com/itbm/sandpit/internal/templates"
-	"github.com/itbm/sandpit/internal/version"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Approvals.
@@ -165,7 +165,7 @@ func (s *server) PullTemplate(w http.ResponseWriter, r *http.Request, _ api.Pull
 	}
 	ref := strings.TrimSpace(body.Ref)
 	if ref == "" {
-		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm/sandpit/base:1"}.`))
+		s.writeError(w, r, invalid("ref is required").withHint(`For example {"ref": "ghcr.io/itbm-labs/sandpit/base:1"}.`))
 		return
 	}
 	if _, err := templates.NormaliseRef(ref); err != nil {

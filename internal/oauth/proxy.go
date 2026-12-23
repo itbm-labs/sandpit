@@ -18,8 +18,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // GuestRefreshMargin is the refresh margin of a refresh request from a

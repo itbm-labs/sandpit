@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 func TestBuildArgs(t *testing.T) {
@@ -271,7 +271,7 @@ func TestCleanLine(t *testing.T) {
 func TestTemplateService(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
-	op, err := e.set.Template.Pull(ctx, "ghcr.io/itbm/sandpit/claude-code:1")
+	op, err := e.set.Template.Pull(ctx, "ghcr.io/itbm-labs/sandpit/claude-code:1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,7 +420,7 @@ func TestTemplateCancelSave(t *testing.T) {
 		t.Errorf("second CancelSave = %v, want conflict", err)
 	}
 	// CancelSave refuses an operation of another kind.
-	pull, err := e.set.Template.Pull(ctx, "ghcr.io/itbm/sandpit/codex:1")
+	pull, err := e.set.Template.Pull(ctx, "ghcr.io/itbm-labs/sandpit/codex:1")
 	if err != nil {
 		t.Fatal(err)
 	}

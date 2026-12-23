@@ -4,8 +4,8 @@ import (
 	"context"
 	"slices"
 
-	"github.com/itbm/sandpit/internal/recordrule"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/recordrule"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // RecordRule asks for a rule from a row of the network log.

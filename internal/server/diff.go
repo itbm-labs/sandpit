@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/review"
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The endpoints of review mode. In review mode, the writes of a sandbox go

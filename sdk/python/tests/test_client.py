@@ -125,9 +125,9 @@ def test_command_session(sp: Client) -> None:
 def test_templates_rules_log_and_secrets(sp: Client) -> None:
     refs = {t.ref for t in sp.list_templates()}
     assert {
-        "ghcr.io/itbm/sandpit/claude-code:1",
-        "ghcr.io/itbm/sandpit/codex:1",
-        "ghcr.io/itbm/sandpit/base:1",
+        "ghcr.io/itbm-labs/sandpit/claude-code:1",
+        "ghcr.io/itbm-labs/sandpit/codex:1",
+        "ghcr.io/itbm-labs/sandpit/base:1",
     } <= refs
     assert {"r-user-1", "r-user-2"} <= {r.id for r in sp.list_policy_rules()}
     assert "r-sb-1" in {r.id for r in sp.list_policy_rules(sandbox="sdk-claude")}

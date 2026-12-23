@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/itbm/sandpit/desktop/internal/update"
+	"github.com/itbm-labs/sandpit/desktop/internal/update"
 )
 
 // Updater is the updater of the app (package update). The UpdateService

@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 )
 
 // DefaultCapabilityNamespace is the namespace of a kit capability type

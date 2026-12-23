@@ -18,8 +18,8 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/itbm/sandpit/internal/mcpserve"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/mcpserve"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The tests of "sandpit mcp serve": an MCP client on the host (the go-sdk)

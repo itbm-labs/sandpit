@@ -17,12 +17,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/realpath"
-	"github.com/itbm/sandpit/internal/review"
-	"github.com/itbm/sandpit/internal/workspace"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
 // Review mode: the create rules, the review state, and the Diff, Patch and

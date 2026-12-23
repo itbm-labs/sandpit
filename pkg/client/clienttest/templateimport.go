@@ -14,9 +14,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/templates/imageref"
-	"github.com/itbm/sandpit/pkg/api"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Template import.

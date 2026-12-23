@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/notify"
-	"github.com/itbm/sandpit/desktop/internal/services"
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // clock is a fake clock.

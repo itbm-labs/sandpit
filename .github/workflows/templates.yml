@@ -1,7 +1,7 @@
 # Builds the official Sandpit templates for linux/amd64 and linux/arm64.
 #
 # Only the base template is published. The workflow pushes it to
-# ghcr.io/itbm/sandpit and signs it with cosign (keyless, Sigstore). The agent
+# ghcr.io/itbm-labs/sandpit and signs it with cosign (keyless, Sigstore). The agent
 # templates are not published: each user builds them from the Dockerfiles
 # in templates/, FROM the published base image. This workflow builds the
 # agent templates only to check the Dockerfiles. It does not push or sign
@@ -71,7 +71,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGISTRY: ${{ vars.TEMPLATE_REGISTRY || 'ghcr.io/itbm/sandpit' }}
+  REGISTRY: ${{ vars.TEMPLATE_REGISTRY || 'ghcr.io/itbm-labs/sandpit' }}
   TEMPLATE_VERSION: "1"
   PLATFORMS: linux/amd64,linux/arm64
 

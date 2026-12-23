@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/security"
-	"github.com/itbm/sandpit/desktop/internal/services"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Names of the Wails events that the forwarder sends.

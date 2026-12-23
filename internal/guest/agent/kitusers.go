@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // The users of a kit (sbx@1 and lifecycle@1).

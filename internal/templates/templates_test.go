@@ -28,7 +28,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
-	"github.com/itbm/sandpit/internal/templates/unpack"
+	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 )
 
 // testUnpacker unpacks with package unpack and counts the unpacked layers.
@@ -167,7 +167,7 @@ func TestParseSource(t *testing.T) {
 		{"docker.io/ubuntu", "docker.io/library/ubuntu:latest"},
 		{"index.docker.io/library/ubuntu:latest", "docker.io/library/ubuntu:latest"},
 		{"docker.io/library/ubuntu:latest", "docker.io/library/ubuntu:latest"},
-		{"ghcr.io/itbm/sandpit/base:1", "ghcr.io/itbm/sandpit/base:1"},
+		{"ghcr.io/itbm-labs/sandpit/base:1", "ghcr.io/itbm-labs/sandpit/base:1"},
 		{"sandpit.invalid/claude-code:0123456789ab", "sandpit.invalid/claude-code:0123456789ab"},
 		{"localhost:5000/x", "localhost:5000/x:latest"},
 		{"ubuntu@" + dig, "docker.io/library/ubuntu@" + dig},

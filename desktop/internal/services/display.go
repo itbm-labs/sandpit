@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // StreamDisplay is the name of the Wails stream of the display sessions.

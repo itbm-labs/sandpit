@@ -14,7 +14,7 @@
 # template. CI builds this image on the base target of
 # templates/docker-bake.hcl.
 
-ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 # The npm version of Claude Code (the package @anthropic-ai/claude-code).
@@ -47,7 +47,7 @@ LABEL io.sandpit.agent.name="claude" \
       io.sandpit.agent.env='{"DISABLE_AUTOUPDATER":"1","CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC":"1"}' \
       org.opencontainers.image.title="Sandpit template for Claude Code" \
       org.opencontainers.image.description="Claude Code on the Sandpit base template" \
-      org.opencontainers.image.source="https://github.com/itbm/sandpit" \
+      org.opencontainers.image.source="https://github.com/itbm-labs/sandpit" \
       org.opencontainers.image.vendor="The Sandpit Authors"
 
 USER agent

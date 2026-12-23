@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/itbm/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display"
 )
 
 // The virtual display of the guest agent.

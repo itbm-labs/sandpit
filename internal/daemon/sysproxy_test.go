@@ -4,7 +4,7 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 )
 
 // The proxy of the system settings applies only when the settings and the

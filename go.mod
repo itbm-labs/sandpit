@@ -1,4 +1,4 @@
-module github.com/itbm/sandpit
+module github.com/itbm-labs/sandpit
 
 go 1.27.3
 

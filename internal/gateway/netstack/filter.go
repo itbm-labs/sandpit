@@ -6,7 +6,7 @@ import (
 	"gvisor.dev/gvisor/pkg/tcpip/link/nested"
 	tstack "gvisor.dev/gvisor/pkg/tcpip/stack"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // verdict is the decision of the inbound packet filter.

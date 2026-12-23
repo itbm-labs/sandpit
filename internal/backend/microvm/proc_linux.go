@@ -13,8 +13,8 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/itbm/sandpit/internal/backend/helperproc"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // helperKind is the kind of helper of this driver on Linux: the Backend

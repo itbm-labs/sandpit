@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // TestSystemPlugins checks "system plugins": the table, -q, the JSON list

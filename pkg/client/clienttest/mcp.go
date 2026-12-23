@@ -13,9 +13,9 @@ import (
 	"time"
 	"weak"
 
-	"github.com/itbm/sandpit/internal/gateway/netconf"
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The MCP gateway. The fake keeps the MCP server definitions in memory,

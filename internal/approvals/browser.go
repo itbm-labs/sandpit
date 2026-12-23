@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // BrowserPort is the port of each browser approval. A URL from the BROWSER

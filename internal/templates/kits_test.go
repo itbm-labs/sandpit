@@ -23,7 +23,7 @@ import (
 	specs "github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
-	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/kits"
 )
 
 // kitDescriptor returns a published descriptor. kind is spec.KindWorkload

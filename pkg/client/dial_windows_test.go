@@ -12,7 +12,7 @@ import (
 
 	"github.com/Microsoft/go-winio"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // TestNamedPipeClient checks that the client connects to a daemon on a

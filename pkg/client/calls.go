@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the typed helpers for the JSON calls of the API. Each helper

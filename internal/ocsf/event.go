@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // maxData is the largest JSON form of the data of an event that FromEvent

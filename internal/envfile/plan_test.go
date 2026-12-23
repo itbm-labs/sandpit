@@ -12,9 +12,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // testEnv is a fake daemon, a client and the folder of a file.
@@ -268,7 +268,7 @@ sandboxes:
   web:
     agent: claude
     mode: direct
-    template: ghcr.io/itbm/sandpit/claude:2
+    template: ghcr.io/itbm-labs/sandpit/claude:2
     backend: libkrun
     resources: {cpus: 4, memory: 8GiB}
     mounts: [{source: ./data, target: /data, read_only: true}]
@@ -278,7 +278,7 @@ sandboxes:
 	other := t.TempDir()
 	e.srv.AddSandbox(api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(other), Mode: api.Clone,
 		Labels: labels(f, "web"), Backend: "gvisor",
-		Template:  api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/claude:1"},
+		Template:  api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/claude:1"},
 		Resources: api.Resources{Cpus: ptr(2), MemoryBytes: ptr(int64(8 << 30))},
 		Mounts:    []api.Mount{{Source: data, Destination: "/data"}, {Source: "/x", Destination: "/workspace"}},
 	})

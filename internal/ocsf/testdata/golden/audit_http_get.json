@@ -68,7 +68,7 @@
       "scheme": "https",
       "hostname": "api.github.com",
       "port": 443,
-      "path": "/repos/itbm/sandpit"
+      "path": "/repos/itbm-labs/sandpit"
     }
   },
   "http_response": {

@@ -67,7 +67,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // Injection kinds.

@@ -12,7 +12,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // Sink credentials.

@@ -14,9 +14,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/termtext"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // kitOperand is one kit operand of create or recreate.

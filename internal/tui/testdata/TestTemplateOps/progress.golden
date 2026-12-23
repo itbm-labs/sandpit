@@ -2,11 +2,11 @@
 ────────────────────────────────────────────────────────────────────────────────────────────────────
  Pulling docker.io/library/node:22\x1b[2J: copying layer 2 of 5
 
-  REFERENCE                           ID           AGENT        SIZE  PULLED           IN USE
-> ghcr.io/itbm/sandpit-claude:2026.12 a1b2c3d4e5f6 claude  812.0 MiB  2026-12-02 10:15 yes          
-  registry.example.com/team/tools:1   0f9e8d7c6b5a          96.0 MiB  2026-11-30 10:15 no
+  REFERENCE                                ID           AGENT        SIZE  PULLED           IN USE
+> ghcr.io/itbm-labs/sandpit-claude:2026.12 a1b2c3d4e5f6 claude  812.0 MiB  2026-12-02 10:15 yes     
+  registry.example.com/team/tools:1        0f9e8d7c6b5a          96.0 MiB  2026-11-30 10:15 no
 ────────────────────────────────────────────────────────────────────────────────────────────────────
- Reference    ghcr.io/itbm/sandpit-claude:2026.12
+ Reference    ghcr.io/itbm-labs/sandpit-claude:2026.12
  ID           a1b2c3d4e5f6
  Digest       sha256:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1
  Agent        claude

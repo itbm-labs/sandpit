@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/approvals"
 )
 
 // Origins of a Token. They have the same values as the origins of the

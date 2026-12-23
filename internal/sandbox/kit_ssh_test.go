@@ -14,11 +14,11 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/orgpolicy"
-	"github.com/itbm/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/sshagent"
 )
 
 // sshAgentCap returns an ssh-agent@1 request with the config a.

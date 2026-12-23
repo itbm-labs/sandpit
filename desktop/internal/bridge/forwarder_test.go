@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/services"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // emitter records the events of the forwarder.

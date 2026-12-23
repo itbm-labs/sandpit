@@ -12,7 +12,7 @@ import (
 	"net"
 	"sync"
 
-	"github.com/itbm/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display"
 )
 
 // Server is a fake VNC server.

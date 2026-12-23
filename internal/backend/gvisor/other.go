@@ -9,7 +9,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/backend"
 )
 
 var errNeedsLinux = errors.New("the gVisor backend needs Linux")

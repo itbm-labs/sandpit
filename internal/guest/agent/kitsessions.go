@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // The session verbs of the kits (agent-sessions@1, agent-sessions@2,

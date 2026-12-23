@@ -10,7 +10,7 @@ import (
 	"os"
 	"runtime"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // errUnsupported is the error of each function on a system other than

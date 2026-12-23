@@ -18,12 +18,12 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"github.com/spf13/cobra"
 
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/internal/templates/imageref"
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Kit build.

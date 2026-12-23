@@ -55,8 +55,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/itbm/sandpit/internal/termtext"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // The environment variables of the adapter.

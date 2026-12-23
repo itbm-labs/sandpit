@@ -12,9 +12,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/envfile"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/internal/envfile"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // envFile is a test environment file with two entries.

@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/cli"
+	"github.com/itbm-labs/sandpit/internal/cli"
 )
 
 func main() {

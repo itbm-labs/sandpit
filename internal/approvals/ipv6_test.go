@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // TestIPv6LiteralHost checks the rule of an answer for an IPv6 literal that

@@ -9,7 +9,7 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
-	"github.com/itbm/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 )
 
 // checkFuzzError fails when err is not safe to show.

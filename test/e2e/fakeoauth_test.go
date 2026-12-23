@@ -20,7 +20,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
 // The accounts of the logins that FakeOAuth gives.

@@ -17,8 +17,8 @@ import (
 	"time"
 	"weak"
 
-	"github.com/itbm/sandpit/internal/tokens"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/tokens"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The remote access of the fake daemon. By default the remote socket is

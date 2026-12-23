@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // fakePlugins is a PluginLister with a fixed list.

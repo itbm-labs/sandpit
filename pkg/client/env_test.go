@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // NewFromEnv reads the host, the token, the TLS bundle and the ssh program

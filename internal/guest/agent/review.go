@@ -12,8 +12,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/overlay"
 )
 
 // Review mode in the guest.

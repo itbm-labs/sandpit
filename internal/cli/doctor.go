@@ -21,13 +21,13 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/itbm/sandpit/internal/backend/gvisor/runscpath"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/sshagent"
-	"github.com/itbm/sandpit/internal/userns"
-	"github.com/itbm/sandpit/internal/version"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/internal/userns"
+	"github.com/itbm-labs/sandpit/internal/version"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // probes are the host checks of doctor and daemon start. Tests replace

@@ -35,7 +35,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/paths"
 )
 
 // Options configure Run.

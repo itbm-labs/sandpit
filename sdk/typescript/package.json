@@ -5,7 +5,7 @@
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/itbm/sandpit.git",
+    "url": "git+https://github.com/itbm-labs/sandpit.git",
     "directory": "sdk/typescript"
   },
   "type": "module",

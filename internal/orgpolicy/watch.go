@@ -15,7 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/fswatch"
+	"github.com/itbm-labs/sandpit/internal/fswatch"
 )
 
 // Defaults of the Watcher.

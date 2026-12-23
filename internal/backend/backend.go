@@ -33,7 +33,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // ErrNotRunning is returned when the sandbox does not run.

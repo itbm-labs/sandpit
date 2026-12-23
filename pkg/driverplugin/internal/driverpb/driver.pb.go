@@ -2509,7 +2509,7 @@ const file_sandpit_driver_v1_driver_proto_rawDesc = "" +
 	"\tBuildDisk\x12#.sandpit.driver.v1.BuildDiskRequest\x1a$.sandpit.driver.v1.BuildDiskResponse\x12Y\n" +
 	"\n" +
 	"RemoveTree\x12$.sandpit.driver.v1.RemoveTreeRequest\x1a%.sandpit.driver.v1.RemoveTreeResponse\x12S\n" +
-	"\bDiskFile\x12\".sandpit.driver.v1.DiskFileRequest\x1a#.sandpit.driver.v1.DiskFileResponseBEZCgithub.com/itbm/sandpit/pkg/driverplugin/internal/driverpb;driverpbb\x06proto3"
+	"\bDiskFile\x12\".sandpit.driver.v1.DiskFileRequest\x1a#.sandpit.driver.v1.DiskFileResponseBJZHgithub.com/itbm-labs/sandpit/pkg/driverplugin/internal/driverpb;driverpbb\x06proto3"
 
 var (
 	file_sandpit_driver_v1_driver_proto_rawDescOnce sync.Once

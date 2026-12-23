@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // Rate limits of the credential bindings.

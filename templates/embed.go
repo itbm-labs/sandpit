@@ -18,7 +18,7 @@
 // The base image reference is DefaultBaseImage, unless the settings change
 // it (templates.base_image). Packagers can change the default at link time:
 //
-//	go build -ldflags "-X github.com/itbm/sandpit/templates.defaultBaseImage=registry.example.com/sandpit/base:1"
+//	go build -ldflags "-X github.com/itbm-labs/sandpit/templates.defaultBaseImage=registry.example.com/sandpit/base:1"
 package officialtemplates
 
 import (
@@ -38,7 +38,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/name"
 
-	"github.com/itbm/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 )
 
 // The agent template folders and the bake file. A folder name that starts
@@ -49,7 +49,7 @@ var files embed.FS
 
 // defaultBaseImage is the default base image reference. Packagers set it
 // with -ldflags -X (see the package documentation).
-var defaultBaseImage = "ghcr.io/itbm/sandpit/base:1"
+var defaultBaseImage = "ghcr.io/itbm-labs/sandpit/base:1"
 
 const (
 	// Registry is the registry host of each official agent template name.
@@ -108,7 +108,7 @@ func init() {
 }
 
 // DefaultBaseImage returns the default base image reference,
-// "ghcr.io/itbm/sandpit/base:1" unless the build changed it.
+// "ghcr.io/itbm-labs/sandpit/base:1" unless the build changed it.
 func DefaultBaseImage() string { return defaultBaseImage }
 
 // BaseImage returns setting, or DefaultBaseImage when setting is empty. Use

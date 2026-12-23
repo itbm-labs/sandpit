@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // fileLock is a lock (LockFileEx) on the lock file of the SSH files. It

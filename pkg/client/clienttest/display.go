@@ -14,9 +14,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/internal/display/displaytest"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display/displaytest"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The display of a sandbox. The fake has no guest agent: a display handler

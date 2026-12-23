@@ -63,6 +63,28 @@ describe("approval window", () => {
     expect(args("ApprovalService.Answer")).toEqual([["ap-1", "deny", "once"]]);
   });
 
+  it("takes Escape from the moment that the buttons show enabled", async () => {
+    renderScreen();
+    await topItem("ap-1");
+    const win = screen.getByTestId("screen-approval");
+    let armedSeen = false;
+    // The observer runs right after the change of the page, before the
+    // browser paints it.
+    const observer = new MutationObserver(() => {
+      if (!armedSeen && win.dataset.armed === "true") {
+        armedSeen = true;
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+      }
+    });
+    observer.observe(win, { attributes: true });
+    try {
+      await topItem("alert-41");
+    } finally {
+      observer.disconnect();
+    }
+    expect(args("ApprovalService.Answer")).toEqual([["ap-1", "deny", "once"]]);
+  });
+
   it("offers each scope of a network approval", async () => {
     renderScreen();
     const card = await topItem("ap-1");

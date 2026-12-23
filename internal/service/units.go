@@ -24,7 +24,7 @@ const unitTemplate = `# systemd user unit for sandpitd, the Sandpit daemon.
 
 [Unit]
 Description=Sandpit daemon (sandboxes for coding agents)
-Documentation=https://github.com/itbm/sandpit/blob/main/docs/install.md
+Documentation=https://github.com/itbm-labs/sandpit/blob/main/docs/install.md
 
 [Service]
 # sandpitd sends READY=1 when its API listens. Until then, systemd counts

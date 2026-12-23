@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/desktop/internal/security"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // stopMethod is the full name of the bound method that stops a sandbox.
-const stopMethod = "github.com/itbm/sandpit/desktop/internal/services.SandboxService.Stop"
+const stopMethod = "github.com/itbm-labs/sandpit/desktop/internal/services.SandboxService.Stop"
 
 // frameResult is the result of the script of TestDesktopNoFrames.
 type frameResult struct {

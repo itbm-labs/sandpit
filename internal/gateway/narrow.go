@@ -7,7 +7,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // narrowOnce applies the HTTP allow rules of a host to a request on a

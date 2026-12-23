@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has Move, which moves a sandbox from one daemon to another

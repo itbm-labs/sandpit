@@ -3,8 +3,8 @@ package sandbox
 import (
 	"slices"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // The limited features of a sandbox (Sandbox.Limited) come from three

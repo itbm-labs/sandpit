@@ -3,7 +3,7 @@ package gateway
 import (
 	"net/http"
 
-	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/internal/oauth"
 )
 
 // The token endpoints of kit credentials.

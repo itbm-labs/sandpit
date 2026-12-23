@@ -4,7 +4,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // blockedPage builds the plain text page for a blocked request. The values

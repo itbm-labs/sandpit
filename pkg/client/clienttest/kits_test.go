@@ -11,8 +11,8 @@ import (
 	"time"
 	"weak"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // wantKitLibErr checks that err is a *client.Error with the status, the

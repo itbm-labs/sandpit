@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // ocsfLinesOf decodes each line of out as a JSON object.

@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // This file has the ssh mode: a fake ssh program for the tests of the

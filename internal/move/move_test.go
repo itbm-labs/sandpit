@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/templates/layoutstage"
-	"github.com/itbm/sandpit/internal/templates/savelayer"
+	"github.com/itbm-labs/sandpit/internal/templates/layoutstage"
+	"github.com/itbm-labs/sandpit/internal/templates/savelayer"
 )
 
 // testManifest returns a valid manifest with the disk forms formats.
@@ -31,7 +31,7 @@ func testManifest(formats ...string) *Manifest {
 			Agent:     "claude",
 			Mode:      "mountless",
 			Workdir:   "/home/agent/workspace",
-			Template:  TemplateRef{Ref: "ghcr.io/itbm/sandpit/claude:1", Digest: "sha256:" + strings.Repeat("a", 64)},
+			Template:  TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/claude:1", Digest: "sha256:" + strings.Repeat("a", 64)},
 			Resources: Resources{CPUs: 2, MemoryBytes: 4 << 30, DiskBytes: 8 << 30},
 			Labels:    map[string]string{"team": "core"},
 			Env:       map[string]string{"FOO": "bar"},

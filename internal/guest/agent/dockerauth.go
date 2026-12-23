@@ -5,7 +5,7 @@ package agent
 import (
 	"fmt"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // The Docker configuration of docker-auth@1 (Config.Kit.DockerAuth).

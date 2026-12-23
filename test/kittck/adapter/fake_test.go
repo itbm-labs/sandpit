@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // fakeDaemon is a daemon for the tests. It keeps sandboxes by name and

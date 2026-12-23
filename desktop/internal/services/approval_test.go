@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/oauth"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/oauth"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // fakeQueue is a fake approval queue.

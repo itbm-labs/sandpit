@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // TestPluginShapes checks the request of DriverPlugins.

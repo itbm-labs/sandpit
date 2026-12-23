@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // lockedBuffer is a bytes.Buffer that is safe for concurrent writes.

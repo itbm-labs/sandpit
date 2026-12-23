@@ -17,9 +17,9 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"golang.org/x/crypto/ssh/agent"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/kits"
-	"github.com/itbm/sandpit/internal/sshagent"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/kits"
+	"github.com/itbm-labs/sandpit/internal/sshagent"
 )
 
 // The kit capability types ssh-agent@1 and git-identity@1.

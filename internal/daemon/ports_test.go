@@ -5,9 +5,9 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/gateway"
-	"github.com/itbm/sandpit/internal/portfwd"
-	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/gateway"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
 )
 
 // TestPortRegistryShared checks that the gateway and the sandbox manager

@@ -32,25 +32,27 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 
-	"github.com/itbm/sandpit/desktop/frontend"
-	"github.com/itbm/sandpit/desktop/internal/approvalui"
-	"github.com/itbm/sandpit/desktop/internal/bridge"
-	"github.com/itbm/sandpit/desktop/internal/notify"
-	"github.com/itbm/sandpit/desktop/internal/security"
-	"github.com/itbm/sandpit/desktop/internal/services"
-	"github.com/itbm/sandpit/desktop/internal/tray"
-	"github.com/itbm/sandpit/desktop/internal/update"
-	"github.com/itbm/sandpit/internal/editor"
-	"github.com/itbm/sandpit/internal/paths"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/desktop/frontend"
+	"github.com/itbm-labs/sandpit/desktop/internal/approvalui"
+	"github.com/itbm-labs/sandpit/desktop/internal/bridge"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify"
+	"github.com/itbm-labs/sandpit/desktop/internal/security"
+	"github.com/itbm-labs/sandpit/desktop/internal/services"
+	"github.com/itbm-labs/sandpit/desktop/internal/tray"
+	"github.com/itbm-labs/sandpit/desktop/internal/update"
+	"github.com/itbm-labs/sandpit/internal/editor"
+	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Names of the app.
 const (
 	// AppID is the application ID. On Linux, it is the GTK application ID
-	// and the D-Bus name of the app.
-	AppID = "io.github.itbm.sandpit.desktop"
+	// and the D-Bus name of the app. It has an underscore, because AppStream
+	// does not accept a hyphen. The bundle ID on macOS does not permit an
+	// underscore, so it has the hyphen.
+	AppID = "io.github.itbm_labs.sandpit.desktop"
 	// ProgramName is the name of the program for the window manager.
 	ProgramName = "sandpit-desktop"
 	// MainWindow is the name of the main window.

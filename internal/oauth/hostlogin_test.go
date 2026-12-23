@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/secrets"
 )
 
 // The secrets of the host login tests. No log line, error text or page

@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // Port forwarding.

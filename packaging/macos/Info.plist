@@ -16,7 +16,7 @@
 	<key>CFBundleIconFile</key>
 	<string>Sandpit</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.itbm.sandpit.desktop</string>
+	<string>io.github.itbm-labs.sandpit.desktop</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>

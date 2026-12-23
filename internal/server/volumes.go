@@ -4,8 +4,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/itbm/sandpit/internal/sandbox"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // The kit volumes (volume@1) and the host-mount folders of kits

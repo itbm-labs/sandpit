@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/termtext"
+	"github.com/itbm-labs/sandpit/internal/termtext"
 )
 
 // The verbs of the adapter. The first group is the adapter contract of the

@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/credhelper"
+	"github.com/itbm-labs/sandpit/internal/credhelper"
 )
 
 // The TestLatest tests run the helpers against the real tools. The

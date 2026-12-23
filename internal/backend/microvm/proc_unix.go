@@ -5,7 +5,7 @@ package microvm
 import (
 	"os"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // The parts of the helper start that are the same on all Unix systems.

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // Manifest is the first member of a bundle. Its JSON form is the schema

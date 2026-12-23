@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/config"
 )
 
 // The remote socket, the TLS listener and the driver plug-ins are restart

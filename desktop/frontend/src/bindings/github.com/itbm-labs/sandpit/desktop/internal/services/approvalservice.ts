@@ -30,7 +30,7 @@ import * as $models from "./models.js";
  * and refuses an allow for a short time after the approval window shows.
  */
 export function Answer(id: string, decision: string, scope: string): $CancellablePromise<api$0.Approval | null> {
-    return $Call.ByID(4183245764, id, decision, scope);
+    return $Call.ByID(816001209, id, decision, scope);
 }
 
 /**
@@ -42,7 +42,7 @@ export function Answer(id: string, decision: string, scope: string): $Cancellabl
  * after the approval window shows.
  */
 export function AnswerKit(id: string, decision: string, scope: string, reject: string[] | null): $CancellablePromise<api$0.Approval | null> {
-    return $Call.ByID(2619332920, id, decision, scope, reject);
+    return $Call.ByID(4053586875, id, decision, scope, reject);
 }
 
 /**
@@ -50,14 +50,14 @@ export function AnswerKit(id: string, decision: string, scope: string, reject: s
  * needs an answer (Answer), so Dismiss does not take one.
  */
 export function Dismiss(id: string): $CancellablePromise<void> {
-    return $Call.ByID(3392272950, id);
+    return $Call.ByID(501361101, id);
 }
 
 /**
  * List returns the approvals that wait.
  */
 export function List(): $CancellablePromise<api$0.Approval[] | null> {
-    return $Call.ByID(3447503438);
+    return $Call.ByID(3989720823);
 }
 
 /**
@@ -67,7 +67,7 @@ export function List(): $CancellablePromise<api$0.Approval[] | null> {
  * it again with CheckLoginURL. It opens the canonical form of the URL.
  */
 export function OpenLogin(id: string): $CancellablePromise<void> {
-    return $Call.ByID(4079135919, id);
+    return $Call.ByID(3637419584, id);
 }
 
 /**
@@ -77,5 +77,5 @@ export function OpenLogin(id: string): $CancellablePromise<void> {
  * returns the approvals that wait.
  */
 export function Queue(): $CancellablePromise<$models.ApprovalQueue> {
-    return $Call.ByID(4173864245);
+    return $Call.ByID(3628515686);
 }

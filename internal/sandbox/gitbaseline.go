@@ -16,9 +16,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/itbm/sandpit/internal/events"
-	"github.com/itbm/sandpit/internal/realpath"
-	"github.com/itbm/sandpit/internal/workspace"
+	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
 // The Git guard keeps its snapshot in memory. A sandbox keeps running when

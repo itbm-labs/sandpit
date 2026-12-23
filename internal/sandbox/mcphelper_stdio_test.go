@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/internal/mcpgw"
-	"github.com/itbm/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/internal/mcpgw"
+	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

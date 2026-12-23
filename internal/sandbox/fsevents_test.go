@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/config"
-	"github.com/itbm/sandpit/internal/fsevents"
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/fsevents"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // fsGuest is the file event replay of a fake guest agent. It records the

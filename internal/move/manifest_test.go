@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // manifestJSON returns the JSON of m without the checks of EncodeManifest.

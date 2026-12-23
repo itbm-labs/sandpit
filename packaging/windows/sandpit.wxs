@@ -110,8 +110,8 @@
     <Launch Condition="Installed OR WINDOWS_BUILD &gt;= 19041"
             Message="Sandpit needs Windows 10 version 2004 or later, or Windows 11." />
 
-    <Property Id="ARPURLINFOABOUT" Value="https://github.com/itbm/sandpit" />
-    <Property Id="ARPHELPLINK" Value="https://github.com/itbm/sandpit/blob/main/docs/install.md" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/itbm-labs/sandpit" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/itbm-labs/sandpit/blob/main/docs/install.md" />
 
     <!-- A running sandbox holds sandpit-vmm.exe and openvmm.exe open. The
          Restart Manager shows the programs that use the files, but it must

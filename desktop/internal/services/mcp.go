@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/itbm/sandpit/internal/mcpdef"
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client"
+	"github.com/itbm-labs/sandpit/internal/mcpdef"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // Limits of the MCP data that the app sends to the front end. The tool

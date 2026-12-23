@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/editor"
+	"github.com/itbm-labs/sandpit/internal/editor"
 )
 
 // statOf returns a Stat that finds only the given files, as executable

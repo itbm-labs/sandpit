@@ -8,8 +8,8 @@ import (
 	"net"
 	"sync"
 
-	"github.com/itbm/sandpit/internal/guestproto"
-	"github.com/itbm/sandpit/internal/overlay"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/overlay"
 )
 
 // The layer export of an export VM.

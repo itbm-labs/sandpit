@@ -15,7 +15,7 @@ import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
 /** Full name of the services package, for the method IDs. */
-export const servicesPkg = "github.com/itbm/sandpit/desktop/internal/services";
+export const servicesPkg = "github.com/itbm-labs/sandpit/desktop/internal/services";
 
 /** RecordedCall is a call of a mocked method. */
 export interface RecordedCall {
@@ -219,7 +219,7 @@ service("SandboxService", {
       resources: req.resources ?? { cpus: 4, memory_bytes: 8 << 30 },
       started_at: null,
       state: "creating" as api.SandboxState,
-      template: { ref: req.template || `ghcr.io/itbm/sandpit-templates/${req.agent}:latest` },
+      template: { ref: req.template || `ghcr.io/itbm-labs/sandpit-templates/${req.agent}:latest` },
       workspace: req.workspace ?? "",
     };
     if (req.display) {
@@ -1424,7 +1424,7 @@ service("TemplateService", {
     const id = nextID("build");
     const b = { info: { id, request: req, started_at: now(), done: false, exit_code: 0, cancelled: false }, lines: [] as string[] };
     state.builds.push(b);
-    const steps = ["Step 1/3: FROM ghcr.io/itbm/sandpit-templates/base:latest", "Step 2/3: RUN apt-get install -y ripgrep", "Step 3/3: COPY . /opt/tools", `Built ${req.tag || req.official}`];
+    const steps = ["Step 1/3: FROM ghcr.io/itbm-labs/sandpit-templates/base:latest", "Step 2/3: RUN apt-get install -y ripgrep", "Step 3/3: COPY . /opt/tools", `Built ${req.tag || req.official}`];
     steps.forEach((line, i) => {
       later(200 * (i + 1), () => {
         if (b.info.done) {
@@ -1952,7 +1952,7 @@ service("UpdateService", {
       throw new MockError(
         "forbidden",
         "the app cannot replace its own files; install the new version in the same way as this one",
-        "Download the new version from https://github.com/itbm/sandpit/releases",
+        "Download the new version from https://github.com/itbm-labs/sandpit/releases",
       );
     }
     if (!u.release || (u.state !== "available" && u.state !== "error")) {

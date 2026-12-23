@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // fakeScopes returns user scopes on fake cgroup and proc folders, as user

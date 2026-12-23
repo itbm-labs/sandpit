@@ -3,7 +3,7 @@ package server
 import (
 	"net/http"
 
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // ShutdownDaemon implements api.ServerInterface. It stops the daemon as

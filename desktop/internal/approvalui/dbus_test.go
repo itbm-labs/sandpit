@@ -9,9 +9,9 @@ import (
 
 	"github.com/godbus/dbus/v5"
 
-	"github.com/itbm/sandpit/desktop/internal/notify"
-	"github.com/itbm/sandpit/desktop/internal/notify/dbustest"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify"
+	"github.com/itbm-labs/sandpit/desktop/internal/notify/dbustest"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // TestDBusNotifications runs the controller with the D-Bus notifier on a

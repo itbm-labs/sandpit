@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/internal/display/displaytest"
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display/displaytest"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // The fake Xvnc of the display tests is the test binary with the name

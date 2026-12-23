@@ -87,7 +87,7 @@ func TestLaunchdLifecycle(t *testing.T) {
 	asUser(t, 501)
 	m, fl, r := newFakeLaunchd(t)
 	ctx := t.Context()
-	if m.Kind() != KindLaunchd || !strings.HasSuffix(fl.plist, "/Library/LaunchAgents/io.github.itbm.sandpit.sandpitd.plist") {
+	if m.Kind() != KindLaunchd || !strings.HasSuffix(fl.plist, "/Library/LaunchAgents/io.github.itbm-labs.sandpit.sandpitd.plist") {
 		t.Fatalf("kind %s, plist %s", m.Kind(), fl.plist)
 	}
 	if err := m.Start(ctx); !errors.Is(err, ErrNotInstalled) {

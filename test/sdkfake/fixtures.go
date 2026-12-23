@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // The test data of the fake. The values are fixed, so that the SDK tests
@@ -70,7 +70,7 @@ func loadFixtures(fake *clienttest.Server) {
 		Labels:    &map[string]string{"project": "app"},
 		Resources: api.Resources{Cpus: ptr(2), MemoryBytes: ptr(4 * gib), DiskBytes: ptr(20 * gib)},
 		Services:  &[]string{"anthropic", "github"},
-		Template:  api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/claude-code:1"},
+		Template:  api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1"},
 		Ports: &[]api.Port{{
 			GuestPort: 3000, HostPort: 3000, HostIp: ptr("127.0.0.1"),
 			Protocol: ptr(api.PortProtocolTcp), State: ptr(api.PortStateListening), Sandbox: ptr(nameClaude),
@@ -83,22 +83,22 @@ func loadFixtures(fake *clienttest.Server) {
 		Workspace: ptr("/home/sdk/src/api"),
 		Mounts:    []api.Mount{{Source: "/home/sdk/src/api", Destination: "/home/sdk/src/api", Review: ptr(true)}},
 		Services:  &[]string{"openai"},
-		Template:  api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/codex:1"},
+		Template:  api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/codex:1"},
 	})
 	fake.AddSandbox(api.Sandbox{
 		Id: idShell, Name: nameShell, Agent: "shell", Backend: "gvisor",
 		State: api.SandboxStateError, Mode: api.Mountless, CreatedAt: fixtureTime.Add(-5 * time.Minute),
 		Error:    ptr("The sandbox stopped: the disk limit (2 GiB) is full."),
-		Template: api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/base:1"},
+		Template: api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/base:1"},
 	})
 
 	fake.Lock()
 	defer fake.Unlock()
 	fake.CPUUsage[idClaude] = int64(42 * time.Second)
 	fake.Templates = []api.Template{
-		{Id: "sha256-c1a0de", Ref: "ghcr.io/itbm/sandpit/claude-code:1", Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: fixtureTime.Add(-48 * time.Hour), InUse: true},
-		{Id: "sha256-c0de20", Ref: "ghcr.io/itbm/sandpit/codex:1", Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: fixtureTime.Add(-30 * time.Hour), InUse: true},
-		{Id: "sha256-ba5e00", Ref: "ghcr.io/itbm/sandpit/base:1", Digest: "sha256:ba5e000000000000000000000000000000000000000000000000000000000003", SizeBytes: 402 << 20, PulledAt: fixtureTime.Add(-80 * time.Hour), InUse: true},
+		{Id: "sha256-c1a0de", Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1", Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: fixtureTime.Add(-48 * time.Hour), InUse: true},
+		{Id: "sha256-c0de20", Ref: "ghcr.io/itbm-labs/sandpit/codex:1", Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: fixtureTime.Add(-30 * time.Hour), InUse: true},
+		{Id: "sha256-ba5e00", Ref: "ghcr.io/itbm-labs/sandpit/base:1", Digest: "sha256:ba5e000000000000000000000000000000000000000000000000000000000003", SizeBytes: 402 << 20, PulledAt: fixtureTime.Add(-80 * time.Hour), InUse: true},
 	}
 	fake.Rules = []api.PolicyRule{
 		{Id: "r-user-1", Decision: api.RuleDecisionAllow, Kind: api.Network, Hosts: []string{"*.internal.example.com"}, Source: api.PolicyRuleSourceUser},

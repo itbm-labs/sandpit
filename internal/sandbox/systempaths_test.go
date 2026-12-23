@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/itbm/sandpit/internal/backend"
-	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
 
 // The BROWSER, review and kit folders of the guest are system paths: a

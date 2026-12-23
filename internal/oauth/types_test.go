@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/approvals"
 )
 
 func TestParseLoginMethod(t *testing.T) {

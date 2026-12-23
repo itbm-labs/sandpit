@@ -8,7 +8,7 @@ import (
 	"log/slog"
 	"runtime"
 
-	"github.com/itbm/sandpit/internal/vmm/vmmconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // errUnsupported tells why this build has no vz helper.

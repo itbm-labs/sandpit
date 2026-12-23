@@ -26,7 +26,7 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/itbm/sandpit/internal/winsec"
+	"github.com/itbm-labs/sandpit/internal/winsec"
 )
 
 // ErrWrongUser is returned for a peer that is another user.

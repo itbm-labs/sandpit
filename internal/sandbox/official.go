@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/itbm/sandpit/internal/workspace"
-	officialtemplates "github.com/itbm/sandpit/templates"
+	"github.com/itbm-labs/sandpit/internal/workspace"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The official agent templates are not published. The CLI builds each one

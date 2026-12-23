@@ -22,7 +22,7 @@ import * as $models from "./models.js";
  * https (see opener.ParseURL), and then shows no dialog.
  */
 export function OpenURL(raw: string): $CancellablePromise<boolean> {
-    return $Call.ByID(899716371, raw);
+    return $Call.ByID(3913206622, raw);
 }
 
 /**
@@ -30,7 +30,7 @@ export function OpenURL(raw: string): $CancellablePromise<boolean> {
  * the user cancels.
  */
 export function PickFile(title: string): $CancellablePromise<string> {
-    return $Call.ByID(3615731853, title);
+    return $Call.ByID(4037519978, title);
 }
 
 /**
@@ -38,19 +38,19 @@ export function PickFile(title: string): $CancellablePromise<string> {
  * when the user cancels.
  */
 export function PickFolder(title: string): $CancellablePromise<string> {
-    return $Call.ByID(1064364823, title);
+    return $Call.ByID(882940328, title);
 }
 
 /**
  * ShowMain shows the main window at a route of the front end.
  */
 export function ShowMain(route: string): $CancellablePromise<void> {
-    return $Call.ByID(655141718, route);
+    return $Call.ByID(1499886253, route);
 }
 
 /**
  * Version returns the version of the app.
  */
 export function Version(): $CancellablePromise<$models.AppInfo> {
-    return $Call.ByID(1685690414);
+    return $Call.ByID(3914461443);
 }

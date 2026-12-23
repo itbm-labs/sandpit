@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/pkg/api"
-	"github.com/itbm/sandpit/pkg/client/clienttest"
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 // The IDs and names of the demo sandboxes.
@@ -46,7 +46,7 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 		Resources:        api.Resources{Cpus: ptr(4), MemoryBytes: ptr(8 * gib), DiskBytes: ptr(20 * gib)},
 		MemoryUsageBytes: ptr(int64(1536) << 20),
 		Services:         &[]string{"anthropic", "github"},
-		Template:         api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/claude-code:1"},
+		Template:         api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1"},
 		Ports: &[]api.Port{{
 			GuestPort: 3000, HostPort: 3000, HostIp: ptr("127.0.0.1"),
 			Protocol: ptr(api.PortProtocolTcp), State: ptr(api.PortStateListening), Sandbox: ptr(nameClaude),
@@ -60,18 +60,18 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 		Resources:        api.Resources{Cpus: ptr(2), MemoryBytes: ptr(4 * gib)},
 		MemoryUsageBytes: ptr(int64(812) << 20),
 		Services:         &[]string{"openai"},
-		Template:         api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/codex:1"},
+		Template:         api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/codex:1"},
 	})
 	f.AddSandbox(api.Sandbox{
 		Id: idGemini, Name: "gemini-docs", Agent: "gemini", Backend: "gvisor",
 		State: api.SandboxStateStopped, Mode: api.Clone, CreatedAt: now.Add(-72 * time.Hour),
 		Workspace: ptr("/home/demo/src/docs"),
-		Template:  api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/gemini:1"},
+		Template:  api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/gemini:1"},
 	})
 	f.AddSandbox(api.Sandbox{
 		Id: idShell, Name: "shell-scratch", Agent: "shell", Backend: "gvisor",
 		State: api.SandboxStateStopped, Mode: api.Mountless, CreatedAt: now.Add(-5 * time.Minute),
-		Template: api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/base:1"},
+		Template: api.TemplateRef{Ref: "ghcr.io/itbm-labs/sandpit/base:1"},
 	})
 	f.SetReview(idCodex, api.ReviewDiff{Changes: []api.ReviewChange{
 		{
@@ -102,10 +102,10 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 	f.CPUUsage[idClaude] = int64(95 * time.Second)
 	f.CPUUsage[idCodex] = int64(12 * time.Second)
 	f.Templates = []api.Template{
-		{Id: "sha256-c1a0de", Ref: "ghcr.io/itbm/sandpit/claude-code:1", Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: now.Add(-48 * time.Hour), InUse: true},
-		{Id: "sha256-c0de20", Ref: "ghcr.io/itbm/sandpit/codex:1", Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: now.Add(-30 * time.Hour), InUse: true},
-		{Id: "sha256-6e1111", Ref: "ghcr.io/itbm/sandpit/gemini:1", Digest: "sha256:6e11110000000000000000000000000000000000000000000000000000000003", Agent: ptr("gemini"), SizeBytes: 901 << 20, PulledAt: now.Add(-80 * time.Hour), InUse: true},
-		{Id: "sha256-ba5e00", Ref: "ghcr.io/itbm/sandpit/base:1", Digest: "sha256:ba5e000000000000000000000000000000000000000000000000000000000004", SizeBytes: 402 << 20, PulledAt: now.Add(-80 * time.Hour), InUse: true},
+		{Id: "sha256-c1a0de", Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1", Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: now.Add(-48 * time.Hour), InUse: true},
+		{Id: "sha256-c0de20", Ref: "ghcr.io/itbm-labs/sandpit/codex:1", Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: now.Add(-30 * time.Hour), InUse: true},
+		{Id: "sha256-6e1111", Ref: "ghcr.io/itbm-labs/sandpit/gemini:1", Digest: "sha256:6e11110000000000000000000000000000000000000000000000000000000003", Agent: ptr("gemini"), SizeBytes: 901 << 20, PulledAt: now.Add(-80 * time.Hour), InUse: true},
+		{Id: "sha256-ba5e00", Ref: "ghcr.io/itbm-labs/sandpit/base:1", Digest: "sha256:ba5e000000000000000000000000000000000000000000000000000000000004", SizeBytes: 402 << 20, PulledAt: now.Add(-80 * time.Hour), InUse: true},
 	}
 	f.Rules = []api.PolicyRule{
 		{Id: "r-user-1", Decision: api.RuleDecisionAllow, Kind: api.Network, Hosts: []string{"*.internal.example.com"}, Source: api.PolicyRuleSourceUser},

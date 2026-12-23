@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/sinks"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/sinks"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // fakeSinks is a SinkService with a fixed list. It keeps the credentials

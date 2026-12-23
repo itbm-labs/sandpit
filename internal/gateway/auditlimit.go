@@ -5,8 +5,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm/sandpit/internal/audit"
-	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
 // Limits of the audit records of one sandbox. A guest can make DNS records

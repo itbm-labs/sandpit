@@ -14,7 +14,7 @@
 # template. CI builds this image on the base target of
 # templates/docker-bake.hcl.
 
-ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 # The npm version of OpenCode (the package opencode-ai). Change it only
@@ -69,7 +69,7 @@ LABEL io.sandpit.agent.name="opencode" \
       io.sandpit.agent.env='{"OPENCODE_DISABLE_AUTOUPDATE":"1"}' \
       org.opencontainers.image.title="Sandpit template for OpenCode" \
       org.opencontainers.image.description="OpenCode on the Sandpit base template" \
-      org.opencontainers.image.source="https://github.com/itbm/sandpit" \
+      org.opencontainers.image.source="https://github.com/itbm-labs/sandpit" \
       org.opencontainers.image.vendor="The Sandpit Authors"
 
 USER agent

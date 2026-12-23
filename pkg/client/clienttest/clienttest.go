@@ -37,10 +37,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/itbm/sandpit/internal/realpath"
-	"github.com/itbm/sandpit/internal/templates/imageref"
-	"github.com/itbm/sandpit/internal/workspace"
-	"github.com/itbm/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/templates/imageref"
+	"github.com/itbm-labs/sandpit/internal/workspace"
+	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
 // Request is a request that the fake received.
@@ -372,7 +372,7 @@ func (s *Server) addSandbox(sb api.Sandbox) *api.Sandbox {
 		sb.State = api.SandboxStateRunning
 	}
 	if sb.Template.Ref == "" {
-		sb.Template.Ref = "ghcr.io/itbm/sandpit/" + sb.Agent + ":1"
+		sb.Template.Ref = "ghcr.io/itbm-labs/sandpit/" + sb.Agent + ":1"
 	}
 	if sb.Mounts == nil {
 		sb.Mounts = []api.Mount{}

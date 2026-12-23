@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/itbm/sandpit/internal/display"
-	"github.com/itbm/sandpit/internal/display/displaytest"
+	"github.com/itbm-labs/sandpit/internal/display"
+	"github.com/itbm-labs/sandpit/internal/display/displaytest"
 )
 
 func TestParseSize(t *testing.T) {

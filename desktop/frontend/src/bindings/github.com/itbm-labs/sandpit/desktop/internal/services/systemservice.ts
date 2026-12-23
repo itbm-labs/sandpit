@@ -28,14 +28,14 @@ import * as $models from "./models.js";
  * DaemonSettings returns the default backend and resources of the daemon.
  */
 export function DaemonSettings(): $CancellablePromise<api$0.DaemonSettings | null> {
-    return $Call.ByID(3512009497);
+    return $Call.ByID(4001571216);
 }
 
 /**
  * DiskUsage returns the disk use of templates and sandboxes.
  */
 export function DiskUsage(): $CancellablePromise<api$0.DiskUsage | null> {
-    return $Call.ByID(1603167512);
+    return $Call.ByID(2666348835);
 }
 
 /**
@@ -43,14 +43,14 @@ export function DiskUsage(): $CancellablePromise<api$0.DiskUsage | null> {
  * the daemon does not run.
  */
 export function Doctor(): $CancellablePromise<doctor$0.Check[] | null> {
-    return $Call.ByID(1588115275);
+    return $Call.ByID(3796634);
 }
 
 /**
  * Info returns the system information of the daemon.
  */
 export function Info(): $CancellablePromise<api$0.SystemInfo | null> {
-    return $Call.ByID(2619627908);
+    return $Call.ByID(3314132189);
 }
 
 /**
@@ -59,7 +59,7 @@ export function Info(): $CancellablePromise<api$0.SystemInfo | null> {
  * daemon starts at login. Then it starts the daemon when it does not run.
  */
 export function InstallService(): $CancellablePromise<$models.ServiceStatus | null> {
-    return $Call.ByID(2689865806);
+    return $Call.ByID(2605386155);
 }
 
 /**
@@ -68,7 +68,7 @@ export function InstallService(): $CancellablePromise<$models.ServiceStatus | nu
  * of the result to LogsAfter to get the next lines.
  */
 export function Logs(tail: number): $CancellablePromise<logs$0.Page | null> {
-    return $Call.ByID(2404939995, tail);
+    return $Call.ByID(854304942, tail);
 }
 
 /**
@@ -76,7 +76,7 @@ export function Logs(tail: number): $CancellablePromise<logs$0.Page | null> {
  * Call it again with the new offset to follow the log.
  */
 export function LogsAfter(offset: number, n: number): $CancellablePromise<logs$0.Page | null> {
-    return $Call.ByID(289723731, offset, n);
+    return $Call.ByID(883539492, offset, n);
 }
 
 /**
@@ -86,7 +86,7 @@ export function LogsAfter(offset: number, n: number): $CancellablePromise<logs$0
  * result is clean and has limits.
  */
 export function Plugins(): $CancellablePromise<api$0.DriverPlugin[] | null> {
-    return $Call.ByID(3034112952);
+    return $Call.ByID(402387923);
 }
 
 /**
@@ -95,7 +95,7 @@ export function Plugins(): $CancellablePromise<api$0.DriverPlugin[] | null> {
  * secret. The app itself connects only to the local daemon.
  */
 export function RemoteAccess(): $CancellablePromise<api$0.RemoteAccess | null> {
-    return $Call.ByID(3518666984);
+    return $Call.ByID(1881193489);
 }
 
 /**
@@ -103,14 +103,14 @@ export function RemoteAccess(): $CancellablePromise<api$0.RemoteAccess | null> {
  * name. The sink then sends no credential headers.
  */
 export function RemoveSinkCredential(name: string): $CancellablePromise<void> {
-    return $Call.ByID(816892586, name);
+    return $Call.ByID(67768207, name);
 }
 
 /**
  * RestartDaemon stops and starts the daemon. The sandboxes keep running.
  */
 export function RestartDaemon(): $CancellablePromise<$models.DaemonState | null> {
-    return $Call.ByID(2552586811);
+    return $Call.ByID(2684198024);
 }
 
 /**
@@ -119,14 +119,14 @@ export function RestartDaemon(): $CancellablePromise<$models.DaemonState | null>
  * token cannot connect to the daemon after this.
  */
 export function RevokeToken(id: string): $CancellablePromise<boolean> {
-    return $Call.ByID(2921402587, id);
+    return $Call.ByID(1561773720, id);
 }
 
 /**
  * ServiceStatus returns the state of the per-user service of the daemon.
  */
 export function ServiceStatus(): $CancellablePromise<$models.ServiceStatus | null> {
-    return $Call.ByID(1536167389);
+    return $Call.ByID(4161779414);
 }
 
 /**
@@ -138,7 +138,7 @@ export function ServiceStatus(): $CancellablePromise<$models.ServiceStatus | nul
  * one.
  */
 export function SetSinkCredential(name: string, headers: $models.SinkHeader[] | null): $CancellablePromise<void> {
-    return $Call.ByID(4017441986, name, headers);
+    return $Call.ByID(3009358053, name, headers);
 }
 
 /**
@@ -148,7 +148,7 @@ export function SetSinkCredential(name: string, headers: $models.SinkHeader[] | 
  * text in the result is clean and has limits.
  */
 export function Sinks(): $CancellablePromise<api$0.EventSink[] | null> {
-    return $Call.ByID(2936698136);
+    return $Call.ByID(2306889051);
 }
 
 /**
@@ -157,14 +157,14 @@ export function Sinks(): $CancellablePromise<api$0.EventSink[] | null> {
  * answers.
  */
 export function StartDaemon(): $CancellablePromise<$models.DaemonState | null> {
-    return $Call.ByID(495031720);
+    return $Call.ByID(4099622487);
 }
 
 /**
  * State tells if the daemon answers.
  */
 export function State(): $CancellablePromise<$models.DaemonState> {
-    return $Call.ByID(1060918685);
+    return $Call.ByID(169213838);
 }
 
 /**
@@ -172,7 +172,7 @@ export function State(): $CancellablePromise<$models.DaemonState> {
  * keep running.
  */
 export function StopDaemon(): $CancellablePromise<$models.DaemonState | null> {
-    return $Call.ByID(965610796);
+    return $Call.ByID(237379997);
 }
 
 /**
@@ -181,7 +181,7 @@ export function StopDaemon(): $CancellablePromise<$models.DaemonState | null> {
  * token. To make a token, use the CLI: sandpit token create.
  */
 export function Tokens(): $CancellablePromise<api$0.Token[] | null> {
-    return $Call.ByID(1229886394);
+    return $Call.ByID(3913975755);
 }
 
 /**
@@ -189,7 +189,7 @@ export function Tokens(): $CancellablePromise<api$0.Token[] | null> {
  * and launchd, this also stops the daemon. The sandboxes keep running.
  */
 export function UninstallService(): $CancellablePromise<$models.ServiceStatus | null> {
-    return $Call.ByID(3199114113);
+    return $Call.ByID(3683850736);
 }
 
 /**
@@ -199,5 +199,5 @@ export function UninstallService(): $CancellablePromise<$models.ServiceStatus | 
  * default of the host.
  */
 export function UpdateDaemonSettings(u: api$0.DaemonSettingsUpdate): $CancellablePromise<api$0.DaemonSettings | null> {
-    return $Call.ByID(919509148, u);
+    return $Call.ByID(1514799485, u);
 }
