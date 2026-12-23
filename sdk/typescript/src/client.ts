@@ -330,6 +330,13 @@ export interface ImportTemplateOptions extends CallOptions {
 /** The query of policyLogOCSF. */
 export type PolicyLogOCSFParams = Query<"getPolicyLogOCSF">;
 
+/**
+ * The filter of ocsfEvents: the types, the sandbox, the Last-Event-ID and
+ * the signal, as in EventFilter. The OCSF stream does not connect again,
+ * so it has no reconnect settings.
+ */
+export type OCSFEventFilter = Pick<EventFilter, "types" | "sandbox" | "lastEventId" | "signal">;
+
 type Answer<T> = { data?: T; error?: unknown; response: { status: number; ok: boolean } };
 
 /**
@@ -1541,6 +1548,48 @@ export class Sandpit {
       const res = await this.fetch(withQuery("/v1/events", q), { headers, signal });
       return okStream(res, signal);
     }, { ...filter, signal: ended });
+  }
+
+  /**
+   * ocsfEvents opens the event stream of the daemon in the OCSF format
+   * (GET /v1/events?format=ocsf). It returns the stream of bytes: one OCSF
+   * 1.10.0 record as JSON on each line (application/x-ndjson). Skip empty
+   * lines: the daemon sends them to keep the connection open. The
+   * metadata.sequence of a record is the sequence number of its event.
+   *
+   * The stream stays open until you cancel it, the signal aborts or the
+   * connection breaks. Sandpit.close also ends it. It does not connect
+   * again: to continue, call ocsfEvents again with lastEventId set to the
+   * metadata.sequence of the last record. The SDK does not limit the
+   * length of a line. ocsfEvents throws the error of the connection, and a
+   * RequestError when the answer is not JSON lines, for example from an
+   * older daemon. The records hold data from sandboxes, for example host
+   * names: escape them before you show them.
+   */
+  async ocsfEvents(filter: OCSFEventFilter = {}): Promise<ReadableStream<Uint8Array>> {
+    const ndjson = "application/x-ndjson";
+    // close ends the stream with the signal.
+    const stop = this.#stopStreams.signal;
+    const signal = filter.signal ? AbortSignal.any([filter.signal, stop]) : stop;
+    const q = new URLSearchParams({ format: "ocsf" });
+    if (filter.types !== undefined && filter.types.length > 0) {
+      q.set("types", filter.types.join(","));
+    }
+    if (filter.sandbox) {
+      q.set("sandbox", filter.sandbox);
+    }
+    const headers: Record<string, string> = { accept: ndjson };
+    if (filter.lastEventId) {
+      headers["last-event-id"] = filter.lastEventId;
+    }
+    const res = await this.fetch(withQuery("/v1/events", q), { headers, signal });
+    const body = await okStream(res, signal);
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    if (type !== ndjson) {
+      await body.cancel().catch(() => undefined);
+      throw new RequestError(`the daemon did not send OCSF records: the answer has the type ${goQuote(type)}`);
+    }
+    return body;
   }
 
   /**

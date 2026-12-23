@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   Code,
   HostError,
+  RequestError,
   Sandpit,
   SandpitError,
   isConflict,
@@ -15,6 +16,42 @@ import {
   type Operation,
 } from "../src/index.js";
 import { startFake, type Fake } from "./fake.js";
+import { json, startServer, type TestServer } from "./server.js";
+
+// An OCSF record, with the fields that the tests read.
+interface OCSFRecord {
+  class_uid: number;
+  metadata: { sequence?: number; log_name?: string };
+}
+
+// readRecords reads n OCSF records (lines that are not empty) from a
+// stream of JSON lines, then cancels the stream.
+async function readRecords(stream: ReadableStream<Uint8Array>, n: number): Promise<OCSFRecord[]> {
+  const reader = stream.getReader();
+  const dec = new TextDecoder();
+  const recs: OCSFRecord[] = [];
+  let buf = "";
+  try {
+    while (recs.length < n) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      buf += dec.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0 && recs.length < n) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line !== "") {
+          recs.push(JSON.parse(line) as OCSFRecord);
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return recs;
+}
 
 // tarFile returns a tar stream with one regular file.
 function tarFile(name: string, text: string): Uint8Array {
@@ -250,6 +287,131 @@ describe("client on a Unix socket", () => {
     expect(JSON.stringify(c)).not.toContain("secretvalue");
     expect(String(c)).not.toContain("secretvalue");
     void c.close();
+  });
+});
+
+describe("OCSF events of the fake daemon", () => {
+  let fake: Fake;
+
+  beforeAll(async () => {
+    fake = await startFake("--events", "50ms");
+  });
+
+  afterAll(async () => {
+    await fake?.stop();
+  });
+
+  it("reads the events as OCSF records and continues after a sequence number", async () => {
+    const sp = Sandpit.connect({ host: fake.env.SANDPIT_HOST });
+    try {
+      const recs = await readRecords(await sp.ocsfEvents({ types: ["network.decision"], sandbox: "sdk-claude" }), 3);
+      expect(recs.length).toBe(3);
+      for (const r of recs) {
+        expect(r.class_uid).toBeTypeOf("number");
+        expect(r.metadata.sequence).toBeTypeOf("number");
+      }
+      const seqs = recs.map((r) => r.metadata.sequence ?? 0);
+      expect(seqs[1]).toBeGreaterThan(seqs[0]);
+      expect(seqs[2]).toBeGreaterThan(seqs[1]);
+      // The daemon sends the records after Last-Event-ID again.
+      const again = await readRecords(
+        await sp.ocsfEvents({ types: ["network.decision"], sandbox: "sdk-claude", lastEventId: String(seqs[0]) }),
+        2,
+      );
+      expect(again.map((r) => r.metadata.sequence)).toEqual([seqs[1], seqs[2]]);
+    } finally {
+      await sp.close();
+    }
+  });
+
+  it("ends an open OCSF event stream at close", async () => {
+    const sp = Sandpit.connect({ host: fake.env.SANDPIT_HOST });
+    const stream = await sp.ocsfEvents();
+    const reader = stream.getReader();
+    expect((await reader.read()).done).toBe(false);
+    await sp.close();
+    let err: unknown;
+    for (let i = 0; i < 1000 && err === undefined; i++) {
+      await reader.read().then(
+        (r) => {
+          if (r.done) {
+            err = new Error("the stream ended with no error");
+          }
+        },
+        (e: unknown) => (err = e),
+      );
+    }
+    expect(err).toBeInstanceOf(RequestError);
+    expect((err as Error).message).toBe("the client is closed");
+    await expect(sp.ocsfEvents()).rejects.toThrow();
+  });
+
+  it("stops the OCSF event stream with the signal", async () => {
+    const sp = Sandpit.connect({ host: fake.env.SANDPIT_HOST });
+    try {
+      const ac = new AbortController();
+      const reader = (await sp.ocsfEvents({ signal: ac.signal })).getReader();
+      expect((await reader.read()).done).toBe(false);
+      ac.abort(new Error("stop now"));
+      let err: unknown;
+      for (let i = 0; i < 1000 && err === undefined; i++) {
+        await reader.read().catch((e: unknown) => (err = e));
+      }
+      expect((err as Error).message).toBe("stop now");
+    } finally {
+      await sp.close();
+    }
+  });
+});
+
+describe("OCSF event requests", () => {
+  let srv: TestServer;
+  let sp: Sandpit;
+
+  beforeAll(async () => {
+    srv = await startServer();
+    sp = Sandpit.connect({ host: srv.host });
+  });
+
+  afterAll(async () => {
+    await sp?.close();
+    await srv?.close();
+  });
+
+  it("asks for the OCSF format and JSON lines, with the filter and Last-Event-ID", async () => {
+    srv.handler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8" });
+      res.end('{"class_uid":4001,"metadata":{"sequence":8}}\n\n{"class_uid":2004,"metadata":{"sequence":9}}\n');
+    };
+    const before = srv.requests.length;
+    const recs = await readRecords(await sp.ocsfEvents({ types: ["network.decision", "alert"], sandbox: "sb 1", lastEventId: "7" }), 5);
+    expect(recs.map((r) => r.metadata.sequence)).toEqual([8, 9]);
+    const req = srv.requests[before];
+    expect(req.method).toBe("GET");
+    expect(req.url).toBe("/v1/events?format=ocsf&types=network.decision%2Calert&sandbox=sb+1");
+    expect(req.headers.accept).toBe("application/x-ndjson");
+    expect(req.headers["last-event-id"]).toBe("7");
+    await readRecords(await sp.ocsfEvents(), 1);
+    expect(srv.requests[before + 1].url).toBe("/v1/events?format=ocsf");
+    expect(srv.requests[before + 1].headers["last-event-id"]).toBeUndefined();
+  });
+
+  it("refuses an answer that is not JSON lines", async () => {
+    srv.handler = (_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end("id: 1\nevent: alert\ndata: {}\n\n");
+    };
+    const err = await sp.ocsfEvents().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RequestError);
+    expect((err as Error).message).toBe('the daemon did not send OCSF records: the answer has the type "text/event-stream"');
+  });
+
+  it("gives the error of the daemon", async () => {
+    srv.handler = (_req, res) => json(res, 400, { code: "invalid_argument", message: "Last-Event-ID must be a sequence number" });
+    const err = await sp.ocsfEvents({ lastEventId: "x" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandpitError);
+    expect((err as SandpitError).status).toBe(400);
+    expect((err as SandpitError).code).toBe(Code.Invalid);
   });
 });
 

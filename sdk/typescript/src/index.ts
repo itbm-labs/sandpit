@@ -21,6 +21,7 @@ export {
   type ListPolicyRulesParams,
   type ListSandboxesParams,
   type ListVolumesParams,
+  type OCSFEventFilter,
   type PatchOptions,
   type PatchTextOptions,
   type PolicyLogOCSFParams,

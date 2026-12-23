@@ -39,12 +39,14 @@ describe.skipIf(host === "")("the SDK with a real daemon", () => {
   const name = `sdk-ts-e2e-${process.pid}-${Date.now().toString(36)}`;
   let sp: Sandpit;
   let events: EventStream;
+  let ocsf: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let sb: Sandbox | undefined;
 
   beforeAll(async () => {
     sp = Sandpit.fromEnv();
     await sp.health();
     events = await sp.events({ types: ["sandbox.state"] });
+    ocsf = (await sp.ocsfEvents({ types: ["sandbox.state"], sandbox: name })).getReader();
     const op = await sp.createSandbox({ agent: "shell", name, mode: "mountless", template, start: true });
     const done = await sp.wait(op.id);
     sb = done.sandbox ?? (await sp.getSandbox(name));
@@ -52,6 +54,7 @@ describe.skipIf(host === "")("the SDK with a real daemon", () => {
 
   afterAll(async () => {
     await events?.close();
+    await ocsf?.cancel().catch(() => undefined);
     if (sp) {
       // Remove the sandbox also when its start failed.
       try {
@@ -79,6 +82,34 @@ describe.skipIf(host === "")("the SDK with a real daemon", () => {
         expect(r.value.seq).toBeGreaterThan(0);
         break;
       }
+    }
+  });
+
+  it("reads the state event of the new sandbox as an OCSF record", async () => {
+    const signal = AbortSignal.timeout(60_000);
+    const timeout = new Promise<never>((_, reject) =>
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true }),
+    );
+    const dec = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const i = buf.indexOf("\n");
+      if (i < 0) {
+        const r = await Promise.race([ocsf!.read(), timeout]);
+        expect(r.done).toBe(false);
+        buf += dec.decode(r.value, { stream: true });
+        continue;
+      }
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (line === "") {
+        continue;
+      }
+      const rec = JSON.parse(line) as { class_uid?: unknown; metadata?: { sequence?: number }; application?: { name?: string } };
+      expect(rec.class_uid).toBeTypeOf("number");
+      expect(rec.metadata?.sequence).toBeGreaterThan(0);
+      expect(rec.application?.name).toBe(name);
+      break;
     }
   });
 

@@ -126,6 +126,23 @@ the stream. `Sandpit.close` also ends each open event stream with a
 
 The SDK refuses a line longer than 1 MiB and event data larger than 4 MiB.
 
+`ocsfEvents` returns the same events as OCSF records. It takes `types`,
+`sandbox`, `lastEventId` and `signal`, and returns a web `ReadableStream`
+with one JSON object on each line:
+
+```ts
+const stream = await sandpit.ocsfEvents({ types: ["network.decision"] });
+```
+
+Skip empty lines: the daemon sends them to keep the connection open. The
+`metadata.sequence` of a record is the sequence number of its event. This
+stream does not connect again when the connection breaks. To continue,
+call `ocsfEvents` again with `lastEventId` set to the `metadata.sequence`
+of the last record. The SDK does not limit the length of a line. An
+answer that is not JSON lines, for example from an older daemon, gives a
+`RequestError`. Cancel the stream or abort the `signal` to end it.
+`Sandpit.close` also ends it.
+
 ## Attach
 
 `attach` connects to a command session of `createExec`:
@@ -182,6 +199,7 @@ Some helpers send or return a tar stream or a stream of lines:
 | `exportSandbox` | Returns the move bundle of a stopped sandbox. |
 | `importSandbox` | Sends a move bundle, and returns the operation. |
 | `importTemplate` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
+| `ocsfEvents` | Returns the event stream as OCSF records, one JSON object on each line. The stream stays open. See [Events](#events). |
 | `policyLogOCSF` | Returns the network log as OCSF records, one JSON object on each line. |
 | `sandboxPatch` | Returns the patch of a sandbox in review mode. |
 
