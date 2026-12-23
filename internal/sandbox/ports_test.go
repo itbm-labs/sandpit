@@ -21,6 +21,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/neterr"
 	"github.com/itbm/sandpit/internal/portfwd"
 )
 
@@ -111,7 +112,7 @@ func wantRefused(t *testing.T, addr netip.AddrPort) {
 		c.Close()
 		t.Fatalf("dial %s: a listener accepted the connection", addr)
 	}
-	if !errors.Is(err, syscall.ECONNREFUSED) {
+	if !neterr.Is(err, syscall.ECONNREFUSED) {
 		t.Fatalf("dial %s: %v, want connection refused", addr, err)
 	}
 }
@@ -127,7 +128,7 @@ func wantReset(t *testing.T, c net.Conn) {
 		if err == nil {
 			continue
 		}
-		if !errors.Is(err, syscall.ECONNRESET) {
+		if !neterr.Is(err, syscall.ECONNRESET) {
 			t.Fatalf("read: %v, want a connection reset", err)
 		}
 		return
@@ -141,7 +142,7 @@ func wantReset(t *testing.T, c net.Conn) {
 func wantResetDial(t *testing.T, addr netip.AddrPort) {
 	t.Helper()
 	c, err := net.DialTimeout("tcp", addr.String(), 5*time.Second)
-	if errors.Is(err, syscall.ECONNRESET) {
+	if neterr.Is(err, syscall.ECONNRESET) {
 		return
 	}
 	if err != nil {
@@ -760,7 +761,7 @@ func TestPortGuestRefusesOperation(t *testing.T) {
 		if err == nil {
 			c.Close()
 		}
-		return errors.Is(err, syscall.ECONNREFUSED)
+		return neterr.Is(err, syscall.ECONNREFUSED)
 	})
 	if p := te.portOf(sb.Name, a); p.State != portfwd.StateFailed || p.Hint != oldGuestHint {
 		t.Fatalf("status: %+v", p)

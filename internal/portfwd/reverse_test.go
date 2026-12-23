@@ -571,6 +571,10 @@ func (c *smallConn) SetWriteBuffer(n int) error {
 		return syscall.ENOBUFS
 	}
 	c.size = n
+	// The real socket has the same limit on macOS.
+	if b, ok := c.Conn.(interface{ SetWriteBuffer(int) error }); ok {
+		return b.SetWriteBuffer(n)
+	}
 	return nil
 }
 

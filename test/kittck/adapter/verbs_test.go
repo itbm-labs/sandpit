@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -627,9 +628,19 @@ func TestCLIName(t *testing.T) {
 }
 
 func TestNewExecCLIDropsSecret(t *testing.T) {
+	// The folder of true and false is not the same on each system.
+	prog := func(name string) string {
+		t.Helper()
+		p, err := exec.LookPath(name)
+		if err != nil {
+			t.Skipf("the test needs the program %s: %v", name, err)
+		}
+		return p
+	}
+	truePath, falsePath := prog("true"), prog("false")
 	c, err := newExecCLI(func(k string) string {
 		if k == envSandpit {
-			return "/bin/true"
+			return truePath
 		}
 		return ""
 	}, []string{"PATH=/bin", envBoundSecret + "=v", "KIT_TCK_SKILL_NAME=x"})
@@ -642,7 +653,7 @@ func TestNewExecCLIDropsSecret(t *testing.T) {
 	if _, err := c.output(t.Context(), "version"); err != nil {
 		t.Fatal(err)
 	}
-	c.path = "/bin/false"
+	c.path = falsePath
 	_, err = c.output(t.Context(), "--no-input", "exec", "NAME", "--", "secret-arg")
 	if err == nil || strings.Contains(err.Error(), "secret-arg") || !strings.Contains(err.Error(), "sandpit exec exited with 1") {
 		t.Fatalf("error %v", err)

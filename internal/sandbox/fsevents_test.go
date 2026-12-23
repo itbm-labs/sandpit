@@ -266,9 +266,9 @@ func TestFileEventsReplay(t *testing.T) {
 func TestFileEventsRoots(t *testing.T) {
 	fe := newFSEnv(t)
 	ws := workspaceDir(t, "roots")
-	extra := t.TempDir()
-	ro := t.TempDir()
-	file := filepath.Join(t.TempDir(), "notes.txt")
+	extra := realTempDir(t)
+	ro := realTempDir(t)
+	file := filepath.Join(realTempDir(t), "notes.txt")
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}

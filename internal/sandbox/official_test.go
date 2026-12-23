@@ -23,7 +23,7 @@ func importOfficial(t *testing.T, te *testEnv, ref string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(t.TempDir(), "image.tar")
+	p := filepath.Join(realTempDir(t), "image.tar")
 	img := testImage(t, map[string]string{templates.LabelAgentName: "kiro"}, "/home/agent/workspace")
 	if err := tarball.WriteToFile(p, tag, img); err != nil {
 		t.Fatal(err)

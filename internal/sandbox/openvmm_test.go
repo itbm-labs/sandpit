@@ -33,7 +33,9 @@ func withOpenVMM(vm *fakeVM) envOpt {
 func TestOpenVMMBackend(t *testing.T) {
 	te := newTestEnv(t)
 	tpl := "oci-layout:" + te.layout + ":shell"
-	_, err := te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "a"), Template: tpl, Backend: "openvmm"})
+	// The test sets the system, so that it is the same on each host.
+	setHostOS(t, "linux")
+	_, err := te.m.Create(bg, CreateRequest{Agent: "shell", Template: tpl, Backend: "openvmm"})
 	if e := wantCode(t, err, CodeUnavailable); e.Message != "the openvmm backend needs Windows" || !strings.Contains(e.Hint, "On Linux") {
 		t.Errorf("openvmm on Linux: %+v", e)
 	}

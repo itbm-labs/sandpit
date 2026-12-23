@@ -1028,10 +1028,23 @@ func wantCode(t *testing.T, err error, code string) *Error {
 	return e
 }
 
-// workspaceDir makes a workspace folder with the base name.
+// realTempDir returns a new folder with no symbolic link in its path. The
+// temporary folder of the system can have one, for example on macOS, and
+// the manager keeps some paths in their real form.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	d, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// workspaceDir makes a workspace folder with the base name. Its path has
+// no symbolic link.
 func workspaceDir(t *testing.T, base string) string {
 	t.Helper()
-	d := filepath.Join(t.TempDir(), base)
+	d := filepath.Join(realTempDir(t), base)
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		t.Fatal(err)
 	}

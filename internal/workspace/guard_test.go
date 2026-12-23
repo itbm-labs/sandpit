@@ -231,6 +231,12 @@ func TestGitGuardHooksFolderSymlink(t *testing.T) {
 		}
 	})
 	log.wait(t, hookAlert("hooks", "restored"))
+	// The guard sends this alert before it writes the files of the folder.
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if b, err := os.ReadFile(filepath.Join(hooks, "pre-push")); err == nil && len(b) > 0 {
+			break
+		}
+	}
 	fi, err := os.Lstat(hooks)
 	if err != nil || !fi.IsDir() {
 		t.Fatalf("hooks = %v, %v", fi, err)

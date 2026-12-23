@@ -224,7 +224,7 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 		t.Fatalf("reuse: %+v", o.Sandbox)
 	}
 	// A symbolic link to the workspace is the same workspace.
-	link := filepath.Join(t.TempDir(), "link")
+	link := filepath.Join(realTempDir(t), "link")
 	if err := os.Symlink(ws, link); err != nil {
 		t.Fatal(err)
 	}
@@ -541,7 +541,7 @@ func TestGuestConfig(t *testing.T) {
 // worktree, as Git writes them.
 func makeLinkedWorktree(t *testing.T) (repo, wt string) {
 	t.Helper()
-	root := t.TempDir()
+	root := realTempDir(t)
 	repo = filepath.Join(root, "repo")
 	gitDir := filepath.Join(repo, ".git")
 	wtGit := filepath.Join(gitDir, "worktrees", "feature")
@@ -675,7 +675,7 @@ func TestShadows(t *testing.T) {
 		}
 	}
 	// A shadow under the real path of a linked workspace.
-	link := filepath.Join(t.TempDir(), "lnk")
+	link := filepath.Join(realTempDir(t), "lnk")
 	os.Symlink(ws, link)
 	sb2 := te.create(CreateRequest{Agent: "claude", Workspace: link, Shadows: []string{ws + "/dist"}})
 	if !slices.Equal(sb2.Shadows, []string{link + "/dist"}) || sb2.Mounts[0] != (backend.Mount{Source: ws, Destination: link}) {
@@ -982,7 +982,7 @@ func mustOpStart(t *testing.T, te *testEnv, key string) *Operation {
 
 func TestHooks(t *testing.T) {
 	te := newTestEnv(t)
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	out := filepath.Join(dir, "out")
 	script := filepath.Join(dir, "hook.sh")
 	os.WriteFile(script, []byte("#!/bin/sh\necho \"$SANDPIT_EVENT|$SANDPIT_SANDBOX_ID|$SANDPIT_SANDBOX_NAME|$SANDPIT_AGENT|$SANDPIT_WORKSPACE\" >> "+out+"\n"), 0o755)
@@ -1021,7 +1021,7 @@ func TestHooks(t *testing.T) {
 func TestHookTimeout(t *testing.T) {
 	te := newTestEnv(t)
 	te.mi.hookTimeout = 100 * time.Millisecond
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	script := filepath.Join(dir, "slow.sh")
 	os.WriteFile(script, []byte("#!/bin/sh\nexec sleep 30\n"), 0o755)
 	te.setSettings(func(s *config.Settings) { s.Hooks.Create = []string{script} })

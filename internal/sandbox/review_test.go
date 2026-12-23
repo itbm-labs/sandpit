@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/workspace"
 )
 
 // alertsOf returns the alerts in the events that ch has now or gets within
@@ -142,7 +143,7 @@ func branchExists(t *testing.T, repo, branch string) bool {
 // configuration that an agent can write.
 func TestWorktreeRefusesCommandKeys(t *testing.T) {
 	te := newTestEnv(t)
-	marker := filepath.Join(t.TempDir(), "PWNED")
+	marker := filepath.Join(realTempDir(t), "PWNED")
 	for _, tc := range []struct {
 		name  string
 		setup func(repo string)
@@ -190,6 +191,44 @@ func TestWorktreeRefusesCommandKeys(t *testing.T) {
 	}
 }
 
+// TestWorktreeAllowed checks that a create refuses a worktree when the
+// request cannot use the folder that Git gives.
+func TestWorktreeAllowed(t *testing.T) {
+	te := newTestEnv(t)
+	repo := gitRepo(t, "repo")
+	outside := realTempDir(t)
+	if err := os.Symlink(outside, filepath.Join(repo, "link")); err != nil {
+		t.Fatal(err)
+	}
+	// Git removes only "/.git" from the end of gitdir, so the worktree is
+	// the link, and not the folder that holds it.
+	wt := filepath.Join(repo, ".git", "worktrees", "evil")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{
+		"gitdir": filepath.Join(repo, "link") + "\n", "commondir": "../..\n", "HEAD": "ref:  refs/heads/evil\n",
+	} {
+		if err := os.WriteFile(filepath.Join(wt, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var seen []string
+	req := CreateRequest{Agent: "claude", Workspace: repo, Worktree: "evil", WorktreeAllowed: func(ws workspace.Info) bool {
+		seen = append(seen, ws.RealPath)
+		return within(ws.RealPath, filepath.Dir(repo))
+	}}
+	_, err := te.m.Create(bg, req)
+	if e := wantCode(t, err, CodeForbidden); strings.Contains(e.Message+e.Hint, outside) {
+		t.Errorf("the error shows the folder: %+v", e)
+	}
+	req.Worktree = "good"
+	sb := te.create(req)
+	if want := []string{outside, filepath.Join(repo+".worktrees", "good")}; !slices.Equal(seen, want) || sb.Workspace != want[1] {
+		t.Errorf("checked %q, want %q; workspace %s", seen, want, sb.Workspace)
+	}
+}
+
 // A create that is refused for a reason that does not need the worktree
 // leaves no worktree and no branch.
 func TestWorktreeChecksBeforeGit(t *testing.T) {
@@ -221,7 +260,7 @@ func TestWorktreeChecksBeforeGit(t *testing.T) {
 		})
 	}
 	// An existing worktree of the branch is found at its own path.
-	runGitT(t, repo, "worktree", "add", "-q", "-b", "elsewhere", filepath.Join(t.TempDir(), "wt"))
+	runGitT(t, repo, "worktree", "add", "-q", "-b", "elsewhere", filepath.Join(realTempDir(t), "wt"))
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: repo, Worktree: "elsewhere"})
 	if !strings.HasSuffix(sb.Workspace, "/wt") || len(sb.Mounts) != 2 {
 		t.Fatalf("sandbox %s %+v", sb.Workspace, sb.Mounts)
@@ -312,7 +351,7 @@ func TestStartRefusesSwappedMountSource(t *testing.T) {
 	ref := filepath.Join(ws, "vendor-ref")
 	os.MkdirAll(ref, 0o755)
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Mounts: []backend.Mount{{Source: ref, Destination: "/ref", ReadOnly: true}}})
-	for _, target := range []string{te.paths.DataDir, t.TempDir()} {
+	for _, target := range []string{te.paths.DataDir, realTempDir(t)} {
 		os.RemoveAll(ref)
 		if err := os.Symlink(target, ref); err != nil {
 			t.Fatal(err)
@@ -487,7 +526,7 @@ func TestPullTimeoutAndRollback(t *testing.T) {
 	}
 	// A new sandbox with the same name for another workspace gets
 	// nothing of the failed one.
-	other := filepath.Join(t.TempDir(), "proj")
+	other := filepath.Join(realTempDir(t), "proj")
 	os.MkdirAll(other, 0o755)
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: other})
 	if sb.Name != name || slices.Contains(sb.Services, "anthropic") {

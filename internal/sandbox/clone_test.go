@@ -406,7 +406,7 @@ func TestCloneRemoteConflictAndRollback(t *testing.T) {
 
 	// A create that fails after the remote was added removes it.
 	op, err = te.m.Create(context.Background(), CreateRequest{Agent: "claude", Workspace: repo, Mode: ModeClone, Name: "gone",
-		Template: "oci-layout:" + filepath.Join(t.TempDir(), "missing") + ":x"})
+		Template: "oci-layout:" + filepath.Join(realTempDir(t), "missing") + ":x"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestCloneLinkedWorktree(t *testing.T) {
 	allowTempClones(t)
 	te := newTestEnv(t)
 	repo := gitRepo(t, "repo")
-	wt := filepath.Join(t.TempDir(), "wt")
+	wt := filepath.Join(realTempDir(t), "wt")
 	runGitT(t, repo, "worktree", "add", "-q", "-b", "feature", wt)
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: wt, Mode: ModeClone, Name: "wt"})
 	common := filepath.Join(repo, ".git")

@@ -19,7 +19,11 @@ import (
 // TestCheckPluginProgram checks the owner and the mode of a plug-in
 // program and of its folders.
 func TestCheckPluginProgram(t *testing.T) {
-	dir := t.TempDir()
+	// The check names the real folder of the program.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	mk := func(t *testing.T, dirMode, fileMode os.FileMode) string {
 		t.Helper()
 		d := filepath.Join(dir, strings.ReplaceAll(t.Name(), "/", "_"))

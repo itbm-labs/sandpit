@@ -305,7 +305,9 @@ func TestMoveDiskImage(t *testing.T) {
 	if plan.DiskFormat != move.DiskFormatImage || !plan.NeedsTemplate {
 		t.Fatalf("plan %+v", plan)
 	}
-	if parts := bundleParts(t, bundle); parts[move.PartDisk] != 2 || parts[move.PartRootfs] != 0 {
+	// On Linux, the holes of the image are not in the bundle, so it has one
+	// part for each range of data. Another system can give larger ranges.
+	if parts := bundleParts(t, bundle); parts[move.PartDisk] < 1 || goruntime.GOOS == "linux" && parts[move.PartDisk] != 2 || parts[move.PartRootfs] != 0 {
 		t.Fatalf("bundle parts %v", parts)
 	}
 	got := dst.get("disky")

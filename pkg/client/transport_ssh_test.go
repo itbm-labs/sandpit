@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -39,11 +40,13 @@ import (
 //     script that runs ssh.
 //
 // fakeSSHLogEnv names a file that gets the arguments of each run as a JSON
-// line.
+// line. fakeSSHLiveEnv names a file that gets the number of fake ssh programs
+// that run at the start of each run (recordFakeSSHLive).
 const (
 	fakeSSHEnv      = "SANDPIT_CLIENT_TEST_FAKE_SSH"
 	fakeSSHLogEnv   = "SANDPIT_CLIENT_TEST_FAKE_SSH_LOG"
 	fakeSSHChildEnv = "SANDPIT_CLIENT_TEST_FAKE_SSH_CHILD"
+	fakeSSHLiveEnv  = "SANDPIT_CLIENT_TEST_FAKE_SSH_LIVE"
 
 	// fakeSSHSocketEnv has the real socket of the fake daemon. The path in
 	// an ssh:// host is a path on the server, so it is a Unix path also
@@ -66,6 +69,12 @@ func fakeSSH(mode string, args []string) int {
 			b, _ := json.Marshal(args)
 			_, _ = f.Write(append(b, '\n'))
 			f.Close()
+		}
+	}
+	if p := os.Getenv(fakeSSHLiveEnv); p != "" {
+		if err := recordFakeSSHLive(p); err != nil {
+			fmt.Fprintln(os.Stderr, "fake ssh:", err)
+			return 2
 		}
 	}
 	socket, ok := fakeSSHSocket(args)
@@ -132,6 +141,59 @@ func fakeSSH(mode string, args []string) int {
 	}
 	fmt.Fprintln(os.Stderr, "fake ssh: unknown mode")
 	return 2
+}
+
+// recordFakeSSHLive adds a line "pid N" for this process to the file name,
+// and then a line "live N" with the number of the processes in the file that
+// still run. The client frees the place of an ssh process only after it
+// waits for the process, so a process that ended does not count. Of two
+// processes that start at the same time, one or both count the other.
+func recordFakeSSHLive(name string) error {
+	f, err := os.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := fmt.Fprintf(f, "pid %d\n", os.Getpid()); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(name)
+	if err != nil {
+		return err
+	}
+	live := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		var pid int
+		if n, _ := fmt.Sscanf(line, "pid %d", &pid); n != 1 {
+			continue
+		}
+		if p, err := os.FindProcess(pid); err == nil {
+			if p.Signal(syscall.Signal(0)) == nil {
+				live++
+			}
+			_ = p.Release()
+		}
+	}
+	_, err = fmt.Fprintf(f, "live %d\n", live)
+	return err
+}
+
+// fakeSSHMaxLive returns the largest number of fake ssh programs that ran at
+// the same time, from the file of recordFakeSSHLive.
+func fakeSSHMaxLive(t *testing.T, name string) int {
+	t.Helper()
+	data, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	most := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		var live int
+		if n, _ := fmt.Sscanf(line, "live %d", &live); n == 1 {
+			most = max(most, live)
+		}
+	}
+	return most
 }
 
 // fakeSSHSocket checks the arguments: -o BatchMode=yes [-p PORT] --
@@ -373,9 +435,16 @@ func TestSSHConnectionLimit(t *testing.T) {
 // A WebSocket keeps its ssh process after the HTTP transport hands over
 // the connection, and the process still counts: with 4 attach sessions
 // open, a request waits until a session ends.
+//
+// The test counts the ssh processes that run at the same time. The total
+// number of runs is not constant: the HTTP transport goes on with the dial
+// of a request that timed out, so that dial and the dial of the next request
+// can each start ssh when a session ends.
 func TestSSHProcessLimitWithWebSockets(t *testing.T) {
 	srv := clienttest.New(t)
 	exe, log := useFakeSSHProxy(t, srv)
+	live := filepath.Join(t.TempDir(), "live")
+	t.Setenv(fakeSSHLiveEnv, live)
 	srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})
 	c, err := New("ssh://server"+remoteSocket, WithSSHCommand(exe))
 	if err != nil {
@@ -395,11 +464,15 @@ func TestSSHProcessLimitWithWebSockets(t *testing.T) {
 		}
 		sessions = append(sessions, s)
 	}
+	runs := len(fakeSSHRuns(t, log))
 	short, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	_, err = c.Health(short)
 	cancel()
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("a request with 4 sessions open: %v, want a timeout", err)
+	}
+	if n := len(fakeSSHRuns(t, log)); n != runs {
+		t.Errorf("%d ssh runs with 4 sessions open, want %d", n, runs)
 	}
 	sessions[0].Close()
 	long, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -411,8 +484,14 @@ func TestSSHProcessLimitWithWebSockets(t *testing.T) {
 		s.Close()
 	}
 	c.CloseIdleConnections()
-	if n := len(fakeSSHRuns(t, log)); n > maxSSHConns+2 {
+	// One run for the exec requests, one for each session, and one for each
+	// of the two health requests.
+	if n := len(fakeSSHRuns(t, log)); n > maxSSHConns+3 {
 		t.Errorf("%d ssh runs", n)
+	}
+	// Windows cannot tell with a signal if a process runs.
+	if n := fakeSSHMaxLive(t, live); n != maxSSHConns && runtime.GOOS != "windows" {
+		t.Errorf("%d ssh processes at the same time, want %d", n, maxSSHConns)
 	}
 }
 
