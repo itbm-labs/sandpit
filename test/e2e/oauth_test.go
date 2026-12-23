@@ -1495,7 +1495,7 @@ func TestAgentOAuth(t *testing.T) {
 				}
 			}
 			if !hit {
-				t.Errorf("the agent call did not reach %s with the real token of the login (exit code %d)", c.host, r.Code)
+				t.Errorf("the agent call did not reach %s with the real token of the login: %s", c.host, r)
 			}
 			t.Logf("the provider got %d refreshes during the agent call", fo.Count(countRefresh)-refreshes)
 			d.MustRun(t, "stop", name)

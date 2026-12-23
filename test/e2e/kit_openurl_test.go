@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -245,9 +246,14 @@ func TestKitAutoRestart(t *testing.T) {
 
 	d.WaitState(t, names["auto"], api.SandboxStateRunning, stateTimeout)
 	pollGuestFile(t, d, names["auto"], kitRestartLog, "started\nstarted\n")
-	if !strings.Contains(d.Log(), "auto-restart@1: started the sandbox again") {
-		t.Error("the daemon log does not tell about the start")
-	}
+	// The daemon writes the message after the start, and the guest can run
+	// its hook before that.
+	Poll(t, 10*time.Second, "the message about the start in the daemon log", func() error {
+		if !strings.Contains(d.Log(), "auto-restart@1: started the sandbox again") {
+			return errors.New("the daemon log does not tell about the start")
+		}
+		return nil
+	})
 	for _, k := range []string{"plain", "stopped"} {
 		if s := d.Inspect(t, names[k]); s.State != api.SandboxStateStopped {
 			t.Errorf("sandbox %s is %s after the restart, want stopped", k, s.State)
