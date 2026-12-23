@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/itbm/sandpit/internal/backend"
@@ -946,7 +945,7 @@ func moveStageError(err error, body *importReader) *Error {
 		return xerr
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return newError(CodeUnavailable, "Try again.", "the read of the bundle stream stopped")
-	case errors.Is(err, syscall.ENOSPC):
+	case isDiskFull(err):
 		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
 			"not enough free disk space for the sandbox import")
 	case errors.Is(err, move.ErrFormat), errors.Is(err, move.ErrLimit), errors.Is(err, move.ErrTruncated),
@@ -1327,7 +1326,7 @@ func moveTemplateError(ctx context.Context, err error) *Error {
 		return newError(CodeConflict, "", "the import stopped: %v", errPullRemoved)
 	case ctx.Err() != nil:
 		return asError(ctx.Err(), CodeUnavailable)
-	case errors.Is(err, syscall.ENOSPC):
+	case isDiskFull(err):
 		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
 			"not enough free disk space for the sandbox import: %s", cleanText(err.Error(), maxErrText))
 	}

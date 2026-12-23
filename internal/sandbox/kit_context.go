@@ -101,21 +101,15 @@ const kitContextGuidance = "## Sandpit\n\n" +
 const kitIndexIntro = "## Kits\n\n" +
 	"The kits of this sandbox give these instructions. Read the file of a kit before you use its tools.\n\n"
 
-// kitSkillTaken is the end of the error text of an OpKitStart answer when
-// something else has the name of a required skill in its skills folder.
-// It must be the text of errSkillTaken in guest/agent/kitcontext.go. A
-// guest agent with another text gives the general error of kit.start.
-const kitSkillTaken = "something else has the name of the skill in its skills folder"
-
 // kitSkillFailure returns the error of a guest answer to op whose error
-// text tells that the name of a required skill is in use (kitSkillTaken),
-// or nil. In a microVM, the daemon has no root file system of the template
-// on the host (readImageSkills), so only the guest agent finds an entry of
-// the image with the name of the skill. The error is the same conflict as
-// that of composeKitSkills. It compares the untrusted text of the guest
-// with a fixed text, and never shows it.
+// text tells that the name of a required skill is in use
+// (guestproto.KitSkillTaken), or nil. In a microVM, the daemon has no root
+// file system of the template on the host (readImageSkills), so only the
+// guest agent finds an entry of the image with the name of the skill. The
+// error is the same conflict as that of composeKitSkills. It compares the
+// untrusted text of the guest with a fixed text, and never shows it.
 func kitSkillFailure(sb *Sandbox, op, guestText string) *Error {
-	if op != guestproto.OpKitStart || !strings.HasSuffix(guestText, kitSkillTaken) {
+	if op != guestproto.OpKitStart || !strings.HasSuffix(guestText, guestproto.KitSkillTaken) {
 		return nil
 	}
 	return &Error{
@@ -364,13 +358,18 @@ func kitContextInputOf(comp *kits.Composition, tr *kits.Translation, workdir str
 // maxPlanTextLen is the longest display name of a kit in the index.
 const maxPlanTextLen = 200
 
+// kitContextNoLabel names a kit whose reference is not valid.
+const kitContextNoLabel = "unknown-kit"
+
 // kitContextLabel returns the text that names the kit ref in the index:
 // the reference of a registry kit, or the folder name and the tag of an
 // OCI layout or a kit folder, so that no host path goes into the guest.
+// A reference that is not valid can also be a host path, so it gets the
+// name kitContextNoLabel.
 func kitContextLabel(ref string) string {
 	r, err := kits.ParseRef(ref)
 	if err != nil {
-		return cleanText(ref, kits.MaxRefBytes)
+		return kitContextNoLabel
 	}
 	if r.Kind != kits.RefRegistry {
 		label := path.Base(strings.ReplaceAll(r.Dir, `\`, "/"))
@@ -791,6 +790,8 @@ func validKitSkillName(s string) bool {
 // a Sandpit folder or that holds one, give an error: the backend must not
 // mount another folder than the one that the user gave, and a guest with
 // a writable mount of a parent folder could change the store into a link.
+// A short name of Windows (RUNNER~1) is not a link: longHostPath expands
+// it before the check.
 // The log and the error never give the path.
 func (m *manager) readSkillStore(sandbox, dir string) (map[string]bool, error) {
 	const hint = "Give the real path of the host skill store, with no symbolic link in it and outside the Sandpit folders, or turn the host skill store off: --kit-skills-host-mode off"
@@ -802,7 +803,7 @@ func (m *manager) readSkillStore(sandbox, dir string) (map[string]bool, error) {
 	case err != nil:
 		m.log.Warn("cannot examine the host skill store; the kit skills folders get no host skills", "sandbox", sandbox, "err", pathErrText(err))
 		return nil, nil
-	case !sameHostPath(real, dir):
+	case !sameHostPath(real, longHostPath(dir)):
 		m.log.Warn("the path of the host skill store has a symbolic link; the start or the create is refused", "sandbox", sandbox)
 		return nil, &Error{Code: CodeForbidden, Reason: ReasonKitInvalid, Hint: hint,
 			Message: "kit_options.skills_host_store of sandbox " + sandbox + " has a symbolic link in its path"}

@@ -253,6 +253,11 @@ func TestKitContextLabel(t *testing.T) {
 		{"example.com/kits/tool:1", "example.com/kits/tool:1"},
 		{"oci-layout:/home/me/secret/kit:v1", "kit:v1"},
 		{"oci-layout:/home/me/secret/kit", "kit"},
+		{"", kitContextNoLabel},
+		{"docker-archive:/home/me/secret/kit.tar", kitContextNoLabel},
+		{"file:///home/me/secret/kit", kitContextNoLabel},
+		{"~/secret/kit", kitContextNoLabel},
+		{"/home/me/secret/kit\x00", kitContextNoLabel},
 	} {
 		if got := kitContextLabel(tt.ref); got != tt.want {
 			t.Errorf("kitContextLabel(%q) = %q, want %q", tt.ref, got, tt.want)
@@ -412,8 +417,8 @@ func TestComposeKitSkillsRefused(t *testing.T) {
 // off and a link out of the root file system give none.
 func TestReadImageSkills(t *testing.T) {
 	te := newTestEnv(t)
-	rootfs := t.TempDir()
-	outside := t.TempDir()
+	rootfs := realTempDir(t)
+	outside := realTempDir(t)
 	for _, d := range []string{"home/agent/skills/review", "home/agent/skills/lint", "home/agent/off/x", filepath.Join(outside, "leak")} {
 		p := d
 		if !filepath.IsAbs(p) {
@@ -464,7 +469,7 @@ func TestReadImageSkills(t *testing.T) {
 // missing, empty or wrong store gives none.
 func TestReadSkillStore(t *testing.T) {
 	te := newTestEnv(t)
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	read := func(p string) map[string]bool {
 		t.Helper()
 		got, err := te.mi.readSkillStore("sb", p)
@@ -479,7 +484,7 @@ func TestReadSkillStore(t *testing.T) {
 	if got := read(dir); got != nil {
 		t.Errorf("empty store: %v", got)
 	}
-	file := filepath.Join(t.TempDir(), "file")
+	file := filepath.Join(realTempDir(t), "file")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -502,7 +507,7 @@ func TestReadSkillStore(t *testing.T) {
 func TestReadSkillStoreRefused(t *testing.T) {
 	te := newTestEnv(t)
 	store := skillStore(t, "a")
-	link := filepath.Join(t.TempDir(), "link")
+	link := filepath.Join(realTempDir(t), "link")
 	if err := os.Symlink(store, link); err != nil {
 		t.Skipf("cannot make a symbolic link: %v", err)
 	}
@@ -634,7 +639,7 @@ func (te *testEnv) setContextGuest(id string) *fakeGuest {
 // skillStore makes a host skill store with the entries names.
 func skillStore(t *testing.T, names ...string) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	for _, n := range names {
 		if err := os.Mkdir(filepath.Join(dir, n), 0o700); err != nil {
 			t.Fatal(err)
@@ -766,7 +771,8 @@ func TestKitContextGuestSkillTaken(t *testing.T) {
 	sb := te.create(CreateRequest{Agent: "shell", Name: "taken", Kits: []kits.RefArgs{{Ref: ref}}})
 	te.setContextGuest(sb.ID)
 	// The text of errSkillTaken in guest/agent/kitcontext.go, and not the
-	// constant kitSkillTaken: a change of only one side must fail a test.
+	// constant guestproto.KitSkillTaken: the guest agent in an older
+	// microVM image sends this text, so a change of the constant must fail a test.
 	const guestText = "guest-text-must-not-show: the kit step agent-skills failed: skill 0: " +
 		"something else has the name of the skill in its skills folder"
 	te.setKitGuest(sb.ID, func(op string) guestproto.Response {
@@ -787,8 +793,8 @@ func TestKitContextGuestSkillTaken(t *testing.T) {
 	// the general error.
 	for _, tt := range []struct{ op, text string }{
 		{guestproto.OpKitStart, "the kit step agent-skills failed: skill 0: the image has no folder for the skill"},
-		{guestproto.OpKitStart, kitSkillTaken + ": more"},
-		{guestproto.OpKitInstall, kitSkillTaken},
+		{guestproto.OpKitStart, guestproto.KitSkillTaken + ": more"},
+		{guestproto.OpKitInstall, guestproto.KitSkillTaken},
 	} {
 		if xerr := kitSkillFailure(sb, tt.op, tt.text); xerr != nil {
 			t.Errorf("%s %q: %v", tt.op, tt.text, xerr)

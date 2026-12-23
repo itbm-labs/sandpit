@@ -268,7 +268,7 @@ func TestKitContextStart(t *testing.T) {
 		t.Fatalf("kit.start = %+v", resp)
 	}
 	// The daemon compares the end of the error with this text
-	// (kitSkillTaken in internal/sandbox/kit_context.go).
+	// (guestproto.KitSkillTaken).
 	if !strings.HasSuffix(resp.Error, "something else has the name of the skill in its skills folder") {
 		t.Errorf("error %q does not end with the text that the daemon knows", resp.Error)
 	}

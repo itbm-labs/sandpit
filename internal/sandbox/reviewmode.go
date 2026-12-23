@@ -849,7 +849,9 @@ func reviewSkip(sb *Sandbox, mt backend.Mount) []string {
 
 // reviewPaths converts the paths of a request to paths relative to the
 // workspace (review.CompareOptions.Paths). A path is relative, or an
-// absolute path in the workspace: the guest path or the real host path.
+// absolute path in the workspace: the guest path or the real host path. On
+// Windows, a host path is a path such as C:\proj\a.txt. reviewPaths changes
+// it to its guest path (workspace.GuestPathFor), as the CLI does.
 func reviewPaths(mt backend.Mount, in []string) ([]string, *Error) {
 	if len(in) > review.MaxApplyPaths {
 		return nil, errInvalid("Name fewer paths.", "too many paths: %d (the limit is %d)", len(in), review.MaxApplyPaths)
@@ -857,15 +859,26 @@ func reviewPaths(mt backend.Mount, in []string) ([]string, *Error) {
 	if len(in) == 0 {
 		return nil, nil
 	}
-	bases := []string{mt.Destination, filepath.ToSlash(mt.Source)}
+	bases := []string{mt.Destination}
+	if src := guestPath(mt.Source); src != "" {
+		bases = append(bases, src)
+	}
 	out := make([]string, 0, len(in))
 	for i, p := range in {
 		if p == "" || strings.IndexByte(p, 0) >= 0 {
 			return nil, errInvalid(reviewPathHint, "path %d is empty or has a NUL byte", i+1)
 		}
+		if hostOS == "windows" {
+			// A path that is not on a drive has no guest path, and stays
+			// as it is.
+			if g := guestPath(p); g != "" {
+				p = g
+			}
+		}
 		if path.IsAbs(p) || filepath.IsAbs(p) {
-			// filepath.IsAbs finds a host path of Windows, for example
-			// C:\proj\a.txt.
+			// filepath.IsAbs finds a host path of Windows with no guest
+			// path, for example a network share. It is not in the
+			// workspace.
 			rel, ok := "", false
 			c := path.Clean(filepath.ToSlash(p))
 			for _, base := range bases {

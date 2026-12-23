@@ -18,7 +18,7 @@ import (
 // an open of a FIFO waits for a writer.
 func TestReadImageSkillsFIFO(t *testing.T) {
 	te := newTestEnv(t)
-	rootfs := t.TempDir()
+	rootfs := realTempDir(t)
 	home := filepath.Join(rootfs, "home", "agent")
 	if err := os.MkdirAll(filepath.Join(home, "skills", "review"), 0o755); err != nil {
 		t.Fatal(err)
