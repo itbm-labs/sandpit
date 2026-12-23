@@ -109,6 +109,21 @@ func serveAgentAt(t testing.TB, p string, a agent.Agent) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	serveListener(t, ln, a)
+}
+
+// serveAgent serves a at a new path that the checks of this system accept
+// (listenEndpoint), and returns the path.
+func serveAgent(t testing.TB, a agent.Agent) string {
+	t.Helper()
+	ln, p := listenEndpoint(t)
+	serveListener(t, ln, a)
+	return p
+}
+
+// serveListener serves a on ln until the test ends.
+func serveListener(t testing.TB, ln net.Listener, a agent.Agent) {
+	t.Helper()
 	t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
