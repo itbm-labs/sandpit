@@ -432,7 +432,9 @@ When only the changes move as a layer, these parts also stay behind:
 
 The target keeps the changes as the template
 `sandpit.invalid/moved-NAME:ID`, where `ID` is the start of the new
-sandbox ID. `sandpit rm` removes this template with the sandbox.
+sandbox ID. When the whole disk image moves and the target does not have the
+template, the target keeps the unchanged template of the source with such a
+name. `sandpit rm` removes this template with the sandbox.
 
 ### Kits
 

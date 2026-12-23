@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -21,10 +22,12 @@ import (
 
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/move"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 )
@@ -350,6 +353,124 @@ func TestMoveDiskImageTemplateKnown(t *testing.T) {
 	dst.mustOp(dst.m.Remove(context.Background(), "local", false))
 	if _, err := dst.tpl.Get(local.Template.Digest); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// moveReviewDriver is a diskDriver that reads the upper layer of a stopped
+// sandbox.
+type moveReviewDriver struct {
+	*diskDriver
+	rd *reviewDriver
+}
+
+func (d *moveReviewDriver) ReviewList(ctx context.Context, id string, w io.Writer) error {
+	return d.rd.ReviewList(ctx, id, w)
+}
+
+func (d *moveReviewDriver) ReviewGet(ctx context.Context, id string, paths []string, w io.Writer) error {
+	return d.rd.ReviewGet(ctx, id, paths, w)
+}
+
+// TestMoveDiskImageReview checks that the changes that the user discarded
+// on the source do not come back on the target: the disk image still has
+// them, so the bundle tells the target what the first start must remove.
+func TestMoveDiskImageReview(t *testing.T) {
+	var sd *diskDriver
+	src := newMoveTarget(t, func(te *testEnv, o *Options) {
+		sd = &diskDriver{fakeDriver: te.drv, paths: te.paths}
+		o.Drivers = map[string]backend.Driver{"gvisor": &moveReviewDriver{diskDriver: sd, rd: &reviewDriver{fakeDriver: te.drv}}}
+	})
+	writeDaemonID(t, src)
+	var dd *diskDriver
+	dst := newMoveTarget(t, withDiskMover(&dd))
+	sb, ws, u := reviewBox(src, "moverev")
+	p, _ := sd.DiskFile(sb.ID)
+	if err := os.WriteFile(p, bytes.Repeat([]byte{7}, 8192), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u.file("a.txt", "guest\n")
+	u.file("b.txt", "guest b\n")
+	u.file("new.txt", "new\n")
+	if _, err := src.m.Apply(bg, sb.Name, review.ApplyRequest{Paths: []string{"a.txt"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := src.m.Apply(bg, sb.Name, review.ApplyRequest{Discard: true}); err != nil {
+		t.Fatal(err)
+	}
+	src.mustOp(src.m.Stop(bg, sb.Name, time.Second))
+
+	man, err := src.m.ExportManifest(bg, sb.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if man.ReviewPrune != nil || man.ReviewChanges != 0 {
+		t.Fatalf("the manifest of the check: %+v, %d changes", man.ReviewPrune, man.ReviewChanges)
+	}
+	plan, bundle, _ := moveSandbox(t, src, dst, sb.Name, ImportOptions{})
+	if plan.DiskFormat != move.DiskFormatImage {
+		t.Fatalf("plan %+v", plan)
+	}
+	mr := move.NewReader(bytes.NewReader(bundle), move.Limits{})
+	if _, err := mr.Next(); err != nil {
+		t.Fatal(err)
+	}
+	var sent []string
+	for _, it := range mr.Manifest().ReviewPrune {
+		sent = append(sent, it.Path)
+	}
+	want := []string{"a.txt", "b.txt", "new.txt"}
+	if !slices.Equal(sent, want) {
+		t.Fatalf("the prune list of the bundle: %v", sent)
+	}
+
+	got := dst.get(sb.Name)
+	if got.Mode != ModeReview || got.Workspace != ws || got.Review == nil {
+		t.Fatalf("the moved sandbox: %+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(dst.paths.SandboxDataDir(got.ID), reviewStateFile)); err != nil {
+		t.Fatalf("the review state file: %v", err)
+	}
+	g := dst.drv.guest(got.ID)
+	g.setForward(reviewFeatures, nil)
+	g.upper.file("a.txt", "guest\n")
+	g.upper.file("b.txt", "guest b\n")
+	g.upper.file("new.txt", "new\n")
+	dst.mustOp(dst.m.Start(bg, sb.Name))
+	if g.upper.has("a.txt") || g.upper.has("b.txt") || g.upper.has("new.txt") {
+		t.Fatalf("the first start kept entries: %+v", g.upper.list())
+	}
+	d, err := dst.m.Diff(bg, sb.Name, DiffOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Changes) != 0 {
+		t.Fatalf("changes on the target: %v", changePaths(d))
+	}
+}
+
+// TestMovedPruneLimit checks that a prune list that is too large for the
+// manifest stops the move.
+func TestMovedPruneLimit(t *testing.T) {
+	te := newMoveTarget(t, withReviewReader)
+	sb, _, _ := reviewBox(te, "many")
+	te.mi.mu.Lock()
+	e := te.mi.byID[sb.ID]
+	te.mi.mu.Unlock()
+	list := make([]guestproto.ReviewPrune, 0, 4000)
+	for i := range cap(list) {
+		list = append(list, guestproto.ReviewPrune{Path: fmt.Sprintf("%0200d", i), Type: guestproto.ReviewWhiteout})
+	}
+	if err := te.mi.keepMovedPrune(e, list); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := te.mi.movedPrune(e, sb); err == nil || err.Code != CodeConflict || !strings.Contains(err.Message, "4000 changes") {
+		t.Fatalf("error %v", err)
+	}
+	if err := te.mi.keepMovedPrune(e, list[:10]); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := te.mi.movedPrune(e, sb); err != nil || len(got) != 10 {
+		t.Fatalf("%d items, error %v", len(got), err)
 	}
 }
 

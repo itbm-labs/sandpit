@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -757,6 +758,77 @@ func TestStopKills(t *testing.T) {
 	}
 	if st, _ := d.Status(ctx, testID); st.State != backend.StateStopped {
 		t.Errorf("Status after Stop = %+v", st)
+	}
+}
+
+// TestStopAfterShutdown checks that Stop waits for the power off when the
+// guest agent already took a shutdown from the manager and does not answer
+// any more. A kill at that time can cut the last writes of the guest.
+func TestStopAfterShutdown(t *testing.T) {
+	shortTimeouts(t)
+	mark := filepath.Join(t.TempDir(), "off")
+	setMode(t, modeSlowOff, envFakeOffFile+"="+mark)
+	d := testDriver(t)
+	killLeftover(t, d)
+	spec := testSpec(t, d)
+	ctx := context.Background()
+	if err := d.Start(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := d.DialGuest(ctx, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, err := guestproto.NewClient(conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: 100}); err != nil {
+		t.Fatal(err)
+	}
+	c.Close()
+	if err := d.Stop(ctx, testID, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Errorf("Stop killed the helper before the VM powered off: %v", err)
+	}
+	if st, _ := d.Status(ctx, testID); st.State != backend.StateStopped {
+		t.Errorf("Status after Stop = %+v", st)
+	}
+}
+
+// TestConnEnded checks that connEnded knows each error of a connection that
+// the other side closes at once, and no other error.
+func TestConnEnded(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "s")
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	for range 2000 {
+		conn, err := net.Dial("unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := guestproto.NewClient(conn); !connEnded(err) {
+			t.Fatalf("connEnded(%v) = false", err)
+		}
+	}
+	for _, err := range []error{nil, errors.New("guest protocol version 1, want 2")} {
+		if connEnded(err) {
+			t.Errorf("connEnded(%v) = true", err)
+		}
 	}
 }
 

@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/itbm/sandpit/internal/guestproto"
 )
 
 // Manifest is the first member of a bundle. Its JSON form is the schema
@@ -42,8 +44,15 @@ type Manifest struct {
 	DockerData bool `json:"docker_data,omitempty"`
 	// ReviewChanges is the number of changes of a sandbox in review mode
 	// that are not applied.
-	ReviewChanges int         `json:"review_changes,omitempty"`
-	Extensions    *Extensions `json:"extensions,omitempty"`
+	ReviewChanges int `json:"review_changes,omitempty"`
+	// ReviewPrune are the entries of the review overlay on the disk image
+	// that the user applied or discarded on the source, and that the
+	// source did not remove yet. The first start on the target removes
+	// them. Only the manifest of a bundle with a disk image has them. The
+	// manifest of the export check has no such list, so it is not in the
+	// schema of the API.
+	ReviewPrune []guestproto.ReviewPrune `json:"review_prune,omitempty"`
+	Extensions  *Extensions              `json:"extensions,omitempty"`
 }
 
 // Source is the daemon that made the bundle.
@@ -373,6 +382,11 @@ func (m *Manifest) Validate() error {
 	}
 	if m.ReviewChanges < 0 {
 		return fmt.Errorf("%w: review_changes is negative", ErrFormat)
+	}
+	for i, p := range m.ReviewPrune {
+		if err := guestproto.CheckReviewPrune(p); err != nil {
+			return fmt.Errorf("%w: the review_prune item number %d is not valid: %v", ErrFormat, i+1, err)
+		}
 	}
 	if e := m.Extensions; e != nil {
 		for _, n := range e.Unknown {

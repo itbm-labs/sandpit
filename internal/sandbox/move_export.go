@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/move"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/secrets"
@@ -54,6 +56,12 @@ func (m *manager) exportManifest(ctx context.Context, key string) (*move.Manifes
 	man, xerr := m.buildManifest(ctx, e, sb, false)
 	if xerr != nil {
 		return nil, xerr
+	}
+	// The export would fail with the same error after the stop.
+	if man.ReviewChanges == 0 && man.Disk.Has(move.DiskFormatImage) {
+		if _, xerr := m.movedPrune(e, sb); xerr != nil {
+			return nil, xerr
+		}
 	}
 	return man, nil
 }
@@ -407,6 +415,31 @@ func (m *manager) reviewChanges(ctx context.Context, e *entry, locked bool) int 
 	return n
 }
 
+// maxMovedPrune is the largest JSON size of Manifest.ReviewPrune, so that
+// the other fields keep half of the manifest.
+const maxMovedPrune = move.MaxManifest / 2
+
+// movedPrune returns the entries that the next start of the sandbox e in
+// review mode would remove from its overlay. The overlay is on the disk
+// image, so the target must remove them: else the changes that the user
+// discarded come back there.
+func (m *manager) movedPrune(e *entry, sb *Sandbox) ([]guestproto.ReviewPrune, *Error) {
+	if sb.Mode != ModeReview {
+		return nil, nil
+	}
+	list := m.reviewState(e).PruneList()
+	data, err := json.Marshal(list)
+	if err != nil {
+		return nil, newError(CodeInternal, "", "cannot list the applied changes of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
+	}
+	if len(data) > maxMovedPrune {
+		return nil, newError(CodeConflict,
+			"Stop the sandbox and start it again. The start removes these changes from the sandbox. Then run: sandpit diff "+sb.Name+", and move the sandbox again.",
+			"sandbox %s still has %s that you applied or discarded, too many for a move", sb.Name, countChanges(len(list)))
+	}
+	return list, nil
+}
+
 func (m *manager) exportSandbox(ctx context.Context, key string, o ExportOptions, w io.Writer) error {
 	if w == nil {
 		return errInvalid("", "an export needs a writer")
@@ -454,6 +487,11 @@ func (m *manager) exportSandbox(ctx context.Context, key string, o ExportOptions
 	if !man.Disk.Has(format) {
 		return errInvalid("Use the form "+strings.Join(man.Disk.Formats, " or ")+".",
 			"the %s backend cannot export the disk of sandbox %s in the form %s", sb.Backend, sb.Name, format)
+	}
+	if format == move.DiskFormatImage {
+		if man.ReviewPrune, xerr = m.movedPrune(e, sb); xerr != nil {
+			return xerr
+		}
 	}
 	// A forced remove of the sandbox stops the export.
 	cctx, done, ok := m.stopOnRemove(ctx, e)

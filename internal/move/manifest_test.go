@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -71,6 +72,9 @@ func TestParseManifestRefuses(t *testing.T) {
 		{"no disk forms", func(m *Manifest) { m.Disk.Formats = nil }, ErrFormat},
 		{"disk form", func(m *Manifest) { m.Disk.Formats = []string{"qcow2"} }, ErrFormat},
 		{"disk form two times", func(m *Manifest) { m.Disk.Formats = []string{DiskFormatLayer, DiskFormatLayer} }, ErrFormat},
+		{"prune path", func(m *Manifest) {
+			m.ReviewPrune = []guestproto.ReviewPrune{{Path: "../x", Type: guestproto.ReviewWhiteout}}
+		}, ErrFormat},
 		{"negative layer", func(m *Manifest) { m.Disk.LayerBytes = -1 }, ErrFormat},
 		{"negative image", func(m *Manifest) { m.Disk.ImageBytes = -4096 }, ErrFormat},
 		{"image without size", func(m *Manifest) { m.Disk.Formats = []string{DiskFormatImage} }, ErrFormat},
