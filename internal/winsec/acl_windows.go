@@ -3,6 +3,7 @@ package winsec
 import (
 	"errors"
 	"fmt"
+	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -93,6 +94,41 @@ func securityOf(sd *windows.SECURITY_DESCRIPTOR) (Security, error) {
 		s.ACEs = append(s.ACEs, a)
 	}
 	return s, nil
+}
+
+// MakeDir makes the folder path with the owner and the access list of
+// OwnerOnlyDirSDDL for the user with the SID sid. The folder has them from
+// the start: there is no time in which it has the entries of its parent,
+// or the owner Administrators that Windows gives to a new folder of a
+// process with an elevated administrator token. The parent must exist.
+// When path exists, also as a link, the error matches os.ErrExist and
+// nothing changes. A drive that cannot keep the owner and the access list,
+// for example a FAT drive, is an error, and MakeDir removes the folder.
+func MakeDir(path, sid string) error {
+	sd, err := windows.SecurityDescriptorFromString(OwnerOnlyDirSDDL(sid))
+	if err != nil {
+		return fmt.Errorf("make the access list for %s: %w", sid, err)
+	}
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return &os.PathError{Op: "mkdir", Path: path, Err: err}
+	}
+	sa := windows.SecurityAttributes{SecurityDescriptor: sd}
+	sa.Length = uint32(unsafe.Sizeof(sa))
+	if err := windows.CreateDirectory(p, &sa); err != nil {
+		return &os.PathError{Op: "mkdir", Path: path, Err: err}
+	}
+	s, err := FileSecurity(path)
+	switch {
+	case err != nil:
+	case s.Owner != sid || len(s.Writers(sid)) > 0:
+		err = fmt.Errorf("the drive of %s does not keep the owner and the access list of a folder; use a folder on an NTFS or ReFS drive", path)
+	default:
+		return nil
+	}
+	// The folder is new, so it is empty.
+	_ = windows.RemoveDirectory(p)
+	return err
 }
 
 // ProtectDir makes the user with the SID sid the owner of the folder at

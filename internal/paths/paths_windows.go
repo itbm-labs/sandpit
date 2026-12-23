@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/windows"
@@ -57,11 +56,12 @@ func runtimeDirHint() string {
 }
 
 // checkPrivateDir checks a runtime folder: it is a folder and not a
-// symbolic link or junction, the user of this process owns it, and the
-// access list lets no other account change what is in it. LocalSystem and
-// the Administrators group may: they can change each folder anyway. fi is
-// from Lstat. The owner and the access list come from a handle of the
-// folder itself, which does not follow a link.
+// symbolic link or junction, the user of this process or the group
+// Administrators owns it, and the access list lets no other account change
+// what is in it (winsec.Security.PrivateDirProblem gives the rule and its
+// reasons). LocalSystem and the Administrators group may: they can change
+// each folder anyway. fi is from Lstat. The owner and the access list come
+// from a handle of the folder itself, which does not follow a link.
 func checkPrivateDir(dir string, fi os.FileInfo) error {
 	if fi.Mode()&os.ModeSymlink != 0 || reparsePoint(fi) {
 		return &UnsafeDirError{Dir: dir, Reason: "is a symbolic link or a junction"}
@@ -77,18 +77,8 @@ func checkPrivateDir(dir string, fi os.FileInfo) error {
 	if err != nil {
 		return fmt.Errorf("check the runtime folder %s: %w", dir, err)
 	}
-	switch {
-	case s.Attributes&winsec.AttributeReparsePoint != 0:
-		return &UnsafeDirError{Dir: dir, Reason: "is a symbolic link or a junction"}
-	case s.Attributes&winsec.AttributeDirectory == 0:
-		return &UnsafeDirError{Dir: dir, Reason: "is not a folder"}
-	case s.Owner == "":
-		return &UnsafeDirError{Dir: dir, Reason: "has no owner"}
-	case s.Owner != sid:
-		return &UnsafeDirError{Dir: dir, Reason: "belongs to another user (SID " + s.Owner + ")"}
-	}
-	if w := s.Writers(sid); len(w) > 0 {
-		return &UnsafeDirError{Dir: dir, Reason: "can be changed by other users (SID " + strings.Join(w, ", ") + ")"}
+	if p := s.PrivateDirProblem(sid); p != "" {
+		return &UnsafeDirError{Dir: dir, Reason: p}
 	}
 	return nil
 }
@@ -100,48 +90,60 @@ func reparsePoint(fi os.FileInfo) bool {
 	return ok && d.FileAttributes&syscall.FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
-// makeDir makes the folder d and its parents. When d is new, it gets the
-// owner-only access list of winsec.ProtectDir. A folder that exists keeps
-// its access list: the user can choose it, for example for a data folder
-// that SANDPIT_DATA_DIR names.
+// makeDir makes the folder d and its parents. Each new folder has the user
+// of this process as its owner and an owner-only access list from the
+// start (winsec.MakeDir), also in a process with administrator rights. A
+// folder that exists keeps its owner and its access list: the user can
+// choose it, for example for a data folder that SANDPIT_DATA_DIR names.
 func makeDir(d string) error {
-	_, statErr := os.Lstat(d)
-	if err := os.MkdirAll(d, 0o700); err != nil {
-		return err
-	}
-	if !errors.Is(statErr, os.ErrNotExist) {
-		return nil
-	}
 	sid, err := winsec.CurrentUserSID()
 	if err != nil {
 		return err
 	}
-	return winsec.ProtectDir(d, sid)
+	return makeDirs(filepath.Clean(d), sid)
 }
 
-// ensureRuntimeDir makes the runtime folder rt, checks it and gives it the
-// owner-only access list of winsec.ProtectDir.
-func ensureRuntimeDir(rt string) error {
-	if err := os.MkdirAll(filepath.Dir(rt), 0o700); err != nil {
-		return fmt.Errorf("make folder %s: %w", filepath.Dir(rt), err)
+// makeDirs is makeDir for the clean path d and the user SID sid.
+func makeDirs(d, sid string) error {
+	fi, err := os.Stat(d)
+	if err == nil {
+		if !fi.IsDir() {
+			return &os.PathError{Op: "mkdir", Path: d, Err: syscall.ENOTDIR}
+		}
+		return nil
 	}
-	// Mkdir, not MkdirAll: MkdirAll follows a link.
-	err := os.Mkdir(rt, 0o700)
-	made := err == nil
-	if err != nil && !errors.Is(err, os.ErrExist) {
-		return fmt.Errorf("make folder %s: %w", rt, err)
+	if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if parent := filepath.Dir(d); parent != d {
+		if err := makeDirs(parent, sid); err != nil {
+			return err
+		}
+	}
+	err = winsec.MakeDir(d, sid)
+	if errors.Is(err, os.ErrExist) {
+		// Another process made it at the same time.
+		if fi, serr := os.Stat(d); serr == nil && fi.IsDir() {
+			return nil
+		}
+	}
+	return err
+}
+
+// ensureRuntimeDir makes the runtime folder rt with the owner-only access
+// list of winsec.MakeDir. It checks a folder that exists, and then gives it
+// the same owner and access list.
+func ensureRuntimeDir(rt string) error {
+	if err := makeDir(filepath.Dir(rt)); err != nil {
+		return fmt.Errorf("make folder %s: %w", filepath.Dir(rt), err)
 	}
 	sid, err := winsec.CurrentUserSID()
 	if err != nil {
 		return err
 	}
-	if made {
-		// A new folder takes the access list of its parent, and a process
-		// with administrator rights makes the Administrators group its
-		// owner. Protect it before the check.
-		if err := winsec.ProtectDir(rt, sid); err != nil {
-			return fmt.Errorf("protect folder %s: %w", rt, err)
-		}
+	// Not makeDir: it accepts a link to a folder at rt.
+	if err := winsec.MakeDir(rt, sid); err != nil && !errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("make folder %s: %w", rt, err)
 	}
 	fi, err := os.Lstat(rt)
 	if err != nil {
@@ -150,11 +152,9 @@ func ensureRuntimeDir(rt string) error {
 	if err := checkPrivateDir(rt, fi); err != nil {
 		return fmt.Errorf("%w; remove it, or set SANDPIT_RUNTIME_DIR to a folder that only you can write to", err)
 	}
-	if made {
-		return nil
-	}
-	// The folder is ours, and no other user can change what is in it.
-	// Remove the entries that it took from its parent.
+	// No other user can change what is in the folder. Remove the entries
+	// that it took from its parent, and make the user its owner when the
+	// owner is the Administrators group.
 	if err := winsec.ProtectDir(rt, sid); err != nil {
 		return fmt.Errorf("protect folder %s: %w", rt, err)
 	}

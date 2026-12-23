@@ -140,3 +140,43 @@ func TestSameProgram(t *testing.T) {
 		}
 	}
 }
+
+func TestPrivateDirProblem(t *testing.T) {
+	const other, users = "S-1-5-21-1004336348-1177238915-682003330-1002", "S-1-5-32-545"
+	allow := func(sid string, mask uint32) ACE { return ACE{Type: aceAllowed, Mask: mask, SID: sid} }
+	const full, read = 0x1f01ff, 0x1200a9
+	// The entries that a folder in the profile of the user takes.
+	profile := []ACE{allow(SIDLocalSystem, full), allow(SIDAdministrators, full), allow(testSID, full)}
+	dir := func(owner string, aces ...ACE) Security {
+		return Security{Owner: owner, ACEs: aces, Attributes: AttributeDirectory}
+	}
+	for _, tc := range []struct {
+		name string
+		sec  Security
+		want string
+	}{
+		{"folder of the user", dir(testSID, profile...), ""},
+		{"new folder of an elevated process", dir(SIDAdministrators, profile...), ""},
+		{"others can read", dir(SIDAdministrators, append(slices.Clone(profile), allow(users, read))...), ""},
+		// The owner Administrators does not hide a write entry.
+		{"Administrators, Users can write", dir(SIDAdministrators, append(slices.Clone(profile), allow(users, 0x2))...), "other users (SID " + users},
+		{"Administrators, another user has full access", dir(SIDAdministrators, allow(other, full)), "other users (SID " + other},
+		{"Administrators, inherit-only entry", dir(SIDAdministrators, ACE{Type: aceAllowed, Flags: FlagInheritOnly, Mask: full, SID: other}), "other users"},
+		{"Administrators, no access list", Security{Owner: SIDAdministrators, NullDACL: true, Attributes: AttributeDirectory}, "other users (SID " + SIDEveryone},
+		{"folder of the user, Users can write", dir(testSID, append(slices.Clone(profile), allow(users, 0x2))...), "other users"},
+		// The owner can change the access list, so another user as the
+		// owner is refused also with a good list.
+		{"folder of another user", dir(other, profile...), "another user (SID " + other},
+		{"folder of the group Users", dir(users, profile...), "another user"},
+		{"folder of LocalSystem", dir(SIDLocalSystem, profile...), "another user"},
+		{"no owner", dir("", profile...), "no owner"},
+		{"link", Security{Owner: testSID, Attributes: AttributeDirectory | AttributeReparsePoint}, "symbolic link"},
+		{"link of Administrators", Security{Owner: SIDAdministrators, Attributes: AttributeDirectory | AttributeReparsePoint}, "symbolic link"},
+		{"file", Security{Owner: testSID}, "not a folder"},
+	} {
+		got := tc.sec.PrivateDirProblem(testSID)
+		if (got == "") != (tc.want == "") || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

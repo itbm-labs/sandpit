@@ -100,6 +100,63 @@ func TestProtectDir(t *testing.T) {
 	}
 }
 
+func TestMakeDir(t *testing.T) {
+	sid, err := CurrentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "run")
+	if err := MakeDir(dir, sid); err != nil {
+		t.Fatal(err)
+	}
+	s, err := FileSecurity(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The owner is the user also when the test has an elevated token, for
+	// which Windows takes the group Administrators by default.
+	if s.Owner != sid || s.PrivateDirProblem(sid) != "" || len(s.ACEs) != 2 {
+		t.Errorf("security %+v", s)
+	}
+	for _, a := range s.ACEs {
+		if a.Flags&FlagInherited != 0 || a.SID != sid && a.SID != SIDLocalSystem {
+			t.Errorf("entry %+v", a)
+		}
+	}
+	// The process can use the folder.
+	if err := os.WriteFile(filepath.Join(dir, "f"), []byte("x"), 0o600); err != nil {
+		t.Error(err)
+	}
+	if err := MakeDir(dir, sid); !errors.Is(err, os.ErrExist) {
+		t.Errorf("a folder that exists: %v", err)
+	}
+	if err := MakeDir(filepath.Join(dir, "none", "x"), sid); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("no parent: %v", err)
+	}
+}
+
+func TestOpenShared(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "x.log")
+	if err := os.WriteFile(p, []byte("one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := OpenShared(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := os.Rename(p, p+".1"); err != nil {
+		t.Errorf("rename an open file: %v", err)
+	}
+	b := make([]byte, 8)
+	if n, err := f.Read(b); err != nil || string(b[:n]) != "one" {
+		t.Errorf("read %q, %v", b[:n], err)
+	}
+	if _, err := OpenShared(p); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("a missing file: %v", err)
+	}
+}
+
 func TestLockFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "x.lock")
 	a, err := OpenLockFile(path)
