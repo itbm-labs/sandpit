@@ -283,10 +283,10 @@ func hostMountIdentity(ref string) (string, *api.Error) {
 	switch {
 	case strings.HasPrefix(ref, "oci-layout:"):
 		p := strings.TrimPrefix(ref, "oci-layout:")
-		if i := strings.LastIndex(p, ":"); i > strings.LastIndex(p, "/") {
+		if i := strings.LastIndex(p, ":"); i > strings.LastIndexAny(p, `/\`) {
 			p = p[:i]
 		}
-		if !strings.HasPrefix(p, "/") {
+		if !isHostAbs(p) {
 			return "", invalid(fmt.Sprintf("the kit reference %q must give an absolute path after oci-layout:", ref))
 		}
 		return "oci-layout:" + p, nil

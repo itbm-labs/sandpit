@@ -61,3 +61,7 @@ func ownedByRoot(fi os.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == 0
 }
+
+// openShared opens a log file for reading. An open file does not block a
+// rename or a remove on this system.
+func openShared(name string) (*os.File, error) { return os.Open(name) }

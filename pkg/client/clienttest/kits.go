@@ -345,7 +345,7 @@ func kitRef(raw string) (string, *api.Error) {
 	}
 	switch {
 	case strings.HasPrefix(raw, "oci-layout:"):
-		if !strings.HasPrefix(strings.TrimPrefix(raw, "oci-layout:"), "/") {
+		if !isHostAbs(strings.TrimPrefix(raw, "oci-layout:")) {
 			return "", invalid(fmt.Sprintf("the kit reference %q must give an absolute path after oci-layout:", raw), "")
 		}
 		return raw, nil

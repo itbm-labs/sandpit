@@ -8,7 +8,7 @@ import (
 	"io"
 	"net"
 	"net/netip"
-	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -288,9 +288,11 @@ func checkTag(field, s string) error {
 }
 
 // checkBootPath checks a guest mount path: absolute, clean, not /, and not
-// at, in or over a system path.
+// at, in or over a system path. The guest is always Linux, but the daemon
+// checks the paths too, also on Windows: use package path here, not
+// path/filepath.
 func checkBootPath(field, p string) error {
-	if p == "" || len(p) > maxBootPath || strings.ContainsRune(p, 0) || !filepath.IsAbs(p) || filepath.Clean(p) != p || p == "/" {
+	if p == "" || len(p) > maxBootPath || strings.ContainsRune(p, 0) || !path.IsAbs(p) || path.Clean(p) != p || p == "/" {
 		return fmt.Errorf("boot configuration: %s is not an absolute, clean guest path other than /", field)
 	}
 	for _, sp := range bootSystemPaths {

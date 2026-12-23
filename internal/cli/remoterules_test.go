@@ -442,7 +442,10 @@ func TestRemoteTemplatePullUpload(t *testing.T) {
 
 	// An OCI layout with two images: the tag selects one.
 	st := newFakeStore(t)
-	layout := filepath.Join(st.dir, "layout")
+	layout, err := filepath.EvalSymlinks(filepath.Join(st.dir, "layout"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	entry := func(name, ref string) string {
 		a := map[string]string{"org.opencontainers.image.ref.name": ref}
 		if name != "" {

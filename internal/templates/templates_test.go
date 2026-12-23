@@ -958,3 +958,22 @@ func TestNetworkPull(t *testing.T) {
 		t.Errorf("Get = %v, %v", got, err)
 	}
 }
+
+// TestSplitLayoutTag checks that the drive of a Windows path starts no tag.
+func TestSplitLayoutTag(t *testing.T) {
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
+	for _, tt := range []struct{ goos, in, path, tag string }{
+		{"linux", "/x/layout", "/x/layout", ""},
+		{"linux", "/x/layout:1", "/x/layout", "1"},
+		{"linux", "/x:y/layout", "/x:y/layout", ""},
+		{"windows", `C:\none\layout`, `C:\none\layout`, ""},
+		{"windows", `C:\none\layout:1`, `C:\none\layout`, "1"},
+		{"windows", `C:/none/layout`, `C:/none/layout`, ""},
+	} {
+		hostOS = tt.goos
+		if p, tag := splitLayoutTag(tt.in); p != tt.path || tag != tt.tag {
+			t.Errorf("%s %q: %q %q, want %q %q", tt.goos, tt.in, p, tag, tt.path, tt.tag)
+		}
+	}
+}

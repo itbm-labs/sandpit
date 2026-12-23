@@ -129,11 +129,20 @@ func normaliseSource(ref string) (string, error) {
 
 func normaliseRef(ref name.Reference) string { return imageref.FromName(ref) }
 
+// hostOS is the system of the daemon. Tests change it.
+var hostOS = runtime.GOOS
+
 // splitLayoutTag splits "/path:tag". A colon in the last path element
-// starts the tag, unless the whole string names a folder.
+// starts the tag, unless the whole string names a folder. On Windows, a
+// backslash also separates the path elements, so the colon of the drive in
+// C:\layouts\base does not start a tag.
 func splitLayoutTag(s string) (string, string) {
+	seps := "/"
+	if hostOS == "windows" {
+		seps = `/\`
+	}
 	i := strings.LastIndex(s, ":")
-	if i < 0 || i < strings.LastIndex(s, "/") {
+	if i < 0 || i < strings.LastIndexAny(s, seps) {
 		return s, ""
 	}
 	if fi, err := os.Stat(s); err == nil && fi.IsDir() {

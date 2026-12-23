@@ -22,6 +22,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/templates/imageref"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -237,7 +238,7 @@ func (a *app) lockBuild(ctx context.Context, ref, name string) (func(), error) {
 	if err != nil {
 		return nil, &sandpitError{msg: "cannot find the runtime folder for the build lock: " + err.Error()}
 	}
-	if err := os.MkdirAll(p.RuntimeDir, 0o700); err != nil {
+	if err := paths.MakeDir(p.RuntimeDir); err != nil {
 		return nil, &sandpitError{msg: "cannot make the runtime folder for the build lock: " + err.Error()}
 	}
 	sum := sha256.Sum256([]byte(ref))

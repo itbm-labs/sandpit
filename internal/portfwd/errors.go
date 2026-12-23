@@ -4,10 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"runtime"
 	"strings"
 	"syscall"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/itbm/sandpit/internal/neterr"
 )
 
 // The kinds of an Error. errors.Is(err, ErrConflict) is true for an Error of
@@ -70,15 +73,16 @@ func errConflict(hint, format string, args ...any) *Error {
 
 // listenError converts an error of a listen call on addr to an Error, by
 // the errno of the call. An error with another errno is wrapped with the
-// address and has no kind.
+// address and has no kind. A Windows host has no privileged ports, so the
+// error for a port below 1024 is not special there.
 func listenError(addr netip.AddrPort, err error) error {
 	switch {
-	case errors.Is(err, syscall.EADDRINUSE):
+	case neterr.Is(err, syscall.EADDRINUSE):
 		return newError(ErrConflict, err,
 			"Stop the program that uses the address, or use another host port.",
 			"the host address %s is in use by another program", addr)
-	case errors.Is(err, syscall.EACCES), errors.Is(err, syscall.EPERM):
-		if addr.Port() < 1024 {
+	case neterr.Is(err, syscall.EACCES, syscall.EPERM):
+		if addr.Port() < 1024 && runtime.GOOS != "windows" {
 			return newError(ErrForbidden, err,
 				"Use a host port from 1024 to 65535. On Linux, you can also lower the sysctl net.ipv4.ip_unprivileged_port_start.",
 				"the daemon cannot listen on %s: a port below 1024 needs privileges", addr)
@@ -86,11 +90,11 @@ func listenError(addr netip.AddrPort, err error) error {
 		return newError(ErrForbidden, err,
 			"Make sure that the security policy of the host lets the daemon listen on the port, or use another host port.",
 			"the host does not let the daemon listen on %s", addr)
-	case errors.Is(err, syscall.EADDRNOTAVAIL):
+	case neterr.Is(err, syscall.EADDRNOTAVAIL):
 		return newError(ErrInvalid, err,
 			"Use an address of this host, for example 127.0.0.1.",
 			"the host has no address %s", addr.Addr())
-	case errors.Is(err, syscall.EAFNOSUPPORT):
+	case neterr.Is(err, syscall.EAFNOSUPPORT):
 		family := "IPv6"
 		if addr.Addr().Is4() {
 			family = "IPv4"

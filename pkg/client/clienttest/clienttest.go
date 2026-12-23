@@ -26,6 +26,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strconv"
@@ -37,6 +38,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/itbm/sandpit/internal/templates/imageref"
+	"github.com/itbm/sandpit/internal/workspace"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -532,6 +534,19 @@ func hasLabels(sb *api.Sandbox, filter [][2]string) bool {
 // mode, as in the daemon.
 const cloneSourceDir = "/run/sandbox/source"
 
+// isHostAbs tells if p is an absolute path of the host. A slash path is
+// one also on Windows, so that the tests of a remote daemon work there.
+func isHostAbs(p string) bool { return strings.HasPrefix(p, "/") || filepath.IsAbs(p) }
+
+// guestPath returns the path at which a sandbox sees the host folder p, as
+// in the daemon: p on Linux and macOS, and /c/src for C:\src on Windows.
+func guestPath(p string) string {
+	if g, err := workspace.GuestPathFor(runtime.GOOS, p); err == nil {
+		return g
+	}
+	return filepath.ToSlash(filepath.Clean(p))
+}
+
 // realPath returns p with no symbolic links when p exists, else the clean
 // path.
 func realPath(p string) string {
@@ -604,7 +619,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.Workspace != nil && sb.Mode != api.Mountless {
 		// As in the daemon, the first mount is the workspace, with its
 		// real path as the source.
-		ws := api.Mount{Source: realPath(*req.Workspace), Destination: filepath.ToSlash(filepath.Clean(*req.Workspace))}
+		ws := api.Mount{Source: realPath(*req.Workspace), Destination: guestPath(*req.Workspace)}
 		switch sb.Mode {
 		case api.Review:
 			ws.ReadOnly, ws.Review = ptr(true), ptr(true)

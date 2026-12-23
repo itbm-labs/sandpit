@@ -119,8 +119,18 @@ func (l *log) append(line []byte) {
 	}
 	if l.size > 0 && l.size+int64(len(line)) > l.max {
 		if err := l.rotate(); err != nil {
+			// On Windows, a program that reads one of the two files stops
+			// the rename, also a Query that runs now. Do not lose the
+			// record: write to the current file, and rotate at a later
+			// record. The file does not grow over two times the limit.
 			l.drop()
-			return
+			if err := l.openFile(); err != nil {
+				return
+			}
+			if l.size+int64(len(line)) > 2*l.max {
+				l.drop()
+				return
+			}
 		}
 	}
 	if _, err := l.w.Write(line); err != nil {

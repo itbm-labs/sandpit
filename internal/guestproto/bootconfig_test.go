@@ -370,3 +370,22 @@ func FuzzBootConfig(f *testing.F) {
 		}
 	})
 }
+
+// TestBootPathsOnEachHost checks that Validate takes the paths of the Linux
+// guest on each host. The daemon on Windows validates each boot
+// configuration, and a guest path is not an absolute Windows path.
+func TestBootPathsOnEachHost(t *testing.T) {
+	c := testBootConfig()
+	c.Shares[0].Path = "/c/Users/me/src/app"
+	c.Shadows[0].GuestPath = "/c/Users/me/src/app/node_modules"
+	if err := c.Validate(); err != nil {
+		t.Error(err)
+	}
+	for _, p := range []string{`C:\Users\me\src`, `C:/Users/me/src`, `\c\src`, "/c/../src", "/c/src/", "c/src"} {
+		c := testBootConfig()
+		c.Shares[0].Path = p
+		if err := c.Validate(); err == nil {
+			t.Errorf("the guest path %q passed", p)
+		}
+	}
+}

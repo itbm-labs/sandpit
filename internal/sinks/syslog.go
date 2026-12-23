@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/neterr"
 )
 
 // The syslog sink (type syslog) sends each record as one RFC 5424
@@ -170,7 +171,7 @@ func (s *syslogSender) sendDatagrams(ctx context.Context, c net.Conn, batch []Re
 			return i, err
 		}
 		_, err := c.Write(msg)
-		if errors.Is(err, syscall.EMSGSIZE) {
+		if neterr.Is(err, syscall.EMSGSIZE) {
 			// The socket takes smaller datagrams, for example the local
 			// socket of macOS. Send the short record in place of it.
 			short := r

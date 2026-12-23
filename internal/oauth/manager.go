@@ -416,7 +416,7 @@ func (m *Manager) loud(sandbox string) bool {
 	m.quietMu.Lock()
 	defer m.quietMu.Unlock()
 	now := time.Now()
-	if last, ok := m.quiet[sandbox]; ok && now.Sub(last) < BrowserRateWindow && now.After(last) {
+	if last, ok := m.quiet[sandbox]; ok && now.Sub(last) < BrowserRateWindow && !now.Before(last) {
 		return false
 	}
 	if len(m.quiet) >= maxQuietSandboxes {

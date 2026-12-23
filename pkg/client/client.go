@@ -61,6 +61,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/itbm/sandpit/internal/neterr"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/version"
@@ -191,9 +192,9 @@ func causeText(err error) string {
 		return errNoPipe.Error()
 	case errors.Is(err, syscall.ENOENT):
 		return "the socket does not exist"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case neterr.Is(err, syscall.ECONNREFUSED):
 		return "connection refused"
-	case errors.Is(err, syscall.EACCES):
+	case neterr.Is(err, syscall.EACCES):
 		return "permission denied"
 	}
 	var op *net.OpError
@@ -1110,7 +1111,7 @@ func retryable(err error) bool {
 		return false
 	}
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+		neterr.Is(err, syscall.ECONNRESET, syscall.EPIPE)
 }
 
 // withRetry runs a POST that has an Idempotency-Key. If the connection
