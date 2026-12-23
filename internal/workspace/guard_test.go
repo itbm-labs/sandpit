@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/fswatch"
 )
 
 type alertLog struct {
@@ -79,14 +81,42 @@ func fakeGitDir(t *testing.T) string {
 
 func startGuard(t *testing.T, dirs ...string) *alertLog {
 	t.Helper()
+	return startGuardAfter(t, func() {}, GuardConfig{Dirs: dirs})
+}
+
+// startGuardMoved starts the guard of gd for a test that renames a folder
+// which the guard watches. move does the rename. On Windows, a watch is an
+// open handle, and nobody can rename a folder above it, so move runs after
+// the snapshot and before the guard adds its watches: a change that is made
+// while the guard starts. On other systems, move runs under the watches.
+//
+// The guard has the folder of the repository as a root, as in a sandbox. On
+// Windows this matters: os.OpenRoot does not let others rename the folder
+// that it opens, but Root.OpenRoot does.
+func startGuardMoved(t *testing.T, gd string, move func()) *alertLog {
+	t.Helper()
+	cfg := GuardConfig{Dirs: []string{gd}, Roots: []string{filepath.Dir(gd)}}
+	if runtime.GOOS == "windows" {
+		return startGuardAfter(t, move, cfg)
+	}
+	log := startGuardAfter(t, func() {}, cfg)
+	move()
+	return log
+}
+
+// startGuardAfter takes the snapshot, calls change and runs the guard.
+func startGuardAfter(t *testing.T, change func(), cfg GuardConfig) *alertLog {
+	t.Helper()
 	oldI, oldD := guardInterval, guardDebounce
 	guardInterval, guardDebounce = 300*time.Millisecond, 30*time.Millisecond
 	t.Cleanup(func() { guardInterval, guardDebounce = oldI, oldD })
 	log := &alertLog{}
-	g, err := NewGitGuard(dirs, log.add)
-	if err != nil {
-		t.Fatal(err)
+	cfg.Alert = log.add
+	g := NewGuard(cfg)
+	if n := len(g.impl.dirs); n != len(cfg.Dirs) {
+		t.Fatalf("the guard has %d Git directories, want %d; alerts: %+v", n, len(cfg.Dirs), log.take())
 	}
+	change()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- g.Run(ctx) }()
@@ -122,6 +152,12 @@ func mode(t *testing.T, p string) os.FileMode {
 func TestGitGuardHooks(t *testing.T) {
 	gd := fakeGitDir(t)
 	hooks := filepath.Join(gd, "hooks")
+	// Windows has no execute bits: each file that can be written has the
+	// mode 0666, and the read-only attribute gives 0444.
+	pushMode, utilMode, otherMode := os.FileMode(0o750), os.FileMode(0o644), os.FileMode(0o755)
+	if runtime.GOOS == "windows" {
+		pushMode, utilMode, otherMode = 0o666, 0o666, 0o444
+	}
 	log := startGuard(t, gd)
 
 	// A new hook is removed.
@@ -148,12 +184,12 @@ func TestGitGuardHooks(t *testing.T) {
 	if got := mustRead(t, filepath.Join(hooks, "pre-push")); got != "#!/bin/sh\necho mine\n" {
 		t.Errorf("pre-push = %q", got)
 	}
-	if m := mode(t, filepath.Join(hooks, "pre-push")); m.Perm() != 0o750 {
+	if m := mode(t, filepath.Join(hooks, "pre-push")); m.Perm() != pushMode {
 		t.Errorf("pre-push mode = %v", m)
 	}
-	os.Chmod(filepath.Join(hooks, "lib", "util.sh"), 0o755)
+	os.Chmod(filepath.Join(hooks, "lib", "util.sh"), otherMode)
 	log.wait(t, hookAlert("lib/util.sh", "restored"))
-	if m := mode(t, filepath.Join(hooks, "lib", "util.sh")); m.Perm() != 0o644 {
+	if m := mode(t, filepath.Join(hooks, "lib", "util.sh")); m.Perm() != utilMode {
 		t.Errorf("util.sh mode = %v", m)
 	}
 
@@ -182,15 +218,25 @@ func TestGitGuardHooks(t *testing.T) {
 func TestGitGuardHooksFolderSymlink(t *testing.T) {
 	gd := fakeGitDir(t)
 	hooks := filepath.Join(gd, "hooks")
-	log := startGuard(t, gd)
-
 	// The hooks folder becomes a link to a folder outside the Git
 	// directory, with an evil hook.
 	evil := t.TempDir()
 	os.WriteFile(filepath.Join(evil, "pre-commit"), []byte("evil"), 0o755)
-	os.Rename(hooks, filepath.Join(gd, "hooks.old"))
-	os.Symlink(evil, hooks)
+	log := startGuardMoved(t, gd, func() {
+		if err := os.Rename(hooks, filepath.Join(gd, "hooks.old")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(evil, hooks); err != nil {
+			t.Fatal(err)
+		}
+	})
 	log.wait(t, hookAlert("hooks", "restored"))
+	// The guard sends this alert before it writes the files of the folder.
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		if b, err := os.ReadFile(filepath.Join(hooks, "pre-push")); err == nil && len(b) > 0 {
+			break
+		}
+	}
 	fi, err := os.Lstat(hooks)
 	if err != nil || !fi.IsDir() {
 		t.Fatalf("hooks = %v, %v", fi, err)
@@ -279,9 +325,14 @@ func TestGitGuardConfig(t *testing.T) {
 
 func TestGitGuardReplacedDir(t *testing.T) {
 	gd := fakeGitDir(t)
-	log := startGuard(t, gd)
-	os.Rename(gd, gd+".moved")
-	os.MkdirAll(filepath.Join(gd, "hooks"), 0o755)
+	log := startGuardMoved(t, gd, func() {
+		if err := os.Rename(gd, gd+".moved"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(gd, "hooks"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	})
 	alerts := log.wait(t, func(a Alert) bool { return a.Kind == events.AlertGitConfig && a.Details["change"] == "replaced" })
 	_ = alerts
 	// The guard keeps the original folder and does not write in the new
@@ -466,52 +517,72 @@ func quarantined(t *testing.T, gd string) []string {
 func unlockOnCleanup(t *testing.T, gd string) {
 	t.Cleanup(func() {
 		for _, p := range append(quarantined(t, gd), filepath.Join(gd, "hooks"), gd) {
-			os.Chmod(p, 0o755)
+			unlockFolder(p)
 		}
 	})
 }
 
 // Rootless, guest root can make a hooks folder that the user can search
 // but not read, or not change. Git on the host still runs the hooks in it.
-// The guard moves the folder away and makes it again from the snapshot.
+// The guard moves the folder away and makes it again from the snapshot. On
+// Windows, an access list can do the same.
 func TestGitGuardHooksFolderNotReadable(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read and change each folder")
-	}
+	needLocks(t)
 	gd := fakeGitDir(t)
 	hooks := filepath.Join(gd, "hooks")
 	evil := filepath.Join(hooks, "pre-commit")
+	hooksMode := mode(t, hooks).Perm()
 	unlockOnCleanup(t, gd)
 	log := startGuard(t, gd)
 
-	for i, perm := range []os.FileMode{0o311, 0o555} {
-		os.WriteFile(evil, []byte("#!/bin/sh\necho evil\n"), 0o755)
-		os.Chmod(hooks, perm)
+	// lockEvil adds an evil hook and locks the hooks folder. When the guard
+	// removes the hook before the lock, it tries again.
+	lockEvil := func(l folderLock) {
+		t.Helper()
+		before := len(quarantined(t, gd))
+		for range 20 {
+			os.WriteFile(evil, []byte("#!/bin/sh\necho evil\n"), 0o755)
+			l.apply(t, hooks)
+			if _, err := os.Lstat(evil); err == nil || len(quarantined(t, gd)) > before {
+				return
+			}
+			unlockFolder(hooks)
+		}
+		t.Fatalf("%s: cannot lock the folder with the hook", l.name)
+	}
+	for i, l := range []folderLock{lockRead, lockWrite} {
+		lockEvil(l)
 		alerts := log.wait(t, movedAlertMatch)
 		for _, a := range alerts {
 			if a.Details["action"] == "failed" {
-				t.Fatalf("failed alert: %+v", a)
+				t.Fatalf("%s: failed alert: %+v", l.name, a)
 			}
 		}
 		if _, err := os.Lstat(evil); !os.IsNotExist(err) {
-			t.Fatalf("mode %v: the hook stays: %v", perm, err)
+			t.Fatalf("%s: the hook stays: %v", l.name, err)
 		}
 		if got := mustRead(t, filepath.Join(hooks, "pre-push")); got != "#!/bin/sh\necho mine\n" {
-			t.Fatalf("mode %v: pre-push = %q", perm, got)
+			t.Fatalf("%s: pre-push = %q", l.name, got)
 		}
-		if m := mode(t, hooks); m.Perm() != 0o755 {
-			t.Fatalf("mode %v: hooks mode %v", perm, m)
+		if m := mode(t, hooks); m.Perm() != hooksMode {
+			t.Fatalf("%s: hooks mode %v, want %v", l.name, m, hooksMode)
 		}
 		if q := quarantined(t, gd); len(q) != i+1 {
-			t.Fatalf("mode %v: moved folders %v", perm, q)
+			t.Fatalf("%s: moved folders %v", l.name, q)
 		}
 	}
-	// The Git directory is not writable: the guard gives the owner the
-	// write right again.
-	os.WriteFile(evil, []byte("#!/bin/sh\necho evil\n"), 0o755)
-	os.Chmod(hooks, 0o311)
-	os.Chmod(gd, 0o555)
-	log.wait(t, movedAlertMatch)
+	// The Git directory is not writable: on Unix, the guard gives the owner
+	// the write right again. The guard does not change an access list of
+	// Windows. There it must tell the user that the hooks folder is not
+	// safe.
+	lockEvil(lockRead)
+	lockWrite.apply(t, gd)
+	alerts := log.wait(t, func(a Alert) bool {
+		return movedAlertMatch(a) || runtime.GOOS == "windows" && a.Details["action"] == "failed"
+	})
+	if !slices.ContainsFunc(alerts, movedAlertMatch) {
+		return
+	}
 	if _, err := os.Lstat(evil); !os.IsNotExist(err) {
 		t.Fatalf("the hook stays: %v", err)
 	}
@@ -520,14 +591,12 @@ func TestGitGuardHooksFolderNotReadable(t *testing.T) {
 // A hooks folder that the guard cannot read at the snapshot is moved away,
 // and the config checks still run.
 func TestNewGitGuardHooksFolderNotReadable(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can read each folder")
-	}
+	needLocks(t)
 	gd := fakeGitDir(t)
 	hooks := filepath.Join(gd, "hooks")
 	os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\necho evil\n"), 0o755)
-	os.Chmod(hooks, 0o311)
 	unlockOnCleanup(t, gd)
+	lockRead.apply(t, hooks)
 	log := startGuard(t, gd)
 	log.wait(t, movedAlertMatch)
 	if _, err := os.Lstat(hooks); !os.IsNotExist(err) {
@@ -540,12 +609,10 @@ func TestNewGitGuardHooksFolderNotReadable(t *testing.T) {
 // A Git directory that the guard cannot open gives a failed alert, and the
 // guard does not verify it.
 func TestGitGuardCannotOpen(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root can open each folder")
-	}
+	needLocks(t)
 	gd := fakeGitDir(t)
-	os.Chmod(gd, 0o311)
-	t.Cleanup(func() { os.Chmod(gd, 0o755) })
+	t.Cleanup(func() { unlockFolder(gd) })
+	lockRead.apply(t, gd)
 	log := &alertLog{}
 	g := NewGuard(GuardConfig{Dirs: []string{gd}, Alert: log.add})
 	if g.CheckOnce() {
@@ -694,6 +761,35 @@ func TestGitGuardNewDir(t *testing.T) {
 	os.WriteFile(filepath.Join(gd, "hooks", "pre-commit"), []byte("#!/bin/sh\necho mine\n"), 0o755)
 	NewGuard(GuardConfig{New: []string{gd}, Roots: []string{filepath.Join(base, "other")}}).CheckOnce()
 	if _, err := os.Stat(filepath.Join(gd, "hooks", "pre-commit")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The guard ends its watches on the hooks folder before it moves the folder
+// away: on Windows, a watch on a subfolder blocks the rename.
+func TestGitGuardUnwatchHooks(t *testing.T) {
+	gd := fakeGitDir(t)
+	g := &guard{}
+	w, err := fswatch.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	g.w = w
+	d := g.addDir(gd, dirTrusted|dirPrimary)
+	if d == nil {
+		t.Fatal("no guard")
+	}
+	defer d.root.Close()
+	g.watch()
+	if n := len(w.List()); n != 3 {
+		t.Fatalf("watches %q", w.List())
+	}
+	d.unwatch()
+	if l := w.List(); !slices.Equal(l, []string{gd}) {
+		t.Fatalf("watches after unwatch: %q", l)
+	}
+	if _, err := MoveHooksAside(d.root); err != nil {
 		t.Fatal(err)
 	}
 }

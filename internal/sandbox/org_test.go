@@ -97,16 +97,16 @@ func TestOrgFailClosed(t *testing.T) {
 // backend, and a create or a start with another backend is refused.
 func TestOrgBackends(t *testing.T) {
 	var org orgLimits
-	vm := newFakeVM()
+	vm := newHostVM()
 	te := newTestEnv(t, withVM(vm), withOrg(&org))
 	tpl := "oci-layout:" + te.layout + ":shell"
-	krun := te.create(CreateRequest{Agent: "shell", Name: "krun", Template: tpl, Backend: backendLibkrun})
-	if krun.Backend != backendLibkrun {
-		t.Fatalf("backend %s", krun.Backend)
+	micro := te.create(CreateRequest{Agent: "shell", Name: "micro", Template: tpl, Backend: vm.name})
+	if micro.Backend != vm.name {
+		t.Fatalf("backend %s", micro.Backend)
 	}
 
 	org.set(&orgpolicy.Constraints{Backends: []string{backendGVisor}})
-	// auto prefers libkrun, but the policy allows only gVisor.
+	// auto prefers the microVM backend, but the policy allows only gVisor.
 	if got := te.m.DefaultBackend(bg); got != backendGVisor {
 		t.Errorf("default backend %q, want gvisor", got)
 	}
@@ -116,23 +116,23 @@ func TestOrgBackends(t *testing.T) {
 	}
 	_, err := te.m.Create(bg, CreateRequest{Agent: "shell", Name: "refused", Template: tpl, Backend: "microvm"})
 	e := wantOrg(t, err, ReasonOrgLocked)
-	if !strings.Contains(e.Message, "backend libkrun") || !strings.Contains(e.Hint, "gvisor") || strings.Contains(e.Hint, "libkrun") {
+	if !strings.Contains(e.Message, "backend "+vm.name) || !strings.Contains(e.Hint, "gvisor") || strings.Contains(e.Hint, vm.name) {
 		t.Errorf("error %+v", e)
 	}
-	e = te.wantStartOrg(krun.Name, ReasonOrgLocked)
-	if e.Hint != "Ask your administrator, or remove the sandbox (sandpit rm krun) and make it again with another backend. Use one of the backends that the organisation policy allows: gvisor." {
+	e = te.wantStartOrg(micro.Name, ReasonOrgLocked)
+	if e.Hint != "Ask your administrator, or remove the sandbox (sandpit rm micro) and make it again with another backend. Use one of the backends that the organisation policy allows: gvisor." {
 		t.Errorf("start error %+v", e)
 	}
-	if n := vm.startCount(krun.ID); n != 0 {
-		t.Errorf("the libkrun driver started %d times", n)
+	if n := vm.startCount(micro.ID); n != 0 {
+		t.Errorf("the %s driver started %d times", vm.name, n)
 	}
 
-	// A policy that allows only libkrun, while its check fails: auto
-	// still selects libkrun, and the create tells why it does not work.
-	org.set(&orgpolicy.Constraints{Backends: []string{backendLibkrun}})
-	te.setCheck(vm.fakeDriver, backend.Check{Name: backendLibkrun, Reason: "/dev/kvm does not exist"})
-	if got := te.m.DefaultBackend(bg); got != backendLibkrun {
-		t.Errorf("default backend %q, want libkrun", got)
+	// A policy that allows only the microVM backend, while its check
+	// fails: auto still selects it, and the create tells why it does not work.
+	org.set(&orgpolicy.Constraints{Backends: []string{vm.name}})
+	te.setCheck(vm.fakeDriver, backend.Check{Name: vm.name, Reason: "/dev/kvm does not exist"})
+	if got := te.m.DefaultBackend(bg); got != vm.name {
+		t.Errorf("default backend %q, want %s", got, vm.name)
 	}
 	_, err = te.m.Create(bg, CreateRequest{Agent: "shell", Name: "nokvm", Template: tpl})
 	if e := wantCode(t, err, CodeUnavailable); e.Hint != "/dev/kvm does not exist" {

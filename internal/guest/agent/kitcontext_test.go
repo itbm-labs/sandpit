@@ -267,6 +267,11 @@ func TestKitContextStart(t *testing.T) {
 	if resp.OK || !strings.Contains(resp.Error, "skill 2") {
 		t.Fatalf("kit.start = %+v", resp)
 	}
+	// The daemon compares the end of the error with this text
+	// (guestproto.KitSkillTaken).
+	if !strings.HasSuffix(resp.Error, "something else has the name of the skill in its skills folder") {
+		t.Errorf("error %q does not end with the text that the daemon knows", resp.Error)
+	}
 	if strings.Contains(resp.Error, "taken") || strings.Contains(resp.Error, "/home") {
 		t.Errorf("error %q has a name or a path", resp.Error)
 	}

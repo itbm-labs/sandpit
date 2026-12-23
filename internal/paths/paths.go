@@ -77,8 +77,9 @@ func (e *UnsafeDirError) Hint() string {
 }
 
 // CheckRuntimeDir checks that dir is a folder of this user, not a symbolic
-// link, and that no other user can write to it. A folder that does not exist
-// passes: no daemon listens in it.
+// link, and that no other user can write to it. On Windows, the owner can
+// also be the Administrators group (winsec.Security.PrivateDirProblem). A
+// folder that does not exist passes: no daemon listens in it.
 func CheckRuntimeDir(dir string) error {
 	dir = filepath.Clean(dir)
 	fi, err := os.Lstat(dir)
@@ -91,12 +92,19 @@ func CheckRuntimeDir(dir string) error {
 	return checkPrivateDir(dir, fi)
 }
 
+// MakeDir makes the folder d and its parents, as Ensure makes a base
+// folder: for this user only. A folder that exists stays as it is. Use it
+// for a base folder that a program makes before the daemon runs Ensure. On
+// Windows, a folder of os.MkdirAll can take write access for other users
+// from its parent, and Ensure then refuses the runtime folder.
+func MakeDir(d string) error { return makeDir(d) }
+
 // Ensure makes the base folders. It refuses a runtime folder that
 // CheckRuntimeDir refuses: a symbolic link, a folder of another user, or a
 // folder that other users can write to. On Linux and macOS, a new folder
 // has mode 0700, and the runtime folder gets mode 0700. On Windows, a new
-// folder and the runtime folder get an access list for the user and
-// LocalSystem only (winsec.ProtectDir).
+// folder and the runtime folder have the user as the owner, and an access
+// list for the user and LocalSystem only (winsec.OwnerOnlyDirSDDL).
 func (p Paths) Ensure() error {
 	for _, d := range []string{p.ConfigDir, p.DataDir, p.StateDir} {
 		if err := makeDir(d); err != nil {

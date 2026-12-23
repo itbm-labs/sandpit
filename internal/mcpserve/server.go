@@ -78,6 +78,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -469,7 +470,7 @@ func (s *Server) newRoot(p string) (root, error) {
 		return root{}, fmt.Errorf("mcpserve: the workspace root %q is not an absolute path", cleanText(p, 256))
 	}
 	c := filepath.Clean(p)
-	real, err := filepath.EvalSymlinks(c)
+	real, err := realpath.Eval(c)
 	if err != nil {
 		return root{}, fmt.Errorf("mcpserve: cannot use the workspace root %q: %w", cleanText(p, 256), err)
 	}
@@ -514,7 +515,7 @@ func (s *Server) checkWorkspace(ws string) (string, error) {
 		if s.remote {
 			return p, nil
 		}
-		real, err := filepath.EvalSymlinks(p)
+		real, err := realpath.Eval(p)
 		if err != nil {
 			return "", toolError("cannot use the workspace %s: %v", cleanText(p, 512), cleanErr(err))
 		}

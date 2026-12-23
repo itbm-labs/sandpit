@@ -107,6 +107,9 @@ func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		return
 	}
 	s.createMCPOptions(&body, &req)
+	if req.Worktree != "" {
+		req.WorktreeAllowed = worktreeCheck(r)
+	}
 	op, err := m.Create(background(r), req)
 	if err != nil {
 		s.writeError(w, r, err)

@@ -76,6 +76,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/hashicorp/yamux"
+
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/backend/helperproc"
 	"github.com/itbm/sandpit/internal/config"
@@ -83,6 +85,7 @@ import (
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
 	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/userns"
 	"github.com/itbm/sandpit/internal/vmm/vmmconf"
@@ -807,7 +810,7 @@ func realFile(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	real, err := filepath.EvalSymlinks(abs)
+	real, err := realpath.Eval(abs)
 	if err != nil {
 		return "", err
 	}
@@ -1192,6 +1195,13 @@ func (d *driver) shutdownGuest(ctx context.Context, run string, timeout time.Dur
 	}
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	c, _, err := guestproto.NewClient(conn)
+	if connEnded(err) {
+		// No agent listens any more: the manager sent OpShutdown before the
+		// stop, and the guest now writes its disks and powers off. The wait
+		// for the exit decides, so that Stop does not kill the VM in the
+		// middle of a write.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -1213,6 +1223,19 @@ func (d *driver) shutdownGuest(ctx context.Context, run string, timeout time.Dur
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// connEnded tells if err, an error of guestproto.NewClient, says that the
+// other side closed the connection. The close can come before, during or
+// after the write of the hello request, and each case gives another error.
+func connEnded(err error) bool {
+	for _, e := range []error{io.EOF, io.ErrUnexpectedEOF, net.ErrClosed, yamux.ErrSessionShutdown, yamux.ErrStreamClosed, yamux.ErrConnectionReset} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	var op *net.OpError // for example a broken pipe
+	return errors.As(err, &op)
 }
 
 // waitExit waits until the helper process pid of sandbox id has stopped,

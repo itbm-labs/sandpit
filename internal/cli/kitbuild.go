@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/templates/imageref"
 	"github.com/itbm/sandpit/internal/templates/layoutstage"
 	"github.com/itbm/sandpit/pkg/api"
@@ -427,7 +428,7 @@ func (a *app) lockKitBuild(ctx context.Context, key, dir string) (func(), error)
 	if err != nil {
 		return nil, &sandpitError{msg: "cannot find the runtime folder for the build lock: " + err.Error()}
 	}
-	if err := os.MkdirAll(p.RuntimeDir, 0o700); err != nil {
+	if err := paths.MakeDir(p.RuntimeDir); err != nil {
 		return nil, &sandpitError{msg: "cannot make the runtime folder for the build lock: " + err.Error()}
 	}
 	file := filepath.Join(p.RuntimeDir, "kit-build-"+key[:16]+".lock")
@@ -549,7 +550,7 @@ func (a *app) saveKitBuild(key, daemon, ref, digest string) {
 // writeKitBuilds writes data to file through a temporary file and a
 // rename, so that a reader never sees a part of the file.
 func writeKitBuilds(file string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+	if err := paths.MakeDir(filepath.Dir(file)); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(filepath.Dir(file), "."+filepath.Base(file)+".tmp*")

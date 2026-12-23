@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/neterr"
 )
 
 // The daemon implements GuestConn with guestproto.ForwardConn.
@@ -180,7 +181,7 @@ func wantReset(t *testing.T, c net.Conn) {
 		if err == nil {
 			continue
 		}
-		if !errors.Is(err, syscall.ECONNRESET) {
+		if !neterr.Is(err, syscall.ECONNRESET) {
 			t.Fatalf("read: got %v, want a connection reset", err)
 		}
 		return
@@ -194,7 +195,7 @@ func wantReset(t *testing.T, c net.Conn) {
 func wantResetDial(t *testing.T, addr netip.AddrPort) {
 	t.Helper()
 	c, err := net.DialTimeout("tcp", addr.String(), 5*time.Second)
-	if errors.Is(err, syscall.ECONNRESET) {
+	if neterr.Is(err, syscall.ECONNRESET) {
 		return
 	}
 	if err != nil {

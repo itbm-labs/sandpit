@@ -1,7 +1,7 @@
 # Builds the official Sandpit templates for linux/amd64 and linux/arm64.
 #
 # Only the base template is published. The workflow pushes it to
-# ghcr.io/sandpit and signs it with cosign (keyless, Sigstore). The agent
+# ghcr.io/itbm/sandpit and signs it with cosign (keyless, Sigstore). The agent
 # templates are not published: each user builds them from the Dockerfiles
 # in templates/, FROM the published base image. This workflow builds the
 # agent templates only to check the Dockerfiles. It does not push or sign
@@ -17,6 +17,11 @@
 #     pushes and signs the base image. The agents job then builds each agent
 #     template with templates/docker-bake.hcl on the exact digest of the new
 #     base image, as a first use of Sandpit does.
+#     When this repository cannot push to the registry (see Set-up), the
+#     base job only builds the base image and shows a warning. The agents
+#     job then builds each agent template on the base target of the bake
+#     file. So the checks of the Dockerfiles also run before the registry
+#     is ready.
 #   - On all events, the smoke job builds the base template and each agent
 #     template for linux/amd64 with templates/docker-bake.hcl. It writes the
 #     agent image to a Docker archive and runs the agent smoke test
@@ -30,10 +35,13 @@
 #     real API hosts or OAuth providers.
 #
 # Set-up:
-#   - The push needs write access to the packages of the "sandpit" GitHub
-#     organisation. If this repository is not in that organisation, add a
-#     token with the write:packages scope as the secret GHCR_TOKEN, and its
-#     user name as the variable GHCR_USER.
+#   - The push to ghcr.io/<owner of this repository> uses the token of the
+#     workflow and needs no set-up. After the first push, make the package
+#     public in its settings on GitHub.
+#   - For another registry on ghcr.io, add a token with the write:packages
+#     scope as the secret GHCR_TOKEN, and its user name as the variable
+#     GHCR_USER. Without the secret, the workflow does not publish the base
+#     image there.
 #   - The variable TEMPLATE_REGISTRY changes the registry, for example for a
 #     fork.
 #
@@ -63,7 +71,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  REGISTRY: ${{ vars.TEMPLATE_REGISTRY || 'ghcr.io/sandpit' }}
+  REGISTRY: ${{ vars.TEMPLATE_REGISTRY || 'ghcr.io/itbm/sandpit' }}
   TEMPLATE_VERSION: "1"
   PLATFORMS: linux/amd64,linux/arm64
 
@@ -95,11 +103,30 @@ jobs:
       packages: write
       id-token: write
     outputs:
+      # "true" when the job pushed and signed the image.
+      published: ${{ steps.publish.outputs.publish }}
       digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # The GITHUB_TOKEN can push only to the packages of the owner of this
+      # repository. The jobs log in with it when the registry has the same
+      # owner, so GitHub links the package to this repository. For another
+      # registry, the jobs need GHCR_TOKEN.
+      - name: Check if this repository can push to the registry
+        id: publish
+        env:
+          OWN_REGISTRY: ${{ startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) }}
+          HAS_TOKEN: ${{ secrets.GHCR_TOKEN != '' }}
+        run: |
+          publish=false
+          if [ "$OWN_REGISTRY" = true ] || [ "$HAS_TOKEN" = true ]; then
+            publish=true
+          else
+            echo "::warning title=Base image not published::This repository cannot push to ${REGISTRY}. The job only builds the base image. Set the secret GHCR_TOKEN or the variable TEMPLATE_REGISTRY (see templates.yml)."
+          fi
+          echo "publish=${publish}" >> "$GITHUB_OUTPUT"
       - name: Image tags
         id: tags
         run: |
@@ -108,19 +135,19 @@ jobs:
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to the registry
-        if: github.event_name != 'pull_request'
+        if: steps.publish.outputs.publish == 'true'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
-          username: ${{ vars.GHCR_USER || github.actor }}
-          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
-      - name: Build and push
+          username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
+          password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+      - name: Build, and push if possible
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: templates/base
           platforms: ${{ env.PLATFORMS }}
-          push: ${{ github.event_name != 'pull_request' }}
+          push: ${{ steps.publish.outputs.publish == 'true' }}
           pull: true
           no-cache: ${{ github.event_name == 'schedule' }}
           tags: ${{ steps.tags.outputs.tags }}
@@ -129,24 +156,26 @@ jobs:
           provenance: mode=max
           sbom: true
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        if: github.event_name != 'pull_request'
+        if: steps.publish.outputs.publish == 'true'
         with:
           cosign-release: v3.1.6
       - name: Sign
-        if: github.event_name != 'pull_request'
+        if: steps.publish.outputs.publish == 'true'
         env:
           DIGEST: ${{ steps.build.outputs.digest }}
         run: cosign sign --yes --recursive "${REGISTRY}/base@${DIGEST}"
 
   # Builds each agent template FROM the base image that the base job
-  # pushed, and does not push it. The matrix lists all the agent templates
-  # in templates/docker-bake.hcl (a test in internal/agents checks this).
+  # pushed, and does not push it. When the base job did not push the image,
+  # the job builds the base target of the bake file first. The matrix lists
+  # all the agent templates in templates/docker-bake.hcl (a test in
+  # internal/agents checks this).
   agents:
     name: Check ${{ matrix.template }}
     needs: base
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: read
@@ -160,6 +189,7 @@ jobs:
           persist-credentials: false
       - name: Base image
         id: base
+        if: needs.base.outputs.published == 'true'
         env:
           BASE_DIGEST: ${{ needs.base.outputs.digest }}
         run: |
@@ -176,18 +206,22 @@ jobs:
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
-          username: ${{ vars.GHCR_USER || github.actor }}
-          password: ${{ secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
+          username: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && vars.GHCR_USER || github.actor }}
+          password: ${{ !startsWith(format('{0}/', env.REGISTRY), format('ghcr.io/{0}/', github.repository_owner)) && secrets.GHCR_TOKEN || secrets.GITHUB_TOKEN }}
       # The context "sandpit-base" replaces the base target of the bake
-      # file, so the job does not build the base again. Bake reads
+      # file, so the job does not build the base again. With no published
+      # base image, BASE is empty and bake builds the base target. Bake reads
       # PLATFORMS from the environment. The image stays in the build cache.
       - name: Build
         env:
           TEMPLATE: ${{ matrix.template }}
           BASE: ${{ steps.base.outputs.image }}
         run: |
-          docker buildx bake --progress plain --pull --file templates/docker-bake.hcl \
-            --set "${TEMPLATE}.contexts.sandpit-base=docker-image://${BASE}" "${TEMPLATE}"
+          set --
+          if [ -n "$BASE" ]; then
+            set -- --set "${TEMPLATE}.contexts.sandpit-base=docker-image://${BASE}"
+          fi
+          docker buildx bake --progress plain --pull --file templates/docker-bake.hcl "$@" "${TEMPLATE}"
 
   # Builds the base template and one agent template, and runs the agent
   # smoke test and the agent OAuth test on the agent image. The OAuth test
@@ -228,13 +262,14 @@ jobs:
       # Bake builds the base target and then the agent target on it. The
       # docker output writes the agent image to a Docker archive, and does
       # not load it into Docker. The image name gives the archive a tag, as
-      # docker save does. The prune removes the build cache, because the
+      # docker save does. Bake writes outside the current folder only to a
+      # folder that --allow names. The prune removes the build cache, because the
       # test needs the disk space.
       - name: Build
         env:
           TEMPLATE: ${{ matrix.template }}
         run: |
-          docker buildx bake --progress plain --pull --provenance=false --file templates/docker-bake.hcl \
+          docker buildx bake --allow "fs.write=${RUNNER_TEMP}" --progress plain --pull --provenance=false --file templates/docker-bake.hcl \
             --set "${TEMPLATE}.output=type=docker,name=sandpit-smoke/${TEMPLATE}:ci,dest=${RUNNER_TEMP}/${TEMPLATE}.tar" "${TEMPLATE}"
           ls -l "${RUNNER_TEMP}/${TEMPLATE}.tar"
           docker buildx prune --all --force

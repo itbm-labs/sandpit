@@ -3,6 +3,7 @@ package review
 import (
 	"encoding/json"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -50,6 +51,32 @@ func TestPruneList(t *testing.T) {
 	}
 	if _, err := guestproto.MarshalReviewPrune(got); err != nil {
 		t.Errorf("MarshalReviewPrune: %v", err)
+	}
+}
+
+func TestPrunedState(t *testing.T) {
+	at := time.Unix(1_700_000_000, 0).UTC()
+	list := []guestproto.ReviewPrune{
+		{Path: "a.link", Type: guestproto.ReviewSymlink, Link: "t"},
+		{Path: "b", Type: guestproto.ReviewDirectory},
+		{Path: "b/file", Type: guestproto.ReviewFile, SHA256: sha("b")},
+		{Path: "gone", Type: guestproto.ReviewWhiteout},
+	}
+	bad := []guestproto.ReviewPrune{
+		{Path: "../bad", Type: guestproto.ReviewWhiteout},
+		{Path: "nohash", Type: guestproto.ReviewFile},
+	}
+	st := PrunedState(slices.Concat(bad, list), at)
+	if got := st.PruneList(); !reflect.DeepEqual(got, list) {
+		t.Errorf("PruneList:\n got %+v\nwant %+v", got, list)
+	}
+	if len(st.Applied) != 0 || !st.AppliedAt.Equal(at) {
+		t.Errorf("state %+v", st)
+	}
+	for _, l := range [][]guestproto.ReviewPrune{nil, bad} {
+		if st := PrunedState(l, at); !reflect.DeepEqual(st, &State{}) {
+			t.Errorf("state of %+v: %+v", l, st)
+		}
 	}
 }
 

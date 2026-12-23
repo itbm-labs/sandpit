@@ -266,9 +266,9 @@ func TestFileEventsReplay(t *testing.T) {
 func TestFileEventsRoots(t *testing.T) {
 	fe := newFSEnv(t)
 	ws := workspaceDir(t, "roots")
-	extra := t.TempDir()
-	ro := t.TempDir()
-	file := filepath.Join(t.TempDir(), "notes.txt")
+	extra := realTempDir(t)
+	ro := realTempDir(t)
+	file := filepath.Join(realTempDir(t), "notes.txt")
 	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -373,6 +373,27 @@ func TestFileEventRootsTable(t *testing.T) {
 	}
 	if roots[0].Path != ws || roots[1].Path != other || roots[2].Path != other {
 		t.Errorf("host roots %+v", roots)
+	}
+	// In review mode on a microVM, the root is the lower layer of the
+	// overlay in the guest. The other mounts are read-only, so they are no
+	// roots. On gVisor, the host has the overlay, and there are no roots.
+	rev := &Sandbox{
+		Mode:    ModeReview,
+		Backend: backendLibkrun,
+		Mounts: []backend.Mount{
+			{Source: ws, Destination: "/w", ReadOnly: true, Review: true},
+			{Source: other, Destination: "/w/ro", ReadOnly: true},
+		},
+		Shadows: []string{"/w/node_modules"},
+	}
+	roots, guest = fileEventRoots(rev)
+	if !slices.Equal(guest, []string{guestproto.ReviewLowerDir}) || len(roots) != 1 || roots[0].Path != ws ||
+		!slices.Equal(roots[0].Exclude, []string{"node_modules", "ro"}) {
+		t.Errorf("the roots in review mode: %+v, guest %q", roots, guest)
+	}
+	rev.Backend = backendGVisor
+	if roots, _ := fileEventRoots(rev); len(roots) != 0 {
+		t.Errorf("the roots in review mode on gVisor: %+v", roots)
 	}
 	// The guest agent takes at most guestproto.MaxFSRoots roots.
 	many := &Sandbox{Mode: ModeDirect}

@@ -32,6 +32,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -71,7 +72,8 @@ type Options struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	// Getenv reads an environment variable. Nil gives os.Getenv. The
-	// dashboard reads NO_COLOR and TERM.
+	// dashboard reads NO_COLOR and TERM. Run also gives these two values
+	// to Bubble Tea, which selects the colours of the terminal with them.
 	Getenv func(string) string
 	// Attach attaches the terminal to the agent session of a sandbox, or
 	// to a new shell when shell is true. The dashboard gives the terminal
@@ -127,7 +129,8 @@ func Run(ctx context.Context, o Options) error {
 	o = withDefaults(o)
 	m := newModel(ctx, o)
 	defer m.e.cancel()
-	opts := []tea.ProgramOption{tea.WithContext(ctx), tea.WithInput(o.Stdin), tea.WithOutput(o.Stdout)}
+	opts := []tea.ProgramOption{tea.WithContext(ctx), tea.WithInput(o.Stdin), tea.WithOutput(o.Stdout),
+		tea.WithEnvironment(programEnv(os.Environ(), o.Getenv))}
 	if m.e.st.plain {
 		// No SGR sequence at all, also for the parts that Bubble Tea
 		// draws.
@@ -143,6 +146,24 @@ func Run(ctx context.Context, o Options) error {
 		return ctx.Err()
 	}
 	return err
+}
+
+// programEnv returns the environment of the Bubble Tea program: environ,
+// with the values of getenv for NO_COLOR and TERM. Bubble Tea reads the
+// environment of the process when it gets no other. It then has no colours
+// in a process with no TERM, also when getenv gives a terminal with colours.
+func programEnv(environ []string, getenv func(string) string) []string {
+	names := []string{"NO_COLOR", "TERM"}
+	env := slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(names, k)
+	})
+	for _, k := range names {
+		if v := getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
 }
 
 // NewModel returns the model of the dashboard, for tests with a Bubble Tea

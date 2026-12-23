@@ -32,7 +32,7 @@ func (a *app) templateCmd() *cobra.Command {
 	cmd := groupCmd("template", "Manage templates")
 	cmd.Aliases = []string{"templates"}
 	cmd.Long = `A template is an OCI image with an agent and tools. The daemon pulls
-templates on the host. Start a Dockerfile with FROM ghcr.io/sandpit/base:1.
+templates on the host. Start a Dockerfile with FROM ghcr.io/itbm/sandpit/base:1.
 
 The official agent templates are not published. The CLI builds each one
 from the files in the Sandpit binary the first time that a sandbox needs it,

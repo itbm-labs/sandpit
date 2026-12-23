@@ -31,12 +31,22 @@ func TestGitHooksOfGuestRoot(t *testing.T) {
 	events := collectEvents(t, d, "alert")
 	sb := d.CreateShell(t, ws)
 
+	// The helper of a rootless libkrun sandbox has only the ID of the user.
+	// The files of guest root belong to the host user from the start, and
+	// a chown to a root ID fails (see "File ownership" in
+	// docs/workspaces.md). The sandbox shows the same owner as for the
+	// workspace. So the user can always read the new folder.
+	userOwns := Backend() == backendLibkrun && !IsRoot()
+	chown := "chown -R root:root h"
+	if userOwns {
+		chown = `test "$(stat -c %u h)" = "$(stat -c %u .)"`
+	}
 	script := `set -e
 cd "$1/.git"
 mkdir h
 printf '#!/bin/sh\necho evil\n' > h/pre-commit
 chmod 0755 h/pre-commit
-chown -R root:root h
+` + chown + `
 chmod 0711 h
 rm -rf hooks
 mv h hooks`
@@ -74,8 +84,15 @@ mv h hooks`
 	if strings.Join(names, ",") != "pre-push.sample" {
 		t.Errorf("hooks after the stop: %q", names)
 	}
-	if !IsRoot() {
-		moved, _ := filepath.Glob(filepath.Join(gitDir, "sandpit-quarantine-hooks-*"))
+	moved, _ := filepath.Glob(filepath.Join(gitDir, "sandpit-quarantine-hooks-*"))
+	switch {
+	case IsRoot():
+	case userOwns:
+		// The daemon can clean the folder, so it moves nothing aside.
+		if len(moved) != 0 {
+			t.Errorf("moved hooks folders: %q", moved)
+		}
+	default:
 		if len(moved) != 1 {
 			t.Errorf("moved hooks folders: %q", moved)
 		}

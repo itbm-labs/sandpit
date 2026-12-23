@@ -115,6 +115,10 @@ func processAlive(pid int) bool { return winsec.ProcessAlive(pid) }
 // helpers are not in the job of the daemon.
 func terminate(pid int) error { return winsec.TerminateProgram(pid, "sandpitd") }
 
+// openShared opens a log file for reading. Another program can rename or
+// remove the file while it is open (winsec.OpenShared).
+func openShared(name string) (*os.File, error) { return winsec.OpenShared(name) }
+
 // ownedByRoot tells if root owns the file. Windows has no set-user-ID
 // programs, so the doctor check of such a program does not apply.
 func ownedByRoot(os.FileInfo) bool { return false }

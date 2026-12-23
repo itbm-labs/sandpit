@@ -75,6 +75,18 @@ func peerPID(c net.Conn) (int, error) {
 	return checkPID(id)
 }
 
+// checkAnswerLen checks the length that Windows gives for the answer of
+// SIO_AF_UNIX_GETPEERPID. Windows writes the process ID, but some versions
+// give the length 0 (https://github.com/microsoft/WSL/issues/4676). So 0 is
+// not an error here: the buffer starts at 0, and checkPID refuses process
+// ID 0, which is the value when Windows wrote nothing.
+func checkAnswerLen(err error, n uint32) error {
+	if err == nil && n != 0 && n != 4 {
+		return fmt.Errorf("the answer has %d bytes, want 4", n)
+	}
+	return err
+}
+
 // unixPeerPID returns the process ID of the peer of an AF_UNIX connection.
 func unixPeerPID(uc *net.UnixConn) (int, error) {
 	raw, err := uc.SyscallConn()
@@ -87,9 +99,7 @@ func unixPeerPID(uc *net.UnixConn) (int, error) {
 		var n uint32
 		ierr = windows.WSAIoctl(windows.Handle(fd), sioAFUnixGetPeerPID, nil, 0,
 			(*byte)(unsafe.Pointer(&id)), uint32(unsafe.Sizeof(id)), &n, nil, 0)
-		if ierr == nil && n != uint32(unsafe.Sizeof(id)) {
-			ierr = errors.New("short answer")
-		}
+		ierr = checkAnswerLen(ierr, n)
 	}); err != nil {
 		return 0, err
 	}
@@ -98,6 +108,10 @@ func unixPeerPID(uc *net.UnixConn) (int, error) {
 	}
 	return checkPID(id)
 }
+
+// UnixPeerPID returns the process ID of the peer of an AF_UNIX connection.
+// It does not check the user of the peer. It never returns 0.
+func UnixPeerPID(uc *net.UnixConn) (int, error) { return unixPeerPID(uc) }
 
 // checkPID refuses process ID 0 (the idle process), which Windows gives
 // when it does not know the peer.

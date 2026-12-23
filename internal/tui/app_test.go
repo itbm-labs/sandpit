@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -643,5 +644,30 @@ func TestRemovePrompt(t *testing.T) {
 	got = strings.Join(tab.removePrompt(sb).lines, "\n")
 	if strings.Contains(got, "stops it first") || strings.Contains(got, "clone") || !strings.Contains(got, "(3 changes)") {
 		t.Errorf("lines of a stopped sandbox = %q", got)
+	}
+}
+
+// TestProgramEnv checks that the values of getenv replace NO_COLOR and TERM
+// of the process, and that the other variables stay.
+func TestProgramEnv(t *testing.T) {
+	process := []string{"TERM=dumb", "A=1", "NO_COLOR=1", "TERMINFO=/x"}
+	for _, c := range []struct {
+		name string
+		env  map[string]string
+		want []string
+	}{
+		{"colours", map[string]string{"TERM": "xterm-256color"}, []string{"A=1", "TERMINFO=/x", "TERM=xterm-256color"}},
+		{"no colours", map[string]string{"TERM": "xterm", "NO_COLOR": "yes"}, []string{"A=1", "TERMINFO=/x", "NO_COLOR=yes", "TERM=xterm"}},
+		{"not set", nil, []string{"A=1", "TERMINFO=/x"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got := programEnv(process, func(k string) string { return c.env[k] })
+			if !slices.Equal(got, c.want) {
+				t.Errorf("programEnv = %q, want %q", got, c.want)
+			}
+		})
+	}
+	if process[0] != "TERM=dumb" {
+		t.Error("programEnv changed its argument")
 	}
 }

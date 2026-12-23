@@ -1038,7 +1038,7 @@ func TestReviewStateFile(t *testing.T) {
 			t.Errorf("%s: no error", bad)
 		}
 	}
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	if _, err := readReviewState(dir); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("missing file: %v", err)
 	}
@@ -1060,6 +1060,31 @@ func TestReviewPaths(t *testing.T) {
 		if _, xerr := reviewPaths(mt, []string{bad}); xerr == nil || xerr.Code != CodeInvalid {
 			t.Errorf("%q: %v", bad, xerr)
 		}
+	}
+}
+
+// TestReviewPathsWindows checks the host paths that an API client on
+// Windows sends.
+func TestReviewPathsWindows(t *testing.T) {
+	setHostOS(t, "windows")
+	// The workspace is at D:\link\proj, a link to C:\Real\proj.
+	mt := backend.Mount{Source: `C:\Real\proj`, Destination: "/d/link/proj", ReadOnly: true, Review: true}
+	got, xerr := reviewPaths(mt, []string{`D:\link\proj\src\a.txt`, `d:/link/proj/b`, `C:\Real\proj\c`, `c:\Real\proj`, `D:\link\proj\x\..\y`, "/d/link/proj/e", "sub/f"})
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	if want := []string{"src/a.txt", "b", "c", ".", "y", "e", "sub/f"}; !slices.Equal(got, want) {
+		t.Fatalf("paths %q, want %q", got, want)
+	}
+	for _, bad := range []string{`D:\link\projx\a`, `D:\link`, `D:\link\proj\..\x`, `E:\link\proj\a`} {
+		if _, xerr := reviewPaths(mt, []string{bad}); xerr == nil || xerr.Code != CodeInvalid {
+			t.Errorf("%q: %v", bad, xerr)
+		}
+	}
+	// A source with no guest path must not match each absolute path.
+	mt.Source = `\\server\share\proj`
+	if got, xerr := reviewPaths(mt, []string{"/etc/passwd"}); xerr == nil {
+		t.Errorf("a path outside the workspace: %q", got)
 	}
 }
 

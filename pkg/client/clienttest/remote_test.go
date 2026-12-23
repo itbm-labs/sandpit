@@ -65,7 +65,7 @@ func TestCreateTLSClientFake(t *testing.T) {
 		Listen:  ptr("0.0.0.0:9443"),
 		Names:   &[]string{"*.example.org", "build.example.org"},
 	}})
-	b, err := c.CreateTLSClient(ctx, api.TLSClientCreate{Name: "laptop", Scope: api.TokenScopeRun, Roots: &[]string{"/srv/work"}})
+	b, err := c.CreateTLSClient(ctx, api.TLSClientCreate{Name: "laptop", Scope: api.TokenScopeRun, Roots: &[]string{hostRoot(t, "/srv/work")}})
 	if err != nil {
 		t.Fatal(err)
 	}

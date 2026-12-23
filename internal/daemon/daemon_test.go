@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -155,7 +156,13 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if info.SecretStore == "" || info.SecretStore == secrets.BackendKeychain || info.DefaultBackend != "gvisor" || info.Pid != os.Getpid() || len(info.Backends) != len(drivers) {
+	// The default backend is the microVM backend of the OS, or gvisor on
+	// Linux: the test has no VMM program there.
+	wantBackend := map[string]string{"darwin": "vz", "windows": "openvmm"}[runtime.GOOS]
+	if wantBackend == "" {
+		wantBackend = "gvisor"
+	}
+	if info.SecretStore == "" || info.SecretStore == secrets.BackendKeychain || info.DefaultBackend != wantBackend || info.Pid != os.Getpid() || len(info.Backends) != len(drivers) {
 		t.Errorf("info %+v", info)
 	}
 

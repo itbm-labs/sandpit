@@ -39,6 +39,11 @@ SHELL := /bin/sh
 .DEFAULT_GOAL := build
 
 GO ?= go
+
+# GOFMT is the gofmt of the Go toolchain that GO uses, and not the gofmt in
+# PATH. The two can be different versions: with GOTOOLCHAIN=auto, the go
+# command changes to the toolchain of go.mod, but gofmt does not.
+GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
 MODULE := github.com/itbm/sandpit
 
 # The version comes from the latest Git tag (v1.2.3 gives 1.2.3). With no
@@ -471,7 +476,7 @@ fmt:
 		files="$$(find . -name '*.go' -not -path '*/node_modules/*' -not -path './.git/*')"; \
 	fi; \
 	out="$$(printf '%s\n' "$$files" | while read -r f; do [ -f "$$f" ] && printf '%s\n' "$$f"; done | \
-		xargs gofmt -l)"; \
+		xargs $(GOFMT) -l)" || { echo "error: $(GOFMT) failed" >&2; exit 1; }; \
 	if [ -n "$$out" ]; then \
 		echo "These files need gofmt:"; echo "$$out"; exit 1; \
 	fi

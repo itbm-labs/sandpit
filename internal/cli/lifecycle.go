@@ -7,6 +7,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -17,6 +18,8 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/hostcreds"
+	"github.com/itbm/sandpit/internal/realpath"
+	"github.com/itbm/sandpit/internal/workspace"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -135,7 +138,7 @@ func (a *app) hostPath(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
+	if r, err := realpath.Eval(p); err == nil {
 		p = r
 	}
 	return p, nil
@@ -151,8 +154,8 @@ func sameHostFolder(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ra, err1 := filepath.EvalSymlinks(a)
-	rb, err2 := filepath.EvalSymlinks(b)
+	ra, err1 := realpath.Eval(a)
+	rb, err2 := realpath.Eval(b)
 	return err1 == nil && err2 == nil && ra == rb
 }
 
@@ -164,7 +167,7 @@ func (a *app) hostPathKeepLink(p string) (string, error) {
 		return p, err
 	}
 	dir := filepath.Dir(p)
-	if r, err := filepath.EvalSymlinks(dir); err == nil {
+	if r, err := realpath.Eval(dir); err == nil {
 		dir = r
 	}
 	return filepath.Join(dir, filepath.Base(p)), nil
@@ -194,6 +197,33 @@ func (a *app) absPath(p string) (string, error) {
 	return filepath.Clean(p), nil
 }
 
+// hostOS is the system of the CLI. Tests change it.
+var hostOS = runtime.GOOS
+
+// guestPath returns the path at which a sandbox of the local daemon sees
+// the absolute host folder p. It is p on Linux and macOS. On Windows,
+// C:\Users\me\src gives /c/Users/me/src, as the daemon does for the
+// workspace (workspace.GuestPathFor).
+func guestPath(p string) (string, error) { return workspace.GuestPathFor(hostOS, p) }
+
+// splitMount splits SRC[:DST][:ro|:rw] at the colons, and takes the access
+// off. On Windows (goos), a drive such as C:\ or C:/ at the start of SRC
+// is a part of SRC. The result has at least one part.
+func splitMount(goos, s string) (parts []string, ro bool) {
+	drive := ""
+	if goos == "windows" && len(s) >= 3 && s[1] == ':' && (s[2] == '\\' || s[2] == '/') &&
+		(s[0]|0x20 >= 'a' && s[0]|0x20 <= 'z') {
+		drive, s = s[:2], s[2:]
+	}
+	parts = strings.Split(s, ":")
+	if n := len(parts); n >= 2 && (parts[n-1] == "ro" || parts[n-1] == "rw") {
+		ro = parts[n-1] == "ro"
+		parts = parts[:n-1]
+	}
+	parts[0] = drive + parts[0]
+	return parts, ro
+}
+
 func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
 	return a.parseMountOn(cmd, s, false)
 }
@@ -201,13 +231,13 @@ func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
 // parseMountOn is parseMount. With remote, SRC is a path on the server of
 // a remote host (see serverPath).
 func (a *app) parseMountOn(cmd *cobra.Command, s string, remote bool) (api.Mount, error) {
-	parts := strings.Split(s, ":")
-	ro := false
-	if n := len(parts); n >= 2 && (parts[n-1] == "ro" || parts[n-1] == "rw") {
-		ro = parts[n-1] == "ro"
-		parts = parts[:n-1]
+	goos := hostOS
+	if remote {
+		// SRC is a path on the server, and a server path has no drive.
+		goos = "linux"
 	}
-	if len(parts) == 0 || len(parts) > 2 || parts[0] == "" {
+	parts, ro := splitMount(goos, s)
+	if len(parts) > 2 || parts[0] == "" {
 		return api.Mount{}, usagef(cmd, "bad --mount %q: use SRC:DST[:ro]", s)
 	}
 	// The daemon resolves the links of the source. With no DST, the
@@ -222,11 +252,18 @@ func (a *app) parseMountOn(cmd *cobra.Command, s string, remote bool) (api.Mount
 	if err != nil {
 		return api.Mount{}, err
 	}
-	dst := src
-	if len(parts) == 2 {
+	var dst string
+	switch {
+	case len(parts) == 2:
 		dst = parts[1]
 		if !strings.HasPrefix(dst, "/") {
 			return api.Mount{}, usagef(cmd, "bad --mount %q: the destination must be an absolute path", s)
+		}
+	case remote:
+		dst = src
+	default:
+		if dst, err = guestPath(src); err != nil {
+			return api.Mount{}, usagef(cmd, "bad --mount %q: %v; or give the path in the sandbox: SRC:DST", s, err)
 		}
 	}
 	m := api.Mount{Source: src, Destination: dst}
@@ -330,7 +367,11 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 			if err != nil {
 				return req, err
 			}
-			mounts = append(mounts, api.Mount{Source: ep, Destination: ep})
+			dst, err := guestPath(ep)
+			if err != nil {
+				return req, &cmdError{msg: err.Error(), hint: "Use a folder on a local drive, or give the path in the sandbox: --mount SRC:DST."}
+			}
+			mounts = append(mounts, api.Mount{Source: ep, Destination: dst})
 		}
 		req.Mounts = &mounts
 	}

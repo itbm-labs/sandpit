@@ -608,6 +608,88 @@ func TestReviewConflict(t *testing.T) {
 	}
 }
 
+// waitReview waits until the command script in the sandbox gives the output
+// want. The refresh of the review overlay comes a short time after a host
+// change.
+func waitReview(t testing.TB, d *Daemon, name, script, want string) {
+	t.Helper()
+	start := time.Now()
+	Poll(t, 10*time.Second, fmt.Sprintf("the guest output %q", want), func() error {
+		if r := d.Exec(t, name, "sh", "-c", script); r.Stdout != want {
+			return fmt.Errorf("%s: %s", script, r)
+		}
+		return nil
+	})
+	t.Logf("the guest saw the host change after %v", time.Since(start).Round(time.Millisecond))
+}
+
+// TestReviewHostChanges checks that a sandbox in review mode sees the host
+// changes of the files that it did not change, while programs in the sandbox
+// use other files. The open files, the removals and the changes of the
+// sandbox must stay, and only they are in the diff. It also checks the host
+// changes after a restart of the daemon.
+func TestReviewHostChanges(t *testing.T) {
+	d := NewDaemon(t)
+	ws := NewWorkspace(t)
+	for _, n := range []string{"a.txt", "b.txt", "edited.txt", "removed.txt", "open.txt", "dir/x.txt", "gone/y.txt"} {
+		writeFile(t, filepath.Join(ws, n), "old\n")
+	}
+	sb := d.createReview(t, ws)
+	name := sb.Name
+	// The background program holds a host file, a new file and a removed
+	// file open until the file stop.txt comes.
+	d.Sh(t, name, `cd `+ws+`
+echo sandbox > edited.txt
+rm removed.txt
+nohup sh -c '
+exec 3<open.txt 4>>log.txt 5<>tmp.txt
+echo kept >&5
+rm tmp.txt
+echo first >&4
+until test -e /tmp/stop; do sleep 0.1; done
+cat <&3 >&4
+cat /proc/self/fd/5 >&4
+echo last >&4
+exec 3<&- 4>&- 5>&-
+echo ok > /tmp/done
+' >/dev/null 2>&1 &
+until test -s log.txt; do sleep 0.1; done
+cat a.txt b.txt dir/x.txt gone/y.txt
+test ! -e new.txt && test ! -e removed.txt
+`)
+	want := []string{"edited.txt", "removed.txt", "log.txt"}
+
+	for _, n := range []string{"a.txt", "edited.txt", "removed.txt", "open.txt", "dir/x.txt"} {
+		replaceFile(t, filepath.Join(ws, n), "host\n")
+	}
+	writeFile(t, filepath.Join(ws, "new.txt"), "new\n")
+	if err := os.RemoveAll(filepath.Join(ws, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	waitReview(t, d, name, "cd "+ws+" && cat a.txt b.txt dir/x.txt new.txt && test ! -e gone && echo ok", "host\nold\nhost\nnew\nok\n")
+	// The changes of the sandbox hide the host changes.
+	if got := d.Sh(t, name, "cd "+ws+" && cat edited.txt && test ! -e removed.txt && echo removed"); got != "sandbox\nremoved\n" {
+		t.Errorf("the changes of the sandbox after the host changes: %q", got)
+	}
+	samePaths(t, "the changes after the host changes", d.nameOnly(t, name), want)
+	// The open files still work.
+	d.Sh(t, name, "touch /tmp/stop; until test -e /tmp/done; do sleep 0.1; done")
+	if got := d.Sh(t, name, "cat "+ws+"/log.txt"); got != "first\nold\nkept\nlast\n" {
+		t.Errorf("the output of the program with open files: %q", got)
+	}
+	// The name of a file that was open leads to the host file after the
+	// next host change.
+	writeFile(t, filepath.Join(ws, "other.txt"), "other\n")
+	waitReview(t, d, name, "cat "+ws+"/open.txt", "host\n")
+
+	d.Restart(t)
+	d.Sh(t, name, "cat "+ws+"/b.txt && test ! -e "+ws+"/later.txt")
+	replaceFile(t, filepath.Join(ws, "b.txt"), "host\n")
+	writeFile(t, filepath.Join(ws, "later.txt"), "later\n")
+	waitReview(t, d, name, "cat "+ws+"/b.txt "+ws+"/later.txt", "host\nlater\n")
+	samePaths(t, "the changes at the end", d.nameOnly(t, name), want)
+}
+
 // TestReviewDiscard checks apply --discard: the discarded changes leave the
 // diff at once, the host does not change, and the next start removes them
 // from the sandbox, so that the sandbox sees the host files again. At the
@@ -658,6 +740,17 @@ func TestReviewDiscard(t *testing.T) {
 	if got := d.Sh(t, name, "cat "+ws+"/a.txt"); got != "host a2\n" {
 		t.Errorf("the guest does not see a host change of a discarded file: %q", got)
 	}
+	// The sandbox also sees a file that the host replaces with a rename, and
+	// a new file with a name that the sandbox looked for before.
+	d.Sh(t, name, "cat "+ws+"/keep.txt && test ! -e "+ws+"/later.txt")
+	replaceFile(t, filepath.Join(ws, "keep.txt"), "replaced by a rename\n")
+	writeFile(t, filepath.Join(ws, "later.txt"), "later\n")
+	waitReview(t, d, name, "cat "+ws+"/keep.txt "+ws+"/later.txt", "replaced by a rename\nlater\n")
+	if err := os.Remove(filepath.Join(ws, "later.txt")); err != nil {
+		t.Fatal(err)
+	}
+	waitReview(t, d, name, "test -e "+ws+"/later.txt || echo gone", "gone\n")
+	samePaths(t, "the changes after the host changes", d.nameOnly(t, name), []string{"d", "d/x.txt"})
 
 	// A discard of the removal of a folder.
 	d.MustRun(t, "apply", name, "--discard", "d")

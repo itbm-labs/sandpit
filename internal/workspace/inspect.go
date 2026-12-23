@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // maxGitFile limits the size of a ".git" file and of a "commondir" file.
@@ -35,7 +37,7 @@ func inspect(p string) (Info, error) {
 	if !fi.IsDir() {
 		return Info{}, fmt.Errorf("workspace %s is not a folder", abs)
 	}
-	real, err := filepath.EvalSymlinks(abs)
+	real, err := realpath.Eval(abs)
 	if err != nil {
 		return Info{}, fmt.Errorf("workspace %s: %w", abs, err)
 	}
@@ -80,8 +82,8 @@ func gitDirAt(dir string) (gitDir, commonDir string, ok bool) {
 			return "", "", false
 		}
 		gitDir = dotGit
-	case fi.Mode()&fs.ModeSymlink != 0:
-		target, err := filepath.EvalSymlinks(dotGit)
+	case realpath.MayLink(fi.Mode()):
+		target, err := realpath.Eval(dotGit)
 		if err != nil || !isGitDir(target) {
 			return "", "", false
 		}

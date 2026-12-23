@@ -86,6 +86,7 @@ func FuzzParseHost(f *testing.F) {
 	for _, s := range []string{
 		"ssh://server", "ssh://me@server:2222/run/x.sock", "ssh://[2001:db8::1]:22/",
 		"tcp://server:7443", "tcp://[::1]:1", "unix:///run/x.sock", "/run/y.sock",
+		`unix://C:\run\x.sock`, "unix:///C:/run/x.sock", `C:\x.sock`,
 		"npipe:////./pipe/x", "ssh://-x", "ssh://me:pw@server", "tcp://server", "foo://x",
 	} {
 		f.Add(s)
@@ -103,7 +104,6 @@ func FuzzParseHost(f *testing.F) {
 			if h.socket == "" {
 				t.Fatalf("local host %q with no socket", s)
 			}
-			return
 		case hostSSH:
 			if h.hostname == "" || strings.HasPrefix(h.hostname, "-") || strings.HasPrefix(h.user, "-") {
 				t.Fatalf("ssh host %q: %+v", s, h)

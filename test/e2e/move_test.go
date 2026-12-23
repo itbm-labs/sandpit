@@ -120,15 +120,18 @@ func daemonID(t testing.TB, d *Daemon) string {
 // wantMovedTemplate checks the template of the moved sandbox sb on the
 // daemon d. In layer form, the target commits the changes of the sandbox
 // on the template, as a template with a moved reference and the labels of
-// the move. srcID and srcName are the daemon ID of the source and the name
-// of the sandbox there. With the disk image of a microVM backend, the
-// sandbox keeps the template of the source, ref.
-func wantMovedTemplate(t testing.TB, d *Daemon, sb api.Sandbox, srcID, srcName, ref string) {
+// the move. With the disk image of a microVM backend, the changes stay on
+// the disk, so the sandbox keeps the template of the source: src.Template.
+// When the target did not have that template, the import stores it with a
+// moved reference, and it has the digest and the labels of the source and
+// no labels of the move. srcID is the daemon ID of the source, and src is
+// the sandbox there.
+func wantMovedTemplate(t testing.TB, d *Daemon, sb api.Sandbox, srcID string, src api.Sandbox) {
 	t.Helper()
 	got := sb.Template.Ref
 	if !strings.HasPrefix(got, movedTemplatePrefix) {
-		if got != ref {
-			t.Errorf("the moved sandbox has the template %s, want %s or a template %s...", got, ref, movedTemplatePrefix)
+		if got != src.Template.Ref {
+			t.Errorf("the moved sandbox has the template %s, want %s or a template %s...", got, src.Template.Ref, movedTemplatePrefix)
 		}
 		return
 	}
@@ -147,8 +150,18 @@ func wantMovedTemplate(t testing.TB, d *Daemon, sb api.Sandbox, srcID, srcName, 
 	if list[i].Labels != nil {
 		labels = *list[i].Labels
 	}
-	if labels["io.sandpit.moved.sandbox"] != sb.Id || labels["io.sandpit.moved.from"] != srcID+"/"+srcName {
-		t.Errorf("the labels of the moved template: %v", labels)
+	movedSandbox, movedFrom := labels["io.sandpit.moved.sandbox"], labels["io.sandpit.moved.from"]
+	if Backend() == backendGVisor {
+		if movedSandbox != sb.Id || movedFrom != srcID+"/"+src.Name {
+			t.Errorf("the labels of the moved template: %v", labels)
+		}
+	} else {
+		if movedSandbox != "" || movedFrom != "" {
+			t.Errorf("the template of a moved disk image has labels of a commit: %v", labels)
+		}
+		if got, want := str(sb.Template.Digest), str(src.Template.Digest); got == "" || got != want {
+			t.Errorf("the template of a moved disk image has the digest %q, want the digest of the source %q", got, want)
+		}
 	}
 	if !list[i].InUse {
 		t.Errorf("the moved template %s is not in use", got)
@@ -225,7 +238,7 @@ func TestMove(t *testing.T) {
 	if got := dst.Sh(t, name, `cat "$HOME/moved.txt"`); got != "moved\n" {
 		t.Errorf("the file of the sandbox on the target: %q", got)
 	}
-	wantMovedTemplate(t, dst, moved, srcID, name, sb.Template.Ref)
+	wantMovedTemplate(t, dst, moved, srcID, sb)
 
 	// A secret of the sandbox scope does not move. Move asks first, and
 	// with no terminal it stops and gives the command with --force.
@@ -325,7 +338,7 @@ func TestMoveMountless(t *testing.T) {
 	if got := moved.Labels; got == nil || !maps.Equal(*got, map[string]string{"e2e.move/kind": "mountless"}) {
 		t.Errorf("the labels of the moved sandbox: %v", got)
 	}
-	wantMovedTemplate(t, dst, moved, srcID, name, sb.Template.Ref)
+	wantMovedTemplate(t, dst, moved, srcID, sb)
 
 	// The rule of the sandbox scope moves. The target gives it its ID.
 	rules := dst.sandboxRules(t, name)
@@ -462,7 +475,7 @@ func moveClone(t *testing.T, src, dst *Daemon, srcID string) {
 		t.Errorf("the moved sandbox of clone mode: mode %s, state %s, clone %+v", res.Sandbox.Mode, res.Sandbox.State, res.Sandbox.Clone)
 	}
 	wantWarning(t, res, "The sandbox was in clone mode. On this host it is a mountless sandbox")
-	wantMovedTemplate(t, dst, res.Sandbox, srcID, name, sb.Template.Ref)
+	wantMovedTemplate(t, dst, res.Sandbox, srcID, sb)
 	// The clone keeps the owner of the source. The guest user of a sandbox
 	// in clone mode can differ from the agent user of a mountless sandbox,
 	// so root reads the clone. When the clone does not belong to root (a
@@ -666,7 +679,7 @@ func TestMoveOverSSH(t *testing.T) {
 		t.Errorf("the result of the move over SSH: %+v", res)
 	}
 	wantNoSandbox(t, src, name)
-	wantMovedTemplate(t, dst, res.Sandbox, srcID, name, sb.Template.Ref)
+	wantMovedTemplate(t, dst, res.Sandbox, srcID, sb)
 	if got := dst.Sh(t, name, `cat "$HOME/moved.txt"`); got != "ssh\n" {
 		t.Errorf("the file of the sandbox on the target: %q", got)
 	}
@@ -707,7 +720,7 @@ func TestMoveOverTLS(t *testing.T) {
 		t.Errorf("the result of the move over TLS: %+v", res)
 	}
 	wantNoSandbox(t, src, name)
-	wantMovedTemplate(t, dst, res.Sandbox, srcID, name, sb.Template.Ref)
+	wantMovedTemplate(t, dst, res.Sandbox, srcID, sb)
 	if got := dst.Sh(t, name, `cat "$HOME/moved.txt"`); got != "tls\n" {
 		t.Errorf("the file of the sandbox on the target: %q", got)
 	}

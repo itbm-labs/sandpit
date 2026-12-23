@@ -14,12 +14,22 @@
 #
 # Environment:
 #   FUZZTIME   the time for each target, for example 10s or 1m (default 10s)
+#   FUZZSHARD  a part of the targets, for example 2/4 for the second of
+#              four parts (default 1/1, all targets). CI runs the parts at
+#              the same time.
 #   GO         the go command (default go)
 
 set -eu
 
 FUZZTIME="${FUZZTIME:-10s}"
 GO="${GO:-go}"
+FUZZSHARD="${FUZZSHARD:-1/1}"
+shard=${FUZZSHARD%/*}
+shards=${FUZZSHARD#*/}
+if ! [ "$shard" -ge 1 ] 2>/dev/null || ! [ "$shard" -le "$shards" ] 2>/dev/null; then
+	echo "fuzz: FUZZSHARD must be PART/PARTS, for example 2/4, not $FUZZSHARD" >&2
+	exit 2
+fi
 
 cd "$(dirname "$0")/.."
 
@@ -37,6 +47,7 @@ fi
 
 failed=0
 count=0
+seen=0
 for dir in $dirs; do
 	case "$dir" in
 	./*) pkg=$dir ;;
@@ -44,6 +55,10 @@ for dir in $dirs; do
 	esac
 	names=$(grep -hoE '^func Fuzz[A-Za-z0-9_]*\(' "$pkg"/*_test.go | sed -e 's/^func //' -e 's/($//' | sort -u)
 	for name in $names; do
+		seen=$((seen + 1))
+		if [ $((seen % shards)) -ne $((shard % shards)) ]; then
+			continue
+		fi
 		count=$((count + 1))
 		echo "fuzz: $pkg $name for $FUZZTIME"
 		case "$pkg" in
@@ -59,5 +74,5 @@ for dir in $dirs; do
 	done
 done
 
-echo "fuzz: $count targets, $failed failed"
+echo "fuzz: $count of $seen targets, $failed failed"
 [ "$failed" -eq 0 ]

@@ -263,12 +263,8 @@ func TestCustomSecrets(t *testing.T) {
 		check("the events", strings.Join(raw, "\n"))
 		// The files of the daemon, with the custom secrets file. The
 		// secret store, the sandbox disk and the templates are left out.
-		skip := map[string]bool{
-			"secrets.json": true, "upper": true, "work": true, "docker": true, "shadow": true,
-			"rootfs": true, "templates": true,
-		}
 		roots := []string{d.Paths.StateDir, d.Paths.DataDir, d.Paths.RuntimeDir, d.Paths.ConfigDir}
-		if hits := filesWith(roots, skip, reals...); len(hits) > 0 {
+		if hits := filesWith(roots, notDaemonFiles, reals...); len(hits) > 0 {
 			t.Errorf("these files of the daemon have a real value: %v", hits)
 		}
 		if !strings.Contains(readFile(t, d.Paths.CustomSecretsFile()), `"host": "example.com"`) {

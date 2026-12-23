@@ -127,7 +127,7 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "c1", "--no-start")
 	for _, want := range []string{
 		"Building the claude-code template. This happens once for each Sandpit version and can take some minutes.\n",
-		"Copying the base image ghcr.io/sandpit/base:1 from the template store into the builder...\n",
+		"Copying the base image ghcr.io/itbm/sandpit/base:1 from the template store into the builder...\n",
 		"Building " + ref + "...\n",
 		"Importing " + ref + " (2.0 KiB)...\n",
 		"Built " + ref + " (template 000000000002, 2.0 KiB).\n",
@@ -305,7 +305,7 @@ func TestFirstUseBaseFallback(t *testing.T) {
 	h.srv.Unlock()
 	h.mustRun(1, "create", "gemini", "--mode", "mountless", "--name", "g1")
 	for _, want := range []string{
-		"The build downloads the base image ghcr.io/sandpit/base:1 again: the CLI cannot read the template store: no such file or directory.\n",
+		"The build downloads the base image ghcr.io/itbm/sandpit/base:1 again: the CLI cannot read the template store: no such file or directory.\n",
 		"Error: the network policy does not allow ghcr.io:443, pkg-containers.githubusercontent.com:443, which the download of the base image needs\n",
 	} {
 		if !strings.Contains(h.errs(), want) {
@@ -367,7 +367,7 @@ func TestFirstUseBadStore(t *testing.T) {
 			b, st := firstUse(t, h, base, mustOfficialRef(t, "opencode", base))
 			change(t, st)
 			h.mustRun(0, "create", "opencode", "--mode", "mountless", "--name", "o1", "--no-start")
-			if !strings.Contains(h.errs(), "The build downloads the base image ghcr.io/sandpit/base:1 again: ") {
+			if !strings.Contains(h.errs(), "The build downloads the base image ghcr.io/itbm/sandpit/base:1 again: ") {
 				t.Errorf("stderr = %q", h.errs())
 			}
 			if cmds := b.commands(); len(cmds) != 2 || cmds[1][8] != "docker-image://"+base {

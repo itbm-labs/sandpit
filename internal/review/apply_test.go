@@ -910,8 +910,7 @@ func TestApplyHardLinkChmod(t *testing.T) {
 
 func TestApplyCaseCollision(t *testing.T) {
 	needUnix(t)
-	defer func(old bool) { caseFold = old }(caseFold)
-	caseFold = true
+	setCaseFold(t, true)
 
 	h := newHost(t).file("Readme.md", "r\n", 0o644).file("x.txt", "x\n", 0o644).file("c.txt", "c\n", 0o644).
 		mkdir("docs", 0o755)
@@ -980,6 +979,9 @@ func TestApplyCaseCollision(t *testing.T) {
 	}
 
 	// A host that keeps case writes both names.
+	if foldsCase(t) {
+		return
+	}
 	caseFold = false
 	h = newHost(t)
 	res, _ = runApply(t, h, newUpper().file("a.txt", "a\n", 0o644).file("A.txt", "A\n", 0o644), ApplyRequest{}, nil)
@@ -991,6 +993,15 @@ func TestFoldKey(t *testing.T) {
 		if foldKey(tc.a) != foldKey(tc.b) || !strings.EqualFold(tc.a, tc.b) {
 			t.Errorf("%q and %q", tc.a, tc.b)
 		}
+	}
+	if foldKey("caf\u00e9") != foldKey("CAFE\u0301") || foldKey("cafe") == foldKey("caf\u00e9") {
+		t.Error("foldKey does not ignore only the Unicode form")
+	}
+	if foldKey("stra\u00dfe") != foldKey("STRASSE") {
+		t.Error("foldKey does not use the full case folding")
+	}
+	if !sameName("caf\u00e9", "cafe\u0301") || sameName("a", "A") || sameName("cafe", "caf\u00e9") {
+		t.Error("sameName does not ignore only the Unicode form")
 	}
 	if foldKey("a") == foldKey("b") {
 		t.Error("a and b have one key")
@@ -1273,13 +1284,15 @@ func TestApplyFolderModeOrder(t *testing.T) {
 
 func TestApplyCaseRename(t *testing.T) {
 	needUnix(t)
-	defer func(old bool) { caseFold = old }(caseFold)
-	caseFold = true
+	setCaseFold(t, true)
 	h := newHost(t).file("x.txt", "x\n", 0o644)
 	u := newUpper().whiteout("x.txt").file("X.txt", "X\n", 0o644)
 	d := compare(t, h, u, CompareOptions{})
-	// A host that ignores case finds x.txt at the path X.txt, so its diff
-	// shows X.txt as a change of that host file.
+	if c := byPath(d)["X.txt"]; c.Kind != KindAdded || c.Old != nil {
+		t.Errorf("the diff takes the host file x.txt for X.txt: %+v", c)
+	}
+	// The host file can be the old side of the new name too, when only the
+	// Unicode form of the two names is different.
 	for i := range d.Changes {
 		if c := &d.Changes[i]; c.Path == "X.txt" {
 			c.Kind = KindModified
@@ -1292,8 +1305,222 @@ func TestApplyCaseRename(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkItems(t, res, map[string]string{"X.txt": "write applied", "x.txt": "delete applied"})
-	if h.read("X.txt") != "X\n" || h.exists("x.txt") {
-		t.Error("wrong host")
+	want := map[string]string{".": "dir 0755", "X.txt": `file 0644 "X\n"`}
+	if got := snapshot(t, h.dir); !reflect.DeepEqual(got, want) {
+		t.Errorf("host %v, want %v", got, want)
+	}
+}
+
+// TestApplyCaseRenameKeepsData renames entries in the sandbox so that only
+// the case of the name changes. The content stays the same. On a host that
+// ignores case, the host finds the old entry at the new name, but Apply must
+// not remove the old entry and leave the new one out.
+func TestApplyCaseRenameKeepsData(t *testing.T) {
+	needUnix(t)
+	setCaseFold(t, true)
+	tests := []struct {
+		name  string
+		host  func(h *host)
+		upper *upper
+		want  map[string]string
+	}{
+		{
+			name:  "file",
+			host:  func(h *host) { h.file("x.txt", "x\n", 0o644) },
+			upper: newUpper().whiteout("x.txt").file("X.txt", "x\n", 0o644),
+			want:  map[string]string{"X.txt": `file 0644 "x\n"`},
+		},
+		{
+			name: "folder",
+			host: func(h *host) { h.file("docs/a", "a\n", 0o644).file("docs/sub/b", "b\n", 0o644) },
+			upper: newUpper().whiteout("docs").opaque("Docs", 0o755).file("Docs/a", "a\n", 0o644).
+				opaque("Docs/sub", 0o755).file("Docs/sub/b", "b\n", 0o644),
+			want: map[string]string{
+				"Docs": "dir 0755", "Docs/a": `file 0644 "a\n"`,
+				"Docs/sub": "dir 0755", "Docs/sub/b": `file 0644 "b\n"`,
+			},
+		},
+		{
+			name:  "file in an opaque folder",
+			host:  func(h *host) { h.file("o/a", "a\n", 0o644) },
+			upper: newUpper().opaque("o", 0o755).file("o/A", "a\n", 0o644),
+			want:  map[string]string{"o": "dir 0755", "o/A": `file 0644 "a\n"`},
+		},
+		{
+			// The host does not have the removed name.
+			name:  "removal of another name",
+			host:  func(h *host) { h.file("README.md", "r\n", 0o644) },
+			upper: newUpper().whiteout("readme.md"),
+			want:  map[string]string{"README.md": `file 0644 "r\n"`},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHost(t)
+			tc.host(h)
+			tc.want["."] = "dir 0755"
+			st := &State{}
+			res, _ := runApply(t, h, tc.upper, ApplyRequest{}, st)
+			if res.Refused != 0 || res.Conflicts != 0 {
+				t.Errorf("items %+v", res.Items)
+			}
+			if got := snapshot(t, h.dir); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("host:\n got %v\nwant %v", got, tc.want)
+			}
+			// The next diff has no change: it must not show the new entry
+			// as a removal of the old name.
+			if d := compare(t, h, tc.upper, CompareOptions{State: st}); len(d.Changes) != 0 {
+				t.Errorf("changes after the apply: %+v", d.Changes)
+			}
+		})
+	}
+}
+
+// TestApplyCaseRenameBlocked checks that Apply removes nothing of a renamed
+// folder when it cannot remove the old folder, and so cannot make the new
+// name.
+func TestApplyCaseRenameBlocked(t *testing.T) {
+	needUnix(t)
+	setCaseFold(t, true)
+	h := newHost(t).file("docs/a", "a\n", 0o644)
+	u := newUpper().whiteout("docs").opaque("Docs", 0o755).file("Docs/a", "a\n", 0o644)
+	d := compare(t, h, u, CompareOptions{})
+	h.file("docs/new", "new\n", 0o644)
+	before := snapshot(t, h.dir)
+	res, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, ApplyRequest{Overwrite: true}, applyOpts(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkItems(t, res, map[string]string{
+		"docs": "delete refused", "docs/a": "delete refused",
+		"Docs": "mkdir refused", "Docs/a": "write refused",
+	})
+	if got := snapshot(t, h.dir); !reflect.DeepEqual(got, before) {
+		t.Errorf("host:\n got %v\nwant %v", got, before)
+	}
+}
+
+// TestApplyCaseRenameBlockedDeep is TestApplyCaseRenameBlocked with the new
+// host entry in a subfolder: the subfolder keeps its parent folder too.
+func TestApplyCaseRenameBlockedDeep(t *testing.T) {
+	needUnix(t)
+	setCaseFold(t, true)
+	h := newHost(t).file("docs/a", "a\n", 0o644).file("docs/s/t/b", "b\n", 0o644)
+	u := newUpper().whiteout("docs").opaque("Docs", 0o755).file("Docs/a", "a\n", 0o644).
+		opaque("Docs/s", 0o755).opaque("Docs/s/t", 0o755).file("Docs/s/t/b", "b\n", 0o644)
+	d := compare(t, h, u, CompareOptions{})
+	h.file("docs/s/t/new", "new\n", 0o644)
+	before := snapshot(t, h.dir)
+	res, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, ApplyRequest{Overwrite: true}, applyOpts(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Refused != len(res.Items) {
+		t.Errorf("items %+v", res.Items)
+	}
+	if got := snapshot(t, h.dir); !reflect.DeepEqual(got, before) {
+		t.Errorf("host:\n got %v\nwant %v", got, before)
+	}
+}
+
+// TestApplyCaseMkdirDuring makes a host folder during the apply. Its name
+// differs only in case from a new sandbox folder. Apply must not tell that
+// it made the sandbox folder.
+func TestApplyCaseMkdirDuring(t *testing.T) {
+	needUnix(t)
+	setCaseFold(t, true)
+	h := newHost(t).mkdir("docs", 0o700)
+	a := &applier{ctx: context.Background(), root: h.root, dirs: &dirCache{root: h.root}}
+	it := &item{c: &Change{Path: "Docs", New: &Side{Type: TypeDir, Mode: 0o755}}, path: "Docs", action: ActionMkdir, status: StatusPlanned}
+	if err := a.mkdir(it); err != nil {
+		t.Fatal(err)
+	}
+	want := StatusApplied
+	if foldsCase(t) {
+		want = StatusConflict
+	}
+	if it.status != want {
+		t.Errorf("status %q, want %q", it.status, want)
+	}
+}
+
+// TestApplyUnicodeTwins checks that Apply refuses two names that differ only
+// in their Unicode form. The host keeps only one of them.
+func TestApplyUnicodeTwins(t *testing.T) {
+	needUnix(t)
+	setCaseFold(t, true)
+	h := newHost(t)
+	u := newUpper().file("caf\u00e9", "1\n", 0o644).file("cafe\u0301", "2\n", 0o644)
+	res, _ := runApply(t, h, u, ApplyRequest{Overwrite: true}, nil)
+	checkItems(t, res, map[string]string{"caf\u00e9": "write refused", "cafe\u0301": "write refused"})
+}
+
+// fetchHook is a Fetcher that calls before at each Fetch call.
+type fetchHook struct {
+	Fetcher
+	before func()
+}
+
+// Fetch implements Fetcher.
+func (f fetchHook) Fetch(ctx context.Context, paths []string) (io.ReadCloser, error) {
+	f.before()
+	return f.Fetcher.Fetch(ctx, paths)
+}
+
+// TestApplyCaseNewDuring makes a host file during the apply. Its name
+// differs only in case from a new sandbox file. Apply must not replace it,
+// also with Overwrite.
+func TestApplyCaseNewDuring(t *testing.T) {
+	needUnix(t)
+	setCaseFold(t, true)
+	h := newHost(t)
+	u := newUpper().file("X.txt", "sandbox\n", 0o644)
+	d := compare(t, h, u, CompareOptions{})
+	f := fetchHook{&fetcher{u: u}, func() { h.file("x.txt", "host\n", 0o644) }}
+	res, err := Apply(context.Background(), d, h.root, f, ApplyRequest{Overwrite: true}, applyOpts(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.read("x.txt") != "host\n" {
+		t.Errorf("apply replaced the new host file: %+v", res.Items)
+	}
+	if foldsCase(t) {
+		checkItems(t, res, map[string]string{"X.txt": "write conflict"})
+	}
+}
+
+// TestCompareCaseLink checks the target of a sandbox link that names a host
+// link in another case. A host that ignores case follows the host link.
+func TestCompareCaseLink(t *testing.T) {
+	needUnix(t)
+	setCaseFold(t, true)
+	h := newHost(t).link("out", "/etc").mkdir("d", 0o755).link("d/up", "../..")
+	u := newUpper().
+		link("a", "OUT/passwd").
+		whiteout("OUT").
+		link("b", "D/UP/x").
+		link("c", "OTHER/x").
+		link("in", "d").
+		link("e", "IN/up")
+	got := byPath(compare(t, h, u, CompareOptions{}))
+	want := map[string]string{"a": "", "b": "", "c": "", "e": refusedLinkOut}
+	if foldsCase(t) {
+		want["a"], want["b"] = refusedLinkVia, refusedLinkOut
+	}
+	for p, w := range want {
+		if c, ok := got[p]; !ok || c.Refused != w {
+			t.Errorf("%s: refused %q, want %q", p, c.Refused, w)
+		}
+	}
+
+	// The host can find its folder d or the sandbox link D at the name D.
+	u = newUpper().link("D", "new").dir("new", 0o755).link("f", "D/x")
+	w := ""
+	if foldsCase(t) {
+		w = refusedLinkCase
+	}
+	if c := byPath(compare(t, h, u, CompareOptions{}))["f"]; c.Refused != w {
+		t.Errorf("f: refused %q, want %q", c.Refused, w)
 	}
 }
 
@@ -1384,12 +1611,21 @@ func TestApplyCancel(t *testing.T) {
 	u := newUpper().file("a", "b\n", 0o644)
 	d := compare(t, h, u, CompareOptions{})
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	res, err := Apply(ctx, d, h.root, &fetcher{u: u}, ApplyRequest{}, applyOpts(nil))
+	defer cancel()
+	// Cancel in phase 2. Phase 1 gives no result when the context ends.
+	f := fetchHook{&fetcher{u: u}, cancel}
+	res, err := Apply(ctx, d, h.root, f, ApplyRequest{}, applyOpts(nil))
 	if !errors.Is(err, context.Canceled) || res == nil {
-		t.Fatalf("Apply = %v", err)
+		t.Fatalf("Apply = %v, %v", res, err)
 	}
 	checkItems(t, res, map[string]string{"a": "write skipped"})
+	if h.read("a") != "a\n" {
+		t.Error("a cancelled apply wrote a file")
+	}
+	// The context ended before the call.
+	if _, err := Apply(ctx, d, h.root, &fetcher{u: u}, ApplyRequest{}, applyOpts(nil)); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Apply = %v", err)
+	}
 	if h.read("a") != "a\n" {
 		t.Error("a cancelled apply wrote a file")
 	}
@@ -1449,8 +1685,8 @@ func FuzzApplyRequest(f *testing.F) {
 		if err := os.WriteFile(outside, []byte("sentinel"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		defer func(old bool) { caseFold = old }(caseFold)
-		caseFold = fold
+		// A host that ignores case always has caseFold.
+		setCaseFold(t, fold || foldsCase(t))
 		before := snapshot(t, h.dir)
 		st := &State{}
 		d := compare(t, h, u, CompareOptions{State: st, Paths: nil})

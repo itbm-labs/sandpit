@@ -279,12 +279,8 @@ func TestAWSSigV4(t *testing.T) {
 		check("the audit log", readFile(t, d.Paths.AuditLog()))
 		check("policy log --format json", d.MustRun(t, "--format", "json", "policy", "log", "--limit", "5000").Stdout)
 		check("sandpit inspect", d.MustRun(t, "--format", "json", "inspect", name).Stdout)
-		skip := map[string]bool{
-			"secrets.json": true, "upper": true, "work": true, "docker": true, "shadow": true,
-			"rootfs": true, "templates": true,
-		}
 		roots := []string{d.Paths.StateDir, d.Paths.DataDir, d.Paths.RuntimeDir, d.Paths.ConfigDir}
-		if hits := filesWith(roots, skip, key.parts()...); len(hits) > 0 {
+		if hits := filesWith(roots, notDaemonFiles, key.parts()...); len(hits) > 0 {
 			t.Errorf("these files of the daemon have a part of the real key: %v", hits)
 		}
 	})

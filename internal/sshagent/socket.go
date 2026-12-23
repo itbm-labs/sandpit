@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Sources of an agent socket.
@@ -273,7 +275,7 @@ func dial(ctx context.Context, path string, uid int) (net.Conn, error) {
 // checkSocket resolves symbolic links in path and checks the socket and its
 // folder. It returns the resolved path, which dial connects to.
 func checkSocket(path string, uid int) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := realpath.Eval(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", &SocketError{Path: path, Reason: "does not exist", Err: err}
@@ -287,7 +289,11 @@ func checkSocket(path string, uid int) (string, error) {
 	if fi.Mode().Type() != fs.ModeSocket {
 		return "", &SocketError{Path: path, Reason: "is not a socket"}
 	}
-	if owner, ok := fileOwner(fi); !ok || owner != uid {
+	owner, ok := fileOwner(fi)
+	if !ok {
+		return "", &SocketError{Path: path, Reason: noOwnerReason()}
+	}
+	if owner != uid {
 		return "", &SocketError{Path: path, Reason: fmt.Sprintf("belongs to another user (uid %d)", owner)}
 	}
 	dir := filepath.Dir(resolved)
@@ -295,13 +301,27 @@ func checkSocket(path string, uid int) (string, error) {
 	if err != nil {
 		return "", &SocketError{Path: path, Reason: "is in a folder that cannot be read", Err: err}
 	}
-	if owner, ok := fileOwner(di); !ok || owner != uid && owner != 0 {
+	owner, ok = fileOwner(di)
+	if !ok {
+		return "", &SocketError{Path: path, Reason: noOwnerReason()}
+	}
+	if owner != uid && owner != 0 {
 		return "", &SocketError{Path: path, Reason: fmt.Sprintf("is in the folder %s of another user (uid %d)", dir, owner)}
 	}
 	if di.Mode().Perm()&0o022 != 0 {
 		return "", &SocketError{Path: path, Reason: fmt.Sprintf("is in the folder %s that other users can change (mode %04o)", dir, di.Mode().Perm())}
 	}
 	return resolved, nil
+}
+
+// noOwnerReason is the reason for a socket on a system that gives no user
+// ID for a file. No socket passes the checks there.
+func noOwnerReason() string {
+	r := "cannot be checked, because this system gives no user ID for a socket"
+	if len(osCandidates) > 0 {
+		r += "; use the agent pipe " + osCandidates[0].Path
+	}
+	return r
 }
 
 // rootCause returns the text of the innermost error, for example

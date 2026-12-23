@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -73,6 +74,16 @@ func comments(keys []*agent.Key) []string {
 	return out
 }
 
+// fromFile returns the comments that a public key file selects: none on
+// Windows. Windows gives no user ID for a file, so the Filter cannot check
+// the owner and reads no key files there (see the package documentation).
+func fromFile(comments ...string) []string {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	return comments
+}
+
 func TestFilterListSelects(t *testing.T) {
 	fx := newFixture(t)
 	dir := t.TempDir()
@@ -101,8 +112,8 @@ func TestFilterListSelects(t *testing.T) {
 		{"fingerprint with padding", []string{fx.work.fp() + "="}, []string{"work@laptop"}},
 		{"comment", []string{"personal@laptop"}, []string{"personal@laptop"}},
 		{"comment is a path", []string{"/home/user/.ssh/id_rsa"}, []string{"/home/user/.ssh/id_rsa"}},
-		{"public key file", []string{pubPath}, []string{"personal@laptop"}},
-		{"private key path", []string{privPath}, []string{"work@laptop"}},
+		{"public key file", []string{pubPath}, fromFile("personal@laptop")},
+		{"private key path", []string{privPath}, fromFile("work@laptop")},
 		{"missing file", []string{filepath.Join(dir, "nothing")}, nil},
 		{"two entries", []string{fx.work.fp(), "personal@laptop"}, []string{"personal@laptop", "work@laptop"}},
 		{"no partial comment", []string{"work"}, nil},
@@ -126,6 +137,7 @@ func TestFilterListHomePath(t *testing.T) {
 	fx := newFixture(t)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home folder on Windows
 	if err := os.MkdirAll(filepath.Join(home, ".ssh"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +149,7 @@ func TestFilterListHomePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := comments(keys); !slices.Equal(got, []string{"personal@laptop"}) {
+	if got := comments(keys); !slices.Equal(got, fromFile("personal@laptop")) {
 		t.Fatalf("keys %q", got)
 	}
 }
@@ -799,13 +811,10 @@ func socketPair(t *testing.T) (net.Conn, net.Conn) {
 func TestFilterOverSocket(t *testing.T) {
 	fx := newFixture(t)
 	e := testEnv(t)
-	if err := os.Mkdir(filepath.Join(e.runtimeDir, "gcr"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	serveAgentAt(t, filepath.Join(e.runtimeDir, "gcr", "ssh"), fx.upstream)
+	e.first = []Candidate{{Path: serveAgent(t, fx.upstream), Source: SourceOpenSSH}}
 	ctx := context.Background()
 	s, err := e.discover(ctx, "")
-	if err != nil || s.Source != SourceGCR {
+	if err != nil || s.Source != SourceOpenSSH {
 		t.Fatalf("discover: %+v, %v", s, err)
 	}
 	conn, err := s.Dial(ctx)

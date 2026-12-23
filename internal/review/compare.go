@@ -17,7 +17,10 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/text/unicode/norm"
+
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // CompareOptions are the options of Compare.
@@ -91,6 +94,7 @@ const (
 	refusedLinkHops = "the link target goes through too many symbolic links"
 	refusedLinkVia  = "the link target goes through a symbolic link that points out of the workspace"
 	refusedLinkRaw  = "the link target goes through a symbolic link with a name that is not valid UTF-8"
+	refusedLinkCase = "the link target goes through a name that the host does not tell from another name, because it ignores case"
 	refusedHostName = "the host cannot have a file with this name"
 )
 
@@ -104,7 +108,9 @@ const (
 // entry fails the whole diff.
 //
 // Compare reads the host through o.Root. It never follows a symbolic link
-// in a parent folder: a path under a host link is not on the host. It
+// in a parent folder: a path under a host link is not on the host. On a
+// host that ignores case, "readme.md" is not on the host when the host has
+// "README.md": the sandbox tells the two names apart. It
 // hashes host files with SHA-256, at most MaxHostHashBytes for one call.
 // It does not change the host, the entries or o.State.
 //
@@ -231,6 +237,9 @@ type comparer struct {
 	pending  []pending
 	walked   int
 	linkMemo map[string]string
+	// folded holds the upper paths by foldKey, without whiteouts. linkStep
+	// makes it.
+	folded map[string][]string
 
 	walkTruncated  bool
 	dirTruncated   bool
@@ -868,7 +877,10 @@ func (c *comparer) checkLink(p, t string) string {
 		}
 		cur = append(cur, el)
 		q := strings.Join(cur, "/")
-		kind, link, raw := c.merged(q)
+		kind, link, raw, ok := c.linkStep(q)
+		if !ok {
+			return refusedLinkCase
+		}
 		switch kind {
 		case TypeDir:
 			continue
@@ -933,6 +945,48 @@ func splitNames(p string) []string {
 	return out
 }
 
+// linkStep gives merged(q) for the check of a link target. A host that
+// ignores case can also find another entry at q: an upper entry or a host
+// entry whose name differs only in case. The check then uses that entry.
+// linkStep gives false when it cannot know which entry the host finds, and
+// one of them is a symbolic link.
+func (c *comparer) linkStep(q string) (kind, link string, raw, ok bool) {
+	kind, link, raw = c.merged(q)
+	if !caseFold {
+		return kind, link, raw, true
+	}
+	if c.folded == nil {
+		c.folded = make(map[string][]string, len(c.ents))
+		for p, e := range c.ents {
+			if e.Type != guestproto.ReviewWhiteout {
+				k := foldKey(p)
+				c.folded[k] = append(c.folded[k], p)
+			}
+		}
+	}
+	add := func(k, l string, r bool) bool {
+		switch {
+		case k == "" || k == kind && l == link && r == raw:
+		case kind == "":
+			kind, link, raw = k, l, r
+		case k == TypeSymlink || kind == TypeSymlink:
+			return false
+		case k == TypeDir:
+			kind = k
+		}
+		return true
+	}
+	for _, p := range c.folded[foldKey(q)] {
+		if p != q && !add(c.merged(p)) {
+			return "", "", false, false
+		}
+	}
+	if k, l := c.h.foldedEntry(q); !add(k, l, false) {
+		return "", "", false, false
+	}
+	return kind, link, raw, true
+}
+
 // merged gives the type of the entry q in the view of the host after an
 // apply of all changes: the upper entry, else the host entry. It gives ""
 // when there is no entry. For a symbolic link, it gives the target, and
@@ -969,8 +1023,12 @@ func (c *comparer) merged(q string) (kind, link string, raw bool) {
 	switch m := fi.Mode(); {
 	case m.IsDir():
 		return TypeDir, "", false
-	case m&fs.ModeSymlink != 0:
+	case realpath.MayLink(m):
 		link, err := c.h.readlink(q)
+		if err != nil && m&fs.ModeSymlink == 0 {
+			// An irregular entry of Windows that is not a junction.
+			break
+		}
 		if err != nil {
 			// The check cannot see the target, so it refuses the link.
 			return TypeSymlink, "/", false
@@ -981,17 +1039,22 @@ func (c *comparer) merged(q string) (kind, link string, raw bool) {
 }
 
 // hostFS reads the host workspace through an os.Root. It never follows a
-// symbolic link in a parent folder.
+// symbolic link in a parent folder. On a host that ignores case (caseFold),
+// lstat and isDir find an entry only by the name that the host folder
+// lists. Without this rule, Compare takes the host file "x" for the sandbox
+// file "X". A rename of "x" to "X" in the sandbox then looks like only a
+// removal of "x".
 type hostFS struct {
 	ctx    context.Context
 	root   *os.Root
 	dirs   map[string]bool
+	names  map[string]map[string]bool
 	budget int64
 }
 
 // newHostFS gives a hostFS for root.
 func newHostFS(ctx context.Context, root *os.Root) *hostFS {
-	return &hostFS{ctx: ctx, root: root, dirs: map[string]bool{"": true}, budget: MaxHostHashBytes}
+	return &hostFS{ctx: ctx, root: root, dirs: map[string]bool{"": true}, names: map[string]map[string]bool{}, budget: MaxHostHashBytes}
 }
 
 // osPath converts a relative path to the form of os.Root.
@@ -1020,10 +1083,81 @@ func (h *hostFS) isDir(p string) (bool, error) {
 	case err != nil:
 		return false, hostError("stat", p, err)
 	default:
-		ok = fi.IsDir()
+		if ok = fi.IsDir(); ok {
+			if ok, err = h.exact(p); err != nil {
+				return false, err
+			}
+		}
 	}
 	h.dirs[p] = ok
 	return ok, nil
+}
+
+// exact tells if the host entry at p, which exists, has the name of p. It
+// is always true on a host that does not ignore case. A name with another
+// Unicode form is the same name, because HFS+ changes the form of a name.
+// When the daemon cannot read the folder, or the folder has too many names,
+// exact cannot know the name and gives true.
+func (h *hostFS) exact(p string) (bool, error) {
+	if !caseFold {
+		return true, nil
+	}
+	parent := parentPath(p)
+	names, ok := h.names[parent]
+	if !ok {
+		list, truncated, err := h.readDir(parent)
+		if err != nil && !errors.Is(err, fs.ErrPermission) {
+			return false, err
+		}
+		if err == nil && !truncated {
+			names = make(map[string]bool, len(list))
+			for _, n := range list {
+				names[norm.NFC.String(n)] = true
+			}
+		}
+		h.names[parent] = names
+	}
+	return names == nil || names[norm.NFC.String(baseName(p))], nil
+}
+
+// foldedEntry gives the type of a host entry that the host finds at p only
+// because it ignores case, and the target of a symbolic link. It gives ""
+// when there is no such entry. The check of a link target must see such an
+// entry, because the host follows it.
+func (h *hostFS) foldedEntry(p string) (kind, link string) {
+	if !caseFold || windowsNames && badWindowsPath(p) {
+		return "", ""
+	}
+	for i, r := range p {
+		if r != '/' {
+			continue
+		}
+		if fi, err := h.root.Lstat(osPath(p[:i])); err != nil || !fi.IsDir() {
+			return "", ""
+		}
+	}
+	fi, err := h.root.Lstat(osPath(p))
+	if err != nil {
+		return "", ""
+	}
+	if known, err := h.lstat(p); err != nil || known != nil {
+		return "", ""
+	}
+	switch m := fi.Mode(); {
+	case m.IsDir():
+		return TypeDir, ""
+	case realpath.MayLink(m):
+		if link, err = h.readlink(p); err != nil && m&fs.ModeSymlink == 0 {
+			// An irregular entry of Windows that is not a junction.
+			break
+		}
+		if err != nil {
+			// The check cannot see the target, so it refuses the link.
+			link = "/"
+		}
+		return TypeSymlink, link
+	}
+	return TypeFile, ""
 }
 
 // lstat gives the host entry at p. It gives nil when the host has no entry
@@ -1033,7 +1167,14 @@ func (h *hostFS) lstat(p string) (fs.FileInfo, error) {
 	if err != nil || !ok {
 		return nil, err
 	}
-	return h.lstatIn(p)
+	fi, err := h.lstatIn(p)
+	if err != nil || fi == nil {
+		return nil, err
+	}
+	if ok, err := h.exact(p); err != nil || !ok {
+		return nil, err
+	}
+	return fi, nil
 }
 
 // lstatIn gives the host entry at p, whose parent is a real folder. It

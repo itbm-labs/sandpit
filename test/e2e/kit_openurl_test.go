@@ -223,6 +223,11 @@ func TestKitAutoRestart(t *testing.T) {
 		d.WaitState(t, names[k], api.SandboxStateRunning, stateTimeout)
 		pollGuestFile(t, d, names[k], kitRestartLog, "started\n")
 		ids[k] = d.Inspect(t, names[k]).Id
+		// The kernel of a microVM keeps new data in its memory for some
+		// seconds, and a power cut loses it, as on a real computer. The
+		// test compares the log before and after the cut, so the guest
+		// writes the log to its disk first.
+		d.Sh(t, names[k], "sync")
 	}
 	d.MustRun(t, "stop", "-t", "1", names["stopped"])
 	d.WaitState(t, names["stopped"], api.SandboxStateStopped, stateTimeout)

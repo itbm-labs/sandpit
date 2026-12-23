@@ -191,9 +191,10 @@ jobs:
       # Bake builds the base target and then the agent target on it, with
       # the latest version of the agent. The Dockerfile stops the build if
       # it installs another version. The docker output writes the agent
-      # image to a Docker archive, and does not load it into Docker. The
-      # prune removes the build cache, because the test needs the disk
-      # space.
+      # image to a Docker archive, and does not load it into Docker. Bake
+      # writes outside the current folder only to a folder that --allow
+      # names. The prune removes the build cache, because the test needs
+      # the disk space.
       - name: Build
         env:
           TEMPLATE: ${{ matrix.template }}
@@ -206,7 +207,7 @@ jobs:
           if [ -n "$SHA_ARG" ]; then
             set -- "$@" --set "${TEMPLATE}.args.${SHA_ARG}=${SHA}"
           fi
-          docker buildx bake --progress plain --pull --provenance=false --file templates/docker-bake.hcl "$@" \
+          docker buildx bake --allow "fs.write=${RUNNER_TEMP}" --progress plain --pull --provenance=false --file templates/docker-bake.hcl "$@" \
             --set "${TEMPLATE}.output=type=docker,name=sandpit-latest/${TEMPLATE}:ci,dest=${RUNNER_TEMP}/${TEMPLATE}.tar" "${TEMPLATE}"
           ls -l "${RUNNER_TEMP}/${TEMPLATE}.tar"
           docker buildx prune --all --force

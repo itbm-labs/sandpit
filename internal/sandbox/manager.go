@@ -29,6 +29,7 @@ import (
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/sshagent"
@@ -319,7 +320,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		}
 		if abs, err := filepath.Abs(d); err == nil {
 			m.protected = append(m.protected, abs)
-			if real, err := filepath.EvalSymlinks(abs); err == nil && real != abs {
+			if real, err := realpath.Eval(abs); err == nil && real != abs {
 				m.protected = append(m.protected, real)
 			}
 		}
@@ -961,7 +962,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 	var wsClean, wsReal string
 	if f.Workspace != "" {
 		wsClean = filepath.Clean(f.Workspace)
-		if r, err := filepath.EvalSymlinks(wsClean); err == nil {
+		if r, err := realpath.Eval(wsClean); err == nil {
 			wsReal = r
 		}
 	}

@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -219,6 +220,7 @@ func udpEchoServer(t *testing.T) uint16 {
 	if err != nil {
 		t.Fatal(err)
 	}
+	growUDPBuffer(pc)
 	done := make(chan struct{})
 	t.Cleanup(func() {
 		pc.Close()
@@ -553,6 +555,75 @@ func TestReverserUDP(t *testing.T) {
 	}
 	if r.Active() != 1 {
 		t.Fatalf("Active() = %d, want 1", r.Active())
+	}
+}
+
+// smallConn is a UDP connection with the limits of macOS: a datagram that
+// is larger than the send buffer fails with EMSGSIZE.
+type smallConn struct {
+	net.Conn
+	size  int
+	fixed bool // SetWriteBuffer fails
+}
+
+func (c *smallConn) SetWriteBuffer(n int) error {
+	if c.fixed {
+		return syscall.ENOBUFS
+	}
+	c.size = n
+	// The real socket has the same limit on macOS.
+	if b, ok := c.Conn.(interface{ SetWriteBuffer(int) error }); ok {
+		return b.SetWriteBuffer(n)
+	}
+	return nil
+}
+
+func (c *smallConn) Write(p []byte) (int, error) {
+	if len(p) > c.size {
+		return 0, &net.OpError{Op: "write", Net: "udp", Err: os.NewSyscallError("write", syscall.EMSGSIZE)}
+	}
+	return c.Conn.Write(p)
+}
+
+// On macOS, the default send buffer of a UDP socket has only 9216 bytes. The
+// Reverser makes it larger. A datagram that is still too large is lost, but
+// it does not end the flow.
+func TestReverserUDPSmallBuffer(t *testing.T) {
+	old := smallUDPBuffer
+	smallUDPBuffer = true
+	t.Cleanup(func() { smallUDPBuffer = old })
+	for _, fixed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fixed=%v", fixed), func(t *testing.T) {
+			port := udpEchoServer(t)
+			g := newRevGuest()
+			r := newReverser(t, reverseSession(t, g), ReverseOptions{
+				Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+					var d net.Dialer
+					c, err := d.DialContext(ctx, network, addr)
+					if err != nil {
+						return nil, err
+					}
+					return &smallConn{Conn: c, size: 9216, fixed: fixed}, nil
+				},
+			})
+			openReverse(t, r, ReverseMapping{Proto: guestproto.ReverseUDP, GuestPort: 53, HostPort: port})
+			c := g.nextCall(t)
+			c.accept(t)
+			want := []string{strings.Repeat("a", 60000), "small"}
+			for _, d := range want {
+				if err := WriteDatagram(c.st, []byte(d)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if fixed {
+				want = want[1:]
+			}
+			for _, d := range want {
+				if got, err := readDatagram(t, c.st); err != nil || string(got) != d {
+					t.Fatalf("got %d bytes, %v; want %d bytes", len(got), err, len(d))
+				}
+			}
+		})
 	}
 }
 

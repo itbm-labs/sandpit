@@ -47,3 +47,7 @@ func terminate(pid int) error {
 }
 
 func ownedByRoot(os.FileInfo) bool { return false }
+
+// openShared opens a log file for reading. An open file does not block a
+// rename or a remove on this system.
+func openShared(name string) (*os.File, error) { return os.Open(name) }

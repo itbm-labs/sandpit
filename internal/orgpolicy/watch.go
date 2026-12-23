@@ -10,11 +10,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
+	"github.com/itbm/sandpit/internal/fswatch"
 )
 
 // Defaults of the Watcher.
@@ -262,14 +263,12 @@ func (w *Watcher) Run(ctx context.Context) {
 	w.checkExpiry(w.now())
 	w.loadMu.Unlock()
 
-	var events <-chan fsnotify.Event
-	var errs <-chan error
-	fw, err := fsnotify.NewWatcher()
+	fw, err := fswatch.New()
 	if err != nil {
+		fw = nil
 		w.log.Debug("no file events for the organisation policy; the daemon checks the folder at an interval", "error", cleanText(err.Error(), 300))
 	} else {
 		defer fw.Close()
-		events, errs = fw.Events, fw.Errors
 		w.addWatches(fw)
 	}
 	if w.readyHook != nil {
@@ -289,14 +288,13 @@ func (w *Watcher) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			w.poll(ctx)
 			w.addWatches(fw)
-		case ev, ok := <-events:
-			if !ok {
-				events = nil
-				continue
-			}
-			if !w.relevant(ev.Name) {
+			w.poll(ctx)
+		case <-fw.Wake():
+			names, err := fw.Take()
+			if err != nil {
+				w.log.Debug("file events of the organisation policy", "error", cleanText(err.Error(), 300))
+			} else if !slices.ContainsFunc(names, w.relevant) {
 				continue
 			}
 			if delay == nil {
@@ -307,14 +305,8 @@ func (w *Watcher) Run(ctx context.Context) {
 			delayC = delay.C
 		case <-delayC:
 			delayC = nil
-			w.poll(ctx)
 			w.addWatches(fw)
-		case err, ok := <-errs:
-			if !ok {
-				errs = nil
-				continue
-			}
-			w.log.Debug("file events of the organisation policy", "error", cleanText(err.Error(), 300))
+			w.poll(ctx)
 		}
 	}
 }
@@ -322,7 +314,12 @@ func (w *Watcher) Run(ctx context.Context) {
 // addWatches adds file watches on the folder, its keys folder and the
 // folder above it, when they exist. A watch on the folder above sees when
 // the folder appears.
-func (w *Watcher) addWatches(fw *fsnotify.Watcher) {
+//
+// Run adds the watches before each check, not after it: a change after a
+// watch gives an event, and the check sees a change before it. In the other
+// order, a change between the check and the watch of a new folder waits for
+// the next interval.
+func (w *Watcher) addWatches(fw *fswatch.Watcher) {
 	if fw == nil {
 		return
 	}

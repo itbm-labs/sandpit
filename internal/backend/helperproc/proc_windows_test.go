@@ -63,13 +63,15 @@ func TestDialUnixNoFollowWindows(t *testing.T) {
 		t.Skipf("no AF_UNIX sockets: %v", err)
 	}
 	defer ln.Close()
+	// The server keeps its connections open: the check reads the process at
+	// the other end, so that end must not close before the check.
 	go func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			c.Close()
+			defer c.Close()
 		}
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

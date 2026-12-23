@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client/clienttest"
 )
@@ -63,9 +65,8 @@ func TestSocketPath(t *testing.T) {
 			t.Errorf("SocketPath(%q) = %q, %v; want %q", tt.host, got, err, tt.want)
 		}
 	}
-	t.Setenv("SANDPIT_RUNTIME_DIR", "/tmp/rt")
-	if got, _ := SocketPath(""); got != "/tmp/rt/sandpitd.sock" {
-		t.Errorf("default socket = %q", got)
+	if got, want := localSocket(t, t.TempDir()); got != want {
+		t.Errorf("default socket = %q, want %q", got, want)
 	}
 	if _, err := New("gopher://x"); !errors.Is(err, ErrRemoteHost) || !strings.Contains(err.Error(), "unknown daemon host scheme") {
 		t.Errorf("New(gopher) error = %v", err)
@@ -74,6 +75,66 @@ func TestSocketPath(t *testing.T) {
 	// error leaves the value out.
 	if _, err := New("http://me:hunter2@server"); err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Errorf("New(http with a password) error = %v", err)
+	}
+}
+
+// localSocket sets the runtime folder rt. It returns the socket that
+// SocketPath gives for the local daemon, and the socket that it must give:
+// sandpitd.sock in rt, or on Windows the named pipe of rt.
+func localSocket(t *testing.T, rt string) (got, want string) {
+	t.Helper()
+	t.Setenv("SANDPIT_RUNTIME_DIR", rt)
+	got, err := SocketPath("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" {
+		return got, filepath.Join(rt, "sandpitd.sock")
+	}
+	p, err := paths.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(p.Socket(), paths.PipePrefix+"sandpitd-") {
+		t.Fatalf("the socket %q is not a pipe of the daemon", p.Socket())
+	}
+	return got, p.Socket()
+}
+
+// The path of a socket file can have a drive on Windows. The daemon gives
+// its address in the form unix://C:\path, so the client must accept it.
+func TestSocketFile(t *testing.T) {
+	for _, tt := range []struct {
+		in, unix, windows string // "" means that the path is refused
+	}{
+		{"/run/x.sock", "/run/x.sock", "/run/x.sock"},
+		{`C:\Users\me\d.sock`, "", `C:\Users\me\d.sock`},
+		{"C:/Users/me/d.sock", "", `C:\Users\me\d.sock`},
+		{"/c:/Users/me/d.sock", "/c:/Users/me/d.sock", `c:\Users\me\d.sock`},
+		{"", "", ""},
+		{"relative", "", ""},
+		{`dir\d.sock`, "", ""},
+		{"C:", "", ""},
+		{"C:d.sock", "", ""},
+		{"1:/d.sock", "", ""},
+		{"CC:/d.sock", "", ""},
+	} {
+		if got, ok := socketFile(tt.in, false); ok != (tt.unix != "") || ok && got != tt.unix {
+			t.Errorf("Unix: socketFile(%q) = %q, %v; want %q", tt.in, got, ok, tt.unix)
+		}
+		if got, ok := socketFile(tt.in, true); ok != (tt.windows != "") || ok && got != tt.windows {
+			t.Errorf("Windows: socketFile(%q) = %q, %v; want %q", tt.in, got, ok, tt.windows)
+		}
+	}
+	for _, h := range []string{`unix://C:\d.sock`, "unix://C:/d.sock", "unix:///C:/d.sock", `C:\d.sock`} {
+		got, err := SocketPath(h)
+		if runtime.GOOS == "windows" {
+			if err != nil || got != `C:\d.sock` {
+				t.Errorf("SocketPath(%q) = %q, %v", h, got, err)
+			}
+		} else if h != "unix:///C:/d.sock" && err == nil {
+			t.Errorf("SocketPath(%q) = %q, want an error", h, got)
+		}
 	}
 }
 
@@ -146,6 +207,22 @@ func TestUnreachable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "socket does not exist") {
 		t.Errorf("message = %q", err.Error())
+	}
+
+	// A socket file with no process, as after a crash of the daemon.
+	stale := filepath.Join(dir, "stale.sock")
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: stale, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln.SetUnlinkOnClose(false)
+	ln.Close()
+	if c, err = New("unix://" + stale); err != nil {
+		t.Fatal(err)
+	}
+	_, err = c.Health(context.Background())
+	if !errors.Is(err, ErrUnreachable) || !strings.HasSuffix(err.Error(), "connection refused") {
+		t.Errorf("stale socket: %v", err)
 	}
 }
 

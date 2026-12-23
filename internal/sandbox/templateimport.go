@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -296,7 +295,7 @@ func importError(ctx context.Context, ref string, err error) *Error {
 		return newError(CodeUnavailable, "Try again.", "the import of the template %s did not finish in %s", ref, importTimeout)
 	case ctx.Err() != nil:
 		return asError(err, CodeUnavailable)
-	case errors.Is(err, syscall.ENOSPC):
+	case isDiskFull(err):
 		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
 			"not enough free disk space to import the template %s: %s", ref, msg)
 	case errors.As(err, &pe):
@@ -505,7 +504,7 @@ func importStageError(err error, body *importReader) *Error {
 		return xerr
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return newError(CodeUnavailable, "Try again.", "the read of the image stream stopped")
-	case errors.Is(err, syscall.ENOSPC):
+	case isDiskFull(err):
 		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
 			"not enough free disk space for the template import")
 	case errors.Is(err, layoutstage.ErrInvalid), errors.Is(err, layoutstage.ErrLimit):

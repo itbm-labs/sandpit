@@ -49,7 +49,7 @@ var files embed.FS
 
 // defaultBaseImage is the default base image reference. Packagers set it
 // with -ldflags -X (see the package documentation).
-var defaultBaseImage = "ghcr.io/sandpit/base:1"
+var defaultBaseImage = "ghcr.io/itbm/sandpit/base:1"
 
 const (
 	// Registry is the registry host of each official agent template name.
@@ -108,7 +108,7 @@ func init() {
 }
 
 // DefaultBaseImage returns the default base image reference,
-// "ghcr.io/sandpit/base:1" unless the build changed it.
+// "ghcr.io/itbm/sandpit/base:1" unless the build changed it.
 func DefaultBaseImage() string { return defaultBaseImage }
 
 // BaseImage returns setting, or DefaultBaseImage when setting is empty. Use

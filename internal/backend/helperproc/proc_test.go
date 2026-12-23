@@ -85,8 +85,13 @@ func TestDialUnixNoFollow(t *testing.T) {
 			if err != nil {
 				return
 			}
-			_, _ = c.Write([]byte("hi"))
-			c.Close()
+			// Wait for the client to close. On macOS, the check of the
+			// peer name fails when the server closes first.
+			go func() {
+				defer c.Close()
+				_, _ = c.Write([]byte("hi"))
+				_, _ = c.Read(make([]byte, 1))
+			}()
 		}
 	}()
 	ctx := context.Background()

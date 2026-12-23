@@ -41,6 +41,13 @@ import (
 // Config.Kit.Profiles, Config.Kit.SkillStores and Config.Kit.Skills.
 const FeatureKitContext = "kit-context"
 
+// KitSkillTaken is the end of the error text of the OpKitStart answer when
+// something other than the link of a required skill is at its Target. The
+// daemon compares the text, to tell the user about the conflict. Do not
+// change it: a daemon and a guest agent of different versions must have the
+// same text.
+const KitSkillTaken = "something else has the name of the skill in its skills folder"
+
 // The lines around the section of a profile file that Sandpit manages.
 // The daemon removes KitContextMarker from the text of the kits, so that
 // the text of a kit cannot make one of these lines.

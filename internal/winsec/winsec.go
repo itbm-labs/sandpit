@@ -5,8 +5,8 @@
 //
 // Most functions exist only on Windows. The rules that need no Windows
 // call are portable, so that their tests run on each system: the SDDL
-// texts, the peer rule (Info.CheckSameUser) and the check of an access
-// list (OtherWriters).
+// texts, the peer rule (Info.CheckSameUser) and the checks of an access
+// list (OtherWriters) and of a private folder (Security.PrivateDirProblem).
 package winsec
 
 import (
@@ -105,10 +105,11 @@ func OwnerOnlySDDL(sid string) string {
 	return "D:P(A;;GA;;;" + sid + ")(A;;GA;;;SY)"
 }
 
-// OwnerOnlyDirSDDL returns the security descriptor that ProtectDir sets on
-// a folder: the user with the SID sid is the owner, and the protected
-// access list gives full access to that user and to LocalSystem only. New
-// files and folders in the folder take the same two entries.
+// OwnerOnlyDirSDDL returns the security descriptor that MakeDir gives to a
+// new folder and that ProtectDir sets on a folder: the user with the SID
+// sid is the owner, and the protected access list gives full access to that
+// user and to LocalSystem only. New files and folders in the folder take
+// the same two entries.
 func OwnerOnlyDirSDDL(sid string) string {
 	return "O:" + sid + "D:P(A;OICI;FA;;;" + sid + ")(A;OICI;FA;;;SY)"
 }
@@ -218,6 +219,39 @@ func (s Security) Writers(sid string) []string {
 		return []string{SIDEveryone}
 	}
 	return OtherWriters(s.ACEs, sid)
+}
+
+// PrivateDirProblem tells why the object is not a private folder of the
+// user with the SID sid, or returns "" when it is one. A private folder is
+// a folder and not a link, no other account can change what is in it (see
+// Writers), and its owner is one of these:
+//
+//   - The user.
+//   - The group Administrators. For a process with an elevated
+//     administrator token, Windows makes this group the owner of each new
+//     file and folder, so a folder that the user made in an elevated
+//     terminal has this owner. Such an owner is no risk: a process gets
+//     the rights of the group only with an elevated token, and such a
+//     process can take each folder of the user anyway. A user with no
+//     administrator rights cannot give a folder to the group.
+//
+// The access list decides in both cases. An owner that is another user is
+// always a problem, because the owner can change the access list.
+func (s Security) PrivateDirProblem(sid string) string {
+	switch {
+	case s.Attributes&AttributeReparsePoint != 0:
+		return "is a symbolic link or a junction"
+	case s.Attributes&AttributeDirectory == 0:
+		return "is not a folder"
+	case s.Owner == "":
+		return "has no owner"
+	case s.Owner != sid && s.Owner != SIDAdministrators:
+		return "belongs to another user (SID " + s.Owner + ")"
+	}
+	if w := s.Writers(sid); len(w) > 0 {
+		return "can be changed by other users (SID " + strings.Join(w, ", ") + ")"
+	}
+	return ""
 }
 
 // OtherWriters returns the SIDs that an allow entry of aces gives write

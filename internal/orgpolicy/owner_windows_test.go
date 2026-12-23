@@ -23,7 +23,17 @@ func testRule() ownerRule {
 func TestCheckOwnerProductionRuleWindows(t *testing.T) {
 	k := newTestKey(t)
 	dir := bundleDir(t, k, minimalDoc)
-	err := CheckOwner(dir)
+	// In an elevated process, Windows makes the group Administrators the
+	// owner of a new folder, and the production rule trusts that group. So
+	// make the user the owner.
+	sid, err := winsec.CurrentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := winsec.ProtectDir(dir, sid); err != nil {
+		t.Fatal(err)
+	}
+	err = CheckOwner(dir)
 	if err == nil || !strings.Contains(err.Error(), "must belong to SYSTEM, Administrators or TrustedInstaller") {
 		t.Fatalf("CheckOwner: %v", err)
 	}

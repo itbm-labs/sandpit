@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/neterr"
 )
 
 func TestForwarderDefaults(t *testing.T) {
@@ -422,6 +423,14 @@ func TestForwarderConnLimit(t *testing.T) {
 	}
 }
 
+// winErrno returns the Winsock error win on Windows, else posix.
+func winErrno(posix, win syscall.Errno) syscall.Errno {
+	if runtime.GOOS == "windows" {
+		return win
+	}
+	return posix
+}
+
 // TestForwarderBindErrors checks the typed errors of a failed bind through
 // an injected Listen function. Root can bind port 80, so the EACCES case
 // needs the injection.
@@ -438,6 +447,11 @@ func TestForwarderBindErrors(t *testing.T) {
 		{"127.0.0.1:8080", syscall.EADDRINUSE, ErrConflict, "another host port"},
 		{"192.0.2.9:8080", syscall.EADDRNOTAVAIL, ErrInvalid, "an address of this host"},
 		{"[::1]:8080", syscall.EAFNOSUPPORT, ErrInvalid, "127.0.0.1"},
+		{"127.0.0.1:8080", winErrno(syscall.EADDRINUSE, 10048), ErrConflict, "another host port"},
+	}
+	if runtime.GOOS == "windows" {
+		// Windows has no privileged ports.
+		tests[0].hint, tests[1].hint = "security policy", "security policy"
 	}
 	for _, tt := range tests {
 		t.Run(tt.addr+" "+tt.errno.Error(), func(t *testing.T) {
@@ -486,7 +500,7 @@ func TestForwarderOtherBindError(t *testing.T) {
 	if err == nil || errors.Is(err, ErrConflict) || errors.Is(err, ErrInvalid) || errors.Is(err, ErrForbidden) {
 		t.Fatalf("Open() error = %v, want an error with no kind", err)
 	}
-	if !errors.Is(err, syscall.ENOBUFS) || !strings.Contains(err.Error(), "127.0.0.1:8080") {
+	if !neterr.Is(err, syscall.ENOBUFS) || !strings.Contains(err.Error(), "127.0.0.1:8080") {
 		t.Errorf("Open() error = %v, want the cause and the address", err)
 	}
 	if !f.Close(DefaultHostIP(), 8080) {
@@ -507,11 +521,11 @@ func TestForwarderRealBindErrors(t *testing.T) {
 	defer ln.Close()
 	port := uint16(ln.Addr().(*net.TCPAddr).Port)
 	err = f.Open(context.Background(), Mapping{HostPort: port, GuestPort: 3000})
-	if !errors.Is(err, ErrConflict) || !errors.Is(err, syscall.EADDRINUSE) || !strings.Contains(err.Error(), "in use by another program") {
+	if !errors.Is(err, ErrConflict) || !neterr.Is(err, syscall.EADDRINUSE) || !strings.Contains(err.Error(), "in use by another program") {
 		t.Errorf("Open() of a port in use: error = %v, want a conflict", err)
 	}
 	err = f.Open(context.Background(), Mapping{HostIP: netip.MustParseAddr("192.0.2.9"), HostPort: 8080, GuestPort: 3000})
-	if !errors.Is(err, ErrInvalid) || !errors.Is(err, syscall.EADDRNOTAVAIL) {
+	if !errors.Is(err, ErrInvalid) || !neterr.Is(err, syscall.EADDRNOTAVAIL) {
 		t.Errorf("Open() of an address that the host does not have: error = %v, want invalid", err)
 	}
 }

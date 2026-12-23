@@ -303,7 +303,7 @@ func TestMoveCheckProblems(t *testing.T) {
 			{Source: ws, Destination: ws, ReadOnly: ptr(true), Review: ptr(true)},
 			{Source: extra, Destination: "/data", ReadOnly: ptr(true)},
 		},
-		Template: api.TemplateRef{Ref: "ghcr.io/sandpit/shell:1", Digest: ptr("sha256:" + strings.Repeat("0", 64))},
+		Template: api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/shell:1", Digest: ptr("sha256:" + strings.Repeat("0", 64))},
 	})
 	srcSrv.SetReview("box", api.ReviewDiff{Changes: []api.ReviewChange{{Path: "a"}, {Path: "b"}}}, "")
 	man, err := src.ExportManifest(ctx, "box")
@@ -343,7 +343,7 @@ func TestMoveCheckProblems(t *testing.T) {
 		t.Errorf("plan %+v", p)
 	}
 	dstSrv.Lock()
-	dstSrv.Templates = append(dstSrv.Templates, api.Template{Ref: "ghcr.io/sandpit/shell:1", Digest: "sha256:" + strings.Repeat("0", 64)})
+	dstSrv.Templates = append(dstSrv.Templates, api.Template{Ref: "ghcr.io/itbm/sandpit/shell:1", Digest: "sha256:" + strings.Repeat("0", 64)})
 	dstSrv.Unlock()
 	if p := check(api.SandboxImportCheck{}); deref(p.NeedsTemplate) {
 		t.Error("the plan needs a template that the target has")

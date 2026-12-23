@@ -17,9 +17,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
-
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/fswatch"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Guard timing. Tests change them.
@@ -118,9 +118,14 @@ type dirGuard struct {
 	// hooksFailed is set while the guard can neither read nor move away
 	// the hooks folder. It sends the alert once.
 	hooksFailed bool
+	// unwatch ends the file watches on the hooks folder. See
+	// guard.unwatchHooks.
+	unwatch func()
 }
 
 type guard struct {
+	// w has the file watches while run runs. It can be nil.
+	w     *fswatch.Watcher
 	alert func(Alert)
 	dirs  []*dirGuard
 	roots []searchRoot
@@ -197,7 +202,7 @@ func (g *guard) addDir(p string, flags int) *dirGuard {
 	}
 	// Guard the real folder, so that a link that the user made (for
 	// example ".git -> ../store/repo.git") does not look like a change.
-	real, err := filepath.EvalSymlinks(abs)
+	real, err := realpath.Eval(abs)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			g.openFailedAlert(abs, err)
@@ -238,6 +243,7 @@ func (g *guard) addDir(p string, flags int) *dirGuard {
 	dg := &dirGuard{
 		path: real, root: root, id: id, hasID: hasID, configs: map[string]*configState{},
 		primary: flags&dirPrimary != 0, submodule: flags&dirSubmodule != 0,
+		unwatch: func() { g.unwatchHooks(real) },
 	}
 	for _, r := range g.roots {
 		dg.roots = append(dg.roots, r.path)
@@ -350,12 +356,9 @@ func (g *guard) run(ctx context.Context) error {
 		g.mu.Unlock()
 	}()
 
-	w, err := fsnotify.NewWatcher()
-	var evc <-chan fsnotify.Event
-	var errc <-chan error
-	if err == nil {
+	if w, err := fswatch.New(); err == nil {
+		g.w = w
 		defer w.Close()
-		evc, errc = w.Events, w.Errors
 	}
 	// Check once at the start, for changes after the snapshot. Add the
 	// watches before the check: a change after a watch gives an event,
@@ -363,9 +366,9 @@ func (g *guard) run(ctx context.Context) error {
 	// between the check and the watch waits for the next interval. The
 	// watch after a check adds the folders that the check restored.
 	g.discover(true)
-	g.watch(w)
+	g.watch()
 	g.checkAll()
-	g.watch(w)
+	g.watch()
 
 	ticker := time.NewTicker(guardInterval)
 	defer ticker.Stop()
@@ -396,23 +399,19 @@ func (g *guard) run(ctx context.Context) error {
 			g.discover(true)
 			g.checkAll()
 			return nil
-		case ev, ok := <-evc:
-			if !ok {
-				evc = nil
-				continue
+		case <-g.w.Wake():
+			names, err := g.w.Take()
+			if err != nil {
+				// The watcher lost events. Check everything.
+				search = true
+				schedule(g.dirs...)
 			}
-			if d, sub := g.match(ev.Name); d != nil {
-				search = search || sub
-				schedule(d)
+			for _, name := range names {
+				if d, sub := g.match(name); d != nil {
+					search = search || sub
+					schedule(d)
+				}
 			}
-		case _, ok := <-errc:
-			if !ok {
-				errc = nil
-				continue
-			}
-			// The watcher lost events. Check everything.
-			search = true
-			schedule(g.dirs...)
 		case <-timerC:
 			timer, timerC = nil, nil
 			if search {
@@ -421,20 +420,20 @@ func (g *guard) run(ctx context.Context) error {
 					pending[d] = true
 				}
 				if len(added) > 0 {
-					g.watch(w) // before the first check of the new ones
+					g.watch() // before the first check of the new ones
 				}
 				search = false
 			}
 			g.checkSome(pending)
 			clear(pending)
-			g.watch(w)
+			g.watch()
 		case <-ticker.C:
 			ticks++
 			if len(g.discover(ticks%discoverEvery == 0)) > 0 {
-				g.watch(w) // before the first check of the new ones
+				g.watch() // before the first check of the new ones
 			}
 			g.checkAll()
-			g.watch(w)
+			g.watch()
 		}
 	}
 }
@@ -548,15 +547,15 @@ func (g *guard) match(name string) (d *dirGuard, sub bool) {
 
 // watch adds watches for each Git directory, its hooks folder and the
 // subfolders. It adds only real folders, never symbolic links.
-func (g *guard) watch(w *fsnotify.Watcher) {
-	if w == nil {
+func (g *guard) watch() {
+	if g.w == nil {
 		return
 	}
 	for _, d := range g.dirs {
 		if !d.samePath() {
 			continue
 		}
-		_ = w.Add(d.path)
+		_ = g.w.Add(d.path)
 		fi, err := d.root.Lstat(hooksName)
 		if err != nil || !fi.IsDir() {
 			continue
@@ -567,8 +566,22 @@ func (g *guard) watch(w *fsnotify.Watcher) {
 		}
 		for rel, e := range tree {
 			if e.kind == kindDir {
-				_ = w.Add(filepath.Join(d.path, filepath.FromSlash(rel)))
+				_ = g.w.Add(filepath.Join(d.path, filepath.FromSlash(rel)))
 			}
+		}
+	}
+}
+
+// unwatchHooks ends the watches on the hooks folder of the Git directory p
+// and on its subfolders. A watch is an open handle on Windows, and Windows
+// does not rename a folder while a handle on a subfolder of it is open. So
+// the guard ends these watches before it moves a hooks folder away. The next
+// call of watch adds them again.
+func (g *guard) unwatchHooks(p string) {
+	hooks := filepath.Join(p, hooksName)
+	for _, name := range g.w.List() {
+		if name == hooks || strings.HasPrefix(name, hooks+string(filepath.Separator)) {
+			_ = g.w.Remove(name)
 		}
 	}
 }
@@ -754,6 +767,9 @@ func (d *dirGuard) restoreHooks(send func(rel, action string)) error {
 // one alert that the folder cannot be verified.
 func (d *dirGuard) rebuildHooks(alert func(Alert), cause error, keep bool) {
 	hooksDir := filepath.Join(d.path, hooksName)
+	if d.unwatch != nil {
+		d.unwatch()
+	}
 	var moved string
 	var err error
 	if keep {
@@ -836,9 +852,11 @@ func clearHooks(root *os.Root) (string, error) {
 // MoveHooksAside renames the hooks folder of the Git directory root to a
 // new name that Git does not use, "sandpit-quarantine-hooks-<time>", and
 // returns that name. A rename in the Git directory needs no right on the
-// hooks folder itself, so it works for a folder of guest root that the user
-// can neither read nor remove. When the Git directory itself is not
-// writable, MoveHooksAside gives the owner the write right and tries again.
+// hooks folder itself on Linux, so it works for a folder of guest root that
+// the user can neither read nor remove. macOS also needs the write right on
+// the folder that it renames. When the Git directory or the hooks folder is
+// not writable, MoveHooksAside gives the owner the write right and tries
+// again.
 func MoveHooksAside(root *os.Root) (string, error) {
 	dst := fmt.Sprintf("%s%s-%d", quarantinePrefix, hooksName, time.Now().UnixNano())
 	err := root.Rename(hooksName, dst)
@@ -846,6 +864,14 @@ func MoveHooksAside(root *os.Root) (string, error) {
 		if fi, serr := root.Stat("."); serr == nil {
 			mode := fi.Mode()&(fs.ModePerm|fs.ModeSetgid) | 0o700
 			if root.Chmod(".", mode) == nil {
+				err = root.Rename(hooksName, dst)
+			}
+		}
+	}
+	if err != nil && errors.Is(err, fs.ErrPermission) {
+		if fi, serr := root.Lstat(hooksName); serr == nil && fi.IsDir() {
+			mode := fi.Mode()&(fs.ModePerm|fs.ModeSetgid) | 0o700
+			if root.Chmod(hooksName, mode) == nil {
 				err = root.Rename(hooksName, dst)
 			}
 		}

@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/workspace"
 )
 
@@ -156,7 +157,7 @@ func (gs guardSet) notIn(b *guardBaseline) []string {
 func (m *manager) guardSet(sb *Sandbox) guardSet {
 	var gs guardSet
 	for _, d := range sb.GitDirs {
-		real, err := filepath.EvalSymlinks(d)
+		real, err := realpath.Eval(d)
 		if err != nil {
 			continue
 		}

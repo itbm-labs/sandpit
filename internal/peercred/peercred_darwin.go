@@ -15,7 +15,10 @@ const xucredVersion = 0
 
 // get reads the credentials of the peer from LOCAL_PEERCRED (the user and
 // the first group, as getpeereid gives them) and LOCAL_PEERPID. macOS
-// takes them when the peer connects or listens.
+// takes the user and the group when the peer connects or listens, and
+// keeps them after the peer closes the connection. It gives the process ID
+// only while the peer is connected (ENOTCONN after that). PID is then 0.
+// No peer check uses the PID: it is only for messages.
 func get(c net.Conn) (Cred, error) {
 	uc, ok := c.(*net.UnixConn)
 	if !ok {

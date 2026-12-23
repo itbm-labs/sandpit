@@ -195,7 +195,8 @@ Apply exits with code 1 when a change is refused or in conflict.`,
 // reviewPaths converts the PATH arguments of diff and apply for the API. A
 // relative path stays relative to the workspace, with "/" separators and
 // no "." element. An absolute path, or a path that starts with "~", becomes
-// a clean absolute host path, which the daemon finds in the workspace.
+// a clean absolute path, which the daemon finds in the workspace. For the
+// local daemon on Windows, C:\src\app\x becomes /c/src/app/x (guestPath).
 func (a *app) reviewPaths(cmd *cobra.Command, args []string) ([]string, error) {
 	var out []string
 	for _, p := range args {
@@ -206,6 +207,12 @@ func (a *app) reviewPaths(cmd *cobra.Command, args []string) ([]string, error) {
 			abs, err := a.absPath(p)
 			if err != nil {
 				return nil, err
+			}
+			if !a.remote() {
+				// The daemon looks for the path that the sandbox sees.
+				if abs, err = guestPath(abs); err != nil {
+					return nil, &cmdError{msg: err.Error()}
+				}
 			}
 			out = append(out, abs)
 			continue

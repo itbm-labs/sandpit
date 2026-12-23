@@ -119,7 +119,7 @@ sandboxes. See [OAuth logins](credentials.md#oauth-logins).
 The command does these steps:
 
 1. The first time, it builds the official Claude Code template on your
-   computer. It pulls the published base template `ghcr.io/sandpit/base:1`,
+   computer. It pulls the published base template `ghcr.io/itbm/sandpit/base:1`,
    and adds Claude Code in a builder sandbox. This happens once for each
    Sandpit version and can take some minutes. See
    [Agent templates on first use](templates.md#agent-templates-on-first-use).

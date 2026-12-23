@@ -590,9 +590,9 @@ func TestSSHAgentConnectionLimit(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the ninth connection was not served after a connection ended")
 	}
-	if n := se.ssh.active.Load(); n > maxSSHConns {
-		t.Fatalf("%d active connections", n)
-	}
+	// The daemon frees the slot when it closes the stream. The fake guest
+	// sees that end, and changes its own count, a moment later.
+	eventually(t, "8 active connections again", func() bool { return se.ssh.active.Load() == maxSSHConns })
 }
 
 // fakeConfirmer records the questions and answers them with answer.

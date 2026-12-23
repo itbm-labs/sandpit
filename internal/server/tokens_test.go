@@ -15,6 +15,7 @@ import (
 	"github.com/itbm/sandpit/internal/oauth"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/tokens"
+	"github.com/itbm/sandpit/internal/workspace"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -338,6 +339,67 @@ func TestWorktreeInRoots(t *testing.T) {
 			t.Errorf("%s: worktreeInRoots = %v, want %v", tc.name, got, tc.want)
 		}
 	}
+	// A symbolic link in the path of a root, of the workspace, or of the
+	// path that Git records.
+	links := t.TempDir()
+	link := func(name, target string) string {
+		t.Helper()
+		l := filepath.Join(links, name)
+		if err := os.Symlink(target, l); err != nil {
+			t.Skipf("cannot make a symbolic link: %v", err)
+		}
+		return l
+	}
+	lbase, lrepo, lfar := link("base", base), link("repo", repo), link("far", far)
+	broken := link("broken", filepath.Join(links, "none"))
+	linkedGitdir := func(branch, tree string) {
+		t.Helper()
+		writeTestFile(t, filepath.Join(common, "worktrees", branch, "HEAD"), "ref: refs/heads/"+branch+"\n")
+		writeTestFile(t, filepath.Join(common, "worktrees", branch, "gitdir"), filepath.Join(tree, ".git")+"\n")
+	}
+	linkedGitdir("vialink", filepath.Join(lbase, "repo.worktrees", "vialink"))
+	linkedGitdir("escape", filepath.Join(link("escape", far), "tree"))
+	linkedGitdir("dangling", filepath.Join(broken, "tree"))
+	// The folder of the worktrees is a link out of the root.
+	base2 := t.TempDir()
+	repo2 := filepath.Join(base2, "repo")
+	writeTestFile(t, filepath.Join(repo2, ".git", "HEAD"), "ref: refs/heads/main\n")
+	if err := os.Symlink(far, repo2+".worktrees"); err != nil {
+		t.Fatal(err)
+	}
+	lbase2 := link("base2", base2)
+	// A part of the branch name is a link out of the root.
+	if err := os.Symlink(far, filepath.Join(repo+".worktrees", "out")); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name   string
+		roots  []string
+		ws     string
+		branch string
+		want   bool
+	}{
+		{"root with a link", []string{lbase}, filepath.Join(lbase, "repo"), "new", true},
+		{"root with a link, existing worktree", []string{lbase}, filepath.Join(lbase, "repo"), "feat", true},
+		{"root with a link, worktree outside", []string{lbase}, filepath.Join(lbase, "repo"), "far", false},
+		{"second root with a link", []string{lbase, lfar}, filepath.Join(lbase, "repo"), "far", true},
+		{"root with a link is the repository", []string{lrepo}, lrepo, "new", false},
+		{"workspace not in the root as given", []string{lbase}, repo, "new", false},
+		{"link to the workspace not in a root", []string{base}, lrepo, "new", false},
+		{"Git records a path with a link", []string{base}, repo, "vialink", true},
+		{"Git records a link out of the root", []string{base, links}, repo, "escape", false},
+		{"Git records a broken link", []string{base, links}, repo, "dangling", false},
+		{"worktrees folder is a link out of the root", []string{lbase2}, filepath.Join(lbase2, "repo"), "new", false},
+		{"branch folder is a link out of the root", []string{base}, repo, "out/new", false},
+		{"branch folder is a link to a second root", []string{base, far}, repo, "out/new", false},
+		{"broken root", []string{broken}, repo, "new", false},
+		{"broken root and a good root", []string{broken, lbase}, filepath.Join(lbase, "repo"), "new", true},
+		{"relative root", []string{"."}, repo, "new", false},
+	} {
+		if got := worktreeInRoots(tc.roots, tc.ws, tc.branch); got != tc.want {
+			t.Errorf("%s: worktreeInRoots = %v, want %v", tc.name, got, tc.want)
+		}
+	}
 	// The create check uses it.
 	s := &server{}
 	str := func(s string) *string { return &s }
@@ -356,8 +418,17 @@ func TestWorktreeInRoots(t *testing.T) {
 		{"main Git directory outside the roots", []string{repo + ".worktrees"}, "the workspace is a linked Git worktree, and its main Git directory is not in the roots of the token"},
 		{"main Git directory in a root", []string{repo + ".worktrees", common}, ""},
 		{"one root for both", []string{base}, ""},
+		{"one root with a link for both", []string{lbase}, ""},
+		{"root with a link, main Git directory outside", []string{link("trees", repo+".worktrees")}, "the workspace is a linked Git worktree, and its main Git directory is not in the roots of the token"},
 	} {
-		e := s.authorizeCreate(requestAs(runPrincipal(tc.roots...)), &api.SandboxCreate{Workspace: str(linked)})
+		ws := linked
+		switch tc.roots[0] {
+		case lbase:
+			ws = filepath.Join(lbase, "repo.worktrees", "feat")
+		case filepath.Join(links, "trees"):
+			ws = filepath.Join(links, "trees", "feat")
+		}
+		e := s.authorizeCreate(requestAs(runPrincipal(tc.roots...)), &api.SandboxCreate{Workspace: str(ws)})
 		switch {
 		case tc.want == "" && e != nil:
 			t.Errorf("%s: %+v", tc.name, e)
@@ -368,6 +439,61 @@ func TestWorktreeInRoots(t *testing.T) {
 	admin := requestAs(principal{scope: "admin", transport: TransportSSH, token: true})
 	if e := s.authorizeCreate(admin, &api.SandboxCreate{Workspace: str(linked)}); e != nil {
 		t.Errorf("admin with a linked worktree: %+v", e)
+	}
+}
+
+// TestWorktreeCheck checks the folder that Git gives for a worktree. The
+// create of a run token has the check, and the create of an admin has none.
+func TestWorktreeCheck(t *testing.T) {
+	base, far, links := t.TempDir(), t.TempDir(), t.TempDir()
+	root := filepath.Join(links, "root")
+	if err := os.Symlink(base, root); err != nil {
+		t.Skipf("cannot make a symbolic link: %v", err)
+	}
+	escape := filepath.Join(base, "escape")
+	if err := os.Symlink(far, escape); err != nil {
+		t.Fatal(err)
+	}
+	tree, common := filepath.Join(base, "tree"), filepath.Join(base, "repo", ".git")
+	if worktreeCheck(requestAs(principal{scope: "admin"})) != nil {
+		t.Error("the admin scope has a check")
+	}
+	for _, tc := range []struct {
+		name  string
+		roots []string
+		ws    workspace.Info
+		want  bool
+	}{
+		{"in the root", []string{base}, workspace.Info{RealPath: tree, CommonDir: common}, true},
+		{"root with a link", []string{root}, workspace.Info{RealPath: tree, CommonDir: common}, true},
+		{"no main Git directory", []string{base}, workspace.Info{RealPath: tree}, true},
+		{"outside", []string{base}, workspace.Info{RealPath: far, CommonDir: common}, false},
+		{"link out of the root", []string{base}, workspace.Info{RealPath: escape, CommonDir: common}, false},
+		{"main Git directory outside", []string{base}, workspace.Info{RealPath: tree, CommonDir: far}, false},
+		{"no roots", nil, workspace.Info{RealPath: tree}, false},
+		{"no path", []string{base}, workspace.Info{}, false},
+	} {
+		if got := worktreeCheck(requestAs(runPrincipal(tc.roots...)))(tc.ws); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	// The create handler gives the check to the manager.
+	th := newTokenHarness(t)
+	mgr := th.withFakeManager()
+	repo := filepath.Join(base, "repo")
+	writeTestFile(t, filepath.Join(common, "HEAD"), "ref: refs/heads/main\n")
+	_, value := th.token("ci", tokens.ScopeRun, base)
+	body := map[string]any{"agent": "claude", "workspace": repo, "worktree": "new"}
+	if ans := th.send(TransportSSH, "POST", "/v1/sandboxes", value, body); ans.status != http.StatusAccepted {
+		t.Fatalf("create with a run token: %d %s", ans.status, ans.body)
+	}
+	if f := mgr.lastReq.WorktreeAllowed; f == nil || f(workspace.Info{RealPath: far}) || !f(workspace.Info{RealPath: tree}) {
+		t.Error("the request of a run token has no correct worktree check")
+	}
+	th.expect(http.StatusAccepted, "POST", "/v1/sandboxes", body, nil)
+	if mgr.lastReq.WorktreeAllowed != nil {
+		t.Error("the request of an admin has a worktree check")
 	}
 }
 

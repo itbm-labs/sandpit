@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/gateway/netconf"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 )
@@ -413,7 +414,7 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 func (m *manager) checkSources(sb *Sandbox) *Error {
 	hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
 	for _, mt := range sb.Mounts {
-		real, err := filepath.EvalSymlinks(mt.Source)
+		real, err := realpath.Eval(mt.Source)
 		if err != nil {
 			return newError(CodeConflict, hint, "the mount source %s of sandbox %s does not exist any more", mt.Source, sb.Name)
 		}

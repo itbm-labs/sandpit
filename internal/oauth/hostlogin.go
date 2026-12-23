@@ -21,6 +21,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/itbm/sandpit/internal/neterr"
 	"github.com/itbm/sandpit/internal/secrets"
 )
 
@@ -1041,13 +1042,7 @@ func listenPair(port uint16, v4, v6, need6 bool) ([]net.Listener, uint16, error)
 // portBusy tells if a listen error tells that another program has the
 // port, or that the system keeps the port (Windows).
 func portBusy(err error) bool {
-	if errors.Is(err, syscall.EADDRINUSE) || errors.Is(err, syscall.EACCES) {
-		return true
-	}
-	var errno syscall.Errno
-	// WSAEADDRINUSE and WSAEACCES of Windows. No other system has these
-	// numbers.
-	return errors.As(err, &errno) && (errno == 10048 || errno == 10013)
+	return neterr.Is(err, syscall.EADDRINUSE, syscall.EACCES)
 }
 
 // newHostLoginID returns a new login ID.

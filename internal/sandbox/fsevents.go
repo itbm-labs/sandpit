@@ -13,6 +13,8 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Replay of host file events.
@@ -33,11 +35,28 @@ import (
 // the other mounts under a root are not watched, because the guest does
 // not see the host files there.
 //
+// In review mode on a microVM backend, the only root is the workspace. Its
+// guest root is guestproto.ReviewLowerDir, the lower layer of the review
+// overlay. The guest agent makes no inotify events there. It makes the
+// guest kernel forget the old names, because the overlay else fails with
+// ESTALE for a file that a host program replaced (guest/agent/fsreplay.go).
+//
+// In review mode on the gVisor backend, the host kernel has the overlay. It
+// also keeps the old names, and the sandbox then sees the old file. The only
+// root is the workspace. The daemon sends no events to the guest agent.
+// After a batch with a create, a rename, a remove or an overflow, it asks
+// the helper to refresh the overlay (helperproto.OpReviewRefresh). It also
+// does this one time when the watch starts, because it did not see the
+// earlier changes, and one time fsRefreshAgain after the last batch. The
+// kernel keeps a name that a program uses during the refresh, for example
+// because the sandbox reads the file at that time.
+//
 // The replay runs only when all of these are true:
-//   - the sandbox is in direct mode;
+//   - the sandbox is in direct mode or in review mode;
 //   - the daemon has a Source;
 //   - file_events.enabled was on at the start of the sandbox;
-//   - the guest agent lists guestproto.FeatureFSEvents.
+//   - the guest agent lists guestproto.FeatureFSEvents. In review mode on the
+//     gVisor backend, the helper must know helperproto.OpReviewRefresh.
 //
 // A guest agent that does not list the feature, or does not know the
 // call, gets no replay until the next start of the sandbox.
@@ -79,6 +98,9 @@ const (
 	// fsWarnFailures is the number of failed streams in a series before
 	// the loop logs a warning.
 	fsWarnFailures = 5
+	// fsRefreshAgain is the time between the last refresh of a review
+	// overlay for a batch and the refresh that repeats it.
+	fsRefreshAgain = 2 * time.Second
 )
 
 // FileEventsStart are the file_events settings of one start of a sandbox.
@@ -101,6 +123,11 @@ var (
 	errFSWatch = errors.New("the file event watch stopped")
 	// errFSGuestGone tells that the guest connection of a stream ended.
 	errFSGuestGone = errors.New("the guest connection ended")
+	// errFSNoHelper tells that there is no helper session.
+	errFSNoHelper = errors.New("there is no helper session")
+	// errFSNoRefresh wraps the answer of a helper that cannot refresh the
+	// review overlay.
+	errFSNoRefresh = errors.New("the helper cannot refresh the review overlay")
 )
 
 // fsGuestError is an error answer of the guest agent to an OpFSEvents
@@ -117,6 +144,14 @@ type fsPlan struct {
 	guest []string
 	// maxWatches is the watch cap of the start.
 	maxWatches int
+	// helper tells that the helper refreshes the review overlay for the
+	// events. The guest agent then gets no events.
+	helper bool
+	// due tells that a refresh must come. again is the time when the
+	// refresh for the last batch with a changed name must repeat, or zero.
+	// Only refreshReview uses them.
+	due   bool
+	again time.Time
 }
 
 // fileEventRoots returns the roots of the replay of sb: each mount that the
@@ -124,42 +159,82 @@ type fsPlan struct {
 // and at most guestproto.MaxFSRoots. The host roots are for the Source, and
 // guest has the guest path of each root for guestproto.Request.Roots. Each
 // root excludes the shadow folders and the guest paths of the other mounts
-// under it, relative to the root.
+// under it, relative to the root. The review mount of a microVM is a root
+// too, with the lower layer as its guest path.
 func fileEventRoots(sb *Sandbox) ([]fsevents.Root, []string) {
 	var roots []fsevents.Root
 	var guest []string
 	for i, mt := range sb.Mounts {
-		if mt.ReadOnly || len(mt.Destination) > guestproto.MaxFSPath || !hostFolder(mt.Source) {
+		lower := mt.Review && reviewInGuest(sb)
+		if (mt.ReadOnly && !lower) || len(mt.Destination) > guestproto.MaxFSPath || !hostFolder(mt.Source) {
 			continue
 		}
 		if len(roots) == guestproto.MaxFSRoots {
 			break
 		}
-		r := fsevents.Root{Path: mt.Source}
-		exclude := func(p string) {
-			if p == mt.Destination || !within(p, mt.Destination) {
-				return
-			}
-			rel, err := filepath.Rel(mt.Destination, p)
-			if err != nil {
-				return
-			}
-			if rel = filepath.ToSlash(rel); !slices.Contains(r.Exclude, rel) {
-				r.Exclude = append(r.Exclude, rel)
-			}
+		roots = append(roots, fileEventRoot(sb, i))
+		if lower {
+			guest = append(guest, guestproto.ReviewLowerDir)
+		} else {
+			guest = append(guest, mt.Destination)
 		}
-		for _, s := range sb.Shadows {
-			exclude(s)
-		}
-		for j, o := range sb.Mounts {
-			if j != i {
-				exclude(o.Destination)
-			}
-		}
-		roots = append(roots, r)
-		guest = append(guest, mt.Destination)
 	}
 	return roots, guest
+}
+
+// fileEventRoot returns the root of the Watch for mount i of sb.
+func fileEventRoot(sb *Sandbox, i int) fsevents.Root {
+	mt := sb.Mounts[i]
+	r := fsevents.Root{Path: mt.Source}
+	exclude := func(p string) {
+		if p == mt.Destination || !within(p, mt.Destination) {
+			return
+		}
+		rel, err := filepath.Rel(mt.Destination, p)
+		if err != nil {
+			return
+		}
+		if rel = filepath.ToSlash(rel); !slices.Contains(r.Exclude, rel) {
+			r.Exclude = append(r.Exclude, rel)
+		}
+	}
+	for _, s := range sb.Shadows {
+		exclude(s)
+	}
+	for j, o := range sb.Mounts {
+		if j != i {
+			exclude(o.Destination)
+		}
+	}
+	return r
+}
+
+// hostReviewRoots returns the root of the Watch of a sandbox in review mode
+// on the gVisor backend: the workspace, which is the lower layer of the
+// review overlay of the helper. It returns nil for other sandboxes.
+func hostReviewRoots(sb *Sandbox) []fsevents.Root {
+	if sb.Mode != ModeReview || sb.Backend != backendGVisor {
+		return nil
+	}
+	for i, mt := range sb.Mounts {
+		if mt.Review && hostFolder(mt.Source) {
+			return []fsevents.Root{fileEventRoot(sb, i)}
+		}
+	}
+	return nil
+}
+
+// reviewInGuest tells if sb is in review mode and the guest kernel has the
+// review overlay. This is so on the microVM backends.
+func reviewInGuest(sb *Sandbox) bool {
+	if sb.Mode != ModeReview {
+		return false
+	}
+	switch sb.Backend {
+	case backendLibkrun, backendVZ, backendOpenVMM:
+		return true
+	}
+	return false
 }
 
 // hostFolder tells if p is a folder on the host, and if no part of p is a
@@ -172,7 +247,7 @@ func hostFolder(p string) bool {
 	if err != nil || !fi.IsDir() {
 		return false
 	}
-	real, err := filepath.EvalSymlinks(p)
+	real, err := realpath.Eval(p)
 	return err == nil && real == p
 }
 
@@ -214,7 +289,7 @@ func (rt *runtime) fileEventsStart(sb *Sandbox) FileEventsStart {
 }
 
 // newFSPlan returns the file event replay of the runtime, or nil when the
-// sandbox has no replay. A sandbox in direct mode keeps the settings of
+// sandbox has no replay. A sandbox that can have a replay keeps the settings of
 // its start also when the daemon has no Source, so that a later daemon
 // with a Source uses the values of the start.
 func (rt *runtime) newFSPlan() *fsPlan {
@@ -223,12 +298,16 @@ func (rt *runtime) newFSPlan() *fsPlan {
 	current := rt.e.rt == rt && !rt.e.gone
 	sb := cloneSandbox(rt.e.sb)
 	m.mu.Unlock()
-	if !current || sb.Mode != ModeDirect {
+	hostReview := hostReviewRoots(sb)
+	if !current || (sb.Mode != ModeDirect && !reviewInGuest(sb) && hostReview == nil) {
 		return nil
 	}
 	fe := rt.fileEventsStart(sb)
 	if !fe.Enabled || m.fsrc == nil {
 		return nil
+	}
+	if hostReview != nil {
+		return &fsPlan{roots: hostReview, maxWatches: fe.MaxWatches, helper: true, due: true}
 	}
 	roots, guest := fileEventRoots(sb)
 	if len(roots) == 0 {
@@ -288,6 +367,10 @@ func (rt *runtime) fsLoop() {
 		case errors.Is(err, errFSOldGuest):
 			m.log.Warn("the guest agent does not replay file events; restart the sandbox to use file events", "sandbox", rt.name)
 			return
+		case errors.Is(err, errFSNoRefresh):
+			m.log.Warn("the sandbox can see old host files until its next start",
+				"sandbox", rt.name, "err", cleanText(err.Error(), maxErrText))
+			return
 		case errors.Is(err, fsevents.ErrClosed):
 			// The Source closed: the daemon stops.
 			return
@@ -321,14 +404,17 @@ func (rt *runtime) fsLoop() {
 
 // fsSession checks the guest features, makes the Watch *w when there is
 // none, and serves one OpFSEvents stream. served tells if the guest
-// confirmed a batch on the stream.
+// confirmed a batch on the stream. For a review overlay of the helper, it
+// does not use the guest agent, and serves one helper session.
 func (rt *runtime) fsSession(plan *fsPlan, w **fsevents.Watch, pending *[]guestproto.FSEvent) (served bool, err error) {
-	features, err := rt.guestFeatures(rt.ctx)
-	if err != nil {
-		return false, err
-	}
-	if !slices.Contains(features, guestproto.FeatureFSEvents) {
-		return false, errFSOldGuest
+	if !plan.helper {
+		features, err := rt.guestFeatures(rt.ctx)
+		if err != nil {
+			return false, err
+		}
+		if !slices.Contains(features, guestproto.FeatureFSEvents) {
+			return false, errFSOldGuest
+		}
 	}
 	if *w == nil {
 		nw, err := rt.m.fsrc.Watch(fsevents.Options{
@@ -346,7 +432,76 @@ func (rt *runtime) fsSession(plan *fsPlan, w **fsevents.Watch, pending *[]guestp
 		rt.setFSLimited(nw.Limited)
 		rt.m.log.Debug("file event watch started", "sandbox", rt.name, "roots", len(plan.roots), "watches", nw.Watches())
 	}
+	if plan.helper {
+		return rt.refreshReview(*w, plan)
+	}
 	return rt.replayStream(*w, plan, pending)
+}
+
+// refreshReview asks the helper to refresh the review overlay, first when
+// plan.due is true and then for the batches of w, until the helper session
+// fails or the sessions stop. served tells if the helper did a refresh.
+func (rt *runtime) refreshReview(w *fsevents.Watch, plan *fsPlan) (served bool, err error) {
+	for {
+		if plan.due {
+			rt.hmu.Lock()
+			sess := rt.hsess
+			rt.hmu.Unlock()
+			if sess == nil {
+				return served, errFSNoHelper
+			}
+			resp, err := sess.Control(helperproto.ControlRequest{
+				Op: helperproto.OpReviewRefresh, TimeoutMS: int(helperproto.ReviewRefreshTimeout.Milliseconds()),
+			})
+			switch {
+			case err != nil && resp.Error == "":
+				return served, err // The session failed: try the next one.
+			case !resp.OK:
+				return served, fmt.Errorf("%w: %s", errFSNoRefresh, resp.Error)
+			}
+			plan.due, served = false, true
+		}
+		batch, err := nextBatch(rt.ctx, w, plan.again)
+		switch {
+		case err == nil:
+			if changesNames(batch) {
+				plan.due, plan.again = true, time.Now().Add(fsRefreshAgain)
+			}
+		case !plan.again.IsZero() && rt.ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
+			plan.due, plan.again = true, time.Time{}
+		case rt.ctx.Err() != nil || errors.Is(err, fsevents.ErrClosed):
+			return served, err
+		default:
+			return served, fmt.Errorf("%w: %w", errFSWatch, err)
+		}
+	}
+}
+
+// nextBatch returns the next batch of w. When until is not zero, it waits
+// until then at most, so that batches with no changed name do not put off
+// the repeated refresh. The events stay in w when the wait ends.
+func nextBatch(ctx context.Context, w *fsevents.Watch, until time.Time) ([]guestproto.FSEvent, error) {
+	if !until.IsZero() {
+		if !time.Now().Before(until) {
+			return nil, context.DeadlineExceeded
+		}
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, until)
+		defer cancel()
+	}
+	return w.Next(ctx)
+}
+
+// changesNames tells if a host name can lead to another file after the
+// events. A write or a change of the attributes shows in an overlay at once.
+func changesNames(events []guestproto.FSEvent) bool {
+	return slices.ContainsFunc(events, func(ev guestproto.FSEvent) bool {
+		switch ev.Kind {
+		case guestproto.FSCreate, guestproto.FSRename, guestproto.FSRemove, guestproto.FSOverflow:
+			return true
+		}
+		return false
+	})
 }
 
 // fsAtCap is the OnLimit function of the Watch.

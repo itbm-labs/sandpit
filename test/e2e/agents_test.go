@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"encoding/pem"
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/agents"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/pkg/api"
 	officialtemplates "github.com/itbm/sandpit/templates"
 )
@@ -260,6 +263,7 @@ func (n *valueNames) values() []string {
 // real value of the new services.
 func TestAgents(t *testing.T) {
 	d, f := netDaemon(t, nil)
+	private := f.servePrivateAddresses(t, "api.github.com", "github.com")
 	events := collectEvents(t, d, "alert", "network.decision")
 
 	realGH := fakeSecret("ghp_e2e")
@@ -446,6 +450,9 @@ func TestAgents(t *testing.T) {
 		})
 	}
 
+	// After the policy subtest: its checks use only the template rules.
+	d.allowAddresses(t, private)
+
 	t.Run("copilot", func(t *testing.T) {
 		sb := sbs["copilot"].Name
 		bearerCP, bearerGH := "Bearer "+realCP, "Bearer "+realGH
@@ -605,12 +612,8 @@ func TestAgents(t *testing.T) {
 		check("secret ls", d.MustRun(t, "--format", "json", "secret", "ls").Stdout)
 		_, raw := events.events()
 		check("the events", strings.Join(raw, "\n"))
-		skip := map[string]bool{
-			"secrets.json": true, "upper": true, "work": true, "docker": true, "shadow": true,
-			"rootfs": true, "templates": true,
-		}
 		roots := []string{d.Paths.StateDir, d.Paths.DataDir, d.Paths.RuntimeDir, d.Paths.ConfigDir}
-		if hits := filesWith(roots, skip, names.values()...); len(hits) > 0 {
+		if hits := filesWith(roots, notDaemonFiles, names.values()...); len(hits) > 0 {
 			t.Errorf("these files of the daemon have a real secret value: %v", hits)
 		}
 	})
@@ -976,6 +979,7 @@ func TestAgentSmoke(t *testing.T) {
 	f := NewFakeNet(t)
 	off := newOfflineProxy(t, f)
 	d := NewDaemon(t, WithSettings(off.Settings()))
+	allowPrivateAnswers(t, d)
 
 	// A fake secret for each service of the agents.
 	sec := &smokeSecrets{value: map[string]string{}}
@@ -1019,15 +1023,46 @@ func TestAgentSmoke(t *testing.T) {
 		check("the daemon log", readFile(t, d.LogPath))
 		check("the audit log", readFile(t, d.Paths.AuditLog()))
 		check("policy log --format json", d.MustRun(t, "--format", "json", "policy", "log", "--limit", "5000").Stdout)
-		skip := map[string]bool{
-			"secrets.json": true, "upper": true, "work": true, "docker": true, "shadow": true,
-			"rootfs": true, "templates": true,
-		}
 		roots := []string{d.Paths.StateDir, d.Paths.DataDir, d.Paths.RuntimeDir, d.Paths.ConfigDir}
-		if hits := filesWith(roots, skip, sec.all...); len(hits) > 0 {
+		if hits := filesWith(roots, notDaemonFiles, sec.all...); len(hits) > 0 {
 			t.Errorf("these files of the daemon have a fake secret: %v", hits)
 		}
 	})
+}
+
+// allowPrivateAnswers adds an IP rule for each private address that the
+// host gives for an API host of the agents. The gateway resolves a name
+// before it sends the name to the upstream proxy, and refuses a private
+// answer that no IP rule allows. A host with a local proxy gives such an
+// answer: some GitHub runners give 127.0.0.2 for api.github.com. The rules
+// are safe: the test proxy refuses each target that it does not fake.
+func allowPrivateAnswers(t *testing.T, d *Daemon) {
+	t.Helper()
+	hosts := map[string]bool{}
+	for _, hits := range smokeHits {
+		for _, h := range hits {
+			hosts[h.host] = true
+		}
+	}
+	seen := map[netip.Addr]bool{}
+	for _, h := range slices.Sorted(maps.Keys(hosts)) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", h)
+		cancel()
+		if err != nil {
+			t.Logf("the host cannot resolve %s: %v", h, err)
+			continue
+		}
+		for _, a := range addrs {
+			a = a.Unmap()
+			if !policy.IsPrivate(a) || seen[a] {
+				continue
+			}
+			seen[a] = true
+			t.Logf("the host gives the private address %s for %s", a, h)
+			d.addRule(t, "allow", "network", netip.AddrPortFrom(a, 443).String())
+		}
+	}
 }
 
 // smokeAgent runs the smoke test of one agent with the template ref.

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -332,7 +333,12 @@ func TestDoctorResourceLimits(t *testing.T) {
 	}
 }
 
+// The service package has the systemd Manager only on Linux.
+// TestDaemonStartStopLaunchd checks launchd on each system.
 func TestDaemonStartStopSystemd(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only Linux has systemd")
+	}
 	h := newHarness(t)
 	sock := noSocket(t, h)
 	host := newFakeHost(t)

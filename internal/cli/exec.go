@@ -9,10 +9,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -268,7 +270,7 @@ func (a *app) copyOut(ctx context.Context, c *client.Client, src cpArg, dst stri
 	var into *os.Root
 	fi, err := base.Lstat(d.rel)
 	switch {
-	case err == nil && fi.Mode()&fs.ModeSymlink != 0:
+	case err == nil && realpath.MayLink(fi.Mode()):
 		// resolveDst resolves the links that are not in a folder that a
 		// sandbox can write. A sandbox can make this one, so do not write
 		// through it.
@@ -333,7 +335,7 @@ func writableFolders(ctx context.Context, c *client.Client) ([]string, error) {
 			}
 			src := filepath.Clean(mt.Source)
 			out = append(out, src)
-			if r, err := filepath.EvalSymlinks(src); err == nil && r != src {
+			if r, err := realpath.Eval(src); err == nil && r != src {
 				out = append(out, r)
 			}
 		}
@@ -407,7 +409,7 @@ func resolveDst(p string, writable []string) (hostDst, error) {
 			// The open of rel reports a missing folder.
 			return hostDst{base: cur, rel: filepath.Join(append([]string{el}, todo...)...)}, nil
 		}
-		if fi.Mode()&fs.ModeSymlink == 0 {
+		if !realpath.MayLink(fi.Mode()) {
 			cur = next
 			continue
 		}
@@ -415,6 +417,11 @@ func resolveDst(p string, writable []string) (hostDst, error) {
 			return hostDst{}, &cmdError{msg: p + ": too many levels of symbolic links"}
 		}
 		target, err := os.Readlink(next)
+		if err != nil && fi.Mode()&fs.ModeSymlink == 0 {
+			// An irregular entry that is not a junction.
+			cur = next
+			continue
+		}
 		if err != nil {
 			return hostDst{}, &cmdError{msg: err.Error()}
 		}
@@ -443,10 +450,17 @@ func splitPath(p string) []string {
 	return out
 }
 
-// inFolders tells if p is one of the folders, or in one of them.
+// inFolders tells if p is one of the folders, or in one of them. The
+// folders are real paths. On Windows, filepath.Rel ignores case, and the
+// real path of p has no short name.
 func inFolders(p string, folders []string) bool {
+	if runtime.GOOS == "windows" {
+		if real, err := realpath.Eval(p); err == nil {
+			p = real
+		}
+	}
 	for _, f := range folders {
-		if p == f || strings.HasPrefix(p, strings.TrimSuffix(f, string(filepath.Separator))+string(filepath.Separator)) {
+		if rel, err := filepath.Rel(f, p); err == nil && filepath.IsLocal(rel) {
 			return true
 		}
 	}

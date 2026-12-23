@@ -408,6 +408,9 @@ func (m *manager) kitGuestCall(ctx context.Context, rt *runtime, sb *Sandbox, op
 			if xerr := kitDockerdFailure(sb, op, resp.Error); xerr != nil {
 				return xerr
 			}
+			if xerr := kitSkillFailure(sb, op, resp.Error); xerr != nil {
+				return xerr
+			}
 			// The error text of the guest can hold a hook output.
 			return newError(CodeInternal, "", "sandbox %s: the guest could not run %s", sb.Name, op)
 		}

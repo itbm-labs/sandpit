@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
@@ -361,8 +362,8 @@ func TestReviewFakeRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sb.Review == nil || sb.Review.Pending != 0 || len(sb.Mounts) != 2 || sb.Mounts[0].Source != ws || sb.Mounts[0].Review == nil || !*sb.Mounts[0].Review ||
-		sb.Mounts[1].Source != "/data" || sb.Mounts[1].Review != nil {
+	if sb.Review == nil || sb.Review.Pending != 0 || len(sb.Mounts) != 2 || sb.Mounts[0].Source != filepath.FromSlash(ws) || sb.Mounts[0].Review == nil || !*sb.Mounts[0].Review ||
+		sb.Mounts[1].Source != filepath.FromSlash("/data") || sb.Mounts[1].Review != nil {
 		t.Errorf("sandbox made in review mode: review %+v, mounts %+v", sb.Review, sb.Mounts)
 	}
 }

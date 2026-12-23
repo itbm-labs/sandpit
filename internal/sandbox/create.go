@@ -25,6 +25,7 @@ import (
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/orgpolicy"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
@@ -1406,7 +1407,16 @@ func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent str
 		return workspace.Info{}, errInvalid(hint, "cannot make the worktree %q: %s",
 			cleanText(branch, 128), cleanText(err.Error(), maxErrText))
 	}
-	return m.inspectWorkspace(p)
+	ws, xerr := m.inspectWorkspace(p)
+	if xerr != nil {
+		return workspace.Info{}, xerr
+	}
+	// The error does not give the folder: the caller must not see it.
+	if req.WorktreeAllowed != nil && !req.WorktreeAllowed(ws) {
+		return workspace.Info{}, newError(CodeForbidden, "Use another branch, or remove the worktree of the branch with git worktree remove.",
+			"the worktree of the branch %q is not in a folder that the request can use", cleanText(branch, 128))
+	}
+	return ws, nil
 }
 
 // plausibleBranch refuses branch names that Git never accepts, so that a
@@ -1453,7 +1463,7 @@ func (m *manager) precheckWorktree(req CreateRequest, agent string, mode Mode, r
 		return xerr
 	}
 	dsts := []string{gws}
-	if real, err := filepath.EvalSymlinks(common); err == nil && !within(real, ws.RealPath) {
+	if real, err := realpath.Eval(common); err == nil && !within(real, ws.RealPath) {
 		if xerr := m.checkProtected(real); xerr != nil {
 			return xerr
 		}
@@ -1483,6 +1493,12 @@ func (m *manager) precheckWorktree(req CreateRequest, agent string, mode Mode, r
 // holds one: a sandbox must never see the API socket, the secret store or
 // the disks of other sandboxes.
 func (m *manager) checkProtected(real string) *Error {
+	if hostOS == "windows" && strings.HasPrefix(real, `\\`) {
+		// The network path of a local folder, for example
+		// \\localhost\C$\Users, does not compare with the Sandpit folders.
+		return newError(CodeForbidden, "Use a folder on a drive of this computer, for example C:\\src.",
+			"the folder %s has a network path or a device path, which a sandbox cannot use", cleanText(real, 256))
+	}
 	for _, d := range m.protected {
 		if within(real, d) {
 			return newError(CodeForbidden, "Use a folder outside the Sandpit folders.",
@@ -1585,7 +1601,7 @@ func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
 		if !fi.IsDir() && !fi.Mode().IsRegular() {
 			return nil, errInvalid("Give a folder or a file.", "mount %d: the source %s is not a folder or a file", n, filepath.Clean(mt.Source))
 		}
-		real, err := filepath.EvalSymlinks(filepath.Clean(mt.Source))
+		real, err := realpath.Eval(filepath.Clean(mt.Source))
 		if err != nil {
 			return nil, errInvalid("", "mount %d: %s", n, cleanText(err.Error(), maxErrText))
 		}
@@ -1632,7 +1648,7 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 			warnings = append(warnings, forgedCommonDirWarning(ws))
 		}
 		if common != "" {
-			if real, err := filepath.EvalSymlinks(common); err == nil && !within(real, ws.RealPath) {
+			if real, err := realpath.Eval(common); err == nil && !within(real, ws.RealPath) {
 				if xerr := m.checkProtected(real); xerr != nil {
 					return nil, nil, nil, xerr
 				}
@@ -1667,7 +1683,7 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 		if d == "" {
 			return
 		}
-		real, err := filepath.EvalSymlinks(d)
+		real, err := realpath.Eval(d)
 		if err != nil || slices.Contains(gitDirs, real) {
 			return
 		}

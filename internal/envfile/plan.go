@@ -26,6 +26,7 @@ import (
 	"github.com/itbm/sandpit/internal/mcpdef"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/templates/imageref"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -609,7 +610,7 @@ func (s *Spec) resources() *api.Resources {
 // realPath returns p with no symbolic links when p exists, else the clean
 // path.
 func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
+	if r, err := realpath.Eval(p); err == nil {
 		return r
 	}
 	return filepath.Clean(p)
@@ -918,8 +919,8 @@ func sameHostFolder(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ra, err1 := filepath.EvalSymlinks(a)
-	rb, err2 := filepath.EvalSymlinks(b)
+	ra, err1 := realpath.Eval(a)
+	rb, err2 := realpath.Eval(b)
 	return err1 == nil && err2 == nil && ra == rb
 }
 

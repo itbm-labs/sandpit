@@ -2,7 +2,6 @@ package client
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -40,8 +39,8 @@ func TestNewFromEnv(t *testing.T) {
 	}
 
 	// SANDPIT_SSH_COMMAND sets the ssh program of an ssh:// host.
-	exe, log := useFakeSSH(t, "proxy")
-	t.Setenv(EnvHost, "ssh://me@server"+srv.Socket)
+	exe, log := useFakeSSHProxy(t, srv)
+	t.Setenv(EnvHost, "ssh://me@server"+remoteSocket)
 	t.Setenv(EnvSSHCommand, exe)
 	c, err = NewFromEnv()
 	if err != nil {
@@ -74,15 +73,14 @@ func TestNewFromEnv(t *testing.T) {
 	}
 
 	// With no SANDPIT_HOST, the client uses the local daemon.
-	rt := t.TempDir()
-	t.Setenv("SANDPIT_RUNTIME_DIR", rt)
+	_, want := localSocket(t, t.TempDir())
 	t.Setenv(EnvHost, "")
 	t.Setenv(EnvTLSBundle, "")
 	c, err = NewFromEnv()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Remote() || c.Socket() != filepath.Join(rt, "sandpitd.sock") {
+	if c.Remote() || c.Socket() != want {
 		t.Errorf("local daemon: remote %v, socket %q", c.Remote(), c.Socket())
 	}
 }

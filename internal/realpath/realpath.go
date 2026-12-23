@@ -1,0 +1,32 @@
+// Package realpath finds the real path of a file on each system.
+//
+// On Windows, filepath.EvalSymlinks does not follow a junction (since
+// Go 1.23): it returns the path of the junction itself, and an error for
+// a path below a junction. A check that compares the result with a
+// protected folder then passes for a junction to that folder. Any user can
+// make a junction, with no special right. Eval follows it.
+//
+// Host code uses Eval in place of filepath.EvalSymlinks. The test
+// TestNoDirectEvalSymlinks lists the exceptions.
+package realpath
+
+import (
+	"io/fs"
+	"runtime"
+)
+
+// Eval returns the path of p with no symbolic link in it, and on Windows
+// also with no junction, no short name (RUNNER~1), no subst drive and no
+// \\?\ prefix, where Windows gives such a path. It gives an error when p
+// does not exist. On other systems, Eval is filepath.EvalSymlinks.
+func Eval(p string) (string, error) { return eval(p) }
+
+// MayLink tells if an entry with the mode m from Lstat can be a link to
+// another path: a symbolic link, or on Windows an entry that can be a
+// junction. os.Readlink gives the target of a junction, and an error for an
+// irregular entry that is not a link.
+func MayLink(m fs.FileMode) bool { return mayLink(runtime.GOOS, m) }
+
+func mayLink(goos string, m fs.FileMode) bool {
+	return m&fs.ModeSymlink != 0 || goos == "windows" && m&fs.ModeIrregular != 0
+}

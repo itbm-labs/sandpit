@@ -8,9 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"testing"
 	"unicode/utf8"
 )
@@ -111,6 +111,28 @@ func extractWindows(t *testing.T, dst string, setup func(*extractor), entries ..
 
 func windowsNames(x *extractor) { x.winNames = true }
 
+// hasExactName tells if the slash path p is in dst with exactly these
+// names. Windows finds a file also by a name in another case, and it finds
+// a device by its name in each folder, so os.Lstat does not tell this.
+func hasExactName(t *testing.T, dst, p string) bool {
+	t.Helper()
+	dir := dst
+	for _, el := range strings.Split(p, "/") {
+		ents, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			return false
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(ents, func(e fs.DirEntry) bool { return e.Name() == el }) {
+			return false
+		}
+		dir = filepath.Join(dir, el)
+	}
+	return true
+}
+
 func TestExtractWindowsNames(t *testing.T) {
 	dst, outside := sandboxDirs(t)
 	refused := extractWindows(t, dst, windowsNames,
@@ -137,17 +159,20 @@ func TestExtractWindowsNames(t *testing.T) {
 		t.Errorf("a/README = %q, %v; want the last entry", b, err)
 	}
 	for _, p := range []string{"a/ok.txt", "a/m", "a/h"} {
-		if _, err := os.Lstat(filepath.Join(dst, p)); err != nil {
-			t.Errorf("%s: %v", p, err)
+		if !hasExactName(t, dst, p) {
+			t.Errorf("%s is not there", p)
 		}
 	}
 	for _, p := range []string{"a/nul.txt", "a/con", "a/readme", "A", "a/l"} {
-		if _, err := os.Lstat(filepath.Join(dst, p)); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s exists: %v", p, err)
+		if hasExactName(t, dst, p) {
+			t.Errorf("%s exists", p)
 		}
 	}
 	checkOutsideUnchanged(t, outside)
 
+	if runtime.GOOS == "windows" {
+		return // ExtractTar always uses the Windows rules here.
+	}
 	// Without the Windows rules, the same names are fine.
 	dst2, _ := sandboxDirs(t)
 	if refused := extractWindows(t, dst2, func(*extractor) {},
@@ -185,7 +210,7 @@ func TestExtractWindowsLinkTargetReason(t *testing.T) {
 // Rename set, the top name of the stream is replaced, and the new name is
 // checked.
 func TestExtractWindowsRename(t *testing.T) {
-	extract := func(rename string, entries ...entry) []string {
+	extractErr := func(rename string, entries ...entry) ([]string, error) {
 		t.Helper()
 		dst, _ := sandboxDirs(t)
 		root, err := os.OpenRoot(dst)
@@ -198,7 +223,13 @@ func TestExtractWindowsRename(t *testing.T) {
 			refused = append(refused, e.Name)
 			return nil
 		}}
-		if err := extractTarRoot(bytes.NewReader(makeTar(t, entries...)), root, opts, windowsNames); err != nil {
+		err = extractTarRoot(bytes.NewReader(makeTar(t, entries...)), root, opts, windowsNames)
+		return refused, err
+	}
+	extract := func(rename string, entries ...entry) []string {
+		t.Helper()
+		refused, err := extractErr(rename, entries...)
+		if err != nil {
 			t.Fatal(err)
 		}
 		return refused
@@ -214,8 +245,14 @@ func TestExtractWindowsRename(t *testing.T) {
 	if got := extract(".", top...); !slices.Equal(got, []string{"build./nul"}) {
 		t.Errorf("rename .: refused %q, want only build./nul", got)
 	}
-	if got := extract("con", top...); len(got) != len(top) {
-		t.Errorf("rename con: refused %q, want all entries", got)
+	got, err := extractErr("con", top...)
+	if runtime.GOOS == "windows" {
+		// checkRename refuses a device name before the first entry.
+		if err == nil || !strings.Contains(err.Error(), "bad rename") {
+			t.Errorf("rename con: refused %q, %v; want a bad rename", got, err)
+		}
+	} else if err != nil || len(got) != len(top) {
+		t.Errorf("rename con: refused %q, %v; want all entries", got, err)
 	}
 }
 
@@ -224,24 +261,18 @@ func TestExtractWindowsRename(t *testing.T) {
 func TestExtractLinkRefusal(t *testing.T) {
 	dst, _ := sandboxDirs(t)
 	fixed := 0
+	entries, name, refusal := impossibleLink(t)
 	setup := func(x *extractor) {
-		x.linkRefusal = func(err error) (string, bool) {
-			return "this file system cannot keep this link", errors.Is(err, syscall.ENAMETOOLONG)
-		}
+		x.linkRefusal = refusal
 		x.fixLinks = func() error { fixed++; return nil }
 	}
-	// The target is not longer than maxNameLen, but symlink(2) refuses a
-	// target of PATH_MAX bytes.
-	long := strings.Repeat("x/", maxNameLen/2-1) + "xx"
-	refused := extractWindows(t, dst, setup,
-		entry{name: "long", typ: tar.TypeSymlink, link: long},
-		entry{name: "ok", typ: tar.TypeSymlink, link: "x"},
-	)
-	if len(long) != maxNameLen {
-		t.Fatalf("target length %d", len(long))
+	entries = append(entries, entry{name: "ok", typ: tar.TypeSymlink, link: "x"})
+	refused := extractWindows(t, dst, setup, entries...)
+	if !slices.Equal(refused, []string{name}) {
+		t.Errorf("refused %q, want only %s", refused, name)
 	}
-	if !slices.Equal(refused, []string{"long"}) {
-		t.Errorf("refused %q, want the long link", refused)
+	if !hasExactName(t, dst, "ok") {
+		t.Error("the link after the refused link is not there")
 	}
 	if fixed != 1 {
 		t.Errorf("fixLinks ran %d times", fixed)

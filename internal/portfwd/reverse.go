@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/neterr"
 )
 
 // Reverse forwards.
@@ -121,6 +123,20 @@ func WriteDatagram(w io.Writer, p []byte) error {
 	copy(buf[datagramHeader:], p)
 	_, err := w.Write(buf)
 	return err
+}
+
+// smallUDPBuffer tells that the send buffer of a UDP socket is small by
+// default. On macOS it has 9216 bytes (net.inet.udp.maxdgram), and a larger
+// datagram fails with EMSGSIZE. It is a variable for the tests.
+var smallUDPBuffer = runtime.GOOS == "darwin" || runtime.GOOS == "ios"
+
+// growUDPBuffer makes the send buffer of the UDP connection c large enough
+// for each datagram of a frame. When it cannot, only a large datagram is
+// lost.
+func growUDPBuffer(c net.Conn) {
+	if b, ok := c.(interface{ SetWriteBuffer(int) error }); ok && smallUDPBuffer {
+		_ = b.SetWriteBuffer(guestproto.MaxReverseFrame)
+	}
 }
 
 // WriteDatagramEnd writes the frame that ends a flow.
@@ -692,8 +708,7 @@ func (r *Reverser) connect(m ReverseMapping, res *ReverseResult) net.Conn {
 			return c
 		}
 		res.Failed = hostDialError(ctx, addr, err)
-		if !errors.Is(err, syscall.ECONNREFUSED) && !errors.Is(err, syscall.EADDRNOTAVAIL) &&
-			!errors.Is(err, syscall.EAFNOSUPPORT) && !errors.Is(err, syscall.ENETUNREACH) {
+		if !neterr.Is(err, syscall.ECONNREFUSED, syscall.EADDRNOTAVAIL, syscall.EAFNOSUPPORT, syscall.ENETUNREACH) {
 			return nil
 		}
 	}
@@ -709,7 +724,7 @@ func hostDialError(ctx context.Context, addr netip.AddrPort, err error) string {
 		return fmt.Sprintf("no answer from %s", addr)
 	case errors.Is(err, context.Canceled) || ctx.Err() != nil:
 		return "the sandbox stopped"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case neterr.Is(err, syscall.ECONNREFUSED):
 		return fmt.Sprintf("nothing listens on %s", addr)
 	case errors.As(err, &errno):
 		return fmt.Sprintf("cannot connect to %s: %s", addr, errno.Error())
@@ -770,13 +785,15 @@ func (r *Reverser) serveTCP(c *reverseConn, res *ReverseResult) {
 
 // serveUDP carries one guest UDP flow to the host service. A flow ends
 // when the guest ends it, when the stream fails, or after r.idle with no
-// datagram.
+// datagram. A datagram that is too large for the host is lost, and the flow
+// goes on.
 func (r *Reverser) serveUDP(c *reverseConn, res *ReverseResult) {
 	hc := r.connect(res.Mapping, res)
 	if hc == nil {
 		c.abort()
 		return
 	}
+	growUDPBuffer(hc)
 	var (
 		wmu      sync.Mutex // serialises the writes to the stream
 		last     atomic.Int64
@@ -815,7 +832,7 @@ func (r *Reverser) serveUDP(c *reverseConn, res *ReverseResult) {
 		for {
 			n, err := hc.Read(buf)
 			if err != nil {
-				if errors.Is(err, syscall.ECONNREFUSED) {
+				if neterr.Is(err, syscall.ECONNREFUSED) {
 					// No service listens yet. A later datagram can
 					// reach it.
 					continue
@@ -871,7 +888,11 @@ func (r *Reverser) serveUDP(c *reverseConn, res *ReverseResult) {
 			break
 		}
 		last.Store(time.Now().UnixNano())
-		if _, err := hc.Write(d); err != nil && !errors.Is(err, syscall.ECONNREFUSED) {
+		_, err = hc.Write(d)
+		if neterr.Is(err, syscall.EMSGSIZE) {
+			continue
+		}
+		if err != nil && !neterr.Is(err, syscall.ECONNREFUSED) {
 			if errors.Is(err, net.ErrClosed) {
 				break
 			}

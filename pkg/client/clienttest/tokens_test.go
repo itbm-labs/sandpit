@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +47,17 @@ func expectAPIError(t *testing.T, err error, status int, code string) *client.Er
 	return e
 }
 
+// hostRoot returns the absolute form of the slash path p on this system,
+// for example D:\srv on Windows: a token root must be an absolute path.
+func hostRoot(t *testing.T, p string) string {
+	t.Helper()
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return abs
+}
+
 func TestTokens(t *testing.T) {
 	c, srv := newStubClient(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -55,12 +67,13 @@ func TestTokens(t *testing.T) {
 	if err != nil || len(list) != 0 {
 		t.Fatalf("ListTokens = %v, %v; want an empty list", list, err)
 	}
-	created, err := c.CreateToken(ctx, api.TokenCreate{Name: "ci", Scope: api.TokenScopeRun, Roots: &[]string{"/srv/work"}})
+	root := hostRoot(t, "/srv/work")
+	created, err := c.CreateToken(ctx, api.TokenCreate{Name: "ci", Scope: api.TokenScopeRun, Roots: &[]string{root}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(created.Value, "sandpit_") || created.Token.Name != "ci" || created.Token.Scope != api.TokenScopeRun ||
-		created.Token.Roots == nil || (*created.Token.Roots)[0] != "/srv/work" || created.Token.ExpiresAt == nil {
+		created.Token.Roots == nil || (*created.Token.Roots)[0] != root || created.Token.ExpiresAt == nil {
 		t.Errorf("CreateToken = %+v", created.Token)
 	}
 	list, err = c.ListTokens(ctx)
@@ -104,7 +117,7 @@ func TestTokenScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runTok, runValue, err := srv.AddToken("runner", api.TokenScopeRun, "/srv")
+	runTok, runValue, err := srv.AddToken("runner", api.TokenScopeRun, hostRoot(t, "/srv"))
 	if err != nil {
 		t.Fatal(err)
 	}

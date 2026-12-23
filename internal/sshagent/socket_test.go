@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -84,6 +85,7 @@ func wantSocketError(t *testing.T, err error, reason string) {
 }
 
 func TestDiscoverOrder(t *testing.T) {
+	needSocketAgent(t)
 	e := testEnv(t)
 	ctx := context.Background()
 	kr := agent.NewKeyring()
@@ -124,6 +126,7 @@ func TestDiscoverOrder(t *testing.T) {
 }
 
 func TestDiscoverSkipsStaleSocket(t *testing.T) {
+	needSocketAgent(t)
 	e := testEnv(t)
 	staleSocket(t, filepath.Join(e.runtimeDir, "gcr", "ssh"))
 	p := listenAgent(t, filepath.Join(e.home, ".1password"), agent.NewKeyring())
@@ -142,16 +145,20 @@ func TestDiscoverSkipsStaleSocket(t *testing.T) {
 func TestDiscoverConfigured(t *testing.T) {
 	e := testEnv(t)
 	ctx := context.Background()
-	// A socket in the list does not change the result for a configured path.
-	listenAgent(t, filepath.Join(e.home, ".1password"), agent.NewKeyring())
-	p := listenAgent(t, filepath.Join(e.home, "custom"), agent.NewKeyring())
+	// An agent in the list does not change the result for a configured path.
+	e.first = []Candidate{{Path: serveAgent(t, agent.NewKeyring()), Source: SourceOpenSSH}}
+	p := serveAgent(t, agent.NewKeyring())
 
 	s, err := e.discover(ctx, p)
 	if err != nil || s.Path != p || s.Source != SourceSettings {
 		t.Fatalf("configured: %+v, %v", s, err)
 	}
+	// A path in the home folder can only name a socket, not a pipe.
+	inHome := listenAgent(t, filepath.Join(e.home, "custom"), agent.NewKeyring())
 	s, err = e.discover(ctx, "~/custom/agent.sock")
-	if err != nil || s.Path != p {
+	if runtime.GOOS == "windows" {
+		wantSocketError(t, err, "cannot be checked")
+	} else if err != nil || s.Path != inHome {
 		t.Fatalf("home path: %+v, %v", s, err)
 	}
 
@@ -173,12 +180,14 @@ func TestDiscoverConfigured(t *testing.T) {
 }
 
 func TestDiscoverIgnoresSSHAuthSock(t *testing.T) {
-	p := listenAgent(t, filepath.Join(sockTempDir(t), "s"), agent.NewKeyring())
+	p := serveAgent(t, agent.NewKeyring())
 	t.Setenv("SSH_AUTH_SOCK", p)
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", t.TempDir()) // the home folder on Windows
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	// On macOS, Discover can find the launchd agent of the session.
-	if s, err := Discover(""); err == nil && (s.Source != SourceLaunchd || s.Path == p) {
+	// On macOS, Discover can find the launchd agent of the session. On
+	// Windows, it can find the OpenSSH agent.
+	if s, err := Discover(""); err == nil && (s.Source != SourceLaunchd && s.Source != SourceOpenSSH || s.Path == p) {
 		t.Fatalf("Discover used SSH_AUTH_SOCK: %+v", s)
 	}
 	e := env{uid: os.Getuid()}
@@ -188,6 +197,7 @@ func TestDiscoverIgnoresSSHAuthSock(t *testing.T) {
 }
 
 func TestDiscoverLaunchd(t *testing.T) {
+	needSocketAgent(t)
 	e := testEnv(t)
 	p := listenAgent(t, filepath.Join(sockTempDir(t), "launchd"), agent.NewKeyring())
 	e.launchd = func(context.Context) (string, error) { return p, nil }
@@ -214,6 +224,7 @@ func TestDiscoverLaunchd(t *testing.T) {
 }
 
 func TestCheckSocket(t *testing.T) {
+	needSocketAgent(t)
 	ctx := context.Background()
 	uid := os.Getuid()
 	dir := sockTempDir(t)
@@ -401,15 +412,13 @@ func copyFile(t *testing.T, from, to string) {
 func TestProbe(t *testing.T) {
 	work := newEd25519(t, 1, "work\x1b[2J")
 	e := testEnv(t)
-	if err := os.Mkdir(filepath.Join(e.runtimeDir, "gcr"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	serveAgentAt(t, filepath.Join(e.runtimeDir, "gcr", "ssh"), newKeyring(t, work))
+	p := serveAgent(t, newKeyring(t, work))
+	e.first = []Candidate{{Path: p, Source: SourceOpenSSH}}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	info := e.probe(ctx, "")
 	want := Key{Fingerprint: work.fp(), Type: "ssh-ed25519", Comment: "work [2J"}
-	if !info.Available || info.Source != SourceGCR || info.Error != "" || len(info.Keys) != 1 || info.Keys[0] != want {
+	if !info.Available || info.Source != SourceOpenSSH || info.Error != "" || len(info.Keys) != 1 || info.Keys[0] != want {
 		t.Fatalf("info %+v", info)
 	}
 
@@ -418,7 +427,7 @@ func TestProbe(t *testing.T) {
 		t.Fatalf("missing: %+v", info)
 	}
 	// The public Probe uses the same code with the host values.
-	if info := Probe(ctx, filepath.Join(e.runtimeDir, "gcr", "ssh")); !info.Available || info.Source != SourceSettings {
+	if info := Probe(ctx, p); !info.Available || info.Source != SourceSettings {
 		t.Fatalf("Probe: %+v", info)
 	}
 }
@@ -426,11 +435,7 @@ func TestProbe(t *testing.T) {
 func TestProbeCancel(t *testing.T) {
 	e := testEnv(t)
 	// An agent that accepts connections but never answers.
-	p := filepath.Join(e.home, "hang.sock")
-	ln, err := net.Listen("unix", p)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln, p := listenEndpoint(t)
 	var mu sync.Mutex
 	var held []net.Conn
 	accepted := make(chan struct{}, 8)
@@ -463,8 +468,15 @@ func TestProbeCancel(t *testing.T) {
 	go func() { done <- e.probe(ctx, p) }()
 	// The first connection is the check of Discover. The second one is for
 	// the list request.
-	<-accepted
-	<-accepted
+	for i := range 2 {
+		select {
+		case <-accepted:
+		case info := <-done:
+			t.Fatalf("Probe ends before connection %d: %+v", i+1, info)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("no connection %d from Probe", i+1)
+		}
+	}
 	cancel()
 	select {
 	case info := <-done:
@@ -478,10 +490,11 @@ func TestProbeCancel(t *testing.T) {
 
 func TestCandidates(t *testing.T) {
 	t.Setenv("HOME", "/home/u")
+	t.Setenv("USERPROFILE", "/home/u") // the home folder on Windows
 	t.Setenv("XDG_RUNTIME_DIR", "/run/user/1000")
 	var got []string
 	for _, c := range Candidates() {
-		got = append(got, c.Source+"="+c.Path)
+		got = append(got, c.Source+"="+filepath.ToSlash(c.Path))
 	}
 	want := []string{
 		"systemd=/run/user/1000/ssh-agent.socket",
@@ -490,6 +503,9 @@ func TestCandidates(t *testing.T) {
 		"gpg-agent=/run/user/1000/gnupg/S.gpg-agent.ssh",
 		"1password=/home/u/.1password/agent.sock",
 		"bitwarden=/home/u/.bitwarden-ssh-agent.sock",
+	}
+	if runtime.GOOS == "windows" {
+		want = append([]string{"openssh=" + filepath.ToSlash(OpenSSHPipe)}, want...)
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("got\n%s", strings.Join(got, "\n"))

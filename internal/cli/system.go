@@ -18,6 +18,8 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/service"
 	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
@@ -164,7 +166,7 @@ func daemonExe() string {
 // daemonBinary finds sandpitd: next to the CLI binary, then in PATH.
 func (a *app) daemonBinary() (string, error) {
 	if exe, err := a.probes.executable(); err == nil {
-		if r, err := filepath.EvalSymlinks(exe); err == nil {
+		if r, err := realpath.Eval(exe); err == nil {
 			exe = r
 		}
 		p := filepath.Join(filepath.Dir(exe), daemonExe())
@@ -269,7 +271,7 @@ SANDPIT_HOST.`,
 				if err != nil {
 					return err
 				}
-				if err := os.MkdirAll(p.StateDir, 0o700); err != nil {
+				if err := paths.MakeDir(p.StateDir); err != nil {
 					return &sandpitError{msg: err.Error()}
 				}
 				logPath = p.DaemonLog()
@@ -486,7 +488,7 @@ func (a *app) daemonLogsCmd() *cobra.Command {
 				return err
 			}
 			file := p.DaemonLog()
-			f, err := os.Open(file)
+			f, err := openShared(file)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					return &cmdError{msg: "no daemon log at " + file, hint: "With systemd, run: journalctl --user -u sandpitd"}
@@ -545,7 +547,8 @@ func writeTail(w io.Writer, f *os.File, n int) error {
 }
 
 // followFile writes new data of a log file until ctx ends. It opens the
-// file again when the log rotates.
+// file again when the log rotates. name is open with openShared, so that
+// this command does not stop the rotation on Windows.
 func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error {
 	offset, _ := f.Seek(0, io.SeekCurrent)
 	first := f
@@ -566,7 +569,7 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 		}
 		cur, _ := f.Stat()
 		if !os.SameFile(fi, cur) || fi.Size() < offset {
-			nf, err := os.Open(name)
+			nf, err := openShared(name)
 			if err != nil {
 				continue
 			}

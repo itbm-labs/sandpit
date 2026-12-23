@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itbm/sandpit/internal/audit"
 )
@@ -22,6 +23,17 @@ func TestAuditHostPort(t *testing.T) {
 	auditRate, auditBurst = 5, 5
 	defer func() { auditRate, auditBurst = oldRate, oldBurst }()
 	h := newHarness(t, testPolicy)
+	// The gateway limits the records of a sandbox that it knows. The
+	// harness connects the sandbox in the background.
+	deadline := time.Now().Add(10 * time.Second)
+	for known := false; !known; time.Sleep(time.Millisecond) {
+		h.gw.impl.mu.Lock()
+		_, known = h.gw.impl.sandbox[h.sb.ID]
+		h.gw.impl.mu.Unlock()
+		if !known && time.Now().After(deadline) {
+			t.Fatal("the gateway does not know the sandbox")
+		}
+	}
 
 	// An allowed connection: the path type and the time come from the
 	// gateway, and the reason is clean text.

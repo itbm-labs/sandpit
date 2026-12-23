@@ -82,6 +82,10 @@ type helper struct {
 
 	stack *netstack.Stack
 
+	// refresher refreshes the review overlay (see refresh_linux.go). It is
+	// nil with no review overlay, and when it did not start.
+	refresher *reviewRefresher
+
 	mu   sync.Mutex
 	sess *helperproto.Session
 
@@ -153,6 +157,10 @@ func (h *helper) run() error {
 	}
 	if err := h.mountReview(); err != nil {
 		return err
+	}
+	h.startRefresher()
+	if h.refresher != nil {
+		defer h.refresher.close()
 	}
 	spec := buildSpec(c, "/proc/"+strconv.Itoa(os.Getpid())+"/ns/net")
 	data, err := json.MarshalIndent(spec, "", "  ")
@@ -395,6 +403,21 @@ func (h *helper) mountReview() error {
 	}
 	h.log.Info("review overlay mounted", "workspace", r.Lower, "guest_path", r.Target)
 	return nil
+}
+
+// startRefresher starts the refresher of the review overlay. Without it, the
+// sandbox still works, but it can see old host files until its next start.
+// So an error goes to the log only.
+func (h *helper) startRefresher() {
+	if h.cfg.Review == nil {
+		return
+	}
+	r, err := startReviewRefresher(h.cfg.Path(vmmconf.ReviewDir))
+	if err != nil {
+		h.log.Warn("cannot refresh the review overlay; the sandbox can see old host files until its next start", "err", err)
+		return
+	}
+	h.refresher = r
 }
 
 // pruneReview removes the entries of the prune list from the upper layer
@@ -681,6 +704,15 @@ func (h *helper) control(req helperproto.ControlRequest) helperproto.ControlResp
 			resp.CPUNanos, resp.CPUSource = n, h.cpu.source
 		}
 		return resp
+	case helperproto.OpReviewRefresh:
+		if h.refresher == nil {
+			return helperproto.ControlResponse{OK: false, Error: "the helper cannot refresh a review overlay"}
+		}
+		if err := h.refresher.refresh(); err != nil {
+			h.log.Warn("the refresh of the review overlay failed", "err", err)
+			return helperproto.ControlResponse{OK: false, Error: err.Error()}
+		}
+		return helperproto.ControlResponse{OK: true}
 	case helperproto.OpShutdown:
 		timeout := time.Duration(req.TimeoutMS) * time.Millisecond
 		if timeout <= 0 {

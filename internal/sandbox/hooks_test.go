@@ -28,7 +28,7 @@ func TestHookEnvAllowList(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "/run/user/4242")
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/4242/bus")
 	te := newTestEnv(t)
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	out := filepath.Join(dir, "env")
 	script := filepath.Join(dir, "env.sh")
 	if err := os.WriteFile(script, []byte("#!/bin/sh\nenv > "+out+".tmp && mv "+out+".tmp "+out+"\n"), 0o755); err != nil {
@@ -98,7 +98,7 @@ func TestHookUnsafe(t *testing.T) {
 	te := newTestEnv(t, func(_ *testEnv, o *Options) {
 		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 	})
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	ran := filepath.Join(dir, "ran")
 	write := func(name string, mode os.FileMode) string {
 		p := filepath.Join(dir, name)

@@ -6,7 +6,7 @@
   State       running
   Agent       claude
   Backend     gvisor
-  Template    ghcr.io/sandpit/claude:1
+  Template    ghcr.io/itbm/sandpit/claude:1
   Mode        direct
   Workspace   /home/me/src/app
   Created     2026-12-01 09:00

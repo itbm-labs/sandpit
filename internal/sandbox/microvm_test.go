@@ -89,37 +89,51 @@ func (te *testEnv) setCheck(d *fakeDriver, c backend.Check) {
 	te.mi.checkMu.Unlock()
 }
 
+// newHostVM returns a microVM fake with the name of the microVM backend of
+// the host: libkrun on Linux, vz on macOS and openvmm on Windows.
+func newHostVM() *fakeVM {
+	vm := newFakeVM()
+	vm.name = microVMBackend(hostOS)
+	vm.check.Name = vm.name
+	return vm
+}
+
 // withVM gives the manager the gVisor fake and the microVM fake vm.
 func withVM(vm *fakeVM) envOpt {
 	return func(te *testEnv, o *Options) {
-		o.Drivers = map[string]backend.Driver{backendGVisor: te.drv, backendLibkrun: vm}
+		o.Drivers = map[string]backend.Driver{backendGVisor: te.drv, vm.name: vm}
 	}
 }
 
-// TestBackendSelection checks auto, the aliases microvm and krun, the vz
-// error on Linux and DefaultBackend.
+// TestBackendSelection checks auto, the aliases microvm and krun, the error
+// of a backend of another system, and DefaultBackend.
 func TestBackendSelection(t *testing.T) {
-	vm := newFakeVM()
+	vm := newHostVM()
+	vmName := vm.name
 	te := newTestEnv(t, withVM(vm))
 	tpl := "oci-layout:" + te.layout + ":shell"
 	ws := func(name string) string { return workspaceDir(t, name) }
 
-	// auto selects libkrun when its check passes.
-	if got := te.m.DefaultBackend(bg); got != backendLibkrun {
-		t.Fatalf("default backend %q, want libkrun", got)
+	// auto selects the microVM backend when its check passes.
+	if got := te.m.DefaultBackend(bg); got != vmName {
+		t.Fatalf("default backend %q, want %s", got, vmName)
 	}
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws("a"), Template: tpl})
-	if sb.Backend != backendLibkrun || len(sb.Limited) != 0 {
+	if sb.Backend != vmName || len(sb.Limited) != 0 {
 		t.Fatalf("auto: backend %q, limited %v", sb.Backend, sb.Limited)
 	}
-	for _, alias := range []string{"microvm", "krun", "libkrun"} {
+	aliases := []string{"microvm", vmName}
+	if vmName == backendLibkrun {
+		aliases = append(aliases, "krun")
+	}
+	for _, alias := range aliases {
 		sb := te.create(CreateRequest{Agent: "shell", Workspace: ws(alias), Template: tpl, Backend: alias})
-		if sb.Backend != backendLibkrun {
+		if sb.Backend != vmName {
 			t.Errorf("%s: backend %q", alias, sb.Backend)
 		}
 	}
 	te.setSettings(func(s *config.Settings) { s.Backend = "microvm" })
-	if got := te.m.DefaultBackend(bg); got != backendLibkrun {
+	if got := te.m.DefaultBackend(bg); got != vmName {
 		t.Errorf("default backend for the setting microvm: %q", got)
 	}
 	te.setSettings(func(s *config.Settings) { s.Backend = "gvisor" })
@@ -128,9 +142,9 @@ func TestBackendSelection(t *testing.T) {
 	}
 	te.setSettings(func(s *config.Settings) { s.Backend = "auto" })
 
-	// auto selects gVisor when the libkrun check fails. An explicit
-	// libkrun gives the reason of the check.
-	te.setCheck(vm.fakeDriver, backend.Check{Name: backendLibkrun, Reason: "/dev/kvm does not exist"})
+	// auto selects gVisor when the check of the microVM backend
+	// fails. An explicit microvm gives the reason of the check.
+	te.setCheck(vm.fakeDriver, backend.Check{Name: vmName, Reason: "/dev/kvm does not exist"})
 	if got := te.m.DefaultBackend(bg); got != backendGVisor {
 		t.Fatalf("default backend with no KVM: %q", got)
 	}
@@ -139,7 +153,7 @@ func TestBackendSelection(t *testing.T) {
 		t.Fatalf("auto with no KVM: backend %q", sb.Backend)
 	}
 	_, err := te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: ws("c"), Template: tpl, Backend: "microvm"})
-	if e := wantCode(t, err, CodeUnavailable); e.Message != "the libkrun backend does not work on this host" || e.Hint != "/dev/kvm does not exist" {
+	if e := wantCode(t, err, CodeUnavailable); e.Message != "the "+vmName+" backend does not work on this host" || e.Hint != "/dev/kvm does not exist" {
 		t.Errorf("microvm with no KVM: %+v", e)
 	}
 
@@ -153,18 +167,26 @@ func TestBackendSelection(t *testing.T) {
 		t.Errorf("auto with no working backend: %+v", e)
 	}
 
-	// vz needs macOS. libkrun and gvisor need Linux.
-	_, err = te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: ws("e"), Template: tpl, Backend: "vz"})
-	if e := wantCode(t, err, CodeUnavailable); e.Message != "the vz backend (Virtualization.framework) needs macOS" ||
-		!strings.Contains(e.Hint, "libkrun or gvisor") {
-		t.Errorf("vz on Linux: %+v", e)
+	// A backend of another system.
+	other, otherOS := backendVZ, "darwin"
+	want := "the vz backend (Virtualization.framework) needs macOS"
+	if hostOS == "darwin" {
+		other, otherOS = backendOpenVMM, "windows"
+		want = "the openvmm backend needs Windows"
+	}
+	_, err = te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: ws("e"), Template: tpl, Backend: other})
+	if e := wantCode(t, err, CodeUnavailable); e.Message != want || !strings.Contains(e.Hint, vmName) {
+		t.Errorf("%s on %s: %+v", other, hostOS, e)
+	}
+	if hostOS == "linux" && !strings.Contains(wantCode(t, err, CodeUnavailable).Hint, "libkrun or gvisor") {
+		t.Errorf("vz on Linux: %v", err)
 	}
 	old := hostOS
 	t.Cleanup(func() { hostOS = old })
-	hostOS = "darwin"
-	_, err = te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: ws("f"), Template: tpl, Backend: "vz"})
-	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Message, `unknown backend "vz"`) {
-		t.Errorf("vz on macOS with no vz driver: %+v", e)
+	hostOS = otherOS
+	_, err = te.m.Create(bg, CreateRequest{Agent: "shell", Template: tpl, Backend: other})
+	if e := wantCode(t, err, CodeInvalid); !strings.Contains(e.Message, `unknown backend "`+other+`"`) {
+		t.Errorf("%s on %s with no driver: %+v", other, otherOS, e)
 	}
 	hostOS = old
 	if xerr := backendOSError(backendLibkrun, "darwin"); xerr == nil || xerr.Message != "the libkrun backend needs Linux" || !strings.Contains(xerr.Hint, "vz") {

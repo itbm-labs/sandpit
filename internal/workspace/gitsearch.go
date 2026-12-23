@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Limits of the search for Git directories. A sandbox can write the
@@ -125,7 +127,7 @@ func FindGitDirs(known, roots, skip []string) (dirs []string, complete bool) {
 	defer closeRoots(rs)
 	have := map[string]bool{}
 	for _, d := range known {
-		if real, err := filepath.EvalSymlinks(d); err == nil {
+		if real, err := realpath.Eval(d); err == nil {
 			have[real] = true
 		}
 		have[filepath.Clean(d)] = true
@@ -146,7 +148,7 @@ func FindGitDirs(known, roots, skip []string) (dirs []string, complete bool) {
 		add(c)
 	}
 	for i := 0; i < len(queue); i++ {
-		real, err := filepath.EvalSymlinks(queue[i])
+		real, err := realpath.Eval(queue[i])
 		if err != nil {
 			continue
 		}
@@ -164,7 +166,7 @@ func FindGitDirs(known, roots, skip []string) (dirs []string, complete bool) {
 
 // resolveIn resolves p to a real path in a root.
 func resolveIn(rs []searchRoot, p string) (string, bool) {
-	real, err := filepath.EvalSymlinks(p)
+	real, err := realpath.Eval(p)
 	if err != nil || !inRoots(rs, real) {
 		return "", false
 	}
@@ -344,7 +346,7 @@ func dotGitTarget(root *os.Root, rel, dir string, e fs.DirEntry) (string, bool) 
 		if hasHead(root, rel) {
 			return filepath.Join(dir, ".git"), true
 		}
-	case e.Type()&fs.ModeSymlink != 0:
+	case realpath.MayLink(e.Type()):
 		target, err := root.Readlink(rel)
 		if err != nil || target == "" {
 			return "", false

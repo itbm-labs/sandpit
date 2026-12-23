@@ -252,7 +252,7 @@ write into the old file would stop it with `SIGBUS`.
 | `make fuzz` | Runs each fuzz target (`FuzzXxx`) for 10 seconds. Set `FUZZTIME=1m` for a longer run. |
 | `make e2e` | Runs the end-to-end tests in `test/e2e` (build tag `e2e`). |
 | `make bench` | Runs the benchmarks in `test/e2e` (build tags `e2e` and `bench`). See [Benchmarks](#benchmarks). |
-| `make lint` | Checks the format with `gofmt` and runs `go vet`. |
+| `make lint` | Checks the format with `gofmt` and runs `go vet`. It uses the `gofmt` of the Go toolchain of `go.mod`, which can be another version than the `gofmt` in `PATH`. Set `GOFMT` to use another program. |
 | `make sdk-test` | Runs the unit tests of the TypeScript and Python SDKs against `bin/sandpit-sdk-fake`. It removes `SANDPIT_HOST`, `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and `SANDPIT_SSH_COMMAND` from the environment, so that no test reaches a real daemon. |
 | `make sdk-check` | Runs `make sdk-generate`, and fails when the generated SDK code is not the same as in Git. Then it checks the SDK versions with `scripts/sdk-version.sh --check`, runs the linters and the type checks, and runs `make sdk-test`. |
 | `make kit-tck` | Runs the runtime suite of the kit specification in `TestKitTCK`, against a daemon of the test harness. `KIT_TCK_VERSION` (default `v3.0.0-m.14`, the version in `go.mod`) is the version of the suite. `KIT_TCK_FLAGS` (default `-v -count=1 -timeout 10h`) go to `go test`. It needs `runsc` and the network, and it takes hours. See [The kit conformance suites](#the-kit-conformance-suites). |
@@ -522,7 +522,7 @@ as a normal user, as for phase 2.
 | Daemon settings, CPU use and the stop of the daemon | `internal/config`, `internal/daemon`, `internal/vmm`, `internal/sandbox`, `internal/server`, `pkg/client` | `TestDaemonSettings`, `TestSandboxCPUUsage`, `TestDaemonShutdownAPI` |
 | Daemon user service | `internal/service`, `internal/cli` | `TestServiceE2E` in `internal/service` (see [Other tests on the host](#other-tests-on-the-host)) |
 | Desktop app | All packages of `desktop/`, and the front end in `desktop/frontend` (Vitest and Playwright) | `TestDesktopNoSockets`, `TestDesktopTray`, `TestDesktopApproval`, `TestDesktopTerminal`, `TestDesktopNoFrames`, `TestDesktopScreens`, `TestDesktopRealDaemon` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
-| openvmm backend (Windows) | `internal/vmm/openvmm`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/gateway/netstack`, `internal/winsec`, `internal/winjail`, `internal/peercred`, `internal/paths`, `internal/secrets`, `internal/fsevents`, `internal/workspace`, `internal/sshagent`, `internal/daemon`, `pkg/client`. Most of these tests run only on Windows. | The suite with `SANDPIT_E2E_BACKEND=openvmm` on a Windows host with the Windows Hypervisor Platform (`e2e-openvmm.yml`); `TestOpenVMMNeedsWindows` on Linux and macOS |
+| openvmm backend (Windows) | `internal/vmm/openvmm`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/gateway/netstack`, `internal/winsec`, `internal/neterr`, `internal/winjail`, `internal/fswatch`, `internal/peercred`, `internal/paths`, `internal/secrets`, `internal/fsevents`, `internal/workspace`, `internal/sshagent`, `internal/daemon`, `pkg/client`. Most of these tests run only on Windows. | The suite with `SANDPIT_E2E_BACKEND=openvmm` on a Windows host with the Windows Hypervisor Platform (`e2e-openvmm.yml`); `TestOpenVMMNeedsWindows` on Linux and macOS |
 
 Only CI boots the export VM and the review overlay of a microVM: the
 `kvm-smoke` job of `guest.yml` runs the `TestKVM` tests of
@@ -840,12 +840,12 @@ commit SHAs.
 | --- | --- | --- |
 | `ci.yml` | Format, vet and generated code | `make fmt`, `make vet` and `make vet-windows`, then `make generate` with a check that the committed files did not change. |
 | `ci.yml` | Plug-in protocol and its generated code | `make generate-proto` with a check that the files in `pkg/driverplugin` did not change. |
-| `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The job installs the OpenSSH client. |
-| `ci.yml` | Fuzz (short) | `make fuzz FUZZTIME=20s`. |
+| `ci.yml` | Unit tests (race) | `make test` with `SANDPIT_TEST_REQUIRE_IPV6=1`. The job installs the OpenSSH client and `uidmap`, and turns off the AppArmor restriction of user namespaces, so that the tests of the rootless mode run. |
+| `ci.yml` | Fuzz (short, 1/4 to 4/4) | `make fuzz FUZZTIME=10s`, in four parts at the same time. `FUZZSHARD` selects the part. |
 | `ci.yml` | Build | `make build` for amd64 and arm64 (with the cross compiler). It checks the architecture of each binary and the `git-remote-sandpit` link. |
 | `ci.yml` | macOS (vz backend) | On an Apple-silicon macOS runner: `go vet` with and without cgo, the build of the macOS programs, an ad hoc signature of `sandpit-vmm` with a check of the entitlement, the probe of the helper, and the unit tests of the macOS code with the race detector. `TestRealKeychain` and `TestRealKeychainChunks` run against the login keychain of the runner. The other unit tests also run, but their result does not fail the job. The job cannot boot a VM. |
 | `ci.yml` | Windows | On `windows-latest` (amd64) and `windows-11-arm` (arm64), with `CGO_ENABLED=0`: `go vet`, the build of the Windows programs with a check of the architecture, the unit tests of the Windows code (no race detector), and `TestRealKeychain` and `TestRealKeychainChunks` against the Credential Manager. `sandpit doctor` and all other unit tests also run, but their result does not fail the job. The job cannot boot a VM. |
-| `ci.yml` | End-to-end tests (gVisor) | `make e2e` as a normal user (rootless), with `SANDPIT_E2E_REQUIRE=1` and `SANDPIT_TEST_REQUIRE_IPV6=1`. The job builds `bin/` and the tests with the tag `e2e`, and root writes the organisation policy bundles to `/opt/sandpit-e2e-org`. It sets `SANDPIT_E2E_ORG=1` and `SANDPIT_E2E_MOTO=1`, with moto and the AWS CLI in a virtual environment. It leaves out the tests of the `remote` and `sdk` jobs. Then it runs `TestOrg` and `TestEventSinks` as root. |
+| `ci.yml` | End-to-end tests (gVisor) | `make e2e` as a normal user (rootless), with `SANDPIT_E2E_REQUIRE=1` and `SANDPIT_TEST_REQUIRE_IPV6=1`. The job builds `bin/` and the tests with the tag `e2e`, and root writes the organisation policy bundles to `/opt/sandpit-e2e-org`. Before that, it removes the write access of other users to `/opt`, because the owner check of the bundles refuses a folder that others can write to. It sets `SANDPIT_E2E_ORG=1` and `SANDPIT_E2E_MOTO=1`, with moto and the AWS CLI in a virtual environment. It leaves out the tests of the `remote` and `sdk` jobs. Then it runs `TestOrg` and `TestEventSinks` as root. |
 | `ci.yml` | End-to-end tests (remote daemons and move) | The tests of `REMOTE_E2E_TESTS` (`TestRemote`, `TestHostAddOverSSH`, `TestToken`, `TestTemplateImportRemote` and `TestMove`) as a normal user, with the OpenSSH client and server and `SANDPIT_E2E_SSHD=/usr/sbin/sshd`. |
 | `ci.yml` | SDKs (TypeScript and Python) | `make sdk-check`, then the end-to-end tests of the SDKs (`SDK_E2E_TESTS`, `^TestSDK`) as a normal user, over the local socket and over SSH. |
 | `ci.yml` | SDKs on macOS | `make sdk-check` on an Apple-silicon runner. It has no end-to-end tests. |
@@ -857,8 +857,8 @@ commit SHAs.
 | `e2e-vz.yml` | End-to-end tests (vz) | A maintainer starts it by hand (`workflow_dispatch`). It runs the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on a self-hosted runner with the labels `self-hosted`, `macOS` and `ARM64`. At the end, it stops each program of the run that still runs, because the helper of a sandbox keeps running when the daemon stops. It never runs for a pull request. |
 | `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](#benchmarks). |
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
-| `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. |
-| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image. It pushes no image. |
+| `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in the table below), the job only builds the template and shows a warning. |
+| `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image, or on a base template that it builds itself when the base job pushed no image. It pushes no image. |
 | `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` and `TestAgentOAuth` on it. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
@@ -872,7 +872,8 @@ commit SHAs.
 | `desktop.yml` | Desktop app on macOS | The unit tests, a release build, and `Sandpit.app` and its disk image with an ad hoc signature and no guest files. |
 | `desktop.yml` | Desktop app on Windows | The unit tests, a release build, an MSI with placeholder files for `openvmm.exe` and the guest files, an install of the MSI, and `sandpit-desktop.exe --version` from the installed files. |
 | `desktop.yml` | Daemon user service on Linux (systemd) | `TestServiceE2E` with the systemd user manager of the runner user. |
-| `kits.yml` | Kit runtime suite (gVisor) | Each week and on a manual run: `make kit-tck`, then an upload of the report. A failed check that `test/kittck/adapter/waivers.txt` does not name fails the job. See [The kit conformance suites](#the-kit-conformance-suites). |
+| `kits.yml` | Kit runtime suite (gVisor, `<part>`) | Each week and on a manual run: `make kit-tck` in four parts at the same time, then an upload of each report. Each part claims some of the capability types (`SANDPIT_KIT_TCK_CLAIM`), because a run of all types takes longer than a hosted runner permits. A failed check that `test/kittck/adapter/waivers.txt` does not name fails the job. See [The kit conformance suites](#the-kit-conformance-suites). |
+| `kits.yml` | Kit runtime suite (all parts) | `scripts/kit-tck.sh parts` on the reports of the parts. It fails when no part ran a check. |
 | `kits.yml` | Kit validator suite | `make kit-tck-validate`. The example kits build on images of dhi.io. Without the secrets `DHI_USERNAME` and `DHI_TOKEN`, the job validates the test kits only. |
 | `kits.yml` | Kit runtime suite (libkrun) | Only on a manual run: `make kit-tck` with `SANDPIT_E2E_BACKEND=libkrun` on a self-hosted runner with the labels `self-hosted`, `Linux` and `X64` and `/dev/kvm`. |
 | `kits.yml` | Kit specification drift check | `scripts/kit-tck.sh drift`. It fails when a new version of the kit specification module is out. |
@@ -889,12 +890,36 @@ of `kits.yml`, `helpers-latest.yml` and `ocsf-drift.yml` and the SDK jobs
 of `ci.yml` also need a repository variable (see the table below). The
 weekly workflows never run for a pull request.
 
+A push and a pull request always run every job of `ci.yml`. For a manual
+run, the input `jobs` selects the jobs: `all` (the default), or a list of
+job IDs with spaces between them. Use it while you fix one platform:
+
+```console
+$ gh workflow run ci.yml --ref my-branch -f jobs="windows macos"
+```
+
+The input `e2e_run` is a `go test -run` pattern for the jobs `e2e` and
+`e2e-libkrun`. Use it to repeat only some of the end-to-end tests:
+
+```console
+$ gh workflow run ci.yml --ref my-branch -f jobs="e2e-libkrun" \
+    -f e2e_run='^TestWorkspace'
+```
+
+The job IDs are `lint`, `proto-check`, `test`, `fuzz`, `build`, `macos`,
+`windows`, `e2e`, `remote`, `sdk`, `sdk-macos`, `sdk-windows`, `guest` and
+`e2e-libkrun`. `e2e-libkrun` also runs `guest`. A name that is not a job ID
+selects no job.
+
 These repository variables and secrets turn on jobs or give them keys:
 
 | Name | Kind | Use |
 | --- | --- | --- |
 | `SANDPIT_DESKTOP_CI` | Variable | `true` turns on the jobs of `desktop.yml`. |
 | `SANDPIT_AGENTS_LATEST` | Variable | `true` turns on `agents-latest.yml`. |
+| `GHCR_TOKEN` | Secret | A token with the `write:packages` scope, for the push of the base template to `TEMPLATE_REGISTRY`. The workflow does not use it when the registry is in `ghcr.io/<owner of the repository>`. |
+| `GHCR_USER` | Variable | The user name of `GHCR_TOKEN`. The workflow uses it only with that token. |
+| `TEMPLATE_REGISTRY` | Variable | The registry of the base template. The default is `ghcr.io/itbm/sandpit`. |
 | `SANDPIT_CI_SDK` | Variable | `true` turns on the jobs `sdk`, `sdk-macos` and `sdk-windows` of `ci.yml`. |
 | `SANDPIT_CI_KITS` | Variable | `true` turns on the jobs of `kits.yml`. |
 | `SANDPIT_HELPERS_LATEST` | Variable | `true` turns on `helpers-latest.yml`. |
@@ -967,6 +992,7 @@ the runtime suite and the validator suite.
 ```console
 $ scripts/kit-tck.sh -o /tmp/kit-tck runtime
 $ scripts/kit-tck.sh -o /tmp/kit-tck validate
+$ scripts/kit-tck.sh parts REPORT...
 $ scripts/kit-tck.sh drift
 ```
 
@@ -982,8 +1008,13 @@ already runs for the script. The output folder (`-o`, default
 | `KIT_TCK_WAIVERS` | The waiver file. The default is `test/kittck/adapter/waivers.txt`. An empty value uses no waivers. |
 | `KIT_TCK_KITS` | The test kits of the validator suite. The default is `workload egress`. |
 | `KIT_TCK_EXAMPLES` | The example kits of the validator suite. The default is `claude codex`. An empty value builds no example. |
+| `KIT_TCK_UNCLAIMED` | The types that Sandpit does not claim, for `parts`. The default is `kvm@1`. |
 | `SANDPIT` | The `sandpit` program. The default is `bin/sandpit`, else `sandpit` in `PATH`. |
 | `SANDPIT_KIT_TCK_BASE`, `SANDPIT_KIT_TCK_CLAIM` | Values for the adapter. The base is also the base image of the validator suite. |
+
+`parts` reads the JSON reports of runtime runs that each claim some of the
+types with `SANDPIT_KIT_TCK_CLAIM`. It fails when a check skipped in all of
+them because no run claimed its type. It needs `jq`.
 
 `drift` compares the pinned version of the specification module with the
 latest version. It fails when they are not the same.
@@ -992,7 +1023,9 @@ how to add a waiver.
 
 ## Code rules
 
-- Format all Go code with `gofmt`. Make sure that `go vet` passes.
+- Format all Go code with the `gofmt` of the Go toolchain of `go.mod`
+  (`$(go env GOROOT)/bin/gofmt`). `make fmt` checks this. Make sure
+  that `go vet` passes.
 - Follow the [Google Go style guide](https://google.github.io/styleguide/go/).
 - Write comments, error messages and log messages in British English and in
   plain language.
@@ -1206,8 +1239,8 @@ artefacts in a folder (see the top of `.goreleaser.yaml`), then run:
 $ SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off goreleaser release --snapshot --clean --skip=publish,sign
 ```
 
-The base template in `templates/base` goes to `ghcr.io/sandpit`. CI builds
-it again each week and signs it with cosign. CI builds the agent templates
+The base template in `templates/base` goes to `ghcr.io/itbm/sandpit`. CI
+builds it again each week and signs it with cosign. CI builds the agent templates
 only to check their Dockerfiles. The Sandpit binaries embed the agent
 folders and `templates/docker-bake.hcl` (the Go package in `templates/`),
 and Sandpit builds each agent template on the computer of the user. A

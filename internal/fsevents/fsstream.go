@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // The FSEvents stream of macOS
@@ -125,7 +126,7 @@ func openStreamRoots(roots []rootSpec, kernelPath func(*os.File) (string, error)
 			}
 		}
 		f.Close()
-		if p, err := filepath.EvalSymlinks(r.path); err == nil {
+		if p, err := realpath.Eval(r.path); err == nil {
 			cand = append(cand, p)
 		}
 		cand = append(cand, r.path)

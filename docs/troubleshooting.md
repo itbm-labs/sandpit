@@ -81,6 +81,9 @@ If Sandpit says that the runtime folder belongs to another user, is a
 symbolic link, or can be changed by other users, remove that folder or set
 another `XDG_RUNTIME_DIR` or `SANDPIT_RUNTIME_DIR`. Another user can make
 `/tmp/sandpit-<uid>` before you. Sandpit does not use such a folder.
+On Windows, set `SANDPIT_RUNTIME_DIR`. The Administrators group can be the
+owner of the folder there. See
+[Folders on Windows](configuration.md#folders-on-windows).
 
 If the CLI says that the process on the socket is another user, that
 process is not your daemon. The CLI sends it nothing. Remove the folder of
@@ -438,7 +441,7 @@ minutes." This is correct. Sandpit does not publish the agent templates.
 See [Agent templates on first use](templates.md#agent-templates-on-first-use).
 
 - The build takes some minutes. The first build also downloads the base
-  template `ghcr.io/sandpit/base:1`: 1.47 GB for x86-64.
+  template `ghcr.io/itbm/sandpit/base:1`: 1.47 GB for x86-64.
 - The builder sandbox needs about 9 GB of free disk until the build ends.
 - When a second command needs the same template, it waits for the first
   build.
@@ -466,7 +469,7 @@ template:
 1. Pull the new base template:
 
    ```console
-   $ sandpit template pull ghcr.io/sandpit/base:1
+   $ sandpit template pull ghcr.io/itbm/sandpit/base:1
    ```
 
 2. Build the agent template again:
@@ -880,7 +883,7 @@ The daemon replays host file events in sandboxes in direct mode. See
   sandbox has an old guest agent. Restart the sandbox.
 - Check that `file_events.enabled` is not `false` in `settings.yaml`. A
   change applies at the next start of a sandbox.
-- The replay works only in direct mode.
+- The replay gives file events only in direct mode.
 - On macOS, `sandpitd` must be a cgo build. A `sandpitd` built with
   `CGO_ENABLED=0` gives no replay. See
   [Build the vz backend from source](install.md#build-the-vz-backend-from-source).

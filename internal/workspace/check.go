@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/itbm/sandpit/internal/events"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 const (
@@ -49,7 +50,7 @@ func check(ctx context.Context, p string, shadows []string, limit int) []Warning
 		return nil
 	}
 	root := abs
-	if real, err := filepath.EvalSymlinks(abs); err == nil {
+	if real, err := realpath.Eval(abs); err == nil {
 		root = real
 	}
 	var out []Warning
@@ -88,7 +89,7 @@ func cloudFolder(abs, root string) (string, bool) {
 		return "", false
 	}
 	homes := []string{filepath.Clean(home)}
-	if real, err := filepath.EvalSymlinks(home); err == nil && real != homes[0] {
+	if real, err := realpath.Eval(home); err == nil && real != homes[0] {
 		homes = append(homes, real)
 	}
 	for _, h := range homes {
@@ -193,7 +194,7 @@ func hardLinkWarning(ctx context.Context, abs, root string, shadows []string, li
 		linked++
 		if len(examples) < maxHardLinkExamples {
 			rel, _ := filepath.Rel(root, p)
-			examples = append(examples, strconv.Quote(rel))
+			examples = append(examples, strconv.Quote(filepath.ToSlash(rel)))
 		}
 		return nil
 	})

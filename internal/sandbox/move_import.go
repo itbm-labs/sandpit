@@ -14,13 +14,15 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
+	"time"
 
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/display"
+	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/move"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/templates/layoutstage"
@@ -104,8 +106,11 @@ type importSpec struct {
 	needsTemplate bool
 	// imageBytes is the length of the disk image.
 	imageBytes int64
-	rules      []policy.Rule
-	ports      []portfwd.Mapping
+	// prune are the entries that the first start removes from the review
+	// overlay on the disk image.
+	prune []guestproto.ReviewPrune
+	rules []policy.Rule
+	ports []portfwd.Mapping
 	// from is the value of LabelMovedFrom.
 	from string
 	// kit is the checked kit extension, or nil for a sandbox with no
@@ -508,6 +513,10 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	} else {
 		from += "/unknown"
 	}
+	var prune []guestproto.ReviewPrune
+	if mode == ModeReview && p.DiskFormat == move.DiskFormatImage {
+		prune = man.ReviewPrune
+	}
 	spec := &importSpec{
 		req: CreateRequest{
 			Agent:     ag.Name,
@@ -530,6 +539,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		digest:        digest,
 		needsTemplate: p.NeedsTemplate,
 		imageBytes:    man.Disk.ImageBytes,
+		prune:         prune,
 		rules:         rules,
 		ports:         ports,
 		from:          from,
@@ -935,7 +945,7 @@ func moveStageError(err error, body *importReader) *Error {
 		return xerr
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return newError(CodeUnavailable, "Try again.", "the read of the bundle stream stopped")
-	case errors.Is(err, syscall.ENOSPC):
+	case isDiskFull(err):
 		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
 			"not enough free disk space for the sandbox import")
 	case errors.Is(err, move.ErrFormat), errors.Is(err, move.ErrLimit), errors.Is(err, move.ErrTruncated),
@@ -1093,6 +1103,11 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 		return nil, nil, err
 	}
 	m.publishState(id, name, string(StateCreating), "")
+	if len(spec.prune) > 0 {
+		if err := m.keepMovedPrune(e, spec.prune); err != nil {
+			return fail(newError(CodeInternal, "", "cannot write the review state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
+		}
+	}
 	cctx, done, ok := m.stopOnRemove(ctx, e)
 	if !ok {
 		return fail(newError(CodeConflict, "", "sandbox %s is being removed", name))
@@ -1153,6 +1168,22 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	m.log.Info("sandbox imported", "sandbox", name, "id", id, "disk", spec.format, "template", tpl.ID, "kits", kitCount)
 	return sb, nil, err
+}
+
+// keepMovedPrune sets the review state of the new sandbox e, so that its
+// first start removes the entries of list from the overlay on the moved
+// disk image. The file keeps the state when the daemon restarts first.
+func (m *manager) keepMovedPrune(e *entry, list []guestproto.ReviewPrune) error {
+	st := review.PrunedState(list, time.Now().UTC())
+	m.mu.Lock()
+	e.review = st
+	e.sb.Review = reviewSummary(st)
+	id := e.sb.ID
+	m.mu.Unlock()
+	if err := m.save(e); err != nil { // makes the data folder
+		return err
+	}
+	return m.saveReview(id, st)
 }
 
 // importTemplates imports the staged template, and in layer mode commits
@@ -1295,7 +1326,7 @@ func moveTemplateError(ctx context.Context, err error) *Error {
 		return newError(CodeConflict, "", "the import stopped: %v", errPullRemoved)
 	case ctx.Err() != nil:
 		return asError(ctx.Err(), CodeUnavailable)
-	case errors.Is(err, syscall.ENOSPC):
+	case isDiskFull(err):
 		return newError(CodeUnavailable, "Free some disk space, or remove the templates that no sandbox uses with: sandpit template rm",
 			"not enough free disk space for the sandbox import: %s", cleanText(err.Error(), maxErrText))
 	}

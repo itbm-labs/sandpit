@@ -23,7 +23,7 @@ func importOfficial(t *testing.T, te *testEnv, ref string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(t.TempDir(), "image.tar")
+	p := filepath.Join(realTempDir(t), "image.tar")
 	img := testImage(t, map[string]string{templates.LabelAgentName: "kiro"}, "/home/agent/workspace")
 	if err := tarball.WriteToFile(p, tag, img); err != nil {
 		t.Fatal(err)
@@ -106,7 +106,7 @@ func TestOfficialTemplateBuilt(t *testing.T) {
 
 // refuseOfficialPull keeps all other references.
 func TestRefuseOfficialPull(t *testing.T) {
-	for _, ref := range []string{"ghcr.io/sandpit/base:1", "oci-layout:/x:y", "docker-archive:/x.tar", "sandpit.invalid/nope:1", "ghcr.io/sandpit/kiro:1"} {
+	for _, ref := range []string{"ghcr.io/itbm/sandpit/base:1", "oci-layout:/x:y", "docker-archive:/x.tar", "sandpit.invalid/nope:1", "ghcr.io/itbm/sandpit/kiro:1"} {
 		if e := refuseOfficialPull(ref, officialtemplates.DefaultBaseImage()); e != nil {
 			t.Errorf("%s: %v", ref, e)
 		}

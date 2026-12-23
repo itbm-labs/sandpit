@@ -541,6 +541,39 @@ func TestWatcherRunFileEvents(t *testing.T) {
 	rec.waitFor(t, "no bundle", func(st Status) bool { return st.State == StateNone })
 }
 
+// TestWatcherRunChangeInCheck changes the bundle while the watcher checks
+// a folder that appeared just now. The watcher must see the change with a
+// file event, not at the next interval.
+func TestWatcherRunChangeInCheck(t *testing.T) {
+	needSafeTemp(t)
+	k := newTestKey(t)
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "org-policy")
+	staging := filepath.Join(parent, ".staging")
+	setBundle(t, staging, k, testDoc)
+	doc8 := strings.Replace(testDoc, "serial: 7", "serial: 8", 1)
+	sig8 := k.sign(t, doc8)
+
+	rec := newRecorder()
+	opts := rec.options(WatchOptions{Dir: dir, Interval: time.Hour, Retry: -1, Now: func() time.Time { return testNow }})
+	onChange := opts.OnChange
+	opts.OnChange = func(b *Bundle, st Status) {
+		if st.State == StateActive && st.Serial == 7 {
+			for name, data := range map[string][]byte{PolicyFile: []byte(doc8), SignatureFile: sig8} {
+				if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		onChange(b, st)
+	}
+	runWatcher(t, newWatcher(opts, testRule()))
+	if err := os.Rename(staging, dir); err != nil {
+		t.Fatal(err)
+	}
+	rec.waitFor(t, "serial 8", func(st Status) bool { return st.State == StateActive && st.Serial == 8 })
+}
+
 func TestWatcherRunPoll(t *testing.T) {
 	needSafeTemp(t)
 	k := newTestKey(t)

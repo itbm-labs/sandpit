@@ -182,7 +182,7 @@ func TestMoveStoppedSandbox(t *testing.T) {
 	srcSrv.Unlock()
 	// The target has the template, so the bundle does not.
 	dstSrv.Lock()
-	dstSrv.Templates = append(dstSrv.Templates, api.Template{Ref: "ghcr.io/sandpit/shell:1", Digest: "sha256:" + strings.Repeat("1", 64)})
+	dstSrv.Templates = append(dstSrv.Templates, api.Template{Ref: "ghcr.io/itbm/sandpit/shell:1", Digest: "sha256:" + strings.Repeat("1", 64)})
 	dstSrv.Unlock()
 	other := t.TempDir()
 	res, err := Move(ctx, src, dst, "box", MoveOptions{Name: "copy", Workspace: other})

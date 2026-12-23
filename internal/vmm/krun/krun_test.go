@@ -264,8 +264,8 @@ func (tv *testVM) wantCalls() []string {
 		// Raw disks; the base disk is read-only.
 		"krun_add_disk3 id=sandpit-base path=" + vm.Disks[0].Path + " format=0 ro=1 direct=0 sync=1",
 		"krun_add_disk3 id=sandpit-rw path=" + vm.Disks[1].Path + " format=0 ro=0 direct=0 sync=1",
-		"krun_add_virtiofs4 tag=m0 path=" + vm.Shares[0].Path + " shm=0 ro=0 semantics=0",
-		"krun_add_virtiofs4 tag=m1 path=" + vm.Shares[1].Path + " shm=0 ro=1 semantics=0",
+		"krun_add_virtiofs4 tag=m0 path=" + vm.Shares[0].Path + " shm=0 ro=0 semantics=1",
+		"krun_add_virtiofs4 tag=m1 path=" + vm.Shares[1].Path + " shm=0 ro=1 semantics=1",
 		"krun_add_net_unixgram path=(null) fd_given=1 mac=5a:94:ef:e4:0c:de features=0 flags=0",
 		"krun_disable_implicit_console",
 		"krun_add_serial_console_default in=-1 out_given=1",

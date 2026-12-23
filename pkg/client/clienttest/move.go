@@ -925,7 +925,7 @@ func (s *Server) importedSandbox(man *move.Manifest, plan *api.SandboxImportPlan
 			ws = man.Sandbox.Workspace
 		}
 		sb.Workspace = ptr(ws)
-		m := api.Mount{Source: realPath(ws), Destination: filepath.ToSlash(filepath.Clean(ws))}
+		m := api.Mount{Source: realPath(ws), Destination: guestPath(ws)}
 		if sb.Mode == api.Review {
 			m.ReadOnly, m.Review = ptr(true), ptr(true)
 			sb.Review = &api.ReviewInfo{}

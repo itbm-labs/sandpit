@@ -230,6 +230,25 @@ func byPath(d *Diff) map[string]Change {
 	return m
 }
 
+// foldsCase tells if the file system of the test folders ignores case in
+// names, as the file systems of macOS normally do.
+func foldsCase(t testing.TB) bool {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "probe"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := os.Lstat(filepath.Join(dir, "PROBE"))
+	return err == nil
+}
+
+// setCaseFold sets caseFold for one test.
+func setCaseFold(t testing.TB, v bool) {
+	old := caseFold
+	caseFold = v
+	t.Cleanup(func() { caseFold = old })
+}
+
 // needUnix skips a test on Windows, which has no Unix modes and needs
 // rights for symbolic links.
 func needUnix(t testing.TB) {

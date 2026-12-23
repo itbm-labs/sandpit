@@ -5,6 +5,7 @@
 # Usage:
 #   scripts/kit-tck.sh [-o DIR] runtime
 #   scripts/kit-tck.sh [-o DIR] validate
+#   scripts/kit-tck.sh parts REPORT...
 #   scripts/kit-tck.sh drift
 #
 # runtime runs "kit-tck runtime" with the adapter of Sandpit
@@ -19,6 +20,12 @@
 # "kit-tck validate" on each OCI layout. The kits are the test kits of the
 # suite (KIT_TCK_KITS) and the examples of the specification
 # (KIT_TCK_EXAMPLES). The script fails when one kit does not conform.
+#
+# parts reads the JSON reports of runtime runs that each claim a part of the
+# types (SANDPIT_KIT_TCK_CLAIM), and checks that the runs together are a
+# full run. It fails when a check skipped in all the reports because no run
+# claimed its type. A type of KIT_TCK_UNCLAIMED does not count. It needs jq.
+# It does not judge the failed checks: each runtime run does this.
 #
 # drift prints the pinned version and the latest version of the
 # specification module. It fails when they are not the same.
@@ -49,6 +56,8 @@
 #   KIT_TCK_EXAMPLES   the example kits of the specification for validate
 #                      (default "claude codex"). An empty value builds no
 #                      example.
+#   KIT_TCK_UNCLAIMED  the types that Sandpit does not claim, for parts
+#                      (default "kvm@1").
 #   SANDPIT            the sandpit program (default bin/sandpit, else
 #                      sandpit in PATH).
 #   SANDPIT_KIT_TCK_BASE, SANDPIT_KIT_TCK_CLAIM
@@ -72,7 +81,7 @@ die() {
 }
 
 usage() {
-	echo "usage: $0 [-o DIR] runtime|validate|drift" >&2
+	echo "usage: $0 [-o DIR] runtime|validate|drift, or $0 parts REPORT..." >&2
 	exit 2
 }
 
@@ -83,8 +92,39 @@ while getopts "o:h" opt; do
 	esac
 done
 shift $((OPTIND - 1))
-[ "$#" -eq 1 ] || usage
+[ "$#" -ge 1 ] || usage
 MODE=$1
+shift
+
+if [ "$MODE" = parts ]; then
+	[ "$#" -ge 1 ] || usage
+	command -v jq >/dev/null 2>&1 || die "jq is not installed (or not in PATH)"
+	for report in "$@"; do
+		[ -s "$report" ] || die "$report is not a report"
+	done
+	# A finding with the severity "skip" and this detail is a check of a
+	# type that the run did not claim. All reports list the same checks.
+	# shellcheck disable=SC2016
+	missing=$(jq -rs --arg unclaimed "${KIT_TCK_UNCLAIMED-kvm@1}" '
+		($unclaimed | split(" ") | map(select(. != ""))) as $known
+		| if any(.[]; .tool != "kit-tck" or .suite != "runtime" or ([.results[]?.summary.checks] | add // 0) == 0)
+		  then error("a file is not a report of the runtime suite") else . end
+		| length as $runs
+		| [.[] | [.results[].findings[]
+			| select(.severity == "skip")
+			| (.detail | capture("^runtime does not claim (com[.]docker[.]sandbox/)?(?<type>\\S+)$").type) as $type
+			| select($known | index($type) | not)
+			| .check] | unique[]]
+		| group_by(.)[] | select(length == $runs) | .[0]' "$@") || die "cannot read the reports"
+	if [ -n "$missing" ]; then
+		echo "$missing"
+		die "no run claimed the types of these checks: add the types to a run, or to KIT_TCK_UNCLAIMED"
+	fi
+	echo "kit-tck: each check ran in one or more of the $# runs"
+	exit 0
+fi
+
+[ "$#" -eq 0 ] || usage
 case "$MODE" in
 runtime | validate | drift) ;;
 *) usage ;;

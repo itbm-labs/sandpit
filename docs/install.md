@@ -627,7 +627,7 @@ SDK, see [Go SDK](api.md#go-sdk).
 ### Change the default base template
 
 The official agent templates build on the base template
-`ghcr.io/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
+`ghcr.io/itbm/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
 A packager or a mirror can change this default at build time. Add this
 flag to the `-ldflags` of the Go build of `sandpit` and of `sandpitd`, with
 the same value for both:
@@ -883,7 +883,7 @@ For each problem, it shows a hint. For the lines on Windows, see
 
 ## The first run of an agent
 
-The base template `ghcr.io/sandpit/base:1` is published and signed. The
+The base template `ghcr.io/itbm/sandpit/base:1` is published and signed. The
 agent templates are not published. The first `sandpit run AGENT` builds
 the template of the agent on your computer, from the base template. This
 happens once for each Sandpit version.

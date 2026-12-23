@@ -167,7 +167,7 @@ func TestParseSource(t *testing.T) {
 		{"docker.io/ubuntu", "docker.io/library/ubuntu:latest"},
 		{"index.docker.io/library/ubuntu:latest", "docker.io/library/ubuntu:latest"},
 		{"docker.io/library/ubuntu:latest", "docker.io/library/ubuntu:latest"},
-		{"ghcr.io/sandpit/base:1", "ghcr.io/sandpit/base:1"},
+		{"ghcr.io/itbm/sandpit/base:1", "ghcr.io/itbm/sandpit/base:1"},
 		{"sandpit.invalid/claude-code:0123456789ab", "sandpit.invalid/claude-code:0123456789ab"},
 		{"localhost:5000/x", "localhost:5000/x:latest"},
 		{"ubuntu@" + dig, "docker.io/library/ubuntu@" + dig},
@@ -956,5 +956,24 @@ func TestNetworkPull(t *testing.T) {
 	}
 	if got, err := s.Get("busybox:1.37"); err != nil || got.Digest != tmpl.Digest {
 		t.Errorf("Get = %v, %v", got, err)
+	}
+}
+
+// TestSplitLayoutTag checks that the drive of a Windows path starts no tag.
+func TestSplitLayoutTag(t *testing.T) {
+	old := hostOS
+	t.Cleanup(func() { hostOS = old })
+	for _, tt := range []struct{ goos, in, path, tag string }{
+		{"linux", "/x/layout", "/x/layout", ""},
+		{"linux", "/x/layout:1", "/x/layout", "1"},
+		{"linux", "/x:y/layout", "/x:y/layout", ""},
+		{"windows", `C:\none\layout`, `C:\none\layout`, ""},
+		{"windows", `C:\none\layout:1`, `C:\none\layout`, "1"},
+		{"windows", `C:/none/layout`, `C:/none/layout`, ""},
+	} {
+		hostOS = tt.goos
+		if p, tag := splitLayoutTag(tt.in); p != tt.path || tag != tt.tag {
+			t.Errorf("%s %q: %q %q, want %q %q", tt.goos, tt.in, p, tag, tt.path, tt.tag)
+		}
 	}
 }

@@ -27,6 +27,11 @@ func TestMain(m *testing.M) {
 	if f := jailChildren[os.Getenv("SANDPIT_JAIL_CHILD")]; f != nil {
 		os.Exit(f())
 	}
+	// The helper starts the refresher of the review overlay from its own
+	// executable (startReviewRefresher).
+	if len(os.Args) == 2 && os.Args[1] == refreshCommand {
+		os.Exit(Main(os.Args[1:]))
+	}
 	os.Exit(m.Run())
 }
 

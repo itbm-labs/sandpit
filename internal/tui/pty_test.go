@@ -20,6 +20,10 @@ import (
 // the dashboard reads the size of the terminal, has colours, quits at q and
 // gives the terminal back in the mode that it had.
 func TestRunPTY(t *testing.T) {
+	// The dashboard uses the environment of Getenv. The environment of the
+	// process must not change the result: a CI runner has no TERM.
+	t.Setenv("TERM", "dumb")
+	t.Setenv("NO_COLOR", "1")
 	h := newHarness(t)
 	h.addThree()
 	c, err := client.New(h.srv.Host())

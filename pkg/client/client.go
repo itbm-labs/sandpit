@@ -9,7 +9,8 @@
 //
 //   - An empty host selects the socket of the local daemon: a Unix socket,
 //     or a named pipe on Windows. "unix:///path" and "npipe:////./pipe/NAME"
-//     select another local socket.
+//     select another local socket. On Windows, the path of a Unix socket can
+//     have a drive: "unix:///C:/path" or "unix://C:\path".
 //   - "ssh://[user@]host[:port][/socket]" runs the ssh program of the
 //     system for each connection. On the server, ssh runs "sandpit system
 //     dial-stdio", which connects to the remote socket of the daemon.
@@ -52,6 +53,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -59,6 +61,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/itbm/sandpit/internal/neterr"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/version"
@@ -189,9 +192,9 @@ func causeText(err error) string {
 		return errNoPipe.Error()
 	case errors.Is(err, syscall.ENOENT):
 		return "the socket does not exist"
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case neterr.Is(err, syscall.ECONNREFUSED):
 		return "connection refused"
-	case errors.Is(err, syscall.EACCES):
+	case neterr.Is(err, syscall.EACCES):
 		return "permission denied"
 	}
 	var op *net.OpError
@@ -283,7 +286,8 @@ func WithPollInterval(first, longest time.Duration) Option {
 // a Unix socket, or a named pipe on Windows. The forms
 // "unix:///path/to/sandpitd.sock" and "/path/to/sandpitd.sock" select a
 // socket. On Windows, the forms "npipe:////./pipe/NAME" and
-// "npipe://./pipe/NAME" select the named pipe \\.\pipe\NAME.
+// "npipe://./pipe/NAME" select the named pipe \\.\pipe\NAME, and the path of
+// a socket file can have a drive, as in "unix:///C:/path" or "unix://C:\path".
 //
 // The form "ssh://[user@]host[:port][/socket]" selects a remote daemon
 // over SSH. For each connection, the client runs
@@ -533,13 +537,11 @@ func parseHost(host string) (daemonHost, error) {
 	case strings.HasPrefix(h, "tcp://"):
 		return parseTCPHost(h)
 	case strings.HasPrefix(h, "unix://"):
-		s := strings.TrimPrefix(h, "unix://")
-		if s == "" || !strings.HasPrefix(s, "/") {
-			return daemonHost{}, fmt.Errorf("bad host %q: use unix:///absolute/path", host)
+		s, ok := socketFile(strings.TrimPrefix(h, "unix://"), runtime.GOOS == "windows")
+		if !ok {
+			return daemonHost{}, fmt.Errorf("bad host %q: use unix:///absolute/path (on Windows also unix:///C:/path)", host)
 		}
 		return daemonHost{kind: hostLocal, socket: s}, nil
-	case strings.HasPrefix(h, "/"):
-		return daemonHost{kind: hostLocal, socket: h}, nil
 	case strings.HasPrefix(h, "npipe://"):
 		name, err := parsePipeHost(h)
 		if err != nil {
@@ -551,7 +553,30 @@ func parseHost(host string) (daemonHost, error) {
 		}
 		return daemonHost{kind: hostLocal, socket: s}, nil
 	}
+	if s, ok := socketFile(h, runtime.GOOS == "windows"); ok {
+		return daemonHost{kind: hostLocal, socket: s}, nil
+	}
 	return daemonHost{}, fmt.Errorf("bad host %s: %w (unix:///path, npipe:////./pipe/NAME on Windows, ssh://[user@]host[:port][/socket], tcp://host:port)", hostForMessage(h), ErrRemoteHost)
+}
+
+// socketFile checks the path of a socket file and returns it. The path is
+// absolute: it starts with "/". On Windows (windows is true), it can also
+// be a path with a drive, as C:\path, C:/path or the URL form /C:/path.
+// Each of them gives C:\path. The parser is portable, so each system can
+// test it.
+func socketFile(s string, windows bool) (string, bool) {
+	if windows {
+		if d := strings.TrimPrefix(s, "/"); hasDrive(d) {
+			return strings.ReplaceAll(d, "/", `\`), true
+		}
+	}
+	return s, strings.HasPrefix(s, "/")
+}
+
+// hasDrive tells if s starts with a drive and a separator, as C:\ or C:/.
+func hasDrive(s string) bool {
+	return len(s) >= 3 && s[1] == ':' && (s[2] == '\\' || s[2] == '/') &&
+		('a' <= s[0] && s[0] <= 'z' || 'A' <= s[0] && s[0] <= 'Z')
 }
 
 // hostError is an error about a remote host value. The message has the
@@ -1086,7 +1111,7 @@ func retryable(err error) bool {
 		return false
 	}
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
-		errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
+		neterr.Is(err, syscall.ECONNRESET, syscall.EPIPE)
 }
 
 // withRetry runs a POST that has an Idempotency-Key. If the connection

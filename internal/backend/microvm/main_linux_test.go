@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -28,6 +29,9 @@ import (
 const (
 	// envFakeMode selects the fake helper and its mode (see fakeHelper).
 	envFakeMode = "SANDPIT_MICROVM_TEST_HELPER"
+	// envFakeOffFile is the file that the fake helper writes when its VM
+	// powers off in modeSlowOff.
+	envFakeOffFile = "SANDPIT_MICROVM_TEST_OFF"
 	// envFakeProbe is the output of the fake probe.
 	envFakeProbe = "SANDPIT_MICROVM_TEST_PROBE"
 )
@@ -36,6 +40,7 @@ const (
 const (
 	modeSandbox      = "sandbox"       // a sandbox VM
 	modeHang         = "hang"          // the guest does not power off after a shutdown
+	modeSlowOff      = "slow-off"      // the agent ends at a shutdown, and the VM powers off later
 	modeWrongBackend = "wrong-backend" // the hello tells a gVisor helper
 	modeAbort        = "abort"         // the helper writes raw text and aborts
 	modeBuild        = "build"         // a builder VM
@@ -135,6 +140,10 @@ func fakeHelper(mode string, args []string) int {
 		if err != nil {
 			return 4
 		}
+		if g.off.Load() {
+			conn.Close() // libkrun does this when no agent listens in the guest
+			continue
+		}
 		go func() { _ = guestproto.Serve(conn, g) }()
 	}
 }
@@ -215,6 +224,8 @@ type fakeGuest struct {
 	mode  string
 	build bool
 	disk  string
+	// off tells that the agent took a shutdown in modeSlowOff.
+	off atomic.Bool
 }
 
 func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
@@ -229,6 +240,15 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	case guestproto.OpShutdown:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
 		if g.mode == modeHang {
+			return
+		}
+		if g.mode == modeSlowOff {
+			g.off.Store(true)
+			go func() {
+				time.Sleep(700 * time.Millisecond)
+				_ = os.WriteFile(os.Getenv(envFakeOffFile), []byte("off\n"), 0o600)
+				os.Exit(0)
+			}()
 			return
 		}
 		// The VM powers off: libkrun ends the process at once.

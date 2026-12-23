@@ -31,7 +31,7 @@ func testManifest(formats ...string) *Manifest {
 			Agent:     "claude",
 			Mode:      "mountless",
 			Workdir:   "/home/agent/workspace",
-			Template:  TemplateRef{Ref: "ghcr.io/sandpit/claude:1", Digest: "sha256:" + strings.Repeat("a", 64)},
+			Template:  TemplateRef{Ref: "ghcr.io/itbm/sandpit/claude:1", Digest: "sha256:" + strings.Repeat("a", 64)},
 			Resources: Resources{CPUs: 2, MemoryBytes: 4 << 30, DiskBytes: 8 << 30},
 			Labels:    map[string]string{"team": "core"},
 			Env:       map[string]string{"FOO": "bar"},

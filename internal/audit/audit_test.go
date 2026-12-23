@@ -187,6 +187,72 @@ func TestRotation(t *testing.T) {
 	}
 }
 
+// TestRotationBlocked checks that a rename that fails loses no record. On
+// Windows, an open handle of one of the files stops the rename. A folder
+// that is not empty at the target does the same on each system.
+func TestRotationBlocked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	const limit = 2000
+	l := openTest(t, Options{Path: path, MaxBytes: limit})
+	block := filepath.Join(path+".1", "x")
+	if err := os.MkdirAll(block, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write := func(i int) {
+		l.Write(Record{Sandbox: "box", Host: fmt.Sprintf("h%03d.example", i), Decision: "allow"})
+	}
+	size := func() int64 {
+		t.Helper()
+		fi, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Size()
+	}
+	n := 0
+	for ; size() <= limit; n++ {
+		if n == 100 {
+			t.Fatal("the log lost the records over the limit")
+		}
+		write(n)
+	}
+	// The rotation works again: no record is missing.
+	if err := os.RemoveAll(path + ".1"); err != nil {
+		t.Fatal(err)
+	}
+	write(n)
+	n++
+	if s := size(); s > limit {
+		t.Errorf("size %d after the rotation", s)
+	}
+	got, err := l.Query(Query{Limit: 1000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != n {
+		t.Fatalf("%d records, want %d", len(got), n)
+	}
+	for i, r := range got {
+		if want := fmt.Sprintf("h%03d.example", i); r.Host != want {
+			t.Fatalf("record %d is %s, want %s", i, r.Host, want)
+		}
+	}
+
+	// A rotation that never works does not fill the disk.
+	if err := os.RemoveAll(path + ".1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(block, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 200 {
+		write(i)
+	}
+	if s := size(); s <= limit || s > 2*limit {
+		t.Errorf("size %d, want more than %d and at most %d", s, limit, 2*limit)
+	}
+}
+
 func TestReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "audit.jsonl")
 	l, err := Open(Options{Path: path})

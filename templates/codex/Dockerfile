@@ -14,7 +14,7 @@
 # template. CI builds this image on the base target of
 # templates/docker-bake.hcl.
 
-ARG BASE_IMAGE=ghcr.io/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm/sandpit/base:1
 FROM ${BASE_IMAGE}
 
 # The npm version of the Codex CLI (the package @openai/codex). Change it

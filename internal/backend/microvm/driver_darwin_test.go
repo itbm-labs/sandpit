@@ -62,10 +62,12 @@ func TestCheckVZ(t *testing.T) {
 		t.Fatalf("check %+v", c)
 	}
 
-	// An old macOS, a compressed kernel and a sandpit-init for macOS.
+	// An old macOS, a compressed kernel and a sandpit-init for macOS. The
+	// kernel is longer than the header that Check reads: a shorter file
+	// gives a different problem.
 	macOSVersion = func() (string, error) { return "12.6", nil }
 	d = vzTestDriver(t, `{}`)
-	writeFile(t, filepath.Join(d.libDir(), kernelName), []byte{0x1f, 0x8b, 8, 0}, 0o644)
+	writeFile(t, filepath.Join(d.libDir(), kernelName), append([]byte{0x1f, 0x8b, 8, 0}, make([]byte, 100)...), 0o644)
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

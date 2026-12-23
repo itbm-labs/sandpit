@@ -199,6 +199,7 @@ func TestCheckHardLinks(t *testing.T) {
 func TestCheckCloudFolder(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home folder on Windows
 	for _, f := range []string{"Dropbox/proj", "OneDrive - Example/proj", "Library/CloudStorage/GoogleDrive-x/proj", "Google Drive/x", "code/proj"} {
 		os.MkdirAll(filepath.Join(home, f), 0o755)
 	}
@@ -221,7 +222,9 @@ func TestCheckCloudFolder(t *testing.T) {
 	}
 	// A symbolic link into a cloud folder counts.
 	link := filepath.Join(t.TempDir(), "link")
-	os.Symlink(filepath.Join(home, "Dropbox", "proj"), link)
+	if err := os.Symlink(filepath.Join(home, "Dropbox", "proj"), link); err != nil {
+		t.Fatal(err)
+	}
 	if w := Check(context.Background(), link, nil, 0); len(w) != 1 {
 		t.Errorf("link: warnings = %+v", w)
 	}
@@ -260,7 +263,7 @@ func TestCreateWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := repo + ".worktrees/feature/x"; p != want {
+	if want := filepath.Join(repo+".worktrees", "feature", "x"); p != want {
 		t.Errorf("path = %s, want %s", p, want)
 	}
 	if got := git(t, p, "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/x" {

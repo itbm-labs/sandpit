@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"golang.org/x/sys/windows"
+
 	"github.com/itbm/sandpit/internal/winsec"
 )
 
@@ -99,6 +101,102 @@ func TestEnsureWindows(t *testing.T) {
 	wantUnsafeWindows(t, CheckRuntimeDir(link), "symbolic link")
 	if err := (Paths{ConfigDir: p.ConfigDir, DataDir: p.DataDir, StateDir: p.StateDir, RuntimeDir: link}).Ensure(); err == nil {
 		t.Error("Ensure of a link passed")
+	}
+}
+
+// setSecurity sets the owner and the protected access list of dir from an
+// SDDL text.
+func setSecurity(t *testing.T, dir, sddl string) error {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return windows.SetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION,
+		owner, nil, dacl, nil)
+}
+
+// TestAdministratorsOwner checks a runtime folder of an elevated process:
+// the owner Administrators passes when only the user, LocalSystem and
+// Administrators can write, and Ensure makes the user the owner. Windows
+// lets only an elevated process give a folder to Administrators.
+func TestAdministratorsOwner(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("only an elevated process can give a folder to Administrators")
+	}
+	sid, err := winsec.CurrentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	rt := filepath.Join(base, "run")
+	if err := os.Mkdir(rt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const good = "(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+	user := "(A;OICI;FA;;;" + sid + ")"
+	if err := setSecurity(t, rt, "O:BAD:P"+good+user+"(A;OICI;FA;;;BU)"); err != nil {
+		t.Fatal(err)
+	}
+	p := Paths{ConfigDir: filepath.Join(base, "c"), DataDir: filepath.Join(base, "d"), StateDir: filepath.Join(base, "s"), RuntimeDir: rt}
+	wantUnsafeWindows(t, CheckRuntimeDir(rt), "can be changed by other users")
+	wantUnsafeWindows(t, p.Ensure(), "can be changed by other users")
+	if err := setSecurity(t, rt, "O:BAD:P"+good+user); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckRuntimeDir(rt); err != nil {
+		t.Errorf("CheckRuntimeDir: %v", err)
+	}
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := winsec.FileSecurity(rt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Owner != sid || len(s.ACEs) != 2 {
+		t.Errorf("after Ensure: %+v", s)
+	}
+}
+
+// TestMakeDirWindows checks that each new folder, also a parent, has the
+// user as the owner and an owner-only access list.
+func TestMakeDirWindows(t *testing.T) {
+	sid, err := winsec.CurrentUserSID()
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := t.TempDir()
+	d := filepath.Join(base, "a", "b")
+	for range 2 {
+		if err := MakeDir(d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{filepath.Dir(d), d} {
+		s, err := winsec.FileSecurity(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Owner != sid || s.PrivateDirProblem(sid) != "" || len(s.ACEs) != 2 {
+			t.Errorf("%s: %+v", p, s)
+		}
+	}
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := MakeDir(file); err == nil {
+		t.Error("MakeDir of a file passed")
 	}
 }
 
