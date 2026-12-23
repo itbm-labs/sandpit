@@ -160,6 +160,8 @@ Phase 4 adds these features:
 - Driver plug-ins (see [Driver plug-ins](#driver-plug-ins)).
 - The SSH endpoint of a sandbox and `sandpit editor` (see
   [SSH endpoint and editors](#ssh-endpoint-and-editors)).
+- The display of a sandbox, `sandpit display` and the Display tab of the
+  desktop app (see [Display](#display)).
 - The terminal dashboard `sandpit tui`, the TypeScript and Python SDKs
   (see [Terminal dashboard and SDKs](#terminal-dashboard-and-sdks)), and
   the agent `docker-agent` with its official template (see
@@ -641,7 +643,7 @@ Review mode, OAuth logins and template save add five more optional calls:
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
 | `layer.export` | `layer-export` | Only an export VM: the upper layer of the root overlay as a tar stream. |
 
-Kits and the SSH endpoint add four more optional calls:
+Kits, the SSH endpoint and the display add six more optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
@@ -649,6 +651,8 @@ Kits and the SSH endpoint add four more optional calls:
 | `kit.start` | `kit` | Writes the kit files, runs the startup hooks and starts the workload. |
 | `port.reverse` | `port-reverse` | One guest connection to a service on the host loopback address (`host-port@1`). |
 | `ssh-server.serve` | `ssh-server` | One SSH connection. The guest agent is the SSH server. |
+| `display.status` | `display` | The state of the virtual display (`DisplayStatus`). |
+| `display.connect` | `display` | One RFB connection to the VNC server of the guest. |
 
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
@@ -2582,6 +2586,38 @@ over this endpoint:
   package never changes a `~/.ssh/config` that is a symbolic link.
 - The editor gets the folder as one argument (`--folder-uri`), never
   through a shell.
+
+## Display
+
+A sandbox can have a virtual screen (`--display`). The package `display`
+has the size limits, the viewer limit and the RFB handshakes. The daemon,
+the guest agent and the CLI use it. The display is not a kit type.
+
+- The guest agent starts TigerVNC `Xvnc`, or `Xvfb` with `x11vnc`, on the
+  X display `:99`. The VNC server listens on `127.0.0.1:5999` in the guest
+  and asks for no password. The guest agent starts the server again when
+  it stops, with a back-off.
+- An API client asks for a connection (`GET
+  /v1/sandboxes/{id}/display/connect`, a WebSocket, scope `run`). The
+  daemon opens a guest stream (`display.connect`) and copies the RFB bytes
+  in both directions. It does not read them. `GET
+  /v1/sandboxes/{id}/display` (scope `read`) gives the size, the state and
+  the number of viewers.
+- A sandbox has at most 4 viewers at the same time
+  (`display.MaxViewers`). One more viewer gets the status 429.
+- The state and the error text come from the guest, so the daemon checks
+  and cleans them.
+- Each viewer gives a `display.connected` and a `display.disconnected`
+  event with no screen data. The second one has the byte counts.
+- `sandpit display NAME` listens on a loopback address of the host. It
+  asks the viewer for a random password (VNC authentication), and connects
+  to the guest with no password.
+- The desktop app shows the screen with noVNC. The page opens no socket:
+  the bound `DisplayService` opens the connection, and
+  `desktop/internal/bridge` carries the bytes to the page.
+
+[Show the screen of a sandbox](../display.md) tells how to use the display
+and lists the security limits.
 
 ## Terminal dashboard and SDKs
 
