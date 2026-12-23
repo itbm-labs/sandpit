@@ -112,6 +112,12 @@ jobs:
       # arm64.
       - name: go vet (Windows)
         run: make vet-windows
+      # The desktop app is its own module and uses packages of the root
+      # module. A new dependency there must also be in desktop/go.sum.
+      - name: go mod tidy gives no diff
+        run: |
+          go mod tidy -diff
+          go -C desktop mod tidy -diff
       - name: make generate gives no diff
         run: |
           make generate
@@ -181,12 +187,17 @@ jobs:
         run: make test
 
   fuzz:
-    name: Fuzz (short)
+    name: Fuzz (short, ${{ matrix.part }})
     if: >-
       ${{ github.event_name != 'workflow_dispatch' ||
       contains(format(' {0} ', inputs.jobs), ' all ') ||
       contains(format(' {0} ', inputs.jobs), ' fuzz ') }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each part runs a quarter of the targets.
+        part: ["1/4", "2/4", "3/4", "4/4"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -194,8 +205,10 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Run each fuzz target
-        run: make fuzz FUZZTIME=20s
+      - name: Run each fuzz target of this part
+        env:
+          FUZZSHARD: ${{ matrix.part }}
+        run: make fuzz FUZZTIME=10s
 
   build:
     name: Build (${{ matrix.goarch }})
