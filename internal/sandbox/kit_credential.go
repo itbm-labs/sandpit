@@ -309,9 +309,9 @@ func (m *manager) sandboxName(e *entry) string {
 }
 
 // checkKitCredentials checks the credential requests of tr against the
-// approved surface, and returns the definitions of their bindings. A
-// request with oauth passthrough is an error when it is required, and a
-// warning when it is optional. A credential file that Sandpit cannot
+// approved surface (kitCredCovered), and returns the definitions of their
+// bindings. A request with oauth passthrough is an error when it is
+// required, and a warning when it is optional. A credential file that Sandpit cannot
 // write is an error. name is the name of the sandbox, for the texts.
 func checkKitCredentials(name string, tr *kits.Translation, surface spec.Surface) ([]kitCred, []string, error) {
 	if tr == nil {
@@ -322,11 +322,13 @@ func checkKitCredentials(name string, tr *kits.Translation, surface spec.Surface
 	// vars holds the service of each guest variable in each phase.
 	vars := map[string]map[string]string{}
 	for _, b := range tr.Credentials {
-		if !kitCredCovered(surface, b.Service, b.Phase) {
+		if !kitCredCovered(surface, b) {
+			// The message has no host: a host can hold an argument value
+			// of the kits.
 			return nil, nil, &Error{
 				Code:    CodeForbidden,
 				Reason:  ReasonKitApprovalRequired,
-				Message: "the approval of the kits of sandbox " + name + " does not cover the credential " + cleanText(b.Service, maxErrText) + " in the " + b.Phase + " phase",
+				Message: "the approval of the kits of sandbox " + name + " does not cover the credential " + cleanText(b.Service, maxErrText) + ", or a host that gets its value, in the " + b.Phase + " phase",
 				Hint:    kitRecreateHint(name),
 			}
 		}
@@ -392,16 +394,31 @@ func planSurface(p *kits.Plan) spec.Surface {
 	return p.Surface
 }
 
-// kitCredCovered tells if the surface has the credential service in the
-// phase.
-func kitCredCovered(s spec.Surface, service, phase string) bool {
-	switch phase {
+// kitCredCovered tells if the surface has the credential b in its phase:
+// the service, and each host that gets the value of the credential
+// (kits.CredentialTargets). So a grant or a kit state does not cover a
+// new inject domain, resource host or token endpoint of a kit.
+func kitCredCovered(s spec.Surface, b kits.CredentialBinding) bool {
+	var list []string
+	switch b.Phase {
 	case kits.PhaseInstall:
-		return slices.Contains(s.CredentialsInstall, service)
+		list = s.CredentialsInstall
 	case kits.PhaseRuntime:
-		return slices.Contains(s.CredentialsRuntime, service)
+		list = s.CredentialsRuntime
+	default:
+		return false
 	}
-	return false
+	if !slices.Contains(list, b.Service) {
+		return false
+	}
+	c := b.Credential
+	c.Service = b.Service
+	for _, t := range kits.CredentialTargets(c) {
+		if !slices.Contains(list, t) {
+			return false
+		}
+	}
+	return true
 }
 
 // kitCredServices returns the services of creds, sorted, each one time.

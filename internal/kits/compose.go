@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/docker/sandbox-kit-spec/v3/assemble"
@@ -64,7 +65,8 @@ type Composition struct {
 	// LockJSON is Lock as stable JSON text. It holds the argument values
 	// too.
 	LockJSON []byte
-	// Surface is the permission surface of Descriptor. A grant covers it.
+	// Surface is the permission surface of Descriptor (SurfaceOf). A
+	// grant covers it.
 	Surface spec.Surface
 	// Environment is the environment of the container: the image
 	// defaults, the argument exports and ComposeOptions.Env. Nil in a
@@ -264,7 +266,7 @@ func newComposition(refs []RefArgs, result *fetch.Result, sel *Selector) (*Compo
 		Descriptor:   res.Descriptor,
 		Lock:         lock,
 		LockJSON:     lockJSON,
-		Surface:      spec.SurfaceOf(res.Descriptor),
+		Surface:      SurfaceOf(res.Descriptor),
 		Environment:  result.Environment,
 		ContainerEnv: res.ContainerEnv,
 		WorkingDir:   result.WorkingDir,
@@ -280,4 +282,82 @@ func newComposition(refs []RefArgs, result *fetch.Result, sel *Selector) (*Compo
 		c.Warnings = append(c.Warnings, cleanText(w, maxErrText))
 	}
 	return c, nil
+}
+
+// CredentialTargetSeparator separates the service and the host of a
+// credential target in a permission surface: "SERVICE -> HOST".
+const CredentialTargetSeparator = " -> "
+
+// SurfaceOf returns the permission surface of the descriptor d: the
+// surface of the library (spec.SurfaceOf), and the targets of each
+// credential@1 request (CredentialTargets) in the credential list of each
+// phase of the request.
+//
+// The surface of the library has only the service of a credential. A
+// kit could then send an approved secret to a new host with no new
+// approval: a new inject domain, resource host or token endpoint would
+// not be a widening. With the targets, a grant or a kit state covers a
+// credential only with the hosts that get its value.
+func SurfaceOf(d *spec.Descriptor) spec.Surface {
+	s := spec.SurfaceOf(d)
+	for _, n := range spec.DeclaredCapabilities(d.Capabilities) {
+		if n.Type != spec.CapabilityCredential {
+			continue
+		}
+		var c spec.Credential
+		if err := spec.DecodeCapabilityConfig(n, &c); err != nil {
+			// The library surface has the request as a service entry
+			// with the digest of its config.
+			continue
+		}
+		targets := CredentialTargets(c)
+		for _, ph := range c.Phase {
+			// The library puts each phase other than install into the
+			// runtime list.
+			if ph == PhaseInstall {
+				s.CredentialsInstall = append(s.CredentialsInstall, targets...)
+			} else {
+				s.CredentialsRuntime = append(s.CredentialsRuntime, targets...)
+			}
+		}
+	}
+	s.CredentialsInstall = sortedSet(s.CredentialsInstall)
+	s.CredentialsRuntime = sortedSet(s.CredentialsRuntime)
+	return s
+}
+
+// CredentialTargets returns the targets of the credential c: one entry
+// "SERVICE -> HOST" for each host that the gateway sends the value of the
+// credential to. These are the inject domains of the apiKey, the resource
+// hosts of the oauth form and the host of its token endpoint, in lower
+// case, sorted and each one time. A credential that sends its value to no
+// host has no target.
+func CredentialTargets(c spec.Credential) []string {
+	var hosts []string
+	if k := c.APIKey; k != nil {
+		for _, inj := range k.Inject {
+			hosts = append(hosts, inj.Domain)
+		}
+	}
+	if o := c.OAuth; o != nil {
+		hosts = append(hosts, o.ResourceHosts...)
+		if o.TokenEndpoint != nil {
+			hosts = append(hosts, o.TokenEndpoint.Host)
+		}
+	}
+	out := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		out = append(out, c.Service+CredentialTargetSeparator+strings.ToLower(h))
+	}
+	return sortedSet(out)
+}
+
+// sortedSet sorts l and removes the duplicates. An empty list is nil, as
+// in a surface of the library.
+func sortedSet(l []string) []string {
+	if len(l) == 0 {
+		return nil
+	}
+	slices.Sort(l)
+	return slices.Compact(l)
 }

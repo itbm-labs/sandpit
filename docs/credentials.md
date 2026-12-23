@@ -853,6 +853,18 @@ The gateway blocks the request with the rule `builtin:credential-misuse`.
 The record names the binding `kit:SERVICE`. See
 [Misuse blocks](#misuse-blocks).
 
+### Approval of the hosts
+
+You approve each host that gets the value of a kit credential. The
+permission surface of the kits has the entry `SERVICE -> HOST` for each
+inject domain, each oauth resource host and the host of the oauth token
+endpoint. A grant and the kit state of a sandbox record these entries. So
+a kit update that sends the value to a new host needs a new approval,
+also when the service name stays the same. A create or a recreate with
+such a kit asks a kit approval, or fails with the reason
+`kit_approval_required`. See
+[Permissions](kits.md#permissions-grants-and-approvals).
+
 ### Limits of kit credentials
 
 | Limit | Value |

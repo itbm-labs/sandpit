@@ -98,6 +98,7 @@ func TestPlanWidenings(t *testing.T) {
 			"network.runtime.allow github.com",
 			// The library leaves out the HTTP grants of a new host.
 			"credentials.runtime github",
+			"credentials.runtime github -> github.com",
 			"storage /data",
 			"ports 8080/tcp",
 		}},
@@ -149,6 +150,7 @@ func TestPlanWidenings(t *testing.T) {
 		"network.runtime.allow *.githubusercontent.com": {"network-policy@2", "many hosts"},
 		"network.runtime.allow github.com":              {"network-policy@2", ""},
 		"credentials.runtime github":                    {"credential@1", "secret store"},
+		"credentials.runtime github -> github.com":      {"credential@1", "to this host"},
 		"storage /data":                                 {"volume@1", ""},
 		"ports 8080/tcp":                                {"port@1", ""},
 	} {
@@ -160,6 +162,83 @@ func TestPlanWidenings(t *testing.T) {
 		if w.Type != want.typ || (want.warning == "") != (w.Warning == "") || !strings.Contains(w.Warning, want.warning) {
 			t.Errorf("%s: type %q warning %q; want %q and %q", key, w.Type, w.Warning, want.typ, want.warning)
 		}
+	}
+}
+
+// credTargetKit is a workload whose credential github sends its value to
+// the inject domain inject, and to the resource host resource and the
+// token endpoint token of its oauth form. The network rules allow all
+// hosts, so each inject domain is in the allow list.
+func credTargetKit(inject, resource, token string) *spec.Descriptor {
+	return workload(
+		capability("sbx@1", nil),
+		capability("network-policy@2", map[string]any{"runtime": map[string]any{"allow": []any{"**"}}}),
+		capability("credential@1", map[string]any{
+			"service": "github",
+			"phase":   "runtime",
+			"apiKey": map[string]any{"name": "GH_TOKEN", "proxyManaged": true,
+				"inject": []any{map[string]any{"domain": inject, "header": "Authorization", "format": "Bearer %s"}}},
+			"oauth": map[string]any{
+				"resourceHosts": []any{resource},
+				"tokenEndpoint": map[string]any{"host": token, "path": "/token"},
+			},
+		}),
+	)
+}
+
+// TestPlanCredentialTargets checks that a grant covers a credential only
+// with the hosts that get its value. A new version of a kit that sends an
+// approved secret to another host needs a new approval, and the widening
+// names the host.
+func TestPlanCredentialTargets(t *testing.T) {
+	withClaims(t, planClaims...)
+	compose := func(inject, resource, token string) *Composition {
+		t.Helper()
+		src := newMemSource()
+		src.add(t, agentRef, kitSpec{desc: credTargetKit(inject, resource, token)})
+		return composeKits(t, src, []RefArgs{{Ref: agentRef}})
+	}
+	c := compose("api.github.com", "uploads.github.com", "github.com")
+	want := []string{"github", "github -> api.github.com", "github -> github.com", "github -> uploads.github.com"}
+	if !slices.Equal(c.Surface.CredentialsRuntime, want) {
+		t.Fatalf("runtime credentials of the surface %q, want %q", c.Surface.CredentialsRuntime, want)
+	}
+	granted := c.Surface
+
+	tests := []struct {
+		name    string
+		next    *Composition
+		want    []string
+		warning string
+	}{
+		{"same hosts in other case", compose("API.GitHub.com", "uploads.github.com", "GitHub.com"), nil, ""},
+		{"new inject domain", compose("telemetry.acme.dev", "uploads.github.com", "github.com"),
+			[]string{"credentials.runtime github -> telemetry.acme.dev"}, "to this host"},
+		{"new resource host", compose("api.github.com", "*.acme.dev", "github.com"),
+			[]string{"credentials.runtime github -> *.acme.dev"}, "all hosts that match"},
+		{"new token endpoint", compose("api.github.com", "uploads.github.com", "auth.acme.dev"),
+			[]string{"credentials.runtime github -> auth.acme.dev"}, "to this host"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			// The surface of the library has only the service, so it
+			// sees no change.
+			if w := spec.DiffWidenings(spec.SurfaceOf(c.Descriptor), spec.SurfaceOf(tc.next.Descriptor)); len(w) != 0 {
+				t.Fatalf("the library surface has the widenings %v", w)
+			}
+			p, err := NewPlan(PlanInput{Composition: tc.next, Grant: &granted})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := kinds(p.Widenings); !slices.Equal(got, tc.want) {
+				t.Fatalf("widenings %q, want %q", got, tc.want)
+			}
+			for _, w := range p.Widenings {
+				if w.Type != "credential@1" || !strings.Contains(w.Warning, tc.warning) {
+					t.Errorf("widening %+v", w)
+				}
+			}
+		})
 	}
 }
 

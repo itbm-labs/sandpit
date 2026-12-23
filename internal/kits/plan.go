@@ -60,9 +60,10 @@ type Plan struct {
 	// requests first, in the order of the kits, then the skipped
 	// requests.
 	Capabilities []PlanCapability
-	// Surface is the permission surface of the selected requests. A grant
-	// stores it. It holds the values as the kits give them, not cleaned:
-	// show them only as escaped text.
+	// Surface is the permission surface of the selected requests
+	// (SurfaceOf), with the targets of the credentials. A grant stores it.
+	// It holds the values as the kits give them, not cleaned: show them
+	// only as escaped text.
 	Surface spec.Surface
 	// Widenings are the entries of Surface that the grant does not cover,
 	// in the order of spec.DiffWidenings.
@@ -607,6 +608,13 @@ func wideningWarning(w spec.Widening, typ string, hosts allowedNames) string {
 			return "Only these HTTP requests can go to this host. Traffic that is not HTTP, and a client that refuses the TLS certificate of Sandpit, fail."
 		}
 	case "credentials.install", "credentials.runtime":
+		if _, host, ok := strings.Cut(w.Detail, CredentialTargetSeparator); ok {
+			// A target of CredentialTargets.
+			if strings.Contains(host, "*") {
+				return "Sandpit sends the value of this credential to all hosts that match this pattern."
+			}
+			return "Sandpit sends the value of this credential to this host."
+		}
 		return "The kits can use this credential from your secret store. The sandbox gets a placeholder, not the value."
 	case "ssh-agent":
 		if !strings.Contains(w.Detail, " ") {

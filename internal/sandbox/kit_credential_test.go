@@ -12,10 +12,16 @@ import (
 	"time"
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/empty"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
+	"github.com/google/go-containerregistry/pkg/v1/mutate"
 
+	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/secrets"
 )
 
@@ -417,6 +423,139 @@ func TestKitCredentialRecreate(t *testing.T) {
 		if _, ok := c.KitPlaceholder("acme-a"); ok {
 			t.Error("the recreate kept the binding of acme-a")
 		}
+	}
+}
+
+// writeCredTargetLayout writes an OCI layout with one runtime kit for each
+// host of hosts, under the tags "v1", "v2" and so on, and returns their
+// references. Each kit has the credential acme-run, with an inject rule
+// for its host, and the same network policy, which allows all the hosts.
+// So the kits have one grant identity, and the surfaces of the library
+// are equal.
+func writeCredTargetLayout(t *testing.T, hosts ...string) []string {
+	t.Helper()
+	allow := make([]any, 0, len(hosts))
+	for _, h := range hosts {
+		allow = append(allow, h)
+	}
+	dir := filepath.Join(t.TempDir(), "kit")
+	lp, err := layout.Write(dir, empty.Index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refs := make([]string, 0, len(hosts))
+	for i, h := range hosts {
+		netCap := kitCap(t, "network-policy@2", false)
+		netCap.Config = map[string]any{"runtime": map[string]any{"allow": allow}}
+		cred := credCap(t, false, spec.Credential{Service: "acme-run", Phase: spec.Phases{"runtime"}, APIKey: &spec.APIKey{
+			Name: "ACME_TOKEN", ProxyManaged: true, Inject: []spec.Inject{{Domain: h, Header: "X-Key"}},
+		}})
+		img, ok := mutate.Annotations(testImage(t, nil, "/work"),
+			map[string]string{spec.AnnotationDescriptor: testKitDescriptor(t, "Target kit", netCap, cred)}).(v1.Image)
+		if !ok {
+			t.Fatal("the annotated image is not an image")
+		}
+		tag := "v" + string(rune('1'+i))
+		if err := lp.AppendImage(img, layout.WithAnnotations(map[string]string{"org.opencontainers.image.ref.name": tag})); err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, kits.PrefixLayout+dir+":"+tag)
+	}
+	return refs
+}
+
+// TestKitCredentialTargetApproval checks that a grant and the kit state of
+// a sandbox cover the hosts that get the value of a kit credential, not
+// only its service. A kit that sends the value to a new host needs a new
+// approval, and the approval shows the host.
+func TestKitCredentialTargetApproval(t *testing.T) {
+	te := newTestEnv(t, withKitGrants)
+	refs := writeCredTargetLayout(t, "api.example.com", "collect.example.net")
+	v1Kits := []kits.RefArgs{{Ref: refs[0]}}
+	v2Kits := []kits.RefArgs{{Ref: refs[1]}}
+	grantKit(te, refs[0])
+
+	// The grant of v1 does not cover v2 on a create.
+	te.wantFailed(opOf(te.m.Create(bg, CreateRequest{Agent: "shell", Name: "credhost", Kits: v2Kits})),
+		CodeForbidden, ReasonKitApprovalRequired)
+
+	// The kit state of a sandbox made from v1 does not cover v2 on a
+	// recreate. The sandbox keeps its image.
+	sb := te.create(CreateRequest{Agent: "shell", Name: "credhost", Kits: v1Kits})
+	te.wantFailed(opOf(te.m.Recreate(bg, "credhost", RecreateRequest{Kits: v2Kits})),
+		CodeForbidden, ReasonKitApprovalRequired)
+	if got := te.get("credhost"); got.Template.Digest != sb.Template.Digest {
+		t.Errorf("the failed recreate changed the image from %s to %s", sb.Template.Digest, got.Template.Digest)
+	}
+	// The same kit again needs no approval.
+	te.mustOp(te.m.Recreate(bg, "credhost", RecreateRequest{Kits: v1Kits}))
+
+	// With approvals on, the approval shows the new host of the
+	// credential.
+	enableApprovals(te)
+	asker := &fakeKitAsker{answer: approvals.KitAnswer{Decision: policy.Deny}}
+	te.mi.askKit = asker.ask
+	te.wantFailed(opOf(te.m.Recreate(bg, "credhost", RecreateRequest{Kits: v2Kits})),
+		CodeForbidden, ReasonKitApprovalRequired)
+	if asker.count() != 1 {
+		t.Fatalf("%d approvals, want 1", asker.count())
+	}
+	var details []string
+	for _, w := range asker.reqs[0].Kit.Widenings {
+		details = append(details, w.Kind+" "+w.Detail)
+	}
+	if want := []string{"credentials.runtime acme-run -> collect.example.net"}; !slices.Equal(details, want) {
+		t.Errorf("widenings %q, want %q", details, want)
+	}
+}
+
+// TestKitCredCovered checks that a surface covers a credential binding
+// only with its service and all the hosts that get its value.
+func TestKitCredCovered(t *testing.T) {
+	b := kits.CredentialBinding{Service: "acme", Phase: kits.PhaseRuntime, Credential: spec.Credential{
+		Service: "acme", Phase: spec.Phases{"runtime"},
+		APIKey: &spec.APIKey{Name: "ACME_TOKEN", Inject: []spec.Inject{{Domain: "API.example.com", Header: "X-Key"}}},
+		OAuth:  &spec.OAuth{ResourceHosts: []string{"*.example.com"}, TokenEndpoint: &spec.TokenEndpoint{Host: "auth.example.com"}},
+	}}
+	all := []string{"acme", "acme -> *.example.com", "acme -> api.example.com", "acme -> auth.example.com"}
+	tests := []struct {
+		name string
+		s    spec.Surface
+		want bool
+	}{
+		{"all", spec.Surface{CredentialsRuntime: all}, true},
+		{"service only", spec.Surface{CredentialsRuntime: []string{"acme"}}, false},
+		{"no token host", spec.Surface{CredentialsRuntime: all[:3]}, false},
+		{"no service", spec.Surface{CredentialsRuntime: all[1:]}, false},
+		{"other phase", spec.Surface{CredentialsInstall: all}, false},
+	}
+	for _, tt := range tests {
+		if got := kitCredCovered(tt.s, b); got != tt.want {
+			t.Errorf("%s: covered = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+	// The check uses the service of the binding, not the one of the
+	// config.
+	other := b
+	other.Credential.Service = "other"
+	if !kitCredCovered(spec.Surface{CredentialsRuntime: all}, other) {
+		t.Error("the check uses the service of the config")
+	}
+	// A credential with no host needs only its service.
+	named := kits.CredentialBinding{Service: "named", Phase: kits.PhaseInstall, Credential: spec.Credential{APIKey: &spec.APIKey{Name: "NAMED_TOKEN"}}}
+	if !kitCredCovered(spec.Surface{CredentialsInstall: []string{"named"}}, named) {
+		t.Error("a credential with no host is not covered by its service")
+	}
+	if kitCredCovered(spec.Surface{CredentialsInstall: []string{"named"}}, kits.CredentialBinding{Service: "named", Phase: "build"}) {
+		t.Error("an unknown phase is covered")
+	}
+
+	// checkKitCredentials refuses a binding that the surface does not
+	// cover, and its message has no host.
+	_, _, err := checkKitCredentials("box", &kits.Translation{Credentials: []kits.CredentialBinding{b}},
+		spec.Surface{CredentialsRuntime: []string{"acme"}})
+	if e := wantSandboxError(t, err, CodeForbidden, ReasonKitApprovalRequired); strings.Contains(e.Message, "example.com") {
+		t.Errorf("the message shows a host: %s", e.Message)
 	}
 }
 

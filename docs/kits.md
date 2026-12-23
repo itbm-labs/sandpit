@@ -217,6 +217,15 @@ ports, the host paths and the other services. A **grant** records a
 surface that you approved for a set of kits. A **widening** is an entry of
 the surface that the grant does not cover.
 
+For each credential, the surface has the service name and each host that
+gets the value of the credential, as `SERVICE -> HOST`. These hosts are
+the inject domains, the oauth resource hosts and the host of the oauth
+token endpoint, in lower case. So a new version of a kit that sends a
+credential to a new host has a widening, also when the service name stays
+the same. The command shows it as, for example,
+`New: credentials.runtime (credential@1): github -> uploads.example.com`.
+A host with `*` is a pattern: the value goes to all hosts that match it.
+
 - `sandpit kit inspect REF...` (`POST /v1/kits/inspect`) shows the
   capabilities and the surface of kits, and the widenings against the
   stored grant. It makes nothing.
@@ -484,7 +493,9 @@ into each hook that declares the variable. A runtime credential also goes
 into the workload and each exec. A binding is active only in the phases of
 its request, and a stop makes all kit bindings inactive. In a kit sandbox,
 only the inject rules and the phases of the kits decide where the value
-goes. A custom secret with the same name binds no host.
+goes. You approve each of these hosts (see
+[Permissions](#permissions-grants-and-approvals)). A custom secret with
+the same name binds no host.
 
 The create warns for each kit credential with no secret. A start fails
 with the code `conflict` and the reason `kit_credential_missing` when a

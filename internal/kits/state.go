@@ -50,7 +50,8 @@ type KitState struct {
 	Kits []StateKit `json:"kits"`
 	// Selections are the selection records of each kit.
 	Selections []Selection `json:"selections,omitempty"`
-	// Surface is the permission surface that the grant covers.
+	// Surface is the permission surface that the grant covers
+	// (SurfaceOf).
 	Surface spec.Surface `json:"surface"`
 	// Rejected are the capability types that the user turned off, in
 	// short form.
@@ -267,7 +268,7 @@ func (s *KitState) Restore() (*Composition, error) {
 	if err := checkLifecycle(merged); err != nil {
 		return nil, wrapError(ReasonInvalid, err, private)
 	}
-	if w := spec.DiffWidenings(s.Surface, spec.SurfaceOf(merged)); len(w) > 0 {
+	if w := spec.DiffWidenings(s.Surface, SurfaceOf(merged)); len(w) > 0 {
 		return nil, errorf(ReasonInvalid, "the composed descriptor of the kit state asks for %d permissions that its surface does not record", len(w))
 	}
 	lockJSON, err := lock.Marshal()

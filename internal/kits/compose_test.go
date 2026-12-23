@@ -649,6 +649,66 @@ func TestComposeLifecycleLimits(t *testing.T) {
 	}
 }
 
+// TestComposeCredentialTargets checks the targets of the credentials in
+// the surface of a composition: each host that gets the value of a
+// credential, in the list of each phase of the request. A kit state whose
+// surface does not have a target cannot be restored.
+func TestComposeCredentialTargets(t *testing.T) {
+	withClaims(t, planClaims...)
+	src := newMemSource()
+	src.add(t, agentRef, kitSpec{desc: workload(
+		capability("sbx@1", nil),
+		capability("network-policy@2", map[string]any{
+			"install": map[string]any{"allow": []any{"dl.example.com", "api.example.com"}},
+			"runtime": map[string]any{"allow": []any{"dl.example.com", "api.example.com"}},
+		}),
+		capability("credential@1", map[string]any{
+			"service": "acme",
+			"phase":   []any{"install", "runtime"},
+			"apiKey": map[string]any{"inject": []any{
+				map[string]any{"domain": "dl.example.com", "header": "X-Key"},
+				map[string]any{"domain": "api.example.com", "scheme": "basic", "username": "u"},
+			}},
+		}),
+		capability("credential@1", map[string]any{
+			"service": "named",
+			"phase":   "runtime",
+			"apiKey":  map[string]any{"name": "NAMED_TOKEN"},
+		}),
+	)})
+	c := composeKits(t, src, []RefArgs{{Ref: agentRef}})
+	both := []string{"acme", "acme -> api.example.com", "acme -> dl.example.com"}
+	if got := c.Surface.CredentialsInstall; !slices.Equal(got, both) {
+		t.Errorf("install credentials %q, want %q", got, both)
+	}
+	// A credential with no inject rule and no oauth form sends its value
+	// to no host, so it has no target.
+	if got, want := c.Surface.CredentialsRuntime, append(slices.Clone(both), "named"); !slices.Equal(got, want) {
+		t.Errorf("runtime credentials %q, want %q", got, want)
+	}
+	if got := CredentialTargets(spec.Credential{Service: "named", APIKey: &spec.APIKey{Name: "NAMED_TOKEN"}}); got != nil {
+		t.Errorf("targets of a credential with no host %q", got)
+	}
+
+	s, err := c.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := s.Restore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.Surface.CredentialsInstall, both) {
+		t.Errorf("restored install credentials %q", r.Surface.CredentialsInstall)
+	}
+	// A state from the surface of the library alone has the services but
+	// not the targets.
+	s.Surface = spec.SurfaceOf(c.Descriptor)
+	if _, err := s.Restore(); reasonOf(err) != ReasonInvalid {
+		t.Errorf("restore of a surface with no targets: %v", err)
+	}
+}
+
 // TestRefusalPlaces checks the names of refused requests: the cleaned
 // path and reference, the limit, and the types that no place names.
 func TestRefusalPlaces(t *testing.T) {

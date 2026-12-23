@@ -620,6 +620,11 @@ credential, a host port or a Docker Engine. See [Kits](kits.md).
   create with an entry that no grant covers waits for a kit approval.
   With approvals off, the create fails with `kit_approval_required`. See
   [Permissions: grants and approvals](kits.md#permissions-grants-and-approvals).
+- For each credential, the surface has each host that gets its value
+  (`SERVICE -> HOST`): the inject domains, the oauth resource hosts and
+  the host of the oauth token endpoint. A grant or the kit state of a
+  sandbox covers only these hosts. A kit update that sends a credential
+  to a new host needs a new approval, on a create and on a recreate.
 - To answer a kit approval or to store a grant, a token needs the `admin`
   scope. The grants are in `<config>/kit-grants.json`, with mode 0600.
 - A kit approval lists the kept volumes of an earlier sandbox with the
