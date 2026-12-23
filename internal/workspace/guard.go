@@ -851,9 +851,11 @@ func clearHooks(root *os.Root) (string, error) {
 // MoveHooksAside renames the hooks folder of the Git directory root to a
 // new name that Git does not use, "sandpit-quarantine-hooks-<time>", and
 // returns that name. A rename in the Git directory needs no right on the
-// hooks folder itself, so it works for a folder of guest root that the user
-// can neither read nor remove. When the Git directory itself is not
-// writable, MoveHooksAside gives the owner the write right and tries again.
+// hooks folder itself on Linux, so it works for a folder of guest root that
+// the user can neither read nor remove. macOS also needs the write right on
+// the folder that it renames. When the Git directory or the hooks folder is
+// not writable, MoveHooksAside gives the owner the write right and tries
+// again.
 func MoveHooksAside(root *os.Root) (string, error) {
 	dst := fmt.Sprintf("%s%s-%d", quarantinePrefix, hooksName, time.Now().UnixNano())
 	err := root.Rename(hooksName, dst)
@@ -861,6 +863,14 @@ func MoveHooksAside(root *os.Root) (string, error) {
 		if fi, serr := root.Stat("."); serr == nil {
 			mode := fi.Mode()&(fs.ModePerm|fs.ModeSetgid) | 0o700
 			if root.Chmod(".", mode) == nil {
+				err = root.Rename(hooksName, dst)
+			}
+		}
+	}
+	if err != nil && errors.Is(err, fs.ErrPermission) {
+		if fi, serr := root.Lstat(hooksName); serr == nil && fi.IsDir() {
+			mode := fi.Mode()&(fs.ModePerm|fs.ModeSetgid) | 0o700
+			if root.Chmod(hooksName, mode) == nil {
 				err = root.Rename(hooksName, dst)
 			}
 		}
