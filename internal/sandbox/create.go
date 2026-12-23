@@ -449,7 +449,18 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	defer unlockEntry(e)
 	snap, _ := m.snapshot(e)
 	id, name := snap.ID, snap.Name
+	failed := false
+	if p.kits != nil {
+		// No sandbox uses the composed image of a kit create that failed.
+		// This defer runs after the release of the lease on the image.
+		defer func() {
+			if failed {
+				m.goBackground(m.pruneTemplates)
+			}
+		}()
+	}
 	fail := func(err error) (*Sandbox, *templates.Template, error) {
+		failed = true
 		m.rollback(e, p.drv, err)
 		return nil, nil, err
 	}

@@ -776,7 +776,12 @@ func (m *manager) digestInUse(digest string) bool {
 // template moved to a new digest while a sandbox used the old one. It does
 // nothing while a sandbox is being made, because a create can choose a
 // template by its ID before the sandbox records its digest.
-func (m *manager) pruneTemplates() {
+func (m *manager) pruneTemplates() { m.pruneTemplatesAfter("") }
+
+// pruneTemplatesAfter is pruneTemplates at the end of the operation opID.
+// The operation still runs, so the composed images do not stay for it
+// when it is a recreate. An empty opID is no operation.
+func (m *manager) pruneTemplatesAfter(opID string) {
 	if m.tpl == nil {
 		return
 	}
@@ -795,11 +800,12 @@ func (m *manager) pruneTemplates() {
 	if freed > 0 {
 		m.log.Info("removed the templates that no sandbox uses", "bytes", freed)
 	}
-	// The composed image of the kits of a removed sandbox. Each one holds
-	// a full root file system. A recreate makes its image before it holds
-	// the image with a lease (composeKits), so the images stay while a
-	// recreate runs.
-	if m.recreating() {
+	// The composed image of the kits of a removed sandbox, of a sandbox
+	// that a recreate gave new kits, or of a kit create that failed. Each
+	// one holds a full root file system. A recreate makes its image before
+	// it holds the image with a lease (composeKits), so the images stay
+	// while another recreate runs.
+	if m.recreating(opID) {
 		return
 	}
 	freed, err = m.tpl.PruneComposed(m.digestInUse)
@@ -811,12 +817,13 @@ func (m *manager) pruneTemplates() {
 	}
 }
 
-// recreating reports whether a recreate (OpRecreate) is pending or runs.
-func (m *manager) recreating() bool {
+// recreating reports whether a recreate (OpRecreate) other than the
+// operation except is pending or runs.
+func (m *manager) recreating(except string) bool {
 	m.opMu.Lock()
 	defer m.opMu.Unlock()
 	for _, o := range m.ops {
-		if o.Kind == OpRecreate && (o.State == OpPending || o.State == OpRunning) {
+		if o.ID != except && o.Kind == OpRecreate && (o.State == OpPending || o.State == OpRunning) {
 			return true
 		}
 	}

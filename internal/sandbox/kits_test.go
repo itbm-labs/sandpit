@@ -25,6 +25,7 @@ import (
 	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/policy"
+	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/vmm/vmmconf"
 )
 
@@ -913,6 +914,50 @@ func TestKitRecovered(t *testing.T) {
 	if got := probe.callsOf(sb.ID); !slices.Equal(got, []string{"recovered", "stopped"}) {
 		t.Errorf("handler calls after a failed recovery %q", got)
 	}
+}
+
+// imageGone tells if the template store has no template with the digest.
+func imageGone(te *testEnv, digest string) bool {
+	_, err := te.tpl.Get(digest)
+	return errors.Is(err, templates.ErrNotFound)
+}
+
+// TestKitRecreatePrunesImage checks that a recreate that changes the kits
+// removes the composed image that no sandbox uses now. No other sandbox
+// goes, and the daemon does not restart.
+func TestKitRecreatePrunesImage(t *testing.T) {
+	te := newTestEnv(t, withKitGrants)
+	plainRef := writeGrantKitLayout(t)
+	probeRef := writeProbeKitLayout(t, true)
+	old := te.create(CreateRequest{Agent: "shell", Name: "reprune", Kits: []kits.RefArgs{{Ref: plainRef}}}).Template.Digest
+	te.mustOp(te.m.Recreate(bg, "reprune", RecreateRequest{Kits: []kits.RefArgs{{Ref: probeRef}}, RejectCapabilities: []string{probeKitType}}))
+	now := te.get("reprune").Template.Digest
+	if now == old {
+		t.Fatalf("the recreate kept the image %s", old)
+	}
+	eventually(t, "the old kit image goes", func() bool { return imageGone(te, old) })
+	if imageGone(te, now) {
+		t.Error("the image of the sandbox went")
+	}
+}
+
+// TestKitCreateFailurePrunesImage checks that a kit create that fails
+// removes the composed image that it made.
+func TestKitCreateFailurePrunesImage(t *testing.T) {
+	te := newTestEnv(t, withKitGrants)
+	ref := writeProbeKitLayout(t, false)
+	grantKit(te, ref)
+	// The digest of the composed image of the kit. The remove prunes it.
+	sb := te.create(CreateRequest{Agent: "shell", Name: "first", Kits: []kits.RefArgs{{Ref: ref}}})
+	digest := sb.Template.Digest
+	probe.callsOf(sb.ID)
+	te.mustOp(te.m.Remove(bg, "first", false))
+	eventually(t, "the kit image of the removed sandbox goes", func() bool { return imageGone(te, digest) })
+
+	probe.failOn(t, "prepare", errors.New("probe prepare failed"))
+	op, err := te.m.Create(bg, CreateRequest{Agent: "shell", Name: "second", Kits: []kits.RefArgs{{Ref: ref}}})
+	te.wantOpFailed(op, err, CodeInternal, "")
+	eventually(t, "the kit image of the failed create goes", func() bool { return imageGone(te, digest) })
 }
 
 // TestKitRecreate checks the recreate requests that change the kits, the

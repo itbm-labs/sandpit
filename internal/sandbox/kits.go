@@ -1120,6 +1120,10 @@ func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (
 		return nil, xerr
 	}
 	return m.runOp(OpRecreate, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		// The old composed image, or the new one of a recreate that
+		// failed, can lose its last sandbox. The prune starts after
+		// runRecreate released its lease on the new image.
+		defer m.goBackground(func() { m.pruneTemplatesAfter(opID) })
 		return m.runRecreate(ctx, e, kr, opID)
 	})
 }

@@ -118,8 +118,10 @@ The create does these steps:
 6. It writes the composed image to the template store. This image is the
    template of the sandbox. `sandpit template ls` does not show it, and
    it stays while a sandbox uses it. The image holds a full root file
-   system. When the last sandbox that uses it goes, the daemon removes
-   it. The next create with the same kits makes it again.
+   system. When no sandbox uses it, the daemon removes it: after the
+   remove of the last sandbox that used it, after a recreate that gives
+   the sandbox new kits, and after a create that fails. The next create
+   with the same kits makes it again.
 7. It gives the plan to the handler of each selected capability type.
 8. It writes the kit state of the sandbox.
 
@@ -828,6 +830,9 @@ A recreate:
    system.
 6. Starts the sandbox again if it ran before. The install phase runs
    again.
+7. Removes the old composed image when no sandbox uses it. After a
+   recreate that fails, the daemon removes the new image when no sandbox
+   uses it.
 
 The sandbox keeps its ID, its name, its workspace and its kit volumes.
 On the gVisor backend, it also keeps its Docker data.
