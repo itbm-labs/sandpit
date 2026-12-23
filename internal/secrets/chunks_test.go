@@ -900,6 +900,65 @@ func TestKeychainChunkReadDuringWrite(t *testing.T) {
 	}
 }
 
+// TestKeychainChunkReadDuringManyWrites lets a write finish during each of
+// many reads in a row. The read does not give up, and does not say that the
+// value is damaged, also when the writes put the same header back.
+func TestKeychainChunkReadDuringManyWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// writes is the number of reads that a write interrupts.
+		writes int
+		// sameHeader makes each write put the same header back.
+		sameHeader bool
+	}{
+		{"new headers", maxChunkReads - 1, false},
+		{"same header", maxSameHeaderReads - 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := installKeyring(t, windowsTooBig)
+			kk := key{ScopeGlobal, "race"}
+			value := randomText(rand.New(rand.NewPCG(17, 18)), 7000)
+			if err := (keychainBackend{}).set(kk, value, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			h := k.header(t, kk)
+			enc := encodeKeychainValue(value)
+			parts := splitChunks(enc)
+			last := len(parts) - 1
+			put := func(gen uint64) {
+				for i, p := range parts {
+					k.items[partUser(kk, gen, i)] = p
+				}
+				k.items[kk.String()] = newChunkHeader(enc, gen, len(parts)).String()
+			}
+			writes, gen := 0, h.gen
+			k.beforeGet = func(user string) {
+				switch {
+				case user == kk.String() && tc.sameHeader:
+					// The writes ended with the header of the start.
+					put(gen)
+				case user == partUser(kk, gen, last) && writes < tc.writes:
+					writes++
+					for i := range parts {
+						delete(k.items, partUser(kk, gen, i))
+					}
+					if !tc.sameHeader {
+						gen = nextGen(gen)
+						put(gen)
+					}
+				}
+			}
+			got, err := keychainBackend{}.get(kk)
+			if err != nil || !bytes.Equal(got, value) {
+				t.Fatalf("get: %d bytes, %v", len(got), err)
+			}
+			if writes != tc.writes {
+				t.Fatalf("%d writes ran, want %d", writes, tc.writes)
+			}
+		})
+	}
+}
+
 // TestKeychainChunkConcurrent reads while another goroutine writes. Each
 // read gets one of the values, never a mix or an error.
 func TestKeychainChunkConcurrent(t *testing.T) {
