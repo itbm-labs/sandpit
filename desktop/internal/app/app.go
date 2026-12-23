@@ -1,7 +1,8 @@
 // Package app wires the desktop app with Wails: the bound services, the
 // main window, the native dialogs, the start at login, the event
-// forwarder and the attach stream of package bridge, and the security
-// parts of package security (the asset middleware and the log filter).
+// forwarder, the attach stream and the display stream of package bridge,
+// and the security parts of package security (the asset middleware and
+// the log filter).
 // It also wires the tray icon (package tray), the approval window and
 // the approval queue (package approvalui), and the notifications
 // (package notify on Linux, the Wails notifications service on macOS and
@@ -206,6 +207,10 @@ func Run(cfg Config) error {
 	// sessions. It accepts only the sessions of set.Execs.
 	attach := bridge.NewAttachHandler(c, set.Execs, logger)
 	app.HandleStream(services.StreamAttach, func(sc *application.StreamConn) { attach.Serve(sc) })
+	// The display stream connects the VNC client of the page to the
+	// display of a sandbox. It accepts only the sessions of set.Displays.
+	display := bridge.NewDisplayHandler(set.Displays, logger)
+	app.HandleStream(services.StreamDisplay, func(sc *application.StreamConn) { display.Serve(sc) })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -377,6 +382,7 @@ func Run(cfg Config) error {
 		if notifier != nil {
 			_ = notifier.Close()
 		}
+		set.Displays.CloseAll()
 	})
 
 	mainWin := app.Window.NewWithOptions(MainWindowOptions(cfg.Hidden))
@@ -559,6 +565,7 @@ func Options(set *services.Set) application.Options {
 			application.NewService(set.Update),
 			application.NewService(set.Kit),
 			application.NewService(set.Mcp),
+			application.NewService(set.Display),
 		},
 		MarshalError: services.MarshalError,
 		// Info and higher only: Wails logs the arguments of each call at

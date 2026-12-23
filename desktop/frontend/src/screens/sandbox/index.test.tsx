@@ -66,7 +66,7 @@ describe("Sandbox screen", () => {
     await loaded();
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("claude-sandpit");
     expect(screen.getByTestId("sandbox-subtitle").textContent).toContain("Running");
-    expect(tabNames()).toEqual(["Terminal", "Network", "Settings"]);
+    expect(tabNames()).toEqual(["Terminal", "Display", "Network", "Settings"]);
     const settings = screen.getByTestId("tab-settings");
     expect(settings.getAttribute("aria-current")).toBe("page");
     expect(settings.getAttribute("href")).toBe("#/sandboxes/sb-7f3a9c/settings");

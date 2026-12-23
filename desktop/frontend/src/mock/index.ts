@@ -10,6 +10,8 @@
 
 import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
 import { kitApproval, mcpServer, type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
+import { probeText } from "./probes.ts";
+import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
 /** Full name of the services package, for the method IDs. */
@@ -220,6 +222,13 @@ service("SandboxService", {
       template: { ref: req.template || `ghcr.io/itbm/sandpit-templates/${req.agent}:latest` },
       workspace: req.workspace ?? "",
     };
+    if (req.display) {
+      const { width, height } = req.display;
+      if (!Number.isInteger(width) || !Number.isInteger(height) || width < 640 || height < 480 || width > 3840 || height > 2160) {
+        throw new MockError("invalid_argument", `the display size ${width}x${height} is not valid`, "Use a size from 640x480 to 3840x2160.");
+      }
+      sb.display = { width, height };
+    }
     state.sandboxes.push(sb);
     return runOp("sandbox.create", sb.id, () => {
       if (req.start === false) {
@@ -485,6 +494,130 @@ registerStream("sandpit.attach", (peer) => {
           frame(1, ch);
         }
       }
+    }
+  };
+});
+
+/** MockMaxViewers is the most display viewers of a sandbox, as in the daemon. */
+const MockMaxViewers = 4;
+
+/** MockMaxDisplays is the most display sessions of the app (services.MaxDisplays). */
+const MockMaxDisplays = 8;
+
+function displayViewers(sb: api.Sandbox): number {
+  return Object.values(state.displays).filter((d) => d.sandbox === sb.id).length;
+}
+
+service("DisplayService", {
+  Status: (sandbox: string) => {
+    needDaemon();
+    const sb = findSandbox(sandbox);
+    if (!sb.display) {
+      return { sandbox: sb.name, enabled: false, state: "off", viewers: 0 };
+    }
+    const running = sb.state === "running";
+    const override = running ? state.displayState[sb.id] : undefined;
+    return {
+      sandbox: sb.name,
+      enabled: true,
+      width: sb.display.width,
+      height: sb.display.height,
+      state: running ? (override?.state ?? "ready") : "off",
+      server: running ? "Xvnc" : undefined,
+      error: override?.error,
+      restarts: running ? (override ? 2 : 0) : undefined,
+      viewers: running ? displayViewers(sb) : 0,
+    };
+  },
+  Open: (sandbox: string) => {
+    needDaemon();
+    const sb = findSandbox(sandbox);
+    if (!sb.display) {
+      throw new MockError("conflict", `sandbox ${sb.name} has no display`, "The display is fixed at create. Make a new sandbox with a display: sandpit run --display");
+    }
+    if (sb.state !== "running") {
+      throw new MockError("conflict", `sandbox ${sb.name} is not running`, `sandpit start ${sb.name}`);
+    }
+    if (state.displayState[sb.id]) {
+      throw new MockError("unavailable", `the VNC server of sandbox ${sb.name} is not ready`, "Wait a moment and try again. Look at the state with: sandpit inspect " + sb.name);
+    }
+    if (displayViewers(sb) >= MockMaxViewers) {
+      throw new MockError("too_many_requests", `sandbox ${sb.name} has ${MockMaxViewers} open display viewers, the limit`, "Close a viewer of the sandbox, and try again.");
+    }
+    if (Object.keys(state.displays).length >= MockMaxDisplays) {
+      throw new MockError("conflict", `the app has ${MockMaxDisplays} open displays; close a display first`);
+    }
+    const id = `display-${nextID("s")}`;
+    state.displays[id] = { sandbox: sb.id, claimed: false };
+    return { session_id: id, sandbox, stream: "sandpit.display" };
+  },
+  Close: (sessionID: string) => {
+    delete state.displays[sessionID];
+  },
+});
+
+// The display stream: the first message is {"session_id"}; then each
+// message is a frame (desktop/internal/bridge/display.go): one type byte
+// and the payload. A FakeRFBServer (rfb.ts) acts as the VNC server.
+registerStream("sandpit.display", (peer) => {
+  const frame = (type: number, body: Uint8Array = new Uint8Array(0)) => {
+    const out = new Uint8Array(body.length + 1);
+    out[0] = type;
+    out.set(body, 1);
+    peer.send(out);
+  };
+  const fail = (message: string) => {
+    frame(9, new TextEncoder().encode(message));
+    peer.close();
+  };
+  let session = "";
+  let server: FakeRFBServer | null = null;
+  peer.onmessage = (data) => {
+    if (!server) {
+      let hello: { session_id?: unknown };
+      try {
+        hello = JSON.parse(new TextDecoder().decode(data));
+      } catch {
+        fail("the first frame is not a valid JSON object");
+        return;
+      }
+      const id = typeof hello.session_id === "string" ? hello.session_id : "";
+      const d = state.displays[id];
+      if (!d || d.claimed) {
+        fail("The display session is not known. Connect to the display again.");
+        return;
+      }
+      d.claimed = true;
+      session = id;
+      const sb = state.sandboxes.find((s) => s.id === d.sandbox);
+      const size = sb?.display ?? { width: 1280, height: 800 };
+      frame(2);
+      server = new FakeRFBServer({
+        width: size.width,
+        height: size.height,
+        name: state.scenario === "xss" ? probeText : `${sb?.name ?? "sandbox"}:99 (sandpit)`,
+        input: state.displayInput,
+        // The app cuts the output into frames of at most 64 KiB.
+        send: (b) => {
+          for (let i = 0; i < b.length; i += 64 * 1024) {
+            frame(1, b.subarray(i, i + 64 * 1024));
+          }
+        },
+        close: () => fail("The display connection failed: the VNC server ended the connection."),
+      });
+      server.start();
+      return;
+    }
+    if (data.length < 2 || data[0] !== 0 || data.length - 1 > 64 * 1024) {
+      fail("the frame is not a valid input frame");
+      return;
+    }
+    server.receive(data.subarray(1));
+  };
+  peer.onclose = () => {
+    server?.close();
+    if (session) {
+      delete state.displays[session];
     }
   };
 });

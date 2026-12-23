@@ -254,3 +254,54 @@ textarea.input {
 textarea.input.mono {
   font-family: var(--mono);
 }
+
+/* Display */
+
+.display-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.display-screen {
+  height: clamp(320px, calc(100vh - 400px), 2000px);
+  min-height: 320px;
+  background: #11151c;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.display-screen[hidden] {
+  display: none;
+}
+
+.display-status,
+.display-size,
+.display-name {
+  font-size: 13px;
+}
+
+.display-name {
+  max-width: 40ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.display-type {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.display-type h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.display-type textarea {
+  resize: vertical;
+  min-height: 60px;
+}

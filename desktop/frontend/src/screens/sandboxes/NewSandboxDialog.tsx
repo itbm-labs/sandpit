@@ -1,11 +1,12 @@
 // The "New sandbox" dialog. It asks for the agent, the workspace folder,
-// the mode, a name and the backend, and creates the sandbox with
-// SandboxService.Create. The daemon checks every value again.
+// the mode, a name, the backend and the display, and creates the sandbox
+// with SandboxService.Create. The daemon checks every value again.
 
 import { type FormEvent, useEffect, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Modal } from "../../components/Modal.tsx";
 import { attempt } from "../../lib/call.ts";
+import { DisplaySizes, parseSize } from "../../lib/display.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { type api, AppService, SandboxService, SystemService } from "../../lib/services.ts";
 import { cleanText, hasUnsafe } from "../../lib/text.ts";
@@ -26,6 +27,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
   const [mode, setMode] = useState("direct");
   const [name, setName] = useState("");
   const [backend, setBackend] = useState("");
+  const [display, setDisplay] = useState("");
   const [start, setStart] = useState(true);
   const [backends, setBackends] = useState<api.BackendInfo[]>([]);
   const [error, setError] = useState<AppError | null>(null);
@@ -85,6 +87,7 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
       workspace: needsFolder ? workspace.trim() : undefined,
       name: name.trim() || undefined,
       backend: backend || undefined,
+      display: parseSize(display) ?? undefined,
     };
     const r = await attempt(SandboxService.Create(req));
     setSaving(false);
@@ -179,6 +182,18 @@ export function NewSandboxDialog({ onClose, onCreated }: NewSandboxDialogProps) 
               </option>
             ))}
           </select>
+        </div>
+        <div className="field">
+          <label htmlFor="ns-display">Display</label>
+          <select id="ns-display" className="input" value={display} onChange={(e) => setDisplay(e.target.value)}>
+            <option value="">No display</option>
+            {DisplaySizes.map((d) => (
+              <option key={`${d.width}x${d.height}`} value={`${d.width}x${d.height}`}>
+                {d.label}
+              </option>
+            ))}
+          </select>
+          <span className="help">A virtual screen for desktop programs. You see it in the Display tab. You cannot add or change it later.</span>
         </div>
         <label className="row">
           <input type="checkbox" checked={start} onChange={(e) => setStart(e.target.checked)} />

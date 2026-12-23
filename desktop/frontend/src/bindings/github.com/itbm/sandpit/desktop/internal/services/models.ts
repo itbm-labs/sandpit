@@ -248,6 +248,27 @@ export interface DaemonState {
 }
 
 /**
+ * DisplayInfo tells the front end how to connect to a display session.
+ */
+export interface DisplayInfo {
+    /**
+     * SessionID is the ID of the session in the app. The display stream
+     * accepts it only once.
+     */
+    "session_id": string;
+
+    /**
+     * Sandbox is the sandbox of the session, as the front end gave it.
+     */
+    "sandbox": string;
+
+    /**
+     * Stream is the name of the Wails stream to open for the session.
+     */
+    "stream": string;
+}
+
+/**
  * EditorInfo is an editor that the editor preference can name.
  */
 export interface EditorInfo {

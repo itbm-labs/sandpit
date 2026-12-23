@@ -3,7 +3,7 @@
 // Package e2e has the end-to-end tests of the desktop app. The tests run
 // the real app under Xvfb, on a private D-Bus session bus, against a fake
 // daemon (package clienttest and the command sandpit-desktop-fake), and
-// one test against a real sandpitd with the gVisor backend.
+// two tests against a real sandpitd with the gVisor backend.
 //
 // Run the tests on Linux with "make desktop-frontend desktop-e2e", or
 // with:
@@ -38,13 +38,15 @@
 //   - SANDPIT_TEST_REQUIRE_DBUS: when it is 1, a missing dbus-daemon is a
 //     failure (package dbustest).
 //
-// TestDesktopRealDaemon also reads the variables of the end-to-end tests
-// of the daemon (test/e2e): SANDPIT_E2E_RUNSC, SANDPIT_E2E_UPSTREAM_CA,
-// SANDPIT_E2E_TEMPLATE and SANDPIT_E2E_BIN (see realdaemon_test.go). The
-// app never runs as root, so that test runs only as a user that is not
-// root, with a rootless daemon. SANDPIT_DESKTOP_E2E_ROOT=1 lets it run as
-// root, with a daemon that runs as root, for a host where only root can
-// run gVisor.
+// TestDesktopRealDaemon and TestDesktopRealDisplay also read the variables
+// of the end-to-end tests of the daemon (test/e2e): SANDPIT_E2E_RUNSC,
+// SANDPIT_E2E_UPSTREAM_CA, SANDPIT_E2E_TEMPLATE and SANDPIT_E2E_BIN (see
+// realdaemon_test.go). The app never runs as root, so these tests run only
+// as a user that is not root, with a rootless daemon.
+// SANDPIT_DESKTOP_E2E_ROOT=1 lets them run as root, with a daemon that
+// runs as root, for a host where only root can run gVisor.
+// TestDesktopRealDisplay installs TigerVNC with apk in the sandbox, so it
+// needs network access to the package hosts of Alpine.
 package e2e
 
 import (

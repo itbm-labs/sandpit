@@ -29,7 +29,8 @@ const (
 	upstreamCAEnv = "SANDPIT_E2E_UPSTREAM_CA"
 	templateEnv   = "SANDPIT_E2E_TEMPLATE"
 	daemonBinEnv  = "SANDPIT_E2E_BIN"
-	// rootEnv lets TestDesktopRealDaemon run as root.
+	// rootEnv lets TestDesktopRealDaemon and TestDesktopRealDisplay run as
+	// root.
 	rootEnv = "SANDPIT_DESKTOP_E2E_ROOT"
 )
 

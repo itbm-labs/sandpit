@@ -8,7 +8,7 @@
 //
 //	/sandboxes                  Sandboxes: the list (screen "sandboxes")
 //	/sandboxes/:id              Sandbox detail (screen "sandbox")
-//	/sandboxes/:id/:tab         Sandbox detail tab: terminal, network, diff or settings
+//	/sandboxes/:id/:tab         Sandbox detail tab: terminal, display, network, diff or settings
 //	/policy                     Network policy
 //	/approvals                  Approvals that wait (main window)
 //	/secrets                    Secrets
@@ -63,7 +63,7 @@ export interface RouteDef {
 export const defaultPath = "/sandboxes";
 
 /** sandboxTabs are the tabs of the sandbox detail screen, in order. */
-export const sandboxTabs = ["terminal", "network", "diff", "settings"] as const;
+export const sandboxTabs = ["terminal", "display", "network", "diff", "settings"] as const;
 
 export type SandboxTab = (typeof sandboxTabs)[number];
 

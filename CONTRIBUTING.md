@@ -568,6 +568,7 @@ These are the fuzz targets of the features in the table:
 | `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzServiceFromKit` |
 | `internal/credhelper` | `FuzzHelperOutput`, `FuzzParseGetOutput`, `FuzzParseListOutput`, `FuzzParseVersionOutput` |
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
+| `internal/display` | `FuzzDisplaySize`, `FuzzRFBHandshake` |
 | `internal/editor` | `FuzzAlias`, `FuzzIncludeEdit`, `FuzzRenderConfig` |
 | `internal/guest/agent` | `FuzzConfineConfig`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFileUnder`, `FuzzResolveImageUser`, `FuzzSSHPayload`, `FuzzSetGitIdentity`, `FuzzTOMLTableGuard` |
 | `internal/guestproto` | `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
@@ -597,6 +598,7 @@ These are the fuzz targets of the features in the table:
 | `pkg/client` | `FuzzOCSFStream`, `FuzzParseHost`, `FuzzParseTLSBundle` |
 | `pkg/driverplugin` | `FuzzReplyFromProto`, `FuzzSpecFromProto` |
 | `test/kittck/adapter` | `FuzzAdapterArgs` |
+| `desktop/internal/bridge` | `FuzzDecodeDisplayFrame`, `FuzzParseDisplayOpen` |
 | `desktop/internal/opener` | `FuzzEditorURI` |
 | `desktop/internal/services` | `FuzzKitApprovalText`, `FuzzMcpText`, `FuzzOrgSinkText`, `FuzzSinkHeaders` |
 
@@ -605,8 +607,8 @@ These are the fuzz targets of the features in the table:
 The end-to-end tests of the desktop app are in `desktop/test/e2e`, with the
 build tag `desktope2e`. They run the real app on Linux under Xvfb, on a
 private D-Bus session bus. Most tests use a fake daemon
-(`desktop/cmd/sandpit-desktop-fake`). `TestDesktopRealDaemon` uses a real
-`sandpitd` with the gVisor backend.
+(`desktop/cmd/sandpit-desktop-fake`). `TestDesktopRealDaemon` and
+`TestDesktopRealDisplay` use a real `sandpitd` with the gVisor backend.
 
 1. Build the front end:
 
@@ -633,10 +635,10 @@ These variables change the tests:
 | --- | --- |
 | `SANDPIT_DESKTOP_E2E_BIN` | A folder with `sandpit-desktop`, `sandpit-desktop-e2e` and `sandpit-desktop-fake`. The tests then build none of them. |
 | `SANDPIT_DESKTOP_E2E_SHOTS` | A folder for the screenshots of the tests. The screenshots of `docs/desktop.md` come from this folder (`docs/images/desktop`). |
-| `SANDPIT_DESKTOP_E2E_ROOT` | Set it to `1` to run `TestDesktopRealDaemon` as root, with a daemon that runs as root. Without it, the test runs only as a user that is not root, with a rootless daemon, because the app never runs as root. |
+| `SANDPIT_DESKTOP_E2E_ROOT` | Set it to `1` to run `TestDesktopRealDaemon` and `TestDesktopRealDisplay` as root, with a daemon that runs as root. Without it, the test runs only as a user that is not root, with a rootless daemon, because the app never runs as root. |
 | `SANDPIT_E2E_REQUIRE` | Set it to `1` to make a missing Xvfb, `dbus-daemon` or `runsc` a failure. |
 | `SANDPIT_TEST_REQUIRE_DBUS` | Set it to `1` to make a missing `dbus-daemon` a failure in the tests of the private bus. |
-| `SANDPIT_E2E_RUNSC`, `SANDPIT_E2E_UPSTREAM_CA`, `SANDPIT_E2E_TEMPLATE`, `SANDPIT_E2E_BIN` | The same as for the end-to-end tests. `TestDesktopRealDaemon` uses them. Without `SANDPIT_E2E_BIN`, the test builds `sandpit`, `sandpitd`, `sandpit-init` and `sandpit-vmm`. |
+| `SANDPIT_E2E_RUNSC`, `SANDPIT_E2E_UPSTREAM_CA`, `SANDPIT_E2E_TEMPLATE`, `SANDPIT_E2E_BIN` | The same as for the end-to-end tests. `TestDesktopRealDaemon` and `TestDesktopRealDisplay` use them. Without `SANDPIT_E2E_BIN`, the test builds `sandpit`, `sandpitd`, `sandpit-init` and `sandpit-vmm`. |
 
 To run the tests as another user, compile them, build the programs into a
 folder that the user can read, and run the test binary as that user:

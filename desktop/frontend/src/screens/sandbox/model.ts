@@ -32,6 +32,7 @@ export const TerminalKinds: ReadonlyArray<{ kind: "agent" | "shell"; label: stri
 /** tabLabels are the labels of the tabs. */
 export const tabLabels: Record<SandboxTab, string> = {
   terminal: "Terminal",
+  display: "Display",
   network: "Network",
   diff: "Changes",
   settings: "Settings",
@@ -48,12 +49,22 @@ export function isReview(sb: api.Sandbox | null | undefined): boolean {
 }
 
 /**
- * visibleTabs returns the tabs of a sandbox. The Changes tab is only for a
- * sandbox in review mode, and it goes away when the daemon has no review
- * API (diffSupported is false).
+ * hasDisplay tells if a sandbox has a virtual display. The display is
+ * fixed when the sandbox is made.
+ */
+export function hasDisplay(sb: api.Sandbox | null | undefined): boolean {
+  const d = sb?.display;
+  return !!d && Number.isInteger(d.width) && Number.isInteger(d.height) && d.width > 0 && d.height > 0;
+}
+
+/**
+ * visibleTabs returns the tabs of a sandbox. The Display tab is only for a
+ * sandbox with a display. The Changes tab is only for a sandbox in review
+ * mode, and it goes away when the daemon has no review API (diffSupported
+ * is false).
  */
 export function visibleTabs(sb: api.Sandbox | null | undefined, diffSupported: boolean): SandboxTab[] {
-  return sandboxTabs.filter((t) => t !== "diff" || (isReview(sb) && diffSupported));
+  return sandboxTabs.filter((t) => (t !== "diff" || (isReview(sb) && diffSupported)) && (t !== "display" || hasDisplay(sb)));
 }
 
 /** isRunning tells if a sandbox runs. */

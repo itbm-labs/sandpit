@@ -3,6 +3,7 @@
 
 import * as AppService from "./appservice.js";
 import * as ApprovalService from "./approvalservice.js";
+import * as DisplayService from "./displayservice.js";
 import * as KitService from "./kitservice.js";
 import * as McpService from "./mcpservice.js";
 import * as NetworkService from "./networkservice.js";
@@ -16,6 +17,7 @@ import * as UpdateService from "./updateservice.js";
 export {
     AppService,
     ApprovalService,
+    DisplayService,
     KitService,
     McpService,
     NetworkService,
@@ -38,6 +40,7 @@ export type {
     BuildLog,
     BuildRequest,
     DaemonState,
+    DisplayInfo,
     EditorInfo,
     EditorResult,
     HelperKeys,

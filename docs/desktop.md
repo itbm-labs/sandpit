@@ -167,7 +167,11 @@ To make a sandbox:
 4. Select the workspace folder.
 5. Optional: type a name.
 6. Optional: select a backend.
-7. Select **Create**.
+7. Optional: select a screen size in **Display**. The sandbox then gets a
+   virtual screen, which you see in the **Display** tab (see
+   [The Display tab](#the-display-tab)). You cannot add or change the
+   display after you make the sandbox.
+8. Select **Create**.
 
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
@@ -220,6 +224,9 @@ tabs:
 
 - **Terminal**: a terminal in the sandbox. Select **Agent session** or
   **Shell**. The terminal shows the exit code when the session ends.
+- **Display**: only for a sandbox with a display. The tab shows the
+  screen of the sandbox, and sends your keyboard and mouse to it (see
+  [The Display tab](#the-display-tab)).
 - **Network**: the network decisions of the sandbox. Each row has
   **Allow** and **Deny** buttons. They add a rule for the host and port of
   the row, for this sandbox or for all sandboxes. A row of an MCP call
@@ -251,6 +258,53 @@ tabs:
 ![The Changes tab of a sandbox in review mode](images/desktop/changes.png)
 
 ![The Settings tab of a sandbox](images/desktop/sandbox-settings.png)
+
+#### The Display tab
+
+The **Display** tab shows the virtual screen of a sandbox. A sandbox has a
+display only when you select a screen size in the **New sandbox** dialog,
+or when you make it with `sandpit run --display` or
+`sandpit create --display`. See [display.md](display.md) for the display,
+the VNC server in the template, and the CLI.
+
+![The Display tab of a sandbox](images/desktop/display.png)
+
+The tab connects to the display when the sandbox runs and its VNC server
+is ready. Then:
+
+- Click the screen to give it the keyboard focus. The tab sends your keys,
+  your mouse movements, your clicks and the mouse wheel to the sandbox.
+- **Scale to fit** makes the screen fit the tab. Clear it to see the screen
+  at its full size, with scroll bars.
+- **Send Ctrl+Alt+Del** sends these keys to the sandbox. Your computer does
+  not get them.
+- **Disconnect** closes the connection. **Connect again** opens a new
+  connection.
+- The status line shows the state of the connection, the screen size and
+  the name of the desktop.
+
+The tab never shares a clipboard. Text that you copy on your computer does
+not go to the sandbox, and text that you copy in the sandbox does not come
+to your computer. To put text into the sandbox:
+
+1. Click the window in the sandbox that must get the text.
+2. Type or paste the text in **Copy text to the sandbox**.
+3. Select **Type into the sandbox**.
+
+The app types the text as key presses. It types at most 2000 characters at
+a time. It types letters, digits, signs, tabs and line breaks. It leaves
+out the other control characters. A program in the sandbox gets the text as if you
+typed it.
+
+The tab closes the connection when you go to another tab or screen. Each
+open tab is one viewer of the display. A display has at most 4 viewers at
+the same time, also from `sandpit display`. The app has at most 8 display
+connections open at the same time.
+
+The tab shows a note when the display does not work, for example when the
+template has no VNC server. The note shows the error of the sandbox. The
+sandbox tries again to start the display, and the tab connects when the
+display is ready.
 
 ### Network policy
 
@@ -827,6 +881,14 @@ With no tray, the app works without the icon:
 - **Open in an editor** gives the editor only a `vscode-remote://` address
   that the app makes from the host name and the folder of the sandbox. The
   editor gets it as one argument, never through a shell.
+- The **Display** tab opens no socket in the page. The page sends and gets
+  the bytes of the display through the app, and the app connects to the
+  display through the daemon. The tab draws the screen as pixels on a
+  canvas. It shows the desktop name and the errors of the display as plain
+  text.
+- The **Display** tab never reads or writes the clipboard of your
+  computer. It sends no clipboard text to the sandbox, and it ignores the
+  clipboard text of the sandbox.
 
 ## Correct problems
 
@@ -865,14 +927,36 @@ The **Network policy** screen shows "The organisation policy has expired" or "Th
     **Load the policy again**. To see the error, run
     `sandpit policy org show`. See [org-policy.md](org-policy.md).
 
+The **Display** tab shows "The display of the sandbox does not work".
+:   The template has no VNC X server, or the server stopped. Install
+    TigerVNC `Xvnc` in the template, or use the base template of Sandpit.
+    The sandbox tries again to start the display. See
+    [display.md](display.md#correct-problems).
+
+The **Display** tab shows "Cannot connect to the display" and "4 open display viewers".
+:   A display has at most 4 viewers at the same time. Close a viewer, for
+    example another **Display** tab or a `sandpit display` command. Then
+    select **Connect again**.
+
+A sandbox has no **Display** tab.
+:   The sandbox has no display. You cannot add a display to a sandbox.
+    Make a new sandbox, and select a screen size in **Display**.
+
 The app does not start on Ubuntu 22.04 or Red Hat Enterprise Linux 9.
 :   These systems do not have WebKitGTK 6.0. Use the CLI.
 
 ## Test the app
 
 The end-to-end tests of the app run the real app under Xvfb on Linux. The
-tests use a fake daemon, and one test uses a real daemon with the gVisor
+tests use a fake daemon, and two tests use a real daemon with the gVisor
 backend. The screenshots on this page come from these tests.
+
+The fake daemon (`sandpit-desktop-fake`) gives the sandbox `claude-my-app`
+a demo desktop, so that you can try the **Display** tab with no real
+sandbox. Each character that you type adds a block to its window, and each
+click adds a dot. The real daemon test of the display installs TigerVNC
+with `apk` in an Alpine sandbox, so it needs network access to the Alpine
+package hosts.
 
 1. Build the front end of the app:
 

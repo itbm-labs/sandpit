@@ -20,6 +20,8 @@
 //   - The editor preference is a name of a fixed list, or the absolute path
 //     of one of these programs, with no arguments. The app never runs a
 //     shell.
+//   - DisplayService.Open takes a sandbox ID and returns a session ID. The
+//     display stream accepts each session ID of this app run only once.
 //
 // A secret value goes from SecretService.Set to the daemon and nowhere
 // else: not into a log, an error text or a return value. The same is true
@@ -117,6 +119,9 @@ type Deps struct {
 	// Execs holds the terminal sessions of this app run. Nil: a new
 	// registry.
 	Execs *Execs
+	// Displays holds the display sessions of this app run. Nil: a new
+	// registry.
+	Displays *Displays
 	// Version is the version of the app.
 	Version string
 	// Commit is the Git commit of the app.
@@ -142,10 +147,14 @@ type Set struct {
 	Update   *UpdateService
 	Kit      *KitService
 	Mcp      *McpService
+	Display  *DisplayService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
 	Execs *Execs
+	// Displays is the registry of display sessions. The display stream
+	// uses it to accept only sessions of this app run.
+	Displays *Displays
 }
 
 // New makes all services.
@@ -170,7 +179,9 @@ func New(d Deps) (*Set, error) {
 		Update:   &UpdateService{d: &d},
 		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
 		Mcp:      &McpService{d: &d},
+		Display:  &DisplayService{d: &d},
 		Execs:    d.Execs,
+		Displays: d.Displays,
 	}, nil
 }
 
@@ -200,6 +211,9 @@ func (d *Deps) fill() error {
 	}
 	if d.Execs == nil {
 		d.Execs = NewExecs()
+	}
+	if d.Displays == nil {
+		d.Displays = NewDisplays(0)
 	}
 	if d.Now == nil {
 		d.Now = time.Now

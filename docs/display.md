@@ -125,6 +125,9 @@ These options change the command:
 The dashboard (`sandpit tui`) shows the state of the display in the detail
 view of a sandbox, and the command to use.
 
+The desktop app shows the screen in the **Display** tab of a sandbox. See
+[The Display tab](desktop.md#the-display-tab).
+
 ## Run a program on the screen
 
 Graphical programs in the sandbox use the screen. For example, to show a

@@ -2414,6 +2414,80 @@ export interface SandboxCreate {
 }
 
 /**
+ * SandboxDisplay The virtual display of a sandbox.
+ */
+export interface SandboxDisplay {
+    /**
+     * Enabled True when the sandbox has a display.
+     */
+    "enabled": boolean;
+
+    /**
+     * Error Why the VNC server is not ready.
+     */
+    "error"?: string | null;
+
+    /**
+     * Height The screen height. Not set when the sandbox has no display.
+     */
+    "height"?: number | null;
+
+    /**
+     * Restarts The restarts of the VNC server since the start of the sandbox.
+     */
+    "restarts"?: number | null;
+
+    /**
+     * Sandbox The sandbox name.
+     */
+    "sandbox": string;
+
+    /**
+     * Server The programs of the display, for example `Xvnc`.
+     */
+    "server"?: string | null;
+
+    /**
+     * State `off`: the sandbox does not run, or has no display. `starting`:
+     * the VNC server starts. `ready`: the VNC server accepts viewers.
+     * `failed`: the VNC server cannot start, for example because the
+     * template has no X server with VNC. The guest agent tries again.
+     */
+    "state": SandboxDisplayState;
+
+    /**
+     * Viewers The number of open viewer connections.
+     */
+    "viewers": number;
+
+    /**
+     * Width The screen width. Not set when the sandbox has no display.
+     */
+    "width"?: number | null;
+}
+
+/**
+ * SandboxDisplayState `off`: the sandbox does not run, or has no display. `starting`:
+ * the VNC server starts. `ready`: the VNC server accepts viewers.
+ * `failed`: the VNC server cannot start, for example because the
+ * template has no X server with VNC. The guest agent tries again.
+ */
+export enum SandboxDisplayState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SandboxDisplayState.
+     */
+    SandboxDisplayStateFailed = "failed",
+    SandboxDisplayStateOff = "off",
+    SandboxDisplayStateReady = "ready",
+    SandboxDisplayStateStarting = "starting",
+};
+
+/**
  * SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
  */
 export interface SandboxHelper {

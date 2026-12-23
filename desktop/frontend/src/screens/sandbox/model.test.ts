@@ -10,6 +10,7 @@ import {
   canStart,
   classify,
   expectFor,
+  hasDisplay,
   hostIPProblem,
   isLoopback,
   isMcpCall,
@@ -81,6 +82,19 @@ describe("tabs", () => {
     expect(visibleTabs(review, true)).toEqual(["terminal", "network", "diff", "settings"]);
     expect(visibleTabs(review, false)).toEqual(["terminal", "network", "settings"]);
     expect(visibleTabs(null, true)).toEqual(["terminal", "network", "settings"]);
+  });
+
+  it("shows the Display tab only for a sandbox with a display", () => {
+    expect(isTab("display")).toBe(true);
+    const display = sandbox({ display: { width: 1280, height: 800 } });
+    expect(hasDisplay(display)).toBe(true);
+    expect(visibleTabs(display, true)).toEqual(["terminal", "display", "network", "settings"]);
+    expect(visibleTabs({ ...display, mode: "review" as api.WorkspaceMode }, true)).toEqual(["terminal", "display", "network", "diff", "settings"]);
+    expect(hasDisplay(sandbox())).toBe(false);
+    expect(hasDisplay(null)).toBe(false);
+    for (const d of [{ width: 0, height: 800 }, { width: 1280, height: -1 }, { width: 1280.5, height: 800 }, { width: Number.NaN, height: 800 }]) {
+      expect(hasDisplay(sandbox({ display: d })), JSON.stringify(d)).toBe(false);
+    }
   });
 
   it("starts only a stopped or failed sandbox", () => {

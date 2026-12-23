@@ -5,6 +5,7 @@
 
 import type { api, ApprovalItem, doctor, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
+import type { RFBInput } from "./rfb.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
 export type Scenario = "demo" | "xss" | "empty" | "down" | "org";
@@ -44,6 +45,15 @@ export interface MockState {
   patches: Record<string, string>;
   ports: Record<string, api.Port[]>;
   execs: Record<string, { sandbox: string; kind: string }>;
+  /** displays are the open display sessions (DisplayService.Open), by session ID. */
+  displays: Record<string, { sandbox: string; claimed: boolean }>;
+  /**
+   * displayState sets the state of the display of a running sandbox, by
+   * sandbox ID. A sandbox with no entry has the state ready.
+   */
+  displayState: Record<string, { state: "starting" | "failed"; error?: string }>;
+  /** displayInput are the key and pointer events that the mock VNC servers got. */
+  displayInput: RFBInput;
   /**
    * update is the state of the updater (UpdateService.State). The mock
    * takes the channel from prefs.
@@ -315,6 +325,7 @@ export function demoState(now: number): MockState {
       cpu_usage_ns: 812_000_000_000,
       services: ["anthropic", "github"],
       kit: { refs: ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"], phase: "runtime" as api.KitPhase },
+      display: { width: 1280, height: 800 },
     }),
     sandbox(now, {
       id: "sb-2b81d0",
@@ -538,6 +549,9 @@ export function demoState(now: number): MockState {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },
     execs: {},
+    displays: {},
+    displayState: {},
+    displayInput: { keys: [], clicks: [], cutText: 0 },
     update: {
       enabled: true,
       state: "available",
@@ -880,6 +894,9 @@ export function xssState(now: number): MockState {
   const [a, b, c, d] = s.sandboxes;
   Object.assign(a, { name: probes.img, agent: probes.iframe, workspace: "/home/dev/" + probes.bidi, backend: probes.script });
   Object.assign(b, { name: probes.bidi, agent: probes.svg, workspace: "/home/dev/" + probes.iframe, warnings: [probes.script] });
+  // The display of b fails with a message of the guest.
+  b.display = { width: 1024, height: 768 };
+  s.displayState[b.id] = { state: "failed", error: probeText };
   Object.assign(c, { name: probes.isolate, workspace: probes.control, state: probes.img });
   Object.assign(d, { name: probes.control + " " + probes.zeroWidth, error: probeText, agent: probes.link });
   s.cpu = { [a.id]: 12.5, [b.id]: 3 };
