@@ -15,6 +15,7 @@ export const Agents: ReadonlyArray<{ name: string; label: string }> = [
   { name: "copilot", label: "GitHub Copilot CLI" },
   { name: "opencode", label: "OpenCode" },
   { name: "kiro", label: "Kiro CLI" },
+  { name: "docker-agent", label: "Docker Agent" },
   { name: "shell", label: "Shell (no agent)" },
 ];
 
