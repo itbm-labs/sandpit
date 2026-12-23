@@ -3,16 +3,20 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -93,10 +97,21 @@ func (l *eventLog) events() ([]api.Event, []string) {
 	return append([]api.Event(nil), l.evs...), append([]string(nil), l.raw...)
 }
 
+// notDaemonFiles are the base names that a search for secret values in the
+// files of the daemon leaves out: the secret store, the sandbox disks and
+// the templates. A sandbox disk is a set of folders with gVisor (upper,
+// work, docker, shadow and rootfs) and the file disk.img with a microVM.
+var notDaemonFiles = map[string]bool{
+	"secrets.json": true,
+	"upper":        true, "work": true, "docker": true, "shadow": true, "rootfs": true,
+	"disk.img":  true,
+	"templates": true,
+}
+
 // filesWith returns the regular files under the roots that contain one of
-// the values. It does not look into the folders of the skip list (base
-// names), and it leaves out files that it cannot read: in a rootless
-// sandbox, files of guest root belong to a subordinate ID.
+// the values. It does not look into the folders and the files of the skip
+// list (base names), and it leaves out files that it cannot read: in a
+// rootless sandbox, files of guest root belong to a subordinate ID.
 func filesWith(roots []string, skip map[string]bool, values ...string) []string {
 	var hits []string
 	for _, root := range roots {
@@ -113,20 +128,109 @@ func filesWith(roots []string, skip map[string]bool, values ...string) []string 
 			if !e.Type().IsRegular() || skip[e.Name()] {
 				return nil
 			}
-			b, err := os.ReadFile(p)
-			if err != nil {
-				return nil
-			}
-			for _, v := range values {
-				if strings.Contains(string(b), v) {
-					hits = append(hits, p)
-					break
-				}
+			if fileHas(p, values) {
+				hits = append(hits, p)
 			}
 			return nil
 		})
 	}
 	return hits
+}
+
+// fileHas tells if the file p contains one of the values. It reads the
+// file in parts, so a large file does not use much memory: the length of a
+// sparse file can be more than the memory of the host. It returns false
+// for a file that it cannot open, and it searches the part before a read
+// error.
+func fileHas(p string, values []string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	// keep is the number of bytes to keep from the last part: a value can
+	// start in one part and end in the next.
+	keep := 0
+	for _, v := range values {
+		keep = max(keep, len(v)-1)
+	}
+	buf := make([]byte, keep+256<<10)
+	n := 0
+	for {
+		m, err := io.ReadFull(f, buf[n:])
+		n += m
+		for _, v := range values {
+			if bytes.Contains(buf[:n], []byte(v)) {
+				return true
+			}
+		}
+		if err != nil {
+			return false
+		}
+		n = copy(buf, buf[n-keep:n])
+	}
+}
+
+// TestFilesWith checks the search of the "no secret in logs" tests: it
+// finds a value at each place of a file, it leaves out the sandbox disks,
+// and its memory does not grow with the length of a file. The disk of a
+// microVM is a sparse file of 64 GiB by default.
+func TestFilesWith(t *testing.T) {
+	const value = "sk-test-0123456789abcdef"
+	const part = 256 << 10
+	root := t.TempDir()
+	write := func(name string, size, at int64) string {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := f.Truncate(size); err != nil {
+			t.Fatal(err)
+		}
+		if at >= 0 {
+			if _, err := f.WriteAt([]byte(value), at); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return p
+	}
+
+	var want []string
+	// The parts end near a multiple of part, so these offsets put the
+	// value before, on and after each limit between two parts.
+	for i := int64(-2 * int64(len(value))); i <= 2*int64(len(value)); i++ {
+		want = append(want, write(fmt.Sprintf("log/%03d", i+100), 3*part, 2*part+i))
+	}
+	want = append(want, write("log/start", 10, 0), write("log/end", part, part-int64(len(value))))
+	write("log/none", 3*part, -1)
+	write("log/empty", 0, -1)
+	write("sandboxes/a/disk.img", part, 100)
+	write("sandboxes/b/upper/file", part, 100)
+	slices.Sort(want)
+	got := filesWith([]string{root}, notDaemonFiles, "not-there", value)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("filesWith found %d files, want %d:\n%v\n%v", len(got), len(want), got, want)
+	}
+
+	const size = 256 << 20
+	big := write("big/file", size, size-int64(len(value)))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	got = filesWith([]string{filepath.Dir(big)}, notDaemonFiles, value)
+	runtime.ReadMemStats(&after)
+	if !slices.Equal(got, []string{big}) {
+		t.Errorf("filesWith found %v, want %s", got, big)
+	}
+	if n := after.TotalAlloc - before.TotalAlloc; n > 16<<20 {
+		t.Errorf("the search of a file of %d bytes allocated %d bytes", int64(size), n)
+	}
 }
 
 // headerValues returns all header values of a request as one string, for
@@ -468,12 +572,8 @@ func TestCredentials(t *testing.T) {
 		// The files of the daemon: state, sandbox files, runtime files
 		// and the other files of the config folder. The secret store
 		// itself, the sandbox disk and the templates are left out.
-		skip := map[string]bool{
-			"secrets.json": true, "upper": true, "work": true, "docker": true, "shadow": true,
-			"rootfs": true, "templates": true,
-		}
 		roots := []string{d.Paths.StateDir, d.Paths.DataDir, d.Paths.RuntimeDir, d.Paths.ConfigDir}
-		if hits := filesWith(roots, skip, reals...); len(hits) > 0 {
+		if hits := filesWith(roots, notDaemonFiles, reals...); len(hits) > 0 {
 			t.Errorf("these files of the daemon have a real secret value: %v", hits)
 		}
 	})

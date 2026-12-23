@@ -781,12 +781,8 @@ func (e *oauthEnv) checkNoSecrets(t *testing.T, sandboxes ...string) {
 	}
 	// The files of the daemon. The secret store, the sandbox disks and the
 	// templates are left out.
-	skip := map[string]bool{
-		"secrets.json": true, "upper": true, "work": true, "docker": true, "shadow": true,
-		"rootfs": true, "templates": true,
-	}
 	roots := []string{d.Paths.StateDir, d.Paths.DataDir, d.Paths.RuntimeDir, d.Paths.ConfigDir}
-	if hits := filesWith(roots, skip, append(secrets, shown...)...); len(hits) > 0 {
+	if hits := filesWith(roots, notDaemonFiles, append(secrets, shown...)...); len(hits) > 0 {
 		t.Errorf("these files of the daemon have a secret value, a state value or a user code of the fake provider: %v", hits)
 	}
 }
