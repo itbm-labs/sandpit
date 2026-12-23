@@ -884,11 +884,10 @@ commit SHAs.
 `guest.yml` also runs when `internal/vmm`, `internal/backend/microvm`,
 `internal/guestproto` or `internal/guest/agent` changes, for the KVM smoke
 test. `templates.yml` runs when `templates/` changes. All end-to-end jobs
-on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. The jobs of `desktop.yml` run
-only when the repository variable `SANDPIT_DESKTOP_CI` is `true`. The jobs
-of `kits.yml`, `helpers-latest.yml` and `ocsf-drift.yml` and the SDK jobs
-of `ci.yml` also need a repository variable (see the table below). The
-weekly workflows never run for a pull request.
+on Linux set `SANDPIT_TEST_REQUIRE_IPV6=1`. `desktop.yml` runs when
+the desktop app, or the Go code or packaging that it uses, changes. The
+jobs of `kits.yml`, `helpers-latest.yml` and `ocsf-drift.yml` need a
+repository variable (see the table below). The weekly workflows never run for a pull request.
 
 A push and a pull request always run every job of `ci.yml`. For a manual
 run, the input `jobs` selects the jobs: `all` (the default), or a list of
@@ -915,12 +914,10 @@ These repository variables and secrets turn on jobs or give them keys:
 
 | Name | Kind | Use |
 | --- | --- | --- |
-| `SANDPIT_DESKTOP_CI` | Variable | `true` turns on the jobs of `desktop.yml`. |
 | `SANDPIT_AGENTS_LATEST` | Variable | `true` turns on `agents-latest.yml`. |
 | `GHCR_TOKEN` | Secret | A token with the `write:packages` scope, for the push of the base template to `TEMPLATE_REGISTRY`. The workflow does not use it when the registry is in `ghcr.io/<owner of the repository>`. |
 | `GHCR_USER` | Variable | The user name of `GHCR_TOKEN`. The workflow uses it only with that token. |
 | `TEMPLATE_REGISTRY` | Variable | The registry of the base template. The default is `ghcr.io/itbm/sandpit`. |
-| `SANDPIT_CI_SDK` | Variable | `true` turns on the jobs `sdk`, `sdk-macos` and `sdk-windows` of `ci.yml`. |
 | `SANDPIT_CI_KITS` | Variable | `true` turns on the jobs of `kits.yml`. |
 | `SANDPIT_HELPERS_LATEST` | Variable | `true` turns on `helpers-latest.yml`. |
 | `SANDPIT_OCSF_DRIFT` | Variable | `true` turns on `ocsf-drift.yml`. |

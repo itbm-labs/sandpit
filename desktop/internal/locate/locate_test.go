@@ -25,7 +25,11 @@ func TestBinaryNextToApp(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test uses Unix file modes")
 	}
-	root := t.TempDir()
+	// Binary gives the path after links. On macOS, /tmp is itself a link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	app := filepath.Join(root, "app", "sandpit-desktop")
 	writeExe(t, app, 0o755)
 	writeExe(t, filepath.Join(root, "app", "sandpit"), 0o755)
@@ -94,8 +98,9 @@ func TestBinaryPathAndInstallDirs(t *testing.T) {
 }
 
 func TestBinaryNotFound(t *testing.T) {
+	nowhere := filepath.Join(t.TempDir(), "nowhere")
 	o := Options{
-		Executable: func() (string, error) { return "/nowhere/app", nil },
+		Executable: func() (string, error) { return filepath.Join(nowhere, "app"), nil },
 		LookPath:   noPath,
 		Stat:       func(string) (os.FileInfo, error) { return nil, os.ErrNotExist },
 		GOOS:       "linux",
@@ -104,7 +109,7 @@ func TestBinaryNotFound(t *testing.T) {
 	if !errors.Is(err, ErrNotFound) {
 		t.Fatalf("Binary = %v, want ErrNotFound", err)
 	}
-	for _, s := range []string{"/nowhere", "PATH", "/usr/local/bin"} {
+	for _, s := range []string{nowhere, "PATH", "/usr/local/bin"} {
 		if !strings.Contains(err.Error(), s) {
 			t.Errorf("error %q does not name %s", err, s)
 		}
@@ -121,10 +126,9 @@ func TestBinaryBadName(t *testing.T) {
 
 func TestBinaryWindows(t *testing.T) {
 	var seen []string
+	app := filepath.Join(t.TempDir(), "sandpit-desktop.exe")
 	o := Options{
-		Executable: func() (string, error) {
-			return filepath.Join(string(filepath.Separator), "apps", "sandpit-desktop.exe"), nil
-		},
+		Executable:   func() (string, error) { return app, nil },
 		EvalSymlinks: func(p string) (string, error) { return p, nil },
 		LookPath:     noPath,
 		Stat: func(p string) (os.FileInfo, error) {

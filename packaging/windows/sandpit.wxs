@@ -98,8 +98,16 @@
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <!-- Windows 10 version 2004 (build 19041) or later. The openvmm backend
-         needs the Windows Hypervisor Platform and AF_UNIX sockets. -->
-    <Launch Condition="Installed OR WindowsBuildNumber &gt;= 19041"
+         needs the Windows Hypervisor Platform and AF_UNIX sockets. Windows
+         Installer tells each package that Windows 10 and 11 are Windows 8.1
+         (VersionNT is 603 and WindowsBuild is 9600), so the build number
+         comes from the registry. -->
+    <Property Id="WINDOWS_BUILD" Secure="yes">
+      <RegistrySearch Id="WindowsBuildSearch" Root="HKLM"
+                      Key="SOFTWARE\Microsoft\Windows NT\CurrentVersion"
+                      Name="CurrentBuildNumber" Type="raw" Bitness="always64" />
+    </Property>
+    <Launch Condition="Installed OR WINDOWS_BUILD &gt;= 19041"
             Message="Sandpit needs Windows 10 version 2004 or later, or Windows 11." />
 
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/itbm/sandpit" />

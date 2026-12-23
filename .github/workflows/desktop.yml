@@ -1,7 +1,6 @@
 # CI of the Sandpit desktop app (desktop/, a separate Go module).
 #
-# The jobs are off until the desktop app is ready. Then the maintainers set
-# the repository variable SANDPIT_DESKTOP_CI to "true". The jobs:
+# The jobs:
 #
 #   desktop-unit      go vet, the unit tests (race) and the fuzz targets of
 #                     the packages that do not need Wails. These packages
@@ -83,7 +82,6 @@ env:
 jobs:
   desktop-unit:
     name: Desktop unit tests (no GTK)
-    if: vars.SANDPIT_DESKTOP_CI == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -126,7 +124,6 @@ jobs:
 
   desktop-frontend:
     name: Desktop front end
-    if: vars.SANDPIT_DESKTOP_CI == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -173,7 +170,6 @@ jobs:
 
   desktop-bindings:
     name: Desktop bindings are up to date
-    if: vars.SANDPIT_DESKTOP_CI == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -198,7 +194,6 @@ jobs:
 
   desktop-linux:
     name: Desktop app on Linux (GTK 4)
-    if: vars.SANDPIT_DESKTOP_CI == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -322,7 +317,6 @@ jobs:
   desktop-macos:
     name: Desktop app on macOS
     # macos-15 is an Apple-silicon (arm64) runner.
-    if: vars.SANDPIT_DESKTOP_CI == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -405,7 +399,6 @@ jobs:
 
   desktop-windows:
     name: Desktop app on Windows
-    if: vars.SANDPIT_DESKTOP_CI == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -545,7 +538,6 @@ jobs:
 
   service-linux:
     name: Daemon user service on Linux (systemd)
-    if: vars.SANDPIT_DESKTOP_CI == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:

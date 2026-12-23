@@ -130,7 +130,7 @@ func TestOpenFolder(t *testing.T) {
 			t.Fatalf("OpenFolder(%s): %v", id, err)
 		}
 	}
-	want := [][]string{{"/usr/bin/xdg-open", ws}, {"/usr/bin/xdg-open", ws}}
+	want := [][]string{{fakeFileManager, ws}, {fakeFileManager, ws}}
 	if got := e.runner.all(); !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("runs = %q, want %q", got, want)
 	}
@@ -173,7 +173,7 @@ func TestOpenInEditor(t *testing.T) {
 	if err := e.set.Sandbox.OpenInEditor(ctx, "ws1"); err != nil {
 		t.Fatal(err)
 	}
-	want := [][]string{{"/usr/bin/code", ws}, {"/usr/bin/zed", ws}}
+	want := [][]string{{fakeProgram("code"), ws}, {fakeProgram("zed"), ws}}
 	if got := e.runner.all(); !slices.EqualFunc(got, want, slices.Equal) {
 		t.Fatalf("runs = %q, want %q", got, want)
 	}
