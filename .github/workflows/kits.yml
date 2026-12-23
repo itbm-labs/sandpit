@@ -3,7 +3,13 @@
 #
 # - kit-tck-runtime runs make kit-tck on the gVisor backend: the runtime
 #   suite, with the adapter of test/kittck/adapter. A failed check that
-#   test/kittck/adapter/waivers.txt does not name fails the job.
+#   test/kittck/adapter/waivers.txt does not name fails the job. A run of
+#   all types takes about 6.5 hours, and GitHub stops a job of a hosted
+#   runner after 6 hours. So the job is a matrix: each part claims some of
+#   the capability types (SANDPIT_KIT_TCK_CLAIM), and the parts run at the
+#   same time.
+# - kit-tck-parts reads the reports of the parts, and fails when no part ran
+#   a check.
 # - kit-tck-validate runs make kit-tck-validate: it builds the test kits and
 #   the example kits claude and codex with sandpit kit build, and runs the
 #   validator suite on each one. The example kits build on images of
@@ -45,11 +51,34 @@ env:
   GOTOOLCHAIN: auto
 
 jobs:
+  # Each part claims agent-context@1, agent-context@2 and lifecycle@1,
+  # because the test kits of the other types use them, and because the
+  # checks with no type run in each part. A check that needs two types runs
+  # only in a part with both, so keep these types together:
+  #   - agent-skill@1 and agent-skills@1
+  #   - docker-auth@1 and network-policy@2
+  #   - dockerd@1, host-mount@1 and volume@1
+  #   - host-port@1 and port@1
+  # The kit-tck-parts job checks this. The suite has no check for the last
+  # types of the part "ports". They are in the list so that the parts
+  # together claim all types of Sandpit.
   kit-tck-runtime:
-    name: Kit runtime suite (gVisor)
+    name: Kit runtime suite (gVisor, ${{ matrix.part }})
     if: vars.SANDPIT_CI_KITS == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: skills
+            claim: agent-skill@1,agent-skills@1,sbx@1,clipboard@1,open-url@1
+          - part: network
+            claim: network-policy@1,network-policy@2,credential@1,docker-auth@1,kit-registry@1,git-identity@1,ssh-agent@1
+          - part: volumes
+            claim: volume@1,dockerd@1,host-mount@1,privileged@1,resources@1
+          - part: ports
+            claim: host-port@1,port@1,long-running@1,auto-restart@1,acp@1,agent-sessions@1,agent-sessions@2,agent-interactive-sessions@1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -86,14 +115,37 @@ jobs:
         env:
           SANDPIT_E2E_REQUIRE: "1"
           SANDPIT_E2E_KIT_TCK_OUT: ${{ runner.temp }}/kit-tck
-        run: make kit-tck KIT_TCK_FLAGS='-v -count=1 -timeout 340m'
+          SANDPIT_KIT_TCK_CLAIM: agent-context@1,agent-context@2,lifecycle@1,${{ matrix.claim }}
+        # The time limit of the test is shorter than the time limit of the
+        # job, so that a slow run still shows its log.
+        run: make kit-tck KIT_TCK_FLAGS='-v -count=1 -timeout 320m'
       - name: Upload the report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: kit-tck-runtime-gvisor
+          name: kit-tck-runtime-gvisor-${{ matrix.part }}
           path: ${{ runner.temp }}/kit-tck/runtime/runtime.json
           if-no-files-found: warn
+
+  # A part with failed checks also has a report, so the job runs after a
+  # failed part. A part with no report makes the job fail: its checks then
+  # ran in no part.
+  kit-tck-parts:
+    name: Kit runtime suite (all parts)
+    needs: kit-tck-runtime
+    if: ${{ !cancelled() && vars.SANDPIT_CI_KITS == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: kit-tck-runtime-gvisor-*
+          path: ${{ runner.temp }}/reports
+      - name: Check that each check ran in a part
+        run: sh scripts/kit-tck.sh parts "$RUNNER_TEMP"/reports/*/runtime.json
 
   kit-tck-validate:
     name: Kit validator suite

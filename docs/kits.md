@@ -1042,6 +1042,7 @@ specification module with the latest version.
 | `KIT_TCK_WAIVERS` | The waiver file. The default is `test/kittck/adapter/waivers.txt`. For a user that is not root and does not have the UID 1000, the default also has the lines of `test/kittck/adapter/waivers-rootless.txt` (see [Waivers](#waivers)). An empty value uses no waivers. |
 | `KIT_TCK_KITS` | The test kits of the suite that `validate` builds. The default is `workload egress`. |
 | `KIT_TCK_EXAMPLES` | The example kits of the specification that `validate` builds. The default is `claude codex`. An empty value builds no example. |
+| `KIT_TCK_UNCLAIMED` | The types that `scripts/kit-tck.sh parts` does not check. The default is `kvm@1`. |
 | `SANDPIT_KIT_TCK_CLAIM` | The types that the adapter claims, for example `sbx@1,volume@1`. The adapter turns off all other types. |
 | `SANDPIT_KIT_TCK_BASE` | The template of the builder sandbox of `sandpit kit build`. |
 
@@ -1206,16 +1207,24 @@ on a manual run. Its jobs run only when the repository variable
 
 | Job | What it does |
 | --- | --- |
-| `kit-tck-runtime` | Runs `make kit-tck` on the gVisor backend, and keeps the report. |
+| `kit-tck-runtime` | Runs `make kit-tck` on the gVisor backend in four parts at the same time, and keeps the reports. |
+| `kit-tck-parts` | Fails when no part ran a check of a type that Sandpit claims. |
 | `kit-tck-validate` | Runs `make kit-tck-validate`. Without the secrets `DHI_USERNAME` and `DHI_TOKEN`, it validates the test kits only. |
 | `kit-tck-microvm` | Runs `make kit-tck` on the libkrun backend. It needs a self-hosted Linux runner with `/dev/kvm`, and runs only on a manual run. |
 | `kit-spec-drift` | Fails when a newer version of the specification module is available. |
 
-The job `kit-tck-runtime` runs on a GitHub-hosted runner, with a time
-limit of 6 hours. A run of all types took more than 6 hours on the host of
-the [results](#results), so the job can stop before the end. Run the
-runtime suite on a faster runner, or with `SANDPIT_KIT_TCK_CLAIM` for a
-part of the types.
+GitHub stops a job on a hosted runner after 6 hours, and a run of all types
+took more than 6 hours on the host of the [results](#results). So each part
+of the job `kit-tck-runtime` sets `SANDPIT_KIT_TCK_CLAIM` to some of the
+types. The job `kit-tck-parts` then runs this command on the reports:
+
+```sh
+scripts/kit-tck.sh parts REPORT...
+```
+
+The command fails when no report has a result for a check. The variable
+`KIT_TCK_UNCLAIMED` names the types that Sandpit does not claim. The
+default is `kvm@1`.
 
 ## Correct problems
 

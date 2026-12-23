@@ -30,6 +30,14 @@
 # which also runs the KVM smoke test. A change of the inputs of guest.yml
 # (packaging/guest) thus gives new artefacts for the tests of the same run.
 #
+# A push and a pull request always run every job. A manual run has the
+# input "jobs", so that a maintainer can start only some jobs while they
+# fix one platform, for example "windows macos". Each job reads the input
+# only in the expression of its "if". Do not use the input in a run script:
+# it is text that a person typed. An "if" adds a space before and after the
+# input and looks for " <job id> ", so that "sdk" does not also select
+# "sdk-macos". A name that is not a job ID selects no job.
+#
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 
 name: CI
@@ -39,12 +47,20 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      jobs:
+        description: "The IDs of the jobs to run, with spaces between them, for example: windows macos. all runs every job."
+        default: all
+        type: string
 
 permissions:
   contents: read
 
+# A new run takes the place of a run that waits in the same group. The event
+# is part of the group, so that a manual run of some jobs never takes the
+# place of the full run of a push.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -63,6 +79,10 @@ env:
 jobs:
   lint:
     name: Format, vet and generated code
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' lint ') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,6 +107,10 @@ jobs:
 
   proto-check:
     name: Plug-in protocol and its generated code
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' proto-check ') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -104,6 +128,10 @@ jobs:
 
   test:
     name: Unit tests (race)
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' test ') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,12 +140,26 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - name: Install the OpenSSH client
+      - name: Install the OpenSSH client, newuidmap and newgidmap
         # The SSH agent tests use the real ssh-agent and ssh when they are
-        # installed.
+        # installed. The tests of the rootless plan (TestExportChangesRootlessPlan
+        # and TestReviewReadsRootlessPlan) need newuidmap and newgidmap.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends openssh-client
+          sudo apt-get install -y --no-install-recommends openssh-client uidmap
+      - name: Give the runner user subordinate IDs
+        run: |
+          user="$(id -un)"
+          grep -q "^${user}:" /etc/subuid || echo "${user}:100000:65536" | sudo tee -a /etc/subuid
+          grep -q "^${user}:" /etc/subgid || echo "${user}:100000:65536" | sudo tee -a /etc/subgid
+      - name: Permit unprivileged user namespaces
+        # Ubuntu restricts unprivileged user namespaces with AppArmor. The
+        # unit tests build sandpit-vmm in a temporary folder, so a path-based
+        # AppArmor profile cannot cover it. CI turns the restriction off.
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          fi
       - name: go test -race
         env:
           # The runners have IPv6. A test that needs IPv6 fails here, and
@@ -127,6 +169,10 @@ jobs:
 
   fuzz:
     name: Fuzz (short)
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' fuzz ') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,6 +186,10 @@ jobs:
 
   build:
     name: Build (${{ matrix.goarch }})
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' build ') }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -189,6 +239,10 @@ jobs:
 
   macos:
     name: macOS (vz backend)
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' macos ') }}
     # macos-15 is an Apple-silicon (arm64) runner.
     runs-on: macos-15
     timeout-minutes: 60
@@ -275,17 +329,28 @@ jobs:
         env:
           CGO_ENABLED: "1"
         run: |
-          go test -race -count=1 \
+          go test -race -count=1 -timeout 5m \
             ./internal/vmm/vz/... ./internal/vmm/vmmconf/... ./internal/vmm/vmspec/... \
             ./internal/backend/microvm/... ./internal/backend/helperproc/... \
             ./internal/peercred/... ./internal/fsevents/... ./internal/gateway/netstack/... \
-            ./internal/helperproto/... ./internal/guestproto/...
-          go test -race -count=1 -run '^(TestMakeDrivers|TestReleaseLibDir)$' ./internal/daemon/
+            ./internal/helperproto/... ./internal/guestproto/... \
+            ./internal/fswatch/... ./internal/service/... ./internal/sshagent/... \
+            ./internal/review/... ./internal/workspace/... ./internal/orgpolicy/... \
+            ./internal/secrets/... ./pkg/client/...
+
+      # Each step runs also when an earlier step fails, so that one run
+      # shows all the failures.
+      - name: Tests of the daemon on macOS
+        if: ${{ !cancelled() }}
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -count=1 -timeout 5m -run '^(TestMakeDrivers|TestReleaseLibDir)$' ./internal/daemon/
 
       # The tests write items to the login keychain of the runner user and
       # remove them. A value larger than one keychain item goes into
       # chunks. The time limit stops a test that waits for a dialog.
       - name: Tests with the real keychain
+        if: ${{ !cancelled() }}
         timeout-minutes: 10
         env:
           SANDPIT_TEST_KEYCHAIN: "1"
@@ -296,6 +361,7 @@ jobs:
       # step stops a test that waits for a Linux feature before the time
       # limit of the job stops the job.
       - name: All unit tests (information only)
+        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 20
         env:
@@ -304,6 +370,10 @@ jobs:
 
   windows:
     name: Windows (${{ matrix.arch }})
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' windows ') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -360,21 +430,33 @@ jobs:
       - name: Unit tests of the Windows code
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          go test -count=1 `
+          go test -count=1 -timeout 5m `
             ./internal/winsec/... ./internal/winjail/... ./internal/peercred/... `
             ./internal/paths/... ./internal/secrets/... ./internal/fsevents/... `
             ./internal/backend/microvm/... ./internal/backend/helperproc/... `
             ./internal/vmm/openvmm/... ./internal/vmm/diskusage/... `
             ./internal/workspace/... ./internal/sshagent/... ./internal/review/... `
             ./internal/orgpolicy/... ./internal/editor/... ./internal/tokens/... `
-            ./pkg/client/...
-          go test -count=1 -run '^(TestMakeDrivers|TestReleaseLibDirWindows|TestDenyRestricted|TestPipe[A-Za-z]*|TestShutdownOverAPI)$' ./internal/daemon/
-          go test -count=1 -run '^(TestShutdown[A-Za-z]*|TestSystemInfoUser)$' ./internal/server/
-          go test -count=1 -run '^(TestWindows[A-Za-z]*|TestCheckHypervisor|TestSameFileContent|TestIsMicroVMOpenVMM)$' ./internal/cli/
+            ./internal/fswatch/... ./pkg/client/...
+
+      # Each step runs also when an earlier step fails, so that one run
+      # shows all the failures.
+      - name: Tests of the daemon on Windows
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -timeout 5m -run '^(TestMakeDrivers|TestReleaseLibDirWindows|TestDenyRestricted|TestPipe[A-Za-z]*|TestShutdownOverAPI)$' ./internal/daemon/
+
+      - name: Tests of the API server on Windows
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -timeout 5m -run '^(TestShutdown[A-Za-z]*|TestSystemInfoUser)$' ./internal/server/
+
+      - name: Tests of the CLI on Windows
+        if: ${{ !cancelled() }}
+        run: go test -count=1 -timeout 5m -run '^(TestWindows[A-Za-z]*|TestCheckHypervisor|TestSameFileContent|TestIsMicroVMOpenVMM)$' ./internal/cli/
 
       # The tests use the Credential Manager of the runner user. They skip
       # when the logon session of the runner has no Credential Manager.
       - name: Tests with the real Credential Manager
+        if: ${{ !cancelled() }}
         env:
           SANDPIT_TEST_KEYCHAIN: "1"
         run: go test -count=1 -v -run '^TestRealKeychain' ./internal/secrets/
@@ -383,6 +465,7 @@ jobs:
       # remote helper. No daemon runs, so the daemon check fails. This step
       # shows the result and does not fail the job.
       - name: sandpit doctor (information only)
+        if: ${{ !cancelled() }}
         continue-on-error: true
         run: |
           $env:PATH = (Join-Path $PWD 'bin') + [System.IO.Path]::PathSeparator + $env:PATH
@@ -393,12 +476,17 @@ jobs:
       # step stops a test that waits for a Linux feature before the time
       # limit of the job stops the job.
       - name: All unit tests (information only)
+        if: ${{ !cancelled() }}
         continue-on-error: true
         timeout-minutes: 20
         run: go test -count=1 ./...
 
   e2e:
     name: End-to-end tests (gVisor)
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' e2e ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -443,7 +531,9 @@ jobs:
       # The tests of the organisation policy need a test build: only a
       # test build reads SANDPIT_ORG_POLICY_DIR. Only root can own an
       # organisation policy folder, so root writes the bundles of the
-      # tests to a folder of root.
+      # tests to a folder of root. The owner check also refuses a folder when
+      # other users can write to a folder above it. /opt has the mode 0777 on
+      # the GitHub runners, so the step removes that write access first.
       - name: Build for the tests and prepare the organisation policy bundles
         env:
           GOFLAGS: -tags=e2e
@@ -452,6 +542,7 @@ jobs:
           make build
           go test -c -tags e2e -o "$RUNNER_TEMP/e2e.test" ./test/e2e
           bundles=/opt/sandpit-e2e-org
+          sudo chmod go-w /opt
           sudo rm -rf "$bundles"
           sudo env SANDPIT_E2E_REQUIRE=1 "SANDPIT_E2E_RUNSC=$SANDPIT_E2E_RUNSC" "SANDPIT_E2E_ORG_PREPARE=$bundles" \
             "$RUNNER_TEMP/e2e.test" -test.v -test.run '^TestOrgPrepareBundles$'
@@ -485,6 +576,10 @@ jobs:
   # daemons of the runner user.
   remote:
     name: End-to-end tests (remote daemons and move)
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' remote ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -536,7 +631,11 @@ jobs:
   # environment that make sdk-check makes.
   sdk:
     name: SDKs (TypeScript and Python)
-    if: vars.SANDPIT_CI_SDK == 'true'
+    if: >-
+      ${{ vars.SANDPIT_CI_SDK == 'true' && (
+      github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' sdk ')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -591,7 +690,11 @@ jobs:
   # the job has no end-to-end tests.
   sdk-macos:
     name: SDKs on macOS
-    if: vars.SANDPIT_CI_SDK == 'true'
+    if: >-
+      ${{ vars.SANDPIT_CI_SDK == 'true' && (
+      github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' sdk-macos ')) }}
     # macos-15 is an Apple-silicon (arm64) runner.
     runs-on: macos-15
     timeout-minutes: 30
@@ -624,7 +727,11 @@ jobs:
   # So the unit tests show their result, and do not fail the job.
   sdk-windows:
     name: SDKs on Windows
-    if: vars.SANDPIT_CI_SDK == 'true'
+    if: >-
+      ${{ vars.SANDPIT_CI_SDK == 'true' && (
+      github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' sdk-windows ')) }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:
@@ -682,9 +789,15 @@ jobs:
           if ($ts -ne 0 -or $py -ne 0) { exit 1 }
 
   # Builds the guest artefacts of the microVM backends, or takes them from
-  # the cache of guest.yml.
+  # the cache of guest.yml. The e2e-libkrun job needs the artefacts, so a
+  # manual run of that job also runs this one.
   guest:
     name: Guest artefacts
+    if: >-
+      ${{ github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' guest ') ||
+      contains(format(' {0} ', inputs.jobs), ' e2e-libkrun ') }}
     uses: ./.github/workflows/guest.yml
 
   e2e-libkrun:
@@ -693,7 +806,11 @@ jobs:
     # The job needs only the amd64 artefacts, so a failed Arm64 build or a
     # failed smoke test does not stop it. When the amd64 build fails, the
     # download fails.
-    if: ${{ !cancelled() }}
+    if: >-
+      ${{ !cancelled() && (
+      github.event_name != 'workflow_dispatch' ||
+      contains(format(' {0} ', inputs.jobs), ' all ') ||
+      contains(format(' {0} ', inputs.jobs), ' e2e-libkrun ')) }}
     # The kvm-smoke job of guest.yml uses the same runner image, which has
     # /dev/kvm.
     runs-on: ubuntu-26.04

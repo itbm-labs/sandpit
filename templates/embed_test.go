@@ -253,11 +253,11 @@ func TestBaseImage(t *testing.T) {
 		t.Errorf("BaseImage does not use the setting")
 	}
 	for base, want := range map[string][]string{
-		"ghcr.io/sandpit/base:1":              {"ghcr.io:443", "pkg-containers.githubusercontent.com:443"},
-		"sandpit/base:1":                      FrontendHosts(),
-		"index.docker.io/sandpit/base:1":      FrontendHosts(),
-		"registry.example.com/sandpit/base:1": {"registry.example.com:443"},
-		"localhost:5000/sandpit/base:1":       {"localhost:5000"},
+		"ghcr.io/sandpit/base:1":                                             {"ghcr.io:443", "pkg-containers.githubusercontent.com:443"},
+		"sandpit/base:1":                                                     FrontendHosts(),
+		"index.docker.io/sandpit/base:1":                                     FrontendHosts(),
+		"registry.example.com/sandpit/base:1":                                {"registry.example.com:443"},
+		"localhost:5000/sandpit/base:1":                                      {"localhost:5000"},
 		"registry.example.com:8443/team/b@sha256:" + strings.Repeat("c", 64): {"registry.example.com:8443"},
 	} {
 		got, err := BaseHosts(base)
