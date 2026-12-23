@@ -181,9 +181,9 @@ const (
 // systemPaths are the guest paths that a share or a shadow folder must not
 // cover and must not be in. Stage 0 or the guest agent mounts their own
 // file systems there, or makes their own folders. It is the list of
-// guestproto.ParseBootConfig, with the SSH agent, BROWSER and review
+// guestproto.ParseBootConfig, with the SSH agent, BROWSER, review and kit
 // folders.
-var systemPaths = []string{"/proc", "/sys", "/dev", guestproto.GuestDir, "/run/sandpit", guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, "/etc/resolv.conf", "/etc/hosts"}
+var systemPaths = []string{"/proc", "/sys", "/dev", guestproto.GuestDir, "/run/sandpit", guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, guestproto.KitDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // errWrongHelper tells that the helper socket belongs to another helper:
 // another sandbox, or another kind of helper. Start does not wait for it.
@@ -924,6 +924,11 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		return err
 	}
 	boot := bootConfig(spec)
+	reset, err := resetPending(data)
+	if err != nil {
+		return err
+	}
+	boot.ResetRoot = reset
 	if err := boot.Validate(); err != nil {
 		return fmt.Errorf("the boot configuration of the sandbox: %w", err)
 	}
@@ -981,6 +986,12 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 		c.kill()
 		d.cleanupStopped(run)
 		return fmt.Errorf("start sandbox %s: %w%s", spec.ID, err, logTail(logPath))
+	}
+	if reset {
+		// Stage 0 removed the old upper layer.
+		if err := clearReset(data); err != nil {
+			return fmt.Errorf("remove the mark of the root reset of sandbox %s: %w", spec.ID, err)
+		}
 	}
 	return nil
 }

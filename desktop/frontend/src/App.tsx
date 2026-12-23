@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { DaemonBanner } from "./components/DaemonBanner.tsx";
 import { Nav } from "./components/Nav.tsx";
-import { navigate, useRoutePath } from "./lib/router.ts";
+import { currentPath, navigate, useRoutePath } from "./lib/router.ts";
 import { AppService } from "./lib/services.ts";
 import { defaultPath, resolve, RouteView } from "./routes.tsx";
 
@@ -12,7 +12,10 @@ export function App() {
   const path = useRoutePath();
   const [appVersion, setAppVersion] = useState("");
   useEffect(() => {
-    if (path === "/") {
+    // The hash can change after the render and before this effect, for
+    // example when the Go side shows a route at the start. Keep that
+    // route: go to the default route only when the route is still "/".
+    if (path === "/" && currentPath() === "/") {
       navigate(defaultPath, { replace: true });
     }
   }, [path]);

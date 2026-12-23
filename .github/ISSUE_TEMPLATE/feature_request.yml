@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Look at the roadmap in the README first. Many features come in a later phase.
+        Read the README and the open issues first. Sandpit may already have the feature, or an issue may already ask for it.
   - type: textarea
     id: problem
     attributes:

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"path"
@@ -77,34 +78,39 @@ type daemonView struct {
 	storeDir string
 }
 
-// daemonView asks the daemon for its system information and reads the
-// settings file that the daemon names there. The CLI and the daemon are on
-// the same host. When the CLI cannot read the file, it uses the defaults
-// and prints a warning: the daemon then reports a template that does not
-// exist.
+// daemonView asks the daemon for its system information and for its
+// settings (getDaemonSettings): the base image of the templates and the
+// templates of the agents. The daemon can be on another computer, so the
+// CLI never reads the settings file of the daemon. The CLI reads the
+// template folder only for a local daemon (see sendBase). When the daemon
+// does not give its settings, the CLI uses the defaults and prints a
+// warning: the daemon then reports a template that does not exist.
 func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 	v := daemonView{settings: config.Defaults(), arch: runtime.GOARCH}
-	file := ""
 	if info, err := c.SystemInfo(ctx); err == nil {
 		if info.Arch != "" {
 			v.arch = info.Arch
 		}
-		file = info.Paths["settings"]
-		v.storeDir = info.Paths["templates"]
-	}
-	if file == "" {
-		p, err := a.d.Paths()
-		if err != nil {
-			return v
+		if !c.Remote() {
+			v.storeDir = info.Paths["templates"]
 		}
-		file = p.SettingsFile()
 	}
-	s, err := config.Load(file)
+	ds, err := c.DaemonSettings(ctx)
 	if err != nil {
-		a.warnf("cannot read the settings %s: %s. The CLI uses the default base image %s.", file, oneLine(err.Error()), officialtemplates.DefaultBaseImage())
+		a.warnf("cannot read the settings of the daemon: %s. The CLI uses the default base image %s.", oneLine(apiMessage(err)), officialtemplates.DefaultBaseImage())
 		return v
 	}
-	v.settings = s
+	if ds.TemplatesBaseImage != nil {
+		b := strings.TrimSpace(*ds.TemplatesBaseImage)
+		if _, err := officialtemplates.NormaliseBase(b); b != "" && err != nil {
+			a.warnf("the daemon gives a base image that is not valid: %s. The CLI uses the default base image %s.", oneLine(err.Error()), officialtemplates.DefaultBaseImage())
+			return v
+		}
+		v.settings.Templates.BaseImage = b
+	}
+	if ds.Agents != nil {
+		v.settings.Agents = maps.Clone(*ds.Agents)
+	}
 	return v
 }
 
@@ -417,19 +423,23 @@ func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, wh
 // from the template store into /work/sandpit-base of the builder sandbox,
 // as an OCI image layout, and returns the build context
 // "oci-layout://sandpit-base@<digest>". The builder sandbox runs from the
-// base image, so the store has it. When the CLI cannot read the store, the
-// build downloads the base image again: sendBase then checks the network
-// policy for the registry of the base image, and returns
-// "docker-image://<base>".
+// base image, so the store has it. When the CLI cannot read the store, for
+// example because the daemon is on another computer, the build downloads
+// the base image again: sendBase then checks the network policy for the
+// registry of the base image, and returns "docker-image://<base>".
 func (a *app) sendBase(ctx context.Context, c *client.Client, v daemonView, name, base string, sb *api.Sandbox) (string, error) {
 	digest := ""
-	if sb != nil && sb.Template.Digest != nil {
-		digest = *sb.Template.Digest
-	}
-	if digest == "" {
-		digest = a.templateDigest(ctx, c, base)
-	}
 	err := errors.New("the template store has no copy of the base image")
+	if c.Remote() {
+		err = errors.New("the template store is on the server, and this computer cannot read it")
+	} else {
+		if sb != nil && sb.Template.Digest != nil {
+			digest = *sb.Template.Digest
+		}
+		if digest == "" {
+			digest = a.templateDigest(ctx, c, base)
+		}
+	}
 	if digest != "" {
 		a.infof("Copying the base image %s from the template store into the builder...", clean(base))
 		if err = a.sendLayout(ctx, c, name, v.storeDir, digest); err == nil {

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -300,5 +301,151 @@ func TestOAuthMirrorEnvDesktopPathsDefault(t *testing.T) {
 		for k := range tc.env {
 			t.Setenv(k, "")
 		}
+	}
+}
+
+// The files and folders of the remote host, MCP, kits, organisation
+// policy, credential helpers, plug-ins and the editor integration.
+func TestRemoteKitOrgPaths(t *testing.T) {
+	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/s/", RuntimeDir: "/r"}
+	for _, tc := range []struct{ name, got, want string }{
+		{"TokensFile", p.TokensFile(), "/c/tokens.json"},
+		{"RemoteSocket", p.RemoteSocket(), "/r/sandpitd-remote.sock"},
+		{"RemoteTLSDir", p.RemoteTLSDir(), "/d/remote-tls"},
+		{"HostsFile", p.HostsFile(), "/c/hosts.yaml"},
+		{"ImportDir", p.ImportDir(), "/d/import"},
+		{"DaemonIDFile", p.DaemonIDFile(), "/d/daemon-id"},
+		{"MCPFile", p.MCPFile(), "/c/mcp.yaml"},
+		{"KitGrantsFile", p.KitGrantsFile(), "/c/kit-grants.json"},
+		{"KitBuildsFile", p.KitBuildsFile(), "/d/kit-builds.json"},
+		{"VolumesDir", p.VolumesDir(), "/d/volumes"},
+		{"HostMountsDir", p.HostMountsDir(), "/d/host-mounts"},
+		{"OrgPolicyStateFile", p.OrgPolicyStateFile(), "/s/org-policy.json"},
+		{"SecretHelpersFile", p.SecretHelpersFile(), "/c/secret-helpers.json"},
+		{"CredentialHelpersDir", p.CredentialHelpersDir(), "/c/helpers"},
+		{"PluginsDir", p.PluginsDir(), "/d/plugins"},
+		{"EditorSSHDir", p.EditorSSHDir(), "/c/ssh"},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s = %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+	// The kit grants and the helper references are trust data and secret
+	// indexes, like env-trust.json and secrets-index.json: they are in the
+	// config folder, not in the data folder.
+	for _, f := range []string{p.KitGrantsFile(), p.SecretHelpersFile(), p.EnvTrustFile(), p.SecretsIndexFile()} {
+		if filepath.Dir(f) != filepath.Clean(p.ConfigDir) {
+			t.Errorf("%s is not in the config folder", f)
+		}
+	}
+	// The remote socket is next to the API socket, and is another file.
+	if filepath.Dir(p.RemoteSocket()) != filepath.Dir(p.Socket()) || p.RemoteSocket() == p.Socket() {
+		t.Errorf("remote socket %s, API socket %s", p.RemoteSocket(), p.Socket())
+	}
+}
+
+// The new files follow the folders of Default: the XDG variables, then
+// the SANDPIT_*_DIR overrides.
+func TestRemoteKitOrgPathsDefault(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, k := range []string{"SANDPIT_CONFIG_DIR", "SANDPIT_DATA_DIR", "SANDPIT_STATE_DIR", "SANDPIT_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"} {
+		t.Setenv(k, "")
+	}
+	for _, tc := range []struct {
+		env                              map[string]string
+		tokens, tls, org, remote, grants string
+	}{
+		{map[string]string{"XDG_RUNTIME_DIR": "/xr"}, filepath.Join(home, ".config/sandpit/tokens.json"), filepath.Join(home, ".local/share/sandpit/remote-tls"),
+			filepath.Join(home, ".local/state/sandpit/org-policy.json"), "/xr/sandpit/sandpitd-remote.sock", filepath.Join(home, ".config/sandpit/kit-grants.json")},
+		{map[string]string{"XDG_CONFIG_HOME": "/xc", "XDG_DATA_HOME": "/xd", "XDG_STATE_HOME": "/xs", "XDG_RUNTIME_DIR": "/xr"},
+			"/xc/sandpit/tokens.json", "/xd/sandpit/remote-tls", "/xs/sandpit/org-policy.json", "/xr/sandpit/sandpitd-remote.sock", "/xc/sandpit/kit-grants.json"},
+		{map[string]string{"XDG_CONFIG_HOME": "/xc", "SANDPIT_CONFIG_DIR": "/sc", "SANDPIT_DATA_DIR": "/sd", "SANDPIT_STATE_DIR": "/ss", "SANDPIT_RUNTIME_DIR": "/sr"},
+			"/sc/tokens.json", "/sd/remote-tls", "/ss/org-policy.json", "/sr/sandpitd-remote.sock", "/sc/kit-grants.json"},
+	} {
+		for k, v := range tc.env {
+			t.Setenv(k, v)
+		}
+		p, err := Default()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range []struct{ name, got, want string }{
+			{"TokensFile", p.TokensFile(), tc.tokens},
+			{"RemoteTLSDir", p.RemoteTLSDir(), tc.tls},
+			{"OrgPolicyStateFile", p.OrgPolicyStateFile(), tc.org},
+			{"RemoteSocket", p.RemoteSocket(), tc.remote},
+			{"KitGrantsFile", p.KitGrantsFile(), tc.grants},
+		} {
+			if f.got != f.want {
+				t.Errorf("%v: %s = %q, want %q", tc.env, f.name, f.got, f.want)
+			}
+		}
+		for k := range tc.env {
+			t.Setenv(k, "")
+		}
+	}
+}
+
+// The organisation policy folder of each system.
+func TestOrgPolicyDirFor(t *testing.T) {
+	for _, tc := range []struct{ goos, programData, want string }{
+		{"linux", "", "/etc/sandpit/org-policy"},
+		{"linux", `C:\ProgramData`, "/etc/sandpit/org-policy"},
+		{"freebsd", "", "/etc/sandpit/org-policy"},
+		{"openbsd", "", "/etc/sandpit/org-policy"},
+		{"darwin", "", "/Library/Application Support/Sandpit/org-policy"},
+		{"windows", `C:\ProgramData`, `C:\ProgramData\Sandpit\org-policy`},
+		{"windows", `D:\Data\`, `D:\Data\Sandpit\org-policy`},
+		{"windows", "", `C:\ProgramData\Sandpit\org-policy`},
+	} {
+		if got := orgPolicyDirFor(tc.goos, tc.programData); got != tc.want {
+			t.Errorf("orgPolicyDirFor(%q, %q) = %q, want %q", tc.goos, tc.programData, got, tc.want)
+		}
+	}
+}
+
+// OrgPolicyDir reads SANDPIT_ORG_POLICY_DIR only in a test build (-tags
+// e2e). A release build ignores it, so that the user cannot move the
+// organisation policy away from the daemon.
+func TestOrgPolicyDir(t *testing.T) {
+	want := orgPolicyDirFor(runtime.GOOS, "")
+	t.Setenv("SANDPIT_ORG_POLICY_DIR", "")
+	if got := OrgPolicyDir(); got != want {
+		t.Errorf("OrgPolicyDir = %q, want %q", got, want)
+	}
+	dir := t.TempDir()
+	t.Setenv("SANDPIT_ORG_POLICY_DIR", dir)
+	got := OrgPolicyDir()
+	switch {
+	case orgPolicyDirFromEnv && got != dir:
+		t.Errorf("test build: OrgPolicyDir = %q, want %q", got, dir)
+	case !orgPolicyDirFromEnv && got != want:
+		t.Errorf("release build: OrgPolicyDir = %q, want %q; the variable must not change it", got, want)
+	}
+	// A relative path never counts.
+	t.Setenv("SANDPIT_ORG_POLICY_DIR", "org-policy")
+	if got := OrgPolicyDir(); got != want {
+		t.Errorf("relative variable: OrgPolicyDir = %q, want %q", got, want)
+	}
+}
+
+// The remote socket on Windows is a named pipe next to the pipe of the
+// API, with the same hash of the runtime folder.
+func TestRemotePipeName(t *testing.T) {
+	const sid = "S-1-5-21-1-2-3-1001"
+	api := PipeName(sid, `C:\Users\me\AppData\Local\sandpit\run`)
+	remote := RemotePipeName(sid, `C:\Users\me\AppData\Local\sandpit\run`)
+	if !strings.HasPrefix(remote, `\\.\pipe\sandpitd-remote-`+sid+"-") {
+		t.Fatalf("remote pipe %q", remote)
+	}
+	if strings.TrimPrefix(remote, `\\.\pipe\sandpitd-remote-`) != strings.TrimPrefix(api, `\\.\pipe\sandpitd-`) {
+		t.Errorf("remote pipe %q and API pipe %q have different hashes", remote, api)
+	}
+	if RemotePipeName(sid, `c:\users\me\appdata\local\sandpit\run`) != remote {
+		t.Error("the case of the runtime folder changes the remote pipe")
+	}
+	if RemotePipeName(sid, `D:\run`) == remote {
+		t.Error("another runtime folder gives the same remote pipe")
 	}
 }

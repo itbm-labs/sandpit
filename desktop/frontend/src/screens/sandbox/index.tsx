@@ -1,6 +1,7 @@
 // The Sandbox detail screen: the header with the name and the state of one
-// sandbox, and the tabs Terminal, Network, Changes and Settings. The
-// Changes tab shows only for a sandbox in review mode. The screen loads the
+// sandbox, and the tabs Terminal, Display, Network, Changes and Settings.
+// The Display tab shows only for a sandbox with a display. The Changes tab
+// shows only for a sandbox in review mode. The screen loads the
 // sandbox every 5 seconds while it shows, and at once after an event about
 // the sandbox.
 //
@@ -22,7 +23,8 @@ import { type api, SandboxService } from "../../lib/services.ts";
 import { cleanText } from "../../lib/text.ts";
 import type { SandboxTab, ScreenProps } from "../../routes.tsx";
 import { DiffTab } from "./DiffTab.tsx";
-import { canStart, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
+import { DisplayTab } from "./DisplayTab.tsx";
+import { canStart, hasDisplay, isOfSandbox, isReview, isRunning, isTab, PollInterval, tabLabels, visibleTabs } from "./model.ts";
 import { NetworkTab } from "./NetworkTab.tsx";
 import { SettingsTab } from "./SettingsTab.tsx";
 import { TerminalTab } from "./TerminalTab.tsx";
@@ -245,6 +247,12 @@ function SandboxDetail({ params }: ScreenProps) {
           {terminalSeen ? (
             <div hidden={tab !== "terminal"} className="tab-panel">
               <TerminalTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} />
+            </div>
+          ) : null}
+          {tab === "display" && hasDisplay(sb) ? <DisplayTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} /> : null}
+          {tab === "display" && !hasDisplay(sb) ? (
+            <div className="note info" data-testid="display-none">
+              <p>This sandbox has no display. The display is fixed when you make a sandbox. Make a new sandbox with a display to see the screen of graphical programs.</p>
             </div>
           ) : null}
           {tab === "network" ? <NetworkTab key={sb.id} sandbox={sb} /> : null}

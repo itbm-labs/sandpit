@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,6 +27,7 @@ func TestAsError(t *testing.T) {
 		{fmt.Errorf("x: %w", policy.ErrInvalid), CodeInvalid},
 		{fmt.Errorf("x: %w", policy.ErrConflict), CodeConflict},
 		{fmt.Errorf("x: %w", policy.ErrRuleNotFound), CodeNotFound},
+		{fmt.Errorf("x: %w", policy.ErrLocked), CodeForbidden},
 		{fmt.Errorf("x: %w", templates.ErrNotFound), CodeNotFound},
 		{fmt.Errorf("x: %w", templates.ErrInUse), CodeConflict},
 		{fmt.Errorf("x: %w", backend.ErrNotRunning), CodeConflict},
@@ -44,6 +46,55 @@ func TestAsError(t *testing.T) {
 	}
 	if got := asError(errors.New(strings.Repeat("x", 10*maxErrText)), CodeInternal); len(got.Message) > maxErrText+3 {
 		t.Errorf("asError did not cut a long text: %d bytes", len(got.Message))
+	}
+}
+
+// A locked policy error gets the reason org_locked. An Error keeps its
+// reason in JSON, and ErrorReason gives it; an Error with no reason has no
+// reason key.
+func TestErrorReason(t *testing.T) {
+	e := asError(fmt.Errorf("remove rule: %w", policy.ErrLocked), CodeInternal)
+	if e.Code != CodeForbidden || e.Reason != ReasonOrgLocked || e.ErrorReason() != "org_locked" {
+		t.Errorf("locked error %+v", e)
+	}
+	var nilErr *Error
+	if nilErr.ErrorReason() != "" {
+		t.Error("a nil Error has a reason")
+	}
+	if (&Error{Code: CodeInvalid, Message: "m"}).ErrorReason() != "" {
+		t.Error("an Error with no reason has a reason")
+	}
+	var r interface{ ErrorReason() string } = &Error{Reason: ReasonKitInvalid}
+	if r.ErrorReason() != ReasonKitInvalid {
+		t.Errorf("reason %q", r.ErrorReason())
+	}
+	b, err := json.Marshal(&Error{Code: CodeForbidden, Message: "m", Reason: ReasonKitApprovalRequired})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(b) != `{"code":"forbidden","message":"m","reason":"kit_approval_required"}` {
+		t.Errorf("JSON %s", b)
+	}
+	if b, _ := json.Marshal(&Error{Code: CodeInvalid, Message: "m"}); strings.Contains(string(b), "reason") {
+		t.Errorf("an Error with no reason has a reason key: %s", b)
+	}
+	for _, c := range []struct{ got, want string }{
+		{ReasonKitInvalid, "kit_invalid"},
+		{ReasonKitTooLarge, "kit_too_large"},
+		{ReasonKitCapabilityUnsupported, "kit_capability_unsupported"},
+		{ReasonKitApprovalRequired, "kit_approval_required"},
+		{ReasonKitCredentialMissing, "kit_credential_missing"},
+		{ReasonOrgLocked, "org_locked"},
+		{ReasonOrgPolicyInvalid, "org_policy_invalid"},
+		{OpSandboxImport, "sandbox.import"},
+		{OpTemplateImport, "template.import"},
+		{OpKitPull, "kit.pull"},
+		{OpRecreate, "sandbox.recreate"},
+		{OpMCPLogin, "mcp.login"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
 	}
 }
 

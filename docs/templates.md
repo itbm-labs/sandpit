@@ -46,6 +46,7 @@ See [Agent templates on first use](#agent-templates-on-first-use).
 | `copilot` | The base template and GitHub Copilot CLI. | `copilot` | No |
 | `opencode` | The base template and OpenCode. | `opencode` | No |
 | `kiro` | The base template and Kiro CLI. | `kiro` | No |
+| `docker-agent` | The base template and Docker Agent. | `docker-agent` | No |
 
 The base template:
 
@@ -68,6 +69,10 @@ The agent templates:
 - The `kiro` template downloads the Kiro CLI release archive from
   `prod.download.cli.kiro.dev` and checks its SHA-256. The Sandpit project
   does not redistribute Kiro CLI.
+- The `docker-agent` template downloads the Docker Agent release binary
+  from GitHub and checks its SHA-256. GitHub sends the download to
+  `release-assets.githubusercontent.com`. The Sandpit project does not
+  redistribute Docker Agent.
 
 ### Contents of the base template
 
@@ -165,15 +170,22 @@ The build:
    template store, so that the build does not download it again.
 4. Docker in the builder sandbox runs the target of the template in
    `templates/docker-bake.hcl`, as CI does. Only the agent layers are new.
-5. The CLI imports the image and removes the builder sandbox. Then it makes
-   your sandbox.
+5. The CLI copies the image archive out of the builder sandbox into a
+   temporary folder on this computer. It sends the archive to the daemon
+   with a template import. Then it removes the builder sandbox and the
+   temporary folder, and makes your sandbox.
 
 A build takes some minutes. Docker in the builder sandbox first loads and
 unpacks the base template, and then downloads the agent. The build needs
 free disk until it ends. The builder sandbox holds the base template, its
 unpacked files and the image archive: about 9 GB for
-`ghcr.io/sandpit/base:1`. The host holds a copy of the archive during the
-import.
+`ghcr.io/sandpit/base:1`. The computer of the CLI holds a copy of the
+archive in its temporary folder until the import ends.
+
+On a remote host (`--host`), the build has the same steps. The CLI cannot
+read the template store of the server, so the build downloads the base
+template again. The network policy must then allow the registry of the
+base template. The image goes from the server to this computer and back.
 
 When two commands need the same template at the same time, the second
 command waits until the first one ends, and then uses its template. A file
@@ -212,6 +224,7 @@ allow:
 | All | Docker Hub, for the Dockerfile frontend `docker/dockerfile:1`: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` |
 | `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
 | `kiro` | `prod.download.cli.kiro.dev` |
+| `docker-agent` | `github.com`, `release-assets.githubusercontent.com` |
 
 The `balanced` preset allows all these hosts except
 `prod.download.cli.kiro.dev`. For the `kiro` template, add a rule:
@@ -306,6 +319,24 @@ template that has a tag stays until you remove it with `sandpit template rm`.
 | `oci-layout:/path/to/layout[:tag]` | An OCI image layout folder. |
 | `docker-archive:/path/to/image.tar` | A tar file from `docker save`. |
 
+The local daemon reads `oci-layout:` and `docker-archive:` files itself.
+On a remote host (`--host`), these files are on this computer: the CLI
+reads the layout or the archive and sends it to the daemon with a template
+import. The daemon does not read a file of this computer. `--tag NAME`
+gives the new template the name NAME. With `--tag`, the CLI also sends the
+file to a local daemon.
+
+Without `--tag`, the image must have a name: a tag in the archive, or the
+annotation `io.containerd.image.name` or `org.opencontainers.image.ref.name`
+of the image in the OCI layout. A layout with more than one image needs a
+tag after the path, for example `oci-layout:./out:1`. The CLI then sends
+only that image.
+
+```console
+$ sandpit --host build template pull --tag claude-pg:1 docker-archive:/tmp/claude-pg.tar
+$ sandpit --host build template pull oci-layout:./out:1
+```
+
 ### Base disks
 
 The microVM backends keep one base disk for each template image, in
@@ -371,10 +402,16 @@ $ sandpit template build -t claude-pg:1 .
   policy. The policy must allow the registries of the `FROM` images.
 - The command removes the builder sandbox at the end. Use `--keep` to keep
   it and look for errors.
+- The command copies the image archive out of the builder sandbox to a
+  temporary folder on this computer. Then it sends the archive to the
+  daemon with a template import, and removes the temporary folder.
 - The command imports the image only when the archive from the builder
   sandbox has one image with the tag of `-t` and no other tag. The import
-  records each tag of the archive as a template name, so a build cannot
-  replace another template.
+  gives the template only the tag of `-t`, so a build cannot replace
+  another template.
+- CONTEXT and the Dockerfile are on this computer, also on a remote host
+  (`--host`). The image then goes from the server to this computer and
+  back.
 - Docker in a gVisor sandbox is limited, so some builds can fail with this
   command. On the microVM backends, the builder sandbox runs the full
   Docker Engine.
@@ -709,6 +746,7 @@ The labels of the official templates:
 | `copilot` | `copilot --yolo --no-auto-update --disable-client-telemetry` | `github`, `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
 | `opencode` | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of the model providers on port 443 |
 | `kiro` | `kiro-cli chat --trust-all-tools` | `kiro`, `github` | The six hosts of the `kiro` service on port 443 |
+| `docker-agent` | `docker-agent run --yolo /etc/docker-agent/sandpit.yaml` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | The API hosts of the model providers and `models.dev`, on port 443 |
 
 The `env` labels of the agent templates:
 
@@ -718,10 +756,21 @@ The `env` labels of the agent templates:
 | `copilot` | `COPILOT_ALLOW_ALL=true`, `COPILOT_AUTO_UPDATE=false`, `COPILOT_TELEMETRY_DISABLED=true` |
 | `opencode` | `OPENCODE_DISABLE_AUTOUPDATE=1` |
 | `kiro` | `KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json` |
+| `docker-agent` | `TELEMETRY_ENABLED=false`, `DOCKER_AGENT_HIDE_TELEMETRY_BANNER=1`, `DOCKER_AGENT_NO_TOUR=1` |
 
 `COPILOT_ALLOW_ALL=true` trusts the working folder, so Copilot CLI does not
 show its folder-trust prompt. It then loads the skills, plugins, MCP servers
 and hooks of the workspace.
+
+The `docker-agent` template has the agent file
+`/etc/docker-agent/sandpit.yaml`. The build makes it from the default agent
+of Docker Agent, and adds the MCP gateway of the sandbox as the toolset
+`mcp-gateway`. The toolset reads the variables `MCP_GATEWAY_URL` and
+`MCP_SENTINEL_TOKEN_NAME` when Docker Agent starts, so the file holds no
+token. The toolset has `allow_private_ips: true`, because the gateway has a
+private address. Without this field, Docker Agent does not connect to the
+gateway. See [Agents in the sandbox](mcp.md#agents-in-the-sandbox).
+Docker Agent gets its model catalogue from `models.dev`.
 
 ### Other agents
 
@@ -747,8 +796,28 @@ $ sandpit run shell --template my-agent:1
 The rules of a template apply only to the sandboxes of that template. Only
 you can add lifecycle hooks; a template cannot add them.
 
-## Kits
+## Kit images
 
-A runtime for the Docker Sandbox Kit Specification v3 comes in phase 4. The
-daemon then reads the kit descriptor annotation
-`vnd.docker.sandbox.kit.descriptor` and applies the kit.
+A kit is an OCI image with the kit descriptor annotation
+`vnd.docker.sandbox.kit.descriptor`. The daemon applies the kit as the
+Docker Sandbox Kit Specification v3 tells. See [Kits](kits.md).
+
+The template store also keeps the kits:
+
+- `sandpit kit pull REF` and `sandpit kit build DIR` put a kit in the
+  store. `sandpit kit ls` lists the kits, and `sandpit kit rm` removes
+  them.
+- `sandpit template ls` does not show a kit, and `sandpit template rm`
+  does not remove it.
+- An OCI layout that `sandpit template pull --tag` imports becomes a kit,
+  not a template, when its image has the kit descriptor annotation.
+- A sandbox from kits gets an image that the daemon composes from its
+  kits. This image is the template of the sandbox. `sandpit template ls`
+  does not show it, and it stays while the sandbox uses it.
+- A sandbox from kits cannot also have a template: `--template` does not
+  work with `--kit`.
+- The `io.sandpit.agent.*` labels of a kit image do not apply. The
+  permissions of a kit sandbox come only from the kit descriptors.
+
+When `sandpit template save` saves a kit sandbox, it removes the values
+and the placeholders of kit credentials.

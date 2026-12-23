@@ -615,6 +615,7 @@ func (h *helper) serveConn(conn net.Conn) {
 		SandboxID: h.cfg.SandboxID,
 		HelperPID: os.Getpid(),
 		GuestPID:  int(h.guestPID.Load()),
+		Backend:   h.cfg.Backend,
 	})
 	if err != nil {
 		conn.Close()

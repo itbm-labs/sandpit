@@ -1,0 +1,8 @@
+# Added by sandpit editor. Remove it with: sandpit editor remove
+Include "/home/me/.config/sandpit/ssh/config"
+
+Host *
+  ServerAliveInterval 60
+
+Host work
+  HostName work.example.com

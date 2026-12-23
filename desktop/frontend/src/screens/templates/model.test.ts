@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { api, BuildInfo } from "../../lib/services.ts";
 import {
@@ -9,6 +11,7 @@ import {
   joinLines,
   logFrom,
   MaxBuildLines,
+  OfficialTemplates,
   parseBuildArgs,
   parseBuildEvent,
   parseExclude,
@@ -19,6 +22,21 @@ import {
   suggestRef,
   suggestTag,
 } from "./model.ts";
+
+// repo is the root folder of the Sandpit repository.
+const repo = join(__dirname, "..", "..", "..", "..", "..");
+
+describe("OfficialTemplates", () => {
+  // The list is written by hand. This test reads the table of the
+  // official agent templates in templates/embed.go, so that a new
+  // template cannot be left out of the app.
+  it("lists each official agent template", () => {
+    const source = readFileSync(join(repo, "templates", "embed.go"), "utf8");
+    const official = [...source.matchAll(/\{Name: "([a-z0-9-]+)", Agent: "[a-z0-9-]+"/g)].map((m) => m[1]);
+    expect(official).toContain("docker-agent");
+    expect([...OfficialTemplates]).toEqual(official);
+  });
+});
 
 function tpl(ref: string, base?: string): api.Template {
   return {

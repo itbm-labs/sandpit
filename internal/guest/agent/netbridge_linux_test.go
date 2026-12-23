@@ -652,6 +652,11 @@ func TestNetBridge(t *testing.T) {
 		}
 
 		// A new host connection replaces the old one, and TCP still works.
+		// The netstack closes the old connection when it attaches the new
+		// one. Thus the bridge can see the end of the old connection
+		// before it accepts the new one, and then it logs no replacement.
+		// The test waits for the new connection, not for a log line.
+		first := b.current()
 		hc2, err := net.Dial("unix", sock)
 		if err != nil {
 			return err
@@ -660,7 +665,7 @@ func TestNetBridge(t *testing.T) {
 			return err
 		}
 		deadline := time.Now().Add(5 * time.Second)
-		for !strings.Contains(log.String(), "replaces the old one") {
+		for c := b.current(); c == nil || c == first; c = b.current() {
 			if time.Now().After(deadline) {
 				return errors.New("the bridge did not take the new connection")
 			}

@@ -295,6 +295,8 @@ func statusOf(code string) int {
 		return http.StatusConflict
 	case "not_implemented":
 		return http.StatusNotImplemented
+	case "too_many_requests":
+		return http.StatusTooManyRequests
 	case "unavailable":
 		return http.StatusServiceUnavailable
 	}

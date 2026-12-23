@@ -19,6 +19,8 @@ export const EventNames = {
   daemon: "sandpit:daemon",
   /** The output of a template build. */
   build: "sandpit:build",
+  /** The output of a kit build. */
+  kitBuild: "sandpit:kit-build",
 } as const;
 
 /** Types of daemon events (internal/events). */

@@ -66,11 +66,36 @@
 // Item.Sensitive lists the parts of an entry that widen what the sandbox
 // can do: a workspace or a mount outside the folder of the file, network
 // rules, secrets, SSH agent forwarding, a published port on an address
-// that is not a loopback address, and the gvisor backend. The caller shows
-// them before it asks the user.
+// that is not a loopback address, the gvisor backend and each MCP server.
+// The caller shows them before it asks the user.
 //
 // Down stops the sandboxes of a file, or removes them with
 // DownOptions.Remove. A missing sandbox is not an error.
+//
+// # MCP servers
+//
+// The mcp key of the file defines MCP servers, in the form of the mcp key
+// of an sbxenv file: a server has a name and a url, or a name, a command
+// and args:
+//
+//	mcp:
+//	  servers:
+//	    - {name: linear, url: "https://mcp.linear.app/mcp", auth: {oauth: true}}
+//	    - {name: fetch, command: uvx, args: [mcp-server-fetch]}
+//	sandboxes:
+//	  web: {agent: claude, mcp: [linear]}
+//
+// The mcp key of an entry selects the servers of the sandbox. With
+// no mcp key, the sandbox gets all servers of the file. Apply puts each
+// server as a definition with the source env in the scope of the sandbox,
+// so the definition applies to that sandbox only. The daemon does not
+// approve such a definition: the user approves it with "sandpit mcp
+// approve". A definition keeps its approval while the file does not change
+// it. Apply removes the definitions with the source env of the scope that
+// the file does not have. It never changes a definition with the source
+// user: when the scope has one with the same name, Apply warns and keeps
+// it. Down with DownOptions.Remove removes the definitions with the source
+// env of each sandbox that it removes.
 //
 // # Trust
 //
@@ -103,6 +128,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -134,6 +160,8 @@ const (
 	// MaxSecrets is the largest number of names in secrets.require, and
 	// also of definitions in secrets.custom.
 	MaxSecrets = 32
+	// MaxMCPServers is the largest number of MCP servers in mcp.servers.
+	MaxMCPServers = 32
 )
 
 // Labels that Apply gives each sandbox that it creates.
@@ -155,6 +183,9 @@ type File struct {
 	Version int `json:"version"`
 	// Sandboxes are the entries, in the order of the file.
 	Sandboxes []Spec `json:"sandboxes"`
+	// MCP holds the MCP servers of the file. A file with no mcp key has
+	// the digest that it had before the key existed.
+	MCP MCP `json:"mcp,omitzero"`
 
 	// pos holds the position of each field in the file, by field path,
 	// for example "sandboxes.web.ports[0]".
@@ -199,6 +230,14 @@ type Spec struct {
 	// Setup are shell lines that run once in the guest, after the first
 	// create, as the agent user in the work folder.
 	Setup []string `json:"setup,omitempty"`
+	// MCP are the names of the MCP servers of the file (mcp.servers) that
+	// the sandbox gets. Nil means all servers of the file. An empty list
+	// means none.
+	MCP *[]string `json:"mcp,omitempty"`
+	// Display is the size of the virtual screen of the sandbox, as
+	// WIDTHxHEIGHT. Empty means no display. "display: true" in the file
+	// gives the default size.
+	Display string `json:"display,omitempty"`
 }
 
 // Resources are the resource limits of an entry. Zero values mean the
@@ -270,6 +309,88 @@ type SSHAgent struct {
 	// Confirm asks for an approval before each signature. Nil means
 	// true.
 	Confirm *bool `json:"confirm,omitempty"`
+}
+
+// MCP holds the MCP servers of a file.
+type MCP struct {
+	Servers []MCPServer `json:"servers,omitempty"`
+}
+
+// MCPServer is an MCP server of the file. A remote server has a URL. A
+// local server has a command, and runs in a helper sandbox, never on the
+// host. The file holds no secret value: auth.secret and secrets name
+// secrets of the secret store.
+type MCPServer struct {
+	// Name is the name of the server: 1 to 32 lower-case letters, digits
+	// and "-", starting with a letter or a digit.
+	Name string `json:"name"`
+	// URL is the URL of a remote server.
+	URL string `json:"url,omitempty"`
+	// Transport is http (the default for a URL), sse, or stdio (the
+	// default for a command).
+	Transport string `json:"transport,omitempty"`
+	// Headers are header values of a remote server that are not secret.
+	Headers map[string]string `json:"headers,omitempty"`
+	Auth    MCPAuth           `json:"auth,omitzero"`
+	// Command is the program of a local server, and Args are its
+	// arguments. The helper sandbox runs them with no shell.
+	Command string   `json:"command,omitempty"`
+	Args    []string `json:"args,omitempty"`
+	// Image is the template of the helper sandbox of a local server.
+	Image string `json:"image,omitempty"`
+	// Env are environment variables of a local server that are not
+	// secret.
+	Env map[string]string `json:"env,omitempty"`
+	// Secrets are environment variables of a local server that get a
+	// secret, as variable name to secret name.
+	Secrets map[string]string `json:"secrets,omitempty"`
+	// Network holds the hosts that the helper sandbox can connect to.
+	Network MCPNetwork `json:"network,omitzero"`
+	// Resources are the limits of the helper sandbox.
+	Resources Resources `json:"resources,omitzero"`
+	Tools     MCPTools  `json:"tools,omitzero"`
+	// ToolPrefix is a prefix that the gateway adds to each tool name.
+	ToolPrefix string `json:"tool_prefix,omitempty"`
+	// Timeout is the time limit of one tool call, for example 10m.
+	Timeout string `json:"timeout,omitempty"`
+	// Agents are the agents that get the server. Empty means all agents.
+	Agents []string `json:"agents,omitempty"`
+	// Forward are the requests from the server that the gateway passes to
+	// the agent: sampling and elicitation.
+	Forward []string `json:"forward,omitempty"`
+}
+
+// MCPAuth tells how the gateway authenticates to a remote MCP server.
+type MCPAuth struct {
+	// Secret names the secret that holds the value.
+	Secret string `json:"secret,omitempty"`
+	// Kind is bearer (the default), header or basic-password.
+	Kind string `json:"kind,omitempty"`
+	// Header is the header name for the kind header.
+	Header string `json:"header,omitempty"`
+	// OAuth uses an OAuth login on the host.
+	OAuth    bool     `json:"oauth,omitempty"`
+	ClientID string   `json:"client_id,omitempty"`
+	Scopes   []string `json:"scopes,omitempty"`
+}
+
+// IsZero tells if a has no authentication.
+func (a MCPAuth) IsZero() bool {
+	return a.Secret == "" && a.Kind == "" && a.Header == "" && !a.OAuth && a.ClientID == "" && len(a.Scopes) == 0
+}
+
+// MCPNetwork holds the network rules of the helper sandbox of a local MCP
+// server.
+type MCPNetwork struct {
+	// Allow are host patterns, as in the policy rules.
+	Allow []string `json:"allow,omitempty"`
+}
+
+// MCPTools selects the tools of an MCP server that agents can use, with
+// the patterns of path.Match. Deny wins.
+type MCPTools struct {
+	Allow []string `json:"allow,omitempty"`
+	Deny  []string `json:"deny,omitempty"`
 }
 
 // Pos is a position in the file. Line and Col start at 1. A zero Pos is
@@ -356,6 +477,29 @@ func (s *Spec) agentOf() string {
 		return s.Agent
 	}
 	return s.Key
+}
+
+// LookupMCP returns the MCP server of the file with the name, or nil.
+func (f *File) LookupMCP(name string) *MCPServer {
+	for i := range f.MCP.Servers {
+		if f.MCP.Servers[i].Name == name {
+			return &f.MCP.Servers[i]
+		}
+	}
+	return nil
+}
+
+// mcpServers returns the MCP servers of the file that the entry s gets, in
+// the order of the file.
+func (f *File) mcpServers(s *Spec) []*MCPServer {
+	var out []*MCPServer
+	for i := range f.MCP.Servers {
+		m := &f.MCP.Servers[i]
+		if s.MCP == nil || slices.Contains(*s.MCP, m.Name) {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // sshEnabled tells if the entry forwards the SSH agent.

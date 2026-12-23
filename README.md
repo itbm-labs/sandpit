@@ -9,11 +9,13 @@ Sandpit is open source (Apache 2.0). It is an alternative to Docker
 Sandboxes, with the same command style. It needs no account and no sign-in,
 and it sends no telemetry.
 
-You control Sandpit with the `sandpit` CLI, with the local REST API or
-with the desktop app. The desktop app shows your sandboxes, a terminal for
-each sandbox, the network decisions, the changes of review mode and the
-approvals. The releases do not contain the desktop app yet. See
-[docs/desktop.md](docs/desktop.md) and [Status](#status).
+You control Sandpit with the `sandpit` CLI, the terminal dashboard
+(`sandpit tui`), the REST API, the SDKs or the desktop app. The daemon can
+also run on another computer, and you connect to it over SSH or TLS. The
+desktop app shows your sandboxes, a terminal for each sandbox, the network
+decisions, the changes of review mode and the approvals. The releases do
+not contain the desktop app yet. See [docs/desktop.md](docs/desktop.md)
+and [Status](#status).
 
 ![The Sandboxes screen of the Sandpit desktop app](docs/images/desktop/sandboxes.png)
 
@@ -48,6 +50,10 @@ approvals. The releases do not contain the desktop app yet. See
   each signature waits for your approval.
 - **A record of each connection.** The daemon records each network decision.
   `sandpit policy log` shows them.
+- **Kits ask first.** A kit adds tools, rules and credentials to a sandbox.
+  A kit gets only the permissions that you approved.
+- **Tokens for remote access.** A client on another computer needs an API
+  token. A token has the scope `read`, `run` or `admin`.
 
 Read [docs/security.md](docs/security.md) for the threat model and for its
 limits.
@@ -71,8 +77,8 @@ The current release is for Linux on x86-64 and Arm64. It has:
 - direct-mount, mountless, clone and review workspaces, and the replay of
   host file events in direct mode,
 - published ports,
-- the agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode and
-  Kiro CLI, and a plain shell,
+- the agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode, Kiro
+  CLI and Docker Agent, and a plain shell,
 - Docker Engine in each sandbox: the full Docker Engine in a microVM, and
   Docker with bridge networks and Compose service names on gVisor,
 - a pull-through registry mirror on the host, so that the Docker Engines
@@ -82,8 +88,25 @@ The current release is for Linux on x86-64 and Arm64. It has:
 - environment files (`sandpit.yaml`), with `sandpit env up` and
   `sandpit env down`,
 - the CPU and memory use of each running sandbox,
-- the `sandpit` CLI, the local REST API over a Unix socket, an OpenAPI file
-  and a Go SDK.
+- kits: OCI images that add tools, credentials, network rules and other
+  capabilities to a sandbox, with an approval for each new permission,
+- the MCP gateway, which gives each sandbox the MCP servers that you add,
+  with their credentials on the host, and `sandpit mcp serve`, which gives
+  the tools of Sandpit to an MCP client on the host,
+- remote daemons over SSH or mutual TLS, API tokens with scopes, and
+  `sandpit move`, which moves a sandbox to another daemon,
+- the terminal dashboard (`sandpit tui`),
+- VS Code and Cursor in a sandbox over SSH (`sandpit editor open`),
+- the organisation policy: a signed policy that an administrator puts on
+  each computer,
+- event sinks (a file, syslog, OpenTelemetry logs and HTTP), and the OCSF
+  format for the policy log and the events,
+- credential helpers, which get secrets from 1Password, HashiCorp Vault,
+  AWS, Google Cloud, Azure or your own program,
+- rate limits for credentials,
+- driver plug-ins, which add backends,
+- the `sandpit` CLI, the REST API over a Unix socket, SSH or TLS, an
+  OpenAPI file and a Go SDK.
 
 The code also has these parts, but the releases do not contain them yet:
 
@@ -93,6 +116,8 @@ The code also has these parts, but the releases do not contain them yet:
   package. See [Windows](docs/install.md#windows).
 - the desktop app for Linux, macOS and Windows. See
   [The desktop app](docs/desktop.md).
+- the TypeScript and Python SDKs. Install them from the repository. See
+  [SDKs for TypeScript and Python](docs/sdks.md).
 
 The status of the microVM backends and of the newest features:
 
@@ -107,13 +132,13 @@ The status of the microVM backends and of the newest features:
 | Pull-through registry mirror | Done. It uses the registry credentials of the host user, and the guest never gets them. The setting `mirror.host_credentials: false` turns this off. See [Registry mirror](docs/templates.md#registry-mirror). |
 | Environment files | Done. See [Environment files](docs/environment-files.md). |
 | Desktop app | In the code, not in the releases. Build it from source with `make desktop-frontend` and `make desktop`. The end-to-end tests run the app under Xvfb, also with a real gVisor daemon. See [The desktop app](docs/desktop.md). |
+| Kits | Done. CI runs the kit conformance suites (`kits.yml`). See [Kits](docs/kits.md). |
+| MCP servers | Done for remote and local MCP servers, with OAuth logins. See [MCP servers](docs/mcp.md). |
+| Remote daemons | Done over SSH and TLS. The desktop app connects only to the daemon on its own computer. See [Remote daemons](docs/remote.md). |
+| TypeScript and Python SDKs | In the code, not on npm or PyPI. The release jobs that publish the packages are off. See [SDKs for TypeScript and Python](docs/sdks.md). |
 
 The benchmarks of the backends are in
 [docs/design/benchmark.md](docs/design/benchmark.md).
-
-Phase 4 adds kits, the terminal dashboard (`sandpit tui`), an MCP server
-for orchestrator agents, remote daemons, scoped API tokens, and
-TypeScript and Python SDKs.
 
 ## Install
 
@@ -234,17 +259,28 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | --- | --- |
 | [Install](docs/install.md) | Requirements, packages, build from source, the daemon service, macOS and Windows. |
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
-| [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, environment files, the daemon, the helper, the gateway and the desktop app. |
+| [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, kits, the daemon, the gateway, remote daemons and the other parts of Sandpit. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
+| [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
+| [Editors](docs/editors.md) | Open a sandbox in VS Code or Cursor over SSH. |
 | [Network policy](docs/network-policy.md) | Presets, rules, DNS, host services, the registry mirror, approvals and the policy log. |
 | [Credentials](docs/credentials.md) | Built-in services, OAuth logins, custom secrets, placeholders, the secret store and SSH agent forwarding. |
 | [Workspaces](docs/workspaces.md) | Workspace modes, clone mode, review mode, mounts, Git protection, worktrees and file watchers. |
 | [Environment files](docs/environment-files.md) | `sandpit.yaml`: the sandboxes of a project, `sandpit env up` and `sandpit env down`. |
 | [Published ports](docs/ports.md) | Make a server in a sandbox available on the host. |
+| [Display](docs/display.md) | Give a sandbox a virtual screen and see it in a VNC viewer. |
 | [Templates](docs/templates.md) | The base template, the agent templates, custom templates, saved templates, the registry mirror and the labels. |
+| [Kits](docs/kits.md) | Make a sandbox from kits, build a kit, grants and approvals, capability types and the conformance suites. |
+| [MCP servers](docs/mcp.md) | The MCP gateway, remote and local MCP servers, OAuth logins and `sandpit mcp serve`. |
+| [Remote daemons](docs/remote.md) | Use a daemon on another computer over SSH or TLS, tokens and scopes, and move a sandbox. |
+| [Organisation policy](docs/org-policy.md) | A signed policy that an administrator puts on each computer: locked rules and limits. |
+| [Event sinks](docs/event-sinks.md) | Send the events to a file, syslog, OpenTelemetry or HTTP. |
+| [Driver plug-ins](docs/plugins.md) | Add a backend with a driver plug-in. |
 | [CLI reference](docs/cli.md) | All the commands and options of the `sandpit` CLI. |
 | [Configuration](docs/configuration.md) | `settings.yaml` and the file locations. |
-| [API](docs/api.md) | The local REST API, the event stream and the Go SDK. |
+| [API](docs/api.md) | The REST API, tokens, the event stream and the Go SDK. |
+| [API token scopes](docs/api-scopes.md) | The scope that each endpoint needs. |
+| [SDKs](docs/sdks.md) | The TypeScript and Python SDKs. |
 | [Security](docs/security.md) | The threat model and its limits. |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and their solutions. |
 

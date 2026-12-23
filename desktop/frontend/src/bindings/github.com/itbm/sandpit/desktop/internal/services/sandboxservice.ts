@@ -56,6 +56,25 @@ export function List(): $CancellablePromise<$models.SandboxRow[] | null> {
 }
 
 /**
+ * OpenEditor opens a sandbox in the editor of the preferences:
+ * 
+ *   - When the preference editor_remote is on (the default) and the editor
+ *     is VS Code (code) or Cursor (cursor), or the automatic choice finds
+ *     one of them, the editor opens the working folder in the sandbox over
+ *     SSH. The app writes the SSH files of package editor, asks in a
+ *     native dialog before it adds the Include line to ~/.ssh/config,
+ *     starts a stopped sandbox, and runs the editor with the folder URI as
+ *     one argument.
+ *   - Else the editor opens the host folder of the sandbox (see
+ *     OpenFolder).
+ * 
+ * The front end gives only the sandbox ID.
+ */
+export function OpenEditor(id: string): $CancellablePromise<$models.EditorResult> {
+    return $Call.ByID(4080286639, id);
+}
+
+/**
  * OpenFolder opens the host folder of a sandbox in the file manager. The
  * folder is the one that the daemon reports for the sandbox: its workspace,
  * or the source repository of a clone. The front end gives only the
@@ -66,8 +85,8 @@ export function OpenFolder(id: string): $CancellablePromise<void> {
 }
 
 /**
- * OpenInEditor opens the host folder of a sandbox (see OpenFolder) in the
- * editor of the preferences.
+ * OpenInEditor opens a sandbox in the editor of the preferences, as
+ * OpenEditor does, and drops the notes of the result.
  */
 export function OpenInEditor(id: string): $CancellablePromise<void> {
     return $Call.ByID(1288465988, id);

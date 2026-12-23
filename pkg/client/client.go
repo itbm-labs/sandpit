@@ -1,18 +1,33 @@
 // Package client is the Go SDK of the sandpitd API.
 //
 // The package wraps the generated client in package api. It adds the
-// transport (a Unix socket, or a named pipe on Windows), typed errors,
-// helpers for long operations, the attach WebSocket, the event stream and
-// file copy.
+// transports, typed errors, helpers for long operations, the attach
+// WebSocket, the event stream and file copy.
 //
-// Make a client with New. An empty host selects the socket of the local
-// daemon. Each helper method returns an *Error when the daemon sends an
-// error answer. An *UnreachableError tells that the client cannot connect to
-// the daemon. The client talks only to a daemon of the same OS user (or
-// root): it checks the peer credentials of the socket, and a process of
-// another user on the socket is a *ForeignDaemonError. On Windows, the
-// process on the named pipe must also have all the access of the user, so
-// a jailed process of the user cannot act as the daemon.
+// Make a client with New, or with NewFromEnv to read the SANDPIT_*
+// variables. The host selects the transport:
+//
+//   - An empty host selects the socket of the local daemon: a Unix socket,
+//     or a named pipe on Windows. "unix:///path" and "npipe:////./pipe/NAME"
+//     select another local socket.
+//   - "ssh://[user@]host[:port][/socket]" runs the ssh program of the
+//     system for each connection. On the server, ssh runs "sandpit system
+//     dial-stdio", which connects to the remote socket of the daemon.
+//   - "tcp://host:port" connects with mutual TLS 1.3. Give the client
+//     certificate with WithTLSBundle or WithTLSConfig.
+//
+// A remote daemon needs an API token: give it with WithToken. The client
+// sends the token in the Authorization header of each request, also on the
+// event stream and the WebSocket upgrade, and never in a URL.
+//
+// Each helper method returns an *Error when the daemon sends an error
+// answer. An *UnreachableError tells that the client cannot connect to the
+// daemon. On the local socket, the client talks only to a daemon of the
+// same OS user (or root): it checks the peer credentials of the socket, and
+// a process of another user on the socket is a *ForeignDaemonError. On
+// Windows, the process on the named pipe must also have all the access of
+// the user, so a jailed process of the user cannot act as the daemon. Over
+// SSH and TLS, ssh and the TLS verification identify the server.
 //
 //	c, err := client.New("")              // the default local daemon
 //	op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Workspace: &dir})
@@ -27,6 +42,7 @@ package client
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -34,9 +50,14 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
@@ -45,9 +66,13 @@ import (
 	"github.com/itbm/sandpit/pkg/api"
 )
 
-// ErrRemoteHost is returned for an ssh:// or tcp:// host. Remote daemons come
-// in phase 4.
-var ErrRemoteHost = errors.New("remote daemons (ssh:// and tcp://) come in phase 4")
+// ErrRemoteHost tells that a host value has a scheme that the client does
+// not know. New and SocketPath return an error that matches it with
+// errors.Is. (The name is older than the ssh:// and tcp:// transports.)
+var ErrRemoteHost = errors.New("unknown daemon host scheme; use unix://, npipe://, ssh:// or tcp://")
+
+// errNoLocalSocket tells that a remote host has no local socket.
+var errNoLocalSocket = errors.New("a remote daemon host (ssh:// or tcp://) has no local socket")
 
 // Error is an API error.
 type Error struct {
@@ -55,6 +80,12 @@ type Error struct {
 	Code    string
 	Message string
 	Hint    string
+	// Reason is a stable detail code of the error (the Reason constants),
+	// or "". For example, the code forbidden has the reason
+	// insufficient_scope when the scope of the token is too low, and
+	// org_locked when the organisation policy locks the change. Use the
+	// reason in code, not the message.
+	Reason string
 }
 
 func (e *Error) Error() string {
@@ -73,6 +104,44 @@ const (
 	CodeNotImplemented = "not_implemented"
 	CodeUnavailable    = "unavailable"
 	CodeInternal       = "internal"
+	// CodeUnauthenticated (HTTP 401) tells that the request has no token,
+	// or a token that the daemon does not accept. The daemon asks for a
+	// token on a remote connection, and when a local request sends one.
+	CodeUnauthenticated = "unauthenticated"
+	// CodeTooManyRequests (HTTP 429) tells that a limit of the daemon
+	// refuses one more connection now, for example a fifth viewer of a
+	// sandbox display. Close a connection and try again.
+	CodeTooManyRequests = "too_many_requests"
+)
+
+// Reasons of the API errors (Error.Reason).
+const (
+	// ReasonInsufficientScope comes with the code forbidden: the scope of
+	// the token is too low for the request.
+	ReasonInsufficientScope = "insufficient_scope"
+	// ReasonOrgLocked comes with the code forbidden: the organisation
+	// policy locks the change.
+	ReasonOrgLocked = "org_locked"
+	// ReasonOrgPolicyInvalid tells that the organisation policy is not
+	// valid or has expired, so the daemon refuses the request.
+	ReasonOrgPolicyInvalid = "org_policy_invalid"
+	// ReasonKitInvalid tells that a kit is not valid.
+	ReasonKitInvalid = "kit_invalid"
+	// ReasonKitTooLarge tells that a kit is larger than a limit of the
+	// daemon.
+	ReasonKitTooLarge = "kit_too_large"
+	// ReasonKitCapabilityUnsupported tells that a kit needs a capability
+	// type that the daemon does not support. The message names the type.
+	ReasonKitCapabilityUnsupported = "kit_capability_unsupported"
+	// ReasonKitApprovalRequired tells that the kits ask for more than
+	// their grant, and the daemon cannot ask for an approval.
+	ReasonKitApprovalRequired = "kit_approval_required"
+	// ReasonKitCredentialMissing tells that a kit needs a credential that
+	// has no secret.
+	ReasonKitCredentialMissing = "kit_credential_missing"
+	// ReasonDisplayOff comes with the code conflict: the sandbox has no
+	// display. The display is fixed at create.
+	ReasonDisplayOff = "display_off"
 )
 
 // ErrUnreachable is the error that an UnreachableError matches with
@@ -81,8 +150,9 @@ var ErrUnreachable = errors.New("the Sandpit daemon is not reachable")
 
 // UnreachableError tells that the client cannot connect to the daemon.
 type UnreachableError struct {
-	// Socket is the path of the API socket, or the name of the named pipe
-	// on Windows.
+	// Socket is the path of the API socket, the name of the named pipe on
+	// Windows, or the host of a remote daemon, for example
+	// "ssh://me@server". The host has no password.
 	Socket string
 	Err    error
 }
@@ -102,6 +172,16 @@ func (e *UnreachableError) Is(target error) bool { return target == ErrUnreachab
 var errNoPipe = errors.New("the named pipe does not exist")
 
 func causeText(err error) string {
+	// The errors of the SSH transport have their own text: a missing ssh
+	// program is not a missing socket.
+	var start *sshStartError
+	if errors.As(err, &start) {
+		return start.Error()
+	}
+	var se *SSHError
+	if errors.As(err, &se) {
+		return se.Error()
+	}
 	switch {
 	// On Windows, syscall.ENOENT is ERROR_FILE_NOT_FOUND, which the dial
 	// of a missing pipe also gives, so check for a pipe first.
@@ -128,15 +208,26 @@ func IsNotFound(err error) bool { return hasCode(err, CodeNotFound) }
 func IsConflict(err error) bool { return hasCode(err, CodeConflict) }
 
 // IsNotImplemented tells if err is an API error with the code
-// not_implemented. The daemon sends it for a feature of a later phase.
+// not_implemented. The daemon sends it for a feature that this version of
+// the daemon does not have.
 func IsNotImplemented(err error) bool { return hasCode(err, CodeNotImplemented) }
+
+// IsUnauthenticated tells if err is an API error with the code
+// unauthenticated (HTTP 401): the request needs a valid token.
+func IsUnauthenticated(err error) bool { return hasCode(err, CodeUnauthenticated) }
+
+// IsForbidden tells if err is an API error with the code forbidden (HTTP
+// 403). Error.Reason tells why, for example ReasonInsufficientScope or
+// ReasonOrgLocked.
+func IsForbidden(err error) bool { return hasCode(err, CodeForbidden) }
 
 func hasCode(err error, code string) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Code == code
 }
 
-// baseURL is the URL of the API. The transport ignores the host name.
+// baseURL is the URL of the API on a local socket and over SSH. The
+// transport ignores the host name.
 const baseURL = "http://sandpitd"
 
 // dialTimeout limits the connection to the daemon.
@@ -146,10 +237,18 @@ const dialTimeout = 5 * time.Second
 type Client struct {
 	api       *api.ClientWithResponses
 	hc        *http.Client
+	host      daemonHost
 	socket    string
+	base      string
 	userAgent string
 	pollMin   time.Duration
 	pollMax   time.Duration
+
+	// The options of the transports and the token. New reads them.
+	token      string
+	tlsBundle  string
+	tlsConfig  *tls.Config
+	sshCommand string
 }
 
 // Option changes a Client.
@@ -157,7 +256,9 @@ type Option func(*Client)
 
 // WithHTTPClient sets the HTTP client. Its transport must send each request
 // to the daemon. Use it for tests or for a special transport. The client
-// must have no Timeout, because streams and WebSockets stay open.
+// must have no Timeout, because streams and WebSockets stay open. With
+// WithToken, the client sends the token through this HTTP client too, but
+// it does not change hc.
 func WithHTTPClient(hc *http.Client) Option { return func(c *Client) { c.hc = hc } }
 
 // WithUserAgent sets the User-Agent header.
@@ -182,28 +283,89 @@ func WithPollInterval(first, longest time.Duration) Option {
 // a Unix socket, or a named pipe on Windows. The forms
 // "unix:///path/to/sandpitd.sock" and "/path/to/sandpitd.sock" select a
 // socket. On Windows, the forms "npipe:////./pipe/NAME" and
-// "npipe://./pipe/NAME" select the named pipe \\.\pipe\NAME. The forms
-// "ssh://..." and "tcp://..." return ErrRemoteHost. New does not read
-// SANDPIT_HOST; the CLI reads it. New does not connect to the daemon.
+// "npipe://./pipe/NAME" select the named pipe \\.\pipe\NAME.
+//
+// The form "ssh://[user@]host[:port][/socket]" selects a remote daemon
+// over SSH. For each connection, the client runs
+//
+//	ssh -o BatchMode=yes [-p PORT] -- [user@]host sandpit system dial-stdio [--socket PATH]
+//
+// with no shell, and sends HTTP over the stdin and the stdout of ssh. ssh
+// cannot ask for a password, so use a key in the SSH agent or in the
+// configuration of ssh. The client runs at most 4 ssh processes at a time.
+// WithSSHCommand sets another ssh program. A user or a host that starts
+// with "-" is refused, and the socket path must be an absolute path with
+// only letters, digits and the characters "._/+,:=@-".
+//
+// The form "tcp://host:port" selects a remote daemon over mutual TLS 1.3.
+// It needs WithTLSBundle or WithTLSConfig.
+//
+// A remote daemon refuses a request with no token: use WithToken. A host
+// value with another scheme gives an error that matches ErrRemoteHost.
+//
+// New does not read SANDPIT_HOST or the other variables; NewFromEnv reads
+// them. New does not connect to the daemon.
 func New(host string, opts ...Option) (*Client, error) {
-	socket, err := SocketPath(host)
+	h, err := parseHost(host)
 	if err != nil {
 		return nil, err
 	}
 	c := &Client{
-		socket:    socket,
+		host:      h,
+		base:      baseURL,
 		userAgent: "sandpit-go/" + version.Version,
 		pollMin:   50 * time.Millisecond,
 		pollMax:   time.Second,
 	}
+	if h.kind == hostLocal {
+		c.socket = h.socket
+	}
+	if h.kind == hostTCP {
+		c.base = "https://" + h.addr()
+	}
 	for _, o := range opts {
 		o(c)
 	}
-	if c.hc == nil {
-		c.hc = &http.Client{Transport: unixTransport(socket)}
+	token := c.token
+	switch h.kind {
+	case hostSSH:
+		cmd := c.sshCommand
+		if cmd == "" {
+			cmd = defaultSSHCommand
+		}
+		if err := checkSSHCommand(cmd); err != nil {
+			return nil, err
+		}
+		if c.hc == nil {
+			c.hc = &http.Client{Transport: sshTransport(h, cmd)}
+		}
+	case hostTCP:
+		cfg, bundleToken, err := c.tlsClientConfig()
+		if err != nil {
+			return nil, err
+		}
+		if token == "" {
+			token = bundleToken
+		}
+		if c.hc == nil {
+			if cfg == nil {
+				return nil, errors.New("a tcp:// daemon host needs a client certificate: use WithTLSBundle, WithTLSConfig or " + EnvTLSBundle)
+			}
+			c.hc = &http.Client{Transport: tlsTransport(h, cfg)}
+		}
+	default:
+		if c.hc == nil {
+			c.hc = &http.Client{Transport: unixTransport(h.socket)}
+		}
+	}
+	if token != "" {
+		if err := checkToken(token); err != nil {
+			return nil, err
+		}
+		c.hc = withTokenClient(c.hc, token, hostOfURL(c.base))
 	}
 	ua := c.userAgent
-	ac, err := api.NewClientWithResponses(baseURL,
+	ac, err := api.NewClientWithResponses(c.base,
 		api.WithHTTPClient(c.hc),
 		api.WithRequestEditorFn(func(_ context.Context, req *http.Request) error {
 			if ua != "" {
@@ -218,42 +380,367 @@ func New(host string, opts ...Option) (*Client, error) {
 	return c, nil
 }
 
+// IsRemoteHost tells if host selects a remote daemon: an ssh:// or a tcp://
+// host. It does not check the rest of the value.
+func IsRemoteHost(host string) bool {
+	h := strings.TrimSpace(host)
+	return strings.HasPrefix(h, "ssh://") || strings.HasPrefix(h, "tcp://")
+}
+
 // SocketPath returns the socket path for a host value as New reads it. For
 // the local daemon (an empty host), it refuses a runtime folder that another
 // user can own or change (*paths.UnsafeDirError), for example a
 // /tmp/sandpit-<uid> that another user made first. For a named pipe host
 // (Windows only), it returns the pipe name, for example
-// \\.\pipe\sandpitd-S-1-5-21-1-2-3-1001-0123abcd.
+// \\.\pipe\sandpitd-S-1-5-21-1-2-3-1001-0123abcd. A remote host (ssh:// or
+// tcp://) has no local socket, so SocketPath returns an error for it.
 func SocketPath(host string) (string, error) {
+	h, err := parseHost(host)
+	if err != nil {
+		return "", err
+	}
+	if h.kind != hostLocal {
+		return "", errNoLocalSocket
+	}
+	return h.socket, nil
+}
+
+// hostKind is the transport of a daemon host.
+type hostKind uint8
+
+const (
+	hostLocal hostKind = iota // a Unix socket, or a named pipe on Windows
+	hostSSH                   // ssh and sandpit system dial-stdio
+	hostTCP                   // mutual TLS
+)
+
+// daemonHost is a host value that parseHost checked.
+type daemonHost struct {
+	kind hostKind
+	// socket is the local socket path or pipe name (hostLocal), or the path
+	// of the remote socket on the server (hostSSH; empty for the default).
+	socket string
+	// user is the SSH user, or empty for the default of ssh.
+	user string
+	// hostname is the server (hostSSH and hostTCP), with no brackets for an
+	// IPv6 address.
+	hostname string
+	// port is the port: empty for the default of ssh (hostSSH), and always
+	// set for hostTCP.
+	port string
+}
+
+// Limits of the parts of a remote host value.
+const (
+	maxHostValue  = 2048
+	maxHostname   = 253
+	maxSSHUser    = 128
+	maxRemotePath = 512
+)
+
+// String returns the normal form of the host value. It never has a
+// password.
+func (h daemonHost) String() string {
+	switch h.kind {
+	case hostSSH:
+		s := "ssh://"
+		if h.user != "" {
+			s += h.user + "@"
+		}
+		s += urlHost(h.hostname, h.port)
+		return s + h.socket
+	case hostTCP:
+		return "tcp://" + urlHost(h.hostname, h.port)
+	}
+	if n := len(paths.PipePrefix); len(h.socket) > n && strings.EqualFold(h.socket[:n], paths.PipePrefix) {
+		return "npipe:////./pipe/" + h.socket[n:]
+	}
+	return "unix://" + h.socket
+}
+
+// addr returns the network address of a tcp:// host.
+func (h daemonHost) addr() string { return net.JoinHostPort(h.hostname, h.port) }
+
+// sshArgs returns the arguments of ssh that run the words of remote on the
+// server: -o BatchMode=yes [-p PORT] -- [user@]host remote...
+func (h daemonHost) sshArgs(remote ...string) []string {
+	args := []string{"-o", "BatchMode=yes"}
+	if h.port != "" {
+		args = append(args, "-p", h.port)
+	}
+	dest := h.hostname
+	if h.user != "" {
+		dest = h.user + "@" + dest
+	}
+	args = append(args, "--", dest)
+	return append(args, remote...)
+}
+
+// dialStdioArgs returns the arguments of ssh for one connection to the
+// daemon.
+func (h daemonHost) dialStdioArgs() []string {
+	remote := []string{"sandpit", "system", "dial-stdio"}
+	if h.socket != "" {
+		remote = append(remote, "--socket", h.socket)
+	}
+	return h.sshArgs(remote...)
+}
+
+// SSHCommandArgs returns the arguments that the client gives to ssh for an
+// ssh:// host, with the words of remote as the command on the server:
+//
+//	-o BatchMode=yes [-p PORT] -- [user@]host remote...
+//
+// ssh joins the words with spaces, and a shell on the server reads them. So
+// each word must be one or more letters, digits or the characters
+// "._/+,:=@-", and must not start with "-" when it is the first word. Run
+// the arguments with the path of ssh as an argument list, never with a
+// shell.
+func SSHCommandArgs(host string, remote ...string) ([]string, error) {
+	h, err := parseHost(host)
+	if err != nil {
+		return nil, err
+	}
+	if h.kind != hostSSH {
+		return nil, errors.New("not an ssh:// host")
+	}
+	if len(remote) == 0 || strings.HasPrefix(remote[0], "-") {
+		return nil, errors.New("the remote command must start with a program name")
+	}
+	for _, w := range remote {
+		if w == "" || !shellSafe(w) {
+			return nil, errors.New("a word of the remote command has a character that a shell can change; use only letters, digits and ._/+,:=@-")
+		}
+	}
+	return h.sshArgs(remote...), nil
+}
+
+// parseHost checks a host value, as New reads it.
+func parseHost(host string) (daemonHost, error) {
 	h := strings.TrimSpace(host)
 	switch {
 	case h == "":
 		p, err := paths.Default()
 		if err != nil {
-			return "", err
+			return daemonHost{}, err
 		}
 		if err := paths.CheckRuntimeDir(p.RuntimeDir); err != nil {
-			return "", err
+			return daemonHost{}, err
 		}
-		return p.Socket(), nil
-	case strings.HasPrefix(h, "ssh://"), strings.HasPrefix(h, "tcp://"):
-		return "", ErrRemoteHost
+		return daemonHost{kind: hostLocal, socket: p.Socket()}, nil
+	case strings.HasPrefix(h, "ssh://"):
+		return parseSSHHost(h)
+	case strings.HasPrefix(h, "tcp://"):
+		return parseTCPHost(h)
 	case strings.HasPrefix(h, "unix://"):
 		s := strings.TrimPrefix(h, "unix://")
 		if s == "" || !strings.HasPrefix(s, "/") {
-			return "", fmt.Errorf("bad host %q: use unix:///absolute/path", host)
+			return daemonHost{}, fmt.Errorf("bad host %q: use unix:///absolute/path", host)
 		}
-		return s, nil
+		return daemonHost{kind: hostLocal, socket: s}, nil
 	case strings.HasPrefix(h, "/"):
-		return h, nil
+		return daemonHost{kind: hostLocal, socket: h}, nil
 	case strings.HasPrefix(h, "npipe://"):
 		name, err := parsePipeHost(h)
 		if err != nil {
-			return "", fmt.Errorf("bad host %q: %w", host, err)
+			return daemonHost{}, fmt.Errorf("bad host %q: %w", host, err)
 		}
-		return pipeHost(host, name)
+		s, err := pipeHost(host, name)
+		if err != nil {
+			return daemonHost{}, err
+		}
+		return daemonHost{kind: hostLocal, socket: s}, nil
 	}
-	return "", fmt.Errorf("bad host %q: use unix:///path, npipe:////./pipe/NAME (Windows), ssh://user@host or tcp://host:port", host)
+	return daemonHost{}, fmt.Errorf("bad host %s: %w (unix:///path, npipe:////./pipe/NAME on Windows, ssh://[user@]host[:port][/socket], tcp://host:port)", hostForMessage(h), ErrRemoteHost)
+}
+
+// hostError is an error about a remote host value. The message has the
+// host only in its normal form, with no password.
+func hostError(scheme, format string, args ...any) error {
+	return fmt.Errorf("bad %s host: %s", scheme, fmt.Sprintf(format, args...))
+}
+
+// parseRemoteURL parses an ssh:// or tcp:// value. It refuses the parts
+// that no remote host has. The errors never have the value, because it can
+// have a password.
+func parseRemoteURL(h, scheme, form string) (*url.URL, error) {
+	if len(h) > maxHostValue {
+		return nil, hostError(scheme, "the value is longer than %d bytes", maxHostValue)
+	}
+	for _, r := range h {
+		if r <= ' ' || r == 0x7f || r > unicode.MaxASCII {
+			return nil, hostError(scheme, "the value must have only visible ASCII characters; use %s", form)
+		}
+	}
+	u, err := url.Parse(h)
+	if err != nil || u.Opaque != "" {
+		return nil, hostError(scheme, "the value is not a valid URL; use %s", form)
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(h, "?#") {
+		return nil, hostError(scheme, "the value must not have a query or a fragment; use %s", form)
+	}
+	if u.Host == "" || u.Hostname() == "" {
+		return nil, hostError(scheme, "the value has no host name; use %s", form)
+	}
+	if strings.HasSuffix(u.Host, ":") {
+		return nil, hostError(scheme, "the port is empty; use %s", form)
+	}
+	return u, nil
+}
+
+// parseSSHHost reads ssh://[user@]host[:port][/socket].
+func parseSSHHost(h string) (daemonHost, error) {
+	const form = "ssh://[user@]host[:port][/socket]"
+	u, err := parseRemoteURL(h, "ssh://", form)
+	if err != nil {
+		return daemonHost{}, err
+	}
+	out := daemonHost{kind: hostSSH}
+	if u.User != nil {
+		if _, ok := u.User.Password(); ok {
+			return daemonHost{}, hostError("ssh://", "the value must not have a password; ssh uses your SSH key")
+		}
+		out.user = u.User.Username()
+		if !validSSHUser(out.user) {
+			return daemonHost{}, hostError("ssh://", "the user must be 1 to %d letters, digits or ._+- characters, and must not start with -", maxSSHUser)
+		}
+	}
+	if out.hostname, err = checkHostname(u, "ssh://"); err != nil {
+		return daemonHost{}, err
+	}
+	if out.port = u.Port(); out.port != "" && !validPort(out.port) {
+		return daemonHost{}, hostError("ssh://", "the port must be a number from 1 to 65535")
+	}
+	if p := u.Path; p != "" && p != "/" {
+		if !validRemotePath(p) {
+			return daemonHost{}, hostError("ssh://", "the socket must be an absolute path of at most %d bytes with only letters, digits and ._/+,:=@- characters", maxRemotePath)
+		}
+		out.socket = p
+	}
+	return out, nil
+}
+
+// parseTCPHost reads tcp://host:port.
+func parseTCPHost(h string) (daemonHost, error) {
+	const form = "tcp://host:port"
+	u, err := parseRemoteURL(h, "tcp://", form)
+	if err != nil {
+		return daemonHost{}, err
+	}
+	if u.User != nil {
+		return daemonHost{}, hostError("tcp://", "the value must not have a user; the client certificate and the token identify you")
+	}
+	if u.Path != "" && u.Path != "/" {
+		return daemonHost{}, hostError("tcp://", "the value must not have a path; use %s", form)
+	}
+	out := daemonHost{kind: hostTCP}
+	if out.hostname, err = checkHostname(u, "tcp://"); err != nil {
+		return daemonHost{}, err
+	}
+	out.port = u.Port()
+	if out.port == "" {
+		return daemonHost{}, hostError("tcp://", "the value has no port; use %s", form)
+	}
+	if !validPort(out.port) {
+		return daemonHost{}, hostError("tcp://", "the port must be a number from 1 to 65535")
+	}
+	return out, nil
+}
+
+// checkHostname checks the host name of a remote host: a DNS name, a name
+// from the configuration of ssh, an IPv4 address or an IPv6 address in
+// brackets. A name that starts with "-" is refused, because ssh can read it
+// as an option.
+func checkHostname(u *url.URL, scheme string) (string, error) {
+	name := u.Hostname()
+	if strings.HasPrefix(u.Host, "[") {
+		a, err := netip.ParseAddr(name)
+		if err != nil || !a.Is6() || a.Zone() != "" {
+			return "", hostError(scheme, "the address in brackets must be an IPv6 address with no zone")
+		}
+		return name, nil
+	}
+	if len(name) > maxHostname || name[0] == '-' || name[0] == '.' {
+		return "", hostError(scheme, "the host name must be 1 to %d letters, digits or ._- characters, and must not start with - or .", maxHostname)
+	}
+	for i := 0; i < len(name); i++ {
+		b := name[i]
+		if !isAlnum(b) && b != '.' && b != '-' && b != '_' {
+			return "", hostError(scheme, "the host name must be 1 to %d letters, digits or ._- characters, and must not start with - or .", maxHostname)
+		}
+	}
+	return name, nil
+}
+
+func validSSHUser(s string) bool {
+	if s == "" || len(s) > maxSSHUser || s[0] == '-' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !isAlnum(b) && b != '.' && b != '_' && b != '-' && b != '+' {
+			return false
+		}
+	}
+	return true
+}
+
+func validPort(s string) bool {
+	if s == "" || len(s) > 5 || s[0] == '0' {
+		return false
+	}
+	n, err := strconv.Atoi(s)
+	return err == nil && n >= 1 && n <= 65535
+}
+
+// validRemotePath checks the path of the remote socket. ssh gives it to a
+// shell on the server, so it has only characters that a shell does not
+// change.
+func validRemotePath(p string) bool {
+	return strings.HasPrefix(p, "/") && len(p) <= maxRemotePath && shellSafe(p)
+}
+
+// shellSafe tells if a shell on the server reads s as one word with no
+// change: letters, digits and ._/+,:=@- only.
+func shellSafe(s string) bool {
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !isAlnum(b) && !strings.ContainsRune("._/+,:=@-", rune(b)) {
+			return false
+		}
+	}
+	return true
+}
+
+func isAlnum(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+// urlHost returns host[:port], with brackets for an IPv6 address.
+func urlHost(host, port string) string {
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	if port == "" {
+		return host
+	}
+	return host + ":" + port
+}
+
+// hostOfURL returns the host part of an http or https URL.
+func hostOfURL(u string) string {
+	_, rest, _ := strings.Cut(u, "://")
+	return rest
+}
+
+// hostForMessage quotes a host value of an unknown form for an error
+// message. A value with an "@" can have a password, so the message leaves
+// it out.
+func hostForMessage(h string) string {
+	if strings.Contains(h, "@") {
+		return "value"
+	}
+	return fmt.Sprintf("%q", cleanText(h, 200))
 }
 
 // maxPipeName is the longest named pipe name that Windows accepts, with
@@ -373,11 +860,39 @@ func unixTransport(socket string) *http.Transport {
 func (c *Client) API() *api.ClientWithResponses { return c.api }
 
 // HTTPClient returns the HTTP client that sends requests to the daemon.
+// Build the URLs of the requests from BaseURL. With WithToken, the HTTP
+// client adds the token to each request to that URL.
 func (c *Client) HTTPClient() *http.Client { return c.hc }
 
+// BaseURL returns the URL of the API, with no path: "http://sandpitd" for a
+// local socket and over SSH (the transport ignores the host name), and
+// "https://host:port" over TLS.
+func (c *Client) BaseURL() string { return c.base }
+
 // Socket returns the path of the API socket, or the name of the named pipe
-// on Windows.
+// on Windows. It returns "" for a remote host.
 func (c *Client) Socket() string { return c.socket }
+
+// Host returns the host of the daemon in its normal form, for example
+// "unix:///run/user/1000/sandpit/sandpitd.sock", "ssh://me@server" or
+// "tcp://server:7443". It never has a password.
+func (c *Client) Host() string { return c.host.String() }
+
+// Remote tells if the daemon is a remote daemon (ssh:// or tcp://).
+func (c *Client) Remote() bool { return c.host.kind != hostLocal }
+
+// CloseIdleConnections closes the connections to the daemon that no
+// request uses. For an ssh:// host, their ssh processes then stop. The
+// client stays usable: a new request opens a new connection.
+func (c *Client) CloseIdleConnections() { c.hc.CloseIdleConnections() }
+
+// wsURL returns the WebSocket URL of an API path.
+func (c *Client) wsURL(path string) string {
+	if rest, ok := strings.CutPrefix(c.base, "https://"); ok {
+		return "wss://" + rest + path
+	}
+	return "ws://" + strings.TrimPrefix(c.base, "http://") + path
+}
 
 // transportErr wraps an error that has no HTTP answer.
 func (c *Client) transportErr(err error) error {
@@ -404,9 +919,12 @@ func responseError(resp *http.Response, body []byte) error {
 	var ae api.Error
 	if len(body) > 0 && json.Unmarshal(body, &ae) == nil && ae.Message != "" {
 		e.Code = ae.Code
-		e.Message = ae.Message
+		e.Message = cleanMessage(ae.Message)
 		if ae.Hint != nil {
-			e.Hint = *ae.Hint
+			e.Hint = cleanMessage(*ae.Hint)
+		}
+		if ae.Reason != nil {
+			e.Reason = *ae.Reason
 		}
 		return e
 	}
@@ -416,15 +934,54 @@ func responseError(resp *http.Response, body []byte) error {
 		e.Message = fmt.Sprintf("unexpected answer from the daemon (HTTP %d)", status)
 		return e
 	}
-	msg := strings.TrimSpace(string(body))
-	if len(msg) > 200 {
-		msg = msg[:200]
-	}
+	msg := cleanText(string(body), 200)
 	if msg == "" {
 		msg = http.StatusText(status)
 	}
 	e.Message = fmt.Sprintf("the daemon answered HTTP %d: %s", status, msg)
 	return e
+}
+
+// maxMessage limits the message and the hint of an API error.
+const maxMessage = 4096
+
+// cleanMessage cleans a message or a hint from the daemon. A remote daemon
+// is not on this computer, so its text must not move the cursor or change
+// the terminal: control characters other than newline and tab become
+// spaces.
+func cleanMessage(s string) string { return cleanLines(s, maxMessage) }
+
+// cleanText cleans text from the daemon or from ssh for one line of a
+// message: each control character and each character that changes the
+// text direction becomes a space, and the text stops after max bytes with
+// "...".
+func cleanText(s string, max int) string {
+	return strings.TrimSpace(clean(s, max, false))
+}
+
+// cleanLines is cleanText that keeps newlines and tabs.
+func cleanLines(s string, max int) string {
+	return strings.TrimSpace(clean(s, max, true))
+}
+
+func clean(s string, max int, lines bool) string {
+	var b strings.Builder
+	for len(s) > 0 {
+		r, size := utf8.DecodeRuneInString(s)
+		s = s[size:]
+		switch {
+		case lines && (r == '\n' || r == '\t'):
+		case r == utf8.RuneError && size <= 1, unicode.IsControl(r), r == '\u2028', r == '\u2029',
+			unicode.Is(unicode.Bidi_Control, r):
+			r = ' '
+		}
+		if b.Len()+utf8.RuneLen(r) > max {
+			b.WriteString("...")
+			break
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 // readError reads a small error body and makes an *Error.
@@ -437,7 +994,9 @@ func codeForStatus(status int) string {
 	switch status {
 	case http.StatusBadRequest:
 		return CodeInvalid
-	case http.StatusForbidden, http.StatusUnauthorized:
+	case http.StatusUnauthorized:
+		return CodeUnauthenticated
+	case http.StatusForbidden:
 		return CodeForbidden
 	case http.StatusNotFound:
 		return CodeNotFound
@@ -455,6 +1014,8 @@ func statusForCode(code string) int {
 	switch code {
 	case CodeInvalid:
 		return http.StatusBadRequest
+	case CodeUnauthenticated:
+		return http.StatusUnauthorized
 	case CodeForbidden:
 		return http.StatusForbidden
 	case CodeNotFound:
@@ -471,9 +1032,12 @@ func statusForCode(code string) int {
 
 // fromAPIError converts an api.Error from an operation.
 func fromAPIError(ae *api.Error) *Error {
-	e := &Error{Status: statusForCode(ae.Code), Code: ae.Code, Message: ae.Message}
+	e := &Error{Status: statusForCode(ae.Code), Code: ae.Code, Message: cleanMessage(ae.Message)}
 	if ae.Hint != nil {
-		e.Hint = *ae.Hint
+		e.Hint = cleanMessage(*ae.Hint)
+	}
+	if ae.Reason != nil {
+		e.Reason = *ae.Reason
 	}
 	if e.Message == "" {
 		e.Message = "the operation failed"
@@ -484,12 +1048,17 @@ func fromAPIError(ae *api.Error) *Error {
 type idempotencyKeyCtx struct{}
 
 // WithIdempotencyKey returns a context that sets the Idempotency-Key header
-// of each POST that uses this context, or a context made from it:
-// CreateSandbox, StartSandbox, StopSandbox, CreateExec, CreatePolicyRule,
-// PullTemplate, ApplySandboxChanges, StartSecretLogin, SubmitOperationCode,
-// SaveTemplate and ShutdownDaemon. For 24 hours, the daemon answers the same key, method
-// and path again with the first response, and it refuses the key for
-// another request. So make a new context with a new key for each
+// of each call with a key that uses this context, or a context made from
+// it. These POST calls send a key: CreateSandbox, StartSandbox,
+// StopSandbox, CreateExec, CreatePolicyRule, PullTemplate,
+// ApplySandboxChanges, StartSecretLogin, SubmitOperationCode, SaveTemplate,
+// ShutdownDaemon, PullKit, InspectKit, RecreateSandbox, CheckImport,
+// ApproveMCPServer, StartMCPLogin and ReloadOrgPolicy. These PUT calls send
+// a key too: PutKitGrant, PutMCPServer, PutEventSinkCredential and
+// SetSecretHelper. ImportTemplate, ImportSandbox, CreateToken and
+// CreateTLSClient send no key. For 24 hours, the daemon answers the same
+// key, method and path again with the first response, and it refuses the
+// key for another request. So make a new context with a new key for each
 // operation, and use the same key only to send the operation again after a
 // network error. With no key in the context, the client makes a random key
 // for each call, and uses it again only for its own retries.

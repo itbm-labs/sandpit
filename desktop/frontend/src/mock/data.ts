@@ -1,15 +1,16 @@
 // Demo data of the mock: the state of a daemon with a few sandboxes,
 // rules, approvals, secrets and templates. The scenario "xss" puts the
 // probes of probes.ts into every text field that comes from the daemon or
-// a guest.
+// a guest. The scenario "org" adds an organisation policy that is in use.
 
-import type { api, ApprovalItem, doctor, logs, prefs, update } from "../lib/services.ts";
+import type { api, ApprovalItem, doctor, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
+import type { RFBInput } from "./rfb.ts";
 
 /** Scenario names of the mock. Select one with "?mock=<name>" in the URL. */
-export type Scenario = "demo" | "xss" | "empty" | "down";
+export type Scenario = "demo" | "xss" | "empty" | "down" | "org";
 
-export const scenarios: readonly Scenario[] = ["demo", "xss", "empty", "down"];
+export const scenarios: readonly Scenario[] = ["demo", "xss", "empty", "down", "org"];
 
 /** MockState is the state of the mock daemon and of the app helpers. */
 export interface MockState {
@@ -44,14 +45,160 @@ export interface MockState {
   patches: Record<string, string>;
   ports: Record<string, api.Port[]>;
   execs: Record<string, { sandbox: string; kind: string }>;
+  /** displays are the open display sessions (DisplayService.Open), by session ID. */
+  displays: Record<string, { sandbox: string; claimed: boolean }>;
+  /**
+   * displayState sets the state of the display of a running sandbox, by
+   * sandbox ID. A sandbox with no entry has the state ready.
+   */
+  displayState: Record<string, { state: "starting" | "failed"; error?: string }>;
+  /** displayInput are the key and pointer events that the mock VNC servers got. */
+  displayInput: RFBInput;
   /**
    * update is the state of the updater (UpdateService.State). The mock
    * takes the channel from prefs.
    */
   update: update.Status;
+  /** kits are the kits of the kit store (KitService.List). */
+  kits: api.Kit[];
+  /** kitCaps are the capabilities of each kit, by kit reference. Inspect composes them. */
+  kitCaps: Record<string, api.KitCapability[]>;
+  /** kitGrants are the stored kit grants. keys are the kit references of each grant, sorted and joined with "+". */
+  kitGrants: Array<KitGrant & { key: string }>;
+  /** volumes are the volumes of kits. */
+  volumes: api.Volume[];
+  /** hostMounts are the host-mount folders of kits. */
+  hostMounts: api.HostMount[];
+  /** kitBuilds are the kit builds (KitService.Builds). */
+  kitBuilds: Array<{ info: BuildInfoLike; lines: string[] }>;
+  /** sandboxKits are the kit states of the sandboxes with kits, by sandbox ID (KitService.SandboxKit). */
+  sandboxKits: Record<string, SandboxKit>;
+  /**
+   * mcpServers are the MCP server definitions (McpService.List), in the
+   * order of the daemon: the global scope first, then the sandbox scopes.
+   */
+  mcpServers: McpServer[];
+  /**
+   * mcpStatus changes the state of MCP servers in a sandbox, by sandbox ID
+   * and then by server name. The mock takes the other states from the
+   * definitions.
+   */
+  mcpStatus: Record<string, Record<string, Partial<McpStatus>>>;
+  /** mcpTools are the tools of each sandbox, by sandbox ID. */
+  mcpTools: Record<string, McpTool[]>;
+  /** remote is the remote access of the daemon (SystemService.RemoteAccess). */
+  remote: api.RemoteAccess;
+  /** tokens are the API tokens of the daemon (SystemService.Tokens). No token has a value. */
+  tokens: api.Token[];
+  /** orgPolicy is the organisation policy of the daemon (NetworkService.OrgPolicy). */
+  orgPolicy: api.OrgPolicy;
+  /** sinks are the event sinks of the daemon (SystemService.Sinks). */
+  sinks: api.EventSink[];
+  /**
+   * sinkHeaders are the names of the credential headers of each sink, by
+   * sink name. The mock keeps no header value.
+   */
+  sinkHeaders: Record<string, string[]>;
+  /** plugins are the driver plug-ins of the daemon (SystemService.Plugins). */
+  plugins: api.DriverPlugin[];
+  /** helpers are the credential helpers that the daemon finds (SecretService.Helpers). */
+  helpers: api.SecretHelper[];
+  /**
+   * helperKeys are the keys of each helper, by helper name. A helper with
+   * no entry cannot list its keys, as 1password.
+   */
+  helperKeys: Record<string, api.SecretHelperKey[]>;
   /** opDelay is the time in milliseconds until an operation ends. */
   opDelay: number;
   nextID: number;
+}
+
+/** mcpServer returns an MCP server definition with the defaults of the daemon. */
+export function mcpServer(now: number, d: Partial<McpServer> & Pick<McpServer, "name">): McpServer {
+  return {
+    scope: "global",
+    source: "user",
+    approved: true,
+    enabled: true,
+    transport: "http",
+    url: "",
+    command: [],
+    image: "",
+    headers: [],
+    env: [],
+    secrets: [],
+    network_allow: [],
+    auth_secret: "",
+    auth_kind: "",
+    auth_header: "",
+    oauth: false,
+    client_id: "",
+    scopes: [],
+    auth_state: "none",
+    tools_allow: [],
+    tools_deny: [],
+    tool_prefix: "",
+    timeout_seconds: 0,
+    agents: [],
+    forward: [],
+    created_at: iso(now, 60 * 24 * 3),
+    ...d,
+  };
+}
+
+/** demoMcp returns the MCP server definitions, states and tools of the demo. */
+function demoMcp(now: number): Pick<MockState, "mcpServers" | "mcpStatus" | "mcpTools"> {
+  return {
+    mcpServers: [
+      mcpServer(now, {
+        name: "github",
+        url: "https://api.githubcopilot.com/mcp/",
+        auth_secret: "github",
+        auth_kind: "bearer",
+        auth_state: "secret",
+        tools_deny: ["delete_*"],
+      }),
+      mcpServer(now, { name: "linear", url: "https://mcp.linear.app/mcp", oauth: true, scopes: ["read", "write"], auth_state: "login_needed" }),
+      mcpServer(now, { name: "sentry", transport: "sse", url: "https://mcp.sentry.dev/sse", headers: ["X-Sentry-Org"] }),
+      mcpServer(now, {
+        name: "files",
+        scope: "claude-sandpit",
+        source: "env",
+        approved: false,
+        transport: "stdio",
+        command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "/workspace"],
+        env: ["LOG_LEVEL"],
+        secrets: ["API_TOKEN=files-token"],
+        network_allow: ["registry.npmjs.org"],
+        forward: ["sampling"],
+        created_at: iso(now, 30),
+      }),
+      mcpServer(now, {
+        name: "github",
+        scope: "codex-webapp",
+        enabled: false,
+        url: "https://api.githubcopilot.com/mcp/",
+        auth_secret: "github",
+        auth_kind: "bearer",
+        auth_state: "secret",
+        tools_deny: ["delete_*"],
+        created_at: iso(now, 60),
+      }),
+    ],
+    mcpStatus: {
+      "sb-7f3a9c": {
+        github: { tools: 3, last_call_at: iso(now, 0.5) },
+        sentry: { state: "failed", tools: 0, error: "the server answered with the status 502 Bad Gateway" },
+      },
+    },
+    mcpTools: {
+      "sb-7f3a9c": [
+        { name: "search_code", server: "global/github", upstream_name: "search_code", allowed: true, description: "Search for code in the repositories of GitHub." },
+        { name: "create_issue", server: "global/github", upstream_name: "create_issue", allowed: true, description: "Open a new issue in a repository.\nGive the title and the body." },
+        { name: "delete_repository", server: "global/github", upstream_name: "delete_repository", allowed: false, description: "Delete a repository." },
+      ],
+    },
+  };
 }
 
 /** BuildInfoLike is services.BuildInfo. */
@@ -70,6 +217,86 @@ const MiB = 1024 * 1024;
 
 function iso(now: number, minutesAgo: number): string {
   return new Date(now - minutesAgo * 60_000).toISOString();
+}
+
+/** kitType returns a capability type in full form. */
+function kitType(short: string): string {
+  return `com.docker.sandbox/${short}`;
+}
+
+/** demoKitCaps returns the capabilities of the demo kits, by reference. */
+function demoKitCaps(): Record<string, api.KitCapability[]> {
+  const cap = (kit: string, short: string, name: string, description: string, optional = false): api.KitCapability => ({
+    claimed: true,
+    kit,
+    type: kitType(short),
+    name,
+    description,
+    optional,
+  });
+  return {
+    "ghcr.io/acme/kits/node-tools:1.4": [
+      cap("ghcr.io/acme/kits/node-tools:1.4", "volume@1", "npm cache", "Keeps the npm cache between starts."),
+      cap("ghcr.io/acme/kits/node-tools:1.4", "network-policy@2", "npm registry", "Allows registry.npmjs.org."),
+      cap("ghcr.io/acme/kits/node-tools:1.4", "lifecycle@1", "install", "Installs Node.js and npm."),
+    ],
+    "ghcr.io/acme/kits/docker:2": [
+      cap("ghcr.io/acme/kits/docker:2", "dockerd@1", "engine", "Runs a Docker engine in the sandbox."),
+      cap("ghcr.io/acme/kits/docker:2", "port@1", "registry port", "Publishes port 5000 of the sandbox.", true),
+    ],
+    "ghcr.io/acme/kits/gh-cli:1": [
+      cap("ghcr.io/acme/kits/gh-cli:1", "credential@1", "GitHub token", "Gives gh a placeholder for the GitHub token."),
+      cap("ghcr.io/acme/kits/gh-cli:1", "open-url@1", "browser", "Opens login pages on the host.", true),
+    ],
+  };
+}
+
+/**
+ * kitApproval returns a kit approval that waits: two kits with new
+ * permissions, an optional capability and two kept volumes. With xss, the
+ * probes are in every text field. Tests add it to approvals.
+ */
+export function kitApproval(now: number, opts: { id?: string; sandbox?: string; xss?: boolean } = {}): api.Approval {
+  const x = opts.xss === true;
+  return {
+    id: opts.id ?? "ap-kit",
+    kind: "kit" as api.ApprovalKind,
+    sandbox: opts.sandbox ?? (x ? probes.bidi : "node-app"),
+    host: "",
+    port: 0,
+    state: "pending" as api.ApprovalState,
+    created_at: iso(now, 0.1),
+    expires_at: new Date(now + 55_000).toISOString(),
+    warning: x ? probes.script : "The kits ask for 3 new permissions.",
+    kit: {
+      identity: x ? probes.img : "sha256:9c1e5a0d7b3f2e8a",
+      display_name: x ? probes.iframe : "Node tools + Docker engine",
+      refs: x ? [probes.bidi, probes.link] : ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"],
+      widenings: [
+        { kind: "storage", type: "volume@1", detail: x ? probes.img : "/home/agent/.npm" },
+        { kind: "network.runtime.allow", type: "network-policy@2", detail: x ? probes.bidi : "registry.npmjs.org:443" },
+        {
+          kind: "privileged",
+          type: "dockerd@1",
+          detail: x ? probes.svg : "Docker engine",
+          warning: x ? probeText : "The Docker engine runs as root in the sandbox. Code in a container can reach all files of the sandbox.",
+        },
+      ],
+      optional: [
+        {
+          claimed: true,
+          type: kitType("port@1"),
+          name: x ? probes.control : "registry port",
+          description: x ? probes.zeroWidth : "Publishes port 5000 of the sandbox.",
+          optional: true,
+        },
+      ],
+      retained_volumes: [
+        { name: "0123456789abcdef", path: x ? probes.iframe : "/home/agent/.npm", used_bytes: Math.round(1.5 * GiB) },
+        { name: "fedcba9876543210", path: x ? probes.isolate : "/var/lib/docker" },
+      ],
+    },
+  };
 }
 
 function sandbox(now: number, s: Partial<api.Sandbox> & Pick<api.Sandbox, "id" | "name" | "agent">): api.Sandbox {
@@ -97,6 +324,8 @@ export function demoState(now: number): MockState {
       memory_usage_bytes: Math.round(1.4 * GiB),
       cpu_usage_ns: 812_000_000_000,
       services: ["anthropic", "github"],
+      kit: { refs: ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"], phase: "runtime" as api.KitPhase },
+      display: { width: 1280, height: 800 },
     }),
     sandbox(now, {
       id: "sb-2b81d0",
@@ -157,6 +386,34 @@ export function demoState(now: number): MockState {
       { time: iso(now, 2), sandbox: "sb-7f3a9c", host: "github.com", port: 443, decision: "allow" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-2" },
       { time: iso(now, 3), sandbox: "sb-2b81d0", host: "telemetry.example.com", port: 443, decision: "deny" as api.NetworkRecordDecision, path_type: "transparent" as api.PathType, rule_id: "rule-4", reason: "a rule denies the host" },
       { time: iso(now, 4), sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, decision: "deny" as api.NetworkRecordDecision, path_type: "tcp" as api.PathType, rule_id: "builtin:default", reason: "no rule allows the address" },
+      {
+        time: iso(now, 5),
+        sandbox: "sb-7f3a9c",
+        host: "api.githubcopilot.com",
+        port: 443,
+        decision: "allow" as api.NetworkRecordDecision,
+        path_type: "mcp" as api.PathType,
+        rule_id: "mcp:global/github",
+        kind: "mcp-call",
+        mcp_server: "global/github",
+        mcp_method: "tools/call",
+        mcp_tool: "search_code",
+        status: 200,
+      },
+      {
+        time: iso(now, 4.5),
+        sandbox: "sb-7f3a9c",
+        host: "api.githubcopilot.com",
+        port: 443,
+        decision: "deny" as api.NetworkRecordDecision,
+        path_type: "mcp" as api.PathType,
+        rule_id: "mcp:global/github",
+        kind: "mcp-call",
+        mcp_server: "global/github",
+        mcp_method: "tools/call",
+        mcp_tool: "delete_repository",
+        reason: "the definition of the MCP server blocks the tool",
+      },
     ],
     approvals: [
       {
@@ -245,6 +502,7 @@ export function demoState(now: number): MockState {
       sandboxes_total: 4,
       sandboxes_running: 2,
       api_address: "unix:///run/user/1000/sandpit/sandpitd.sock",
+      mcp: { gateway: true, servers: 5 },
     },
     settings: { backend: "auto", file: "/home/dev/.config/sandpit/settings.yaml", resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB } },
     service: { kind: "systemd", installed: true, enabled: true, running: true, path: "/home/dev/.config/systemd/user/sandpitd.service" },
@@ -260,7 +518,7 @@ export function demoState(now: number): MockState {
       { name: "kvm", status: "warn", message: "/dev/kvm is not available.", hint: "Turn on virtualisation in the firmware settings." },
       { name: "ssh-agent", status: "info", message: "The SSH agent has 1 key.", keys: [{ fingerprint: "SHA256:q2b7Xh0dT1", type: "ssh-ed25519", comment: "dev@laptop" }] },
     ],
-    prefs: { update_channel: "stable", editor: "", notifications: true, start_at_login: false, close_to_tray: true },
+    prefs: { update_channel: "stable", editor: "", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true },
     prefsPath: "/home/dev/.config/sandpit/desktop.yaml",
     builds: [],
     diffs: {
@@ -291,6 +549,9 @@ export function demoState(now: number): MockState {
       "sb-7f3a9c": [{ guest_port: 3000, host_port: 3000, host_ip: "127.0.0.1", protocol: "tcp" as api.PortProtocol, state: "listening" as api.PortState, connections: 1 }],
     },
     execs: {},
+    displays: {},
+    displayState: {},
+    displayInput: { keys: [], clicks: [], cutText: 0 },
     update: {
       enabled: true,
       state: "available",
@@ -307,9 +568,279 @@ export function demoState(now: number): MockState {
       checked_at: iso(now, 30),
       releases_url: "https://github.com/itbm/sandpit/releases",
     },
+    kits: [
+      {
+        id: "kit-1",
+        ref: "ghcr.io/acme/kits/node-tools:1.4",
+        digest: "sha256:4b8e2f1c9a7d",
+        kind: "workload" as api.KitKind,
+        display_name: "Node tools",
+        version: "1.4.0",
+        description: "Node.js, npm and a cache for npm.",
+        author: "Acme",
+        capabilities: [kitType("volume@1"), kitType("network-policy@2"), kitType("lifecycle@1")],
+        in_use: true,
+        pulled_at: iso(now, 60 * 20),
+        size_bytes: 220 * MiB,
+      },
+      {
+        id: "kit-2",
+        ref: "ghcr.io/acme/kits/docker:2",
+        digest: "sha256:a91f03d4c2b7",
+        kind: "mixin" as api.KitKind,
+        display_name: "Docker engine",
+        version: "2.0.1",
+        capabilities: [kitType("dockerd@1"), kitType("port@1")],
+        in_use: true,
+        pulled_at: iso(now, 60 * 20),
+        size_bytes: 310 * MiB,
+      },
+      {
+        id: "kit-3",
+        ref: "ghcr.io/acme/kits/gh-cli:1",
+        digest: "sha256:77c0e5b2d9f1",
+        kind: "mixin" as api.KitKind,
+        capabilities: [kitType("credential@1"), kitType("open-url@1")],
+        in_use: false,
+        pulled_at: iso(now, 60 * 50),
+        size_bytes: 40 * MiB,
+      },
+    ],
+    kitCaps: demoKitCaps(),
+    kitGrants: [
+      {
+        id: "grant-1",
+        key: "ghcr.io/acme/kits/docker:2+ghcr.io/acme/kits/node-tools:1.4",
+        identity: "ghcr.io/acme/kits/node-tools:1.4 + ghcr.io/acme/kits/docker:2",
+        approved_at: iso(now, 60 * 19),
+        rejected: [kitType("port@1")],
+        surface: ["network.runtime.allow: registry.npmjs.org:443", "privileged: true", "storage: /home/agent/.npm, /var/lib/docker"],
+      },
+    ],
+    volumes: [
+      {
+        name: "0123456789abcdef",
+        sandbox: "claude-sandpit",
+        path: "/home/agent/.npm",
+        storage: "block" as api.VolumeStorage,
+        used_bytes: 380 * MiB,
+        size_bytes: 4 * GiB,
+        in_use: true,
+        owner: "ghcr.io/acme/kits/node-tools:1.4",
+        created_at: iso(now, 60 * 19),
+      },
+      {
+        name: "fedcba9876543210",
+        sandbox: "old-builder",
+        path: "/var/lib/docker",
+        storage: "block" as api.VolumeStorage,
+        used_bytes: Math.round(2.4 * GiB),
+        size_bytes: 16 * GiB,
+        in_use: false,
+        owner: "ghcr.io/acme/kits/docker:2",
+        created_at: iso(now, 60 * 24 * 6),
+      },
+    ],
+    hostMounts: [
+      {
+        id: "hm-1",
+        identity: "ghcr.io/acme/kits/gh-cli:1",
+        path: "/home/agent/.config/gh",
+        host_path: "/home/dev/.local/share/sandpit/host-mounts/hm-1",
+        in_use: false,
+        size_bytes: 12 * 1024,
+      },
+    ],
+    kitBuilds: [],
+    sandboxKits: {
+      "sb-7f3a9c": {
+        refs: ["ghcr.io/acme/kits/node-tools:1.4", "ghcr.io/acme/kits/docker:2"],
+        phase: "runtime",
+        retained_volumes: [{ name: "0123456789abcdef", path: "/home/agent/.npm", used_bytes: 380 * MiB }],
+        surface: ["network.runtime.allow: registry.npmjs.org:443", "privileged: true", "storage: /home/agent/.npm, /var/lib/docker"],
+      },
+    },
+    ...demoMcp(now),
+    remote: {
+      ssh: { enabled: true, socket: "/run/user/1000/sandpit/sandpitd-remote.sock" },
+      tls: {
+        enabled: true,
+        listen: "0.0.0.0:7443",
+        names: ["workstation.example.net", "192.0.2.10"],
+        ca_sha256: "5f:3a:9c:12:e4:7b:08:aa:61:d2:4e:90:b3:1f:c7:55:2a:88:e0:6d:94:13:fb:72:0c:5e:a9:3d:47:b6:81:2c",
+        server_not_after: new Date(now + 300 * 24 * 3600_000).toISOString(),
+        custom: false,
+      },
+    },
+    tokens: [
+      {
+        id: "tok-1a2b3c",
+        name: "laptop",
+        scope: "admin" as api.TokenScope,
+        description: "The laptop of the developer",
+        created_at: iso(now, 60 * 24 * 40),
+        last_used_at: iso(now, 12),
+      },
+      {
+        id: "tok-4d5e6f",
+        name: "ci-runner",
+        scope: "run" as api.TokenScope,
+        roots: ["/home/dev/src/webapp"],
+        created_at: iso(now, 60 * 24 * 8),
+        expires_at: new Date(now + 22 * 24 * 3600_000).toISOString(),
+      },
+      {
+        id: "tok-7a8b9c",
+        name: "dashboard",
+        scope: "read" as api.TokenScope,
+        ephemeral: true,
+        created_at: iso(now, 30),
+        expires_at: new Date(now - 3600_000).toISOString(),
+      },
+    ],
+    orgPolicy: { state: "none" as api.OrgPolicyState, dir: "/etc/sandpit/org" },
+    sinks: demoSinks(now),
+    sinkHeaders: { otel: ["Authorization"] },
+    plugins: demoPlugins(),
+    ...demoHelpers(),
     opDelay: 400,
     nextID: 100,
   };
+}
+
+/** demoSinks returns the event sinks of the demo: a file, an OTLP collector and a SIEM that refuses its credential. */
+function demoSinks(now: number): api.EventSink[] {
+  return [
+    {
+      name: "audit-file",
+      type: "jsonl" as api.EventSinkType,
+      format: "sandpit" as api.EventSinkFormat,
+      state: "ok" as api.EventSinkState,
+      locked: false,
+      delivered: 18234,
+      dropped: 0,
+      failed: 0,
+      queued: 0,
+      last_success: iso(now, 0.2),
+    },
+    {
+      name: "otel",
+      type: "otlp" as api.EventSinkType,
+      protocol: "http/protobuf" as api.EventSinkProtocol,
+      format: "ocsf" as api.EventSinkFormat,
+      state: "ok" as api.EventSinkState,
+      locked: false,
+      delivered: 9120,
+      dropped: 0,
+      failed: 3,
+      queued: 2,
+      last_success: iso(now, 0.5),
+      types: ["network.decision", "approval.resolved", "alert"],
+    },
+    {
+      name: "siem",
+      type: "http" as api.EventSinkType,
+      format: "ocsf" as api.EventSinkFormat,
+      state: "failing" as api.EventSinkState,
+      locked: false,
+      delivered: 120,
+      dropped: 40,
+      failed: 14,
+      queued: 512,
+      last_success: iso(now, 90),
+      last_error: "HTTP status 401: the collector refused the credential",
+    },
+  ];
+}
+
+/** demoPlugins returns the driver plug-ins of the demo: one that runs and one that failed. */
+function demoPlugins(): api.DriverPlugin[] {
+  return [
+    {
+      name: "firecracker",
+      kind: "plugin",
+      path: "/usr/local/lib/sandpit/plugins/sandpit-firecracker",
+      sha256: "5c1f0d9e7a2b44e1c0d3f8a9b6e2d1c4a7f0e3b9d2c5a8f1e4b7d0c3a6f9e2b5",
+      state: "running" as api.DriverPluginState,
+      capabilities: ["exec", "ports", "snapshots"],
+    },
+    {
+      name: "chv",
+      kind: "plugin",
+      path: "/usr/local/lib/sandpit/plugins/sandpit-chv",
+      sha256: "93ab21c4e8f07d6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a",
+      state: "failed" as api.DriverPluginState,
+      error: "the plug-in stopped: exit status 1",
+    },
+  ];
+}
+
+/** demoHelpers returns the credential helpers of the demo and their keys. */
+function demoHelpers(): Pick<MockState, "helpers" | "helperKeys"> {
+  return {
+    helpers: [
+      { name: "1password", path: "/usr/local/bin/sandpit-credential-1password", version: "1.0.0" },
+      { name: "pass", path: "/home/dev/.config/sandpit/helpers/sandpit-credential-pass", version: "1.2" },
+      { name: "vault", path: "/usr/local/bin/sandpit-credential-vault", version: "1.0.0" },
+    ],
+    helperKeys: {
+      pass: [{ key: "api/anthropic" }, { key: "work/jira", description: "The API token of Jira" }],
+      vault: [
+        { key: "secret/data/anthropic#api_key", description: "Anthropic API key" },
+        { key: "secret/data/jira#token", description: "Jira token" },
+      ],
+    },
+  };
+}
+
+/** orgPolicy returns an active organisation policy for the scenario "org". */
+export function orgPolicy(now: number): api.OrgPolicy {
+  return {
+    state: "active" as api.OrgPolicyState,
+    dir: "/etc/sandpit/org",
+    name: "acme-engineering",
+    serial: 7,
+    key_id: "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3",
+    issued: iso(now, 60 * 24 * 30),
+    expires: new Date(now + 5 * 24 * 3600_000).toISOString(),
+    mode: "closed" as api.OrgPolicyMode,
+    max_preset: "balanced" as api.Preset,
+    approvals: "off" as api.OrgSwitch,
+    decision_hooks: 1,
+    rules: [
+      { id: "org-1", kind: "network" as api.RuleKind, decision: "allow" as api.RuleDecision, hosts: ["*.acme.example"], source: "org" as api.PolicyRuleSource, locked: true },
+      { id: "org-2", kind: "network" as api.RuleKind, decision: "deny" as api.RuleDecision, hosts: ["pastebin.com"], source: "org" as api.PolicyRuleSource, locked: true },
+    ],
+    constraints: { helpers: ["pass", "vault"] },
+  };
+}
+
+/**
+ * orgState returns the scenario "org": the demo with an active
+ * organisation policy. The policy is closed, limits the preset to
+ * Balanced, turns the approvals off, adds two locked rules and an event
+ * sink, and allows only two credential helpers.
+ */
+export function orgState(now: number): MockState {
+  const s = demoState(now);
+  s.scenario = "org";
+  s.orgPolicy = orgPolicy(now);
+  s.rules = [...(s.orgPolicy.rules ?? []).map((r) => ({ ...r })), ...s.rules];
+  s.policy.approvals = { enabled: false, timeout_seconds: s.policy.approvals.timeout_seconds };
+  s.sinks.unshift({
+    name: "acme-siem",
+    type: "http" as api.EventSinkType,
+    format: "ocsf" as api.EventSinkFormat,
+    state: "ok" as api.EventSinkState,
+    locked: true,
+    delivered: 2048,
+    dropped: 0,
+    failed: 0,
+    queued: 0,
+    last_success: iso(now, 0.1),
+  });
+  s.helpers = s.helpers.filter((h) => (s.orgPolicy.constraints?.helpers ?? []).includes(h.name));
+  return s;
 }
 
 /** emptyState returns the scenario "empty": a daemon with no sandboxes. */
@@ -323,6 +854,24 @@ export function emptyState(now: number): MockState {
   s.records = [];
   s.info.sandboxes_total = 0;
   s.info.sandboxes_running = 0;
+  s.kits = [];
+  s.kitGrants = [];
+  s.volumes = [];
+  s.hostMounts = [];
+  s.sandboxKits = {};
+  s.mcpServers = [];
+  s.mcpStatus = {};
+  s.mcpTools = {};
+  if (s.info.mcp) {
+    s.info.mcp.servers = 0;
+  }
+  s.remote = { ssh: { enabled: false }, tls: { enabled: false, custom: false } };
+  s.tokens = [];
+  s.sinks = [];
+  s.sinkHeaders = {};
+  s.plugins = [];
+  s.helpers = [];
+  s.helperKeys = {};
   return s;
 }
 
@@ -345,6 +894,9 @@ export function xssState(now: number): MockState {
   const [a, b, c, d] = s.sandboxes;
   Object.assign(a, { name: probes.img, agent: probes.iframe, workspace: "/home/dev/" + probes.bidi, backend: probes.script });
   Object.assign(b, { name: probes.bidi, agent: probes.svg, workspace: "/home/dev/" + probes.iframe, warnings: [probes.script] });
+  // The display of b fails with a message of the guest.
+  b.display = { width: 1024, height: 768 };
+  s.displayState[b.id] = { state: "failed", error: probeText };
   Object.assign(c, { name: probes.isolate, workspace: probes.control, state: probes.img });
   Object.assign(d, { name: probes.control + " " + probes.zeroWidth, error: probeText, agent: probes.link });
   s.cpu = { [a.id]: 12.5, [b.id]: 3 };
@@ -405,6 +957,75 @@ export function xssState(now: number): MockState {
   ];
   s.patches[b.id] = `+++ b/x\n+${probes.iframe}\n+${probes.script}\n+${probes.bidi}\n`;
   s.info.version = probes.img;
+  // The kits, grants and storage of kits, with the probes.
+  for (const k of s.kits) {
+    k.display_name = probes.img;
+    k.description = probeText;
+    k.version = probes.bidi;
+    k.capabilities = [probes.iframe, probes.control];
+  }
+  s.kits[2].ref = probes.svg;
+  for (const caps of Object.values(s.kitCaps)) {
+    for (const c of caps) {
+      c.name = probes.script;
+      c.description = probes.bidi;
+      c.kit = probes.iframe;
+    }
+  }
+  for (const g of s.kitGrants) {
+    g.identity = probes.img;
+    g.rejected = [probes.bidi];
+    g.surface = [probes.iframe, probes.control];
+  }
+  for (const v of s.volumes) {
+    v.path = probes.iframe;
+    v.sandbox = probes.bidi;
+  }
+  for (const m of s.hostMounts) {
+    m.path = probes.img;
+    m.host_path = probes.bidi;
+    m.identity = probes.script;
+  }
+  a.kit = { refs: [probes.img, probes.bidi], phase: probes.iframe as api.KitPhase };
+  s.sandboxKits = {
+    [a.id]: {
+      refs: [probes.img, probes.bidi],
+      phase: probes.iframe,
+      retained_volumes: [{ name: probes.svg, path: probes.iframe, used_bytes: 1 }],
+      surface: [probes.script, probes.control],
+    },
+  };
+  // The MCP servers, their states and their tools, with the probes.
+  for (const m of s.mcpServers) {
+    m.url = m.url ? probes.link : "";
+    m.command = (m.command ?? []).length > 0 ? [probes.img, probes.bidi] : [];
+    m.headers = (m.headers ?? []).length > 0 ? [probes.iframe] : [];
+    m.secrets = (m.secrets ?? []).length > 0 ? [probes.script] : [];
+    m.client_id = m.oauth ? probes.svg : "";
+    m.tools_deny = [probes.control];
+  }
+  s.mcpServers[3].scope = probes.bidi;
+  s.mcpStatus[a.id] = {
+    github: { tools: 3, error: probeText, helper: probes.iframe },
+    sentry: { state: "failed", error: probes.img },
+  };
+  s.mcpTools[a.id] = [
+    { name: probes.img, server: probes.bidi, upstream_name: probes.svg, allowed: true, description: probeText + "\n" + probes.control },
+    { name: probes.script, server: probes.iframe, upstream_name: "", allowed: false, description: probes.link },
+  ];
+  s.records.push({
+    time: iso(now, 7),
+    sandbox: a.id,
+    host: probes.iframe,
+    port: 443,
+    decision: "allow" as api.NetworkRecordDecision,
+    path_type: "mcp" as api.PathType,
+    rule_id: probes.svg,
+    kind: "mcp-call",
+    mcp_server: probes.bidi,
+    mcp_method: probes.script,
+    mcp_tool: probes.img,
+  });
   s.update = {
     ...s.update,
     current: probes.script,
@@ -414,6 +1035,53 @@ export function xssState(now: number): MockState {
     install_note: probes.bidi,
     releases_url: probes.link,
   };
+  s.remote = {
+    ssh: { enabled: true, socket: probes.img },
+    tls: { enabled: true, listen: probes.iframe, names: [probes.script, probes.bidi], ca_sha256: probes.svg, server_not_after: probes.control, custom: true },
+  };
+  s.tokens = [
+    { id: "tok-x1", name: probes.img, scope: probes.script as api.TokenScope, description: probeText, created_at: probes.bidi, expires_at: probes.iframe, roots: [probes.svg] },
+    { id: "tok-x2", name: probes.isolate, scope: "admin" as api.TokenScope, description: probes.control, created_at: iso(now, 5), last_used_at: probes.link },
+  ];
+  // An organisation policy that has expired, with the probes in its text.
+  s.orgPolicy = {
+    state: "expired" as api.OrgPolicyState,
+    dir: probes.img,
+    name: probes.bidi,
+    error: probeText,
+    key_id: probes.iframe,
+    expires: probes.script,
+    serial: 3,
+  };
+  for (const sk of s.sinks) {
+    sk.name = sk.name === "otel" ? probes.bidi : sk.name;
+    sk.last_error = probeText;
+    sk.types = [probes.img];
+  }
+  s.sinks.push({
+    name: probes.img,
+    type: probes.iframe as api.EventSinkType,
+    format: probes.script as api.EventSinkFormat,
+    state: probes.svg as api.EventSinkState,
+    locked: true,
+    last_error: probes.control,
+    last_success: probes.link,
+  });
+  for (const p of s.plugins) {
+    p.path = probes.img;
+    p.sha256 = probes.bidi;
+    p.error = probeText;
+    p.capabilities = [probes.iframe, probes.control];
+  }
+  s.plugins.push({ name: probes.isolate, path: probes.script, sha256: probes.svg, state: probes.link as api.DriverPluginState });
+  for (const h of s.helpers) {
+    h.path = probes.iframe;
+    h.version = probes.bidi;
+  }
+  s.helperKeys.pass = [
+    { key: probes.img, description: probeText },
+    { key: probes.isolate, description: probes.control },
+  ];
   return s;
 }
 
@@ -426,6 +1094,8 @@ export function stateFor(scenario: Scenario, now: number): MockState {
       return emptyState(now);
     case "down":
       return downState(now);
+    case "org":
+      return orgState(now);
     default:
       return demoState(now);
   }

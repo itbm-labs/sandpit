@@ -333,6 +333,28 @@ func TestWireValues(t *testing.T) {
 		{OpLayerExport, "layer.export"},
 		{FeatureLayerExport, "layer-export"},
 		{NetTransportVsock, "vsock"},
+		{OpKitInstall, "kit.install"},
+		{OpKitStart, "kit.start"},
+		{OpPortReverse, "port.reverse"},
+		{FeatureKit, "kit"},
+		{FeatureKitConfine, "kit-confine"},
+		{FeaturePortReverse, "port-reverse"},
+		{KitDir, "/run/sandpit-kit"},
+		{KitUserImage, ""},
+		{KitUserAgent, "agent"},
+		{KitUserRoot, "root"},
+		{KitSeccompDefault, "default"},
+		{KitSeccompOff, "off"},
+		{KitPIDNSChild, "child"},
+		{KitPIDNSInitial, "initial"},
+		{ReverseTCP, "tcp"},
+		{ReverseUDP, "udp"},
+		{OpSSHServe, "ssh-server.serve"},
+		{FeatureSSHServer, "ssh-server"},
+		{SFTPServerName, "sandpit-sftp-server"},
+		{FeatureAgentFiles2, "agent-files-2"},
+		{AgentFileFormatJSON, "json"},
+		{AgentFileFormatTOMLTable, "toml-table"},
 	} {
 		if c.got != c.want {
 			t.Errorf("got %q, want %q", c.got, c.want)
@@ -357,6 +379,13 @@ func TestWireValues(t *testing.T) {
 	}
 	if NetVsockPort != 1025 || MaxNetFrame != 1514 {
 		t.Error("a vsock network value changed")
+	}
+	if MaxKitHooks != 64 || MaxKitFiles != 256 || MaxKitFileBytes != 1<<20 || MaxKitConfigBytes != 8<<20 ||
+		MaxKitHookOutput != 256<<10 || MaxReverseFrame != 64<<10 || MaxReverseFrame > MaxFwdData {
+		t.Error("a kit limit changed, or a reverse datagram does not fit in a FrameFwdData frame")
+	}
+	if MaxSSHHostKey != 8<<10 || MaxSSHUsers != 4 {
+		t.Error("an SSH server limit changed")
 	}
 	if DefaultAgentUID != 1000 || DefaultAgentGID != 1000 {
 		t.Error("the default agent UID or GID changed")
@@ -387,7 +416,7 @@ func TestMaxNetFrame(t *testing.T) {
 // Each new guest folder is a system path of the boot configuration, and
 // the folders do not cover each other or an older system path.
 func TestNewGuestFolders(t *testing.T) {
-	for _, p := range []string{BrowserSocketDir, ReviewDir} {
+	for _, p := range []string{BrowserSocketDir, ReviewDir, KitDir} {
 		if !slices.Contains(bootSystemPaths, p) {
 			t.Errorf("%s is not a system path of the boot configuration", p)
 		}

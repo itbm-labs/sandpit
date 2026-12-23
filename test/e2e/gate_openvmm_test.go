@@ -16,7 +16,8 @@ import (
 // TestOpenVMMNeedsWindows checks that a daemon that does not run on
 // Windows refuses the openvmm backend with a clear error: in the CLI (exit
 // code 125) and in the API (HTTP status 503 and the code unavailable). The
-// error is not a roadmap message, and the daemon makes no sandbox.
+// error does not say that the backend is not available in this version of
+// Sandpit, and the daemon makes no sandbox.
 func TestOpenVMMNeedsWindows(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the openvmm backend works on Windows")
@@ -26,8 +27,8 @@ func TestOpenVMMNeedsWindows(t *testing.T) {
 	name := UniqueName("ov")
 	const want = "the openvmm backend needs Windows"
 	r := d.Run(t, "create", "shell", ws, "--template", Template(), "--backend", "openvmm", "--name", name)
-	if r.Code != 125 || !strings.Contains(r.Stderr, want) || strings.Contains(r.Stderr, "Sandpit roadmap") {
-		t.Errorf("want exit code 125 and %q with no roadmap message: %s", want, r)
+	if r.Code != 125 || !strings.Contains(r.Stderr, want) || strings.Contains(r.Stderr, notInThisVersion) {
+		t.Errorf("want exit code 125 and %q, and not %q: %s", want, notInThisVersion, r)
 	}
 	be := "openvmm"
 	err := createRefused(t, d, api.SandboxCreate{Agent: "shell", Workspace: &ws, Backend: &be})

@@ -1,9 +1,14 @@
 // The Secrets screen: the built-in credential services with the state of
 // their secret, the custom secrets, and the service secrets of single
-// sandboxes. Set, Sign in, Change the value and Remove. The daemon keeps
+// sandboxes. Set, Sign in, Change the value, Use a helper and Remove. A
+// secret can also get its value from a credential helper on the host
+// (HelperDialog.tsx); such a secret takes no value. The daemon keeps
 // each value in the keychain of the host, and a sandbox gets only a
 // placeholder. No value ever comes back from the daemon, and the app keeps
 // no value in its state: the password fields are cleared at once.
+//
+// The tab "MCP servers" (/secrets/mcp, McpServers.tsx) shows the MCP
+// server definitions.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
@@ -16,13 +21,16 @@ import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
 import { formatAge, formatTime } from "../../lib/format.ts";
 import { type api, SandboxService, SecretService } from "../../lib/services.ts";
-import { Limits } from "../../lib/text.ts";
+import { cleanText, Limits } from "../../lib/text.ts";
 import type { ScreenProps } from "../../routes.tsx";
 import { CustomSecretDialog } from "./CustomSecretDialog.tsx";
+import { HelperDialog, type HelperTarget } from "./HelperDialog.tsx";
 import { LoginDialog } from "./LoginDialog.tsx";
 import {
   customSecrets,
   GlobalScope,
+  HelperValueBlock,
+  isHelperSecret,
   loginMethods,
   sandboxServiceSecrets,
   scopeLabel,
@@ -30,7 +38,9 @@ import {
   serviceState,
   summary,
 } from "./model.ts";
+import { McpServersTab } from "./McpServers.tsx";
 import { SetSecretDialog } from "./SetSecretDialog.tsx";
+import { SecretsTabs } from "./Tabs.tsx";
 import "./secrets.css";
 
 interface Data {
@@ -43,9 +53,15 @@ type Dialog =
   | { kind: "set"; name: string; scope: string; custom: boolean; fixedScope: boolean }
   | { kind: "custom" }
   | { kind: "login"; service: api.Service }
+  | { kind: "helper"; target?: HelperTarget }
   | { kind: "remove"; secret: api.Secret };
 
-export default function SecretsScreen(_props: ScreenProps) {
+/** SecretsScreen shows the tab of the route: the secrets, or the MCP servers. */
+export default function SecretsScreen({ params }: ScreenProps) {
+  return params.tab === "mcp" ? <McpServersTab /> : <SecretsTab />;
+}
+
+function SecretsTab() {
   const daemon = useDaemon();
   // offline tells that the daemon does not answer. Until the first answer,
   // the screen assumes that it answers.
@@ -133,12 +149,16 @@ export default function SecretsScreen(_props: ScreenProps) {
           <button type="button" className="btn" onClick={() => void load()} disabled={offline}>
             Refresh
           </button>
+          <button type="button" className="btn" onClick={() => setDialog({ kind: "helper" })} disabled={offline} data-testid="use-helper">
+            Use a credential helper
+          </button>
           <button type="button" className="btn primary" onClick={() => setDialog({ kind: "custom" })} disabled={offline}>
             Add a custom secret
           </button>
         </>
       }
     >
+      <SecretsTabs current="secrets" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the secrets" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (
@@ -180,6 +200,7 @@ export default function SecretsScreen(_props: ScreenProps) {
                   disabled={offline}
                   onSet={() => setDialog({ kind: "set", name: svc.name, scope: GlobalScope, custom: false, fixedScope: false })}
                   onLogin={() => setDialog({ kind: "login", service: svc })}
+                  onHelper={() => setDialog({ kind: "helper", target: { kind: "service", name: svc.name } })}
                   onRemove={(sec) => setDialog({ kind: "remove", secret: sec })}
                 />
               ))}
@@ -233,6 +254,11 @@ export default function SecretsScreen(_props: ScreenProps) {
                     <span className="cell-clip mono">
                       <Untrusted value={(sec.env ?? []).join(", ")} max={Limits.path} empty="None" />
                     </span>
+                    {isHelperSecret(sec) ? (
+                      <span className="secrets-state">
+                        <SecretBadge secret={sec} />
+                      </span>
+                    ) : null}
                   </td>
                   <td className="nowrap" title={formatTime(sec.updated_at)}>
                     {formatAge(sec.updated_at) || <span className="muted">-</span>}
@@ -242,11 +268,21 @@ export default function SecretsScreen(_props: ScreenProps) {
                       <button
                         type="button"
                         className="btn small"
-                        disabled={offline}
+                        disabled={offline || isHelperSecret(sec)}
+                        title={isHelperSecret(sec) ? HelperValueBlock : undefined}
                         onClick={() => setDialog({ kind: "set", name: sec.name, scope: sec.scope, custom: true, fixedScope: true })}
                         aria-label={`Change the value of ${sec.name}`}
                       >
                         Change the value
+                      </button>
+                      <button
+                        type="button"
+                        className="btn small"
+                        disabled={offline}
+                        onClick={() => setDialog({ kind: "helper", target: { kind: "custom", name: sec.name, scope: sec.scope } })}
+                        aria-label={`Use a credential helper for ${sec.name}`}
+                      >
+                        Use a helper
                       </button>
                       <button
                         type="button"
@@ -318,10 +354,19 @@ export default function SecretsScreen(_props: ScreenProps) {
                         <button
                           type="button"
                           className="btn small"
-                          disabled={offline}
+                          disabled={offline || isHelperSecret(sec)}
+                          title={isHelperSecret(sec) ? HelperValueBlock : undefined}
                           onClick={() => setDialog({ kind: "set", name: sec.name, scope: sec.scope, custom: false, fixedScope: true })}
                         >
                           Set
+                        </button>
+                        <button
+                          type="button"
+                          className="btn small"
+                          disabled={offline}
+                          onClick={() => setDialog({ kind: "helper", target: { kind: "service", name: sec.name, scope: sec.scope } })}
+                        >
+                          Use a helper
                         </button>
                         <button
                           type="button"
@@ -360,6 +405,16 @@ export default function SecretsScreen(_props: ScreenProps) {
           onDone={() => done("Added the custom secret.")}
         />
       ) : null}
+      {dialog?.kind === "helper" ? (
+        <HelperDialog
+          target={dialog.target}
+          services={services}
+          customs={custom}
+          scopes={scopes}
+          onClose={() => setDialog(null)}
+          onDone={(text) => done(text)}
+        />
+      ) : null}
       {dialog?.kind === "login" ? (
         <LoginDialog service={dialog.service} scopes={scopes} onClose={() => setDialog(null)} onDone={() => void load()} />
       ) : null}
@@ -378,6 +433,9 @@ export default function SecretsScreen(_props: ScreenProps) {
           {dialog.secret.oauth ? (
             <p className="muted">This also removes the login. To use the service again, sign in again.</p>
           ) : null}
+          {isHelperSecret(dialog.secret) ? (
+            <p className="muted">This removes the link to the credential helper. The value in the helper stays.</p>
+          ) : null}
           <p className="muted">Running sandboxes keep the placeholder, but the gateway has no value for it any more.</p>
         </ConfirmDialog>
       ) : null}
@@ -391,10 +449,11 @@ interface ServiceRowProps {
   disabled: boolean;
   onSet: () => void;
   onLogin: () => void;
+  onHelper: () => void;
   onRemove: (sec: api.Secret) => void;
 }
 
-function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onRemove }: ServiceRowProps) {
+function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove }: ServiceRowProps) {
   const st = serviceState(svc, secrets);
   const available = svc.available !== false;
   const canLogin = available && loginMethods(svc).length > 0;
@@ -424,7 +483,8 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onRemove }: Servic
           <button
             type="button"
             className="btn small"
-            disabled={disabled || !available}
+            disabled={disabled || !available || isHelperSecret(sec)}
+            title={isHelperSecret(sec) ? HelperValueBlock : undefined}
             onClick={onSet}
             aria-label={`Set the API key of ${svc.name}`}
           >
@@ -439,6 +499,17 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onRemove }: Servic
               aria-label={`Sign in to ${svc.name}`}
             >
               Sign in
+            </button>
+          ) : null}
+          {available ? (
+            <button
+              type="button"
+              className="btn small"
+              disabled={disabled}
+              onClick={onHelper}
+              aria-label={`Use a credential helper for ${svc.name}`}
+            >
+              Use a helper
             </button>
           ) : null}
           {sec ? (
@@ -460,7 +531,17 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onRemove }: Servic
 
 /** SecretBadge shows the state of a secret that exists. */
 function SecretBadge({ secret }: { secret: api.Secret }) {
-  const store = secret.store ? `Store: ${secret.store}` : undefined;
+  const store = secret.store ? `Store: ${cleanText(secret.store, 128)}` : undefined;
+  if (isHelperSecret(secret)) {
+    return (
+      <span className="secrets-state" title="The daemon asks the credential helper for the value when a sandbox needs it." data-testid="helper-badge">
+        <span className="badge info">Helper</span>
+        <span className="cell-clip mono">
+          <Untrusted value={secret.helper} max={32} />
+        </span>
+      </span>
+    );
+  }
   if (secret.oauth?.needs_login) {
     return (
       <span className="badge warn" title="The tokens do not work any more. Sign in again.">

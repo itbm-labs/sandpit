@@ -80,6 +80,26 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		// The helper runs already: connect to it. The Git guard first
 		// restores the state of its baseline.
 		m.dropDeadRuntime(e)
+		if sb.Kit != nil {
+			m.mu.Lock()
+			lost := e.kitRun == nil
+			m.mu.Unlock()
+			if lost {
+				if err := m.kitRecovered(ctx, e); err != nil {
+					// The host part of the kits is missing: the sandbox
+					// must not run without it.
+					xerr := asError(err, CodeInternal)
+					cctx, ccancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+					if serr := drv.Stop(cctx, sb.ID, 0); serr != nil {
+						m.log.Warn("cannot stop a sandbox", "sandbox", sb.Name, "err", serr)
+					}
+					ccancel()
+					m.kitStopped(e)
+					m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{} })
+					return xerr
+				}
+			}
+		}
 		guard := m.reconnectGuard(sb)
 		m.update(e, func(s *Sandbox) {
 			s.State, s.Error = StateRunning, ""
@@ -98,6 +118,16 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 			return m.finishClone(ctx, e, progress)
 		}
 		return nil
+	}
+	// The organisation policy: no boot while it is not valid or expired,
+	// or while it does not allow the backend, the workspace mode or the
+	// SSH agent forwarding of the sandbox. A sandbox whose helper runs
+	// already (above) keeps running.
+	if xerr := m.checkOrgStart(sb); xerr != nil {
+		return xerr
+	}
+	if xerr := m.checkOrgKitStart(e, sb); xerr != nil {
+		return xerr
 	}
 	if xerr := m.checkDisk(ctx, e, drv, sb); xerr != nil {
 		return xerr
@@ -124,12 +154,42 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if m.ensureCustom(e) {
 		sb, ag = m.snapshot(e)
 	}
+	if m.ensureMCPToken(e) {
+		sb, ag = m.snapshot(e)
+	}
+	// The kits: the composition of the kit state, the organisation policy
+	// and the first policy step (kitphase.go).
+	kr, err := m.kitRunFor(e, sb, tpl)
+	if err != nil {
+		return fail(err)
+	}
+	if kr != nil {
+		kitMCPEnv(kr.tr, m.mcpGuestEnv(sb))
+		if err := m.startKitRun(ctx, e, kr); err != nil {
+			m.kitStopped(e)
+			return fail(err)
+		}
+	}
 	spec := m.buildSpec(ctx, sb, ag, tpl)
+	if kr != nil {
+		cfg := kr.tr.Config
+		spec.Guest.Kit = &cfg
+		// A kit sandbox gets the Git identity of the host only from
+		// git-identity@1, and the SSH agent socket also for ssh-agent@1
+		// (kit_ssh.go).
+		spec.Guest.GitName, spec.Guest.GitEmail = "", ""
+		spec.Guest.SSHAgent = spec.Guest.SSHAgent || kitSSHGuest(sb.ID)
+		// open-url@1 needs the BROWSER socket (kit_openurl.go).
+		spec.Guest.Browser = spec.Guest.Browser || kitOpenURLGuest(sb.ID)
+		spec.Mounts = append(spec.Mounts, kitStorageMounts(kr)...)
+		spec.Mounts = append(spec.Mounts, kitSkillMounts(kr)...)
+	}
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
 	spec.Guest.Files = m.startFiles(sb)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
+		m.kitStopped(e)
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
 	}
 	// The gateway serves the mirror to this start only when the guest
@@ -154,6 +214,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 			m.log.Warn("cannot clean up after a failed start", "sandbox", sb.Name, "err", serr)
 		}
 		ccancel()
+		m.kitStopped(e)
 		return fail(m.startError(sb, err, ctx))
 	}
 	st, _ := drv.Status(ctx, sb.ID)
@@ -166,6 +227,12 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		s.Limited = runLimited(s.Limited, st)
 	})
 	m.startRuntime(e, guard)
+	m.warnPluginGuest(e, spec.Guest.Files)
+	if kr != nil {
+		if err := m.runKitPhases(ctx, e, kr, progress); err != nil {
+			return err
+		}
+	}
 	if clone {
 		if err := m.finishClone(ctx, e, progress); err != nil {
 			return err
@@ -179,18 +246,27 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 // of its agent that the sandbox has no binding for. A sandbox of an earlier
 // version can miss a service that its agent has now, or that the earlier
 // version did not support, for example aws. The services come from the
-// adapter and the labels of the template of the sandbox, as at create.
+// adapter and the labels of the template of the sandbox, as at create. A
+// helper sandbox gets only the services of the secrets of its server.
 // Existing bindings and placeholders never change. It returns true when
 // the sandbox got a binding. The caller holds the operation lock.
 func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	m.mu.Lock()
-	agentName := e.sb.Agent
+	agentName, helper, kit := e.sb.Agent, e.sb.Helper, e.sb.Kit != nil
 	m.mu.Unlock()
 	ag, ok := agents.Lookup(agentName)
 	if !ok || tpl == nil {
 		return false
 	}
-	services, _ := availableServices(ag.WithLabels(tpl.Config.Labels).Services)
+	if !kit {
+		// A kit sandbox does not use the agent labels of its kit image,
+		// as at create.
+		ag = ag.WithLabels(tpl.Config.Labels)
+	}
+	services, _ := availableServices(ag.Services)
+	if helper != nil {
+		services = helperServices(helper)
+	}
 	if len(services) == 0 {
 		return false
 	}
@@ -238,7 +314,8 @@ type customStore interface {
 
 // ensureCustom gives the sandbox a credential binding for each custom
 // secret of the global scope and of the sandbox scope that the sandbox has
-// no binding for (credentials.Sandbox.EnsureCustom). It saves the state
+// no binding for (credentials.Sandbox.EnsureCustom). A helper sandbox gets
+// only the custom secrets of the secrets of its server. It saves the state
 // when a binding changed, and returns true then. The caller holds the
 // operation lock.
 func (m *manager) ensureCustom(e *entry) bool {
@@ -253,7 +330,7 @@ func (m *manager) ensureCustom(e *entry) bool {
 		if e.sb.Creds != nil {
 			creds.Bindings = slices.Clone(e.sb.Creds.Bindings)
 		}
-		if creds.EnsureCustom(m.custom) {
+		if creds.EnsureCustom(m.customFor(e.sb.Helper)) {
 			e.sb.Creds = creds
 			changed = true
 		}
@@ -310,6 +387,11 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 			return t, nil
 		}
 	}
+	if sb.Kit != nil {
+		// The image of the kits comes from the kits, not from a
+		// registry.
+		return nil, newError(CodeConflict, kitRecreateHint(sb.Name), "the image of the kits of sandbox %s is not on the host", sb.Name)
+	}
 	progress("pulling the template " + sb.Template.Ref)
 	t, err := m.pull(ctx, e, sb.Template.Ref, progress)
 	if err != nil {
@@ -354,16 +436,26 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	for i, p := range sb.Shadows {
 		shadows = append(shadows, backend.Shadow{GuestPath: p, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
 	}
-	docker := sb.Docker == nil || *sb.Docker
+	// The organisation policy can turn the Docker Engine and the BROWSER
+	// shim off.
+	oc := m.orgConstraints()
+	docker := (sb.Docker == nil || *sb.Docker) && oc.DockerAllowed()
 	gitName, gitEmail := "", ""
 	if m.gitIdentity != nil {
 		gitName, gitEmail = m.gitIdentity(ctx)
 	}
 	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
 	user, home, uid, gid := m.agentIdentity(sb)
-	browser := m.browserShim()
-	// In clone mode, the agent starts after the clone (finishClone).
-	autostart := !needsClone(sb)
+	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil
+	// In clone mode, the agent starts after the clone (finishClone). A
+	// helper sandbox has no agent session. In a kit sandbox, the agent
+	// starts after the kits (runKitPhases).
+	autostart := !needsClone(sb) && sb.Helper == nil && sb.Kit == nil
+	registryMirror := m.registryMirror()
+	if sb.Helper != nil {
+		// A helper sandbox has no Docker Engine, so it needs no mirror.
+		registryMirror = ""
+	}
 	return &backend.Spec{
 		ID:   sb.ID,
 		Name: sb.Name,
@@ -387,7 +479,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
-			Env:            guestEnv(sb, ag, m.sec, m.custom, browser),
+			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, m.mcpGuestEnv(sb)),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
@@ -395,7 +487,8 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			SSHAgent:       sshForwarding(sb),
 			Browser:        browser,
 			Review:         reviewConfig(sb),
-			RegistryMirror: m.registryMirror(),
+			RegistryMirror: registryMirror,
+			Display:        displayConfig(sb),
 		},
 		ReviewPrune: m.reviewPrune(sb),
 		CACertPEM:   slices.Clone(m.caPEM),
@@ -445,12 +538,16 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
 // variables, the credential placeholders (of the services, then of the
 // custom secrets), BROWSER, the adapter environment, the user environment,
-// then SANDPIT and SANDPIT_SANDBOX. A later value wins. BROWSER is
+// the secret variables of a helper sandbox (helperSecretEnv), the
+// variables of the MCP gateway (mcp, see manager.mcpGuestEnv), then
+// SANDPIT and SANDPIT_SANDBOX. A later value wins, so the user
+// environment cannot change the MCP variables. BROWSER is
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
 // SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
-// the user environment cannot change it.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool) map[string]string {
+// the user environment cannot change it. With a display, DISPLAY is
+// guestproto.DisplayName, and the user environment cannot change it.
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool, mcp map[string]string) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
@@ -465,10 +562,15 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	}
 	maps.Copy(env, ag.Env)
 	maps.Copy(env, sb.Env)
+	maps.Copy(env, helperSecretEnv(sb))
+	maps.Copy(env, mcp)
 	env["SANDPIT"] = "1"
 	env["SANDPIT_SANDBOX"] = sb.Name
 	if sshForwarding(sb) {
 		env["SSH_AUTH_SOCK"] = guestproto.SSHAgentSocket
+	}
+	if !sb.Display.IsZero() {
+		env["DISPLAY"] = guestproto.DisplayName
 	}
 	return env
 }
@@ -533,6 +635,10 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 // doStop stops a sandbox. The caller holds the operation lock.
 func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) error {
 	sb, _ := m.snapshot(e)
+	// The processes of a helper sandbox end because the host stops them,
+	// and the helpers of a sandbox stop with it (mcphelper.go).
+	m.markHelperStop(e)
+	defer m.kickHelpers()
 	m.mu.Lock()
 	rt := e.rt
 	m.mu.Unlock()
@@ -556,6 +662,9 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 	}
 	m.setState(e, StateStopping, "")
 	if rt != nil {
+		// Before the guest shutdown: the guest can close the SSH
+		// connections before the sessions stop.
+		rt.stopping.Store(true)
 		if timeout > 0 {
 			rt.shutdownGuest(ctx, timeout)
 		}
@@ -591,6 +700,7 @@ func (m *manager) doStop(ctx context.Context, e *entry, timeout time.Duration) e
 		s.State, s.Error, s.StartedAt = StateStopped, guardFailure(s), time.Time{}
 	})
 	m.consumeBaseline(sb.ID, rt)
+	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 	return nil
 }
@@ -691,6 +801,10 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		return nil, asError(err, CodeUnavailable)
 	}
 	defer unlockReview(e)
+	// The processes of a helper sandbox end because the host removes it,
+	// and the helpers of a sandbox go with it (mcphelper.go).
+	m.markHelperStop(e)
+	defer m.kickHelpers()
 	m.setState(e, StateRemoving, "")
 	failHint := func(hint, format string, args ...any) error {
 		xerr := newError(CodeInternal, hint, format, args...)
@@ -736,6 +850,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 			}
 			return nil, xerr
 		}
+		m.kitStopped(e)
 		m.runHooks(hookStop, e)
 	}
 	// The rules and the secrets of the scope go first, so that a new
@@ -764,6 +879,8 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	if w := reviewRemoveWarning(sb); w != "" {
 		warnings = append(warnings, w)
 	}
+	warnings = append(warnings, m.kitStorageRemoved(ctx, sb)...)
+	m.kitRemoved(e)
 	if drv != nil {
 		if err := drv.Remove(ctx, sb.ID); err != nil {
 			return nil, fail("cannot remove the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
@@ -786,6 +903,9 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// new one.
 	m.releasePorts(e, sb.ID, sb.Name)
 	m.publishState(sb.ID, sb.Name, stateRemoved, "")
+	// The template that the import of a moved sandbox made goes with it
+	// (move_import.go).
+	m.removeMovedTemplate(sb)
 	// The sandbox can be the last user of a template that lost its tag.
 	m.goBackground(m.pruneTemplates)
 	return warnings, nil

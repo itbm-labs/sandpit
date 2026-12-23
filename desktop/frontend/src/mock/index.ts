@@ -6,10 +6,12 @@
 //
 // In a mock build, window.__sandpitMock lets tests send events, read the
 // calls and change the state. Select a scenario with "?mock=<name>" in the
-// URL: demo (the default), xss, empty or down.
+// URL: demo (the default), xss, empty, down or org.
 
-import type { api, ApprovalItem, ApprovalQueue } from "../lib/services.ts";
-import { type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
+import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
+import { kitApproval, mcpServer, type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
+import { probeText } from "./probes.ts";
+import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
 
 /** Full name of the services package, for the method IDs. */
@@ -220,6 +222,13 @@ service("SandboxService", {
       template: { ref: req.template || `ghcr.io/itbm/sandpit-templates/${req.agent}:latest` },
       workspace: req.workspace ?? "",
     };
+    if (req.display) {
+      const { width, height } = req.display;
+      if (!Number.isInteger(width) || !Number.isInteger(height) || width < 640 || height < 480 || width > 3840 || height > 2160) {
+        throw new MockError("invalid_argument", `the display size ${width}x${height} is not valid`, "Use a size from 640x480 to 3840x2160.");
+      }
+      sb.display = { width, height };
+    }
     state.sandboxes.push(sb);
     return runOp("sandbox.create", sb.id, () => {
       if (req.start === false) {
@@ -284,6 +293,37 @@ service("SandboxService", {
     if (!sb.workspace && !sb.clone?.source) {
       throw new MockError("invalid_argument", `the sandbox "${sb.name}" has no host folder`);
     }
+  },
+  OpenEditor: (id: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const editor = state.prefs.editor || "code";
+    const ssh = state.prefs.editor_remote && ["code", "cursor"].includes(editor);
+    if (!ssh) {
+      if (!sb.workspace && !sb.clone?.source) {
+        throw new MockError("invalid_argument", `the sandbox "${sb.name}" has no host folder`);
+      }
+      return { ssh: false };
+    }
+    if (sb.helper) {
+      throw new MockError("invalid_argument", `the sandbox "${sb.name}" is a helper sandbox`, "Open a sandbox that you made.");
+    }
+    if (!["running", "stopped", "error"].includes(sb.state)) {
+      throw new MockError("conflict", `the sandbox "${sb.name}" is ${sb.state}`, "Wait until the sandbox runs or stops, then try again.");
+    }
+    if (sb.state !== "running") {
+      setSandboxState(sb, "running");
+    }
+    const title = editor === "cursor" ? "Cursor" : "VS Code";
+    const host = editor === "cursor" ? "downloads.cursor.com" : "update.code.visualstudio.com";
+    return {
+      ssh: true,
+      editor: title,
+      alias: `${sb.name}.sandpit`,
+      notes: [
+        `The network policy of the sandbox "${sb.name}" does not allow ${host} on port 443 with no question. ${title} downloads its server from these hosts into the sandbox. Allow the hosts in the Network tab of the sandbox, or run: sandpit policy allow network ${host} --sandbox ${sb.name}.`,
+      ],
+    };
   },
   Ports: (id: string) => {
     needDaemon();
@@ -458,6 +498,141 @@ registerStream("sandpit.attach", (peer) => {
   };
 });
 
+/** MockMaxViewers is the most display viewers of a sandbox, as in the daemon. */
+const MockMaxViewers = 4;
+
+/** MockMaxDisplays is the most display sessions of the app (services.MaxDisplays). */
+const MockMaxDisplays = 8;
+
+function displayViewers(sb: api.Sandbox): number {
+  return Object.values(state.displays).filter((d) => d.sandbox === sb.id).length;
+}
+
+service("DisplayService", {
+  Status: (sandbox: string) => {
+    needDaemon();
+    const sb = findSandbox(sandbox);
+    if (!sb.display) {
+      return { sandbox: sb.name, enabled: false, state: "off", viewers: 0 };
+    }
+    const running = sb.state === "running";
+    const override = running ? state.displayState[sb.id] : undefined;
+    return {
+      sandbox: sb.name,
+      enabled: true,
+      width: sb.display.width,
+      height: sb.display.height,
+      state: running ? (override?.state ?? "ready") : "off",
+      server: running ? "Xvnc" : undefined,
+      error: override?.error,
+      restarts: running ? (override ? 2 : 0) : undefined,
+      viewers: running ? displayViewers(sb) : 0,
+    };
+  },
+  Open: (sandbox: string) => {
+    needDaemon();
+    const sb = findSandbox(sandbox);
+    if (!sb.display) {
+      throw new MockError("conflict", `sandbox ${sb.name} has no display`, "The display is fixed at create. Make a new sandbox with a display: sandpit run --display");
+    }
+    if (sb.state !== "running") {
+      throw new MockError("conflict", `sandbox ${sb.name} is not running`, `sandpit start ${sb.name}`);
+    }
+    if (state.displayState[sb.id]) {
+      throw new MockError("unavailable", `the VNC server of sandbox ${sb.name} is not ready`, "Wait a moment and try again. Look at the state with: sandpit inspect " + sb.name);
+    }
+    if (displayViewers(sb) >= MockMaxViewers) {
+      throw new MockError("too_many_requests", `sandbox ${sb.name} has ${MockMaxViewers} open display viewers, the limit`, "Close a viewer of the sandbox, and try again.");
+    }
+    if (Object.keys(state.displays).length >= MockMaxDisplays) {
+      throw new MockError("conflict", `the app has ${MockMaxDisplays} open displays; close a display first`);
+    }
+    const id = `display-${nextID("s")}`;
+    state.displays[id] = { sandbox: sb.id, claimed: false };
+    return { session_id: id, sandbox, stream: "sandpit.display" };
+  },
+  Close: (sessionID: string) => {
+    delete state.displays[sessionID];
+  },
+});
+
+// The display stream: the first message is {"session_id"}; then each
+// message is a frame (desktop/internal/bridge/display.go): one type byte
+// and the payload. A FakeRFBServer (rfb.ts) acts as the VNC server.
+registerStream("sandpit.display", (peer) => {
+  const frame = (type: number, body: Uint8Array = new Uint8Array(0)) => {
+    const out = new Uint8Array(body.length + 1);
+    out[0] = type;
+    out.set(body, 1);
+    peer.send(out);
+  };
+  const fail = (message: string) => {
+    frame(9, new TextEncoder().encode(message));
+    peer.close();
+  };
+  let session = "";
+  let server: FakeRFBServer | null = null;
+  peer.onmessage = (data) => {
+    if (!server) {
+      let hello: { session_id?: unknown };
+      try {
+        hello = JSON.parse(new TextDecoder().decode(data));
+      } catch {
+        fail("the first frame is not a valid JSON object");
+        return;
+      }
+      const id = typeof hello.session_id === "string" ? hello.session_id : "";
+      const d = state.displays[id];
+      if (!d || d.claimed) {
+        fail("The display session is not known. Connect to the display again.");
+        return;
+      }
+      d.claimed = true;
+      session = id;
+      const sb = state.sandboxes.find((s) => s.id === d.sandbox);
+      const size = sb?.display ?? { width: 1280, height: 800 };
+      frame(2);
+      server = new FakeRFBServer({
+        width: size.width,
+        height: size.height,
+        name: state.scenario === "xss" ? probeText : `${sb?.name ?? "sandbox"}:99 (sandpit)`,
+        input: state.displayInput,
+        // The app cuts the output into frames of at most 64 KiB.
+        send: (b) => {
+          for (let i = 0; i < b.length; i += 64 * 1024) {
+            frame(1, b.subarray(i, i + 64 * 1024));
+          }
+        },
+        close: () => fail("The display connection failed: the VNC server ended the connection."),
+      });
+      server.start();
+      return;
+    }
+    if (data.length < 2 || data[0] !== 0 || data.length - 1 > 64 * 1024) {
+      fail("the frame is not a valid input frame");
+      return;
+    }
+    server.receive(data.subarray(1));
+  };
+  peer.onclose = () => {
+    server?.close();
+    if (session) {
+      delete state.displays[session];
+    }
+  };
+});
+
+// presetRank orders the presets from the narrowest to the widest, as the
+// daemon does for the maximum preset of an organisation policy.
+const presetRank: Record<string, number> = { "deny-all": 0, balanced: 1, "allow-all": 2 };
+
+const orgLockedHint = "Your organisation policy sets this. Ask your administrator.";
+
+/** activeOrg returns the organisation policy when it is active, else undefined. */
+function activeOrg(): api.OrgPolicy | undefined {
+  return state.orgPolicy.state === "active" ? state.orgPolicy : undefined;
+}
+
 service("NetworkService", {
   Policy: () => {
     needDaemon();
@@ -467,6 +642,13 @@ service("NetworkService", {
     needDaemon();
     if (!["allow-all", "balanced", "deny-all"].includes(preset)) {
       throw new MockError("invalid_argument", `the preset "${preset}" is not known`);
+    }
+    const org = activeOrg();
+    if (org?.preset && org.preset !== preset) {
+      throw new MockError("forbidden", `the organisation policy sets the preset ${org.preset}`, orgLockedHint);
+    }
+    if (org?.max_preset && presetRank[preset] > presetRank[org.max_preset]) {
+      throw new MockError("forbidden", `the organisation policy allows presets up to ${org.max_preset}, and ${preset} allows more`, orgLockedHint);
     }
     state.policy.default = preset as api.Preset;
     return state.policy;
@@ -522,16 +704,31 @@ service("NetworkService", {
       reason: rule ? `the rule ${rule.id} matches` : "no rule matches the host",
       rule: rule ?? null,
       rule_id: rule?.id ?? "builtin:default",
+      org: rule?.source === "org",
     };
   },
   Log: (p: api.GetPolicyLogParams) => {
     needDaemon();
     return state.records.filter((r) => (!p.sandbox || r.sandbox === p.sandbox) && (!p.decision || r.decision === (p.decision as string))).slice(0, p.limit ?? 200);
   },
-  RuleForRecord: (r: { sandbox: string; host: string; ip: string; port: number; decision: string; scope: string }) => {
+  RuleForRecord: (r: { sandbox: string; host: string; ip: string; port: number; decision: string; scope: string; path_type?: string; kind?: string }) => {
     needDaemon();
     if (r.decision !== "allow" && r.decision !== "deny") {
       throw new MockError("invalid_argument", "the decision must be allow or deny");
+    }
+    // As internal/recordrule: these records name no host that a network
+    // rule can match.
+    if (r.path_type === "dns") {
+      throw new MockError("invalid_argument", "the record is a DNS query; make the rule from the record of the connection");
+    }
+    if (r.path_type === "host-port") {
+      throw new MockError("invalid_argument", "the record is a connection to a host port of a kit; a network rule does not change it");
+    }
+    if (r.kind === "mcp-call") {
+      throw new MockError("invalid_argument", "the record is an MCP call; a network rule does not change it. Use the tool rules of the MCP server (sandpit mcp)");
+    }
+    if (r.kind === "credential-misuse") {
+      throw new MockError("invalid_argument", "the record is a blocked secret; a network rule does not change it");
     }
     const host = r.host || `${r.ip}:${r.port}`;
     const rule: api.PolicyRule = {
@@ -544,6 +741,14 @@ service("NetworkService", {
     };
     state.rules.push(rule);
     return rule;
+  },
+  OrgPolicy: () => {
+    needDaemon();
+    return state.orgPolicy;
+  },
+  ReloadOrgPolicy: () => {
+    needDaemon();
+    return state.orgPolicy;
   },
 });
 
@@ -614,10 +819,59 @@ service("ApprovalService", {
     state.queue.items = state.queue.items.filter((i) => i !== it);
     queueChanged();
   },
+  AnswerKit: (id: string, decision: string, scope: string, reject: string[] | null) => {
+    needDaemon();
+    const ap = state.approvals.find((a) => a.id === id);
+    if (!ap || ap.state !== "pending") {
+      throw new MockError("not_found", `approval "${id}" not found`);
+    }
+    if (ap.kind !== "kit") {
+      throw new MockError("invalid_argument", "this approval is not a kit approval");
+    }
+    if (scope !== "" && scope !== "once" && scope !== "always") {
+      throw new MockError("invalid_argument", "a kit approval takes the scope once or always");
+    }
+    const rejects = reject ?? [];
+    if (decision === "deny" && (scope === "always" || rejects.length > 0)) {
+      throw new MockError("invalid_argument", "a deny is only for once, with no reject list");
+    }
+    const optional = new Set((ap.kit?.optional ?? []).map((c) => c.type));
+    for (const t of rejects) {
+      if (!optional.has(t)) {
+        throw new MockError("invalid_argument", "only an optional capability type can be turned off");
+      }
+    }
+    ap.state = (decision === "allow" ? "allowed" : "denied") as api.ApprovalState;
+    sendEvents([{ type: "approval.resolved", sandbox: ap.sandbox, data: { id: ap.id, decision, scope } }]);
+    queueChanged();
+    return ap;
+  },
 });
+
+/** addKitApproval adds the kit approval of data.ts and sends its event. It returns its ID. */
+export function addKitApproval(opts: { id?: string; xss?: boolean } = {}): string {
+  const ap = kitApproval(Date.now(), { id: opts.id, xss: opts.xss ?? state.scenario === "xss" });
+  state.approvals = state.approvals.filter((a) => a.id !== ap.id);
+  state.approvals.push(ap);
+  sendEvents([{ type: "approval.requested", sandbox: ap.sandbox, data: { id: ap.id } }]);
+  queueChanged();
+  return ap.id;
+}
 
 function secretKey(scope: string, name: string) {
   return (s: api.Secret) => s.scope === scope && s.name === name;
+}
+
+/** refuseHelperSecret refuses a value write over a secret that a credential helper gives, as the daemon does. */
+function refuseHelperSecret(scope: string, name: string): void {
+  const sec = state.secrets.find(secretKey(scope, name));
+  if (sec?.helper) {
+    throw new MockError(
+      "conflict",
+      `the secret ${name} in the scope ${scope} gets its value from the credential helper ${sec.helper}, so it takes no value`,
+      "To give it a value, remove the secret first.",
+    );
+  }
 }
 
 service("SecretService", {
@@ -634,6 +888,7 @@ service("SecretService", {
     if (!value) {
       throw new MockError("invalid_argument", "the value is empty");
     }
+    refuseHelperSecret(scope, name);
     const svc = state.services.find((s) => s.name === name);
     const custom = state.secrets.find((s) => s.kind === "custom" && secretKey(scope, name)(s));
     if (!svc && custom) {
@@ -655,6 +910,7 @@ service("SecretService", {
     if (!value) {
       throw new MockError("invalid_argument", "the value is empty");
     }
+    refuseHelperSecret(scope, name);
     state.secrets = state.secrets.filter((s) => !secretKey(scope, name)(s));
     const sec: api.Secret = { scope, name, kind: "custom" as api.SecretKind, env: spec.env, hosts: [spec.host], store: "keychain", updated_at: now() };
     state.secrets.push(sec);
@@ -726,6 +982,367 @@ service("SecretService", {
     op.error = { code: "conflict", message: "the operation was cancelled" };
     op.finished_at = now();
     return op;
+  },
+  Helpers: () => {
+    needDaemon();
+    return state.helpers;
+  },
+  HelperKeys: (name: string) => {
+    needDaemon();
+    findHelper(name);
+    const keys = state.helperKeys[name];
+    if (!keys) {
+      throw new MockError("invalid_argument", `the credential helper ${name} cannot list its keys`, "Type the key of the value in the helper.");
+    }
+    return { keys, more: 0 };
+  },
+  UseHelper: (scope: string, name: string, ref: api.SecretHelperRef) => {
+    needDaemon();
+    checkHelperRef(ref);
+    const svc = state.services.find((s) => s.name === name);
+    const old = state.secrets.find(secretKey(scope, name));
+    if (!svc && old?.kind !== "custom") {
+      throw new MockError(
+        "invalid_argument",
+        `${name} is not a built-in credential service, and the scope ${scope} has no custom secret with this name`,
+      );
+    }
+    if (old?.oauth && !old.helper) {
+      throw new MockError("conflict", `the secret ${name} in the scope ${scope} is an OAuth login`, "Remove the login first.");
+    }
+    findHelper(ref.helper);
+    const sec: api.Secret = {
+      scope,
+      name,
+      kind: (svc ? "service" : "custom") as api.SecretKind,
+      env: svc ? svc.env : old?.env,
+      hosts: svc ? svc.hosts : old?.hosts,
+      helper: ref.helper,
+      store: `helper:${ref.helper}`,
+      updated_at: now(),
+    };
+    state.secrets = state.secrets.filter((s) => !secretKey(scope, name)(s));
+    state.secrets.push(sec);
+    return sec;
+  },
+  SetCustomHelper: (scope: string, name: string, spec: api.CustomSecretSpec, ref: api.SecretHelperRef) => {
+    needDaemon();
+    checkHelperRef(ref);
+    if (state.secrets.some(secretKey(scope, name))) {
+      throw new MockError("conflict", `the scope "${scope}" already has a secret "${name}"`, "To get its value from the helper, use Use a credential helper on its row.");
+    }
+    if (!spec.host) {
+      throw new MockError("invalid_argument", "a custom secret needs a host");
+    }
+    findHelper(ref.helper);
+    const sec: api.Secret = {
+      scope,
+      name,
+      kind: "custom" as api.SecretKind,
+      env: spec.env,
+      hosts: [spec.host],
+      helper: ref.helper,
+      store: `helper:${ref.helper}`,
+      updated_at: now(),
+    };
+    state.secrets.push(sec);
+    return sec;
+  },
+});
+
+/** findHelper checks a helper name as the daemon does, and returns the helper. */
+function findHelper(name: string): api.SecretHelper {
+  if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(name)) {
+    throw new MockError("invalid_argument", "the helper name is not valid");
+  }
+  const org = activeOrg();
+  if (org?.constraints?.helpers && org.constraints.helpers.length > 0 && !org.constraints.helpers.includes(name)) {
+    throw new MockError("forbidden", `the organisation policy does not allow the credential helper ${name}`, orgLockedHint);
+  }
+  const h = state.helpers.find((x) => x.name === name);
+  if (!h) {
+    throw new MockError("not_found", `the daemon has no credential helper ${name}`, `Install the program sandpit-credential-${name} on the host.`);
+  }
+  return h;
+}
+
+/** checkHelperRef checks the key and the cache time of a helper reference. The error never holds the key. */
+function checkHelperRef(ref: api.SecretHelperRef): void {
+  if (!ref.key || ref.key.length > 4096) {
+    throw new MockError("invalid_argument", "the key must have 1 to 4096 bytes of printable characters");
+  }
+  const c = ref.cache_seconds ?? 0;
+  if (c !== 0 && (c < 10 || c > 86400)) {
+    throw new MockError("invalid_argument", "the cache time must be 0, or from 10 to 86400 seconds");
+  }
+}
+
+// The MCP servers. The mock keeps the definitions with the fields of
+// McpService, and it gives the state of a server in a sandbox as the
+// daemon does: needs_approval, disabled or needs_login when the
+// definition says so, else ready in a sandbox that runs. mcpStatus changes
+// a state.
+
+const mcpNameRe = /^[a-z0-9][a-z0-9-]{0,31}$/;
+
+/** mcpKey checks a scope and a name, and returns the normal scope. */
+function mcpKey(scope: string, name: string): string {
+  if (!mcpNameRe.test(name)) {
+    throw new MockError("invalid_argument", "the MCP server name is not valid: use 1 to 32 lower-case letters, digits and -");
+  }
+  const s = scope.startsWith("sandbox:") ? scope.slice("sandbox:".length) : scope;
+  if (s === "" || s === "global") {
+    return "global";
+  }
+  if (!/^[A-Za-z0-9][A-Za-z0-9.-]{0,62}$/.test(s)) {
+    throw new MockError("invalid_argument", "scope: the sandbox name is not valid");
+  }
+  return s;
+}
+
+function findMcp(scope: string, name: string): McpServer | undefined {
+  return state.mcpServers.find((m) => m.scope === scope && m.name === name);
+}
+
+function getMcp(scope: string, name: string): McpServer {
+  const m = findMcp(scope, name);
+  if (!m) {
+    throw new MockError("not_found", `the MCP server ${name} does not exist in the scope ${scope}`);
+  }
+  return m;
+}
+
+/** addMcp adds a definition: the global scope first, then the sandbox scopes. */
+function addMcp(m: McpServer): void {
+  state.mcpServers.push(m);
+  state.mcpServers.sort((a, b) => {
+    const ga = a.scope === "global" ? 0 : 1;
+    const gb = b.scope === "global" ? 0 : 1;
+    return ga - gb || a.scope.localeCompare(b.scope, "en") || a.name.localeCompare(b.name, "en");
+  });
+}
+
+/** mcpMerged returns the definitions that a sandbox can use. */
+function mcpMerged(sb: api.Sandbox): McpServer[] {
+  const own = state.mcpServers.filter((m) => m.scope === sb.name);
+  const global = state.mcpServers.filter((m) => m.scope === "global" && !own.some((o) => o.name === m.name));
+  return [...global, ...own].sort((a, b) => a.name.localeCompare(b.name, "en"));
+}
+
+function mcpStatusOf(sb: api.Sandbox, m: McpServer): McpStatus {
+  let st = "stopped";
+  if (!m.approved) {
+    st = "needs_approval";
+  } else if (!m.enabled) {
+    st = "disabled";
+  } else if (m.oauth && m.auth_state !== "oauth") {
+    st = "needs_login";
+  } else if (sb.state === "running") {
+    st = "ready";
+  }
+  const out: McpStatus = {
+    name: m.name,
+    scope: m.scope,
+    transport: m.transport,
+    state: st,
+    tools: 0,
+    helper: m.transport === "stdio" ? `${sb.name}-mcp-${m.name}` : "",
+    error: "",
+    last_call_at: "",
+  };
+  const change = st === "ready" ? state.mcpStatus[sb.id]?.[m.name] : undefined;
+  return { ...out, ...change, name: m.name, scope: m.scope, transport: m.transport };
+}
+
+function sameMcp(a: McpServer, b: McpServer): boolean {
+  const strip = (m: McpServer) => JSON.stringify({ ...m, scope: "", enabled: true, approved: true, source: "", created_at: "", auth_state: "" });
+  return strip(a) === strip(b);
+}
+
+service("McpService", {
+  List: (sandbox: string) => {
+    needDaemon();
+    const items = sandbox ? mcpMerged(findSandbox(sandbox)) : state.mcpServers;
+    return { items, more: 0 };
+  },
+  Get: (scope: string, name: string) => {
+    needDaemon();
+    return getMcp(mcpKey(scope, name), name);
+  },
+  AddRemote: (req: McpRemoteRequest) => {
+    needDaemon();
+    const scope = mcpKey(req.scope, req.name);
+    if (!req.url.startsWith("https://") || req.url.length <= "https://".length) {
+      throw new MockError("invalid_argument", "the URL must start with https://");
+    }
+    if (req.auth === "secret" && !req.secret) {
+      throw new MockError("invalid_argument", "give the name of the secret");
+    }
+    if (findMcp(scope, req.name)) {
+      throw new MockError("conflict", `the MCP server ${req.name} exists in the ${scope === "global" ? "global scope" : `scope of sandbox ${scope}`}`, "Use another name, or remove the server first.");
+    }
+    const oauth = req.auth === "oauth";
+    const secret = req.auth === "secret";
+    const m = mcpServer(Date.now(), {
+      name: req.name,
+      scope,
+      transport: req.transport || "http",
+      url: req.url,
+      oauth,
+      client_id: oauth ? req.client_id : "",
+      scopes: oauth ? (req.scopes ?? []) : [],
+      auth_secret: secret ? req.secret : "",
+      auth_kind: secret ? req.kind || "bearer" : "",
+      auth_header: secret && req.kind === "header" ? req.header : "",
+      auth_state: oauth ? "login_needed" : secret ? (state.secrets.some((x) => x.name === req.secret) ? "secret" : "missing") : "none",
+      created_at: now(),
+    });
+    addMcp(m);
+    return m;
+  },
+  Approve: (scope: string, name: string) => {
+    needDaemon();
+    const m = getMcp(mcpKey(scope, name), name);
+    m.approved = true;
+    return m;
+  },
+  SetEnabled: (scope: string, name: string, on: boolean) => {
+    needDaemon();
+    const sc = mcpKey(scope, name);
+    const m = findMcp(sc, name);
+    if (!m) {
+      const g = sc === "global" ? undefined : findMcp("global", name);
+      if (!g) {
+        throw new MockError("not_found", `the MCP server ${name} does not exist`);
+      }
+      if (g.enabled === on) {
+        return { server: g, note: `The MCP server ${name} is ${on ? "on" : "off"} for sandbox ${sc} (the global definition).` };
+      }
+      if (on) {
+        throw new MockError("conflict", `the global definition of the MCP server ${name} is off`, "Turn it on for all sandboxes on the MCP servers tab of the Secrets screen.");
+      }
+      const copy: McpServer = { ...g, scope: sc, enabled: false, source: "user", created_at: now() };
+      addMcp(copy);
+      return { server: copy, note: `The MCP server ${name} is off for sandbox ${sc}. Sandpit added a copy of the global definition to the scope of the sandbox, turned off.` };
+    }
+    if (m.source === "env" && !m.approved) {
+      throw new MockError("conflict", `the MCP server ${name} comes from an environment file and waits for an approval`, "Check the definition and approve it first.");
+    }
+    const g = findMcp("global", name);
+    if (on && sc !== "global" && m.source !== "env" && !m.enabled && m.auth_state !== "oauth" && g && sameMcp(m, g)) {
+      state.mcpServers = state.mcpServers.filter((x) => x !== m);
+      return { server: g, note: `Sandbox ${sc} uses the global definition of the MCP server ${name} again.${g.enabled ? "" : " The global definition is off."}` };
+    }
+    if (m.enabled === on) {
+      return { server: m, note: `The MCP server ${name} is ${on ? "on" : "off"}.` };
+    }
+    const fromEnv = m.source === "env";
+    m.enabled = on;
+    m.source = "user";
+    return { server: m, note: fromEnv ? "The definition came from an environment file. It now has the source user, so \"sandpit env down\" does not remove it." : "" };
+  },
+  Remove: (scope: string, name: string) => {
+    needDaemon();
+    const m = getMcp(mcpKey(scope, name), name);
+    state.mcpServers = state.mcpServers.filter((x) => x !== m);
+  },
+  Login: (scope: string, name: string, method: string) => {
+    needDaemon();
+    const sc = mcpKey(scope, name);
+    const m = getMcp(sc, name);
+    if (method !== "browser" && method !== "manual") {
+      throw new MockError("invalid_argument", "the login method must be browser or manual");
+    }
+    if (!m.oauth) {
+      throw new MockError("invalid_argument", `the MCP server ${sc}/${name} has no OAuth login: set auth.oauth in its definition`);
+    }
+    if (!m.approved) {
+      throw new MockError("conflict", `the MCP server ${sc}/${name} waits for approval; a login connects the host to the server, so approve the server first`);
+    }
+    const login: api.SecretLogin = {
+      method: method as api.SecretLoginMethod,
+      scope: sc,
+      service: name,
+      authorize_url: "https://auth.example.com/oauth/authorize?client_id=sandpit&state=mock",
+      redirect_uri: "http://127.0.0.1:43123/callback",
+      expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+    };
+    const op: api.Operation = {
+      id: nextID("op"),
+      kind: "mcp.login" as api.OperationKind,
+      state: "running" as api.OperationState,
+      target: `${sc}/${name}`,
+      created_at: now(),
+      finished_at: null,
+      login,
+    };
+    state.operations.push(op);
+    if (method === "browser") {
+      later(Math.max(state.opDelay, 1500), () => {
+        if (op.finished_at) {
+          return;
+        }
+        op.state = "succeeded" as api.OperationState;
+        op.finished_at = now();
+        m.auth_state = "oauth";
+      });
+    }
+    return op;
+  },
+  SubmitLoginCode: (opID: string, code: string) => {
+    needDaemon();
+    const op = state.operations.find((o) => o.id === opID);
+    if (!op || op.kind !== "mcp.login" || op.finished_at || op.login?.method !== "manual") {
+      throw new MockError("conflict", "the operation does not wait for a code");
+    }
+    if (!code.includes("code=") && !/^[^#\s]+#[^#\s]+$/.test(code.trim())) {
+      throw new MockError(
+        "invalid_argument",
+        "the answer is not valid: give the full address that the browser shows after the login (http://127.0.0.1:PORT/callback?code=...&state=...), or its query",
+      );
+    }
+    op.state = "succeeded" as api.OperationState;
+    op.finished_at = now();
+    const [sc, name] = (op.target ?? "").split("/");
+    const m = findMcp(sc, name);
+    if (m) {
+      m.auth_state = "oauth";
+    }
+    return op;
+  },
+  CancelLogin: (opID: string) => {
+    needDaemon();
+    const op = state.operations.find((o) => o.id === opID);
+    if (!op || op.finished_at) {
+      throw new MockError("conflict", "the operation has ended");
+    }
+    op.state = "failed" as api.OperationState;
+    op.error = { code: "conflict", message: "the operation was cancelled" };
+    op.finished_at = now();
+    return op;
+  },
+  Logout: (scope: string, name: string) => {
+    needDaemon();
+    const m = getMcp(mcpKey(scope, name), name);
+    if (m.oauth) {
+      m.auth_state = "login_needed";
+    }
+  },
+  Sandbox: (id: string, tools: boolean) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const servers = mcpMerged(sb).map((m) => mcpStatusOf(sb, m));
+    const ready = new Set(servers.filter((x) => x.state === "ready").map((x) => `${x.scope}/${x.name}`));
+    const list = tools && sb.state === "running" ? (state.mcpTools[sb.id] ?? []).filter((t) => ready.has(t.server) || state.scenario === "xss") : [];
+    return {
+      enabled: state.info.mcp?.gateway !== false,
+      gateway_url: "http://mcp.sandpit.internal:8811/mcp",
+      servers,
+      more_servers: 0,
+      tools_listed: tools,
+      tools: list,
+      more_tools: 0,
+    };
   },
 });
 
@@ -846,6 +1463,243 @@ service("TemplateService", {
   },
 });
 
+/** kitKey returns the key of a composition: its references, sorted and joined with "+". */
+function kitKey(kits: readonly api.KitRefArgs[]): string {
+  return kits
+    .map((k) => k.ref)
+    .sort()
+    .join("+");
+}
+
+function kitShort(t: string): string {
+  return t.replace(/^com\.docker\.sandbox\//, "");
+}
+
+/** composeKits returns the capabilities of a composition, less the rejected types, as the daemon does. */
+function composeKits(kits: readonly api.KitRefArgs[] | null, reject: readonly string[]): { kits: api.Kit[]; caps: api.KitCapability[] } {
+  if (!kits || kits.length === 0) {
+    throw new MockError("invalid_argument", "select at least one kit");
+  }
+  const found: api.Kit[] = [];
+  const caps: api.KitCapability[] = [];
+  for (const k of kits) {
+    const kit = state.kits.find((x) => x.ref === k.ref || x.id === k.ref);
+    if (!kit) {
+      throw new MockError("not_found", `kit "${k.ref}" not found`, "Pull the kit first.");
+    }
+    found.push(kit);
+    caps.push(...(state.kitCaps[kit.ref] ?? []));
+  }
+  for (const t of reject) {
+    if (!caps.some((c) => c.type === t && c.optional)) {
+      throw new MockError("invalid_argument", "only an optional capability type can be turned off");
+    }
+  }
+  return { kits: found, caps: caps.filter((c) => !reject.includes(c.type)) };
+}
+
+function surfaceOf(caps: readonly api.KitCapability[]): string[] {
+  return caps.map((c) => `${kitShort(c.type)}: ${c.name ?? ""}`).sort();
+}
+
+function wideningsOf(caps: readonly api.KitCapability[]): api.KitWidening[] {
+  return caps.map((c) => ({
+    kind: kitShort(c.type).replace(/@\d+$/, ""),
+    type: kitShort(c.type),
+    detail: c.name ?? "",
+    warning: kitShort(c.type) === "dockerd@1" ? "The Docker engine runs as root in the sandbox." : undefined,
+  }));
+}
+
+service("KitService", {
+  List: () => {
+    needDaemon();
+    return state.kits;
+  },
+  Pull: (ref: string) => {
+    needDaemon();
+    if (!ref) {
+      throw new MockError("invalid_argument", "the kit reference is not set");
+    }
+    return runOp("kit.pull", ref, () => {
+      if (!state.kits.some((k) => k.ref === ref)) {
+        state.kits.push({
+          id: nextID("kit"),
+          ref,
+          digest: "sha256:" + "2".repeat(12),
+          kind: "mixin" as api.KitKind,
+          capabilities: [],
+          in_use: false,
+          pulled_at: now(),
+          size_bytes: 12 << 20,
+        });
+      }
+    });
+  },
+  Inspect: (req: api.KitInspectRequest): KitInspection => {
+    needDaemon();
+    const reject = req.reject_capabilities ?? [];
+    const { kits, caps } = composeKits(req.kits, reject);
+    const all = composeKits(req.kits, []).caps;
+    // A stored grant covers all types but the types that it turned off.
+    const g = state.kitGrants.find((x) => x.key === kitKey(req.kits ?? []));
+    const wide = g ? caps.filter((c) => (g.rejected ?? []).includes(c.type)) : caps;
+    return {
+      kits,
+      capabilities: all,
+      widenings: wideningsOf(wide),
+      unsupported: [],
+      warnings: [],
+      surface: surfaceOf(caps),
+      more: 0,
+    };
+  },
+  Remove: (id: string) => {
+    needDaemon();
+    const k = state.kits.find((x) => x.id === id || x.ref === id);
+    if (!k) {
+      throw new MockError("not_found", `kit "${id}" not found`);
+    }
+    if (k.in_use) {
+      throw new MockError("conflict", `the kit "${k.ref}" is in use`);
+    }
+    state.kits = state.kits.filter((x) => x !== k);
+  },
+  Build: (req: KitBuildRequest) => {
+    if (!req.folder) {
+      throw new MockError("invalid_argument", "select a kit folder");
+    }
+    const id = nextID("kit-build");
+    const names = (req.build_args ?? []).map((a) => a.slice(0, a.indexOf("=")));
+    const b = {
+      info: { id, request: { context: req.folder, dockerfile: "", tag: req.tag, build_args: names, official: "" }, started_at: now(), done: false, exit_code: 0, cancelled: false },
+      lines: [] as string[],
+    };
+    state.kitBuilds.push(b);
+    const tag = req.tag || "kit-" + "3".repeat(8);
+    const steps = ["Reading the kit descriptor", "Building the kit image", "Checking the kit layout", `Built ${tag}`];
+    steps.forEach((line, i) => {
+      later(200 * (i + 1), () => {
+        if (b.info.done) {
+          return;
+        }
+        b.lines.push(line);
+        const last = i === steps.length - 1;
+        if (last) {
+          b.info.done = true;
+          state.kits.push({
+            id: nextID("kit"),
+            ref: tag,
+            digest: "sha256:" + "3".repeat(12),
+            kind: "mixin" as api.KitKind,
+            capabilities: [],
+            in_use: false,
+            pulled_at: now(),
+            size_bytes: 8 << 20,
+          });
+        }
+        emit("sandpit:kit-build", { id, lines: [line], first: b.lines.length - 1, done: last, exit_code: 0 });
+      });
+    });
+    return id;
+  },
+  CancelBuild: (id: string) => {
+    const b = state.kitBuilds.find((x) => x.info.id === id);
+    if (!b) {
+      throw new MockError("not_found", `build "${id}" not found`);
+    }
+    if (!b.info.done) {
+      b.info.done = true;
+      b.info.cancelled = true;
+      b.info.exit_code = 130;
+      b.info.error = "the build was cancelled";
+      emit("sandpit:kit-build", { id, first: b.lines.length, done: true, exit_code: 130, error: b.info.error });
+    }
+  },
+  Builds: () => state.kitBuilds.map((b) => b.info),
+  BuildLog: (id: string) => {
+    const b = state.kitBuilds.find((x) => x.info.id === id);
+    if (!b) {
+      throw new MockError("not_found", `build "${id}" not found`);
+    }
+    return { info: b.info, lines: b.lines, dropped: 0 };
+  },
+  Grants: () => {
+    needDaemon();
+    return state.kitGrants.map(({ key: _key, ...g }) => g);
+  },
+  Grant: (req: api.KitGrantRequest) => {
+    needDaemon();
+    if (!req.accept) {
+      throw new MockError("invalid_argument", "the grant must list the capability types that you accept");
+    }
+    const reject = req.reject_capabilities ?? [];
+    const { caps } = composeKits(req.kits, reject);
+    if (caps.some((c) => !(req.accept ?? []).includes(c.type))) {
+      throw new MockError("conflict", "the kits need a capability type that you did not accept", "Inspect the kits again.");
+    }
+    const key = kitKey(req.kits ?? []);
+    state.kitGrants = state.kitGrants.filter((g) => g.key !== key);
+    const g = {
+      id: nextID("grant"),
+      key,
+      identity: (req.kits ?? []).map((k) => k.ref).join(" + "),
+      approved_at: now(),
+      rejected: [...reject],
+      surface: surfaceOf(caps),
+    };
+    state.kitGrants.push(g);
+    const { key: _key, ...out } = g;
+    return out;
+  },
+  Revoke: (id: string) => {
+    needDaemon();
+    if (!state.kitGrants.some((g) => g.id === id)) {
+      throw new MockError("not_found", `grant "${id}" not found`);
+    }
+    state.kitGrants = state.kitGrants.filter((g) => g.id !== id);
+  },
+  Volumes: (sandbox: string) => {
+    needDaemon();
+    return state.volumes.filter((v) => sandbox === "" || v.sandbox === sandbox);
+  },
+  RemoveVolume: (name: string, sandbox: string) => {
+    needDaemon();
+    const v = state.volumes.find((x) => x.name === name && (sandbox === "" || x.sandbox === sandbox));
+    if (!v) {
+      throw new MockError("not_found", `volume "${name}" not found`);
+    }
+    if (v.in_use) {
+      throw new MockError("conflict", `the volume "${name}" is in use`);
+    }
+    state.volumes = state.volumes.filter((x) => x !== v);
+  },
+  HostMounts: (ref: string) => {
+    needDaemon();
+    return state.hostMounts.filter((m) => ref === "" || m.identity.includes(ref));
+  },
+  RemoveHostMount: (id: string) => {
+    needDaemon();
+    const m = state.hostMounts.find((x) => x.id === id);
+    if (!m) {
+      throw new MockError("not_found", `host folder "${id}" not found`);
+    }
+    if (m.in_use) {
+      throw new MockError("conflict", "the host folder is in use");
+    }
+    state.hostMounts = state.hostMounts.filter((x) => x !== m);
+  },
+  SandboxKit: (id: string) => {
+    needDaemon();
+    const sb = findSandbox(id);
+    const k = state.sandboxKits[sb.id];
+    if (!k) {
+      throw new MockError("not_found", `sandbox "${id}" has no kits`);
+    }
+    return k;
+  },
+});
+
 service("SystemService", {
   Info: () => {
     needDaemon();
@@ -916,7 +1770,77 @@ service("SystemService", {
     return { path: state.info.paths?.daemon_log ?? "", lines: state.logLines.slice(from), offset: state.logLines.length * 100 };
   },
   Doctor: () => state.doctor,
+  RemoteAccess: () => {
+    needDaemon();
+    return state.remote;
+  },
+  Tokens: () => {
+    needDaemon();
+    return state.tokens;
+  },
+  RevokeToken: (id: string) => {
+    needDaemon();
+    if (!/^[A-Za-z0-9._-]{1,128}$/.test(id)) {
+      throw new MockError("invalid_argument", "the token ID is not valid");
+    }
+    if (!state.tokens.some((t) => t.id === id)) {
+      throw new MockError("not_found", "the token does not exist");
+    }
+    // The mock has no native dialog: it acts as if the user selected Revoke.
+    state.tokens = state.tokens.filter((t) => t.id !== id);
+    return true;
+  },
+  Sinks: () => {
+    needDaemon();
+    return state.sinks;
+  },
+  SetSinkCredential: (name: string, headers: SinkHeader[] | null) => {
+    needDaemon();
+    const sink = findSink(name);
+    const list = headers ?? [];
+    if (list.length === 0) {
+      throw new MockError("invalid_argument", "give at least one header; to remove the credential, use Remove");
+    }
+    if (list.length > 16) {
+      throw new MockError("invalid_argument", `the credential has ${list.length} headers; the limit is 16`);
+    }
+    for (const h of list) {
+      if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(h.name)) {
+        throw new MockError("invalid_argument", "a header name is not valid");
+      }
+      if (!h.value || !/^[\x20-\x7e]+$/.test(h.value)) {
+        // The message names the header, never the value.
+        throw new MockError("invalid_argument", `the value of the header ${h.name} is not valid`);
+      }
+    }
+    // The mock keeps only the header names, as the daemon shows no value.
+    state.sinkHeaders[sink.name] = list.map((h) => h.name);
+  },
+  RemoveSinkCredential: (name: string) => {
+    needDaemon();
+    const sink = findSink(name);
+    delete state.sinkHeaders[sink.name];
+  },
+  Plugins: () => {
+    needDaemon();
+    return state.plugins;
+  },
 });
+
+/** findSink returns the sink name for a credential call, with the rules of the daemon. */
+function findSink(name: string): api.EventSink {
+  if (!/^[a-z0-9-]{1,32}$/.test(name)) {
+    throw new MockError("invalid_argument", "the sink name must have 1 to 32 lower case letters, digits and \"-\"");
+  }
+  const sink = state.sinks.find((s) => s.name === name);
+  if (!sink) {
+    throw new MockError("not_found", `the daemon has no event sink ${name}`);
+  }
+  if (sink.type !== "otlp" && sink.type !== "http") {
+    throw new MockError("invalid_argument", `the sink ${name} has the type ${sink.type}; only otlp and http sinks send credential headers`);
+  }
+  return sink;
+}
 
 service("PrefsService", {
   Get: () => ({ prefs: state.prefs, path: state.prefsPath }),
@@ -931,12 +1855,12 @@ service("PrefsService", {
     return { prefs: state.prefs, path: state.prefsPath };
   },
   Editors: () => [
-    { name: "code", available: true },
-    { name: "cursor", available: false },
-    { name: "zed", available: true },
-    { name: "subl", available: false },
-    { name: "idea", available: false },
-    { name: "goland", available: false },
+    { name: "code", available: true, ssh: true },
+    { name: "cursor", available: false, ssh: true },
+    { name: "zed", available: true, ssh: false },
+    { name: "subl", available: false, ssh: false },
+    { name: "idea", available: false, ssh: false },
+    { name: "goland", available: false, ssh: false },
   ],
 });
 
@@ -1072,6 +1996,8 @@ export interface MockControl {
   state: typeof mockState;
   calls: typeof mockCalls;
   reset: typeof resetMock;
+  /** addKitApproval adds a kit approval that waits (data.ts kitApproval). */
+  addKitApproval: typeof addKitApproval;
 }
 
 declare global {
@@ -1087,5 +2013,5 @@ declare global {
  */
 export function installMock(): void {
   resetMock(scenarioFromURL(), { latency: 30 });
-  window.__sandpitMock = { emit, sendEvents, state: mockState, calls: mockCalls, reset: resetMock };
+  window.__sandpitMock = { emit, sendEvents, state: mockState, calls: mockCalls, reset: resetMock, addKitApproval };
 }

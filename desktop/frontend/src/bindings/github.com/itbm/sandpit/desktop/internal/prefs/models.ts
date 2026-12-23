@@ -12,10 +12,17 @@ export interface Prefs {
     "update_channel": string;
 
     /**
-     * Editor is the editor that "Open in editor" uses. Empty selects the
-     * first of code, cursor, zed and subl in PATH.
+     * Editor is the editor that "Open in an editor" uses. Empty selects
+     * the first of code, cursor, zed and subl in PATH.
      */
     "editor": string;
+
+    /**
+     * EditorRemote opens VS Code (code) and Cursor (cursor) in the sandbox
+     * over SSH, with package editor, in place of the host folder. The
+     * other editors always open the host folder.
+     */
+    "editor_remote": boolean;
 
     /**
      * Notifications turns the native notifications on.

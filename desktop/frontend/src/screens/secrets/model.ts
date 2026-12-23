@@ -217,3 +217,50 @@ export function summary(services: readonly api.Service[], secrets: readonly api.
   const svc = `${set} of ${services.length} ${services.length === 1 ? "service" : "services"} set`;
   return `${svc}, ${custom} custom ${custom === 1 ? "secret" : "secrets"}`;
 }
+
+/** MaxHelperKey is the longest key of a credential helper in bytes (the daemon has the same limit). */
+export const MaxHelperKey = 4096;
+
+/** MinHelperCache and MaxHelperCache are the limits of the cache time of a helper secret in seconds. */
+export const MinHelperCache = 10;
+export const MaxHelperCache = 24 * 3600;
+
+// A helper key has printable characters only, as in the daemon: letters,
+// marks, digits, punctuation, symbols and the space.
+const helperKeyPattern = /^(?:[\p{L}\p{M}\p{N}\p{P}\p{S}]| )+$/u;
+
+/** helperKeyProblem returns why a key of a credential helper is not valid, or "". */
+export function helperKeyProblem(key: string): string {
+  if (key === "") {
+    return "Type the key of the value in the helper, or select one from the list.";
+  }
+  if (byteLength(key) > MaxHelperKey || !helperKeyPattern.test(key)) {
+    return `The key can have 1 to ${MaxHelperKey} bytes of printable characters.`;
+  }
+  return "";
+}
+
+/**
+ * helperCache reads the cache time of the helper dialog. An empty text
+ * selects the setting of the daemon (0). It returns the seconds, or the
+ * problem to show.
+ */
+export function helperCache(text: string): { seconds: number; problem: string } {
+  const t = text.trim();
+  if (t === "" || t === "0") {
+    return { seconds: 0, problem: "" };
+  }
+  const n = /^\d{1,6}$/.test(t) ? Number(t) : NaN;
+  if (!Number.isInteger(n) || n < MinHelperCache || n > MaxHelperCache) {
+    return { seconds: 0, problem: `The cache time must be empty, or from ${MinHelperCache} to ${MaxHelperCache} seconds.` };
+  }
+  return { seconds: n, problem: "" };
+}
+
+/** isHelperSecret tells if a secret gets its value from a credential helper. Such a secret takes no value. */
+export function isHelperSecret(sec: Pick<api.Secret, "helper"> | undefined): boolean {
+  return typeof sec?.helper === "string" && sec.helper !== "";
+}
+
+/** HelperValueBlock is the reason why the app does not give a value to a helper secret. */
+export const HelperValueBlock = "The secret gets its value from a credential helper. To give it a value, remove it first.";

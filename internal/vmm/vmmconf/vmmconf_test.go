@@ -80,6 +80,10 @@ func TestValidate(t *testing.T) {
 		{"shadow outside", func(c *Config) { c.Shadows[0].HostDir = "/etc" }, "inside"},
 		{"mtu", func(c *Config) { c.MTU = 100 }, "MTU"},
 		{"agent", func(c *Config) { c.AgentUID = -1 }, "agent"},
+		{"backend case", func(c *Config) { c.Backend = "GVPlug" }, "backend"},
+		{"backend digit", func(c *Config) { c.Backend = "1plug" }, "backend"},
+		{"backend long", func(c *Config) { c.Backend = strings.Repeat("a", 33) }, "backend"},
+		{"backend control", func(c *Config) { c.Backend = "plug\n" }, "backend"},
 	}
 	for _, tt := range tests {
 		c := sample(dir)
@@ -91,6 +95,11 @@ func TestValidate(t *testing.T) {
 	}
 	if err := sample(dir).Validate(); err != nil {
 		t.Fatal(err)
+	}
+	c := sample(dir)
+	c.Backend = "gv-plug2"
+	if err := c.Validate(); err != nil {
+		t.Errorf("backend gv-plug2: %v", err)
 	}
 }
 

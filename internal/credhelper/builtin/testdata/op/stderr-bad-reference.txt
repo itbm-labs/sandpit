@@ -1,0 +1,1 @@
+[ERROR] 2026/12/20 20:33:41 could not read secret 'op://Private': invalid secret reference 'op://Private': too few '/': secret references should have at least vault, item and field specified

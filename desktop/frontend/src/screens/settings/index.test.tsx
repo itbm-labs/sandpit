@@ -8,6 +8,7 @@ import { startDaemonWatch } from "../../lib/daemon.ts";
 import { startEvents } from "../../lib/events.ts";
 import { mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
+import { pageHas, reactStateHas } from "../secrets/testutil.ts";
 import SettingsScreen from "./index.tsx";
 import { GiB } from "./model.ts";
 
@@ -20,7 +21,7 @@ describe("Settings screen", () => {
   it("shows the tabs and the first part", async () => {
     renderPart();
     const tabs = screen.getAllByRole("link").map((a) => a.textContent);
-    expect(tabs).toEqual(["Daemon", "Defaults", "Approvals", "App", "Updates", "Daemon log", "Doctor"]);
+    expect(tabs).toEqual(["Daemon", "Remote access", "Defaults", "Plug-ins", "Approvals", "App", "Updates", "Daemon log", "Event sinks", "Doctor"]);
     expect(screen.getByTestId("settings-tab-daemon").getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("settings-tab-log").getAttribute("href")).toBe("#/settings/log");
     expect(await screen.findByTestId("settings-daemon")).toBeTruthy();
@@ -158,8 +159,21 @@ describe("App part", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(screen.getByTestId("app-note")).toBeTruthy());
     expect(mockCalls("PrefsService.Set").map((c) => c.args)).toEqual([
-      [{ update_channel: "beta", editor: "zed", notifications: false, start_at_login: true, close_to_tray: true }],
+      [{ update_channel: "beta", editor: "zed", editor_remote: true, notifications: false, start_at_login: true, close_to_tray: true }],
     ]);
+  });
+
+  it("turns off the editor over SSH", async () => {
+    renderPart("app");
+    const remote = (await screen.findByTestId("app-editor-remote")) as HTMLInputElement;
+    expect(remote.checked).toBe(true);
+    expect(screen.getByText(/Editor for “Open in an editor”/)).toBeTruthy();
+    expect(screen.getByTestId("app-editor-remote-help").textContent).toContain("Remote - SSH extension");
+    fireEvent.click(remote);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByTestId("app-note")).toBeTruthy());
+    expect(mockCalls("PrefsService.Set").map((c) => (c.args[0] as { editor_remote: boolean }).editor_remote)).toEqual([false]);
+    expect(mockState().prefs.editor_remote).toBe(false);
   });
 
   it("refuses a program that is not one of the editors", async () => {
@@ -176,6 +190,80 @@ describe("App part", () => {
     renderPart("app");
     expect((await screen.findByTestId("app-editor-path")).textContent).toBe("/opt/zed/bin/zed");
     expect((screen.getByTestId("app-editor") as HTMLSelectElement).value).toBe("(program file)");
+  });
+});
+
+describe("Remote access part", () => {
+  it("shows the remote socket, the TLS listener and the tokens", async () => {
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(3));
+    expect(screen.getByTestId("remote-ssh-state").dataset.on).toBe("yes");
+    expect(screen.getByTestId("remote-ssh").textContent).toContain("/run/user/1000/sandpit/sandpitd-remote.sock");
+    expect(screen.getByTestId("remote-tls-state").dataset.on).toBe("yes");
+    const tls = screen.getByTestId("remote-tls");
+    expect(tls.textContent).toContain("0.0.0.0:7443");
+    expect(tls.textContent).toContain("workstation.example.net, 192.0.2.10");
+    expect(screen.getByTestId("remote-tls-ca").textContent).toContain("5f:3a:9c");
+    expect(screen.getByTestId("remote-tls-custom").textContent).toContain("The daemon made its CA");
+    const rows = screen.getAllByTestId("remote-token");
+    expect(rows.map((r) => r.dataset.id)).toEqual(["tok-4d5e6f", "tok-7a8b9c", "tok-1a2b3c"]);
+    expect(rows[0].textContent).toContain("ci-runner");
+    expect(rows[0].textContent).toContain("/home/dev/src/webapp");
+    expect(within(rows[0]).getByTestId("remote-token-expiry").dataset.expired).toBe("no");
+    expect(rows[1].textContent).toContain("In memory");
+    expect(within(rows[1]).getByTestId("remote-token-expiry").dataset.expired).toBe("yes");
+    expect(rows[2].textContent).toContain("The laptop of the developer");
+    expect(rows[2].textContent).toContain("Never");
+    expect(rows[2].textContent).toContain("12 min ago");
+    const commands = screen.getByTestId("remote-commands").textContent;
+    expect(commands).toContain("sandpit token create NAME --scope SCOPE");
+    expect(commands).toContain("sandpit system tls client create NAME --scope SCOPE");
+    expect(screen.getByTestId("settings-remote").textContent).toContain("connects only to the daemon of this user");
+  });
+
+  it("does not say that own certificate files stop client certificates", async () => {
+    // Only an own client CA (remote.tls.client_ca_file) stops client
+    // certificates; an own server certificate does not.
+    mockState().remote.tls.custom = true;
+    renderPart("remote");
+    const custom = await screen.findByTestId("remote-tls-custom");
+    expect(custom.textContent).toContain("Your own certificate files");
+    expect(custom.textContent).toContain("With your own client CA (remote.tls.client_ca_file)");
+  });
+
+  it("revokes a token", async () => {
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(3));
+    fireEvent.click(screen.getByRole("button", { name: "Revoke the token laptop" }));
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(2));
+    expect(mockCalls("SystemService.RevokeToken").map((c) => c.args)).toEqual([["tok-1a2b3c"]]);
+    expect(screen.getByTestId("remote-token-note").textContent).toBe("Revoked the token laptop.");
+    expect(mockCalls("SystemService.Tokens").length).toBe(2);
+  });
+
+  it("tells when the token does not exist any more", async () => {
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(3));
+    mockState().tokens = mockState().tokens.filter((t) => t.id !== "tok-1a2b3c");
+    fireEvent.click(screen.getByRole("button", { name: "Revoke the token laptop" }));
+    await waitFor(() => expect(screen.getByTestId("error-note").dataset.code).toBe("not_found"));
+    expect(screen.queryByTestId("remote-token-note")).toBeNull();
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(2));
+  });
+
+  it("shows an empty daemon and a daemon that does not run", async () => {
+    resetMock("empty", { opDelay: 0 });
+    const { unmount } = renderPart("remote");
+    await waitFor(() => expect(screen.getByTestId("remote-tokens").textContent).toContain("The daemon has no API tokens."));
+    expect(screen.getByTestId("remote-ssh-state").dataset.on).toBe("no");
+    expect(screen.getByTestId("remote-tls-state").dataset.on).toBe("no");
+    expect(screen.queryByTestId("remote-tls-custom")).toBeNull();
+    unmount();
+    resetMock("down", { opDelay: 0 });
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("error-note").length).toBe(2));
+    expect(screen.queryByTestId("remote-tokens")).toBeNull();
+    expect(screen.getByTestId("remote-commands")).toBeTruthy();
   });
 });
 
@@ -227,9 +315,199 @@ describe("untrusted values", () => {
     await waitFor(() => expect(screen.getAllByTestId("log-line").length).toBeGreaterThan(0));
     expect(document.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
     unmount();
-    renderPart("doctor");
+    const doctor = renderPart("doctor");
     await waitFor(() => expect(screen.getAllByTestId("doctor-row").length).toBeGreaterThan(0));
     expect(document.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
     expect(document.body.textContent).toContain(probes.img.slice(0, 12));
+    doctor.unmount();
+    renderPart("remote");
+    await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(2));
+    expect(document.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
+    const part = screen.getByTestId("settings-remote").textContent ?? "";
+    expect(part).toContain(probes.img.slice(0, 12));
+    expect(part).toContain(probes.iframe.slice(0, 12));
+    expect(part).not.toContain("\u202E");
+    expect(part).not.toContain("\u2067");
+    expect(window.__xss).toBeUndefined();
+  });
+});
+
+describe("Event sinks part", () => {
+  async function sinkRows(n: number): Promise<HTMLElement[]> {
+    await waitFor(() => expect(screen.queryAllByTestId("sink-row").length).toBe(n));
+    return screen.getAllByTestId("sink-row");
+  }
+
+  it("shows the sinks with their state and counters", async () => {
+    renderPart("sinks");
+    const rows = await sinkRows(3);
+    expect(rows.map((r) => r.dataset.name)).toEqual(["audit-file", "otel", "siem"]);
+    expect(rows.map((r) => r.dataset.state)).toEqual(["ok", "ok", "failing"]);
+    expect(within(rows[0]).getByTestId("sink-state").textContent).toBe("OK");
+    expect(within(rows[2]).getByTestId("sink-state").textContent).toBe("Failing");
+    expect(within(rows[1]).getByTestId("sink-counters").textContent).toBe("9,120 sent3 failed · 0 dropped · 2 queued");
+    expect(rows[1].textContent).toContain("otlphttp/protobuf · ocsf");
+    expect(rows[2].textContent).toContain("HTTP status 401: the collector refused the credential");
+    // A file sink sends no credential headers.
+    expect(rows[0].textContent).toContain("No credential");
+    expect(within(rows[0]).queryByRole("button")).toBeNull();
+    expect(within(rows[1]).getByRole("button", { name: "Set the credential of otel" })).toBeTruthy();
+    expect(screen.queryAllByTestId("sink-org")).toEqual([]);
+  });
+
+  it("sets the credential of a sink, and keeps no value", async () => {
+    const { container } = renderPart("sinks");
+    await sinkRows(3);
+    fireEvent.click(screen.getByRole("button", { name: "Set the credential of siem" }));
+    const form = screen.getByTestId("sink-credential");
+    expect(within(form).getAllByTestId("sink-header-row").length).toBe(1);
+    expect((within(form).getByTestId("sink-header-name") as HTMLInputElement).value).toBe("Authorization");
+    expect((within(form).getByTestId("sink-header-value") as HTMLInputElement).type).toBe("password");
+    fireEvent.change(within(form).getByTestId("sink-header-value"), { target: { value: "Bearer NeverKeptSink4242" } });
+    fireEvent.click(within(form).getByTestId("sink-header-add"));
+    const names = within(form).getAllByTestId("sink-header-name");
+    const values = within(form).getAllByTestId("sink-header-value");
+    fireEvent.change(names[1], { target: { value: "X-Tenant" } });
+    fireEvent.change(values[1], { target: { value: "NeverKeptTenant77" } });
+    fireEvent.click(within(form).getByTestId("sink-credential-save"));
+    await waitFor(() => expect(screen.getByTestId("sinks-note").textContent).toContain("Saved the credential of the sink siem"));
+    expect(mockCalls("SystemService.SetSinkCredential").map((c) => c.args)).toEqual([
+      [
+        "siem",
+        [
+          { name: "Authorization", value: "Bearer NeverKeptSink4242" },
+          { name: "X-Tenant", value: "NeverKeptTenant77" },
+        ],
+      ],
+    ]);
+    expect(mockState().sinkHeaders.siem).toEqual(["Authorization", "X-Tenant"]);
+    expect(screen.queryByTestId("sink-credential")).toBeNull();
+    for (const v of ["NeverKeptSink4242", "NeverKeptTenant77"]) {
+      expect(pageHas(v)).toBe(false);
+      expect(reactStateHas(container, v)).toBe(false);
+    }
+  });
+
+  it("checks the headers before it sends, and clears the values", async () => {
+    renderPart("sinks");
+    await sinkRows(3);
+    fireEvent.click(screen.getByRole("button", { name: "Set the credential of otel" }));
+    const form = screen.getByTestId("sink-credential");
+    fireEvent.change(within(form).getByTestId("sink-header-name"), { target: { value: "Content-Type" } });
+    fireEvent.change(within(form).getByTestId("sink-header-value"), { target: { value: "NeverKeptBad1" } });
+    fireEvent.click(within(form).getByTestId("sink-credential-save"));
+    expect(screen.getByTestId("sink-credential-problem").textContent).toContain("The sink sets the header Content-Type itself");
+    fireEvent.change(within(form).getByTestId("sink-header-name"), { target: { value: "Authorization" } });
+    fireEvent.change(within(form).getByTestId("sink-header-value"), { target: { value: "Bearer caf\u00e9" } });
+    fireEvent.click(within(form).getByTestId("sink-credential-save"));
+    expect(screen.getByTestId("sink-credential-problem").textContent).toContain("printable ASCII characters");
+    expect(screen.getByTestId("sink-credential-problem").textContent).toContain("Type the values again.");
+    expect((within(form).getByTestId("sink-header-value") as HTMLInputElement).value).toBe("");
+    fireEvent.click(within(form).getByTestId("sink-credential-save"));
+    expect(screen.getByTestId("sink-credential-problem").textContent).toBe("Type the value of the header Authorization. Type the values again.");
+    expect(mockCalls("SystemService.SetSinkCredential")).toEqual([]);
+    expect(pageHas("NeverKeptBad1")).toBe(false);
+  });
+
+  it("clears the values on Cancel", async () => {
+    renderPart("sinks");
+    await sinkRows(3);
+    fireEvent.click(screen.getByRole("button", { name: "Set the credential of otel" }));
+    const value = screen.getByTestId("sink-header-value") as HTMLInputElement;
+    fireEvent.change(value, { target: { value: "NeverKeptCancel9" } });
+    fireEvent.click(within(screen.getByTestId("sink-credential")).getByRole("button", { name: "Cancel" }));
+    expect(value.value).toBe("");
+    expect(screen.queryByTestId("sink-credential")).toBeNull();
+    expect(mockCalls("SystemService.SetSinkCredential")).toEqual([]);
+  });
+
+  it("shows the error of the daemon without the value", async () => {
+    renderPart("sinks");
+    await sinkRows(3);
+    mockState().sinks = mockState().sinks.filter((x) => x.name !== "otel");
+    fireEvent.click(screen.getByRole("button", { name: "Set the credential of otel" }));
+    fireEvent.change(screen.getByTestId("sink-header-value"), { target: { value: "NeverKeptGone3" } });
+    fireEvent.click(screen.getByTestId("sink-credential-save"));
+    await waitFor(() => expect(within(screen.getByTestId("sink-credential")).getByTestId("error-note").dataset.code).toBe("not_found"));
+    expect(pageHas("NeverKeptGone3")).toBe(false);
+  });
+
+  it("removes a credential after a confirmation", async () => {
+    renderPart("sinks");
+    await sinkRows(3);
+    fireEvent.click(screen.getByRole("button", { name: "Remove the credential of otel" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("Remove the credential?");
+    expect(mockCalls("SystemService.RemoveSinkCredential")).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.getByTestId("sinks-note").textContent).toBe("Removed the credential of the sink otel."));
+    expect(mockCalls("SystemService.RemoveSinkCredential").map((c) => c.args)).toEqual([["otel"]]);
+    expect(mockState().sinkHeaders.otel).toBeUndefined();
+  });
+
+  it("marks the sinks of the organisation policy", async () => {
+    resetMock("org", { opDelay: 0 });
+    renderPart("sinks");
+    const rows = await sinkRows(4);
+    expect(rows[0].dataset.name).toBe("acme-siem");
+    expect(within(rows[0]).getByTestId("sink-org").textContent).toBe("Organisation");
+  });
+
+  it("shows an empty list and a daemon that does not run", async () => {
+    resetMock("empty", { opDelay: 0 });
+    const empty = renderPart("sinks");
+    await waitFor(() => expect(screen.getByTestId("sinks-empty").textContent).toContain("The daemon has no event sinks."));
+    empty.unmount();
+    resetMock("down", { opDelay: 0 });
+    renderPart("sinks");
+    await waitFor(() => expect(screen.getByTestId("error-note").dataset.code).toBe("unavailable"));
+    expect(screen.queryByTestId("sinks-table")).toBeNull();
+  });
+});
+
+describe("Plug-ins part", () => {
+  it("shows the driver plug-ins and their state", async () => {
+    renderPart("plugins");
+    await waitFor(() => expect(screen.getAllByTestId("plugin-row").length).toBe(2));
+    const rows = screen.getAllByTestId("plugin-row");
+    expect(rows.map((r) => r.dataset.name)).toEqual(["firecracker", "chv"]);
+    expect(rows.map((r) => r.dataset.state)).toEqual(["running", "failed"]);
+    expect(within(rows[0]).getByTestId("plugin-state").textContent).toBe("Running");
+    expect(rows[0].textContent).toContain("/usr/local/lib/sandpit/plugins/sandpit-firecracker");
+    expect(rows[0].textContent).toContain("exec");
+    expect(rows[0].textContent).toContain("snapshots");
+    expect(within(rows[1]).getByTestId("plugin-state").textContent).toBe("Failed");
+    expect(within(rows[1]).getByTestId("plugin-error").textContent).toBe("the plug-in stopped: exit status 1");
+    // The part only shows the plug-ins.
+    expect(within(screen.getByTestId("settings-plugins")).getAllByRole("button").map((b) => b.textContent)).toEqual(["Refresh"]);
+    fireEvent.click(screen.getByTestId("plugins-refresh"));
+    await waitFor(() => expect(mockCalls("SystemService.Plugins").length).toBe(2));
+  });
+
+  it("shows an empty list", async () => {
+    resetMock("empty", { opDelay: 0 });
+    renderPart("plugins");
+    await waitFor(() => expect(screen.getByTestId("plugins-empty").textContent).toBe("The daemon has no driver plug-ins."));
+  });
+});
+
+describe("untrusted sink and plug-in values", () => {
+  it("shows them only as text", async () => {
+    resetMock("xss", { opDelay: 0 });
+    const sinks = renderPart("sinks");
+    await waitFor(() => expect(screen.getAllByTestId("sink-row").length).toBe(4));
+    const rows = screen.getAllByTestId("sink-row");
+    // React sets the state as the text of an attribute, so it is only text.
+    expect(rows[3].getAttribute("data-state")?.startsWith("<svg")).toBe(true);
+    expect(within(rows[3]).getByTestId("sink-state").className).toContain("warn");
+    expect(document.querySelector("img, iframe, script, svg, object, embed, a[href^='javascript']")).toBeNull();
+    expect(screen.getByTestId("settings-sinks").textContent).not.toContain("\u202E");
+    sinks.unmount();
+    renderPart("plugins");
+    await waitFor(() => expect(screen.getAllByTestId("plugin-row").length).toBe(3));
+    expect(document.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
+    expect(screen.getByTestId("settings-plugins").textContent).toContain(probes.img.slice(0, 12));
+    expect(screen.getByTestId("settings-plugins").textContent).not.toContain("\u2067");
+    expect(window.__xss).toBeUndefined();
   });
 });

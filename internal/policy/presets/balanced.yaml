@@ -18,7 +18,9 @@
 # Versions:
 #   1  The rules of phase 1.
 #   2  Adds the Amazon Bedrock runtime API (rule aws-bedrock).
-version: "2"
+#   3  Adds cdn.alpinelinux.org, the package host of Alpine 3.23 and later
+#      (rule alpine).
+version: "3"
 rules:
   # ---------------------------------------------------------------------------
   # Model provider APIs.
@@ -264,7 +266,13 @@ rules:
       - "ports.ubuntu.com:443"
   - id: alpine
     allow: network
-    hosts: ["dl-cdn.alpinelinux.org:80", "dl-cdn.alpinelinux.org:443"]
+    # New Alpine releases use cdn.alpinelinux.org. Older releases use
+    # dl-cdn.alpinelinux.org.
+    hosts:
+      - "cdn.alpinelinux.org:80"
+      - "cdn.alpinelinux.org:443"
+      - "dl-cdn.alpinelinux.org:80"
+      - "dl-cdn.alpinelinux.org:443"
   - id: docker-packages
     allow: network
     # The apt and dnf repositories of Docker Engine.

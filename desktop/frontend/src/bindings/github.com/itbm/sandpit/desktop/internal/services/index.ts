@@ -3,6 +3,9 @@
 
 import * as AppService from "./appservice.js";
 import * as ApprovalService from "./approvalservice.js";
+import * as DisplayService from "./displayservice.js";
+import * as KitService from "./kitservice.js";
+import * as McpService from "./mcpservice.js";
 import * as NetworkService from "./networkservice.js";
 import * as PrefsService from "./prefsservice.js";
 import * as SandboxService from "./sandboxservice.js";
@@ -14,6 +17,9 @@ import * as UpdateService from "./updateservice.js";
 export {
     AppService,
     ApprovalService,
+    DisplayService,
+    KitService,
+    McpService,
     NetworkService,
     PrefsService,
     SandboxService,
@@ -34,12 +40,27 @@ export type {
     BuildLog,
     BuildRequest,
     DaemonState,
+    DisplayInfo,
     EditorInfo,
+    EditorResult,
+    HelperKeys,
+    KitBuildRequest,
+    KitGrant,
+    KitInspection,
     LoginPrompt,
+    McpChange,
+    McpRemoteRequest,
+    McpServer,
+    McpServerList,
+    McpStatus,
+    McpTool,
     PatchText,
     PrefsState,
     RecordRule,
+    SandboxKit,
+    SandboxMcp,
     SandboxRow,
     ServiceStatus,
+    SinkHeader,
     TerminalInfo
 } from "./models.js";

@@ -153,7 +153,7 @@ test("the Network tab lists the decisions and makes rules for exact hosts", asyn
   await page.getByRole("button", { name: "Allow 203.0.113.7:22" }).click();
   await expect(page.getByTestId("rule-made")).toContainText("allows 203.0.113.7:22 for this sandbox");
   expect(await calls(page, "NetworkService.RuleForRecord")).toEqual([
-    [{ sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, decision: "allow", scope: "sandbox" }],
+    [{ sandbox: "sb-2b81d0", host: "", ip: "203.0.113.7", port: 22, path_type: "tcp", kind: "", decision: "allow", scope: "sandbox" }],
   ]);
 
   await page.evaluate(() => {
@@ -185,7 +185,7 @@ test("the Changes tab applies the selected changes with their digests", async ({
 
 test("a sandbox that is not in review mode has no Changes tab", async ({ page }) => {
   await page.goto("/#/sandboxes/sb-7f3a9c/settings");
-  await expect(page.getByTestId("sandbox-tabs").getByRole("link")).toHaveText(["Terminal", "Network", "Settings"]);
+  await expect(page.getByTestId("sandbox-tabs").getByRole("link")).toHaveText(["Terminal", "Display", "Network", "Settings"]);
 });
 
 test("the Settings tab shows the sandbox and saves it as a template", async ({ page }) => {
@@ -239,7 +239,7 @@ test("the terminal shows the output of the xss scenario as text", async ({ page 
 
 test("the Network and Settings tabs show the probes as text", async ({ page }) => {
   await page.goto("/?mock=xss#/sandboxes/sb-7f3a9c/network");
-  await expect(page.getByTestId("network-row")).toHaveCount(2);
+  await expect(page.getByTestId("network-row")).toHaveCount(5);
   await expect(page.getByTestId("network-row").first()).toContainText(probes.iframe.slice(0, 30));
   await expectNoInjection(page);
   await page.getByTestId("tab-settings").click();

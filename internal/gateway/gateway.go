@@ -43,8 +43,9 @@
 // answer with an audit record of the rule policy.RuleOAuthBlocked.
 //
 // DNS: the gateway answers all queries. In balanced and deny-all mode, it
-// resolves only names that an allow rule can match (policy.DNSAllowed), and
-// answers NXDOMAIN for other names. When approvals are on, a name that no
+// resolves only names that an allow rule can match, or that a decision
+// hook allows at the DNS phase (policy.Engine.DecideDNS), and answers
+// NXDOMAIN for other names. When approvals are on, a name that no
 // allow rule can match gets a placeholder address in 198.18.0.0/15, and the
 // gateway does not send the name to the DNS servers of the host. A
 // connection to a placeholder address uses the name, and the gateway
@@ -54,7 +55,8 @@
 // name gets an empty answer. It records each answer in the DNS map of the
 // sandbox. gateway.sandpit.internal and host.sandpit.internal resolve to
 // netconf.GatewayIP and netconf.HostServicesIP, and
-// registry.sandpit.internal resolves to netconf.GatewayIP.
+// registry.sandpit.internal and mcp.sandpit.internal resolve to
+// netconf.GatewayIP.
 //
 // Host services: a connection to netconf.HostServicesIP:PORT goes to
 // localhost:PORT on the host only when a rule allows
@@ -78,6 +80,27 @@
 // to it. With no mirror, or for a sandbox with Sandbox.NoMirror, a
 // connection to the mirror is denied with policy.RuleGateway.
 //
+// MCP gateway: with Gateway.SetMCP, the gateway serves the MCP gateway of
+// the sandbox (see package mcpgw) with plain HTTP/1.1 at
+// mcp.sandpit.internal:8811 (netconf.MCPName and netconf.MCPPort). The
+// name resolves to netconf.GatewayIP. An absolute-form request and a
+// CONNECT tunnel for the name on the forward proxy go to the MCP gateway
+// too. With no MCP gateway, or for a sandbox with Sandbox.NoMCP, a
+// connection to it is denied with policy.RuleGateway. The handler of the
+// MCP gateway checks the token of the sandbox (Sandbox.MCPToken).
+//
+// Upstream transport: Gateway.UpstreamTransport returns an
+// http.RoundTripper for the requests that the daemon sends for a sandbox,
+// for example the requests of the MCP gateway to a remote MCP server. The
+// policy of the sandbox decides each request, with the path type that the
+// caller gives (audit.PathMCP for the MCP gateway). An ImplicitAllow can
+// allow a host that no rule matches, for example the host of an approved
+// MCP server definition; a deny rule, a built-in block, the private
+// address block and the organisation policy still win. The transport
+// dials as the other paths do (dialUpstream), never adds credentials and
+// never follows a redirect. The gateway writes one audit record for each
+// upstream connection and for each denied request, with no path.
+//
 // Published ports: a published port forwards a host address into a
 // sandbox. The gateway refuses each upstream connection to the host
 // address of a published port (Options.PublishedPorts), with the rule ID
@@ -88,13 +111,20 @@
 // cannot open a published port. A name with other addresses goes to an
 // address that is not published.
 //
+// The daemon API: the gateway refuses each upstream connection to the
+// address of the TLS listener of the daemon (Options.ReservedPort), with
+// the rule ID policy.RuleDaemonAPI. The check applies on the same paths
+// as the check for published ports. No rule can open the listener, so a
+// sandbox cannot send requests to the daemon, also with a stolen client
+// certificate.
+//
 // UDP and ICMP: UDP other than DNS and all ICMP never reach the gateway.
 // The helper drops them and counts them. QUIC clients then use TCP.
 //
 // The sandbox network: a TCP connection to netconf.GatewayIP on a port
-// other than netconf.ProxyPort and (with a mirror) netconf.MirrorPort, or
-// to another address of netconf.GuestPrefix, is denied with the rule ID
-// policy.RuleGateway.
+// other than netconf.ProxyPort and (with the service on) netconf.MirrorPort
+// and netconf.MCPPort, or to another address of netconf.GuestPrefix, is
+// denied with the rule ID policy.RuleGateway.
 //
 // Limits: each sandbox can have at most MaxStreams streams and MaxStreams
 // upstream connections at a time. The gateway closes extra streams and
@@ -148,6 +178,42 @@ type Sandbox struct {
 	// manager sets it when mirror.enabled was off at the start of the
 	// sandbox.
 	NoMirror bool
+	// NoMCP turns the MCP gateway off for this sandbox, also when
+	// Gateway.SetMCP gave a handler. The gateway then denies connections
+	// to mcp.sandpit.internal:8811 with policy.RuleGateway. The sandbox
+	// manager sets it for a sandbox that starts with the MCP gateway off,
+	// and for an MCP helper sandbox.
+	NoMCP bool
+	// Agent is the agent of the sandbox. The MCP gateway uses it: a
+	// server definition with a list of agents applies only to these
+	// agents.
+	Agent string
+	// MCPToken is the token that the guest sends to the MCP gateway in the
+	// Authorization header (MCP_SENTINEL_TOKEN_NAME in the guest). The
+	// handler of the MCP gateway checks it. The gateway never logs it and
+	// never puts it in an audit record.
+	MCPToken string
+}
+
+// String names the sandbox. It holds no token, so that a format verb
+// cannot print Sandbox.MCPToken.
+func (sb *Sandbox) String() string {
+	if sb == nil {
+		return "sandbox <nil>"
+	}
+	return "sandbox " + sb.Name
+}
+
+// GoString is String for the %#v verb, which does not use String.
+func (sb *Sandbox) GoString() string { return sb.String() }
+
+// LogValue gives the ID and the name of the sandbox to a log line, and
+// never Sandbox.MCPToken.
+func (sb *Sandbox) LogValue() slog.Value {
+	if sb == nil {
+		return slog.StringValue("")
+	}
+	return slog.GroupValue(slog.String("id", sb.ID), slog.String("name", sb.Name))
 }
 
 // Resolver resolves host names on the host. *net.Resolver satisfies it.
@@ -207,6 +273,12 @@ type Options struct {
 	// port. For host.sandpit.internal, it checks 127.0.0.1. Nil turns the
 	// check off.
 	PublishedPorts PortLookup
+	// ReservedPort tells if a connection to ip and port goes to the TLS
+	// listener of the daemon. The gateway refuses such a connection with
+	// the rule ID policy.RuleDaemonAPI, also when a rule allows the
+	// address. For host.sandpit.internal, it checks 127.0.0.1. Nil turns
+	// the check off.
+	ReservedPort func(ip netip.Addr, port uint16) bool
 	// OAuth handles the OAuth endpoints in the requests that the gateway
 	// decrypts. Nil sends these requests upstream as other requests. The
 	// gateway gives OAuth only TLS requests of a sandbox with credential

@@ -368,10 +368,21 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			req.Body = &misuseBody{ReadCloser: req.Body, ri: ri}
 		}
 	}
+	// The registry logins of docker-auth@1 (credentials/dockerauth.go).
+	var dx *credentials.DockerExchange
+	if da := credentials.DockerAuthFor(p.f.sb.ID); da != nil {
+		var err error
+		if dx, err = da.Prepare(req, ri.credHost, ri.tls); err != nil {
+			return nil, err
+		}
+	}
 	send := func(req *http.Request) (*http.Response, error) { return p.send(req, ri, vals) }
 	var resp *http.Response
 	var err error
-	if osb := p.oauthSandbox(ri); osb != nil && p.f.g.opts.OAuth.Match(osb, ri.credHost, req) {
+	if kp := p.kitOAuthEndpoint(ri, req); kp != nil {
+		ri.oauth.Store(true)
+		resp, err = p.kitOAuthRoundTrip(req, ri, kp, send)
+	} else if osb := p.oauthSandbox(ri); osb != nil && p.f.g.opts.OAuth.Match(osb, ri.credHost, req) {
 		ri.oauth.Store(true)
 		resp, err = p.f.g.opts.OAuth.RoundTrip(req, osb, ri.credHost, send)
 	} else {
@@ -385,6 +396,10 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if vals != nil {
 		vals.ScrubResponse(resp)
+	}
+	if err := dx.Response(resp); err != nil {
+		_ = resp.Body.Close()
+		return nil, err
 	}
 	if resp.StatusCode == http.StatusSwitchingProtocols {
 		if rwc, ok := resp.Body.(io.ReadWriteCloser); ok {
@@ -574,6 +589,21 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		_, _ = w.Write(be.Body)
 		return
 	}
+	// A credential binding of the request is over its rate limit
+	// (credentials.rate_limits). The gateway did not send the request.
+	// The record is a deny with the rule of the limit; the limiter sends
+	// the alert.
+	var rl *credentials.RateLimitError
+	if errors.As(err, &rl) {
+		reason := cleanText(rl.Error(), 300)
+		if ri != nil {
+			ri.mu.Lock()
+			ri.denied = &dialDenied{ruleID: policy.RuleCredentialRateLimit, reason: reason}
+			ri.mu.Unlock()
+		}
+		writeRateLimited(w, hostLabel(ri), reason, rl.RetryAfterSeconds())
+		return
+	}
 	// The credential injector refuses some requests with a status, for
 	// example 413 for a body that is too large to sign. Its text has no
 	// request data and no secret.
@@ -598,6 +628,33 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 	w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
 	w.WriteHeader(http.StatusBadGateway)
 	_, _ = io.WriteString(w, msg)
+}
+
+// writeRateLimited answers a request over the rate limit of a credential
+// binding: HTTP 429 with Retry-After, and a text page with the host, the
+// rule and the reason.
+func writeRateLimited(w http.ResponseWriter, host, reason string, retryAfter int) {
+	host = cleanText(host, 260)
+	if host == "" {
+		host = "(unknown host)"
+	}
+	var b strings.Builder
+	b.WriteString("Rate limit of a Sandpit credential\n\n")
+	b.WriteString("Host:   " + host + "\n")
+	b.WriteString("Rule:   " + policy.RuleCredentialRateLimit + "\n")
+	b.WriteString("Reason: " + cleanText(reason, 1000) + "\n\n")
+	b.WriteString("The gateway did not send the request. Try again after the time in the\n" +
+		"Retry-After header. To change the limit, edit credentials.rate_limits in the\n" +
+		"settings file on the host. See the records in \"sandpit policy log\".\n")
+	body := b.String()
+	h := w.Header()
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Retry-After", strconv.Itoa(max(retryAfter, 1)))
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusTooManyRequests)
+	_, _ = io.WriteString(w, body)
 }
 
 func hostLabel(ri *reqInfo) string {
@@ -838,6 +895,10 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.serveMirrorForward(w, r)
 		return
 	}
+	if p.pt != nil && p.pt.proxy && r.URL.IsAbs() && isMCPHost(r.URL.Host) {
+		f.serveMCPForward(w, r)
+		return
+	}
 	start := time.Now()
 	pt := audit.PathIntercepted
 	if p.pt != nil {
@@ -997,24 +1058,56 @@ func (f *flow) servePlain(conn net.Conn, pt *plainTarget) {
 	f.serveHTTP(tracked, tracked.done, p, protos)
 }
 
+// kitHTTPOnly tells if the kits of the sandbox allow only some HTTP
+// requests to the host on the port (see policy.Engine.KitHTTPOnly).
+func (f *flow) kitHTTPOnly(host string, port uint16) bool {
+	return host != "" && f.g.opts.Policy != nil && f.g.opts.Policy.KitHTTPOnly(f.sb.Name, host, port)
+}
+
+// kitHTTPOnlyText is the start of the reason of a refusal for a host that
+// the kits allow only for some HTTP requests.
+func kitHTTPOnlyText(label string, port uint16) string {
+	return fmt.Sprintf("The kits of the sandbox allow only some HTTP requests to %s:%d.", cleanText(label, 260), port)
+}
+
+// notHTTP is the decision for a connection to a host with HTTP rules that
+// does not carry TLS or HTTP. The gateway cannot check the rules, so it
+// denies the connection. For a host that the kits of the sandbox allow
+// only for some HTTP requests, the rule is policy.RuleKitHTTPOnly.
+func (f *flow) notHTTP(u *upstream) policy.Decision {
+	if f.kitHTTPOnly(u.host, u.port) {
+		return policy.Decision{
+			Action: policy.Deny,
+			RuleID: policy.RuleKitHTTPOnly,
+			Reason: kitHTTPOnlyText(u.label(), u.port) + " The connection does not carry TLS or HTTP, so the gateway refused it.",
+		}
+	}
+	return noInterception(u.label(), u.port)
+}
+
+// noCA is the decision for a connection that needs TLS decryption when the
+// gateway cannot decrypt it. why tells the cause.
+func (f *flow) noCA(u *upstream, why string) policy.Decision {
+	d := policy.Decision{Action: policy.Deny, RuleID: ruleNoInterception, Reason: why}
+	if f.kitHTTPOnly(u.host, u.port) {
+		d.RuleID = policy.RuleKitHTTPOnly
+		d.Reason = kitHTTPOnlyText(u.label(), u.port) + " The gateway must decrypt TLS to check each request. " + why
+	}
+	return d
+}
+
 // intercept decrypts TLS from the guest with a leaf of the Sandpit CA, and
-// serves HTTP/1.1 and HTTP/2. Each request gets its own decision.
+// serves HTTP/1.1 and HTTP/2. Each request gets its own decision. When the
+// gateway cannot decrypt TLS, it closes the connection: it never sends
+// data that it did not check.
 func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	if f.g.opts.CA == nil {
-		f.denyConn(outer, u.label(), u.ip, u.port, policy.Decision{
-			Action: policy.Deny,
-			RuleID: ruleNoInterception,
-			Reason: "The host needs TLS decryption, but the gateway has no CA.",
-		})
+		f.denyConn(outer, u.label(), u.ip, u.port, f.noCA(u, "The host needs TLS decryption, but the gateway has no CA."))
 		return
 	}
 	cfg, err := f.g.opts.CA.ServerConfig(u.label(), true)
 	if err != nil {
-		f.denyConn(outer, u.label(), u.ip, u.port, policy.Decision{
-			Action: policy.Deny,
-			RuleID: ruleNoInterception,
-			Reason: cleanText("The gateway cannot make a certificate for the host: "+err.Error(), 500),
-		})
+		f.denyConn(outer, u.label(), u.ip, u.port, f.noCA(u, cleanText("The gateway cannot make a certificate for the host: "+err.Error(), 500)))
 		return
 	}
 	cc := &countConn{Conn: guest}
@@ -1032,6 +1125,13 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	if err != nil {
 		_ = tc.Close()
 		rec.Reason = cleanText("The gateway allowed the connection, but the TLS handshake with the guest failed: "+err.Error()+". The guest must trust the Sandpit CA.", 500)
+		if f.kitHTTPOnly(u.host, u.port) {
+			// The kits allow only the requests that the gateway checks,
+			// so the connection is a refusal. A client that pins its
+			// certificates cannot connect.
+			rec.Decision, rec.RuleID = string(policy.Deny), policy.RuleKitHTTPOnly
+			rec.Reason = cleanText(kitHTTPOnlyText(u.label(), u.port)+" The gateway must decrypt TLS to check each request, but the TLS handshake with the guest failed: "+err.Error()+". The guest must trust the Sandpit CA, and it must not pin the certificate of the server.", 500)
+		}
 		rec.DurationMS = time.Since(f.start).Milliseconds()
 		rec = f.audit(rec)
 		f.log.Debug("gateway: TLS handshake with the guest failed", "host", rec.Host, "err", rec.Reason)

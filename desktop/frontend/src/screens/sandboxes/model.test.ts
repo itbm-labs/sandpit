@@ -1,9 +1,14 @@
 // The rules of the Sandboxes screen.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { api, SandboxRow } from "../../lib/services.ts";
 import type { DaemonEvent } from "../../lib/events.ts";
-import { canDo, defaultName, hostFolder, isTransitional, listChanges, sortRows, startOrStop, summary } from "./model.ts";
+import { Agents, canDo, canOpenOverSSH, defaultName, editorTitle, hostFolder, isTransitional, listChanges, sortRows, startOrStop, summary } from "./model.ts";
+
+// repo is the root folder of the Sandpit repository.
+const repo = join(__dirname, "..", "..", "..", "..", "..");
 
 // Loose lets a test give the states and modes as plain strings.
 type Loose = Partial<Record<keyof api.Sandbox, unknown>>;
@@ -17,6 +22,21 @@ function row(over: Loose): SandboxRow {
 }
 
 describe("sandboxes model", () => {
+  // The list of "New sandbox" is written by hand. This test reads the
+  // table of the built-in agents in internal/agents, so that a new agent
+  // cannot be left out of the app.
+  it("lists each built-in agent of the daemon", () => {
+    const source = readFileSync(join(repo, "internal", "agents", "builtin.go"), "utf8");
+    const builtins = [...source.matchAll(/^\t\tName:\s+"([a-z0-9-]+)",$/gm)].map((m) => m[1]);
+    expect(builtins).toContain("docker-agent");
+    const names = Agents.map((a) => a.name);
+    expect([...names].sort()).toEqual([...builtins].sort());
+    expect(names[names.length - 1]).toBe("shell");
+    for (const a of Agents) {
+      expect(a.label).not.toBe("");
+    }
+  });
+
   it("finds the host folder", () => {
     expect(hostFolder(sb({}))).toBe("/home/u/one");
     expect(hostFolder(sb({ workspace: "", clone: { source: "/src/repo" } }))).toBe("/src/repo");
@@ -35,6 +55,28 @@ describe("sandboxes model", () => {
     expect(canDo("remove", stopped, false)).toBe(true);
     expect(canDo("remove", sb({ state: "creating" }), false)).toBe(false);
     expect(canDo("folder", sb({ workspace: "", mode: "mountless" }), false)).toBe(false);
+  });
+
+  it("opens a sandbox with no host folder in an editor only over SSH", () => {
+    const noFolder = sb({ workspace: "", mode: "mountless", state: "stopped" });
+    expect(canDo("editor", sb({}), false)).toBe(true);
+    expect(canDo("editor", sb({}), false, true)).toBe(true);
+    expect(canDo("editor", noFolder, false)).toBe(false);
+    expect(canDo("editor", noFolder, false, true)).toBe(true);
+    expect(canDo("folder", noFolder, false, true)).toBe(false);
+    expect(canDo("editor", sb({ workspace: "", state: "starting" }), false, true)).toBe(false);
+    expect(canDo("editor", sb({ workspace: "", helper: { kind: "mcp" } }), false, true)).toBe(false);
+    expect(canOpenOverSSH(sb({ state: "error" }))).toBe(true);
+    expect(canOpenOverSSH(sb({ state: "removing" }))).toBe(false);
+    expect(canOpenOverSSH(sb({ helper: { kind: "mcp" } }))).toBe(false);
+  });
+
+  it("tells why a sandbox cannot open in an editor", () => {
+    expect(editorTitle(sb({}), false)).toBeUndefined();
+    expect(editorTitle(sb({ workspace: "" }), true)).toBeUndefined();
+    expect(editorTitle(sb({ workspace: "" }), false)).toContain("Settings > App");
+    expect(editorTitle(sb({ workspace: "", helper: { kind: "mcp" } }), true)).toContain("helper sandbox");
+    expect(editorTitle(sb({ workspace: "", state: "creating" }), true)).toBe("Wait until the sandbox runs or stops");
   });
 
   it("refuses a second action while an action runs", () => {

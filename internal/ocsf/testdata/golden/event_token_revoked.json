@@ -1,0 +1,53 @@
+{
+  "class_uid": 3002,
+  "class_name": "Authentication",
+  "category_uid": 3,
+  "category_name": "Identity & Access Management",
+  "activity_id": 99,
+  "activity_name": "Revoke Token",
+  "type_uid": 300299,
+  "type_name": "Authentication: Revoke Token",
+  "time": 1772359200123,
+  "severity_id": 1,
+  "severity": "Informational",
+  "status_id": 1,
+  "status": "Success",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Sandpit",
+      "vendor_name": "Sandpit",
+      "version": "1.4.0"
+    },
+    "log_name": "events",
+    "event_code": "token",
+    "uid": "1772359200123457",
+    "sequence": 1772359200123457,
+    "original_time": "2026-03-01T10:00:00.123456789Z",
+    "profiles": [
+      "host"
+    ]
+  },
+  "device": {
+    "hostname": "devbox",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "user": {
+    "name": "ci",
+    "uid": "tok_1a2b"
+  },
+  "service": {
+    "name": "sandpitd"
+  },
+  "auth_protocol_id": 99,
+  "auth_protocol": "Bearer token",
+  "is_remote": true,
+  "unmapped": {
+    "sandpit": {
+      "action": "revoked",
+      "scope": "run",
+      "transport": "ssh"
+    }
+  }
+}

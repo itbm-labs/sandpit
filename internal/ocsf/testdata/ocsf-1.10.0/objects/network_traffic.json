@@ -1,0 +1,130 @@
+{
+  "attributes": {
+    "bytes": {
+      "caption": "Total Bytes",
+      "description": "The total number of bytes transferred in both directions (sum of <code>bytes_in</code> and <code>bytes_out</code>). Counts bytes in Layer 3 (Network Layer) packets, including IP header and payload.",
+      "requirement": "recommended",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "bytes_in": {
+      "caption": "Bytes In",
+      "description": "The number of bytes sent from the destination to the source. Counts bytes in Layer 3 (Network Layer) packets, including IP header and payload.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "bytes_missed": {
+      "caption": "Bytes Missed",
+      "description": "The number of bytes that were missed during observation, typically due to packet loss or sampling limitations. Counts bytes in Layer 3 (Network Layer) packets, including IP header and payload.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "bytes_out": {
+      "caption": "Bytes Out",
+      "description": "The number of bytes sent from the source to the destination. Counts bytes in Layer 3 (Network Layer) packets, including IP header and payload.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "chunks": {
+      "caption": "Chunks",
+      "description": "The total number of chunks transferred in both directions (sum of chunks_in and chunks_out).",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "chunks_in": {
+      "caption": "Chunks In",
+      "description": "The number of chunks sent from the destination to the source (inbound direction).",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "chunks_out": {
+      "caption": "Chunks Out",
+      "description": "The number of chunks sent from the source to the destination (outbound direction).",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "data_bytes": {
+      "caption": "Total Data Bytes",
+      "description": "The total number of data bytes transferred in both directions (sum of <code>data_bytes_in</code> and <code>data_bytes_out</code>). Counts the data carried by the Layer 4 (Transport Layer) protocol, excluding the IP header and the transport header (such as TCP, UDP, etc.). Not applicable to protocols carried directly over IP without a transport header, such as ICMP, ICMPv6, IGMP, GRE, ESP and OSPF: leave it unset for those flows, whose bytes are counted by <code>bytes</code>, <code>bytes_in</code> and <code>bytes_out</code>.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "data_bytes_in": {
+      "caption": "Data Bytes In",
+      "description": "The number of data bytes sent from the destination to the source. Counts the data carried by the Layer 4 (Transport Layer) protocol, excluding the IP header and the transport header (such as TCP, UDP, etc.). Not applicable to protocols carried directly over IP without a transport header, such as ICMP, ICMPv6, IGMP, GRE, ESP and OSPF: leave it unset for those flows, whose bytes are counted by <code>bytes</code>, <code>bytes_in</code> and <code>bytes_out</code>.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "data_bytes_out": {
+      "caption": "Data Bytes Out",
+      "description": "The number of data bytes sent from the source to the destination. Counts the data carried by the Layer 4 (Transport Layer) protocol, excluding the IP header and the transport header (such as TCP, UDP, etc.). Not applicable to protocols carried directly over IP without a transport header, such as ICMP, ICMPv6, IGMP, GRE, ESP and OSPF: leave it unset for those flows, whose bytes are counted by <code>bytes</code>, <code>bytes_in</code> and <code>bytes_out</code>.",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "end_time": {
+      "caption": "End Time",
+      "description": "The end time of the observation or reporting period.",
+      "requirement": "optional",
+      "type": "timestamp_t",
+      "type_name": "Timestamp"
+    },
+    "packets": {
+      "caption": "Total Packets",
+      "description": "The total number of packets transferred in both directions (sum of packets_in and packets_out).",
+      "requirement": "recommended",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "packets_in": {
+      "caption": "Packets In",
+      "description": "The number of packets sent from the destination to the source (inbound direction).",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "packets_out": {
+      "caption": "Packets Out",
+      "description": "The number of packets sent from the source to the destination (outbound direction).",
+      "requirement": "optional",
+      "type": "long_t",
+      "type_name": "Long"
+    },
+    "start_time": {
+      "caption": "Start Time",
+      "description": "The start time of the observation or reporting period.",
+      "requirement": "optional",
+      "type": "timestamp_t",
+      "type_name": "Timestamp"
+    },
+    "timespan": {
+      "caption": "Time Span",
+      "description": "The time span object representing the duration of the observation or reporting period.",
+      "object_name": "Time Span",
+      "object_type": "timespan",
+      "requirement": "optional",
+      "type": "object_t"
+    }
+  },
+  "caption": "Network Traffic",
+  "description": "The Network Traffic object describes characteristics of network traffic over a time period. The metrics represent network data transferred between source and destination during an observation window.",
+  "extends": "object",
+  "name": "network_traffic",
+  "profiles": [
+    "datetime"
+  ],
+  "references": [
+    {
+      "description": "D3FEND™ Ontology d3f:NetworkTraffic",
+      "url": "https://d3fend.mitre.org/dao/artifact/d3f:NetworkTraffic/"
+    }
+  ]
+}

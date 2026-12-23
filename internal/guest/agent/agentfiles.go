@@ -10,12 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -47,6 +50,35 @@ import (
 //     guestproto.MaxAgentFileSize bytes before or after the merge, does not
 //     change. The guest agent reports an error.
 //
+// With AgentFile.Under, the merge keys go into the JSON object at that
+// path of names, for example "mcpServers". The guest agent makes the
+// objects of the path when they are missing. A value at the path that is
+// not an object stops the merge with an error. The other keys of the file
+// and of the object stay.
+//
+// With AgentFile.OwnedPrefix, each merge key is an entry that belongs to
+// Sandpit when its value is a string that starts with the prefix, or an
+// object with such a string as the value of a key. Sandpit replaces such
+// an entry, and a null merge value removes it. An entry that does not
+// belong to Sandpit stays with no change, and the log names it. The other
+// merge keys still go into the file. KeepIfSet and Marker do not go with
+// OwnedPrefix.
+//
+// A file of the format guestproto.AgentFileFormatTOMLTable is a TOML file,
+// for example the configuration of Codex. The guest agent has no TOML
+// library. It keeps a block between the lines tomlBlockBegin and
+// tomlBlockEnd, and writes one table "[<Under>.<key>]" in the block for
+// each merge key. The keys of the JSON object of a merge value become the
+// keys of the table: a string, a number, a boolean, an array or an inline
+// table. A null merge value removes the table. The block marks the tables
+// of Sandpit, so a TOML file does not use AgentFile.OwnedPrefix. A file
+// with no block gets the block at its end. The lines outside the block do not change. A line
+// outside the block that defines the table of a merge key, or that makes
+// Under a value or an array of tables, keeps that key out of the block,
+// and the log names it. A file that the scanner cannot read, a broken
+// block, or a key line after the block (it would belong to the last table
+// of the block) stops the merge with an error.
+//
 // The guest agent writes the files for the agent user. sandpit-init runs
 // as root, so it does each step relative to an open folder and refuses
 // symbolic links at each step (O_NOFOLLOW). Each folder on the path must
@@ -61,7 +93,10 @@ import (
 // The log lines and the errors give the path of a file, but never its
 // data.
 
-func init() { registerFeature(guestproto.FeatureAgentFiles) }
+func init() {
+	registerFeature(guestproto.FeatureAgentFiles)
+	registerFeature(guestproto.FeatureAgentFiles2)
+}
 
 // agentFilesMu makes the writes of agent files one at a time.
 var agentFilesMu sync.Mutex
@@ -129,15 +164,18 @@ func (a *agent) applyAgentFiles(files []guestproto.AgentFile) []error {
 	home := a.sys.path(path.Clean(u.Home))
 	var errs []error
 	for _, f := range files {
-		res, err := writeAgentFile(home, u.UID, u.GID, f)
+		res, kept, err := writeAgentFileKeys(home, u.UID, u.GID, f)
 		switch {
 		case err != nil:
 			a.log.printf("write the agent file ~/%s: %v", f.Path, err)
 			errs = append(errs, fmt.Errorf("~/%s: %w", f.Path, err))
 		case res == agentFileWritten:
 			a.log.printf("wrote the agent file ~/%s", f.Path)
-		case res == agentFileKept:
+		case res == agentFileKept && len(kept) == 0:
 			a.log.printf("kept the agent file ~/%s: a key holds a value that Sandpit did not write", f.Path)
+		}
+		if err == nil && len(kept) > 0 {
+			a.log.printf("kept the entries %q of the agent file ~/%s: Sandpit did not write them", kept, f.Path)
 		}
 	}
 	return errs
@@ -151,14 +189,35 @@ var (
 	errAgentFileTooLarge = fmt.Errorf("the file has more than %d bytes", guestproto.MaxAgentFileSize)
 	errAgentFileNotJSON  = errors.New("the file is not a JSON object")
 	errAgentFileMerged   = fmt.Errorf("the merged file has more than %d bytes", guestproto.MaxAgentFileSize)
+	errAgentFileUnder    = errors.New("the value at the merge location is not a valid JSON object")
+	errAgentFileNotTOML  = errors.New("the file is not TOML that the guest agent can read")
+	errAgentFileBlock    = errors.New("the Sandpit block of the file is not valid")
+	errAgentFileTail     = errors.New("a key line follows the Sandpit block of the file, so it belongs to the last table of the block")
+	errAgentFileTOMLVal  = errors.New("a merge value has no TOML form")
 )
 
 // writeAgentFile merges the agent file f into the file in the folder home
 // (a real path). uid and gid are the agent user. f must be valid.
 func writeAgentFile(home string, uid, gid int, f guestproto.AgentFile) (agentFileResult, error) {
+	res, _, err := writeAgentFileKeys(home, uid, gid, f)
+	return res, err
+}
+
+// writeAgentFileKeys is writeAgentFile. It also returns the merge keys
+// whose entries stay, because Sandpit did not write them.
+func writeAgentFileKeys(home string, uid, gid int, f guestproto.AgentFile) (agentFileResult, []string, error) {
+	res, kept, err := writeAgentFileIn(home, uid, gid, f)
+	if err != nil {
+		return 0, nil, err
+	}
+	return res, kept, nil
+}
+
+// writeAgentFileIn does the work of writeAgentFileKeys.
+func writeAgentFileIn(home string, uid, gid int, f guestproto.AgentFile) (agentFileResult, []string, error) {
 	dirfd, err := openAgentHome(home, uid)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer func() { unix.Close(dirfd) }()
 	if dir := path.Dir(f.Path); dir != "." {
@@ -166,7 +225,7 @@ func writeAgentFile(home string, uid, gid int, f guestproto.AgentFile) (agentFil
 		for i, name := range names {
 			next, err := openAgentDir(dirfd, name, uid, gid)
 			if err != nil {
-				return 0, fmt.Errorf("~/%s: %w", strings.Join(names[:i+1], "/"), err)
+				return 0, nil, fmt.Errorf("~/%s: %w", strings.Join(names[:i+1], "/"), err)
 			}
 			unix.Close(dirfd)
 			dirfd = next
@@ -175,11 +234,11 @@ func writeAgentFile(home string, uid, gid int, f guestproto.AgentFile) (agentFil
 	name := path.Base(f.Path)
 	old, perm, exists, err := readAgentFile(dirfd, name, uid)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	out, res, err := mergeAgentFile(old, exists, f)
-	if err != nil || res != agentFileWritten {
-		return res, err
+	m, err := mergeAgentFileKeys(old, exists, f)
+	if err != nil || m.res != agentFileWritten {
+		return m.res, m.kept, err
 	}
 	switch {
 	case f.Mode != 0:
@@ -187,10 +246,10 @@ func writeAgentFile(home string, uid, gid int, f guestproto.AgentFile) (agentFil
 	case !exists:
 		perm = 0o600
 	}
-	if err := replaceAgentFile(dirfd, name, out, perm, uid, gid); err != nil {
-		return 0, err
+	if err := replaceAgentFile(dirfd, name, m.out, perm, uid, gid); err != nil {
+		return 0, nil, err
 	}
-	return agentFileWritten, nil
+	return agentFileWritten, m.kept, nil
 }
 
 // openAgentHome opens the home folder. It refuses a symbolic link and a
@@ -369,21 +428,128 @@ type jsonMember struct {
 	value json.RawMessage
 }
 
+// agentFileMerge is the result of mergeAgentFileKeys.
+type agentFileMerge struct {
+	// out is the new data of the file when res is agentFileWritten.
+	out []byte
+	res agentFileResult
+	// kept holds the merge keys whose entries stay because Sandpit did
+	// not write them (AgentFile.OwnedPrefix and TOML files).
+	kept []string
+}
+
 // mergeAgentFile merges the keys of f into the data of a file. exists
 // tells that the file exists. It returns the new data when the result is
 // agentFileWritten. The errors do not quote the data.
 func mergeAgentFile(old []byte, exists bool, f guestproto.AgentFile) ([]byte, agentFileResult, error) {
+	m, err := mergeAgentFileKeys(old, exists, f)
+	if err != nil {
+		return nil, 0, err
+	}
+	return m.out, m.res, nil
+}
+
+// mergeAgentFileKeys is mergeAgentFile. It also returns the merge keys
+// whose entries stay.
+func mergeAgentFileKeys(old []byte, exists bool, f guestproto.AgentFile) (agentFileMerge, error) {
+	if exists && len(old) > guestproto.MaxAgentFileSize {
+		return agentFileMerge{}, errAgentFileTooLarge
+	}
+	var (
+		m   agentFileMerge
+		err error
+	)
+	if f.Format == guestproto.AgentFileFormatTOMLTable {
+		m, err = mergeTOMLFile(old, exists, f)
+	} else {
+		m, err = mergeJSONFile(old, exists, f)
+	}
+	if err != nil {
+		return agentFileMerge{}, err
+	}
+	if m.res == agentFileWritten && len(m.out) > guestproto.MaxAgentFileSize {
+		return agentFileMerge{}, errAgentFileMerged
+	}
+	return m, nil
+}
+
+// jsonMergeState tells what a merge did with a JSON object.
+type jsonMergeState struct {
+	changed bool
+	// keptFile: a merge key holds a value with no marker, so the whole
+	// file stays.
+	keptFile bool
+	kept     []string
+}
+
+// mergeJSONFile merges the keys of f into a JSON file.
+func mergeJSONFile(old []byte, exists bool, f guestproto.AgentFile) (agentFileMerge, error) {
 	var members []jsonMember
 	if exists {
-		if len(old) > guestproto.MaxAgentFileSize {
-			return nil, 0, errAgentFileTooLarge
-		}
 		m, err := decodeJSONObject(old)
 		if err != nil {
-			return nil, 0, errAgentFileNotJSON
+			return agentFileMerge{}, errAgentFileNotJSON
 		}
 		members = m
 	}
+	members, st, err := mergeJSONAt(members, f.UnderPath(), f)
+	switch {
+	case err != nil:
+		return agentFileMerge{}, err
+	case st.keptFile:
+		return agentFileMerge{res: agentFileKept}, nil
+	case !st.changed && len(st.kept) > 0:
+		return agentFileMerge{res: agentFileKept, kept: st.kept}, nil
+	case !st.changed:
+		return agentFileMerge{res: agentFileUnchanged}, nil
+	}
+	out, err := encodeJSONObject(members)
+	if err != nil {
+		return agentFileMerge{}, err
+	}
+	return agentFileMerge{out: out, res: agentFileWritten, kept: st.kept}, nil
+}
+
+// mergeJSONAt merges the keys of f into the object at the path under of
+// the object members. It makes the objects of the path when they are
+// missing or null.
+func mergeJSONAt(members []jsonMember, under []string, f guestproto.AgentFile) ([]jsonMember, jsonMergeState, error) {
+	if len(under) == 0 {
+		return mergeJSONEntries(members, f)
+	}
+	i := slices.IndexFunc(members, func(m jsonMember) bool { return m.key == under[0] })
+	var inner []jsonMember
+	if i >= 0 && !isJSONNull(members[i].value) {
+		if !isJSONObject(members[i].value) {
+			return nil, jsonMergeState{}, errAgentFileUnder
+		}
+		m, err := decodeJSONObject(members[i].value)
+		if err != nil {
+			return nil, jsonMergeState{}, errAgentFileUnder
+		}
+		inner = m
+	}
+	inner, st, err := mergeJSONAt(inner, under[1:], f)
+	if err != nil || st.keptFile || !st.changed {
+		return members, st, err
+	}
+	value, err := compactJSONObject(inner)
+	if err != nil {
+		return nil, jsonMergeState{}, err
+	}
+	if i >= 0 {
+		members[i].value = value
+	} else {
+		members = append(members, jsonMember{key: under[0], value: value})
+	}
+	return members, st, nil
+}
+
+// mergeJSONEntries merges the keys of f into the object members. With no
+// AgentFile.OwnedPrefix, it uses the rules of KeepIfSet and Marker. With
+// an owned prefix, it changes only the entries of Sandpit.
+func mergeJSONEntries(members []jsonMember, f guestproto.AgentFile) ([]jsonMember, jsonMergeState, error) {
+	var st jsonMergeState
 	index := make(map[string]int, len(members))
 	for i, m := range members {
 		index[m.key] = i
@@ -393,39 +559,87 @@ func mergeAgentFile(old []byte, exists bool, f guestproto.AgentFile) ([]byte, ag
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	changed := !exists
+	removed := map[int]bool{}
 	for _, k := range keys {
 		v := f.Merge[k]
 		i, has := index[k]
+		if f.OwnedPrefix == "" {
+			switch {
+			case !has:
+				members = append(members, jsonMember{key: k, value: v})
+				st.changed = true
+			case jsonEqual(members[i].value, v):
+				// The file has the value already.
+			case isJSONNull(members[i].value):
+				members[i].value = v
+				st.changed = true
+			case f.KeepIfSet:
+				// Keep the value that the file has.
+			case f.Marker != "" && !hasJSONMarker(members[i].value, f.Marker):
+				return members, jsonMergeState{keptFile: true}, nil
+			default:
+				members[i].value = v
+				st.changed = true
+			}
+			continue
+		}
 		switch {
 		case !has:
-			members = append(members, jsonMember{key: k, value: v})
-			changed = true
+			if !isJSONNull(v) {
+				members = append(members, jsonMember{key: k, value: v})
+				st.changed = true
+			}
 		case jsonEqual(members[i].value, v):
 			// The file has the value already.
-		case isJSONNull(members[i].value):
-			members[i].value = v
-			changed = true
-		case f.KeepIfSet:
-			// Keep the value that the file has.
-		case f.Marker != "" && !hasJSONMarker(members[i].value, f.Marker):
-			return nil, agentFileKept, nil
+		case isJSONNull(members[i].value) || ownedJSONValue(members[i].value, f.OwnedPrefix):
+			if isJSONNull(v) {
+				removed[i] = true
+			} else {
+				members[i].value = v
+			}
+			st.changed = true
 		default:
-			members[i].value = v
-			changed = true
+			if !isJSONNull(v) {
+				st.kept = append(st.kept, k)
+			}
 		}
 	}
-	if !changed {
-		return nil, agentFileUnchanged, nil
+	if len(removed) > 0 {
+		kept := members[:0:0]
+		for i, m := range members {
+			if !removed[i] {
+				kept = append(kept, m)
+			}
+		}
+		members = kept
 	}
-	out, err := encodeJSONObject(members)
-	if err != nil {
-		return nil, 0, err
+	return members, st, nil
+}
+
+// ownedJSONValue tells if the raw value belongs to Sandpit: a string that
+// starts with prefix, or an object with such a string as the value of a
+// key.
+func ownedJSONValue(v json.RawMessage, prefix string) bool {
+	var s string
+	if json.Unmarshal(v, &s) == nil {
+		return strings.HasPrefix(s, prefix)
 	}
-	if len(out) > guestproto.MaxAgentFileSize {
-		return nil, 0, errAgentFileMerged
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(v, &obj) != nil {
+		return false
 	}
-	return out, agentFileWritten, nil
+	for _, m := range obj {
+		if json.Unmarshal(m, &s) == nil && strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// isJSONObject tells if the raw value starts as a JSON object.
+func isJSONObject(v json.RawMessage) bool {
+	t := bytes.TrimSpace(v)
+	return len(t) > 0 && t[0] == '{'
 }
 
 // decodeJSONObject decodes the top-level keys of a JSON object in their
@@ -469,6 +683,35 @@ func decodeJSONObject(data []byte) ([]jsonMember, error) {
 // encodeJSONObject writes the members as a JSON object with an indent of
 // two spaces and a new line at the end.
 func encodeJSONObject(members []jsonMember) ([]byte, error) {
+	obj, err := buildJSONObject(members)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, obj, "", "  "); err != nil {
+		return nil, errAgentFileNotJSON
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), nil
+}
+
+// compactJSONObject writes the members as a JSON object with no white
+// space.
+func compactJSONObject(members []jsonMember) (json.RawMessage, error) {
+	obj, err := buildJSONObject(members)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	if err := json.Compact(&out, obj); err != nil {
+		return nil, errAgentFileNotJSON
+	}
+	return out.Bytes(), nil
+}
+
+// buildJSONObject writes the members as a JSON object. The values stay
+// as they are.
+func buildJSONObject(members []jsonMember) ([]byte, error) {
 	var buf bytes.Buffer
 	buf.WriteByte('{')
 	for i, m := range members {
@@ -486,12 +729,7 @@ func encodeJSONObject(members []jsonMember) ([]byte, error) {
 		buf.Write(m.value)
 	}
 	buf.WriteByte('}')
-	var out bytes.Buffer
-	if err := json.Indent(&out, buf.Bytes(), "", "  "); err != nil {
-		return nil, errAgentFileNotJSON
-	}
-	out.WriteByte('\n')
-	return out.Bytes(), nil
+	return buf.Bytes(), nil
 }
 
 // isJSONNull tells if the raw value is null.
@@ -518,4 +756,705 @@ func jsonEqual(a, b json.RawMessage) bool {
 		return false
 	}
 	return bytes.Equal(ca.Bytes(), cb.Bytes())
+}
+
+// The lines around the block of Sandpit in a TOML file.
+const (
+	tomlBlockBegin = "# BEGIN sandpit (managed)"
+	tomlBlockEnd   = "# END sandpit (managed)"
+)
+
+// maxTOMLDepth is the deepest nesting of arrays and inline tables that
+// the guest agent writes in a TOML value.
+const maxTOMLDepth = 64
+
+// tomlLineKind is the kind of a line of a TOML file.
+type tomlLineKind int
+
+const (
+	// tomlBlank: a line with only white space or a comment.
+	tomlBlank tomlLineKind = iota
+	// tomlTable: a table header "[a.b]".
+	tomlTable
+	// tomlArray: an array of tables header "[[a.b]]".
+	tomlArray
+	// tomlKey: a line that starts with "key = value".
+	tomlKey
+	// tomlMore: a line in a value of more than one line.
+	tomlMore
+	// tomlBegin and tomlEnd: the lines around the block of Sandpit.
+	tomlBegin
+	tomlEnd
+)
+
+// tomlLine is one line of a TOML file.
+type tomlLine struct {
+	// text is the line with no line feed.
+	text string
+	kind tomlLineKind
+	// path is the name of a table header, or the full name of a key: the
+	// names of the table and the names of the key.
+	path []string
+}
+
+// tomlScanner reads the lines of a TOML file. It finds the kind of each
+// line, the names of the tables and the keys, and the values of more than
+// one line. It does not check the values. It is enough to find the
+// tables and the keys, but it is not a full TOML parser.
+type tomlScanner struct {
+	// multi is the delimiter of the open string of more than one line, or
+	// empty.
+	multi string
+	// depth is the number of open arrays and inline tables.
+	depth int
+	// table is the name of the last table header.
+	table []string
+}
+
+// scanTOML splits the text into lines and reads them. It also tells if
+// the text ends with a line feed. It refuses text that it cannot read.
+func scanTOML(text string) ([]tomlLine, bool, error) {
+	if !utf8.ValidString(text) {
+		return nil, false, errAgentFileNotTOML
+	}
+	if text == "" {
+		return nil, false, nil
+	}
+	parts := strings.Split(text, "\n")
+	endsNL := parts[len(parts)-1] == ""
+	if endsNL {
+		parts = parts[:len(parts)-1]
+	}
+	var sc tomlScanner
+	lines := make([]tomlLine, len(parts))
+	for i, p := range parts {
+		l, err := sc.line(p)
+		if err != nil {
+			return nil, false, err
+		}
+		lines[i] = l
+	}
+	if sc.multi != "" || sc.depth != 0 {
+		return nil, false, errAgentFileNotTOML
+	}
+	return lines, endsNL, nil
+}
+
+// line reads one line.
+func (sc *tomlScanner) line(text string) (tomlLine, error) {
+	l := tomlLine{text: text}
+	s := strings.TrimSuffix(text, "\r")
+	if sc.multi != "" || sc.depth > 0 {
+		l.kind = tomlMore
+		return l, sc.value(s, 0)
+	}
+	i := skipTOMLSpace(s, 0)
+	switch {
+	case i == len(s) || s[i] == '#':
+		switch strings.TrimSpace(s) {
+		case tomlBlockBegin:
+			l.kind = tomlBegin
+		case tomlBlockEnd:
+			l.kind = tomlEnd
+		default:
+			l.kind = tomlBlank
+		}
+		return l, checkTOMLComment(s[i:])
+	case s[i] == '[':
+		return sc.header(l, s, i)
+	}
+	key, j, ok := parseTOMLKey(s, i)
+	if !ok {
+		return l, errAgentFileNotTOML
+	}
+	j = skipTOMLSpace(s, j)
+	if j == len(s) || s[j] != '=' {
+		return l, errAgentFileNotTOML
+	}
+	l.kind = tomlKey
+	l.path = append(slices.Clip(sc.table), key...)
+	return l, sc.value(s, j+1)
+}
+
+// header reads a table header that starts at s[i].
+func (sc *tomlScanner) header(l tomlLine, s string, i int) (tomlLine, error) {
+	l.kind = tomlTable
+	i++
+	if i < len(s) && s[i] == '[' {
+		l.kind = tomlArray
+		i++
+	}
+	key, j, ok := parseTOMLKey(s, i)
+	if !ok {
+		return l, errAgentFileNotTOML
+	}
+	j = skipTOMLSpace(s, j)
+	end := "]"
+	if l.kind == tomlArray {
+		end = "]]"
+	}
+	if !strings.HasPrefix(s[j:], end) {
+		return l, errAgentFileNotTOML
+	}
+	j = skipTOMLSpace(s, j+len(end))
+	if j < len(s) && s[j] != '#' {
+		return l, errAgentFileNotTOML
+	}
+	if err := checkTOMLComment(s[j:]); err != nil {
+		return l, err
+	}
+	l.path = key
+	sc.table = key
+	return l, nil
+}
+
+// value reads the rest of a line from s[i] in a value. It follows the
+// strings, the arrays, the inline tables and the comments.
+func (sc *tomlScanner) value(s string, i int) error {
+	for i < len(s) {
+		if sc.multi != "" {
+			q := sc.multi[0]
+			switch {
+			case s[i] == '\\' && q == '"':
+				i += 2
+			case s[i] == q:
+				n := 0
+				for i < len(s) && s[i] == q {
+					n++
+					i++
+				}
+				if n > 5 {
+					return errAgentFileNotTOML
+				}
+				if n >= 3 {
+					sc.multi = ""
+				}
+			default:
+				i++
+			}
+			continue
+		}
+		switch c := s[i]; c {
+		case '#':
+			return checkTOMLComment(s[i:])
+		case '"', '\'':
+			if strings.HasPrefix(s[i:], strings.Repeat(string(c), 3)) {
+				sc.multi = strings.Repeat(string(c), 3)
+				i += 3
+				continue
+			}
+			end := scanTOMLString(s, i)
+			if end < 0 {
+				return errAgentFileNotTOML
+			}
+			i = end
+		case '[', '{':
+			sc.depth++
+			i++
+		case ']', '}':
+			sc.depth--
+			if sc.depth < 0 {
+				return errAgentFileNotTOML
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return nil
+}
+
+// checkTOMLComment refuses a comment with a control character other than
+// a tab.
+func checkTOMLComment(s string) error {
+	for _, r := range s {
+		if r < 0x20 && r != '\t' || r == 0x7f {
+			return errAgentFileNotTOML
+		}
+	}
+	return nil
+}
+
+// skipTOMLSpace returns the index of the first byte from s[i] that is not
+// a space or a tab.
+func skipTOMLSpace(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+// scanTOMLString returns the index after the string of one line that
+// starts at s[i] with a quote, or -1 when the string does not end on the
+// line.
+func scanTOMLString(s string, i int) int {
+	q := s[i]
+	for j := i + 1; j < len(s); j++ {
+		switch {
+		case s[j] == '\\' && q == '"':
+			j++
+		case s[j] == q:
+			return j + 1
+		}
+	}
+	return -1
+}
+
+// parseTOMLKey reads a key from s[i]: names with a dot between two names.
+// A name is a bare key, a basic string or a literal string. It returns
+// the names and the index after the key.
+func parseTOMLKey(s string, i int) ([]string, int, bool) {
+	var key []string
+	for {
+		i = skipTOMLSpace(s, i)
+		if i == len(s) {
+			return nil, 0, false
+		}
+		var (
+			name string
+			ok   bool
+		)
+		switch s[i] {
+		case '"':
+			end := scanTOMLString(s, i)
+			if end < 0 {
+				return nil, 0, false
+			}
+			name, ok = unquoteTOMLBasic(s[i+1 : end-1])
+			i = end
+		case '\'':
+			end := scanTOMLString(s, i)
+			if end < 0 {
+				return nil, 0, false
+			}
+			name, ok = s[i+1:end-1], true
+			i = end
+		default:
+			j := i
+			for j < len(s) && isTOMLBareByte(s[j]) {
+				j++
+			}
+			name, ok = s[i:j], j > i
+			i = j
+		}
+		if !ok {
+			return nil, 0, false
+		}
+		key = append(key, name)
+		j := skipTOMLSpace(s, i)
+		if j == len(s) || s[j] != '.' {
+			return key, i, true
+		}
+		i = j + 1
+	}
+}
+
+// isTOMLBareByte tells if c can be in a bare key.
+func isTOMLBareByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+}
+
+// unquoteTOMLBasic decodes the escapes of a basic string with no quotes.
+func unquoteTOMLBasic(s string) (string, bool) {
+	if !strings.Contains(s, `\`) {
+		return s, true
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		if i == len(s) {
+			return "", false
+		}
+		n := 0
+		switch s[i] {
+		case 'b':
+			b.WriteByte('\b')
+		case 't':
+			b.WriteByte('\t')
+		case 'n':
+			b.WriteByte('\n')
+		case 'f':
+			b.WriteByte('\f')
+		case 'r':
+			b.WriteByte('\r')
+		case 'e':
+			b.WriteByte(0x1b)
+		case '"':
+			b.WriteByte('"')
+		case '\\':
+			b.WriteByte('\\')
+		case 'x':
+			n = 2
+		case 'u':
+			n = 4
+		case 'U':
+			n = 8
+		default:
+			return "", false
+		}
+		if n == 0 {
+			continue
+		}
+		if i+n >= len(s) {
+			return "", false
+		}
+		v, err := strconv.ParseUint(s[i+1:i+1+n], 16, 32)
+		if err != nil || !utf8.ValidRune(rune(v)) {
+			return "", false
+		}
+		b.WriteRune(rune(v))
+		i += n
+	}
+	return b.String(), true
+}
+
+// tomlEntry is a table of the block: its header and the lines after it.
+type tomlEntry struct {
+	path  []string
+	lines []string
+}
+
+// mergeTOMLFile merges the keys of f into a TOML file. See the comment at
+// the top of the file.
+func mergeTOMLFile(old []byte, exists bool, f guestproto.AgentFile) (agentFileMerge, error) {
+	text := ""
+	if exists {
+		text = string(old)
+	}
+	lines, endsNL, err := scanTOML(text)
+	if err != nil {
+		return agentFileMerge{}, err
+	}
+	begin, end, err := findTOMLBlock(lines)
+	if err != nil {
+		return agentFileMerge{}, err
+	}
+	under := f.UnderPath()
+	all, conflict := tomlConflicts(lines, begin, end, under)
+	var pre []string
+	var entries []tomlEntry
+	if begin >= 0 {
+		for _, l := range lines[end+1:] {
+			if l.kind == tomlTable || l.kind == tomlArray {
+				break
+			}
+			if l.kind != tomlBlank {
+				return agentFileMerge{}, errAgentFileTail
+			}
+		}
+		for _, l := range lines[begin+1 : end] {
+			switch {
+			case l.kind == tomlTable || l.kind == tomlArray:
+				entries = append(entries, tomlEntry{path: l.path, lines: []string{l.text}})
+			case len(entries) > 0:
+				entries[len(entries)-1].lines = append(entries[len(entries)-1].lines, l.text)
+			case l.kind == tomlBlank:
+				pre = append(pre, l.text)
+			default:
+				return agentFileMerge{}, errAgentFileBlock
+			}
+		}
+	}
+	keys := make([]string, 0, len(f.Merge))
+	for k := range f.Merge {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	var kept []string
+	for _, k := range keys {
+		v := f.Merge[k]
+		table := append(slices.Clip(under), k)
+		at := -1
+		next := entries[:0:0]
+		for _, e := range entries {
+			if hasTOMLPrefix(e.path, table) {
+				if at < 0 {
+					at = len(next)
+				}
+				continue
+			}
+			next = append(next, e)
+		}
+		entries = next
+		if isJSONNull(v) {
+			continue
+		}
+		if all || conflict[k] {
+			kept = append(kept, k)
+			continue
+		}
+		body, err := renderTOMLTable(table, v)
+		if err != nil {
+			return agentFileMerge{}, err
+		}
+		e := tomlEntry{path: table, lines: body}
+		if at < 0 {
+			entries = append(entries, e)
+		} else {
+			entries = slices.Insert(entries, at, e)
+		}
+	}
+	var block []string
+	if len(entries) > 0 {
+		block = append(block, tomlBlockBegin)
+		block = append(block, pre...)
+		for _, e := range entries {
+			block = append(block, e.lines...)
+		}
+		block = append(block, tomlBlockEnd)
+	}
+	out := make([]string, 0, len(lines)+len(block)+1)
+	tail := false
+	switch {
+	case begin >= 0:
+		head := lines[:begin]
+		if len(block) == 0 && end == len(lines)-1 && begin > 0 && strings.TrimSpace(lines[begin-1].text) == "" {
+			// Remove the empty line that came with the block.
+			head = head[:len(head)-1]
+		}
+		for _, l := range head {
+			out = append(out, l.text)
+		}
+		out = append(out, block...)
+		for _, l := range lines[end+1:] {
+			out = append(out, l.text)
+		}
+		tail = len(block) > 0 && end == len(lines)-1
+	case len(block) > 0:
+		for _, l := range lines {
+			out = append(out, l.text)
+		}
+		if len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1].text) != "" {
+			out = append(out, "")
+		}
+		out = append(out, block...)
+		tail = true
+	default:
+		for _, l := range lines {
+			out = append(out, l.text)
+		}
+	}
+	newText := strings.Join(out, "\n")
+	if len(out) > 0 && (endsNL || tail) {
+		newText += "\n"
+	}
+	switch {
+	case newText == text && len(kept) > 0:
+		return agentFileMerge{res: agentFileKept, kept: kept}, nil
+	case newText == text, !exists && newText == "":
+		return agentFileMerge{res: agentFileUnchanged}, nil
+	}
+	return agentFileMerge{out: []byte(newText), res: agentFileWritten, kept: kept}, nil
+}
+
+// findTOMLBlock returns the index of the lines around the block, or -1
+// and -1 when the file has no block. It refuses a block with no end, an
+// end with no block, and more than one block.
+func findTOMLBlock(lines []tomlLine) (int, int, error) {
+	begin, end := -1, -1
+	for i, l := range lines {
+		switch l.kind {
+		case tomlBegin:
+			if begin >= 0 {
+				return 0, 0, errAgentFileBlock
+			}
+			begin = i
+		case tomlEnd:
+			if begin < 0 || end >= 0 {
+				return 0, 0, errAgentFileBlock
+			}
+			end = i
+		}
+	}
+	if begin >= 0 && end < 0 {
+		return 0, 0, errAgentFileBlock
+	}
+	return begin, end, nil
+}
+
+// tomlConflicts finds the lines outside the block that stop a table
+// "[<under>.<key>]" in the block. all tells that no such table can be in
+// the block: a line makes under, or a table of its names, a value or an
+// array of tables. conflict holds the keys whose table, or a key of it,
+// a line outside the block defines.
+func tomlConflicts(lines []tomlLine, begin, end int, under []string) (bool, map[string]bool) {
+	all := false
+	conflict := map[string]bool{}
+	for i, l := range lines {
+		if begin >= 0 && i >= begin && i <= end {
+			continue
+		}
+		switch l.kind {
+		case tomlArray, tomlKey:
+			if hasTOMLPrefix(under, l.path) {
+				all = true
+				continue
+			}
+			fallthrough
+		case tomlTable:
+			if len(l.path) > len(under) && hasTOMLPrefix(l.path, under) {
+				conflict[l.path[len(under)]] = true
+			}
+		}
+	}
+	return all, conflict
+}
+
+// hasTOMLPrefix tells if the names of path start with the names of
+// prefix.
+func hasTOMLPrefix(path, prefix []string) bool {
+	return len(path) >= len(prefix) && slices.Equal(path[:len(prefix)], prefix)
+}
+
+// renderTOMLTable writes the table header of the names table and one
+// line for each key of the JSON object v.
+func renderTOMLTable(table []string, v json.RawMessage) ([]string, error) {
+	members, err := decodeJSONObject(v)
+	if err != nil || !isJSONObject(v) {
+		return nil, errAgentFileTOMLVal
+	}
+	names := make([]string, len(table))
+	for i, n := range table {
+		names[i] = tomlKeyText(n)
+	}
+	lines := []string{"[" + strings.Join(names, ".") + "]"}
+	for _, m := range members {
+		var b strings.Builder
+		b.WriteString(tomlKeyText(m.key))
+		b.WriteString(" = ")
+		if err := writeTOMLValue(&b, m.value, 0); err != nil {
+			return nil, err
+		}
+		lines = append(lines, b.String())
+	}
+	return lines, nil
+}
+
+// tomlKeyText writes a key name: a bare key when it can be one, else a
+// basic string.
+func tomlKeyText(name string) string {
+	if name != "" && strings.IndexFunc(name, func(r rune) bool { return r >= utf8.RuneSelf || !isTOMLBareByte(byte(r)) }) < 0 {
+		return name
+	}
+	return tomlString(name)
+}
+
+// writeTOMLValue writes the JSON value v as a TOML value. TOML has no
+// null, so a null value is an error.
+func writeTOMLValue(b *strings.Builder, v json.RawMessage, depth int) error {
+	if depth > maxTOMLDepth {
+		return errAgentFileTOMLVal
+	}
+	v = bytes.TrimSpace(v)
+	if len(v) == 0 {
+		return errAgentFileTOMLVal
+	}
+	switch v[0] {
+	case '{':
+		members, err := decodeJSONObject(v)
+		if err != nil {
+			return errAgentFileTOMLVal
+		}
+		if len(members) == 0 {
+			b.WriteString("{}")
+			return nil
+		}
+		b.WriteString("{ ")
+		for i, m := range members {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			b.WriteString(tomlKeyText(m.key))
+			b.WriteString(" = ")
+			if err := writeTOMLValue(b, m.value, depth+1); err != nil {
+				return err
+			}
+		}
+		b.WriteString(" }")
+	case '[':
+		var items []json.RawMessage
+		if err := json.Unmarshal(v, &items); err != nil {
+			return errAgentFileTOMLVal
+		}
+		b.WriteByte('[')
+		for i, item := range items {
+			if i > 0 {
+				b.WriteString(", ")
+			}
+			if err := writeTOMLValue(b, item, depth+1); err != nil {
+				return err
+			}
+		}
+		b.WriteByte(']')
+	case '"':
+		var s string
+		if err := json.Unmarshal(v, &s); err != nil {
+			return errAgentFileTOMLVal
+		}
+		b.WriteString(tomlString(s))
+	case 't', 'f':
+		var t bool
+		if err := json.Unmarshal(v, &t); err != nil {
+			return errAgentFileTOMLVal
+		}
+		b.WriteString(strconv.FormatBool(t))
+	case 'n':
+		return errAgentFileTOMLVal
+	default:
+		s := string(v)
+		if !strings.ContainsAny(s, ".eE") {
+			n, err := strconv.ParseInt(s, 10, 64)
+			if err != nil {
+				return errAgentFileTOMLVal
+			}
+			b.WriteString(strconv.FormatInt(n, 10))
+			return nil
+		}
+		x, err := strconv.ParseFloat(s, 64)
+		if err != nil || math.IsInf(x, 0) || math.IsNaN(x) {
+			return errAgentFileTOMLVal
+		}
+		t := strconv.FormatFloat(x, 'g', -1, 64)
+		if !strings.ContainsAny(t, ".e") {
+			t += ".0"
+		}
+		b.WriteString(t)
+	}
+	return nil
+}
+
+// tomlString writes s as a TOML basic string.
+func tomlString(s string) string {
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			if r < 0x20 || r == 0x7f {
+				fmt.Fprintf(&b, `\u%04X`, r)
+				continue
+			}
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }

@@ -120,6 +120,15 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if sb.Creds != nil && sb.Creds.Name != sb.Name {
 		return nil, agentState{}, errors.New("the credential bindings are for another sandbox")
 	}
+	if err := checkHelperState(sb); err != nil {
+		return nil, agentState{}, err
+	}
+	if err := sb.Kit.check(); err != nil {
+		return nil, agentState{}, err
+	}
+	if sb.Kit != nil && sb.Helper != nil {
+		return nil, agentState{}, errors.New("an MCP helper sandbox has kits")
+	}
 	if sb.Resources.CPUs < 0 || sb.Resources.MemoryBytes < 0 || sb.Resources.DiskBytes < 0 {
 		return nil, agentState{}, errors.New("negative resource limits")
 	}
@@ -229,6 +238,8 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.PortStatus = slices.Clone(sb.PortStatus)
 	c.SSHAgent = cloneSSHAgent(sb.SSHAgent)
 	c.Labels = maps.Clone(sb.Labels)
+	c.Helper = sb.Helper.clone()
+	c.Kit = sb.Kit.clone()
 	if sb.Clone != nil {
 		cl := *sb.Clone
 		c.Clone = &cl
@@ -246,8 +257,9 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 }
 
 // publicSandbox returns a copy of sb for operations and events: it has no
-// user environment, no agent arguments and no placeholders, because these
-// can hold values that the user wants to keep private.
+// user environment, no agent arguments, no placeholders and no MCP gateway
+// token, because these can hold values that the user wants to keep
+// private.
 func publicSandbox(sb *Sandbox) *Sandbox {
 	if sb == nil {
 		return nil
@@ -256,6 +268,11 @@ func publicSandbox(sb *Sandbox) *Sandbox {
 	c.Env = nil
 	c.AgentArgs = nil
 	c.Creds = nil
+	c.MCPToken = ""
+	if c.Kit != nil {
+		// The kit options hold host paths.
+		c.Kit.Options = nil
+	}
 	return c
 }
 

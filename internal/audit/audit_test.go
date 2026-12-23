@@ -111,6 +111,8 @@ func TestQueryFilters(t *testing.T) {
 		{Query{Decision: "deny", Limit: 3}, 3, "h295.example", "h299.example"},
 		{Query{Sandbox: "b", Decision: "allow", Limit: 1000}, 50, "h4.example", "h298.example"},
 		{Query{Since: base.Add(290 * time.Second), Limit: 1000}, 10, "h290.example", "h299.example"},
+		{Query{Until: base.Add(9 * time.Second), Limit: 1000}, 10, "h0.example", "h9.example"},
+		{Query{Since: base.Add(100 * time.Second), Until: base.Add(199 * time.Second), Limit: 5}, 5, "h195.example", "h199.example"},
 		{Query{Sandbox: "nobody"}, 0, "", ""},
 		{Query{Decision: "ask"}, 0, "", ""},
 	}
@@ -335,4 +337,44 @@ func FuzzQuery(f *testing.F) {
 			}
 		}
 	})
+}
+
+// An MCP call record keeps its MCP fields through the log, with the JSON
+// names of the API, and the log limits their length. A network record has
+// no MCP keys.
+func TestMCPRecord(t *testing.T) {
+	if PathMCP != "mcp" || PathHostPort != "host-port" || KindMCPCall != "mcp-call" {
+		t.Fatalf("values %q %q %q", PathMCP, PathHostPort, KindMCPCall)
+	}
+	l := openTest(t, Options{})
+	l.Write(Record{Sandbox: "box", Host: "github", PathType: PathMCP, Kind: KindMCPCall, Decision: "allow", RuleID: "mcp:global/github",
+		MCPServer: "github", MCPTool: "create_issue", MCPMethod: "tools/call"})
+	l.Write(Record{Sandbox: "box", Host: "x", PathType: PathMCP, Kind: KindMCPCall, Decision: "deny", RuleID: "mcp:tool-denied",
+		MCPServer: strings.Repeat("s", 500), MCPTool: strings.Repeat("t", 500), MCPMethod: strings.Repeat("m", 500)})
+	l.Write(Record{Sandbox: "box", Host: "example.com", PathType: PathHostPort, Decision: "allow", RuleID: "r"})
+	got, err := l.Query(Query{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("%d records", len(got))
+	}
+	if r := got[0]; r.MCPServer != "github" || r.MCPTool != "create_issue" || r.MCPMethod != "tools/call" || r.Kind != KindMCPCall {
+		t.Errorf("MCP record %+v", r)
+	}
+	if r := got[1]; len(r.MCPServer) > maxShort || len(r.MCPTool) > maxShort || len(r.MCPMethod) > maxShort {
+		t.Errorf("lengths %d %d %d", len(r.MCPServer), len(r.MCPTool), len(r.MCPMethod))
+	}
+	b, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{`"path_type":"mcp"`, `"kind":"mcp-call"`, `"mcp_server":"github"`, `"mcp_tool":"create_issue"`, `"mcp_method":"tools/call"`} {
+		if !bytes.Contains(b, []byte(key)) {
+			t.Errorf("%s does not have %s", b, key)
+		}
+	}
+	if b, _ := json.Marshal(got[2]); bytes.Contains(b, []byte("mcp_")) || !bytes.Contains(b, []byte(`"path_type":"host-port"`)) {
+		t.Errorf("host port record %s", b)
+	}
 }

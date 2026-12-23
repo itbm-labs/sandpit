@@ -305,7 +305,7 @@ func TestMarshalSkipsOtherSources(t *testing.T) {
 
 func TestBalancedPreset(t *testing.T) {
 	set := balancedPreset()
-	if set.version != "2" || presetVersion() != "2" {
+	if set.version != "3" || presetVersion() != "3" {
 		t.Errorf("version %q", set.version)
 	}
 	if len(set.rules) < 30 {
@@ -341,7 +341,7 @@ func TestBalancedPreset(t *testing.T) {
 		"bitbucket.org", "registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "ghcr.io",
 		"pkg-containers.githubusercontent.com", "quay.io", "cdn01.quay.io", "gcr.io", "mcr.microsoft.com",
 		"eastus.data.mcr.microsoft.com", "public.ecr.aws", "deb.debian.org", "security.debian.org",
-		"archive.ubuntu.com", "us.archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org",
+		"archive.ubuntu.com", "us.archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org",
 		// Version 2: the Bedrock runtime API.
 		"bedrock-runtime.us-east-1.amazonaws.com", "bedrock-runtime.eu-west-1.amazonaws.com",
 	} {
@@ -349,7 +349,7 @@ func TestBalancedPreset(t *testing.T) {
 			t.Errorf("balanced does not allow %s:443: %s", host, d.Reason)
 		}
 	}
-	for _, host := range []string{"deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org"} {
+	for _, host := range []string{"deb.debian.org", "security.debian.org", "archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org"} {
 		if d := e.Decide(ctx, conn("s", host, 80)); d.Action != Allow {
 			t.Errorf("balanced does not allow %s:80", host)
 		}

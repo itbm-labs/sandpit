@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals    3 Network    4 Secrets   [5 Templates]   6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Remove the template registry.example.com/team/tools:1?                   │            
+            │                                                                          │            
+            │ Sandpit removes the template from this host and frees 96.0 MiB.          │            
+            │ To use it again, pull it again.                                          │            
+            │                                                                          │            
+            │ y: remove   n: cancel                                                    │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 2 templates.
+ y remove • n cancel

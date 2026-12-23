@@ -28,3 +28,8 @@ export const SandpitDaemon = "sandpit:daemon";
  */
 export const SandpitEvents = "sandpit:events";
 
+/**
+ * Name of the custom event "sandpit:kit-build".
+ */
+export const SandpitKitBuild = "sandpit:kit-build";
+

@@ -20,7 +20,9 @@ import (
 
 // The BROWSER shim and the redirect forwards of OAuth logins.
 //
-// When the daemon has OAuth hooks, each runtime runs browserLoop. The loop
+// When the daemon has OAuth hooks, each runtime runs browserLoop. A
+// runtime whose kits select open-url@1 also runs it, and its URLs go to
+// serveKitOpenURL (kit_openurl.go), not to the OAuth hooks. The loop
 // keeps one guestproto.OpBrowserAccept call open on the guest session. The
 // guest agent answers OK at once. When a guest program opens a URL with
 // the BROWSER shim, the guest agent writes one guestproto.BrowserOpen
@@ -393,7 +395,16 @@ func (rt *runtime) serveBrowser(st net.Conn, req oauth.BrowserRequest) {
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { _ = st.Close() })
 	defer stop()
-	res := m.oauth.HandleBrowser(ctx, req)
+	var res oauth.BrowserResult
+	switch {
+	case rt.openURL != nil:
+		// A sandbox whose kits select open-url@1 (kit_openurl.go).
+		res = rt.serveKitOpenURL(ctx, rt.openURL, req)
+	case m.oauth != nil:
+		res = m.oauth.HandleBrowser(ctx, req)
+	default:
+		res = oauth.BrowserResult{Message: msgKitURLEnded}
+	}
 	if ctx.Err() != nil {
 		return
 	}

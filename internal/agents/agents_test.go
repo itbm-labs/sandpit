@@ -36,7 +36,7 @@ func TestBuiltin(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Errorf("not sorted: %v", names)
 	}
-	want := map[string]int{"claude": 1, "codex": 1, "gemini": 1, "shell": 1, "copilot": 2, "opencode": 2, "kiro": 2}
+	want := map[string]int{"claude": 1, "codex": 1, "gemini": 1, "shell": 1, "copilot": 2, "opencode": 2, "kiro": 2, "docker-agent": 4}
 	if len(all) != len(want) {
 		t.Errorf("got %v", names)
 	}
@@ -61,11 +61,13 @@ func TestBuiltin(t *testing.T) {
 		Description: claude.Description,
 		Template:    mustRef(t, "claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
+		Prompt:      []string{"claude", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
 		Services:    []string{"anthropic", "aws", "github"},
 		Rules:       []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase:       1,
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
+		MCP:         claudeMCP,
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
@@ -103,13 +105,15 @@ func TestBuiltin(t *testing.T) {
 		Description: copilot.Description,
 		Template:    mustRef(t, "copilot"),
 		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
+		Prompt:      []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", PromptPlaceholder},
 		Services:    []string{"github", "copilot"},
 		Rules:       []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
 		Env:         map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
 		Phase:       2,
+		MCP:         copilotMCP,
 		available:   true,
 	}
-	if !reflect.DeepEqual(copilot, wantCopilot) {
+	if !sameAgent(copilot, wantCopilot) {
 		t.Errorf("copilot = %+v", copilot)
 	}
 	opencode, _ := Lookup("opencode")
@@ -118,6 +122,7 @@ func TestBuiltin(t *testing.T) {
 		Description: opencode.Description,
 		Template:    mustRef(t, "opencode"),
 		Command:     []string{"opencode"},
+		Prompt:      []string{"opencode", "run", PromptPlaceholder},
 		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
 		Rules: []string{
 			"models.opencode.ai:443", "opencode.ai:443",
@@ -126,9 +131,10 @@ func TestBuiltin(t *testing.T) {
 		},
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		Phase:     2,
+		MCP:       opencodeMCP,
 		available: true,
 	}
-	if !reflect.DeepEqual(opencode, wantOpencode) {
+	if !sameAgent(opencode, wantOpencode) {
 		t.Errorf("opencode = %+v", opencode)
 	}
 	kiro, _ := Lookup("kiro")
@@ -137,6 +143,7 @@ func TestBuiltin(t *testing.T) {
 		Description: kiro.Description,
 		Template:    mustRef(t, "kiro"),
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
+		Prompt:      []string{"kiro-cli", "chat", "--no-interactive", "--trust-all-tools", PromptPlaceholder},
 		Services:    []string{"kiro", "github"},
 		Rules: []string{
 			"q.us-east-1.amazonaws.com:443", "q.eu-central-1.amazonaws.com:443",
@@ -145,10 +152,36 @@ func TestBuiltin(t *testing.T) {
 		},
 		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
 		Phase:     2,
+		MCP:       kiroMCP,
 		available: true,
 	}
-	if !reflect.DeepEqual(kiro, wantKiro) {
+	if !sameAgent(kiro, wantKiro) {
 		t.Errorf("kiro = %+v", kiro)
+	}
+	dockerAgent, _ := Lookup("docker-agent")
+	wantDockerAgent := Agent{
+		Name:        "docker-agent",
+		Description: dockerAgent.Description,
+		Template:    mustRef(t, "docker-agent"),
+		Command:     []string{"docker-agent", "run", "--yolo", "/etc/docker-agent/sandpit.yaml"},
+		Prompt:      []string{"docker-agent", "run", "--exec", "--yolo", "--last", "/etc/docker-agent/sandpit.yaml", PromptPlaceholder},
+		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		Rules: []string{
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+			"models.dev:443",
+		},
+		Env: map[string]string{
+			"TELEMETRY_ENABLED":                  "false",
+			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
+			"DOCKER_AGENT_NO_TOUR":               "1",
+		},
+		Phase:      4,
+		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		available:  true,
+	}
+	if !sameAgent(dockerAgent, wantDockerAgent) {
+		t.Errorf("docker-agent = %+v", dockerAgent)
 	}
 	if b, _ := json.Marshal(shell); !strings.Contains(string(b), `"rules":[]`) {
 		t.Errorf("shell JSON = %s", b)
@@ -181,10 +214,16 @@ func TestBuiltin(t *testing.T) {
 
 // sameAgent tells if two adapters are equal. reflect.DeepEqual is false
 // for two func values that are not nil, so the OAuth adapters compare by
-// their service and by the address of their Files function.
+// their service and by the address of their Files function, and the MCP
+// adapters by their files.
 func sameAgent(a, b Agent) bool {
 	oa, ob := a.OAuth, b.OAuth
+	ma, mb := a.MCPFiles("http://mcp.test:1/mcp", "t"), b.MCPFiles("http://mcp.test:1/mcp", "t")
+	if (a.MCP == nil) != (b.MCP == nil) || !reflect.DeepEqual(ma, mb) {
+		return false
+	}
 	a.OAuth, b.OAuth = nil, nil
+	a.MCP, b.MCP = nil, nil
 	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
 		return false
 	}
@@ -331,7 +370,7 @@ func FuzzWithLabels(f *testing.F) {
 // of the settings, and keeps any other template.
 func TestTemplateFor(t *testing.T) {
 	base := "registry.example.com/sandpit/base:7"
-	for _, name := range []string{"claude", "codex", "gemini", "copilot", "opencode", "kiro"} {
+	for _, name := range []string{"claude", "codex", "gemini", "copilot", "opencode", "kiro", "docker-agent"} {
 		a, _ := Lookup(name)
 		tmpl, _, ok := officialtemplates.ParseRef(a.Template)
 		if !ok {
@@ -404,5 +443,52 @@ func TestStatePaths(t *testing.T) {
 	a.StatePaths[0] = "/changed"
 	if again, _ := Lookup("claude"); again.StatePaths[0] == "/changed" {
 		t.Error("Lookup did not copy the state paths")
+	}
+}
+
+// Docker Agent has no MCP adapter. The official template makes the agent
+// file DockerAgentFile with the entry MCPEntryName, and the entry reads the
+// two MCP variables of the guest. This test checks the Dockerfile in the
+// place of a golden file.
+func TestDockerAgentFile(t *testing.T) {
+	a, ok := Lookup("docker-agent")
+	if !ok {
+		t.Fatal("no docker-agent")
+	}
+	if a.MCP != nil || a.MCPFiles("http://mcp.test:1/mcp", "t") != nil || a.MCPRemovalFiles("http://mcp.test:1/mcp") != nil {
+		t.Error("docker-agent has an MCP adapter")
+	}
+	if !slices.Contains(a.Command, DockerAgentFile) || !slices.Contains(a.Prompt, DockerAgentFile) {
+		t.Errorf("the commands do not run %s: %q, %q", DockerAgentFile, a.Command, a.Prompt)
+	}
+	tp, ok := officialtemplates.ForAgent("docker-agent")
+	if !ok {
+		t.Fatal("no official template for docker-agent")
+	}
+	fl, err := tp.Files()
+	if err != nil {
+		t.Fatal(err)
+	}
+	df := string(fl[tp.Dockerfile()])
+	for _, want := range []string{
+		"'            name: " + MCPEntryName + "'",
+		// The gateway has a private address. Without this field, Docker
+		// Agent does not connect to it.
+		"'            allow_private_ips: true'",
+		"grep -qx '      allow_private_ips: true' \"${tmp}/sandpit.yaml\"",
+		"'              url: ${env." + GuestEnvMCPURL + "}'",
+		"'                Authorization: Bearer ${env." + GuestEnvMCPToken + "}'",
+		"RUN --network=none ",
+		"install -m 0644 \"${tmp}/sandpit.yaml\" " + DockerAgentFile,
+		"grep -qF 'url: ${env." + GuestEnvMCPURL + "}' \"${tmp}/sandpit.yaml\"",
+		"grep -qF 'Authorization: Bearer ${env." + GuestEnvMCPToken + "}' \"${tmp}/sandpit.yaml\"",
+	} {
+		if !strings.Contains(df, want) {
+			t.Errorf("the Dockerfile has no %q", want)
+		}
+	}
+	// The file holds no token: the guest token is only in the variable.
+	if strings.Contains(df, "MCP_SENTINEL_TOKEN_NAME=") || strings.Contains(df, "ENV MCP_") {
+		t.Error("the Dockerfile sets an MCP variable")
 	}
 }

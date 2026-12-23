@@ -15,6 +15,7 @@ export const Agents: ReadonlyArray<{ name: string; label: string }> = [
   { name: "copilot", label: "GitHub Copilot CLI" },
   { name: "opencode", label: "OpenCode" },
   { name: "kiro", label: "Kiro CLI" },
+  { name: "docker-agent", label: "Docker Agent" },
   { name: "shell", label: "Shell (no agent)" },
 ];
 
@@ -45,10 +46,44 @@ export function isRunning(sb: api.Sandbox): boolean {
 }
 
 /**
- * canDo tells if an action is possible for a sandbox. busy tells that an
- * action of the app for this sandbox has not ended.
+ * sshStates are the states in which "Open in an editor" can open a sandbox
+ * over SSH. The app starts a stopped sandbox first.
  */
-export function canDo(action: Action, sb: api.Sandbox, busy: boolean): boolean {
+const sshStates = new Set(["running", "stopped", "error"]);
+
+/**
+ * canOpenOverSSH tells if VS Code or Cursor can open the sandbox over SSH.
+ * A helper sandbox of the daemon cannot open in an editor.
+ */
+export function canOpenOverSSH(sb: api.Sandbox): boolean {
+  return !sb.helper && sshStates.has(String(sb.state));
+}
+
+/**
+ * editorTitle returns the reason why "Open in an editor" is not possible,
+ * or undefined when it is possible. ssh tells that the preference "Open VS
+ * Code and Cursor in the sandbox" is on.
+ */
+export function editorTitle(sb: api.Sandbox, ssh: boolean): string | undefined {
+  if (hostFolder(sb) !== "" || (ssh && canOpenOverSSH(sb))) {
+    return undefined;
+  }
+  if (!ssh) {
+    return "The sandbox has no folder on the host. To open it over SSH in VS Code or Cursor, turn on “Open VS Code and Cursor in the sandbox” in Settings > App.";
+  }
+  if (sb.helper) {
+    return "A helper sandbox of the daemon cannot open in an editor";
+  }
+  return "Wait until the sandbox runs or stops";
+}
+
+/**
+ * canDo tells if an action is possible for a sandbox. busy tells that an
+ * action of the app for this sandbox has not ended. ssh tells that the
+ * preference "Open VS Code and Cursor in the sandbox" is on: then a sandbox
+ * with no host folder can also open in an editor.
+ */
+export function canDo(action: Action, sb: api.Sandbox, busy: boolean, ssh = false): boolean {
   if (busy && action !== "folder" && action !== "editor" && action !== "terminal") {
     return false;
   }
@@ -63,8 +98,9 @@ export function canDo(action: Action, sb: api.Sandbox, busy: boolean): boolean {
     case "remove":
       return st !== "removing" && st !== "creating";
     case "folder":
-    case "editor":
       return hostFolder(sb) !== "";
+    case "editor":
+      return hostFolder(sb) !== "" || (ssh && canOpenOverSSH(sb));
   }
 }
 

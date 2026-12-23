@@ -71,6 +71,46 @@ func TestLoadPartialFile(t *testing.T) {
 	}
 }
 
+// The SSH preference of VS Code and Cursor is on by default. A file
+// without the key keeps it on, and a file can turn it off.
+func TestEditorRemote(t *testing.T) {
+	if !Default().EditorRemote {
+		t.Fatal("EditorRemote is off by default")
+	}
+	path := filepath.Join(t.TempDir(), "desktop.yaml")
+	s := NewStore(path)
+	if err := os.WriteFile(path, []byte("editor: code\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.Load(); err != nil || !p.EditorRemote {
+		t.Fatalf("Load with no editor_remote = %+v, %v", p, err)
+	}
+	if err := os.WriteFile(path, []byte("editor_remote: false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if p, err := s.Load(); err != nil || p.EditorRemote {
+		t.Fatalf("Load with editor_remote false = %+v, %v", p, err)
+	}
+	p := Default()
+	p.EditorRemote = false
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), "editor_remote: false") {
+		t.Fatalf("file = %q, %v", data, err)
+	}
+	if got, err := s.Load(); err != nil || got != p {
+		t.Fatalf("Load = %+v, %v; want %+v", got, err, p)
+	}
+	if err := os.WriteFile(path, []byte("editor_remote: maybe\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Load(); err == nil {
+		t.Fatal("Load took editor_remote: maybe")
+	}
+}
+
 func TestEditorRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "desktop.yaml")
 	s := NewStore(path)

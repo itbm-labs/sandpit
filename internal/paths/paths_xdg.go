@@ -112,3 +112,11 @@ func ensureRuntimeDir(rt string) error {
 
 // socketPath is the API socket in the runtime folder.
 func socketPath(runtimeDir string) string { return filepath.Join(runtimeDir, "sandpitd.sock") }
+
+// remoteSocketPath is the remote socket in the runtime folder.
+func remoteSocketPath(runtimeDir string) string {
+	return filepath.Join(runtimeDir, "sandpitd-remote.sock")
+}
+
+// programDataDir returns "": only Windows has a ProgramData folder.
+func programDataDir() string { return "" }

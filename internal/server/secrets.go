@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"slices"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/credentials"
 	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -27,7 +29,9 @@ func (s *server) apiSecret(e secrets.Entry) api.Secret {
 		out.Kind = secretKindService
 		out.Hosts = slicePtr(svc.Hosts)
 		out.Env = slicePtr(svc.EnvVars)
-		if svc.OAuth != "" {
+		// A helper secret is never an OAuth login. The server does not
+		// read its value, so that no credential helper runs for a list.
+		if svc.OAuth != "" && e.Helper == "" {
 			out.Oauth = s.secretOAuth(e.Scope, e.Name)
 		}
 	} else if c, ok := s.opts.CustomSecrets.Get(e.Scope, e.Name); ok {
@@ -41,6 +45,7 @@ func (s *server) apiSecret(e secrets.Entry) api.Secret {
 		t := e.UpdatedAt
 		out.UpdatedAt = &t
 	}
+	fillSecretHelper(&out, e)
 	return out
 }
 
@@ -148,7 +153,7 @@ func secretName(name string) (custom bool, err error) {
 	svc, ok := credentials.LookupService(name)
 	switch {
 	case ok && !svc.Available():
-		return false, phaseError("The "+name+" credential service", svc.Phase)
+		return false, unavailableFeature("The " + name + " credential service")
 	case ok:
 		return false, nil
 	case !secrets.ValidName(name):
@@ -216,6 +221,10 @@ func (s *server) PutSecret(w http.ResponseWriter, r *http.Request, scope string,
 		s.writeError(w, r, err)
 		return
 	}
+	if e := s.refuseHelperSecret(sc, name); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
 	if err := s.opts.Secrets.Set(sc, name, value); err != nil {
 		s.writeError(w, r, err)
 		return
@@ -235,6 +244,25 @@ func (s *server) writeSecret(w http.ResponseWriter, scope, name string) {
 	writeJSON(w, http.StatusOK, s.apiSecret(entry))
 }
 
+// kitCredentialFinder is the part of the sandbox manager that tells
+// whether a kit credential uses a secret name. *sandbox.Manager
+// implements it.
+type kitCredentialFinder interface {
+	KitCredentialUses(ctx context.Context, scope, name string) bool
+}
+
+var _ kitCredentialFinder = (*sandbox.Manager)(nil)
+
+// kitCredentialUses tells whether a kit credential of the scope uses the
+// secret name (sandbox.Manager.KitCredentialUses).
+func (s *server) kitCredentialUses(ctx context.Context, scope, name string) bool {
+	if s.mgr == nil {
+		return false
+	}
+	f, ok := s.mgr.(kitCredentialFinder)
+	return ok && f.KitCredentialUses(ctx, scope, name)
+}
+
 // setCustomHint is the hint for a custom secret with no definition.
 func setCustomHint(scope, name string) string {
 	cmd := "sandpit secret set-custom " + name + " --host HOST"
@@ -245,19 +273,30 @@ func setCustomHint(scope, name string) string {
 }
 
 // putCustomValue changes the value of a custom secret whose definition
-// exists. The definition does not change.
+// exists. The definition does not change. A name with no definition that a
+// kit credential uses gets a kit-only secret: the value has no definition,
+// so it goes to no host and to no guest variable. Only the kit credential
+// sends it.
 func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, name string, value []byte) {
 	sc, err := s.secretScope(r, scope, true)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
+	if e := s.refuseHelperSecret(sc, name); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
 	s.customMu.Lock()
 	defer s.customMu.Unlock()
+	kitOnly := false
 	if _, ok := s.opts.CustomSecrets.Get(sc, name); !ok {
-		s.writeError(w, r, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name", name, sc).
-			withHint(setCustomHint(sc, name)))
-		return
+		if !s.kitCredentialUses(r.Context(), sc, name) {
+			s.writeError(w, r, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name and no kit credential that uses it", name, sc).
+				withHint(setCustomHint(sc, name)))
+			return
+		}
+		kitOnly = true
 	}
 	if err := credentials.ValidateCustomValue(value); err != nil {
 		s.writeError(w, r, invalid("%s", err.Error()))
@@ -265,6 +304,11 @@ func (s *server) putCustomValue(w http.ResponseWriter, r *http.Request, scope, n
 	}
 	if err := s.opts.Secrets.Set(sc, name, value); err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	if kitOnly {
+		s.log.Info("kit secret value set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend())
+		s.writeSecret(w, sc, name)
 		return
 	}
 	s.log.Info("custom secret value set", "scope", sc, "name", name, "store", s.opts.Secrets.Backend())
@@ -295,6 +339,10 @@ func (s *server) putCustomSecret(w http.ResponseWriter, r *http.Request, scope, 
 	sc, err := s.secretScope(r, scope, true)
 	if err != nil {
 		s.writeError(w, r, err)
+		return
+	}
+	if e := s.refuseHelperSecret(sc, name); e != nil {
+		s.writeError(w, r, e)
 		return
 	}
 	prefix := credentials.DefaultCustomPrefix
@@ -383,7 +431,9 @@ func (s *server) DeleteSecret(w http.ResponseWriter, r *http.Request, scope stri
 		s.writeError(w, r, err)
 		return
 	}
-	if svc, ok := credentials.LookupService(name); ok && svc.OAuth != "" && s.logins != nil {
+	// A helper secret is never an OAuth record. Its removal does not read
+	// the value, so that no credential helper runs.
+	if svc, ok := credentials.LookupService(name); ok && svc.OAuth != "" && s.logins != nil && !s.isHelperSecret(sc, name) {
 		// A built-in service has no custom definition, so the changes of
 		// the custom secrets do not wait for the revoke, which can take
 		// 15 seconds. The OAuth manager takes the lock of the record, so

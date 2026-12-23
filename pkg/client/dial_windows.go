@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/Microsoft/go-winio"
 
@@ -47,3 +48,18 @@ func isPipe(socket string) bool {
 
 // pipeHost accepts the named pipe name of an npipe:// host.
 func pipeHost(_, name string) (string, error) { return name, nil }
+
+// sshSysProcAttr starts each ssh process in a new process group, so a
+// Ctrl-C in the console goes to the program, which can then end its
+// requests, and not straight to its ssh connections.
+func sshSysProcAttr() *syscall.SysProcAttr {
+	return &syscall.SysProcAttr{CreationFlags: syscall.CREATE_NEW_PROCESS_GROUP}
+}
+
+// killSSH stops an ssh process.
+func killSSH(p *os.Process) { _ = p.Kill() }
+
+// checkBundleMode accepts each client bundle file on Windows. The mode bits
+// of a file do not tell who has access on Windows. Keep the file in a
+// folder of your user profile.
+func checkBundleMode(os.FileInfo) error { return nil }

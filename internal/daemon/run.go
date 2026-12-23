@@ -2,12 +2,15 @@ package daemon
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -15,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -30,11 +34,16 @@ import (
 	"github.com/itbm/sandpit/internal/ca"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/credhelper"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm/sandpit/internal/mcpdef"
+	"github.com/itbm/sandpit/internal/mcpgw"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/peercred"
 	"github.com/itbm/sandpit/internal/policy"
@@ -43,6 +52,7 @@ import (
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/server"
 	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm/sandpit/internal/tokens"
 	"github.com/itbm/sandpit/internal/version"
 )
 
@@ -190,6 +200,23 @@ type daemon struct {
 	// mirror is the registry mirror of the gateway, or nil when its cache
 	// does not open. close closes it after the manager.
 	mirror *mirror.Mirror
+	// org is the organisation policy (orgpolicy.go). close stops its
+	// watcher.
+	org *orgPolicy
+	// tokens holds the API tokens, or nil when the token file does not
+	// open. close writes its last changes.
+	tokens *tokens.Store
+	// mcp is the MCP gateway, or nil when the file of the MCP server
+	// definitions does not open. close closes it before the manager.
+	mcp *mcpgw.Service
+	// remote is the remote socket and the TLS listener (remote.go).
+	remote *remote
+	// plugins are the driver plug-ins (drivers_plugin.go). close stops
+	// them after the manager.
+	plugins *pluginSet
+	// sinks are the event sinks (sinks.go). close stops them after the
+	// other parts, so that they get the last events.
+	sinks *eventSinks
 	// started are the settings at the start. The restart keys keep these
 	// values until the daemon stops.
 	started config.Settings
@@ -206,6 +233,33 @@ type daemon struct {
 // nothing.
 func (d *daemon) requestStop() {
 	d.stopOnce.Do(func() { close(d.apiStop) })
+}
+
+// helperStore returns base in a secrets.HelperStore. The references of
+// the helper secrets are in paths.Paths.SecretHelpersFile. The runner
+// reads the settings for each call, so a reload of the settings changes
+// the folders, the time limit, the variables and the cache time at once.
+// The organisation policy gives the helpers that secrets can use. When
+// it is not valid or expired, it allows no helper.
+func helperStore(base secrets.Store, p paths.Paths, settings func() config.Settings, org *orgPolicy, bus *events.Bus, log *slog.Logger) (*secrets.HelperStore, error) {
+	refs, err := secrets.LoadHelperRefs(p.SecretHelpersFile())
+	if err != nil {
+		// The error has no key. A file that is not valid stops the
+		// daemon, as a custom secrets file does, so that no secret
+		// silently changes its value.
+		return nil, err
+	}
+	run := credhelper.NewRunner(credhelper.Options{
+		Config: func() credhelper.Config { return credhelper.FromSettings(p, settings()) },
+	})
+	return secrets.NewHelperStore(base, secrets.HelperOptions{
+		Refs:     refs,
+		Runner:   run,
+		Allowed:  func(helper string) bool { return org.Constraints().HelperAllowed(helper) },
+		CacheTTL: func() time.Duration { return settings().CredentialHelperCacheTTL() },
+		Bus:      bus,
+		Logger:   log,
+	}), nil
 }
 
 // assemble opens and connects all parts of the daemon.
@@ -240,8 +294,20 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("load the Sandpit CA: %w", err)
 	}
+	// The remote socket and the TLS listener. The keys of the TLS
+	// listener are in the system scope of the store, as the key of the
+	// Sandpit CA. The gateway refuses guest connections to the listener.
+	d.remote = newRemote(settings, p, d.store, log.With("part", "remote"))
 
 	d.bus = events.NewBus(eventHistory)
+	// The event sinks of the settings start at once, so that they get
+	// the events of the start. setOrg below adds the sinks of the
+	// organisation policy. The CA above uses the same store: the sink
+	// credentials are in its system scope.
+	d.sinks, err = newEventSinks(sinkOptions{Bus: d.bus, Store: d.store, Settings: d.live.Get, Log: log.With("part", "sinks")})
+	if err != nil {
+		return nil, fmt.Errorf("start the event sinks: %w", err)
+	}
 	d.audit, err = audit.Open(audit.Options{Path: p.AuditLog(), MaxBytes: auditMaxBytes, Bus: d.bus})
 	if err != nil {
 		return nil, fmt.Errorf("open the audit log: %w", err)
@@ -261,15 +327,51 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Bus:     d.bus,
 		Timeout: d.approvalTimeout,
 	})
+	// The organisation policy: the signed bundle of the administrator in
+	// paths.OrgPolicyDir(). Its rules and limits are above the settings
+	// and the policy file. When the bundle is not valid or expired, the
+	// daemon fails closed.
+	d.org = newOrgPolicy(orgOptions{
+		StateFile: p.OrgPolicyStateFile(),
+		Engine:    d.policy,
+		Bus:       d.bus,
+		Log:       log.With("part", "org-policy"),
+	})
+	d.org.start()
+	d.sinks.setOrg(d.org)
+
+	// Credential helpers: a secret can get its value from a program on
+	// the host. The wrapper gives these values to each reader of the
+	// store: the gateway, the sandbox manager, the OAuth logins, the MCP
+	// gateway and the API. The CA above uses the store under it, because
+	// the system scope has no helper secrets.
+	d.store, err = helperStore(d.store, p, d.live.Get, d.org, d.bus, log.With("part", "credential-helper"))
+	if err != nil {
+		return nil, err
+	}
 
 	d.drivers, err = makeDrivers(p, d.live.Get, log.With("part", "backend"))
 	if err != nil {
 		return nil, err
 	}
+	// The template store unpacks the layers with a built-in driver, so
+	// the store opens before the plug-ins add their backends.
 	tmpl, err := templates.Open(p.TemplatesDir(), unpacker(d.drivers))
 	if err != nil {
 		return nil, fmt.Errorf("open the template store: %w", err)
 	}
+	// The driver plug-ins of drivers.plugins: one more backend for each
+	// plug-in. The daemon starts them only when the organisation policy
+	// allows plug-ins.
+	d.plugins = startPlugins(ctx, pluginOptions{
+		Paths:    p,
+		Settings: settings,
+		Allowed:  func() bool { return d.org.Constraints().PluginsAllowed() },
+		Bus:      d.bus,
+		Logger:   log.With("part", "plugin"),
+	})
+	d.plugins.addDrivers(d.drivers)
+	server.RegisterPluginBackends(d.plugins.names()...)
 
 	roots, upstreamPEM, err := upstreamRoots(settings.Network.UpstreamCAFile)
 	if err != nil {
@@ -306,8 +408,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		HTTPClient: oauthClient(proxy, roots),
 		Bus:        d.bus,
 		Policy:     d.policy,
-		Approvals:  d.appr,
-		Settings:   d.live.Get,
+		// While the organisation policy turns approvals off, the OAuth
+		// manager sees approvals off: a URL that needs an approval is a
+		// deny, and nobody is asked.
+		Approvals:  d.org.browserApprover(d.appr),
+		Settings:   d.org.settings(d.live.Get),
 		Redirector: link,
 		AgentFiles: link.pushAgentFiles,
 		Logger:     log.With("part", "oauth"),
@@ -320,23 +425,35 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The mirror reads mirror.max_size and mirror.host_credentials each
 	// time it uses them. It uses the Docker configuration and the
 	// credential helpers of the host user, as the template pulls do.
-	d.mirror = openMirror(p, d.live.Get, log.With("part", "mirror"))
+	d.mirror = openMirror(p, d.live.Get, d.org.Constraints, log.With("part", "mirror"))
 
+	// One injector for the gateway and the MCP gateway, so that both
+	// see the same credential bindings and placeholders. They also share
+	// the rate limits of the bindings (credentials.rate_limits), which
+	// the limiter reads from the live settings for each request.
+	rateLimits := credentials.NewRateLimiter(credentials.RateLimitOptions{
+		Settings: d.live.Get,
+		Alerts:   d.bus,
+		Logger:   log.With("part", "credentials"),
+	})
+	injector := credentials.NewInjectorOptions(credentials.InjectorOptions{
+		Store:      d.store,
+		Custom:     custom,
+		OAuth:      om.InjectorHooks(),
+		RateLimits: rateLimits,
+	})
 	gw, err := newGateway(gateway.Options{
-		Policy:    d.policy,
-		Approvals: d.appr,
-		Audit:     d.audit,
-		Bus:       d.bus,
-		Injector: credentials.NewInjectorOptions(credentials.InjectorOptions{
-			Store:  d.store,
-			Custom: custom,
-			OAuth:  om.InjectorHooks(),
-		}),
+		Policy:          d.policy,
+		Approvals:       d.appr,
+		Audit:           d.audit,
+		Bus:             d.bus,
+		Injector:        injector,
 		OAuth:           om.Proxy(),
 		CA:              authority,
 		UpstreamProxy:   proxy,
 		UpstreamRootCAs: roots,
 		PublishedPorts:  ports,
+		ReservedPort:    d.remote.reserved,
 		Mirror:          d.mirror,
 		Logger:          log.With("part", "gateway"),
 	})
@@ -351,6 +468,10 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The manager runs background work until the daemon stops.
 	mctx, mcancel := context.WithCancel(context.WithoutCancel(ctx))
 	d.mgrClose = mcancel
+	// A removed sandbox loses its rate limit buckets.
+	go rateLimits.Watch(mctx, d.bus)
+	// The kit grants: the manager and the API use the same store.
+	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
 		Settings:  d.live.Get,
@@ -366,9 +487,13 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		CustomSecrets: custom,
 		// The same registry as the gateway.
 		PortRegistry: ports,
+		// The same TLS listener check as the gateway, for the kit host
+		// ports.
+		ReservedPort: d.remote.reserved,
 		// Each signature with a forwarded SSH key of a sandbox that asks
-		// first is an ssh-sign approval.
-		SignConfirmer: d.appr.SignConfirmer,
+		// first is an ssh-sign approval. While the organisation policy
+		// turns approvals off, it asks nothing and is a deny.
+		SignConfirmer: d.org.signConfirmer(d.appr.SignConfirmer),
 		// The host file events of sandboxes in direct mode.
 		FileEvents: d.fsrc,
 		// The placeholders and agent files of the OAuth logins, and the
@@ -380,11 +505,58 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The same mirror as the gateway: a sandbox that starts with
 		// mirror.enabled gets its address.
 		Mirror: d.mirror,
+		// Kits that ask for more than their grant are a kit approval.
+		KitGrants: kitGrants,
+		AskKit:    d.appr.AskKit,
+		// The limits of the organisation policy for each create and start.
+		Org: d.org.Constraints,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
 	}
 	link.set(d.manager)
+
+	// The MCP gateway: the server definitions, the broker, and the paths
+	// to the MCP servers. A remote server gets the requests through the
+	// policy of the sandbox. A stdio server runs in a helper sandbox.
+	var mcpService server.MCPService
+	var mcpLogins server.MCPLoginService
+	if svc := openMCP(p, mcpgw.ServiceOptions{
+		Sandboxes: d.manager,
+		Transport: func(sb *gateway.Sandbox, implicit gateway.ImplicitAllow) http.RoundTripper {
+			return gw.UpstreamTransport(sb, audit.PathMCP, implicit)
+		},
+		Forget:   gw.Forget,
+		Secrets:  d.store,
+		Injector: injector,
+		Settings: d.live.Get,
+		Audit:    d.audit,
+		Bus:      d.bus,
+		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
+		Logger:   log.With("part", "mcp"),
+	}, log); svc != nil {
+		d.mcp = svc
+		gw.SetMCP(svc)
+		// Set the interfaces only for a service, so that they never hold
+		// a nil pointer.
+		mcpService, mcpLogins = svc, svc
+	}
+
+	// The API tokens. A token file that does not open does not stop the
+	// daemon: the local socket needs no token, and the API refuses each
+	// token until the file is fixed.
+	var tokenStore server.TokenStore
+	if store, terr := tokens.Open(p.TokensFile(), nil); terr != nil {
+		log.Error("the token file does not open; the API refuses all API tokens", "path", p.TokensFile(), "error", terr)
+	} else {
+		// Set the interface only for a store, so that it never holds a
+		// nil pointer.
+		d.tokens, tokenStore = store, store
+	}
+	daemonID, idErr := loadDaemonID(p.DaemonIDFile(), log)
+	if idErr != nil {
+		log.Warn("the daemon has no daemon ID", "path", p.DaemonIDFile(), "error", idErr)
+	}
 
 	d.handler, err = server.New(server.Options{
 		Manager:        d.manager,
@@ -409,11 +581,107 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The size of the cache of the mirror (system info, df) and
 		// DELETE /v1/system/mirror.
 		Mirror: d.mirror,
+		// GET /v1/kits/grants and DELETE /v1/kits/grants/{id}.
+		KitGrants: kitGrants,
+		// GET /v1/policy/org and POST /v1/policy/org/reload.
+		Org: d.org,
+		// The tokens of the API, and SystemInfo.daemon_id.
+		Tokens:   tokenStore,
+		DaemonID: daemonID,
+		// The MCP server definitions and the MCP state of the sandboxes.
+		// The OAuth logins of the MCP servers come from the same service.
+		MCP:       mcpService,
+		MCPLogins: mcpLogins,
+		// GET /v1/system/remote and the client bundles of the TLS
+		// listener.
+		Remote: d.remote,
+		// GET /v1/system/plugins.
+		Plugins: d.plugins,
+		// GET /v1/system/sinks and the sink credentials.
+		Sinks: d.sinks,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("make the API server: %w", err)
 	}
 	return d, nil
+}
+
+// daemonIDDigits is the length of a daemon ID: 32 hexadecimal digits.
+const daemonIDDigits = 32
+
+// loadDaemonID returns the ID of the daemon in the file at path. When the
+// file is missing, it makes the file with a new random ID and mode 0600.
+// When the file does not hold a valid ID, it logs a warning and replaces
+// the file.
+func loadDaemonID(path string, log *slog.Logger) (string, error) {
+	id, err := readDaemonID(path)
+	switch {
+	case err == nil:
+		return id, nil
+	case errors.Is(err, fs.ErrNotExist):
+	default:
+		log.Warn("the daemon ID file is not valid; the daemon makes a new ID", "path", path, "error", err)
+		if rerr := os.Remove(path); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+			return "", fmt.Errorf("remove the daemon ID file: %w", rerr)
+		}
+	}
+	var b [daemonIDDigits / 2]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("make a daemon ID: %w", err)
+	}
+	id = hex.EncodeToString(b[:])
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", fmt.Errorf("make the folder of the daemon ID file: %w", err)
+	}
+	// O_EXCL: never write through a file or a link that is there now.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("make the daemon ID file: %w", err)
+	}
+	_, werr := f.WriteString(id + "\n")
+	if werr == nil {
+		werr = f.Sync()
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		_ = os.Remove(path)
+		return "", fmt.Errorf("write the daemon ID file: %w", werr)
+	}
+	return id, nil
+}
+
+// readDaemonID reads the daemon ID file at path. It reads at most 128
+// bytes, and it refuses a file that is not a regular file or that does
+// not hold 32 lower-case hexadecimal digits.
+func readDaemonID(path string) (string, error) {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", errors.New("the daemon ID file is not a regular file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	// The file that is open must be the file that Lstat saw, not a link
+	// that took its place.
+	if ofi, err := f.Stat(); err != nil || !os.SameFile(fi, ofi) {
+		return "", errors.New("the daemon ID file changed while the daemon read it")
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 128))
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(string(data))
+	if len(id) != daemonIDDigits || strings.Trim(id, "0123456789abcdef") != "" {
+		return "", errors.New("the daemon ID file does not hold 32 hexadecimal digits")
+	}
+	return id, nil
 }
 
 // approvalTimeout returns the current approval timeout.
@@ -426,6 +694,14 @@ func (d *daemon) approvalTimeout() time.Duration {
 
 // close closes the parts in the reverse order. Sandboxes keep running.
 func (d *daemon) close() {
+	// Before the manager: the MCP gateway closes its upstreams, and so
+	// stops the processes in the helper sandboxes.
+	if d.mcp != nil {
+		if err := d.mcp.Close(); err != nil {
+			d.log.Warn("close the MCP gateway", "error", err)
+		}
+		d.mcp = nil
+	}
 	if d.manager != nil {
 		if err := d.manager.Close(); err != nil {
 			d.log.Warn("close the sandbox manager", "error", err)
@@ -435,6 +711,12 @@ func (d *daemon) close() {
 	if d.mgrClose != nil {
 		d.mgrClose()
 		d.mgrClose = nil
+	}
+	// After the manager: the plug-ins stop, and their sandboxes keep
+	// running.
+	if d.plugins != nil {
+		d.plugins.close()
+		d.plugins = nil
 	}
 	// After the manager: the sandboxes stop using the mirror. The cache
 	// stays on disk.
@@ -451,6 +733,19 @@ func (d *daemon) close() {
 		}
 		d.fsrc = nil
 	}
+	d.org.close()
+	// After the other parts: the sinks send the last events.
+	if d.sinks != nil {
+		d.sinks.close()
+		d.sinks = nil
+	}
+	// After the API: write the last-use times of the tokens.
+	if d.tokens != nil {
+		if err := d.tokens.Flush(); err != nil {
+			d.log.Warn("save the token file", "error", err)
+		}
+		d.tokens = nil
+	}
 	if d.audit != nil {
 		if err := d.audit.Close(); err != nil {
 			d.log.Warn("close the audit log", "error", err)
@@ -459,16 +754,42 @@ func (d *daemon) close() {
 	}
 }
 
+// openMCP opens the MCP server definitions in p.MCPFile() and returns the
+// MCP gateway. It returns nil when the file does not open or the gateway
+// does not start: the daemon then runs with no MCP gateway. The gateway of
+// the sandboxes denies the MCP requests, and the MCP endpoints of the API
+// answer 503 until the daemon starts again with a good file.
+func openMCP(p paths.Paths, opts mcpgw.ServiceOptions, log *slog.Logger) *mcpgw.Service {
+	defs, err := mcpdef.Open(p.MCPFile())
+	if err != nil {
+		log.Error("the MCP server definitions do not open; the MCP gateway is off until you correct the file and restart the daemon",
+			"path", p.MCPFile(), "error", err)
+		return nil
+	}
+	opts.Definitions = defs
+	svc, err := mcpgw.NewService(opts)
+	if err != nil {
+		log.Error("the MCP gateway did not start", "error", err)
+		return nil
+	}
+	log.Info("MCP gateway is ready", "servers", defs.Count())
+	return svc
+}
+
 // openMirror opens the registry mirror with its cache in p.MirrorDir(). It
 // returns nil when the cache does not open: the daemon then runs with no
 // mirror, and Docker Engine in the sandboxes pulls from the registries
-// itself, through the policy.
-func openMirror(p paths.Paths, settings func() config.Settings, log *slog.Logger) *mirror.Mirror {
+// itself, through the policy. The mirror uses the registry credentials of
+// the host only when the settings and the organisation policy (org) let
+// it.
+func openMirror(p paths.Paths, settings func() config.Settings, org func() *orgpolicy.Constraints, log *slog.Logger) *mirror.Mirror {
 	m, err := mirror.Open(mirror.Options{
-		Dir:             p.MirrorDir(),
-		MaxBytes:        func() int64 { return settings().MirrorMaxBytes() },
-		HostCredentials: func() bool { return settings().MirrorHostCredentials() },
-		Logger:          log,
+		Dir:      p.MirrorDir(),
+		MaxBytes: func() int64 { return settings().MirrorMaxBytes() },
+		HostCredentials: func() bool {
+			return settings().MirrorHostCredentials() && org().MirrorHostCredentialsAllowed()
+		},
+		Logger: log,
 	})
 	if err != nil {
 		log.Warn("the registry mirror is off, because its cache does not open; sandboxes pull images from the registries themselves", "error", err)
@@ -501,6 +822,11 @@ func decisionHooks(s config.Settings, log *slog.Logger) []policy.DecisionHook {
 		case h.Exec != "":
 			hooks = append(hooks, policy.NewExecHook(h.Exec, h.Timeout.D()))
 			log.Info("decision hook", "exec", h.Exec)
+			// The hook checks its program before each run and abstains
+			// when the program is not safe. That check does not log.
+			if _, err := policy.CheckHookFile(h.Exec); err != nil {
+				log.Warn("decision hook: the program is not safe to run, so the hook does not decide", "exec", h.Exec, "error", err, "hint", policy.HookFileHint)
+			}
 		case h.URL != "":
 			hooks = append(hooks, policy.NewHTTPHook(h.URL, h.Timeout.D()))
 			log.Info("decision hook", "url", redactURL(h.URL))
@@ -745,20 +1071,43 @@ func (d *daemon) serve(ctx context.Context, inst *instance, logHandler slog.Hand
 
 	baseCtx, cancelBase := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelBase()
-	srv := &http.Server{
-		Handler:           d.handler,
-		ReadHeaderTimeout: 10 * time.Second,
-		IdleTimeout:       2 * time.Minute,
-		MaxHeaderBytes:    64 << 10,
-		ErrorLog:          slog.NewLogLogger(logHandler, slog.LevelWarn),
-		BaseContext:       func(net.Listener) context.Context { return baseCtx },
+	// One HTTP server for each listener, all with the same handler. Each
+	// connection of the local socket is local: a request with no token
+	// gets the admin scope. Each request on the remote socket and on the
+	// TLS listener needs a token.
+	listeners := []apiListener{{ln: pl, transport: server.TransportLocal}}
+	if d.remote != nil {
+		listeners = append(listeners, d.remote.listeners()...)
+		defer d.remote.close()
 	}
-	// At a stop, end the event streams and the attach sessions, which
-	// never end by themselves.
-	srv.RegisterOnShutdown(cancelBase)
-
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.Serve(pl) }()
+	servers := make([]*http.Server, 0, len(listeners))
+	serveErr := make(chan error, len(listeners))
+	for _, l := range listeners {
+		errLog := slog.NewLogLogger(logHandler, slog.LevelWarn)
+		if l.tls {
+			errLog = tlsErrorLog(logHandler)
+		}
+		srv := &http.Server{
+			Handler:           d.handler,
+			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       2 * time.Minute,
+			MaxHeaderBytes:    64 << 10,
+			ErrorLog:          errLog,
+			BaseContext:       func(net.Listener) context.Context { return baseCtx },
+			ConnContext:       server.ConnContext(l.transport),
+		}
+		// At a stop, end the event streams and the attach sessions,
+		// which never end by themselves.
+		srv.RegisterOnShutdown(cancelBase)
+		servers = append(servers, srv)
+		go func() {
+			if err := srv.Serve(l.ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				serveErr <- fmt.Errorf("%s listener: %w", l.transport, err)
+				return
+			}
+			serveErr <- http.ErrServerClosed
+		}()
+	}
 	d.log.Info("the API listens", "socket", d.paths.Socket())
 	// With Type=notify, systemd waits for READY=1 before it sends a reload
 	// (SIGHUP) or counts the start as done.
@@ -792,23 +1141,37 @@ loop:
 	d.notify("STOPPING=1")
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil {
-		d.log.Warn("the API did not stop in time; closing the open connections", "error", err)
-		_ = srv.Close()
+	// All servers stop together, in the same time limit.
+	var wg sync.WaitGroup
+	for _, srv := range servers {
+		wg.Go(func() {
+			if err := srv.Shutdown(sctx); err != nil {
+				d.log.Warn("the API did not stop in time; closing the open connections", "error", err)
+				_ = srv.Close()
+			}
+		})
 	}
+	wg.Wait()
 	return result
 }
 
 // restartKeys are the settings that the daemon reads only at start.
 // decision_hooks go into the policy engine and network.upstream_ca_file
 // goes into the gateway when the daemon starts, and these parts have no
-// way to change them later.
+// way to change them later. The daemon opens the remote socket
+// (remote.ssh) and the TLS listener (the remote.tls keys), and starts the
+// driver plug-ins (drivers.plugins), only when it starts.
 var restartKeys = []struct {
 	key  string
 	same func(a, b config.Settings) bool
 }{
 	{"decision_hooks", func(a, b config.Settings) bool { return slices.Equal(a.DecisionHooks, b.DecisionHooks) }},
 	{"network.upstream_ca_file", func(a, b config.Settings) bool { return a.Network.UpstreamCAFile == b.Network.UpstreamCAFile }},
+	{"remote.ssh", func(a, b config.Settings) bool { return a.RemoteSSHEnabled() == b.RemoteSSHEnabled() }},
+	{"remote.tls", func(a, b config.Settings) bool { return a.Remote.TLS.Equal(b.Remote.TLS) }},
+	{"drivers.plugins", func(a, b config.Settings) bool {
+		return slices.EqualFunc(a.Drivers.Plugins, b.Drivers.Plugins, config.DriverPlugin.Equal)
+	}},
 }
 
 // changedRestartKeys returns the restart keys that differ between a and b.
@@ -822,9 +1185,9 @@ func changedRestartKeys(a, b config.Settings) []string {
 	return out
 }
 
-// reload reads the settings and the policy file again. A change of a
-// restart key does not apply until the daemon starts again; the log says
-// so at the error level.
+// reload reads the settings, the policy file, the organisation policy and
+// the MCP server definitions again. A change of a restart key does not
+// apply until the daemon starts again; the log says so at the error level.
 func (d *daemon) reload() {
 	d.log.Info("reload requested")
 	if err := d.live.Reload(); err != nil {
@@ -851,5 +1214,21 @@ func (d *daemon) reload() {
 		d.log.Error("reload the policy: the old policy stays", "error", err)
 	} else {
 		d.log.Info("policy reloaded", "preset", string(d.policy.Preset()))
+	}
+	if d.org != nil {
+		_, st := d.org.Reload()
+		d.log.Info("organisation policy reloaded", "state", string(st.State))
+	}
+	// After the settings and the organisation policy: the sinks of both.
+	if d.sinks != nil {
+		d.sinks.apply()
+		d.log.Info("event sinks reloaded", "sinks", len(d.sinks.SinkStatus()))
+	}
+	if d.mcp != nil {
+		if err := d.mcp.Reload(); err != nil {
+			d.log.Error("reload the MCP server definitions: the old definitions stay", "error", err)
+		} else {
+			d.log.Info("MCP server definitions reloaded", "servers", d.mcp.Count())
+		}
 	}
 }

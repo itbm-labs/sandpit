@@ -52,6 +52,14 @@ Browser:
   Shell 159, with FFmpeg. The browsers are in `/opt/ms-playwright`.
 - The system libraries and fonts that Chromium needs, from Debian.
 
+Display:
+
+- TigerVNC `Xvnc`, a virtual X server with a VNC server. The guest agent
+  starts it only in a sandbox that has a display. See
+  [the display guide](../../docs/display.md).
+- `xauth`, the DejaVu fonts, `xdotool`, `xsetroot` and `xwd`, from Debian.
+- No window manager. The apps show without window frames.
+
 ## Size
 
 For `linux/amd64`, the image is 1.47 GB compressed (the download) and

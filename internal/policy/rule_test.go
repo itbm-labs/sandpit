@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -210,5 +212,136 @@ rules:
 		case tc.want != "" && (err == nil || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("%s: error %v, want %q", name, err, tc.want)
 		}
+	}
+}
+
+// A kit rule needs a sandbox and a kit phase, and gets its own ID for each
+// phase. Only a kit rule can have a kit phase. AddRule and the policy file
+// cannot add a kit rule.
+func TestCompileRuleKitSource(t *testing.T) {
+	base := Rule{Action: Allow, Kind: KindNetwork, Hosts: []string{"registry.npmjs.org"}, Sandbox: "web"}
+	user, err := compileRule(base, "r-")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	install := base
+	install.Source = SourceKit
+	install.KitPhase = KitPhaseInstall
+	ci, err := compileRule(install, "k-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("allow network\nhosts: registry.npmjs.org\nmethods: \npaths: \nsandbox: web\nsource: kit\nkit_phase: install"))
+	if want := "k-" + hex.EncodeToString(sum[:4]); ci.ID != want || ci.Source != SourceKit || ci.KitPhase != KitPhaseInstall || ci.explicitID {
+		t.Errorf("kit rule %+v (explicit %v), want ID %s", ci.Rule, ci.explicitID, want)
+	}
+	runtime := install
+	runtime.KitPhase = KitPhaseRuntime
+	cr, err := compileRule(runtime, "k-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cr.ID == ci.ID || cr.ID == "k-"+strings.TrimPrefix(user.ID, "r-") {
+		t.Errorf("the runtime rule has the ID %s of another rule", cr.ID)
+	}
+
+	for _, tc := range []struct {
+		name string
+		mod  func(r *Rule)
+		want string
+	}{
+		{"kit rule with no sandbox", func(r *Rule) { r.Sandbox = "" }, "a rule with the source kit must have a sandbox"},
+		{"kit rule with no phase", func(r *Rule) { r.KitPhase = KitPhaseNone }, "must have the kit phase install or runtime"},
+		{"kit rule with an unknown phase", func(r *Rule) { r.KitPhase = 7 }, "must have the kit phase install or runtime"},
+		{"user rule with a phase", func(r *Rule) { r.Source = SourceUser }, "only a rule with the source kit can have a kit phase"},
+		{"env rule with a phase", func(r *Rule) { r.Source = SourceEnv }, "only a rule with the source kit can have a kit phase"},
+		{"template rule with a phase", func(r *Rule) { r.Source = SourceTemplate }, "only a rule with the source kit can have a kit phase"},
+	} {
+		r := install
+		tc.mod(&r)
+		if _, err := compileRule(r, "k-"); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want %q", tc.name, err, tc.want)
+		}
+	}
+
+	e, err := NewEngine(Options{Path: filepath.Join(t.TempDir(), "policy.yaml")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.AddRule(install); !errors.Is(err, ErrInvalid) {
+		t.Errorf("AddRule of a kit rule: %v, want ErrInvalid", err)
+	}
+	if _, err := ParseFile([]byte("rules:\n  - allow: network\n    hosts: [a.example]\n    sandbox: web\n    source: kit\n")); err == nil {
+		t.Error("ParseFile took a kit rule")
+	}
+}
+
+// Rule.KitPhase goes in JSON as kit_phase with the name of the phase, and
+// a rule with no kit phase has no kit_phase key.
+func TestRuleKitPhaseJSON(t *testing.T) {
+	for _, tc := range []struct {
+		phase KitPhase
+		want  string
+	}{
+		{KitPhaseNone, ""},
+		{KitPhaseInstall, `"kit_phase":"install"`},
+		{KitPhaseRuntime, `"kit_phase":"runtime"`},
+	} {
+		r := Rule{ID: "k-1", Action: Allow, Kind: KindNetwork, Hosts: []string{"a.example"}, Sandbox: "web", Source: SourceKit, KitPhase: tc.phase}
+		b, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case tc.want == "" && strings.Contains(string(b), "kit_phase"):
+			t.Errorf("a rule with no kit phase has a kit_phase key: %s", b)
+		case tc.want != "" && !strings.Contains(string(b), tc.want):
+			t.Errorf("phase %v: %s does not have %s", tc.phase, b, tc.want)
+		}
+		var back Rule
+		if err := json.Unmarshal(b, &back); err != nil {
+			t.Fatal(err)
+		}
+		if back.KitPhase != tc.phase {
+			t.Errorf("phase %v after a round trip: %v", tc.phase, back.KitPhase)
+		}
+	}
+	var r Rule
+	for _, bad := range []string{`{"kit_phase":"build"}`, `{"kit_phase":1}`, `{"kit_phase":"INSTALL"}`} {
+		if err := json.Unmarshal([]byte(bad), &r); err == nil {
+			t.Errorf("Unmarshal took %s", bad)
+		}
+	}
+	if _, err := json.Marshal(Rule{KitPhase: 9}); err == nil {
+		t.Error("Marshal took an unknown kit phase")
+	}
+	if KitPhaseInstall.String() != "install" || KitPhaseRuntime.String() != "runtime" || KitPhaseNone.String() != "" || KitPhase(9).String() != "KitPhase(9)" {
+		t.Error("KitPhase.String gives the wrong names")
+	}
+}
+
+// The new rule IDs, the kit source and ErrLocked keep the values that the
+// API and the audit log show.
+func TestNewRuleIDs(t *testing.T) {
+	for _, c := range []struct{ got, want string }{
+		{string(SourceKit), "kit"},
+		{RuleDaemonAPI, "builtin:daemon-api"},
+		{RuleOrgInvalid, "org:invalid"},
+		{RuleOrgNotAllowed, "org:not-allowed"},
+		{RuleOrgHTTPNotAllowed, "org:http-not-allowed"},
+		{RuleKitDefaultDeny, "kit:default-deny"},
+		{RuleKitHTTPOnly, "kit:http-only"},
+		{RuleMCPToolDenied, "mcp:tool-denied"},
+		{RuleMCPNotApproved, "mcp:not-approved"},
+		{RuleCredentialRateLimit, "builtin:credential-rate-limit"},
+		{ErrLocked.Error(), "locked by the organisation policy"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+	if err := fmt.Errorf("change rule: %w", ErrLocked); !errors.Is(err, ErrLocked) {
+		t.Error("a wrapped ErrLocked is not ErrLocked")
 	}
 }

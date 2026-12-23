@@ -80,6 +80,33 @@ export function LogsAfter(offset: number, n: number): $CancellablePromise<logs$0
 }
 
 /**
+ * Plugins returns the driver plug-ins of the daemon: their backend names,
+ * programs, SHA-256 sums, states and capabilities. A plug-in comes from
+ * the settings of the daemon. The app cannot add one. The text in the
+ * result is clean and has limits.
+ */
+export function Plugins(): $CancellablePromise<api$0.DriverPlugin[] | null> {
+    return $Call.ByID(3034112952);
+}
+
+/**
+ * RemoteAccess returns how programs on other computers can reach the
+ * daemon: the remote socket for SSH and the TLS listener. It has no
+ * secret. The app itself connects only to the local daemon.
+ */
+export function RemoteAccess(): $CancellablePromise<api$0.RemoteAccess | null> {
+    return $Call.ByID(3518666984);
+}
+
+/**
+ * RemoveSinkCredential removes the credential headers of the event sink
+ * name. The sink then sends no credential headers.
+ */
+export function RemoveSinkCredential(name: string): $CancellablePromise<void> {
+    return $Call.ByID(816892586, name);
+}
+
+/**
  * RestartDaemon stops and starts the daemon. The sandboxes keep running.
  */
 export function RestartDaemon(): $CancellablePromise<$models.DaemonState | null> {
@@ -87,10 +114,41 @@ export function RestartDaemon(): $CancellablePromise<$models.DaemonState | null>
 }
 
 /**
+ * RevokeToken revokes an API token, after the user agrees in a native
+ * dialog. It returns false when the user cancels. A program that uses the
+ * token cannot connect to the daemon after this.
+ */
+export function RevokeToken(id: string): $CancellablePromise<boolean> {
+    return $Call.ByID(2921402587, id);
+}
+
+/**
  * ServiceStatus returns the state of the per-user service of the daemon.
  */
 export function ServiceStatus(): $CancellablePromise<$models.ServiceStatus | null> {
     return $Call.ByID(1536167389);
+}
+
+/**
+ * SetSinkCredential sets the credential headers that the event sink name
+ * sends with each request, for example an Authorization header. Only
+ * sinks of type otlp and http send headers. A new credential replaces all
+ * headers of the old credential. The daemon keeps the values in its
+ * secret store. No method returns a value, and no error text contains
+ * one.
+ */
+export function SetSinkCredential(name: string, headers: $models.SinkHeader[] | null): $CancellablePromise<void> {
+    return $Call.ByID(4017441986, name, headers);
+}
+
+/**
+ * Sinks returns the event sinks of the daemon: the sinks of the settings
+ * and the sinks of the organisation policy (Locked), with their state and
+ * their counters. The result has no credential header and no value. The
+ * text in the result is clean and has limits.
+ */
+export function Sinks(): $CancellablePromise<api$0.EventSink[] | null> {
+    return $Call.ByID(2936698136);
 }
 
 /**
@@ -115,6 +173,15 @@ export function State(): $CancellablePromise<$models.DaemonState> {
  */
 export function StopDaemon(): $CancellablePromise<$models.DaemonState | null> {
     return $Call.ByID(965610796);
+}
+
+/**
+ * Tokens returns the API tokens of the daemon, with their names, scopes,
+ * expiry times and last use. The daemon never returns the value of a
+ * token. To make a token, use the CLI: sandpit token create.
+ */
+export function Tokens(): $CancellablePromise<api$0.Token[] | null> {
+    return $Call.ByID(1229886394);
 }
 
 /**

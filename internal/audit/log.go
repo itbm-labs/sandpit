@@ -187,6 +187,9 @@ func clean(r Record) Record {
 	r.Decision = limit(r.Decision, maxShort)
 	r.Kind = limit(r.Kind, maxShort)
 	r.PathType = PathType(limit(string(r.PathType), maxShort))
+	r.MCPServer = limit(r.MCPServer, maxShort)
+	r.MCPTool = limit(r.MCPTool, maxShort)
+	r.MCPMethod = limit(r.MCPMethod, maxShort)
 	return r
 }
 
@@ -343,6 +346,9 @@ func (m *matcher) match(r Record) bool {
 		return false
 	}
 	if !m.q.Since.IsZero() && r.Time.Before(m.q.Since) {
+		return false
+	}
+	if !m.q.Until.IsZero() && r.Time.After(m.q.Until) {
 		return false
 	}
 	return true

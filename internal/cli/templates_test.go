@@ -3,6 +3,7 @@ package cli
 import (
 	"archive/tar"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -103,17 +104,17 @@ func TestTemplateBuild(t *testing.T) {
 
 	h.srv.Lock()
 	puts := append([]clienttest.PutFiles(nil), h.srv.Puts...)
-	pulls := append([]string(nil), h.srv.Pulls...)
+	pulls := len(h.srv.Pulls)
 	left := len(h.srv.Sandboxes)
 	h.srv.Unlock()
 	if len(puts) != 1 || puts[0].Path != "/work" || strings.Join(tarNames(t, puts[0].Tar), ",") != "Dockerfile=FROM ghcr.io/sandpit/base:1\n,main.go=package main\n" {
 		t.Errorf("puts = %+v", puts)
 	}
-	if len(pulls) != 1 || !strings.HasPrefix(pulls[0], "docker-archive:") || filepath.Base(pulls[0]) != "image.tar" {
-		t.Fatalf("pulls = %q", pulls)
-	}
-	if _, err := os.Stat(strings.TrimPrefix(pulls[0], "docker-archive:")); !os.IsNotExist(err) {
-		t.Errorf("the temporary archive stays: %v", err)
+	// The CLI sends the image to the daemon with a template import, not
+	// with a pull of a file of the host.
+	imports := h.srv.Imports()
+	if pulls != 0 || len(imports) != 1 || imports[0].Format != api.ImportTemplateParamsFormatDockerArchive || imports[0].Tag != "my-tools:1" || imports[0].Bytes == 0 {
+		t.Fatalf("pulls %d, imports %+v", pulls, imports)
 	}
 	if left != 0 {
 		t.Errorf("the builder sandbox stays")
@@ -177,11 +178,8 @@ func TestTemplateBuildForeignTags(t *testing.T) {
 			t.Errorf("%s: exit %d, stderr %q", manifest, code, h.errs())
 		}
 	}
-	h.srv.Lock()
-	pulls := len(h.srv.Pulls)
-	h.srv.Unlock()
-	if pulls != 0 {
-		t.Fatalf("%d imports of a foreign archive", pulls)
+	if n := len(h.srv.Imports()); n != 0 {
+		t.Fatalf("%d imports of a foreign archive", n)
 	}
 	// The same tag in another form is the tag of the build.
 	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["docker.io/library/my-tools:1"],"Layers":[]}]`)
@@ -197,10 +195,10 @@ func TestTemplateBuildFails(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 	h.srv.Lock()
-	n, pulls := len(h.srv.Sandboxes), len(h.srv.Pulls)
+	n := len(h.srv.Sandboxes)
 	h.srv.Unlock()
-	if n != 0 || pulls != 0 {
-		t.Errorf("after a failed build: %d sandboxes, %d pulls", n, pulls)
+	if imports := len(h.srv.Imports()); n != 0 || imports != 0 {
+		t.Errorf("after a failed build: %d sandboxes, %d imports", n, imports)
 	}
 
 	code = h.run("template", "build", "--keep", "app")
@@ -488,4 +486,100 @@ func TestTemplateSaveCancel(t *testing.T) {
 		}
 	}
 	h.srv.Unlock()
+}
+
+func TestSelectLayoutImage(t *testing.T) {
+	const m = `"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:` + "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" + `","size":10`
+	one := `{"schemaVersion":2,"manifests":[{` + m + `,"annotations":{"org.opencontainers.image.ref.name":"registry.example.com/a:1"}}]}`
+	two := `{"schemaVersion":2,"manifests":[{` + m + `,"annotations":{"org.opencontainers.image.ref.name":"1"}},{` + m + `,"annotations":{"org.opencontainers.image.ref.name":"2","io.containerd.image.name":"registry.example.com/b:2"}}]}`
+	for _, tc := range []struct {
+		raw, tag string
+		named    bool
+		ref      string // the ref.name of the selected entry
+		err      string
+		needTag  bool
+	}{
+		{raw: one, named: true, ref: "registry.example.com/a:1"},
+		{raw: one, tag: "1", named: true, ref: "registry.example.com/a:1"},
+		{raw: two, tag: "1", named: false, ref: "1"},
+		{raw: two, tag: "2", named: true, ref: "2"},
+		{raw: two, err: "the layout has 2 images (tags: 1, 2)", needTag: true},
+		{raw: two, tag: "3", err: `no image with the tag "3" (tags: 1, 2)`},
+		{raw: `{"manifests":[]}`, err: "the layout has no images"},
+		{raw: `not json`, err: "index.json is not valid JSON"},
+		{raw: `{"manifests":[1]}`, err: "an entry that is not valid"},
+		{raw: `{"manifests":[{"annotations":{"org.opencontainers.image.ref.name":"\u001b[31mred"}}]}`, tag: "x", err: `(tags: \x1b[31mred)`},
+	} {
+		out, named, err := selectLayoutImage([]byte(tc.raw), tc.tag)
+		if tc.err != "" {
+			var le *layoutError
+			if err == nil || !strings.Contains(err.Error(), tc.err) || !errors.As(err, &le) || le.needTag != tc.needTag {
+				t.Errorf("%s %q: error %v", tc.raw, tc.tag, err)
+			}
+			if err != nil && strings.ContainsRune(err.Error(), 0x1b) {
+				t.Errorf("the error has a control character: %q", err)
+			}
+			continue
+		}
+		if err != nil || named != tc.named {
+			t.Errorf("%s %q: named %v, error %v", tc.raw, tc.tag, named, err)
+			continue
+		}
+		var idx struct {
+			SchemaVersion int `json:"schemaVersion"`
+			Manifests     []struct {
+				Annotations map[string]string `json:"annotations"`
+			} `json:"manifests"`
+		}
+		if err := json.Unmarshal(out, &idx); err != nil || idx.SchemaVersion != 2 || len(idx.Manifests) != 1 || idx.Manifests[0].Annotations["org.opencontainers.image.ref.name"] != tc.ref {
+			t.Errorf("%s %q: index %s, %v", tc.raw, tc.tag, out, err)
+		}
+	}
+}
+
+func TestSplitLayoutSpec(t *testing.T) {
+	dir := t.TempDir()
+	colon := filepath.Join(dir, "a:b")
+	if err := os.Mkdir(colon, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	abs := func(p string) (string, error) { return p, nil }
+	for _, tc := range []struct{ in, path, tag string }{
+		{"/x/layout", "/x/layout", ""},
+		{"/x/layout:1", "/x/layout", "1"},
+		{"/x:y/layout", "/x:y/layout", ""},
+		{colon, colon, ""},
+		{colon + ":2", colon, "2"},
+	} {
+		if p, tag := splitLayoutSpec(tc.in, abs); p != tc.path || tag != tc.tag {
+			t.Errorf("%q: %q %q, want %q %q", tc.in, p, tag, tc.path, tc.tag)
+		}
+	}
+}
+
+// FuzzSelectLayoutImage checks that selectLayoutImage never panics, that
+// it selects one entry or fails, and that its errors are one clean line
+// of limited size.
+func FuzzSelectLayoutImage(f *testing.F) {
+	f.Add([]byte(`{"schemaVersion":2,"manifests":[{"digest":"sha256:00","annotations":{"org.opencontainers.image.ref.name":"1"}}]}`), "")
+	f.Add([]byte(`{"manifests":[{"annotations":{"org.opencontainers.image.ref.name":"a:1"}},{"annotations":{"org.opencontainers.image.ref.name":"b:1"}}]}`), "1")
+	f.Add([]byte(`{"manifests":[{"annotations":{"io.containerd.image.name":"x/y:z"}}]}`), "z")
+	f.Add([]byte(`{"manifests":[{}]}`), "\x1b[2J")
+	f.Add([]byte(`{"manifests":null}`), "")
+	f.Fuzz(func(t *testing.T, raw []byte, tag string) {
+		out, _, err := selectLayoutImage(raw, tag)
+		if err != nil {
+			msg := err.Error()
+			if len(msg) > 4096 || strings.ContainsAny(msg, "\n\r\x1b\x00") {
+				t.Fatalf("error %q", msg)
+			}
+			return
+		}
+		var idx struct {
+			Manifests []json.RawMessage `json:"manifests"`
+		}
+		if err := json.Unmarshal(out, &idx); err != nil || len(idx.Manifests) != 1 {
+			t.Fatalf("index %s: %v", out, err)
+		}
+	})
 }

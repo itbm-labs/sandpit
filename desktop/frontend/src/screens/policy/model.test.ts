@@ -10,6 +10,13 @@ import {
   globalRules,
   isPreset,
   MaxHosts,
+  OrgExpiryWarning,
+  orgExpiresSoon,
+  orgModeText,
+  orgRuleCount,
+  orgState,
+  presetBlock,
+  presetLabel,
   removeBlock,
   ruleFromForm,
   ruleHosts,
@@ -111,5 +118,61 @@ describe("check", () => {
     expect(decisionLabel("allow")).toEqual({ label: "Allowed", style: "ok" });
     expect(decisionLabel("ask")).toEqual({ label: "Asks you", style: "warn" });
     expect(decisionLabel("x")).toEqual({ label: "x", style: "" });
+  });
+});
+
+describe("organisation policy", () => {
+  const active = { state: "active" as api.OrgPolicyState };
+
+  it("tells the state, and takes an unknown state as not valid", () => {
+    expect(orgState(undefined)).toBe("none");
+    expect(orgState({ state: "none" as api.OrgPolicyState })).toBe("none");
+    expect(orgState(active)).toBe("active");
+    expect(orgState({ state: "expired" as api.OrgPolicyState })).toBe("expired");
+    expect(orgState({ state: "invalid" as api.OrgPolicyState })).toBe("invalid");
+    expect(orgState({ state: "<img src=x>" as api.OrgPolicyState })).toBe("invalid");
+  });
+
+  it("blocks the presets above the maximum preset", () => {
+    const org = { ...active, max_preset: "balanced" as api.Preset };
+    expect(presetBlock("deny-all", org)).toBe("");
+    expect(presetBlock("balanced", org)).toBe("");
+    expect(presetBlock("allow-all", org)).toBe("Your organisation allows at most the preset Balanced.");
+  });
+
+  it("blocks each preset but the one that the organisation sets", () => {
+    const org = { ...active, preset: "deny-all" as api.Preset };
+    expect(presetBlock("deny-all", org)).toBe("");
+    expect(presetBlock("balanced", org)).toBe(`Your organisation sets the preset ${presetLabel("deny-all")}.`);
+    expect(presetBlock("allow-all", org)).toContain("sets the preset");
+  });
+
+  it("blocks no preset when the policy is not active", () => {
+    expect(presetBlock("allow-all", undefined)).toBe("");
+    expect(presetBlock("allow-all", { state: "expired" as api.OrgPolicyState, max_preset: "deny-all" as api.Preset })).toBe("");
+    expect(presetBlock("allow-all", { ...active, max_preset: "wide-open" as api.Preset })).toBe("");
+  });
+
+  it("tells that a policy ends soon", () => {
+    const now = Date.parse("2026-06-01T00:00:00Z");
+    const at = (ms: number) => new Date(now + ms).toISOString();
+    expect(orgExpiresSoon({ ...active, expires: at(OrgExpiryWarning + 60_000) }, now)).toBe(false);
+    expect(orgExpiresSoon({ ...active, expires: at(OrgExpiryWarning - 60_000) }, now)).toBe(true);
+    expect(orgExpiresSoon({ ...active, expires: "not a date" }, now)).toBe(false);
+    expect(orgExpiresSoon({ state: "expired" as api.OrgPolicyState, expires: at(1000) }, now)).toBe(false);
+    expect(orgExpiresSoon({ ...active }, now)).toBe(false);
+  });
+
+  it("explains the mode and counts the locked rules", () => {
+    expect(orgModeText("closed")).toContain("allow rule of your organisation");
+    expect(orgModeText("open")).toContain("your rules also apply");
+    expect(orgModeText("other")).toBe("");
+    expect(orgRuleCount(undefined)).toBe(0);
+    expect(orgRuleCount({ rules: [{ id: "a" } as api.PolicyRule, { id: "b" } as api.PolicyRule] })).toBe(2);
+  });
+
+  it("tells that the organisation locked a rule", () => {
+    expect(removeBlock({ source: "org" as api.PolicyRuleSource, locked: true })).toBe("Your organisation locked the rule. You cannot change or remove it.");
+    expect(removeBlock({ source: "user" as api.PolicyRuleSource, locked: true })).toBe("The rule is locked.");
   });
 });

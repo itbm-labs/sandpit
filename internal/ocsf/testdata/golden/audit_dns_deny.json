@@ -1,0 +1,63 @@
+{
+  "class_uid": 4003,
+  "class_name": "DNS Activity",
+  "category_uid": 4,
+  "category_name": "Network Activity",
+  "activity_id": 1,
+  "activity_name": "Query",
+  "type_uid": 400301,
+  "type_name": "DNS Activity: Query",
+  "time": 1772359200123,
+  "severity_id": 2,
+  "severity": "Low",
+  "status_id": 2,
+  "status": "Failure",
+  "status_detail": "A query: no allow rule can match the name, so the gateway does not resolve it.",
+  "action_id": 2,
+  "action": "Denied",
+  "disposition_id": 2,
+  "disposition": "Blocked",
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Sandpit",
+      "vendor_name": "Sandpit",
+      "version": "1.4.0"
+    },
+    "log_name": "policy-log",
+    "original_time": "2026-03-01T10:00:00.123456789Z",
+    "profiles": [
+      "host",
+      "security_control"
+    ]
+  },
+  "device": {
+    "hostname": "devbox",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "src_endpoint": {
+    "name": "claude-app",
+    "type_id": 6,
+    "type": "Virtual"
+  },
+  "firewall_rule": {
+    "uid": "preset:default-deny",
+    "name": "preset:default-deny"
+  },
+  "policy": {
+    "name": "local"
+  },
+  "query": {
+    "hostname": "evil.example"
+  },
+  "rcode_id": 3,
+  "rcode": "NXDomain",
+  "unmapped": {
+    "sandpit": {
+      "path_type": "dns",
+      "kind": "network",
+      "duration_ms": 0
+    }
+  }
+}

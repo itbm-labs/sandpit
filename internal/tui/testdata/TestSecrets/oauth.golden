@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals    3 Network   [4 Secrets]   5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  NAME         SCOPE      KIND    STORE        UPDATED          HOSTS
+  anthropic    global     service file         2026-12-10 08:30 api.anthropic.com
+  corp-api     global     custom  file         2026-12-10 08:30 api.corp.example
+  github       claude-app service file         2026-12-10 08:30 api.github.com, github.com
+  npm          global     custom  helper:op    -                registry.npmjs.org
+> openai       global     oauth   file         2026-12-10 08:30 api.openai.com                      
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Name         openai
+ Scope        global
+ Kind         oauth
+ Variables    OPENAI_API_KEY
+ Hosts        api.openai.com
+ Store        file
+ Updated      2026-12-10 08:30:00
+ OAuth        openai, account me@example.com, from a login on the host
+ Token        expires at 2026-12-14 13:00
+
+
+
+
+
+
+
+
+
+
+ 5 secrets. No command shows a value.
+ n new secret • enter/s set the value • x remove • / filter • ? help • q quit

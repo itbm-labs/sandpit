@@ -45,6 +45,37 @@ func officialRef(name string) string {
 	return ref
 }
 
+// PromptPlaceholder is the item of Agent.Prompt that the prompt replaces.
+const PromptPlaceholder = "{prompt}"
+
+// PromptArgv returns the Prompt command of the agent with prompt in the
+// place of PromptPlaceholder. ok is false when the agent has no prompt
+// mode, or when Prompt does not have exactly one PromptPlaceholder item.
+// The command runs with no shell, so the prompt is one argument. The
+// caller must refuse a prompt that starts with "-", because the agent
+// can read such an argument as an option.
+func (a Agent) PromptArgv(prompt string) (argv []string, ok bool) {
+	if len(a.Prompt) == 0 || a.Prompt[0] == "" {
+		return nil, false
+	}
+	n := 0
+	for _, s := range a.Prompt {
+		if s == PromptPlaceholder {
+			n++
+		}
+	}
+	if n != 1 {
+		return nil, false
+	}
+	argv = slices.Clone(a.Prompt)
+	for i, s := range argv {
+		if s == PromptPlaceholder {
+			argv[i] = prompt
+		}
+	}
+	return argv, true
+}
+
 // builtins is the table of the built-in adapters. Set available to true
 // only when this version of Sandpit supports the agent. The Template of an
 // agent with an official agent template is the derived name of that
@@ -55,7 +86,9 @@ var builtins = []Agent{
 		Description: "Claude Code, the coding agent of Anthropic",
 		Template:    officialRef("claude-code"),
 		Command:     []string{"claude", "--dangerously-skip-permissions"},
-		Services:    []string{"anthropic", "aws", "github"},
+		// -p prints the answer to one prompt and ends.
+		Prompt:   []string{"claude", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
+		Services: []string{"anthropic", "aws", "github"},
 		// The API host, then the authorize and token hosts of the
 		// anthropic OAuth provider, so that a login in the sandbox works.
 		// console.anthropic.com is the token host of earlier versions of
@@ -71,6 +104,7 @@ var builtins = []Agent{
 		Env:   map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
 		Phase: 1,
 		OAuth: &OAuth{Service: "anthropic", Files: claudeFiles},
+		MCP:   claudeMCP,
 		// The session history, the task lists, the shell snapshots, the
 		// feature flag cache and the credential file of Claude Code.
 		StatePaths: []string{
@@ -84,13 +118,18 @@ var builtins = []Agent{
 		Description: "Codex CLI, the coding agent of OpenAI",
 		Template:    officialRef("codex"),
 		Command:     []string{"codex", "--dangerously-bypass-approvals-and-sandbox"},
-		Services:    []string{"openai", "github"},
+		// codex exec runs one prompt and ends. With no
+		// --skip-git-repo-check, it refuses a folder that is not a Git
+		// repository.
+		Prompt:   []string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", PromptPlaceholder},
+		Services: []string{"openai", "github"},
 		// The API host of an API key, then the authorize and token host
 		// and the API host of the openai OAuth provider (a ChatGPT
 		// login).
 		Rules: []string{"api.openai.com:443", "auth.openai.com:443", "chatgpt.com:443"},
 		Phase: 1,
 		OAuth: &OAuth{Service: "openai", Files: codexFiles},
+		MCP:   codexMCP,
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
@@ -101,6 +140,7 @@ var builtins = []Agent{
 		Description: "Gemini CLI, the coding agent of Google",
 		Template:    officialRef("gemini"),
 		Command:     []string{"gemini", "--yolo"},
+		Prompt:      []string{"gemini", "--yolo", "-p", PromptPlaceholder},
 		Services:    []string{"google", "github"},
 		// The API host of an API key, then the authorize host, the token
 		// and tokeninfo host and the Code Assist API host of the google
@@ -111,6 +151,7 @@ var builtins = []Agent{
 		},
 		Phase: 1,
 		OAuth: &OAuth{Service: "google", Files: geminiFiles},
+		MCP:   geminiMCP,
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
 		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
@@ -131,6 +172,7 @@ var builtins = []Agent{
 		Description: "GitHub Copilot CLI",
 		Template:    officialRef("copilot"),
 		Command:     []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry"},
+		Prompt:      []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "-p", PromptPlaceholder},
 		// The github service is for gh and Git. Copilot CLI reads its own
 		// token, COPILOT_GITHUB_TOKEN, before GH_TOKEN. Both services bind
 		// api.github.com; the proxy selects the owner of each request (see
@@ -149,6 +191,7 @@ var builtins = []Agent{
 			"COPILOT_TELEMETRY_DISABLED": "true",
 		},
 		Phase:     2,
+		MCP:       copilotMCP,
 		available: true,
 	},
 	{
@@ -156,6 +199,8 @@ var builtins = []Agent{
 		Description: "OpenCode, an open-source coding agent",
 		Template:    officialRef("opencode"),
 		Command:     []string{"opencode"},
+		// opencode run runs one prompt and ends.
+		Prompt: []string{"opencode", "run", PromptPlaceholder},
 		// The model providers that OpenCode reads from the environment,
 		// and github for gh and Git. The managed configuration of the
 		// template allows all tools and turns off session sharing.
@@ -170,6 +215,7 @@ var builtins = []Agent{
 		},
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
 		Phase:     2,
+		MCP:       opencodeMCP,
 		available: true,
 	},
 	{
@@ -177,6 +223,7 @@ var builtins = []Agent{
 		Description: "Kiro CLI, the coding agent of AWS",
 		Template:    officialRef("kiro"),
 		Command:     []string{"kiro-cli", "chat", "--trust-all-tools"},
+		Prompt:      []string{"kiro-cli", "chat", "--no-interactive", "--trust-all-tools", PromptPlaceholder},
 		Services:    []string{"kiro", "github"},
 		// The hosts of the kiro service. The sign-in and telemetry hosts
 		// are not in the rules.
@@ -189,9 +236,55 @@ var builtins = []Agent{
 		// auto-updater and the telemetry.
 		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
 		Phase:     2,
+		MCP:       kiroMCP,
 		available: true,
 	},
+	{
+		Name:        "docker-agent",
+		Description: "Docker Agent, the open-source agent runtime of Docker",
+		Template:    officialRef("docker-agent"),
+		// The template makes the agent file DockerAgentFile from the
+		// default agent of Docker Agent. The file also has the MCP
+		// gateway (see mcp.go). --yolo allows all tool calls.
+		Command: []string{"docker-agent", "run", "--yolo", DockerAgentFile},
+		// --exec runs one prompt with no terminal and ends. --last prints
+		// only the final answer.
+		Prompt: []string{"docker-agent", "run", "--exec", "--yolo", "--last", DockerAgentFile, PromptPlaceholder},
+		// The model providers that Docker Agent reads from the
+		// environment, and github for gh and Git. The default agent uses
+		// the first provider that has a key.
+		Services: []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		// The API hosts of the model providers and the model catalogue
+		// (models.dev). Docker Agent gets the catalogue when it starts
+		// and when it selects a model. As for claude, the Bedrock hosts
+		// come from the policy presets.
+		Rules: []string{
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+			"models.dev:443",
+		},
+		// The variables turn off the telemetry, its banner and the
+		// first-run tour.
+		Env: map[string]string{
+			"TELEMETRY_ENABLED":                  "false",
+			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
+			"DOCKER_AGENT_NO_TOUR":               "1",
+		},
+		Phase: 4,
+		// Docker Agent has no MCP adapter (MCP is nil). The agent file
+		// of the template reads the MCP variables of the sandbox. See
+		// mcp.go.
+		// The session database and the logs, and the OAuth tokens of
+		// the remote MCP servers with the key that seals them.
+		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		available:  true,
+	},
 }
+
+// DockerAgentFile is the guest path of the agent file that the official
+// docker-agent template makes. The commands of the docker-agent adapter
+// run it.
+const DockerAgentFile = "/etc/docker-agent/sandpit.yaml"
 
 func init() {
 	sort.Slice(builtins, func(i, j int) bool { return builtins[i].Name < builtins[j].Name })
@@ -220,9 +313,14 @@ func (a Agent) clone() Agent {
 	a.Rules = slices.Clone(a.Rules)
 	a.Env = maps.Clone(a.Env)
 	a.StatePaths = slices.Clone(a.StatePaths)
+	a.Prompt = slices.Clone(a.Prompt)
 	if a.OAuth != nil {
 		o := *a.OAuth
 		a.OAuth = &o
+	}
+	if a.MCP != nil {
+		mc := *a.MCP
+		a.MCP = &mc
 	}
 	return a
 }

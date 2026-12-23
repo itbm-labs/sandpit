@@ -43,10 +43,30 @@ export function Log(p: api$0.GetPolicyLogParams): $CancellablePromise<api$0.Netw
 }
 
 /**
+ * OrgPolicy returns the organisation policy of the daemon: its state,
+ * name, serial, expiry time, mode, presets, switches, constraints and
+ * locked rules. The state none means that the computer has no
+ * organisation policy. The text in the result is clean and has limits,
+ * because the bundle comes from a file on the host.
+ */
+export function OrgPolicy(): $CancellablePromise<api$0.OrgPolicy | null> {
+    return $Call.ByID(807651477);
+}
+
+/**
  * Policy returns the policy settings.
  */
 export function Policy(): $CancellablePromise<api$0.Policy | null> {
     return $Call.ByID(2953573425);
+}
+
+/**
+ * ReloadOrgPolicy makes the daemon read and check the organisation policy
+ * bundle now, and returns its new state. The daemon also reads the bundle
+ * every 30 seconds. A bundle that is not valid gives the state invalid.
+ */
+export function ReloadOrgPolicy(): $CancellablePromise<api$0.OrgPolicy | null> {
+    return $Call.ByID(3822640734);
 }
 
 /**

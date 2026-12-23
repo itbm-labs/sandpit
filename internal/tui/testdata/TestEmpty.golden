@@ -1,0 +1,30 @@
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network    4 Secrets    5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  NAME         AGENT        STATE     BACKEND      CPU     MEMORY WORKSPACE
+  No sandboxes. Start one with: sandpit run AGENT
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 0 sandboxes, 0 running
+ ↑/k up • ↓/j down • enter details • s start • S stop • x remove • / filter • ? help • q quit

@@ -3,7 +3,8 @@
 This page explains how Sandpit keeps your API keys, tokens and SSH keys out
 of the sandbox: the built-in services, the OAuth logins, the custom secrets,
 the placeholders, the injection on the host, the blocks for misuse, the
-secret store, and SSH agent forwarding.
+rate limits, the secret store, the credential helpers, and SSH agent
+forwarding.
 
 ## How credential injection works
 
@@ -70,6 +71,7 @@ store.
 | `copilot` | `github`, `copilot` |
 | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
 | `kiro` | `kiro`, `github` |
+| `docker-agent` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` |
 | `shell` | `github` |
 
 A sandbox from an earlier version of Sandpit gets the new services of its
@@ -312,6 +314,9 @@ expires, for example `in 7 hours`. The daemon refreshes the token before
 that time. `expired` tells you that the access token has expired. The
 gateway refreshes it at the next request of the agent. `login needed` tells
 you to log in again.
+
+For a secret that gets its value from a credential helper, the `STORE`
+column shows `helper:<name>`. See [Credential helpers](#credential-helpers).
 
 ## Copy a secret from your shell
 
@@ -764,6 +769,129 @@ The daemon holds at most 1024 custom secrets.
   the value and the definition. A running sandbox keeps the placeholder,
   but the gateway then does not replace it.
 
+## Kit credentials
+
+A kit asks for a credential with the capability `credential@1`. This
+section tells how the secret store gives the value. See
+[Credentials (credential@1)](kits.md#credentials-credential1) for the
+descriptor of a kit.
+
+### Where the value comes from
+
+- The value comes only from the secret store, by the service name of the
+  request. The daemon looks in the sandbox scope first, then in the global
+  scope.
+- A value with fewer than 8 bytes counts as missing. For a built-in
+  service, an AWS key or an OAuth record counts as missing.
+- A service name that is not a built-in service gets a kit secret. Set
+  it in the scope of the sandbox:
+
+  ```console
+  $ sandpit secret set acme-token --sandbox my-kit-box
+  ```
+
+  The daemon accepts the name only when a kit credential of the sandbox
+  uses it. In the global scope, the name must be in a kit credential of a
+  sandbox or of a kit on the host. Else `secret set` fails, as for an
+  unknown name.
+- A kit secret has no host and no guest variable. Only the kit credential
+  with the same name sends the value, to its inject domains. `sandpit
+  secret ls` shows a kit secret with the kind `custom` and no host. Remove
+  it with `sandpit secret rm`.
+- A custom secret (`sandpit secret set-custom`) with the name of a kit
+  credential also gives the kit credential its value.
+- In a sandbox with a kit credential, a custom secret with the same name
+  binds no host. The guest still gets its variable, but its placeholder and
+  its value are a credential misuse in each request. Only the inject rules
+  and the phases of the kits decide where the value goes.
+
+### Missing secrets
+
+- The create warns for each kit credential with no secret.
+- A start fails with the code `conflict` and the reason
+  `kit_credential_missing` when a required credential of a phase that the
+  start runs has no secret. The start fails before the install phase.
+- A start after a complete install needs only the secrets of the runtime
+  phase.
+- An optional credential with no secret gets no variable and no active
+  binding. The sandbox gets a warning.
+
+### Placeholders and bindings
+
+- The guest gets the placeholder `sandpit-kit-` and 32 letters and digits.
+  It never gets the value, also when the request has no `proxyManaged`.
+- The placeholder is the same in the two phases and after a restart.
+- The placeholder goes into each lifecycle hook that declares the variable.
+  A runtime credential also goes into the workload and each exec.
+- A binding is active only in the phases of its request. The install
+  bindings stop at the change to the runtime phase.
+- A stop makes all kit bindings inactive. A new daemon makes the bindings
+  of the current phase active again.
+- `sandpit template save` removes the values and the placeholders of kit
+  credentials from the template.
+
+### Inject rules
+
+The gateway puts the value into the requests that the inject rules of the
+kit select:
+
+- The inject rules work only over TLS.
+- `header` with no `format`, or with the format `%s`, writes the value.
+- `header` with `format` writes the format with the value in place of
+  `%s`. `%%` is a percent sign.
+- `scheme: basic` writes `Authorization: Basic` for `username:value`.
+- The request loses only the header of the rule of its host.
+
+The placeholder or the value of a kit credential is a credential misuse
+in these requests:
+
+- A request to another host.
+- A request in plain HTTP.
+- A request after the phase of the credential.
+
+The gateway blocks the request with the rule `builtin:credential-misuse`.
+The record names the binding `kit:SERVICE`. See
+[Misuse blocks](#misuse-blocks).
+
+### Approval of the hosts
+
+You approve each host that gets the value of a kit credential. The
+permission surface of the kits has the entry `SERVICE -> HOST` for each
+inject domain, each oauth resource host and the host of the oauth token
+endpoint. A grant and the kit state of a sandbox record these entries. So
+a kit update that sends the value to a new host needs a new approval,
+also when the service name stays the same. A create or a recreate with
+such a kit asks a kit approval, or fails with the reason
+`kit_approval_required`. See
+[Permissions](kits.md#permissions-grants-and-approvals).
+
+### Limits of kit credentials
+
+| Limit | Value |
+| --- | --- |
+| Inject rules of a credential | 64, with one rule for each domain |
+| Header name | 128 bytes |
+| Format | 1024 bytes |
+| User name of `scheme: basic` | 256 bytes, with no `:` |
+| Guest variable name | 128 bytes |
+
+A kit cannot inject these headers: `Host`, `Content-Length`,
+`Transfer-Encoding`, `Content-Encoding`, `Connection`, `Keep-Alive`,
+`Proxy-Connection`, `Proxy-Authorization`, `Proxy-Authenticate`, `TE`,
+`Trailer`, `Upgrade` and `Expect`.
+
+A kit cannot use these guest variables. The case of the letters does not
+matter.
+
+- The names that start with `SANDPIT` or `LD_`.
+- The reserved names of custom secrets: `PATH`, `HOME`, `SSH_AUTH_SOCK`,
+  and the proxy and CA variables. See [The definition](#the-definition).
+- `HOSTNAME`, `USER`, `LOGNAME`, `SHELL`, `PWD`, `TERM`, `IS_SANDBOX`,
+  `SANDBOX_NAME`, `SANDBOX_ID` and `WORKSPACE_DIR`.
+
+Two credentials with the same variable in one phase make the create fail
+with the reason `kit_invalid`.
+
 ## SSH agent forwarding
 
 SSH agent forwarding lets programs in a sandbox use the SSH keys of the
@@ -1040,6 +1168,76 @@ true for the records of all connections and HTTP requests of the sandbox,
 also for requests that the gateway allows or that a rule denies. The records
 of DNS queries show the name that the sandbox asked for.
 
+## Rate limits
+
+A rate limit stops a sandbox from using a credential too often, for example
+to spend all of your API credit. Set the limits in the settings file with
+the key `credentials.rate_limits`:
+
+```yaml
+credentials:
+  rate_limits:
+    anthropic: 100/m
+    tok: 2/m
+    kit:acme-token: 10/m
+    mcp:search: 30/m
+    "*": 1000/h
+```
+
+A limit is `N/s`, `N/m` or `N/h`, with `N` from 1 to 999999. The key is
+the name of a binding:
+
+| Key | Binding | The requests that count |
+|---|---|---|
+| `anthropic` | A built-in service. | Each request into which the gateway writes the value or the OAuth token of the service. A `POST` to a token endpoint of an OAuth login also counts. |
+| `tok` | A custom secret. | Each HTTPS request to its host with the placeholder in a header or in the query. A request to its host with a body that is not compressed also counts, because the gateway replaces the placeholder in the body while it sends the body. |
+| `kit:<credential name>` | A kit credential. | Each request into which the gateway writes the value or the token of the credential. |
+| `mcp:<server>` | The credential of an MCP server (`auth` in its definition). | Each message that the MCP gateway sends to the server. The event stream of the server and the end of a session do not count. |
+| `"*"` | Each binding that has no limit of its own. | As for the binding. Put `"*"` in quotes in YAML. |
+
+How a limit works:
+
+- Each sandbox has its own limits. Two sandboxes do not share a limit.
+- One request counts once for each binding, also when the gateway writes
+  the value in more than one place.
+- A limit of `N/m` lets `N` requests go at once. Then it lets one request
+  go each time `1/N` of a minute passes.
+- A request that uses two bindings goes only when both bindings have a
+  request left. Else the request takes nothing from either limit.
+- A request that the gateway blocks for misuse in its URL or in its
+  headers does not count. The gateway finds a misuse in the body only
+  after the count, so such a request counts.
+- The gateway reads the limits at each request. After you change the
+  settings file, reload the daemon. The new limit then applies at the next
+  request. The requests that a sandbox used stay used.
+- The limits are in the memory of the daemon. A restart of the daemon
+  gives each binding its full limit again. The removal of a sandbox
+  removes its limits.
+- The registry logins of a kit (`docker-auth@1`) and the registry
+  credentials of the [registry mirror](templates.md#registry-mirror) have
+  no rate limit.
+
+When a request is over the limit:
+
+- The gateway does not send the request.
+- The sandbox gets HTTP 429 (Too Many Requests) with a `Retry-After`
+  header. The header gives the number of seconds until the binding has a
+  request again. The page of the answer names the rule
+  `builtin:credential-rate-limit`, the binding and the limit.
+- The policy log gets a record with the decision `deny` and the rule
+  `builtin:credential-rate-limit`. The reason names the binding and the
+  limit.
+- The event stream gets an `alert` event with the kind `credential-rate`.
+  Its details have the sandbox, the binding, the limit and the host. A
+  sandbox gets at most one such alert in each minute for each binding.
+- For an MCP server, the sandbox gets the MCP error `-32003` with the rule
+  in its message. The MCP session stays open. The policy log gets a record
+  with the kind `mcp-call`, the decision `deny` and the rule
+  `builtin:credential-rate-limit`.
+
+No record, alert, log line or error has the value or the placeholder of a
+credential. See also [Configuration](configuration.md#keys).
+
 ## Response scrubbing
 
 The gateway removes the real values of all secrets of the sandbox from the
@@ -1072,8 +1270,9 @@ and `GET /v1/system/info` show the store that the daemon uses.
 - On a headless server, the store is a file. Protect the home folder of the
   user. Do not put it in backups that other people can read.
 
-Credential helpers for 1Password, Vault and cloud secret managers come in
-phase 4.
+A secret can also get its value from a credential helper. The value then
+stays in your password manager or secret manager, and the store keeps only
+a link to it. See [Credential helpers](#credential-helpers).
 
 ### The secret store on Windows
 
@@ -1102,8 +1301,256 @@ On Windows, the daemon uses these stores:
 - The secret file has no access list of its own. It is in your profile
   folder, which only you, the administrators and LocalSystem can read.
 
-## Features of later phases
+## Credential helpers
 
-| Feature | Phase |
+A credential helper is a program on the host of the daemon that gives the
+value of a secret, for example from a password manager or a cloud secret
+manager. The value does not go into the secret store of Sandpit. The store
+keeps only a link: the name of the helper and the key of the value in the
+helper. Each kind of secret can use a helper: a built-in service, a custom
+secret, and the scopes `global` and sandbox.
+
+The daemon runs the helper on the host when the gateway or another part of
+the daemon needs the value. The sandbox never runs the helper, and it gets
+only the placeholder, as for a secret in the store.
+
+### Use a helper
+
+1. List the helpers that the daemon finds:
+
+   ```console
+   $ sandpit secret helpers ls
+   NAME    VERSION   PATH
+   pass    1.0       /home/me/.config/sandpit/helpers/sandpit-credential-pass
+   ```
+
+2. List the keys of a helper, if the helper can list them:
+
+   ```console
+   $ sandpit secret helpers keys pass
+   ```
+
+3. Link a secret to a key of the helper:
+
+   ```console
+   $ sandpit secret set anthropic --helper pass --key api/anthropic
+   ```
+
+The helper gives the value in the form that `sandpit secret set` takes.
+For `aws`, this is the JSON of the `credential_process` format. A value of
+a custom secret must have at least 8 bytes. The gateway does not use a
+shorter value.
+
+To make a new custom secret that gets its value from a helper, give
+`--helper` and `--key` to `sandpit secret set-custom`:
+
+```console
+$ sandpit secret set-custom jira --host jira.example.com --helper pass --key work/jira
+```
+
+To change a custom secret that exists, use `sandpit secret set NAME
+--helper HELPER --key KEY`. The definition of the custom secret stays the
+same.
+
+When you link a secret to a helper, the daemon removes the value that its
+store has for the secret. A value write over a helper secret, for example
+`sandpit secret set anthropic --value-stdin`, fails. To give the secret a
+value again, remove the link with `sandpit secret rm NAME` first. The value
+in the helper stays. `sandpit secret rm` does not run the helper, so it
+also works when the helper fails. `sandpit secret login` replaces a helper
+secret with the tokens of the login.
+
+`sandpit secret helpers keys` needs the `admin` scope, because the names of
+the keys can tell what the secrets are. `sandpit secret ls` shows the name
+of the helper, never the key.
+
+### The cache
+
+The daemon keeps a value from a helper in memory for a time, so that the
+helper does not run for each request:
+
+- `--cache D` of `sandpit secret set` sets the time for one secret: `0`,
+  or from `10s` to `24h`. `0` uses the setting.
+- The setting `credential_helpers.cache_ttl` sets the time for the other
+  secrets. The default is `5m`. `0` turns off the cache.
+- A value never stays after the time `expires_at` that the helper gives.
+- A failed call stays in the cache for 10 seconds, so that a helper that
+  fails does not run for each request.
+
+A new link drops the value from the cache. A new value in the password
+manager has an effect after the cache time.
+
+### When a helper fails
+
+- When the helper has no value for the key (exit code 2), the secret counts
+  as missing, as a secret with no value.
+- When the helper fails in another way, the gateway does not send the
+  request, and the sandbox gets the answer `502 Bad Gateway`. The gateway
+  reads all secrets of the sandbox for each request that it decrypts or
+  that uses plain HTTP. So the failure also stops these requests to other
+  hosts, for example to the hosts of the other secrets of the sandbox,
+  until the helper works again.
+- When a sandbox starts while the helper fails, the sandbox does not get
+  the placeholder variable of the secret. Correct the helper, then restart
+  the sandbox.
+- The daemon log has the error, the exit code and the start of the error
+  output of the helper, with the key and the value removed.
+- The daemon sends an alert of the kind `credential-helper` (see
+  `sandpit system events`), at most one each 5 minutes for each secret.
+  The alert tells what to do, for example to log in to the password
+  manager.
+
+Run the helper by hand to find the problem. See [The protocol](#the-protocol).
+
+### Where the daemon finds a helper
+
+The program of the helper `NAME` is `sandpit-credential-NAME`
+(`sandpit-credential-NAME.exe` on Windows). A name has 1 to 32 lower case
+letters, digits and `-`, and starts with a letter or a digit. The daemon
+looks for the program in these folders, in this order:
+
+1. The folders of the setting `credential_helpers.dirs`. The default is
+   `<config>/helpers`, for example `~/.config/sandpit/helpers`.
+2. The folder of the daemon program. Helpers that come with Sandpit are
+   there.
+
+The first folder that has the program gives it. The daemon runs a program
+only when it is safe:
+
+- The program is a regular file, after symbolic links.
+- The program, the folder of the search, and the real folder of the program
+  belong to the user of the daemon or to root (on Windows: to the user of
+  the daemon, SYSTEM, Administrators or TrustedInstaller).
+- The group and other users cannot write to them. A folder with the sticky
+  bit, for example `/tmp`, is not safe.
+
+When a program is not safe, the daemon does not run it, and it does not
+look in the next folders. `sandpit secret helpers ls` shows the program
+with no version, and the daemon log tells why. To correct it, run for
+example `chmod go-w` on the program and its folder.
+
+### Built-in helpers
+
+Sandpit comes with five helpers. Each one runs the command-line tool of a
+password manager or a secret manager. Sandpit does not include the tools.
+Install and log in to the tool on the host of the daemon.
+
+| Helper | Tool | Key |
+| --- | --- | --- |
+| `1password` | `op read` | `op://VAULT/ITEM/[SECTION/]FIELD`, with an optional query such as `?attribute=otp` |
+| `vault` | `vault kv get` | `PATH#FIELD`, for example `secret/app/db#password` |
+| `aws` | `aws secretsmanager get-secret-value` | `NAME` or `ARN`, with an optional `#FIELD` for a secret that is a JSON object |
+| `gcp` | `gcloud secrets versions access` | `projects/P/[locations/L/]secrets/S[/versions/V]`. The default version is `latest`. |
+| `azure` | `az keyvault secret show` | `VAULT/NAME[/VERSION]`, with the name of the key vault |
+
+For example:
+
+```console
+$ sandpit secret set openai --helper 1password --key op://Work/OpenAI/credential
+```
+
+- The packages install the helpers in `/usr/bin`, next to `sandpitd`. The
+  tarball has them next to `sandpitd`.
+- The `1password` helper cannot list keys. The list of the other helpers
+  stops after 7 seconds or after 64 calls of the tool.
+- A helper finds its tool in `PATH`, then in these folders:
+  `/usr/local/bin`, `/opt/homebrew/bin`, `/snap/bin`,
+  `/usr/lib/google-cloud-sdk/bin`, `~/.local/bin`, `~/bin` and
+  `~/google-cloud-sdk/bin`.
+- The tool reads its configuration and its login from the home folder, for
+  example `~/.aws` or `~/.config/gcloud`. Other variables, for example
+  `VAULT_ADDR`, `VAULT_TOKEN`, `AWS_PROFILE`, `AWS_REGION`,
+  `OP_SERVICE_ACCOUNT_TOKEN`, `CLOUDSDK_CONFIG` and `AZURE_CONFIG_DIR`,
+  reach the tool only when the setting `credential_helpers.pass_env` names
+  them.
+- The tools take the key as arguments. So, while a tool runs, the process
+  list of the host shows the key. It never shows the value.
+- The error text of a helper hides each part of the key. A part with fewer
+  than 3 characters is hidden only where it is a full word.
+- When the tool is a batch file (`.bat` or `.cmd`, for example `az` and
+  `gcloud` on Windows), the helper refuses a key with one of the
+  characters `"&|<>^%!()`. The exit code is `4`. The keys of the `azure`
+  and `gcp` helpers cannot have these characters.
+
+### The organisation policy
+
+An organisation policy can limit the helpers with the list `helpers` of
+its constraints. The daemon then lists, links and runs only the helpers of
+the list. A secret that links to another helper gets no value, and the
+daemon sends an alert. When the organisation policy is not valid or has
+expired, the daemon runs no helper. See `sandpit policy org show`.
+
+### The protocol
+
+Write your own helper for a password manager or a secret manager that has
+no helper. A helper can be a script or a binary. The daemon runs it with no
+shell, with one argument: the verb. The daemon writes a JSON request on
+stdin, and reads a JSON answer on stdout.
+
+| Verb | stdin | stdout |
+| --- | --- | --- |
+| `get` | `{"version":1,"key":"KEY"}` | `{"version":1,"value":"VALUE","expires_at":"2026-01-02T15:04:05Z"}`. `expires_at` is optional. |
+| `list` | `{"version":1}` | `{"version":1,"keys":[{"key":"KEY","description":"TEXT"}]}`. `description` is optional. |
+| `version` | empty | `{"version":1,"name":"NAME","helper_version":"1.0"}`. `helper_version` is optional. |
+
+The exit code tells the result:
+
+| Exit code | Result |
 | --- | --- |
-| Credential helpers (`sandpit-credential-<name>`) | Phase 4 |
+| `0` | The answer is on stdout. |
+| `2` | The helper has no value for the key. |
+| `3` | The helper needs a login, or the password manager is locked. |
+| `4` | The helper does not accept the request, for example a verb that it does not support. |
+| Another code | The helper failed. |
+
+The rules of the protocol:
+
+- The key goes on stdin, never on the command line, so that other users
+  cannot see it in the process list.
+- The answer is one JSON object with only the fields of the protocol. The
+  daemon refuses an answer with other fields.
+- The answer has at most 1 MiB. A value has at most 64 KiB, and `list`
+  gives at most 10000 keys. A key has at most 4096 bytes.
+- The daemon reads at most 4 KiB of stderr, and writes its start to the
+  daemon log. Do not write the value to stderr.
+- One call can take at most the time of the setting
+  `credential_helpers.timeout` (default `10s`). Then the daemon stops the
+  helper.
+- The helper gets only these variables: `PATH`, `HOME`, `XDG_RUNTIME_DIR`,
+  `DBUS_SESSION_BUS_ADDRESS` (on Windows also `USERPROFILE`, `APPDATA`,
+  `LOCALAPPDATA` and `SystemRoot`), the variables of the setting
+  `credential_helpers.pass_env`, and `SANDPIT_CREDENTIAL_HELPER=1`.
+
+This helper gives one value from a file:
+
+```sh
+#!/bin/sh
+# sandpit-credential-file: gives the content of ~/.tokens/KEY.
+case "$1" in
+get)
+	key=$(sed -n 's/.*"key":"\([A-Za-z0-9_-]*\)".*/\1/p')
+	[ -n "$key" ] && [ -f "$HOME/.tokens/$key" ] || exit 2
+	printf '{"version":1,"value":"%s"}\n' "$(cat "$HOME/.tokens/$key")" ;;
+version)
+	printf '{"version":1,"name":"file"}\n' ;;
+*)
+	exit 4 ;;
+esac
+```
+
+This example does not escape the value for JSON. Use it only for values
+with no `"` and no `\`.
+
+### Security of the helpers
+
+- A helper runs as the user of the daemon, with the rights of that user.
+  Install only helpers that you trust.
+- The key never goes into a log, an event or an error message, because the
+  name of a key can tell what the secret is.
+- The value never goes into a log, an event or an error message. The
+  sandbox gets only the placeholder.
+- The daemon keeps a value only in memory, for the cache time. It never
+  writes a value from a helper to a file.
+- The links are in `<config>/secret-helpers.json` (mode 0600), with no
+  values. When this file is not valid, the daemon does not start. Correct
+  the file, or move it away to remove all links.

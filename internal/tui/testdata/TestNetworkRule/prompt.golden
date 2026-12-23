@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals   [3 Network]   4 Secrets    5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Allow 203.0.113.7:8443 for the sandbox claude-app?                       │            
+            │                                                                          │            
+            │ Rule: allow network to 203.0.113.7:8443                                  │            
+            │ Scope: the sandbox claude-app                                            │            
+            │                                                                          │            
+            │ The rule is for this exact host and port. It has no wildcard.            │            
+            │                                                                          │            
+            │ y: add the rule   n: cancel                                              │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 4 records. Following the log.
+ y add the rule • n cancel

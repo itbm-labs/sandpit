@@ -263,9 +263,9 @@ func TestPortPublishRunning(t *testing.T) {
 	if _, err := io.ReadFull(c, b); err != nil {
 		t.Fatal(err)
 	}
-	if p := te.portOf(sb.Name, addr); p.Connections != 1 {
-		t.Fatalf("connections: %+v", p)
-	}
+	// The forwarder removes the connection of echoThrough a short time
+	// after the echo ends, so the count can be 2 for a short time.
+	eventually(t, "one open connection", func() bool { return te.portOf(sb.Name, addr).Connections == 1 })
 
 	// The same publish again is not an error, and changes nothing.
 	n := len(pe.states(addr.Port()))

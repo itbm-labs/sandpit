@@ -206,12 +206,17 @@ func (s *TemplateService) ServiceShutdown() error {
 	return nil
 }
 
-// builds runs the template builds.
+// builds runs the template builds, or the kit builds of the KitService.
 type builds struct {
 	cli  CLI
 	emit Emitter
 	host string
 	stat func(string) (os.FileInfo, error)
+	// event is the name of the Wails event of the output: EventBuild or
+	// EventKitBuild.
+	event string
+	// prefix starts the ID of each build, for example "build-".
+	prefix string
 
 	mu  sync.Mutex
 	m   map[string]*build
@@ -231,7 +236,13 @@ type build struct {
 }
 
 func newBuilds(cli CLI, emit Emitter, host string) *builds {
-	return &builds{cli: cli, emit: emit, host: host, stat: os.Stat, m: map[string]*build{}}
+	return newBuildsFor(cli, emit, host, EventBuild, "build-")
+}
+
+// newBuildsFor returns a runner of builds that sends its output as the
+// event of the name event. The ID of each build starts with prefix.
+func newBuildsFor(cli CLI, emit Emitter, host, event, prefix string) *builds {
+	return &builds{cli: cli, emit: emit, host: host, stat: os.Stat, event: event, prefix: prefix, m: map[string]*build{}}
 }
 
 // buildArgs checks a request and returns the arguments of the CLI. Each
@@ -311,6 +322,12 @@ func (b *builds) start(req BuildRequest) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return b.run(req, args)
+}
+
+// run starts the CLI with args, which the caller checked. req is the
+// request that BuildInfo shows.
+func (b *builds) run(req BuildRequest, args []string) (string, error) {
 	b.mu.Lock()
 	running := 0
 	for _, x := range b.m {
@@ -323,7 +340,7 @@ func (b *builds) start(req BuildRequest) (string, error) {
 		return "", errorf(CodeConflict, "%d builds run already; wait for a build to end", MaxBuilds)
 	}
 	b.seq++
-	id := "build-" + strconv.Itoa(b.seq)
+	id := b.prefix + strconv.Itoa(b.seq)
 	x := &build{info: BuildInfo{ID: id, Request: req, StartedAt: time.Now()}}
 	b.m[id] = x
 	b.mu.Unlock()
@@ -400,7 +417,7 @@ func (b *builds) flushLoop(x *build, stop, flushed chan struct{}) {
 			x.pending = nil
 			b.mu.Unlock()
 			if len(lines) > 0 {
-				b.emit.Emit(EventBuild, BuildEvent{ID: x.info.ID, Lines: lines, First: first})
+				b.emit.Emit(b.event, BuildEvent{ID: x.info.ID, Lines: lines, First: first})
 			}
 		}
 	}
@@ -422,7 +439,7 @@ func (b *builds) finish(x *build, code int, msg string) {
 	x.pending = nil
 	b.prune()
 	b.mu.Unlock()
-	b.emit.Emit(EventBuild, BuildEvent{ID: x.info.ID, Lines: lines, First: first, Done: true, ExitCode: code, Error: msg})
+	b.emit.Emit(b.event, BuildEvent{ID: x.info.ID, Lines: lines, First: first, Done: true, ExitCode: code, Error: msg})
 }
 
 // prune removes the oldest finished builds over maxFinishedBuilds. The

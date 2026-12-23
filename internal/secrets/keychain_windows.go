@@ -7,8 +7,12 @@ import (
 )
 
 // The keychain on Windows is Credential Manager. go-keyring keeps each item
-// as a generic credential with the target "sandpit:<user>". A credential
-// holds at most 2560 bytes, so a large value goes in parts (chunks.go).
+// as a generic credential with the target "<service>:<user>", for example
+// "sandpit:global/openai" for the daemon and "sandpit-host:host/prod.token"
+// for a store with Options.Service "sandpit-host". A credential holds at
+// most 2560 bytes, so a large value goes in parts (chunks.go). The probe
+// below uses the service of the daemon: it tells if Credential Manager
+// works, for each service.
 
 // errNoLogonCredentials is the error of the probe in a logon session that
 // has no credentials.

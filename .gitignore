@@ -13,3 +13,8 @@ go.work.sum
 /desktop/frontend/node_modules/
 /desktop/frontend/dist/*
 !/desktop/frontend/dist/.gitkeep
+
+# The SDKs: the Python virtual environment of make sdk-generate,
+# sdk-check and sdk-test, and the npm packages.
+/.cache/
+/sdk/*/node_modules/

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/itbm/sandpit/pkg/api"
@@ -24,6 +25,12 @@ func newDemo(fake *clienttest.Server, now time.Time) *demo {
 func ptr[T any](v T) *T { return &v }
 
 // The IDs of the demo sandboxes.
+// The screen size of the display of the demo sandbox claude-my-app.
+const (
+	demoDisplayWidth  = 1280
+	demoDisplayHeight = 800
+)
+
 const (
 	idClaude = "5a1d0c0ffee1"
 	idCodex  = "5a1d0c0ffee2"
@@ -65,6 +72,7 @@ func (d *demo) load() {
 			GuestPort: 3000, HostPort: 3000, HostIp: ptr("127.0.0.1"),
 			Protocol: ptr(api.PortProtocolTcp), State: ptr(api.PortStateListening), Sandbox: ptr("claude-my-app"),
 		}},
+		Display: &api.DisplaySize{Width: demoDisplayWidth, Height: demoDisplayHeight},
 	})
 	d.fake.AddSandbox(api.Sandbox{
 		Id: idCodex, Name: "codex-api", Agent: "codex", Backend: "libkrun",
@@ -87,6 +95,10 @@ func (d *demo) load() {
 		State: api.SandboxStateError, Mode: api.Mountless, CreatedAt: d.now.Add(-5 * time.Minute),
 		Error:    ptr("The sandbox stopped: the disk limit (2 GiB) is full."),
 		Template: api.TemplateRef{Ref: "ghcr.io/itbm/sandpit/base:1"},
+	})
+	// The display of claude-my-app shows the demo desktop.
+	d.fake.SetDisplayHandler(func(sandbox string, c net.Conn) {
+		_ = serveDemoDisplay(demoDisplayWidth, demoDisplayHeight, sandbox+":99 (demo)", c)
 	})
 
 	d.fake.Lock()

@@ -9,9 +9,9 @@ import (
 	"github.com/itbm/sandpit/internal/guestproto"
 )
 
-// The BROWSER and review folders of the guest are system paths: a mount
-// must not cover them, be in them or be one of them. A folder with a
-// similar name is not a system path.
+// The BROWSER, review and kit folders of the guest are system paths: a
+// mount must not cover them, be in them or be one of them. A folder with
+// a similar name is not a system path.
 func TestCheckDestinationGuestFolders(t *testing.T) {
 	for _, dst := range []string{
 		guestproto.BrowserSocketDir,
@@ -20,6 +20,8 @@ func TestCheckDestinationGuestFolders(t *testing.T) {
 		guestproto.ReviewDir,
 		guestproto.ReviewUpperDir,
 		guestproto.ReviewLowerDir,
+		guestproto.KitDir,
+		guestproto.KitDir + "/cred",
 		"/run",
 	} {
 		xerr := checkDestination(dst)
@@ -31,14 +33,14 @@ func TestCheckDestinationGuestFolders(t *testing.T) {
 			t.Errorf("checkDestination(%q): message %q", dst, xerr.Message)
 		}
 	}
-	for _, dst := range []string{"/run/sandpit-browsers", "/run/sandpit-reviews", "/srv/sandpit-review"} {
+	for _, dst := range []string{"/run/sandpit-browsers", "/run/sandpit-reviews", "/srv/sandpit-review", "/run/sandpit-kits", "/srv/sandpit-kit"} {
 		if xerr := checkDestination(dst); xerr != nil {
 			t.Errorf("checkDestination(%q) = %v, want no error", dst, xerr)
 		}
 	}
 }
 
-// The create check refuses a mount at or in the BROWSER and review
+// The create check refuses a mount at or in the BROWSER, review and kit
 // folders, and makes no sandbox.
 func TestCreateRefusesGuestFolders(t *testing.T) {
 	te := newTestEnv(t)
@@ -50,6 +52,8 @@ func TestCreateRefusesGuestFolders(t *testing.T) {
 		"/run/sandpit-review",
 		"/run/sandpit-review/lower",
 		"/run/sandpit-review/upper/x",
+		"/run/sandpit-kit",
+		"/run/sandpit-kit/x",
 	} {
 		t.Run(dst, func(t *testing.T) {
 			_, err := te.m.Create(context.Background(), CreateRequest{

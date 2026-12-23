@@ -25,20 +25,29 @@ import (
 //     default template of an agent. It reads oauth.open_command each time
 //     it opens a login URL on the host. The registry mirror reads
 //     mirror.max_size and mirror.host_credentials each time it uses them.
+//     The MCP gateway reads mcp.call_timeout and mcp.max_result for each
+//     MCP request, and mcp.helper.idle_timeout each time it examines the
+//     helper sandboxes. The daemon reads mcp.helper.resources each time it
+//     makes a helper sandbox. The event sinks apply a change of
+//     event_sinks at the reload. The gateway reads credentials.rate_limits
+//     for each request into which it writes a credential. The daemon reads
+//     the credential_helpers keys each time it calls a credential helper.
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon
 //     reads file_events.enabled, file_events.max_watches,
-//     oauth.browser_shim and mirror.enabled when a sandbox starts. A
-//     running sandbox keeps the values of its start.
+//     oauth.browser_shim, mirror.enabled and mcp.gateway when a sandbox
+//     starts. A running sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
-//     (decision_hooks and network.upstream_ca_file) only when it starts.
+//     (decision_hooks, network.upstream_ca_file, remote.ssh, the
+//     remote.tls keys and drivers.plugins) only when it starts. The
+//     daemon log tells when a reload changes one of them.
 //
-// SetApprovals and SetDefaults change the file and reload it. They keep
-// the comments and the other keys of the file.
+// SetApprovals, SetDefaults and SetMCPGateway change the file and reload
+// it. They keep the comments and the other keys of the file.
 type Live struct {
 	path string
-	// wmu orders Reload, SetApprovals and SetDefaults: each holds it from
+	// wmu orders Reload and the Set methods: each holds it from
 	// the read of the file to the update of cur, so that a reload cannot
 	// put back the settings of a file that a writer changed since.
 	wmu sync.Mutex
@@ -94,6 +103,21 @@ func (l *Live) SetApprovals(enabled bool, timeout time.Duration) error {
 	})
 }
 
+// SetMCPGateway writes mcp.gateway to the file and reloads it. It keeps
+// the comments and the other keys of the file. It does not change a file
+// with an error: the error is a *FileError. A change applies at the next
+// start of a sandbox.
+func (l *Live) SetMCPGateway(enabled bool) error {
+	return l.write(func(root *yaml.Node) error {
+		v := mapValue(root, "mcp")
+		if v.Kind != yaml.MappingNode {
+			*v = emptyMap(v)
+		}
+		setScalar(v, "gateway", fmt.Sprint(enabled), "!!bool")
+		return nil
+	})
+}
+
 // SetDefaults writes the default backend and the default resources of new
 // sandboxes to the file, and reloads it. An empty backend keeps the backend
 // key of the file. A nil r keeps the resources keys of the file. Else
@@ -107,7 +131,8 @@ func (l *Live) SetApprovals(enabled bool, timeout time.Duration) error {
 // write a file that Load would refuse. It does not change a file with an
 // error: the error is a *FileError. A change applies to new sandboxes.
 func (l *Live) SetDefaults(backend string, r *Resources) error {
-	if err := validateBackend(backend); err != nil {
+	// The backend can be a driver plug-in of the current settings.
+	if err := validateBackend(backend, l.Get().Drivers.Plugins); err != nil {
 		return err
 	}
 	if r != nil {
@@ -171,8 +196,7 @@ func (l *Live) SetDefaults(backend string, r *Resources) error {
 	})
 }
 
-// write changes the file with edit and reloads it, for SetApprovals and
-// SetDefaults.
+// write changes the file with edit and reloads it, for the Set methods.
 func (l *Live) write(edit func(root *yaml.Node) error) error {
 	l.wmu.Lock()
 	defer l.wmu.Unlock()

@@ -1,0 +1,38 @@
+{
+    "SecretList": [
+        {
+            "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:e2e/plain-siLgqf",
+            "Name": "e2e/plain",
+            "LastChangedDate": 1797798195,
+            "SecretVersionsToStages": {
+                "665913fc-450c-40eb-b1d3-68ad8ebe92e7": [
+                    "AWSCURRENT"
+                ]
+            },
+            "CreatedDate": 1797798195
+        },
+        {
+            "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:e2e/json-DWwARk",
+            "Name": "e2e/json",
+            "Description": "A JSON secret",
+            "LastChangedDate": 1797798196,
+            "SecretVersionsToStages": {
+                "ee19bcb6-7a21-4900-80b4-a50575160562": [
+                    "AWSCURRENT"
+                ]
+            },
+            "CreatedDate": 1797798196
+        },
+        {
+            "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:e2e/bin-oVTWGz",
+            "Name": "e2e/bin",
+            "LastChangedDate": 1797798196,
+            "SecretVersionsToStages": {
+                "0ef475d6-88e2-489e-a083-c9f7215f46db": [
+                    "AWSCURRENT"
+                ]
+            },
+            "CreatedDate": 1797798196
+        }
+    ]
+}

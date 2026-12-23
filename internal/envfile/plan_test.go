@@ -3,6 +3,9 @@ package envfile
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -665,5 +668,296 @@ func TestPlanSensitiveKeyFile(t *testing.T) {
 	}
 	if !hasText(changes, want) {
 		t.Fatalf("Changes %q has no %q", changes, want)
+	}
+}
+
+const mcpPlanFile = `version: 1
+mcp:
+  servers:
+    - {name: linear, url: "https://mcp.linear.app/u/abc123secret/mcp?team=web", auth: {oauth: true}}
+    - name: fetch
+      command: uvx
+      args: [mcp-server-fetch]
+      secrets: {GITHUB_TOKEN: gh-token}
+      network: {allow: [api.github.com]}
+      forward: [sampling]
+sandboxes:
+  web: {agent: claude, name: web-dev}
+  api: {agent: codex, name: api-dev, mcp: [fetch]}
+  db: {agent: claude, name: db-dev, mode: mountless, mcp: []}
+`
+
+// putMCP puts a definition in the fake daemon, with the source of spec.
+func (e *testEnv) putMCP(t *testing.T, scope, name string, spec api.McpServerSpec) {
+	t.Helper()
+	if _, err := e.c.PutMCPServer(context.Background(), scope, name, spec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func changeTexts(it *Item) []string {
+	var out []string
+	for _, c := range it.Changes() {
+		out = append(out, c.Text)
+	}
+	return out
+}
+
+func TestPlanMCPNew(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, mcpPlanFile)
+	p := e.plan(t, f)
+
+	web := p.Item("web")
+	if web.Action() != ActionCreate || len(web.AddMCP) != 2 || web.AddMCP[0].Name != "linear" || web.AddMCP[1].Name != "fetch" {
+		t.Fatalf("web: action %s, add %+v", web.Action(), web.AddMCP)
+	}
+	for _, m := range web.AddMCP {
+		if m.Reason != MCPNew || m.Spec.Source == nil || *m.Spec.Source != api.McpServerSourceEnv {
+			t.Fatalf("change %+v", m)
+		}
+	}
+	lin := web.AddMCP[0].Spec
+	if lin.Transport != api.McpTransportHTTP || str(lin.Url) != "https://mcp.linear.app/u/abc123secret/mcp?team=web" || lin.Auth == nil || !boolOr(lin.Auth.Oauth) {
+		t.Fatalf("linear spec %+v", lin)
+	}
+	fetch := web.AddMCP[1].Spec
+	if fetch.Transport != api.McpTransportStdio || strings.Join(strs(fetch.Command), " ") != "uvx mcp-server-fetch" ||
+		(*fetch.Secrets)["GITHUB_TOKEN"] != "gh-token" || (*fetch.Forward)[0] != api.McpForwardSampling {
+		t.Fatalf("fetch spec %+v", fetch)
+	}
+	if api := p.Item("api"); len(api.AddMCP) != 1 || api.AddMCP[0].Name != "fetch" {
+		t.Fatalf("api: add %+v", api.AddMCP)
+	}
+	if db := p.Item("db"); len(db.AddMCP) != 0 || hasText(db.Sensitive, "MCP server") {
+		t.Fatalf("db: add %+v, sensitive %q", db.AddMCP, db.Sensitive)
+	}
+
+	// Sensitive names each server, the host of a remote server and not its
+	// URL, the command, the hosts and the secrets of a local server.
+	for _, want := range []string{
+		"MCP server linear: connects to https://mcp.linear.app with an OAuth login of the host",
+		`MCP server fetch: runs "uvx" "mcp-server-fetch" in a helper sandbox that can connect to "api.github.com", with the secrets gh-token; it can send sampling requests to the agent`,
+	} {
+		if !slices.Contains(web.Sensitive, want) {
+			t.Errorf("Sensitive %q has no %q", web.Sensitive, want)
+		}
+	}
+	texts := changeTexts(web)
+	if !hasText(texts, "define the MCP server linear (new; it waits for an approval") {
+		t.Errorf("Changes %q", texts)
+	}
+	for _, c := range web.Changes() {
+		if strings.Contains(c.Text, "define the MCP server") && !c.Sensitive {
+			t.Errorf("change %q is not sensitive", c.Text)
+		}
+	}
+	// The secret of the local server does not exist.
+	if !hasText(web.Warnings, "the MCP server fetch uses the secret gh-token, which does not exist") {
+		t.Errorf("warnings %q", web.Warnings)
+	}
+	// No text of the plan has the query of the URL.
+	all := strings.Join(append(append(texts, web.Sensitive...), web.Warnings...), "\n")
+	if strings.Contains(all, "abc123secret") || strings.Contains(all, "/u/") || strings.Contains(all, "team=") {
+		t.Fatalf("the plan shows the URL: %s", all)
+	}
+
+	// A custom secret of the entry, or a secret of the global scope, is
+	// not missing.
+	e.srv.Lock()
+	e.srv.Secrets["global/gh-token"] = api.Secret{Scope: "global", Name: "gh-token", Kind: api.SecretKindCustom}
+	e.srv.Unlock()
+	if w := e.plan(t, f).Item("web").Warnings; hasText(w, "gh-token") {
+		t.Fatalf("warnings %q", w)
+	}
+}
+
+func TestPlanMCPExisting(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, mcpPlanFile)
+	e.srv.AddSandbox(api.Sandbox{Name: "web-dev", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		State: api.SandboxStateRunning, Labels: labels(f, "web"), AgentSession: &api.AgentSession{Running: true}})
+	p := e.plan(t, f, "web")
+	it := p.Item("web")
+	// The scope has no definitions: both are new.
+	if it.Action() != ActionUpdate || len(it.AddMCP) != 2 {
+		t.Fatalf("action %s, add %+v", it.Action(), it.AddMCP)
+	}
+
+	// linear is the same as in the file, fetch changed, old is not in the
+	// file, and a user definition has another name.
+	env := func(spec api.McpServerSpec) api.McpServerSpec {
+		spec.Source = ptr(api.McpServerSourceEnv)
+		return spec
+	}
+	e.putMCP(t, "web-dev", "linear", it.AddMCP[0].Spec)
+	changed := it.AddMCP[1].Spec
+	changed.NetworkAllow = &[]string{"api.github.com", "uploads.github.com"}
+	e.putMCP(t, "web-dev", "fetch", changed)
+	e.putMCP(t, "web-dev", "old", env(api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://old.example/mcp")}))
+	e.putMCP(t, "web-dev", "mine", api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://mine.example/mcp")})
+	e.putMCP(t, "other-dev", "old2", env(api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://old.example/mcp")}))
+
+	it = e.plan(t, f, "web").Item("web")
+	if len(it.AddMCP) != 1 || it.AddMCP[0].Name != "fetch" || it.AddMCP[0].Reason != MCPChanged {
+		t.Fatalf("add %+v", it.AddMCP)
+	}
+	if !slices.Equal(it.RemoveMCP, []string{"old"}) {
+		t.Fatalf("remove %q", it.RemoveMCP)
+	}
+	if !slices.Equal(it.mcpWaiting, []string{"linear"}) {
+		t.Fatalf("waiting %q", it.mcpWaiting)
+	}
+	texts := changeTexts(it)
+	for _, want := range []string{"remove the MCP server old", "define the MCP server fetch (changed;"} {
+		if !hasText(texts, want) {
+			t.Errorf("Changes %q has no %q", texts, want)
+		}
+	}
+
+	// The file is as the scope: no change.
+	e.putMCP(t, "web-dev", "fetch", it.AddMCP[0].Spec)
+	if err := e.c.DeleteMCPServer(context.Background(), "web-dev", "old"); err != nil {
+		t.Fatal(err)
+	}
+	it = e.plan(t, f, "web").Item("web")
+	if it.Action() != ActionNone || len(it.AddMCP)+len(it.RemoveMCP) != 0 {
+		t.Fatalf("action %s, add %+v, remove %q", it.Action(), it.AddMCP, it.RemoveMCP)
+	}
+
+	// A definition with the source user and a name of the file stays, with
+	// a warning.
+	e.putMCP(t, "web-dev", "linear", api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://mine.example/mcp")})
+	it = e.plan(t, f, "web").Item("web")
+	if len(it.AddMCP)+len(it.RemoveMCP) != 0 || !hasText(it.Warnings, "sandbox web-dev already has the MCP server linear, which did not come from an environment file") {
+		t.Fatalf("add %+v, remove %q, warnings %q", it.AddMCP, it.RemoveMCP, it.Warnings)
+	}
+}
+
+// A daemon with no MCP gateway is not an error for an entry with no MCP
+// servers.
+func TestPlanMCPUnavailable(t *testing.T) {
+	e := newTestEnv(t)
+	c := e.noMCPClient(t)
+	f := e.load(t, mcpPlanFile)
+	e.srv.AddSandbox(api.Sandbox{Name: "web-dev", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct, Labels: labels(f, "web")})
+	e.srv.AddSandbox(api.Sandbox{Name: "db-dev", Agent: "claude", Mode: api.Mountless, Labels: labels(f, "db")})
+	if _, err := NewPlan(context.Background(), c, f, []string{"db"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := NewPlan(context.Background(), c, f, []string{"web"})
+	if err == nil || !strings.Contains(err.Error(), "read the MCP servers of sandbox web-dev") {
+		t.Fatalf("error %v", err)
+	}
+	// A new sandbox with MCP servers stops at the plan too, before the
+	// create.
+	_, err = NewPlan(context.Background(), c, f, []string{"api"})
+	if err == nil || !strings.Contains(err.Error(), "read the MCP servers of sandbox api-dev") {
+		t.Fatalf("error %v", err)
+	}
+}
+
+// The plan of a new sandbox reads the definitions that its scope already
+// has, as Apply does after the create.
+func TestPlanMCPNewScope(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, mcpPlanFile)
+	env := api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://old.example/mcp"), Source: ptr(api.McpServerSourceEnv)}
+	e.putMCP(t, "web-dev", "old", env)
+	e.putMCP(t, "web-dev", "linear", api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://mine.example/mcp")})
+	it := e.plan(t, f, "web").Item("web")
+	if it.Action() != ActionCreate || len(it.AddMCP) != 1 || it.AddMCP[0].Name != "fetch" || it.AddMCP[0].Reason != MCPNew {
+		t.Fatalf("action %s, add %+v", it.Action(), it.AddMCP)
+	}
+	if !slices.Equal(it.RemoveMCP, []string{"old"}) {
+		t.Fatalf("remove %q", it.RemoveMCP)
+	}
+	if !hasText(it.Warnings, "sandbox web-dev already has the MCP server linear, which did not come from an environment file") {
+		t.Fatalf("warnings %q", it.Warnings)
+	}
+}
+
+// The sensitive item of a local server names its template, because the
+// template gives the programs that run with the secrets of the server.
+func TestPlanMCPSensitiveTemplate(t *testing.T) {
+	f, err := parseText(t, mcpGoodFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := mcpSensitive(f.LookupMCP("fetch").def())
+	want := `MCP server fetch: runs "uvx" "mcp-server-fetch" "--verbose" in a helper sandbox of the template "ghcr.io/example/fetch:1" that can connect to "api.github.com", with the secrets github`
+	if got != want {
+		t.Fatalf("Sensitive\n%s\nwant\n%s", got, want)
+	}
+	got = mcpSensitive(f.LookupMCP("search").def())
+	want = "MCP server search: connects to https://search.example.com with the secret search-key; it can send sampling requests to the agent; only for the agents claude"
+	if got != want {
+		t.Fatalf("Sensitive\n%s\nwant\n%s", got, want)
+	}
+}
+
+// noMCPTransport answers the list of MCP servers as a daemon with no MCP
+// gateway, and sends the other requests to rt.
+type noMCPTransport struct{ rt http.RoundTripper }
+
+func (n noMCPTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/v1/mcp/servers" {
+		body := `{"code":"unavailable","message":"the MCP gateway of the daemon is not available"}`
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Status: "503 Service Unavailable", Proto: "HTTP/1.1", ProtoMajor: 1, ProtoMinor: 1,
+			Header: http.Header{"Content-Type": {"application/json"}}, Body: io.NopCloser(strings.NewReader(body)),
+			ContentLength: int64(len(body)), Request: r}, nil
+	}
+	return n.rt.RoundTrip(r)
+}
+
+// noMCPClient returns a client of the fake daemon that has no MCP gateway.
+func (e *testEnv) noMCPClient(t *testing.T) *client.Client {
+	t.Helper()
+	rt := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "unix", e.srv.Socket)
+	}}
+	t.Cleanup(rt.CloseIdleConnections)
+	c, err := client.New(e.srv.Host(), client.WithHTTPClient(&http.Client{Transport: noMCPTransport{rt}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestPlanDisplay(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: claude-web\n    display: 1024x768\n  plain:\n    agent: claude\n    name: plain\n")
+	it := e.plan(t, f).Item("web")
+	if d := it.Request.Display; d == nil || d.Width != 1024 || d.Height != 768 {
+		t.Fatalf("request display %+v", d)
+	}
+	var texts []string
+	for _, c := range it.Changes() {
+		texts = append(texts, c.Text)
+	}
+	if !hasText(texts, "with a display of 1024x768") {
+		t.Errorf("Changes %q has no display", texts)
+	}
+	if d := e.plan(t, f).Item("plain").Request.Display; d != nil {
+		t.Errorf("an entry with no display sent %+v", d)
+	}
+
+	// The display is fixed at create, so another size is drift.
+	e.srv.AddSandbox(api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		Labels: labels(f, "web"), Display: &api.DisplaySize{Width: 800, Height: 600}})
+	e.srv.AddSandbox(api.Sandbox{Name: "plain", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		Labels: labels(f, "plain"), Display: &api.DisplaySize{Width: 1280, Height: 800}})
+	p := e.plan(t, f)
+	for key, want := range map[string]string{"web": "1024x768 800x600", "plain": "none 1280x800"} {
+		var got []string
+		for _, d := range p.Item(key).Drift {
+			if d.Field == "display" {
+				got = append(got, d.File, d.Sandbox)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: display drift %q, want %q (all: %+v)", key, got, want, p.Item(key).Drift)
+		}
 	}
 }

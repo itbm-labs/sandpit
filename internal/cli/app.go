@@ -13,7 +13,10 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/itbm/sandpit/internal/editor"
+	"github.com/itbm/sandpit/internal/hostcreds"
 	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -39,6 +42,26 @@ type Deps struct {
 	StopNotify func(c chan<- os.Signal)
 	// Paths returns the host folders of Sandpit.
 	Paths func() (paths.Paths, error)
+	// NewClientOptions makes an API client for a host value with options:
+	// the token, the TLS bundle and the ssh program of a remote host, from
+	// a saved host or from the SANDPIT_* variables. The CLI calls
+	// NewClient when it has no options. Nil uses client.New.
+	NewClientOptions func(host string, opts ...client.Option) (*client.Client, error)
+	// HostSecrets opens the secret store of the credentials of the saved
+	// remote hosts (sandpit host). Nil opens the OS keychain with the
+	// service "sandpit-host", or the secret file next to the hosts file
+	// (package hostcreds).
+	HostSecrets func(p paths.Paths) (secrets.Store, error)
+	// Executable returns the path of the sandpit program, for the
+	// ProxyCommand of the SSH entries of sandpit editor. Nil:
+	// os.Executable.
+	Executable func() (string, error)
+	// LookPath finds a program in PATH: the editors of sandpit editor and
+	// the sandpit program. Nil: exec.LookPath.
+	LookPath func(string) (string, error)
+	// EditorRunner runs the editors of sandpit editor. Nil:
+	// editor.ExecRunner, which runs the programs of this computer.
+	EditorRunner editor.Runner
 }
 
 // Terminal controls the terminal.
@@ -71,6 +94,10 @@ type app struct {
 	c      *client.Client
 	lines  *bufio.Reader
 	probes *probes
+	// hosts is the store of the saved remote hosts (hostStore).
+	hosts *hostcreds.Store
+	// tgt is the daemon of c.
+	tgt target
 }
 
 func newApp(d Deps) *app {
@@ -92,6 +119,12 @@ func newApp(d Deps) *app {
 	if d.NewClient == nil {
 		d.NewClient = func(host string) (*client.Client, error) {
 			return client.New(host, client.WithUserAgent("sandpit-cli/"+version.Version))
+		}
+	}
+	if d.NewClientOptions == nil {
+		d.NewClientOptions = func(host string, opts ...client.Option) (*client.Client, error) {
+			all := append([]client.Option{client.WithUserAgent("sandpit-cli/" + version.Version)}, opts...)
+			return client.New(host, all...)
 		}
 	}
 	if d.Terminal == nil {
@@ -155,7 +188,7 @@ the credentials on the host.`,
 		return &usageError{msg: err.Error(), cmd: cmd.CommandPath()}
 	})
 	pf := root.PersistentFlags()
-	pf.StringVar(&a.host, "host", "", "daemon to connect to: unix:///path, or npipe:////./pipe/NAME on Windows (the default is the local daemon; also SANDPIT_HOST)")
+	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
 	pf.StringVar(&a.format, "format", "table", "output format: table or json")
 	pf.BoolVarP(&a.quiet, "quiet", "q", false, "print only names or IDs (list commands)")
 	pf.BoolVar(&a.noInput, "no-input", false, "never ask a question; stop and print the command to run")
@@ -175,13 +208,13 @@ the credentials on the host.`,
 			root.AddCommand(c)
 		}
 	}
-	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.lsCmd(), a.inspectCmd(), a.startCmd(), a.stopCmd(), a.rmCmd(), a.pruneCmd())
+	add("life", a.runCmd(), a.createCmd(), a.attachCmd(), a.displayCmd(), a.lsCmd(), a.inspectCmd(), a.startCmd(), a.stopCmd(), a.recreateCmd(), a.rmCmd(), a.pruneCmd())
 	add("files", a.execCmd(), a.cpCmd(), a.diffCmd(), a.applyCmd())
 	add("net", a.policyCmd(), a.approvalsCmd(), a.approveCmd(), a.denyCmd(), a.portCmd())
-	add("creds", a.secretCmd(), a.servicesCmd())
+	add("creds", a.secretCmd(), a.servicesCmd(), a.tokenCmd())
 	add("tpl", a.templateCmd(), a.kitCmd())
-	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.moveCmd())
-	add("sys", a.daemonCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.systemCmd())
+	add("more", a.envCmd(), a.mcpCmd(), a.tuiCmd(), a.editorCmd(), a.moveCmd())
+	add("sys", a.daemonCmd(), a.doctorCmd(), a.dfCmd(), a.resetCmd(), a.versionCmd(), a.systemCmd(), a.hostCmd())
 	root.SetCompletionCommandGroupID("sys")
 	root.SetHelpCommandGroupID("sys")
 	return root
@@ -200,27 +233,30 @@ func groupCmd(use, short string) *cobra.Command {
 	return &cobra.Command{Use: use, Short: short, Args: cobra.ArbitraryArgs, RunE: groupRun}
 }
 
-// client returns the API client. It reads --host, then SANDPIT_HOST.
+// client returns the API client. It reads --host, then SANDPIT_HOST, then
+// the current host of "sandpit host use" (see target).
 func (a *app) client() (*client.Client, error) {
 	if a.c != nil {
 		return a.c, nil
 	}
-	host := a.host
-	if host == "" {
-		host = a.d.Getenv("SANDPIT_HOST")
-	}
-	c, err := a.d.NewClient(host)
+	t, err := a.target()
 	if err != nil {
-		if errors.Is(err, client.ErrRemoteHost) {
-			return nil, phase("Remote host access (ssh:// and tcp://)", 4)
-		}
+		return nil, err
+	}
+	var c *client.Client
+	if len(t.opts) == 0 {
+		c, err = a.d.NewClient(t.host)
+	} else {
+		c, err = a.d.NewClientOptions(t.host, t.opts...)
+	}
+	if err != nil {
 		var ud *paths.UnsafeDirError
 		if errors.As(err, &ud) {
 			return nil, &sandpitError{msg: err.Error(), hint: ud.Hint()}
 		}
-		return nil, &sandpitError{msg: err.Error(), hint: "Use --host unix:///path/to/sandpitd.sock (npipe:////./pipe/NAME on Windows), or leave it empty for the local daemon."}
+		return nil, &sandpitError{msg: err.Error(), hint: remoteHostHint(t.host)}
 	}
-	a.c = c
+	a.c, a.tgt = c, t
 	return c, nil
 }
 

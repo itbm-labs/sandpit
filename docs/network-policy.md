@@ -3,7 +3,8 @@
 This page explains how Sandpit controls the network traffic of a sandbox:
 the presets, the rule syntax, the scopes, the order of the rules, DNS
 filtering, host services, published ports, the registry mirror,
-connection limits, approvals, decision hooks and the policy log.
+connection limits, approvals, decision hooks, the organisation policy, the
+rules of kits and the policy log.
 
 ## How a connection goes out
 
@@ -121,6 +122,7 @@ rules. The daemon uses the preset of its own version.
 | --- | --- |
 | `1` | The rules of phase 1. |
 | `2` | Adds the rule `balanced:aws-bedrock` for the Amazon Bedrock runtime API. |
+| `3` | Adds `cdn.alpinelinux.org` to the rule `balanced:alpine`. New Alpine releases get their packages from this host. |
 
 A host pattern cannot have `*` in the middle of a name, so the
 `balanced:aws-bedrock` rule names the host of each region. It does not have
@@ -151,6 +153,7 @@ them to the policy file.
 | `copilot` | `api.github.com:443`, `**.githubcopilot.com:443`, `copilot-proxy.githubusercontent.com:443` |
 | `opencode` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of its model providers |
 | `kiro` | The hosts of the `kiro` service. See [Kiro CLI](credentials.md#kiro-cli). |
+| `docker-agent` | `api.anthropic.com:443`, `api.openai.com:443`, `generativelanguage.googleapis.com:443`, `openrouter.ai:443`, `api.groq.com:443`, `api.mistral.ai:443`, `api.x.ai:443`, `models.dev:443` |
 | `shell` | None |
 
 The rules of `claude`, `codex` and `gemini` include the login and token
@@ -158,7 +161,8 @@ hosts of their OAuth provider, so that an
 [OAuth login](credentials.md#oauth-logins) works. Codex sends its requests
 to `chatgpt.com` with a ChatGPT login. Gemini CLI sends its requests to
 `cloudcode-pa.googleapis.com` with a Google login. The rules of `gemini`
-do not include other Google hosts. A sandbox keeps the agent rules of
+do not include other Google hosts. Docker Agent gets its model catalogue
+from `models.dev`. A sandbox keeps the agent rules of
 its create. A sandbox that you made with an earlier version of Sandpit has
 only the API host, for example `api.anthropic.com:443`. To get the new
 rules, make the sandbox again, or add the rules for the sandbox.
@@ -253,8 +257,8 @@ A rule is global or it applies to one sandbox.
 
 The policy engine uses this sequence for each connection:
 
-1. Organisation rules that are locked (phase 4). Local rules cannot widen
-   them.
+1. The [organisation policy](#organisation-policy), when the computer has
+   one. Local rules cannot widen it.
 2. Deny rules. A deny rule that matches always wins, whatever its scope or
    how specific it is.
 3. The blocked ranges: private, loopback, link-local and metadata
@@ -268,6 +272,9 @@ The policy engine uses this sequence for each connection:
 When more than one allow rule matches, the most specific pattern makes the
 decision. For the same pattern, a sandbox rule comes before a global rule.
 The policy log shows the ID of the rule that made each decision.
+
+A sandbox with kit network rules uses another sequence. See
+[Kit rules](#kit-rules).
 
 ## Private addresses and CIDR rules
 
@@ -605,10 +612,18 @@ the decision.
 The hook receives this JSON (on stdin for `exec`, as a POST body for `url`):
 
 ```json
-{"sandbox": "claude-my-app", "host": "api.example.com", "ip": "203.0.113.7", "port": 443, "method": "GET", "path": "/v1/items"}
+{"sandbox": "claude-my-app", "phase": "http", "host": "api.example.com", "ip": "203.0.113.7", "port": 443, "method": "GET", "path": "/v1/items"}
 ```
 
-`method` and `path` are present only for a decision about one HTTP request.
+- `phase` is `connection`, `http` or `dns`.
+- `method` and `path` are present only for a decision about one HTTP
+  request (the `http` phase). `path` has no query string, because a query
+  string can hold a secret.
+- At the `dns` phase, the sandbox asks for the address of a name that no
+  rule lets resolve. Then `port` is 0, and the input has no `ip`, `method`
+  or `path`. The daemon asks the hooks at this phase only when approvals
+  are off. When a hook allows the name, the hooks still decide each
+  connection to that name.
 
 The hook returns this JSON (on stdout for `exec`, as the response body for
 `url`):
@@ -620,6 +635,19 @@ The hook returns this JSON (on stdout for `exec`, as the response body for
 `decision` is `allow`, `deny` or an empty string. An empty string means that
 the hook does not decide. A failure, a timeout or bad output also means that
 the hook does not decide. The default timeout is 2 seconds.
+
+An `exec` hook runs with no shell. It gets a small environment: the
+variable `SANDPIT_HOOK=decision` and some variables of the daemon, for
+example `PATH`, `HOME` and `LANG`. It does not get the other variables of
+the daemon. [Decision hooks](configuration.md#decision-hooks) in the page
+about the configuration gives the list.
+
+Before each run of an `exec` hook, the daemon checks the program and its
+folder, as for a [lifecycle hook](configuration.md#lifecycle-hooks). On
+Linux and macOS, they must belong to the daemon user or to root, and group
+and others must not have write access. When a check fails, the hook does
+not decide. Keep the program in a folder that only you can write, for
+example `~/bin` with mode 0755.
 
 An example hook in shell:
 
@@ -634,6 +662,134 @@ esac
 ```
 
 The rule ID of a hook decision starts with `hook:`.
+
+## Organisation policy
+
+On a managed computer, an administrator can install an organisation
+policy. It is a signed bundle in a system folder. Each daemon on the
+computer applies it before your rules, and you cannot change it.
+[Organisation policy](org-policy.md) tells how an administrator makes
+and deploys a bundle.
+
+To see the organisation policy:
+
+```console
+$ sandpit policy org show
+```
+
+- `sandpit policy ls` starts with a line that gives the name, the serial
+  and the mode of the organisation policy. Its rules have the source
+  `org (locked)`.
+- You cannot remove or change a locked rule. A change that the
+  organisation policy does not allow fails with exit code 125 and the
+  hint "Ask your administrator. Run: sandpit policy org show".
+- In the `closed` mode, a sandbox can reach only the hosts that the
+  organisation policy allows. Your rules can narrow this, but they cannot
+  widen it.
+- In the `open` mode, your rules and the preset apply as usual, after
+  the rules of the organisation.
+- The organisation policy can set your preset, or limit it with a widest
+  preset. `sandpit policy reset` uses that preset.
+- The organisation policy can turn approvals off. The gateway then denies
+  each request that would ask you.
+- The decision hooks of the organisation run before your rules. The rule
+  ID of their decisions starts with `org:hook:`.
+
+`sandpit policy check` tells when the organisation policy makes the
+decision. These rule IDs come from the organisation policy:
+
+| Rule ID | Decision |
+| --- | --- |
+| `org-ID`, or `o-` and 8 hex digits | A locked rule of the organisation. |
+| `org:not-allowed` | The closed mode denies a host that no organisation rule allows. |
+| `org:http-not-allowed` | The HTTP rules of the organisation do not allow this method or path. |
+| `org:hook:NAME` | A decision hook of the organisation. |
+| `org:invalid` | The bundle is not valid or expired, so the gateway denies all traffic. |
+
+When the bundle is not valid or expired, Sandpit fails closed. It denies
+all network traffic and refuses new sandboxes. Running sandboxes keep
+running with no network. Ask your administrator for a valid bundle.
+
+## Kit rules
+
+A sandbox from kits can get network rules from its kits:
+`network-policy@1` or `network-policy@2` (see [Kits](kits.md)). The kits
+give rules for two phases. The **install** phase lasts while the install
+hooks run. The **runtime** phase starts after the install. Only the rules
+of the current phase apply.
+
+A kit rule has the source `kit` and the field `kit_phase`. Its ID is `k-`
+and 8 hex digits of the SHA-256 of the rule text. `sandpit policy ls` and
+`sandpit policy check` show the kit rules of the current phase only.
+`sandpit policy rm` refuses a kit rule. To change kit rules, recreate the
+sandbox with other kits.
+
+The daemon changes the kit host pattern `*` to `**`. A kit cannot allow an
+IP address, an address range or a name of the sandbox network.
+
+For a sandbox with kit rules, the policy engine uses this sequence:
+
+1. The [organisation policy](#organisation-policy). Kit rules cannot
+   widen it.
+2. Your deny rules, and the deny rules of environment files, approvals
+   and templates.
+3. The kit deny rules of the current phase.
+4. The built-in blocks: the sandbox network, host services and private
+   addresses. A kit rule cannot open them.
+5. The kit allow rules of the current phase.
+6. Your allow rules and the other local allow rules, then the
+   [decision hooks](#decision-hooks).
+7. The default deny of the kits, with the rule `kit:default-deny`.
+
+Thus:
+
+- A kit deny rule wins over your allow rule.
+- Your deny rule wins over a kit allow rule.
+- Your allow rule wins over `kit:default-deny`.
+- The preset (`balanced` or `allow-all`) does not apply.
+- A name that no rule can match gets NXDOMAIN with `kit:default-deny`.
+
+With approvals on, a connection that no rule allows asks you only in the
+runtime phase. In the install phase, the connection gets
+`kit:default-deny` with no question, so that the install never waits for
+a person.
+
+### HTTP rules of kits
+
+A `network-policy@2` entry with methods or paths gives a network allow
+rule and an HTTP allow rule for its hosts. Such a host is **bounded**:
+
+- The gateway allows only the HTTP requests that the HTTP rules of the
+  kits allow. Other requests get `builtin:http-not-allowed`.
+- Traffic that is not HTTP gets `kit:http-only`. TLS that the gateway
+  cannot decrypt, for example from a client that pins its certificates,
+  also gets `kit:http-only`.
+- An unbounded kit allow entry for the same host opens that host or port
+  for all traffic. For example, with `api.example.com` bounded and
+  `api.example.com:22` unbounded, port 22 is open for all traffic.
+- Your allow rule for a bounded host also opens it for all traffic.
+
+### Kit rules after a restart or a recreate
+
+- The daemon keeps kit rules in memory. After a daemon restart, a stopped
+  kit sandbox shows no kit rules until its next start.
+- A recreate of a running kit sandbox keeps the old kit rules until the
+  recreate stops the sandbox. The new rules apply from the next start:
+  first the install phase, then the runtime phase.
+
+### Host ports of kits
+
+A host port of `host-port@1` needs no network rule. Each connection or UDP
+flow gives one policy log record with the path type `host-port` and the
+rule `kit:host-port`. A connection gets `kit:host-port-removed` when the
+active kits do not have the host port any more. It gets
+`builtin:published-port` when the host address is a published port of a
+sandbox.
+
+The organisation policy applies to each new connection of a host port. A
+connection gets `org:invalid` when the organisation policy is not valid
+or expired. It gets `kit:host-port-removed` when the organisation policy
+denies `host-port@1`.
 
 ## Policy log
 
@@ -687,6 +843,9 @@ Built-in rule IDs:
 | `builtin:stream-limit` | The sandbox reached its limit of open connections or upstream connections. |
 | `builtin:invalid-request` | The request has no valid destination, or the gateway cannot handle it, for example a `CONNECT` in HTTP/2. |
 | `builtin:mirror` | The registry mirror answered the request itself, with no request to a registry. Examples are the version check and data from the cache. |
+| `builtin:oauth-blocked` | The request went to an OAuth endpoint that the gateway blocks, for example an endpoint that makes an API key. See [Credentials](credentials.md). |
+| `builtin:daemon-api` | The destination is the TLS listener of the Sandpit daemon. No rule can allow it. See [Remote access](remote.md). |
+| `builtin:credential-rate-limit` | A credential binding of the sandbox is over its rate limit (`credentials.rate_limits`). The gateway did not send the request. It answers with HTTP 429 and a `Retry-After` header. An MCP call gets the MCP error `-32003`. See [Credentials](credentials.md). |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |
@@ -699,7 +858,138 @@ new file. The log never contains header values, request bodies or secrets.
 
 The API gives the same records at `GET /v1/policy/log`, and the event
 stream sends a `network.decision` event for each record. See
-[API](api.md#events). An OCSF export comes in phase 4.
+[API](api.md#events). For a SIEM, Sandpit also gives the records in the
+OCSF format. See [OCSF export](#ocsf-export).
+
+## OCSF export
+
+Sandpit can give the policy log and the events of the daemon as
+[OCSF](https://schema.ocsf.io/1.10.0/) 1.10.0 records, so that a SIEM can
+read them. Each record is one JSON object on one line (JSON lines). The
+records use the `host` profile. A record with an action, for example a
+network decision or a resolved approval, also uses the `security_control`
+profile.
+
+To get the records, use one of these commands or API calls:
+
+| Command | API call | Records |
+| --- | --- | --- |
+| `sandpit policy log --format ocsf` | `GET /v1/policy/log/ocsf` | The policy log, oldest first. |
+| `sandpit policy log --format ocsf --follow` | `GET /v1/events?format=ocsf&types=network.decision` | The policy log, then each new decision. |
+| `sandpit system events --format ocsf` | `GET /v1/events?format=ocsf` | Each new event of the daemon. |
+
+The API calls answer with `Content-Type: application/x-ndjson`. They need
+the `read` scope. `GET /v1/policy/log/ocsf` takes the parameters of
+`GET /v1/policy/log` and `until`. Its default limit is 1000 records, and
+its largest limit is 100000 records. The CLI shows 100 records unless you
+set `--limit`.
+
+`GET /v1/events?format=ocsf` takes the `types` and `sandbox` parameters
+and the `Last-Event-ID` header of the event stream. The
+`metadata.sequence` field of each record is the sequence number of the
+event. Send it as `Last-Event-ID` to continue after this record. An empty
+line keeps the connection open. Skip empty lines.
+
+To copy the policy log to a file for a SIEM:
+
+```console
+$ sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl
+```
+
+To send each new event to a file:
+
+```console
+$ sandpit system events --format ocsf >> sandpit.ocsf.jsonl
+```
+
+### Classes
+
+| Sandpit record or event | OCSF class | Activity |
+| --- | --- | --- |
+| Network decision: TCP, forward proxy, transparent proxy, mirror, host port | Network Activity (4001) | Traffic (6) for allow, Refuse (5) for deny |
+| Network decision with an HTTP method | HTTP Activity (4002) | The HTTP method, for example Get (3) or Post (6). Other (99) for a method that OCSF does not list |
+| MCP call | HTTP Activity (4002) | Post (6) |
+| DNS query | DNS Activity (4003) | Query (1) |
+| Credential misuse | Detection Finding (2004) | Create (1) |
+| `alert` | Detection Finding (2004) | Create (1) |
+| `approval.requested`, `approval.resolved` | Entity Management (3004) | Create (1), Update (3) |
+| `org.policy` | Entity Management (3004) | Update (3) |
+| `token` | Authentication (3002) | Logon (1) for a refused token. Other (99) for a new or a revoked token |
+| `sandbox.state` | Application Lifecycle (6002) | Install (1) for `creating`, Remove (2) for `removed`, Start (3) for `running`, Stop (4) for `stopped`, or Other (99) for the other states |
+| All other event types | Base Event (0) | Other (99), with the event type as `activity_name` |
+
+### Fields
+
+All records have these fields:
+
+- `metadata.product.name` and `metadata.product.vendor_name` are
+  `Sandpit`. `metadata.product.version` is the version of the daemon.
+- `metadata.log_name` is `policy-log` for a record of the policy log, and
+  `events` for a record of the event stream.
+- For an event, `metadata.event_code` is the event type, and
+  `metadata.uid` and `metadata.sequence` hold the sequence number.
+- `metadata.original_time` is the time of the record, with nanoseconds.
+  `time` has milliseconds since 1970. For a time before 1970, `time` is
+  0.
+- `device.hostname` is the host name of the computer of the daemon.
+- `unmapped.sandpit` holds the Sandpit fields that have no OCSF attribute.
+
+The name of the sandbox is in `src_endpoint.name` (network records and
+approvals), in `evidences[].src_endpoint.name` (findings), or in
+`application.name` (`sandbox.state`). A `sandbox.state` record with an
+error, for example a sandbox that stopped because of an error, has the
+status Failure.
+
+The network records have these fields:
+
+- `action` and `disposition` give the decision: Allowed or Denied, and
+  Allowed or Blocked. `status_detail` is the reason.
+- A deny has the severity Low. An allow has the severity Informational.
+- `firewall_rule.uid` is the rule ID, for example `preset:default-deny`.
+- `policy.name` is `local` for your rules. For a rule of the organisation
+  policy, it is the name of the bundle, and `policy.version` is its serial
+  number.
+- `dst_endpoint` is the host name or the IP address, and the port.
+- `traffic.bytes_out` and `traffic.bytes_in` are `bytes_sent` and
+  `bytes_received`. `unmapped.sandpit.duration_ms` is the duration of the
+  connection, because OCSF uses a duration only for aggregate records.
+- `http_request.url` has the scheme, the host, the port and the path. It
+  never has the query or the fragment.
+- A DNS deny has `rcode` `NXDomain`, because the gateway answers a denied
+  name with NXDOMAIN. A DNS allow has `rcode` `NoError` and the address in
+  `answers`.
+- An MCP call has `unmapped.sandpit.mcp_server`, `mcp_tool`, `mcp_method`,
+  and `mcp_status` for a JSON-RPC error.
+
+### What the records never contain
+
+The records contain no secrets, tokens, header values, request bodies,
+response bodies or diffs. The mapping copies only known fields:
+
+- A Base Event record has only the data fields that Sandpit knows to be
+  safe. For example, an `oauth.browser` record has the host and the path,
+  but not the URL.
+- An approval record names the host and the port, the key fingerprint or
+  the kit. It never has the URL of a browser approval.
+- Text from a sandbox, for example a host name or a reason, has no control
+  characters, and has a length limit.
+
+A client with a `read` token gets the same records as an administrator,
+but an `oauth.browser` record has only the sandbox, the decision, the host
+and the login flag.
+
+### Schema changes
+
+The tests of `internal/ocsf` check each record against a copy of the OCSF
+1.10.0 schema in `internal/ocsf/testdata/ocsf-1.10.0`. The
+`ocsf-drift.yml` workflow compares this copy with
+[schema.ocsf.io](https://schema.ocsf.io/) each week. It runs only when the
+repository variable `SANDPIT_OCSF_DRIFT` is `true`. To update the copy,
+run:
+
+```console
+$ go test ./internal/ocsf -run TestOCSFSchemaDrift -update-schema
+```
 
 ## Check a decision
 

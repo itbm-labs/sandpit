@@ -17,6 +17,11 @@ type state struct {
 	file []*cRule
 	// template are the template rules of each sandbox.
 	template map[string][]*cRule
+	// org is the organisation layer, or nil (see org.go).
+	org *orgState
+	// kit are the kit rules of each sandbox with a kit network policy
+	// (see kit.go).
+	kit map[string]*kitLayer
 }
 
 type engine struct {
@@ -82,7 +87,7 @@ func (e *engine) loadFile(cur *state) (*state, error) {
 			r.CreatedAt = t
 		}
 	}
-	return &state{preset: preset, file: rules, template: cur.template}, nil
+	return &state{preset: preset, file: rules, template: cur.template, org: cur.org, kit: cur.kit}, nil
 }
 
 // change applies fn to a copy of the policy. With fromFile, the copy comes
@@ -93,7 +98,7 @@ func (e *engine) change(fromFile bool, fn func(st *state) (writeFile bool, err e
 	e.wmu.Lock()
 	defer e.wmu.Unlock()
 	cur := e.snapshot()
-	next := &state{preset: cur.preset, file: cur.file, template: cur.template}
+	next := &state{preset: cur.preset, file: cur.file, template: cur.template, org: cur.org, kit: cur.kit}
 	if fromFile && e.opts.Path != "" {
 		loaded, err := e.loadFile(cur)
 		if err != nil {
@@ -105,6 +110,10 @@ func (e *engine) change(fromFile bool, fn func(st *state) (writeFile bool, err e
 	next.template = maps.Clone(next.template)
 	if next.template == nil {
 		next.template = map[string][]*cRule{}
+	}
+	next.kit = maps.Clone(next.kit)
+	if next.kit == nil {
+		next.kit = map[string]*kitLayer{}
 	}
 	write, err := fn(next)
 	if err != nil {
@@ -123,7 +132,7 @@ func (e *engine) change(fromFile bool, fn func(st *state) (writeFile bool, err e
 	return nil
 }
 
-func (e *engine) preset() Preset { return e.snapshot().preset }
+func (e *engine) preset() Preset { return e.snapshot().effectivePreset() }
 
 func (e *engine) setPreset(p Preset) error {
 	switch p {
@@ -132,6 +141,9 @@ func (e *engine) setPreset(p Preset) error {
 		return fmt.Errorf("%w: unknown preset %q; use allow-all, balanced or deny-all", ErrInvalid, p)
 	}
 	return e.change(true, func(st *state) (bool, error) {
+		if err := st.org.checkPreset(p); err != nil {
+			return false, err
+		}
 		st.preset = p
 		return true, nil
 	})
@@ -144,6 +156,11 @@ func (e *engine) reload() error {
 func (e *engine) rules(sandbox string, includePreset bool) []Rule {
 	st := e.snapshot()
 	var out []Rule
+	if st.org != nil {
+		for _, r := range st.org.rules {
+			out = append(out, cloneRule(r.Rule))
+		}
+	}
 	for _, r := range st.file {
 		if sandbox == "" || r.applies(sandbox) {
 			out = append(out, cloneRule(r.Rule))
@@ -161,8 +178,22 @@ func (e *engine) rules(sandbox string, includePreset bool) []Rule {
 			out = append(out, cloneRule(r.Rule))
 		}
 	}
+	// The kit rules of the current phase.
+	if sandbox == "" {
+		for _, n := range slices.Sorted(maps.Keys(st.kit)) {
+			for _, r := range st.kit[n].active().rules {
+				out = append(out, cloneRule(r.Rule))
+			}
+		}
+	} else if k := st.kitOf(sandbox); k != nil {
+		for _, r := range k.active().rules {
+			out = append(out, cloneRule(r.Rule))
+		}
+		// The preset does not apply to a sandbox with kit rules.
+		includePreset = false
+	}
 	if includePreset {
-		switch st.preset {
+		switch st.effectivePreset() {
 		case PresetBalanced:
 			for _, r := range balancedPreset().rules {
 				out = append(out, cloneRule(r.Rule))
@@ -181,6 +212,8 @@ func (e *engine) addRule(r Rule) (Rule, error) {
 	case SourceUser, SourceApproval, SourceEnv:
 	case SourceTemplate:
 		return Rule{}, fmt.Errorf("%w: use SetTemplateRules for template rules", ErrInvalid)
+	case SourceOrg:
+		return Rule{}, fmt.Errorf("%w: organisation rules come only from the organisation policy", ErrInvalid)
 	default:
 		return Rule{}, fmt.Errorf("%w: AddRule cannot add a rule with source %q", ErrInvalid, r.Source)
 	}
@@ -188,11 +221,25 @@ func (e *engine) addRule(r Rule) (Rule, error) {
 	if err != nil {
 		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
+	if c.explicitID && strings.HasPrefix(c.ID, orgIDPrefix) {
+		return Rule{}, fmt.Errorf("%w: rule IDs that start with %q are for the organisation policy; give the rule another ID", ErrInvalid, orgIDPrefix)
+	}
 	if c.CreatedAt.IsZero() {
 		c.CreatedAt = e.now().UTC()
 	}
 	var result Rule
 	err = e.change(true, func(st *state) (bool, error) {
+		if st.org.ruleByID(c.ID) != nil {
+			return false, fmt.Errorf("%w: a rule of the organisation policy has the ID %q; give the rule another ID", ErrInvalid, c.ID)
+		}
+		if c.Source == SourceUser || c.Source == SourceApproval {
+			// A rule of an environment file is kept: such a file is
+			// shared, and the engine applies the organisation rules to
+			// it at each decision.
+			if err := st.org.checkLocalAllow(c); err != nil {
+				return false, err
+			}
+		}
 		for _, x := range st.file {
 			if x.ID == c.ID {
 				if x.canon == c.canon {
@@ -225,6 +272,9 @@ func (e *engine) removeRule(id string) error {
 				return true, nil
 			}
 		}
+		if st.org.ruleByID(id) != nil {
+			return false, fmt.Errorf("%w: rule %s comes from the organisation policy, and only an administrator can change it", ErrLocked, id)
+		}
 		for name, list := range st.template {
 			for _, x := range list {
 				if x.ID == id {
@@ -233,6 +283,14 @@ func (e *engine) removeRule(id string) error {
 					return false, fmt.Errorf("%w: rule %s comes from the agent or the template of sandbox %s, and it comes back at the next daemon start; add a deny rule to block its hosts",
 						ErrInvalid, id, name)
 				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(st.kit)) {
+			if st.kit[name].has(id) {
+				// The sandbox manager sets the kit rules again at each
+				// start, from the kits of the sandbox.
+				return false, fmt.Errorf("%w: rule %s comes from the kits of sandbox %s, and it changes only when the kits of the sandbox change; add a deny rule to block its hosts",
+					ErrInvalid, id, name)
 			}
 		}
 		if id == RulePresetAllowAll || strings.HasPrefix(id, string(PresetBalanced)+":") {
@@ -256,6 +314,7 @@ func (e *engine) forgetSandbox(sandbox string) error {
 	}
 	return e.change(true, func(st *state) (bool, error) {
 		delete(st.template, sandbox)
+		delete(st.kit, sandbox)
 		n := len(st.file)
 		st.file = slices.DeleteFunc(st.file, func(x *cRule) bool { return x.Sandbox == sandbox })
 		return len(st.file) != n, nil

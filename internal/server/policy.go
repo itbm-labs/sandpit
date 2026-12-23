@@ -73,18 +73,24 @@ func (s *server) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, invalid("approvals.timeout_seconds must be from 1 to %d", maxApprovalTimeout))
 		return
 	}
+	// The organisation policy can turn approvals off. Then a change that
+	// turns them on fails before the daemon changes a setting.
+	if e := s.refuseApprovalsOn(body.Approvals); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
 	// The approvals first: SetApprovals refuses a settings file with an
 	// error, and then the preset stays as it was.
 	if a := body.Approvals; a != nil {
 		if err := s.opts.Settings.SetApprovals(a.Enabled, time.Duration(a.TimeoutSeconds)*time.Second); err != nil {
-			s.writeError(w, r, err)
+			s.writeError(w, r, s.policyChangeError(err))
 			return
 		}
 		s.log.Info("approval settings changed", "enabled", a.Enabled, "timeout_seconds", a.TimeoutSeconds)
 	}
 	if body.Default != nil && policy.Preset(*body.Default) != s.opts.Policy.Preset() {
 		if err := s.opts.Policy.SetPreset(policy.Preset(*body.Default)); err != nil {
-			s.writeError(w, r, err)
+			s.writeError(w, r, s.policyChangeError(err))
 			return
 		}
 		s.log.Info("policy preset changed", "preset", string(*body.Default))
@@ -150,7 +156,7 @@ func (s *server) CreatePolicyRule(w http.ResponseWriter, r *http.Request, _ api.
 	}
 	added, err := s.opts.Policy.AddRule(rule)
 	if err != nil {
-		s.writeError(w, r, err)
+		s.writeError(w, r, s.policyChangeError(err))
 		return
 	}
 	s.log.Info("policy rule added", "id", added.ID, "decision", string(added.Action), "kind", string(added.Kind), "sandbox", added.Sandbox, "source", string(added.Source))
@@ -165,18 +171,28 @@ func (s *server) DeletePolicyRules(w http.ResponseWriter, r *http.Request, param
 			return
 		}
 		if err := s.opts.Policy.RemoveRule(id); err != nil {
-			s.writeError(w, r, err)
+			s.writeError(w, r, s.policyChangeError(err))
 			return
 		}
 		s.log.Info("policy rule removed", "id", id)
 	} else {
 		if err := s.opts.Policy.RemoveScope(sb); err != nil {
-			s.writeError(w, r, err)
+			s.writeError(w, r, s.policyChangeError(err))
 			return
 		}
 		s.log.Info("policy rules of a scope removed", "sandbox", sb)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// policyChangeError returns the error answer of a policy change that
+// failed. The organisation policy (org.go) can give its own answer, for
+// example for a change of a locked rule.
+func (s *server) policyChangeError(err error) error {
+	if e := s.refuseLocked(err); e != nil {
+		return e
+	}
+	return err
 }
 
 // ruleInScope tells if the rule id has the scope sandbox ("" is global).
@@ -322,6 +338,8 @@ func (s *server) CheckPolicy(w http.ResponseWriter, r *http.Request) {
 		rl := apiRule(*d.Rule)
 		out.Rule = &rl
 	}
+	// The part of the organisation policy is in org.go.
+	s.fillPolicyCheckOrg(&out, d)
 	writeJSON(w, http.StatusOK, out)
 }
 

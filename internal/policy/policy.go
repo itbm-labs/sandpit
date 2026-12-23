@@ -18,7 +18,13 @@
 //
 // The engine evaluates rules in this sequence:
 //
-//  1. Organisation rules that are locked (phase 4). Local rules cannot widen them.
+//  1. The organisation policy (Engine.SetOrg; see org.go). Local rules
+//     cannot widen it. A policy that is not valid or that expired denies
+//     all traffic. An organisation deny rule denies. The decision hooks of
+//     the organisation decide a destination that no organisation rule
+//     matches. The closed mode denies a destination that the organisation
+//     does not allow. The HTTP allow rules of the organisation narrow each
+//     request. The organisation allow rules also allow in step 4.
 //  2. Deny rules. A deny rule that matches always wins, whatever its scope.
 //  3. The private address block, unless an IP or CIDR rule allows the address.
 //  4. Network allow rules. HTTP rules can then narrow an allowed host to some
@@ -26,13 +32,19 @@
 //     For an allow that the gateway dials by name (not ByAddress), only the
 //     HTTP rules of the name apply here: the gateway applies the rules of
 //     the addresses that it dials with DecideAddrs.
-//  5. Decision hooks, when no explicit rule matched.
+//  5. Decision hooks, when no explicit rule matched. They also decide a
+//     DNS query for a name that no rule lets resolve (Engine.DecideDNS).
 //  6. The default of the preset. With approvals on, "ask" replaces the
 //     default deny.
+//
+// The organisation policy can force a preset, limit the preset of the
+// user, and turn approvals off.
 package policy
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/netip"
 	"time"
 )
@@ -79,7 +91,76 @@ const (
 	// SourceEnv is a rule of an environment file (sandpit.yaml). Such a
 	// rule must have a sandbox scope.
 	SourceEnv Source = "env"
+	// SourceKit is a network rule of a kit. Such a rule must have a
+	// sandbox scope and a kit phase. Its computed ID starts with "k-".
+	// Only the engine adds kit rules: the policy file and AddRule cannot.
+	SourceKit Source = "kit"
 )
+
+// KitPhase is the kit phase in which a kit rule applies.
+type KitPhase int
+
+// Kit phases. A rule that does not come from a kit has KitPhaseNone.
+const (
+	// KitPhaseNone is the phase of a rule that does not come from a kit.
+	KitPhaseNone KitPhase = iota
+	// KitPhaseInstall is the install phase: the install hooks of the kits
+	// run.
+	KitPhaseInstall
+	// KitPhaseRuntime is the runtime phase: the workload of the kits runs.
+	KitPhaseRuntime
+)
+
+// String returns "install", "runtime" or "" for KitPhaseNone.
+func (p KitPhase) String() string {
+	switch p {
+	case KitPhaseNone:
+		return ""
+	case KitPhaseInstall:
+		return "install"
+	case KitPhaseRuntime:
+		return "runtime"
+	}
+	return fmt.Sprintf("KitPhase(%d)", int(p))
+}
+
+// MarshalText writes the phase as "install" or "runtime". It refuses a
+// value that is not a phase.
+func (p KitPhase) MarshalText() ([]byte, error) {
+	switch p {
+	case KitPhaseNone, KitPhaseInstall, KitPhaseRuntime:
+		return []byte(p.String()), nil
+	}
+	return nil, fmt.Errorf("unknown kit phase %d", int(p))
+}
+
+// UnmarshalText reads "install", "runtime" or "" (KitPhaseNone).
+func (p *KitPhase) UnmarshalText(b []byte) error {
+	switch string(b) {
+	case "":
+		*p = KitPhaseNone
+	case "install":
+		*p = KitPhaseInstall
+	case "runtime":
+		*p = KitPhaseRuntime
+	default:
+		return fmt.Errorf(`the kit phase must be "install" or "runtime", not %q`, clipText(string(b)))
+	}
+	return nil
+}
+
+// clipText shortens a value for an error message.
+func clipText(s string) string {
+	const n = 32
+	if len(s) > n {
+		return s[:n] + "..."
+	}
+	return s
+}
+
+// ErrLocked is returned for a change of a setting or a rule that the
+// organisation policy locks. Use errors.Is.
+var ErrLocked = errors.New("locked by the organisation policy")
 
 // Built-in rule IDs for decisions that no explicit rule made.
 const (
@@ -99,6 +180,34 @@ const (
 	// that the gateway blocks, for example an endpoint that makes an API
 	// key or a token exchange that the host does.
 	RuleOAuthBlocked = "builtin:oauth-blocked"
+	// RuleDaemonAPI denies sandbox traffic to the TLS listener of the
+	// daemon.
+	RuleDaemonAPI = "builtin:daemon-api"
+	// RuleOrgInvalid denies all traffic while the organisation policy is
+	// not valid or expired.
+	RuleOrgInvalid = "org:invalid"
+	// RuleOrgNotAllowed denies a target that no organisation rule allows,
+	// in the closed mode of the organisation policy.
+	RuleOrgNotAllowed = "org:not-allowed"
+	// RuleOrgHTTPNotAllowed denies an HTTP request that the HTTP rules of
+	// the organisation policy do not allow.
+	RuleOrgHTTPNotAllowed = "org:http-not-allowed"
+	// RuleKitDefaultDeny is the default deny of a sandbox whose kits set
+	// a network policy.
+	RuleKitDefaultDeny = "kit:default-deny"
+	// RuleKitHTTPOnly denies traffic that is not HTTP to a host that the
+	// kit rules allow only for some methods or paths.
+	RuleKitHTTPOnly = "kit:http-only"
+	// RuleMCPToolDenied denies a call to an MCP tool that the rules do
+	// not allow.
+	RuleMCPToolDenied = "mcp:tool-denied"
+	// RuleMCPNotApproved denies a call to an MCP server that the user did
+	// not approve. A decision for an MCP server uses the rule ID
+	// "mcp:<scope>/<name>".
+	RuleMCPNotApproved = "mcp:not-approved"
+	// RuleCredentialRateLimit denies a request after a credential binding
+	// of the sandbox is over its rate limit.
+	RuleCredentialRateLimit = "builtin:credential-rate-limit"
 )
 
 // Rule is one policy rule.
@@ -120,6 +229,9 @@ type Rule struct {
 	Source    Source    `json:"source"`
 	Locked    bool      `json:"locked,omitempty"`
 	CreatedAt time.Time `json:"created_at,omitzero"`
+	// KitPhase is the kit phase of a rule with SourceKit, and
+	// KitPhaseNone for each other rule.
+	KitPhase KitPhase `json:"kit_phase,omitempty"`
 }
 
 // File is the policy file. Its YAML form is the format in the package
@@ -220,10 +332,12 @@ func (e *Engine) Decide(ctx context.Context, req Request) Decision { return e.im
 
 // DeniedAddr runs only the deny step (step 2) for one address: it returns
 // the first network deny rule of the sandbox whose IP or CIDR pattern
-// matches ip on the port, or nil. The gateway calls it for each address
-// that a host name resolves to on the host, because Decide sees only the
-// name, or the address that the guest chose. Unlike Decide, it never
-// returns the default of the preset.
+// matches ip on the port, or nil. Organisation deny rules come first.
+// While the organisation policy is not valid or expired, it returns a rule
+// with the ID RuleOrgInvalid for each address. The gateway calls it for
+// each address that a host name resolves to on the host, because Decide
+// sees only the name, or the address that the guest chose. Unlike Decide,
+// it never returns the default of the preset.
 func (e *Engine) DeniedAddr(sandbox string, ip netip.Addr, port uint16) *Rule {
 	return e.impl.deniedAddr(sandbox, ip, port)
 }
@@ -237,7 +351,7 @@ func (e *Engine) DeniedAddr(sandbox string, ip netip.Addr, port uint16) *Rule {
 //
 // For each address, with the name, a deny rule that matches denies (step
 // 2), and at PhaseHTTP, when HTTP allow rules apply, one of them must allow
-// the method and the path (step 4). The request is allowed only when each
+// the method and the path (steps 1 and 4). The request is allowed only when each
 // address allows it. HTTPRules of the result is also true when an HTTP rule
 // applies to an address, so that the gateway decrypts TLS. req.IP does not
 // count: the guest chose it, and the gateway does not dial it. DecideAddrs
@@ -250,27 +364,37 @@ func (e *Engine) DecideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 // DNSAllowed tells if the gateway may resolve name for the sandbox. In
 // balanced and deny-all mode it is true only when an allow rule can match the
 // name (for any port), or when approvals are on. In allow-all mode it is true
-// unless a deny rule for all ports matches the name.
+// unless a deny rule for all ports matches the name. The names of the
+// gateway and of host services always resolve. While the organisation
+// policy is not valid or expired, each other name is refused. In the
+// closed mode of the organisation policy, an organisation allow rule must
+// also be able to match the name, unless the organisation has decision
+// hooks. DNSAllowed asks no decision hook: DecideDNS also asks them.
 func (e *Engine) DNSAllowed(sandbox, name string) bool { return e.impl.dnsAllowed(sandbox, name) }
 
 // Intercept tells if HTTP rules apply to host for the sandbox, so that the
-// proxy must decrypt TLS.
+// proxy must decrypt TLS. Organisation HTTP rules count too.
 func (e *Engine) Intercept(sandbox, host string, port uint16) bool {
 	return e.impl.intercept(sandbox, host, port)
 }
 
-// Preset returns the current preset.
+// Preset returns the preset that applies: the preset that the
+// organisation policy forces, else the preset of the policy file, but
+// never wider than the maximum preset of the organisation policy.
 func (e *Engine) Preset() Preset { return e.impl.preset() }
 
-// SetPreset changes the preset and writes the policy file.
+// SetPreset changes the preset and writes the policy file. It returns an
+// error that wraps ErrLocked when the organisation policy forces another
+// preset, or when p is wider than its maximum preset.
 func (e *Engine) SetPreset(p Preset) error { return e.impl.setPreset(p) }
 
 // PresetVersion is the version of the balanced preset file.
 func (e *Engine) PresetVersion() string { return presetVersion() }
 
-// Rules returns the rules that apply to the sandbox: all global rules and
-// the rules of that sandbox. An empty sandbox returns all rules. With
-// includePreset, the list also has the preset rules.
+// Rules returns the rules that apply to the sandbox: the organisation
+// rules first, then all global rules and the rules of that sandbox. An
+// empty sandbox returns all rules. With includePreset, the list also has
+// the rules of the preset that applies.
 func (e *Engine) Rules(sandbox string, includePreset bool) []Rule {
 	return e.impl.rules(sandbox, includePreset)
 }
@@ -278,13 +402,17 @@ func (e *Engine) Rules(sandbox string, includePreset bool) []Rule {
 // AddRule validates a rule, gives it an ID and adds it. A user, approval or
 // env rule goes to the policy file. A rule with the source SourceEnv must
 // have a sandbox. It refuses a rule with the opposite decision for the same
-// kind, hosts and scope; remove the old rule first.
+// kind, hosts and scope; remove the old rule first. It refuses an
+// organisation rule and a locked rule with ErrInvalid. It refuses a user or
+// approval allow rule that the organisation policy makes useless with
+// ErrLocked: an organisation deny rule covers one of its hosts, or, in the
+// closed mode, no organisation allow rule can match one of its hosts.
 func (e *Engine) AddRule(r Rule) (Rule, error) { return e.impl.addRule(r) }
 
 // RemoveRule removes a user, approval or env rule by ID. It refuses a template
 // rule and a preset rule with ErrInvalid: the sandbox manager sets the
 // template rules again at each daemon start, so a deny rule is the lasting
-// way to block their hosts.
+// way to block their hosts. It refuses an organisation rule with ErrLocked.
 func (e *Engine) RemoveRule(id string) error { return e.impl.removeRule(id) }
 
 // RemoveScope removes all user, approval and env rules of a scope. An
@@ -310,16 +438,6 @@ func (e *Engine) Reload() error { return e.impl.reload() }
 // and cloud metadata addresses such as 169.254.169.254 and fd00:ec2::254.
 // An invalid address counts as private, so that a check fails closed.
 func IsPrivate(ip netip.Addr) bool { return isPrivate(ip) }
-
-// HookInput is the JSON that a decision hook receives.
-type HookInput struct {
-	Sandbox string `json:"sandbox"`
-	Host    string `json:"host"`
-	IP      string `json:"ip,omitempty"`
-	Port    uint16 `json:"port"`
-	Method  string `json:"method,omitempty"`
-	Path    string `json:"path,omitempty"`
-}
 
 // HookOutput is the JSON that a decision hook returns. Decision is "allow",
 // "deny" or "" (abstain).

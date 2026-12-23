@@ -2,10 +2,12 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -636,5 +638,157 @@ func TestEnvCommandHint(t *testing.T) {
 	}
 	if got := shellWord("it's"); got != `'it'\''s'` {
 		t.Errorf("got %s", got)
+	}
+}
+
+// envMCPFile has an MCP server for the entry web, and none for db.
+const envMCPFile = `version: 1
+mcp:
+  servers:
+    - name: tracker
+      url: https://mcp.example.test/u/abc123secret/mcp
+      headers: {X-Team: %s}
+sandboxes:
+  web:
+    agent: claude
+    name: web-dev
+  db:
+    agent: shell
+    name: db-dev
+    mode: mountless
+    mcp: []
+`
+
+// envMCP returns "name source approved X-Team" for each MCP server
+// definition of the fake daemon in the scope of the sandbox name.
+func (h *harness) envMCP(name string) []string {
+	var out []string
+	for _, m := range h.srv.MCPServers() {
+		if str(m.Scope) != name {
+			continue
+		}
+		team := ""
+		if m.Headers != nil {
+			team = (*m.Headers)["X-Team"]
+		}
+		out = append(out, strings.Join([]string{str(m.Name), string(*m.Source), strconv.FormatBool(*m.Approved), team}, " "))
+	}
+	return out
+}
+
+func TestEnvUpMCP(t *testing.T) {
+	h, _ := envHarness(t, fmt.Sprintf(envMCPFile, "web"))
+
+	// The plan defines the MCP server for web only. It names the host of
+	// the server, not its URL.
+	type planItem struct {
+		Key       string   `json:"key"`
+		Sensitive []string `json:"sensitive"`
+		MCP       []struct {
+			Name   string `json:"name"`
+			Action string `json:"action"`
+			Reason string `json:"reason"`
+		} `json:"mcp"`
+	}
+	plan := func() []planItem {
+		t.Helper()
+		h.mustRun(0, "--format", "json", "env", "up", "--dry-run")
+		var p struct {
+			Items []planItem `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(h.out()), &p); err != nil || len(p.Items) != 2 {
+			t.Fatalf("JSON plan %v:\n%s", err, h.out())
+		}
+		return p.Items
+	}
+	items := plan()
+	if web := items[0]; len(web.MCP) != 1 || web.MCP[0].Name != "tracker" || web.MCP[0].Action != "define" || web.MCP[0].Reason != "new" ||
+		!slices.Contains(web.Sensitive, "MCP server tracker: connects to https://mcp.example.test") {
+		t.Errorf("plan of web %+v", web)
+	}
+	if db := items[1]; len(db.MCP) != 0 {
+		t.Errorf("plan of db %+v", db)
+	}
+	h.mustRun(0, "env", "up", "--dry-run")
+	if strings.Contains(h.out(), "abc123secret") {
+		t.Errorf("the plan shows the path of the URL:\n%s", h.out())
+	}
+
+	// Up defines the server with the source env, and it waits for an
+	// approval.
+	h.mustRun(0, "--format", "json", "env", "up", "--yes")
+	var res struct {
+		Items []envfile.ResultItem `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(h.out()), &res); err != nil || len(res.Items) != 2 ||
+		!slices.Equal(res.Items[0].MCPApproval, []string{"tracker"}) || len(res.Items[1].MCPApproval) != 0 {
+		t.Fatalf("JSON result %v:\n%s", err, h.out())
+	}
+	if !strings.Contains(h.errs(), "the MCP server tracker waits for an approval. Check it and approve it with: sandpit mcp approve tracker --sandbox web-dev") {
+		t.Errorf("no approval warning:\n%s", h.errs())
+	}
+	if got := h.envMCP("web-dev"); !slices.Equal(got, []string{"tracker env false web"}) {
+		t.Errorf("MCP servers of web-dev %v", got)
+	}
+	if got := h.envMCP("db-dev"); len(got) != 0 {
+		t.Errorf("MCP servers of db-dev %v", got)
+	}
+
+	// After the approval, up keeps it.
+	h.mustRun(0, "mcp", "approve", "tracker", "--sandbox", "web-dev", "--yes")
+	h.mustRun(0, "env", "up")
+	if rows := resultRows(h.out()); len(rows) != 2 || rows[0][3] != "unchanged" || strings.Contains(h.errs(), "waits for an approval") {
+		t.Errorf("up after the approval: %q\n%s", rows, h.errs())
+	}
+	if got := h.envMCP("web-dev"); !slices.Equal(got, []string{"tracker env true web"}) {
+		t.Errorf("MCP servers after the approval %v", got)
+	}
+
+	// A change of the server needs a new approval.
+	h.writeEnv(t, fmt.Sprintf(envMCPFile, "api"))
+	if items := plan(); len(items[0].MCP) != 1 || items[0].MCP[0].Reason != "changed" {
+		t.Errorf("plan of the change %+v", items[0])
+	}
+	h.mustRun(0, "env", "up", "--yes")
+	if rows := resultRows(h.out()); len(rows) != 2 || rows[0][3] != "updated" {
+		t.Errorf("up of the change: %q", rows)
+	}
+	if got := h.envMCP("web-dev"); !slices.Equal(got, []string{"tracker env false api"}) {
+		t.Errorf("MCP servers after the change %v", got)
+	}
+
+	// A server of the file that the user added is not changed.
+	h.srv.AddMCPServer(api.McpServer{Name: ptr("tracker"), Scope: ptr("db-dev"), Transport: api.McpTransportHTTP,
+		Url: ptr("https://mine.example.test/mcp")})
+	h.writeEnv(t, strings.Replace(fmt.Sprintf(envMCPFile, "api"), "    mcp: []\n", "", 1))
+	h.mustRun(0, "env", "up", "--yes")
+	if !strings.Contains(h.errs(), "sandbox db-dev already has the MCP server tracker, which did not come from an environment file") {
+		t.Errorf("no warning for the user definition:\n%s", h.errs())
+	}
+	if got := h.envMCP("db-dev"); !slices.Equal(got, []string{"tracker user true "}) {
+		t.Errorf("MCP servers of db-dev %v", got)
+	}
+
+	// With no MCP server in the file, up removes the definition from the
+	// file, and keeps the definition of the user.
+	h.writeEnv(t, envFile)
+	h.mustRun(0, "env", "up", "--yes")
+	if got := h.envMCP("web-dev"); len(got) != 0 {
+		t.Errorf("MCP servers of web-dev after the removal from the file %v", got)
+	}
+	if got := h.envMCP("db-dev"); len(got) != 1 {
+		t.Errorf("MCP servers of db-dev after the removal from the file %v", got)
+	}
+
+	// Down --rm removes the definitions from the file.
+	h.writeEnv(t, fmt.Sprintf(envMCPFile, "web"))
+	h.mustRun(0, "env", "up", "--yes")
+	h.mustRun(0, "env", "down")
+	if got := h.envMCP("web-dev"); len(got) != 1 {
+		t.Errorf("MCP servers of web-dev after down %v", got)
+	}
+	h.mustRun(0, "env", "down", "--rm", "--yes")
+	if got := h.envMCP("web-dev"); len(got) != 0 {
+		t.Errorf("MCP servers of web-dev after down --rm %v", got)
 	}
 }

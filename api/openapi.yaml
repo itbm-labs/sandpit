@@ -7,20 +7,65 @@ info:
     The sandpitd API is the only control path to sandboxes. The `sandpit` CLI,
     the desktop app and the SDKs use only this API.
 
-    Transport: HTTP with JSON over a Unix socket on macOS and Linux, and over
-    a named pipe on Windows. The default socket is
-    `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. The default named pipe is
-    `\\.\pipe\sandpitd-<user SID>-<8 hex>`. The daemon accepts connections
-    only from the same OS user. It checks the peer credentials of each
-    connection.
+    Transport: HTTP with JSON. The daemon has these transports:
+
+    - The local socket: a Unix socket on macOS and Linux, and a named pipe
+      on Windows. The default socket is
+      `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. The default named pipe is
+      `\\.\pipe\sandpitd-<user SID>-<8 hex>`.
+    - The remote socket for SSH (setting `remote.ssh`):
+      `$XDG_RUNTIME_DIR/sandpit/sandpitd-remote.sock`, or the named pipe
+      `\\.\pipe\sandpitd-remote-<user SID>-<hash>` on Windows. A client on
+      another computer gets to it through `ssh` and
+      `sandpit system dial-stdio`.
+    - Mutual TLS on a TCP address (setting `remote.tls.listen`). The daemon
+      accepts only TLS 1.3, and each client needs a certificate from the
+      client CA.
+
+    The two sockets accept connections only from the same OS user. The
+    daemon checks the peer credentials of each connection.
+
+    Tokens and scopes: a client sends a token in the header
+    `Authorization: Bearer sandpit_<id>_<secret>`. The daemon never reads a
+    token from a query. Each token has one scope: `read`, `run` or `admin`.
+    `run` includes `read`, and `admin` includes `run`. The extension
+    `x-sandpit-scope` of each operation gives the scope that the operation
+    needs. Only `admin` can change policy or secrets. A request on the
+    local socket with no token has the scope `admin`. Each request on the
+    remote socket and on the TLS listener needs a token. A missing or bad
+    token gives `401` with the code `unauthenticated`. A scope that is too
+    low gives `403` with the code `forbidden` and the reason
+    `insufficient_scope`.
 
     Versions: all paths start with `/v1`. A breaking change needs `/v2`.
 
     Long operations return `202 Accepted` and an `Operation` object. Poll
     `GET /v1/operations/{id}`, or read `operation` events from `GET /v1/events`.
 
-    `POST` requests accept an `Idempotency-Key` header. The daemon returns the
-    first response again for a repeated key for 24 hours.
+    `POST` and `PUT` requests accept an `Idempotency-Key` header. For a
+    `POST`, the daemon returns the first response again for a repeated key
+    for 24 hours. This is also true for a `POST` whose operation does not
+    list the parameter (`postSandboxPatch`, `publishPort`, `checkPolicy`
+    and `answerApproval`). The daemon keeps the response for the caller
+    that sent it (its token, or the local socket with no token). These
+    exceptions apply:
+
+    - A repeated key with another query or body gives `409`.
+    - A repeated key while the first request runs waits for it, for at
+      most 2 minutes. After that, it gives `409`.
+    - The daemon keeps no response with a `5xx` status, and no response
+      body larger than 256 KiB. A repeated key then runs the request again.
+    - `importTemplate` and `importSandbox` send a tar stream. The daemon
+      keeps no response for them, so a repeated key runs the request
+      again.
+    - `createToken` and `createTLSClient` return a secret once. The daemon
+      keeps no response for them. A repeated key after a `2xx` response
+      gives `409` with the code `conflict`, so that a retry does not make
+      a second token or bundle. A repeated key after an error response
+      runs the request again.
+
+    The daemon ignores the header on a `PUT`. A `PUT` replaces a value,
+    so a repeated `PUT` has the same result.
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -42,11 +87,19 @@ tags:
   - name: templates
   - name: events
   - name: system
+  - name: kits
+  - name: remote
+  - name: mcp
+  - name: org
+security:
+  - {}
+  - token: []
 paths:
   /v1/sandboxes:
     get:
       tags: [sandboxes]
       operationId: listSandboxes
+      x-sandpit-scope: read
       summary: List sandboxes.
       parameters:
         - name: workspace
@@ -73,6 +126,12 @@ paths:
             (`cpu_usage_ns` and `memory_usage_bytes`). This makes the answer
             slower.
           schema: {type: boolean, default: false}
+        - name: helpers
+          in: query
+          description: |
+            Also show the helper sandboxes that run local MCP servers (the
+            sandboxes with `helper`). The daemon makes and removes them.
+          schema: {type: boolean, default: false}
       responses:
         "200":
           description: The sandboxes.
@@ -85,10 +144,23 @@ paths:
     post:
       tags: [sandboxes]
       operationId: createSandbox
+      x-sandpit-scope: run
       summary: Create a sandbox.
       description: |
         Creates a sandbox and, when `start` is true (the default), starts it.
         The daemon pulls the template first if it is not on the host.
+
+        With `kits`, the daemon pulls the kits, composes them and applies
+        their capabilities. When the kits ask for more than their stored
+        grant, the daemon asks a `kit` approval. When it cannot ask, the
+        create fails with `forbidden` and the reason
+        `kit_approval_required`.
+
+        Some fields need the scope `admin`, also with a `run` token:
+        `ssh_agent.enabled`, a `template` that is not a registry reference,
+        and the host paths of `kit_options`. With a `run` token, the
+        workspace, the sources of `mounts` and the base of `worktree` must
+        be in the roots of the token.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -109,6 +181,7 @@ paths:
     get:
       tags: [sandboxes]
       operationId: getSandbox
+      x-sandpit-scope: read
       summary: Get one sandbox.
       responses:
         "200":
@@ -120,6 +193,7 @@ paths:
     delete:
       tags: [sandboxes]
       operationId: deleteSandbox
+      x-sandpit-scope: run
       summary: Stop and remove a sandbox and its disk.
       parameters:
         - name: force
@@ -139,6 +213,7 @@ paths:
     post:
       tags: [sandboxes]
       operationId: startSandbox
+      x-sandpit-scope: run
       summary: Start a stopped sandbox.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -155,6 +230,7 @@ paths:
     post:
       tags: [sandboxes]
       operationId: stopSandbox
+      x-sandpit-scope: run
       summary: Stop a sandbox. The disk stays.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -178,6 +254,7 @@ paths:
     post:
       tags: [execs]
       operationId: createExec
+      x-sandpit-scope: run
       summary: Create a command session in a sandbox.
       description: |
         Creates a command session. When `agent` is true, the daemon returns the
@@ -206,6 +283,7 @@ paths:
     get:
       tags: [execs]
       operationId: getExec
+      x-sandpit-scope: read
       summary: Get a command session.
       responses:
         "200":
@@ -223,6 +301,7 @@ paths:
     get:
       tags: [execs]
       operationId: attachExec
+      x-sandpit-scope: run
       summary: Attach to a command session with a WebSocket.
       description: |
         Upgrades the connection to a WebSocket. Each binary message is one
@@ -255,6 +334,7 @@ paths:
     get:
       tags: [files]
       operationId: getFiles
+      x-sandpit-scope: run
       summary: Copy files out of a sandbox as a tar stream.
       description: |
         The tar stream comes from the guest, so it is untrusted data. A client
@@ -273,6 +353,7 @@ paths:
     put:
       tags: [files]
       operationId: putFiles
+      x-sandpit-scope: run
       summary: Copy a tar stream into a folder in a sandbox.
       description: |
         The guest refuses entries that go out of the folder, never writes
@@ -294,6 +375,7 @@ paths:
     get:
       tags: [files]
       operationId: getSandboxDiff
+      x-sandpit-scope: read
       summary: List the changes of a sandbox in review mode.
       description: |
         Compares the upper layer of the review overlay with the host
@@ -331,6 +413,7 @@ paths:
     get:
       tags: [files]
       operationId: getSandboxPatch
+      x-sandpit-scope: run
       summary: Get the changes of a sandbox in review mode as a patch.
       description: |
         Streams the changes as a patch in the format of `git diff`. `git
@@ -366,6 +449,7 @@ paths:
     post:
       tags: [files]
       operationId: postSandboxPatch
+      x-sandpit-scope: run
       summary: Get the patch of the changes that the client saw.
       description: |
         The same as `GET`, with the options in the body. With `expect`,
@@ -395,6 +479,7 @@ paths:
     post:
       tags: [files]
       operationId: applySandboxChanges
+      x-sandpit-scope: run
       summary: Copy the changes of a sandbox in review mode to the host.
       description: |
         Copies the selected changes from the sandbox to the host workspace,
@@ -427,6 +512,7 @@ paths:
     get:
       tags: [ports]
       operationId: listPorts
+      x-sandpit-scope: read
       summary: List published ports.
       description: |
         Returns the port records of the sandbox, also when the sandbox is
@@ -443,6 +529,7 @@ paths:
     post:
       tags: [ports]
       operationId: publishPort
+      x-sandpit-scope: run
       summary: Publish a guest port on the host.
       description: |
         Publishes a TCP port of the guest on a host address. The default host
@@ -457,6 +544,9 @@ paths:
         again. If the port of that record has the state `failed`, the daemon
         tries to open it again. The daemon ignores the read-only fields in the
         request.
+
+        With a token that has the scope `run`, only a loopback `host_ip` is
+        accepted.
       requestBody:
         required: true
         content:
@@ -500,6 +590,7 @@ paths:
     delete:
       tags: [ports]
       operationId: unpublishPort
+      x-sandpit-scope: run
       summary: Remove a published port.
       description: |
         Removes the port records with this host port, closes the host port and
@@ -539,7 +630,11 @@ paths:
     get:
       tags: [operations]
       operationId: getOperation
+      x-sandpit-scope: read
       summary: Get a long operation.
+      description: |
+        Returns the operation. Below the scope `admin`, the answer has no
+        `login`.
       responses:
         "200":
           description: The operation.
@@ -550,13 +645,17 @@ paths:
     delete:
       tags: [operations]
       operationId: cancelOperation
+      x-sandpit-scope: run
       summary: Cancel a long operation.
       description: |
-        Cancels an operation of the kind `secret.login` or `template.save`
-        that has not ended. The operation then ends in the state `failed`,
-        with the error code `conflict` and the message "the operation was
-        cancelled". An operation of another kind, or an operation that has
-        ended, gives `conflict`.
+        Cancels an operation that has not ended. These kinds can be
+        cancelled: `secret.login`, `template.save`, `template.import`,
+        `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
+        ends in the state `failed`, with the error code `conflict` and the
+        message "the operation was cancelled". An operation of another kind,
+        or an operation that has ended, gives `conflict`. To cancel a
+        `secret.login` or an `mcp.login` operation, a token needs the scope
+        `admin`.
       responses:
         "202":
           description: The operation. It ends soon after the answer.
@@ -573,6 +672,7 @@ paths:
     post:
       tags: [operations]
       operationId: submitOperationCode
+      x-sandpit-scope: admin
       summary: Give the code of a manual OAuth login.
       description: |
         Gives the authorisation code to a `secret.login` operation with the
@@ -597,6 +697,7 @@ paths:
     get:
       tags: [policy]
       operationId: getPolicy
+      x-sandpit-scope: read
       summary: Get the policy preset and the approval settings.
       responses:
         "200":
@@ -608,6 +709,7 @@ paths:
     put:
       tags: [policy]
       operationId: updatePolicy
+      x-sandpit-scope: admin
       summary: Change the policy preset or the approval settings.
       requestBody:
         required: true
@@ -625,6 +727,7 @@ paths:
     get:
       tags: [policy]
       operationId: listPolicyRules
+      x-sandpit-scope: read
       summary: List policy rules.
       parameters:
         - name: sandbox
@@ -647,6 +750,7 @@ paths:
     post:
       tags: [policy]
       operationId: createPolicyRule
+      x-sandpit-scope: admin
       summary: Add a policy rule.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
@@ -665,6 +769,7 @@ paths:
     delete:
       tags: [policy]
       operationId: deletePolicyRules
+      x-sandpit-scope: admin
       summary: Remove policy rules.
       description: |
         With `id`, removes one user or approval rule. A preset rule or an
@@ -686,6 +791,7 @@ paths:
     post:
       tags: [policy]
       operationId: checkPolicy
+      x-sandpit-scope: read
       summary: Get the decision for a destination, and the rule that made it.
       requestBody:
         required: true
@@ -703,6 +809,7 @@ paths:
     get:
       tags: [policy]
       operationId: getPolicyLog
+      x-sandpit-scope: read
       summary: Get network decision records, newest last.
       parameters:
         - name: sandbox
@@ -730,6 +837,7 @@ paths:
     get:
       tags: [secrets]
       operationId: listSecrets
+      x-sandpit-scope: read
       summary: List secret names and scopes. No endpoint returns a secret value.
       responses:
         "200":
@@ -750,11 +858,12 @@ paths:
       - name: name
         in: path
         required: true
-        description: The name of a built-in service, for example `anthropic`, or the name of a custom secret.
+        description: The name of a built-in service, for example `anthropic`, the name of a custom secret, or the name of a kit secret.
         schema: {type: string}
     put:
       tags: [secrets]
       operationId: putSecret
+      x-sandpit-scope: admin
       summary: Set a secret. The daemon puts the value in the keychain.
       description: |
         For a built-in service, send only `value`.
@@ -765,8 +874,14 @@ paths:
         The value of a custom secret must have at least 8 bytes.
 
         A PUT to a custom name without `custom` changes only the value of the
-        definition that exists. If there is no definition, the answer is
-        `invalid_argument` with the hint `sandpit secret set-custom`.
+        definition that exists. If there is no definition, the daemon stores
+        a kit secret when a kit credential uses the name: in the scope of a
+        sandbox, a kit credential of that sandbox; in the global scope, a
+        kit credential of a sandbox or of a kit on the host. A kit secret
+        has no host and no guest variable, and its value must have at least
+        8 bytes. Only the kit credential with this name sends the value.
+        Else the answer is `invalid_argument` with the hint
+        `sandpit secret set-custom`.
       requestBody:
         required: true
         content:
@@ -782,6 +897,7 @@ paths:
     delete:
       tags: [secrets]
       operationId: deleteSecret
+      x-sandpit-scope: admin
       summary: Remove a secret.
       responses:
         "204":
@@ -802,6 +918,7 @@ paths:
     post:
       tags: [secrets]
       operationId: startSecretLogin
+      x-sandpit-scope: admin
       summary: Start an OAuth login on the host for a credential service.
       description: |
         Starts the OAuth login of a service on the host. The tokens stay on
@@ -840,6 +957,7 @@ paths:
     get:
       tags: [secrets]
       operationId: listServices
+      x-sandpit-scope: read
       summary: List the built-in credential services.
       responses:
         "200":
@@ -854,7 +972,11 @@ paths:
     get:
       tags: [approvals]
       operationId: listApprovals
+      x-sandpit-scope: read
       summary: List connections that wait for approval.
+      description: |
+        Returns the approvals that wait for an answer. Below the scope
+        `admin`, the URL of a `browser` approval has no query.
       responses:
         "200":
           description: The approvals that wait.
@@ -873,6 +995,7 @@ paths:
     post:
       tags: [approvals]
       operationId: answerApproval
+      x-sandpit-scope: admin
       summary: Answer an approval.
       requestBody:
         required: true
@@ -890,6 +1013,7 @@ paths:
     get:
       tags: [templates]
       operationId: listTemplates
+      x-sandpit-scope: read
       summary: List the templates on the host.
       responses:
         "200":
@@ -904,7 +1028,12 @@ paths:
     post:
       tags: [templates]
       operationId: pullTemplate
+      x-sandpit-scope: run
       summary: Pull a template image.
+      description: |
+        Pulls a template image. With a token that has the scope `run`, only
+        a registry reference is accepted. An `oci-layout:` or
+        `docker-archive:` path on the daemon host needs the scope `admin`.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
       requestBody:
@@ -923,6 +1052,7 @@ paths:
     post:
       tags: [templates]
       operationId: saveTemplate
+      x-sandpit-scope: run
       summary: Save a sandbox as a template.
       description: |
         Makes a new template from a sandbox: the template of the sandbox,
@@ -960,6 +1090,7 @@ paths:
     delete:
       tags: [templates]
       operationId: deleteTemplate
+      x-sandpit-scope: run
       summary: Remove a template that no sandbox uses.
       responses:
         "204":
@@ -969,6 +1100,7 @@ paths:
     get:
       tags: [events]
       operationId: getEvents
+      x-sandpit-scope: read
       summary: Stream events as server-sent events.
       description: |
         Each SSE message has `id` (the sequence number), `event` (the event
@@ -976,8 +1108,14 @@ paths:
         continue after a sequence number. The event types are
         `sandbox.state`, `network.decision`, `approval.requested`,
         `approval.resolved`, `alert`, `operation`, `port.state`,
-        `ssh.signature`, `review`, `oauth.browser`, `oauth.login` and
-        `oauth.refresh`.
+        `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+        `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
+        `org.policy`, `display.connected` and `display.disconnected`.
+
+        With `format=ocsf`, the answer is not SSE: it is
+        `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
+        The stream stays open in the same way. Below the scope `admin`, an
+        `oauth.browser` event gives only the host.
 
         `port.state` tells that a published port changed its state. Its data
         has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
@@ -1008,8 +1146,45 @@ paths:
         `oauth.refresh` tells the result of a token refresh on the host. Its
         data has `scope`, `service`, `ok` and `error`.
 
+        `token` tells that an API token was made, revoked or refused. Its
+        data has `action` (`created`, `revoked` or `refused`), `id`,
+        `name`, `scope` and `transport`. It never has the token value.
+
+        `kit.phase` tells the progress of the kits of a sandbox. Its data
+        has `sandbox`, `phase` (`install` or `runtime`), `step`, `state`
+        (`started`, `done` or `failed`) and `error`.
+
+        `ssh.session` tells that an SSH connection to a sandbox opened or
+        closed. Its data has `sandbox`, `session`, `state` (`opened` or
+        `closed`), `bytes_in`, `bytes_out`, `duration_ms` and `error`. It
+        never has SSH data.
+
+        `mcp.server` tells the state of an MCP server for a sandbox. Its
+        data has `sandbox`, `server`, `state` and `error`.
+
+        `org.policy` tells that the organisation policy changed. Its data
+        has `state`, `name`, `serial` and `error`.
+
+        `display.connected` and `display.disconnected` tell that a viewer
+        connected to the display of a sandbox, or that the connection
+        ended. Their data has `sandbox`, `viewer`, `client` (the token
+        name, the certificate subject or the transport of the API client),
+        `viewers` (the open viewers after the change), `bytes_in`,
+        `bytes_out`, `duration_ms` and `error`. They never have RFB data.
+
+        A `kit` approval uses the events `approval.requested` and
+        `approval.resolved` with the kind `kit`.
+
         An `alert` with the kind `oauth-needs-login` tells that the tokens of
-        an OAuth login do not work any more. Sign in again.
+        an OAuth login do not work any more. Sign in again. These alert
+        kinds are also possible: `org-policy` (the organisation policy is
+        not valid, has expired, or expires in less than 7 days),
+        `event-sink` (an event sink failed for 5 minutes),
+        `credential-helper` (a credential helper failed or did not answer
+        in time), `driver-plugin` (a driver plug-in stopped or failed its
+        health check), `auth-blocked` (20 failed authentications in one
+        minute from one source) and `credential-rate` (a credential binding
+        of a sandbox is over its rate limit).
 
         No event has a token, an authorisation code or the content of a
         file.
@@ -1024,17 +1199,28 @@ paths:
         - name: Last-Event-ID
           in: header
           schema: {type: string}
+        - name: format
+          in: query
+          description: "`sandpit` (the default): server-sent events. `ocsf`: OCSF records as JSON lines."
+          schema:
+            type: string
+            enum: [sandpit, ocsf]
+            default: sandpit
+            x-enum-varnames: [GetEventsParamsFormatSandpit, GetEventsParamsFormatOcsf]
       responses:
         "200":
           description: An event stream.
           content:
             text/event-stream:
               schema: {type: string}
+            application/x-ndjson:
+              schema: {type: string}
         default: {$ref: "#/components/responses/Error"}
   /v1/system/info:
     get:
       tags: [system]
       operationId: getSystemInfo
+      x-sandpit-scope: read
       summary: Get daemon and host information.
       responses:
         "200":
@@ -1047,6 +1233,7 @@ paths:
     get:
       tags: [system]
       operationId: getHealth
+      x-sandpit-scope: read
       summary: Check that the daemon works.
       responses:
         "200":
@@ -1059,6 +1246,7 @@ paths:
     get:
       tags: [system]
       operationId: getDiskUsage
+      x-sandpit-scope: read
       summary: Get disk usage of templates and sandboxes.
       responses:
         "200":
@@ -1071,6 +1259,7 @@ paths:
     delete:
       tags: [system]
       operationId: clearMirror
+      x-sandpit-scope: admin
       summary: Remove all data from the cache of the registry mirror.
       responses:
         "200":
@@ -1083,6 +1272,7 @@ paths:
     get:
       tags: [system]
       operationId: getDaemonSettings
+      x-sandpit-scope: read
       summary: Get the default backend and resources of new sandboxes.
       responses:
         "200":
@@ -1094,6 +1284,7 @@ paths:
     put:
       tags: [system]
       operationId: updateDaemonSettings
+      x-sandpit-scope: admin
       summary: Change the default backend and resources of new sandboxes.
       description: |
         Writes the changes to the settings file, and keeps its comments. A
@@ -1120,6 +1311,7 @@ paths:
     post:
       tags: [system]
       operationId: shutdownDaemon
+      x-sandpit-scope: admin
       summary: Stop the daemon.
       description: |
         Stops the daemon as SIGTERM does. The daemon sends the answer first.
@@ -1133,7 +1325,988 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/ShutdownResult"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/kit:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [kits]
+      operationId: getSandboxKit
+      x-sandpit-scope: read
+      summary: Get the kits of a sandbox.
+      description: |
+        Returns the kit references of the sandbox, the lock, the selection
+        record and the permission surface. A sandbox without kits gives
+        `not_found`. The selection record and the surface come from the kit
+        descriptors, so their text is untrusted. Show it only as escaped
+        text.
+      responses:
+        "200":
+          description: The kits of the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxKit"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/recreate:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    post:
+      tags: [kits]
+      operationId: recreateSandbox
+      x-sandpit-scope: run
+      summary: Make the root disk of a kit sandbox again.
+      description: |
+        Resolves the kits of the sandbox again, or the kits of the request,
+        and replaces the root disk. The sandbox keeps its ID, its volumes
+        and its Docker data. A kit that asks for more than its grant needs
+        a `kit` approval, which needs an answer with the scope `admin`. The
+        operation has the kind `sandbox.recreate`. The host paths of
+        `kit_options` need the scope `admin`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SandboxRecreate"}
+      responses:
+        "202":
+          description: The operation that makes the sandbox again.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/mcp:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [mcp]
+      operationId: getSandboxMcp
+      x-sandpit-scope: read
+      summary: Get the MCP gateway state of a sandbox.
+      description: |
+        Returns the MCP servers that the sandbox can use, with their state.
+        With `tools`, the daemon also lists the tools of each server that
+        is ready. The list of tools can take up to 30 seconds. Tool names
+        and descriptions come from the MCP servers, so they are untrusted.
+        Show them only as escaped text.
+      parameters:
+        - name: tools
+          in: query
+          description: Also list the tools of each server.
+          schema: {type: boolean, default: false}
+      responses:
+        "200":
+          description: The MCP state of the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxMcp"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/ssh:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: getSandboxSSH
+      x-sandpit-scope: read
+      summary: Get the SSH endpoint of a sandbox.
+      description: |
+        Returns the users and the public host key of the SSH server in the
+        guest agent of the sandbox. Editors such as VS Code and Cursor use
+        it for remote sessions through `connectSandboxSSH`.
+      responses:
+        "200":
+          description: The SSH endpoint.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SSHEndpoint"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/ssh/connect:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: connectSandboxSSH
+      x-sandpit-scope: run
+      summary: Open an SSH connection to a sandbox with a WebSocket.
+      description: |
+        Upgrades the connection to a WebSocket. Each binary message carries
+        bytes of one SSH connection, in each direction. A text message
+        closes the WebSocket with the status 1003. The daemon does not read
+        the SSH data: it is encrypted from end to end between the SSH
+        client and the guest agent.
+
+        A sandbox that does not run gives `conflict`. An old guest agent,
+        or a sandbox with 32 open SSH connections, gives `unavailable`. For
+        an old guest agent, stop and start the sandbox to update it.
+      responses:
+        "101":
+          description: The connection is now a WebSocket.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/display:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: getSandboxDisplay
+      x-sandpit-scope: read
+      summary: Get the display of a sandbox.
+      description: |
+        Returns the screen size of the virtual display of a sandbox, the
+        state of its VNC server and the number of open viewers. A sandbox
+        that does not run, or that has no display, has the state `off`.
+        The guest agent gives the state, `server` and `error`.
+      responses:
+        "200":
+          description: The display.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxDisplay"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/display/connect:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: connectSandboxDisplay
+      x-sandpit-scope: run
+      summary: Open a VNC connection to the display of a sandbox with a WebSocket.
+      description: |
+        Upgrades the connection to a WebSocket. Each binary message carries
+        bytes of one RFB (VNC) connection, in each direction. A text
+        message closes the WebSocket with the status 1003. The VNC server
+        in the guest uses the security type None: the API access check is
+        the authentication. The daemon does not read the RFB data.
+
+        A sandbox with no display gives `conflict` with the reason
+        `display_off`. A sandbox that does not run gives `conflict`. A
+        sandbox with 4 open viewers gives `too_many_requests`. An
+        organisation policy that does not allow the display gives
+        `forbidden` with the reason `org_locked`. A VNC server that is not
+        ready, or an old guest agent, gives `unavailable`.
+      responses:
+        "101":
+          description: The connection is now a WebSocket.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/export/manifest:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [remote]
+      operationId: getSandboxExportManifest
+      x-sandpit-scope: admin
+      summary: Get the move manifest of a sandbox.
+      description: |
+        Returns the manifest that `exportSandbox` puts first in the bundle.
+        A client sends it to `checkSandboxImport` on the target daemon
+        before it moves the sandbox. The manifest has secret names, never
+        secret values.
+      responses:
+        "200":
+          description: The manifest.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxBundleManifest"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/export:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [remote]
+      operationId: exportSandbox
+      x-sandpit-scope: admin
+      summary: Export a stopped sandbox as a move bundle.
+      description: |
+        Streams the sandbox as a tar stream in the format `sandpit-move/1`.
+        The first member is `sandpit-move.json`, the manifest. Then come
+        the template blobs (with `template`) and the disk. A sandbox that
+        is not stopped gives `conflict`. The bundle never has secret
+        values.
+      parameters:
+        - name: template
+          in: query
+          description: Put the template of the sandbox in the bundle.
+          schema: {type: boolean, default: true}
+        - name: disk
+          in: query
+          description: |
+            The form of the disk: `rootfs-layer` (the changes to the file
+            system as a layer) or `disk-image` (a sparse disk image, for
+            microVM backends). The default comes from the backend.
+          schema:
+            type: string
+            enum: [rootfs-layer, disk-image]
+            x-enum-varnames: [ExportSandboxParamsDiskRootfsLayer, ExportSandboxParamsDiskDiskImage]
+      responses:
+        "200":
+          description: The move bundle.
+          content:
+            application/x-tar:
+              schema: {type: string, format: binary}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/import/check:
+    post:
+      tags: [remote]
+      operationId: checkSandboxImport
+      x-sandpit-scope: admin
+      summary: Check if this daemon can import a sandbox.
+      description: |
+        Checks a move manifest against this daemon and tells what an import
+        would do. It changes nothing. Each problem of the answer stops the
+        import.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SandboxImportCheck"}
+      responses:
+        "200":
+          description: The import plan.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxImportPlan"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/import:
+    post:
+      tags: [remote]
+      operationId: importSandbox
+      x-sandpit-scope: admin
+      summary: Import a sandbox from a move bundle.
+      description: |
+        Reads a move bundle (`sandpit-move/1`) and makes a sandbox from it.
+        The bundle is untrusted data: the daemon checks each member name,
+        size and digest. The operation has the kind `sandbox.import`, and
+        it can be cancelled. Secrets do not move: set them again on this
+        host.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: name
+          in: query
+          description: The name of the new sandbox. The default is the name in the manifest.
+          schema: {type: string}
+        - name: workspace
+          in: query
+          description: The absolute path of the workspace on this host. The default is the path in the manifest.
+          schema: {type: string}
+        - name: drop_mounts
+          in: query
+          description: Leave out the extra mounts of the sandbox.
+          schema: {type: boolean, default: false}
+        - name: backend
+          in: query
+          description: The backend of the new sandbox. The default is the backend in the manifest.
+          schema: {type: string}
+        - name: start
+          in: query
+          description: Start the sandbox after the import.
+          schema: {type: boolean, default: false}
+      requestBody:
+        required: true
+        content:
+          application/x-tar:
+            schema: {type: string, format: binary}
+      responses:
+        "202":
+          description: The operation that imports the sandbox.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/kits:
+    get:
+      tags: [kits]
+      operationId: listKits
+      x-sandpit-scope: read
+      summary: List the kits on the host.
+      description: |
+        The names, descriptions and other text of a kit come from the kit
+        descriptor, so they are untrusted. Show them only as escaped text.
+      responses:
+        "200":
+          description: The kits.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/KitList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/kits/pull:
+    post:
+      tags: [kits]
+      operationId: pullKit
+      x-sandpit-scope: run
+      summary: Pull a kit image.
+      description: |
+        Pulls a kit and keeps it in the template store. The operation has
+        the kind `kit.pull`, and it can be cancelled. With a token that has
+        the scope `run`, only a registry reference is accepted.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/KitPull"}
+      responses:
+        "202":
+          description: The operation that pulls the kit.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/kits/inspect:
+    post:
+      tags: [kits]
+      operationId: inspectKit
+      x-sandpit-scope: read
+      summary: Show the capabilities and the permission surface of kits.
+      description: |
+        Composes the kits as a create would, and compares the permission
+        surface with the stored grant. It makes no sandbox, and it stores
+        no kit and no grant. With the scope `run` or `admin`, the daemon
+        reads a kit that is not on the host from its registry, and does
+        not keep it. With the scope `read`, a kit that is not on the host
+        gives `not_found`. An `oci-layout:` reference needs the scope
+        `admin`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/KitInspectRequest"}
+      responses:
+        "200":
+          description: The inspection.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/KitInspection"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/kits/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Kit ID, digest or reference.
+        schema: {type: string}
+    delete:
+      tags: [kits]
+      operationId: removeKit
+      x-sandpit-scope: run
+      summary: Remove a kit that no sandbox uses.
+      description: A kit that a sandbox uses gives `conflict`.
+      responses:
+        "204":
+          description: The kit is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/kits/grants:
+    get:
+      tags: [kits]
+      operationId: listKitGrants
+      x-sandpit-scope: read
+      summary: List the stored kit grants.
+      responses:
+        "200":
+          description: The grants.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/KitGrantList"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [kits]
+      operationId: putKitGrant
+      x-sandpit-scope: admin
+      summary: Store a grant for kits.
+      description: |
+        Composes the kits and stores a grant for their permission surface,
+        as an `always` answer to a `kit` approval does. A later create with
+        the same or a narrower surface needs no approval. A grant for the
+        same kit identity replaces the old grant.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/KitGrantRequest"}
+      responses:
+        "200":
+          description: The stored grant.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/KitGrant"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/kits/grants/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The grant ID.
+        schema: {type: string}
+    delete:
+      tags: [kits]
+      operationId: deleteKitGrant
+      x-sandpit-scope: admin
+      summary: Remove a kit grant.
+      description: The next create with these kits asks for an approval again.
+      responses:
+        "204":
+          description: The grant is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/kits/host-mounts:
+    get:
+      tags: [kits]
+      operationId: listHostMounts
+      x-sandpit-scope: read
+      summary: List the host-mount folders of kits.
+      parameters:
+        - name: ref
+          in: query
+          description: Show only the folders of this kit reference.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The host-mount folders.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HostMountList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/kits/host-mounts/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The ID of the host-mount folder.
+        schema: {type: string}
+    delete:
+      tags: [kits]
+      operationId: removeHostMount
+      x-sandpit-scope: run
+      summary: Remove a host-mount folder and its content.
+      description: A folder that a sandbox uses gives `conflict`.
+      responses:
+        "204":
+          description: The folder is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/volumes:
+    get:
+      tags: [kits]
+      operationId: listVolumes
+      x-sandpit-scope: read
+      summary: List the volumes of kits.
+      description: |
+        A block volume stays when you remove its sandbox. The daemon keeps
+        it for the sandbox name and the guest path. A new sandbox with the
+        same name gets the volume again when one of its kits asks for a
+        volume at the same guest path. The size, the mode and the tmpfs
+        setting must be the same, or the create fails with `conflict`.
+      parameters:
+        - name: sandbox
+          in: query
+          description: Show only the volumes of this sandbox name.
+          schema: {type: string}
+        - name: name
+          in: query
+          description: Show only the volumes with this name.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The volumes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/VolumeList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/volumes/{name}:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: The volume name.
+        schema: {type: string}
+    delete:
+      tags: [kits]
+      operationId: removeVolume
+      x-sandpit-scope: run
+      summary: Remove a volume and its data.
+      description: A volume that a running sandbox uses gives `conflict`.
+      parameters:
+        - name: sandbox
+          in: query
+          description: The sandbox name of the volume. Needed when more than one sandbox has a volume with this name.
+          schema: {type: string}
+      responses:
+        "204":
+          description: The volume is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tokens:
+    get:
+      tags: [remote]
+      operationId: listTokens
+      x-sandpit-scope: admin
+      summary: List the API tokens.
+      description: The answer never has a token value.
+      responses:
+        "200":
+          description: The tokens.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TokenList"}
+        default: {$ref: "#/components/responses/Error"}
+    post:
+      tags: [remote]
+      operationId: createToken
+      x-sandpit-scope: admin
+      summary: Make an API token.
+      description: |
+        Makes a token and returns its value. This is the only time that the
+        daemon gives the value: it keeps only a hash. The daemon does not
+        keep the answer for a repeated `Idempotency-Key`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TokenCreate"}
+      responses:
+        "201":
+          description: The token and its value.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TokenCreated"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/tokens/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: Token ID or name.
+        schema: {type: string}
+    delete:
+      tags: [remote]
+      operationId: deleteToken
+      x-sandpit-scope: admin
+      summary: Revoke an API token.
+      description: The token stops at once, also for requests that use it now.
+      responses:
+        "204":
+          description: The token is revoked.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/remote:
+    get:
+      tags: [remote]
+      operationId: getRemoteAccess
+      x-sandpit-scope: read
+      summary: Get the state of the remote socket and the TLS listener.
+      responses:
+        "200":
+          description: The remote access state.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RemoteAccess"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/remote/tls-clients:
+    post:
+      tags: [remote]
+      operationId: createTLSClient
+      x-sandpit-scope: admin
+      summary: Make a client certificate and a token for the TLS listener.
+      description: |
+        Makes a token, and a client certificate that the Sandpit CA signs.
+        The answer has the private key of the certificate and the token
+        value. The daemon does not keep them and does not keep the answer
+        for a repeated `Idempotency-Key`. When the settings give your own
+        client CA, the daemon cannot sign, and the answer is `conflict`.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TLSClientCreate"}
+      responses:
+        "201":
+          description: The client bundle.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/TLSClientBundle"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/templates/import:
+    post:
+      tags: [templates]
+      operationId: importTemplate
+      x-sandpit-scope: run
+      summary: Import a template image from a tar stream.
+      description: |
+        Reads an image as a tar stream and keeps it as a template. The
+        stream is untrusted data: the daemon checks each digest and size.
+        The operation has the kind `template.import`, and it can be
+        cancelled.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - name: format
+          in: query
+          required: true
+          description: "The format of the stream: `docker-archive` (the output of `docker save`) or `oci-layout` (an OCI image layout in a tar stream)."
+          schema:
+            type: string
+            enum: [docker-archive, oci-layout]
+            x-enum-varnames: [ImportTemplateParamsFormatDockerArchive, ImportTemplateParamsFormatOciLayout]
+        - name: tag
+          in: query
+          description: The reference of the new template, for example `my-template:1`.
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/x-tar:
+            schema: {type: string, format: binary}
+      responses:
+        "202":
+          description: The operation that imports the template.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/mcp/servers:
+    get:
+      tags: [mcp]
+      operationId: listMcpServers
+      x-sandpit-scope: read
+      summary: List the MCP server definitions.
+      parameters:
+        - name: scope
+          in: query
+          description: Show only the servers of this scope, `global` or a sandbox name.
+          schema: {type: string}
+        - name: sandbox
+          in: query
+          description: Show the servers that this sandbox can use (global and sandbox servers).
+          schema: {type: string}
+      responses:
+        "200":
+          description: The servers.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/McpServerList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/mcp/servers/{scope}/{name}:
+    parameters:
+      - $ref: "#/components/parameters/McpScope"
+      - $ref: "#/components/parameters/McpName"
+    get:
+      tags: [mcp]
+      operationId: getMcpServer
+      x-sandpit-scope: read
+      summary: Get one MCP server definition.
+      responses:
+        "200":
+          description: The server.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/McpServer"}
+        default: {$ref: "#/components/responses/Error"}
+    put:
+      tags: [mcp]
+      operationId: putMcpServer
+      x-sandpit-scope: admin
+      summary: Make or replace an MCP server definition.
+      description: |
+        Makes the definition, or replaces it. A definition with the source
+        `user` is approved at once. A definition with the source `env` (from
+        `sandpit env up`) waits for `approveMcpServer`, unless it replaces an
+        approved definition with the same spec. The daemon pulls the `image`
+        of a stdio server in the background. A change of `forward` needs a
+        new approval.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/McpServerSpec"}
+      responses:
+        "200":
+          description: The server.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/McpServer"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [mcp]
+      operationId: deleteMcpServer
+      x-sandpit-scope: admin
+      summary: Remove an MCP server definition.
+      description: Also stops and removes the helper sandboxes of the server, and removes its OAuth tokens.
+      responses:
+        "204":
+          description: The server is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/mcp/servers/{scope}/{name}/approve:
+    parameters:
+      - $ref: "#/components/parameters/McpScope"
+      - $ref: "#/components/parameters/McpName"
+    post:
+      tags: [mcp]
+      operationId: approveMcpServer
+      x-sandpit-scope: admin
+      summary: Approve an MCP server definition.
+      description: The gateway never serves a server that is not approved.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The server.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/McpServer"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/mcp/servers/{scope}/{name}/login:
+    parameters:
+      - $ref: "#/components/parameters/McpScope"
+      - $ref: "#/components/parameters/McpName"
+    post:
+      tags: [mcp]
+      operationId: startMcpLogin
+      x-sandpit-scope: admin
+      summary: Start the OAuth login of a remote MCP server on the host.
+      description: |
+        Starts the OAuth login of a server with `auth.oauth`. The tokens
+        stay on the host, in the keychain. The operation has the kind
+        `mcp.login`, and its `login` field tells what to do, as for
+        `secret.login`. The daemon never puts a token or a code in a log,
+        an event or an error.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/McpLoginRequest"}
+      responses:
+        "202":
+          description: The operation of the login.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Operation"}
+        default: {$ref: "#/components/responses/Error"}
+    delete:
+      tags: [mcp]
+      operationId: deleteMcpLogin
+      x-sandpit-scope: admin
+      summary: Remove the OAuth tokens of a remote MCP server.
+      responses:
+        "204":
+          description: The tokens are removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/policy/org:
+    get:
+      tags: [org]
+      operationId: getOrgPolicy
+      x-sandpit-scope: read
+      summary: Get the organisation policy.
+      description: |
+        Returns the state of the signed organisation policy bundle, its
+        locked rules and its constraints. The state `none` means that the
+        host has no organisation policy.
+      responses:
+        "200":
+          description: The organisation policy.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OrgPolicy"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/policy/org/reload:
+    post:
+      tags: [org]
+      operationId: reloadOrgPolicy
+      x-sandpit-scope: admin
+      summary: Read the organisation policy bundle again.
+      description: |
+        Reads and checks the bundle now. The daemon also reads it every 30
+        seconds and on `SIGHUP`. A bundle that is not valid gives the state
+        `invalid`: then the daemon refuses new sandboxes and the network of
+        the running sandboxes.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          description: The organisation policy after the reload.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/OrgPolicy"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/policy/log/ocsf:
+    get:
+      tags: [policy]
+      operationId: getPolicyLogOCSF
+      x-sandpit-scope: read
+      summary: Get network decision records as OCSF records.
+      description: |
+        Returns the records of `GET /v1/policy/log` as JSON lines, one OCSF
+        1.10.0 record on each line, oldest first.
+      parameters:
+        - name: sandbox
+          in: query
+          schema: {type: string}
+        - name: decision
+          in: query
+          schema:
+            type: string
+            enum: [allow, deny]
+            x-enum-varnames: [GetPolicyLogOCSFParamsDecisionAllow, GetPolicyLogOCSFParamsDecisionDeny]
+        - name: since
+          in: query
+          schema: {type: string, format: date-time}
+        - name: until
+          in: query
+          schema: {type: string, format: date-time}
+        - name: limit
+          in: query
+          description: The largest number of records. A value above 100000 counts as 100000.
+          schema: {type: integer, minimum: 0, default: 1000}
+      responses:
+        "200":
+          description: The records as JSON lines.
+          content:
+            application/x-ndjson:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/sinks:
+    get:
+      tags: [system]
+      operationId: listEventSinks
+      x-sandpit-scope: read
+      summary: List the event sinks and their state.
+      description: The answer never has a credential header value.
+      responses:
+        "200":
+          description: The event sinks.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/EventSinkList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/sinks/{name}/credential:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: The name of an event sink of the settings.
+        schema: {type: string}
+    put:
+      tags: [system]
+      operationId: putEventSinkCredential
+      x-sandpit-scope: admin
+      summary: Set the credential headers of an event sink.
+      description: |
+        Puts the header values in the keychain. The sink sends them with
+        each request. An empty `headers` object removes the credential. No
+        endpoint returns the values.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/EventSinkCredential"}
+      responses:
+        "204":
+          description: The credential is set.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/secrets/{scope}/{name}/helper:
+    parameters:
+      - name: scope
+        in: path
+        required: true
+        description: "`global`, or the name of a sandbox."
+        schema: {type: string}
+      - name: name
+        in: path
+        required: true
+        description: The name of a built-in service, for example `anthropic`, or the name of a custom secret.
+        schema: {type: string}
+    put:
+      tags: [secrets]
+      operationId: putSecretHelper
+      x-sandpit-scope: admin
+      summary: Get the value of a secret from a credential helper.
+      description: |
+        Makes the secret a helper secret: the daemon runs the credential
+        helper `sandpit-credential-<helper>` with `key` when it needs the
+        value, and keeps the value in memory for `cache_seconds`. A later
+        `PUT /v1/secrets/{scope}/{name}` with a value gives `conflict`.
+        Remove the secret first.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SecretHelperRef"}
+      responses:
+        "200":
+          description: The secret, with no value.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Secret"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/secret-helpers:
+    get:
+      tags: [secrets]
+      operationId: listSecretHelpers
+      x-sandpit-scope: read
+      summary: List the credential helpers that the daemon finds.
+      responses:
+        "200":
+          description: The credential helpers.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SecretHelperList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/secret-helpers/{name}/keys:
+    parameters:
+      - name: name
+        in: path
+        required: true
+        description: The name of a credential helper, for example `vault`.
+        schema: {type: string}
+    get:
+      tags: [secrets]
+      operationId: listSecretHelperKeys
+      x-sandpit-scope: admin
+      summary: List the keys that a credential helper can give.
+      description: |
+        Runs the helper with the verb `list`. Key names can tell what the
+        secrets are, so this needs the scope `admin`. The answer never has
+        a value.
+      responses:
+        "200":
+          description: The keys.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SecretHelperKeyList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/system/plugins:
+    get:
+      tags: [system]
+      operationId: listDriverPlugins
+      x-sandpit-scope: read
+      summary: List the backend driver plug-ins and their state.
+      responses:
+        "200":
+          description: The driver plug-ins.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DriverPluginList"}
+        default: {$ref: "#/components/responses/Error"}
 components:
+  securitySchemes:
+    token:
+      type: http
+      scheme: bearer
+      description: |
+        An API token, `sandpit_<id>_<secret>`. The local socket accepts a
+        request with no token. The remote socket and the TLS listener need
+        a token on each request.
   parameters:
     SandboxID:
       name: id
@@ -1145,8 +2318,23 @@ components:
       name: Idempotency-Key
       in: header
       required: false
-      description: A client key. A repeated key returns the first response again.
+      description: |
+        A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+        repeated key returns the first response again (the API description
+        gives the exceptions). The daemon ignores the key on a `PUT`.
       schema: {type: string, maxLength: 255}
+    McpScope:
+      name: scope
+      in: path
+      required: true
+      description: "`global`, or the name of a sandbox."
+      schema: {type: string}
+    McpName:
+      name: name
+      in: path
+      required: true
+      description: "The name of the MCP server: 1 to 32 lower-case letters, digits and `-`, starting with a letter or a digit."
+      schema: {type: string, pattern: "^[a-z0-9][a-z0-9-]{0,31}$"}
   responses:
     Error:
       description: An error.
@@ -1161,12 +2349,37 @@ components:
         code:
           type: string
           description: |
-            A stable code: `invalid_argument`, `not_found`, `conflict`,
-            `forbidden`, `not_implemented`, `unavailable` or `internal`.
+            A stable code: `invalid_argument` (400), `unauthenticated`
+            (401), `forbidden` (403), `not_found` (404), `conflict` (409),
+            `too_many_requests` (429), `not_implemented` (501),
+            `unavailable` (503) or `internal` (500).
         message: {type: string}
         hint:
           type: string
           description: A command or action that can correct the error.
+        reason:
+          type: string
+          description: |
+            A stable detail code for some errors. A client can use it
+            together with `code`. The values are:
+
+            - `kit_invalid`: a kit is not valid.
+            - `kit_too_large`: a kit is larger than a limit.
+            - `kit_capability_unsupported`: a kit needs a capability type
+              that this daemon does not support. The message names the
+              type.
+            - `kit_approval_required`: the kits ask for more than their
+              grant, and the daemon cannot ask for an approval.
+            - `kit_credential_missing`: a kit needs a credential that has
+              no secret.
+            - `org_locked`: the organisation policy does not allow the
+              change.
+            - `org_policy_invalid`: the organisation policy is not valid or
+              has expired, so the daemon refuses the request.
+            - `insufficient_scope`: the token does not have the scope that
+              the operation needs.
+            - `display_off`: the sandbox has no display. The display is
+              fixed at create.
     SandboxState:
       type: string
       enum: [creating, stopped, starting, running, stopping, removing, error]
@@ -1219,7 +2432,7 @@ components:
       properties:
         agent:
           type: string
-          description: Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or `shell`.
+          description: Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
         name:
           type: string
           description: Sandbox name. The default is `<agent>-<workspace folder name>`.
@@ -1247,6 +2460,9 @@ components:
           description: Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
           items: {type: string}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
+        display:
+          $ref: "#/components/schemas/DisplaySize"
+          description: Turns on the virtual display with this screen size. The display is fixed at create.
         worktree:
           type: string
           description: Make a Git worktree and a branch with this name on the host, and use it as the workspace.
@@ -1271,6 +2487,28 @@ components:
         start:
           type: boolean
           default: true
+        kits:
+          type: array
+          maxItems: 32
+          description: |
+            The kits of the sandbox: the workload kit first, then the mixin
+            kits. Each reference is a registry reference or
+            `oci-layout:PATH[:TAG]` on the daemon host. Build a kit folder
+            first with `sandpit kit build`.
+          items: {$ref: "#/components/schemas/KitRefArgs"}
+        reject_capabilities:
+          type: array
+          maxItems: 128
+          description: Optional capability types of the kits to turn off, for example `ssh-agent@1`.
+          items: {type: string}
+        kit_options: {$ref: "#/components/schemas/KitOptions"}
+        mcp:
+          type: boolean
+          default: true
+          description: |
+            Give the sandbox the MCP gateway (`MCP_GATEWAY_URL`) when the
+            setting `mcp.gateway` is on. False turns the gateway off for
+            this sandbox.
     SSHAgentConfig:
       type: object
       description: |
@@ -1370,6 +2608,9 @@ components:
           items: {$ref: "#/components/schemas/Port"}
         clone: {$ref: "#/components/schemas/CloneInfo"}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
+        display:
+          $ref: "#/components/schemas/DisplaySize"
+          description: The screen size of the virtual display. Not set for a sandbox with no display.
         labels:
           type: object
           description: |
@@ -1390,6 +2631,8 @@ components:
             The CPU time that the sandbox used on the host since it started,
             in nanoseconds. Not set when the daemon cannot measure it.
         review: {$ref: "#/components/schemas/ReviewInfo"}
+        kit: {$ref: "#/components/schemas/SandboxKitSummary"}
+        helper: {$ref: "#/components/schemas/SandboxHelper"}
     TemplateRef:
       type: object
       required: [ref]
@@ -1406,10 +2649,13 @@ components:
         id: {type: string}
         kind:
           type: string
-          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save]
+          enum: [sandbox.create, sandbox.start, sandbox.stop, sandbox.remove, template.pull, secret.login, template.save, sandbox.import, template.import, kit.pull, sandbox.recreate, mcp.login]
         target:
           type: string
-          description: Sandbox ID, template reference, or for `secret.login` the secret as `<scope>/<name>`.
+          description: |
+            Sandbox ID, template reference or kit reference. For
+            `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
+            the MCP server as `<scope>/<name>`.
         state: {$ref: "#/components/schemas/OperationState"}
         progress: {type: string}
         error: {$ref: "#/components/schemas/Error"}
@@ -1552,9 +2798,23 @@ components:
           type: string
           description: |
             Where the rule comes from. `env` is a rule of an environment file
-            (`sandpit env up`). It always has a sandbox.
-          enum: [user, preset, template, approval, org, env]
-        locked: {type: boolean}
+            (`sandpit env up`). It always has a sandbox. `org` is a rule of
+            the organisation policy. `kit` is a rule of a kit of the
+            sandbox.
+          enum: [user, preset, template, approval, org, env, kit]
+        locked:
+          type: boolean
+          readOnly: true
+          description: True for a rule of the organisation policy. A locked rule cannot be removed or changed.
+        kit_phase:
+          type: string
+          readOnly: true
+          description: |
+            The kit phase of a kit rule: `install` (only while the install
+            hooks of the kits run) or `runtime` (after the install). Set
+            only for the source `kit`.
+          enum: [install, runtime]
+          x-enum-varnames: [PolicyRuleKitPhaseInstall, PolicyRuleKitPhaseRuntime]
     PolicyRuleCreate:
       type: object
       required: [decision, kind, hosts]
@@ -1602,12 +2862,22 @@ components:
         intercept:
           type: boolean
           description: True when the proxy decrypts TLS for this host.
+        org:
+          type: boolean
+          description: True when a rule of the organisation policy made the decision.
     PathType:
       type: string
       description: |
         How the connection reached the gateway. `mirror` is a request of the
         guest to the registry mirror (`registry.sandpit.internal:5000`).
-      enum: [forward, intercepted, transparent, tcp, dns, mirror]
+        `mcp` is a record of the MCP gateway: a connection of the daemon to
+        a remote MCP server for the sandbox, or a record of the kind
+        `mcp-call` for a tool call, a prompt or a resource read. A guest
+        request to `mcp.sandpit.internal:8811` itself gets no record. A
+        refused one has the path type `tcp` or `forward`. `host-port` is a
+        connection from a guest port to a host port of a kit
+        (`host-port@1`).
+      enum: [forward, intercepted, transparent, tcp, dns, mirror, mcp, host-port]
     NetworkRecord:
       type: object
       required: [time, sandbox, host, port, path_type, decision, rule_id]
@@ -1628,6 +2898,9 @@ components:
         method: {type: string}
         path: {type: string}
         status: {type: integer}
+        mcp_server: {type: string, description: "The MCP server of an `mcp` record, as `<scope>/<name>`."}
+        mcp_tool: {type: string, description: "The tool of a `tools/call` request of an `mcp` record."}
+        mcp_method: {type: string, description: "The MCP method of an `mcp` record, for example `tools/call`."}
     Secret:
       type: object
       required: [scope, name, kind]
@@ -1643,8 +2916,11 @@ components:
           description: The guest variables that hold the placeholder of the secret.
           items: {type: string}
         updated_at: {type: string, format: date-time}
-        store: {type: string, description: "`keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows."}
+        store: {type: string, description: "`keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows. `helper:<name>` for a secret that a credential helper gives."}
         oauth: {$ref: "#/components/schemas/SecretOAuth"}
+        helper:
+          type: string
+          description: The name of the credential helper that gives the value. Set only for a helper secret.
     CustomSecretSpec:
       type: object
       description: |
@@ -1687,10 +2963,12 @@ components:
           type: array
           items: {type: string}
         injection: {type: string}
-        phase: {type: integer}
+        phase:
+          type: integer
+          description: The phase of the Sandpit plan that added the service.
         available:
           type: boolean
-          description: True when this version of the daemon supports the service. `phase` tells when an unavailable service comes.
+          description: True when this version of the daemon supports the service. False when this version cannot use the service.
         login_methods:
           type: array
           description: The OAuth login methods of the service. Empty when the service has no OAuth login.
@@ -1708,10 +2986,12 @@ components:
         rule allows. `ssh-sign`: a signature with a forwarded SSH key.
         `browser`: a URL that a program in the sandbox wants to open in the
         browser of the host, and that is not a known login URL. A `browser`
-        approval allows only the scopes `once` and `sandbox`.
-      enum: [network, ssh-sign, browser]
+        approval allows only the scopes `once` and `sandbox`. `kit`: the
+        kits of a new or recreated sandbox ask for more than their grant.
+        A `kit` approval allows only the scopes `once` and `always`.
+      enum: [network, ssh-sign, browser, kit]
       default: network
-      x-enum-varnames: [ApprovalKindNetwork, ApprovalKindSSHSign, ApprovalKindBrowser]
+      x-enum-varnames: [ApprovalKindNetwork, ApprovalKindSSHSign, ApprovalKindBrowser, ApprovalKindKit]
     SSHSignRequest:
       type: object
       description: |
@@ -1733,13 +3013,14 @@ components:
         id: {type: string}
         kind: {$ref: "#/components/schemas/ApprovalKind"}
         sandbox: {type: string}
-        host: {type: string, description: "The host of a `network` or `browser` approval. Empty for `ssh-sign`."}
+        host: {type: string, description: "The host of a `network` or `browser` approval. Empty for `ssh-sign` and `kit`."}
         ip: {type: string}
-        port: {type: integer, description: "The port of a `network` approval. 0 for `ssh-sign`."}
+        port: {type: integer, description: "The port of a `network` approval. 0 for `ssh-sign` and `kit`."}
         path_type: {$ref: "#/components/schemas/PathType"}
         process: {$ref: "#/components/schemas/ProcessInfo"}
         ssh: {$ref: "#/components/schemas/SSHSignRequest"}
         browser: {$ref: "#/components/schemas/BrowserApproval"}
+        kit: {$ref: "#/components/schemas/KitApproval"}
         warning: {type: string, description: "A warning to show, for example for a wildcard."}
         state: {type: string, enum: [pending, allowed, denied, expired]}
         created_at: {type: string, format: date-time}
@@ -1769,8 +3050,19 @@ components:
             lasts until the sandbox stops. `always` gives
             `invalid_argument`. A `browser` answer adds no rule.
 
+            For a `kit` approval, `once` allows this create or recreate
+            only. `always` also stores a grant for the kits. `sandbox` gives
+            `invalid_argument`.
+
             A deny blocks this request only and adds no rule, so its scope
             must be `once`; another scope gives `invalid_argument`.
+        reject:
+          type: array
+          maxItems: 128
+          description: |
+            For an allow of a `kit` approval: the optional capability types
+            to turn off. Not valid for the other kinds.
+          items: {type: string}
     Template:
       type: object
       required: [id, ref, digest, size_bytes, pulled_at, in_use]
@@ -1815,9 +3107,9 @@ components:
         name: {type: string}
         kind:
           type: string
-          description: "The type of isolation: `microvm` (a virtual machine with its own kernel) or `gvisor` (a user-space kernel)."
-          enum: [microvm, gvisor]
-          x-enum-varnames: [BackendInfoKindMicrovm, BackendInfoKindGvisor]
+          description: "The type of isolation: `microvm` (a virtual machine with its own kernel), `gvisor` (a user-space kernel) or `plugin` (a driver plug-in, see `GET /v1/system/plugins`)."
+          enum: [microvm, gvisor, plugin]
+          x-enum-varnames: [BackendInfoKindMicrovm, BackendInfoKindGvisor, BackendInfoKindPlugin]
         available: {type: boolean}
         reason: {type: string}
         limited:
@@ -1856,6 +3148,19 @@ components:
         api_address:
           type: string
           description: "The address of the API: `unix:///path/to/sandpitd.sock`, or `npipe:////./pipe/NAME` on Windows."
+        daemon_id:
+          type: string
+          description: A random ID of this daemon. It does not change when the daemon restarts.
+        client: {$ref: "#/components/schemas/ClientAccess"}
+        kit_capabilities:
+          type: array
+          description: The capability types of kits that this daemon supports, for example `network-policy@2`.
+          items: {type: string}
+        kit_spec_version:
+          type: string
+          description: The version of the Kit Specification that the daemon uses, for example `3.0.0-m.14`.
+        mcp: {$ref: "#/components/schemas/SystemMcpInfo"}
+        org_policy: {$ref: "#/components/schemas/SystemOrgPolicyInfo"}
     SSHKey:
       type: object
       description: A public key in the SSH agent of the host. No field holds private data.
@@ -2202,6 +3507,18 @@ components:
           description: "The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`."
         resources: {$ref: "#/components/schemas/Resources"}
         file: {type: string, description: The path of the settings file.}
+        templates_base_image:
+          type: string
+          readOnly: true
+          description: "The reference of the base image of templates (`templates.base_image`, or the default)."
+        agents:
+          type: object
+          readOnly: true
+          description: "The template of each agent that the settings change (`agents`): agent name to template reference."
+          additionalProperties: {type: string}
+        mcp_gateway:
+          type: boolean
+          description: "True when new sandboxes get the MCP gateway (`mcp.gateway`)."
     DaemonSettingsUpdate:
       type: object
       properties:
@@ -2209,6 +3526,9 @@ components:
           type: string
           description: "The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`."
         resources: {$ref: "#/components/schemas/Resources"}
+        mcp_gateway:
+          type: boolean
+          description: "Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`)."
     ShutdownResult:
       type: object
       required: [status]
@@ -2217,3 +3537,1121 @@ components:
           type: string
           enum: [stopping]
           x-enum-varnames: [ShutdownResultStatusStopping]
+    KitRefArgs:
+      type: object
+      description: A kit reference and the build arguments of the kit.
+      required: [ref]
+      properties:
+        ref:
+          type: string
+          description: "A registry reference, for example `docker.io/acme/kit:1`, or `oci-layout:PATH[:TAG]` on the daemon host."
+        args:
+          type: object
+          description: The arguments of the kit, as names and values.
+          maxProperties: 128
+          additionalProperties: {type: string, maxLength: 4096}
+    KitKind:
+      type: string
+      description: "`workload`: the kit gives the main program of the sandbox. `mixin`: the kit adds capabilities to a workload."
+      enum: [workload, mixin]
+      x-enum-varnames: [KitKindWorkload, KitKindMixin]
+    Kit:
+      type: object
+      description: |
+        A kit image on the host. The display name, the description, the
+        author, the source URL and the licences come from the kit, so they
+        are untrusted. Show them only as escaped text.
+      required: [id, ref, digest, kind, capabilities, size_bytes, pulled_at]
+      properties:
+        id: {type: string}
+        ref: {type: string, description: The reference that the kit was pulled with.}
+        refs:
+          type: array
+          description: All references of the kit image on the host.
+          items: {type: string}
+        digest: {type: string}
+        kind: {$ref: "#/components/schemas/KitKind"}
+        display_name: {type: string}
+        version: {type: string}
+        description: {type: string}
+        author: {type: string}
+        source_url: {type: string}
+        licenses:
+          type: array
+          items: {type: string}
+        capabilities:
+          type: array
+          description: The capability types that the kit asks for, for example `network-policy@2`.
+          items: {type: string}
+        size_bytes: {type: integer, format: int64}
+        pulled_at: {type: string, format: date-time}
+        in_use: {type: boolean, description: True when a sandbox uses the kit.}
+    KitList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Kit"}
+    KitPull:
+      type: object
+      required: [ref]
+      properties:
+        ref:
+          type: string
+          description: |
+            A registry reference, or `oci-layout:PATH[:TAG]` on the daemon
+            host. A token with the scope `run` can pull only a registry
+            reference.
+    KitCapabilityDecision:
+      type: object
+      description: The decision of the daemon for one capability.
+      required: [accepted]
+      properties:
+        accepted: {type: boolean}
+        message: {type: string, description: Why the daemon did not accept the capability.}
+    KitCapability:
+      type: object
+      description: One capability that a kit asks for. The name and the description come from the kit, so they are untrusted.
+      required: [type, claimed]
+      properties:
+        type: {type: string, description: "The capability type, for example `volume@1`."}
+        name: {type: string}
+        kit: {type: string, description: The reference of the kit that asks for the capability.}
+        optional: {type: boolean, description: True when the kit works without the capability.}
+        group: {type: string, description: The optional group of the capability.}
+        description: {type: string}
+        claimed: {type: boolean, description: True when this daemon supports the capability type.}
+        decision: {$ref: "#/components/schemas/KitCapabilityDecision"}
+    KitWidening:
+      type: object
+      description: |
+        One way in which kits ask for more than their grant, for example a
+        new capability, a new host or a new mount. The text comes partly
+        from the kit, so it is untrusted.
+      required: [kind, type]
+      properties:
+        kind: {type: string, description: "The kind of widening, for example a new capability or a wider value."}
+        type: {type: string, description: The capability type.}
+        detail: {type: string, description: What is new.}
+        warning: {type: string, description: "A warning to show, for example for a wildcard host, `privileged@1` or a credential."}
+    KitInspectRequest:
+      type: object
+      required: [kits]
+      properties:
+        kits:
+          type: array
+          minItems: 1
+          maxItems: 32
+          description: The workload kit first, then the mixin kits.
+          items: {$ref: "#/components/schemas/KitRefArgs"}
+        reject_capabilities:
+          type: array
+          maxItems: 128
+          description: Optional capability types to turn off.
+          items: {type: string}
+    KitInspection:
+      type: object
+      required: [kits, capabilities, surface, widenings]
+      properties:
+        kits:
+          type: array
+          items: {$ref: "#/components/schemas/Kit"}
+        capabilities:
+          type: array
+          items: {$ref: "#/components/schemas/KitCapability"}
+        surface:
+          type: object
+          description: The composed permission surface of the kits, in the form of the Kit Specification.
+          additionalProperties: true
+        widenings:
+          type: array
+          description: The ways in which the surface is wider than the stored grant. Empty when the grant covers the surface.
+          items: {$ref: "#/components/schemas/KitWidening"}
+        unsupported:
+          type: array
+          description: Capability types that a kit needs and that this daemon does not support. A create with these kits fails.
+          items: {type: string}
+        warnings:
+          type: array
+          items: {type: string}
+    KitGrant:
+      type: object
+      description: The permission surface that the user accepted for a kit identity.
+      required: [id, identity, surface, approved_at]
+      properties:
+        id: {type: string}
+        identity:
+          type: string
+          description: The kit identity, from the repository and the digest of each kit of the composition.
+        surface:
+          type: object
+          description: The accepted permission surface.
+          additionalProperties: true
+        rejected:
+          type: array
+          description: The optional capability types that the user turned off.
+          items: {type: string}
+        approved_at: {type: string, format: date-time}
+    KitGrantList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/KitGrant"}
+    KitGrantRequest:
+      type: object
+      required: [kits]
+      properties:
+        kits:
+          type: array
+          minItems: 1
+          maxItems: 32
+          description: The workload kit first, then the mixin kits.
+          items: {$ref: "#/components/schemas/KitRefArgs"}
+        reject_capabilities:
+          type: array
+          maxItems: 128
+          description: Optional capability types to turn off.
+          items: {type: string}
+        accept:
+          type: array
+          maxItems: 128
+          description: |
+            The capability types that the user saw and accepted. When this
+            list is set and the composed surface needs a type that is not
+            in it, the daemon stores no grant and the answer is `conflict`.
+          items: {type: string}
+    KitApproval:
+      type: object
+      description: |
+        The kits of a `kit` approval. The display name and the widenings
+        come partly from the kits, so they are untrusted. Show them only as
+        escaped text.
+      required: [identity, widenings]
+      properties:
+        identity: {type: string, description: The kit identity.}
+        display_name: {type: string}
+        refs:
+          type: array
+          description: The kit references of the sandbox.
+          items: {type: string}
+        widenings:
+          type: array
+          items: {$ref: "#/components/schemas/KitWidening"}
+        optional:
+          type: array
+          description: The optional capabilities that the answer can turn off with `reject`.
+          items: {$ref: "#/components/schemas/KitCapability"}
+        retained_volumes:
+          type: array
+          description: |
+            The kept block volumes of the sandbox name that the sandbox
+            gets again, with the data in them. A volume can hold data of
+            an earlier sandbox with the same name.
+          items: {$ref: "#/components/schemas/KitRetainedVolume"}
+    KitRetainedVolume:
+      type: object
+      description: |
+        A kept block volume that a kit sandbox gets again, with its data.
+        The path can come partly from the kits, so show it only as escaped
+        text.
+      required: [name, path]
+      properties:
+        name: {type: string, description: The volume name.}
+        path: {type: string, description: The guest path of the volume.}
+        used_bytes:
+          type: integer
+          format: int64
+          description: The disk space that the data uses on the host. It is absent when it is not known.
+    KitOptions:
+      type: object
+      description: |
+        Host values for some kit capabilities. Each host path needs the
+        scope `admin`: `ssh_agent_socket`, `ssh_known_hosts`,
+        `git_identity_config`, `docker_auth_config` and
+        `skills_host_store`.
+      properties:
+        ssh_agent_socket:
+          type: string
+          description: "The host SSH agent socket for `ssh-agent@1`. The default comes from `ssh_agent.socket`."
+        ssh_known_hosts:
+          type: string
+          description: "A host `known_hosts` file for `ssh-agent@1`."
+        git_identity_config:
+          type: string
+          description: "The host Git configuration file for `git-identity@1`, or `off`."
+        docker_auth_config:
+          type: string
+          description: "The host Docker configuration file with registry credentials for `docker-auth@1`."
+        skills_host_mode:
+          type: string
+          description: "How the sandbox sees the host skill store for `agent-skills@1`: `readonly` or `off`."
+          enum: [readonly, "off"]
+          x-enum-varnames: [KitOptionsSkillsHostModeReadonly, KitOptionsSkillsHostModeOff]
+        skills_host_store:
+          type: string
+          description: The host folder of the skill store.
+        open_url_isolated:
+          type: boolean
+          description: "Keep the URLs of `open-url@1` in the sandbox, and do not open them on the host."
+        open_url_budget:
+          type: integer
+          minimum: 0
+          description: "The largest number of URLs that `open-url@1` can open on the host. 0 means the default."
+        clipboard_isolated:
+          type: boolean
+          default: true
+          description: "Give `clipboard@1` a clipboard of the sandbox only, not the clipboard of the host."
+    KitSelection:
+      type: object
+      description: The selection record of the kit library. Its text comes from the kits, so it is untrusted.
+      properties:
+        selected:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        skipped:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    KitPhase:
+      type: string
+      description: "`install`: the install hooks of the kits run. `runtime`: the install is complete."
+      enum: [install, runtime]
+      x-enum-varnames: [KitPhaseInstall, KitPhaseRuntime]
+    SandboxKitSummary:
+      type: object
+      readOnly: true
+      description: The kits of a sandbox. Set only for a sandbox with kits.
+      required: [refs]
+      properties:
+        refs:
+          type: array
+          description: The kit references, the workload kit first.
+          items: {type: string}
+        phase: {$ref: "#/components/schemas/KitPhase"}
+    SandboxKit:
+      type: object
+      required: [refs, lock]
+      properties:
+        refs:
+          type: array
+          items: {$ref: "#/components/schemas/KitRefArgs"}
+        lock:
+          type: string
+          description: The lock of the kit composition, as JSON text. A recreate keeps it when the kits did not change.
+        selection: {$ref: "#/components/schemas/KitSelection"}
+        surface:
+          type: object
+          description: The permission surface of the kits.
+          additionalProperties: true
+        phase: {$ref: "#/components/schemas/KitPhase"}
+        retained_volumes:
+          type: array
+          description: |
+            The kept block volumes of an earlier sandbox with the same
+            name that the sandbox got again, with their data.
+          items: {$ref: "#/components/schemas/KitRetainedVolume"}
+    SandboxRecreate:
+      type: object
+      properties:
+        kits:
+          type: array
+          maxItems: 32
+          description: New kit references. The default is the kits of the sandbox.
+          items: {$ref: "#/components/schemas/KitRefArgs"}
+        reject_capabilities:
+          type: array
+          maxItems: 128
+          items: {type: string}
+        kit_options: {$ref: "#/components/schemas/KitOptions"}
+    VolumeStorage:
+      type: string
+      description: "`block`: data on the host disk, which stays when the sandbox is removed. `tmpfs`: data in memory, which is empty after each stop."
+      enum: [block, tmpfs]
+      x-enum-varnames: [VolumeStorageBlock, VolumeStorageTmpfs]
+    Volume:
+      type: object
+      required: [name, sandbox, path, storage, in_use]
+      properties:
+        name: {type: string}
+        owner: {type: string, description: The identity of the kit that asked for the volume.}
+        sandbox:
+          type: string
+          description: The name of the sandbox of the volume. The sandbox can be removed.
+        path: {type: string, description: The guest path of the volume.}
+        storage: {$ref: "#/components/schemas/VolumeStorage"}
+        size_bytes:
+          type: integer
+          format: int64
+          description: The size that the kit asks for. Sandpit does not enforce it.
+        used_bytes:
+          type: integer
+          format: int64
+          description: The disk space that a block volume uses on the host.
+        in_use: {type: boolean, description: True when a running sandbox uses the volume.}
+        created_at: {type: string, format: date-time}
+    VolumeList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Volume"}
+    HostMount:
+      type: object
+      description: A folder on the host that the daemon keeps for a kit (`host-mount@1`). A kit never names a host path.
+      required: [id, identity, path, host_path]
+      properties:
+        id: {type: string}
+        identity: {type: string, description: The identity of the kit that owns the folder.}
+        path: {type: string, description: The guest path.}
+        host_path: {type: string, description: The folder on the host.}
+        size_bytes: {type: integer, format: int64}
+        in_use: {type: boolean, description: True when a running sandbox uses the folder.}
+    HostMountList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/HostMount"}
+    SandboxHelper:
+      type: object
+      readOnly: true
+      description: Set only for a helper sandbox that the daemon made to run a local MCP server.
+      required: [kind, parent, server]
+      properties:
+        kind:
+          type: string
+          enum: [mcp]
+          x-enum-varnames: [SandboxHelperKindMcp]
+        parent: {type: string, description: The name of the sandbox that uses the helper.}
+        server: {type: string, description: "The MCP server, as `<scope>/<name>`."}
+    TokenScope:
+      type: string
+      description: "The scope of a token: `read` < `run` < `admin`. Only `admin` can change policy or secrets."
+      enum: [read, run, admin]
+      x-enum-varnames: [TokenScopeRead, TokenScopeRun, TokenScopeAdmin]
+    Token:
+      type: object
+      description: An API token. No field has the token value.
+      required: [id, name, scope, created_at]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        scope: {$ref: "#/components/schemas/TokenScope"}
+        description: {type: string}
+        roots:
+          type: array
+          description: The host folders that a `run` token can use as a workspace or a mount. A `run` token with no roots makes only sandboxes with no workspace.
+          items: {type: string}
+        ephemeral:
+          type: boolean
+          description: True for a token that the daemon keeps in memory only. It stops when the daemon stops.
+        created_at: {type: string, format: date-time}
+        expires_at: {type: string, format: date-time}
+        last_used_at:
+          type: string
+          format: date-time
+          description: The time of the last use, rounded down to the start of the minute.
+    TokenCreate:
+      type: object
+      required: [name, scope]
+      properties:
+        name:
+          type: string
+          description: "1 to 64 characters: lower-case letters, digits, `.`, `_` and `-`."
+          pattern: "^[a-z0-9._-]{1,64}$"
+        scope: {$ref: "#/components/schemas/TokenScope"}
+        description: {type: string, maxLength: 200}
+        expires_in:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 7776000
+          description: Seconds until the token stops. 0 means that it never stops. The default is 90 days.
+        roots:
+          type: array
+          maxItems: 16
+          description: Absolute host folders that a `run` token can use. Only for the scope `run`.
+          items: {type: string}
+        ephemeral:
+          type: boolean
+          default: false
+          description: Keep the token in memory only. It stops when the daemon stops.
+    TokenCreated:
+      type: object
+      required: [token, value]
+      properties:
+        token: {$ref: "#/components/schemas/Token"}
+        value:
+          type: string
+          description: The token value, `sandpit_<id>_<secret>`. The daemon gives it only in this answer.
+    TokenList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Token"}
+    ClientAccess:
+      type: object
+      description: How the client of this request is connected, and its scope.
+      required: [transport, scope]
+      properties:
+        transport:
+          type: string
+          description: "`local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener."
+          enum: [local, ssh, tls]
+          x-enum-varnames: [ClientAccessTransportLocal, ClientAccessTransportSSH, ClientAccessTransportTLS]
+        scope: {$ref: "#/components/schemas/TokenScope"}
+        token_id: {type: string}
+        token_name: {type: string}
+        certificate_subject: {type: string, description: The subject of the client certificate on the TLS listener.}
+    RemoteSSHAccess:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: {type: boolean, description: "True when the remote socket exists (`remote.ssh`)."}
+        socket: {type: string, description: "The path of the remote socket, or the name of its pipe on Windows."}
+    RemoteTLSAccess:
+      type: object
+      required: [enabled, custom]
+      properties:
+        enabled: {type: boolean, description: "True when the TLS listener runs (`remote.tls.listen`)."}
+        listen: {type: string, description: "The address of the listener. With port 0 in the settings, it has the real port."}
+        names:
+          type: array
+          description: The DNS names and IP addresses of the server certificate.
+          items: {type: string}
+        ca_sha256: {type: string, description: The SHA-256 fingerprint of the client CA certificate.}
+        server_not_after: {type: string, format: date-time, description: The time when the server certificate stops.}
+        server_fingerprint:
+          type: string
+          description: |
+            The SHA-256 fingerprint of the server certificate, in lower-case
+            hexadecimal, as `ca_sha256`. Compare it with the certificate
+            that the listener shows to a client.
+        custom:
+          type: boolean
+          description: True when the settings give your own certificate files. Then the daemon cannot make client certificates.
+    RemoteAccess:
+      type: object
+      required: [ssh, tls]
+      properties:
+        ssh: {$ref: "#/components/schemas/RemoteSSHAccess"}
+        tls: {$ref: "#/components/schemas/RemoteTLSAccess"}
+    TLSClientCreate:
+      type: object
+      required: [name, scope]
+      properties:
+        name:
+          type: string
+          description: The name of the token and of the certificate.
+          pattern: "^[a-z0-9._-]{1,64}$"
+        scope: {$ref: "#/components/schemas/TokenScope"}
+        expires_in:
+          type: integer
+          format: int64
+          minimum: 0
+          default: 7776000
+          description: Seconds until the token and the certificate stop. The default is 90 days.
+        roots:
+          type: array
+          maxItems: 16
+          items: {type: string}
+    TLSClientBundle:
+      type: object
+      description: |
+        Everything that a client needs for the TLS listener. It has a
+        private key and a token value. Keep it in a file that only you can
+        read. The daemon does not keep a copy.
+      required: [format, name, host, ca_pem, cert_pem, key_pem, not_after, token]
+      properties:
+        format:
+          type: string
+          enum: [sandpit-tls-client/1]
+          x-enum-varnames: [TLSClientBundleFormatV1]
+        name: {type: string}
+        host: {type: string, description: "The address to connect to, as `tcp://HOST:PORT`."}
+        ca_pem: {type: string, description: The CA certificate of the server certificate.}
+        cert_pem: {type: string, description: The client certificate.}
+        key_pem: {type: string, description: The private key of the client certificate.}
+        not_after: {type: string, format: date-time}
+        token: {$ref: "#/components/schemas/TokenCreated"}
+    BundleSource:
+      type: object
+      description: The daemon that made a move bundle.
+      required: [daemon_id, version, os, arch, backend]
+      properties:
+        daemon_id: {type: string}
+        version: {type: string}
+        os: {type: string}
+        arch: {type: string}
+        backend: {type: string}
+    BundleSandbox:
+      type: object
+      description: The settings of the sandbox in a move bundle.
+      required: [name, agent, mode, template, resources, created_at]
+      properties:
+        name: {type: string}
+        agent: {type: string}
+        mode: {$ref: "#/components/schemas/WorkspaceMode"}
+        workspace: {type: string, description: The workspace on the source host.}
+        mounts:
+          type: array
+          items: {$ref: "#/components/schemas/Mount"}
+        shadows:
+          type: array
+          items: {type: string}
+        workdir: {type: string}
+        template: {$ref: "#/components/schemas/TemplateRef"}
+        resources: {$ref: "#/components/schemas/Resources"}
+        labels:
+          type: object
+          additionalProperties: {type: string}
+        env:
+          type: object
+          additionalProperties: {type: string}
+        agent_args:
+          type: array
+          items: {type: string}
+        ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
+        ports:
+          type: array
+          items: {$ref: "#/components/schemas/Port"}
+        created_at: {type: string, format: date-time}
+        display:
+          $ref: "#/components/schemas/DisplaySize"
+          description: The virtual display of the sandbox. The target daemon refuses the move when its organisation policy does not allow a display.
+    BundleDisk:
+      type: object
+      required: [formats, layer_bytes]
+      properties:
+        formats:
+          type: array
+          description: "The disk forms in the bundle: `rootfs-layer` or `disk-image`."
+          items: {type: string}
+        layer_bytes: {type: integer, format: int64}
+        image_bytes: {type: integer, format: int64}
+    BundleKitExtension:
+      type: object
+      description: The kits of a sandbox in a move bundle. The target daemon needs a grant for them.
+      required: [refs, lock]
+      properties:
+        refs:
+          type: array
+          items: {$ref: "#/components/schemas/KitRefArgs"}
+        lock: {type: string, description: "The lock of the kit composition, as JSON text."}
+        surface_sha256: {type: string, description: The SHA-256 of the permission surface.}
+        rejected:
+          type: array
+          maxItems: 128
+          description: The optional capability types that the user turned off on the source.
+          items: {type: string}
+        phase: {$ref: "#/components/schemas/KitPhase"}
+    BundleExtensions:
+      type: object
+      properties:
+        kit: {$ref: "#/components/schemas/BundleKitExtension"}
+    SandboxBundleManifest:
+      type: object
+      description: |
+        The first member of a move bundle (`sandpit-move.json`, at most
+        1 MiB). It has the names of the secrets, never their values.
+      required: [format, source, sandbox, disk]
+      properties:
+        format:
+          type: string
+          enum: [sandpit-move/1]
+          x-enum-varnames: [SandboxBundleManifestFormatV1]
+        source: {$ref: "#/components/schemas/BundleSource"}
+        sandbox: {$ref: "#/components/schemas/BundleSandbox"}
+        services:
+          type: array
+          description: The names of the credential services of the sandbox.
+          items: {type: string}
+        custom_secrets:
+          type: array
+          description: The names of the global custom secrets that the sandbox uses.
+          items: {type: string}
+        sandbox_secrets:
+          type: array
+          description: The names of the secrets in the scope of the sandbox.
+          items: {type: string}
+        rules:
+          type: array
+          description: The policy rules in the scope of the sandbox.
+          items: {$ref: "#/components/schemas/PolicyRule"}
+        disk: {$ref: "#/components/schemas/BundleDisk"}
+        template_bytes: {type: integer, format: int64}
+        docker_data: {type: boolean, description: True when the disk has Docker data of the sandbox.}
+        review_changes:
+          type: integer
+          minimum: 0
+          description: The number of changes of a sandbox in review mode that are not applied.
+        extensions: {$ref: "#/components/schemas/BundleExtensions"}
+    SandboxImportCheck:
+      type: object
+      required: [manifest]
+      properties:
+        manifest: {$ref: "#/components/schemas/SandboxBundleManifest"}
+        name: {type: string, description: The name of the new sandbox.}
+        workspace: {type: string, description: The absolute path of the workspace on this host.}
+        drop_mounts: {type: boolean, default: false}
+        backend: {type: string}
+    ImportProblem:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          description: |
+            `name_taken`, `workspace_missing`, `workspace_in_use`,
+            `mount_missing`, `agent_unknown`, `backend_unavailable`,
+            `review_changes`, `format_unknown`, `no_space`,
+            `kit_missing` or `kit_approval_required`.
+        message: {type: string}
+        hint: {type: string}
+    SandboxImportPlan:
+      type: object
+      required: [ok, name, backend, mode, problems]
+      properties:
+        ok: {type: boolean, description: True when the import can run.}
+        name: {type: string}
+        backend: {type: string}
+        mode: {$ref: "#/components/schemas/WorkspaceMode"}
+        disk_format: {type: string, description: "The disk form that the import needs: `rootfs-layer` or `disk-image`."}
+        needs_template: {type: boolean, description: "True when this host does not have the template, so the bundle must have it."}
+        problems:
+          type: array
+          items: {$ref: "#/components/schemas/ImportProblem"}
+        warnings:
+          type: array
+          description: Things that do not move, for example volumes, host mounts and the MCP servers of the sandbox.
+          items: {type: string}
+    McpTransport:
+      type: string
+      description: "`http`: Streamable HTTP. `sse`: the old HTTP with server-sent events. `stdio`: a local program in a helper sandbox."
+      enum: [http, sse, stdio]
+      x-enum-varnames: [McpTransportHTTP, McpTransportSSE, McpTransportStdio]
+    McpAuth:
+      type: object
+      description: How the gateway authenticates to a remote MCP server. The guest never gets the secret.
+      properties:
+        secret: {type: string, description: The name of a credential service or a custom secret that holds the value.}
+        kind:
+          type: string
+          description: "How the value goes to the server: `bearer` (`Authorization: Bearer`), `header` (the header in `header`) or `basic-password`."
+          enum: [bearer, header, basic-password]
+          x-enum-varnames: [McpAuthKindBearer, McpAuthKindHeader, McpAuthKindBasicPassword]
+        header: {type: string, description: "The header name for the kind `header`, for example `X-Api-Key`."}
+        oauth: {type: boolean, description: "Use an OAuth login on the host (`startMcpLogin`)."}
+        client_id: {type: string, description: "The OAuth client ID, when the server does not register clients."}
+        scopes:
+          type: array
+          items: {type: string}
+    McpForward:
+      type: string
+      description: "A server-to-client request that the gateway passes to the guest: `sampling` (the server uses the model of the agent) or `elicitation` (the server asks the user a question)."
+      enum: [sampling, elicitation]
+      x-enum-varnames: [McpForwardSampling, McpForwardElicitation]
+    McpServerSpec:
+      type: object
+      description: |
+        An MCP server definition. A remote server has `url`. A local
+        server has `command`, and it runs in a helper sandbox, never on
+        the host.
+      required: [transport]
+      properties:
+        transport: {$ref: "#/components/schemas/McpTransport"}
+        url:
+          type: string
+          maxLength: 2048
+          description: "The URL of a remote server: `https`, or `http` to an IP address."
+        headers:
+          type: object
+          description: Header values that are not secret. `Authorization` and `Cookie` are refused.
+          additionalProperties: {type: string}
+        auth: {$ref: "#/components/schemas/McpAuth"}
+        command:
+          type: array
+          description: The program and its arguments for a `stdio` server. The daemon never uses a shell.
+          items: {type: string}
+        image:
+          type: string
+          description: "The template of the helper sandbox. The default is `templates.base_image`."
+        env:
+          type: object
+          description: Environment variables of a `stdio` server. Names of credential variables are refused.
+          additionalProperties: {type: string}
+        secrets:
+          type: object
+          description: Environment variables of a `stdio` server that get a secret, as variable name to secret name.
+          additionalProperties: {type: string}
+        network_allow:
+          type: array
+          description: The hosts that the helper sandbox of a `stdio` server can connect to.
+          items: {type: string}
+        resources: {$ref: "#/components/schemas/Resources"}
+        tools_allow:
+          type: array
+          description: Glob patterns of the tools that agents can use. The default is all tools.
+          items: {type: string}
+        tools_deny:
+          type: array
+          description: Glob patterns of the tools that agents cannot use. A deny wins over an allow.
+          items: {type: string}
+        tool_prefix: {type: string, description: A prefix that the gateway adds to each tool name.}
+        timeout_seconds:
+          type: integer
+          minimum: 0
+          maximum: 3600
+          description: The time limit of a tool call. 0 means the setting `mcp.call_timeout`.
+        agents:
+          type: array
+          description: The agents that get the server. Empty means all agents.
+          items: {type: string}
+        enabled: {type: boolean, default: true}
+        forward:
+          type: array
+          description: The server-to-client requests that the gateway passes to the guest. Empty means none.
+          items: {$ref: "#/components/schemas/McpForward"}
+        source:
+          $ref: "#/components/schemas/McpServerSource"
+    McpServerSource:
+      type: string
+      description: |
+        Where an MCP server definition comes from. `user`: from the CLI, the
+        API or the desktop app. `env`: from an environment file (`sandpit
+        env up`). A put with no source gives the source `user`. A
+        definition with the source `env` must have a sandbox scope. It is
+        not approved at once, and it keeps its approval only when a put does
+        not change it.
+      enum: [user, env]
+      x-enum-varnames: [McpServerSourceUser, McpServerSourceEnv]
+    McpServer:
+      description: An MCP server definition and the fields that the daemon sets.
+      allOf:
+        - $ref: "#/components/schemas/McpServerSpec"
+        - type: object
+          required: [name, scope, source, approved, auth_state]
+          properties:
+            name: {type: string, readOnly: true}
+            scope: {type: string, readOnly: true, description: "`global`, or the name of a sandbox."}
+            source:
+              $ref: "#/components/schemas/McpServerSource"
+              readOnly: true
+            approved: {type: boolean, readOnly: true}
+            created_at: {type: string, format: date-time, readOnly: true}
+            auth_state:
+              type: string
+              readOnly: true
+              description: "`none`: no authentication. `secret`: the secret exists. `missing`: the secret does not exist. `oauth`: the OAuth tokens work. `login_needed`: sign in with `startMcpLogin`. `login_expired`: the tokens do not work any more."
+              enum: [none, secret, missing, oauth, login_needed, login_expired]
+              x-enum-varnames: [McpServerAuthStateNone, McpServerAuthStateSecret, McpServerAuthStateMissing, McpServerAuthStateOauth, McpServerAuthStateLoginNeeded, McpServerAuthStateLoginExpired]
+    McpServerList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/McpServer"}
+    McpLoginRequest:
+      type: object
+      required: [method]
+      properties:
+        method:
+          type: string
+          description: "`browser`: the browser of the host goes back to a loopback address of the daemon. `manual`: you copy a code from the browser."
+          enum: [browser, manual]
+          x-enum-varnames: [McpLoginRequestMethodBrowser, McpLoginRequestMethodManual]
+    McpServerStatus:
+      type: object
+      required: [name, scope, transport, state, tools]
+      properties:
+        name: {type: string}
+        scope: {type: string}
+        transport: {$ref: "#/components/schemas/McpTransport"}
+        state:
+          type: string
+          enum: [ready, starting, stopped, failed, needs_approval, needs_login, denied, disabled]
+          x-enum-varnames: [McpServerStatusStateReady, McpServerStatusStateStarting, McpServerStatusStateStopped, McpServerStatusStateFailed, McpServerStatusStateNeedsApproval, McpServerStatusStateNeedsLogin, McpServerStatusStateDenied, McpServerStatusStateDisabled]
+        error: {type: string}
+        tools: {type: integer, minimum: 0, description: The number of tools that agents can use.}
+        helper: {type: string, description: The name of the helper sandbox of a `stdio` server.}
+        last_call_at: {type: string, format: date-time}
+    McpTool:
+      type: object
+      description: A tool of an MCP server. The name and the description come from the server, so they are untrusted.
+      required: [server, name, allowed]
+      properties:
+        server: {type: string, description: "The server, as `<scope>/<name>`."}
+        name: {type: string, description: "The tool name that the agent sees, with the prefix of the server."}
+        upstream_name: {type: string, description: The tool name of the server.}
+        description: {type: string}
+        allowed: {type: boolean, description: False when `tools_allow` or `tools_deny` blocks the tool.}
+    SandboxMcp:
+      type: object
+      required: [gateway_url, enabled, servers]
+      properties:
+        gateway_url: {type: string, description: "The address of the gateway in the guest, `http://mcp.sandpit.internal:8811/mcp`."}
+        enabled: {type: boolean, description: True when the sandbox has the MCP gateway.}
+        servers:
+          type: array
+          items: {$ref: "#/components/schemas/McpServerStatus"}
+        tools:
+          type: array
+          description: The tools of the servers. Set only with `tools`.
+          items: {$ref: "#/components/schemas/McpTool"}
+    SSHEndpoint:
+      type: object
+      description: The SSH server in the guest agent of a sandbox.
+      required: [sandbox, user, users, host_key, host_key_fingerprint, running]
+      properties:
+        sandbox: {type: string, description: The sandbox name.}
+        user: {type: string, description: "The default SSH user, the agent user."}
+        users:
+          type: array
+          maxItems: 4
+          description: The user names that the SSH server accepts, for example the agent user and `root`.
+          items: {type: string}
+        workdir: {type: string, description: The guest folder where the agent starts.}
+        host_key: {type: string, description: "The public host key, for example `ssh-ed25519 AAAA...`."}
+        host_key_fingerprint: {type: string, description: "The fingerprint of the host key, as `SHA256:...`."}
+        running: {type: boolean}
+    DisplaySize:
+      type: object
+      description: The screen size of a virtual display, from 640x480 to 3840x2160.
+      required: [width, height]
+      properties:
+        width: {type: integer, minimum: 640, maximum: 3840}
+        height: {type: integer, minimum: 480, maximum: 2160}
+    SandboxDisplay:
+      type: object
+      description: The virtual display of a sandbox.
+      required: [sandbox, enabled, state, viewers]
+      properties:
+        sandbox: {type: string, description: The sandbox name.}
+        enabled: {type: boolean, description: True when the sandbox has a display.}
+        width: {type: integer, description: The screen width. Not set when the sandbox has no display.}
+        height: {type: integer, description: The screen height. Not set when the sandbox has no display.}
+        state:
+          type: string
+          description: |
+            `off`: the sandbox does not run, or has no display. `starting`:
+            the VNC server starts. `ready`: the VNC server accepts viewers.
+            `failed`: the VNC server cannot start, for example because the
+            template has no X server with VNC. The guest agent tries again.
+          enum: ["off", starting, ready, failed]
+          x-enum-varnames: [SandboxDisplayStateOff, SandboxDisplayStateStarting, SandboxDisplayStateReady, SandboxDisplayStateFailed]
+        viewers: {type: integer, minimum: 0, maximum: 4, description: The number of open viewer connections.}
+        server: {type: string, description: "The programs of the display, for example `Xvnc`."}
+        restarts: {type: integer, minimum: 0, description: The restarts of the VNC server since the start of the sandbox.}
+        error: {type: string, description: Why the VNC server is not ready.}
+    SystemMcpInfo:
+      type: object
+      required: [gateway, servers]
+      properties:
+        gateway: {type: boolean, description: "True when new sandboxes get the MCP gateway (`mcp.gateway`)."}
+        servers: {type: integer, minimum: 0, description: The number of MCP server definitions.}
+    OrgPolicyState:
+      type: string
+      description: |
+        `none`: the host has no organisation policy. `active`: the bundle is
+        valid. `invalid`: the bundle is not valid. `expired`: the bundle is
+        past its end date. With `invalid` and `expired`, the daemon refuses
+        new sandboxes and the network of the running sandboxes.
+      enum: [none, active, invalid, expired]
+      x-enum-varnames: [OrgPolicyStateNone, OrgPolicyStateActive, OrgPolicyStateInvalid, OrgPolicyStateExpired]
+    SystemOrgPolicyInfo:
+      type: object
+      required: [state]
+      properties:
+        state: {$ref: "#/components/schemas/OrgPolicyState"}
+        name: {type: string}
+    OrgSwitch:
+      type: string
+      description: "`allowed`: the user can use the feature. `off`: the organisation policy turns the feature off."
+      enum: [allowed, "off"]
+      x-enum-varnames: [OrgSwitchAllowed, OrgSwitchOff]
+    OrgConstraints:
+      type: object
+      description: The limits that the organisation policy puts on the settings of the user. An empty list means no limit.
+      properties:
+        backends:
+          type: array
+          description: The backends that sandboxes can use.
+          items: {type: string}
+        workspace_modes:
+          type: array
+          description: The workspace modes that sandboxes can use.
+          items: {type: string}
+        ssh_agent: {$ref: "#/components/schemas/OrgSwitch"}
+        browser_shim: {$ref: "#/components/schemas/OrgSwitch"}
+        docker: {$ref: "#/components/schemas/OrgSwitch"}
+        plugins: {$ref: "#/components/schemas/OrgSwitch"}
+        display: {$ref: "#/components/schemas/OrgSwitch"}
+        mirror_host_credentials: {$ref: "#/components/schemas/OrgSwitch"}
+        helpers:
+          type: array
+          description: The credential helpers that secrets can use.
+          items: {type: string}
+        import_env: {$ref: "#/components/schemas/OrgSwitch"}
+        kits_allowed:
+          type: array
+          description: Patterns of the kit references that sandboxes can use.
+          items: {type: string}
+        denied_kit_capabilities:
+          type: array
+          description: Kit capability types that sandboxes cannot use.
+          items: {type: string}
+        sinks:
+          type: array
+          description: The names of the event sinks of the organisation policy. The user cannot remove them.
+          items: {type: string}
+    OrgPolicy:
+      type: object
+      required: [state, dir]
+      properties:
+        state: {$ref: "#/components/schemas/OrgPolicyState"}
+        name: {type: string}
+        serial: {type: integer, format: int64}
+        issued: {type: string, format: date-time}
+        expires: {type: string, format: date-time}
+        key_id: {type: string, description: The ID of the minisign key that signed the bundle.}
+        dir: {type: string, description: The folder of the bundle.}
+        error: {type: string, description: Why the bundle is not valid.}
+        mode:
+          type: string
+          description: "`closed`: a host needs an allow rule of the organisation policy. `open`: the rules of the user also apply."
+          enum: [open, closed]
+          x-enum-varnames: [OrgPolicyModeOpen, OrgPolicyModeClosed]
+        preset: {$ref: "#/components/schemas/Preset"}
+        max_preset: {$ref: "#/components/schemas/Preset"}
+        approvals: {$ref: "#/components/schemas/OrgSwitch"}
+        decision_hooks: {type: integer, minimum: 0, description: The number of decision hooks of the organisation policy.}
+        rules:
+          type: array
+          description: The locked rules of the organisation policy.
+          items: {$ref: "#/components/schemas/PolicyRule"}
+        constraints: {$ref: "#/components/schemas/OrgConstraints"}
+    EventSink:
+      type: object
+      description: An event sink of the settings or of the organisation policy. No field has a credential.
+      required: [name, type, format, state, locked]
+      properties:
+        name: {type: string}
+        type:
+          type: string
+          description: "`jsonl`: a JSON lines file. `syslog`: RFC 5424 syslog. `otlp`: OpenTelemetry logs. `http`: JSON to an HTTP endpoint."
+          enum: [jsonl, syslog, otlp, http]
+          x-enum-varnames: [EventSinkTypeJsonl, EventSinkTypeSyslog, EventSinkTypeOtlp, EventSinkTypeHTTP]
+        protocol:
+          type: string
+          description: The protocol of an `otlp` sink.
+          enum: [http/protobuf, http/json, grpc]
+          x-enum-varnames: [EventSinkProtocolHTTPProtobuf, EventSinkProtocolHTTPJSON, EventSinkProtocolGRPC]
+        format:
+          type: string
+          description: "`sandpit`: the events of `GET /v1/events`. `ocsf`: OCSF 1.10.0 records."
+          enum: [sandpit, ocsf]
+          x-enum-varnames: [EventSinkFormatSandpit, EventSinkFormatOcsf]
+        types:
+          type: array
+          description: The event types that the sink gets. Empty means all types.
+          items: {type: string}
+        state:
+          type: string
+          enum: [ok, failing, disabled]
+          x-enum-varnames: [EventSinkStateOk, EventSinkStateFailing, EventSinkStateDisabled]
+        locked: {type: boolean, description: True for a sink of the organisation policy.}
+        delivered: {type: integer, format: int64, minimum: 0}
+        dropped: {type: integer, format: int64, minimum: 0, description: Events that the sink lost because its queue was full.}
+        failed: {type: integer, format: int64, minimum: 0}
+        queued: {type: integer, minimum: 0}
+        last_error: {type: string}
+        last_success: {type: string, format: date-time}
+    EventSinkList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/EventSink"}
+    EventSinkCredential:
+      type: object
+      required: [headers]
+      properties:
+        headers:
+          type: object
+          maxProperties: 16
+          description: Header names and their secret values, for example `Authorization`. The daemon keeps them in the keychain.
+          additionalProperties: {type: string}
+    SecretHelperRef:
+      type: object
+      required: [helper, key]
+      properties:
+        helper:
+          type: string
+          description: "The name of the credential helper: the program `sandpit-credential-<helper>`, for example `vault`."
+        key: {type: string, maxLength: 4096, description: The key of the value in the helper.}
+        cache_seconds:
+          type: integer
+          minimum: 0
+          description: How long the daemon keeps the value in memory. 0 means the setting `credential_helpers.cache_ttl`.
+    SecretHelper:
+      type: object
+      required: [name, path]
+      properties:
+        name: {type: string}
+        path: {type: string, description: The path of the helper program.}
+        version: {type: string, description: The output of the verb `version`.}
+    SecretHelperList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/SecretHelper"}
+    SecretHelperKey:
+      type: object
+      required: [key]
+      properties:
+        key: {type: string}
+        description: {type: string}
+    SecretHelperKeyList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/SecretHelperKey"}
+    DriverPlugin:
+      type: object
+      required: [name, path, sha256, state]
+      properties:
+        name: {type: string, description: The backend name of the plug-in.}
+        path: {type: string}
+        sha256: {type: string, description: The SHA-256 of the plug-in program that the settings give.}
+        state:
+          type: string
+          enum: [running, failed, disabled]
+          x-enum-varnames: [DriverPluginStateRunning, DriverPluginStateFailed, DriverPluginStateDisabled]
+        error: {type: string}
+        capabilities:
+          type: array
+          items: {type: string}
+        kind: {type: string, description: "The type of isolation that the plug-in reports, for example `microvm`."}
+    DriverPluginList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/DriverPlugin"}

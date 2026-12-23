@@ -27,7 +27,8 @@ import (
 //     /v1/operations/{id}, as if the user completed it.
 //   - A manual login waits for its code. POST /v1/operations/{id}/code
 //     takes the text CODE#STATE, where STATE is LoginState(id). Then the
-//     login completes after OpPolls polls. Any other operation gives 409.
+//     login completes after OpPolls polls. An MCP login takes its answer
+//     as mcplogin.go says. Any other operation gives 409.
 //   - DELETE /v1/operations/{id} cancels a login that has not ended: the
 //     operation fails with the code conflict and the message "the
 //     operation was cancelled". It cancels a template save in the same
@@ -76,7 +77,7 @@ func LoginState(id string) string { return "fake-state-" + id }
 // loginWaits tells if the operation is a manual login that waits for its
 // code. GetOperation does not complete such an operation.
 func (s *Server) loginWaits(op *api.Operation) bool {
-	return op.Kind == api.OperationKindSecretLogin && op.Login != nil &&
+	return (op.Kind == api.OperationKindSecretLogin || op.Kind == api.OperationKindMcpLogin) && op.Login != nil &&
 		op.Login.Method == api.SecretLoginMethodManual && !s.logins.coded[op.Id]
 }
 
@@ -223,8 +224,12 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 	case !ok:
 		notFound(w, "operation", id)
 		return
-	case op.Kind != api.OperationKindSecretLogin:
+	case op.Kind != api.OperationKindSecretLogin && op.Kind != api.OperationKindMcpLogin:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("operation %s is not an OAuth login, so it does not take a code", id), "")
+		return
+	case op.FinishedAt != nil && op.Kind == api.OperationKindMcpLogin && op.Login != nil:
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("the login of operation %s has ended", id),
+			"Start the login again: "+mcpCommand("login", op.Login.Scope, op.Login.Service))
 		return
 	case op.FinishedAt != nil:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("the login of operation %s has ended", id), "Start the login again: sandpit secret login SERVICE")
@@ -234,6 +239,9 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 		return
 	case s.logins.coded[id]:
 		writeError(w, http.StatusConflict, "conflict", "the login does not wait for a code", "")
+		return
+	case op.Kind == api.OperationKindMcpLogin:
+		s.submitMCPLoginCode(w, op, body.Code)
 		return
 	}
 	code, state, ok := strings.Cut(strings.TrimSpace(body.Code), "#")
@@ -250,8 +258,21 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 	writeJSON(w, http.StatusOK, op)
 }
 
-// CancelOperation implements api.ServerInterface. Only a login or a
-// template save (templatesave.go) that has not ended can be cancelled.
+// cancelKinds are the kinds of the operations that CancelOperation
+// cancels, as in the daemon.
+var cancelKinds = map[api.OperationKind]bool{
+	api.OperationKindSecretLogin:    true,
+	api.OperationKindTemplateSave:   true,
+	api.OperationKindSandboxImport:  true,
+	api.OperationKindTemplateImport: true,
+	api.OperationKindKitPull:        true,
+	api.OperationKindMcpLogin:       true,
+}
+
+// CancelOperation implements api.ServerInterface. As in the daemon, only
+// an operation of a kind of cancelKinds that has not ended can be
+// cancelled: an OAuth login, a template save (templatesave.go), an import
+// or a kit pull.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -263,9 +284,10 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	case op.FinishedAt != nil || (op.State != api.OperationStatePending && op.State != api.OperationStateRunning):
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("operation %s has ended, so it cannot be cancelled", id), "")
 		return
-	case op.Kind != api.OperationKindSecretLogin && op.Kind != api.OperationKindTemplateSave:
+	case !cancelKinds[op.Kind]:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
-			"Only an OAuth login (secret.login) or a template save (template.save) can be cancelled.")
+			"Only an OAuth login (secret.login or mcp.login), a template save (template.save), "+
+				"an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")
 		return
 	}
 	answer := *op
@@ -274,7 +296,7 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	op.Error = &api.Error{Code: "conflict", Message: "the operation was cancelled"}
 	op.FinishedAt = &now
 	delete(s.logins.coded, id)
-	if op.Login != nil {
+	if op.Login != nil && op.Kind == api.OperationKindSecretLogin {
 		s.publishLogin(op, "cancelled", "the login was cancelled")
 	}
 	writeJSON(w, http.StatusAccepted, answer)

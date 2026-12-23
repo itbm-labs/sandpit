@@ -27,6 +27,17 @@ func listen(sock string) (net.Listener, error) {
 	return ln, nil
 }
 
+// listenRemote makes the remote socket with mode 0600. Only one daemon
+// runs for the runtime folder (acquireInstance), so a socket that is at
+// the path is from a daemon that stopped: listenRemote removes it first.
+// It refuses a file that is not a socket.
+func listenRemote(sock string, log *slog.Logger) (net.Listener, error) {
+	if err := removeStaleSocket(sock, 0, log); err != nil {
+		return nil, err
+	}
+	return listen(sock)
+}
+
 // dialAPI connects to the API socket sock, for the health check of another
 // daemon. A missing socket fails at once.
 func dialAPI(ctx context.Context, sock string) (net.Conn, error) {

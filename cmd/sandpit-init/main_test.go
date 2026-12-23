@@ -52,7 +52,9 @@ func runAs(t *testing.T, name string, args ...string) (int, string, string) {
 }
 
 // With the program name "sandpit-browser", sandpit-init runs as the
-// BROWSER shim. With another name, it runs as the guest agent.
+// BROWSER shim. With the program name "sandpit-sftp-server", it runs as
+// the SFTP child of the SSH server. With another name, it runs as the
+// guest agent.
 func TestProgramName(t *testing.T) {
 	if code, stdout, _ := runAs(t, "sandpit-browser", "--help"); code != 0 || !strings.HasPrefix(stdout, "Usage: sandpit-browser URL") {
 		t.Errorf("sandpit-browser --help: exit code %d, stdout %q", code, stdout)
@@ -62,6 +64,12 @@ func TestProgramName(t *testing.T) {
 	}
 	if code, _, stderr := runAs(t, "sandpit-browser", "https://example.com/\x1b"); code != 1 || stderr != "sandpit-browser: The URL has a control character.\n" {
 		t.Errorf("sandpit-browser with a bad URL: exit code %d, stderr %q", code, stderr)
+	}
+	if code, _, stderr := runAs(t, "sandpit-sftp-server", "--uid=1"); code != 2 || stderr != "sandpit-sftp-server: the group ID is not valid\n" {
+		t.Errorf("sandpit-sftp-server with no group: exit code %d, stderr %q", code, stderr)
+	}
+	if code, _, stderr := runAs(t, "sandpit-sftp-server", "--uid=1", "--gid=1", "extra"); code != 2 || stderr != "sandpit-sftp-server: the arguments are not valid\n" {
+		t.Errorf("sandpit-sftp-server extra: exit code %d, stderr %q", code, stderr)
 	}
 	if code, _, stderr := runAs(t, "sandpit-init", "extra"); code != 2 || !strings.Contains(stderr, `unexpected argument "extra"`) {
 		t.Errorf("sandpit-init extra: exit code %d, stderr %q", code, stderr)

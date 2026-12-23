@@ -1,0 +1,196 @@
+{
+  "Network": {
+    "Install": {
+      "Rules": [
+        {
+          "id": "k-b108b1e6",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "**"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "install"
+        }
+      ],
+      "HTTPOnly": null
+    },
+    "Runtime": {
+      "Rules": [
+        {
+          "id": "k-f49c89e7",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "pypi.org"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        },
+        {
+          "id": "k-227e15ef",
+          "decision": "allow",
+          "kind": "network",
+          "hosts": [
+            "files.pythonhosted.org:443"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        },
+        {
+          "id": "k-63a48b9c",
+          "decision": "deny",
+          "kind": "network",
+          "hosts": [
+            "10.0.0.0/8"
+          ],
+          "sandbox": "web",
+          "source": "kit",
+          "kit_phase": "runtime"
+        }
+      ],
+      "HTTPOnly": null
+    }
+  },
+  "Credentials": null,
+  "SSHAgents": null,
+  "Volumes": null,
+  "HostMounts": null,
+  "Ports": null,
+  "HostPorts": null,
+  "Resources": null,
+  "Dockerd": {
+    "AutoStart": false
+  },
+  "Config": {
+    "install": [
+      {
+        "kit": "example.com/kits/agent:1",
+        "name": "install hook 0",
+        "argv": [
+          "sh",
+          "-c",
+          "pip install tool"
+        ],
+        "user": "root"
+      }
+    ],
+    "startup": [
+      {
+        "kit": "example.com/kits/agent:1",
+        "name": "startup hook 0: start the engine",
+        "argv": [
+          "sh",
+          "-c",
+          "dockerd \u0026"
+        ],
+        "user": "root"
+      },
+      {
+        "kit": "example.com/kits/agent:1",
+        "name": "startup hook 1",
+        "argv": [
+          "sh",
+          "-c",
+          "tool check"
+        ],
+        "user": "agent"
+      },
+      {
+        "kit": "example.com/kits/agent:1",
+        "name": "startup hook 2",
+        "argv": [
+          "sh",
+          "-c",
+          "tool warm"
+        ],
+        "user": "agent"
+      }
+    ],
+    "confine": {
+      "caps": [
+        "CAP_AUDIT_CONTROL",
+        "CAP_AUDIT_READ",
+        "CAP_AUDIT_WRITE",
+        "CAP_BLOCK_SUSPEND",
+        "CAP_BPF",
+        "CAP_CHECKPOINT_RESTORE",
+        "CAP_CHOWN",
+        "CAP_DAC_OVERRIDE",
+        "CAP_DAC_READ_SEARCH",
+        "CAP_FOWNER",
+        "CAP_FSETID",
+        "CAP_IPC_LOCK",
+        "CAP_IPC_OWNER",
+        "CAP_KILL",
+        "CAP_LEASE",
+        "CAP_LINUX_IMMUTABLE",
+        "CAP_MAC_ADMIN",
+        "CAP_MAC_OVERRIDE",
+        "CAP_MKNOD",
+        "CAP_NET_ADMIN",
+        "CAP_NET_BIND_SERVICE",
+        "CAP_NET_BROADCAST",
+        "CAP_NET_RAW",
+        "CAP_PERFMON",
+        "CAP_SETFCAP",
+        "CAP_SETGID",
+        "CAP_SETPCAP",
+        "CAP_SETUID",
+        "CAP_SYSLOG",
+        "CAP_SYS_ADMIN",
+        "CAP_SYS_BOOT",
+        "CAP_SYS_CHROOT",
+        "CAP_SYS_MODULE",
+        "CAP_SYS_NICE",
+        "CAP_SYS_PACCT",
+        "CAP_SYS_PTRACE",
+        "CAP_SYS_RAWIO",
+        "CAP_SYS_RESOURCE",
+        "CAP_SYS_TIME",
+        "CAP_SYS_TTY_CONFIG",
+        "CAP_WAKE_ALARM"
+      ],
+      "seccomp": "off",
+      "pidns": "initial",
+      "devices": [
+        "/dev/fuse"
+      ]
+    }
+  },
+  "InstallEnv": [
+    null
+  ],
+  "StartupEnv": [
+    null,
+    null,
+    null
+  ],
+  "Sbx": false,
+  "Privileged": true,
+  "GuestPID": true,
+  "Fuse": true,
+  "LongRunning": false,
+  "AutoRestart": true,
+  "GitIdentity": false,
+  "OpenURL": false,
+  "KitRegistry": false,
+  "Clipboard": {
+    "read": [
+      "text/plain"
+    ]
+  },
+  "DockerAuth": null,
+  "AgentContexts": null,
+  "AgentContextsV2": null,
+  "AgentSkills": null,
+  "SkillBundles": null,
+  "ACPs": null,
+  "AgentSessions": null,
+  "AgentSessionsVersion": 0,
+  "AgentInteractiveSessions": null,
+  "Other": null
+}

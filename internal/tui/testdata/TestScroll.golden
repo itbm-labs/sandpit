@@ -1,0 +1,30 @@
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network    4 Secrets    5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  NAME         AGENT        STATE     BACKEND      CPU     MEMORY WORKSPACE
+  box-15       claude       stopped   gvisor         -          - -
+  box-16       claude       stopped   gvisor         -          - -
+  box-17       claude       stopped   gvisor         -          - -
+  box-18       claude       stopped   gvisor         -          - -
+  box-19       claude       stopped   gvisor         -          - -
+  box-20       claude       stopped   gvisor         -          - -
+  box-21       claude       stopped   gvisor         -          - -
+  box-22       claude       stopped   gvisor         -          - -
+  box-23       claude       stopped   gvisor         -          - -
+  box-24       claude       stopped   gvisor         -          - -
+  box-25       claude       stopped   gvisor         -          - -
+  box-26       claude       stopped   gvisor         -          - -
+  box-27       claude       stopped   gvisor         -          - -
+  box-28       claude       stopped   gvisor         -          - -
+  box-29       claude       stopped   gvisor         -          - -
+  box-30       claude       stopped   gvisor         -          - -
+  box-31       claude       stopped   gvisor         -          - -
+  box-32       claude       stopped   gvisor         -          - -
+  box-33       claude       stopped   gvisor         -          - -
+  box-34       claude       stopped   gvisor         -          - -
+  box-35       claude       stopped   gvisor         -          - -
+  box-36       claude       stopped   gvisor         -          - -
+> box-37       claude       stopped   gvisor         -          - -                                 
+  box-38       claude       stopped   gvisor         -          - -
+  box-39       claude       stopped   gvisor         -          - -
+ 40 sandboxes, 0 running
+ ↑/k up • ↓/j down • enter details • s start • S stop • x remove • / filter • ? help • q quit

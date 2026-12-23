@@ -1,0 +1,30 @@
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network    4 Secrets    5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  NAME         AGENT        STATE     BACKEND      CPU     MEMORY WORKSPACE
+> codex-tools  codex        stopped   gvisor         -          - /home/me/src/tools                
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 3 sandboxes, 1 running. Filter "co": 1 shown
+ ↑/k up • ↓/j down • enter details • s start • S stop • x remove • / filter • ? help • q quit

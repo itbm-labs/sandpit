@@ -103,7 +103,7 @@ func (m *fakeManager) CancelOperation(id string) (*sandbox.Operation, error) {
 		return nil, notFoundErr("operation", id)
 	case !op.FinishedAt.IsZero():
 		return nil, &sandbox.Error{Code: sandbox.CodeConflict, Message: "operation " + id + " has ended, so it cannot be cancelled"}
-	case op.Kind != sandbox.OpSecretLogin || m.host.cancels[id] == nil:
+	case (op.Kind != sandbox.OpSecretLogin && op.Kind != sandbox.OpMCPLogin) || m.host.cancels[id] == nil:
 		return nil, &sandbox.Error{Code: sandbox.CodeConflict, Message: "an operation of the kind " + op.Kind + " cannot be cancelled"}
 	}
 	m.host.cancels[id](errFakeCancelled)
@@ -118,7 +118,7 @@ func (m *fakeManager) SetOperationLogin(id string, l *oauth.HostLogin) error {
 	switch {
 	case op == nil:
 		return notFoundErr("operation", id)
-	case op.Kind != sandbox.OpSecretLogin:
+	case op.Kind != sandbox.OpSecretLogin && op.Kind != sandbox.OpMCPLogin:
 		return &sandbox.Error{Code: sandbox.CodeInvalid, Message: "not a login"}
 	case !op.FinishedAt.IsZero():
 		return &sandbox.Error{Code: sandbox.CodeConflict, Message: "ended"}

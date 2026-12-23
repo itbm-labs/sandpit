@@ -1,0 +1,30 @@
+ Sandpit  1 Sandboxes  [2 Approvals (1)]  3 Network   4 Secrets   5 Templates   6 System       live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Allow the kits Python tools always?                                      │            
+            │                                                                          │            
+            │ Sandpit stores a grant for these kits. A new sandbox with the same kits  │            
+            │ does not ask again.                                                      │            
+            │ New: new capability (network@1): *.pypi.org:443                          │            
+            │ Warning: a wildcard host                                                 │            
+            │ New: new capability (privileged@1)                                       │            
+            │ Optional: network@1 (telemetry)                                          │            
+            │                                                                          │            
+            │ y: allow always   n: cancel                                              │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 1 approval waits.
+ y allow always • n cancel

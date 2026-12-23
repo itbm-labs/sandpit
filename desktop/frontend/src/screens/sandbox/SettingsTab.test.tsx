@@ -151,12 +151,47 @@ describe("Settings tab", () => {
     expect(within(dialog).queryByLabelText("Also save the workspace")).toBeNull();
   });
 
+  it("shows the kits of a sandbox, with the phase and the kept data", async () => {
+    renderTab();
+    const section = screen.getByTestId("kits-section");
+    await waitFor(() => expect(within(section).getByTestId("sandbox-kit-surface")).toBeTruthy());
+    expect(mockCalls("KitService.SandboxKit").map((c) => c.args)).toEqual([["sb-7f3a9c"]]);
+    expect(Array.from(within(section).getByTestId("sandbox-kit-refs").querySelectorAll("li"), (li) => li.textContent)).toEqual([
+      "ghcr.io/acme/kits/node-tools:1.4 (workload kit)",
+      "ghcr.io/acme/kits/docker:2",
+    ]);
+    expect(within(section).getByTestId("sandbox-kit-phase").textContent).toBe("Kits ready");
+    expect(within(section).getByTestId("sandbox-kit-kept").querySelector("li")?.textContent).toBe(
+      "Kept volume: /home/agent/.npm (volume 0123456789abcdef, 380 MiB)",
+    );
+    expect(within(section).getByTestId("sandbox-kit-surface").textContent).toContain("privileged: true");
+    expect(within(section).getByRole("link", { name: "Kits" }).getAttribute("href")).toBe("#/templates/kits");
+  });
+
+  it("shows no kits for a sandbox with no kits", () => {
+    renderTab("sb-2b81d0");
+    expect(screen.queryByTestId("kits-section")).toBeNull();
+    expect(mockCalls("KitService.SandboxKit")).toHaveLength(0);
+  });
+
+  it("shows the kit summary when the kit state cannot load", async () => {
+    mockState().daemonUp = false;
+    renderTab();
+    const section = screen.getByTestId("kits-section");
+    await waitFor(() => expect(within(section).getByTestId("error-note").dataset.code).toBe("unavailable"));
+    expect(within(section).getByTestId("sandbox-kit-phase").textContent).toBe("Kits ready");
+    expect(within(section).queryByTestId("sandbox-kit-kept")).toBeNull();
+  });
+
   it("shows the texts of the xss scenario as text", async () => {
     resetMock("xss", { opDelay: 0 });
     const { container } = renderTab("sb-7f3a9c");
     await waitFor(() => expect(screen.getAllByTestId("port-row").length).toBe(1));
     expect(screen.getByTestId("sandbox-details").textContent).toContain(probes.img);
+    await waitFor(() => expect(screen.getByTestId("sandbox-kit-kept").textContent).toContain(probes.iframe.slice(0, 20)));
+    expect(screen.getByTestId("sandbox-kit-refs").textContent).toContain(probes.img.slice(0, 20));
     expect(container.querySelector("img, iframe, script, svg")).toBeNull();
+    expect(window.__xss).toBeUndefined();
   });
 });
 
@@ -177,5 +212,93 @@ describe("parseExcludes", () => {
     }
     expect(parseExcludes("/a\u202Eb").error).not.toBe("");
     expect(parseExcludes(Array.from({ length: MaxExcludes + 1 }, (_, i) => `/p${i}`).join("\n")).error).not.toBe("");
+  });
+});
+
+describe("MCP servers of the Settings tab", () => {
+  function mcpRow(name: string): HTMLElement {
+    const el = screen.getAllByTestId("sandbox-mcp-row").find((r) => r.dataset.name === name);
+    if (!el) {
+      throw new Error(`no row ${name}`);
+    }
+    return el;
+  }
+
+  it("shows the state of each server in the sandbox", async () => {
+    renderTab();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-mcp-row").length).toBe(4));
+    expect(mockCalls("McpService.Sandbox").map((c) => c.args)).toEqual([["sb-7f3a9c", false]]);
+    expect(screen.getAllByTestId("sandbox-mcp-row").map((r) => `${r.dataset.name}:${r.dataset.state}`)).toEqual([
+      "files:needs_approval",
+      "github:ready",
+      "linear:needs_login",
+      "sentry:failed",
+    ]);
+    expect(screen.getByTestId("mcp-gateway-url").textContent).toBe("http://mcp.sandpit.internal:8811/mcp");
+    expect(mcpRow("github").textContent).toContain("Ready");
+    expect(mcpRow("github").textContent).toContain("All sandboxes");
+    expect(mcpRow("files").textContent).toContain("This sandbox");
+    expect(mcpRow("files").textContent).toContain("claude-sandpit-mcp-files");
+    expect(within(mcpRow("sentry")).getByTestId("sandbox-mcp-error").textContent).toBe("the server answered with the status 502 Bad Gateway");
+    const signIn = within(mcpRow("linear")).getByRole("link", { name: "Sign in" });
+    expect(signIn.getAttribute("href")).toBe("#/secrets/mcp");
+    expect(within(mcpRow("files")).getByRole("link", { name: "Check and approve" }).getAttribute("href")).toBe("#/secrets/mcp");
+    expect(screen.queryByTestId("mcp-no-gateway")).toBeNull();
+  });
+
+  it("turns a global server off for this sandbox and on again", async () => {
+    renderTab();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-mcp-row").length).toBe(4));
+    fireEvent.click(screen.getByRole("button", { name: "Turn off github for this sandbox" }));
+    await waitFor(() => expect(mcpRow("github").dataset.state).toBe("disabled"));
+    expect(mockCalls("McpService.SetEnabled").map((c) => c.args)).toEqual([["claude-sandpit", "github", false]]);
+    expect(screen.getByTestId("mcp-section-note").textContent).toContain("Sandpit added a copy of the global definition");
+    expect(mcpRow("github").textContent).toContain("This sandbox");
+    fireEvent.click(screen.getByRole("button", { name: "Turn on github for this sandbox" }));
+    await waitFor(() => expect(mcpRow("github").dataset.state).toBe("ready"));
+    expect(mockCalls("McpService.SetEnabled").at(-1)?.args).toEqual(["claude-sandpit", "github", true]);
+    expect(screen.getByTestId("mcp-section-note").textContent).toContain("uses the global definition of the MCP server github again");
+  });
+
+  it("lists the tools, with the descriptions as text", async () => {
+    renderTab();
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-mcp-row").length).toBe(4));
+    fireEvent.click(screen.getByTestId("mcp-show-tools"));
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-mcp-tool").length).toBe(3));
+    expect(mockCalls("McpService.Sandbox").at(-1)?.args).toEqual(["sb-7f3a9c", true]);
+    const tools = screen.getAllByTestId("sandbox-mcp-tool");
+    expect(tools.map((t) => t.dataset.name)).toEqual(["search_code", "create_issue", "delete_repository"]);
+    expect(within(tools[1]).getByTestId("sandbox-mcp-tool-description").textContent).toBe("Open a new issue in a repository.\nGive the title and the body.");
+    expect(tools[2].textContent).toContain("Blocked");
+    expect(tools[0].textContent).toContain("Allowed");
+  });
+
+  it("tells that the sandbox has no gateway", async () => {
+    mockState().info.mcp = { gateway: false, servers: 5 };
+    renderTab();
+    expect((await screen.findByTestId("mcp-no-gateway")).textContent).toContain("This sandbox has no MCP gateway.");
+    expect(screen.queryByTestId("mcp-show-tools")).toBeNull();
+  });
+
+  it("does not list the tools of a sandbox that does not run", async () => {
+    renderTab("sb-c4e512");
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-mcp-row").length).toBe(3));
+    expect(mcpRow("github").dataset.state).toBe("stopped");
+    expect((screen.getByTestId("mcp-show-tools") as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId("mcp-section").textContent).toContain("Start the sandbox to list the tools.");
+  });
+
+  it("shows the errors and the tools of the xss scenario as text", async () => {
+    resetMock("xss", { opDelay: 0 });
+    const { container } = renderTab("sb-7f3a9c");
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-mcp-row").length).toBe(3));
+    expect(within(mcpRow("github")).getByTestId("sandbox-mcp-error").textContent).toContain(probes.iframe.slice(0, 20));
+    fireEvent.click(screen.getByTestId("mcp-show-tools"));
+    await waitFor(() => expect(screen.getAllByTestId("sandbox-mcp-tool").length).toBe(2));
+    const desc = screen.getAllByTestId("sandbox-mcp-tool-description")[0].textContent ?? "";
+    expect(desc).toContain(probes.iframe.slice(0, 20));
+    expect(desc).not.toMatch(/[\u202a-\u202e\u2066-\u2069\u200b]/);
+    expect(container.querySelector("img, iframe, script, svg, object, embed")).toBeNull();
+    expect(window.__xss).toBeUndefined();
   });
 });

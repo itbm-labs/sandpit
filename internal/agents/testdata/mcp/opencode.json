@@ -1,0 +1,19 @@
+[
+  {
+    "path": ".config/opencode/opencode.json",
+    "mode": "0600",
+    "format": "json",
+    "under": "mcp",
+    "owned_prefix": "http://mcp.sandpit.internal:",
+    "merge": {
+      "mcp-gateway": {
+        "enabled": true,
+        "headers": {
+          "Authorization": "Bearer sandpit-mcp-0123456789abcdef0123456789abcdef"
+        },
+        "type": "remote",
+        "url": "http://mcp.sandpit.internal:8811/mcp"
+      }
+    }
+  }
+]

@@ -1,0 +1,30 @@
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network    4 Secrets    5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  NAME         AGENT        STATE     BACKEND      CPU     MEMORY WORKSPACE
+  claude-app   claude       running   gvisor         -  512.0 MiB /home/me/src/app
+> gemini-docs  gemini       error     gvisor         -          - …o/the/folder/of/the/docs/project 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Cannot start codex-tools: sandbox "codex-tools" not found
+ ↑/k up • ↓/j down • enter details • s start • S stop • x remove • / filter • ? help • q quit

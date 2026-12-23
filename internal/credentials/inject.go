@@ -83,6 +83,12 @@ type secretPart struct {
 	placeholder string
 }
 
+// InjectFormat is the injection kind that writes Header: Format, with the
+// value in place of the one %s of Format and "%" in place of "%%". Kit
+// credentials use it, for example with the format "Bearer %s". The proxy
+// never reads the value as a format.
+const InjectFormat = "format"
+
 // load reads the bindings of the sandbox and their secrets. With refresh,
 // it refreshes the OAuth records that expire soon (see loadOAuth).
 func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value, error) {
@@ -90,6 +96,7 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 		return nil, nil
 	}
 	out := make([]value, 0, len(sb.Bindings))
+	shadowed := sb.kitSecrets()
 	for _, b := range sb.Bindings {
 		if b.Custom {
 			v, ok, err := i.loadCustom(sb.Name, b)
@@ -97,8 +104,20 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 				return nil, err
 			}
 			if ok {
+				if shadowed[b.Service] {
+					// A kit credential of the sandbox has this secret.
+					v.shadow()
+				}
 				out = append(out, v)
 			}
+			continue
+		}
+		if b.Kit != nil {
+			v, err := i.loadKit(ctx, sb.Name, b, refresh)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
 			continue
 		}
 		cs, ok := compiled[b.Service]
@@ -193,14 +212,22 @@ func (i *Injector) bound(sb *Sandbox, host string) bool {
 		return false
 	}
 	h, port := splitRequestHost(host)
+	shadowed := sb.kitSecrets()
 	for _, b := range sb.Bindings {
 		var err error
 		if b.Custom {
+			if shadowed[b.Service] {
+				// A kit credential of the sandbox has this secret.
+				continue
+			}
 			c, cs, ok := customBinding(i.custom, sb.Name, b)
 			if !ok || !cs.matchHost(h, port) {
 				continue
 			}
 			_, err = lookupCustomValue(i.store, c)
+		} else if b.Kit != nil {
+			// Only an active kit binding binds hosts.
+			err = i.kitBound(sb.Name, b, h, port)
 		} else {
 			cs, ok := compiled[b.Service]
 			if !ok || !cs.svc.Available() {
@@ -248,7 +275,10 @@ func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) 
 	return v.prepare(r, host, tls)
 }
 
-func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error) {
+// prepare is Values.Prepare. extra are more bindings that take one
+// request from their rate limits together with the bindings that prepare
+// writes (see PrepareRate).
+func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string) (*Misuse, error) {
 	if r == nil || r.URL == nil {
 		return nil, errors.New("credentials: request has no URL")
 	}
@@ -260,7 +290,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 	}
 	vals := v.vals
 	if len(vals) == 0 {
-		return nil, nil
+		return nil, v.takeRate(host, extra)
 	}
 	h, port := splitRequestHost(host)
 
@@ -306,9 +336,13 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 	// last, because the signature covers the final body. replace are the
 	// custom secret owners. They replace their placeholders after the
 	// injection of the other owners and before the misuse wrapper of the
-	// body.
+	// body. writers are the other owners that write their value, in the
+	// order of the bindings. bindings are the names of the bindings whose
+	// value goes into the request: each one takes one request from its
+	// rate limit before the request changes.
 	var signer *value
-	var replace []value
+	var replace, writers []value
+	var bindings []string
 	for i, o := range owners {
 		if o.prov != nil && o.format != ValueOAuth && o.prov.p.IsBlocked(r.Method, h, r.URL.EscapedPath()) {
 			// A blocked endpoint of the provider would make a real
@@ -330,23 +364,44 @@ func (v *Values) prepare(r *http.Request, host string, tls bool) (*Misuse, error
 			continue
 		}
 		if o.format == ValueOAuth {
-			if err := injectOAuth(r, o, h, port); err != nil {
-				return nil, err
+			writers = append(writers, o)
+			if o.oauthUsed(r, h, port) {
+				bindings = append(bindings, o.b.Service)
 			}
 			continue
 		}
 		rule, ok := o.cs.rule(h, port)
-		if ok && rule.Kind == InjectSigV4 {
+		if !ok {
+			// No rule for the host: inject writes nothing.
+			continue
+		}
+		switch rule.Kind {
+		case InjectSigV4:
 			if signer == nil {
 				signer = &owners[i]
+				bindings = append(bindings, o.b.Service)
 			}
-			continue
-		}
-		if ok && rule.Kind == InjectReplace {
+		case InjectReplace:
 			replace = append(replace, o)
-			continue
+			if customUsed(r, o) {
+				bindings = append(bindings, o.b.Service)
+			}
+		default:
+			writers = append(writers, o)
+			bindings = append(bindings, o.b.Service)
 		}
-		if err := inject(r, o, h, port); err != nil {
+	}
+	if err := v.takeRate(host, append(bindings, extra...)); err != nil {
+		return nil, err
+	}
+	for _, o := range writers {
+		var err error
+		if o.format == ValueOAuth {
+			err = injectOAuth(r, o, h, port)
+		} else {
+			err = inject(r, o, h, port)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -588,8 +643,14 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 	if r.Header == nil {
 		r.Header = make(http.Header)
 	}
+	owned := v.cs.svc.OwnedHeaders
+	if v.b.Kit != nil {
+		// A kit credential has one rule for each domain. A request loses
+		// only the header of the rule of its host.
+		owned = kitRuleHeaders(rule)
+	}
 	for k := range r.Header {
-		for _, o := range v.cs.svc.OwnedHeaders {
+		for _, o := range owned {
 			if strings.EqualFold(k, o) {
 				delete(r.Header, k)
 			}
@@ -598,6 +659,8 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 	switch rule.Kind {
 	case InjectHeader:
 		r.Header.Set(rule.Header, real)
+	case InjectFormat:
+		r.Header.Set(rule.Header, renderKitFormat(rule.Format, real))
 	case InjectBearer:
 		r.Header.Set("Authorization", "Bearer "+real)
 	case InjectBasicPassword:

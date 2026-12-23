@@ -1,0 +1,12 @@
+ [1 Sandboxes] 2 3 4 5 6                                   live 
+────────────────────────────────────────────────────────────────
+  NAME         AGENT        STATE        CPU WORKSPACE
+> claude-app   claude       running        - /home/me/src/app   
+  codex-tools  codex        stopped        - /home/me/src/tools
+  gemini-docs  gemini       error          - …/the/docs/project
+
+
+
+
+ 3 sandboxes, 1 running
+ ↑/k up • ↓/j down • enter details • s start • S stop • x remove

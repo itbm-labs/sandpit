@@ -277,7 +277,11 @@ sandbox is stopped, the daemon opens the host port at the next start. A host
 port belongs to one sandbox only. Sandpit publishes TCP ports only.
 
 Publish shows each port as HOST_IP:HOST_PORT -> GUEST_PORT/tcp. Use -q to
-show only the host addresses.`,
+show only the host addresses.
+
+On a remote host (--host), the port opens on the server, not on this
+computer. The default HOST_IP 127.0.0.1 is then the loopback address of the
+server.`,
 		Example: `  sandpit port publish claude-my-app 8080:3000
   sandpit port publish claude-my-app 5173:5173 [::1]:5173:5173
   sandpit port publish claude-my-app 0.0.0.0:8080:3000`,
@@ -326,6 +330,9 @@ show only the host addresses.`,
 			}
 			if stopped {
 				a.infof("Sandbox %s does not run. The daemon opens the host ports when the sandbox starts.", clean(name))
+			}
+			if len(out) > 0 && c.Remote() {
+				a.infof("The daemon is on a remote host, so the port opens on the server, not on this computer. To reach a loopback port from here, forward it, for example with ssh -L.")
 			}
 			return err
 		},

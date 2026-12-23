@@ -1,0 +1,156 @@
+package mcpserve
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/itbm/sandpit/pkg/api"
+)
+
+const reviewPatch = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-old\n+new\x1b[2J\n" +
+	"diff --git a/b.txt b/b.txt\nnew file mode 100644\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1 @@\n+b\n"
+
+// reviewHarness is a harness with a running sandbox "rv" in review mode
+// that changed a.txt and added b.txt.
+func reviewHarness(t *testing.T, opts Options) *harness {
+	t.Helper()
+	h := newHarness(t, opts)
+	h.fake.AddSandbox(api.Sandbox{Name: "rv", Agent: "shell", Mode: api.Review, Workspace: ptr("/home/u/proj"), Review: &api.ReviewInfo{}})
+	h.fake.SetReview("rv", api.ReviewDiff{
+		Changes: []api.ReviewChange{
+			{Path: "a.txt", Kind: "modified", OldDigest: ptr("sha256:aa"), NewDigest: ptr("sha256:a2"), LinesAdded: ptr(1), LinesDeleted: ptr(1)},
+			{Path: "b.txt\u202e", Kind: "added", OldDigest: ptr("absent"), NewDigest: ptr("sha256:bb"), Notes: &[]string{"host-code"}},
+		},
+		Totals: api.ReviewTotals{Files: 2, Added: 1, Modified: 1, LinesAdded: 2, LinesDeleted: 1},
+	}, reviewPatch)
+	return h
+}
+
+func TestReviewDiff(t *testing.T) {
+	h := reviewHarness(t, Options{})
+	var out reviewDiffOut
+	h.call("review_diff", map[string]any{"name": "rv", "stat": true, "patch": true}, &out)
+	if out.Sandbox != "rv" || out.Workspace != "/home/u/proj" || out.Totals.Files != 2 || len(out.Changes) != 2 {
+		t.Fatalf("diff = %+v", out)
+	}
+	a, b := out.Changes[0], out.Changes[1]
+	if a.Path != "a.txt" || a.Kind != "modified" || a.OldDigest != "sha256:aa" || a.NewDigest != "sha256:a2" {
+		t.Errorf("change a = %+v", a)
+	}
+	if strings.ContainsRune(b.Path, '\u202e') || b.Kind != "added" || len(b.Notes) != 1 || b.Notes[0] != "host-code" {
+		t.Errorf("change b = %+v", b)
+	}
+	if strings.Contains(out.Patch, "\x1b") || !strings.Contains(out.Patch, "+new\n") || !strings.Contains(out.Patch, "+b\n") || out.PatchTruncated {
+		t.Errorf("patch = %q", out.Patch)
+	}
+	// Without patch, the result has no patch.
+	h.call("review_diff", map[string]any{"name": "rv"}, &out)
+	if out.Patch != "" {
+		t.Errorf("patch without the patch argument: %q", out.Patch)
+	}
+	for _, tc := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"name": "rv", "context": 101}, "context must be"},
+		{map[string]any{"name": "gone"}, "not found"},
+		{map[string]any{"name": ""}, "name is required"},
+	} {
+		if msg := h.callErr("review_diff", tc.args); !strings.Contains(msg, tc.want) {
+			t.Errorf("review_diff %v: error %q, want %q", tc.args, msg, tc.want)
+		}
+	}
+}
+
+func TestReviewDiffLimits(t *testing.T) {
+	h := newHarness(t, Options{})
+	h.fake.AddSandbox(api.Sandbox{Name: "rv", Agent: "shell", Mode: api.Review, Workspace: ptr("/w"), Review: &api.ReviewInfo{}})
+	var changes []api.ReviewChange
+	for i := range maxChanges + 3 {
+		changes = append(changes, api.ReviewChange{Path: fmt.Sprintf("dir/f%03d.txt", i), Kind: "added"})
+	}
+	patch := "diff --git a/big b/big\n+" + strings.Repeat("y", maxPatchBytes) + "\n"
+	h.fake.SetReview("rv", api.ReviewDiff{Changes: changes, Totals: api.ReviewTotals{Files: len(changes), Added: len(changes)}}, patch)
+	var out reviewDiffOut
+	h.call("review_diff", map[string]any{"name": "rv", "patch": true}, &out)
+	if len(out.Changes) != maxChanges || out.OmittedChanges != 3 {
+		t.Errorf("got %d changes and %d omitted", len(out.Changes), out.OmittedChanges)
+	}
+	if !out.PatchTruncated || len(out.Patch) != maxPatchBytes {
+		t.Errorf("patch truncated %v with %d bytes", out.PatchTruncated, len(out.Patch))
+	}
+}
+
+// TestReviewDiffReadScope checks that a read server lists the changes, and
+// refuses the patch before it asks the daemon: the patch needs the run
+// scope.
+func TestReviewDiffReadScope(t *testing.T) {
+	h := reviewHarness(t, Options{Scope: ScopeRead})
+	var out reviewDiffOut
+	h.call("review_diff", map[string]any{"name": "rv", "stat": true}, &out)
+	if len(out.Changes) != 2 || out.Patch != "" {
+		t.Errorf("diff = %+v", out)
+	}
+	if msg := h.callErr("review_diff", map[string]any{"name": "rv", "patch": true}); !strings.Contains(msg, "needs the run scope") {
+		t.Errorf("error = %q", msg)
+	}
+	h.fake.Lock()
+	defer h.fake.Unlock()
+	for _, r := range h.fake.Requests {
+		if strings.HasSuffix(r.Path, "/patch") {
+			t.Errorf("the fake got the patch request %s %s", r.Method, r.Path)
+		}
+	}
+}
+
+func TestReviewApply(t *testing.T) {
+	h := reviewHarness(t, Options{})
+	var out reviewApplyOut
+	h.call("review_apply", map[string]any{"name": "rv", "paths": []string{"a.txt"}, "dry_run": true}, &out)
+	if !out.DryRun || len(out.Items) != 1 || out.Items[0].Status != "planned" {
+		t.Errorf("dry run = %+v", out)
+	}
+	// Digests that are not the digests of the change: a conflict, and
+	// nothing is written.
+	h.call("review_apply", map[string]any{"name": "rv", "paths": []string{"a.txt"}, "expect": []map[string]string{{"path": "a.txt", "old_digest": "sha256:aa", "new_digest": "sha256:other"}}}, &out)
+	if out.Applied != 0 || out.Conflicts != 1 {
+		t.Errorf("stale expect = %+v", out)
+	}
+	h.call("review_apply", map[string]any{"name": "rv", "paths": []string{"a.txt"}, "expect": []map[string]string{{"path": "a.txt", "old_digest": "sha256:aa", "new_digest": "sha256:a2"}}}, &out)
+	if out.Applied != 1 || out.Conflicts != 0 || len(out.Items) != 1 || out.Items[0].Status != "applied" {
+		t.Errorf("apply = %+v", out)
+	}
+	applies := h.fake.ReviewApplies("rv")
+	if len(applies) != 3 {
+		t.Fatalf("got %d applies, want 3", len(applies))
+	}
+	last := applies[2]
+	if last.Expect == nil || len(*last.Expect) != 1 || deref((*last.Expect)[0].NewDigest) != "sha256:a2" || deref(last.Overwrite) {
+		t.Errorf("apply request = %+v", last)
+	}
+	if !deref(applies[0].DryRun) {
+		t.Errorf("the dry run request has no dry_run: %+v", applies[0])
+	}
+	if msg := h.callErr("review_apply", map[string]any{"name": "gone"}); !strings.Contains(msg, "not found") {
+		t.Errorf("error = %q", msg)
+	}
+}
+
+func TestReviewDiscard(t *testing.T) {
+	h := reviewHarness(t, Options{})
+	var out reviewApplyOut
+	h.call("review_apply", map[string]any{"name": "rv", "discard": true}, &out)
+	if len(out.Items) != 2 {
+		t.Errorf("discard = %+v", out)
+	}
+	for _, it := range out.Items {
+		if it.Action != "discard" {
+			t.Errorf("item = %+v", it)
+		}
+	}
+	applies := h.fake.ReviewApplies("rv")
+	if len(applies) != 1 || !deref(applies[0].Discard) {
+		t.Errorf("applies = %+v", applies)
+	}
+}

@@ -484,6 +484,58 @@ func TestStage0SandboxSecondBoot(t *testing.T) {
 	}
 }
 
+// With ResetRoot, stage 0 removes upper/ and work/ of the read-write disk
+// before it mounts the overlay, and keeps the other folders of the disk.
+func TestStage0SandboxResetRoot(t *testing.T) {
+	bc := sandboxBootConfig()
+	bc.ResetRoot = true
+	v := newFakeVM(t, bc, guestproto.Config{})
+	sb := make([]byte, 8192)
+	sb[ext4MagicOffset], sb[ext4MagicOffset+1] = 0x53, 0xef
+	if err := os.WriteFile(filepath.Join(v.boot, "dev/vdb"), sb, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	v.rec.mounted = map[string]bool{"B/dev": true}
+	for _, d := range []string{".sandpit/shadow/0", ".sandpit/shadow/1", ".sandpit/docker"} {
+		if err := os.MkdirAll(filepath.Join(v.root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The fake mount of the rw disk on /mnt/rw shows the data of the
+	// boots before the recreate.
+	rw := filepath.Join(v.boot, "mnt/rw")
+	sys := v.rec.sys()
+	mount := sys.mount
+	sys.mount = func(source, target, fstype string, flags uintptr, data string) error {
+		if target == rw {
+			for _, f := range []string{"upper/etc/changed", "work/work/old", "docker/volumes/keep", "shadow/0/keep"} {
+				writeTestFile(t, filepath.Join(target, f), "old", 0o644)
+			}
+		}
+		return mount(source, target, fstype, flags, data)
+	}
+	v.s.sys = sys
+	if _, err := v.s.stage0(); err != nil {
+		t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+	}
+	for _, f := range []string{"upper/etc/changed", "work/work/old"} {
+		if _, err := os.Lstat(filepath.Join(rw, f)); err == nil {
+			t.Errorf("%s is still on the disk after the reset", f)
+		}
+	}
+	for _, f := range []string{"docker/volumes/keep", "shadow/0/keep"} {
+		if got := readTestFile(t, filepath.Join(rw, f)); got != "old" {
+			t.Errorf("%s = %q after the reset", f, got)
+		}
+	}
+	if fi, err := os.Stat(filepath.Join(rw, "upper")); err != nil || !fi.IsDir() {
+		t.Errorf("no new upper folder: %v", err)
+	}
+	if !strings.Contains(v.log.String(), "removed the changes to the root file system") {
+		t.Errorf("log:\n%s", v.log.String())
+	}
+}
+
 func TestStage0SandboxErrors(t *testing.T) {
 	t.Run("data on the read-write disk", func(t *testing.T) {
 		v := newFakeVM(t, sandboxBootConfig(), guestproto.Config{})

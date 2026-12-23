@@ -57,7 +57,7 @@ export default function ApprovalScreen(_props: ScreenProps) {
         </p>
       ) : null}
       {top ? (
-        <ApprovalCard key={top.id} item={top} armed={armed} busy={busy === top.id} now={now} onAction={(b) => void run(top, b)} />
+        <ApprovalCard key={top.id} item={top} armed={armed} busy={busy === top.id} now={now} onAction={(b) => void run(top, b)} autoFocus />
       ) : (
         <p className="empty" data-testid="approval-empty">
           {loaded ? "No approvals wait." : "Loading the approvals…"}

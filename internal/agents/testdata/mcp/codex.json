@@ -1,0 +1,16 @@
+[
+  {
+    "path": ".codex/config.toml",
+    "mode": "0600",
+    "format": "toml-table",
+    "under": "mcp_servers",
+    "merge": {
+      "mcp-gateway": {
+        "http_headers": {
+          "Authorization": "Bearer sandpit-mcp-0123456789abcdef0123456789abcdef"
+        },
+        "url": "http://mcp.sandpit.internal:8811/mcp"
+      }
+    }
+  }
+]

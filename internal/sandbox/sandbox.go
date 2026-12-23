@@ -72,6 +72,22 @@
 // path of the host socket. The daemon uses the accept call only when the
 // guest agent lists guestproto.FeatureSSHAgent.
 //
+// # Display
+//
+// The virtual display is off by default. A sandbox turns it on at create
+// with CreateRequest.Display, and the screen size is fixed from then on.
+// The organisation policy can refuse it (sandboxes.display), at create, at
+// start and at the import of a move. A start with a display gives the guest
+// guestproto.Config.Display and DISPLAY=guestproto.DisplayName, and the
+// guest agent runs a VNC server on guestproto.DisplayAddr inside the guest.
+// DisplayStatus asks the guest agent for the state of the server.
+// DialDisplay opens a guestproto.OpDisplayConnect stream to the VNC server:
+// the daemon does not read the RFB data. A sandbox has at most
+// display.MaxViewers open viewer connections. Each connection sends an
+// events.TypeDisplayConnected event at the start and an
+// events.TypeDisplayDisconnected event at the end, with the byte counts. No
+// log line, event or error contains data of a connection.
+//
 // # File events
 //
 // For a sandbox in direct mode, the manager watches the host folders of
@@ -226,6 +242,65 @@
 // this choice until its next start (Sandbox.Mirror), also after a restart
 // of the daemon. For a sandbox that started without the mirror, the
 // gateway denies connections to the mirror (gateway.Sandbox.NoMirror).
+//
+// # Organisation policy
+//
+// The manager reads the limits of the organisation policy
+// (Options.Org, orgpolicy.Constraints) at each create and at each start.
+// When the policy is not valid or expired, it refuses each create and each
+// start with CodeForbidden and ReasonOrgPolicyInvalid; running sandboxes
+// keep running, and the policy engine denies their network traffic. A
+// backend, a driver plug-in (a backend that is not built in), a workspace
+// mode or SSH agent forwarding that the policy does not allow gives
+// CodeForbidden and ReasonOrgLocked. The value auto of the backend setting
+// selects only a backend that the policy allows. The Docker Engine of a
+// new sandbox is on only when the setting docker and the policy allow it,
+// and a start turns the Docker Engine and the BROWSER shim off when the
+// policy does not allow them.
+//
+// # Helper sandboxes
+//
+// A local (stdio) MCP server runs in a helper sandbox, not on the host.
+// EnsureHelper makes the helper of a server for a running sandbox (the
+// parent) at the first use, and starts it when it does not run. The name
+// is "<parent>-mcp-<server>". When that name is not valid, for example
+// because it is too long, the name is cut and gets "-" and 6 hex digits of
+// SHA-256. A helper has the labels LabelMCPParent and LabelMCPServer, and
+// Sandbox.Helper. Only EnsureHelper sets them: a create request with one
+// of these label keys gives CodeInvalid, and a helper cannot be the
+// parent of a helper.
+//
+// A helper is mountless and uses the shell agent, with no agent session.
+// It has the backend of its parent, and the image of the server, else the
+// template of the shell agent. Its resources are those of the server,
+// else mcp.helper.resources, else the resources setting. It has no Docker
+// Engine, no SSH agent forwarding, no BROWSER shim and no registry mirror.
+// Its template rules are the rules of its template and the network_allow
+// patterns of the server. The rules of the parent do not apply to it. It
+// binds only the credential services and the custom secrets that the
+// secrets of the server name. Each variable of the secrets gets the
+// placeholder of its binding. The secret scope of a helper is its own
+// name, so a helper finds the secrets of the global scope, not those of
+// the scope of the parent.
+//
+// A helper stops when its parent stops, and when it had no MCP request
+// for mcp.helper.idle_timeout (0 turns this off). A request that waits for
+// an answer counts as a use for mcp.call_timeout, or for the timeout of
+// the server when that is longer. A helper goes when its parent goes. A
+// check runs every 15 seconds and after each stop and remove, so a helper
+// also follows a parent that stopped by itself or a restart of the daemon.
+// A server definition that changed gives a new helper at the next use. A
+// helper that the user removed comes back at the next use.
+//
+// StartHelperProcess runs the command of the server in a helper, with no
+// terminal (HelperProcess). The broker of package mcpgw speaks MCP with
+// the process over its standard input and output. The guest keeps a
+// process whose stream closed, so a process whose stream ends with no exit
+// code gets SIGKILL with a guest call.
+//
+// Each sandbox that is not a helper has an MCP gateway token
+// (Sandbox.MCPToken). The create makes it, and a start makes it for a
+// sandbox of an earlier version. Operations and events do not show it.
 package sandbox
 
 import (
@@ -239,11 +314,15 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
+	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm/sandpit/internal/mcpdef"
 	"github.com/itbm/sandpit/internal/mirror"
 	"github.com/itbm/sandpit/internal/oauth"
+	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -262,6 +341,9 @@ const (
 	CodeNotImplemented = "not_implemented"  // 501
 	CodeUnavailable    = "unavailable"      // 503
 	CodeInternal       = "internal"         // 500
+	// CodeTooManyRequests: a limit of open connections is reached, for
+	// example display.MaxViewers.
+	CodeTooManyRequests = "too_many_requests" // 429
 )
 
 // Error is an error with a code and an optional hint.
@@ -269,9 +351,21 @@ type Error struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	Hint    string `json:"hint,omitempty"`
+	// Reason is the machine-readable cause of the error, for example
+	// ReasonKitInvalid. Empty means no reason. The API sends it to the
+	// client with the code.
+	Reason string `json:"reason,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// ErrorReason returns the reason of the error, or "" when it has none.
+func (e *Error) ErrorReason() string {
+	if e == nil {
+		return ""
+	}
+	return e.Reason
+}
 
 // Mode is the workspace mode. It is fixed at create time.
 type Mode string
@@ -341,6 +435,10 @@ type Sandbox struct {
 	// form of SSHAgentConfig.Check. It is fixed at create. Nil means that
 	// forwarding is off.
 	SSHAgent *SSHAgentConfig `json:"ssh_agent,omitempty"`
+	// Display is the screen size of the virtual display of the sandbox
+	// (display.go). It is fixed at create. The zero value means that the
+	// sandbox has no display.
+	Display display.Size `json:"display,omitzero"`
 	// FileEvents are the file_events settings of the current start
 	// (fsevents.go). The manager sets them when the sessions of a start
 	// in direct mode begin.
@@ -382,6 +480,23 @@ type Sandbox struct {
 	// start sets it from mirror.enabled. A running sandbox keeps it, also
 	// after a restart of the daemon.
 	Mirror bool `json:"mirror,omitempty"`
+	// Helper tells that the sandbox is a helper sandbox, and which sandbox
+	// it serves (see the package documentation). Nil means that the
+	// sandbox is not a helper. It does not change after the create.
+	Helper *HelperInfo `json:"helper,omitempty"`
+	// MCPToken is the MCP gateway token of a sandbox that is not a helper:
+	// "sandpit-mcp-" and 32 hex digits. The guest sends it to the MCP
+	// gateway. Operations and events never show it, and the API must not
+	// show it.
+	MCPToken string `json:"mcp_token,omitempty"`
+	// NoMCP turns the MCP gateway off for the sandbox: a start gives the
+	// guest no MCP gateway entry and no MCP gateway variables. The create
+	// sets it (CreateRequest.NoMCP), and it does not change after that.
+	NoMCP bool `json:"no_mcp,omitempty"`
+	// Kit is the kit part of a sandbox with kits (kits.go), or nil. The
+	// create sets it, and a recreate changes it. KitState gives the kit
+	// state.
+	Kit *KitSummary `json:"kit,omitempty"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -429,10 +544,34 @@ type CreateRequest struct {
 	// workspace and agent exists, an SSHAgent that is not nil must be the
 	// same as the settings of that sandbox.
 	SSHAgent *SSHAgentConfig
+	// Display turns on the virtual display with this screen size. The zero
+	// value means no display. The create checks it with display.Size.Validate
+	// and the organisation policy. When a sandbox for the same workspace and
+	// agent exists, a Display that is not zero must be the same as the
+	// display of that sandbox.
+	Display display.Size
 	// Labels are the labels of the new sandbox. The create checks them
 	// with CheckLabels. When the request finds a sandbox that exists, Labels
 	// that are not empty must be the same as the labels of that sandbox.
 	Labels map[string]string
+	// Kits are the kit references with their arguments, the workload kit
+	// first (kits.go). They make a kit sandbox: the composed image of the
+	// kits is its template, so Template must be empty. When a sandbox for
+	// the same workspace and agent exists, Kits that are not empty must
+	// be the same as the kits of that sandbox.
+	Kits []kits.RefArgs
+	// RejectCapabilities are the optional capability types of the kits to
+	// turn off, in short or full form. They need Kits.
+	RejectCapabilities []string
+	// KitOptions are the host values for some capability types. They need
+	// Kits. Nil means the defaults.
+	KitOptions *KitOptions
+	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
+	NoMCP bool
+
+	// helper makes the request the create of a helper sandbox. Only
+	// EnsureHelper sets it (mcphelper.go).
+	helper *helperPlan
 }
 
 // SSHAgentConfig is the SSH agent forwarding of a sandbox. The settings
@@ -490,6 +629,16 @@ const (
 	OpSecretLogin = "secret.login"
 	// OpTemplateSave saves a sandbox as a template.
 	OpTemplateSave = "template.save"
+	// OpSandboxImport imports a sandbox that another host exported.
+	OpSandboxImport = "sandbox.import"
+	// OpTemplateImport imports a template from an archive.
+	OpTemplateImport = "template.import"
+	// OpKitPull pulls a kit image into the template store.
+	OpKitPull = "kit.pull"
+	// OpRecreate makes a sandbox again from its settings and its kits.
+	OpRecreate = "sandbox.recreate"
+	// OpMCPLogin is an OAuth login on the host for an MCP server.
+	OpMCPLogin = "mcp.login"
 )
 
 // Operation is a long operation.
@@ -505,7 +654,7 @@ type Operation struct {
 	CreatedAt  time.Time           `json:"created_at"`
 	FinishedAt time.Time           `json:"finished_at,omitzero"`
 	// Login is the OAuth login on the host of an operation of the kind
-	// OpSecretLogin, or nil. The function of RunHostOp sets it with
+	// OpSecretLogin or OpMCPLogin, or nil. The function of RunHostOp sets it with
 	// SetOperationLogin. Its AuthorizeURL has the state value of the
 	// login, and its UserCode is the code of a device login. So Login is
 	// not in the JSON form of the operation, and an operation event never
@@ -581,6 +730,12 @@ type Options struct {
 	// refuses a guest connection to a published port. Nil means a new
 	// registry (see Manager.PortRegistry).
 	PortRegistry *portfwd.Registry
+	// ReservedPort tells if a connection to ip and port goes to the TLS
+	// listener of the daemon. Give the function of the gateway
+	// (gateway.Options.ReservedPort), so that a kit host port
+	// (host-port@1) cannot connect to the listener either. Nil means no
+	// reserved port.
+	ReservedPort func(ip netip.Addr, port uint16) bool
 	// SignConfirmer returns the Confirmer that asks the user before a
 	// signature with a forwarded SSH key of the sandbox with this name.
 	// The daemon gives approvals.Manager.SignConfirmer. The manager uses
@@ -609,6 +764,23 @@ type Options struct {
 	// guest pulls images through it. Nil means no mirror: no sandbox gets
 	// it.
 	Mirror *mirror.Mirror
+	// KitGrants holds the permission surfaces that the user approved for
+	// kits (paths.KitGrantsFile). The manager compares the surface of the
+	// kits of a sandbox with it, and PutKitGrant and the answer "always"
+	// to a kit approval write it. Give the same store to the API server.
+	// Nil means no grants: the kits of each sandbox need an approval.
+	KitGrants *kits.GrantStore
+	// AskKit asks the user to approve kits that ask for more than their
+	// grant. The daemon gives approvals.Manager.AskKit. The manager uses
+	// it only when approvals are on. With nil, such kits need a grant
+	// first.
+	AskKit KitAsker
+	// Org returns the limits of the organisation policy. The manager
+	// reads them at each create and at each start (see the package
+	// documentation). The kit code reads Constraints.KitAllowed and
+	// Constraints.KitCapabilityAllowed. Nil, or a nil result, means no
+	// organisation policy.
+	Org func() *orgpolicy.Constraints
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.
@@ -881,6 +1053,38 @@ func (m *Manager) UnpublishPort(ctx context.Context, key string, hostIP *netip.A
 // PortRegistry returns the registry of the published ports of all
 // sandboxes: Options.PortRegistry, or the registry that the manager made.
 func (m *Manager) PortRegistry() *portfwd.Registry { return m.impl.portReg }
+
+// EnsureHelper returns the name of the helper sandbox of the stdio MCP
+// server srv for the sandbox parent (an ID or a name), and makes sure that
+// the helper runs (see the section Helper sandboxes of the package
+// documentation). It makes the helper when the parent has none for the
+// name of srv, and makes it again when the definition changed. It waits
+// for the create or the start, so it can take a long time, for example
+// for a template pull. When ctx ends first, the operation continues.
+//
+// The error codes: CodeInvalid for a definition that is not a valid stdio
+// server and for a parent that is a helper; CodeNotFound for an unknown
+// parent; CodeConflict for a parent that does not run and when the names
+// of the helper are taken; and the codes of Create and Start.
+func (m *Manager) EnsureHelper(ctx context.Context, parent string, srv mcpdef.Server) (string, error) {
+	return m.impl.ensureHelper(ctx, parent, srv)
+}
+
+// StartHelperProcess starts the command argv in the running helper
+// sandbox helper (an ID or a name), with standard input and output and no
+// terminal. The process gets the guest variables of the helper and env.
+// It runs until it ends, until Kill, or until the helper stops. Its use
+// prevents the idle stop of the helper. A sandbox that is not a helper
+// gives CodeInvalid.
+func (m *Manager) StartHelperProcess(ctx context.Context, helper string, argv []string, env map[string]string) (*HelperProcess, error) {
+	return m.impl.startHelperProcess(ctx, helper, argv, env)
+}
+
+// HelperName returns the name of the helper sandbox of the MCP server
+// server (a name, or a key "<scope>/<name>") for the sandbox with the name
+// parent: the name of the helper that exists, else "<parent>-mcp-<server>"
+// in the form that EnsureHelper gives.
+func (m *Manager) HelperName(parent, server string) string { return m.impl.helperName(parent, server) }
 
 // Close stops the background work. It does not stop the sandboxes.
 func (m *Manager) Close() error { return m.impl.close() }

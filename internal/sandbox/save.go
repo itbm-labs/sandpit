@@ -591,8 +591,14 @@ func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
 		}
 		for _, b := range bindings {
 			what := bindingName(b)
+			name := b.Service
+			if b.Kit != nil {
+				// The binding of a kit credential has the name of the
+				// secret in Kit.
+				name = b.Kit.Secret
+			}
 			for _, scope := range scopes {
-				v, err := m.sec.Get(scope, b.Service)
+				v, err := m.sec.Get(scope, name)
 				if err != nil || len(v) == 0 {
 					continue
 				}
@@ -636,6 +642,9 @@ func (m *manager) saveScanner(sb *Sandbox) *savelayer.Scanner {
 // bindingName names the service or the custom secret of a binding for a
 // pattern name.
 func bindingName(b credentials.Binding) string {
+	if b.Kit != nil {
+		return "the kit credential " + b.Kit.Secret
+	}
 	if b.Custom {
 		return "the custom secret " + b.Service
 	}
@@ -683,6 +692,7 @@ func placeholderPrefixes(custom customStore) []string {
 		}
 	}
 	add(credentials.DefaultCustomPrefix + "%s")
+	add(credentials.KitPlaceholderFormat)
 	if custom != nil {
 		for _, c := range custom.List() {
 			add(c.Prefix + "%s")

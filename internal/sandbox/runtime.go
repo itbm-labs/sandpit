@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/itbm/sandpit/internal/approvals"
@@ -83,6 +84,10 @@ type runtime struct {
 	// forward the SSH agent.
 	ssh *sshRun
 
+	// openURL is the open-url@1 state of the boot (kit_openurl.go), or nil
+	// when the kits of the sandbox do not select open-url@1.
+	openURL *kitOpenURL
+
 	// rmu guards redirects, the open redirect forwards of the OAuth logins
 	// of the guest (browser.go), and rclosed, which is true after the end
 	// of the sessions.
@@ -100,6 +105,11 @@ type runtime struct {
 
 	sessOnce sync.Once
 	stopOnce sync.Once
+
+	// stopping is true from the start of a stop of the sandbox (doStop).
+	// The guest can close its streams before the sessions stop, so the
+	// SSH connections read it to report the stop (sshserver.go).
+	stopping atomic.Bool
 }
 
 // guardRun is a Git guard and the context of its Run.
@@ -197,7 +207,11 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if sb.Creds != nil {
 		creds = cloneSandbox(sb).Creds
 	}
-	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror}
+	// The MCP gateway serves the sandbox only when it has the gateway at
+	// this start: not for a helper, a sandbox made with mcp false, a
+	// sandbox with no valid token, or with mcp.gateway off.
+	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
+		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb)}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
 	n := 4
@@ -208,7 +222,11 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if rt.ssh != nil {
 		n++
 	}
-	if m.oauth != nil {
+	// The browser loop serves the OAuth hooks, and open-url@1 of the kits
+	// (kit_openurl.go).
+	rt.openURL = kitOpenURLActive(sb.ID)
+	browser := m.oauth != nil || rt.openURL != nil
+	if browser {
 		n++
 	}
 	// A driver with a disk device of the size of the limit applies the
@@ -236,7 +254,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if rt.ssh != nil {
 		rt.goRun(rt.sshLoop)
 	}
-	if m.oauth != nil {
+	if browser {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
@@ -530,6 +548,7 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 		s.State, s.Error, s.StartedAt = StateStopped, msg, time.Time{}
 	})
 	m.consumeBaseline(rt.id, rt)
+	m.kitStopped(e)
 	m.runHooks(hookStop, e)
 }
 

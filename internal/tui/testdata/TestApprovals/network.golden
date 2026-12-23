@@ -1,0 +1,30 @@
+ Sandpit  1 Sandboxes  [2 Approvals (4)]  3 Network   4 Secrets   5 Templates   6 System       live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  SANDBOX      KIND      REQUEST                                                         EXPIRES
+> claude-app   network   api.example.com:443                                             in 50s     
+  claude-app   ssh-sign  SSH key me@laptop for login as git                              in 2m0s
+  gemini-docs  browser   https://docs.example.org/start?x=\a                             expired
+  codex-tools  kit       Python tools                                                    in 5m0s
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Request      api.example.com:443
+ Sandbox      claude-app
+ Kind         network
+ Process      node\x1b[31m server.js (4242)
+ Path         transparent
+ Warning: this host is new\u202e for the sandbox
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ 4 approvals wait.
+ enter/o allow once • s allow for sandbox • A allow always • d deny • / filter • ? help • q quit

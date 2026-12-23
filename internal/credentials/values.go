@@ -21,7 +21,7 @@ func (i *Injector) values(ctx context.Context, sb *Sandbox, refresh bool) (*Valu
 	if err != nil {
 		return &Values{err: err}, err
 	}
-	out := &Values{vals: vals, budget: &i.budget, replace: &i.replace}
+	out := &Values{vals: vals, budget: &i.budget, replace: &i.replace, limits: i.limits}
 	if sb != nil {
 		out.sandbox = sb.Name
 	}

@@ -68,9 +68,15 @@ func invalidf(format string, args ...any) error {
 }
 
 // compileRule validates a rule and gives it an ID when it has none. The
-// idPrefix is "r-" for user and approval rules and "t-" for template rules.
-// The caller wraps the error with ErrInvalid.
-func compileRule(r Rule, idPrefix string) (*cRule, error) {
+// idPrefix is "r-" for user and approval rules, "t-" for template rules
+// and "k-" for kit rules. It refuses an organisation rule: only the
+// organisation layer adds them (compileOrgRule). The caller wraps the
+// error with ErrInvalid.
+func compileRule(r Rule, idPrefix string) (*cRule, error) { return compile(r, idPrefix, false) }
+
+// compile is compileRule. With org, it also accepts a rule with the source
+// SourceOrg; the idPrefix of such a rule is "o-".
+func compile(r Rule, idPrefix string, org bool) (*cRule, error) {
 	c := &cRule{Rule: cloneRule(r)}
 	switch c.Action {
 	case Allow, Deny:
@@ -92,13 +98,31 @@ func compileRule(r Rule, idPrefix string) (*cRule, error) {
 		if c.Sandbox == "" {
 			return nil, fmt.Errorf("a rule with the source env must have a sandbox")
 		}
+	case SourceKit:
+		// A kit sets the rules of its own sandbox only, for one phase.
+		if c.Sandbox == "" {
+			return nil, fmt.Errorf("a rule with the source kit must have a sandbox")
+		}
+		if c.KitPhase != KitPhaseInstall && c.KitPhase != KitPhaseRuntime {
+			return nil, fmt.Errorf("a rule with the source kit must have the kit phase install or runtime")
+		}
 	case SourceOrg:
-		return nil, fmt.Errorf("organisation rules come in phase 4 of the Sandpit roadmap")
+		// Only the organisation layer of the engine (Engine.SetOrg) adds
+		// organisation rules, and they apply to all sandboxes.
+		if !org {
+			return nil, fmt.Errorf("organisation rules come only from the organisation policy")
+		}
+		if c.Sandbox != "" {
+			return nil, fmt.Errorf("an organisation rule cannot have a sandbox")
+		}
 	default:
 		return nil, fmt.Errorf("unknown rule source %q", c.Source)
 	}
-	if c.Locked {
-		return nil, fmt.Errorf("only organisation rules can be locked; organisation rules come in phase 4 of the Sandpit roadmap")
+	if c.Source != SourceKit && c.KitPhase != KitPhaseNone {
+		return nil, fmt.Errorf("only a rule with the source kit can have a kit phase")
+	}
+	if c.Locked && c.Source != SourceOrg {
+		return nil, fmt.Errorf("only organisation rules can be locked")
 	}
 	if c.Sandbox != "" {
 		if err := validateSandboxName(c.Sandbox); err != nil {
@@ -187,6 +211,12 @@ func compileRule(r Rule, idPrefix string) (*cRule, error) {
 		// same text. The text of the other rules stays as it was, so
 		// that their IDs do not change.
 		b.WriteString("\nsource: env")
+	}
+	if c.Source == SourceKit {
+		// A kit rule gets its own ID for each phase, for the same
+		// reason.
+		b.WriteString("\nsource: kit\nkit_phase: ")
+		b.WriteString(c.KitPhase.String())
 	}
 	c.canon = b.String()
 	sum := sha256.Sum256([]byte(c.canon))

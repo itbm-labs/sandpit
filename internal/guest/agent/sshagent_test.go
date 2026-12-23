@@ -26,6 +26,12 @@ import (
 // guest starts.
 func startSSHGuest(t *testing.T, prep func(s sysRoot)) (*testGuest, sysRoot) {
 	t.Helper()
+	return startSSHGuestWith(t, guestproto.Config{SSHAgent: true}, prep)
+}
+
+// startSSHGuestWith is startSSHGuest with the config cfg.
+func startSSHGuestWith(t *testing.T, cfg guestproto.Config, prep func(s sysRoot)) (*testGuest, sysRoot) {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "sp")
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +46,7 @@ func startSSHGuest(t *testing.T, prep func(s sysRoot)) (*testGuest, sysRoot) {
 	if prep != nil {
 		prep(s)
 	}
-	g := startGuest(t, guestproto.Config{SSHAgent: true}, func(o *options) { o.root = s })
+	g := startGuest(t, cfg, func(o *options) { o.root = s })
 	waitBoot(t, g)
 	return g, s
 }
@@ -626,4 +632,59 @@ func FuzzSSHPeerInfo(f *testing.F) {
 			t.Fatalf("the frame gives %+v, %v; want %+v", back, err, info)
 		}
 	})
+}
+
+// With KitConfig.SSHAgentInstallOnly, the socket serves the install hooks
+// and closes at the end of kit.install: a guest program cannot connect any
+// more, and an accept call stays open with no connection. Without it, the
+// socket stays.
+func TestSSHAgentKitInstallOnly(t *testing.T) {
+	for _, installOnly := range []bool{true, false} {
+		cfg := guestproto.Config{SSHAgent: true, Kit: &guestproto.KitConfig{
+			SSHAgentInstallOnly: installOnly,
+			Launch:              []string{"/bin/sh", "-c", "read x"},
+		}}
+		g, s := startSSHGuestWith(t, cfg, nil)
+		if resp := g.call(guestproto.Request{Op: guestproto.OpHello}); !slices.Contains(resp.Features, guestproto.FeatureKitSSHAgent) {
+			t.Fatalf("hello lists the features %q, want %q in them", resp.Features, guestproto.FeatureKitSSHAgent)
+		}
+		// Before the end of the install hooks, the socket works.
+		st := acceptStream(t, g)
+		dialSSH(t, s)
+		readConnInfo(t, st)
+
+		// An accept call that waits at the end of the install hooks ends.
+		waiting := acceptStream(t, g)
+		if resp := g.kitCall(guestproto.OpKitInstall); !resp.OK {
+			t.Fatalf("kit.install = %+v", resp)
+		}
+		_, err := os.Lstat(s.path(guestproto.SSHAgentSocket))
+		if !installOnly {
+			if err != nil {
+				t.Fatalf("the socket is gone without SSHAgentInstallOnly: %v", err)
+			}
+			dialSSH(t, s)
+			readConnInfo(t, waiting)
+			continue
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the socket is still there: %v", err)
+		}
+		if c, err := net.Dial("unix", s.path(guestproto.SSHAgentSocket)); err == nil {
+			c.Close()
+			t.Fatal("a guest program connected after the install hooks")
+		}
+		expectEOF(t, waiting)
+
+		// A new accept call gets OK and no connection.
+		st = acceptStream(t, g)
+		_ = st.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+		var ne net.Error
+		if n, err := st.Read(make([]byte, 1)); n != 0 || !errors.As(err, &ne) || !ne.Timeout() {
+			t.Fatalf("the accept call after the install hooks: %d bytes, %v", n, err)
+		}
+		if !strings.Contains(g.log.String(), "ssh-agent@1: the install hooks ended; closed the SSH agent socket") {
+			t.Fatalf("the guest log has no line about the close:\n%s", g.log.String())
+		}
+	}
 }

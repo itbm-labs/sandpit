@@ -6,6 +6,7 @@ import (
 	"archive/tar"
 	"errors"
 	"net"
+	"sync"
 
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/overlay"
@@ -59,7 +60,11 @@ func (a *agent) layerExport(req guestproto.Request, st net.Conn) {
 		_ = guestproto.WriteJSON(st, errResp("an export already runs in this export VM"))
 		return
 	}
-	defer t.end()
+	// The export VM is free again before the end frame goes out, so that
+	// the daemon can start the next export as soon as it reads the end.
+	var once sync.Once
+	release := func() { once.Do(t.end) }
+	defer release()
 	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
 		return
 	}
@@ -96,6 +101,7 @@ func (a *agent) layerExport(req guestproto.Request, st net.Conn) {
 			end.Code = guestproto.LayerCodeLimit
 		}
 	}
+	release()
 	if err := lw.End(end); err != nil {
 		a.log.printf("layer.export: write the end of the layer: %v", err)
 		return

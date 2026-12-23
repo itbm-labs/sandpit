@@ -1,0 +1,10 @@
+{
+    "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:e2e/plain-siLgqf",
+    "Name": "e2e/plain",
+    "VersionId": "665913fc-450c-40eb-b1d3-68ad8ebe92e7",
+    "SecretString": "s3cr\"et<>",
+    "VersionStages": [
+        "AWSCURRENT"
+    ],
+    "CreatedDate": 1797798195
+}

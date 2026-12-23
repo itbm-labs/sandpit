@@ -25,12 +25,21 @@ import (
 // maxJSONBody is the largest JSON request body.
 const maxJSONBody = 1 << 20
 
+// codeUnauthenticated is the error code of a request without a valid
+// token. It gives 401.
+const codeUnauthenticated = "unauthenticated"
+
+// maxReasonLen is the longest Error.reason.
+const maxReasonLen = 64
+
 // apiError is an error answer of the API.
 type apiError struct {
 	Status  int
 	Code    string
 	Message string
 	Hint    string
+	// Reason is the stable detail code of Error.reason, or "".
+	Reason string
 }
 
 func (e *apiError) Error() string { return e.Message }
@@ -42,6 +51,43 @@ func newError(status int, code, format string, args ...any) *apiError {
 func (e *apiError) withHint(h string) *apiError {
 	e.Hint = h
 	return e
+}
+
+// withReason sets the stable detail code of Error.reason. The value must
+// be one of the values of api/openapi.yaml.
+func (e *apiError) withReason(reason string) *apiError {
+	e.Reason = reason
+	return e
+}
+
+// errorReason returns the reason of an error that has an ErrorReason
+// method, or "". A reason that is not a stable code (1 to 64 lowercase
+// letters, digits and '_') gives "", so that no free text gets into
+// Error.reason.
+func errorReason(err error) string {
+	var re interface{ ErrorReason() string }
+	if !errors.As(err, &re) {
+		return ""
+	}
+	r := re.ErrorReason()
+	if !validReason(r) {
+		return ""
+	}
+	return r
+}
+
+// validReason tells if r is a stable code: 1 to 64 lowercase letters,
+// digits and '_'.
+func validReason(r string) bool {
+	if r == "" || len(r) > maxReasonLen {
+		return false
+	}
+	for _, c := range r {
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' {
+			return false
+		}
+	}
+	return true
 }
 
 func invalid(format string, args ...any) *apiError {
@@ -60,14 +106,22 @@ func forbidden(format string, args ...any) *apiError {
 	return newError(http.StatusForbidden, sandbox.CodeForbidden, format, args...)
 }
 
+// unauthenticated is the error for a request without a valid token: 401
+// with the code unauthenticated.
+func unauthenticated(format string, args ...any) *apiError {
+	return newError(http.StatusUnauthorized, codeUnauthenticated, format, args...)
+}
+
 func unavailable(format string, args ...any) *apiError {
 	return newError(http.StatusServiceUnavailable, sandbox.CodeUnavailable, format, args...)
 }
 
-// phaseError is the error for a feature of a later phase of the roadmap.
-func phaseError(feature string, phase int) *apiError {
+// unavailableFeature is the error for a feature that this version of
+// Sandpit does not have, for example a built-in credential service that
+// is not available: 501 with the code not_implemented.
+func unavailableFeature(feature string) *apiError {
 	return newError(http.StatusNotImplemented, sandbox.CodeNotImplemented,
-		"%s comes in phase %d of the Sandpit roadmap.", feature, phase)
+		"%s is not available in this version of Sandpit.", feature)
 }
 
 // statusForCode maps a sandbox.Error code to an HTTP status code.
@@ -81,18 +135,39 @@ func statusForCode(code string) (int, bool) {
 		return http.StatusConflict, true
 	case sandbox.CodeForbidden:
 		return http.StatusForbidden, true
+	case codeUnauthenticated:
+		return http.StatusUnauthorized, true
 	case sandbox.CodeNotImplemented:
 		return http.StatusNotImplemented, true
 	case sandbox.CodeUnavailable:
 		return http.StatusServiceUnavailable, true
+	case sandbox.CodeTooManyRequests:
+		return http.StatusTooManyRequests, true
 	case sandbox.CodeInternal:
 		return http.StatusInternalServerError, true
 	}
 	return http.StatusInternalServerError, false
 }
 
-// toAPIError maps an error of a daemon package to an API error.
+// toAPIError maps an error of a daemon package to an API error. It copies
+// the reason of an error that has an ErrorReason method into
+// apiError.Reason, when the API error has no reason yet.
 func toAPIError(err error) *apiError {
+	e := toAPIErrorNoReason(err)
+	if e.Reason != "" {
+		return e
+	}
+	if r := errorReason(err); r != "" {
+		c := *e
+		c.Reason = r
+		return &c
+	}
+	return e
+}
+
+// toAPIErrorNoReason maps an error of a daemon package to an API error,
+// with no reason from an ErrorReason method.
+func toAPIErrorNoReason(err error) *apiError {
 	var ae *apiError
 	if errors.As(err, &ae) {
 		return ae
@@ -139,6 +214,10 @@ func apiErrorBody(e *apiError) api.Error {
 		h := e.Hint
 		out.Hint = &h
 	}
+	if validReason(e.Reason) {
+		r := e.Reason
+		out.Reason = &r
+	}
 	return out
 }
 
@@ -147,6 +226,10 @@ func (s *server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	e := toAPIError(err)
 	if e.Status >= 500 && e.Status != http.StatusNotImplemented {
 		s.log.Warn("api error", "method", r.Method, "path", r.URL.Path, "status", e.Status, "code", e.Code, "error", e.Message)
+	}
+	if e.Status == http.StatusUnauthorized {
+		// RFC 6750: a 401 answer names the scheme of the token.
+		w.Header().Set("WWW-Authenticate", `Bearer realm="sandpit"`)
 	}
 	writeJSON(w, e.Status, apiErrorBody(e))
 }

@@ -1,0 +1,484 @@
+# Remote daemons
+
+This page tells how to use a Sandpit daemon on another computer. It
+explains how to prepare the server and how to connect over SSH or TLS.
+It also explains tokens and scopes, and what changes with a remote
+daemon. The last part tells how to move a sandbox to another computer.
+
+## How remote access works
+
+The daemon has three ways in:
+
+| Way in | Who uses it | Credentials |
+|---|---|---|
+| The local socket (on Windows, a named pipe) | The user of the daemon on the same computer | None. A request with no token has the `admin` scope. |
+| The remote socket, `<runtime>/sandpitd-remote.sock` | A client over SSH. The client runs `sandpit system dial-stdio` on the server, and that command connects to the remote socket. | A token for each request. |
+| The TLS listener (`remote.tls.listen`) | A client over the network | A client certificate of the daemon CA and a token for each request. |
+
+The remote socket is on by default (the setting `remote.ssh`). The TLS
+listener is off until you set `remote.tls.listen`. See
+[Configuration](configuration.md#keys) for the `remote.*` settings.
+
+The CLI selects the daemon in this order:
+
+1. `--host`.
+2. The variable `SANDPIT_HOST`.
+3. The current host of `sandpit host use`.
+4. The local daemon.
+
+A value of `--host` or `SANDPIT_HOST` is one of these:
+
+| Value | Daemon |
+|---|---|
+| `NAME` | A saved host (see [Save a host](#connect-over-ssh)). `local` always selects the local daemon. |
+| `ssh://[USER@]HOST[:PORT][/SOCKET]` | A daemon over SSH. `/SOCKET` selects another socket on the server. |
+| `tcp://HOST:PORT` | The TLS listener of a daemon. |
+| `unix:///PATH`, `npipe:////./pipe/NAME` | A local socket or a named pipe. |
+
+These variables replace the saved credentials of a host:
+
+| Variable | Use |
+|---|---|
+| `SANDPIT_TOKEN` | The token of the daemon. |
+| `SANDPIT_TLS_BUNDLE` | The client bundle file of a `tcp://` daemon. |
+| `SANDPIT_SSH_COMMAND` | Another ssh program. |
+
+## Prepare the server
+
+Do these steps on the server.
+
+1. Install Sandpit. See [Install Sandpit](install.md).
+
+2. Start the daemon as a systemd user service. See
+   [Start the daemon](install.md#start-the-daemon).
+
+3. Enable lingering, so that the daemon runs when you are not logged in:
+
+   ```console
+   $ loginctl enable-linger "$(id -un)"
+   ```
+
+   Without lingering, systemd stops the daemon and the sandboxes when your
+   last session on the server ends.
+
+4. On your computer, make sure that a non-interactive SSH session finds
+   `sandpit`:
+
+   ```console
+   $ ssh me@build.example.com command -v sandpit
+   ```
+
+   The output must be the path of `sandpit`. The packages install it in
+   `/usr/bin`. For a tarball, put a link in `/usr/local/bin`. A shell
+   start-up file that only an interactive shell reads does not change
+   this `PATH`.
+
+5. Make sure that the daemon makes the remote socket:
+
+   ```console
+   $ sandpit system tls info
+   ```
+
+The client connects to the remote socket through SSH. The server thus
+needs no open port other than the port of SSH. Open the TLS port only when
+you use the TLS listener, and only for the addresses of your clients.
+
+### Limit an SSH key to Sandpit
+
+You can give an SSH key access to the daemon only. Put this text before
+the key in `~/.ssh/authorized_keys` on the server:
+
+```text
+command="sandpit system dial-stdio",restrict ssh-ed25519 AAAA... laptop
+```
+
+With an absolute path in `command`, the key does not need `sandpit` in the
+`PATH`. With this key, `sandpit host add` cannot make a token on the
+server. Make the token on the server, and give it to `host add` with
+`--token-stdin` (see [Connect over SSH](#connect-over-ssh)). The server
+also ignores the `/SOCKET` part of an `ssh://` URL for this key.
+
+`dial-stdio` connects only to a daemon of the same user or of root. It
+ignores `--host` and `SANDPIT_HOST`, so a server cannot send you on to
+another server.
+
+## Connect over SSH
+
+The CLI runs `ssh` for each connection to the daemon. It runs `ssh` with
+`BatchMode=yes`, so `ssh` cannot ask for a password or a host key. Use a
+key in the SSH agent or in `~/.ssh/config`.
+
+1. Connect to the server once. Check and accept its host key:
+
+   ```console
+   $ ssh me@build.example.com true
+   ```
+
+2. Save the host:
+
+   ```console
+   $ sandpit host add build ssh://me@build.example.com
+   ```
+
+   `host add` makes a token on the server through `ssh`, and keeps it in
+   the keychain of your computer. The default scope is `run`. Add
+   `--scope admin` for a token with the `admin` scope.
+
+3. Use the host:
+
+   ```console
+   $ sandpit --host build ls
+   ```
+
+4. To use the host for each command with no `--host`, make it the current
+   host:
+
+   ```console
+   $ sandpit host use build
+   ```
+
+A `run` token that `host add` makes has no roots. It can make only
+sandboxes with no workspace. To use folders of the server, make a token
+with roots on the server, and give it to `host add`:
+
+```console
+$ ssh me@build.example.com sandpit token create laptop --scope run --root /srv/work -q | sandpit host add build ssh://me@build.example.com --token-stdin
+```
+
+`sandpit host ls` shows the saved hosts and the name of the token of each
+host. `sandpit host rm NAME` removes a host and its credentials from your
+computer. It does not revoke the token on the server. To revoke it, run
+`sandpit token rm TOKEN` on the server.
+
+## Connect over TLS
+
+The TLS listener uses TLS 1.3 only. Each client needs a client certificate
+of the daemon CA and a token. A client bundle file holds both, with the
+private key and the CA certificate of the daemon.
+
+Do these steps on the server:
+
+1. Set the address of the listener and the names of the server in
+   `settings.yaml`:
+
+   ```yaml
+   remote:
+     tls:
+       listen: 0.0.0.0:7443
+       names: [build.example.com]
+   ```
+
+2. Restart the daemon. The TLS settings apply at the start of the daemon:
+
+   ```console
+   $ systemctl --user restart sandpitd
+   ```
+
+3. Show the listener, the fingerprint of the CA certificate and the
+   fingerprint of the server certificate:
+
+   ```console
+   $ sandpit system tls info
+   ```
+
+4. Make a client bundle:
+
+   ```console
+   $ sandpit system tls client create laptop --scope run --root /srv/work
+   ```
+
+   The command writes `sandpit-tls-laptop.json` with the mode 0600. The
+   daemon does not keep the private key or the token value.
+
+5. Copy the file to your computer over a safe channel, for example with
+   `scp`.
+
+Do these steps on your computer:
+
+1. Save the host:
+
+   ```console
+   $ sandpit host add lab --bundle sandpit-tls-laptop.json
+   ```
+
+2. Delete the bundle file on both computers.
+
+3. Show the remote access of the daemon through the new host:
+
+   ```console
+   $ sandpit --host lab system tls info
+   ```
+
+   The fingerprints of the CA certificate and of the server certificate
+   must be the same as on the server.
+
+4. Use the host:
+
+   ```console
+   $ sandpit --host lab ls
+   ```
+
+For a script or a CI job, give the bundle with `SANDPIT_TLS_BUNDLE=FILE`
+and `--host tcp://HOST:PORT`. Keep the file private.
+
+The daemon makes its own CA (valid for 10 years) and server certificate
+(valid for 365 days). It makes a new server certificate when less than 30
+days are left. A client certificate ends with its token. `sandpit doctor`
+on a `tcp://` host shows the end dates of both certificates. It gives a
+warning when less than 14 days are left. The listener accepts at most 64
+connections at a time.
+
+You can give your own server certificate (`remote.tls.cert_file` and
+`remote.tls.key_file`) or your own client CA
+(`remote.tls.client_ca_file`). With your own client CA, the daemon cannot
+make client bundles.
+
+## Tokens and scopes
+
+A token has one of three scopes:
+
+| Scope | What a client can do |
+|---|---|
+| `read` | List and inspect the sandboxes, the templates, the policy and the logs. |
+| `run` | Also make, start, stop and remove sandboxes, run commands and copy files. |
+| `admin` | Also change the policy, the secrets, the tokens and the settings, and answer approvals. |
+
+A local request with no token has the `admin` scope. A request on the
+remote socket or on the TLS listener always needs a token.
+[API token scopes](api-scopes.md) lists the scope of each API operation.
+
+Manage the tokens on the server:
+
+```console
+$ sandpit token create ci --scope read --expires 30d
+$ sandpit token ls
+$ sandpit token rm ci
+```
+
+The daemon shows a token value only once, when it makes the token. It
+keeps only a hash of each token. The default expiry is 90 days. A revoked
+token stops at once.
+
+A `run` token has more limits:
+
+- Each host folder must be in the roots of the token. These folders are
+  the workspace, the source of each mount and the folder of a new
+  worktree. The real path,
+  with the symbolic links resolved, must also be in a root.
+- A `run` token with no roots can make only mountless sandboxes.
+- It cannot forward the SSH agent of the server.
+- It can use only registry templates and kits, not files of the server.
+- It cannot give kit options that are host paths.
+- It can publish a port on a loopback address only.
+- It can send a template from your computer only with `--tag` (see
+  [Templates](#templates)).
+
+The client keeps the token and the client bundle of each saved host in
+the keychain of the user. The file `hosts.yaml` holds only the name and the
+URL of each host.
+
+## What changes with a remote daemon
+
+### Folders
+
+`PATH` and the source of `--mount` are folders on the server. Give
+absolute paths. When you give no `PATH`, the CLI makes a mountless
+sandbox and tells you so:
+
+```text
+The daemon is on a remote host and you gave no PATH, so the sandbox is mountless. To use a folder of the server, give its path as PATH.
+```
+
+### Ports
+
+A published port opens on the server, not on your computer. The default
+host address `127.0.0.1` is the loopback address of the server. To reach
+the port from your computer, use an SSH tunnel:
+
+```console
+$ ssh -L 8080:127.0.0.1:8080 me@build.example.com
+```
+
+### Secrets and logins
+
+`sandpit secret set` reads the value on your computer, from the terminal,
+from stdin or from `--from-file FILE`. Then it sends the value to the
+daemon on the server.
+
+`sandpit secret login` cannot use the browser method on a remote host. It uses
+the manual or the device method. The tokens of the login stay on the
+server.
+
+### Environment files
+
+`sandpit env up` and `sandpit env down` stop with an error on a remote
+host. The environment file and its folders are on your computer. Run these
+commands on the server.
+
+### Templates
+
+`sandpit template pull REF` with a registry reference makes the server pull
+the image. With a local file (`oci-layout:` or `docker-archive:`), your
+computer sends the image to the server, and the CLI tells you so:
+
+```text
+This computer sends the image to the server.
+```
+
+An `admin` token can use the names in the image. A `run` token must name
+the template with `--tag`:
+
+```console
+$ sandpit --host build template pull --tag my-template:1 oci-layout:./out:1
+```
+
+### Doctor
+
+On a remote host, `sandpit doctor` checks only the connection. It checks
+the daemon, the versions of the CLI and the daemon, the transport and the
+scope of the credentials. For a `tcp://` host, it also checks the end dates of the
+client certificate and the server certificate. A certificate that ends in
+less than 14 days gives a warning. Run `sandpit doctor` on the server for
+the host checks.
+
+## Move a sandbox to another host
+
+`sandpit move NAME HOST` moves the sandbox `NAME` from the daemon of the
+CLI to the daemon of `HOST`. `HOST` is a saved host or `local`. The move
+needs the `admin` scope on both daemons.
+
+1. Save the target host with an `admin` token:
+
+   ```console
+   $ sandpit host add build ssh://me@build.example.com --scope admin
+   ```
+
+2. Move the sandbox:
+
+   ```console
+   $ sandpit move claude-my-app build
+   ```
+
+3. To move it back, use the target as the source:
+
+   ```console
+   $ sandpit --host build move claude-my-app local
+   ```
+
+The move does these steps:
+
+1. It asks the target if it can take the sandbox. When the target finds a
+   problem, the move stops and changes nothing.
+2. It stops the sandbox on the source.
+3. It copies the sandbox to the target. When the copy fails, the move
+   starts the sandbox on the source again.
+4. It starts the sandbox on the target when it ran on the source. `--start`
+   and `--no-start` change this.
+5. It removes the sandbox on the source. With `--keep`, the sandbox stays
+   on the source, stopped.
+
+The sandbox gets a new ID on the target. `--name NEW` gives it another
+name.
+
+### Workspace modes
+
+| Mode on the source | Mode on the target |
+|---|---|
+| Mountless | Mountless. |
+| Clone | Mountless. The clone stays on the disk of the sandbox at the same path, with its history. The Git remote to the repository of the source host does not work on the target. |
+| Direct, review | The same mode, with the same workspace path or `--workspace PATH`. The folder must exist on the target, and no sandbox of the same agent may use it. Copy the folder first, for example with `git push` or `rsync`. |
+
+A sandbox in review mode with changes that you did not apply cannot move.
+Apply or discard the changes on the source first (see `sandpit diff` and
+`sandpit apply`).
+
+The extra mounts keep their host paths, and each one must exist on the
+target. `--drop-mounts` leaves them out.
+
+### What moves
+
+- The disk of the sandbox. Between two microVM backends of the same
+  architecture, the whole disk image moves. Else the changes of the sandbox
+  move as one layer on its template (see the next section).
+- The template, when the target does not have it.
+- The labels, except the labels of an environment file
+  (`io.sandpit.env.*`).
+- The network rules of the sandbox scope. A rule of an environment file
+  becomes a user rule.
+- The published ports. The target publishes them again.
+- The kits, with their arguments and their lock. The target pulls each kit
+  by its digest.
+
+### What does not move
+
+- Secret values and OAuth logins. The target uses its own secrets. Set
+  them on the target host. A sandbox can have secrets in its own scope:
+  the move removes them with the sandbox on the source. So the move shows
+  their names and asks first. `--force` does not ask.
+- The MCP servers of the sandbox scope. Add them again on the target.
+- The host folders: the workspace of a direct or review sandbox and the
+  extra mounts.
+- The locked rules of an [organisation policy](org-policy.md).
+- Kit volumes, kit host-mount folders and kit options, for example the
+  host files of the SSH agent or the Git identity.
+- An MCP helper sandbox cannot move.
+
+When only the changes move as a layer, these parts also stay behind:
+
+- The files in `/tmp`, `/var/tmp` and `/run`.
+- The Docker data. Docker in the sandbox starts with no images and no
+  containers.
+- The shadow folders. They start empty.
+
+The target keeps the changes as the template
+`sandpit.invalid/moved-NAME:ID`, where `ID` is the start of the new
+sandbox ID. `sandpit rm` removes this template with the sandbox.
+
+### Kits
+
+A kit sandbox needs a grant or an approval for its permissions on the
+target. Store a grant on the target before the move:
+
+```console
+$ sandpit --host build kit grant ghcr.io/acme/agent-kit:1
+```
+
+When no grant covers the permissions and approvals are on, the target
+asks for an approval during the move. Find the request with
+`sandpit --host build approvals`. Answer it with
+`sandpit --host build approve ID`. When approvals are off, the move stops
+with the problem `kit_approval_required`.
+
+The target cannot get a kit from an OCI layout folder or a local build.
+Push such a kit to a registry first, else the move stops with the problem
+`kit_missing`.
+
+### Problems
+
+When the target cannot take the sandbox, the move shows each problem with
+its code and a hint, and changes nothing:
+
+| Code | Problem |
+|---|---|
+| `name_taken` | A sandbox on the target has the name. Use `--name`. |
+| `workspace_missing` | The workspace folder is not on the target. |
+| `workspace_in_use` | A sandbox of the same agent on the target uses the workspace. |
+| `mount_missing` | The source of an extra mount is not on the target. Use `--drop-mounts`. |
+| `review_changes` | The sandbox has changes in review mode that you did not apply. |
+| `agent_unknown` | The target does not know the agent of the sandbox. |
+| `backend_unavailable` | The backend does not work on the target. Use `--backend`. |
+| `format_unknown` | The target cannot read the form of the disk. |
+| `no_space` | The target does not have enough free disk space. |
+| `kit_missing` | The target cannot pull a kit of the sandbox. |
+| `kit_approval_required` | No grant on the target covers the permissions of the kits, and approvals are off. |
+
+## Correct problems
+
+| Problem | What to do |
+|---|---|
+| `Host key verification failed` | Connect to the server once with `ssh`. Check and accept its host key. |
+| `Permission denied` | Add your SSH key to the SSH agent with `ssh-add`, or set the key in `~/.ssh/config`. |
+| ssh exits with code 127 | Install Sandpit on the server. Make sure that a non-interactive SSH session finds `sandpit` (see [Prepare the server](#prepare-the-server)). |
+| The daemon refuses the request with HTTP 401 | Give a valid token: save the host with `sandpit host add`, or set `SANDPIT_TOKEN`. A token that expired or that was revoked does not work: make a new token on the server, and save the host again. |
+| The daemon refuses the request with HTTP 403 and `insufficient_scope` | Use a token with the scope that the message names. |
+| The connection to a `tcp://` host fails | Check the address, the port and the setting `remote.tls.listen` on the server. When the client certificate has expired, or the server has a new CA certificate, make a new client bundle on the server. |

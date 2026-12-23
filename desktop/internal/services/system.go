@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -339,4 +340,309 @@ func (s *SystemService) Doctor(ctx context.Context) ([]doctor.Check, error) {
 		return nil, errorf(CodeUnavailable, "%v", err)
 	}
 	return checks, nil
+}
+
+// maxTokens is the largest number of tokens that Tokens returns.
+const maxTokens = 1000
+
+// RemoteAccess returns how programs on other computers can reach the
+// daemon: the remote socket for SSH and the TLS listener. It has no
+// secret. The app itself connects only to the local daemon.
+func (s *SystemService) RemoteAccess(ctx context.Context) (*api.RemoteAccess, error) {
+	return s.d.Client.RemoteAccess(ctx)
+}
+
+// Tokens returns the API tokens of the daemon, with their names, scopes,
+// expiry times and last use. The daemon never returns the value of a
+// token. To make a token, use the CLI: sandpit token create.
+func (s *SystemService) Tokens(ctx context.Context) ([]api.Token, error) {
+	list, err := s.d.Client.ListTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if list == nil {
+		list = []api.Token{}
+	}
+	if len(list) > maxTokens {
+		list = list[:maxTokens]
+	}
+	return list, nil
+}
+
+// RevokeToken revokes an API token, after the user agrees in a native
+// dialog. It returns false when the user cancels. A program that uses the
+// token cannot connect to the daemon after this.
+func (s *SystemService) RevokeToken(ctx context.Context, id string) (bool, error) {
+	if err := checkID("token", id); err != nil {
+		return false, err
+	}
+	list, err := s.d.Client.ListTokens(ctx)
+	if err != nil {
+		return false, err
+	}
+	i := slices.IndexFunc(list, func(t api.Token) bool { return t.Id == id })
+	if i < 0 {
+		return false, errorf(CodeNotFound, "the token does not exist")
+	}
+	t := list[i]
+	if s.d.Dialogs == nil {
+		return false, errorf(CodeUnavailable, "the app cannot show dialogs")
+	}
+	msg := fmt.Sprintf("Revoke the token %s with the scope %s?\n\nA program that uses this token cannot connect to the daemon after this. You cannot undo this.",
+		quoteText(t.Name), cleanText(string(t.Scope), 16))
+	ok, err := s.d.Dialogs.Confirm(ctx, "Revoke the token", msg, "Revoke")
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return false, nil
+		}
+		return false, err
+	}
+	if !ok {
+		return false, nil
+	}
+	if err := s.d.Client.DeleteToken(ctx, t.Id); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// Limits of the event sinks and the plug-ins that the app shows.
+const (
+	// maxSinks is the largest number of event sinks that Sinks returns:
+	// the sinks of the settings and the sinks of the organisation policy.
+	maxSinks = 128
+	// maxPlugins is the largest number of driver plug-ins that Plugins
+	// returns.
+	maxPlugins = 64
+	// maxSinkWord is the longest name, type, state or event type of a
+	// sink or a plug-in in bytes.
+	maxSinkWord = 64
+	// maxSinkTypes is the largest number of event types of a sink.
+	maxSinkTypes = 64
+)
+
+// Limits of a sink credential. They are the limits of the daemon.
+const (
+	// MaxSinkHeaders is the largest number of headers in the credential
+	// of a sink.
+	MaxSinkHeaders = 16
+	// maxSinkHeaderName is the longest header name in bytes.
+	maxSinkHeaderName = 64
+	// maxSinkHeaderValue is the longest header value in bytes.
+	maxSinkHeaderValue = 8 << 10
+	// maxSinkHeaderTotal is the largest total size of the names and the
+	// values of a credential.
+	maxSinkHeaderTotal = 32 << 10
+	// maxSinkName is the longest sink name in bytes.
+	maxSinkName = 32
+)
+
+// SinkHeader is a credential header of an event sink: a name, for example
+// Authorization, and its value. The value goes from the app to the daemon
+// and nowhere else.
+type SinkHeader struct {
+	// Name is the header name.
+	Name string `json:"name"`
+	// Value is the secret value of the header.
+	Value string `json:"value"`
+}
+
+// Sinks returns the event sinks of the daemon: the sinks of the settings
+// and the sinks of the organisation policy (Locked), with their state and
+// their counters. The result has no credential header and no value. The
+// text in the result is clean and has limits.
+func (s *SystemService) Sinks(ctx context.Context) ([]api.EventSink, error) {
+	list, err := s.d.Client.EventSinks(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cleanSinks(list), nil
+}
+
+// cleanSinks returns a clean copy of list with at most maxSinks sinks. It
+// does not change list.
+func cleanSinks(list []api.EventSink) []api.EventSink {
+	out := make([]api.EventSink, 0, min(len(list), maxSinks))
+	for _, sk := range list {
+		if len(out) == maxSinks {
+			break
+		}
+		c := sk
+		c.Name = cleanText(sk.Name, maxSinkWord)
+		c.Type = api.EventSinkType(cleanText(string(sk.Type), maxSinkWord))
+		c.State = api.EventSinkState(cleanText(string(sk.State), maxSinkWord))
+		c.Format = api.EventSinkFormat(cleanText(string(sk.Format), maxSinkWord))
+		c.Protocol = cleanWord(sk.Protocol)
+		c.LastError = cleanPtr(sk.LastError, maxErrorText)
+		c.Types = cleanOrgList(sk.Types, maxSinkTypes, maxSinkWord)
+		for _, n := range []**int64{&c.Delivered, &c.Dropped, &c.Failed} {
+			if *n != nil && **n < 0 {
+				*n = ptr(int64(0))
+			}
+		}
+		if c.Queued != nil && *c.Queued < 0 {
+			c.Queued = ptr(0)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// SetSinkCredential sets the credential headers that the event sink name
+// sends with each request, for example an Authorization header. Only
+// sinks of type otlp and http send headers. A new credential replaces all
+// headers of the old credential. The daemon keeps the values in its
+// secret store. No method returns a value, and no error text contains
+// one.
+func (s *SystemService) SetSinkCredential(ctx context.Context, name string, headers []SinkHeader) error {
+	if err := checkSinkName(name); err != nil {
+		return err
+	}
+	if len(headers) == 0 {
+		return invalidf("give at least one header; to remove the credential, use Remove")
+	}
+	cred, err := checkSinkHeaders(headers)
+	if err != nil {
+		return err
+	}
+	err = s.d.Client.PutEventSinkCredential(ctx, name, api.EventSinkCredential{Headers: cred})
+	for _, h := range headers {
+		err = scrub(err, h.Value)
+	}
+	return err
+}
+
+// RemoveSinkCredential removes the credential headers of the event sink
+// name. The sink then sends no credential headers.
+func (s *SystemService) RemoveSinkCredential(ctx context.Context, name string) error {
+	if err := checkSinkName(name); err != nil {
+		return err
+	}
+	return s.d.Client.PutEventSinkCredential(ctx, name, api.EventSinkCredential{Headers: map[string]string{}})
+}
+
+// checkSinkName checks the name of an event sink: 1 to 32 lower case
+// letters, digits and "-", as in the daemon.
+func checkSinkName(name string) error {
+	if name == "" || len(name) > maxSinkName {
+		return invalidf("the sink name must have 1 to %d characters", maxSinkName)
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return invalidf("the sink name must have only lower case letters, digits and \"-\"")
+		}
+	}
+	return nil
+}
+
+// sinkReservedHeaders are the headers that a sink sets itself, or that
+// HTTP or gRPC do not allow in a credential. They are the same as in the
+// daemon. The keys are in lower case.
+var sinkReservedHeaders = map[string]bool{
+	"accept-encoding": true, "connection": true, "content-encoding": true, "content-length": true,
+	"content-type": true, "expect": true, "host": true, "keep-alive": true, "proxy-authenticate": true,
+	"proxy-authorization": true, "proxy-connection": true, "te": true, "trailer": true,
+	"transfer-encoding": true, "upgrade": true, "user-agent": true,
+}
+
+// checkSinkHeaders checks the credential headers of a sink with the rules
+// of the daemon, and returns them as a map. An error can name a header,
+// but it never contains a value.
+func checkSinkHeaders(headers []SinkHeader) (map[string]string, error) {
+	if len(headers) > MaxSinkHeaders {
+		return nil, invalidf("the credential has %d headers; the limit is %d", len(headers), MaxSinkHeaders)
+	}
+	out := make(map[string]string, len(headers))
+	seen := make(map[string]bool, len(headers))
+	total := 0
+	for _, h := range headers {
+		if !validSinkHeaderName(h.Name) {
+			return nil, invalidf("a header name is not valid; use 1 to %d letters, digits, \"-\", \"_\" and \".\", which start with a letter or a digit", maxSinkHeaderName)
+		}
+		lower := strings.ToLower(h.Name)
+		if sinkReservedHeaders[lower] || strings.HasPrefix(lower, "grpc-") || strings.HasSuffix(lower, "-bin") {
+			return nil, invalidf("the header %s is not allowed in a credential; the sink sets it itself, or gRPC does not allow it", h.Name)
+		}
+		if seen[lower] {
+			return nil, invalidf("the header %s is in the credential more than once; header names do not use case", h.Name)
+		}
+		seen[lower] = true
+		if !validSinkHeaderValue(h.Value) {
+			return nil, invalidf("the value of the header %s is not valid; use 1 to %d printable ASCII characters, with no space at the start or at the end", h.Name, maxSinkHeaderValue)
+		}
+		total += len(h.Name) + len(h.Value)
+		out[h.Name] = h.Value
+	}
+	if total > maxSinkHeaderTotal {
+		return nil, invalidf("the credential headers have more than %d bytes", maxSinkHeaderTotal)
+	}
+	return out, nil
+}
+
+// validSinkHeaderName tells if name can be the name of a credential
+// header: 1 to 64 letters, digits, "-", "_" and ".", which start with a
+// letter or a digit.
+func validSinkHeaderName(name string) bool {
+	if name == "" || len(name) > maxSinkHeaderName {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case (c == '-' || c == '_' || c == '.') && i > 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validSinkHeaderValue tells if v can be the value of a credential
+// header: 1 to 8 KiB of printable ASCII, with no space at the start or at
+// the end.
+func validSinkHeaderValue(v string) bool {
+	if v == "" || len(v) > maxSinkHeaderValue || v[0] == ' ' || v[len(v)-1] == ' ' {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 0x20 || v[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// Plugins returns the driver plug-ins of the daemon: their backend names,
+// programs, SHA-256 sums, states and capabilities. A plug-in comes from
+// the settings of the daemon. The app cannot add one. The text in the
+// result is clean and has limits.
+func (s *SystemService) Plugins(ctx context.Context) ([]api.DriverPlugin, error) {
+	list, err := s.d.Client.DriverPlugins(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return cleanPlugins(list), nil
+}
+
+// cleanPlugins returns a clean copy of list with at most maxPlugins
+// plug-ins. It does not change list.
+func cleanPlugins(list []api.DriverPlugin) []api.DriverPlugin {
+	out := make([]api.DriverPlugin, 0, min(len(list), maxPlugins))
+	for _, p := range list {
+		if len(out) == maxPlugins {
+			break
+		}
+		c := p
+		c.Name = cleanText(p.Name, maxSinkWord)
+		c.Path = cleanText(p.Path, maxPathText)
+		c.Sha256 = cleanText(p.Sha256, maxSinkWord)
+		c.State = api.DriverPluginState(cleanText(string(p.State), maxSinkWord))
+		c.Kind = cleanPtr(p.Kind, maxSinkWord)
+		c.Error = cleanPtr(p.Error, maxErrorText)
+		c.Capabilities = cleanOrgList(p.Capabilities, maxSinkTypes, maxSinkWord)
+		out = append(out, c)
+	}
+	return out
 }

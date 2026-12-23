@@ -7,6 +7,10 @@
 //   - Folder opens only an absolute, clean path of a folder that exists.
 //   - Editor runs only an editor of a fixed list (Editors), or an absolute
 //     path whose file name is in that list. The folder is its one argument.
+//   - EditorURI runs only VS Code (code) or Cursor (cursor), the editors of
+//     SSHEditors. It gives them a folder URI of package editor
+//     (vscode-remote://ssh-remote+NAME.sandpit/PATH), in the exact form that
+//     editor.FolderURI makes, as one argument after --folder-uri.
 //   - URL opens only an https URL with a host, with no user information and
 //     no control or non-ASCII characters.
 //
@@ -33,6 +37,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/itbm/sandpit/internal/editor"
 	"github.com/itbm/sandpit/internal/hostopen"
 )
 
@@ -45,6 +50,11 @@ var Editors = []string{"code", "cursor", "zed", "subl", "idea", "goland"}
 // autoEditors is the number of editors at the start of Editors that the
 // automatic choice tries.
 const autoEditors = 4
+
+// SSHEditors are the editors of Editors that can open a folder in a
+// sandbox over SSH (package editor): VS Code (code) and Cursor (cursor).
+// The order is the order of the automatic choice.
+var SSHEditors = []string{"code", "cursor"}
 
 // MaxPath is the longest path in bytes that the package takes.
 const MaxPath = 4096
@@ -61,6 +71,12 @@ var (
 	ErrURL = errors.New("the app opens only https URLs with a host, with no user name, no password and no spaces, of at most 8192 bytes")
 	// ErrNoProgram tells that no program could open the folder.
 	ErrNoProgram = errors.New("no program on this computer could open the folder")
+	// ErrEditorURI tells that a folder URI is not a URI of package editor.
+	ErrEditorURI = errors.New("the folder URI must have the form vscode-remote://ssh-remote+NAME.sandpit/PATH that Sandpit makes")
+	// ErrNoSSHEditor tells that the editor setting names an editor that
+	// cannot open a folder over SSH, or that the automatic choice finds no
+	// such editor.
+	ErrNoSSHEditor = errors.New("only VS Code (code) and Cursor (cursor) can open a sandbox over SSH, and the app cannot find either of them on this computer")
 )
 
 // Runner starts a program. It does not wait for the end of the program.
@@ -306,6 +322,104 @@ func (o *Opener) findEditor(editor string) (string, error) {
 		return "", fmt.Errorf("the editor %s is not an executable file", quote(editor))
 	}
 	return o.program(editor)
+}
+
+// SSHEditor returns the editor of an editor setting (see CheckEditor) that
+// opens a folder in a sandbox over SSH, with its program:
+//
+//   - The empty setting selects the first editor of SSHEditors that is in
+//     PATH or in the usual install folder of the editor. ok is false when
+//     neither is on this computer.
+//   - The setting code or cursor selects that editor. It is an error when
+//     the editor is not on this computer.
+//   - An absolute path whose file name is code or cursor selects that
+//     program. It must be an executable file.
+//   - Any other editor gives ok false: it cannot open a folder over SSH.
+//
+// On Windows, the program of VS Code and Cursor is the .exe file of the
+// window (for example Code.exe), never the code.cmd file in PATH.
+func (o *Opener) SSHEditor(setting string) (name, prog string, ok bool, err error) {
+	goos := o.goos()
+	if err := checkEditor(setting, goos); err != nil {
+		return "", "", false, err
+	}
+	switch {
+	case setting == "":
+		ed, p, err := o.finder().Find("")
+		if errors.Is(err, editor.ErrNoEditor) {
+			return "", "", false, nil
+		}
+		if err != nil {
+			return "", "", false, err
+		}
+		return ed.Name, p, true, nil
+	case isAbs(setting, goos):
+		name = editorBase(setting, goos)
+		if !slices.Contains(SSHEditors, name) {
+			return "", "", false, nil
+		}
+		p, err := o.findEditor(setting)
+		if err != nil {
+			return "", "", false, err
+		}
+		return name, p, true, nil
+	case slices.Contains(SSHEditors, setting):
+		ed, p, err := o.finder().Find(setting)
+		if err != nil {
+			return "", "", false, err
+		}
+		return ed.Name, p, true, nil
+	}
+	return "", "", false, nil
+}
+
+// finder returns the finder of package editor, with the functions of o.
+func (o *Opener) finder() editor.Finder {
+	return editor.Finder{LookPath: o.lookPath, Stat: o.stat, Getenv: o.getenv, GOOS: o.goos()}
+}
+
+// UserSSHConfig returns the path of the SSH configuration file of the user
+// (~/.ssh/config), with the home folder from the HOME variable of Getenv
+// (USERPROFILE on Windows). See editor.UserConfigPath.
+func (o *Opener) UserSSHConfig() (string, error) {
+	return editor.UserConfigPath(o.getenv, o.goos())
+}
+
+// CheckEditorURI checks a folder URI for EditorURI: it must be a URI that
+// editor.FolderURI makes, for a host alias of package editor. The error
+// contains no part of the URI.
+func CheckEditorURI(uri string) error {
+	if len(uri) > MaxURL {
+		return ErrEditorURI
+	}
+	if _, _, err := editor.ParseFolderURI(uri); err != nil {
+		return ErrEditorURI
+	}
+	return nil
+}
+
+// EditorURI opens a folder in a sandbox over SSH in VS Code or Cursor:
+//
+//	PROG --folder-uri URI
+//
+// setting is the editor setting (see SSHEditor). uri must pass
+// CheckEditorURI. The URI is one argument, and no shell runs. EditorURI
+// does not wait for the end of the editor.
+func (o *Opener) EditorURI(ctx context.Context, setting, uri string) error {
+	if err := CheckEditorURI(uri); err != nil {
+		return err
+	}
+	name, prog, ok, err := o.SSHEditor(setting)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrNoSSHEditor
+	}
+	if err := o.runner().Start(ctx, prog, "--folder-uri", uri); err != nil {
+		return fmt.Errorf("start the editor %s: %w", name, err)
+	}
+	return nil
 }
 
 // ParseURL checks a URL for URL and returns it parsed. It takes only an

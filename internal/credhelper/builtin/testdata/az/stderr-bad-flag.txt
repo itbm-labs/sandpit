@@ -1,0 +1,4 @@
+ERROR: unrecognized arguments: --nope=x
+
+https://aka.ms/cli_ref
+Read more about the command in reference docs

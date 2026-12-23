@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/display"
+	"github.com/itbm/sandpit/internal/hostcreds"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -37,10 +40,17 @@ type createFlags struct {
 	sshAgent   bool
 	sshKeys    []string
 	sshConfirm bool
+	// noMCP turns the MCP gateway off for the sandbox (SandboxCreate.mcp).
+	noMCP bool
+	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
+	// display (SandboxCreate.display).
+	display string
+	// The kits of the sandbox (see kitFlags).
+	kit kitFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = []string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm"}
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -48,7 +58,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
-	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings)")
+	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings)")
 	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
@@ -57,11 +67,66 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
 	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
+	fs.BoolVar(&f.noMCP, "no-mcp", false, "turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp)")
+	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
+		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
+	fs.Lookup("display").NoOptDefVal = display.Default().String()
+	f.kit.register(fs, false)
 }
 
 // looksLikePath tells if a run argument is a path and not an agent name.
 func looksLikePath(s string) bool {
 	return s == "." || s == ".." || strings.ContainsRune(s, '/') || strings.ContainsRune(s, filepath.Separator) || strings.HasPrefix(s, "~")
+}
+
+// remote tells if the daemon of the CLI is on a remote host (ssh:// or
+// tcp://). It does not connect to the daemon. Before the CLI makes its
+// client, it reads only --host, SANDPIT_HOST, the current host and the
+// hosts file, not the keychain.
+func (a *app) remote() bool {
+	if a.c != nil {
+		return a.c.Remote()
+	}
+	v := strings.TrimSpace(a.host)
+	if v == "" {
+		v = strings.TrimSpace(a.d.Getenv(client.EnvHost))
+	}
+	if v == "" {
+		cur, err := a.currentHost()
+		if err != nil {
+			return false
+		}
+		v = cur
+	}
+	switch {
+	case v == "" || v == hostcreds.Local:
+		return false
+	case isHostName(v):
+		hs, err := a.hostStore()
+		if err != nil {
+			return false
+		}
+		h, err := hs.Get(v)
+		if err != nil {
+			return false
+		}
+		return client.IsRemoteHost(h.URL)
+	}
+	return client.IsRemoteHost(v)
+}
+
+// serverPath checks a path on the server of a remote host: an absolute
+// path with "/" and no "~". The CLI cannot see the files of the server, so
+// it does not check that the path exists; the daemon does. It returns the
+// clean path. what names the value for the error.
+func serverPath(cmd *cobra.Command, what, p string) (string, error) {
+	switch {
+	case strings.HasPrefix(p, "~"):
+		return "", usagef(cmd, "%s %q: on a remote host, give an absolute path on the server; the CLI cannot expand ~ on the server", what, p)
+	case !strings.HasPrefix(p, "/"):
+		return "", usagef(cmd, "%s %q is not an absolute path on the server: on a remote host, give the full path on the server, for example /home/me/src/app", what, p)
+	}
+	return path.Clean(p), nil
 }
 
 // hostPath makes an absolute host path with no links.
@@ -130,6 +195,12 @@ func (a *app) absPath(p string) (string, error) {
 }
 
 func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
+	return a.parseMountOn(cmd, s, false)
+}
+
+// parseMountOn is parseMount. With remote, SRC is a path on the server of
+// a remote host (see serverPath).
+func (a *app) parseMountOn(cmd *cobra.Command, s string, remote bool) (api.Mount, error) {
 	parts := strings.Split(s, ":")
 	ro := false
 	if n := len(parts); n >= 2 && (parts[n-1] == "ro" || parts[n-1] == "rw") {
@@ -141,7 +212,13 @@ func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
 	}
 	// The daemon resolves the links of the source. With no DST, the
 	// sandbox sees the folder at the path as given.
-	src, err := a.absPath(parts[0])
+	var src string
+	var err error
+	if remote {
+		src, err = serverPath(cmd, "--mount source", parts[0])
+	} else {
+		src, err = a.absPath(parts[0])
+	}
 	if err != nil {
 		return api.Mount{}, err
 	}
@@ -161,8 +238,13 @@ func (a *app) parseMount(cmd *cobra.Command, s string) (api.Mount, error) {
 
 // buildCreate maps the flags and arguments of run and create to the API
 // request.
+//
+// On a remote host, PATH and the source of --mount are paths on the
+// server (see serverPath). With no PATH and no --mode, the sandbox is
+// mountless. The CLI reads no file on this computer for them.
 func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, paths, agentArgs []string) (api.SandboxCreate, error) {
 	req := api.SandboxCreate{Agent: agent}
+	remote := a.remote()
 	switch f.mode {
 	case "":
 	case "direct", "mountless", "clone", "review":
@@ -181,14 +263,44 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 			return req, usagef(cmd, "--shadow does not work with --mode clone; the clone is on the sandbox disk")
 		}
 	}
-	if f.mode == "mountless" {
+	switch {
+	case f.mode == "mountless":
 		if len(paths) > 0 {
 			return req, usagef(cmd, "a mountless sandbox takes no PATH")
 		}
 		if f.worktree != "" {
 			return req, usagef(cmd, "--worktree needs a workspace; it does not work with --mode mountless")
 		}
-	} else {
+	case remote && len(paths) == 0:
+		// The current folder of the CLI is not on the server.
+		switch {
+		case f.mode != "":
+			return req, usagef(cmd, "--mode %s needs a workspace: on a remote host, give the path of a folder on the server as PATH", f.mode)
+		case f.worktree != "":
+			return req, usagef(cmd, "--worktree needs a workspace: on a remote host, give the path of the repository on the server as PATH")
+		}
+		m := api.Mountless
+		req.Mode = &m
+		a.infof("The daemon is on a remote host and you gave no PATH, so the sandbox is mountless. To use a folder of the server, give its path as PATH.")
+	case remote:
+		p, err := serverPath(cmd, "PATH", paths[0])
+		if err != nil {
+			return req, err
+		}
+		req.Workspace = &p
+		var mounts []api.Mount
+		for _, extra := range paths[1:] {
+			if f.mode == "review" {
+				return req, usagef(cmd, "a sandbox in review mode can have only read-only extra mounts: use --mount %s:ro in place of the PATH %s", extra, extra)
+			}
+			ep, err := serverPath(cmd, "PATH", extra)
+			if err != nil {
+				return req, err
+			}
+			mounts = append(mounts, api.Mount{Source: ep, Destination: ep})
+		}
+		req.Mounts = &mounts
+	default:
 		ws := "."
 		if len(paths) > 0 {
 			ws = paths[0]
@@ -223,7 +335,7 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		req.Mounts = &mounts
 	}
 	for _, m := range f.mounts {
-		mm, err := a.parseMount(cmd, m)
+		mm, err := a.parseMountOn(cmd, m, remote)
 		if err != nil {
 			return req, err
 		}
@@ -269,11 +381,8 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
 	}
-	ssh, err := a.sshAgentRequest(cmd, f)
-	if err != nil {
-		return req, err
-	}
-	req.SshAgent = ssh
+	// Check the resource flags before the kits: a kit folder can need a
+	// build, and a usage error must come before it.
 	var res api.Resources
 	set := false
 	if f.cpus < 0 {
@@ -298,12 +407,108 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	if set {
 		req.Resources = &res
 	}
+	if remote {
+		if err := checkRemoteCreatePaths(cmd, f); err != nil {
+			return req, err
+		}
+	}
+	ssh, err := a.sshAgentRequest(cmd, f)
+	if err != nil {
+		return req, err
+	}
+	req.SshAgent = ssh
+	if err := a.buildKits(cmd, f, &req); err != nil {
+		return req, err
+	}
+	if remote {
+		serverKitOptions(cmd, f, req.KitOptions)
+	}
+	if f.noMCP {
+		req.Mcp = ptr(false)
+	}
+	if flagChanged(cmd.Flags(), "display") {
+		size, err := display.ParseSize(f.display)
+		if err != nil {
+			return req, usagef(cmd, "bad --display %q: %v", f.display, err)
+		}
+		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
+	}
 	if f.noStart {
 		req.Start = ptr(false)
 	} else {
 		req.Start = ptr(true)
 	}
 	return req, nil
+}
+
+// checkRemoteCreatePaths checks the other host paths of run and create for
+// a remote host. These are paths on the server: the --ssh-key paths, the
+// paths of the --kit-* options and the folders of oci-layout: kits. Each
+// must be absolute, because the CLI cannot make a path of the server
+// absolute.
+func checkRemoteCreatePaths(cmd *cobra.Command, f *createFlags) error {
+	for _, k := range f.sshKeys {
+		if strings.HasPrefix(k, "~/") || strings.HasPrefix(k, "./") || strings.HasPrefix(k, "../") {
+			if _, err := serverPath(cmd, "--ssh-key", k); err != nil {
+				return err
+			}
+		}
+	}
+	fs := cmd.Flags()
+	for _, o := range remoteKitPathFlags(f) {
+		if !flagChanged(fs, o.name) || strings.TrimSpace(o.val) == "" || (o.off && o.val == "off") {
+			continue
+		}
+		if _, err := serverPath(cmd, "--"+o.name, o.val); err != nil {
+			return err
+		}
+	}
+	for _, v := range f.kit.kits {
+		ref, _, _ := strings.Cut(v, ",")
+		if rest, ok := strings.CutPrefix(strings.TrimSpace(ref), kitLayoutPrefix); ok && rest != "" {
+			if _, err := serverPath(cmd, "--kit "+kitLayoutPrefix, rest); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// kitPathFlag is a --kit-* flag with a path on the host of the daemon.
+type kitPathFlag struct {
+	name, val string
+	// off tells that the value "off" is not a path.
+	off bool
+	dst func(o *api.KitOptions) **string
+}
+
+// remoteKitPathFlags returns the --kit-* flags with a host path.
+func remoteKitPathFlags(f *createFlags) []kitPathFlag {
+	return []kitPathFlag{
+		{"kit-ssh-agent-socket", f.kit.sshAgentSocket, false, func(o *api.KitOptions) **string { return &o.SshAgentSocket }},
+		{"kit-ssh-known-hosts", f.kit.sshKnownHosts, false, func(o *api.KitOptions) **string { return &o.SshKnownHosts }},
+		{"kit-git-identity-config", f.kit.gitIdentityConfig, true, func(o *api.KitOptions) **string { return &o.GitIdentityConfig }},
+		{"kit-docker-auth-config", f.kit.dockerAuthConfig, false, func(o *api.KitOptions) **string { return &o.DockerAuthConfig }},
+		{"kit-skills-host-store", f.kit.skillsHostStore, false, func(o *api.KitOptions) **string { return &o.SkillsHostStore }},
+	}
+}
+
+// serverKitOptions puts the server paths of the --kit-* flags into o as
+// clean paths with "/". The kit code makes each path absolute with the
+// rules of this computer, which are wrong for a path of a server when this
+// computer runs Windows.
+func serverKitOptions(cmd *cobra.Command, f *createFlags, o *api.KitOptions) {
+	if o == nil {
+		return
+	}
+	fs := cmd.Flags()
+	for _, k := range remoteKitPathFlags(f) {
+		if !flagChanged(fs, k.name) || (k.off && k.val == "off") {
+			continue
+		}
+		v := path.Clean(k.val)
+		*k.dst(o) = &v
+	}
 }
 
 // splitDash splits the arguments at "--".
@@ -331,6 +536,15 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 			return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists in the mode %s, not %s", sb.Name, clean(string(sb.Mode)), *req.Mode),
 				hint: "Use another --name. The mode is fixed when the sandbox is made."}
 		}
+		if err == nil && req.Kits != nil {
+			switch {
+			case sb.Kit == nil:
+				return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists and has no kits", sb.Name), hint: "Use another --name."}
+			case !sameKits(sb, *req.Kits):
+				return nil, &cmdError{msg: fmt.Sprintf("sandbox %s exists with other kits", sb.Name),
+					hint: "To change the kits, run: sandpit recreate " + sb.Name + " --kit REF"}
+			}
+		}
 		return sb, err
 	}
 	if req.Worktree != nil {
@@ -353,11 +567,20 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 		if req.Mode != nil && sb.Mode != *req.Mode {
 			continue
 		}
+		if req.Kits != nil && !sameKits(&sb, *req.Kits) {
+			// The daemon finds a sandbox with the same kits and
+			// arguments itself.
+			continue
+		}
 		if req.Workspace == nil {
 			if str(sb.Workspace) != "" || sb.Mode != api.Mountless {
 				continue
 			}
-		} else if !sameHostFolder(str(sb.Workspace), *req.Workspace) {
+		} else if !c.Remote() && !sameHostFolder(str(sb.Workspace), *req.Workspace) {
+			// On a remote host, the workspace is a folder of the server,
+			// and the links of this computer do not apply: the daemon
+			// filter of the list (the same folder on the server) is the
+			// check.
 			continue
 		}
 		found = append(found, sb)
@@ -381,20 +604,35 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // createSandbox makes a sandbox, waits for it and shows its warnings. It
 // first builds the official agent template that the sandbox needs, when
 // the host does not have it (see ensureOfficial).
+//
+// The image of a sandbox with kits comes from its workload kit, so it
+// needs no official template. When its kits need a kit approval, the wait
+// shows the new permissions and asks (see waitKitOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
-	if err := a.ensureOfficial(ctx, c, req); err != nil {
-		return nil, err
+	hasKits := req.Kits != nil && len(*req.Kits) > 0
+	if !hasKits {
+		if err := a.ensureOfficial(ctx, c, req); err != nil {
+			return nil, err
+		}
 	}
 	what := "Creating the sandbox"
 	if req.Name != nil {
 		what = "Creating sandbox " + *req.Name
 	}
-	a.infof("%s for the agent %s...", what, req.Agent)
+	if hasKits {
+		a.infof("%s for the agent %s with %s...", what, req.Agent, plural(len(*req.Kits), "kit"))
+	} else {
+		a.infof("%s for the agent %s...", what, req.Agent)
+	}
 	op, err := c.CreateSandbox(ctx, req)
 	if err != nil {
 		return nil, err
 	}
-	op, err = a.waitOp(ctx, c, op.Id, "create")
+	if hasKits {
+		op, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
+	} else {
+		op, err = a.waitOp(ctx, c, op.Id, "create")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -418,6 +656,11 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 // and warns when Git cannot find the remote helper.
 func (a *app) cloneNotes(sb *api.Sandbox) {
 	cl := sb.Clone
+	if a.remote() {
+		// The source repository and the remote helper are on the server.
+		a.infof("The source repository %s is on the server. To get the commits of the sandbox, run on the server: git -C %s fetch %s", clean(cl.Source), clean(cl.Source), clean(cl.Remote))
+		return
+	}
 	if _, err := a.probes.lookPath(GitRemoteHelper); err != nil {
 		a.warnf("%s is not on your PATH, so git fetch %s does not work. Install it with sandpit, or run: sandpit doctor", GitRemoteHelper, clean(cl.Remote))
 	}
@@ -551,6 +794,13 @@ on macOS and openvmm on Windows. auto selects the microVM backend when it
 works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
+With --kit, the image and the capabilities of a new sandbox come from kits
+(see sandpit kit and sandpit create --help). With no AGENT, run uses the one
+sandbox of the folder that has these kits.
+
+On a remote host (--host), PATH and the source of --mount are folders on
+the server. Give absolute paths. With no PATH, the sandbox is mountless.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.`,
 		Example: `  sandpit run claude
@@ -559,7 +809,8 @@ terminal closes. Run returns the exit code of the agent.`,
   sandpit run claude --mode clone
   sandpit run claude --mode review
   sandpit run claude --worktree feature-x -- --model opus
-  sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub`,
+  sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
+  sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			agent, paths := "", pre
@@ -585,7 +836,11 @@ terminal closes. Run returns the exit code of the agent.`,
 					if req.Workspace != nil {
 						where = *req.Workspace
 					}
-					return &cmdError{msg: "no sandbox exists for " + where, hint: "Name an agent, for example: sandpit run claude"}
+					hint := "Name an agent, for example: sandpit run claude"
+					if req.Kits != nil {
+						hint = "Name an agent, for example: sandpit run shell --kit REF"
+					}
+					return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
 				}
 				if sb, err = a.createSandbox(ctx, c, req); err != nil {
 					return err
@@ -595,7 +850,12 @@ terminal closes. Run returns the exit code of the agent.`,
 				for _, n := range specFlags {
 					changed = changed || flagChanged(cmd.Flags(), n)
 				}
-				if changed {
+				// The same kits with no arguments are no change.
+				kitsChanged := req.Kits != nil && (!sameKits(sb, *req.Kits) || kitArgsGiven(*req.Kits))
+				switch {
+				case sb.Kit != nil && (changed || kitsChanged):
+					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. To change its kits, run: sandpit recreate %s --kit REF", clean(sb.Name), clean(sb.Name))
+				case changed || kitsChanged:
 					a.warnf("sandbox %s exists, so the create flags and the agent arguments have no effect. Remove it first to change them: sandpit rm -f %s", clean(sb.Name), clean(sb.Name))
 				}
 			}
@@ -627,10 +887,29 @@ agent, and starts it. If the sandbox exists, create returns it.
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
-them to the host with sandpit apply NAME. Extra mounts must be read-only.`,
+them to the host with sandpit apply NAME. Extra mounts must be read-only.
+
+On a remote host (--host), PATH and the source of --mount are folders on
+the server. Give absolute paths. With no PATH, the sandbox is mountless.
+
+With --kit, the image of the sandbox comes from kits: the workload kit
+first, then the mixin kits. Give the arguments of a kit after its
+reference, for example --kit ghcr.io/acme/kit:1,region=eu. A comma that
+comes before NAME= starts a new argument. Other processes on the host can
+read the command line, so do not give a secret as an argument value.
+
+The kits ask for capabilities, and these give the permissions of the
+sandbox. When no grant covers the permissions, the daemon asks for a kit
+approval. In a terminal, create shows the new permissions and asks. With
+--no-input, create denies the approval and stops. To make a sandbox with no
+question, store a grant first (sandpit kit grant). Use --reject-capability
+to turn off an optional capability. The kits are fixed when create makes
+the sandbox. To change them, use sandpit recreate.`,
 		Example: `  sandpit create claude
   sandpit create codex ~/src/api --mode clone
-  sandpit create claude --mode review --shadow node_modules`,
+  sandpit create claude --mode review --shadow node_modules
+  sandpit create shell --kit ghcr.io/acme/agent-kit:1,region=eu --kit ghcr.io/acme/tools-kit:2
+  sandpit create shell --kit ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			pre, agentArgs := splitDash(cmd, args)
 			if len(pre) == 0 || looksLikePath(pre[0]) {
@@ -687,14 +966,20 @@ func (a *app) lsCmd() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List sandboxes",
-		Long:    "List shows the sandboxes that are not stopped. Use -a to show all sandboxes.",
-		Args:    noArgs,
+		Long: `List shows the sandboxes that are not stopped. Use -a to show all
+sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
+servers (AGENT "MCP helper").`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
-			list, err := c.ListSandboxes(cmd.Context(), nil)
+			var params *api.ListSandboxesParams
+			if all {
+				params = &api.ListSandboxesParams{Helpers: ptr(true)}
+			}
+			list, err := c.ListSandboxes(cmd.Context(), params)
 			if err != nil {
 				return err
 			}
@@ -716,12 +1001,16 @@ func (a *app) lsCmd() *cobra.Command {
 			}
 			t := newTable(a.out, "NAME", "AGENT", "STATE", "MODE", "WORKSPACE", "BACKEND", "CREATED")
 			for _, sb := range out {
-				t.row(sb.Name, sb.Agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
+				agent := sb.Agent
+				if sb.Helper != nil {
+					agent = "MCP helper"
+				}
+				t.row(sb.Name, agent, string(sb.State), string(sb.Mode), str(sb.Workspace), sb.Backend, ago(sb.CreatedAt))
 			}
 			return t.flush()
 		},
 	}
-	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones")
+	cmd.Flags().BoolVarP(&all, "all", "a", false, "show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers")
 	return cmd
 }
 
@@ -737,12 +1026,20 @@ func (a *app) inspectCmd() *cobra.Command {
 				return err
 			}
 			var list []api.Sandbox
+			var mcp []*api.SandboxMcp
 			err = a.each(args, func(name string) error {
 				sb, err := c.GetSandbox(cmd.Context(), name)
 				if err != nil {
 					return err
 				}
 				list = append(list, *sb)
+				var m *api.SandboxMcp
+				if !a.jsonOut() && sb.Helper == nil {
+					// The MCP row is extra: a daemon with no MCP
+					// gateway, or an error, gives no row.
+					m, _ = c.SandboxMCP(cmd.Context(), sb.Id, false)
+				}
+				mcp = append(mcp, m)
 				return nil
 			})
 			if a.jsonOut() {
@@ -758,14 +1055,16 @@ func (a *app) inspectCmd() *cobra.Command {
 				if i > 0 {
 					fmt.Fprintln(a.out)
 				}
-				a.printSandboxDetails(&sb)
+				a.printSandboxDetails(&sb, mcp[i])
 			}
 			return err
 		},
 	}
 }
 
-func (a *app) printSandboxDetails(sb *api.Sandbox) {
+// printSandboxDetails writes the details of a sandbox. m is the MCP state
+// of the sandbox, or nil.
+func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	t := newTable(a.out)
 	t.row("Name:", sb.Name)
 	t.row("ID:", sb.Id)
@@ -792,6 +1091,16 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 		tpl += " (" + d + ")"
 	}
 	t.row("Template:", tpl)
+	if k := sb.Kit; k != nil {
+		refs := make([]string, 0, len(k.Refs))
+		for _, r := range k.Refs {
+			refs = append(refs, kitCell(r))
+		}
+		t.row("Kits:", strings.Join(refs, ", "))
+		if k.Phase != nil && *k.Phase != "" {
+			t.row("Kit phase:", kitCell(string(*k.Phase)))
+		}
+	}
 	res := []string{}
 	if sb.Resources.Cpus != nil {
 		res = append(res, fmt.Sprintf("%d CPUs", *sb.Resources.Cpus))
@@ -829,6 +1138,10 @@ func (a *app) printSandboxDetails(sb *api.Sandbox) {
 	if sb.SshAgent != nil {
 		t.row("SSH agent:", sshAgentText(sb.SshAgent))
 	}
+	if d := sb.Display; d != nil {
+		t.row("Display:", displayRowText(sb.Name, d))
+	}
+	mcpRow(t, sb, m)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))
 	t.row("Limited:", strings.Join(strs(sb.Limited), ", "))
 	for _, w := range strs(sb.Warnings) {

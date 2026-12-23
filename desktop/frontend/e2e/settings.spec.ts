@@ -67,14 +67,30 @@ test("the Approvals part changes the timeout", async ({ page }) => {
 
 test("the App part saves the preferences", async ({ page }) => {
   await page.goto("/#/settings/app");
+  await expect(page.getByTestId("app-editor-remote")).toBeChecked();
   await page.getByTestId("app-editor").selectOption("code");
   await page.getByTestId("app-channel-beta").check();
   await page.screenshot({ path: "test-results/screens/settings-app.png", fullPage: true });
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByTestId("app-note")).toBeVisible();
   expect(await calls(page, "PrefsService.Set")).toEqual([
-    [{ update_channel: "beta", editor: "code", notifications: true, start_at_login: false, close_to_tray: true }],
+    [{ update_channel: "beta", editor: "code", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true }],
   ]);
+});
+
+test("the Remote access part shows the access and revokes a token", async ({ page }) => {
+  await page.goto("/#/settings/remote");
+  await expect(page.getByTestId("remote-token")).toHaveCount(3);
+  await expect(page.getByTestId("remote-ssh-state")).toHaveAttribute("data-on", "yes");
+  await expect(page.getByTestId("remote-tls-state")).toHaveAttribute("data-on", "yes");
+  await expect(page.getByTestId("remote-tls")).toContainText("0.0.0.0:7443");
+  await expect(page.getByTestId("remote-commands")).toContainText("sandpit token create NAME --scope SCOPE");
+  await page.screenshot({ path: "test-results/screens/settings-remote.png", fullPage: true });
+  await page.getByRole("button", { name: "Revoke the token laptop" }).click();
+  await expect(page.getByTestId("remote-token")).toHaveCount(2);
+  await expect(page.getByTestId("remote-token-note")).toHaveText("Revoked the token laptop.");
+  expect(await calls(page, "SystemService.RevokeToken")).toEqual([["tok-1a2b3c"]]);
+  expect(await calls(page, "SystemService.Tokens")).toHaveLength(2);
 });
 
 test("the Daemon log part shows and filters the log", async ({ page }) => {
@@ -107,8 +123,69 @@ test("the Settings screen shows the probes as text", async ({ page }) => {
   await page.goto("/?mock=xss#/settings/doctor");
   await expect(page.getByTestId("doctor-table")).toContainText(probes.img.slice(0, 20));
   await expectNoInjection(page);
+  await page.goto("/?mock=xss#/settings/remote");
+  await expect(page.getByTestId("remote-tokens")).toContainText(probes.img.slice(0, 20));
+  await expect(page.getByTestId("remote-tls")).toContainText(probes.iframe.slice(0, 20));
+  await expectNoInjection(page);
+  await page.screenshot({ path: "test-results/screens/settings-remote-xss.png", fullPage: true });
   await page.goto("/?mock=xss#/settings/daemon");
   await expect(page.getByTestId("daemon-state")).toHaveAttribute("data-connected", "yes");
   await expectNoInjection(page);
   await page.screenshot({ path: "test-results/screens/settings-xss.png", fullPage: true });
+});
+
+test("the Event sinks part shows the sinks and sets a credential that it does not keep", async ({ page }) => {
+  await page.goto("/#/settings/sinks");
+  await expect(page.getByTestId("sink-row")).toHaveCount(3);
+  await expect(page.locator('[data-testid="sink-row"][data-name="siem"]')).toHaveAttribute("data-state", "failing");
+  await expect(page.locator('[data-testid="sink-row"][data-name="siem"]')).toContainText("HTTP status 401");
+  await expect(page.locator('[data-testid="sink-row"][data-name="audit-file"]')).toContainText("No credential");
+  await page.screenshot({ path: "test-results/screens/settings-sinks.png", fullPage: true });
+  await page.getByRole("button", { name: "Set the credential of siem" }).click();
+  const form = page.getByTestId("sink-credential");
+  await expect(form.getByTestId("sink-header-name")).toHaveValue("Authorization");
+  await form.getByTestId("sink-header-value").fill("Bearer NeverOnPage5150");
+  await page.screenshot({ path: "test-results/screens/settings-sink-credential.png", fullPage: true });
+  await form.getByTestId("sink-credential-save").click();
+  await expect(page.getByTestId("sinks-note")).toContainText("Saved the credential of the sink siem");
+  await expect(form).toHaveCount(0);
+  expect(await calls(page, "SystemService.SetSinkCredential")).toEqual([["siem", [{ name: "Authorization", value: "Bearer NeverOnPage5150" }]]]);
+  const onPage = await page.evaluate(() => {
+    const v = "NeverOnPage5150";
+    if ((document.documentElement.textContent ?? "").includes(v)) {
+      return true;
+    }
+    return Array.from(document.querySelectorAll("input")).some((el) => el.value.includes(v));
+  });
+  expect(onPage).toBe(false);
+  await page.getByRole("button", { name: "Remove the credential of otel" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByTestId("sinks-note")).toHaveText("Removed the credential of the sink otel.");
+  expect(await calls(page, "SystemService.RemoveSinkCredential")).toEqual([["otel"]]);
+});
+
+test("the Plug-ins part shows the driver plug-ins", async ({ page }) => {
+  await page.goto("/#/settings/plugins");
+  await expect(page.getByTestId("plugin-row")).toHaveCount(2);
+  await expect(page.locator('[data-testid="plugin-row"][data-name="firecracker"]').getByTestId("plugin-state")).toHaveText("Running");
+  await expect(page.locator('[data-testid="plugin-row"][data-name="chv"]').getByTestId("plugin-error")).toHaveText("the plug-in stopped: exit status 1");
+  await page.screenshot({ path: "test-results/screens/settings-plugins.png", fullPage: true });
+});
+
+test("the sinks of the organisation policy have a mark", async ({ page }) => {
+  await page.goto("/?mock=org#/settings/sinks");
+  await expect(page.getByTestId("sink-row")).toHaveCount(4);
+  await expect(page.locator('[data-testid="sink-row"][data-name="acme-siem"]').getByTestId("sink-org")).toHaveText("Organisation");
+});
+
+test("the Event sinks and Plug-ins parts show the probes as text", async ({ page }) => {
+  await page.goto("/?mock=xss#/settings/sinks");
+  await expect(page.getByTestId("sink-row")).toHaveCount(4);
+  await expect(page.getByTestId("sinks-table")).toContainText(probes.img.slice(0, 20));
+  await expectNoInjection(page);
+  await page.goto("/?mock=xss#/settings/plugins");
+  await expect(page.getByTestId("plugin-row")).toHaveCount(3);
+  await expect(page.getByTestId("plugins-table")).toContainText(probes.script.slice(0, 20));
+  await expectNoInjection(page);
+  await page.screenshot({ path: "test-results/screens/settings-plugins-xss.png", fullPage: true });
 });

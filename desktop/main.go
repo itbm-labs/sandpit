@@ -41,6 +41,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "sandpit-desktop %s\n", version.Version)
 		return 0
 	}
+	if err := app.CheckLocalHost(*host); err != nil {
+		fmt.Fprintf(stderr, "sandpit-desktop: %s\n", remoteHostText(fs, err))
+		return 2
+	}
 	err := app.Run(app.Config{
 		Host:    *host,
 		Hidden:  *hidden,
@@ -52,4 +56,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// remoteHostText tells that the daemon host is a remote daemon, where the
+// host comes from (the --host flag or SANDPIT_HOST), and what to do. It
+// does not quote the host.
+func remoteHostText(fs *flag.FlagSet, err error) string {
+	flagSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "host" {
+			flagSet = true
+		}
+	})
+	if flagSet {
+		return fmt.Sprintf("the --host value is a remote daemon: %v.\nGive a unix:// or npipe:// host, or no --host. To use a remote daemon, use the sandpit command-line tool with --host.", err)
+	}
+	return fmt.Sprintf("SANDPIT_HOST is a remote daemon: %v.\nUnset SANDPIT_HOST, or set it to a unix:// or npipe:// host. To use a remote daemon, use the sandpit command-line tool with --host.", err)
 }

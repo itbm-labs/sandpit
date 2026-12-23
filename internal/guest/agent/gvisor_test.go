@@ -284,6 +284,9 @@ while :; do sleep 0.1; done
 		t.Fatalf("bad socket activation: %q", fake)
 	}
 
+	// The SSH server (sshd_test.go).
+	gvisorSSH(t, g)
+
 	// Shutdown stops the guest.
 	if _, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: 2000}); err != nil {
 		t.Fatal(err)

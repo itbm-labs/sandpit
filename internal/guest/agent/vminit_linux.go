@@ -17,7 +17,10 @@ package agent
 //  3. Mount a staging tmpfs on /mnt. Mount the base disk read-only and the
 //     read-write disk, and mount an overlay of the two: the base disk is
 //     the lower folder, upper/ and work/ on the read-write disk are the
-//     upper and work folders.
+//     upper and work folders. With BootConfig.ResetRoot (the first boot
+//     after a recreate), stage 0 first removes upper/ and work/, so that
+//     the root file system has no changes. The other folders of the
+//     read-write disk stay.
 //  4. Make the overlay the root file system (pivot_root), and remove the
 //     boot share from the mount tree.
 //  5. Mount /proc, /sys, /dev, /dev/pts, /dev/shm, /dev/mqueue and the
@@ -714,6 +717,11 @@ func (s *vmBoot) stageSandbox(baseDisk, rwDisk string) error {
 		return err
 	}
 	upper, work := filepath.Join(rw, "upper"), filepath.Join(rw, "work")
+	if s.cfg.ResetRoot {
+		if err := s.resetRoot(upper, work); err != nil {
+			return err
+		}
+	}
 	if err := s.makeUpper(base, upper); err != nil {
 		return err
 	}
@@ -734,6 +742,19 @@ func (s *vmBoot) stageSandbox(baseDisk, rwDisk string) error {
 		return err
 	}
 	return s.mountGuestDir()
+}
+
+// resetRoot removes the upper and the work folder of the root overlay, for
+// the first boot after a recreate. The folders have fixed names on the
+// read-write disk, and os.RemoveAll does not follow symbolic links.
+func (s *vmBoot) resetRoot(upper, work string) error {
+	for _, dir := range []string{upper, work} {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("remove the changes to the root file system: %w", err)
+		}
+	}
+	s.log.printf("stage 0: removed the changes to the root file system for the recreate; the other data of the disk stays")
+	return nil
 }
 
 // makeUpper makes the upper folder of the overlay on the first boot. It

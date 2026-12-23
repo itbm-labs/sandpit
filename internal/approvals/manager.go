@@ -67,9 +67,12 @@ type entry struct {
 	done   chan struct{}
 	action policy.Action
 	ruleID string
-	// scope is the scope of the answer of a signature or browser
+	// scope is the scope of the answer of a signature, browser or kit
 	// approval.
 	scope string
+	// reject are the optional capability types that the answer of a kit
+	// approval turns off.
+	reject []string
 }
 
 func newManager(opts Options) *Manager {
@@ -243,6 +246,9 @@ func (m *manager) newEntry(req Request, key string) (*entry, error) {
 	case KindBrowser:
 		// AskBrowser has checked the URL. It is never cut.
 		p.Browser = copyBrowser(req.Browser)
+	case KindKit:
+		// AskKit has cleaned the text.
+		p.Kit = copyKit(req.Kit)
 	}
 	p.Warning = warning(p)
 	e := &entry{p: p, key: key, done: make(chan struct{})}
@@ -275,6 +281,8 @@ func warning(p Pending) string {
 		return signWarning(p.SSH)
 	case KindBrowser:
 		return browserWarning(p.Browser)
+	case KindKit:
+		return kitWarning(p.Kit)
 	}
 	if p.Host == "" {
 		return warnNoHost + " " + fmt.Sprintf(warnScope, p.IP, p.Port)
@@ -392,6 +400,7 @@ func copyPending(p Pending) Pending {
 		p.SSH = &s
 	}
 	p.Browser = copyBrowser(p.Browser)
+	p.Kit = copyKit(p.Kit)
 	return p
 }
 
@@ -423,6 +432,17 @@ func (m *manager) answer(id string, a Answer) (Pending, error) {
 	if e == nil {
 		m.mu.Unlock()
 		return Pending{}, ErrNotFound
+	}
+	if e.p.Kind == KindKit {
+		// A kit approval takes the scope once or always, and adds no rule.
+		// AnswerKit takes a reject list.
+		p, err := m.answerKitAlone(e, a.Decision, scope)
+		m.mu.Unlock()
+		if err != nil {
+			return Pending{}, err
+		}
+		m.publish(events.TypeApprovalResolved, p)
+		return p, nil
 	}
 	if e.p.Kind == KindSSHSign || e.p.Kind == KindBrowser {
 		p, err := m.answerSignature(e, a.Decision, scope)

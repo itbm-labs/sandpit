@@ -1,0 +1,11 @@
+# Extra waivers of the runtime suite for a daemon that does not run as
+# root and does not have the UID 1000. scripts/kit-tck.sh adds them to the
+# default waivers (waivers.txt) when it runs as such a user. The format is
+# the format of waivers.txt. docs/kits.md (section Conformance) gives the
+# reason for each waiver.
+
+# A daemon that does not run as root runs the agent with its own UID, so
+# that the files of a workspace keep their owner on the host. The checks
+# want the agent user of the kit (UID 1000).
+host-mount@1/agent-writable-root
+volume@1/undeclared-retained

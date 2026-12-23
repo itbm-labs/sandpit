@@ -1,9 +1,9 @@
 # Local API
 
-This page explains the REST API of the Sandpit daemon: the transport, the
-access rules, the main endpoints with `curl` examples, the event stream and
-the Go SDK. Editors, orchestrators, CI systems and other agents can use this
-API to control sandboxes.
+This page explains the REST API of the Sandpit daemon: the transports, the
+tokens and the access rules, the main endpoints with `curl` examples, the
+event stream and the SDKs. Editors, orchestrators, CI systems and other
+agents can use this API to control sandboxes.
 
 ## Transport and access
 
@@ -23,12 +23,14 @@ API to control sandboxes.
 - All paths start with `/v1`. A breaking change needs `/v2`.
 - No guest can reach the socket or the pipe. The daemon never mounts it in
   a sandbox, and the gateway has no route to it.
-- The CLI, the desktop app and the SDKs use only this API.
+- The CLI, the desktop app, the terminal dashboard and the SDKs use only
+  this API.
 
 Other processes of your user can use the API, as with the Docker socket.
 
-Remote daemons over SSH or mutual TLS, and scoped tokens (`read`, `run` and
-`admin`), come in phase 4.
+Clients on other computers can use the API over SSH or over mutual TLS.
+Each of their requests needs a token. See
+[Remote access](#remote-access) and [Tokens and scopes](#tokens-and-scopes).
 
 ### The named pipe on Windows
 
@@ -48,18 +50,100 @@ Remote daemons over SSH or mutual TLS, and scoped tokens (`read`, `run` and
 - `curl` cannot connect to a named pipe. On Windows, use the Go SDK or
   another HTTP client that can use a named pipe.
 
+### Remote access
+
+The daemon has two more ways in, for clients on other computers:
+
+| Way in | Address | Setting |
+| --- | --- | --- |
+| The remote socket | `$XDG_RUNTIME_DIR/sandpit/sandpitd-remote.sock`, or the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>` on Windows. | `remote.ssh`. It is on by default. |
+| The TLS listener | The TCP address of the setting. | `remote.tls.listen`. It is off by default. |
+
+- A client gets to the remote socket over SSH. It runs
+  `sandpit system dial-stdio` on the server, and that command connects to
+  the remote socket. The remote socket accepts only processes of the
+  same user, as the local socket does.
+- The TLS listener accepts only TLS 1.3. Each client needs a certificate
+  from the client CA of the daemon, and a token.
+- Each request on the remote socket or on the TLS listener needs a token.
+- `GET /v1/system/remote` shows the state of both ways in. For the TLS
+  listener, it shows the address and the names of the server certificate.
+  It also shows the SHA-256 fingerprint of the client CA, and the expiry
+  and the SHA-256 fingerprint of the server certificate.
+- `POST /v1/system/remote/tls-clients` makes a client bundle for the TLS
+  listener. See [Tokens and remote access](#tokens-and-remote-access).
+
+See [Remote daemons](remote.md) to prepare the server and the clients.
+
+### Tokens and scopes
+
+A client sends a token in the `Authorization` header:
+
+```text
+Authorization: Bearer sandpit_<id>_<secret>
+```
+
+The daemon never reads a token from a query, so do not put a token in a
+URL.
+
+Each token has one scope:
+
+| Scope | What a client can do |
+| --- | --- |
+| `read` | Read the state of the daemon and of the sandboxes. |
+| `run` | Also make, start, stop and remove sandboxes, run commands and copy files. |
+| `admin` | Also change the policy, the secrets, the tokens and the daemon settings, and answer approvals. |
+
+- `run` includes `read`, and `admin` includes `run`.
+- [API token scopes](api-scopes.md) lists the scope of each operation. The
+  extension `x-sandpit-scope` of each operation in `api/openapi.yaml`
+  gives the same scope.
+- A request on the local socket with no token has the `admin` scope. A
+  request on the local socket with a token has the scope of the token.
+- A `run` token can use only the host folders in its roots. A `run` token
+  with no roots can make only mountless sandboxes. See
+  [Tokens and scopes](remote.md#tokens-and-scopes) for its other limits.
+- A missing token, a bad token, an expired token or a revoked token gives
+  `401 unauthenticated`. The answer has the header
+  `WWW-Authenticate: Bearer realm="sandpit"`.
+- A scope that is too low gives `403 forbidden` with the reason
+  `insufficient_scope`.
+- On the TLS listener, a client certificate can name a token. Then the
+  request must send that token, else the answer is
+  `401 unauthenticated`.
+- After 20 failed authentications in one minute from one source, the
+  daemon refuses that source for 30 seconds. The answer is
+  `503 unavailable` with a `Retry-After` header, and the event stream gets
+  an `alert` of the kind `auth-blocked`. Each address of the TLS listener
+  is one source. The remote socket is one source. The local socket has no
+  limit.
+- The answers of some operations show less to a token below `admin`. For
+  example, an operation has no `login` field, and a `browser` approval has
+  the URL with no query.
+
 ### Select the daemon
 
-With no host, the CLI, the desktop app and the Go SDK use the local daemon
-of your user. To select another daemon, give a host: `--host` or
+With no host, the CLI, the desktop app and the SDKs use the local daemon of
+your user. To select another daemon, give a host: `--host` or
 `SANDPIT_HOST` for the CLI, `sandpit-desktop --host` for the desktop app,
-and the argument of `client.New` for the Go SDK.
+and the argument of `client.New` for the Go SDK. The desktop app accepts
+only a socket or a named pipe on this computer.
 
 | Host | Daemon |
 | --- | --- |
 | `unix:///path/to/sandpitd.sock`, or `/path/to/sandpitd.sock` | The daemon on that Unix socket. |
 | `npipe:////./pipe/NAME`, or `npipe://./pipe/NAME` | The daemon on the named pipe `\\.\pipe\NAME`. Windows only. |
-| `ssh://...`, `tcp://...` | A remote daemon. Remote daemons come in phase 4. |
+| `ssh://[USER@]HOST[:PORT][/SOCKET]` | A daemon over SSH. The client runs the system `ssh` program with `sandpit system dial-stdio`. `/SOCKET` selects another socket on the server. |
+| `tcp://HOST:PORT` | The TLS listener of a daemon. The client needs a client bundle. |
+| `NAME` | A host that `sandpit host add` saved. Only the CLI accepts a saved host. The name `local` always selects the local daemon. |
+
+These variables give the credentials of a remote host:
+
+| Variable | Use |
+| --- | --- |
+| `SANDPIT_TOKEN` | The token. |
+| `SANDPIT_TLS_BUNDLE` | The path of the client bundle file of a `tcp://` host. |
+| `SANDPIT_SSH_COMMAND` | Another `ssh` program. |
 
 - In an `npipe://` host, `NAME` must not be empty. It must not have a
   slash, a backslash or a control character. The full name
@@ -69,13 +153,24 @@ and the argument of `client.New` for the Go SDK.
   (npipe://) works only on Windows".
 - `GET /v1/system/info` shows the address of the API in `api_address`, for
   example `unix:///run/user/1000/sandpit/sandpitd.sock`, or
-  `npipe:////./pipe/NAME` on Windows.
+  `npipe:////./pipe/NAME` on Windows. It also shows `client`, the access
+  of the request: the transport (`local`, `ssh` or `tls`) and the scope.
+  For a request with a token, `client` also has the ID and the name of the
+  token. On the TLS listener, it also has the subject of the client
+  certificate.
 
 ## The OpenAPI file
 
 The file `api/openapi.yaml` in the repository defines the API (OpenAPI
 3.1). Use it to make a client in another language. The Go SDK is generated
-from it. TypeScript and Python SDKs come in phase 4.
+from it, and the types and calls of the TypeScript and Python SDKs come
+from it. See [SDKs for TypeScript and Python](sdks.md).
+
+- The list endpoints that this version added answer an object with
+  `items`, for example `{"items": [...]}` for `GET /v1/kits`. The older
+  list endpoints, for example `GET /v1/sandboxes`, answer an array.
+- Text that comes from a guest, a kit, an MCP server, a plug-in or a
+  credential helper is untrusted. Show it only as escaped text.
 
 ## Use the API with curl
 
@@ -111,15 +206,32 @@ An error has a JSON body with a stable code:
 | Code | HTTP status | Meaning |
 | --- | --- | --- |
 | `invalid_argument` | 400 | The request is not valid. |
+| `unauthenticated` | 401 | The request has no valid token. See [Tokens and scopes](#tokens-and-scopes). |
 | `forbidden` | 403 | The request is not permitted. |
 | `not_found` | 404 | The object does not exist. |
 | `conflict` | 409 | The request conflicts with the current state. |
+| `too_many_requests` | 429 | A limit of open connections is reached, for example 4 viewers of a display. Try again when a connection closes. |
 | `internal` | 500 | An error in the daemon. |
-| `not_implemented` | 501 | The feature comes in a later phase. The message gives the phase. |
+| `not_implemented` | 501 | This version of Sandpit does not have the feature. The message is "FEATURE is not available in this version of Sandpit." |
 | `unavailable` | 503 | A part of the daemon or of the host is not available. |
 
 `hint`, when it is present, gives a command or an action that can correct
 the error.
+
+Some errors also have `reason`, a stable detail code. Use it together with
+`code`, because one reason can come with more than one code:
+
+| Reason | Meaning |
+| --- | --- |
+| `insufficient_scope` | The token does not have the scope that the operation needs. The code is `forbidden`. |
+| `org_locked` | The organisation policy does not allow the change. |
+| `org_policy_invalid` | The organisation policy is not valid or has expired, so the daemon refuses the request. |
+| `kit_invalid` | A kit is not valid. |
+| `kit_too_large` | A kit is larger than a limit. |
+| `kit_capability_unsupported` | A kit needs a capability type that this daemon does not support. The message names the type. |
+| `kit_approval_required` | The kits ask for more than their grant, and the daemon cannot ask for an approval. The hint gives the kits to approve. |
+| `kit_credential_missing` | A kit needs a credential that has no secret. |
+| `display_off` | The sandbox has no display. The code is `conflict`. |
 
 ### Idempotency
 
@@ -130,9 +242,23 @@ when you send the request again after a network error.
 
 - A response that the daemon sends again has the header
   `Idempotent-Replayed: true`.
+- The daemon keeps a response for the caller that sent it: its token, or
+  the local socket with no token. Another caller with the same key gets
+  its own response.
 - The same key with another query or another body gives `409 conflict`.
 - A request that comes while the first request with its key still runs
-  waits for the first response, for up to 2 minutes.
+  waits for the first response, for up to 2 minutes. After that, it gives
+  `409 conflict`.
+- `POST /v1/templates/import` and `POST /v1/sandboxes/import` send a tar
+  stream. The daemon keeps no response for them, so the same key runs the
+  request again.
+- `POST /v1/tokens` and `POST /v1/system/remote/tls-clients` return a
+  secret once. The daemon keeps no response for them. The same key after a
+  `2xx` response gives `409 conflict`, so that a retry does not make a
+  second token or bundle. The same key after an error runs the request
+  again.
+- The daemon ignores the header on a `PUT`. A `PUT` replaces a value, so
+  the same `PUT` again has the same result.
 - The daemon does not keep a response with a `5xx` status, or a response
   body larger than 256 KiB. A request with the same key then runs again.
 - The daemon does not check the current state when it sends a kept
@@ -161,6 +287,11 @@ with an operation object:
 | `template.pull` | `POST /v1/templates/pull` | The template reference. |
 | `template.save` | `POST /v1/templates/save` | The full reference of the new template, for example `docker.io/library/my-template:1`. |
 | `secret.login` | `POST /v1/secrets/{scope}/{name}/login` | The secret, as `<scope>/<name>`. |
+| `template.import` | `POST /v1/templates/import` | The reference of the new template. |
+| `kit.pull` | `POST /v1/kits/pull` | The kit reference. |
+| `sandbox.recreate` | `POST /v1/sandboxes/{id}/recreate` | The sandbox ID. |
+| `sandbox.import` | `POST /v1/sandboxes/import` | The name of the new sandbox. |
+| `mcp.login` | `POST /v1/mcp/servers/{scope}/{name}/login` | The server, as `<scope>/<name>`. |
 
 The `state` of an operation is `pending`, `running`, `succeeded` or
 `failed`. Poll `GET /v1/operations/{id}`, or read the `operation` events of
@@ -168,15 +299,19 @@ the event stream. The daemon keeps a finished operation for 1 hour.
 
 - A failed operation has `error`, with the fields of an error answer.
 - When it ends, an operation has `sandbox` with the sandbox, and a
-  `template.pull` or a `template.save` has `template` with the template.
-- A `secret.login` has `login`, which tells you what to do. Only the
-  answers of the API have `login`. The `operation` events never have it.
-  See [OAuth logins](#oauth-logins).
-- `DELETE /v1/operations/{id}` cancels a `secret.login` or a
-  `template.save` that has not ended. The answer is `202` with the
-  operation. The operation then ends in the state `failed`, with the code
-  `conflict` and the message "the operation was cancelled". An operation
-  of another kind, or an operation that has ended, gives `409 conflict`.
+  `template.pull`, a `template.save` or a `template.import` has `template`
+  with the template.
+- A `secret.login` or an `mcp.login` has `login`, which tells you what to
+  do. Only the answers of the API have `login`, and only for a caller with
+  the `admin` scope. The `operation` events never have it. See
+  [OAuth logins](#oauth-logins).
+- `DELETE /v1/operations/{id}` cancels an operation of these kinds that
+  has not ended: `secret.login`, `mcp.login`, `template.save`,
+  `template.import`, `kit.pull` and `sandbox.import`. A cancel of a login
+  needs the `admin` scope. The answer is `202` with the operation. The
+  operation then ends in the state `failed`, with the code `conflict` and
+  the message "the operation was cancelled". An operation of another kind,
+  or an operation that has ended, gives `409 conflict`.
 
 ## Sandboxes
 
@@ -193,19 +328,31 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels` and `start` (default `true`). If a sandbox for the
-same workspace, agent and mode exists, the operation returns it.
+`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`
+and `start` (default `true`). If a sandbox for the same workspace, agent
+and mode exists, the operation returns it.
 
-- `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or
-  `shell`.
-- `backend` is `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
-  With no `backend`, the daemon uses the `backend` setting. `auto` selects
-  the first backend that works on the host: `libkrun`, then `vz`, then
-  `openvmm`, then `gvisor`. `microvm` is `libkrun` on Linux, `vz` on macOS
-  and `openvmm` on Windows. `krun` is another name for `libkrun`. A backend
-  that does not work on the host, or a backend of another operating system,
-  gives `503 unavailable` with the reason. For example, `openvmm` on Linux
-  gives "the openvmm backend needs Windows".
+- `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
+  `docker-agent` or `shell`.
+- `backend` is `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`,
+  or the name of a [driver plug-in](plugins.md). With no `backend`, the
+  daemon uses the `backend` setting. `auto` selects the first backend that
+  works on the host: `libkrun`, then `vz`, then `openvmm`, then `gvisor`.
+  It never selects a plug-in. `microvm` is `libkrun` on Linux, `vz` on
+  macOS and `openvmm` on Windows. `krun` is another name for `libkrun`. A
+  backend that does not work on the host, or a backend of another
+  operating system, gives `503 unavailable` with the reason. For example,
+  `openvmm` on Linux gives "the openvmm backend needs Windows".
+- `kits` lists at most 32 kits, the workload kit first. Each item has
+  `ref` and `args`, the arguments of the kit. A sandbox with kits cannot
+  have a `template`. `reject_capabilities` lists the optional capability
+  types to turn off, for example `clipboard@1`. `kit_options` gives host
+  values for some capability types, for example `ssh_agent_socket`. A
+  kit option that is a host path needs the `admin` scope. See
+  [Make a sandbox from kits](kits.md#make-a-sandbox-from-kits).
+- `mcp: false` turns off the MCP gateway for this sandbox. The default is
+  `true`: the sandbox gets the gateway when the setting `mcp.gateway` is
+  on. See [MCP servers](#mcp-servers).
 - `mode: "review"` needs a `workspace`. Each entry of `mounts` must have
   `read_only: true`, else the request gives `400 invalid_argument`. See
   [Review mode](#review-mode).
@@ -242,11 +389,12 @@ Other calls:
 
 | Task | Request |
 | --- | --- |
-| List sandboxes | `GET /v1/sandboxes` (filters: `workspace`, `agent`, `label`; and `usage`) |
+| List sandboxes | `GET /v1/sandboxes` (filters: `workspace`, `agent`, `label`; and `usage` and `helpers`) |
 | Get a sandbox | `GET /v1/sandboxes/{id}` (an ID or a name) |
 | Start | `POST /v1/sandboxes/{id}/start` |
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
 | Remove | `DELETE /v1/sandboxes/{id}?force=true` |
+| Make a kit sandbox again from its kits | `POST /v1/sandboxes/{id}/recreate`. See [Kits](#kits). |
 
 ```console
 $ curl --unix-socket "$SOCK" -X POST http://sandpitd/v1/sandboxes/claude-my-app/stop
@@ -262,6 +410,9 @@ The list accepts these query parameters:
   `cpu_usage_ns` and `memory_usage_bytes`. The answer is then slower: the
   daemon asks at most 8 helpers at the same time, and waits at most
   2 seconds for each.
+- `helpers=true` also shows the helper sandboxes that run local MCP
+  servers. The daemon makes and removes these sandboxes. They have the
+  field `helper`.
 
 ```console
 $ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes?label=io.sandpit.env.key=web&usage=true'
@@ -286,6 +437,8 @@ A sandbox object has these fields, and others:
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
+| `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
+| `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
 
 The helper of the sandbox measures `memory_usage_bytes` and
 `cpu_usage_ns`. On libkrun, the memory is the resident memory (RSS) of the
@@ -520,6 +673,68 @@ For a `PUT`, the guest refuses entries that go out of the target folder and
 never writes through a symbolic link. It keeps symbolic links as they are,
 also links that point out of the target folder, as tar does.
 
+## SSH connections
+
+The guest agent of each sandbox has an SSH server. Editors such as VS Code
+and Cursor use it for remote sessions. The SSH server has no network port:
+a client reaches it only through the API. See
+[Open sandboxes in VS Code and Cursor](editors.md).
+
+| Task | Request |
+| --- | --- |
+| Get the SSH users and the host key | `GET /v1/sandboxes/{id}/ssh` |
+| Open an SSH connection | `GET /v1/sandboxes/{id}/ssh/connect` (a WebSocket) |
+
+- `GET /v1/sandboxes/{id}/ssh` gives `user` (the agent user), `users` (at
+  most 4 user names), `workdir`, `host_key`, `host_key_fingerprint` and
+  `running`.
+- `GET /v1/sandboxes/{id}/ssh/connect` needs the `run` scope. It upgrades
+  the connection to a WebSocket. Each binary message carries bytes of one
+  SSH connection, in each direction. A text message closes the WebSocket
+  with the status 1003.
+- The daemon does not read the SSH data. It is encrypted from end to end
+  between the SSH client and the guest agent.
+- A sandbox that does not run gives `409 conflict`. An old guest agent, or
+  a sandbox with 32 open SSH connections, gives `503 unavailable`. For an
+  old guest agent, stop and start the sandbox.
+- The event stream gets an `ssh.session` event when a connection opens and
+  when it closes.
+
+## Display
+
+A sandbox that you make with a display has a virtual X server with a VNC
+server. The VNC server has no network port: a viewer reaches it only
+through the API. See [Show the screen of a sandbox](display.md).
+
+| Task | Request |
+| --- | --- |
+| Make a sandbox with a display | `POST /v1/sandboxes` with `"display": {"width": 1280, "height": 800}` |
+| Get the state of the display | `GET /v1/sandboxes/{id}/display` |
+| Open a VNC viewer connection | `GET /v1/sandboxes/{id}/display/connect` (a WebSocket) |
+
+- `display` in a create request gives the screen size in pixels: the width
+  is from 640 to 3840, the height from 480 to 2160. Another size gives
+  `400 invalid_argument`. The size is fixed at create. The sandbox object
+  has the same `display` field.
+- `GET /v1/sandboxes/{id}/display` needs the `read` scope. It gives
+  `enabled`, `width`, `height`, `state` (`off`, `starting`, `ready` or
+  `failed`), `viewers` (the open viewer connections), `server` (the
+  programs, for example `Xvnc`), `restarts` and `error`. A sandbox with no
+  display gives `enabled` false and the state `off`.
+- `GET /v1/sandboxes/{id}/display/connect` needs the `run` scope. It
+  upgrades the connection to a WebSocket. Each binary message carries bytes
+  of one RFB connection (RFC 6143), in each direction. The VNC server
+  offers the security type None. A message is at most 1 MiB.
+- The daemon does not read the RFB data.
+- A sandbox with no display gives `409 conflict` with the reason
+  `display_off`. A sandbox that does not run gives `409 conflict`. A
+  sandbox with 4 open viewers gives `429 too_many_requests`. An
+  organisation policy that does not allow the display gives
+  `403 forbidden` with the reason `org_locked`. A VNC server that is not
+  ready, or an old guest agent, gives `503 unavailable`.
+- The event stream gets a `display.connected` event when a viewer connects,
+  and a `display.disconnected` event when it disconnects.
+
 ## Policy
 
 | Task | Request |
@@ -532,6 +747,9 @@ also links that point out of the target folder, as tar does.
 | Remove all user rules of a scope | `DELETE /v1/policy/rules?sandbox=NAME` |
 | Check a destination | `POST /v1/policy/check` |
 | Read the policy log | `GET /v1/policy/log?sandbox=NAME&decision=deny&limit=100` |
+| Read the policy log as OCSF records | `GET /v1/policy/log/ocsf?sandbox=NAME&decision=deny&limit=1000` |
+| Get the organisation policy | `GET /v1/policy/org` |
+| Read the organisation policy bundle again | `POST /v1/policy/org/reload` |
 
 Add a rule:
 
@@ -553,16 +771,42 @@ $ curl --unix-socket "$SOCK" -X POST \
 
 The result has the `decision` (`allow`, `deny` or `ask`), the `rule_id` and
 the `reason`. `intercept` is true when the gateway decrypts TLS for the host.
-With no `sandbox`, `intercept` counts the global custom secrets.
+With no `sandbox`, `intercept` counts the global custom secrets. `org` is
+true when a rule of the organisation policy made the decision.
 
-Each rule has a `source`: `user`, `preset`, `template`, `approval`, `org` or
-`env`. An `env` rule comes from an environment file (`sandpit env up`). It
-always has a `sandbox`. A request for an `env` rule with no `sandbox` gives
-`400 invalid_argument`: "a rule with the source env must have a sandbox".
-See [Environment files](environment-files.md#network-rules).
+Each rule has a `source`: `user`, `preset`, `template`, `approval`, `org`,
+`env` or `kit`.
 
-In the policy log, the path type `mirror` is a request of the guest to the
-registry mirror (`registry.sandpit.internal:5000`).
+- An `env` rule comes from an environment file (`sandpit env up`). It
+  always has a `sandbox`. A request for an `env` rule with no `sandbox`
+  gives `400 invalid_argument`: "a rule with the source env must have a
+  sandbox". See [Environment files](environment-files.md#network-rules).
+- An `org` rule comes from the organisation policy. It has
+  `locked: true`. A request to remove or change a locked rule gives
+  `403 forbidden` with the reason `org_locked`. See
+  [Organisation policy](org-policy.md).
+- A `kit` rule comes from a kit of the sandbox. Its `kit_phase` is
+  `install` (only while the install hooks of the kits run) or `runtime`.
+  See [Kit rules](network-policy.md#kit-rules).
+
+The path type of a record in the policy log tells how the connection
+reached the gateway:
+
+- `mirror` is a request of the guest to the registry mirror
+  (`registry.sandpit.internal:5000`).
+- `mcp` is a record of the MCP gateway. It is a connection of the daemon
+  to a remote MCP server for the sandbox. Or it is a record of the kind
+  `mcp-call` for a tool call, a prompt or a resource read. These records
+  also have `mcp_server` (as `<scope>/<name>`), `mcp_method` and
+  `mcp_tool`.
+- `host-port` is a connection from a guest port to a host port of a kit
+  (`host-port@1`).
+
+`GET /v1/policy/log/ocsf` gives the same records as JSON lines
+(`application/x-ndjson`), one OCSF 1.10.0 record on each line, oldest
+first. It takes `sandbox`, `decision`, `since`, `until` and `limit` (the
+default is 1000, and the largest is 100000). See
+[OCSF export](network-policy.md#ocsf-export).
 
 The check uses the policy rules only. It does not know the published ports.
 For a destination that is the host address of a published port, for example
@@ -589,6 +833,9 @@ No endpoint returns a secret value.
 | Set a secret | `PUT /v1/secrets/{scope}/{name}` with `{"value": "..."}` |
 | Make or replace a custom secret | `PUT /v1/secrets/{scope}/{name}` with `{"value": "...", "custom": {"host": "api.stripe.com", "env": ["STRIPE_API_KEY"], "prefix": "sk_test_"}}` |
 | Remove a secret | `DELETE /v1/secrets/{scope}/{name}` |
+| Get the value of a secret from a credential helper | `PUT /v1/secrets/{scope}/{name}/helper` with `{"helper": "vault", "key": "...", "cache_seconds": 300}` |
+| List the credential helpers | `GET /v1/secret-helpers` |
+| List the keys of a credential helper | `GET /v1/secret-helpers/{name}/keys` |
 | Start an OAuth login on the host | `POST /v1/secrets/{scope}/{name}/login` with `{"method": "browser"}` |
 | Give the code of a manual login | `POST /v1/operations/{id}/code` with `{"code": "..."}` |
 | Cancel a login | `DELETE /v1/operations/{id}` |
@@ -600,7 +847,9 @@ example `anthropic`, or the name of a custom secret.
 - `GET /v1/secrets` gives the `kind` of each secret (`service` or
   `custom`), its `hosts`, its guest variables (`env`) and its `store`.
 - `store` is `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on
-  Windows. See [Secret store](credentials.md#secret-store).
+  Windows. See [Secret store](credentials.md#secret-store). For a secret
+  that a credential helper gives, `store` is `helper:<name>`, and `helper`
+  gives the name of the helper.
 - A secret of an OAuth login has `oauth`. No field of it has a token:
   - `provider`, `account_email` and `refreshed_at`,
   - `expires_at`: when the access token expires,
@@ -608,11 +857,12 @@ example `anthropic`, or the name of a custom secret.
     agent in the sandbox,
   - `needs_login`: true when the tokens do not work any more.
 - `GET /v1/services` gives `available` for each service. It is `true` when
-  this daemon supports the service. `phase` tells the roadmap phase that
-  added the service. `login_methods` lists the OAuth login methods of the
-  service: `browser` and `manual` for `anthropic` and `google`, and
-  `browser` and `device` for `openai`. It is empty for a service with no
-  OAuth login.
+  this version of the daemon supports the service, and `false` when this
+  version cannot use it. `phase` is a number that tells which part of the
+  Sandpit plan added the service. `login_methods` lists the OAuth login
+  methods of the service: `browser` and `manual` for `anthropic` and
+  `google`, and `browser` and `device` for `openai`. It is empty for a
+  service with no OAuth login.
 - A `DELETE` of a secret of an `openai` OAuth login also revokes the tokens
   at the provider, for at most 15 seconds. When the revoke fails, the
   daemon still removes the secret. The other providers get no revoke.
@@ -621,8 +871,26 @@ example `anthropic`, or the name of a custom secret.
   optional. The value must have at least 8 bytes. See
   [Custom secrets](credentials.md#custom-secrets).
 - A `PUT` to the name of a custom secret with no `custom` changes only the
-  value. When the custom secret does not exist, it gives
+  value.
+- When the custom secret does not exist, a `PUT` with no `custom` stores a
+  kit secret if a kit credential uses the name. In the scope of a sandbox,
+  the kit credential must belong to that sandbox. In the global scope, it
+  can belong to a sandbox or to a kit on the host. A kit secret has the
+  kind `custom`, no host and no guest variable. Its value must have at
+  least 8 bytes. Only the kit credential with this name sends the value.
+  See [Kit credentials](credentials.md#kit-credentials).
+- Else a `PUT` with no `custom` to a name with no definition gives
   `400 invalid_argument` with the hint `sandpit secret set-custom`.
+- `PUT /v1/secrets/{scope}/{name}/helper` makes a helper secret. The daemon
+  runs the program `sandpit-credential-<helper>` with `key` when it needs
+  the value. It keeps the value in memory for `cache_seconds`; 0 means the
+  setting `credential_helpers.cache_ttl`. A later `PUT` of a value to the
+  same secret gives `409 conflict`: remove the secret first. See
+  [Credential helpers](credentials.md#credential-helpers).
+- `GET /v1/secret-helpers` lists the helpers that the daemon finds, with
+  `name`, `path` and `version`. `GET /v1/secret-helpers/{name}/keys` runs
+  the helper with the verb `list`. It needs the `admin` scope, because the
+  names of the keys can tell what the secrets are. No answer has a value.
 - The value of the `aws` service is JSON in the `credential_process` format
   of the AWS CLI. See [Amazon Bedrock](credentials.md#amazon-bedrock).
 
@@ -719,7 +987,16 @@ An approval has a `kind`:
   browser on the host, and that is not a known login URL. `host` is the
   host of the URL. `browser` has `url`, `host`, `path` and `login`. The URL
   comes from the guest, so show it only as escaped text. See
-  [Approvals of URLs](network-policy.md#approvals-of-urls).
+  [Approvals of URLs](network-policy.md#approvals-of-urls). Below the
+  `admin` scope, the URL has no query.
+- `kit`: the kits of a new or recreated sandbox ask for more than their
+  grant. `host` is empty and `port` is `0`. `kit` has `identity`,
+  `display_name`, `refs`, `widenings` (each with `kind`, `type`, `detail`
+  and `warning`), `optional` (the optional capabilities that the answer
+  can turn off) and `retained_volumes` (the kept volumes that the sandbox
+  gets again, with their data). The text comes partly from the kits, so
+  show it only as escaped text. See
+  [Permissions: grants and approvals](kits.md#permissions-grants-and-approvals).
 
 `scope` is `once` (the default), `sandbox` or `always`:
 
@@ -730,8 +1007,13 @@ An approval has a `kind`:
   later URLs of the sandbox to the same host, until the sandbox stops. It
   adds no rule. `always` gives `400 invalid_argument`: "a browser approval
   takes the scope once or sandbox, not always".
+- For `kit`, `once` allows this create or recreate only. `always` also
+  stores a grant for the kits. `sandbox` gives `400 invalid_argument`. An
+  allow can have `reject`, a list of at most 128 optional capability types
+  to turn off. `reject` is not valid for the other kinds.
 - A deny blocks the request only and adds no rule, so its scope must be
   `once`.
+- To answer an approval, a token needs the `admin` scope.
 
 ## Templates and system
 
@@ -740,6 +1022,7 @@ An approval has a `kind`:
 | List the templates | `GET /v1/templates` |
 | Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/sandpit/base:1"}`. The daemon does not pull or build an official agent template (`sandpit.invalid/...`): the CLI builds it (see [Templates](templates.md#agent-templates-on-first-use)). |
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
+| Import a template from a tar stream | `POST /v1/templates/import?format=docker-archive&tag=my-template:1` with an `application/x-tar` body |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
 | Daemon and host information | `GET /v1/system/info` |
 | Health | `GET /v1/system/health` |
@@ -747,6 +1030,10 @@ An approval has a `kind`:
 | Empty the cache of the registry mirror | `DELETE /v1/system/mirror` |
 | Get the defaults of new sandboxes | `GET /v1/system/settings` |
 | Change the defaults of new sandboxes | `PUT /v1/system/settings` |
+| List the event sinks and their state | `GET /v1/system/sinks` |
+| Set the credential headers of an event sink | `PUT /v1/system/sinks/{name}/credential` |
+| List the driver plug-ins and their state | `GET /v1/system/plugins` |
+| Get the state of the remote socket and the TLS listener | `GET /v1/system/remote` |
 | Stop the daemon | `POST /v1/system/shutdown` |
 
 `GET /v1/templates` gives `size_bytes`, the disk space of the unpacked
@@ -757,10 +1044,12 @@ base disk of the microVM backends. A template with no base disk has no
 `GET /v1/system/info` gives `backends` and `default_backend`:
 
 - `backends` has one object for each backend of the daemon: `name`, `kind`
-  (`microvm` or `gvisor`), `available`, `reason` (why the backend does not
-  work), `limited` and `details`. The Linux daemon always lists `gvisor`
-  and `libkrun`, also on a host with no `/dev/kvm`. The macOS daemon lists
-  `vz`. The Windows daemon lists `openvmm`, with the kind `microvm`.
+  (`microvm`, `gvisor` or `plugin`), `available`, `reason` (why the
+  backend does not work), `limited` and `details`. The Linux daemon always
+  lists `gvisor` and `libkrun`, also on a host with no `/dev/kvm`. The
+  macOS daemon lists `vz`. The Windows daemon lists `openvmm`, with the
+  kind `microvm`. Each [driver plug-in](plugins.md) of the settings adds a
+  backend with the kind `plugin`.
 - `default_backend` is the backend that a create with no `backend` gets
   now. With the setting `auto`, it is the backend that `auto` selects.
 
@@ -782,6 +1071,19 @@ base disk of the microVM backends. A template with no base disk has no
   `npipe:////./pipe/NAME` on Windows.
 - `uid`: the user ID of the daemon on Linux and macOS. On Windows, the
   daemon has no user ID, and `user_sid` gives the SID of its user.
+- `daemon_id`: a random ID of this daemon. It does not change when the
+  daemon restarts. `client.Move` uses it to refuse a move to the same
+  daemon.
+- `client`: the access of the request. See
+  [Select the daemon](#select-the-daemon).
+- `kit_capabilities`: the capability types of kits that this daemon
+  supports, for example `network-policy@2`. `kit_spec_version` is the
+  version of the Kit Specification that the daemon uses, for example
+  `3.0.0-m.14`.
+- `mcp`: `gateway` (true when new sandboxes get the MCP gateway) and
+  `servers` (the number of MCP server definitions).
+- `org_policy`: the `state` (`none`, `active`, `invalid` or `expired`) and
+  the `name` of the organisation policy.
 
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
@@ -831,6 +1133,28 @@ $ curl --unix-socket "$SOCK" -X POST \
 - `DELETE /v1/operations/{id}` cancels the save. When the save stopped the
   sandbox, the daemon starts it again.
 
+### Import a template
+
+`POST /v1/templates/import` reads an image as a tar stream, and keeps it as
+a template. On a remote host, `sandpit template pull` with an
+`oci-layout:` or a `docker-archive:` reference uses it to send the image
+from your computer to the server.
+
+```console
+$ docker save my-template:1 | curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/x-tar' --data-binary @- \
+    'http://sandpitd/v1/templates/import?format=docker-archive&tag=my-template:1'
+```
+
+- `format` is required: `docker-archive` (the output of `docker save`) or
+  `oci-layout` (an OCI image layout in a tar stream). `tag` gives the
+  reference of the new template.
+- The answer is `202` with an operation of the kind `template.import`. You
+  can cancel it.
+- The stream is untrusted data. The daemon checks each digest and size.
+- A `run` token must give `tag`. An `admin` token can use the names in
+  the image.
+
 ### The registry mirror
 
 `DELETE /v1/system/mirror` removes all data from the cache of the
@@ -848,7 +1172,15 @@ $ curl --unix-socket "$SOCK" -X DELETE http://sandpitd/v1/system/mirror
 `GET /v1/system/settings` gives the defaults of new sandboxes: `backend`,
 `resources` (`cpus`, `memory_bytes` and `disk_bytes`) and `file`, the path
 of the settings file. A resource that the file does not set shows the
-default of the host.
+default of the host. The answer also has these fields:
+
+- `mcp_gateway`: true when new sandboxes get the MCP gateway (the setting
+  `mcp.gateway`). A `PUT` can change it.
+- `templates_base_image`: the base image of the templates (the setting
+  `templates.base_image`, or the default). It is read-only.
+- `agents`: the template of each agent that the settings change (the
+  setting `agents`), as agent name and template reference. It is
+  read-only.
 
 `PUT /v1/system/settings` changes the defaults:
 
@@ -877,6 +1209,31 @@ $ curl --unix-socket "$SOCK" -X PUT \
 | `memory_bytes` or `disk_bytes` above 1 PiB (1125899906842624 bytes) | `400 invalid_argument` |
 | A settings file that has an error | `409 conflict`, with the hint "Fix the error in the settings file, then try again." The daemon does not change the file. |
 
+### Event sinks
+
+An event sink sends the events of the daemon to a file, to syslog, to an
+OpenTelemetry collector or to an HTTP endpoint. You add sinks in the
+setting `event_sinks`. See [Event sinks](event-sinks.md).
+
+- `GET /v1/system/sinks` gives `items`. Each sink has `name`, `type`
+  (`jsonl`, `syslog`, `otlp` or `http`), `protocol`, `format` (`sandpit`
+  or `ocsf`), `types`, `state` (`ok`, `failing` or `disabled`), `locked`
+  (true for a sink of the organisation policy) and the counters
+  `delivered`, `dropped`, `failed` and `queued`. It also has `last_error`
+  and `last_success`.
+- `PUT /v1/system/sinks/{name}/credential` with
+  `{"headers": {"Authorization": "..."}}` puts the header values of a sink
+  in the keychain. The sink sends them with each request. At most 16
+  headers. An empty `headers` object removes the credential. The answer is
+  `204`. No endpoint returns the values.
+
+### Driver plug-ins
+
+`GET /v1/system/plugins` gives `items`. Each plug-in has `name` (its
+backend name), `path`, `sha256`, `state` (`running`, `failed` or
+`disabled`), `error`, `capabilities` and `kind`. See
+[Driver plug-ins](plugins.md).
+
 ### Stop the daemon
 
 `POST /v1/system/shutdown` stops the daemon, as `SIGTERM` does. The daemon
@@ -893,6 +1250,207 @@ $ curl --unix-socket "$SOCK" -X POST http://sandpitd/v1/system/shutdown
 - `sandpit daemon stop` uses this endpoint. When the daemon does not have
   the endpoint (`404`, `405` or `501`), the CLI stops the process in the
   PID file. It also does this when the daemon does not stop in time.
+
+## Kits
+
+A kit is an OCI image with a kit descriptor. A sandbox can get its image
+and its permissions from kits. See [Kits](kits.md) for the concepts and
+the commands.
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| List the kits on the host | `GET /v1/kits` | `read` |
+| Pull a kit | `POST /v1/kits/pull` with `{"ref": "ghcr.io/acme/agent-kit:1"}` | `run` |
+| Show the capabilities and the permissions of kits | `POST /v1/kits/inspect` with `{"kits": [{"ref": "..."}]}` | `read` |
+| Remove a kit that no sandbox uses | `DELETE /v1/kits/{id}` (an ID, a digest or a reference) | `run` |
+| List the kit grants | `GET /v1/kits/grants` | `read` |
+| Store a grant for kits | `PUT /v1/kits/grants` with `{"kits": [...]}` | `admin` |
+| Remove a kit grant | `DELETE /v1/kits/grants/{id}` | `admin` |
+| List the host folders of kits | `GET /v1/kits/host-mounts?ref=REF` | `read` |
+| Remove a host folder of a kit and its content | `DELETE /v1/kits/host-mounts/{id}` | `run` |
+| List the volumes of kits | `GET /v1/volumes?sandbox=NAME&name=VOLUME` | `read` |
+| Remove a volume and its data | `DELETE /v1/volumes/{name}?sandbox=NAME` | `run` |
+| Get the kit state of a sandbox | `GET /v1/sandboxes/{id}/kit` | `read` |
+| Make a kit sandbox again | `POST /v1/sandboxes/{id}/recreate` | `run` |
+
+- The text of a kit, for example its display name and its description,
+  comes from the kit descriptor. Show it only as escaped text.
+- `POST /v1/kits/pull` starts an operation of the kind `kit.pull`. You can
+  cancel it. A `run` token can pull only a registry reference. An
+  `oci-layout:PATH[:TAG]` reference on the daemon host needs the `admin`
+  scope.
+- `POST /v1/kits/inspect` composes the kits as a create does, and compares
+  the permission surface with the stored grant. It makes nothing and
+  stores nothing. The answer has `kits`, `capabilities`, `surface`,
+  `widenings`, `unsupported` and `warnings`. With the `read` scope, a kit
+  that is not on the host gives `404 not_found`. With the `run` or `admin`
+  scope, the daemon reads such a kit from its registry and does not keep
+  it.
+- `PUT /v1/kits/grants` stores a grant, as an `always` answer to a `kit`
+  approval does. `accept` can list the capability types that the user saw.
+  When the surface needs a type that is not in `accept`, the daemon stores
+  no grant, and the answer is `409 conflict`.
+- A kit, a host folder or a volume that a sandbox uses gives
+  `409 conflict` on a `DELETE`. For a volume, only a running sandbox
+  counts.
+- A block volume stays when you remove its sandbox. A new sandbox with the
+  same name gets the volume again when one of its kits asks for a volume
+  at the same guest path.
+- `GET /v1/sandboxes/{id}/kit` gives `refs`, `lock`, `selection`,
+  `surface`, `phase` and `retained_volumes`. A sandbox with no kits gives
+  `404 not_found`.
+- `POST /v1/sandboxes/{id}/recreate` starts an operation of the kind
+  `sandbox.recreate`. The optional body has `kits`, `reject_capabilities`
+  and `kit_options`. The sandbox keeps its ID, its name, its workspace and
+  its kit volumes. See
+  [Make a sandbox again](kits.md#make-a-sandbox-again-recreate).
+
+## MCP servers
+
+The MCP gateway gives the agents in a sandbox the tools of MCP servers.
+The gateway runs in the daemon. The guest reaches it at
+`http://mcp.sandpit.internal:8811/mcp`. The credentials of the servers stay
+on the host. See [MCP servers](mcp.md).
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| List the server definitions | `GET /v1/mcp/servers?scope=SCOPE` or `GET /v1/mcp/servers?sandbox=NAME` | `read` |
+| Get a server definition | `GET /v1/mcp/servers/{scope}/{name}` | `read` |
+| Make or replace a server definition | `PUT /v1/mcp/servers/{scope}/{name}` | `admin` |
+| Remove a server definition | `DELETE /v1/mcp/servers/{scope}/{name}` | `admin` |
+| Approve a server definition | `POST /v1/mcp/servers/{scope}/{name}/approve` | `admin` |
+| Start the OAuth login of a remote server | `POST /v1/mcp/servers/{scope}/{name}/login` with `{"method": "browser"}` | `admin` |
+| Remove the OAuth tokens of a remote server | `DELETE /v1/mcp/servers/{scope}/{name}/login` | `admin` |
+| Get the MCP state of a sandbox | `GET /v1/sandboxes/{id}/mcp?tools=true` | `read` |
+
+Add a remote server for all sandboxes:
+
+```console
+$ curl --unix-socket "$SOCK" -X PUT \
+    -H 'Content-Type: application/json' \
+    -d '{"transport": "http", "url": "https://mcp.example.com/mcp", "auth": {"secret": "example-token"}}' \
+    http://sandpitd/v1/mcp/servers/global/example
+```
+
+- The scope is `global` or a sandbox name. A name has 1 to 32 lower-case
+  letters, digits and `-`, and starts with a letter or a digit.
+- The `transport` of a server is `http`, `sse` or `stdio`. A remote server
+  (`http` or `sse`) has `url`, `headers` and `auth`. `auth.secret` names a
+  secret of the secret store. It never holds a value. A local server
+  (`stdio`) has `command` and `image`, and runs in a helper sandbox.
+- Other fields of a definition: `env`, `secrets`, `network_allow`,
+  `resources`, `tools_allow`, `tools_deny`, `tool_prefix`,
+  `timeout_seconds` (0 to 3600), `agents`, `enabled` and `forward`
+  (`sampling` and `elicitation`).
+- A definition from `PUT` has the source `user`, and is approved at once.
+  A definition from an environment file has the source `env`. It waits for
+  an approval, unless it replaces an approved definition with the same
+  spec. A change of `forward` needs a new approval. The gateway never
+  serves a server that is not approved.
+- A server has `auth_state`: `none`, `secret`, `missing`, `oauth`,
+  `login_needed` or `login_expired`.
+- The OAuth login of a server is an operation of the kind `mcp.login`. Its
+  `login` field tells what to do, as for a secret login. See
+  [OAuth logins](#oauth-logins).
+- A `DELETE` of a definition also stops and removes the helper sandboxes
+  of the server, and removes its OAuth tokens.
+- `GET /v1/sandboxes/{id}/mcp` gives `gateway_url`, `enabled`, `servers`
+  and `tools`. Each server has a `state`: `ready`, `starting`, `stopped`,
+  `failed`, `needs_approval`, `needs_login`, `denied` or `disabled`. With
+  `tools=true`, the daemon also lists the tools of each server that is
+  ready. This can take up to 30 seconds. The names and the descriptions of
+  the tools come from the MCP servers, so show them only as escaped text.
+
+The CLI command `sandpit mcp serve` is another thing: it is an MCP server
+on your computer that gives the tools of Sandpit to an MCP client, for
+example an orchestrator agent. It uses this API. See
+[Serve sandbox tools to an MCP client](mcp.md#serve-sandbox-tools-to-an-mcp-client).
+
+## Tokens and remote access
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| List the tokens | `GET /v1/tokens` | `admin` |
+| Make a token | `POST /v1/tokens` | `admin` |
+| Revoke a token | `DELETE /v1/tokens/{id}` (an ID or a name) | `admin` |
+| Get the state of the remote socket and the TLS listener | `GET /v1/system/remote` | `read` |
+| Make a client bundle for the TLS listener | `POST /v1/system/remote/tls-clients` | `admin` |
+
+Make a token for a CI system:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"name": "ci", "scope": "read", "expires_in": 2592000}' \
+    http://sandpitd/v1/tokens
+```
+
+- The request has `name` (1 to 64 characters: lower-case letters, digits,
+  `.`, `_` and `-`), `scope`, `description` (at most 200 characters),
+  `expires_in`, `roots` and `ephemeral`.
+- `expires_in` is in seconds. The default is 7776000 (90 days). 0 means
+  that the token never expires.
+- `roots` lists at most 16 host folders. Only a `run` token can have
+  roots.
+- The answer is `201` with `token` and `value`. This is the only time that
+  the daemon gives the value: it keeps only a hash. No other answer has a
+  token value.
+- A revoke stops the token at once, also for the requests that use it now.
+  The answer is `204`.
+- `POST /v1/system/remote/tls-clients` takes `name`, `scope`, `expires_in`
+  and `roots`. It makes a token and a client certificate that the CA of
+  the daemon signs. The answer is `201` with a client bundle in the format
+  `sandpit-tls-client/1`: `host` (`tcp://HOST:PORT`), `ca_pem`, `cert_pem`,
+  `key_pem`, `not_after` and `token`. Keep the bundle in a file that only
+  you can read. The daemon keeps no copy of the key or of the token value.
+- When the settings give your own client CA, the daemon cannot sign a
+  certificate. The answer is then `409 conflict`.
+- The event stream gets a `token` event when a token is made, revoked or
+  refused. The event never has the token value.
+
+See [Remote daemons](remote.md).
+
+## Move a sandbox
+
+A move copies a stopped sandbox to another daemon: its disk, its template,
+its rules and its settings. Secrets do not move. `sandpit move` and
+`client.Move` use these calls. See
+[Move a sandbox to another host](remote.md#move-a-sandbox-to-another-host).
+
+| Task | Request | Scope |
+| --- | --- | --- |
+| Get the move manifest of a sandbox | `GET /v1/sandboxes/{id}/export/manifest` | `admin` |
+| Export a stopped sandbox as a move bundle | `GET /v1/sandboxes/{id}/export?template=true&disk=rootfs-layer` | `admin` |
+| Check if this daemon can import a sandbox | `POST /v1/sandboxes/import/check` | `admin` |
+| Import a sandbox from a move bundle | `POST /v1/sandboxes/import?name=NAME&workspace=PATH&start=false` with an `application/x-tar` body | `admin` |
+
+1. The client gets the manifest from the source daemon.
+2. The client sends the manifest to `POST /v1/sandboxes/import/check` on
+   the target daemon, with `name`, `workspace`, `drop_mounts` and
+   `backend`. The answer is a plan: `ok`, `name`, `backend`, `mode`,
+   `disk_format`, `needs_template`, `problems` and `warnings`. Each
+   problem stops the import.
+3. The client streams the export of the source into the import of the
+   target.
+4. The client waits for the import operation.
+
+- The bundle is a tar stream in the format `sandpit-move/1`. The first
+  member is `sandpit-move.json`, the manifest. Then come the template
+  blobs (with `template=true`, the default) and the disk.
+- `disk` is `rootfs-layer` (the changes to the file system as a layer) or
+  `disk-image` (a sparse disk image, for the microVM backends). The
+  default comes from the backend.
+- An export of a sandbox that is not stopped gives `409 conflict`.
+- The manifest and the bundle have secret names, never secret values. Set
+  the secrets again on the target host.
+- The import starts an operation of the kind `sandbox.import`. You can
+  cancel it. `start=true` starts the sandbox after the import. The default
+  is `false`. The bundle is untrusted data: the daemon checks the name,
+  the size and the digest of each member.
+- The problem codes are `name_taken`, `workspace_missing`,
+  `workspace_in_use`, `mount_missing`, `agent_unknown`,
+  `backend_unavailable`, `review_changes`, `format_unknown`, `no_space`,
+  `kit_missing` and `kit_approval_required`.
 
 ## Events
 
@@ -925,18 +1483,39 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `oauth.browser` | What the daemon did with a URL that a program in a sandbox wanted to open in a browser on the host: `sandbox`, `decision` (`opened`, `not-opened`, `denied` or `asked`), `reason`, `host`, `path`, `login` (true for a login URL of a known provider) and `redirect_port`. `url` is there only when `decision` is `not-opened` and `login` is true, so that the desktop app can open the URL. |
 | `oauth.login` | The state of an OAuth login: `id` (the operation of a login on the host), `origin` (`host` or `sandbox`), `scope`, `service`, `state` (`started`, `succeeded`, `failed` or `cancelled`), `error` and `account_email`. |
 | `oauth.refresh` | The result of a token refresh on the host: `scope`, `service`, `ok` and `error`. |
+| `token` | The daemon made, revoked or refused an API token: `action` (`created`, `revoked` or `refused`), `id`, `name`, `scope` and `transport` (`local`, `ssh` or `tls`). It never has the value of a token. |
+| `kit.phase` | A step of the kits of a sandbox started or ended: `sandbox`, `phase` (`install` or `runtime`), `step`, `state` (`started`, `done` or `failed`) and `error`. |
+| `ssh.session` | An SSH connection to a sandbox opened or closed: `sandbox`, `session`, `state` (`opened` or `closed`), `bytes_in`, `bytes_out`, `duration_ms` and `error`. It never has the data of the session. |
+| `display.connected` | A VNC viewer connected to the display of a sandbox: `sandbox`, `viewer` (the ID of the connection), `client` (the token name, the certificate subject or the transport) and `viewers` (the open connections). |
+| `display.disconnected` | A VNC viewer connection closed: the fields of `display.connected`, and `bytes_in`, `bytes_out`, `duration_ms` and `error`. It never has the data of the connection. |
+| `mcp.server` | An MCP server of a sandbox changed its state: `sandbox`, `server`, `state` and `error`. |
+| `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
 
 The `approval.requested` and `approval.resolved` events have the `kind` of
-the approval: `network`, `ssh-sign` or `browser`.
+the approval: `network`, `ssh-sign`, `browser` or `kit`.
 
-The alert kinds are `credential-misuse`, `git-hook-restored`, `git-config`,
-`hard-link`, `network-folder`, `disk-limit` and `oauth-needs-login`. An
-`oauth-needs-login` alert tells that the tokens of an OAuth login do not
-work any more. Sign in again.
+These are the alert kinds:
+
+| Kind | Meaning |
+| --- | --- |
+| `credential-misuse` | Sandpit blocked a request that sent a credential to a host outside its binding. |
+| `git-hook-restored` | Sandpit put back a Git hook that changed. |
+| `git-config` | The Git guard found a dangerous Git setting, or it cannot watch a Git folder. |
+| `hard-link` | A file in the workspace has more than one hard link. |
+| `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
+| `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. |
+| `oauth-needs-login` | The tokens of an OAuth login do not work any more. Sign in again. |
+| `org-policy` | The organisation policy is not valid or has expired, or it expires in less than 7 days. |
+| `event-sink` | An event sink failed for 5 minutes. |
+| `credential-helper` | A credential helper failed or did not answer in time. |
+| `driver-plugin` | A driver plug-in stopped or failed its health check. |
+| `auth-blocked` | The daemon blocks a source after 20 failed authentications in one minute. |
+| `credential-rate` | A credential binding of a sandbox is over its rate limit. See [Rate limits](credentials.md#rate-limits). |
 
 No event has a token, an authorisation code, a PKCE verifier, the state
 value of a login or the content of a file. The `operation` events of a
-`secret.login` do not have `login`.
+`secret.login` and of an `mcp.login` do not have `login`. Below the scope
+`admin`, an `oauth.browser` event gives only the host of the URL.
 
 - The `types` parameter selects event types (comma-separated). The
   `sandbox` parameter selects the events of one sandbox.
@@ -950,13 +1529,21 @@ value of a login or the content of a file. The `operation` events of a
   open.
 - A client that reads too slowly loses events. Use `Last-Event-ID` to get
   them again.
+- With `format=ocsf`, the answer is not SSE. It is `application/x-ndjson`,
+  with one OCSF 1.10.0 record on each line. The `types`, `sandbox` and
+  `Last-Event-ID` parameters work in the same way. The stream stays open.
+  An event that has no OCSF record is not sent. See
+  [OCSF export](network-policy.md#ocsf-export).
 
 ## Go SDK
 
 The Go SDK is the package `github.com/itbm/sandpit/pkg/client`. The types
 of the API are in `github.com/itbm/sandpit/pkg/api`. The SDK uses the local
-socket, or the named pipe on Windows. It has helpers for long operations,
-the attach WebSocket, the event stream and file copy.
+socket, the named pipe on Windows, SSH or mutual TLS. It has helpers for
+long operations, the attach WebSocket, the SSH WebSocket, the event stream,
+file copy and moves between daemons.
+
+For TypeScript and Python, see [SDKs for TypeScript and Python](sdks.md).
 
 ```go
 package main
@@ -1005,7 +1592,59 @@ from the reader to `Session.Write` yourself.
 
 `client.WithIdempotencyKey` sets the `Idempotency-Key` of each `POST` that
 uses the context, or a context made from it. Make a new context with a new
-key for each operation.
+key for each operation. `ImportTemplate`, `ImportSandbox`, `CreateToken`
+and `CreateTLSClient` send no `Idempotency-Key`, and they do not send a
+request again after a network error. After a network error of
+`CreateToken`, list the tokens and remove the token that you cannot use.
+
+### Connect to a remote daemon
+
+`client.New(host, options...)` takes the same hosts as `--host`. See
+[Select the daemon](#select-the-daemon).
+
+- An `ssh://` host runs the system `ssh` program with
+  `sandpit system dial-stdio` on the server. `ssh` runs with
+  `BatchMode=yes`, so it cannot ask for a password. Use a key in the SSH
+  agent or in the SSH configuration. `client.WithSSHCommand` sets another
+  `ssh` program.
+- A `tcp://` host uses mutual TLS 1.3. Give the client bundle file with
+  `client.WithTLSBundle(path)`, or give a `*tls.Config` with
+  `client.WithTLSConfig`. `client.ParseTLSBundle` reads a bundle of at most
+  `client.MaxTLSBundleSize` bytes (64 KiB).
+- `client.WithToken` sets the API token. The client sends it in the
+  `Authorization` header of each request, also for the event stream and
+  the WebSocket upgrades. It never puts the token in a URL. A remote daemon
+  refuses a request with no token. With a bundle, the token of the bundle
+  is the default.
+- `client.NewFromEnv` reads `SANDPIT_HOST`, `SANDPIT_TOKEN`,
+  `SANDPIT_TLS_BUNDLE` and `SANDPIT_SSH_COMMAND`. An option that you give
+  replaces the option from a variable.
+- A host with another scheme gives an error that matches
+  `client.ErrRemoteHost`. `client.IsRemoteHost` tells if a host is an
+  `ssh://` or a `tcp://` host. `Client.Remote` and `Client.Host` tell this
+  for a client.
+
+```go
+c, err := client.New("ssh://me@build.example.com",
+	client.WithToken(os.Getenv("SANDPIT_TOKEN")))
+```
+
+### SDK errors
+
+An API error is a `*client.Error` with `Status` (the HTTP status), `Code`,
+`Message`, `Hint` and `Reason`. Use `Code` and `Reason` in your code, not
+the message. The package has a constant for each reason, for example
+`client.ReasonInsufficientScope` and `client.ReasonOrgLocked`. These
+helpers test the code of an error:
+
+- `client.IsUnauthenticated`: the request needs a valid token (HTTP 401).
+- `client.IsForbidden`: the daemon refuses the request (HTTP 403).
+  `Reason` tells why, for example `insufficient_scope` or `org_locked`.
+- `client.IsNotFound`, `client.IsConflict` and `client.IsNotImplemented`.
+
+An `npipe://` host works only on Windows.
+
+### Calls
 
 The SDK has a call for each endpoint, for example `PublishPort`,
 `UnpublishPort` and `UnpublishPortAddr` for published ports, and
@@ -1020,20 +1659,51 @@ endpoints:
 | Apply or discard changes | `ApplySandboxChanges(ctx, sandbox, api.ReviewApply{...})` |
 | Start an OAuth login | `StartSecretLogin(ctx, scope, name, api.SecretLoginRequest{Method: api.SecretLoginMethodManual})` |
 | Give the code of a manual login | `SubmitOperationCode(ctx, operationID, code)` |
-| Cancel a login or a template save | `CancelOperation(ctx, operationID)` |
+| Cancel a login, a template save, an import or a kit pull | `CancelOperation(ctx, operationID)` |
 | Save a sandbox as a template | `SaveTemplate(ctx, api.TemplateSave{...})` |
 | Empty the cache of the registry mirror | `ClearMirror(ctx)`, which returns the freed bytes |
 | Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |
 | Stop the daemon | `ShutdownDaemon(ctx)` |
+| Import a template from a tar stream | `ImportTemplate(ctx, r, client.ImportTemplateOptions{Format: ..., Tag: ...})` |
+| List, pull, inspect and remove kits | `ListKits(ctx)`, `PullKit(ctx, ref)`, `InspectKit(ctx, api.KitInspectRequest{...})`, `RemoveKit(ctx, id)` |
+| List, give and remove kit grants | `ListKitGrants(ctx)`, `PutKitGrant(ctx, api.KitGrantRequest{...})`, `DeleteKitGrant(ctx, id)` |
+| List and remove the volumes and host folders of kits | `ListVolumes(ctx, params)`, `RemoveVolume(ctx, name, params)`, `ListHostMounts(ctx, params)`, `RemoveHostMount(ctx, id)` |
+| Get the kit state of a sandbox, or make it again | `SandboxKit(ctx, id)`, `RecreateSandbox(ctx, id, api.SandboxRecreate{...})` |
+| Manage MCP servers | `ListMCPServers(ctx, params)`, `MCPServer(ctx, scope, name)`, `PutMCPServer(ctx, scope, name, api.McpServerSpec{...})`, `DeleteMCPServer(ctx, scope, name)`, `ApproveMCPServer(ctx, scope, name)` |
+| Start or remove the OAuth login of an MCP server | `StartMCPLogin(ctx, scope, name, api.McpLoginRequest{...})`, `DeleteMCPLogin(ctx, scope, name)` |
+| Get the MCP state of a sandbox | `SandboxMCP(ctx, id, tools)` |
+| Get the SSH state of a sandbox, or open an SSH connection | `SandboxSSH(ctx, id)`, `DialSSH(ctx, id)` |
+| Get the display state of a sandbox, or open a VNC viewer connection | `SandboxDisplay(ctx, id)`, `DialDisplay(ctx, id)` |
+| Manage API tokens | `ListTokens(ctx)`, `CreateToken(ctx, api.TokenCreate{...})`, `DeleteToken(ctx, id)` |
+| Get the remote access state, or make a TLS client bundle | `RemoteAccess(ctx)`, `CreateTLSClient(ctx, api.TLSClientCreate{...})` |
+| Export and import a sandbox | `ExportManifest(ctx, id)`, `ExportSandbox(ctx, id, client.ExportOptions{...})`, `CheckImport(ctx, api.SandboxImportCheck{...})`, `ImportSandbox(ctx, r, client.ImportOptions{...})` |
+| Move a sandbox to another daemon | `client.Move(ctx, src, dst, name, client.MoveOptions{...})` |
+| Get or load again the organisation policy | `OrgPolicy(ctx)`, `ReloadOrgPolicy(ctx)` |
+| Read the policy log or the events as OCSF | `PolicyLogOCSF(ctx, params)`, `OCSFEvents(ctx, filter)` |
+| List the event sinks, or set the credential of a sink | `EventSinks(ctx)`, `PutEventSinkCredential(ctx, name, api.EventSinkCredential{...})` |
+| Use a credential helper | `SetSecretHelper(ctx, scope, name, api.SecretHelperRef{...})`, `SecretHelpers(ctx)`, `SecretHelperKeys(ctx, name)` |
+| List the driver plug-ins | `DriverPlugins(ctx)` |
 
-`SandboxPatch` returns a stream. Close it after use. When a read of the
-stream returns an error, the patch is not complete: do not use it.
+`SandboxPatch`, `ExportSandbox` and `PolicyLogOCSF` return a stream. Close
+it after use. When a read of the stream returns an error, the data is not
+complete: do not use it.
 
-An API error is a `*client.Error` with the HTTP status, the code, the
-message and the hint. A `ssh://` or `tcp://` host gives
-`client.ErrRemoteHost`, because remote daemons come in phase 4. An
-`npipe://` host works only on Windows. See
-[Select the daemon](#select-the-daemon).
+`DialSSH` returns a `net.Conn` that carries one SSH connection. Give it to
+an SSH client, for example `golang.org/x/crypto/ssh.NewClientConn`. The
+context limits only the dial. When `DialSSH` has returned, the end of the
+context does not close the connection. Close the connection at the end.
+
+`DialDisplay` returns a `net.Conn` that carries one RFB connection, in the
+same way. The VNC server of the sandbox asks for no password. A program
+that gives the connection to a VNC viewer must keep its viewer port
+private, or ask for a password as `sandpit display` does.
+
+`client.Move` needs the scope `admin` on both daemons. It does the steps
+of [Move a sandbox](#move-a-sandbox) in order. A move to the same daemon
+gives an error that matches `client.ErrSameDaemon`. A problem of the
+import check gives a `*client.MoveCheckError`. A sandbox with secrets in
+its own scope gives an error that matches `client.ErrSecretsStay`, unless
+`MoveOptions` keeps the source or forces the move.
 
 See the package documentation for all helpers:
 

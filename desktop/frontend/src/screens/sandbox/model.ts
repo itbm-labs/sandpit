@@ -32,6 +32,7 @@ export const TerminalKinds: ReadonlyArray<{ kind: "agent" | "shell"; label: stri
 /** tabLabels are the labels of the tabs. */
 export const tabLabels: Record<SandboxTab, string> = {
   terminal: "Terminal",
+  display: "Display",
   network: "Network",
   diff: "Changes",
   settings: "Settings",
@@ -48,12 +49,22 @@ export function isReview(sb: api.Sandbox | null | undefined): boolean {
 }
 
 /**
- * visibleTabs returns the tabs of a sandbox. The Changes tab is only for a
- * sandbox in review mode, and it goes away when the daemon has no review
- * API (diffSupported is false).
+ * hasDisplay tells if a sandbox has a virtual display. The display is
+ * fixed when the sandbox is made.
+ */
+export function hasDisplay(sb: api.Sandbox | null | undefined): boolean {
+  const d = sb?.display;
+  return !!d && Number.isInteger(d.width) && Number.isInteger(d.height) && d.width > 0 && d.height > 0;
+}
+
+/**
+ * visibleTabs returns the tabs of a sandbox. The Display tab is only for a
+ * sandbox with a display. The Changes tab is only for a sandbox in review
+ * mode, and it goes away when the daemon has no review API (diffSupported
+ * is false).
  */
 export function visibleTabs(sb: api.Sandbox | null | undefined, diffSupported: boolean): SandboxTab[] {
-  return sandboxTabs.filter((t) => t !== "diff" || (isReview(sb) && diffSupported));
+  return sandboxTabs.filter((t) => (t !== "diff" || (isReview(sb) && diffSupported)) && (t !== "display" || hasDisplay(sb)));
 }
 
 /** isRunning tells if a sandbox runs. */
@@ -123,7 +134,34 @@ export function recordFromEvent(ev: DaemonEvent): api.NetworkRecord | null {
     method: optStr(d.method),
     path: optStr(d.path),
     status: optInt(d.status, 0, 999),
+    mcp_server: optStr(d.mcp_server),
+    mcp_tool: optStr(d.mcp_tool),
+    mcp_method: optStr(d.mcp_method),
   };
+}
+
+/**
+ * isMcpRecord tells if a record comes from the MCP gateway: an MCP call,
+ * or a connection of the gateway to a remote MCP server.
+ */
+export function isMcpRecord(r: Pick<api.NetworkRecord, "path_type" | "kind">): boolean {
+  return r.path_type === ("mcp" as api.PathType) || r.kind === "mcp-call";
+}
+
+/**
+ * isMcpCall tells if a record is an MCP call of the gateway, or a request
+ * to a server that the gateway blocked. Such a record names the server. A
+ * network rule does not change an MCP call: the definition of the server
+ * does. A connection of the gateway to a remote server has no server name,
+ * and a network rule for its host changes it.
+ */
+export function isMcpCall(r: Pick<api.NetworkRecord, "path_type" | "kind" | "mcp_server">): boolean {
+  return r.kind === "mcp-call" || (r.path_type === ("mcp" as api.PathType) && !!r.mcp_server);
+}
+
+/** mcpCallText returns the MCP method and the tool of a record, as "tools/call search_code". */
+export function mcpCallText(r: Pick<api.NetworkRecord, "mcp_method" | "mcp_tool">): string {
+  return [r.mcp_method ?? "", r.mcp_tool ?? ""].filter(Boolean).join(" ");
 }
 
 function timeOf(r: api.NetworkRecord): number {
@@ -165,9 +203,13 @@ export function ruleTarget(r: Pick<api.NetworkRecord, "host" | "ip" | "port">): 
 /** RuleScope is the scope of a rule from a row: this sandbox or all sandboxes. */
 export type RuleScope = "sandbox" | "global";
 
-/** recordRule returns the request of NetworkService.RuleForRecord for a row. */
+/**
+ * recordRule returns the request of NetworkService.RuleForRecord for a row.
+ * It sends the path type and the kind of the row, so that RuleForRecord
+ * can refuse a row that a network rule cannot change.
+ */
 export function recordRule(sb: Pick<api.Sandbox, "id">, r: api.NetworkRecord, decision: "allow" | "deny", scope: RuleScope) {
-  return { sandbox: sb.id, host: r.host ?? "", ip: r.ip ?? "", port: r.port, decision, scope };
+  return { sandbox: sb.id, host: r.host ?? "", ip: r.ip ?? "", port: r.port, path_type: r.path_type ?? "", kind: r.kind ?? "", decision, scope };
 }
 
 /** kindLabels are the labels of the kinds of change. */

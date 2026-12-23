@@ -25,12 +25,22 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
 - ` + "`-q`" + ` gives only the names or the IDs, for list commands.
 - ` + "`--no-input`" + ` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
-- ` + "`--host`" + ` selects the daemon. The ` + "`SANDPIT_HOST`" + ` variable does the same. Only
-  the local daemon is supported: ` + "`unix:///path`" + ` on Linux and macOS, and
-  ` + "`npipe:////./pipe/NAME`" + ` or ` + "`npipe://./pipe/NAME`" + ` on Windows. Remote daemons
-  (` + "`ssh://`" + ` and ` + "`tcp://`" + `) come in phase 4.
-- A command for a feature of a later phase stops with exit code 125 and the
-  message "<feature> comes in phase N of the Sandpit roadmap."
+- ` + "`--host`" + ` selects the daemon. The ` + "`SANDPIT_HOST`" + ` variable does the same. With
+  neither, the CLI uses the current host of ` + "`sandpit host use`" + `, else the local
+  daemon. A value is one of these:
+  - the name of a saved host (` + "`sandpit host add`" + `), or ` + "`local`" + ` for the local daemon;
+  - ` + "`ssh://[user@]host[:port][/socket]`" + `: the CLI runs ` + "`ssh`" + ` and
+    ` + "`sandpit system dial-stdio`" + ` on the server;
+  - ` + "`tcp://host:port`" + `: the TLS listener of a daemon, with a client bundle;
+  - ` + "`unix:///path`" + ` on Linux and macOS, and ` + "`npipe:////./pipe/NAME`" + ` or
+    ` + "`npipe://./pipe/NAME`" + ` on Windows: a local socket.
+- A remote daemon needs a token. ` + "`sandpit host add`" + ` keeps it in the keychain.
+  ` + "`SANDPIT_TOKEN`" + `, ` + "`SANDPIT_TLS_BUNDLE`" + ` and ` + "`SANDPIT_SSH_COMMAND`" + ` replace the
+  saved credentials and the ssh program.
+- A command for a feature that this version of Sandpit does not have stops
+  with exit code 125 and the message "<feature> is not available in this
+  version of Sandpit." The API gives the same message with the code
+  ` + "`not_implemented`" + ` (HTTP 501).
 
 ## Exit codes
 
@@ -38,9 +48,10 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
 | --- | --- |
 | 0 | The command was successful. |
 | 1 | The command failed on the host, or you did not confirm a question. |
-| 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature of a later phase. |
+| 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox was not found. |
+| 255 | ` + "`editor proxy`" + ` failed. ssh uses the same code for a connection error. |
 | Other | ` + "`run`" + `, ` + "`attach`" + ` and ` + "`exec`" + ` give the exit code of the agent or the command. |
 
 ## Keys in an attached terminal

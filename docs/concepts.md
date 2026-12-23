@@ -1,21 +1,26 @@
 # Concepts
 
 This page explains the parts of Sandpit and how they work together. The
-parts are the sandbox, the backend, the agent, the template, the workspace
-and the environment file. The other parts are the daemon, the helper, the
-guest, the gateway, the published ports and the desktop app.
+main parts are the sandbox, the backend, the agent, the template, the
+workspace, the environment file and the kit. The daemon, the helper, the
+guest and the gateway run the sandboxes. The MCP gateway, the published
+ports and remote access connect the sandboxes to other programs. The
+clients are the CLI, the terminal dashboard, the editors, the SDKs and the
+desktop app. The last parts are for administrators: the organisation
+policy, event sinks, credential helpers, rate limits and driver plug-ins.
 
 ## Overview
 
 ```text
-  sandpit CLI, desktop app, Go SDK, curl
+  sandpit CLI and dashboard, desktop app, SDKs, editors, curl
            |
            |  REST API over a Unix socket, or a named pipe on Windows
-           |  (same user only)
+           |  (same user only); from other computers over SSH or TLS,
+           |  with an API token
            v
 +------------------ sandpitd (one for each user) ------------------+
 | API, policy engine, secret store, egress proxy, registry mirror, |
-| sandbox manager, OAuth logins, audit log                         |
+| sandbox manager, OAuth logins, MCP gateway, kit store, audit log |
 +------------------------------------------------------------------+
            |  helper socket               ^  guest TCP and DNS streams
            v                              |
@@ -134,6 +139,8 @@ gives the default. The values are `auto`, `gvisor`, `libkrun`, `vz`,
 - A backend of another operating system gives an error. `vz` works only
   on macOS, and `openvmm` works only on Windows. `gvisor` and `libkrun`
   work only on Linux.
+- The name of a [driver plug-in](#driver-plug-ins) selects the backend of
+  that plug-in. `auto` never selects a plug-in.
 
 A sandbox keeps the backend of its create. A change of the setting applies
 only to new sandboxes. `sandpit doctor` shows the backends that work on the
@@ -160,6 +167,7 @@ for each agent. The adapter gives:
 | `gemini` | Gemini CLI | The official template `gemini` |
 | `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/sandpit/base:1` |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
+| `docker-agent` | Docker Agent | The official template `docker-agent` |
 
 Claude Code, Codex and Gemini CLI can use an account in place of an API
 key. With an OAuth login, the real tokens stay on the host, and the
@@ -266,6 +274,33 @@ it in the folder of the project, and add it to version control.
 
 See [Environment files](environment-files.md).
 
+## Kit
+
+A kit is an OCI image that describes a sandbox, or a part of a sandbox.
+The descriptor of a kit follows the Docker Sandbox Kit Specification.
+
+- A **workload kit** gives the image of the sandbox: its files, its
+  environment and its command. Each kit sandbox has one workload kit.
+- A **mixin kit** adds files and capability requests to the workload kit.
+- A kit asks for **capabilities**, for example network rules, credentials,
+  ports, volumes or host folders. The daemon applies only the capability
+  types that it supports.
+- The daemon compares the permissions of the kits with your **grant**. You
+  approve each permission that the grant does not cover. With approvals
+  off, the create fails.
+- The hooks and the workloads of the kits run in the sandbox, never on the
+  host.
+- A kit can declare agent sessions. The command
+  `sandpit exec NAME -- sandpit-session VERB` runs a session verb, for
+  example `prompt`. The MCP tool `agent_run` of `sandpit mcp serve` uses
+  the `prompt` verb in a kit sandbox.
+
+`sandpit run --kit REF` and `sandpit create --kit REF` make a sandbox from
+kits. A sandbox with kits has no template: the image comes from the
+workload kit. The kits are fixed when you make the sandbox.
+`sandpit recreate NAME` makes the sandbox again with other kits or with
+new versions of the kits. See [Kits](kits.md).
+
 ## Daemon
 
 `sandpitd` is the daemon. Each user runs one daemon, as that user, not as
@@ -275,8 +310,11 @@ root.
   `<runtime>/sandpitd.sock`, for example
   `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`. On Windows, it serves the API
   on the named pipe `\\.\pipe\sandpitd-<SID>-<hash>` of your user. The
-  CLI, the desktop app and the SDK use only this API. See
-  [Local API](api.md).
+  CLI, the terminal dashboard, the desktop app and the SDKs use only this
+  API. See [Local API](api.md).
+- It serves the same API to other computers, over SSH and over TLS. Each
+  of these requests needs an API token. See
+  [Remote daemons and tokens](#remote-daemons-and-tokens).
 - It owns the policy engine, the secret store, the egress proxy and the
   sandbox manager.
 - It opens the host ports of [published ports](#published-ports).
@@ -289,7 +327,13 @@ root.
   the network policy, or after your approval.
 - It runs the [registry mirror](templates.md#registry-mirror) and keeps
   its cache.
-- It writes the audit log of network decisions.
+- It runs the [MCP gateway](#mcp-gateway), and it keeps the kits in its
+  kit store.
+- It writes the audit log of network decisions, and sends the events to
+  the [event sinks](#event-sinks).
+- It applies the [organisation policy](#organisation-policy), runs the
+  [credential helpers](#credential-helpers) and starts the
+  [driver plug-ins](#driver-plug-ins).
 - It reads `policy.yaml` and `settings.yaml` again on `SIGHUP`. Windows has
   no `SIGHUP`, so restart the daemon there.
 - It sends no telemetry.
@@ -356,14 +400,15 @@ PID 1 of the guest, a static Go binary. At start, it:
 It also runs the commands of `sandpit exec`, copies files for
 `sandpit cp`, forwards the connections of published ports to the guest
 ports, serves the SSH agent socket of the guest and replays host file
-events.
+events. It is the SSH server for [editors](#editors), and it runs the
+hooks and the workloads of [kits](#kit).
 
 The guest gets these environment variables:
 
 | Variable | Value |
 | --- | --- |
 | `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy` | `http://gateway.sandpit.internal:3128` |
-| `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1,registry.sandpit.internal` |
+| `NO_PROXY`, `no_proxy` | `localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal` |
 | `SANDPIT` | `1` |
 | `SANDPIT_SANDBOX` | The sandbox name. |
 | `NODE_EXTRA_CA_CERTS` | `/.sandpit/ca.pem` |
@@ -390,8 +435,31 @@ proxy in the daemon. It is the only network path out of a sandbox.
 - The gateway serves the registry mirror of the daemon at
   `http://registry.sandpit.internal:5000`. See
   [Registry mirror](network-policy.md#registry-mirror).
+- The gateway serves the MCP gateway of the daemon at
+  `http://mcp.sandpit.internal:8811/mcp`. See [MCP gateway](#mcp-gateway).
 
 See [Network policy](network-policy.md).
+
+## MCP gateway
+
+The Model Context Protocol (MCP) lets an agent call the tools of a server.
+The agent of each sandbox gets one MCP server: the MCP gateway of the
+daemon. The gateway sends each call to the server of the tool.
+
+- `sandpit mcp add` adds a server. A remote server is a URL. A local
+  server is a command, which runs in a helper sandbox, never on the host.
+- The credential of a remote server stays on the host. The gateway adds it
+  to each request. The sandbox never gets it.
+- The network policy of the sandbox applies to each connection to a
+  remote server. The policy log shows each call.
+- The gateway uses only approved definitions. A definition that you add
+  with `sandpit mcp add` is approved at once. A definition from an
+  environment file waits for your approval when it is new or changed.
+
+`sandpit mcp serve` is different. It is an MCP server on the host. An MCP
+client on the host, for example an orchestrator agent, can use its tools.
+With them, the client makes sandboxes and gives work to their agents. See
+[MCP servers](mcp.md).
 
 ## Published ports
 
@@ -457,14 +525,161 @@ The program of the app is `sandpit-desktop`. It has these options:
 
 | Option | What it does |
 | --- | --- |
-| `--host HOST` | Connects to another daemon, as `sandpit --host` does. The default is the daemon of your user, or the value of `SANDPIT_HOST`. |
+| `--host HOST` | Connects to another socket or named pipe on this computer. The default is the daemon of your user, or the value of `SANDPIT_HOST`. The app refuses a remote daemon: an `ssh://` or `tcp://` host, or the name of a saved host. |
 | `--hidden` | Starts the app with no visible window. |
 | `--version` | Shows the version, and stops. |
 
+## Terminal dashboard
+
+`sandpit tui` shows the daemon in the terminal. It has the tabs
+Sandboxes, Approvals, Network, Secrets, Templates and System. You can
+start, stop and attach to sandboxes, answer approvals, set secrets and
+pull templates. In the Sandboxes tab, press `e` to open the selected
+sandbox in your editor. See [The terminal dashboard](tui.md).
+
+## Editors
+
+VS Code and Cursor can open a sandbox over SSH. The guest agent is the SSH
+server. The SSH connection goes through the daemon API, so no network port
+opens on the host or in the sandbox.
+
+- `sandpit editor open NAME` opens the sandbox in the editor. Each sandbox
+  gets the host alias `NAME.sandpit` in the SSH configuration of Sandpit.
+- `ssh`, `sftp` and port forwards also work with the host alias.
+- The editor server and its extensions run in the sandbox. The network
+  policy of the sandbox applies to them, also to the download of the
+  editor server.
+
+See [Open sandboxes in VS Code and Cursor](editors.md).
+
+## SDKs
+
+The SDKs are libraries for the daemon API:
+
+- The Go SDK is the package `github.com/itbm/sandpit/pkg/client`. See
+  [Go SDK](api.md#go-sdk).
+- The TypeScript SDK and the Python SDK have the name `sandpit-sdk`. The
+  packages are not on npm or PyPI yet. See
+  [SDKs for TypeScript and Python](sdks.md).
+
+Each SDK can use the local socket, SSH or TLS, with a token.
+
+## Remote daemons and tokens
+
+The daemon can run on another computer, for example a build server. The
+CLI, the terminal dashboard and the SDKs connect to it in two ways:
+
+- **SSH.** The client runs `ssh` to the server, with the command
+  `sandpit system dial-stdio`. That command connects to the remote socket
+  of the daemon. The server needs no open port other than SSH.
+- **TLS.** The daemon listens on a TCP port with mutual TLS 1.3. Each
+  client needs a client certificate of the daemon CA. The listener is off
+  until you set `remote.tls.listen`.
+
+Each remote request needs an API token. A token has one of three scopes:
+
+| Scope | What a client can do |
+| --- | --- |
+| `read` | List and inspect the sandboxes, the templates, the policy and the logs. |
+| `run` | Also make, start, stop and remove sandboxes, run commands and copy files. |
+| `admin` | Also change the policy, the secrets, the tokens and the settings, and answer approvals. |
+
+A `run` token can use only the host folders in its roots. A request on the
+local socket with no token has the `admin` scope.
+
+- `sandpit host add NAME URL` saves a host, and `--host NAME` or
+  `sandpit host use NAME` selects it.
+- `sandpit token create`, `ls` and `rm` manage the tokens on the server.
+- `sandpit move NAME HOST` moves a sandbox to another daemon.
+
+The paths, the published ports and the secrets of a remote sandbox are on
+the server. See [Remote daemons](remote.md) and
+[API token scopes](api-scopes.md).
+
+## Organisation policy
+
+An administrator can put a signed organisation policy on each computer.
+The daemon reads it from a fixed folder:
+
+| System | Folder |
+| --- | --- |
+| Linux and other Unix systems | `/etc/sandpit/org-policy` |
+| macOS | `/Library/Application Support/Sandpit/org-policy` |
+| Windows | `%ProgramData%\Sandpit\org-policy` |
+
+- The policy adds locked network rules. A user cannot change or remove
+  them.
+- It can limit the presets, the backends, the workspace modes, the kits,
+  the credential helpers, the driver plug-ins and other features.
+- It can add event sinks.
+- The daemon checks the minisign signature of the policy. It reads the
+  folder again when a file changes, every 30 seconds and on `SIGHUP`.
+- When the policy is not valid or has expired, Sandpit fails closed. It
+  refuses new sandboxes and denies all network traffic.
+
+With no policy, Sandpit works as usual. See
+[Organisation policy](org-policy.md).
+
+## Event sinks
+
+An event sink sends a copy of the events of the daemon to another place,
+also when no client is connected. The setting `event_sinks` lists the
+sinks. The types are `jsonl` (a file), `syslog`, `otlp` (OpenTelemetry
+logs) and `http`. A sink can send the Sandpit format or OCSF records. A
+slow or failing sink does not stop the daemon or the other sinks. See
+[Event sinks](event-sinks.md).
+
+## Credential helpers
+
+A credential helper is a program on the host that gives the value of a
+secret, for example from a password manager. The secret store keeps only
+the name of the helper and the key of the value. The daemon runs the
+helper when it needs the value. The sandbox never runs the helper.
+
+```console
+$ sandpit secret set openai --helper 1password --key op://Work/OpenAI/credential
+```
+
+Sandpit has the helpers `1password`, `vault`, `aws`, `gcp` and `azure`.
+A helper of your own is a program with the name
+`sandpit-credential-NAME`. See
+[Credential helpers](credentials.md#credential-helpers).
+
+## Rate limits of credentials
+
+A rate limit stops a sandbox from using a credential too often. Set the
+limits with the setting `credentials.rate_limits`. The key is a built-in
+service, a custom secret, `kit:<name>` for a kit credential,
+`mcp:<server>` for an MCP server, or `"*"` for all other bindings. A limit
+is `N/s`, `N/m` or `N/h`.
+
+- Each sandbox has its own limits, in the memory of the daemon.
+- A request over the limit gets HTTP 429. The policy log shows the rule
+  `builtin:credential-rate-limit`. An MCP call gets the MCP error
+  `-32003`.
+- The event stream gets an `alert` with the kind `credential-rate`.
+
+See [Rate limits](credentials.md#rate-limits).
+
+## Driver plug-ins
+
+A driver plug-in adds a backend with its own name. The setting
+`drivers.plugins` gives the name, the path, the SHA-256 digest and the
+arguments of each plug-in. When the daemon starts, it starts each
+plug-in. It refuses a program with another digest. The daemon itself
+connects to the helper and the guest of a plug-in sandbox. Thus the
+network policy and the credentials apply as for a built-in backend.
+
+A plug-in is trusted code. It runs as the daemon user. Install only
+plug-ins that you trust. See [Driver plug-ins](plugins.md).
+
 ## Long operations
 
-Create, start, stop, remove, template pull, template save and an OAuth
-login on the host are long operations. The API returns an operation object
-at once, and the work runs in the background. The CLI waits for the
-operation and shows its progress. You can cancel a template save or a
-login that has not ended. See [Long operations](api.md#long-operations).
+Create, start, stop, remove, recreate, template pull, template save,
+template import, kit pull, sandbox import and an OAuth login on the host
+are long operations. The OAuth login of an MCP server is a long operation
+too. The API returns an operation object at once, and the work runs in the
+background. The CLI waits for the operation and shows its progress. You
+can cancel a template save, a template import, a kit pull, a sandbox
+import or a login that has not ended. See
+[Long operations](api.md#long-operations).

@@ -16,7 +16,7 @@ import (
 const (
 	ResultCreated   = "created"   // Apply created the sandbox
 	ResultRecreated = "recreated" // Apply removed the sandbox and created it again
-	ResultUpdated   = "updated"   // Apply changed rules, ports or secrets
+	ResultUpdated   = "updated"   // Apply changed rules, ports, secrets or MCP servers
 	ResultStarted   = "started"   // Apply only started the sandbox
 	ResultUnchanged = "unchanged" // nothing changed
 	ResultStopped   = "stopped"   // Down stopped the sandbox
@@ -87,6 +87,9 @@ type ResultItem struct {
 	Setup int `json:"setup,omitempty"`
 	// Warnings are notes for the user, for example drift.
 	Warnings []string `json:"warnings,omitempty"`
+	// MCPApproval are the names of the MCP servers of the file that the
+	// sandbox has and that wait for an approval (sandpit mcp approve).
+	MCPApproval []string `json:"mcp_approval,omitempty"`
 	// Error tells why the work for the entry stopped.
 	Error string `json:"error,omitempty"`
 	// Sandbox is the sandbox at the end, or nil.
@@ -193,6 +196,10 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 			if err := a.remove(ctx, sb.Name); err != nil {
 				return ri, err
 			}
+			// The daemon removes the MCP server definitions of the scope
+			// with the sandbox, but later. Remove the definitions of the
+			// file now, so that the new sandbox gets new definitions.
+			a.removeMCP(ctx, it.Key, sb.Name, &ri)
 			sb, action = nil, ResultRecreated
 		} else {
 			for _, d := range it.Drift {
@@ -212,7 +219,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 		return a.createItem(ctx, it, ri, action)
 	}
 	ri.Name, ri.Sandbox, ri.State = sb.Name, sb, string(sb.State)
-	changed, err := a.reconcile(ctx, it.Spec, sb, secrets, &ri)
+	changed, err := a.reconcile(ctx, it, sb, secrets, &ri)
 	if err != nil {
 		return ri, err
 	}
@@ -223,6 +230,7 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 	if err := a.startAgent(ctx, it.Key, sb, &ri); err != nil {
 		return ri, err
 	}
+	a.warnMCPApproval(&ri)
 	switch {
 	case changed:
 		ri.Action = ResultUpdated
@@ -261,7 +269,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 			ri.Action = action
 			return ri, err
 		}
-		ri.Sandbox, ri.State = nil, ""
+		ri.Sandbox, ri.State, ri.MCPApproval = nil, "", nil
 		return ri, err
 	}
 	// Read the secrets again: a removal before a recreate removed the
@@ -270,7 +278,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 	if err != nil {
 		return undo(err)
 	}
-	if _, err := a.reconcile(ctx, it.Spec, sb, secrets, &ri); err != nil {
+	if _, err := a.reconcile(ctx, it, sb, secrets, &ri); err != nil {
 		return undo(err)
 	}
 	sb, _, err = a.run(ctx, it.Key, sb, &ri)
@@ -288,6 +296,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 	if err := a.startAgent(ctx, it.Key, sb, &ri); err != nil {
 		return ri, err
 	}
+	a.warnMCPApproval(&ri)
 	return ri, nil
 }
 
@@ -468,13 +477,19 @@ func checkCreated(it *Item, sb *api.Sandbox) error {
 		"Make the plan again and examine it")
 }
 
-// reconcile defines the custom secrets, and changes the env rules and the
-// published ports of sb as the entry tells. It tells if it changed
-// something.
-func (a *applier) reconcile(ctx context.Context, s *Spec, sb *api.Sandbox, secrets []api.Secret, ri *ResultItem) (bool, error) {
-	live := &Item{Key: s.Key, Spec: s, Sandbox: sb}
+// reconcile defines the custom secrets, and changes the env rules, the
+// published ports and the MCP server definitions of sb as the entry of it
+// tells. It tells if it changed something. It sets ri.MCPApproval.
+func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secrets []api.Secret, ri *ResultItem) (bool, error) {
+	s := it.Spec
+	live := &Item{Key: s.Key, Spec: s, Sandbox: sb, mcp: it.mcp}
 	if err := live.diffLive(ctx, a.c, secrets); err != nil {
 		return false, err
+	}
+	for _, w := range live.Warnings {
+		if !slices.Contains(ri.Warnings, w) {
+			a.warn(ri, w)
+		}
 	}
 	name := sb.Name
 	changed := false
@@ -517,7 +532,70 @@ func (a *applier) reconcile(ctx context.Context, s *Spec, sb *api.Sandbox, secre
 		}
 		changed = true
 	}
+	for _, m := range live.RemoveMCP {
+		a.out.Progress(s.Key, "Removing the MCP server "+cleanText(m, 64))
+		if err := a.c.DeleteMCPServer(ctx, name, m); err != nil && !client.IsNotFound(err) {
+			return changed, fmt.Errorf("remove the MCP server %s: %w", cleanText(m, 64), err)
+		}
+		changed = true
+	}
+	waiting := slices.Clone(live.mcpWaiting)
+	for _, m := range live.AddMCP {
+		a.out.Progress(s.Key, "Defining the MCP server "+m.Name)
+		got, err := a.c.PutMCPServer(ctx, name, m.Name, m.Spec)
+		if err != nil {
+			return changed, fmt.Errorf("define the MCP server %s: %w", m.Name, err)
+		}
+		changed = true
+		if got == nil || got.Approved == nil || !*got.Approved {
+			waiting = append(waiting, m.Name)
+		}
+	}
+	// Keep the order of the file.
+	ri.MCPApproval = nil
+	for _, d := range it.mcp {
+		if slices.Contains(waiting, d.Name) {
+			ri.MCPApproval = append(ri.MCPApproval, d.Name)
+		}
+	}
 	return changed, nil
+}
+
+// warnMCPApproval warns for each MCP server of ri that waits for an
+// approval.
+func (a *applier) warnMCPApproval(ri *ResultItem) {
+	for _, name := range ri.MCPApproval {
+		a.warn(ri, fmt.Sprintf("the MCP server %s waits for an approval. Check it and approve it with: sandpit mcp approve %s --sandbox %s",
+			name, name, cleanText(ri.Name, 128)))
+	}
+}
+
+// removeMCP removes the MCP server definitions with the source env of the
+// scope of a sandbox that Apply or Down removed. The daemon removes them
+// too, but later. A problem is a warning: the sandbox is gone.
+func (a *applier) removeMCP(ctx context.Context, key, sandbox string, ri *ResultItem) {
+	if !mcpScope(sandbox) {
+		return
+	}
+	list, err := a.c.ListMCPServers(ctx, &api.ListMcpServersParams{Scope: &sandbox})
+	if err != nil {
+		var ae *client.Error
+		if errors.As(err, &ae) && (ae.Code == client.CodeUnavailable || ae.Code == client.CodeNotImplemented || ae.Code == client.CodeNotFound) {
+			return
+		}
+		a.warn(ri, "cannot read the MCP servers of the removed sandbox "+cleanText(sandbox, 128)+": "+cleanText(err.Error(), 512))
+		return
+	}
+	for _, h := range list {
+		if str(h.Scope) != sandbox || h.Source == nil || *h.Source != api.McpServerSourceEnv {
+			continue
+		}
+		name := cleanText(str(h.Name), 64)
+		a.out.Progress(key, "Removing the MCP server "+name)
+		if err := a.c.DeleteMCPServer(ctx, sandbox, str(h.Name)); err != nil && !client.IsNotFound(err) {
+			a.warn(ri, "cannot remove the MCP server "+name+" of the removed sandbox "+cleanText(sandbox, 128)+": "+cleanText(err.Error(), 512))
+		}
+	}
 }
 
 // askSecrets asks for the value of each custom secret of changes that has
@@ -677,9 +755,10 @@ func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, lines 
 // Down stops the sandboxes of the entries keys of f, or removes them with
 // o.Remove. With no keys, it works on all entries. It finds each sandbox
 // by its labels, else by the name of the entry. A missing sandbox is not
-// an error. Before a removal, it asks one time for all sandboxes, unless
-// o.Yes is set. When the user answers no, Down changes nothing and
-// returns ErrDeclined.
+// an error. A removal also removes the MCP server definitions with the
+// source env of the sandbox. A stop keeps them and their approval. Before
+// a removal, it asks one time for all sandboxes, unless o.Yes is set.
+// When the user answers no, Down changes nothing and returns ErrDeclined.
 func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownOptions) (*Result, error) {
 	specs, err := f.selectSpecs(keys)
 	if err != nil {
@@ -751,6 +830,7 @@ func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
 			return err
 		}
 		ri.Action, ri.State, ri.Sandbox = ResultRemoved, "", nil
+		a.removeMCP(ctx, ri.Key, sb.Name, ri)
 		return nil
 	}
 	if sb.State != api.SandboxStateRunning {

@@ -3,6 +3,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { sendEvents, mockCalls, mockState, resetMock } from "../../mock/index.ts";
+import { kitApproval } from "../../mock/data.ts";
 import { startEvents } from "../../lib/events.ts";
 import { probes } from "../../mock/probes.ts";
 import { ArmDelay } from "../approval/model.ts";
@@ -61,6 +62,27 @@ describe("Approvals view", () => {
     await armed();
     fireEvent.click(within(list[1]).getByRole("button", { name: "Open network tab" }));
     await waitFor(() => expect(window.location.hash).toBe("#/sandboxes/codex-webapp/network"));
+  });
+
+  it("shows a kit approval with its permissions and answers it", async () => {
+    mockState().approvals.push(kitApproval(Date.now()));
+    renderScreen();
+    const list = await items(4);
+    expect(screen.getByText("2 approvals wait. 2 alerts or login pages.")).toBeTruthy();
+    const card = list.find((el) => el.dataset.kind === "kit");
+    expect(card).toBeTruthy();
+    const kit = card as HTMLElement;
+    expect(within(kit).getAllByTestId("kit-widening")).toHaveLength(3);
+    expect(within(kit).getAllByTestId("kit-kept-volume")[0].textContent).toBe(
+      "Kept volume: /home/agent/.npm (volume 0123456789abcdef, 1.50 GiB)",
+    );
+    await armed();
+    fireEvent.click(within(kit).getByTestId("kit-optional-box"));
+    fireEvent.click(within(kit).getByRole("button", { name: "Allow once" }));
+    await items(3);
+    expect(mockCalls("ApprovalService.AnswerKit").map((c) => c.args)).toEqual([
+      ["ap-kit", "allow", "once", ["com.docker.sandbox/port@1"]],
+    ]);
   });
 
   it("shows a note when the desktop has no tray icon", async () => {

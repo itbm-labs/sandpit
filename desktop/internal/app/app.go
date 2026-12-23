@@ -1,7 +1,8 @@
 // Package app wires the desktop app with Wails: the bound services, the
 // main window, the native dialogs, the start at login, the event
-// forwarder and the attach stream of package bridge, and the security
-// parts of package security (the asset middleware and the log filter).
+// forwarder, the attach stream and the display stream of package bridge,
+// and the security parts of package security (the asset middleware and
+// the log filter).
 // It also wires the tray icon (package tray), the approval window and
 // the approval queue (package approvalui), and the notifications
 // (package notify on Linux, the Wails notifications service on macOS and
@@ -39,6 +40,7 @@ import (
 	"github.com/itbm/sandpit/desktop/internal/services"
 	"github.com/itbm/sandpit/desktop/internal/tray"
 	"github.com/itbm/sandpit/desktop/internal/update"
+	"github.com/itbm/sandpit/internal/editor"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -108,13 +110,49 @@ type Config struct {
 func init() {
 	// Wails needs the data type of each event before the app starts.
 	application.RegisterEvent[services.BuildEvent](services.EventBuild)
+	application.RegisterEvent[services.BuildEvent](services.EventKitBuild)
 	application.RegisterEvent[bridge.EventBatch](bridge.EventEvents)
 	application.RegisterEvent[services.DaemonState](bridge.EventDaemon)
 	application.RegisterEvent[services.ApprovalQueue](services.EventApprovals)
 }
 
+// ErrRemoteHost tells that a daemon host is a remote daemon: an ssh:// or
+// a tcp:// host, or the name of a saved host of the CLI (sandpit host).
+// The desktop app connects only to the local daemon of this user, so that
+// no token or TLS key goes into the app.
+var ErrRemoteHost = errors.New("the desktop app connects only to the local daemon of this user, not to a remote daemon (an ssh:// or tcp:// host, or a saved host of sandpit host)")
+
+// CheckLocalHost checks that a daemon host selects a local daemon: no
+// host, the name "local" (the local daemon, as in the CLI), a unix:// or a
+// npipe:// host, or a socket path. It refuses an ssh:// or a tcp:// host,
+// also with upper case letters in the scheme, and the name of a saved host
+// of the CLI, which is always a remote daemon, with ErrRemoteHost. The
+// error does not quote the host.
+func CheckLocalHost(host string) error {
+	h := strings.TrimSpace(host)
+	if client.IsRemoteHost(strings.ToLower(h)) || isSavedHostName(h) {
+		return ErrRemoteHost
+	}
+	return nil
+}
+
+// isSavedHostName tells if a host value is the name of a saved host of the
+// CLI: a value that is not "local" and has no ":", "/" or "\" (the rule of
+// "sandpit --host"). "sandpit host add" saves only ssh:// and tcp:// hosts.
+func isSavedHostName(h string) bool {
+	return h != "" && h != editor.LocalHost && !strings.ContainsAny(h, `:/\`)
+}
+
 // Run starts the app and returns when it ends.
 func Run(cfg Config) error {
+	// The app talks only to the local daemon of this user.
+	if err := CheckLocalHost(cfg.Host); err != nil {
+		return fmt.Errorf("cannot use the daemon host: %w; use a unix:// or npipe:// host, or no host", err)
+	}
+	// "local" is the local daemon, as in the CLI.
+	if strings.TrimSpace(cfg.Host) == editor.LocalHost {
+		cfg.Host = ""
+	}
 	c, err := client.New(cfg.Host, client.WithUserAgent("sandpit-desktop/"+cfg.Version))
 	if err != nil {
 		return fmt.Errorf("cannot use the daemon host: %w", err)
@@ -169,6 +207,10 @@ func Run(cfg Config) error {
 	// sessions. It accepts only the sessions of set.Execs.
 	attach := bridge.NewAttachHandler(c, set.Execs, logger)
 	app.HandleStream(services.StreamAttach, func(sc *application.StreamConn) { attach.Serve(sc) })
+	// The display stream connects the VNC client of the page to the
+	// display of a sandbox. It accepts only the sessions of set.Displays.
+	display := bridge.NewDisplayHandler(set.Displays, logger)
+	app.HandleStream(services.StreamDisplay, func(sc *application.StreamConn) { display.Serve(sc) })
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -340,6 +382,7 @@ func Run(cfg Config) error {
 		if notifier != nil {
 			_ = notifier.Close()
 		}
+		set.Displays.CloseAll()
 	})
 
 	mainWin := app.Window.NewWithOptions(MainWindowOptions(cfg.Hidden))
@@ -520,6 +563,9 @@ func Options(set *services.Set) application.Options {
 			application.NewService(set.Prefs),
 			application.NewService(set.App),
 			application.NewService(set.Update),
+			application.NewService(set.Kit),
+			application.NewService(set.Mcp),
+			application.NewService(set.Display),
 		},
 		MarshalError: services.MarshalError,
 		// Info and higher only: Wails logs the arguments of each call at

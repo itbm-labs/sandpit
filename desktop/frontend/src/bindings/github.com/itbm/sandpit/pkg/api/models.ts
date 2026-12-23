@@ -24,7 +24,7 @@ export interface Approval {
     "expires_at": string;
 
     /**
-     * Host The host of a `network` or `browser` approval. Empty for `ssh-sign`.
+     * Host The host of a `network` or `browser` approval. Empty for `ssh-sign` and `kit`.
      */
     "host": string;
     "id": string;
@@ -35,18 +35,34 @@ export interface Approval {
      * rule allows. `ssh-sign`: a signature with a forwarded SSH key.
      * `browser`: a URL that a program in the sandbox wants to open in the
      * browser of the host, and that is not a known login URL. A `browser`
-     * approval allows only the scopes `once` and `sandbox`.
+     * approval allows only the scopes `once` and `sandbox`. `kit`: the
+     * kits of a new or recreated sandbox ask for more than their grant.
+     * A `kit` approval allows only the scopes `once` and `always`.
      */
     "kind"?: ApprovalKind | null;
 
     /**
+     * Kit The kits of a `kit` approval. The display name and the widenings
+     * come partly from the kits, so they are untrusted. Show them only as
+     * escaped text.
+     */
+    "kit"?: KitApproval | null;
+
+    /**
      * PathType How the connection reached the gateway. `mirror` is a request of the
      * guest to the registry mirror (`registry.sandpit.internal:5000`).
+     * `mcp` is a record of the MCP gateway: a connection of the daemon to
+     * a remote MCP server for the sandbox, or a record of the kind
+     * `mcp-call` for a tool call, a prompt or a resource read. A guest
+     * request to `mcp.sandpit.internal:8811` itself gets no record. A
+     * refused one has the path type `tcp` or `forward`. `host-port` is a
+     * connection from a guest port to a host port of a kit
+     * (`host-port@1`).
      */
     "path_type"?: PathType | null;
 
     /**
-     * Port The port of a `network` approval. 0 for `ssh-sign`.
+     * Port The port of a `network` approval. 0 for `ssh-sign` and `kit`.
      */
     "port": number;
     "process"?: ProcessInfo | null;
@@ -71,7 +87,9 @@ export interface Approval {
  * rule allows. `ssh-sign`: a signature with a forwarded SSH key.
  * `browser`: a URL that a program in the sandbox wants to open in the
  * browser of the host, and that is not a known login URL. A `browser`
- * approval allows only the scopes `once` and `sandbox`.
+ * approval allows only the scopes `once` and `sandbox`. `kit`: the
+ * kits of a new or recreated sandbox ask for more than their grant.
+ * A `kit` approval allows only the scopes `once` and `always`.
  */
 export enum ApprovalKind {
     /**
@@ -83,6 +101,7 @@ export enum ApprovalKind {
      * Defines values for ApprovalKind.
      */
     ApprovalKindBrowser = "browser",
+    ApprovalKindKit = "kit",
     ApprovalKindNetwork = "network",
     ApprovalKindSSHSign = "ssh-sign",
 };
@@ -121,7 +140,7 @@ export interface BackendInfo {
     "details"?: { [_ in string]?: string } | null;
 
     /**
-     * Kind The type of isolation: `microvm` (a virtual machine with its own kernel) or `gvisor` (a user-space kernel).
+     * Kind The type of isolation: `microvm` (a virtual machine with its own kernel), `gvisor` (a user-space kernel) or `plugin` (a driver plug-in, see `GET /v1/system/plugins`).
      */
     "kind"?: BackendInfoKind | null;
     "limited"?: string[] | null;
@@ -130,7 +149,7 @@ export interface BackendInfo {
 }
 
 /**
- * BackendInfoKind The type of isolation: `microvm` (a virtual machine with its own kernel) or `gvisor` (a user-space kernel).
+ * BackendInfoKind The type of isolation: `microvm` (a virtual machine with its own kernel), `gvisor` (a user-space kernel) or `plugin` (a driver plug-in, see `GET /v1/system/plugins`).
  */
 export enum BackendInfoKind {
     /**
@@ -143,6 +162,7 @@ export enum BackendInfoKind {
      */
     BackendInfoKindGvisor = "gvisor",
     BackendInfoKindMicrovm = "microvm",
+    BackendInfoKindPlugin = "plugin",
 };
 
 /**
@@ -164,6 +184,45 @@ export interface BrowserApproval {
      */
     "url": string;
 }
+
+/**
+ * ClientAccess How the client of this request is connected, and its scope.
+ */
+export interface ClientAccess {
+    /**
+     * CertificateSubject The subject of the client certificate on the TLS listener.
+     */
+    "certificate_subject"?: string | null;
+
+    /**
+     * Scope The scope of a token: `read` < `run` < `admin`. Only `admin` can change policy or secrets.
+     */
+    "scope": TokenScope;
+    "token_id"?: string | null;
+    "token_name"?: string | null;
+
+    /**
+     * Transport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
+     */
+    "transport": ClientAccessTransport;
+}
+
+/**
+ * ClientAccessTransport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
+ */
+export enum ClientAccessTransport {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for ClientAccessTransport.
+     */
+    ClientAccessTransportLocal = "local",
+    ClientAccessTransportSSH = "ssh",
+    ClientAccessTransportTLS = "tls",
+};
 
 /**
  * CloneInfo The clone of a sandbox in `clone` mode. Set only in `clone` mode.
@@ -220,6 +279,11 @@ export interface CustomSecretSpec {
  */
 export interface DaemonSettings {
     /**
+     * Agents The template of each agent that the settings change (`agents`): agent name to template reference.
+     */
+    "agents"?: { [_ in string]?: string } | null;
+
+    /**
      * Backend The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
      */
     "backend": string;
@@ -228,7 +292,17 @@ export interface DaemonSettings {
      * File The path of the settings file.
      */
     "file": string;
+
+    /**
+     * McpGateway True when new sandboxes get the MCP gateway (`mcp.gateway`).
+     */
+    "mcp_gateway"?: boolean | null;
     "resources": Resources;
+
+    /**
+     * TemplatesBaseImage The reference of the base image of templates (`templates.base_image`, or the default).
+     */
+    "templates_base_image"?: string | null;
 }
 
 /**
@@ -239,6 +313,11 @@ export interface DaemonSettingsUpdate {
      * Backend The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
      */
     "backend"?: string | null;
+
+    /**
+     * McpGateway Turn the MCP gateway of new sandboxes on or off (`mcp.gateway`).
+     */
+    "mcp_gateway"?: boolean | null;
     "resources"?: Resources | null;
 }
 
@@ -256,12 +335,64 @@ export interface DiskUsage {
 }
 
 /**
+ * DisplaySize The screen size of a virtual display, from 640x480 to 3840x2160.
+ */
+export interface DisplaySize {
+    "height": number;
+    "width": number;
+}
+
+/**
+ * DriverPlugin defines model for DriverPlugin.
+ */
+export interface DriverPlugin {
+    "capabilities"?: string[] | null;
+    "error"?: string | null;
+
+    /**
+     * Kind The type of isolation that the plug-in reports, for example `microvm`.
+     */
+    "kind"?: string | null;
+
+    /**
+     * Name The backend name of the plug-in.
+     */
+    "name": string;
+    "path": string;
+
+    /**
+     * Sha256 The SHA-256 of the plug-in program that the settings give.
+     */
+    "sha256": string;
+    "state": DriverPluginState;
+}
+
+/**
+ * DriverPluginState defines model for DriverPlugin.State.
+ */
+export enum DriverPluginState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for DriverPluginState.
+     */
+    DriverPluginStateDisabled = "disabled",
+    DriverPluginStateFailed = "failed",
+    DriverPluginStateRunning = "running",
+};
+
+/**
  * Error defines model for Error.
  */
 export interface Error {
     /**
-     * Code A stable code: `invalid_argument`, `not_found`, `conflict`,
-     * `forbidden`, `not_implemented`, `unavailable` or `internal`.
+     * Code A stable code: `invalid_argument` (400), `unauthenticated`
+     * (401), `forbidden` (403), `not_found` (404), `conflict` (409),
+     * `too_many_requests` (429), `not_implemented` (501),
+     * `unavailable` (503) or `internal` (500).
      */
     "code": string;
 
@@ -270,6 +401,30 @@ export interface Error {
      */
     "hint"?: string | null;
     "message": string;
+
+    /**
+     * Reason A stable detail code for some errors. A client can use it
+     * together with `code`. The values are:
+     * 
+     * - `kit_invalid`: a kit is not valid.
+     * - `kit_too_large`: a kit is larger than a limit.
+     * - `kit_capability_unsupported`: a kit needs a capability type
+     *   that this daemon does not support. The message names the
+     *   type.
+     * - `kit_approval_required`: the kits ask for more than their
+     *   grant, and the daemon cannot ask for an approval.
+     * - `kit_credential_missing`: a kit needs a credential that has
+     *   no secret.
+     * - `org_locked`: the organisation policy does not allow the
+     *   change.
+     * - `org_policy_invalid`: the organisation policy is not valid or
+     *   has expired, so the daemon refuses the request.
+     * - `insufficient_scope`: the token does not have the scope that
+     *   the operation needs.
+     * - `display_off`: the sandbox has no display. The display is
+     *   fixed at create.
+     */
+    "reason"?: string | null;
 }
 
 /**
@@ -282,6 +437,117 @@ export interface Event {
     "time": string;
     "type": string;
 }
+
+/**
+ * EventSink An event sink of the settings or of the organisation policy. No field has a credential.
+ */
+export interface EventSink {
+    "delivered"?: number | null;
+
+    /**
+     * Dropped Events that the sink lost because its queue was full.
+     */
+    "dropped"?: number | null;
+    "failed"?: number | null;
+
+    /**
+     * Format `sandpit`: the events of `GET /v1/events`. `ocsf`: OCSF 1.10.0 records.
+     */
+    "format": EventSinkFormat;
+    "last_error"?: string | null;
+    "last_success"?: string | null;
+
+    /**
+     * Locked True for a sink of the organisation policy.
+     */
+    "locked": boolean;
+    "name": string;
+
+    /**
+     * Protocol The protocol of an `otlp` sink.
+     */
+    "protocol"?: EventSinkProtocol | null;
+    "queued"?: number | null;
+    "state": EventSinkState;
+
+    /**
+     * Type `jsonl`: a JSON lines file. `syslog`: RFC 5424 syslog. `otlp`: OpenTelemetry logs. `http`: JSON to an HTTP endpoint.
+     */
+    "type": EventSinkType;
+
+    /**
+     * Types The event types that the sink gets. Empty means all types.
+     */
+    "types"?: string[] | null;
+}
+
+/**
+ * EventSinkFormat `sandpit`: the events of `GET /v1/events`. `ocsf`: OCSF 1.10.0 records.
+ */
+export enum EventSinkFormat {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for EventSinkFormat.
+     */
+    EventSinkFormatOcsf = "ocsf",
+    EventSinkFormatSandpit = "sandpit",
+};
+
+/**
+ * EventSinkProtocol The protocol of an `otlp` sink.
+ */
+export enum EventSinkProtocol {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for EventSinkProtocol.
+     */
+    EventSinkProtocolGRPC = "grpc",
+    EventSinkProtocolHTTPJSON = "http/json",
+    EventSinkProtocolHTTPProtobuf = "http/protobuf",
+};
+
+/**
+ * EventSinkState defines model for EventSink.State.
+ */
+export enum EventSinkState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for EventSinkState.
+     */
+    EventSinkStateDisabled = "disabled",
+    EventSinkStateFailing = "failing",
+    EventSinkStateOk = "ok",
+};
+
+/**
+ * EventSinkType `jsonl`: a JSON lines file. `syslog`: RFC 5424 syslog. `otlp`: OpenTelemetry logs. `http`: JSON to an HTTP endpoint.
+ */
+export enum EventSinkType {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for EventSinkType.
+     */
+    EventSinkTypeHTTP = "http",
+    EventSinkTypeJsonl = "jsonl",
+    EventSinkTypeOtlp = "otlp",
+    EventSinkTypeSyslog = "syslog",
+};
 
 /**
  * GetPolicyLogParams defines parameters for GetPolicyLog.
@@ -308,6 +574,359 @@ export enum GetPolicyLogParamsDecision {
     GetPolicyLogParamsDecisionAllow = "allow",
     GetPolicyLogParamsDecisionDeny = "deny",
 };
+
+/**
+ * HostMount A folder on the host that the daemon keeps for a kit (`host-mount@1`). A kit never names a host path.
+ */
+export interface HostMount {
+    /**
+     * HostPath The folder on the host.
+     */
+    "host_path": string;
+    "id": string;
+
+    /**
+     * Identity The identity of the kit that owns the folder.
+     */
+    "identity": string;
+
+    /**
+     * InUse True when a running sandbox uses the folder.
+     */
+    "in_use"?: boolean | null;
+
+    /**
+     * Path The guest path.
+     */
+    "path": string;
+    "size_bytes"?: number | null;
+}
+
+/**
+ * Kit A kit image on the host. The display name, the description, the
+ * author, the source URL and the licences come from the kit, so they
+ * are untrusted. Show them only as escaped text.
+ */
+export interface Kit {
+    "author"?: string | null;
+
+    /**
+     * Capabilities The capability types that the kit asks for, for example `network-policy@2`.
+     */
+    "capabilities": string[] | null;
+    "description"?: string | null;
+    "digest": string;
+    "display_name"?: string | null;
+    "id": string;
+
+    /**
+     * InUse True when a sandbox uses the kit.
+     */
+    "in_use"?: boolean | null;
+
+    /**
+     * Kind `workload`: the kit gives the main program of the sandbox. `mixin`: the kit adds capabilities to a workload.
+     */
+    "kind": KitKind;
+    "licenses"?: string[] | null;
+    "pulled_at": string;
+
+    /**
+     * Ref The reference that the kit was pulled with.
+     */
+    "ref": string;
+
+    /**
+     * Refs All references of the kit image on the host.
+     */
+    "refs"?: string[] | null;
+    "size_bytes": number;
+    "source_url"?: string | null;
+    "version"?: string | null;
+}
+
+/**
+ * KitApproval The kits of a `kit` approval. The display name and the widenings
+ * come partly from the kits, so they are untrusted. Show them only as
+ * escaped text.
+ */
+export interface KitApproval {
+    "display_name"?: string | null;
+
+    /**
+     * Identity The kit identity.
+     */
+    "identity": string;
+
+    /**
+     * Optional The optional capabilities that the answer can turn off with `reject`.
+     */
+    "optional"?: KitCapability[] | null;
+
+    /**
+     * Refs The kit references of the sandbox.
+     */
+    "refs"?: string[] | null;
+
+    /**
+     * RetainedVolumes The kept block volumes of the sandbox name that the sandbox
+     * gets again, with the data in them. A volume can hold data of
+     * an earlier sandbox with the same name.
+     */
+    "retained_volumes"?: KitRetainedVolume[] | null;
+    "widenings": KitWidening[] | null;
+}
+
+/**
+ * KitCapability One capability that a kit asks for. The name and the description come from the kit, so they are untrusted.
+ */
+export interface KitCapability {
+    /**
+     * Claimed True when this daemon supports the capability type.
+     */
+    "claimed": boolean;
+
+    /**
+     * Decision The decision of the daemon for one capability.
+     */
+    "decision"?: KitCapabilityDecision | null;
+    "description"?: string | null;
+
+    /**
+     * Group The optional group of the capability.
+     */
+    "group"?: string | null;
+
+    /**
+     * Kit The reference of the kit that asks for the capability.
+     */
+    "kit"?: string | null;
+    "name"?: string | null;
+
+    /**
+     * Optional True when the kit works without the capability.
+     */
+    "optional"?: boolean | null;
+
+    /**
+     * Type The capability type, for example `volume@1`.
+     */
+    "type": string;
+}
+
+/**
+ * KitCapabilityDecision The decision of the daemon for one capability.
+ */
+export interface KitCapabilityDecision {
+    "accepted": boolean;
+
+    /**
+     * Message Why the daemon did not accept the capability.
+     */
+    "message"?: string | null;
+}
+
+/**
+ * KitGrantRequest defines model for KitGrantRequest.
+ */
+export interface KitGrantRequest {
+    /**
+     * Accept The capability types that the user saw and accepted. When this
+     * list is set and the composed surface needs a type that is not
+     * in it, the daemon stores no grant and the answer is `conflict`.
+     */
+    "accept"?: string[] | null;
+
+    /**
+     * Kits The workload kit first, then the mixin kits.
+     */
+    "kits": KitRefArgs[] | null;
+
+    /**
+     * RejectCapabilities Optional capability types to turn off.
+     */
+    "reject_capabilities"?: string[] | null;
+}
+
+/**
+ * KitInspectRequest defines model for KitInspectRequest.
+ */
+export interface KitInspectRequest {
+    /**
+     * Kits The workload kit first, then the mixin kits.
+     */
+    "kits": KitRefArgs[] | null;
+
+    /**
+     * RejectCapabilities Optional capability types to turn off.
+     */
+    "reject_capabilities"?: string[] | null;
+}
+
+/**
+ * KitKind `workload`: the kit gives the main program of the sandbox. `mixin`: the kit adds capabilities to a workload.
+ */
+export enum KitKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for KitKind.
+     */
+    KitKindMixin = "mixin",
+    KitKindWorkload = "workload",
+};
+
+/**
+ * KitOptions Host values for some kit capabilities. Each host path needs the
+ * scope `admin`: `ssh_agent_socket`, `ssh_known_hosts`,
+ * `git_identity_config`, `docker_auth_config` and
+ * `skills_host_store`.
+ */
+export interface KitOptions {
+    /**
+     * ClipboardIsolated Give `clipboard@1` a clipboard of the sandbox only, not the clipboard of the host.
+     */
+    "clipboard_isolated"?: boolean | null;
+
+    /**
+     * DockerAuthConfig The host Docker configuration file with registry credentials for `docker-auth@1`.
+     */
+    "docker_auth_config"?: string | null;
+
+    /**
+     * GitIdentityConfig The host Git configuration file for `git-identity@1`, or `off`.
+     */
+    "git_identity_config"?: string | null;
+
+    /**
+     * OpenUrlBudget The largest number of URLs that `open-url@1` can open on the host. 0 means the default.
+     */
+    "open_url_budget"?: number | null;
+
+    /**
+     * OpenUrlIsolated Keep the URLs of `open-url@1` in the sandbox, and do not open them on the host.
+     */
+    "open_url_isolated"?: boolean | null;
+
+    /**
+     * SkillsHostMode How the sandbox sees the host skill store for `agent-skills@1`: `readonly` or `off`.
+     */
+    "skills_host_mode"?: KitOptionsSkillsHostMode | null;
+
+    /**
+     * SkillsHostStore The host folder of the skill store.
+     */
+    "skills_host_store"?: string | null;
+
+    /**
+     * SshAgentSocket The host SSH agent socket for `ssh-agent@1`. The default comes from `ssh_agent.socket`.
+     */
+    "ssh_agent_socket"?: string | null;
+
+    /**
+     * SshKnownHosts A host `known_hosts` file for `ssh-agent@1`.
+     */
+    "ssh_known_hosts"?: string | null;
+}
+
+/**
+ * KitOptionsSkillsHostMode How the sandbox sees the host skill store for `agent-skills@1`: `readonly` or `off`.
+ */
+export enum KitOptionsSkillsHostMode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for KitOptionsSkillsHostMode.
+     */
+    KitOptionsSkillsHostModeOff = "off",
+    KitOptionsSkillsHostModeReadonly = "readonly",
+};
+
+/**
+ * KitPhase `install`: the install hooks of the kits run. `runtime`: the install is complete.
+ */
+export enum KitPhase {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for KitPhase.
+     */
+    KitPhaseInstall = "install",
+    KitPhaseRuntime = "runtime",
+};
+
+/**
+ * KitRefArgs A kit reference and the build arguments of the kit.
+ */
+export interface KitRefArgs {
+    /**
+     * Args The arguments of the kit, as names and values.
+     */
+    "args"?: { [_ in string]?: string } | null;
+
+    /**
+     * Ref A registry reference, for example `docker.io/acme/kit:1`, or `oci-layout:PATH[:TAG]` on the daemon host.
+     */
+    "ref": string;
+}
+
+/**
+ * KitRetainedVolume A kept block volume that a kit sandbox gets again, with its data.
+ * The path can come partly from the kits, so show it only as escaped
+ * text.
+ */
+export interface KitRetainedVolume {
+    /**
+     * Name The volume name.
+     */
+    "name": string;
+
+    /**
+     * Path The guest path of the volume.
+     */
+    "path": string;
+
+    /**
+     * UsedBytes The disk space that the data uses on the host. It is absent when it is not known.
+     */
+    "used_bytes"?: number | null;
+}
+
+/**
+ * KitWidening One way in which kits ask for more than their grant, for example a
+ * new capability, a new host or a new mount. The text comes partly
+ * from the kit, so it is untrusted.
+ */
+export interface KitWidening {
+    /**
+     * Detail What is new.
+     */
+    "detail"?: string | null;
+
+    /**
+     * Kind The kind of widening, for example a new capability or a wider value.
+     */
+    "kind": string;
+
+    /**
+     * Type The capability type.
+     */
+    "type": string;
+
+    /**
+     * Warning A warning to show, for example for a wildcard host, `privileged@1` or a credential.
+     */
+    "warning"?: string | null;
+}
 
 /**
  * MirrorInfo The pull-through registry mirror of the daemon.
@@ -375,12 +994,34 @@ export interface NetworkRecord {
      * Kind `network`, or `credential-misuse` for a blocked secret.
      */
     "kind"?: string | null;
+
+    /**
+     * McpMethod The MCP method of an `mcp` record, for example `tools/call`.
+     */
+    "mcp_method"?: string | null;
+
+    /**
+     * McpServer The MCP server of an `mcp` record, as `<scope>/<name>`.
+     */
+    "mcp_server"?: string | null;
+
+    /**
+     * McpTool The tool of a `tools/call` request of an `mcp` record.
+     */
+    "mcp_tool"?: string | null;
     "method"?: string | null;
     "path"?: string | null;
 
     /**
      * PathType How the connection reached the gateway. `mirror` is a request of the
      * guest to the registry mirror (`registry.sandpit.internal:5000`).
+     * `mcp` is a record of the MCP gateway: a connection of the daemon to
+     * a remote MCP server for the sandbox, or a record of the kind
+     * `mcp-call` for a tool call, a prompt or a resource read. A guest
+     * request to `mcp.sandpit.internal:8811` itself gets no record. A
+     * refused one has the path type `tcp` or `forward`. `host-port` is a
+     * connection from a guest port to a host port of a kit
+     * (`host-port@1`).
      */
     "path_type": PathType;
     "port": number;
@@ -426,7 +1067,9 @@ export interface Operation {
     "state": OperationState;
 
     /**
-     * Target Sandbox ID, template reference, or for `secret.login` the secret as `<scope>/<name>`.
+     * Target Sandbox ID, template reference or kit reference. For
+     * `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
+     * the MCP server as `<scope>/<name>`.
      */
     "target"?: string | null;
     "template"?: Template | null;
@@ -444,11 +1087,16 @@ export enum OperationKind {
     /**
      * Defines values for OperationKind.
      */
+    OperationKindKitPull = "kit.pull",
+    OperationKindMcpLogin = "mcp.login",
     OperationKindSandboxCreate = "sandbox.create",
+    OperationKindSandboxImport = "sandbox.import",
+    OperationKindSandboxRecreate = "sandbox.recreate",
     OperationKindSandboxRemove = "sandbox.remove",
     OperationKindSandboxStart = "sandbox.start",
     OperationKindSandboxStop = "sandbox.stop",
     OperationKindSecretLogin = "secret.login",
+    OperationKindTemplateImport = "template.import",
     OperationKindTemplatePull = "template.pull",
     OperationKindTemplateSave = "template.save",
 };
@@ -472,8 +1120,197 @@ export enum OperationState {
 };
 
 /**
+ * OrgConstraints The limits that the organisation policy puts on the settings of the user. An empty list means no limit.
+ */
+export interface OrgConstraints {
+    /**
+     * Backends The backends that sandboxes can use.
+     */
+    "backends"?: string[] | null;
+
+    /**
+     * BrowserShim `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "browser_shim"?: OrgSwitch | null;
+
+    /**
+     * DeniedKitCapabilities Kit capability types that sandboxes cannot use.
+     */
+    "denied_kit_capabilities"?: string[] | null;
+
+    /**
+     * Display `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "display"?: OrgSwitch | null;
+
+    /**
+     * Docker `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "docker"?: OrgSwitch | null;
+
+    /**
+     * Helpers The credential helpers that secrets can use.
+     */
+    "helpers"?: string[] | null;
+
+    /**
+     * ImportEnv `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "import_env"?: OrgSwitch | null;
+
+    /**
+     * KitsAllowed Patterns of the kit references that sandboxes can use.
+     */
+    "kits_allowed"?: string[] | null;
+
+    /**
+     * MirrorHostCredentials `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "mirror_host_credentials"?: OrgSwitch | null;
+
+    /**
+     * Plugins `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "plugins"?: OrgSwitch | null;
+
+    /**
+     * Sinks The names of the event sinks of the organisation policy. The user cannot remove them.
+     */
+    "sinks"?: string[] | null;
+
+    /**
+     * SshAgent `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "ssh_agent"?: OrgSwitch | null;
+
+    /**
+     * WorkspaceModes The workspace modes that sandboxes can use.
+     */
+    "workspace_modes"?: string[] | null;
+}
+
+/**
+ * OrgPolicy defines model for OrgPolicy.
+ */
+export interface OrgPolicy {
+    /**
+     * Approvals `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "approvals"?: OrgSwitch | null;
+
+    /**
+     * Constraints The limits that the organisation policy puts on the settings of the user. An empty list means no limit.
+     */
+    "constraints"?: OrgConstraints | null;
+
+    /**
+     * DecisionHooks The number of decision hooks of the organisation policy.
+     */
+    "decision_hooks"?: number | null;
+
+    /**
+     * Dir The folder of the bundle.
+     */
+    "dir": string;
+
+    /**
+     * Error Why the bundle is not valid.
+     */
+    "error"?: string | null;
+    "expires"?: string | null;
+    "issued"?: string | null;
+
+    /**
+     * KeyId The ID of the minisign key that signed the bundle.
+     */
+    "key_id"?: string | null;
+    "max_preset"?: Preset | null;
+
+    /**
+     * Mode `closed`: a host needs an allow rule of the organisation policy. `open`: the rules of the user also apply.
+     */
+    "mode"?: OrgPolicyMode | null;
+    "name"?: string | null;
+    "preset"?: Preset | null;
+
+    /**
+     * Rules The locked rules of the organisation policy.
+     */
+    "rules"?: PolicyRule[] | null;
+    "serial"?: number | null;
+
+    /**
+     * State `none`: the host has no organisation policy. `active`: the bundle is
+     * valid. `invalid`: the bundle is not valid. `expired`: the bundle is
+     * past its end date. With `invalid` and `expired`, the daemon refuses
+     * new sandboxes and the network of the running sandboxes.
+     */
+    "state": OrgPolicyState;
+}
+
+/**
+ * OrgPolicyMode `closed`: a host needs an allow rule of the organisation policy. `open`: the rules of the user also apply.
+ */
+export enum OrgPolicyMode {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for OrgPolicyMode.
+     */
+    OrgPolicyModeClosed = "closed",
+    OrgPolicyModeOpen = "open",
+};
+
+/**
+ * OrgPolicyState `none`: the host has no organisation policy. `active`: the bundle is
+ * valid. `invalid`: the bundle is not valid. `expired`: the bundle is
+ * past its end date. With `invalid` and `expired`, the daemon refuses
+ * new sandboxes and the network of the running sandboxes.
+ */
+export enum OrgPolicyState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for OrgPolicyState.
+     */
+    OrgPolicyStateActive = "active",
+    OrgPolicyStateExpired = "expired",
+    OrgPolicyStateInvalid = "invalid",
+    OrgPolicyStateNone = "none",
+};
+
+/**
+ * OrgSwitch `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+ */
+export enum OrgSwitch {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for OrgSwitch.
+     */
+    OrgSwitchAllowed = "allowed",
+    OrgSwitchOff = "off",
+};
+
+/**
  * PathType How the connection reached the gateway. `mirror` is a request of the
  * guest to the registry mirror (`registry.sandpit.internal:5000`).
+ * `mcp` is a record of the MCP gateway: a connection of the daemon to
+ * a remote MCP server for the sandbox, or a record of the kind
+ * `mcp-call` for a tool call, a prompt or a resource read. A guest
+ * request to `mcp.sandpit.internal:8811` itself gets no record. A
+ * refused one has the path type `tcp` or `forward`. `host-port` is a
+ * connection from a guest port to a host port of a kit
+ * (`host-port@1`).
  */
 export enum PathType {
     /**
@@ -486,7 +1323,9 @@ export enum PathType {
      */
     PathTypeDns = "dns",
     PathTypeForward = "forward",
+    PathTypeHostPort = "host-port",
     PathTypeIntercepted = "intercepted",
+    PathTypeMcp = "mcp",
     PathTypeMirror = "mirror",
     PathTypeTcp = "tcp",
     PathTypeTransparent = "transparent",
@@ -536,6 +1375,11 @@ export interface PolicyCheckResult {
      * Intercept True when the proxy decrypts TLS for this host.
      */
     "intercept": boolean;
+
+    /**
+     * Org True when a rule of the organisation policy made the decision.
+     */
+    "org"?: boolean | null;
     "port": number;
     "reason": string;
     "rule"?: PolicyRule | null;
@@ -567,6 +1411,17 @@ export interface PolicyRule {
     "hosts": string[] | null;
     "id": string;
     "kind": RuleKind;
+
+    /**
+     * KitPhase The kit phase of a kit rule: `install` (only while the install
+     * hooks of the kits run) or `runtime` (after the install). Set
+     * only for the source `kit`.
+     */
+    "kit_phase"?: PolicyRuleKitPhase | null;
+
+    /**
+     * Locked True for a rule of the organisation policy. A locked rule cannot be removed or changed.
+     */
     "locked"?: boolean | null;
     "methods"?: string[] | null;
     "paths"?: string[] | null;
@@ -578,7 +1433,9 @@ export interface PolicyRule {
 
     /**
      * Source Where the rule comes from. `env` is a rule of an environment file
-     * (`sandpit env up`). It always has a sandbox.
+     * (`sandpit env up`). It always has a sandbox. `org` is a rule of
+     * the organisation policy. `kit` is a rule of a kit of the
+     * sandbox.
      */
     "source": PolicyRuleSource;
 }
@@ -619,8 +1476,28 @@ export enum PolicyRuleCreateSource {
 };
 
 /**
+ * PolicyRuleKitPhase The kit phase of a kit rule: `install` (only while the install
+ * hooks of the kits run) or `runtime` (after the install). Set
+ * only for the source `kit`.
+ */
+export enum PolicyRuleKitPhase {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for PolicyRuleKitPhase.
+     */
+    PolicyRuleKitPhaseInstall = "install",
+    PolicyRuleKitPhaseRuntime = "runtime",
+};
+
+/**
  * PolicyRuleSource Where the rule comes from. `env` is a rule of an environment file
- * (`sandpit env up`). It always has a sandbox.
+ * (`sandpit env up`). It always has a sandbox. `org` is a rule of
+ * the organisation policy. `kit` is a rule of a kit of the
+ * sandbox.
  */
 export enum PolicyRuleSource {
     /**
@@ -633,6 +1510,7 @@ export enum PolicyRuleSource {
      */
     PolicyRuleSourceApproval = "approval",
     PolicyRuleSourceEnv = "env",
+    PolicyRuleSourceKit = "kit",
     PolicyRuleSourceOrg = "org",
     PolicyRuleSourcePreset = "preset",
     PolicyRuleSourceTemplate = "template",
@@ -740,6 +1618,71 @@ export interface ProcessInfo {
     "command"?: string | null;
     "pid"?: number | null;
     "user"?: string | null;
+}
+
+/**
+ * RemoteAccess defines model for RemoteAccess.
+ */
+export interface RemoteAccess {
+    "ssh": RemoteSSHAccess;
+    "tls": RemoteTLSAccess;
+}
+
+/**
+ * RemoteSSHAccess defines model for RemoteSSHAccess.
+ */
+export interface RemoteSSHAccess {
+    /**
+     * Enabled True when the remote socket exists (`remote.ssh`).
+     */
+    "enabled": boolean;
+
+    /**
+     * Socket The path of the remote socket, or the name of its pipe on Windows.
+     */
+    "socket"?: string | null;
+}
+
+/**
+ * RemoteTLSAccess defines model for RemoteTLSAccess.
+ */
+export interface RemoteTLSAccess {
+    /**
+     * CaSha256 The SHA-256 fingerprint of the client CA certificate.
+     */
+    "ca_sha256"?: string | null;
+
+    /**
+     * Custom True when the settings give your own certificate files. Then the daemon cannot make client certificates.
+     */
+    "custom": boolean;
+
+    /**
+     * Enabled True when the TLS listener runs (`remote.tls.listen`).
+     */
+    "enabled": boolean;
+
+    /**
+     * Listen The address of the listener. With port 0 in the settings, it has the real port.
+     */
+    "listen"?: string | null;
+
+    /**
+     * Names The DNS names and IP addresses of the server certificate.
+     */
+    "names"?: string[] | null;
+
+    /**
+     * ServerFingerprint The SHA-256 fingerprint of the server certificate, in lower-case
+     * hexadecimal, as `ca_sha256`. Compare it with the certificate
+     * that the listener shows to a client.
+     */
+    "server_fingerprint"?: string | null;
+
+    /**
+     * ServerNotAfter The time when the server certificate stops.
+     */
+    "server_not_after"?: string | null;
 }
 
 /**
@@ -1230,8 +2173,23 @@ export interface Sandbox {
     "cpu_usage_ns"?: number | null;
     "created_at": string;
     "disk_usage_bytes"?: number | null;
+
+    /**
+     * Display The screen size of the virtual display. Not set for a sandbox with no display.
+     */
+    "display"?: DisplaySize | null;
     "error"?: string | null;
+
+    /**
+     * Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
+     */
+    "helper"?: SandboxHelper | null;
     "id": string;
+
+    /**
+     * Kit The kits of a sandbox. Set only for a sandbox with kits.
+     */
+    "kit"?: SandboxKitSummary | null;
 
     /**
      * Labels Labels of the sandbox, for tools such as `sandpit env up`. A
@@ -1336,7 +2294,7 @@ export interface Sandbox {
  */
 export interface SandboxCreate {
     /**
-     * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro` or `shell`.
+     * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
      */
     "agent": string;
     "agent_args"?: string[] | null;
@@ -1349,7 +2307,28 @@ export interface SandboxCreate {
      * host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
      */
     "backend"?: string | null;
+
+    /**
+     * Display Turns on the virtual display with this screen size. The display is fixed at create.
+     */
+    "display"?: DisplaySize | null;
     "env"?: { [_ in string]?: string } | null;
+
+    /**
+     * KitOptions Host values for some kit capabilities. Each host path needs the
+     * scope `admin`: `ssh_agent_socket`, `ssh_known_hosts`,
+     * `git_identity_config`, `docker_auth_config` and
+     * `skills_host_store`.
+     */
+    "kit_options"?: KitOptions | null;
+
+    /**
+     * Kits The kits of the sandbox: the workload kit first, then the mixin
+     * kits. Each reference is a registry reference or
+     * `oci-layout:PATH[:TAG]` on the daemon host. Build a kit folder
+     * first with `sandpit kit build`.
+     */
+    "kits"?: KitRefArgs[] | null;
 
     /**
      * Labels Labels of the sandbox, for tools such as `sandpit env up`. A
@@ -1359,6 +2338,13 @@ export interface SandboxCreate {
      * of printable text.
      */
     "labels"?: { [_ in string]?: string } | null;
+
+    /**
+     * Mcp Give the sandbox the MCP gateway (`MCP_GATEWAY_URL`) when the
+     * setting `mcp.gateway` is on. False turns the gateway off for
+     * this sandbox.
+     */
+    "mcp"?: boolean | null;
 
     /**
      * Mode `direct`, `mountless`, `clone` and `review` are available.
@@ -1391,6 +2377,11 @@ export interface SandboxCreate {
      * Name Sandbox name. The default is `<agent>-<workspace folder name>`.
      */
     "name"?: string | null;
+
+    /**
+     * RejectCapabilities Optional capability types of the kits to turn off, for example `ssh-agent@1`.
+     */
+    "reject_capabilities"?: string[] | null;
     "resources"?: Resources | null;
 
     /**
@@ -1420,6 +2411,127 @@ export interface SandboxCreate {
      * Worktree Make a Git worktree and a branch with this name on the host, and use it as the workspace.
      */
     "worktree"?: string | null;
+}
+
+/**
+ * SandboxDisplay The virtual display of a sandbox.
+ */
+export interface SandboxDisplay {
+    /**
+     * Enabled True when the sandbox has a display.
+     */
+    "enabled": boolean;
+
+    /**
+     * Error Why the VNC server is not ready.
+     */
+    "error"?: string | null;
+
+    /**
+     * Height The screen height. Not set when the sandbox has no display.
+     */
+    "height"?: number | null;
+
+    /**
+     * Restarts The restarts of the VNC server since the start of the sandbox.
+     */
+    "restarts"?: number | null;
+
+    /**
+     * Sandbox The sandbox name.
+     */
+    "sandbox": string;
+
+    /**
+     * Server The programs of the display, for example `Xvnc`.
+     */
+    "server"?: string | null;
+
+    /**
+     * State `off`: the sandbox does not run, or has no display. `starting`:
+     * the VNC server starts. `ready`: the VNC server accepts viewers.
+     * `failed`: the VNC server cannot start, for example because the
+     * template has no X server with VNC. The guest agent tries again.
+     */
+    "state": SandboxDisplayState;
+
+    /**
+     * Viewers The number of open viewer connections.
+     */
+    "viewers": number;
+
+    /**
+     * Width The screen width. Not set when the sandbox has no display.
+     */
+    "width"?: number | null;
+}
+
+/**
+ * SandboxDisplayState `off`: the sandbox does not run, or has no display. `starting`:
+ * the VNC server starts. `ready`: the VNC server accepts viewers.
+ * `failed`: the VNC server cannot start, for example because the
+ * template has no X server with VNC. The guest agent tries again.
+ */
+export enum SandboxDisplayState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SandboxDisplayState.
+     */
+    SandboxDisplayStateFailed = "failed",
+    SandboxDisplayStateOff = "off",
+    SandboxDisplayStateReady = "ready",
+    SandboxDisplayStateStarting = "starting",
+};
+
+/**
+ * SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
+ */
+export interface SandboxHelper {
+    "kind": SandboxHelperKind;
+
+    /**
+     * Parent The name of the sandbox that uses the helper.
+     */
+    "parent": string;
+
+    /**
+     * Server The MCP server, as `<scope>/<name>`.
+     */
+    "server": string;
+}
+
+/**
+ * SandboxHelperKind defines model for SandboxHelper.Kind.
+ */
+export enum SandboxHelperKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SandboxHelperKind.
+     */
+    SandboxHelperKindMcp = "mcp",
+};
+
+/**
+ * SandboxKitSummary The kits of a sandbox. Set only for a sandbox with kits.
+ */
+export interface SandboxKitSummary {
+    /**
+     * Phase `install`: the install hooks of the kits run. `runtime`: the install is complete.
+     */
+    "phase"?: KitPhase | null;
+
+    /**
+     * Refs The kit references, the workload kit first.
+     */
+    "refs": string[] | null;
 }
 
 /**
@@ -1460,6 +2572,11 @@ export interface Secret {
      * Env The guest variables that hold the placeholder of the secret.
      */
     "env"?: string[] | null;
+
+    /**
+     * Helper The name of the credential helper that gives the value. Set only for a helper secret.
+     */
+    "helper"?: string | null;
     "hosts"?: string[] | null;
     "kind": SecretKind;
     "name": string;
@@ -1471,10 +2588,55 @@ export interface Secret {
     "scope": string;
 
     /**
-     * Store `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows.
+     * Store `keychain`, `file`, `file+systemd-creds`, or `file+dpapi` on Windows. `helper:<name>` for a secret that a credential helper gives.
      */
     "store"?: string | null;
     "updated_at"?: string | null;
+}
+
+/**
+ * SecretHelper defines model for SecretHelper.
+ */
+export interface SecretHelper {
+    "name": string;
+
+    /**
+     * Path The path of the helper program.
+     */
+    "path": string;
+
+    /**
+     * Version The output of the verb `version`.
+     */
+    "version"?: string | null;
+}
+
+/**
+ * SecretHelperKey defines model for SecretHelperKey.
+ */
+export interface SecretHelperKey {
+    "description"?: string | null;
+    "key": string;
+}
+
+/**
+ * SecretHelperRef defines model for SecretHelperRef.
+ */
+export interface SecretHelperRef {
+    /**
+     * CacheSeconds How long the daemon keeps the value in memory. 0 means the setting `credential_helpers.cache_ttl`.
+     */
+    "cache_seconds"?: number | null;
+
+    /**
+     * Helper The name of the credential helper: the program `sandpit-credential-<helper>`, for example `vault`.
+     */
+    "helper": string;
+
+    /**
+     * Key The key of the value in the helper.
+     */
+    "key": string;
 }
 
 /**
@@ -1611,7 +2773,7 @@ export enum SecretOAuthOrigin {
  */
 export interface Service {
     /**
-     * Available True when this version of the daemon supports the service. `phase` tells when an unavailable service comes.
+     * Available True when this version of the daemon supports the service. False when this version cannot use the service.
      */
     "available"?: boolean | null;
     "env": string[] | null;
@@ -1623,6 +2785,10 @@ export interface Service {
      */
     "login_methods"?: SecretLoginMethod[] | null;
     "name": string;
+
+    /**
+     * Phase The phase of the Sandpit plan that added the service.
+     */
     "phase": number;
 }
 
@@ -1637,13 +2803,35 @@ export interface SystemInfo {
     "approvals": ApprovalSettings;
     "arch": string;
     "backends": BackendInfo[] | null;
+
+    /**
+     * Client How the client of this request is connected, and its scope.
+     */
+    "client"?: ClientAccess | null;
     "commit"?: string | null;
+
+    /**
+     * DaemonId A random ID of this daemon. It does not change when the daemon restarts.
+     */
+    "daemon_id"?: string | null;
     "default_backend": string;
+
+    /**
+     * KitCapabilities The capability types of kits that this daemon supports, for example `network-policy@2`.
+     */
+    "kit_capabilities"?: string[] | null;
+
+    /**
+     * KitSpecVersion The version of the Kit Specification that the daemon uses, for example `3.0.0-m.14`.
+     */
+    "kit_spec_version"?: string | null;
+    "mcp"?: SystemMcpInfo | null;
 
     /**
      * Mirror The pull-through registry mirror of the daemon.
      */
     "mirror"?: MirrorInfo | null;
+    "org_policy"?: SystemOrgPolicyInfo | null;
     "os": string;
     "paths": { [_ in string]?: string } | null;
     "pid"?: number | null;
@@ -1663,6 +2851,36 @@ export interface SystemInfo {
      */
     "user_sid"?: string | null;
     "version": string;
+}
+
+/**
+ * SystemMcpInfo defines model for SystemMcpInfo.
+ */
+export interface SystemMcpInfo {
+    /**
+     * Gateway True when new sandboxes get the MCP gateway (`mcp.gateway`).
+     */
+    "gateway": boolean;
+
+    /**
+     * Servers The number of MCP server definitions.
+     */
+    "servers": number;
+}
+
+/**
+ * SystemOrgPolicyInfo defines model for SystemOrgPolicyInfo.
+ */
+export interface SystemOrgPolicyInfo {
+    "name"?: string | null;
+
+    /**
+     * State `none`: the host has no organisation policy. `active`: the bundle is
+     * valid. `invalid`: the bundle is not valid. `expired`: the bundle is
+     * past its end date. With `invalid` and `expired`, the daemon refuses
+     * new sandboxes and the network of the running sandboxes.
+     */
+    "state": OrgPolicyState;
 }
 
 /**
@@ -1722,6 +2940,113 @@ export interface TemplateSave {
      */
     "stop"?: boolean | null;
 }
+
+/**
+ * Token An API token. No field has the token value.
+ */
+export interface Token {
+    "created_at": string;
+    "description"?: string | null;
+
+    /**
+     * Ephemeral True for a token that the daemon keeps in memory only. It stops when the daemon stops.
+     */
+    "ephemeral"?: boolean | null;
+    "expires_at"?: string | null;
+    "id": string;
+
+    /**
+     * LastUsedAt The time of the last use, rounded down to the start of the minute.
+     */
+    "last_used_at"?: string | null;
+    "name": string;
+
+    /**
+     * Roots The host folders that a `run` token can use as a workspace or a mount. A `run` token with no roots makes only sandboxes with no workspace.
+     */
+    "roots"?: string[] | null;
+
+    /**
+     * Scope The scope of a token: `read` < `run` < `admin`. Only `admin` can change policy or secrets.
+     */
+    "scope": TokenScope;
+}
+
+/**
+ * TokenScope The scope of a token: `read` < `run` < `admin`. Only `admin` can change policy or secrets.
+ */
+export enum TokenScope {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for TokenScope.
+     */
+    TokenScopeAdmin = "admin",
+    TokenScopeRead = "read",
+    TokenScopeRun = "run",
+};
+
+/**
+ * Volume defines model for Volume.
+ */
+export interface Volume {
+    "created_at"?: string | null;
+
+    /**
+     * InUse True when a running sandbox uses the volume.
+     */
+    "in_use": boolean;
+    "name": string;
+
+    /**
+     * Owner The identity of the kit that asked for the volume.
+     */
+    "owner"?: string | null;
+
+    /**
+     * Path The guest path of the volume.
+     */
+    "path": string;
+
+    /**
+     * Sandbox The name of the sandbox of the volume. The sandbox can be removed.
+     */
+    "sandbox": string;
+
+    /**
+     * SizeBytes The size that the kit asks for. Sandpit does not enforce it.
+     */
+    "size_bytes"?: number | null;
+
+    /**
+     * Storage `block`: data on the host disk, which stays when the sandbox is removed. `tmpfs`: data in memory, which is empty after each stop.
+     */
+    "storage": VolumeStorage;
+
+    /**
+     * UsedBytes The disk space that a block volume uses on the host.
+     */
+    "used_bytes"?: number | null;
+}
+
+/**
+ * VolumeStorage `block`: data on the host disk, which stays when the sandbox is removed. `tmpfs`: data in memory, which is empty after each stop.
+ */
+export enum VolumeStorage {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for VolumeStorage.
+     */
+    VolumeStorageBlock = "block",
+    VolumeStorageTmpfs = "tmpfs",
+};
 
 /**
  * WorkspaceMode `direct`, `mountless`, `clone` and `review` are available.

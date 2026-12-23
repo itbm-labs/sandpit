@@ -1,0 +1,30 @@
+ Sandpit  1 Sandboxes  [2 Approvals (1)]  3 Network   4 Secrets   5 Templates   6 System       live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  SANDBOX      KIND      REQUEST                                                         EXPIRES
+> codex-tools  kit       Python tools                                                    in 5m0s    
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Request      Python tools
+ Sandbox      codex-tools
+ Kind         kit
+ Kits         sha256:1234
+ References   ghcr.io/acme/python-kit:1
+ New: new capability (network@1): *.pypi.org:443
+   Warning: a wildcard host
+ New: new capability (privileged@1)
+ Optional: network@1 (telemetry)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Denied https://docs.example.org/start?x=\a.
+ enter/o allow once • s allow for sandbox • A allow always • d deny • / filter • ? help • q quit

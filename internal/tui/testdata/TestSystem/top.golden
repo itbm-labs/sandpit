@@ -1,0 +1,30 @@
+ Sandpit   1 Sandboxes    2 Approvals    3 Network    4 Secrets    5 Templates   [6 System]    live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Daemon
+   Health                 ok
+   Version                0.1.0-fake (abc1234)
+   OS/arch                linux/amd64
+   PID                    4242
+   Access                 admin over local
+   Sandboxes              3 (1 running)
+
+ Backends
+   Default                gvisor
+   gvisor                 available
+   libkrun                not available: /dev/kvm is not available
+
+ Policy and services
+   Preset                 balanced
+   Approvals              on (30 s timeout)
+   Organisation policy    none
+   Secret store           file
+   Registry mirror        on at http://registry.sandpit.internal:5000; cache 5.0 MiB of 20.0 GiB
+   MCP gateway            on for new sandboxes; 0 server definitions
+   Kit spec               3.0.0-m.14
+
+ Paths
+   socket                 /run/sandpit/sandpitd.sock
+
+ Disk use
+ Read at 12:00:00. Press r to read again. Lines 1-26 of 42.
+ ↑/k up • ↓/j down • ? help • q quit

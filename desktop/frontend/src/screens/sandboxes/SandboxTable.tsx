@@ -9,7 +9,7 @@ import { formatBytes, formatPercent } from "../../lib/format.ts";
 import { href, pathFor } from "../../lib/router.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import { type Action, canDo, hostFolder, startOrStop } from "./model.ts";
+import { type Action, canDo, editorTitle, hostFolder, startOrStop } from "./model.ts";
 
 export interface SandboxTableProps {
   rows: readonly SandboxRow[];
@@ -18,6 +18,11 @@ export interface SandboxTableProps {
   /** busy maps a sandbox ID to the action of the app that runs, for example "Stopping". */
   busy: Readonly<Record<string, string>>;
   onAction: (action: Action, sb: api.Sandbox) => void;
+  /**
+   * ssh tells that the preference "Open VS Code and Cursor in the sandbox"
+   * is on: then a sandbox with no host folder can open in an editor.
+   */
+  ssh?: boolean;
 }
 
 const modeLabels: Record<string, string> = {
@@ -26,7 +31,7 @@ const modeLabels: Record<string, string> = {
   mountless: "no folder",
 };
 
-export function SandboxTable({ rows, loaded, busy, onAction }: SandboxTableProps) {
+export function SandboxTable({ rows, loaded, busy, onAction, ssh = false }: SandboxTableProps) {
   return (
     <div className="table-wrap">
       <table className="table" data-testid="sandboxes-table">
@@ -50,7 +55,7 @@ export function SandboxTable({ rows, loaded, busy, onAction }: SandboxTableProps
         </thead>
         <tbody>
           {rows.map((row) => (
-            <Row key={row.sandbox.id} row={row} busy={busy[row.sandbox.id] ?? ""} onAction={onAction} />
+            <Row key={row.sandbox.id} row={row} busy={busy[row.sandbox.id] ?? ""} onAction={onAction} ssh={ssh} />
           ))}
           {rows.length === 0 ? (
             <tr>
@@ -72,7 +77,7 @@ export function SandboxTable({ rows, loaded, busy, onAction }: SandboxTableProps
   );
 }
 
-function Row({ row, busy, onAction }: { row: SandboxRow; busy: string; onAction: SandboxTableProps["onAction"] }) {
+function Row({ row, busy, onAction, ssh }: { row: SandboxRow; busy: string; onAction: SandboxTableProps["onAction"]; ssh: boolean }) {
   const sb = row.sandbox;
   const name = cleanText(sb.name, 64);
   const folder = hostFolder(sb);
@@ -150,10 +155,10 @@ function Row({ row, busy, onAction }: { row: SandboxRow; busy: string; onAction:
                 title: folder ? undefined : "The sandbox has no folder on the host",
               },
               {
-                label: "Open in the editor",
+                label: "Open in an editor",
                 onSelect: act("editor"),
-                disabled: !canDo("editor", sb, isBusy),
-                title: folder ? undefined : "The sandbox has no folder on the host",
+                disabled: !canDo("editor", sb, isBusy, ssh),
+                title: editorTitle(sb, ssh),
               },
               { label: "Remove…", onSelect: act("remove"), disabled: !canDo("remove", sb, isBusy), danger: true },
             ]}

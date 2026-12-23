@@ -4,11 +4,14 @@
 // part, add one import line below, for example: import "./Updates.tsx";
 
 import "./DaemonSection.tsx";
+import "./RemoteSection.tsx";
 import "./DefaultsSection.tsx";
+import "./PluginsSection.tsx";
 import "./ApprovalsSection.tsx";
 import "./AppSection.tsx";
 import "./Updates.tsx";
 import "./LogSection.tsx";
+import "./SinksSection.tsx";
 import "./DoctorSection.tsx";
 
 import { Page } from "../../components/Page.tsx";

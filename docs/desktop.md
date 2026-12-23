@@ -99,8 +99,17 @@ The app needs the Microsoft Edge WebView2 Runtime. See
 Start Sandpit from the menu of your desktop, or run `sandpit-desktop`.
 
 The app connects to the daemon of your user. It uses the same socket as
-the CLI. To connect to another socket, start the app with the `--host`
-option, as with `sandpit --host`.
+the CLI. To connect to another socket on this computer, start the app with
+the `--host` option, as with `sandpit --host`.
+
+The app connects only to the local daemon of your user. It refuses a
+remote daemon: a `--host` value or a `SANDPIT_HOST` value that starts with
+`ssh://` or `tcp://`, or that is the name of a saved host of
+[`sandpit host`](cli.md#sandpit-host). The app then stops with exit code 2
+and tells which value to change. The name `local` selects the local
+daemon, as in the CLI. To use a remote daemon, use the CLI with `--host`.
+Programs on other computers can still use the daemon of this computer.
+See [Remote access](#remote-access).
 
 When the daemon does not run, the app shows the message "The app cannot
 reach the Sandpit daemon." To start the daemon:
@@ -146,8 +155,9 @@ bar shows the state and the version of the daemon.
 The **Sandboxes** screen lists all sandboxes, with their agent, workspace,
 backend, state and resource use. Each row has buttons to open a terminal,
 to start or stop the sandbox, and a **More** menu. The menu opens the
-workspace folder, opens the workspace in your editor, or removes the
-sandbox.
+workspace folder, opens the sandbox in an editor (see
+[Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
+the sandbox.
 
 To make a sandbox:
 
@@ -157,11 +167,55 @@ To make a sandbox:
 4. Select the workspace folder.
 5. Optional: type a name.
 6. Optional: select a backend.
-7. Select **Create**.
+7. Optional: select a screen size in **Display**. The sandbox then gets a
+   virtual screen, which you see in the **Display** tab (see
+   [The Display tab](#the-display-tab)). You cannot add or change the
+   display after you make the sandbox.
+8. Select **Create**.
 
 ![The New sandbox dialog](images/desktop/new-sandbox.png)
 
 See [workspaces.md](workspaces.md) for the workspace modes.
+
+#### Open a sandbox in an editor
+
+**Open in an editor** in the **More** menu opens a sandbox in your editor.
+
+VS Code and Cursor open the sandbox over SSH. The editor then runs its
+server and its extensions in the sandbox, and it shows the files in the
+sandbox. This also works for a sandbox with no folder on the host. The app
+does the same steps as
+[`sandpit editor open`](cli.md#sandpit-editor-open):
+
+1. It writes the SSH host entry and the host key of the sandbox to the SSH
+   files of Sandpit. The host name is `NAME.sandpit`.
+2. It adds the Include line of Sandpit to `~/.ssh/config`. A dialog asks
+   you first. If you select **Cancel**, the file does not change, and the
+   app shows the line to add. The editor finds the sandbox only after you
+   add the line. The app does not change a `~/.ssh/config` that is a
+   symbolic link.
+3. It starts the sandbox if the sandbox is stopped.
+4. It opens the working folder of the sandbox in the editor.
+
+A note above the table shows the host name. The note also tells you when
+the network policy of the sandbox does not allow the hosts from which the
+editor downloads its server. Allow the hosts in the **Network** tab of the
+sandbox, or run the command in the note.
+
+The editor needs its SSH extension: Remote - SSH
+(`ms-vscode-remote.remote-ssh`) for VS Code, or Remote SSH
+(`anysphere.remote-ssh`) for Cursor. The app does not check the
+extension. `sandpit editor open NAME` shows a warning when the extension
+is missing.
+
+The other editors open the host folder of the sandbox. They cannot open a
+sandbox with no host folder.
+
+To open the host folder in VS Code and Cursor too:
+
+1. Go to **Settings** > **App**.
+2. Clear **Open VS Code and Cursor in the sandbox (SSH)**.
+3. Select **Save**.
 
 ### A sandbox
 
@@ -170,17 +224,32 @@ tabs:
 
 - **Terminal**: a terminal in the sandbox. Select **Agent session** or
   **Shell**. The terminal shows the exit code when the session ends.
+- **Display**: only for a sandbox with a display. The tab shows the
+  screen of the sandbox, and sends your keyboard and mouse to it (see
+  [The Display tab](#the-display-tab)).
 - **Network**: the network decisions of the sandbox. Each row has
   **Allow** and **Deny** buttons. They add a rule for the host and port of
-  the row, for this sandbox or for all sandboxes.
+  the row, for this sandbox or for all sandboxes. A row of an MCP call
+  shows the server and the tool. A network rule does not change an MCP
+  call, so this row has no rule buttons. A network rule also does not
+  change a DNS query, a connection to a kit host port or a blocked
+  secret. On such a row, **Allow** and **Deny** show an error and add no
+  rule. For a DNS query, use the row of the connection to the host. A
+  row of a connection of the MCP gateway to a remote server shows the
+  host with an **MCP** badge. A rule that denies this host also blocks
+  the gateway. Select **MCP gateway** in **Show** to see only the rows of
+  the MCP gateway.
 - **Changes**: only for a sandbox in review mode. The tab lists the changes
   in the review copy of the workspace. Select the changes, then show their
   patch, apply them to your workspace, or discard them. The patch and the
   apply send the digests of the list, so the apply writes only the
   content that the patch showed. When the sandbox changed a file after
   the list, the patch fails. Select **Refresh** to load the list again.
-- **Settings**: the details of the sandbox, its published ports, its rules
-  and its secrets.
+- **Settings**: the details of the sandbox, its published ports, its
+  rules, its secrets and its MCP servers (see
+  [MCP servers in a sandbox](#mcp-servers-in-a-sandbox)). For a sandbox
+  with kits, the tab also shows the kits, the kit phase, the kept data of
+  an earlier sandbox and the permissions of the kits (see [Kits](#kits)).
 
 ![The terminal of a sandbox](images/desktop/terminal.png)
 
@@ -190,6 +259,53 @@ tabs:
 
 ![The Settings tab of a sandbox](images/desktop/sandbox-settings.png)
 
+#### The Display tab
+
+The **Display** tab shows the virtual screen of a sandbox. A sandbox has a
+display only when you select a screen size in the **New sandbox** dialog,
+or when you make it with `sandpit run --display` or
+`sandpit create --display`. See [display.md](display.md) for the display,
+the VNC server in the template, and the CLI.
+
+![The Display tab of a sandbox](images/desktop/display.png)
+
+The tab connects to the display when the sandbox runs and its VNC server
+is ready. Then:
+
+- Click the screen to give it the keyboard focus. The tab sends your keys,
+  your mouse movements, your clicks and the mouse wheel to the sandbox.
+- **Scale to fit** makes the screen fit the tab. Clear it to see the screen
+  at its full size, with scroll bars.
+- **Send Ctrl+Alt+Del** sends these keys to the sandbox. Your computer does
+  not get them.
+- **Disconnect** closes the connection. **Connect again** opens a new
+  connection.
+- The status line shows the state of the connection, the screen size and
+  the name of the desktop.
+
+The tab never shares a clipboard. Text that you copy on your computer does
+not go to the sandbox, and text that you copy in the sandbox does not come
+to your computer. To put text into the sandbox:
+
+1. Click the window in the sandbox that must get the text.
+2. Type or paste the text in **Copy text to the sandbox**.
+3. Select **Type into the sandbox**.
+
+The app types the text as key presses. It types at most 2000 characters at
+a time. It types letters, digits, signs, tabs and line breaks. It leaves
+out the other control characters. A program in the sandbox gets the text as if you
+typed it.
+
+The tab closes the connection when you go to another tab or screen. Each
+open tab is one viewer of the display. A display has at most 4 viewers at
+the same time, also from `sandpit display`. The app has at most 8 display
+connections open at the same time.
+
+The tab shows a note when the display does not work, for example when the
+template has no VNC server. The note shows the error of the sandbox. The
+sandbox tries again to start the display, and the tab connects when the
+display is ready.
+
 ### Network policy
 
 The **Network policy** screen shows the preset and the global rules. Use it
@@ -197,6 +313,44 @@ to change the preset and to add or remove rules. See
 [network-policy.md](network-policy.md).
 
 ![The Network policy screen](images/desktop/policy.png)
+
+#### An organisation policy
+
+Your organisation can install a signed policy on this computer. See
+[org-policy.md](org-policy.md). When the daemon has an active
+organisation policy, a banner at the top of the **Network policy** screen
+shows these facts:
+
+- The name and the serial number of the policy.
+- The mode. In open mode, your rules also apply. In closed mode, a host
+  needs an allow rule of the organisation.
+- The preset that the policy sets, or the widest preset that it allows.
+- The approval setting, when the policy turns approvals off.
+- The number of locked rules and of decision hooks.
+- The signing key and the end date.
+
+The banner turns yellow when the policy ends in less than 7 days. Ask your
+administrator for a new policy bundle before the end date.
+
+The organisation policy changes the screen:
+
+- A rule of the policy has the source **Organisation** and a padlock. You
+  cannot change or remove a locked rule.
+- A preset that the policy does not allow has a padlock and the reason.
+  You cannot select it.
+- **Test a URL** tells you when the organisation policy made the decision.
+  You cannot change this decision with a rule.
+
+When the policy is expired or not valid, the banner is red. It shows the
+error of the daemon and the bundle folder. The daemon then refuses to make
+or start a sandbox, and it blocks the network of the running sandboxes.
+See [Fail closed](org-policy.md#fail-closed).
+
+The daemon reads the bundle again within 30 seconds of a change. To read
+it at once, select **Load the policy again** in the banner. The screen
+also reads the policy again when the daemon sends a change event.
+
+![The banner of an organisation policy](images/desktop/policy-org.png)
 
 ### Secrets, Templates and Settings
 
@@ -206,20 +360,309 @@ to change the preset and to add or remove rules. See
   **Remove** to remove a secret. Use **Sign in** to log in to a service
   with OAuth, with the browser, manual or device method. The app never
   shows a secret value. See [credentials.md](credentials.md) and
-  [OAuth logins](credentials.md#oauth-logins).
-- **Templates** lists the templates and the saved templates. Use **Pull a
-  template** and **Build a template** to get a template, and **Remove** to
-  remove one. Use **Save a sandbox** to save a sandbox as a template. You
+  [OAuth logins](credentials.md#oauth-logins). Use **Use a helper** or
+  **Use a credential helper** to get the value of a secret from a
+  credential helper (see [Credential helpers](#credential-helpers)). The
+  **MCP servers** tab of the screen shows the MCP servers (see
+  [MCP servers](#mcp-servers)).
+- **Templates** lists the templates and the saved templates. The
+  **Kits** tab of the screen shows the kits (see [Kits](#kits)). Use
+  **Pull a template** and **Build a template** to get a template, and
+  **Remove** to remove one. Use **Save a sandbox** to save a sandbox as a template. You
   can stop a running sandbox first, leave out paths, and also save the
   workspace of a sandbox in mountless or clone mode. You can cancel a save
   or a build. See [templates.md](templates.md) and
   [Save a sandbox as a template](templates.md#save-a-sandbox-as-a-template).
-- **Settings** has the settings of the daemon and of the app, the daemon
-  log and the results of `sandpit doctor`.
+- **Settings** has the settings of the daemon and of the app, the remote
+  access of the daemon (see [Remote access](#remote-access)), the event
+  sinks (see [Event sinks](#event-sinks)), the driver plug-ins (see
+  [Plug-ins](#plug-ins)), the daemon log and the results of
+  `sandpit doctor`.
 
 ![The Secrets screen](images/desktop/secrets.png)
 
 ![The Templates screen](images/desktop/templates.png)
+
+### Credential helpers
+
+A credential helper is a program on this computer that gives the value of
+a secret, for example from a password manager. The secret store of Sandpit
+keeps only a link: the name of the helper and the key of the value in the
+helper. See [Credential helpers](credentials.md#credential-helpers).
+
+To link a secret to a helper:
+
+1. On the **Secrets** screen, select **Use a helper** in the row of the
+   secret. To link a new custom secret, select **Use a credential helper**
+   at the top of the screen.
+2. Select the secret and the scope, if the dialog asks for them.
+3. For a new custom secret, type its name, its host and its variables.
+4. Select the helper.
+5. Type the key of the value in the helper. To find a key, select **List
+   the keys**. Then select a key in the list.
+6. Optional: type a cache time in seconds.
+7. Select **Use the helper**.
+
+The row of the secret then shows **Helper** and the name of the helper.
+The app never shows the key of a linked secret, and it never gets the
+value.
+
+- The daemon finds a helper `NAME` as the program
+  `sandpit-credential-NAME` in the folders of the setting
+  `credential_helpers.dirs`. The default folder is `<config>/helpers`,
+  for example `~/.config/sandpit/helpers`.
+- The daemon keeps a value from a helper in memory for the time of the
+  setting `credential_helpers.cache_ttl`. The default is 5 minutes. The
+  cache time of one secret is 0 or from 10 to 86400 seconds. 0 uses the
+  setting.
+- When you link a secret to a helper, the daemon removes the value that
+  its store has for the secret. **Set key**, **Set** and
+  **Change the value** are then off. To give the secret a value again,
+  remove the secret first. The value in the helper stays.
+- Your organisation can limit the helpers. The dialog shows only the
+  helpers that the organisation policy allows. When the organisation
+  policy is expired or not valid, the daemon allows no helper.
+
+![The Secrets screen with a secret that gets its value from a helper](images/desktop/secrets-helper.png)
+
+### Remote access
+
+**Settings** > **Remote access** shows how programs on other computers can
+use the daemon of this computer:
+
+- **SSH** shows if the remote socket exists, and its path. A client
+  connects to it with `--host ssh://USER@HOST`. The daemon setting
+  `remote.ssh` turns it on or off.
+- **TLS** shows the TLS listener: its address, its names, the SHA-256
+  fingerprint of the client CA and the expiry of the server certificate.
+  The daemon settings `remote.tls.listen` and `remote.tls.names` turn it
+  on. See [configuration.md](configuration.md).
+- **API tokens** lists the tokens of the daemon, with their scope, expiry,
+  last use and roots. The daemon keeps only a hash of each token, so the
+  app cannot show a token value.
+
+To revoke a token:
+
+1. Select **Revoke** in the row of the token.
+2. Read the question in the dialog.
+3. Select **Revoke**.
+
+The token stops at once. You cannot undo this.
+
+The app does not make tokens or client certificates, so that no token
+value and no private key goes into the app. To give access to another
+computer, run one of these commands on this computer:
+
+```console
+$ sandpit token create NAME --scope SCOPE
+$ sandpit system tls client create NAME --scope SCOPE
+```
+
+The first command shows the token value once. The second command writes a
+bundle file with a client certificate and a token. See
+[`sandpit token`](cli.md#sandpit-token) and
+[`sandpit system tls client create`](cli.md#sandpit-system-tls-client-create).
+
+### Event sinks
+
+**Settings** > **Event sinks** lists the event sinks of the daemon. An
+event sink gets a copy of the daemon events, for example a file, a syslog
+server or a SIEM. The daemon setting `event_sinks` gives your sinks, and
+the organisation policy can add more. See [event-sinks.md](event-sinks.md).
+
+Each row shows the name, the type, the protocol and the format of a sink,
+its state and the last error, the counts of the events, and the time of
+the last delivery. A sink of the organisation policy has the mark
+**Organisation**. You cannot change or remove it in the settings.
+
+The app cannot add or change a sink. Change the setting `event_sinks` in
+the configuration file of the daemon.
+
+An `otlp` or `http` sink can send credential headers, for example an
+`Authorization` header. A sink of the organisation policy can also have a
+credential. To set the credential of a sink:
+
+1. Select **Set** in the row of the sink.
+2. Type the name of the header. The first name is `Authorization`.
+3. Type the value of the header, for example `Bearer <token>`.
+4. To add one more header, select **Add a header**. A credential has at
+   most 16 headers.
+5. Select **Save the credential**.
+
+The app sends the values to the daemon and then clears the fields. The
+daemon keeps the values in its secret store. The app never gets a value
+back, so it cannot show which headers a credential has. A new credential
+replaces all headers of the old credential. The sink uses the new
+credential at its next send.
+
+To remove the credential of a sink, select **Remove** in its row. A
+failing sink with HTTP status 401 or 403 in its error needs a new
+credential.
+
+The command
+[`sandpit system sinks credential NAME`](cli.md#sandpit-system-sinks-credential)
+does the same in a terminal. Its option `--remove` removes the credential.
+
+![The Event sinks part of the settings](images/desktop/settings-sinks.png)
+
+### Plug-ins
+
+**Settings** > **Plug-ins** lists the driver plug-ins of the daemon. A
+driver plug-in is a program that gives the daemon one more backend for
+sandboxes. See [plugins.md](plugins.md).
+
+Each row shows the backend name of a plug-in, its state and its error,
+the path and the SHA-256 sum of its program, and its capabilities. The
+command [`sandpit system plugins`](cli.md#sandpit-system-plugins) shows
+the same list.
+
+The list is read-only. The setting `drivers.plugins` of the daemon adds a
+plug-in with the SHA-256 sum of its program. The daemon starts the
+plug-ins only when it starts. So a plug-in that failed starts again only
+when the daemon starts again. Your organisation can turn the plug-ins off.
+
+![The Plug-ins part of the settings](images/desktop/settings-plugins.png)
+
+### Kits
+
+The **Kits** tab of the **Templates** screen shows the kits on this
+computer. A kit adds tools and permissions to a sandbox. See
+[kits.md](kits.md). The tab has these parts:
+
+- **Kits**: the kits in the kit store, with their kind, capabilities,
+  size and use. Use **Pull a kit** to pull a kit from a registry. Use
+  **Build a kit** to build a kit from a folder with the CLI. Use
+  **Remove** to remove a kit that no sandbox uses.
+- **Grants**: the stored grants. A grant keeps your "Always" answer for a
+  set of kits with their arguments. Use **Revoke** to remove a grant. The
+  next sandbox with these kits then asks for an approval again.
+- **Volumes**: the kit volumes, with their sandbox, path and use. Use
+  **Remove** to remove a volume and its data. You cannot remove a volume
+  that a running sandbox uses.
+- **Host folders**: the folders on this computer that kits use
+  (host-mount@1). Use **Remove** to remove a folder and its content.
+- **Kit builds**: the last kit builds, with their output. Use **Cancel**
+  to stop a build.
+
+To see what a set of kits asks for:
+
+1. Select **Inspect kits**, or select **Inspect** in the row of a kit.
+2. Type one kit on each line: the workload kit first, then the mixin
+   kits. Write the arguments of a kit after its reference, as
+   `REF,NAME=VALUE`.
+3. Select **Inspect**.
+
+The inspection shows the kits, the new permissions that no grant covers,
+the permission surface and the capabilities. It shows the names of the
+kit arguments, but not their values. Clear the box of an optional
+capability to turn it off. To store a grant for the shown permissions,
+select **Store a grant**, then **Store the grant**.
+
+The app shows the names, descriptions and paths of kits only as text.
+It never loads the icon of a kit. A build argument or a kit argument can
+be private, so an error never shows its value. The app forgets the
+values of build arguments when the build starts. It keeps the values of
+kit arguments only while the inspection shows.
+
+![The Kits tab of the Templates screen](images/desktop/kits.png)
+
+### MCP servers
+
+The **MCP servers** tab of the **Secrets** screen shows the MCP server
+definitions of the daemon. The gateway of each sandbox connects to these
+servers for the agents. The keys and the OAuth tokens of a server stay
+on the host of the daemon. A sandbox never gets them.
+
+Each row shows the name and the scope of a server, its address or its
+program, its authentication and its state. The scope is **All
+sandboxes** or the name of one sandbox. The state tells if the server
+waits for an approval, if it is on or off, and if it needs a sign-in.
+
+To add a remote server:
+
+1. Select **Add a remote server**.
+2. Type a name: 1 to 32 lower-case letters, digits and "-".
+3. Select the scope.
+4. Type the address of the server. The address must start with
+   `https://`.
+5. Select the transport: **Streamable HTTP**, or **SSE** for an older
+   server.
+6. Select the authentication: **None**, **A secret from the Secrets tab**
+   or **OAuth login**.
+7. For a secret, type the name of the secret and select how the gateway
+   sends it.
+8. Select **Add**.
+
+The dialog takes the name of a secret, not its value. Set the value on
+the **Secrets** tab. To add a server that runs a program, use
+`sandpit mcp add` or an environment file (see
+[environment-files.md](environment-files.md#mcp-servers)). The program
+runs in a helper sandbox.
+
+A definition from an environment file waits for your approval. The
+gateway does not use it until you approve it. To approve a definition:
+
+1. Select **Check and approve** in its row.
+2. Read the definition. Check the address, the program, the secrets and
+   the hosts of the helper sandbox.
+3. Select **Approve**.
+
+The dialog reads the definition from the daemon again when it opens. The
+approval is for the definition that the dialog shows.
+
+To sign in to a server with an OAuth login:
+
+1. Select **Sign in** in the row of the server.
+2. Select **Sign in with the browser** or **Copy the address from the
+   browser**.
+3. Select **Sign in**. The app asks before it opens the sign-in page.
+4. Sign in on the page.
+5. For the copy method, copy the full address from the address bar of
+   the browser. Paste it in the dialog, then select **Send**.
+
+The browser method needs the daemon on this computer. For a daemon on a
+remote host, use the copy method. The app does not show the address that
+you paste, and it clears the field before it sends the address.
+
+The other buttons of a row:
+
+- **Sign out** removes the login of the server from the host. It is
+  also there when the tokens do not work any more.
+- **Turn off** and **Turn on** change the server for all the sandboxes of
+  its scope.
+- **Details** shows the definition.
+- **Remove** removes the definition. The secrets stay on the **Secrets**
+  tab.
+
+![The MCP servers tab of the Secrets screen](images/desktop/mcp-servers.png)
+
+### MCP servers in a sandbox
+
+The **Settings** tab of a sandbox shows the MCP servers of the sandbox.
+The section shows the address of the gateway in the sandbox. For each
+server, it shows the scope, the transport, the state, the number of
+tools, the time of the last call and the last error. A stdio server
+also shows its helper sandbox.
+
+- Select **Turn off** to turn off a server for this sandbox only. For a
+  server of all sandboxes, the app adds a turned-off copy to the scope of
+  the sandbox.
+- Select **Turn on** to turn the server on again for this sandbox. The
+  app removes the copy, so the sandbox uses the definition of all
+  sandboxes again.
+- Select **Sign in** or **Check and approve** to open the **MCP servers**
+  tab of the **Secrets** screen.
+- Select **Show the tools** to list the tools of the servers that are
+  ready. The sandbox must run. The list shows the description of each
+  tool, and tells if the definition blocks the tool.
+
+When the sandbox has no MCP gateway, the section tells you so. A sandbox
+has no gateway when you made it with `--no-mcp`, or when the daemon
+setting `mcp.gateway` is off. A change of the setting applies when the
+sandbox starts again.
+
+The names, descriptions and errors come from the MCP servers. The app
+shows them only as text.
 
 ## The tray icon
 
@@ -298,6 +741,37 @@ To protect you from a click by mistake, the buttons stay off for a short
 time (750 ms) after the window shows. The app also refuses an allow in
 this time. Press Escape to deny the request at the top of the window.
 
+### Kit approvals
+
+With approvals on, a sandbox with kits asks for an approval when the kits
+need permissions that no grant covers. The window shows the kits, their references and
+the new permissions, one row for each permission, as
+`KIND (TYPE): DETAIL`. A permission with a risk has a warning, for
+example for a Docker engine that runs as root.
+
+When the sandbox gets the volumes of an earlier sandbox with the same
+name, the window shows one line for each volume, as
+`Kept volume: PATH (volume NAME, SIZE)`. These volumes keep the data of
+the earlier sandbox. If the new sandbox must not see that data, deny the
+request.
+
+An optional capability has a box. The kits also work without it. Clear
+the box to turn the capability off before you allow the request.
+
+The buttons of a kit approval are:
+
+| Button | Result |
+| --- | --- |
+| **Deny** | Stops the create or the recreate of the sandbox. This is the default, and it has the focus. |
+| **Allow once** | Allows this create or recreate only. |
+| **Always for these kits** | Allows the create or recreate, and stores a grant. Sandboxes with the same kits and arguments then do not ask again. |
+
+Because the focus is on **Deny**, Enter denies the request. The
+notification of a kit approval has only **Deny**. To allow the request,
+look at the permissions in the window first.
+
+![A kit approval in the approval window](images/desktop/approval-window-kit.png)
+
 ### The Approvals view
 
 The **Approvals** screen of the main window lists all requests that wait,
@@ -314,8 +788,8 @@ network request or an SSH signature has two actions:
 - **Allow once** allows this request only.
 - **Deny** blocks this request.
 
-A notification of a web page has only **Deny**. To allow a web page, open
-the app. A click on the notification shows the approval window. When more
+A notification of a web page or of a kit approval has only **Deny**. To
+allow a web page or kits, open the app. A click on the notification shows the approval window. When more
 than three approvals wait, the app shows one summary notification and no
 notification for each request.
 
@@ -390,6 +864,31 @@ With no tray, the app works without the icon:
   frame with "403 Forbidden".
 - The app shows all text from a sandbox as plain text, also in the tray
   menu and in the notifications.
+- The app shows the definitions, tool names, tool descriptions and errors
+  of MCP servers only as plain text. It never gets an OAuth token or the
+  value of a header of an MCP server.
+- The app connects only to the local daemon of your user. It refuses an
+  `ssh://` or `tcp://` host and the name of a saved host.
+- The app never gets an API token value or a private key of a TLS client.
+  It shows the tokens without their values, and it can revoke a token
+  after a native dialog. Make tokens and client bundles with the CLI.
+- The app shows the organisation policy, the event sinks, the driver
+  plug-ins and the credential helpers only as plain text.
+- The app sends the values of a sink credential to the daemon and then
+  clears the fields. The daemon never sends a value back to the app.
+- The app never gets the value of a secret from a credential helper. It
+  sends only the name of the helper and the key to the daemon.
+- **Open in an editor** gives the editor only a `vscode-remote://` address
+  that the app makes from the host name and the folder of the sandbox. The
+  editor gets it as one argument, never through a shell.
+- The **Display** tab opens no socket in the page. The page sends and gets
+  the bytes of the display through the app, and the app connects to the
+  display through the daemon. The tab draws the screen as pixels on a
+  canvas. It shows the desktop name and the errors of the display as plain
+  text.
+- The **Display** tab never reads or writes the clipboard of your
+  computer. It sends no clipboard text to the sandbox, and it ignores the
+  clipboard text of the sandbox.
 
 ## Correct problems
 
@@ -410,14 +909,54 @@ The tray icon does not show.
 :   Install a tray extension on GNOME (see
     [GNOME and the tray icon](#gnome-and-the-tray-icon)).
 
+The app stops with "the --host value is a remote daemon" or "SANDPIT_HOST is a remote daemon".
+:   The app connects only to the local daemon. Start it with no `--host`,
+    or with a `unix://` or `npipe://` host. Unset `SANDPIT_HOST`, or set it
+    to a local host. Use the CLI for a remote daemon.
+
+VS Code or Cursor opens, but it cannot connect to the sandbox.
+:   Install the SSH extension of the editor (see
+    [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)). Make sure
+    that `~/.ssh/config` has the Include line of Sandpit: run
+    `sandpit editor setup`. Read the note above the table of the
+    **Sandboxes** screen, and allow the hosts that it names.
+
+The **Network policy** screen shows "The organisation policy has expired" or "The organisation policy is not valid".
+:   The daemon refuses new sandboxes and blocks the network of the running
+    sandboxes. Ask your administrator for a new policy bundle. Then select
+    **Load the policy again**. To see the error, run
+    `sandpit policy org show`. See [org-policy.md](org-policy.md).
+
+The **Display** tab shows "The display of the sandbox does not work".
+:   The template has no VNC X server, or the server stopped. Install
+    TigerVNC `Xvnc` in the template, or use the base template of Sandpit.
+    The sandbox tries again to start the display. See
+    [display.md](display.md#correct-problems).
+
+The **Display** tab shows "Cannot connect to the display" and "4 open display viewers".
+:   A display has at most 4 viewers at the same time. Close a viewer, for
+    example another **Display** tab or a `sandpit display` command. Then
+    select **Connect again**.
+
+A sandbox has no **Display** tab.
+:   The sandbox has no display. You cannot add a display to a sandbox.
+    Make a new sandbox, and select a screen size in **Display**.
+
 The app does not start on Ubuntu 22.04 or Red Hat Enterprise Linux 9.
 :   These systems do not have WebKitGTK 6.0. Use the CLI.
 
 ## Test the app
 
 The end-to-end tests of the app run the real app under Xvfb on Linux. The
-tests use a fake daemon, and one test uses a real daemon with the gVisor
+tests use a fake daemon, and two tests use a real daemon with the gVisor
 backend. The screenshots on this page come from these tests.
+
+The fake daemon (`sandpit-desktop-fake`) gives the sandbox `claude-my-app`
+a demo desktop, so that you can try the **Display** tab with no real
+sandbox. Each character that you type adds a block to its window, and each
+click adds a dot. The real daemon test of the display installs TigerVNC
+with `apk` in an Alpine sandbox, so it needs network access to the Alpine
+package hosts.
 
 1. Build the front end of the app:
 

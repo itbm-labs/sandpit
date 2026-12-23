@@ -7,6 +7,18 @@
 // When the program name is "sandpit-browser", sandpit-init runs as the
 // BROWSER shim of the guest (guestproto.BrowserShim). The shim sends a URL
 // to the guest agent, and the daemon opens it in a browser on the host.
+// The program name "xdg-open" (guestproto.KitOpenURLHelper, the helper of
+// open-url@1) runs the same shim.
+//
+// When the program name is the name of a clipboard helper of clipboard@1
+// (guestproto.KitClipboardHelpers, for example "wl-copy" or "xclip"),
+// sandpit-init runs as that helper. The helper reads or writes the
+// clipboard of the sandbox, which the daemon keeps on the host.
+//
+// When the program name is "sandpit-sftp-server"
+// (guestproto.SFTPServerName), sandpit-init runs as the SFTP child of the
+// SSH server of the guest agent. The child changes to the SSH user, then
+// serves SFTP on its stdin and stdout.
 package main
 
 import (
@@ -18,8 +30,17 @@ import (
 )
 
 func main() {
-	if len(os.Args) > 0 && filepath.Base(os.Args[0]) == filepath.Base(guestproto.BrowserShim) {
-		os.Exit(agent.BrowserShim(os.Args[1:]))
+	if len(os.Args) > 0 {
+		switch filepath.Base(os.Args[0]) {
+		case filepath.Base(guestproto.BrowserShim), filepath.Base(guestproto.KitOpenURLHelper):
+			os.Exit(agent.BrowserShim(os.Args[1:]))
+		}
+		if name := filepath.Base(os.Args[0]); guestproto.IsKitClipboardHelper(name) {
+			os.Exit(agent.ClipboardHelper(name, os.Args[1:]))
+		}
+	}
+	if len(os.Args) > 0 && filepath.Base(os.Args[0]) == guestproto.SFTPServerName {
+		os.Exit(agent.SFTPServer(os.Args[1:]))
 	}
 	os.Exit(agent.Main(os.Args[1:]))
 }

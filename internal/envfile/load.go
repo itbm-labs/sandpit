@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm/sandpit/internal/display"
 )
 
 // ErrNotFound is the error of Find when no folder has a file.
@@ -168,12 +170,14 @@ func (d *decoder) parse(data []byte) (*File, error) {
 		return nil, d.errAt(root, "", "the file is empty; it needs version: 1 and sandboxes")
 	}
 	f := &File{pos: d.pos}
-	err := d.mapping(root, "", []string{"version", "sandboxes"}, func(key string, v *yaml.Node, field string) error {
+	err := d.mapping(root, "", []string{"version", "mcp", "sandboxes"}, func(key string, v *yaml.Node, field string) error {
 		switch key {
 		case "version":
 			n, err := d.int(v, field)
 			f.Version = n
 			return err
+		case "mcp":
+			return d.mcp(v, field, &f.MCP)
 		default:
 			return d.sandboxes(v, field, f)
 		}
@@ -383,7 +387,7 @@ func (d *decoder) sandboxes(n *yaml.Node, field string, f *File) error {
 // specKeys are the keys of an entry.
 var specKeys = []string{
 	"agent", "name", "workspace", "mode", "template", "backend", "resources", "mounts", "shadows",
-	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup",
+	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup", "mcp", "display",
 }
 
 func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
@@ -432,6 +436,143 @@ func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
 			err = d.sshAgent(v, sub, s)
 		case "setup":
 			s.Setup, err = d.list(v, sub)
+		case "mcp":
+			if isNull(v) {
+				return d.errAt(v, sub, "must be a list of names of MCP servers of the file, for example [github]; use [] for none")
+			}
+			var names []string
+			names, err = d.list(v, sub)
+			if names == nil {
+				names = []string{}
+			}
+			s.MCP = &names
+		case "display":
+			s.Display, err = d.display(v, sub)
+		}
+		return err
+	})
+}
+
+// display decodes the display key: true (the default size), false or null
+// (no display), or a size WIDTHxHEIGHT. Validate checks the size.
+func (d *decoder) display(n *yaml.Node, field string) (string, error) {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!bool" {
+		on, err := d.bool(n, field)
+		if err != nil || !on {
+			return "", err
+		}
+		return display.Default().String(), nil
+	}
+	if n.Kind != yaml.ScalarNode && !isNull(n) {
+		return "", d.errAt(n, field, "must be true, false or a size WIDTHxHEIGHT, for example 1280x800")
+	}
+	return d.str(n, field)
+}
+
+// mcpServerKeys are the keys of an MCP server of the file.
+var mcpServerKeys = []string{
+	"name", "url", "transport", "headers", "auth", "command", "args", "image", "env", "secrets",
+	"network", "resources", "tools", "tool_prefix", "timeout", "agents", "forward",
+}
+
+// mcp decodes the mcp key of the file.
+func (d *decoder) mcp(n *yaml.Node, field string, m *MCP) error {
+	if isNull(n) {
+		return nil
+	}
+	return d.mapping(n, field, []string{"servers"}, func(_ string, v *yaml.Node, sub string) error {
+		return d.items(v, sub, func(_ int, item *yaml.Node, f string) error {
+			if isNull(item) {
+				return d.errAt(item, f, "must be an MCP server with a name, and a url or a command")
+			}
+			var srv MCPServer
+			err := d.mcpServer(item, f, &srv)
+			m.Servers = append(m.Servers, srv)
+			return err
+		})
+	})
+}
+
+func (d *decoder) mcpServer(n *yaml.Node, field string, m *MCPServer) error {
+	return d.mapping(n, field, mcpServerKeys, func(key string, v *yaml.Node, sub string) error {
+		var err error
+		switch key {
+		case "name":
+			m.Name, err = d.str(v, sub)
+		case "url":
+			m.URL, err = d.str(v, sub)
+		case "transport":
+			m.Transport, err = d.str(v, sub)
+		case "headers":
+			m.Headers, err = d.strMap(v, sub)
+		case "auth":
+			err = d.mcpAuth(v, sub, &m.Auth)
+		case "command":
+			m.Command, err = d.str(v, sub)
+		case "args":
+			m.Args, err = d.list(v, sub)
+		case "image":
+			m.Image, err = d.str(v, sub)
+		case "env":
+			m.Env, err = d.strMap(v, sub)
+		case "secrets":
+			m.Secrets, err = d.strMap(v, sub)
+		case "network":
+			if isNull(v) {
+				return nil
+			}
+			err = d.mapping(v, sub, []string{"allow"}, func(_ string, v *yaml.Node, sub string) error {
+				var err error
+				m.Network.Allow, err = d.list(v, sub)
+				return err
+			})
+		case "resources":
+			err = d.resources(v, sub, &m.Resources)
+		case "tools":
+			if isNull(v) {
+				return nil
+			}
+			err = d.mapping(v, sub, []string{"allow", "deny"}, func(key string, v *yaml.Node, sub string) error {
+				var err error
+				if key == "allow" {
+					m.Tools.Allow, err = d.list(v, sub)
+				} else {
+					m.Tools.Deny, err = d.list(v, sub)
+				}
+				return err
+			})
+		case "tool_prefix":
+			m.ToolPrefix, err = d.str(v, sub)
+		case "timeout":
+			m.Timeout, err = d.str(v, sub)
+		case "agents":
+			m.Agents, err = d.list(v, sub)
+		case "forward":
+			m.Forward, err = d.list(v, sub)
+		}
+		return err
+	})
+}
+
+func (d *decoder) mcpAuth(n *yaml.Node, field string, a *MCPAuth) error {
+	if isNull(n) {
+		return nil
+	}
+	return d.mapping(n, field, []string{"secret", "kind", "header", "oauth", "client_id", "scopes"}, func(key string, v *yaml.Node, sub string) error {
+		var err error
+		switch key {
+		case "secret":
+			a.Secret, err = d.str(v, sub)
+		case "kind":
+			a.Kind, err = d.str(v, sub)
+		case "header":
+			a.Header, err = d.str(v, sub)
+		case "oauth":
+			a.OAuth, err = d.bool(v, sub)
+		case "client_id":
+			a.ClientID, err = d.str(v, sub)
+		case "scopes":
+			a.Scopes, err = d.list(v, sub)
 		}
 		return err
 	})

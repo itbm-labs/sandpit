@@ -22,6 +22,9 @@ var (
 // not available for one start. With no record, it uses the keychain when the
 // keychain works, else the file.
 func open(opts Options) (Store, error) {
+	if opts.Service != "" && !ValidService(opts.Service) {
+		return nil, fmt.Errorf("invalid keychain service %q: use 1 to %d letters, digits, '.', '_' or '-', and start with a letter or a digit", truncate(opts.Service), maxServiceLen)
+	}
 	switch opts.Backend {
 	case "", "auto", BackendKeychain, BackendFile:
 	default:
@@ -36,7 +39,7 @@ func open(opts Options) (Store, error) {
 		if err := probeKeychainFn(); err != nil {
 			return nil, fmt.Errorf("the OS keychain is not available: %w", err)
 		}
-		return newKeychainStore(idx), nil
+		return newServiceKeychainStore(opts.Service, idx), nil
 	case BackendFile:
 		return openFileStore(opts.FilePath, idx, findCryptersFn())
 	}
@@ -45,7 +48,7 @@ func open(opts Options) (Store, error) {
 	case BackendKeychain:
 		kerr := probeKeychainFn()
 		if kerr == nil {
-			return newKeychainStore(idx), nil
+			return newServiceKeychainStore(opts.Service, idx), nil
 		}
 		if len(idx.list()) > 0 {
 			return nil, fmt.Errorf("the secrets are in the OS keychain, but the keychain is not available (%w); start the keychain, or set the secret backend to %q to use a new secret file", kerr, BackendFile)
@@ -62,13 +65,17 @@ func open(opts Options) (Store, error) {
 		return openFileStore(opts.FilePath, idx, findCryptersFn())
 	}
 	if err := probeKeychainFn(); err == nil {
-		return newKeychainStore(idx), nil
+		return newServiceKeychainStore(opts.Service, idx), nil
 	}
 	return openFileStore(opts.FilePath, idx, findCryptersFn())
 }
 
-func newKeychainStore(idx *index) *store {
-	return newStore(keychainBackend{}, idx, keychainNegativeTTL)
+func newKeychainStore(idx *index) *store { return newServiceKeychainStore("", idx) }
+
+// newServiceKeychainStore returns a store on the keychain items of service
+// ("" is DefaultService).
+func newServiceKeychainStore(service string, idx *index) *store {
+	return newStore(keychainBackend{service: service}, idx, keychainNegativeTTL)
 }
 
 // openFileStore opens the file backend and makes the index agree with the

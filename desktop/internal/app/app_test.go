@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -34,8 +35,8 @@ func TestOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := Options(set)
-	if len(o.Services) != 10 {
-		t.Errorf("the app binds %d services, want 10", len(o.Services))
+	if len(o.Services) != 13 {
+		t.Errorf("the app binds %d services, want 13", len(o.Services))
 	}
 	if o.MarshalError == nil || o.Assets.Handler == nil || !o.Assets.DisableLogging {
 		t.Errorf("options = %+v", o)
@@ -269,6 +270,35 @@ func TestNeedDaemonRestart(t *testing.T) {
 	} {
 		if got := needDaemonRestart(c.st, "1.5.0"); got != c.want {
 			t.Errorf("needDaemonRestart(%+v) = %v, want %v", c.st, got, c.want)
+		}
+	}
+}
+
+// The app talks only to the local daemon: Run refuses a remote host before
+// it makes a client or a window.
+func TestRunRefusesRemoteHost(t *testing.T) {
+	for _, host := range []string{"ssh://me@server", "tcp://server:7443", " SSH://me@server", "Tcp://server:7443", "buildserver"} {
+		err := Run(Config{Host: host})
+		if err == nil || !strings.Contains(err.Error(), "only to the local daemon") || !errors.Is(err, ErrRemoteHost) {
+			t.Errorf("Run(%q) error = %v", host, err)
+		}
+		if err != nil && strings.Contains(err.Error(), "server") {
+			t.Errorf("the error of Run(%q) quotes the host: %v", host, err)
+		}
+	}
+}
+
+func TestCheckLocalHost(t *testing.T) {
+	for _, host := range []string{"", "local", " local ", "unix:///run/user/1000/sandpit/sandpitd.sock", "/run/user/1000/sandpit/sandpitd.sock", `npipe:////./pipe/sandpitd`} {
+		if err := CheckLocalHost(host); err != nil {
+			t.Errorf("CheckLocalHost(%q) = %v, want nil", host, err)
+		}
+	}
+	// A name with no ":", "/" or "\" is a saved host of the CLI, which
+	// is always a remote daemon.
+	for _, host := range []string{"ssh://me@server", "tcp://server:7443", "SSH://server", "\tTCP://server:1", "build", "prod-1.example"} {
+		if err := CheckLocalHost(host); !errors.Is(err, ErrRemoteHost) {
+			t.Errorf("CheckLocalHost(%q) = %v, want ErrRemoteHost", host, err)
 		}
 	}
 }

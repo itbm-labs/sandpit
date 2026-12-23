@@ -1,4 +1,4 @@
-# Release of Sandpit. A tag v* starts this workflow. It has eight jobs:
+# Release of Sandpit. A tag v* starts this workflow. It has eleven jobs:
 #
 #   1. guest: .github/workflows/guest.yml builds the guest artefacts of
 #      the microVM backends for amd64 and arm64, or gets them from its
@@ -56,6 +56,23 @@
 #      tag desktop-updates, where the apps look for them. The job signs
 #      with the secret SANDPIT_UPDATE_KEY, the ed25519 private release key
 #      in the PKCS#8 PEM form. Only this job gets the private key.
+#   9. sdk-build: the packages of the SDKs, with the version of the tag
+#      (scripts/sdk-version.sh). It runs make sdk-check, then builds the
+#      npm package sandpit-sdk of sdk/typescript (npm pack), and the wheel
+#      and the source archive of the Python package sandpit-sdk of
+#      sdk/python (python -m build).
+#  10. sdk-npm: after the release, it publishes the npm package to
+#      npmjs.com with trusted publishing (an OIDC token, no npm token) and
+#      a provenance statement. A final release gets the dist-tag latest, a
+#      pre-release the dist-tag next. It runs in the GitHub environment
+#      npm.
+#  11. sdk-pypi: after the release, it publishes the Python packages to
+#      PyPI with trusted publishing (pypa/gh-action-pypi-publish). It runs
+#      in the GitHub environment pypi.
+#      The SDK jobs are off. The maintainers publish no SDK packages until
+#      the trusted publishers exist on npmjs.com and on PyPI (docs/sdks.md
+#      tells how). Then they set the repository variable
+#      SANDPIT_RELEASE_SDK to "true". The SDK jobs get no secret.
 #
 # The release job runs in an Ubuntu 22.04 container, pinned by digest.
 # sandpit-vmm is a cgo build, and it needs the glibc version of the build
@@ -1078,3 +1095,169 @@ jobs:
               --notes "The update manifests of the Sandpit desktop app. The app reads them. To install Sandpit, use the files of the other releases."
           fi
           gh release upload desktop-updates --repo "$GITHUB_REPOSITORY" --clobber "$MANIFEST_DIR"/*.json
+
+  # The SDK packages of the tag. make sdk-check runs first: the committed
+  # SDK files have the default version of the Go code, and make sdk-check
+  # checks that version. Then the job writes the version of the tag into
+  # the SDK files and builds the packages from them.
+  sdk-build:
+    name: SDK packages
+    if: vars.SANDPIT_RELEASE_SDK == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      npm-version: ${{ steps.version.outputs.npm }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.22.2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: make sdk-check
+        run: make sdk-check
+      # A tag that is not a version for the SDKs (for example with a "+"
+      # part) stops the job here.
+      - name: Write the version of the tag
+        id: version
+        run: |
+          set -eu
+          sh scripts/sdk-version.sh "$GITHUB_REF_NAME"
+          sh scripts/sdk-version.sh --check "$GITHUB_REF_NAME"
+          sh scripts/sdk-version.sh --print "$GITHUB_REF_NAME" > "$RUNNER_TEMP/sdk-version.env"
+          . "$RUNNER_TEMP/sdk-version.env"
+          cat "$RUNNER_TEMP/sdk-version.env" >> "$GITHUB_ENV"
+          echo "npm=$SDK_NPM_VERSION" >> "$GITHUB_OUTPUT"
+      # npm pack runs the prepack script of the package, which builds dist.
+      - name: Build the npm package
+        working-directory: sdk/typescript
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/sdk-npm"
+          npm pack --pack-destination "$RUNNER_TEMP/sdk-npm"
+          test -f "$RUNNER_TEMP/sdk-npm/sandpit-sdk-$SDK_NPM_VERSION.tgz"
+      # The build tools and the build backend come with exact versions and
+      # hashes, as wheels only. The build runs without isolation, so it
+      # uses these tools. The hatchling version is the one that
+      # sdk/python/pyproject.toml asks for; python -m build stops when it
+      # is not.
+      - name: Build the Python packages
+        run: |
+          set -eu
+          cat > "$RUNNER_TEMP/build-requirements.txt" <<'EOF'
+          build==1.6.1 \
+              --hash=sha256:ecd351a4be9d35a9eaaba244a7687143c9c7d4aea6ac964e7e7ddab20cbcf4e7 \
+              --hash=sha256:51cc11666391ab6f092070437ac747002ff46f3e4113a3622177ee6b488bfc53
+          hatchling==1.33.0 \
+              --hash=sha256:415290b84f464d2884303fca8974d38e7b85579069fab02a15db0828fbb1446d \
+              --hash=sha256:4c422bd4d554fcff5de5b73e9596f85e41e9f97f7e553d8f7595ecb31a627bef
+          packaging==26.4 \
+              --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2 \
+              --hash=sha256:c4b671c41ddb9bf26e543c37723610d28fb6bf7affc4da17cf048d419d2c062a
+          pathspec==1.1.1 \
+              --hash=sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189 \
+              --hash=sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a
+          pluggy==1.7.0 \
+              --hash=sha256:7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec \
+              --hash=sha256:d1eaa46ebb595891b860ab086b4d09c8588af65ebd4361b8e8f4bb8920b90ba8
+          pyproject-hooks==1.3.3 \
+              --hash=sha256:5fc53fdac9f7bd63fbcdc868fb5f90b4784d78a53a3d3388cd738b807441a20b \
+              --hash=sha256:defda19b854fa0d3bd4f76ea4ddcba8abd7dcfcdd585a6690ade050744fc5f43
+          tomlkit==0.15.3 \
+              --hash=sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1 \
+              --hash=sha256:b3c3020ec1a4bd469d12e31fb4da938e7f6ba758cdbec3fd9047db63120eaf81
+          trove-classifiers==2026.9.21.13 \
+              --hash=sha256:8b1ff4f9c191b1040b71c37f1e445ab99732911e3cd91de52838453a854d7a17 \
+              --hash=sha256:0a9ebc8d4e2f3e8a22848c5258033035bec17a3012ac3fea16dbaa764489eb71
+          EOF
+          python -m venv "$RUNNER_TEMP/build-venv"
+          "$RUNNER_TEMP/build-venv/bin/python" -m pip install --quiet --disable-pip-version-check \
+            --require-hashes --only-binary :all: -r "$RUNNER_TEMP/build-requirements.txt"
+          "$RUNNER_TEMP/build-venv/bin/python" -m build --no-isolation --outdir "$RUNNER_TEMP/sdk-python" sdk/python
+          test -f "$RUNNER_TEMP/sdk-python/sandpit_sdk-$SDK_PYTHON_VERSION-py3-none-any.whl"
+          test -f "$RUNNER_TEMP/sdk-python/sandpit_sdk-$SDK_PYTHON_VERSION.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-sdk-npm
+          path: ${{ runner.temp }}/sdk-npm/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-sdk-python
+          path: ${{ runner.temp }}/sdk-python/
+          if-no-files-found: error
+          retention-days: 7
+
+  # The SDK packages go to the registries only after the GitHub release,
+  # so that a failed release publishes no SDK. The release job needs jobs
+  # that can be off. A job with no status check in "if" does not run when
+  # a job before it was skipped, so "if" checks the result of each need.
+  sdk-npm:
+    name: Publish the npm package
+    needs: [sdk-build, release]
+    if: ${{ !cancelled() && vars.SANDPIT_RELEASE_SDK == 'true' && needs.sdk-build.result == 'success' && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The trusted publisher of sandpit-sdk on npmjs.com names this
+    # workflow and this environment.
+    environment: npm
+    permissions:
+      contents: read
+      # The OIDC token of trusted publishing and of the provenance
+      # statement.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.22.2
+      # Trusted publishing needs npm 11.5.1 or later. Node.js 22 comes
+      # with npm 10.
+      - name: Install npm
+        run: npm install -g npm@11.21.3
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-sdk-npm
+          path: ${{ runner.temp }}/sdk-npm
+      - name: npm publish
+        env:
+          SDK_NPM_VERSION: ${{ needs.sdk-build.outputs.npm-version }}
+        run: |
+          set -euo pipefail
+          # A pre-release does not become the latest version.
+          case "$SDK_NPM_VERSION" in
+          *-*) tag=next ;;
+          *) tag=latest ;;
+          esac
+          npm publish "$RUNNER_TEMP/sdk-npm/sandpit-sdk-$SDK_NPM_VERSION.tgz" --provenance --tag "$tag"
+
+  sdk-pypi:
+    name: Publish the Python packages
+    needs: [sdk-build, release]
+    # As for sdk-npm.
+    if: ${{ !cancelled() && vars.SANDPIT_RELEASE_SDK == 'true' && needs.sdk-build.result == 'success' && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The trusted publisher of sandpit-sdk on PyPI names this workflow and
+    # this environment.
+    environment:
+      name: pypi
+      url: https://pypi.org/p/sandpit-sdk
+    permissions:
+      contents: read
+      # The OIDC token of trusted publishing and of the attestations.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-sdk-python
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/

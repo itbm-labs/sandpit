@@ -1,0 +1,10 @@
+{
+    "ARN": "arn:aws:secretsmanager:us-east-1:123456789012:secret:e2e/bin-oVTWGz",
+    "Name": "e2e/bin",
+    "VersionId": "0ef475d6-88e2-489e-a083-c9f7215f46db",
+    "SecretBinary": "YmluAQI=",
+    "VersionStages": [
+        "AWSCURRENT"
+    ],
+    "CreatedDate": 1797798196
+}

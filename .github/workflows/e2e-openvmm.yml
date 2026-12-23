@@ -232,14 +232,16 @@ jobs:
 
       # The default tests cover the life cycle, exec, copy, the workspace,
       # file events, the network policy, credentials, published ports,
-      # Docker, review mode and the shutdown of the daemon.
+      # Docker, review mode, the shutdown of the daemon, kits, the move of
+      # a sandbox (the disk image of a microVM) and an MCP server in a
+      # helper microVM.
       - name: Run the end-to-end tests
         env:
           # All test sandboxes are microVMs of the openvmm backend.
           SANDPIT_E2E_BACKEND: openvmm
           # A missing backend fails the run. Without it, the tests skip.
           SANDPIT_E2E_REQUIRE: "1"
-          RUN: ${{ inputs.run || '^(TestHarness|TestVersion|TestLifecycle|TestRun|TestCreateNoStartAndDefaultName|TestStopStartKeepsDisk|TestExec[A-Za-z]*|TestCopy[A-Za-z]*|TestWorkspace(Direct|Isolation|Mountless|Shadow|ExtraMounts)|TestFileEvents|TestPolicy(Rules|HTTPRules)|TestDNSFiltering|TestCredentials|TestCustomSecrets|TestPortPublish|TestDocker|TestReview[A-Za-z]*|TestDaemonShutdownAPI|TestDaemonRestart)$' }}
+          RUN: ${{ inputs.run || '^(TestHarness|TestVersion|TestLifecycle|TestRun|TestCreateNoStartAndDefaultName|TestStopStartKeepsDisk|TestExec[A-Za-z]*|TestCopy[A-Za-z]*|TestWorkspace(Direct|Isolation|Mountless|Shadow|ExtraMounts)|TestFileEvents|TestPolicy(Rules|HTTPRules)|TestDNSFiltering|TestCredentials|TestCustomSecrets|TestPortPublish|TestDocker|TestReview[A-Za-z]*|TestDaemonShutdownAPI|TestDaemonRestart|TestKit[A-Za-z]*|TestMove[A-Za-z]*|TestMCPGatewayStdio)$' }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           go test -tags e2e -v -count=1 -timeout 170m -run $env:RUN ./test/e2e/...

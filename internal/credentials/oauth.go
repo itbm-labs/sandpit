@@ -55,6 +55,10 @@ type InjectorOptions struct {
 	// Providers are the OAuth providers. Nil means the built-in providers
 	// (oauth.Providers).
 	Providers oauth.ProviderList
+	// RateLimits are the rate limits of the bindings. Prepare takes one
+	// request from the limit of each binding that it writes. Nil means no
+	// limit.
+	RateLimits *RateLimiter
 }
 
 // NewInjectorOptions returns an injector with the options. It reads the
@@ -64,6 +68,7 @@ type InjectorOptions struct {
 func NewInjectorOptions(o InjectorOptions) *Injector {
 	i := newInjector(o.Store, o.Custom)
 	i.oauth = o.OAuth
+	i.limits = o.RateLimits
 	if o.Providers != nil {
 		i.providers = compileProviders(o.Providers)
 	}

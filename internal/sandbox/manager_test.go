@@ -286,15 +286,18 @@ func TestReuseSameWorkspaceAndAgent(t *testing.T) {
 	}
 }
 
-func TestPhaseErrors(t *testing.T) {
+// TestUnavailableAgent checks the error for a built-in agent that this
+// version of Sandpit does not have: the code not_implemented, and no
+// sandbox.
+func TestUnavailableAgent(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
 	// All built-in agents are available, so a synthetic adapter checks the
-	// error for an agent of a later phase. An Agent that a caller makes is
-	// not available.
+	// error for an agent that is not available. An Agent that a caller
+	// makes is not available.
 	lookupBuiltinAgent = func(name string) (agents.Agent, bool) {
 		if name == "future" {
-			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}, Phase: 4}, true
+			return agents.Agent{Name: "future", Template: "oci-layout:" + te.layout + ":shell", Command: []string{"future"}, Phase: 9}, true
 		}
 		return agents.Lookup(name)
 	}
@@ -303,19 +306,27 @@ func TestPhaseErrors(t *testing.T) {
 		req  CreateRequest
 		want string
 	}{
-		// The microVM backends are no phase errors (TestBackendSelection,
+		// The microVM backends do not give this error (TestBackendSelection,
 		// TestOpenVMMBackend).
-		{CreateRequest{Agent: "future", Workspace: ws}, "The future agent comes in phase 4 of the Sandpit roadmap."},
+		{CreateRequest{Agent: "future", Workspace: ws}, "The future agent is not available in this version of Sandpit."},
+		{CreateRequest{Agent: "future", Mode: ModeMountless}, "The future agent is not available in this version of Sandpit."},
 	}
 	for _, c := range cases {
 		_, err := te.m.Create(bg, c.req)
 		e := wantCode(t, err, CodeNotImplemented)
-		if e.Message != c.want {
-			t.Errorf("message %q, want %q", e.Message, c.want)
+		if e.Message != c.want || e.Hint != "" || e.Reason != "" {
+			t.Errorf("error %+v, want the message %q with no hint and no reason", e, c.want)
+		}
+		if strings.Contains(e.Message, "phase") {
+			t.Errorf("message %q names a phase", e.Message)
 		}
 	}
 	if total, _ := te.m.Counts(); total != 0 {
 		t.Fatalf("%d sandboxes", total)
+	}
+	// An available agent does not get the error.
+	if sb := te.create(CreateRequest{Agent: "shell", Mode: ModeMountless, Template: "oci-layout:" + te.layout + ":shell"}); sb.Agent != "shell" {
+		t.Fatalf("create with the shell agent: agent %q", sb.Agent)
 	}
 }
 
@@ -352,8 +363,8 @@ func TestValidationErrors(t *testing.T) {
 		code string
 		hint string
 	}{
-		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, copilot, gemini, kiro, opencode, shell"},
-		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, copilot, gemini, kiro, opencode, shell"},
+		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
+		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
 		{"relative workspace", CreateRequest{Agent: "claude", Workspace: "rel/path"}, CodeInvalid, ""},
 		{"missing workspace", CreateRequest{Agent: "claude", Workspace: filepath.Join(ws, "nope")}, CodeInvalid, ""},
 		{"file workspace", CreateRequest{Agent: "claude", Workspace: file}, CodeInvalid, ""},
@@ -468,6 +479,9 @@ func TestGuestConfig(t *testing.T) {
 		"USER_VAR":        "u",
 		"SANDPIT":         "1",
 		"SANDPIT_SANDBOX": sb.Name,
+		// The MCP gateway variables (oauthfiles.go).
+		"MCP_GATEWAY_URL":         netconf.MCPURL,
+		"MCP_SENTINEL_TOKEN_NAME": te.get(sb.ID).MCPToken,
 	}
 	if !maps.Equal(spec.Guest.Env, want) {
 		t.Fatalf("guest env:\n got %v\nwant %v", spec.Guest.Env, want)

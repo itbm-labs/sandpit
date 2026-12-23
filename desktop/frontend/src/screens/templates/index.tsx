@@ -1,5 +1,7 @@
 // The Templates screen: the pulled templates, the saved templates, the
-// pulls and saves that run, and the template builds with their output.
+// pulls and saves that run, and the template builds with their output. The
+// tab "Kits" (/templates/kits, KitsTab.tsx) shows the kits, the kit grants
+// and the storage of kits.
 //
 //   - Pull and Save start an operation on the daemon. The screen shows its
 //     progress from the operation events and waits for its end with
@@ -26,6 +28,8 @@ import { type api, type BuildInfo, type BuildRequest, SandboxService, TemplateSe
 import { cleanText, Limits } from "../../lib/text.ts";
 import type { ScreenProps } from "../../routes.tsx";
 import { BuildDialog } from "./BuildDialog.tsx";
+import { BuildOutput, stateBadge } from "./BuildOutput.tsx";
+import { KitsTab } from "./KitsTab.tsx";
 import {
   baseOf,
   type BuildEventData,
@@ -35,7 +39,6 @@ import {
   joinLines,
   logFrom,
   type LogView,
-  MaxBuildLines,
   type OpView,
   parseBuildEvent,
   progressOf,
@@ -45,20 +48,11 @@ import {
 } from "./model.ts";
 import { PullDialog } from "./PullDialog.tsx";
 import { SaveDialog } from "./SaveDialog.tsx";
+import { TemplateTabs } from "./Tabs.tsx";
 import "./templates.css";
 
 /** Dialog is the dialog that shows. */
 type Dialog = { kind: "pull" } | { kind: "build" } | { kind: "save"; sandboxes: api.Sandbox[] } | { kind: "remove"; template: api.Template };
-
-/** maxBuildLine is the longest output line that the screen shows. */
-const maxBuildLine = 4096;
-
-const stateBadge: Record<string, string> = {
-  running: "info",
-  succeeded: "ok",
-  failed: "bad",
-  cancelled: "warn",
-};
 
 /** LogTarget is the build whose output shows, and the events that came while its log loads. */
 interface LogTarget {
@@ -67,7 +61,12 @@ interface LogTarget {
   buffer: BuildEventData[];
 }
 
-export default function TemplatesScreen(_props: ScreenProps) {
+/** TemplatesScreen shows the tab of the route: the templates, or the kits. */
+export default function TemplatesScreen({ params }: ScreenProps) {
+  return params.tab === "kits" ? <KitsTab /> : <TemplatesTab />;
+}
+
+function TemplatesTab() {
   const daemon = useDaemon();
   // offline tells that the daemon does not answer. Until the first answer,
   // the screen assumes that it answers.
@@ -320,6 +319,7 @@ export default function TemplatesScreen(_props: ScreenProps) {
         </>
       }
     >
+      <TemplateTabs current="templates" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the templates" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (
@@ -657,67 +657,5 @@ function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boole
         </div>
       </td>
     </tr>
-  );
-}
-
-interface BuildOutputProps {
-  title: string;
-  info: BuildInfo | null;
-  log: LogView | null;
-  error: AppError | null;
-  onClose: () => void;
-}
-
-/** BuildOutput shows the output of a build as plain text, and follows new lines. */
-function BuildOutput({ title, info, log, error, onClose }: BuildOutputProps) {
-  const pre = useRef<HTMLPreElement>(null);
-  const follow = useRef(true);
-  const text = useMemo(() => (log ? log.lines.map((l) => cleanText(l, maxBuildLine)).join("\n") : ""), [log]);
-
-  useEffect(() => {
-    const el = pre.current;
-    if (el && follow.current) {
-      el.scrollTop = el.scrollHeight;
-    }
-  }, [text]);
-
-  const onScroll = () => {
-    const el = pre.current;
-    if (el) {
-      follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-    }
-  };
-
-  const st = info ? buildState(info) : null;
-  return (
-    <div className="tpl-output" data-testid="build-log" aria-label={`Output of ${title}`} role="region">
-      <div className="tpl-output-head">
-        <h3>
-          Output of <span className="mono">{title}</span>
-        </h3>
-        {st ? (
-          <span className={`badge ${stateBadge[st]}`} data-testid="build-log-state">
-            {BuildStateText[st]}
-          </span>
-        ) : null}
-        <button type="button" className="btn small" onClick={onClose}>
-          Close
-        </button>
-      </div>
-      <ErrorNote error={error} title="Cannot show the output" />
-      {log && log.first > 0 ? (
-        <p className="help">
-          The app keeps the last {MaxBuildLines.toLocaleString("en-GB")} lines. {plural(log.first, "earlier line is", "earlier lines are")} not
-          shown.
-        </p>
-      ) : null}
-      {log?.gap ? <p className="help">Some lines are missing.</p> : null}
-      {!log && !error ? <p className="muted">Loading the output…</p> : null}
-      {log ? (
-        <pre className="tpl-log" ref={pre} onScroll={onScroll} data-testid="build-log-text" tabIndex={0}>
-          {text || "No output yet."}
-        </pre>
-      ) : null}
-    </div>
   );
 }

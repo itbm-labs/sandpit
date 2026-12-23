@@ -81,7 +81,7 @@ export function sourceLabel(source: unknown): string {
  */
 export function removeBlock(r: Pick<api.PolicyRule, "locked" | "source">): string {
   if (r.locked) {
-    return "The rule is locked.";
+    return (r.source as string) === "org" ? "Your organisation locked the rule. You cannot change or remove it." : "The rule is locked.";
   }
   switch (r.source as string) {
     case "preset":
@@ -221,4 +221,83 @@ export const decisionLabels: Record<string, { label: string; style: string }> = 
 export function decisionLabel(decision: unknown): { label: string; style: string } {
   const d = typeof decision === "string" ? decision : "";
   return Object.hasOwn(decisionLabels, d) ? decisionLabels[d] : { label: cleanText(d, 20) || "Unknown", style: "" };
+}
+
+/**
+ * presetRanks orders the presets from the narrowest to the widest, as the
+ * daemon does for the maximum preset of an organisation policy.
+ */
+export const presetRanks: Record<PresetInfo["value"], number> = { "deny-all": 0, balanced: 1, "allow-all": 2 };
+
+/** presetLabel returns the label of a preset, or "" for a value that is not a preset. */
+export function presetLabel(v: unknown): string {
+  return Presets.find((p) => p.value === v)?.label ?? "";
+}
+
+/** OrgState is the state of the organisation policy, as the screen uses it. */
+export type OrgState = "none" | "active" | "invalid" | "expired";
+
+/**
+ * orgState returns the state of an organisation policy. A state that the
+ * app does not know counts as invalid, because the daemon then blocks
+ * the network.
+ */
+export function orgState(org: Pick<api.OrgPolicy, "state"> | null | undefined): OrgState {
+  const s = typeof org?.state === "string" ? org.state : "none";
+  switch (s) {
+    case "none":
+    case "":
+      return "none";
+    case "active":
+    case "expired":
+    case "invalid":
+      return s;
+  }
+  return "invalid";
+}
+
+/**
+ * presetBlock tells why the organisation policy does not let the user
+ * select a preset, or returns "" when the user can select it. Only an
+ * active policy limits the preset.
+ */
+export function presetBlock(value: PresetInfo["value"], org: Pick<api.OrgPolicy, "state" | "preset" | "max_preset"> | null | undefined): string {
+  if (!org || orgState(org) !== "active") {
+    return "";
+  }
+  if (isPreset(org.preset) && org.preset !== value) {
+    return `Your organisation sets the preset ${presetLabel(org.preset)}.`;
+  }
+  if (isPreset(org.max_preset) && presetRanks[value] > presetRanks[org.max_preset]) {
+    return `Your organisation allows at most the preset ${presetLabel(org.max_preset)}.`;
+  }
+  return "";
+}
+
+/** OrgExpiryWarning is the time before the end of an organisation policy when the banner shows a warning. */
+export const OrgExpiryWarning = 7 * 24 * 3600 * 1000;
+
+/** orgExpiresSoon tells if an active organisation policy ends in less than OrgExpiryWarning. */
+export function orgExpiresSoon(org: Pick<api.OrgPolicy, "state" | "expires"> | null | undefined, now: number): boolean {
+  if (!org || orgState(org) !== "active" || !org.expires) {
+    return false;
+  }
+  const t = Date.parse(org.expires);
+  return Number.isFinite(t) && t - now < OrgExpiryWarning;
+}
+
+/** orgModeText returns the meaning of the mode of an organisation policy. */
+export function orgModeText(mode: unknown): string {
+  switch (mode) {
+    case "closed":
+      return "Closed: a host needs an allow rule of your organisation.";
+    case "open":
+      return "Open: your rules also apply.";
+  }
+  return "";
+}
+
+/** orgRuleCount returns the number of locked rules of an organisation policy. */
+export function orgRuleCount(org: Pick<api.OrgPolicy, "rules"> | null | undefined): number {
+  return (org?.rules ?? []).length;
 }

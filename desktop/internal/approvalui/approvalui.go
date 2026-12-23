@@ -3,9 +3,9 @@
 //
 // The queue holds the items that need the user:
 //
-//   - the approvals that wait (kinds network, ssh-sign and browser), from
-//     the list of the daemon when the app connects, and then from the
-//     approval.requested and approval.resolved events;
+//   - the approvals that wait (kinds network, ssh-sign, browser and
+//     kit), from the list of the daemon when the app connects, and then
+//     from the approval.requested and approval.resolved events;
 //   - the credential-misuse alerts, until the user dismisses them;
 //   - other alerts, which only the Approvals view of the main window shows;
 //   - the login pages that a sandbox asked to open and that the daemon
@@ -20,6 +20,8 @@
 // An approval notification has only the actions "Allow once" and "Deny",
 // because a wider scope needs the window. A browser request has only
 // "Deny": the user must see its full URL in the window before an allow.
+// A kit approval also has only "Deny": the user must see the new
+// permissions of the kits in the window before an allow.
 // When more than three approvals wait, the app sends one summary
 // notification instead. When the queue becomes empty, the window hides.
 //
@@ -54,6 +56,9 @@ import (
 const (
 	// MaxApprovals is the most approvals in the queue.
 	MaxApprovals = 256
+	// MaxKitApprovals is the most kit approvals in the queue. A kit
+	// approval can hold much more text than other approvals.
+	MaxKitApprovals = 16
 	// MaxAlerts is the most alerts in the queue. A new alert removes the
 	// oldest one.
 	MaxAlerts = 50
@@ -70,6 +75,10 @@ const (
 	DefaultArmDelay = 750 * time.Millisecond
 	// maxEventData is the largest data of an event that the queue reads.
 	maxEventData = 64 << 10
+	// maxApprovalData is the largest data of an approval.requested event
+	// that the queue reads. A kit approval can have up to 128 KiB of
+	// text, and JSON can escape each byte.
+	maxApprovalData = 1 << 20
 	// maxTombstones is the most IDs of resolved approvals that the queue
 	// remembers.
 	maxTombstones = 1024
@@ -245,8 +254,12 @@ func (c *Controller) HandleEvent(ev api.Event) {
 	default:
 		return
 	}
+	limit := maxEventData
+	if ev.Type == "approval.requested" {
+		limit = maxApprovalData
+	}
 	data, err := json.Marshal(ev.Data)
-	if err != nil || len(data) > maxEventData {
+	if err != nil || len(data) > limit {
 		return
 	}
 	sandbox := ""
@@ -293,6 +306,10 @@ func (c *Controller) addApproval(a api.Approval) bool {
 	item := services.ItemForApproval(a)
 	switch item.Kind {
 	case services.ItemNetwork, services.ItemSSHSign, services.ItemBrowser:
+	case services.ItemKit:
+		if item.Approval.Kit == nil {
+			return false
+		}
 	default:
 		return false
 	}
@@ -309,6 +326,9 @@ func (c *Controller) addApproval(a api.Approval) bool {
 		return true
 	}
 	if c.countLocked(isApproval) >= MaxApprovals {
+		return false
+	}
+	if item.Kind == services.ItemKit && c.countLocked(isKitApproval) >= MaxKitApprovals {
 		return false
 	}
 	c.order++
@@ -504,11 +524,13 @@ func (c *Controller) loginEnded(sandbox string, data []byte) bool {
 
 func isApproval(e *entry) bool {
 	switch e.item.Kind {
-	case services.ItemNetwork, services.ItemSSHSign, services.ItemBrowser:
+	case services.ItemNetwork, services.ItemSSHSign, services.ItemBrowser, services.ItemKit:
 		return true
 	}
 	return false
 }
+
+func isKitApproval(e *entry) bool { return e.item.Kind == services.ItemKit }
 
 func isAlert(e *entry) bool {
 	return e.item.Kind == services.ItemAlert || e.item.Kind == services.ItemCredentialMisuse
@@ -659,9 +681,9 @@ func (c *Controller) WindowHidden() {
 
 // HandleAction takes the action of the user on a notification. Allow
 // once and deny answer the approval. A click on the body shows the
-// window. An allow for a browser request, or an allow in the time after
-// the window shows (see AllowReady), shows the window and does not
-// answer. It runs the work on a new goroutine, because it can come from
+// window. An allow for a browser request or a kit approval, or an allow
+// in the time after the window shows (see AllowReady), shows the window
+// and does not answer. It runs the work on a new goroutine, because it can come from
 // the goroutine of the Notifier.
 func (c *Controller) HandleAction(id, action string) {
 	go c.handleAction(id, action)
@@ -696,11 +718,12 @@ func (c *Controller) handleAction(id, action string) {
 	if !ok {
 		return
 	}
-	if a.Decision == api.ApprovalAnswerDecisionAllow && (kind == services.ItemBrowser || !c.AllowReady()) {
-		// The user must see the full URL of a browser request before an
-		// allow. An allow just after the window shows can be a click that
-		// the user meant for another window. In both cases the window
-		// shows the request.
+	if a.Decision == api.ApprovalAnswerDecisionAllow && (kind == services.ItemBrowser || kind == services.ItemKit || !c.AllowReady()) {
+		// The user must see the full URL of a browser request, and the
+		// new permissions of a kit approval, before an allow. An allow
+		// just after the window shows can be a click that the user meant
+		// for another window. In these cases the window shows the
+		// request.
 		if !c.ShowWindow() && c.o.ShowMain != nil {
 			c.o.ShowMain()
 		}
@@ -985,6 +1008,12 @@ func Notification(item services.ApprovalItem, markup bool) notify.Notification {
 		n.Title = "Sandpit: a sandbox asks to open a web page"
 		n.Body = fmt.Sprintf("Sandbox %s wants to open %s%s in your browser. Open Sandpit to see the full URL.", sb, host, path)
 		// The user must see the full URL before an allow, so the
+		// notification can only deny.
+		n.Actions, n.Urgent = []notify.Action{deny}, true
+	case services.ItemKit:
+		n.Title = "Sandpit: kits ask for new permissions"
+		n.Body = text(services.KitApprovalText(item.Sandbox, item.Approval.Kit), notify.MaxBody)
+		// The user must see the new permissions before an allow, so the
 		// notification can only deny.
 		n.Actions, n.Urgent = []notify.Action{deny}, true
 	case services.ItemCredentialMisuse:

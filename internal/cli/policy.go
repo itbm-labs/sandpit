@@ -25,7 +25,7 @@ Host patterns: example.com, example.com:443, *.example.com (one level),
 **.example.com (any depth), 10.1.2.3:22, 192.168.50.0/24:5432,
 host.sandpit.internal:8080.`
 	cmd.AddCommand(a.policyInitCmd(), a.policyLsCmd(), a.policyRuleCmd(api.RuleDecisionAllow), a.policyRuleCmd(api.RuleDecisionDeny),
-		a.policyRmCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyResetCmd())
+		a.policyRmCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyResetCmd(), a.policyOrgCmd())
 	return cmd
 }
 
@@ -148,7 +148,11 @@ func (a *app) policyLsCmd() *cobra.Command {
 				if pol.Approvals.Enabled {
 					appr = fmt.Sprintf("on (%ds timeout)", pol.Approvals.TimeoutSeconds)
 				}
-				fmt.Fprintf(a.out, "Preset: %s (version %s). Approvals: %s.\n\n", pol.Default, clean(pol.PresetVersion), appr)
+				fmt.Fprintf(a.out, "Preset: %s (version %s). Approvals: %s.\n", pol.Default, clean(pol.PresetVersion), appr)
+				if b := orgBanner(cmd.Context(), c); b != "" {
+					fmt.Fprintln(a.out, b)
+				}
+				fmt.Fprintln(a.out)
 			}
 			t := newTable(a.out, "ID", "DECISION", "KIND", "HOSTS", "METHODS", "PATHS", "SCOPE", "SOURCE")
 			for _, r := range rules {
@@ -381,6 +385,12 @@ func (a *app) policyCheckCmd() *cobra.Command {
 				icpt = "yes (the proxy decrypts TLS for this host)"
 			}
 			fmt.Fprintf(a.out, "Intercept: %s\n", icpt)
+			if res.Org != nil && *res.Org {
+				fmt.Fprintln(a.out, "Source:    the organisation policy (only an administrator can change it)")
+				if res.Decision == api.PolicyCheckResultDecisionDeny {
+					a.infof("Hint: %s", orgAdminHint)
+				}
+			}
 			return nil
 		},
 	}
@@ -416,15 +426,41 @@ func (a *app) policyLogCmd() *cobra.Command {
 		sandbox, since string
 		decision       string
 		limit          int
+		format         string
 	)
 	cmd := &cobra.Command{
 		Use:   "log",
 		Short: "Show network decisions",
 		Long: `Log shows the network decision records, newest last. With --follow, it
 waits for new records. With --format json, each record is one JSON object;
---follow writes one object on each line.`,
+--follow writes one object on each line.
+
+A record of a request to the MCP gateway has the MCP server and the tool in
+TOOL, as SCOPE/NAME:TOOL. DETAILS has the MCP method, for example
+tools/call. The tool names come from the MCP servers, so log shows them as
+escaped text.
+
+With --format ocsf, each record is one OCSF 1.10.0 record on one line, for a
+SIEM. The records are the same as GET /v1/policy/log/ocsf gives. See
+docs/network-policy.md for the mapping.`,
+		Example: `  sandpit policy log --sandbox claude-my-app --decision deny
+  sandpit policy log --follow --format json
+  sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			// This --format flag hides the global one, because it has
+			// the value ocsf too.
+			ocsfOut := false
+			switch format {
+			case "", "table", "text":
+				a.format = "table"
+			case "json":
+				a.format = "json"
+			case "ocsf":
+				ocsfOut = true
+			default:
+				return usagef(cmd, "unknown format %q: use table, json or ocsf", format)
+			}
 			params := &api.GetPolicyLogParams{}
 			if sandbox != "" {
 				params.Sandbox = &sandbox
@@ -455,6 +491,9 @@ waits for new records. With --format json, each record is one JSON object;
 				return err
 			}
 			ctx := cmd.Context()
+			if ocsfOut {
+				return a.policyLogOCSF(ctx, c, params, limit, follow)
+			}
 			var stream *client.EventStream
 			if follow {
 				var cancel context.CancelFunc
@@ -519,7 +558,67 @@ waits for new records. With --format json, each record is one JSON object;
 	cmd.Flags().StringVar(&since, "since", "", "show records after this time (2026-11-28T10:00:00Z) or duration (10m)")
 	cmd.Flags().StringVar(&decision, "decision", "", "show only allow or deny records")
 	cmd.Flags().IntVar(&limit, "limit", 100, "the most records of the history to show")
+	cmd.Flags().StringVar(&format, "format", "table", "output format: table, json or ocsf")
 	return cmd
+}
+
+// policyLogOCSF shows the records of the policy log as OCSF records, one on
+// each line. With follow, it then shows the new records of the event
+// stream. The stream opens first, so that no record is lost between the
+// history and the stream, and a record of the history that comes again
+// from the stream is not shown two times.
+func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPolicyLogParams, limit int, follow bool) error {
+	op := &api.GetPolicyLogOCSFParams{Sandbox: p.Sandbox, Since: p.Since, Limit: &limit}
+	var wantAction int
+	if p.Decision != nil {
+		d := api.GetPolicyLogOCSFParamsDecision(*p.Decision)
+		op.Decision = &d
+		wantAction = ocsfActionAllowed
+		if d == api.GetPolicyLogOCSFParamsDecisionDeny {
+			wantAction = ocsfActionDenied
+		}
+	}
+	var stream *client.RawEventStream
+	if follow {
+		var cancel context.CancelFunc
+		ctx, cancel = a.signalContext(ctx)
+		defer cancel()
+		var err error
+		stream, err = c.OCSFEvents(ctx, client.EventFilter{
+			Types:       []string{"network.decision"},
+			Sandbox:     str(p.Sandbox),
+			OnReconnect: func(err error) { a.infof("The event stream broke (%v). Connecting again...", err) },
+		})
+		if err != nil {
+			return err
+		}
+		defer stream.Close()
+	}
+	rc, err := c.PolicyLogOCSF(ctx, op)
+	if err != nil {
+		return err
+	}
+	w := &ocsfLines{a: a}
+	err = readOCSFLines(rc, w.history)
+	rc.Close()
+	if err != nil || !follow {
+		return err
+	}
+	for {
+		raw, err := stream.Next()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return err
+		}
+		if wantAction != 0 && ocsfAction(raw) != wantAction {
+			continue
+		}
+		if err := w.write(raw); err != nil {
+			return err
+		}
+	}
 }
 
 func recordFromEvent(ev api.Event) (api.NetworkRecord, bool) {
@@ -543,7 +642,7 @@ type recordPrinter struct {
 func (a *app) recordPrinter(stream bool) *recordPrinter {
 	p := &recordPrinter{a: a, stream: stream, list: []api.NetworkRecord{}}
 	if !a.jsonOut() {
-		p.t = newTable(a.out, "TIME", "SANDBOX", "DECISION", "HOST", "PORT", "PATH", "RULE", "DETAILS")
+		p.t = newTable(a.out, "TIME", "SANDBOX", "DECISION", "HOST", "PORT", "PATH", "RULE", "TOOL", "DETAILS")
 	}
 	return p
 }
@@ -569,13 +668,21 @@ func (p *recordPrinter) print(r api.NetworkRecord) {
 		}
 		details = append(details, d)
 	}
+	if m := str(r.McpMethod); m != "" {
+		d := m
+		if r.Status != nil && str(r.Method) == "" {
+			d += " " + strconv.Itoa(*r.Status)
+		}
+		details = append(details, d)
+	}
 	if k := str(r.Kind); k != "" && k != "network" {
 		details = append(details, k)
 	}
 	if reason := str(r.Reason); reason != "" && r.Decision == api.NetworkRecordDecisionDeny {
 		details = append(details, reason)
 	}
-	p.t.row(r.Time.Local().Format("15:04:05"), r.Sandbox, string(r.Decision), host, strconv.Itoa(r.Port), string(r.PathType), r.RuleId, oneLine(strings.Join(details, "; ")))
+	p.t.row(r.Time.Local().Format("15:04:05"), r.Sandbox, string(r.Decision), host, strconv.Itoa(r.Port), string(r.PathType), r.RuleId,
+		mcpRecordTool(r), oneLine(strings.Join(details, "; ")))
 }
 
 func (p *recordPrinter) done() error {
@@ -593,7 +700,10 @@ func (a *app) policyResetCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "reset",
 		Short: "Remove all user rules and set the balanced preset",
-		Args:  noArgs,
+		Long: `Reset removes all user, approval and env rules, global and for each sandbox,
+and sets the balanced preset. When the organisation policy sets a preset, or
+allows only presets narrower than balanced, reset sets that preset.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if !force {
 				if err := a.confirm("Remove all user, approval and env rules, global and for each sandbox, and set the balanced preset?", "sandpit policy reset -f"); err != nil {
@@ -604,10 +714,11 @@ func (a *app) policyResetCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := resetPolicy(cmd.Context(), c); err != nil {
+			p, err := resetPolicyPreset(cmd.Context(), c)
+			if err != nil {
 				return err
 			}
-			a.infof("The policy is reset: preset balanced, no user rules.")
+			a.infof("The policy is reset: preset %s, no user rules.", p)
 			return nil
 		},
 	}
@@ -616,11 +727,56 @@ func (a *app) policyResetCmd() *cobra.Command {
 }
 
 // resetPolicy removes the user, approval and env rules of all scopes and
-// sets the balanced preset. The template rules stay.
+// sets the balanced preset. The template rules stay. See
+// resetPolicyPreset.
 func resetPolicy(ctx context.Context, c *client.Client) error {
+	_, err := resetPolicyPreset(ctx, c)
+	return err
+}
+
+// resetPreset returns the preset of a reset: balanced, or the preset that
+// the organisation policy sets, or its maximum preset when that is
+// narrower than balanced. A daemon that cannot tell its organisation
+// policy gets balanced.
+func resetPreset(ctx context.Context, c *client.Client) api.Preset {
+	p := api.Balanced
+	org, err := c.OrgPolicy(ctx)
+	if err != nil || org.State != api.OrgPolicyStateActive {
+		return p
+	}
+	switch {
+	case org.Preset != nil:
+		return *org.Preset
+	case org.MaxPreset != nil && presetRank(*org.MaxPreset) < presetRank(p):
+		return *org.MaxPreset
+	}
+	return p
+}
+
+// presetRank orders the presets from the narrowest to the widest.
+func presetRank(p api.Preset) int {
+	switch p {
+	case api.DenyAll:
+		return 0
+	case api.Balanced:
+		return 1
+	case api.AllowAll:
+		return 2
+	}
+	return -1
+}
+
+// resetPolicyPreset is resetPolicy, and it returns the preset that it
+// set. It sets the preset first, so that a preset that the organisation
+// policy refuses leaves the rules in place.
+func resetPolicyPreset(ctx context.Context, c *client.Client) (api.Preset, error) {
+	p := resetPreset(ctx, c)
+	if _, err := c.UpdatePolicy(ctx, api.PolicyUpdate{Default: &p}); err != nil {
+		return "", err
+	}
 	rules, err := c.ListPolicyRules(ctx, nil)
 	if err != nil {
-		return err
+		return "", err
 	}
 	scopes := map[string]bool{}
 	for _, r := range rules {
@@ -635,15 +791,11 @@ func resetPolicy(ctx context.Context, c *client.Client) error {
 	sort.Strings(names)
 	for _, s := range names {
 		if err := c.DeletePolicyRules(ctx, api.DeletePolicyRulesParams{Sandbox: &s}); err != nil && !client.IsNotFound(err) {
-			return err
+			return "", err
 		}
 	}
 	if err := c.DeletePolicyRules(ctx, api.DeletePolicyRulesParams{}); err != nil && !client.IsNotFound(err) {
-		return err
+		return "", err
 	}
-	p := api.Balanced
-	if _, err := c.UpdatePolicy(ctx, api.PolicyUpdate{Default: &p}); err != nil {
-		return err
-	}
-	return nil
+	return p, nil
 }

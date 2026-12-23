@@ -1,0 +1,30 @@
+ Sandpit  [1 Sandboxes]   2 Approvals    3 Network    4 Secrets    5 Templates    6 System     live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Remove the sandbox claude-app?                                           │            
+            │                                                                          │            
+            │ Sandpit removes the sandbox, its disk, its sandbox rules and its sandbox │            
+            │ secrets.                                                                 │            
+            │ The sandbox is running. Sandpit stops it first.                          │            
+            │                                                                          │            
+            │ y: remove   n: cancel                                                    │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 3 sandboxes, 1 running
+ y remove • n cancel

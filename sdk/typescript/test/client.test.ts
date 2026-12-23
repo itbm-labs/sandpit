@@ -1,0 +1,462 @@
+// Tests of the client against the fake daemon on a Unix socket.
+
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inspect } from "node:util";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  Code,
+  HostError,
+  RequestError,
+  Sandpit,
+  SandpitError,
+  isConflict,
+  isNotFound,
+  type Operation,
+} from "../src/index.js";
+import { startFake, type Fake } from "./fake.js";
+import { json, startServer, type TestServer } from "./server.js";
+
+// An OCSF record, with the fields that the tests read.
+interface OCSFRecord {
+  class_uid: number;
+  metadata: { sequence?: number; log_name?: string };
+}
+
+// readRecords reads n OCSF records (lines that are not empty) from a
+// stream of JSON lines, then cancels the stream.
+async function readRecords(stream: ReadableStream<Uint8Array>, n: number): Promise<OCSFRecord[]> {
+  const reader = stream.getReader();
+  const dec = new TextDecoder();
+  const recs: OCSFRecord[] = [];
+  let buf = "";
+  try {
+    while (recs.length < n) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      buf += dec.decode(value, { stream: true });
+      let i: number;
+      while ((i = buf.indexOf("\n")) >= 0 && recs.length < n) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line !== "") {
+          recs.push(JSON.parse(line) as OCSFRecord);
+        }
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+  }
+  return recs;
+}
+
+// tarFile returns a tar stream with one regular file.
+function tarFile(name: string, text: string): Uint8Array {
+  const data = Buffer.from(text, "utf8");
+  const header = Buffer.alloc(512);
+  header.write(name, 0, "utf8");
+  header.write("0000644\0", 100, "ascii");
+  header.write("0000000\0", 108, "ascii");
+  header.write("0000000\0", 116, "ascii");
+  header.write(data.length.toString(8).padStart(11, "0") + "\0", 124, "ascii");
+  header.write("00000000000\0", 136, "ascii");
+  header.write("        ", 148, "ascii");
+  header.write("0", 156, "ascii");
+  header.write("ustar\0" + "00", 257, "ascii");
+  let sum = 0;
+  for (const b of header) {
+    sum += b;
+  }
+  header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, "ascii");
+  const pad = Buffer.alloc((512 - (data.length % 512)) % 512);
+  return Buffer.concat([header, data, pad, Buffer.alloc(1024)]);
+}
+
+describe("client on a Unix socket", () => {
+  let fake: Fake;
+  let sp: Sandpit;
+
+  beforeAll(async () => {
+    fake = await startFake("--op-polls", "3", "--approval");
+    sp = Sandpit.connect({ host: fake.env.SANDPIT_HOST, pollInterval: { first: 5, longest: 20 } });
+  });
+
+  afterAll(async () => {
+    await sp?.close();
+    await fake?.stop();
+  });
+
+  it("knows the host", () => {
+    expect(fake.env.SANDPIT_HOST).toBe(`unix://${fake.env.SANDPIT_SDK_FAKE_SOCKET}`);
+    expect(sp.host).toBe(fake.env.SANDPIT_HOST);
+    expect(sp.socket).toBe(fake.env.SANDPIT_SDK_FAKE_SOCKET);
+    expect(sp.baseUrl).toBe("http://sandpitd");
+    expect(sp.remote).toBe(false);
+  });
+
+  it("reads the system information and the health", async () => {
+    const info = await sp.systemInfo();
+    expect(info.version).toBeTruthy();
+    const h = await sp.health();
+    expect(h.status).toBeTruthy();
+    const df = await sp.diskUsage();
+    expect(df).toBeTypeOf("object");
+  });
+
+  it("lists and gets the fixture sandboxes", async () => {
+    const list = await sp.listSandboxes();
+    const names = list.map((s) => s.name).sort();
+    expect(names).toEqual(expect.arrayContaining(["sdk-claude", "sdk-codex", "sdk-shell"]));
+    const claude = await sp.getSandbox("sdk-claude");
+    expect(claude.id).toBe("5d6b0c000001");
+    expect(claude.state).toBe("running");
+    const byID = await sp.getSandbox("5d6b0c000002");
+    expect(byID.name).toBe("sdk-codex");
+    expect(byID.mode).toBe("review");
+    const shell = await sp.getSandbox("sdk-shell");
+    expect(shell.state).toBe("error");
+    const ports = await sp.listPorts("sdk-claude");
+    expect(ports.map((p) => p.guest_port)).toContain(3000);
+  });
+
+  it("gives a not_found error for an unknown sandbox", async () => {
+    const err = await sp.getSandbox("no-such-sandbox").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandpitError);
+    const e = err as SandpitError;
+    expect(e.status).toBe(404);
+    expect(e.code).toBe(Code.NotFound);
+    expect(isNotFound(e)).toBe(true);
+    expect(isConflict(e)).toBe(false);
+  });
+
+  it("creates a sandbox and waits for the operation", async () => {
+    const op = await sp.createSandbox({ name: "sdk-new", agent: "shell", mode: "mountless" });
+    expect(op.kind).toBe("sandbox.create");
+    const seen: Operation[] = [];
+    const done = await sp.wait(op.id, { onProgress: (o) => seen.push(o) });
+    expect(done.state).toBe("succeeded");
+    expect(done.sandbox?.name).toBe("sdk-new");
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0].id).toBe(op.id);
+    const got = await sp.getSandbox("sdk-new");
+    expect(got.name).toBe("sdk-new");
+    const rm = await sp.removeSandbox("sdk-new", { force: true });
+    await sp.wait(rm.id);
+    expect(isNotFound(await sp.getSandbox("sdk-new").catch((e: unknown) => e))).toBe(true);
+  });
+
+  it("starts and stops a sandbox", async () => {
+    const start = await sp.startSandbox("sdk-codex");
+    await sp.wait(start.id);
+    expect((await sp.getSandbox("sdk-codex")).state).toBe("running");
+    const stop = await sp.stopSandbox("sdk-codex", { timeout: 5 });
+    await sp.wait(stop.id);
+    expect((await sp.getSandbox("sdk-codex")).state).toBe("stopped");
+  });
+
+  it("makes a command session", async () => {
+    const ex = await sp.createExec("sdk-claude", { cmd: ["echo", "hi"] });
+    expect(ex.id).toBeTruthy();
+    const got = await sp.getExec(ex.id);
+    expect(got.id).toBe(ex.id);
+  });
+
+  it("reads the templates, the rules, the log and the secrets", async () => {
+    const refs = (await sp.listTemplates()).map((t) => t.ref);
+    expect(refs).toEqual(
+      expect.arrayContaining([
+        "ghcr.io/itbm/sandpit/claude-code:1",
+        "ghcr.io/itbm/sandpit/codex:1",
+        "ghcr.io/itbm/sandpit/base:1",
+      ]),
+    );
+    const rules = (await sp.listPolicyRules()).map((r) => r.id);
+    expect(rules).toEqual(expect.arrayContaining(["r-user-1", "r-user-2"]));
+    const sbRules = (await sp.listPolicyRules({ sandbox: "sdk-claude" })).map((r) => r.id);
+    expect(sbRules).toContain("r-sb-1");
+    const log = await sp.policyLog({ sandbox: "sdk-claude" });
+    expect(log.length).toBeGreaterThan(0);
+    const secrets = (await sp.listSecrets()).map((s) => `${s.scope}/${s.name}`);
+    expect(secrets).toEqual(expect.arrayContaining(["user/anthropic", "user/github"]));
+    const policy = await sp.getPolicy();
+    expect(policy).toBeTypeOf("object");
+  });
+
+  it("adds and removes a rule", async () => {
+    const r = await sp.createPolicyRule({ decision: "allow", kind: "network", hosts: ["example.org"] });
+    expect(r.hosts).toEqual(["example.org"]);
+    await sp.deletePolicyRules({ id: r.id });
+    const ids = (await sp.listPolicyRules()).map((x) => x.id);
+    expect(ids).not.toContain(r.id);
+  });
+
+  it("sets and removes a secret, and the value is never in an error", async () => {
+    const value = "sk-test-value-0123456789";
+    const s = await sp.putSecret("global", "anthropic", value);
+    expect(s.name).toBe("anthropic");
+    expect(JSON.stringify(s)).not.toContain(value);
+    await sp.deleteSecret("global", "anthropic");
+    const err = await sp.putSecret("global", "no-such-service-x", value).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandpitError);
+    expect(String((err as Error).message)).not.toContain(value);
+  });
+
+  it("exports a stopped sandbox and imports the bundle", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "sdk-move-"));
+    const workspace2 = mkdtempSync(join(tmpdir(), "sdk-move-"));
+    try {
+      const manifest = await sp.exportManifest("sdk-codex");
+      const plan = await sp.checkImport({ manifest, name: "sdk-moved", workspace });
+      expect(plan.problems ?? []).toEqual([]);
+      const bundle = new Uint8Array(await new Response(await sp.exportSandbox("sdk-codex")).arrayBuffer());
+      expect(bundle.byteLength).toBeGreaterThan(1024);
+      const op = await sp.importSandbox(bundle, { name: "sdk-moved", workspace });
+      expect(op.kind).toBe("sandbox.import");
+      const done = await sp.wait(op.id);
+      expect(done.state).toBe("succeeded");
+      expect((await sp.getSandbox("sdk-moved")).workspace).toBe(workspace);
+      // The stream of an export goes straight into an import.
+      const piped = await sp.importSandbox(await sp.exportSandbox("sdk-codex"), { name: "sdk-moved-2", workspace: workspace2 });
+      expect((await sp.wait(piped.id)).state).toBe("succeeded");
+    } finally {
+      rmSync(workspace, { recursive: true, force: true });
+      rmSync(workspace2, { recursive: true, force: true });
+    }
+    const err = await sp.exportSandbox("sdk-claude").catch((e: unknown) => e);
+    expect(isConflict(err)).toBe(true);
+  });
+
+  it("imports a template from a Docker archive", async () => {
+    const manifest = JSON.stringify([{ Config: "c.json", RepoTags: ["sdk-imported:1"], Layers: [] }]);
+    const op = await sp.importTemplate(tarFile("manifest.json", manifest), { format: "docker-archive" });
+    expect(op.kind).toBe("template.import");
+    expect((await sp.wait(op.id)).state).toBe("succeeded");
+    expect((await sp.listTemplates()).map((t) => t.ref)).toContain("docker.io/library/sdk-imported:1");
+    const err = await sp.importTemplate(new Uint8Array(1024), { format: "docker-archive" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandpitError);
+    expect((err as SandpitError).code).toBe(Code.Invalid);
+  });
+
+  it("reads the network log as OCSF records", async () => {
+    const text = await new Response(await sp.policyLogOCSF({ sandbox: "sdk-claude", limit: 2 })).text();
+    const lines = text.split("\n").filter((l) => l !== "");
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.length).toBeLessThanOrEqual(2);
+    for (const l of lines) {
+      expect(JSON.parse(l)).toHaveProperty("class_uid");
+    }
+  });
+
+  it("lists and answers an approval", async () => {
+    const list = await sp.listApprovals();
+    expect(list.map((a) => a.id)).toContain("ap-sdk-1");
+    const a = await sp.answerApproval("ap-sdk-1", { decision: "deny", scope: "once" });
+    expect(a.id).toBe("ap-sdk-1");
+  });
+
+  it("cancels a waiting call with an AbortSignal", async () => {
+    const op = await sp.pullTemplate("ghcr.io/itbm/sandpit/base:1");
+    const ac = new AbortController();
+    ac.abort(new Error("stop now"));
+    await expect(sp.wait(op.id, { signal: ac.signal })).rejects.toThrow("stop now");
+  });
+
+  it("calls the API client of openapi-fetch", async () => {
+    const r = await sp.api.GET("/v1/sandboxes/{id}", { params: { path: { id: "sdk-claude" } } });
+    expect(r.response.status).toBe(200);
+    expect(r.data?.name).toBe("sdk-claude");
+    const missing = await sp.api.GET("/v1/sandboxes/{id}", { params: { path: { id: "nope" } } });
+    expect(missing.response.status).toBe(404);
+    expect(missing.error?.code).toBe("not_found");
+  });
+
+  it("sends a raw request", async () => {
+    const res = await sp.fetch("/v1/system/health");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toHaveProperty("status");
+    await expect(sp.fetch("//evil.example/x")).rejects.toThrow(TypeError);
+    await expect(sp.fetch("v1/system/health")).rejects.toThrow(TypeError);
+  });
+
+  it("shows no token", () => {
+    const c = Sandpit.connect({ host: fake.env.SANDPIT_HOST, token: "sandpit_secretvalue" });
+    expect(inspect(c)).not.toContain("secretvalue");
+    expect(JSON.stringify(c)).not.toContain("secretvalue");
+    expect(String(c)).not.toContain("secretvalue");
+    void c.close();
+  });
+});
+
+describe("OCSF events of the fake daemon", () => {
+  let fake: Fake;
+
+  beforeAll(async () => {
+    fake = await startFake("--events", "50ms");
+  });
+
+  afterAll(async () => {
+    await fake?.stop();
+  });
+
+  it("reads the events as OCSF records and continues after a sequence number", async () => {
+    const sp = Sandpit.connect({ host: fake.env.SANDPIT_HOST });
+    try {
+      const recs = await readRecords(await sp.ocsfEvents({ types: ["network.decision"], sandbox: "sdk-claude" }), 3);
+      expect(recs.length).toBe(3);
+      for (const r of recs) {
+        expect(r.class_uid).toBeTypeOf("number");
+        expect(r.metadata.sequence).toBeTypeOf("number");
+      }
+      const seqs = recs.map((r) => r.metadata.sequence ?? 0);
+      expect(seqs[1]).toBeGreaterThan(seqs[0]);
+      expect(seqs[2]).toBeGreaterThan(seqs[1]);
+      // The daemon sends the records after Last-Event-ID again.
+      const again = await readRecords(
+        await sp.ocsfEvents({ types: ["network.decision"], sandbox: "sdk-claude", lastEventId: String(seqs[0]) }),
+        2,
+      );
+      expect(again.map((r) => r.metadata.sequence)).toEqual([seqs[1], seqs[2]]);
+    } finally {
+      await sp.close();
+    }
+  });
+
+  it("ends an open OCSF event stream at close", async () => {
+    const sp = Sandpit.connect({ host: fake.env.SANDPIT_HOST });
+    const stream = await sp.ocsfEvents();
+    const reader = stream.getReader();
+    expect((await reader.read()).done).toBe(false);
+    await sp.close();
+    let err: unknown;
+    for (let i = 0; i < 1000 && err === undefined; i++) {
+      await reader.read().then(
+        (r) => {
+          if (r.done) {
+            err = new Error("the stream ended with no error");
+          }
+        },
+        (e: unknown) => (err = e),
+      );
+    }
+    expect(err).toBeInstanceOf(RequestError);
+    expect((err as Error).message).toBe("the client is closed");
+    await expect(sp.ocsfEvents()).rejects.toThrow();
+  });
+
+  it("stops the OCSF event stream with the signal", async () => {
+    const sp = Sandpit.connect({ host: fake.env.SANDPIT_HOST });
+    try {
+      const ac = new AbortController();
+      const reader = (await sp.ocsfEvents({ signal: ac.signal })).getReader();
+      expect((await reader.read()).done).toBe(false);
+      ac.abort(new Error("stop now"));
+      let err: unknown;
+      for (let i = 0; i < 1000 && err === undefined; i++) {
+        await reader.read().catch((e: unknown) => (err = e));
+      }
+      expect((err as Error).message).toBe("stop now");
+    } finally {
+      await sp.close();
+    }
+  });
+});
+
+describe("OCSF event requests", () => {
+  let srv: TestServer;
+  let sp: Sandpit;
+
+  beforeAll(async () => {
+    srv = await startServer();
+    sp = Sandpit.connect({ host: srv.host });
+  });
+
+  afterAll(async () => {
+    await sp?.close();
+    await srv?.close();
+  });
+
+  it("asks for the OCSF format and JSON lines, with the filter and Last-Event-ID", async () => {
+    srv.handler = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8" });
+      res.end('{"class_uid":4001,"metadata":{"sequence":8}}\n\n{"class_uid":2004,"metadata":{"sequence":9}}\n');
+    };
+    const before = srv.requests.length;
+    const recs = await readRecords(await sp.ocsfEvents({ types: ["network.decision", "alert"], sandbox: "sb 1", lastEventId: "7" }), 5);
+    expect(recs.map((r) => r.metadata.sequence)).toEqual([8, 9]);
+    const req = srv.requests[before];
+    expect(req.method).toBe("GET");
+    expect(req.url).toBe("/v1/events?format=ocsf&types=network.decision%2Calert&sandbox=sb+1");
+    expect(req.headers.accept).toBe("application/x-ndjson");
+    expect(req.headers["last-event-id"]).toBe("7");
+    await readRecords(await sp.ocsfEvents(), 1);
+    expect(srv.requests[before + 1].url).toBe("/v1/events?format=ocsf");
+    expect(srv.requests[before + 1].headers["last-event-id"]).toBeUndefined();
+  });
+
+  it("refuses an answer that is not JSON lines", async () => {
+    srv.handler = (_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end("id: 1\nevent: alert\ndata: {}\n\n");
+    };
+    const err = await sp.ocsfEvents().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RequestError);
+    expect((err as Error).message).toBe('the daemon did not send OCSF records: the answer has the type "text/event-stream"');
+  });
+
+  it("gives the error of the daemon", async () => {
+    srv.handler = (_req, res) => json(res, 400, { code: "invalid_argument", message: "Last-Event-ID must be a sequence number" });
+    const err = await sp.ocsfEvents({ lastEventId: "x" }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(SandpitError);
+    expect((err as SandpitError).status).toBe(400);
+    expect((err as SandpitError).code).toBe(Code.Invalid);
+  });
+});
+
+describe("connect", () => {
+  it("refuses a host with an unknown scheme", () => {
+    expect(() => Sandpit.connect({ host: "http://server" })).toThrow(HostError);
+  });
+
+  it("accepts an ssh:// host and starts no ssh until the first request", async () => {
+    const c = Sandpit.connect({ host: "ssh://me@server", sshCommand: "/nonexistent/ssh" });
+    await c.close();
+  });
+
+  it("refuses an ssh:// host with a user that can be an ssh option", () => {
+    expect(() => Sandpit.connect({ host: "ssh://-oProxyCommand=x@server" })).toThrow(HostError);
+  });
+
+  it("refuses a tcp:// host with no client certificate", () => {
+    expect(() => Sandpit.connect({ host: "tcp://127.0.0.1:7443" })).toThrow(/client certificate/);
+  });
+
+  it("refuses both TLS options", () => {
+    expect(() => Sandpit.connect({ host: "tcp://127.0.0.1:7443", tlsBundle: "/x", tls: { cert: "", key: "" } })).toThrow(
+      TypeError,
+    );
+  });
+
+  it("refuses a token with a character that is not allowed, with no value in the error", () => {
+    let msg = "";
+    try {
+      Sandpit.connect({ host: "unix:///tmp/none.sock", token: "sandpit_bad value" });
+    } catch (err) {
+      msg = (err as Error).message;
+    }
+    expect(msg).toMatch(/not allowed/);
+    expect(msg).not.toContain("bad value");
+    expect(() => Sandpit.connect({ host: "unix:///tmp/none.sock", token: "x".repeat(513) })).toThrow(/too long/);
+  });
+
+  it("reads the variables in fromEnv", () => {
+    const c = Sandpit.fromEnv({}, { SANDPIT_HOST: "unix:///tmp/sandpit-test/x.sock", SANDPIT_TOKEN: "  sandpit_x  " });
+    expect(c.host).toBe("unix:///tmp/sandpit-test/x.sock");
+    void c.close();
+    const d = Sandpit.fromEnv({ host: "/tmp/sandpit-test/y.sock" }, { SANDPIT_HOST: "http://bad" });
+    expect(d.socket).toBe("/tmp/sandpit-test/y.sock");
+    void d.close();
+  });
+});

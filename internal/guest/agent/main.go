@@ -111,8 +111,14 @@ type agent struct {
 	caEnv    map[string]string
 	execs    *execManager
 	docker   *dockerd
+	// kit is the kit state of this boot (kit.go).
+	kit kitRuntime
 	// limited holds the features that work only in part in this guest.
 	limited limitedSet
+	// display is the display supervisor (display.go), or nil. displayMu
+	// guards it.
+	displayMu sync.Mutex
+	display   *displaySup
 
 	ready    chan struct{}
 	quit     chan struct{}
@@ -313,7 +319,11 @@ func (a *agent) boot() {
 	a.step("write the Git identity", a.bootGit)
 	a.step("prepare the SSH agent socket", a.bootSSHAgent)
 	a.step("start the BROWSER shim", a.startBrowser)
+	a.step("make the xdg-open helper of open-url", a.bootKitOpenURL)
+	a.step("make the clipboard helpers of clipboard", a.bootKitClipboard)
+	a.step("make the kit folder", a.bootKitDir)
 	a.step("write the agent files", a.writeAgentFiles)
+	a.step("start the display", a.bootDisplay)
 	close(a.ready)
 	if a.cfg.AgentAutostart {
 		a.step("start the agent session", func() {
@@ -346,6 +356,10 @@ func (a *agent) bootCA() {
 }
 
 func (a *agent) bootUser() {
+	if a.kitBootUser() {
+		// sbx@1: the image user takes the place of the agent user.
+		return
+	}
 	if a.cfg.AgentUser == "root" {
 		return
 	}
@@ -539,6 +553,18 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.agentFiles(req, st)
 	case guestproto.OpLayerExport:
 		a.layerExport(req, st)
+	case guestproto.OpKitInstall:
+		a.kitInstall(req, st)
+	case guestproto.OpKitStart:
+		a.kitStart(req, st)
+	case guestproto.OpPortReverse:
+		a.portReverse(req, st)
+	case guestproto.OpSSHServe:
+		a.serveSSH(req, st)
+	case guestproto.OpDisplayStatus:
+		a.opDisplayStatus(st)
+	case guestproto.OpDisplayConnect:
+		a.opDisplayConnect(st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}
@@ -595,6 +621,10 @@ func (a *agent) shutdown(timeout time.Duration) {
 				dockerExited = ch
 			}
 		}
+		disp := a.displaySupervisor()
+		if disp != nil {
+			waits = append(waits, disp.terminate())
+		}
 		var left int
 		if a.opts.pid1 {
 			left = a.terminateOthers(groups, dockerExited, deadline)
@@ -607,6 +637,9 @@ func (a *agent) shutdown(timeout time.Duration) {
 		a.execs.kill()
 		if a.docker != nil {
 			a.docker.kill()
+		}
+		if disp != nil {
+			disp.kill()
 		}
 		if a.opts.pid1 {
 			// As PID 1, a signal to -1 goes to all other processes.

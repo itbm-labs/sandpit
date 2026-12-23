@@ -517,3 +517,12 @@ func noContent(resp *http.Response, body []byte) error {
 	}
 	return responseError(resp, body)
 }
+
+// answer returns v, or the error of the answer when v is nil: the daemon
+// sent another status, or a body that is not the expected JSON.
+func answer[T any](v *T, resp *http.Response, body []byte) (*T, error) {
+	if v == nil {
+		return nil, responseError(resp, body)
+	}
+	return v, nil
+}

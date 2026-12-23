@@ -1,0 +1,18 @@
+[
+  {
+    "createTime": "2026-12-01T10:00:00Z",
+    "etag": "\"abc\"",
+    "name": "projects/123456789012/secrets/tok",
+    "replication": {
+      "automatic": {}
+    }
+  },
+  {
+    "createTime": "2026-12-01T10:00:00Z",
+    "etag": "\"abd\"",
+    "name": "projects/123456789012/secrets/db-password",
+    "replication": {
+      "automatic": {}
+    }
+  }
+]

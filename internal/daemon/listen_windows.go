@@ -54,6 +54,13 @@ func listen(name string) (net.Listener, error) {
 	return ln, nil
 }
 
+// listenRemote makes the named pipe of the remote socket
+// (paths.RemotePipeName) as listen does for the API pipe. A pipe goes
+// away with its last handle, so no pipe of a daemon that stopped is left.
+func listenRemote(name string, _ *slog.Logger) (net.Listener, error) {
+	return listen(name)
+}
+
 // pipeListenError makes the error of a failed listen. When the pipe exists,
 // the error names the process that owns it, if this process can see it.
 func pipeListenError(name string, err error) error {

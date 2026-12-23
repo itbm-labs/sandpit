@@ -41,6 +41,7 @@ package templates
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -98,6 +99,9 @@ type Template struct {
 	// blocks of the sparse file, not its length. It is zero when the
 	// template has no base disk.
 	BaseDiskBytes int64 `json:"base_disk_bytes,omitempty"`
+	// Kit is set for a kit (PullKit) and for an image that
+	// CommitAssembled made from kits. It is nil for a template.
+	Kit *KitInfo `json:"kit,omitempty"`
 }
 
 // Unpacker unpacks layer blobs into a folder. backend.Driver satisfies it.
@@ -168,7 +172,8 @@ type Store struct{ impl *store }
 // layout with all blobs), "rootfs/<digest hex>" (the unpacked root file
 // systems) and "disks/<digest hex>.ext4" (the base disks). Open removes
 // unfinished files of an earlier process, and base disks that no template
-// has. It drops a template that has no root file system and no base disk.
+// has. It drops a template that has no root file system and no base disk,
+// but it keeps a kit, because a kit has only blobs.
 func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
 
 // SetInUse sets the function that tells if a sandbox uses a digest. Pull
@@ -239,7 +244,15 @@ func (s *Store) EnsureRootfs(ctx context.Context, key string, progress func(stri
 
 // Get finds a template by ID, digest (with or without "sha256:") or
 // reference. A reference with a digest finds the template of that digest.
-func (s *Store) Get(key string) (*Template, error) { return s.impl.get(key) }
+// A kit that has no root file system and no base disk is not a template:
+// Get gives ErrNotFound for it, and FindKit finds it.
+func (s *Store) Get(key string) (*Template, error) {
+	t, err := s.impl.get(key)
+	if err == nil && kitOnly(t) {
+		return nil, fmt.Errorf("%w: %s is a kit", ErrNotFound, t.ID)
+	}
+	return t, err
+}
 
 // Acquire finds a template as Get does and holds it until release runs:
 // Remove, GC, PruneDangling and a pull that moves its reference keep it,
@@ -247,13 +260,39 @@ func (s *Store) Get(key string) (*Template, error) { return s.impl.get(key) }
 // it picks the template until its sandbox records the digest, because
 // inUse does not know the sandbox before. Acquire waits while a removal
 // checks or deletes the template, and then finds it again. release can
-// run more than once.
+// run more than once. As Get, Acquire does not find a kit that has no root
+// file system and no base disk.
 func (s *Store) Acquire(ctx context.Context, key string) (t *Template, release func(), err error) {
-	return s.impl.acquire(ctx, key)
+	t, release, err = s.impl.acquire(ctx, key)
+	if err == nil && kitOnly(t) {
+		release()
+		return nil, nil, fmt.Errorf("%w: %s is a kit", ErrNotFound, t.ID)
+	}
+	return t, release, err
 }
 
-// List returns all templates, newest first.
-func (s *Store) List() []*Template { return s.impl.list() }
+// kitOnly reports whether t is a kit and not a template: a pulled kit with
+// no root file system and no base disk. An image that CommitAssembled made
+// from kits is a template for Get and Acquire, because a sandbox starts
+// from it.
+func kitOnly(t *Template) bool {
+	return t.Kit != nil && !t.Kit.Composed && t.RootfsDir == "" && t.BaseDisk == ""
+}
+
+// List returns all templates, newest first. It leaves out the kits that
+// have no root file system and no base disk, and the images that
+// CommitAssembled made from kits. Kits returns the kits.
+func (s *Store) List() []*Template {
+	all := s.impl.list()
+	out := all[:0]
+	for _, t := range all {
+		if t.Kit != nil && (t.Kit.Composed || (t.RootfsDir == "" && t.BaseDisk == "")) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
 
 // Remove removes a template by ID, digest or reference. inUse tells if a
 // sandbox uses a digest; it can be nil.
@@ -262,8 +301,16 @@ func (s *Store) List() []*Template { return s.impl.list() }
 // that reference. Otherwise it removes the template, its root file system,
 // its base disk and the blobs that no other template uses. It returns
 // ErrInUse when inUse reports the digest, a create holds it (Acquire), or
-// EnsureDisk makes its base disk.
+// EnsureDisk makes its base disk. As Get, Remove does not find a kit that
+// has no root file system and no base disk; RemoveKit removes it.
 func (s *Store) Remove(key string, inUse func(digest string) bool) error {
+	s.impl.mu.Lock()
+	r, _, err := s.impl.findLocked(key)
+	hidden := err == nil && kitOnly(&r.Template)
+	s.impl.mu.Unlock()
+	if hidden {
+		return fmt.Errorf("%w: %s is a kit", ErrNotFound, r.ID)
+	}
 	return s.impl.remove(key, inUse)
 }
 

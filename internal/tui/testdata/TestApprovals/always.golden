@@ -1,0 +1,30 @@
+ Sandpit  1 Sandboxes  [2 Approvals (4)]  3 Network   4 Secrets   5 Templates   6 System       live 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+            ╭──────────────────────────────────────────────────────────────────────────╮            
+            │ Allow api.example.com:443 always?                                        │            
+            │                                                                          │            
+            │ Sandpit adds a global allow rule for api.example.com:443. Each sandbox   │            
+            │ can then connect to it.                                                  │            
+            │ Warning: this host is new\u202e for the sandbox                          │            
+            │                                                                          │            
+            │ y: allow always   n: cancel                                              │            
+            ╰──────────────────────────────────────────────────────────────────────────╯            
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+ 4 approvals wait.
+ y allow always • n cancel

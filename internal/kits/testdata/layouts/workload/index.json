@@ -1,0 +1,1 @@
+{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:5059b59f543e56e615900541a2894c14bffa34d207836fa4bbe29cd2a6795d5c","size":1110,"annotations":{"org.opencontainers.image.ref.name":"1.0"}}]}

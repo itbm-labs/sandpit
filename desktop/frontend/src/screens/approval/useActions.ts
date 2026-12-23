@@ -1,12 +1,12 @@
 // useActions runs the buttons of the items of the approval queue: answer
-// an approval, dismiss an alert or a login prompt, open a login page,
+// an approval (a kit approval with the types to turn off), dismiss an alert or a login prompt, open a login page,
 // open the network tab of a sandbox, and stop a sandbox.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { attempt } from "../../lib/call.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { ApprovalService, type ApprovalItem, SandboxService } from "../../lib/services.ts";
-import type { Button } from "./model.ts";
+import { type Button, Kinds } from "./model.ts";
 
 /** Failure is an action that failed. */
 export interface Failure {
@@ -57,7 +57,10 @@ export function useActions(reload: () => void, opts: ActionOptions): Actions {
       switch (b.action) {
         case "answer":
           title = b.decision === "allow" ? "Cannot allow the request" : "Cannot deny the request";
-          r = await attempt(ApprovalService.Answer(it.id, b.decision ?? "deny", b.scope ?? "once"));
+          r =
+            it.kind === Kinds.kit
+              ? await attempt(ApprovalService.AnswerKit(it.id, b.decision ?? "deny", b.scope ?? "once", b.decision === "allow" ? (b.reject ?? []) : []))
+              : await attempt(ApprovalService.Answer(it.id, b.decision ?? "deny", b.scope ?? "once"));
           break;
         case "dismiss":
           title = "Cannot dismiss the item";

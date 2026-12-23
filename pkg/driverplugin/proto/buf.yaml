@@ -1,0 +1,9 @@
+# The buf module of the plug-in protocol. "make generate-proto" checks it
+# with these lint rules and generates the Go code from it.
+version: v2
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

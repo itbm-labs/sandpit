@@ -75,10 +75,12 @@ func TestCustomSecretBindings(t *testing.T) {
 		t.Helper()
 		te.mustOp(te.m.Start(context.Background(), sb.ID))
 		env := te.drv.spec(sb.ID).Guest.Env
-		gsb := te.gw.sandbox(sb.ID)
-		if gsb == nil || len(customBindings(&Sandbox{Creds: gsb.Creds})) != len(customBindings(te.get(sb.ID))) {
-			t.Errorf("the gateway does not have the custom bindings of the sandbox")
-		}
+		// The helper session gives the sandbox to the gateway after the
+		// start finishes, so the test waits for it.
+		eventually(t, "the gateway has the custom bindings of the sandbox", func() bool {
+			gsb := te.gw.sandbox(sb.ID)
+			return gsb != nil && len(customBindings(&Sandbox{Creds: gsb.Creds})) == len(customBindings(te.get(sb.ID)))
+		})
 		te.mustOp(te.m.Stop(context.Background(), sb.ID, 0))
 		return env
 	}

@@ -59,9 +59,9 @@ func BootShareDirs() []string { return []string{"dev", "proc", "sys", "mnt"} }
 // the Docker folder must not cover, and must not be in. Stage 0 or the
 // guest agent mounts their own file systems there, or makes their own
 // folders. The list is the list of system paths of the daemon, with the
-// SSH agent, BROWSER and review folders. Only the review share of
+// SSH agent, BROWSER, review and kit folders. Only the review share of
 // BootConfig.Review is in ReviewDir, at ReviewLowerDir.
-var bootSystemPaths = []string{"/proc", "/sys", "/dev", GuestDir, "/run/sandpit", SSHAgentSocketDir, BrowserSocketDir, ReviewDir, "/etc/resolv.conf", "/etc/hosts"}
+var bootSystemPaths = []string{"/proc", "/sys", "/dev", GuestDir, "/run/sandpit", SSHAgentSocketDir, BrowserSocketDir, ReviewDir, KitDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // ParseBootConfig reads a BootConfig from JSON and validates it. It refuses
 // a file larger than MaxBootConfig, unknown fields and data after the JSON
@@ -110,8 +110,8 @@ func (c *BootConfig) Validate() error {
 		if err := checkSerial("rw_serial", c.RWSerial); err != nil {
 			return err
 		}
-		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil {
-			return errors.New("boot configuration: a builder VM has no shares, shadow folders, Docker folder, network card or review overlay")
+		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil || c.ResetRoot {
+			return errors.New("boot configuration: a builder VM has no shares, shadow folders, Docker folder, network card, review overlay or root reset")
 		}
 	case BootModeExport:
 		// An export VM has one disk: the read-write disk of a stopped
@@ -123,8 +123,8 @@ func (c *BootConfig) Validate() error {
 		if err := checkSerial("rw_serial", c.RWSerial); err != nil {
 			return err
 		}
-		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil {
-			return errors.New("boot configuration: an export VM has no shares, shadow folders, Docker folder, network card or review overlay")
+		if len(c.Shares) > 0 || len(c.Shadows) > 0 || c.DockerDir != "" || c.Net != (NetConfig{}) || c.Review != nil || c.ResetRoot {
+			return errors.New("boot configuration: an export VM has no shares, shadow folders, Docker folder, network card, review overlay or root reset")
 		}
 	case "":
 		return errors.New("boot configuration: no mode")

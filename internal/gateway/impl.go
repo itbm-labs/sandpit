@@ -92,6 +92,8 @@ type gw struct {
 	res     Resolver
 	dialFn  func(ctx context.Context, network, addr string) (net.Conn, error)
 	hostFn  func(ctx context.Context, port uint16) (net.Conn, error)
+	// mcp is the handler of the MCP gateway (see SetMCP), or nil.
+	mcp     atomic.Pointer[mcpHolder]
 	mu      sync.Mutex
 	sandbox map[string]*sbState
 }
@@ -368,6 +370,8 @@ func (f *flow) handleTCP(conn net.Conn) {
 			return
 		}
 		f.serveMirror(conn)
+	case ip == netconf.GatewayIP && dst.Port() == netconf.MCPPort:
+		f.serveMCPConn(conn)
 	case ip == netconf.HostServicesIP:
 		f.serveHostService(conn, dst.Port())
 	case netconf.GuestPrefix.Contains(ip):

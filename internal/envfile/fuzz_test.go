@@ -1,11 +1,13 @@
 package envfile
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"unicode/utf8"
 
+	"github.com/itbm/sandpit/internal/mcpdef"
 	"github.com/itbm/sandpit/pkg/api"
 )
 
@@ -23,6 +25,12 @@ func FuzzLoad(f *testing.F) {
 	f.Add([]byte("version: 1\nsandboxes:\n  \"a\\u001bb\": {name: x}\n  \"c\": {name: x}\n"))
 	f.Add([]byte("version: 1\nsandboxes:\n  web:\n    secrets: {custom: {a.b: {host: \"h:1\", env: [A_B], prefix: \"\"}}}\n"))
 	f.Add([]byte("{version: 1, sandboxes: {web: {mounts: [{source: a, target: /a, read_only: true}], mode: review}}}\n"))
+	f.Add([]byte(mcpGoodFile))
+	f.Add([]byte(mcpPlanFile))
+	f.Add([]byte("version: 1\nmcp:\n  servers:\n    - {name: docs, url: \"https://docs.example.com/mcp\"}\n    - {name: files, command: npx, args: [\"-y\", \"@modelcontextprotocol/server-filesystem\", /work]}\nsandboxes: {web: {agent: claude}}\n"))
+	f.Add([]byte("version: 1\nmcp: {servers: [{name: a, url: \"https://a.example\", command: \"b\\u001b\", args: [\"\\u202e\"]}]}\nsandboxes: {web: {mcp: [a, b]}}\n"))
+	f.Add([]byte("version: 1\nmcp: {servers: [{name: a, command: uvx, timeout: 1h, resources: {memory: 64MiB, disk: 1TiB}, secrets: {A_B: c}, env: {X: \"y\"}}]}\nsandboxes: {web: {mcp: [a]}, api: {agent: codex, mcp: []}}\n"))
+	f.Add([]byte("version: 1\nmcp: {servers: [{name: s, url: \"https://[::1]:8443/mcp\", transport: sse, headers: {X-A: b}, auth: {secret: k, kind: basic-password}, tools: {allow: [\"a*\"], deny: [\"[\"]}, forward: [elicitation, sampling], agents: [claude]}]}\nsandboxes: {web: {}}\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		file, err := Parse("/fuzz/project/"+FileName, data)
 		if err != nil {
@@ -56,6 +64,33 @@ func FuzzLoad(f *testing.F) {
 			for _, x := range file.sensitive(s, req, requestPaths(req)) {
 				checkSafe(t, x)
 			}
+			for _, m := range file.mcpServers(s) {
+				if file.LookupMCP(m.Name) != m {
+					t.Fatalf("the entry %q selects a server that is not in the file", k)
+				}
+			}
+		}
+		// Each accepted MCP server is valid for the daemon, and its put
+		// request gives the same definition back, so that a second Apply
+		// does not put it again.
+		for _, m := range file.MCP.Servers {
+			d := m.def()
+			d.Scope = "web-dev"
+			if err := mcpdef.Validate(d); err != nil {
+				t.Fatalf("the daemon refuses the accepted MCP server %q: %v", m.Name, err)
+			}
+			b, err := json.Marshal(mcpSpecOf(d))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var srv api.McpServer
+			if err := json.Unmarshal(b, &srv); err != nil {
+				t.Fatal(err)
+			}
+			if !liveDef(srv).SameSpec(d) {
+				t.Fatalf("the put request of the MCP server %q does not give the same definition: %s", m.Name, b)
+			}
+			checkSafe(t, mcpSensitive(d))
 		}
 	})
 }

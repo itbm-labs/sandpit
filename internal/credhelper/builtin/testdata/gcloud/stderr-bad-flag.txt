@@ -1,0 +1,4 @@
+ERROR: (gcloud.secrets.versions.access) unrecognized arguments: --nope 
+
+To search the help text of gcloud commands, run:
+  gcloud help -- SEARCH_TERMS

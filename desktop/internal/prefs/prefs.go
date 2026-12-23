@@ -6,6 +6,7 @@
 //
 //	update_channel: stable   # stable, beta or off
 //	editor: code             # empty: the first editor in PATH
+//	editor_remote: true      # open VS Code and Cursor in the sandbox over SSH
 //	notifications: true
 //	start_at_login: false
 //	close_to_tray: true
@@ -45,9 +46,13 @@ type Prefs struct {
 	// UpdateChannel is the update channel of the app: stable, beta or
 	// off.
 	UpdateChannel string `json:"update_channel"`
-	// Editor is the editor that "Open in editor" uses. Empty selects the
-	// first of code, cursor, zed and subl in PATH.
+	// Editor is the editor that "Open in an editor" uses. Empty selects
+	// the first of code, cursor, zed and subl in PATH.
 	Editor string `json:"editor"`
+	// EditorRemote opens VS Code (code) and Cursor (cursor) in the sandbox
+	// over SSH, with package editor, in place of the host folder. The
+	// other editors always open the host folder.
+	EditorRemote bool `json:"editor_remote"`
 	// Notifications turns the native notifications on.
 	Notifications bool `json:"notifications"`
 	// StartAtLogin starts the app when the user logs in.
@@ -59,7 +64,7 @@ type Prefs struct {
 
 // Default returns the default preferences.
 func Default() Prefs {
-	return Prefs{UpdateChannel: ChannelStable, Notifications: true, CloseToTray: true}
+	return Prefs{UpdateChannel: ChannelStable, EditorRemote: true, Notifications: true, CloseToTray: true}
 }
 
 // Validate checks the preferences.
@@ -79,6 +84,7 @@ func (p Prefs) Validate() error {
 type file struct {
 	UpdateChannel *string `yaml:"update_channel,omitempty"`
 	Editor        *string `yaml:"editor,omitempty"`
+	EditorRemote  *bool   `yaml:"editor_remote,omitempty"`
 	Notifications *bool   `yaml:"notifications,omitempty"`
 	StartAtLogin  *bool   `yaml:"start_at_login,omitempty"`
 	CloseToTray   *bool   `yaml:"close_to_tray,omitempty"`
@@ -141,6 +147,9 @@ func (s *Store) load() (Prefs, error) {
 	if v.Editor != nil {
 		p.Editor = *v.Editor
 	}
+	if v.EditorRemote != nil {
+		p.EditorRemote = *v.EditorRemote
+	}
 	if v.Notifications != nil {
 		p.Notifications = *v.Notifications
 	}
@@ -169,6 +178,7 @@ func (s *Store) Save(p Prefs) error {
 	data, err := yaml.Marshal(file{
 		UpdateChannel: &p.UpdateChannel,
 		Editor:        &p.Editor,
+		EditorRemote:  &p.EditorRemote,
 		Notifications: &p.Notifications,
 		StartAtLogin:  &p.StartAtLogin,
 		CloseToTray:   &p.CloseToTray,

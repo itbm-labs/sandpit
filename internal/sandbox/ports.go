@@ -46,6 +46,8 @@ import (
 // ports only when the hello answer of the guest agent lists
 // guestproto.FeaturePortForward. The ports of a sandbox whose guest agent
 // is older get the state failed, with the hint to restart the sandbox.
+// Each SSH connection to the guest agent (sshserver.go) also gets its own
+// stream on the forward session (DialGuestSSH).
 //
 // portsMu of the entry serialises the changes of the ports and of the
 // listeners. It is not the operation lock, because a start can hold the
@@ -745,6 +747,68 @@ func (rt *runtime) DialGuestPort(ctx context.Context, port uint16) (portfwd.Gues
 			return nil, fmt.Errorf("guest port %d: %s", port, cleanText(r.err.Error(), portErrText))
 		}
 		return guestproto.NewForwardConn(r.st), nil
+	case <-ctx.Done():
+		go func() {
+			if r := <-ch; r.st != nil {
+				r.st.Close()
+			}
+		}()
+		return nil, ctx.Err()
+	}
+}
+
+// errNoSSHServer tells that the guest agent has no SSH server: its hello
+// answer does not list guestproto.FeatureSSHServer, or it does not know
+// guestproto.OpSSHServe.
+var errNoSSHServer = errors.New("the guest agent has no SSH server")
+
+// DialGuestSSH opens a guest stream for one SSH connection
+// (guestproto.OpSSHServe) on the forward session. After the OK answer of
+// the guest agent, the stream carries the raw bytes of the SSH connection.
+// It returns errNoSSHServer when the guest agent has no SSH server. It
+// returns when ctx ends. The error text can come from the guest; it goes
+// through cleanText. s holds the private host key: no error quotes it.
+func (rt *runtime) DialGuestSSH(ctx context.Context, s guestproto.SSHServe) (net.Conn, error) {
+	// The main session and the forward session talk to the same guest
+	// agent, so the features of the main session tell if the guest agent
+	// has an SSH server. A changed client gives one more try.
+	features, err := rt.guestFeatures(ctx)
+	if errors.Is(err, errGuestChanged) {
+		features, err = rt.guestFeatures(ctx)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains(features, guestproto.FeatureSSHServer) {
+		return nil, errNoSSHServer
+	}
+	c, err := rt.forwardClient(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type result struct {
+		st  net.Conn
+		err error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		// Client.Stream has no context. The deadline of the call and
+		// the end of the session limit it.
+		st, _, err := c.Stream(guestproto.Request{Op: guestproto.OpSSHServe, SSH: &s})
+		ch <- result{st, err}
+	}()
+	select {
+	case r := <-ch:
+		if r.err != nil {
+			if oldGuestText(r.err.Error()) {
+				return nil, errNoSSHServer
+			}
+			if rt.ctx.Err() != nil {
+				return nil, backend.ErrNotRunning
+			}
+			return nil, fmt.Errorf("the SSH server of the guest agent refused the connection: %s", cleanText(r.err.Error(), portErrText))
+		}
+		return r.st, nil
 	case <-ctx.Done():
 		go func() {
 			if r := <-ch; r.st != nil {

@@ -4,12 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/itbm/sandpit/internal/termtext"
 )
 
 func (a *app) jsonOut() bool { return a.format == "json" }
@@ -95,40 +96,9 @@ func (t *table) flush() error { return t.tw.Flush() }
 // characters, so that a guest cannot send terminal escape sequences through
 // a host name or a message. It also escapes the bidi controls and the line
 // and paragraph separators, so that a guest cannot change the order of the
-// text on the screen.
-func clean(s string) string {
-	ok := true
-	for _, r := range s {
-		if cleanRune(r) {
-			ok = false
-			break
-		}
-	}
-	if ok {
-		return s
-	}
-	var b strings.Builder
-	for _, r := range s {
-		if cleanRune(r) {
-			q := strconv.QuoteRune(r)
-			b.WriteString(q[1 : len(q)-1])
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
-// cleanRune tells if clean escapes r.
-func cleanRune(r rune) bool {
-	switch {
-	case r == '\n':
-		return false
-	case r == unicode.ReplacementChar, unicode.IsControl(r), r == '\u2028', r == '\u2029':
-		return true
-	}
-	return unicode.Is(unicode.Bidi_Control, r)
-}
+// text on the screen. It keeps new lines. The rules are those of
+// termtext.Clean, which the terminal dashboard also uses.
+func clean(s string) string { return termtext.Clean(s, 0) }
 
 // escapeTerminal makes untrusted text, for example a patch from a sandbox,
 // safe for a terminal, and keeps its tabs and new lines. It writes each
@@ -179,7 +149,7 @@ func escapeRune(r rune) bool {
 }
 
 // oneLine cleans s and also escapes new lines.
-func oneLine(s string) string { return strings.ReplaceAll(clean(s), "\n", `\n`) }
+func oneLine(s string) string { return termtext.OneLine(s, 0) }
 
 func humanSize(n int64) string {
 	const unit = 1024

@@ -244,8 +244,10 @@ func (b *netBridge) attach(c net.Conn) {
 	b.wg.Add(1)
 	b.mu.Unlock()
 	if old != nil {
-		old.close()
+		// Log before the close, so the log line comes before the end of
+		// the old connection.
 		b.log.printf("network bridge: a new host connection replaces the old one")
+		old.close()
 	} else {
 		b.log.printf("network bridge: the host connected")
 	}

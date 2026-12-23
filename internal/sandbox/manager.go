@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -22,7 +23,9 @@ import (
 	"github.com/itbm/sandpit/internal/gateway"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/kits"
 	"github.com/itbm/sandpit/internal/mirror"
+	"github.com/itbm/sandpit/internal/orgpolicy"
 	"github.com/itbm/sandpit/internal/paths"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -122,7 +125,22 @@ type entry struct {
 	// file. It has a capacity of one. Take it after the operation lock
 	// and before manager.mu.
 	reviewLock chan struct{}
+
+	// helper is the use of a helper sandbox (mcphelper.go), or nil. It is
+	// guarded by manager.mu.
+	helper *helperUse
+
+	// kit is the kit state of a sandbox with kits (kits.go), or nil. It is
+	// nil also when kit.json is missing or not valid; the sandbox then
+	// cannot start until a recreate. kitRun is the kit plan of the running
+	// start, or nil. Both are guarded by manager.mu, and nobody changes the
+	// values that they point to.
+	kit    *kits.KitState
+	kitRun *kitRun
 }
+
+// The manager gives InspectKit the surface of the stored grant.
+var _ kitGrantSource = (*manager)(nil)
 
 func newEntry(sb *Sandbox, ag agentState) *entry {
 	return &entry{sb: sb, ag: ag, lock: make(chan struct{}, 1), reviewLock: make(chan struct{}, 1), execs: map[string]*execEntry{}}
@@ -137,10 +155,12 @@ type manager struct {
 	sec      secrets.Store
 	custom   customStore
 	portReg  *portfwd.Registry
-	bus      *events.Bus
-	gw       gatewayAPI
-	caPEM    []byte
-	log      *slog.Logger
+	// reservedPort is Options.ReservedPort, or nil.
+	reservedPort func(ip netip.Addr, port uint16) bool
+	bus          *events.Bus
+	gw           gatewayAPI
+	caPEM        []byte
+	log          *slog.Logger
 	// signConfirmer is Options.SignConfirmer (sshagent.go).
 	signConfirmer func(sandbox string) sshagent.Confirmer
 	// fsrc is Options.FileEvents (fsevents.go), or nil.
@@ -180,6 +200,21 @@ type manager struct {
 	checkMu sync.Mutex
 	checks  map[string]*checkState
 
+	// kitGrants is Options.KitGrants, and askKit is Options.AskKit
+	// (kitgrants.go). Both can be nil.
+	kitGrants *kits.GrantStore
+	askKit    KitAsker
+	// org is Options.Org (create.go), or nil.
+	org func() *orgpolicy.Constraints
+
+	// helperLocks are the locks of EnsureHelper, by parent ID and server
+	// name. helperJobs are the IDs of the helpers that the helper check
+	// stops or removes. Both are guarded by mu. helperKick asks the helper
+	// loop for a check now (mcphelper.go).
+	helperLocks map[string]*keyLock
+	helperJobs  map[string]bool
+	helperKick  chan struct{}
+
 	// Values that tests change.
 	startTimeout   time.Duration
 	pullTimeout    time.Duration
@@ -204,6 +239,8 @@ type manager struct {
 	// diskFree returns the free disk space of the file system of a
 	// folder (save.go).
 	diskFree func(dir string) (int64, error)
+	// helperInterval is the interval of the helper check (mcphelper.go).
+	helperInterval time.Duration
 }
 
 func newManager(ctx context.Context, opts Options) (*Manager, error) {
@@ -225,6 +262,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		sec:            opts.Secrets,
 		custom:         opts.CustomSecrets,
 		portReg:        opts.PortRegistry,
+		reservedPort:   opts.ReservedPort,
 		bus:            opts.Bus,
 		caPEM:          slices.Clone(opts.CACertPEM),
 		log:            opts.Logger,
@@ -248,8 +286,14 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		createWorktree: workspace.CreateWorktree,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskFree,
+		helperLocks:    map[string]*keyLock{},
+		helperJobs:     map[string]bool{},
+		helperKick:     make(chan struct{}, 1),
+		helperInterval: defaultHelperInterval,
 	}
 	m.uid, m.gid = hostIDs(hostOS)
+	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
+	m.org = opts.Org
 	if m.settings == nil {
 		m.settings = config.Defaults
 	}
@@ -288,6 +332,9 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		m.cancel()
 		return nil, err
 	}
+	// The staging folders of the imports that a stopped daemon left
+	// (move_import.go).
+	m.cleanImportDir()
 	if m.tpl != nil {
 		m.tpl.SetInUse(m.digestInUse)
 	}
@@ -303,6 +350,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	for _, d := range m.drivers {
 		m.goBackground(func() { m.checkDriver(m.ctx, d) })
 	}
+	// The helper sandboxes follow their sandboxes (mcphelper.go).
+	m.goBackground(m.helperLoop)
 	return &Manager{impl: m}, nil
 }
 
@@ -363,6 +412,15 @@ func (m *manager) load(ctx context.Context) error {
 		if sb.Mode == ModeReview {
 			m.loadReview(e)
 		}
+		if sb.Kit != nil {
+			st, err := readKitState(m.paths.SandboxDataDir(sb.ID), sb)
+			if err != nil {
+				// The sandbox cannot start until a recreate.
+				m.log.Warn("cannot read the kit state of a sandbox", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
+			} else {
+				e.kit = st
+			}
+		}
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
 		if migrate {
@@ -400,10 +458,12 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	m.setTemplateRules(sb.Name, ag.Rules)
 	drv := m.drivers[sb.Backend]
 	st := backend.Status{State: backend.StateStopped}
+	var statusErr error
 	if drv != nil {
 		s, err := drv.Status(ctx, sb.ID)
 		if err != nil {
 			m.log.Warn("cannot get the status of a sandbox", "sandbox", sb.Name, "err", err)
+			statusErr = err
 		} else {
 			st = s
 		}
@@ -435,6 +495,13 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 			startedAt = time.Now().UTC()
 		}
 		reconnect = true
+	case statusErr != nil && !builtinBackend(sb.Backend) &&
+		(sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping):
+		// A driver plug-in that does not run cannot tell if the sandbox
+		// stopped, and its helper can still run. So the sandbox is not
+		// stopped, and the Git directories keep their baseline for the
+		// next start or reconnect.
+		state, msg, startedAt = StateError, "the backend "+sb.Backend+" is not available: "+cleanText(statusErr.Error(), maxErrText), time.Time{}
 	case sb.State == StateRunning || sb.State == StateStarting || sb.State == StateStopping:
 		// The sandbox stopped while no daemon watched its Git
 		// directories.
@@ -451,6 +518,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 	}
 	if unguarded {
+		// auto-restart@1 starts the sandbox again later (kit_restart.go).
+		// sb has the state of the state file.
+		m.kitAutoRestart(e, sb.Name, sb.State)
 		// Restore the Git directories now, before the user runs Git on
 		// the host, and not only at the next start.
 		sb, _ := m.snapshot(e)
@@ -458,6 +528,20 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 	}
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
+		if err := m.kitRecovered(ctx, e); err != nil {
+			// The host part of the kits is missing: the sandbox must not
+			// run without it.
+			xerr := asError(err, CodeInternal)
+			m.log.Warn("cannot restore the kits of a running sandbox; the manager stops it", "sandbox", sb.Name, "err", xerr.Message)
+			cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if serr := drv.Stop(cctx, sb.ID, 0); serr != nil {
+				m.log.Warn("cannot stop a sandbox", "sandbox", sb.Name, "err", serr)
+			}
+			cancel()
+			m.kitStopped(e)
+			m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartedAt = StateError, xerr.Message, time.Time{} })
+			return
+		}
 		m.startRuntime(e, nil)
 		// A clone that the last daemon did not finish.
 		m.resumeClone(e)
@@ -692,7 +776,12 @@ func (m *manager) digestInUse(digest string) bool {
 // template moved to a new digest while a sandbox used the old one. It does
 // nothing while a sandbox is being made, because a create can choose a
 // template by its ID before the sandbox records its digest.
-func (m *manager) pruneTemplates() {
+func (m *manager) pruneTemplates() { m.pruneTemplatesAfter("") }
+
+// pruneTemplatesAfter is pruneTemplates at the end of the operation opID.
+// The operation still runs, so the composed images do not stay for it
+// when it is a recreate. An empty opID is no operation.
+func (m *manager) pruneTemplatesAfter(opID string) {
 	if m.tpl == nil {
 		return
 	}
@@ -711,6 +800,34 @@ func (m *manager) pruneTemplates() {
 	if freed > 0 {
 		m.log.Info("removed the templates that no sandbox uses", "bytes", freed)
 	}
+	// The composed image of the kits of a removed sandbox, of a sandbox
+	// that a recreate gave new kits, or of a kit create that failed. Each
+	// one holds a full root file system. A recreate makes its image before
+	// it holds the image with a lease (composeKits), so the images stay
+	// while another recreate runs.
+	if m.recreating(opID) {
+		return
+	}
+	freed, err = m.tpl.PruneComposed(m.digestInUse)
+	if err != nil {
+		m.log.Warn("cannot remove the kit images that no sandbox uses", "err", err)
+	}
+	if freed > 0 {
+		m.log.Info("removed the kit images that no sandbox uses", "bytes", freed)
+	}
+}
+
+// recreating reports whether a recreate (OpRecreate) other than the
+// operation except is pending or runs.
+func (m *manager) recreating(except string) bool {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	for _, o := range m.ops {
+		if o.ID != except && o.Kind == OpRecreate && (o.State == OpPending || o.State == OpRunning) {
+			return true
+		}
+	}
+	return false
 }
 
 // setTemplateRules sets the template rules of a sandbox: one network allow

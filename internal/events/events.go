@@ -4,6 +4,7 @@ package events
 
 import (
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -49,6 +50,32 @@ const (
 	// TypeOAuthRefresh is sent after the host refreshes an OAuth token.
 	// Data: an OAuthRefresh as JSON. The data never contains a token.
 	TypeOAuthRefresh = "oauth.refresh"
+	// TypeToken is sent when an API token is created or revoked, and when
+	// the daemon refuses a token. Data: a TokenEvent as JSON. The data
+	// never contains the value of a token.
+	TypeToken = "token"
+	// TypeKitPhase is sent when a step of the install or runtime phase of
+	// the kits of a sandbox starts and ends. Data: a KitPhaseEvent as
+	// JSON.
+	TypeKitPhase = "kit.phase"
+	// TypeSSHSession is sent when an SSH session to a sandbox opens and
+	// closes. Data: an SSHSessionEvent as JSON. The data never contains
+	// the content of the session.
+	TypeSSHSession = "ssh.session"
+	// TypeMCPServer is sent when the state of an MCP server of a sandbox
+	// changes. Data: an MCPServerEvent as JSON.
+	TypeMCPServer = "mcp.server"
+	// TypeOrgPolicy is sent when the daemon loads the organisation policy,
+	// and when its state changes. Data: an OrgPolicyEvent as JSON.
+	TypeOrgPolicy = "org.policy"
+	// TypeDisplayConnected is sent when a viewer connects to the display
+	// of a sandbox. Data: a DisplayEvent as JSON. The data never contains
+	// the content of the connection.
+	TypeDisplayConnected = "display.connected"
+	// TypeDisplayDisconnected is sent when a viewer connection to the
+	// display of a sandbox ends. Data: a DisplayEvent as JSON, with the
+	// byte counts.
+	TypeDisplayDisconnected = "display.disconnected"
 )
 
 // Alert kinds.
@@ -62,6 +89,23 @@ const (
 	// AlertOAuthNeedsLogin tells that an OAuth login expired, and that the
 	// user must log in again.
 	AlertOAuthNeedsLogin = "oauth-needs-login"
+	// AlertOrgPolicy tells that the organisation policy is not valid or
+	// expired, or that it expires in less than 7 days.
+	AlertOrgPolicy = "org-policy"
+	// AlertEventSink tells that an event sink failed for 5 minutes.
+	AlertEventSink = "event-sink"
+	// AlertCredentialHelper tells that a credential helper failed or did
+	// not answer in time.
+	AlertCredentialHelper = "credential-helper"
+	// AlertDriverPlugin tells that a driver plug-in stopped or failed its
+	// health check.
+	AlertDriverPlugin = "driver-plugin"
+	// AlertAuthBlocked tells that the daemon blocks a source after too
+	// many failed authentications.
+	AlertAuthBlocked = "auth-blocked"
+	// AlertCredentialRate tells that a credential binding of a sandbox is
+	// over its rate limit.
+	AlertCredentialRate = "credential-rate"
 )
 
 // Review actions of the Review event.
@@ -162,6 +206,154 @@ type OAuthRefresh struct {
 	Error   string `json:"error,omitempty"`
 }
 
+// Actions of the TokenEvent.
+const (
+	TokenCreated = "created"
+	TokenRevoked = "revoked"
+	TokenRefused = "refused"
+)
+
+// Transports of the TokenEvent.
+const (
+	// TokenTransportLocal is the local socket of the daemon.
+	TokenTransportLocal = "local"
+	// TokenTransportSSH is the remote socket, which SSH clients use.
+	TokenTransportSSH = "ssh"
+	// TokenTransportTLS is the TLS listener of the daemon.
+	TokenTransportTLS = "tls"
+)
+
+// TokenEvent is the data of a TypeToken event. It never contains the value
+// of a token.
+type TokenEvent struct {
+	// Action is TokenCreated, TokenRevoked or TokenRefused.
+	Action string `json:"action"`
+	// ID is the public ID of the token. It is empty when the daemon
+	// refuses a token that it does not know.
+	ID string `json:"id,omitempty"`
+	// Name is the name of the token.
+	Name string `json:"name,omitempty"`
+	// Scope is the scope of the token: read, run or admin.
+	Scope string `json:"scope,omitempty"`
+	// Transport is the transport of the request: TokenTransportLocal,
+	// TokenTransportSSH or TokenTransportTLS.
+	Transport string `json:"transport,omitempty"`
+}
+
+// Phases of the KitPhaseEvent.
+const (
+	// KitPhaseInstall is the install phase: the install hooks and the
+	// template of the kits.
+	KitPhaseInstall = "install"
+	// KitPhaseRuntime is the runtime phase: the files, the startup hooks
+	// and the workload of the kits.
+	KitPhaseRuntime = "runtime"
+)
+
+// States of the KitPhaseEvent.
+const (
+	KitStepStarted = "started"
+	KitStepDone    = "done"
+	KitStepFailed  = "failed"
+)
+
+// KitPhaseEvent is the data of a TypeKitPhase event.
+type KitPhaseEvent struct {
+	// Sandbox is the ID of the sandbox.
+	Sandbox string `json:"sandbox"`
+	// Phase is KitPhaseInstall or KitPhaseRuntime.
+	Phase string `json:"phase"`
+	// Step names the step, for example a hook or "files".
+	Step string `json:"step"`
+	// State is KitStepStarted, KitStepDone or KitStepFailed.
+	State string `json:"state"`
+	// Error tells why the step failed.
+	Error string `json:"error,omitempty"`
+}
+
+// States of the SSHSessionEvent.
+const (
+	SSHSessionOpened = "opened"
+	SSHSessionClosed = "closed"
+)
+
+// SSHSessionEvent is the data of a TypeSSHSession event. It never contains
+// the content of the session.
+type SSHSessionEvent struct {
+	// Sandbox is the ID of the sandbox.
+	Sandbox string `json:"sandbox"`
+	// Session is the ID of the session.
+	Session string `json:"session"`
+	// State is SSHSessionOpened or SSHSessionClosed.
+	State string `json:"state"`
+	// BytesIn and BytesOut count the bytes to and from the sandbox. A
+	// closed session has them.
+	BytesIn  int64 `json:"bytes_in,omitempty"`
+	BytesOut int64 `json:"bytes_out,omitempty"`
+	// DurationMS is the length of a closed session in milliseconds.
+	DurationMS int64 `json:"duration_ms,omitempty"`
+	// Error tells why the session closed with an error.
+	Error string `json:"error,omitempty"`
+}
+
+// DisplayEvent is the data of a TypeDisplayConnected or a
+// TypeDisplayDisconnected event. It never contains the content of the
+// connection.
+type DisplayEvent struct {
+	// Sandbox is the ID of the sandbox.
+	Sandbox string `json:"sandbox"`
+	// Viewer is the ID of the viewer connection.
+	Viewer string `json:"viewer"`
+	// Client names the API client: "token NAME", "certificate SUBJECT"
+	// or the transport, for example "local".
+	Client string `json:"client,omitempty"`
+	// Viewers is the number of open viewer connections of the sandbox
+	// after the change.
+	Viewers int `json:"viewers"`
+	// BytesIn and BytesOut count the bytes to and from the sandbox. A
+	// disconnected event has them.
+	BytesIn  int64 `json:"bytes_in,omitempty"`
+	BytesOut int64 `json:"bytes_out,omitempty"`
+	// DurationMS is the length of the connection in milliseconds.
+	DurationMS int64 `json:"duration_ms,omitempty"`
+	// Error tells why the connection ended with an error.
+	Error string `json:"error,omitempty"`
+}
+
+// MCPServerEvent is the data of a TypeMCPServer event.
+type MCPServerEvent struct {
+	// Sandbox is the ID of the sandbox.
+	Sandbox string `json:"sandbox"`
+	// Server is the name of the MCP server.
+	Server string `json:"server"`
+	// State is the new state of the server, as the MCP status of the
+	// sandbox shows it: for example ready, starting, stopped or failed.
+	State string `json:"state"`
+	// Error tells why the server failed.
+	Error string `json:"error,omitempty"`
+}
+
+// States of the OrgPolicyEvent.
+const (
+	OrgPolicyNone    = "none"
+	OrgPolicyActive  = "active"
+	OrgPolicyInvalid = "invalid"
+	OrgPolicyExpired = "expired"
+)
+
+// OrgPolicyEvent is the data of a TypeOrgPolicy event.
+type OrgPolicyEvent struct {
+	// State is OrgPolicyNone, OrgPolicyActive, OrgPolicyInvalid or
+	// OrgPolicyExpired.
+	State string `json:"state"`
+	// Name is the name of the policy bundle.
+	Name string `json:"name,omitempty"`
+	// Serial is the serial number of the policy bundle.
+	Serial int64 `json:"serial,omitempty"`
+	// Error tells why the policy is not valid.
+	Error string `json:"error,omitempty"`
+}
+
 // Alert is the data of a TypeAlert event.
 type Alert struct {
 	Kind    string            `json:"kind"`
@@ -224,6 +416,8 @@ type Bus struct {
 type sub struct {
 	f  Filter
 	ch chan Event
+	// dropped counts the events that did not fit in ch.
+	dropped atomic.Uint64
 }
 
 // NewBus returns a bus that keeps the last history events for replay.
@@ -254,6 +448,7 @@ func (b *Bus) Publish(e Event) Event {
 			select {
 			case s.ch <- e:
 			default: // The subscriber is too slow. Drop the event.
+				s.dropped.Add(1)
 			}
 		}
 	}
@@ -268,7 +463,67 @@ func (b *Bus) Alert(sandbox string, a Alert) {
 // Subscribe returns a channel of events that match f, and a function that
 // ends the subscription and closes the channel.
 func (b *Bus) Subscribe(f Filter) (<-chan Event, func()) {
-	s := &sub{f: f, ch: make(chan Event, 256)}
+	s := b.subscribe(f, defaultBuffer)
+	var once sync.Once
+	return s.ch, func() { once.Do(func() { b.unsubscribe(s) }) }
+}
+
+// Buffer sizes of a subscription.
+const (
+	// defaultBuffer is the buffer of a Subscribe channel, and of a
+	// SubscribeBuffered channel with a size of 0 or less.
+	defaultBuffer = 256
+	// MaxSubscriptionBuffer is the largest buffer of a SubscribeBuffered
+	// channel. A larger size gets this size.
+	MaxSubscriptionBuffer = 1 << 20
+)
+
+// Subscription is a subscription with a buffer of its own size, from
+// SubscribeBuffered. It counts the events that it loses.
+type Subscription struct {
+	// C gets the events that match the filter of the subscription. Close
+	// closes it.
+	C <-chan Event
+
+	b    *Bus
+	s    *sub
+	once sync.Once
+}
+
+// SubscribeBuffered returns a subscription to the events that match f,
+// with a channel buffer of size events. Use it for a consumer that must
+// know how many events it lost, for example an event sink.
+//
+// As with Subscribe, Publish never waits for the subscriber: when the
+// buffer is full, the subscription drops the event and counts it. Dropped
+// returns the count. A replay (f.AfterSeq) also drops and counts the
+// events that do not fit. A size of 0 or less gives the buffer of
+// Subscribe (256 events). A size larger than MaxSubscriptionBuffer gives
+// MaxSubscriptionBuffer.
+func (b *Bus) SubscribeBuffered(f Filter, size int) *Subscription {
+	switch {
+	case size <= 0:
+		size = defaultBuffer
+	case size > MaxSubscriptionBuffer:
+		size = MaxSubscriptionBuffer
+	}
+	s := b.subscribe(f, size)
+	return &Subscription{C: s.ch, b: b, s: s}
+}
+
+// Dropped returns the number of events that the subscription lost because
+// its buffer was full.
+func (s *Subscription) Dropped() uint64 { return s.s.dropped.Load() }
+
+// Close ends the subscription and closes C. The events that wait in C stay
+// there, and a receive gets them before it sees the close. Close is safe
+// to call more than once.
+func (s *Subscription) Close() { s.once.Do(func() { s.b.unsubscribe(s.s) }) }
+
+// subscribe adds a subscriber with a channel of size events, and copies
+// the replay of f into it.
+func (b *Bus) subscribe(f Filter, size int) *sub {
+	s := &sub{f: f, ch: make(chan Event, size)}
 	b.mu.Lock()
 	if f.AfterSeq > 0 {
 		after := f.AfterSeq
@@ -282,19 +537,21 @@ func (b *Bus) Subscribe(f Filter) (<-chan Event, func()) {
 				select {
 				case s.ch <- e:
 				default:
+					s.dropped.Add(1)
 				}
 			}
 		}
 	}
 	b.subs[s] = struct{}{}
 	b.mu.Unlock()
-	var once sync.Once
-	return s.ch, func() {
-		once.Do(func() {
-			b.mu.Lock()
-			delete(b.subs, s)
-			b.mu.Unlock()
-			close(s.ch)
-		})
-	}
+	return s
+}
+
+// unsubscribe removes a subscriber and closes its channel. The caller
+// calls it once for each subscriber.
+func (b *Bus) unsubscribe(s *sub) {
+	b.mu.Lock()
+	delete(b.subs, s)
+	b.mu.Unlock()
+	close(s.ch)
 }

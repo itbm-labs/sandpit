@@ -19,6 +19,7 @@ declare module "@wailsio/runtime" {
             "sandpit:build": services$0.BuildEvent;
             "sandpit:daemon": services$0.DaemonState;
             "sandpit:events": bridge$0.EventBatch;
+            "sandpit:kit-build": services$0.BuildEvent;
         }
     }
 }

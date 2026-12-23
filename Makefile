@@ -1,7 +1,7 @@
 # Makefile for Sandpit.
 #
 # Common targets:
-#   make build       build the four binaries and the git-remote-sandpit link into bin/
+#   make build       build the binaries, the credential helpers and the git-remote-sandpit link into bin/
 #   make test        run the unit tests with the race detector
 #   make test-short  run the unit tests that need no network
 #   make fuzz        run each fuzz target for FUZZTIME
@@ -9,12 +9,13 @@
 #   make bench       run the end-to-end benchmarks into bench/
 #   make check-glibc check the newest glibc version that sandpit-vmm needs
 #   make generate    generate pkg/api from api/openapi.yaml
-#   make docs        write docs/cli.md from the CLI code
+#   make generate-proto check the driver plug-in protocol and generate its Go code
+#   make docs        write docs/cli.md and docs/api-scopes.md from the code
 #   make lint        check gofmt and go vet
 #   make vet-windows run go vet for Windows on amd64 and arm64
 #   make actionlint  check the GitHub workflows with actionlint
 #   make nfpm        run nfpm (NFPM_ARGS), the tool of the desktop packages
-#   make install     install the binaries (PREFIX, DESTDIR, GUEST_DIR)
+#   make install     install the binaries and the credential helpers (PREFIX, DESTDIR, GUEST_DIR)
 #   make clean       remove the build output
 #
 # Desktop app (the nested module in desktop/):
@@ -27,6 +28,12 @@
 #   make desktop-deb      build the app and its .deb package into bin/desktop
 #   make desktop-rpm      build the app and its .rpm package into bin/desktop
 #   make desktop-tarball  build the app and its tarballs into bin/desktop
+#
+# SDKs for TypeScript and Python (sdk/typescript and sdk/python):
+#   make sdk-fake      build bin/sandpit-sdk-fake, the fake daemon of the SDK tests
+#   make sdk-generate  generate the SDK code from api/openapi.yaml (needs npm and Python 3)
+#   make sdk-check     check the generated code and the versions, run the linters and sdk-test
+#   make sdk-test      run the SDK tests against bin/sandpit-sdk-fake
 
 SHELL := /bin/sh
 .DEFAULT_GOAL := build
@@ -47,7 +54,8 @@ LDFLAGS := -s -w \
 	-X $(MODULE)/internal/version.Commit=$(COMMIT)
 GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 
-# sandpit, sandpitd and sandpit-init are static: CGO_ENABLED=0.
+# sandpit, sandpitd, sandpit-init and the credential helpers are static:
+# CGO_ENABLED=0.
 # sandpit-init runs as PID 1 in the guest, so it must not need a dynamic
 # loader. The guest is always Linux, so the build makes sandpit-init for
 # Linux also on a macOS host. sandpit-vmm is the only cgo build (CGO_ENABLED=1), because it
@@ -58,7 +66,13 @@ GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 #   make build GOARCH=arm64 CC=aarch64-linux-gnu-gcc
 export CGO_ENABLED := 0
 
-STATIC_BINS := sandpit sandpitd sandpit-init
+# The built-in credential helpers (cmd/sandpit-credential-*). The daemon
+# finds them in its own folder, so they go next to sandpitd. Each helper
+# runs the command-line tool of a password manager or secret manager.
+HELPERS := 1password vault aws gcp azure
+HELPER_BINS := $(addprefix sandpit-credential-,$(HELPERS))
+
+STATIC_BINS := sandpit sandpitd sandpit-init $(HELPER_BINS)
 VMM_BIN := sandpit-vmm
 BINS := $(STATIC_BINS) $(VMM_BIN)
 BIN_DIR := bin
@@ -112,6 +126,24 @@ WINDOWS_ARCHES := amd64 arm64
 ACTIONLINT_VERSION ?= v1.7.12
 ACTIONLINT ?= $(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 ACTIONLINT_FLAGS ?= -ignore 'label "ubuntu-26\.04(-arm)?" is unknown'
+
+# make kit-tck and make kit-tck-validate run the conformance suites of the
+# Kit Specification (scripts/kit-tck.sh) in TestKitTCK of the end-to-end
+# tests, with a daemon of the test harness. KIT_TCK_VERSION is the version
+# of the suite. It is the version of github.com/docker/sandbox-kit-spec/v3
+# in go.mod; another version builds kit-tck in a temporary module.
+# KIT_TCK_FLAGS go to go test. The runtime suite takes hours.
+KIT_TCK_VERSION ?= v3.0.0-m.14
+KIT_TCK_FLAGS ?= -v -count=1 -timeout 10h
+
+# make generate-proto runs buf at BUF_VERSION. buf checks the protocol of
+# the driver plug-ins (PROTO_DIR) with its lint rules and its format, and
+# generates the Go code into pkg/driverplugin/internal/driverpb. The
+# versions of the protoc plug-ins are in $(PROTO_DIR)/buf.gen.yaml. They
+# must match the protobuf and gRPC modules of go.mod.
+BUF_VERSION ?= v1.74.0
+BUF ?= $(GO) run github.com/bufbuild/buf/cmd/buf@$(BUF_VERSION)
+PROTO_DIR := pkg/driverplugin/proto
 
 # The newest glibc symbol version that the released sandpit-vmm and
 # libkrun files may need (make check-glibc). glibc 2.34 is the C library of
@@ -221,26 +253,77 @@ BENCH_DIR := bench
 BENCH_HOST ?= $(shell uname -n 2>/dev/null | cut -d. -f1)
 BENCH_OUT = $(BENCH_DIR)/$(BENCH_BACKEND)-$(or $(BENCH_HOST),host).txt
 
-.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e bench \
-	generate docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
+# The SDKs for TypeScript and Python. make sdk-fake builds SDK_FAKE, the
+# fake daemon of the SDK tests (test/sdkfake), for this computer. The SDK
+# tests get its absolute path in the variable SANDPIT_SDK_FAKE. The other
+# sdk-* targets skip an SDK when SDK_TS_DIR has no package.json or
+# SDK_PY_DIR has no pyproject.toml.
+#
+# make sdk-generate runs "npm run generate" in SDK_TS_DIR. It also runs
+# openapi-python-client with the configuration SDK_PY_CONFIG, which writes
+# the package SDK_PY_GENERATED. make sdk-check compares SDK_TS_GENERATED
+# and SDK_PY_GENERATED with Git, so commit the generated code. npm ci runs
+# when SDK_TS_DIR/node_modules is older than package-lock.json, with no
+# install scripts. The Python tools (openapi-python-client, pytest, ruff
+# and mypy) go into the virtual environment SDK_VENV. PYTHON makes it, and
+# pip installs SDK_PY_DIR/requirements-dev.txt and then the Python SDK
+# with its test extras. pip installs them again when one of
+# requirements-dev.txt and pyproject.toml changes.
+SDK_FAKE_EXE = $(shell GOOS= GOARCH= $(GO) env GOEXE 2>/dev/null)
+SDK_FAKE = $(BIN_DIR)/sandpit-sdk-fake$(SDK_FAKE_EXE)
+SDK_TS_DIR := sdk/typescript
+SDK_TS_GENERATED := $(SDK_TS_DIR)/src/generated
+SDK_PY_DIR := sdk/python
+SDK_PY_CONFIG := $(SDK_PY_DIR)/openapi-python-client.yaml
+SDK_PY_GENERATED := $(SDK_PY_DIR)/src/sandpit/_generated
+SDK_VENV ?= .cache/sdk-venv
+SDK_VENV_BIN = $(abspath $(SDK_VENV))/bin
+PYTHON ?= python3
+
+# sdk_npm_ci runs npm ci in SDK_TS_DIR when node_modules is older than
+# package-lock.json.
+sdk_npm_ci = if [ ! '$(SDK_TS_DIR)/node_modules/.package-lock.json' -nt '$(SDK_TS_DIR)/package-lock.json' ]; then \
+		echo "cd $(SDK_TS_DIR) && $(NPM) ci --ignore-scripts"; \
+		(cd '$(SDK_TS_DIR)' && $(NPM) ci --ignore-scripts) || exit 1; \
+	fi
+
+# sdk_venv makes or updates SDK_VENV when it is older than
+# requirements-dev.txt or pyproject.toml of SDK_PY_DIR.
+sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
+	if [ ! -f "$$stamp" ] || [ '$(SDK_PY_DIR)/requirements-dev.txt' -nt "$$stamp" ] || \
+		[ '$(SDK_PY_DIR)/pyproject.toml' -nt "$$stamp" ]; then \
+		echo "$(PYTHON) -m venv $(SDK_VENV) && pip install -r $(SDK_PY_DIR)/requirements-dev.txt && pip install -e '$(SDK_PY_DIR)[test]'"; \
+		$(PYTHON) -m venv '$(SDK_VENV)' && \
+		'$(SDK_VENV_BIN)/python' -m pip install --quiet --disable-pip-version-check -r '$(SDK_PY_DIR)/requirements-dev.txt' && \
+		'$(SDK_VENV_BIN)/python' -m pip install --quiet --disable-pip-version-check -e '$(SDK_PY_DIR)[test]' && \
+		touch "$$stamp" || exit 1; \
+	fi
+
+# sdk_clean_env removes the variables that select a daemon, so that an
+# SDK test never reaches a real daemon by mistake.
+sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
+
+.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench \
+	generate generate-proto docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
-	desktop-deb desktop-rpm desktop-tarball
+	desktop-deb desktop-rpm desktop-tarball \
+	sdk-fake sdk-generate sdk-check sdk-test
 
 all: lint build test
 
 help:
 	@sed -n 's/^## //p' $(firstword $(MAKEFILE_LIST))
 
-## build: build all binaries and the git-remote-sandpit link into bin/.
+## build: build all binaries, the credential helpers and the git-remote-sandpit link into bin/.
 build:
 	@mkdir -p $(BIN_DIR)
-	$(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/sandpit ./cmd/sandpitd
+	$(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/sandpit ./cmd/sandpitd $(addprefix ./cmd/,$(HELPER_BINS))
 	GOOS=linux $(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/sandpit-init
 	CGO_ENABLED=1 $(GO) build $(GOFLAGS_BUILD) -o $(BIN_DIR)/ ./cmd/$(VMM_BIN)
 	ln -sf sandpit $(BIN_DIR)/$(GIT_REMOTE_LINK)
 	@$(MAKE) --no-print-directory check-static
 
-## check-static: make sure that sandpit, sandpitd and sandpit-init are static, and that sandpit-vmm needs only the C library.
+## check-static: make sure that sandpit, sandpitd, sandpit-init and the credential helpers are static, and that sandpit-vmm needs only the C library.
 # The ELF checks need readelf (GNU binutils). Without readelf, only the
 # CGO_ENABLED checks run.
 check-static:
@@ -332,6 +415,16 @@ fuzz:
 e2e: build
 	$(GO) test -tags e2e $(E2E_FLAGS) ./test/e2e/...
 
+## kit-tck: run the runtime suite of the Kit Specification (KIT_TCK_VERSION) against Sandpit. It needs runsc and the network.
+kit-tck: build
+	SANDPIT_E2E_KIT_TCK=1 KIT_TCK_VERSION='$(KIT_TCK_VERSION)' GO='$(GO)' \
+		$(GO) test -tags e2e -run '^TestKitTCK$$/^runtime$$' $(KIT_TCK_FLAGS) ./test/e2e
+
+## kit-tck-validate: build test kits and example kits with sandpit kit build, and run the validator suite on them.
+kit-tck-validate: build
+	SANDPIT_E2E_KIT_TCK=1 KIT_TCK_VERSION='$(KIT_TCK_VERSION)' GO='$(GO)' \
+		$(GO) test -tags e2e -run '^TestKitTCK$$/^validate$$' $(KIT_TCK_FLAGS) ./test/e2e
+
 ## bench: run the end-to-end benchmarks and write bench/<backend>-<host>.txt (BENCH_BACKEND, BENCH_COUNT).
 # The benchmarks read the same SANDPIT_E2E_* variables as make e2e. The
 # output goes to <result>.part first. Only a run that passes and has at
@@ -356,9 +449,14 @@ bench: build
 generate:
 	$(GO) generate ./api/...
 
-## docs: write the CLI reference (docs/cli.md) from the command tree.
+## generate-proto: check the driver plug-in protocol with buf (BUF_VERSION) and generate its Go code.
+generate-proto:
+	cd $(PROTO_DIR) && $(BUF) lint && $(BUF) format --diff --exit-code && $(BUF) generate
+
+## docs: write the CLI reference (docs/cli.md) and the API token scopes (docs/api-scopes.md).
 docs:
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./internal/cli -run '^TestReference$$' -count=1
+	SANDPIT_UPDATE_DOCS=1 $(GO) test ./api -run '^TestScopeDoc$$' -count=1
 
 ## lint: check the format and run go vet.
 lint: fmt vet
@@ -550,11 +648,81 @@ desktop-tarball: desktop
 	rm -rf '$(DESKTOP_STAGE)'; \
 	ls -l "$$out/$$name.tar.gz" "$$out/$${name}_update.tar.gz"
 
+## sdk-fake: build bin/sandpit-sdk-fake, the fake daemon of the SDK tests, for this computer.
+sdk-fake:
+	@mkdir -p $(BIN_DIR)
+	GOOS= GOARCH= $(GO) build $(GOFLAGS_BUILD) -o $(SDK_FAKE) ./test/sdkfake
+
+## sdk-generate: generate the code of the TypeScript and Python SDKs from api/openapi.yaml (needs npm and Python 3).
+sdk-generate:
+	@if [ -f '$(SDK_TS_DIR)/package.json' ]; then \
+		$(sdk_npm_ci); \
+		echo "cd $(SDK_TS_DIR) && $(NPM) run generate"; \
+		(cd '$(SDK_TS_DIR)' && $(NPM) run generate) || exit 1; \
+	else \
+		echo "$(SDK_TS_DIR)/package.json does not exist, so there is no TypeScript SDK to generate"; \
+	fi
+	@if [ -f '$(SDK_PY_DIR)/pyproject.toml' ]; then \
+		$(sdk_venv); \
+		echo "openapi-python-client generate --path api/openapi.yaml --config $(SDK_PY_CONFIG) --meta none --output-path $(SDK_PY_GENERATED) --overwrite"; \
+		PATH='$(SDK_VENV_BIN)':"$$PATH" openapi-python-client generate --path api/openapi.yaml \
+			--config '$(SDK_PY_CONFIG)' --meta none --output-path '$(SDK_PY_GENERATED)' --overwrite || exit 1; \
+	else \
+		echo "$(SDK_PY_DIR)/pyproject.toml does not exist, so there is no Python SDK to generate"; \
+	fi
+
+## sdk-check: run sdk-generate, check the generated code and the SDK versions, run the linters and type checks, then run sdk-test.
+# The generated code must be the same as in Git. The versions of the SDK
+# files must agree with internal/version (scripts/sdk-version.sh).
+sdk-check: sdk-generate
+	@if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then \
+		paths=''; \
+		for p in '$(SDK_TS_GENERATED)' '$(SDK_PY_GENERATED)'; do [ ! -e "$$p" ] || paths="$$paths $$p"; done; \
+		if [ -n "$$paths" ]; then \
+			changed="$$(git status --porcelain --untracked-files=all -- $$paths)" || exit 1; \
+			if [ -n "$$changed" ]; then \
+				echo "error: the generated SDK code is not the same as in Git; commit the output of make sdk-generate:" >&2; \
+				printf '%s\n' "$$changed" >&2; exit 1; \
+			fi; \
+		fi; \
+	else \
+		echo "warning: this is not a Git work tree, so make sdk-check did not compare the generated SDK code" >&2; \
+	fi
+	sh scripts/sdk-version.sh --check
+	@if [ -f '$(SDK_TS_DIR)/package.json' ]; then \
+		echo "cd $(SDK_TS_DIR) && $(NPM) run typecheck && $(NPM) run lint"; \
+		(cd '$(SDK_TS_DIR)' && $(NPM) run typecheck && $(NPM) run lint) || exit 1; \
+	fi
+	@if [ -f '$(SDK_PY_DIR)/pyproject.toml' ]; then \
+		$(sdk_venv); \
+		echo "cd $(SDK_PY_DIR) && ruff check . && ruff format --check . && mypy src"; \
+		(cd '$(SDK_PY_DIR)' && '$(SDK_VENV_BIN)/python' -m ruff check . && \
+			'$(SDK_VENV_BIN)/python' -m ruff format --check . && '$(SDK_VENV_BIN)/python' -m mypy src) || exit 1; \
+	fi
+	@$(MAKE) --no-print-directory sdk-test
+
+## sdk-test: run the tests of the TypeScript and Python SDKs against bin/sandpit-sdk-fake.
+sdk-test: sdk-fake
+	@if [ -f '$(SDK_TS_DIR)/package.json' ]; then \
+		$(sdk_npm_ci); \
+		echo "cd $(SDK_TS_DIR) && $(NPM) test"; \
+		(cd '$(SDK_TS_DIR)' && $(sdk_clean_env) && SANDPIT_SDK_FAKE='$(abspath $(SDK_FAKE))' $(NPM) test) || exit 1; \
+	else \
+		echo "$(SDK_TS_DIR)/package.json does not exist, so there is no TypeScript SDK to test"; \
+	fi
+	@if [ -f '$(SDK_PY_DIR)/pyproject.toml' ]; then \
+		$(sdk_venv); \
+		echo "cd $(SDK_PY_DIR) && python -m pytest"; \
+		(cd '$(SDK_PY_DIR)' && $(sdk_clean_env) && SANDPIT_SDK_FAKE='$(abspath $(SDK_FAKE))' '$(SDK_VENV_BIN)/python' -m pytest) || exit 1; \
+	else \
+		echo "$(SDK_PY_DIR)/pyproject.toml does not exist, so there is no Python SDK to test"; \
+	fi
+
 ## completions: write the shell completion files to bin/completions.
 completions:
 	sh scripts/completions.sh $(BIN_DIR)/completions
 
-## install: install the binaries, the git-remote-sandpit link, the systemd user unit and the guest artefacts of GUEST_DIR.
+## install: install the binaries, the credential helpers, the git-remote-sandpit link, the systemd user unit and the guest artefacts of GUEST_DIR.
 # Each file in LIBDIR replaces the old file by rename (see install_file).
 install:
 	@for b in $(BINS); do \
@@ -567,7 +735,7 @@ install:
 		done; \
 	fi
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(SYSTEMD_USER_DIR)
-	install -m 0755 $(BIN_DIR)/sandpit $(BIN_DIR)/sandpitd $(DESTDIR)$(BINDIR)/
+	install -m 0755 $(BIN_DIR)/sandpit $(BIN_DIR)/sandpitd $(addprefix $(BIN_DIR)/,$(HELPER_BINS)) $(DESTDIR)$(BINDIR)/
 	ln -sf sandpit $(DESTDIR)$(BINDIR)/$(GIT_REMOTE_LINK)
 	$(call install_file,0755,$(BIN_DIR)/sandpit-vmm,$(DESTDIR)$(LIBDIR)/sandpit-vmm)
 	$(call install_file,0755,$(BIN_DIR)/sandpit-init,$(DESTDIR)$(LIBDIR)/sandpit-init)
@@ -584,6 +752,7 @@ endif
 ## uninstall: remove the installed files.
 uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/sandpit $(DESTDIR)$(BINDIR)/sandpitd $(DESTDIR)$(BINDIR)/$(GIT_REMOTE_LINK)
+	rm -f $(addprefix $(DESTDIR)$(BINDIR)/,$(HELPER_BINS))
 	rm -f $(DESTDIR)$(LIBDIR)/sandpit-vmm $(DESTDIR)$(LIBDIR)/sandpit-init
 	rm -f $(addprefix $(DESTDIR)$(LIBDIR)/,$(GUEST_LIBS))
 	rm -f $(foreach a,$(RELEASE_ARCHES),$(addprefix $(DESTDIR)$(LIBDIR)/guest/$(a)/,$(GUEST_TOOLS)))

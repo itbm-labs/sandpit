@@ -1,0 +1,1 @@
+ERROR: (gcloud.secrets.list) Missing required argument [project]: Please set a project with `--project` flag or `gcloud config set project PROJECT_ID`.

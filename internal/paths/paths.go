@@ -5,23 +5,33 @@
 //
 //   - Config: $XDG_CONFIG_HOME/sandpit (policy.yaml, settings.yaml, ca.pem, the
 //     secret file fallback, the custom secret definitions, the trusted
-//     environment files, the settings of the desktop app).
+//     environment files, the settings of the desktop app, the API tokens,
+//     the remote hosts of the CLI, the MCP server definitions, the kit
+//     grants, the credential helper references and helpers, the SSH files
+//     of the editor integration).
 //   - Data: $XDG_DATA_HOME/sandpit (templates, template base disks, sandbox
-//     disks, the cache of the registry mirror).
+//     disks, the cache of the registry mirror, the certificates of the TLS
+//     listener, the import staging folder, the daemon ID, the kit build
+//     cache, kit volumes and host mounts, driver plug-in files).
 //   - State: $XDG_STATE_HOME/sandpit (audit log, daemon log, OAuth
-//     placeholders).
-//   - Runtime: $XDG_RUNTIME_DIR/sandpit (API socket, helper and guest sockets).
-//     With no XDG_RUNTIME_DIR, /run/user/<uid>/sandpit when /run/user/<uid>
-//     is a folder of the user, else /tmp/sandpit-<uid>.
+//     placeholders, the state of the organisation policy).
+//   - Runtime: $XDG_RUNTIME_DIR/sandpit (API socket, remote socket, helper and
+//     guest sockets). With no XDG_RUNTIME_DIR, /run/user/<uid>/sandpit when
+//     /run/user/<uid> is a folder of the user, else /tmp/sandpit-<uid>.
 //
 // On Windows, the folders are config, data, state and run in
 // %LOCALAPPDATA%\sandpit. The XDG variables do not apply. When the
 // sockets of a sandbox in run would be too long for an AF_UNIX socket
 // path, the runtime folder is %LOCALAPPDATA%\sp. The API is the named pipe
-// of PipeName, not a socket in the runtime folder.
+// of PipeName, not a socket in the runtime folder, and the remote socket
+// is the named pipe of RemotePipeName.
 //
 // The variables SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR, SANDPIT_STATE_DIR and
 // SANDPIT_RUNTIME_DIR override each folder on each system.
+//
+// The organisation policy folder (OrgPolicyDir) is not a folder of the
+// user. An administrator owns it, and no variable changes it in a release
+// build.
 //
 // The runtime folder holds the API socket, so it must be a folder of the
 // user that no other user can write to. /tmp is open to all users, and
@@ -36,7 +46,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 )
 
 // Paths holds the base folders.
@@ -188,3 +200,119 @@ func (p Paths) EnvTrustFile() string { return filepath.Join(p.ConfigDir, "env-tr
 // DesktopSettingsFile holds the settings of the desktop app. The daemon
 // does not read it.
 func (p Paths) DesktopSettingsFile() string { return filepath.Join(p.ConfigDir, "desktop.yaml") }
+
+// TokensFile holds the API tokens of the daemon: the ID, the name, the
+// scope and a hash of each token, with no token value. The file has mode
+// 0600.
+func (p Paths) TokensFile() string { return filepath.Join(p.ConfigDir, "tokens.json") }
+
+// RemoteSocket is the remote socket of the daemon: sandpitd-remote.sock in
+// the runtime folder. A client on another host connects to it over SSH,
+// and each request on it needs a token. On Windows, it is the named pipe
+// of RemotePipeName for the user and the runtime folder.
+func (p Paths) RemoteSocket() string { return remoteSocketPath(p.RuntimeDir) }
+
+// RemoteTLSDir holds the certificates of the TLS listener: the Sandpit CA
+// and the server certificate. It never holds a private key; the private
+// keys stay in the secret store. The folder has mode 0700.
+func (p Paths) RemoteTLSDir() string { return filepath.Join(p.DataDir, "remote-tls") }
+
+// HostsFile holds the remote hosts of the CLI: the name and the URL of
+// each host, and the references of its credentials in the secret store.
+// It holds no token or private key.
+func (p Paths) HostsFile() string { return filepath.Join(p.ConfigDir, "hosts.yaml") }
+
+// ImportDir is the staging folder of template and sandbox imports. The
+// daemon removes what an import leaves in it.
+func (p Paths) ImportDir() string { return filepath.Join(p.DataDir, "import") }
+
+// DaemonIDFile holds the ID of the daemon, which stays the same when the
+// daemon restarts.
+func (p Paths) DaemonIDFile() string { return filepath.Join(p.DataDir, "daemon-id") }
+
+// MCPFile holds the MCP server definitions. It holds no secret value. The
+// file has mode 0600.
+func (p Paths) MCPFile() string { return filepath.Join(p.ConfigDir, "mcp.yaml") }
+
+// KitGrantsFile holds the kit grants: the permissions of each kit that the
+// user approved. It is trust data, like EnvTrustFile. The file has mode
+// 0600.
+func (p Paths) KitGrantsFile() string { return filepath.Join(p.ConfigDir, "kit-grants.json") }
+
+// KitBuildsFile is the index of the local cache of "sandpit kit build".
+func (p Paths) KitBuildsFile() string { return filepath.Join(p.DataDir, "kit-builds.json") }
+
+// VolumesDir holds the kit volumes. A volume stays when its sandbox is
+// removed.
+func (p Paths) VolumesDir() string { return filepath.Join(p.DataDir, "volumes") }
+
+// HostMountsDir holds the host mounts of kits.
+func (p Paths) HostMountsDir() string { return filepath.Join(p.DataDir, "host-mounts") }
+
+// OrgPolicyStateFile holds the state of the organisation policy: the
+// digest and the serial of the last good bundle, for the expiry and
+// serial checks.
+func (p Paths) OrgPolicyStateFile() string { return filepath.Join(p.StateDir, "org-policy.json") }
+
+// SecretHelpersFile holds the credential helper references of the
+// secrets: the helper and the key of each secret that a helper gives. It
+// holds no values. The file has mode 0600.
+func (p Paths) SecretHelpersFile() string {
+	return filepath.Join(p.ConfigDir, "secret-helpers.json")
+}
+
+// CredentialHelpersDir is the default folder of the credential helpers
+// (the setting credential_helpers.dirs).
+func (p Paths) CredentialHelpersDir() string { return filepath.Join(p.ConfigDir, "helpers") }
+
+// PluginsDir holds the sockets and the logs of the driver plug-ins.
+func (p Paths) PluginsDir() string { return filepath.Join(p.DataDir, "plugins") }
+
+// EditorSSHDir holds the SSH files of "sandpit editor": the SSH
+// configuration that ~/.ssh/config includes, and the known_hosts file of
+// the sandboxes.
+func (p Paths) EditorSSHDir() string { return filepath.Join(p.ConfigDir, "ssh") }
+
+// RemotePipeName returns the named pipe of the remote socket on Windows
+// for the user with the SID sid and the runtime folder runtimeDir:
+//
+//	\\.\pipe\sandpitd-remote-<sid>-<the hash of PipeName>
+func RemotePipeName(sid, runtimeDir string) string {
+	return PipePrefix + "sandpitd-remote-" + strings.TrimPrefix(PipeName(sid, runtimeDir), PipePrefix+"sandpitd-")
+}
+
+// OrgPolicyDir is the folder of the organisation policy: the signed policy
+// bundle and the public keys that the daemon trusts. An administrator
+// owns it:
+//
+//   - Linux and other systems: /etc/sandpit/org-policy
+//   - macOS: /Library/Application Support/Sandpit/org-policy
+//   - Windows: %ProgramData%\Sandpit\org-policy
+//
+// No variable changes the folder in a release build, because the user
+// must not be able to move the policy away from the daemon. Only a test
+// build (go build -tags e2e) reads SANDPIT_ORG_POLICY_DIR, an absolute
+// path that replaces the folder.
+func OrgPolicyDir() string {
+	if d := orgPolicyDirOverride(); d != "" {
+		return d
+	}
+	return orgPolicyDirFor(runtime.GOOS, programDataDir())
+}
+
+// orgPolicyDirFor returns the organisation policy folder of the system
+// goos. programData is the ProgramData folder of Windows; empty means
+// C:\ProgramData. The Windows path has backslashes on each system, so that
+// a test can check it on Linux.
+func orgPolicyDirFor(goos, programData string) string {
+	switch goos {
+	case "windows":
+		if programData == "" {
+			programData = `C:\ProgramData`
+		}
+		return strings.TrimRight(programData, `\/`) + `\Sandpit\org-policy`
+	case "darwin", "ios":
+		return "/Library/Application Support/Sandpit/org-policy"
+	}
+	return "/etc/sandpit/org-policy"
+}

@@ -5,25 +5,33 @@
 // Usage:
 //
 //	sshagent list
-//	sshagent sign FINGERPRINT
+//	sshagent sign FINGERPRINT [NAMESPACE]
 //	sshagent sign-key AUTHORIZED_KEY
 //	sshagent modify
+//	sshagent login HOST_KEY_SEED USER FINGERPRINT [forwarding]
 //
 // The commands are:
 //
 //   - list: write one JSON line for each key that the agent shows, with
 //     the fingerprint, the type and the comment.
 //   - sign: find the key with the SHA256 fingerprint in the list, ask for
-//     a signature of SSHSIG data in the namespace "git", and check the
-//     signature with the public key. The first line of the output is
-//     {"pid":N} with the process ID, before the connection. The last line
-//     is {"ok":true}.
+//     a signature of SSHSIG data in the NAMESPACE (by default "git"), and
+//     check the signature with the public key. The first line of the
+//     output is {"pid":N} with the process ID, before the connection. The
+//     last line is {"ok":true}.
 //   - sign-key: ask for a signature with the public key in the
 //     authorized_keys line AUTHORIZED_KEY, also when the list does not show
 //     it.
 //   - modify: try to add a key, to remove all keys and to lock the agent.
 //     Write one line for each request: "add refused" or "add allowed", and
 //     the same for "remove-all" and "lock".
+//   - login: bind a new SSH session to a server host key with the
+//     extension session-bind@openssh.com, then ask for the signature of a
+//     public key login of USER in that session with the key with the
+//     SHA256 fingerprint, and check the signature. HOST_KEY_SEED is the
+//     Ed25519 seed of the host key, in hexadecimal. With "forwarding",
+//     the binding is a forwarding binding. The answer to the binding does
+//     not change the result. The last line is {"ok":true}.
 //
 // The exit code is 0 for success, 1 when the agent refuses a request or
 // fails, and 2 for a usage error.
@@ -34,6 +42,7 @@ import (
 	"crypto/rand"
 	"crypto/sha512"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,8 +76,12 @@ func main() {
 			write(map[string]string{"fingerprint": ssh.FingerprintSHA256(pk), "type": k.Format, "comment": k.Comment})
 		}
 	case "sign":
-		if len(os.Args) != 3 {
+		if len(os.Args) != 3 && len(os.Args) != 4 {
 			usage()
+		}
+		ns := "git"
+		if len(os.Args) == 4 {
+			ns = os.Args[3]
 		}
 		// The pid comes first, so that the test can compare it with the
 		// process of the approval, also when the signature fails.
@@ -88,7 +101,7 @@ func main() {
 				fail(err)
 			}
 			if ssh.FingerprintSHA256(pk) == os.Args[2] {
-				sign(ac, pk)
+				sign(ac, pk, ns)
 				return
 			}
 		}
@@ -102,7 +115,7 @@ func main() {
 		if err != nil {
 			fail(err)
 		}
-		sign(agent.NewClient(conn), pk)
+		sign(agent.NewClient(conn), pk, "git")
 	case "modify":
 		defer conn.Close()
 		ac := agent.NewClient(conn)
@@ -113,9 +126,79 @@ func main() {
 		result("add", ac.Add(agent.AddedKey{PrivateKey: priv, Comment: "added@guest"}))
 		result("remove-all", ac.RemoveAll())
 		result("lock", ac.Lock([]byte("passphrase")))
+	case "login":
+		if len(os.Args) != 5 && (len(os.Args) != 6 || os.Args[5] != "forwarding") {
+			usage()
+		}
+		defer conn.Close()
+		seed, err := hex.DecodeString(os.Args[2])
+		if err != nil || len(seed) != ed25519.SeedSize {
+			usage()
+		}
+		hostKey, err := ssh.NewSignerFromKey(ed25519.NewKeyFromSeed(seed))
+		if err != nil {
+			fail(err)
+		}
+		ac := agent.NewClient(conn)
+		login(ac, hostKey, os.Args[3], findKey(ac, os.Args[4]), len(os.Args) == 6)
 	default:
 		usage()
 	}
+}
+
+// findKey returns the key with the SHA256 fingerprint fp in the list of
+// the agent.
+func findKey(ac agent.ExtendedAgent, fp string) ssh.PublicKey {
+	keys, err := ac.List()
+	if err != nil {
+		fail(err)
+	}
+	for _, k := range keys {
+		pk, err := ssh.ParsePublicKey(k.Blob)
+		if err != nil {
+			fail(err)
+		}
+		if ssh.FingerprintSHA256(pk) == fp {
+			return pk
+		}
+	}
+	fail(fmt.Errorf("the agent shows no key %s", fp))
+	return nil
+}
+
+// login binds a new session to hostKey, and asks for the signature of a
+// public key login of user with pk in that session (RFC 4252, section 7).
+func login(ac agent.ExtendedAgent, hostKey ssh.Signer, user string, pk ssh.PublicKey, forwarding bool) {
+	sid := make([]byte, 32)
+	if _, err := rand.Read(sid); err != nil {
+		fail(err)
+	}
+	hsig, err := hostKey.Sign(rand.Reader, sid)
+	if err != nil {
+		fail(err)
+	}
+	bind := ssh.Marshal(struct {
+		HostKey, SessionID, Signature []byte
+		Forwarding                    bool
+	}{hostKey.PublicKey().Marshal(), sid, ssh.Marshal(hsig), forwarding})
+	// An agent that does not know the extension answers with a failure.
+	_, _ = ac.Extension("session-bind@openssh.com", bind)
+	data := ssh.Marshal(struct {
+		SessionID             []byte
+		Type                  byte
+		User, Service, Method string
+		HasSignature          bool
+		Algorithm             string
+		PublicKey             []byte
+	}{sid, 50, user, "ssh-connection", "publickey", true, pk.Type(), pk.Marshal()})
+	sig, err := ac.Sign(pk, data)
+	if err != nil {
+		fail(err)
+	}
+	if err := pk.Verify(data, sig); err != nil {
+		fail(fmt.Errorf("the signature is not correct: %w", err))
+	}
+	write(map[string]bool{"ok": true})
 }
 
 // dial connects to the agent socket in SSH_AUTH_SOCK.
@@ -127,9 +210,10 @@ func dial() (net.Conn, error) {
 	return net.Dial("unix", sock)
 }
 
-// sign asks the agent for a signature with pk and checks it.
-func sign(ac agent.ExtendedAgent, pk ssh.PublicKey) {
-	data := sshsig("git", []byte("tree 0000000000000000000000000000000000000000\n"))
+// sign asks the agent for a signature with pk of SSHSIG data in the
+// namespace ns, and checks it.
+func sign(ac agent.ExtendedAgent, pk ssh.PublicKey, ns string) {
+	data := sshsig(ns, []byte("tree 0000000000000000000000000000000000000000\n"))
 	sig, err := ac.Sign(pk, data)
 	if err != nil {
 		fail(err)
@@ -175,6 +259,6 @@ func fail(err error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: sshagent list | sign FINGERPRINT | sign-key AUTHORIZED_KEY | modify")
+	fmt.Fprintln(os.Stderr, "usage: sshagent list | sign FINGERPRINT [NAMESPACE] | sign-key AUTHORIZED_KEY | modify | login HOST_KEY_SEED USER FINGERPRINT [forwarding]")
 	os.Exit(2)
 }

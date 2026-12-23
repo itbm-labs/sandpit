@@ -150,8 +150,8 @@ func (s *store) setInUse(inUse func(string) bool) {
 }
 
 // load reads index.json. It sets the artefacts of each record from the
-// files that exist. A record that has no root file system and no base disk
-// is dropped; GC removes its blobs.
+// files that exist. A record that has no root file system, no base disk
+// and no kit data is dropped; GC removes its blobs.
 func (s *store) load() error {
 	b, err := os.ReadFile(filepath.Join(s.dir, indexName))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -184,7 +184,7 @@ func (s *store) load() error {
 		if p := s.diskPath(h.Hex); isDiskFile(p) {
 			r.BaseDisk, r.BaseDiskBytes = p, fileBytes(p)
 		}
-		if r.RootfsDir == "" && r.BaseDisk == "" {
+		if r.RootfsDir == "" && r.BaseDisk == "" && r.Kit == nil {
 			continue
 		}
 		s.recs[r.Digest] = r
@@ -591,7 +591,7 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 		} else {
 			freed += size
 		}
-		for _, b := range r.Blobs {
+		for _, b := range r.allBlobs() {
 			if used[b] {
 				continue
 			}
@@ -609,11 +609,12 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 	return freed, errors.Join(errs...)
 }
 
-// usedBlobsLocked returns the digests of all blobs that a record uses.
+// usedBlobsLocked returns the digests of all blobs that a record uses,
+// also the image indexes of a kit.
 func (s *store) usedBlobsLocked() map[string]bool {
 	used := map[string]bool{}
 	for _, r := range s.recs {
-		for _, b := range r.Blobs {
+		for _, b := range r.allBlobs() {
 			used[b] = true
 		}
 	}
@@ -786,6 +787,7 @@ func cloneTemplate(src *Template) *Template {
 	t.Config.Entrypoint = slices.Clone(src.Config.Entrypoint)
 	t.Config.Cmd = slices.Clone(src.Config.Cmd)
 	t.Config.Labels = maps.Clone(src.Config.Labels)
+	t.Kit = src.Kit.clone()
 	return &t
 }
 

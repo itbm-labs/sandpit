@@ -326,7 +326,7 @@ func newSandbox(name string, svcs []string) (*Sandbox, error) {
 			return nil, fmt.Errorf("unknown credential service %q", n)
 		}
 		if !cs.svc.Available() {
-			return nil, fmt.Errorf("credential service %s comes in phase %d of the Sandpit roadmap", n, cs.svc.Phase)
+			return nil, fmt.Errorf("credential service %s is not available in this version of Sandpit", n)
 		}
 		sb.Bindings = append(sb.Bindings, newBinding(cs.svc))
 	}

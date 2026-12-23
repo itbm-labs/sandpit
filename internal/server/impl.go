@@ -94,6 +94,16 @@ type server struct {
 	customMu sync.Mutex
 	// streams counts the open event streams.
 	streams atomic.Int64
+	// scopes is the scope of each route (scopes.go).
+	scopes scopeTable
+	// mux is the router of handler. The idempotency middleware uses it
+	// to find the route of a request.
+	mux *http.ServeMux
+	// limiter counts the failed authentications (auth.go).
+	limiter *authLimiter
+	// active holds the requests of each token, so that a revoke can
+	// cancel them.
+	active *activeRequests
 }
 
 var _ api.ServerInterface = (*server)(nil)
@@ -128,12 +138,19 @@ func build(opts Options) (*server, error) {
 	if opts.CustomSecrets != nil {
 		custom = opts.CustomSecrets
 	}
+	scopes, err := loadScopes()
+	if err != nil {
+		return nil, fmt.Errorf("server: %w", err)
+	}
 	s := &server{
 		opts:      opts,
 		log:       opts.Logger,
 		idem:      newIdemCache(time.Now),
 		injector:  credentials.NewInjectorWith(opts.Secrets, custom),
 		keepAlive: sseKeepAlive,
+		scopes:    scopes,
+		limiter:   newAuthLimiter(time.Now),
+		active:    newActiveRequests(),
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -147,15 +164,19 @@ func build(opts Options) (*server, error) {
 	return s, nil
 }
 
-// handler returns the HTTP handler with all middleware.
+// handler returns the HTTP handler with all middleware. A request goes
+// through logRequests, refuseBrowsers, authenticate, idempotency and the
+// router, which checks the scope of the route (authorize).
 func (s *server) handler() http.Handler {
 	mux := &apiMux{mux: http.NewServeMux(), s: s}
+	s.mux = mux.mux
 	api.HandlerWithOptions(s, api.StdHTTPServerOptions{
 		BaseRouter:       mux,
 		ErrorHandlerFunc: s.paramError,
 	})
 	var h http.Handler = mux
 	h = s.idempotency(h)
+	h = s.authenticate(h)
 	h = s.refuseBrowsers(h)
 	h = s.logRequests(h)
 	return h
@@ -191,7 +212,8 @@ func (s *server) sandboxName(_ context.Context, key string) string {
 }
 
 // apiMux is the router. It answers unknown paths and methods with an API
-// error body.
+// error body. Before it calls the handler of a route, it checks the scope
+// of the principal against the scope of the route.
 type apiMux struct {
 	mux *http.ServeMux
 	s   *server
@@ -203,6 +225,17 @@ func (m *apiMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Re
 
 func (m *apiMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, pattern := m.mux.Handler(r); pattern != "" {
+		if ri := requestInfoOf(r); ri != nil {
+			ri.pattern = pattern
+		}
+		if err := m.s.authorize(r, pattern); err != nil {
+			m.s.writeError(w, r, err)
+			return
+		}
+		if err := m.s.authorizeRoute(r, pattern); err != nil {
+			m.s.writeError(w, r, err)
+			return
+		}
 		m.mux.ServeHTTP(w, r)
 		return
 	}
@@ -255,7 +288,7 @@ func (s *server) refuseBrowsers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, origin := r.Header["Origin"]
 		if origin || r.Header.Get("Sec-Fetch-Site") != "" || r.Header.Get("Sec-Fetch-Mode") != "" {
-			s.log.Warn("refused a request from a web browser", "method", r.Method, "path", r.URL.Path)
+			s.log.Warn("refused a request from a web browser", "method", r.Method, "path", logPath(r))
 			s.writeError(w, r, forbidden("the daemon does not accept requests from web browsers").
 				withHint("Use the sandpit CLI or an SDK. Requests with an Origin header are refused."))
 			return
@@ -290,15 +323,20 @@ func (w *logWriter) Write(p []byte) (int, error) {
 func (w *logWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // logRequests logs each request at debug level, with no query and no
-// header values, and turns a panic into a 500 answer.
+// header values, and turns a panic into a 500 answer. It logs a request
+// on the remote socket or on the TLS listener at info level, with the
+// transport, the token ID and name, and the route. The log never has the
+// token value.
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		lw := &logWriter{ResponseWriter: w}
+		ri := &requestInfo{transport: transportOf(r)}
+		r = r.WithContext(context.WithValue(r.Context(), requestInfoKey{}, ri))
 		defer func() {
 			v := recover()
 			if v != nil && v != http.ErrAbortHandler { //nolint:errorlint // ErrAbortHandler is a sentinel value.
-				s.log.Error("panic in an API handler", "method", r.Method, "path", r.URL.Path,
+				s.log.Error("panic in an API handler", "method", r.Method, "path", logPath(r),
 					"panic", fmt.Sprint(v), "stack", string(debug.Stack()))
 				if lw.status == 0 {
 					s.writeError(lw, r, newError(http.StatusInternalServerError, sandbox.CodeInternal, "internal error"))
@@ -311,8 +349,14 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 			if status == 0 {
 				status = http.StatusOK
 			}
-			s.log.Debug("api request", "method", r.Method, "path", r.URL.Path, "status", status,
-				"duration_ms", time.Since(start).Milliseconds(), "bytes", lw.bytes)
+			if ri.transport != TransportLocal {
+				s.log.Info("remote api request", "transport", ri.transport, "token_id", ri.tokenID,
+					"token_name", ri.tokenName, "method", r.Method, "pattern", ri.pattern, "status", status,
+					"duration_ms", time.Since(start).Milliseconds())
+			} else {
+				s.log.Debug("api request", "method", r.Method, "path", logPath(r), "status", status,
+					"duration_ms", time.Since(start).Milliseconds(), "bytes", lw.bytes)
+			}
 			if v != nil {
 				panic(v)
 			}

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/pkg/api"
@@ -68,6 +70,8 @@ func (s *server) ListSandboxes(w http.ResponseWriter, r *http.Request, params ap
 		return
 	}
 	list := m.List(r.Context(), f)
+	// The helpers parameter is in mcp.go.
+	list = s.filterHelpers(params, list)
 	out := make([]api.Sandbox, 0, len(list))
 	for _, sb := range list {
 		if sb != nil {
@@ -92,6 +96,17 @@ func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		s.writeError(w, r, err)
 		return
 	}
+	// The scope check of the token is first (tokens.go). Then the kits
+	// (sandboxkit.go) and the MCP gateway (mcp.go).
+	if e := s.authorizeCreate(r, &body); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
+	if e := s.createKitOptions(r, &body, &req); e != nil {
+		s.writeError(w, r, e)
+		return
+	}
+	s.createMCPOptions(&body, &req)
 	op, err := m.Create(background(r), req)
 	if err != nil {
 		s.writeError(w, r, err)
@@ -205,6 +220,16 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		}
 		req.SSHAgent = &cfg
 	}
+	if d := b.Display; d != nil {
+		// The manager checks the size: the error has the code
+		// invalid_argument and a hint.
+		req.Display = display.Size{Width: d.Width, Height: d.Height}
+		if req.Display.IsZero() {
+			return req, invalid("display needs a width and a height").
+				withHint(fmt.Sprintf("Give a size from %dx%d to %dx%d, for example %s.",
+					display.MinWidth, display.MinHeight, display.MaxWidth, display.MaxHeight, display.Default()))
+		}
+	}
 	return req, nil
 }
 
@@ -300,7 +325,9 @@ func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string)
 		s.writeError(w, r, notFound("operation %s not found", id))
 		return
 	}
-	writeJSON(w, http.StatusOK, s.apiOperation(op))
+	out := s.apiOperation(op)
+	s.redactOperation(r, &out)
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.CreateExecParams) {
@@ -477,6 +504,10 @@ func (s *server) PublishPort(w http.ResponseWriter, r *http.Request, id api.Sand
 	mp, err := portMapping(body)
 	if err != nil {
 		s.writeError(w, r, portAPIError(err))
+		return
+	}
+	if e := s.authorizePublish(r, &body); e != nil {
+		s.writeError(w, r, e)
 		return
 	}
 	st, err := m.PublishPort(r.Context(), id, mp)

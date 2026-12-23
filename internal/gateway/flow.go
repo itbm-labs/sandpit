@@ -238,7 +238,8 @@ func (f *flow) pinAddrs(u *upstream, canIntercept bool) error {
 }
 
 // needsIntercept tells if the gateway must decrypt TLS for the host: for a
-// credential binding or for HTTP rules.
+// credential binding, for a registry login of docker-auth@1 or for HTTP
+// rules.
 func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool {
 	if d.HTTPRules {
 		return true
@@ -247,6 +248,10 @@ func (f *flow) needsIntercept(host string, port uint16, d policy.Decision) bool 
 		return false
 	}
 	if f.g.opts.Policy.Intercept(f.sb.Name, host, port) {
+		return true
+	}
+	// The registry logins of docker-auth@1.
+	if credentials.DockerAuthFor(f.sb.ID).Intercepts(host, port) {
 		return true
 	}
 	return f.g.opts.Injector != nil && f.sb.Creds != nil &&

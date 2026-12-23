@@ -1,7 +1,8 @@
 // Command sandpit-desktop-fake is a fake Sandpit daemon with demo data,
 // for the tests and the screenshots of the desktop app. It serves the
 // daemon API on a Unix socket with the fake daemon of package clienttest.
-// It runs no sandbox: a terminal session runs a small demo shell.
+// It runs no sandbox: a terminal session runs a small demo shell, and the
+// display of the demo sandbox claude-my-app shows a demo desktop.
 //
 // Usage:
 //

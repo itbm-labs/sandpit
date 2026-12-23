@@ -2,12 +2,17 @@
 // asks for or what happened, the details, the time that is left and the
 // buttons. Each text of the item goes through <Untrusted>. The buttons
 // stay disabled until armed is true (see useArm).
+//
+// A kit approval also shows <KitApproval>: the new permissions, a box for
+// each optional capability type and the kept volumes. The types that the
+// user turns off go with an allow (Button.reject).
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { KitApproval } from "../../components/KitApproval.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import type { ApprovalItem } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
-import { type Button, buttonsFor, countdown, detailsFor, expiresAt, messageOf, secondsLeft, titleFor, warningOf } from "./model.ts";
+import { type Button, buttonsFor, countdown, detailsFor, expiresAt, Kinds, messageOf, secondsLeft, titleFor, warningOf } from "./model.ts";
 import "./approval.css";
 
 export interface ApprovalCardProps {
@@ -19,10 +24,28 @@ export interface ApprovalCardProps {
   /** now is the time in milliseconds, for the countdown. */
   now: number;
   onAction: (b: Button) => void;
+  /**
+   * autoFocus gives the focus to the button with Button.focus when the
+   * buttons arm. The approval window sets it for its top item.
+   */
+  autoFocus?: boolean;
 }
 
-export function ApprovalCard({ item, armed, busy, now, onAction }: ApprovalCardProps) {
+export function ApprovalCard({ item, armed, busy, now, onAction, autoFocus = false }: ApprovalCardProps) {
   const buttons = buttonsFor(item);
+  const isKit = item.kind === Kinds.kit;
+  // off are the optional capability types of a kit approval that the user
+  // turned off.
+  const [off, setOff] = useState<string[]>([]);
+  const focusRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (autoFocus && armed && !busy) {
+      focusRef.current?.focus();
+    }
+  }, [autoFocus, armed, busy]);
+  const act = (b: Button) => {
+    onAction(isKit && b.decision === "allow" ? { ...b, reject: [...off] } : b);
+  };
   const left = secondsLeft(expiresAt(item), now);
   const warning = warningOf(item);
   const message = messageOf(item);
@@ -51,6 +74,7 @@ export function ApprovalCard({ item, armed, busy, now, onAction }: ApprovalCardP
               <Untrusted
                 value={d.value}
                 max={d.max}
+                multiline={d.multiline}
                 className={[d.mono ? "mono" : "", d.block ? "approval-block" : ""].filter(Boolean).join(" ") || undefined}
                 testId={`approval-${d.label.toLowerCase().replace(/ /g, "-")}`}
               />
@@ -58,6 +82,15 @@ export function ApprovalCard({ item, armed, busy, now, onAction }: ApprovalCardP
           </div>
         ))}
       </dl>
+      {isKit ? (
+        <KitApproval
+          kit={item.approval?.kit}
+          more={item.kit_more ?? 0}
+          off={off}
+          disabled={!armed || busy}
+          onToggle={(type, on) => setOff((list) => (on ? list.filter((t) => t !== type) : list.includes(type) ? list : [...list, type]))}
+        />
+      ) : null}
       {warning ? (
         <div className="note warn" data-testid="approval-warning">
           <p>
@@ -72,7 +105,8 @@ export function ApprovalCard({ item, armed, busy, now, onAction }: ApprovalCardP
             type="button"
             className={["btn", b.primary ? "primary" : "", b.danger ? "danger" : ""].filter(Boolean).join(" ")}
             disabled={!armed || busy}
-            onClick={() => onAction(b)}
+            onClick={() => act(b)}
+            ref={b.focus ? focusRef : undefined}
             data-testid={`approval-${b.id}`}
           >
             {b.label}

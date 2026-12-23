@@ -1,0 +1,52 @@
+{
+  "class_uid": 2004,
+  "class_name": "Detection Finding",
+  "category_uid": 2,
+  "category_name": "Findings",
+  "activity_id": 1,
+  "activity_name": "Create",
+  "type_uid": 200401,
+  "type_name": "Detection Finding: Create",
+  "time": 1772359200123,
+  "severity_id": 2,
+  "severity": "Low",
+  "message": "Something new.",
+  "status_id": 1,
+  "status": "New",
+  "is_alert": true,
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Sandpit",
+      "vendor_name": "Sandpit",
+      "version": "1.4.0"
+    },
+    "log_name": "events",
+    "event_code": "alert",
+    "uid": "1772359200123457",
+    "sequence": 1772359200123457,
+    "original_time": "2026-03-01T10:00:00.123456789Z",
+    "profiles": [
+      "host"
+    ]
+  },
+  "device": {
+    "hostname": "devbox",
+    "type_id": 0,
+    "type": "Unknown"
+  },
+  "finding_info": {
+    "uid": "1772359200123457",
+    "title": "Future thing",
+    "desc": "Something new.",
+    "types": [
+      "future-thing"
+    ],
+    "created_time": 1772359200123
+  },
+  "unmapped": {
+    "sandpit": {
+      "kind": "future-thing"
+    }
+  }
+}

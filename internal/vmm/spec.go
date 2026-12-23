@@ -29,6 +29,10 @@ const (
 	// reviewDirBytes is the size of the tmpfs at guestproto.ReviewDir. The
 	// folder holds only the mount point of the view of the upper layer.
 	reviewDirBytes = "size=64k"
+	// kitDirBytes is the size of the tmpfs at guestproto.KitDir. The
+	// folder holds the rendered credential files and the scratch files of
+	// the kit hooks.
+	kitDirBytes = "size=64m"
 )
 
 // allCaps is the capability set of the guest init. The guest is root in its
@@ -154,6 +158,11 @@ func buildMounts(c *vmmconf.Config) []specs.Mount {
 		// sandpit-init in GuestDir, so noexec does not stop it. The
 		// folder stays empty while the BROWSER shim is off.
 		specs.Mount{Destination: guestproto.BrowserSocketDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "noexec", "mode=755", browserDirBytes}},
+		// The kit folder is a tmpfs of gVisor with mode 700, so that only
+		// guest root can open it and its files never go to the host. As
+		// the /run tmpfs of a microVM, it is not noexec. It stays empty
+		// while the sandbox has no kit.
+		specs.Mount{Destination: guestproto.KitDir, Type: "tmpfs", Source: "tmpfs", Options: []string{"nosuid", "nodev", "mode=700", kitDirBytes}},
 		bind(filepath.Join(files, vmmconf.ResolvConfFile), "/etc/resolv.conf", true),
 		bind(filepath.Join(files, vmmconf.HostsFile), "/etc/hosts", true),
 	)

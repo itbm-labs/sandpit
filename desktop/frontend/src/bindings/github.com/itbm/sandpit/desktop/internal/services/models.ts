@@ -75,9 +75,16 @@ export interface ApprovalItem {
     "window": boolean;
 
     /**
-     * Approval is set for the kinds network, ssh-sign and browser.
+     * Approval is set for the kinds network, ssh-sign, browser and kit.
+     * The kit data of a kit approval is cleaned (CleanKitApproval).
      */
     "approval"?: api$0.Approval | null;
+
+    /**
+     * KitMore is the number of entries of a kit approval that the app
+     * does not show, because of the limits of CleanKitApproval.
+     */
+    "kit_more"?: number;
 
     /**
      * Alert is set for the kinds credential-misuse and alert.
@@ -241,6 +248,27 @@ export interface DaemonState {
 }
 
 /**
+ * DisplayInfo tells the front end how to connect to a display session.
+ */
+export interface DisplayInfo {
+    /**
+     * SessionID is the ID of the session in the app. The display stream
+     * accepts it only once.
+     */
+    "session_id": string;
+
+    /**
+     * Sandbox is the sandbox of the session, as the front end gave it.
+     */
+    "sandbox": string;
+
+    /**
+     * Stream is the name of the Wails stream to open for the session.
+     */
+    "stream": string;
+}
+
+/**
  * EditorInfo is an editor that the editor preference can name.
  */
 export interface EditorInfo {
@@ -253,6 +281,150 @@ export interface EditorInfo {
      * Available tells that the command is in PATH.
      */
     "available": boolean;
+
+    /**
+     * SSH tells that the editor can open a sandbox over SSH: VS Code
+     * (code) and Cursor (cursor). See prefs.Prefs.EditorRemote.
+     */
+    "ssh": boolean;
+}
+
+/**
+ * EditorResult tells how OpenEditor opened a sandbox.
+ */
+export interface EditorResult {
+    /**
+     * SSH tells that the editor opens the working folder in the sandbox
+     * over SSH. It is false when the app opens the host folder.
+     */
+    "ssh": boolean;
+
+    /**
+     * Editor is the name of the editor for SSH: VS Code or Cursor. It is
+     * empty for the host folder.
+     */
+    "editor"?: string;
+
+    /**
+     * Alias is the SSH host alias of the sandbox for SSH, for example
+     * claude-my-app.sandpit.
+     */
+    "alias"?: string;
+
+    /**
+     * Notes are short texts for the user: what the app changed, and what
+     * the user must do so that the editor can connect.
+     */
+    "notes"?: string[] | null;
+}
+
+/**
+ * HelperKeys is the list of keys that a credential helper can give.
+ */
+export interface HelperKeys {
+    /**
+     * Keys are the keys, in the order of the helper.
+     */
+    "keys": api$0.SecretHelperKey[] | null;
+
+    /**
+     * More is the number of keys that the list leaves out.
+     */
+    "more": number;
+}
+
+/**
+ * KitBuildRequest asks for a kit build with the CLI ("sandpit kit
+ * build").
+ */
+export interface KitBuildRequest {
+    /**
+     * Folder is the absolute path of the kit folder, or of the kit
+     * descriptor file.
+     */
+    "folder": string;
+
+    /**
+     * Tag is the reference of the new kit, for example my-kit:1. Empty:
+     * the CLI makes a reference from the content of the folder.
+     */
+    "tag": string;
+
+    /**
+     * BuildArgs are the build arguments of the kit as NAME=VALUE.
+     */
+    "build_args": string[] | null;
+
+    /**
+     * NoCache builds again, also when the kit store has the kit of an
+     * earlier build.
+     */
+    "no_cache": boolean;
+}
+
+/**
+ * KitGrant is a stored kit grant, with cleaned text.
+ */
+export interface KitGrant {
+    "id": string;
+    "identity": string;
+    "approved_at": string;
+
+    /**
+     * Rejected are the optional capability types that the user turned
+     * off.
+     */
+    "rejected": string[] | null;
+
+    /**
+     * Surface is the accepted permission surface as sorted lines.
+     */
+    "surface": string[] | null;
+}
+
+/**
+ * KitInspection is the result of a kit inspection, with cleaned text. All
+ * text comes partly from the kits: show it only as escaped text.
+ */
+export interface KitInspection {
+    /**
+     * Kits are the kits of the composition, the workload kit first.
+     */
+    "kits": api$0.Kit[] | null;
+
+    /**
+     * Capabilities are the capabilities that the kits ask for.
+     */
+    "capabilities": api$0.KitCapability[] | null;
+
+    /**
+     * Widenings are the ways in which the permission surface is wider
+     * than the stored grant. Empty when the grant covers the surface.
+     */
+    "widenings": api$0.KitWidening[] | null;
+
+    /**
+     * Unsupported are the capability types that this daemon does not
+     * support. A create with these kits fails.
+     */
+    "unsupported": string[] | null;
+
+    /**
+     * Warnings are the warnings of the daemon.
+     */
+    "warnings": string[] | null;
+
+    /**
+     * Surface is the composed permission surface as sorted lines
+     * "name: value, value".
+     */
+    "surface": string[] | null;
+
+    /**
+     * More is the number of entries that the app did not show, because
+     * of the limits.
+     */
+    "more": number;
 }
 
 /**
@@ -268,6 +440,267 @@ export interface LoginPrompt {
      * ExpiresAt is the time when the app forgets the prompt.
      */
     "expires_at": string;
+}
+
+/**
+ * McpChange is the result of SetEnabled.
+ */
+export interface McpChange {
+    /**
+     * Server is the definition that applies now.
+     */
+    "server": McpServer;
+
+    /**
+     * Note tells more about the change, or is "".
+     */
+    "note": string;
+}
+
+/**
+ * McpRemoteRequest asks for a new remote MCP server definition.
+ */
+export interface McpRemoteRequest {
+    /**
+     * Name is 1 to 32 lower-case letters, digits and "-".
+     */
+    "name": string;
+
+    /**
+     * Scope is global or the name of a sandbox. Empty: global.
+     */
+    "scope": string;
+
+    /**
+     * Transport is http (Streamable HTTP) or sse. Empty: http.
+     */
+    "transport": string;
+
+    /**
+     * URL is the https URL of the server.
+     */
+    "url": string;
+
+    /**
+     * Auth is none, secret or oauth. Empty: none.
+     */
+    "auth": string;
+
+    /**
+     * Secret is the name of the secret for the auth secret.
+     */
+    "secret": string;
+
+    /**
+     * Kind is bearer, header or basic-password for the auth secret.
+     * Empty: bearer.
+     */
+    "kind": string;
+
+    /**
+     * Header is the header name for the kind header.
+     */
+    "header": string;
+
+    /**
+     * ClientID is the OAuth client ID for the auth oauth, or "".
+     */
+    "client_id": string;
+
+    /**
+     * Scopes are the OAuth scopes for the auth oauth.
+     */
+    "scopes": string[] | null;
+}
+
+/**
+ * McpServer is an MCP server definition for the front end, with cleaned
+ * text. It has the names of the headers and of the environment variables
+ * of the server, not their values. A definition from an environment file
+ * comes from a project: show it only as escaped text.
+ */
+export interface McpServer {
+    "name": string;
+    "scope": string;
+
+    /**
+     * Source is user (the CLI, the API or the app) or env (an
+     * environment file).
+     */
+    "source": string;
+
+    /**
+     * Approved is false for a definition that waits for an approval. The
+     * gateway never uses it.
+     */
+    "approved": boolean;
+
+    /**
+     * Enabled is false when the user turned the server off.
+     */
+    "enabled": boolean;
+
+    /**
+     * Transport is http, sse or stdio.
+     */
+    "transport": string;
+
+    /**
+     * URL is the URL of a remote server.
+     */
+    "url": string;
+
+    /**
+     * Command is the program and its arguments of a stdio server.
+     */
+    "command": string[] | null;
+
+    /**
+     * Image is the template of the helper sandbox of a stdio server.
+     */
+    "image": string;
+
+    /**
+     * Headers are the names of the headers of a remote server.
+     */
+    "headers": string[] | null;
+
+    /**
+     * Env are the names of the environment variables of a stdio server.
+     */
+    "env": string[] | null;
+
+    /**
+     * Secrets are the environment variables of a stdio server that get a
+     * secret, as "VARIABLE=secret".
+     */
+    "secrets": string[] | null;
+
+    /**
+     * NetworkAllow are the hosts that the helper sandbox can connect to.
+     */
+    "network_allow": string[] | null;
+
+    /**
+     * AuthSecret is the secret of the authentication, or "".
+     */
+    "auth_secret": string;
+
+    /**
+     * AuthKind is bearer, header or basic-password for AuthSecret.
+     */
+    "auth_kind": string;
+
+    /**
+     * AuthHeader is the header of the kind header.
+     */
+    "auth_header": string;
+
+    /**
+     * OAuth tells that the server uses an OAuth login on the host.
+     */
+    "oauth": boolean;
+
+    /**
+     * ClientID is the OAuth client ID, or "".
+     */
+    "client_id": string;
+
+    /**
+     * Scopes are the OAuth scopes.
+     */
+    "scopes": string[] | null;
+
+    /**
+     * AuthState is none, secret, missing, oauth, login_needed or
+     * login_expired.
+     */
+    "auth_state": string;
+    "tools_allow": string[] | null;
+    "tools_deny": string[] | null;
+    "tool_prefix": string;
+    "timeout_seconds": number;
+
+    /**
+     * Agents are the agents that get the server. Empty means all agents.
+     */
+    "agents": string[] | null;
+
+    /**
+     * Forward are the requests from the server that the gateway passes
+     * to the guest: sampling and elicitation.
+     */
+    "forward": string[] | null;
+
+    /**
+     * CreatedAt is the time of the definition (RFC 3339), or "".
+     */
+    "created_at": string;
+}
+
+/**
+ * McpServerList is a list of MCP server definitions.
+ */
+export interface McpServerList {
+    "items": McpServer[] | null;
+
+    /**
+     * More counts the definitions that the app left out (MaxMcpServers,
+     * MaxMcpText).
+     */
+    "more": number;
+}
+
+/**
+ * McpStatus is the state of one MCP server in a sandbox, with cleaned
+ * text.
+ */
+export interface McpStatus {
+    "name": string;
+    "scope": string;
+    "transport": string;
+
+    /**
+     * State is ready, starting, stopped, failed, needs_approval,
+     * needs_login, denied or disabled.
+     */
+    "state": string;
+
+    /**
+     * Tools is the number of tools that the agents can use.
+     */
+    "tools": number;
+
+    /**
+     * Helper is the name of the helper sandbox of a stdio server.
+     */
+    "helper": string;
+
+    /**
+     * Error is the last error of the server. It is untrusted text.
+     */
+    "error": string;
+
+    /**
+     * LastCallAt is the time of the last tool call (RFC 3339), or "".
+     */
+    "last_call_at": string;
+}
+
+/**
+ * McpTool is a tool of an MCP server, with cleaned text. The name and
+ * the description come from the server: show them only as escaped text.
+ */
+export interface McpTool {
+    "name": string;
+    "server": string;
+    "upstream_name": string;
+    "description": string;
+
+    /**
+     * Allowed is false for a tool that the definition blocks.
+     */
+    "allowed": boolean;
 }
 
 /**
@@ -333,6 +766,20 @@ export interface RecordRule {
     "port": number;
 
     /**
+     * PathType is the path type of the record, for example dns or
+     * host-port. It can be empty. A network rule does not change some
+     * path types, and RuleForRecord refuses them.
+     */
+    "path_type"?: string;
+
+    /**
+     * Kind is the kind of the record, for example mcp-call. It can be
+     * empty. RuleForRecord refuses the kinds that a network rule does not
+     * change.
+     */
+    "kind"?: string;
+
+    /**
      * Decision is allow or deny.
      */
     "decision": string;
@@ -342,6 +789,74 @@ export interface RecordRule {
      * all sandboxes).
      */
     "scope": string;
+}
+
+/**
+ * SandboxKit is the kit state of a sandbox, with cleaned text.
+ */
+export interface SandboxKit {
+    /**
+     * Refs are the kit references, the workload kit first. The arguments
+     * of the kits are not here, because a value can be private.
+     */
+    "refs": string[] | null;
+
+    /**
+     * Phase is install while the install hooks of the kits run, and
+     * runtime after them. Empty when the daemon does not tell.
+     */
+    "phase": string;
+
+    /**
+     * RetainedVolumes are the kept volumes of an earlier sandbox with the
+     * same name that the sandbox got again, with their data.
+     */
+    "retained_volumes": api$0.KitRetainedVolume[] | null;
+
+    /**
+     * Surface is the permission surface of the kits as sorted lines.
+     */
+    "surface": string[] | null;
+}
+
+/**
+ * SandboxMcp is the MCP state of a sandbox, with cleaned text.
+ */
+export interface SandboxMcp {
+    /**
+     * Enabled tells that the sandbox has the MCP gateway.
+     */
+    "enabled": boolean;
+
+    /**
+     * GatewayURL is the address of the gateway in the sandbox.
+     */
+    "gateway_url": string;
+
+    /**
+     * Servers are the servers that the sandbox can use.
+     */
+    "servers": McpStatus[] | null;
+
+    /**
+     * MoreServers counts the servers that the app left out.
+     */
+    "more_servers": number;
+
+    /**
+     * ToolsListed tells that Tools has the list of the daemon.
+     */
+    "tools_listed": boolean;
+
+    /**
+     * Tools are the tools of the servers that are ready.
+     */
+    "tools": McpTool[] | null;
+
+    /**
+     * MoreTools counts the tools that the app left out.
+     */
+    "more_tools": number;
 }
 
 /**
@@ -396,6 +911,23 @@ export interface ServiceStatus {
      * Detail is a short note, for example why the kind is process.
      */
     "detail"?: string;
+}
+
+/**
+ * SinkHeader is a credential header of an event sink: a name, for example
+ * Authorization, and its value. The value goes from the app to the daemon
+ * and nowhere else.
+ */
+export interface SinkHeader {
+    /**
+     * Name is the header name.
+     */
+    "name": string;
+
+    /**
+     * Value is the secret value of the header.
+     */
+    "value": string;
 }
 
 /**

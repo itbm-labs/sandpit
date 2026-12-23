@@ -497,3 +497,17 @@ func TestWithPolicyEngine(t *testing.T) {
 		t.Errorf("the sandbox rule applies to another sandbox: %+v", d)
 	}
 }
+
+// The approval kinds keep the values that the API shows.
+func TestKindValues(t *testing.T) {
+	for _, c := range []struct{ got, want string }{
+		{KindNetwork, "network"},
+		{KindSSHSign, "ssh-sign"},
+		{KindBrowser, "browser"},
+		{KindKit, "kit"},
+	} {
+		if c.got != c.want {
+			t.Errorf("got %q, want %q", c.got, c.want)
+		}
+	}
+}

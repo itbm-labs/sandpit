@@ -10,15 +10,26 @@
 //
 //   - AppService.OpenURL opens only https URLs, and only after the user
 //     agrees in a native dialog.
-//   - SandboxService.OpenFolder and OpenInEditor take a sandbox ID, not a
-//     path. They open only the host folder that the daemon reports for
-//     that sandbox.
+//   - SandboxService.OpenFolder, OpenInEditor and OpenEditor take a
+//     sandbox ID, not a path. They open only the host folder that the
+//     daemon reports for that sandbox, or, for VS Code and Cursor, a
+//     vscode-remote URI that the app makes from the sandbox. The app asks
+//     in a native dialog before it changes ~/.ssh/config.
+//   - SystemService.RevokeToken revokes a token only after the user agrees
+//     in a native dialog. No method returns a token value.
 //   - The editor preference is a name of a fixed list, or the absolute path
 //     of one of these programs, with no arguments. The app never runs a
 //     shell.
+//   - DisplayService.Open takes a sandbox ID and returns a session ID. The
+//     display stream accepts each session ID of this app run only once.
 //
 // A secret value goes from SecretService.Set to the daemon and nowhere
-// else: not into a log, an error text or a return value.
+// else: not into a log, an error text or a return value. The same is true
+// for the code of a login (SecretService.SubmitLoginCode and
+// McpService.SubmitLoginCode) and for the values of the credential
+// headers of an event sink (SystemService.SetSinkCredential). The key of a
+// credential helper (SecretService.UseHelper and SetCustomHelper) does not
+// go into an error text either.
 //
 // Every error of a bound method goes to the front end through MarshalError
 // as {"code","message","hint"}.
@@ -108,6 +119,9 @@ type Deps struct {
 	// Execs holds the terminal sessions of this app run. Nil: a new
 	// registry.
 	Execs *Execs
+	// Displays holds the display sessions of this app run. Nil: a new
+	// registry.
+	Displays *Displays
 	// Version is the version of the app.
 	Version string
 	// Commit is the Git commit of the app.
@@ -131,10 +145,16 @@ type Set struct {
 	Prefs    *PrefsService
 	App      *AppService
 	Update   *UpdateService
+	Kit      *KitService
+	Mcp      *McpService
+	Display  *DisplayService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
 	Execs *Execs
+	// Displays is the registry of display sessions. The display stream
+	// uses it to accept only sessions of this app run.
+	Displays *Displays
 }
 
 // New makes all services.
@@ -157,7 +177,11 @@ func New(d Deps) (*Set, error) {
 		Prefs:    &PrefsService{d: &d},
 		App:      &AppService{d: &d},
 		Update:   &UpdateService{d: &d},
+		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
+		Mcp:      &McpService{d: &d},
+		Display:  &DisplayService{d: &d},
 		Execs:    d.Execs,
+		Displays: d.Displays,
 	}, nil
 }
 
@@ -187,6 +211,9 @@ func (d *Deps) fill() error {
 	}
 	if d.Execs == nil {
 		d.Execs = NewExecs()
+	}
+	if d.Displays == nil {
+		d.Displays = NewDisplays(0)
 	}
 	if d.Now == nil {
 		d.Now = time.Now

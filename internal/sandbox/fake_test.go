@@ -392,6 +392,18 @@ type fakeGuest struct {
 	// OpReviewList and OpReviewGet calls, which need
 	// guestproto.FeatureReview in features (reviewmode_test.go).
 	upper *fakeUpper
+	// attach, when it is not nil, serves the stream of each OpExecAttach
+	// call after the answer (mcphelper_test.go). Nil writes one output
+	// frame and the exit code 3.
+	attach func(req guestproto.Request, st net.Conn)
+	// kit, when it is not nil, gives the answer of each OpKitInstall and
+	// OpKitStart call (kits_test.go). Nil answers OK with no hook result.
+	// The calls need guestproto.FeatureKit in features.
+	kit func(op string) guestproto.Response
+	// reverse, when it is not nil, serves each OpPortReverse call
+	// (kit_ports_test.go). The calls need guestproto.FeaturePortReverse in
+	// features. Nil refuses the calls.
+	reverse func(req guestproto.Request, st net.Conn)
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -588,6 +600,13 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true})
+		g.mu.Lock()
+		attach := g.attach
+		g.mu.Unlock()
+		if attach != nil {
+			attach(req, st)
+			return
+		}
 		_ = guestproto.WriteTyped(st, guestproto.FrameStdout, []byte("hello from "+req.ExecID))
 		// Like sandpit-init, record the exit before the exit frame.
 		g.mu.Lock()
@@ -656,6 +675,32 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.upper.serve(req, st)
+	case guestproto.OpKitInstall, guestproto.OpKitStart:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeatureKit)
+		kit := g.kit
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		resp := ok
+		if kit != nil {
+			resp = kit(req.Op)
+		}
+		_ = guestproto.WriteJSON(st, resp)
+	case guestproto.OpPortReverse:
+		g.mu.Lock()
+		reverse := g.reverse
+		if !slices.Contains(g.features, guestproto.FeaturePortReverse) {
+			reverse = nil
+		}
+		g.mu.Unlock()
+		if reverse == nil {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		reverse(req, st)
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
 	case guestproto.OpShutdown:

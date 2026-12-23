@@ -12,12 +12,22 @@ Do not edit this page. The command `make docs` writes it from the code.
 - `-q` gives only the names or the IDs, for list commands.
 - `--no-input` never asks a question. A command that needs an answer stops,
   and it prints the command to run.
-- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. Only
-  the local daemon is supported: `unix:///path` on Linux and macOS, and
-  `npipe:////./pipe/NAME` or `npipe://./pipe/NAME` on Windows. Remote daemons
-  (`ssh://` and `tcp://`) come in phase 4.
-- A command for a feature of a later phase stops with exit code 125 and the
-  message "<feature> comes in phase N of the Sandpit roadmap."
+- `--host` selects the daemon. The `SANDPIT_HOST` variable does the same. With
+  neither, the CLI uses the current host of `sandpit host use`, else the local
+  daemon. A value is one of these:
+  - the name of a saved host (`sandpit host add`), or `local` for the local daemon;
+  - `ssh://[user@]host[:port][/socket]`: the CLI runs `ssh` and
+    `sandpit system dial-stdio` on the server;
+  - `tcp://host:port`: the TLS listener of a daemon, with a client bundle;
+  - `unix:///path` on Linux and macOS, and `npipe:////./pipe/NAME` or
+    `npipe://./pipe/NAME` on Windows: a local socket.
+- A remote daemon needs a token. `sandpit host add` keeps it in the keychain.
+  `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and `SANDPIT_SSH_COMMAND` replace the
+  saved credentials and the ssh program.
+- A command for a feature that this version of Sandpit does not have stops
+  with exit code 125 and the message "<feature> is not available in this
+  version of Sandpit." The API gives the same message with the code
+  `not_implemented` (HTTP 501).
 
 ## Exit codes
 
@@ -25,9 +35,10 @@ Do not edit this page. The command `make docs` writes it from the code.
 | --- | --- |
 | 0 | The command was successful. |
 | 1 | The command failed on the host, or you did not confirm a question. |
-| 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature of a later phase. |
+| 125 | A Sandpit error: a bad command line, an API error, no connection to the daemon, or a feature that this version does not have. |
 | 126 | The command in the sandbox cannot run. |
 | 127 | The command in the sandbox was not found. |
+| 255 | `editor proxy` failed. ssh uses the same code for a connection error. |
 | Other | `run`, `attach` and `exec` give the exit code of the agent or the command. |
 
 ## Keys in an attached terminal
@@ -39,7 +50,7 @@ To detach and keep the agent session running, push Ctrl-P, then Ctrl-Q.
 | Option | Description |
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
-| `--host STRING` | Daemon to connect to: unix:///path, or npipe:////./pipe/NAME on Windows (the default is the local daemon; also SANDPIT_HOST). |
+| `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
 
@@ -71,19 +82,49 @@ mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
 
+On a remote host (--host), PATH and the source of --mount are folders on
+the server. Give absolute paths. With no PATH, the sandbox is mountless.
+
+With --kit, the image of the sandbox comes from kits: the workload kit
+first, then the mixin kits. Give the arguments of a kit after its
+reference, for example --kit ghcr.io/acme/kit:1,region=eu. A comma that
+comes before NAME= starts a new argument. Other processes on the host can
+read the command line, so do not give a secret as an argument value.
+
+The kits ask for capabilities, and these give the permissions of the
+sandbox. When no grant covers the permissions, the daemon asks for a kit
+approval. In a terminal, create shows the new permissions and asks. With
+--no-input, create denies the approval and stops. To make a sandbox with no
+question, store a grant first (sandpit kit grant). Use --reject-capability
+to turn off an optional capability. The kits are fixed when create makes
+the sandbox. To change them, use sandpit recreate.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
+| `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
+| `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
+| `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
+| `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
+| `--kit-open-url-budget N` | Largest number of URLs that open-url@1 can open on the host (0: the default). |
+| `--kit-open-url-isolated` | Keep the URLs of open-url@1 in the sandbox, and do not open them on the host. |
+| `--kit-skills-host-mode STRING` | How agent-skills@1 sees the host skill store: readonly or off. |
+| `--kit-skills-host-store STRING` | Host folder of the skill store for agent-skills@1. |
+| `--kit-ssh-agent-socket STRING` | Host SSH agent socket for ssh-agent@1 (default from the settings). |
+| `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
+| `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
@@ -97,6 +138,46 @@ Examples:
 $ sandpit create claude
 $ sandpit create codex ~/src/api --mode clone
 $ sandpit create claude --mode review --shadow node_modules
+$ sandpit create shell --kit ghcr.io/acme/agent-kit:1,region=eu --kit ghcr.io/acme/tools-kit:2
+$ sandpit create shell --kit ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
+```
+
+### sandpit display
+
+Show the screen of a sandbox in a VNC viewer.
+
+```text
+sandpit display NAME [flags]
+```
+
+Display opens a VNC viewer port on this computer for the virtual screen of
+a sandbox. The sandbox must have a display: make it with sandpit run
+--display or sandpit create --display.
+
+The command prints a vnc:// address and a password. Open the address in a
+VNC viewer and give the password. The password is new each time and works
+only while the command runs. Other users of this computer can connect to a
+loopback port, so the viewer must give the password. Press Ctrl-C to stop.
+
+The command uses the API, so it also works with a remote host (--host). The
+viewer port is always on this computer.
+
+--open starts the VNC viewer of the system with the address. The viewer
+asks for the password.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--listen STRING` | The loopback address and port of the viewer port; port 0 picks a free port. The default is `127.0.0.1:0`. |
+| `--open` | Open the address in the VNC viewer of the system. |
+
+Examples:
+
+```console
+$ sandpit run --display claude
+$ sandpit display claude-myproject
+$ sandpit display claude-myproject --listen 127.0.0.1:5901 --open
 ```
 
 ### sandpit inspect
@@ -117,13 +198,15 @@ sandpit ls [flags]
 
 Aliases: `list`.
 
-List shows the sandboxes that are not stopped. Use -a to show all sandboxes.
+List shows the sandboxes that are not stopped. Use -a to show all
+sandboxes: also the stopped sandboxes and the helper sandboxes of local MCP
+servers (AGENT "MCP helper").
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-a, --all` | Show all sandboxes, also the stopped ones. |
+| `-a, --all` | Show all sandboxes, also the stopped ones and the helper sandboxes of local MCP servers. |
 
 ### sandpit prune
 
@@ -142,6 +225,53 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-f, --force` | Do not ask for a confirmation. |
+
+### sandpit recreate
+
+Make a kit sandbox again from its kits.
+
+```text
+sandpit recreate NAME [--kit REF[,NAME=VALUE...]]... [--reject-capability TYPE]... [flags]
+```
+
+Recreate makes the root disk of a kit sandbox again from its kits. It pulls
+the kits again, so that a tag that moved gives the new kit. Then it stops
+the sandbox if it runs, removes the changes to its root file system, and
+starts it again if it ran before. The install phase of the kits runs again.
+
+The sandbox keeps its ID, its name, its workspace and its kit volumes. Give
+--kit to change the kits or their arguments. Give --reject-capability to
+change the optional types that are turned off. A kit option flag replaces
+all the kit options of the sandbox.
+
+When the new kits ask for more permissions than the sandbox had, the
+recreate needs a grant or a kit approval, as at the create. In a terminal,
+recreate shows the new permissions and asks.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--kit STRING` | New kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first. |
+| `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
+| `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
+| `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
+| `--kit-open-url-budget N` | Largest number of URLs that open-url@1 can open on the host (0: the default). |
+| `--kit-open-url-isolated` | Keep the URLs of open-url@1 in the sandbox, and do not open them on the host. |
+| `--kit-skills-host-mode STRING` | How agent-skills@1 sees the host skill store: readonly or off. |
+| `--kit-skills-host-store STRING` | Host folder of the skill store for agent-skills@1. |
+| `--kit-ssh-agent-socket STRING` | Host SSH agent socket for ssh-agent@1 (default from the settings). |
+| `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable; the default keeps the types that the sandbox turned off; --reject-capability '' turns them all on again). |
+
+Examples:
+
+```console
+$ sandpit recreate my-kit-box
+$ sandpit recreate my-kit-box --kit ghcr.io/acme/agent-kit:2
+$ sandpit recreate my-kit-box --reject-capability clipboard@1
+$ sandpit recreate my-kit-box --reject-capability ''
+```
 
 ### sandpit rm
 
@@ -198,6 +328,13 @@ on macOS and openvmm on Windows. auto selects the microVM backend when it
 works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
+With --kit, the image and the capabilities of a new sandbox come from kits
+(see sandpit kit and sandpit create --help). With no AGENT, run uses the one
+sandbox of the folder that has these kits.
+
+On a remote host (--host), PATH and the source of --mount are folders on
+the server. Give absolute paths. With no PATH, the sandbox is mountless.
+
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. Run returns the exit code of the agent.
 
@@ -205,15 +342,28 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm or microvm (default from the settings). |
+| `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
+| `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
+| `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
+| `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
+| `--kit-docker-auth-config STRING` | Host Docker configuration file with registry credentials for docker-auth@1. |
+| `--kit-git-identity-config STRING` | Host Git configuration file for git-identity@1, or off. |
+| `--kit-open-url-budget N` | Largest number of URLs that open-url@1 can open on the host (0: the default). |
+| `--kit-open-url-isolated` | Keep the URLs of open-url@1 in the sandbox, and do not open them on the host. |
+| `--kit-skills-host-mode STRING` | How agent-skills@1 sees the host skill store: readonly or off. |
+| `--kit-skills-host-store STRING` | Host folder of the skill store for agent-skills@1. |
+| `--kit-ssh-agent-socket STRING` | Host SSH agent socket for ssh-agent@1 (default from the settings). |
+| `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
+| `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
@@ -231,6 +381,7 @@ $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
 $ sandpit run claude --worktree feature-x -- --model opus
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
+$ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```
 
 ### sandpit start
@@ -453,7 +604,7 @@ $ echo data | sandpit exec -i claude-my-app -- wc -c
 
 ### sandpit approvals
 
-List the connections, SSH signatures and URLs that wait for approval.
+List the connections, SSH signatures, URLs and kits that wait for approval.
 
 ```text
 sandpit approvals [flags]
@@ -475,6 +626,12 @@ The KIND column tells the type of each request:
     question. TARGET is the URL. The table cuts a long URL, and shows the
     full URL under the table. The URL comes from the sandbox: allow it only
     when you expect it.
+  - kit: the kits of a new or recreated sandbox ask for more permissions
+    than their grant. TARGET is the name of the kits. Under the table, the
+    command shows the kits and each new permission. It also shows the
+    optional capabilities that "sandpit approve ID --reject TYPE" can turn
+    off. The kits supply the name and the details, so do not trust them
+    fully.
 
 With --format json and --follow, each line is one approval object, for the
 list and for the new requests and answers. Its state tells a request
@@ -488,10 +645,10 @@ Options:
 
 ### sandpit approve
 
-Allow a connection, an SSH signature or a URL that waits for approval.
+Allow a connection, an SSH signature, a URL or kits that wait for approval.
 
 ```text
-sandpit approve ID [--scope once|sandbox|always] [flags]
+sandpit approve ID [--scope once|sandbox|always] [--reject TYPE]... [flags]
 ```
 
 For a connection (kind network), the scope "once" allows this connection
@@ -507,15 +664,26 @@ host. "once" opens this URL only. "sandbox" also opens the later URLs of
 the sandbox to the same host with no question, until the sandbox stops. It
 adds no rule. The scope "always" is not valid for a URL.
 
+For kits (kind kit), the scope "once" allows this create only. "always"
+also stores a grant for the kits. Then a later create with the same kits
+asks again only for new permissions. A new tag of a kit does not change
+this. The scope "sandbox" is not valid for kits.
+
+Use --reject to turn off an optional capability of the kits, for example
+--reject volume@1. "sandpit approvals" shows the optional capabilities.
+Give --reject one time for each capability. --reject is valid for kits
+only.
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--reject STRING` | Optional capability type of kits to turn off, for example volume@1 (repeatable). |
 | `--scope STRING` | Once, sandbox or always. The default is `once`. |
 
 ### sandpit deny
 
-Deny a connection, an SSH signature or a URL that waits for approval.
+Deny a connection, an SSH signature, a URL or kits that wait for approval.
 
 ```text
 sandpit deny ID
@@ -529,6 +697,9 @@ For an SSH signature, deny refuses this signature only. The next signature
 with the key asks again.
 
 For a URL, deny refuses to open this URL only. The next URL asks again.
+
+For kits, deny stops this create only. The next create with the same kits
+asks again.
 
 ### sandpit policy
 
@@ -653,15 +824,33 @@ Log shows the network decision records, newest last. With --follow, it
 waits for new records. With --format json, each record is one JSON object;
 --follow writes one object on each line.
 
+A record of a request to the MCP gateway has the MCP server and the tool in
+TOOL, as SCOPE/NAME:TOOL. DETAILS has the MCP method, for example
+tools/call. The tool names come from the MCP servers, so log shows them as
+escaped text.
+
+With --format ocsf, each record is one OCSF 1.10.0 record on one line, for a
+SIEM. The records are the same as GET /v1/policy/log/ocsf gives. See
+docs/network-policy.md for the mapping.
+
 Options:
 
 | Option | Description |
 | --- | --- |
 | `--decision STRING` | Show only allow or deny records. |
 | `-f, --follow` | Wait for new records. |
+| `--format STRING` | Output format: table, json or ocsf. The default is `table`. |
 | `--limit N` | The most records of the history to show. The default is `100`. |
 | `--sandbox STRING` | Show only the records of this sandbox. |
 | `--since STRING` | Show records after this time (2026-11-28T10:00:00Z) or duration (10m). |
+
+Examples:
+
+```console
+$ sandpit policy log --sandbox claude-my-app --decision deny
+$ sandpit policy log --follow --format json
+$ sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl
+```
 
 ### sandpit policy ls
 
@@ -678,6 +867,165 @@ Options:
 | `--preset-rules` | Also show the rules of the preset. |
 | `--sandbox STRING` | Show the rules that apply to this sandbox. |
 
+### sandpit policy org
+
+Show, check and sign the organisation policy.
+
+```text
+sandpit policy org
+```
+
+Org works with the organisation policy: a policy bundle that an administrator
+signs and puts in a system folder. Local rules and settings cannot widen it.
+
+Show and reload ask the daemon. Verify, keygen and sign work on files, so an
+administrator can use them on a computer with no daemon. See
+docs/org-policy.md.
+
+### sandpit policy org keygen
+
+Make a key pair to sign the organisation policy.
+
+```text
+sandpit policy org keygen [--public-key FILE] [--secret-key FILE] [flags]
+```
+
+Keygen makes a minisign key pair to sign the organisation policy. It writes the
+public key file with mode 0644 and the secret key file with mode 0600. On
+Windows, only you and the system can open the secret key file. Keygen does
+not write over a file.
+
+Keygen encrypts the secret key with a password. It asks for the password
+two times, with no echo, or it reads it from --password-file. The
+encryption needs about 1 GiB of memory for some seconds. --no-password
+writes a secret key that is not encrypted.
+
+Put the public key file in the keys folder of the bundle. Keep the secret
+key file in a safe place, for example on a computer with no network. The
+minisign tool can use the same key files.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-password` | Do not encrypt the secret key. |
+| `--password-file STRING` | Read the password of the secret key from this file of one line, or from a pipe. |
+| `--public-key STRING` | The public key file to write (name ends with .pub). The default is `org-policy.pub`. |
+| `--secret-key STRING` | The secret key file to write (mode 0600). The default is `org-policy.key`. |
+
+Examples:
+
+```console
+$ sandpit policy org keygen
+$ sandpit policy org keygen --secret-key ~/keys/acme.key --public-key acme.pub
+```
+
+### sandpit policy org reload
+
+Make the daemon read the organisation policy again.
+
+```text
+sandpit policy org reload
+```
+
+Reload makes the daemon read and check the organisation policy bundle now,
+and prints the new state. The daemon also reads the bundle when a file
+changes, every 30 seconds and on SIGHUP. Reload needs the admin scope.
+
+The exit code is 1 when the new bundle is not valid or expired.
+
+### sandpit policy org show
+
+Show the organisation policy that the daemon applies.
+
+```text
+sandpit policy org show
+```
+
+Show prints the state of the organisation policy, its locked rules and the
+limits that it puts on your settings.
+
+The state is none (no organisation policy), active, invalid or expired.
+With invalid or expired, the daemon fails closed: it refuses new sandboxes
+and denies all network traffic of the running sandboxes.
+
+Examples:
+
+```console
+$ sandpit policy org show
+$ sandpit --format json policy org show
+```
+
+### sandpit policy org sign
+
+Sign an organisation policy document.
+
+```text
+sandpit policy org sign POLICY [--secret-key FILE] [--output FILE] [flags]
+```
+
+Sign checks the policy document POLICY and signs it with the secret key of
+keygen or of the minisign tool. It writes the signature to POLICY.minisig,
+or to --output. It writes over an old signature.
+
+For an encrypted secret key, sign asks for the password with no echo, or it
+reads it from --password-file. Sign never prints the key or the password.
+
+In the bundle folder, the document is org-policy.yaml and the signature is
+org-policy.yaml.minisig. Replace the document first and the signature last.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-o, --output STRING` | The signature file to write (default: POLICY.minisig). |
+| `--password-file STRING` | Read the password of the secret key from this file of one line, or from a pipe. |
+| `--secret-key STRING` | The secret key file. The default is `org-policy.key`. |
+
+Examples:
+
+```console
+$ sandpit policy org sign org-policy.yaml --secret-key ~/keys/acme.key
+$ sandpit policy org sign org-policy.yaml --password-file /run/secrets/org-key-password
+```
+
+### sandpit policy org verify
+
+Check an organisation policy bundle.
+
+```text
+sandpit policy org verify [DIR] [flags]
+```
+
+Verify checks the bundle in the folder DIR, as the daemon does: the files, the
+signature with the keys in DIR/keys, the trusted comment, the document and
+the dates. The default folder is the organisation policy folder of this
+system.
+
+The daemon reads only a folder that belongs to an administrator. Verify does
+the same owner check. To check a bundle before you deploy it, use
+--no-owner-check.
+
+Verify does not compare the serial with an earlier bundle. The daemon refuses
+a bundle with a lower serial than the last valid bundle.
+
+The exit code is 0 for a valid bundle, and for no bundle in the default
+folder. It is 1 for a bundle that is not valid or expired, and for a folder
+DIR with no bundle.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-owner-check` | Do not check the owner and the mode of the files (for a bundle before you deploy it). |
+
+Examples:
+
+```console
+$ sandpit policy org verify
+$ sandpit policy org verify --no-owner-check ./bundle
+```
+
 ### sandpit policy reset
 
 Remove all user rules and set the balanced preset.
@@ -685,6 +1033,10 @@ Remove all user rules and set the balanced preset.
 ```text
 sandpit policy reset [flags]
 ```
+
+Reset removes all user, approval and env rules, global and for each sandbox,
+and sets the balanced preset. When the organisation policy sets a preset, or
+allows only presets narrower than balanced, reset sets that preset.
 
 Options:
 
@@ -776,6 +1128,10 @@ port belongs to one sandbox only. Sandpit publishes TCP ports only.
 Publish shows each port as HOST_IP:HOST_PORT -> GUEST_PORT/tcp. Use -q to
 show only the host addresses.
 
+On a remote host (--host), the port opens on the server, not on this
+computer. The default HOST_IP 127.0.0.1 is then the loopback address of the
+server.
+
 Examples:
 
 ```console
@@ -827,6 +1183,72 @@ For a service with an OAuth login, for example a Claude or ChatGPT
 subscription or a Google account, "sandpit secret login" runs the login on
 the host. The tokens stay on the host.
 
+A secret can also get its value from a credential helper: a program on the
+host that reads a password manager or a secret manager. The value stays in
+that manager. Set such a secret with "sandpit secret set NAME --helper
+HELPER --key KEY". List the helpers with "sandpit secret helpers ls".
+
+### sandpit secret helpers
+
+List the credential helpers and their keys.
+
+```text
+sandpit secret helpers
+```
+
+Helpers lists the credential helpers of the daemon and their keys. A
+credential helper is a program on the host of the daemon. It gives the
+values of secrets from a password manager or a secret manager, so the
+values do not go in the secret store of Sandpit.
+
+The program of the helper HELPER is sandpit-credential-HELPER. The daemon
+looks for it in the folders of the setting credential_helpers.dirs, and
+then in the folder of the daemon program. The program and its folder must
+belong to the user of the daemon or to root. Other users must not be able
+to change them.
+
+To give a secret its value from a helper, run "sandpit secret set NAME
+--helper HELPER --key KEY".
+
+### sandpit secret helpers keys
+
+List the keys of a credential helper.
+
+```text
+sandpit secret helpers keys HELPER
+```
+
+Keys runs the credential helper HELPER with the verb list on the host of the
+daemon, and shows the keys that it gives. A key is the name of a value in
+the helper, for "sandpit secret set NAME --helper HELPER --key KEY". Keys
+shows no values. Not all helpers can list their keys.
+
+The names of the keys can tell what the secrets are, so keys needs the
+admin scope.
+
+Examples:
+
+```console
+$ sandpit secret helpers keys pass
+$ sandpit secret helpers keys vault -q
+```
+
+### sandpit secret helpers ls
+
+List the credential helpers of the daemon.
+
+```text
+sandpit secret helpers ls
+```
+
+Aliases: `list`.
+
+Ls lists the credential helpers that the daemon finds and that the
+organisation policy allows. The daemon runs each helper with the verb
+version. The VERSION column shows "-" when the helper gives no version,
+when the verb fails, or when the daemon does not run the program because it
+is not safe. The daemon log tells why.
+
 ### sandpit secret import-env
 
 Copy an environment variable of this shell into the secret store.
@@ -843,6 +1265,8 @@ VAR, for example anthropic for ANTHROPIC_API_KEY.
 For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.
 AWS_SESSION_TOKEN is optional.
+
+The organisation policy can turn import-env off (secrets.import_env: off).
 
 Options:
 
@@ -888,6 +1312,9 @@ The default method is browser. In an SSH session, and on Linux with no
 DISPLAY and no WAYLAND_DISPLAY, the default is the manual or the device
 method of the service, because these methods need no browser on this
 computer. With --no-browser, login shows the URL and does not open it.
+
+On a remote host (--host), the browser method does not work, and the
+default is the manual or the device method. The tokens stay on the server.
 
 The scope is global, or one sandbox with --sandbox. A login replaces the
 secret of the service in that scope, also an API key. Running sandboxes
@@ -937,6 +1364,9 @@ The daemon refreshes the token on the host when a sandbox uses it, so an
 expired token is not an error. "login needed" tells that the refresh
 failed: log in again with "sandpit secret login".
 
+For a secret that gets its value from a credential helper, the STORE
+column shows helper:HELPER. Ls does not run the helper.
+
 ### sandpit secret rm
 
 Remove secrets.
@@ -954,6 +1384,10 @@ For an OAuth login, rm removes the tokens from the host. For openai, the
 daemon also tells the provider to revoke the tokens. The daemon tries this
 for at most 15 seconds, and removes the tokens also when it fails.
 
+For a secret that gets its value from a credential helper, rm removes the
+link to the helper. The value stays in the password manager or the secret
+manager of the helper.
+
 Options:
 
 | Option | Description |
@@ -969,9 +1403,10 @@ sandpit secret services
 ```
 
 Services lists the built-in credential services of the daemon. The PHASE
-column shows the roadmap phase of each service. The AVAILABLE column shows
-"yes" for a service that you can use now. It shows "later" for a service
-that comes in a later phase. You cannot set a secret for that service yet.
+column shows the phase of the Sandpit plan that added each service. The
+AVAILABLE column shows "yes" for a service that you can use now. It shows
+"later" for a service that the daemon does not support. Only a later
+version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
@@ -982,13 +1417,16 @@ a token.
 Set the secret of a service.
 
 ```text
-sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --oauth] [flags]
+sandpit secret set SERVICE [--sandbox NAME] [--value-stdin | --from-file FILE | --oauth | --helper HELPER --key KEY [--cache D]] [flags]
 ```
 
 Set stores the secret of a built-in service, for example anthropic, in the
 keychain. In a terminal, set asks for the value with no echo. Else it reads
-the value from stdin. The command line never holds the value, so the value
-is not in the shell history or the process list.
+the value from stdin. With --from-file FILE, set reads the value from a
+file on this computer. The command line never holds the value, so the value
+is not in the shell history or the process list. On a remote host
+(--host), the CLI reads the value here and sends it to the daemon on the
+server.
 
 The scope is global, or one sandbox with --sandbox. A sandbox secret wins
 over a global secret. List the services with "sandpit services".
@@ -1001,14 +1439,33 @@ For a custom secret that exists, set changes only the value. The host and
 the variables stay the same. To make a custom secret, use
 "sandpit secret set-custom".
 
+For another name that a kit credential uses, set stores a kit secret. A
+kit secret has no host and no guest variable. Only the kit credential with
+this name sends the value. In the global scope, the kit credential can be
+in a sandbox or in a kit on the host.
+
 With --oauth, set takes no value. It runs an OAuth login on the host with
 the default method, as "sandpit secret login SERVICE" does. For the other
 options of a login, use "sandpit secret login".
+
+With --helper, set takes no value. The secret gets its value from the
+credential helper HELPER, with the key KEY. The daemon runs the program
+sandpit-credential-HELPER on the host when a sandbox needs the value. The
+daemon removes the value that its store has for the secret. The daemon
+keeps the value of the helper in memory for the time of --cache. The
+default is the setting credential_helpers.cache_ttl (5 minutes). The time
+is 0, or from 10s to 24h. --helper also works for a custom secret that
+exists. List the helpers with "sandpit secret helpers ls", and the keys of
+a helper with "sandpit secret helpers keys HELPER".
 
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--cache DURATION` | How long the daemon keeps the value of the helper in memory: 0, or 10s to 24h (default: the setting credential_helpers.cache_ttl). |
+| `--from-file STRING` | Read the value from FILE on this computer. |
+| `--helper STRING` | Get the value from the credential helper HELPER (see: sandpit secret helpers ls). |
+| `--key STRING` | The key of the value in the helper (with --helper). |
 | `--oauth` | Run an OAuth login on the host in place of a value (see: sandpit secret login). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
@@ -1020,6 +1477,8 @@ $ sandpit secret set anthropic
 $ sandpit secret set github --sandbox claude-my-app
 $ sandpit secret set openai --oauth
 $ pass show openai | sandpit secret set openai --value-stdin
+$ sandpit secret set github --from-file ~/.config/tokens/github
+$ sandpit secret set github --helper pass --key tokens/github --cache 1h
 $ aws configure export-credentials --format process | sandpit secret set aws --value-stdin
 ```
 
@@ -1028,13 +1487,14 @@ $ aws configure export-credentials --format process | sandpit secret set aws --v
 Set a custom secret for one host.
 
 ```text
-sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin] [flags]
+sandpit secret set-custom NAME --host HOST [--env VAR]... [--prefix P] [--sandbox NAME] [--value-stdin | --from-file FILE | --helper HELPER --key KEY [--cache D]] [flags]
 ```
 
 Set-custom stores a secret of your own for one host, for example the API key
 of a service that is not built in. In a terminal, set-custom asks for the
-value with no echo. Else it reads the value from stdin. The command line
-never holds the value.
+value with no echo. Else it reads the value from stdin. With --from-file
+FILE, set-custom reads the value from a file on this computer. The command
+line never holds the value.
 
 A sandbox gets a placeholder in each variable of --env. With no --env, the
 variable is NAME in upper case, with "_" for each "-" and ".". The
@@ -1056,12 +1516,22 @@ A sandbox gets the placeholder at its next start. A new value or a new host
 has an effect at once. Run set-custom again to replace the definition. To
 change only the value, run "sandpit secret set NAME".
 
+With --helper, set-custom takes no value. The new custom secret gets its
+value from the credential helper HELPER, with the key KEY, as with
+"sandpit secret set NAME --helper". NAME must be new in the scope. To change
+the helper of a custom secret that exists, run "sandpit secret set NAME
+--helper HELPER --key KEY".
+
 Options:
 
 | Option | Description |
 | --- | --- |
+| `--cache DURATION` | How long the daemon keeps the value of the helper in memory: 0, or 10s to 24h (default: the setting credential_helpers.cache_ttl). |
 | `--env STRING` | A guest variable that gets the placeholder; repeat it, or give names with commas (default: NAME in upper case). |
+| `--from-file STRING` | Read the value from FILE on this computer. |
+| `--helper STRING` | Get the value from the credential helper HELPER (see: sandpit secret helpers ls). |
 | `--host STRING` | The one host that gets the value: HOST or HOST:PORT (required). |
+| `--key STRING` | The key of the value in the helper (with --helper). |
 | `--prefix STRING` | The start of the placeholder, at most 32 of A-Z, a-z, 0-9, '.', '_', '~' and '-' (default: sandpit-cs-). |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
 | `--value-stdin` | Read the value from stdin. |
@@ -1072,6 +1542,7 @@ Examples:
 $ sandpit secret set-custom stripe --host api.stripe.com --env STRIPE_API_KEY --prefix sk_test_
 $ pass show jira | sandpit secret set-custom jira --host jira.example.com:8443 --value-stdin
 $ sandpit secret set-custom grafana --host grafana.example.com --sandbox claude-my-app
+$ sandpit secret set-custom jira --host jira.example.com --helper vault --key kv/jira
 ```
 
 ### sandpit services
@@ -1083,23 +1554,420 @@ sandpit services
 ```
 
 Services lists the built-in credential services of the daemon. The PHASE
-column shows the roadmap phase of each service. The AVAILABLE column shows
-"yes" for a service that you can use now. It shows "later" for a service
-that comes in a later phase. You cannot set a secret for that service yet.
+column shows the phase of the Sandpit plan that added each service. The
+AVAILABLE column shows "yes" for a service that you can use now. It shows
+"later" for a service that the daemon does not support. Only a later
+version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
 "sandpit secret login". A service with no methods takes only an API key or
 a token.
 
+### sandpit token
+
+Make, list and revoke the API tokens of the daemon.
+
+```text
+sandpit token
+```
+
+Token manages the API tokens of the daemon. A remote client (ssh:// or
+tcp://) needs a token for each request. The scope of a token sets what the
+client can do: read (list and inspect), run (also make and use sandboxes)
+or admin (also change the policy, the secrets and the tokens). A run token
+can use only the host folders of its roots as a workspace or a mount.
+
+The daemon keeps only a hash of each token. It shows the value only once,
+when it makes the token. All token commands need the scope admin: on the
+server, use the local daemon.
+
+### sandpit token create
+
+Make an API token and show its value once.
+
+```text
+sandpit token create NAME --scope SCOPE [--expires TIME] [--root PATH]... [flags]
+```
+
+Create makes an API token and writes its value to stdout. This is the only
+time that the daemon gives the value, so keep it now. Keep it secret: do
+not write it to a log or a shared file. A client gives it with
+SANDPIT_TOKEN, or "sandpit host add NAME URL --token-stdin" saves it in
+the keychain of the client.
+
+The name has 1 to 64 characters: a to z, 0 to 9, ".", "_" and "-". The
+default expiry is 90 days. --format json writes the token and the value as
+JSON.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--description STRING` | A text about the token, for you. |
+| `--expires STRING` | The time until the token stops, for example 12h, 30d or never (default 90d). |
+| `--root STRING` | A host folder that a run token can use as a workspace or a mount (repeat for more). |
+| `--scope STRING` | The scope of the token: read, run or admin (required). |
+
+Examples:
+
+```console
+$ sandpit token create ci --scope read --expires 30d
+$ sandpit token create laptop --scope run --root /srv/work
+```
+
+### sandpit token ls
+
+List the API tokens.
+
+```text
+sandpit token ls
+```
+
+Aliases: `list`.
+
+Ls lists the API tokens of the daemon. It never shows a token value.
+
+### sandpit token rm
+
+Revoke API tokens.
+
+```text
+sandpit token rm NAME|ID...
+```
+
+Aliases: `remove`, `revoke`.
+
+Rm revokes API tokens. A token stops at once, also for the requests that
+use it now.
+
 ## Templates and kits
 
 ### sandpit kit
 
-Manage kits (phase 4).
+Manage kits, kit grants and kit storage.
 
 ```text
 sandpit kit
 ```
+
+Aliases: `kits`.
+
+A kit is an OCI image with a kit descriptor. A workload kit gives the image
+of a sandbox. A mixin kit adds to the workload kit. Make a sandbox from kits
+with sandpit run AGENT --kit REF or sandpit create AGENT --kit REF.
+
+A kit asks for capabilities, for example network access, credentials or
+host folders. These give the permissions of the sandbox. A grant records
+the permissions that you accept for a set of kits. Without a grant, a
+create asks for a kit approval.
+
+A kit folder on this computer (a reference that starts with ".", "/" or
+"~/") builds first: see sandpit kit build.
+
+The display names, the descriptions and the permissions come from the
+kits. The commands show them as escaped text.
+
+### sandpit kit build
+
+Build a kit from a kit folder.
+
+```text
+sandpit kit build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR [flags]
+```
+
+Build builds a kit image from the kit folder DIR, so that the host needs no
+Docker. DIR is a folder with a kit descriptor, or the descriptor file. In a
+folder, build uses NAME.yaml, where NAME is the name of the folder. If that
+file does not exist, build uses the only descriptor in the folder.
+
+Build makes a builder sandbox from the base template, copies DIR into it
+and runs docker buildx build with the kit frontend of the Kit
+Specification. The frontend builds the content recipe, checks the kit and
+adds the descriptor to the image. A set (kind: set) gets the kits that it
+names and becomes one workload or mixin kit. Then build copies the kit out
+to this computer and sends it to the kit store of the daemon. At the end it
+removes the builder sandbox. The builder sandbox uses the network policy of
+the host, so the policy must allow Docker Hub (for the frontend) and the
+registries of the images that the kit uses.
+
+Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH
+comes from the content of DIR, the descriptor file, the build arguments
+and the frontend. The CLI records each build in kit-builds.json in its data
+folder. When the kit store still has the kit of an earlier build with the
+same content, arguments and reference, build uses that kit and does not
+build again. Use --no-cache to build again. A build with --layout, and a
+set that names a kit without a digest, always build again.
+
+--arg gives a build argument of the kit (an argument with buildArg). Give
+the create arguments of the kit at create, with --kit DIR,NAME=VALUE.
+
+--layout OUT also writes the kit as an OCI layout to the folder OUT on this
+computer. OUT must be empty or not exist. In the layout, the annotation
+org.opencontainers.image.ref.name names the kit with the reference of -t, or
+with the default reference. Tools that read the layout find the kit by this
+name, for example kit-tck validate --layout OUT NAME.
+
+You can also give a kit folder to --kit of run, create and recreate, and
+to kit inspect and kit grant. The command then builds the folder first.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--arg STRING` | Build argument of the kit NAME=VALUE (repeatable). |
+| `--base STRING` | Template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default. The default is `ghcr.io/sandpit/base:1`. |
+| `--keep` | Keep the builder sandbox after the build, to look for errors. |
+| `--layout STRING` | Also write the kit as an OCI layout to the folder OUT on this computer. |
+| `--no-cache` | Build again, also when the kit store has the kit of an earlier build. |
+| `-t, --tag STRING` | Reference of the kit, for example my-kit:1 (default sandpit.invalid/kit/NAME:HASH). |
+
+Examples:
+
+```console
+$ sandpit kit build ./hello
+$ sandpit kit build -t my-kit:1 --arg greeting=there ./hello
+$ sandpit kit build --layout ./out ./team
+$ sandpit run shell --kit ./hello,greeting=there
+```
+
+### sandpit kit grant
+
+Store a grant for the permissions of kits.
+
+```text
+sandpit kit grant REF[,NAME=VALUE...]... [--reject-capability TYPE]... [--yes] [flags]
+```
+
+Grant composes kits as a create does, shows their permissions, and asks
+before it stores a grant for them. Then a create with these kits needs no
+kit approval. Give the workload kit first, then the mixin kits, as at the
+create. A grant replaces the grant of the same kits.
+
+With --yes, grant does not ask. With --no-input, or when stdin is not a
+terminal, grant needs --yes when the kits have new permissions. A grant
+needs the admin scope.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
+| `-y, --yes` | Store the grant and do not ask. |
+
+Examples:
+
+```console
+$ sandpit kit grant ghcr.io/acme/agent-kit:1
+$ sandpit kit grant ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2 --reject-capability clipboard@1
+```
+
+### sandpit kit grants
+
+List the kit grants.
+
+```text
+sandpit kit grants
+```
+
+Grants lists the stored kit grants. A grant records the permissions that you
+accepted for a set of kits. Its identity names the repository and the
+digest of each kit. Remove a grant with sandpit kit revoke ID.
+
+### sandpit kit host-mounts
+
+Manage the host folders of kits.
+
+```text
+sandpit kit host-mounts
+```
+
+Aliases: `host-mount`.
+
+A kit can ask for a host folder (host-mount@1). The daemon makes the folder
+on the host and keeps it for the kit identity. A kit never names a host
+path.
+
+### sandpit kit host-mounts ls
+
+List the host folders of kits.
+
+```text
+sandpit kit host-mounts ls [--ref REF] [flags]
+```
+
+Aliases: `list`.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--ref STRING` | Show only the folders of this kit reference. |
+
+### sandpit kit host-mounts rm
+
+Remove host folders of kits and their data.
+
+```text
+sandpit kit host-mounts rm ID...
+```
+
+Aliases: `remove`.
+
+Rm removes host folders of kits and their data. A running sandbox cannot lose a folder.
+
+### sandpit kit inspect
+
+Show the capabilities and the permissions of kits.
+
+```text
+sandpit kit inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]... [flags]
+```
+
+Inspect composes kits as a create does, and shows the result. It makes
+no sandbox and no grant. Give the workload kit first, then the mixin kits.
+Give the arguments of a kit after its reference, for example
+ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
+layouts on the daemon host. A kit folder on this computer (./DIR) builds
+first and goes into the kit store, as with sandpit kit build.
+
+The summary shows each capability and the decision of the daemon, the
+permissions of the kits, and the new permissions: the permissions that no
+grant covers. A create with new permissions asks for a kit approval.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
+
+Examples:
+
+```console
+$ sandpit kit inspect ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2
+$ sandpit kit inspect ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
+```
+
+### sandpit kit ls
+
+List the kits on the host.
+
+```text
+sandpit kit ls
+```
+
+Aliases: `list`.
+
+### sandpit kit pull
+
+Pull a kit image.
+
+```text
+sandpit kit pull REF
+```
+
+Pull pulls a kit image into the kit store of the host. REF is a registry
+reference, or oci-layout:PATH[:TAG] for an OCI layout on the daemon host. A
+relative PATH starts at the current folder.
+
+Examples:
+
+```console
+$ sandpit kit pull ghcr.io/acme/agent-kit:1
+$ sandpit kit pull oci-layout:./build/kit:1
+```
+
+### sandpit kit revoke
+
+Remove kit grants.
+
+```text
+sandpit kit revoke ID...
+```
+
+Revoke removes kit grants. The next create with these kits asks for a kit
+approval again. The sandboxes that exist keep their permissions. List the
+grants with sandpit kit grants. A revoke needs the admin scope.
+
+### sandpit kit rm
+
+Remove kits that no sandbox uses.
+
+```text
+sandpit kit rm REF|ID...
+```
+
+Aliases: `remove`.
+
+### sandpit kit selection
+
+Show the kits, the capabilities and the permissions of a sandbox.
+
+```text
+sandpit kit selection NAME [flags]
+```
+
+Selection shows the kit state of a sandbox: its kits with the names of
+their arguments, the kit phase, the capability requests that the daemon
+selected and skipped, and the permissions of the sandbox. A skipped request
+shows the reason. The argument values never show.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--json` | Print the kit state as JSON (the same as --format json). |
+
+### sandpit kit volumes
+
+Manage the volumes of kits.
+
+```text
+sandpit kit volumes
+```
+
+Aliases: `volume`.
+
+A kit can ask for a volume (volume@1): a folder in the sandbox with data
+that stays. A block volume keeps its data on the host disk, also after the
+sandbox is removed. A tmpfs volume keeps its data in memory, and is empty
+after each stop.
+
+### sandpit kit volumes ls
+
+List the volumes of kits.
+
+```text
+sandpit kit volumes ls [--sandbox NAME] [--name VOLUME] [flags]
+```
+
+Aliases: `list`.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--name STRING` | Show only the volumes with this name. |
+| `--sandbox STRING` | Show only the volumes of this sandbox. |
+
+### sandpit kit volumes rm
+
+Remove volumes of kits and their data.
+
+```text
+sandpit kit volumes rm VOLUME... [--sandbox NAME] [flags]
+```
+
+Aliases: `remove`.
+
+Rm removes volumes of kits and their data. A running sandbox cannot lose a
+volume. Give --sandbox when more than one sandbox has a volume with the
+same name.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | The sandbox of the volumes. |
 
 ### sandpit template
 
@@ -1129,9 +1997,14 @@ sandpit template build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME [flags
 Build builds a template image from a Dockerfile, so that the host needs no
 Docker. It makes a builder sandbox (mountless, from the base template, with
 Docker), copies CONTEXT into it, runs docker build there, copies the image
-out and imports it as a template. At the end it removes the builder
-sandbox. The builder sandbox uses the network policy of the host, so the
-policy must allow the registries of the FROM images.
+out to this computer and sends it to the daemon (a template import). At
+the end it removes the builder sandbox. The builder sandbox uses the
+network policy of the host, so the policy must allow the registries of the
+FROM images.
+
+CONTEXT and the Dockerfile are on this computer, also when the daemon is
+on a remote host. The image then goes from the server to this computer
+and back.
 
 With --official NAME, build builds the official agent template NAME from
 the files in the Sandpit binary, with no CONTEXT. The image gets the name
@@ -1148,7 +2021,7 @@ Options:
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
-| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, gemini, kiro, opencode). |
+| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, docker-agent, gemini, kiro, opencode). |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
 
 Examples:
@@ -1175,12 +2048,34 @@ Aliases: `list`.
 Pull a template image.
 
 ```text
-sandpit template pull REF
+sandpit template pull [--tag NAME] REF [flags]
 ```
 
 Pull pulls a template image on the host. REF is an image reference, an OCI
 layout (oci-layout:/path[:tag]) or a docker save archive
 (docker-archive:/path.tar).
+
+The local daemon reads an OCI layout or an archive itself. For a remote
+host, the CLI reads the OCI layout or the archive on this computer and
+sends it to the daemon (a template import). The CLI does the same with
+--tag, and the new template gets the name NAME. Without --tag, the image
+must have a name: a tag in the archive, or the annotation
+io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
+layout.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--tag STRING` | Name of the new template, for example my-template:1; the CLI then reads the OCI layout or the archive and sends it. |
+
+Examples:
+
+```console
+$ sandpit template pull registry.example.com/team/codex:1
+$ sandpit template pull docker-archive:/tmp/my-template.tar
+$ sandpit --host build template pull --tag my-template:1 oci-layout:./out:1
+```
 
 ### sandpit template rm
 
@@ -1247,6 +2142,187 @@ $ sandpit run claude --template my-claude:1
 
 ## Projects and integrations
 
+### sandpit editor
+
+Open sandboxes in VS Code or Cursor over SSH.
+
+```text
+sandpit editor
+```
+
+Editor connects VS Code and Cursor to sandboxes over SSH. The editor runs
+its server and its extensions in the sandbox, not on this computer.
+
+The guest agent of the sandbox is the SSH server. ssh connects to it
+through the daemon API with "sandpit editor proxy", so no network port
+opens on this computer or in the sandbox. ssh checks the host key of the
+sandbox, which comes from the daemon. ssh sends no key and no password,
+and it does not forward your SSH agent.
+
+Sandpit writes one SSH host entry for each sandbox into its own SSH
+configuration file, in the folder ssh of the Sandpit configuration folder.
+The host alias is NAME.sandpit for the local daemon, and
+NAME.HOST-XXXXXXXX.sandpit for another daemon. Your ~/.ssh/config gets
+one Include line for the file of Sandpit. Sandpit asks before it adds the
+line. Sandpit does not change a ~/.ssh/config that is a symbolic link: it
+shows the line to add.
+
+Examples:
+
+```console
+$ sandpit editor open claude-my-app
+$ sandpit editor open claude-my-app --editor cursor --path /home/agent/workspace/docs
+$ sandpit editor setup --yes
+$ ssh claude-my-app.sandpit
+```
+
+### sandpit editor config
+
+Show the SSH entries of sandboxes, for a manual set-up.
+
+```text
+sandpit editor config [NAME...]
+```
+
+Config writes the SSH host entries of the sandboxes NAME into the SSH
+files of Sandpit, and shows them. With no NAME, it does this for all the
+sandboxes of the daemon. Use the entries to set up SSH by hand, for example
+in an SSH configuration file of your own. The entries use the known_hosts
+file of Sandpit, which has the host keys of the sandboxes. Config does not
+change ~/.ssh/config, and it does not remove entries.
+
+Examples:
+
+```console
+$ sandpit editor config claude-my-app
+$ sandpit editor config >> ~/.ssh/sandpit-hosts
+```
+
+### sandpit editor open
+
+Open a sandbox in VS Code or Cursor.
+
+```text
+sandpit editor open NAME [flags]
+```
+
+Open opens a sandbox in VS Code (code) or Cursor (cursor). It does these
+steps:
+  1. It writes the SSH host entry and the host key of the sandbox.
+  2. It adds the Include line to ~/.ssh/config, after a question. With
+     --yes, it does not ask. With --no-input, or with no terminal, it stops
+     and shows the command that adds the line.
+  3. It starts the sandbox if the sandbox is stopped.
+  4. It shows a warning if the editor does not have its SSH extension:
+     Remote - SSH (ms-vscode-remote.remote-ssh) for VS Code, and Remote SSH
+     (anysphere.remote-ssh) for Cursor.
+  5. It shows a warning if the network policy of the sandbox does not allow
+     the hosts from which the editor downloads its server into the
+     sandbox. The warning shows the commands that allow the hosts.
+  6. It opens the working folder of the sandbox in the editor. Use --path
+     to open another folder in the sandbox.
+
+With no --editor, open uses VS Code if it is on this computer, else
+Cursor.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--editor STRING` | The editor: code (VS Code) or cursor (Cursor); the default is the first of these on this computer. |
+| `--path STRING` | The folder in the sandbox to open (default: the working folder of the sandbox). |
+| `-y, --yes` | Add the Include line to ~/.ssh/config with no question. |
+
+Examples:
+
+```console
+$ sandpit editor open claude-my-app
+$ sandpit editor open claude-my-app --editor cursor --yes
+```
+
+### sandpit editor proxy
+
+Connect stdin and stdout to the SSH server of a sandbox.
+
+```text
+sandpit editor proxy NAME [flags]
+```
+
+Proxy connects stdin and stdout to the SSH server of a sandbox, through
+the daemon API. ssh runs it as the ProxyCommand of the entries of sandpit
+editor, so you do not usually run it yourself. Proxy starts a stopped
+sandbox, except with --no-start. It exits with 0 when the connection
+closes, and with 255 for an error, as ssh does.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--no-start` | Fail when the sandbox is not running; do not start it. |
+
+Examples:
+
+```console
+# ssh runs: sandpit --host local editor proxy claude-my-app
+$ ssh claude-my-app.sandpit
+```
+
+### sandpit editor remove
+
+Remove the Include line and the SSH files of sandpit editor.
+
+```text
+sandpit editor remove [flags]
+```
+
+Remove removes the Include line of sandpit editor from ~/.ssh/config,
+after a question, and then removes the SSH files of sandpit editor. With
+--yes, it does not ask. It does not stop or remove sandboxes, and it does
+not need the daemon. Remove does not change a ~/.ssh/config that is a
+symbolic link: it shows the line to remove.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-y, --yes` | Remove the Include line from ~/.ssh/config with no question. |
+
+Examples:
+
+```console
+$ sandpit editor remove --yes
+```
+
+### sandpit editor setup
+
+Write the SSH entries of all sandboxes and add the Include line.
+
+```text
+sandpit editor setup [flags]
+```
+
+Setup writes the SSH host entries of all the sandboxes of the daemon, and
+removes the entries of the sandboxes of the daemon that do not exist now.
+The entries of other daemons stay. Then setup adds the Include line to
+~/.ssh/config, after a question. With --yes, it does not ask. With
+--no-input, or with no terminal, it stops and shows the command to run.
+
+After setup, ssh and the SSH extensions of the editors can connect to each
+sandbox with its host alias.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `-y, --yes` | Add the Include line to ~/.ssh/config with no question. |
+
+Examples:
+
+```console
+$ sandpit editor setup --yes
+$ ssh claude-my-app.sandpit
+```
+
 ### sandpit env
 
 Start and stop the sandboxes of a sandpit.yaml file.
@@ -1257,12 +2333,15 @@ sandpit env
 
 An environment file (sandpit.yaml) lists the sandboxes of a project: the
 agent, the workspace, the template, the network rules, the ports, the
-secrets and the setup lines of each sandbox. Put the file in the folder of
-the project. Then "sandpit env up" makes and starts the sandboxes, and
-"sandpit env down" stops them.
+secrets, the MCP servers and the setup lines of each sandbox. Put the file
+in the folder of the project. Then "sandpit env up" makes and starts the
+sandboxes, and "sandpit env down" stops them.
 
 The file cannot run a command on the host and cannot hold a secret value.
 See docs/environment-files.md for the keys of the file.
+
+On a remote host (--host), env up and env down stop with an error: the
+file and its folders are on this computer. Run them on the server.
 
 ### sandpit env down
 
@@ -1280,8 +2359,9 @@ of the entry. A sandbox that does not exist is not an error.
 
 With --rm, down removes the sandboxes and their disks, after one question
 for all of them. The changes in the sandboxes are lost. The daemon also
-removes the network rules and the secrets of each sandbox. With --yes,
-down asks no question.
+removes the network rules, the secrets and the MCP servers of each
+sandbox. With --yes, down asks no question. A stop keeps the MCP servers
+and their approval.
 
 The output has one row for each entry: KEY, NAME, STATE and ACTION.
 
@@ -1326,11 +2406,18 @@ you did not give --yes, up stops and changes nothing. With --dry-run, up
 shows the plan and changes nothing.
 
 For a sandbox that does not exist, up creates it, defines its custom
-secrets, adds its network rules, publishes its ports and starts it. Then up
-runs the setup lines of the entry one time, and starts the agent. For a
-sandbox that exists, up changes its network rules, ports and custom
-secrets as the file tells, starts it and starts the agent. The setup lines
-do not run again.
+secrets, adds its network rules, publishes its ports, defines its MCP
+servers and starts it. Then up runs the setup lines of the entry one time,
+and starts the agent. For a sandbox that exists, up changes its network
+rules, ports, custom secrets and MCP servers as the file tells, starts it
+and starts the agent. The setup lines do not run again.
+
+Up defines the MCP servers of the file (the mcp key) in the scope of each
+sandbox. The daemon does not approve them. Up shows a warning for each MCP
+server that waits for an approval. Check the server and approve it with
+"sandpit mcp approve NAME --sandbox SANDBOX". A server keeps its approval
+until the file changes it. Up does not change an MCP server of the sandbox
+that you added yourself.
 
 Up asks for the value of each custom secret that has no value, with no
 echo. The file never holds a secret value, and up never shows one.
@@ -1363,35 +2450,684 @@ $ sandpit env up --recreate
 
 ### sandpit mcp
 
-MCP server for orchestrator agents (phase 4).
+Manage the MCP servers of agents, and serve sandbox tools over MCP.
 
 ```text
 sandpit mcp
 ```
 
-### sandpit mcp serve
+MCP manages the MCP servers that the agents in sandboxes can use. The
+daemon has an MCP gateway. The agent of each sandbox gets one MCP server
+entry: the gateway at http://mcp.sandpit.internal:8811/mcp. The gateway
+sends the requests of the agent to the MCP servers that you add with
+"sandpit mcp add".
 
-Serve sandbox tools over MCP (phase 4).
+A remote MCP server has a URL. The gateway connects to it from the host,
+and the network policy of the sandbox applies. The gateway adds the
+credentials of the server on the host, so the sandbox never gets them. A
+local MCP server is a command. It runs in a helper sandbox, never on the
+host.
+
+A definition is global, or it is for one sandbox (--sandbox). In a
+sandbox, a definition of the sandbox replaces the global definition that
+has the same name. The gateway uses only the definitions that are
+approved and enabled. A definition that you add is approved at once. A
+definition from an environment file (sandpit env up) waits for
+"sandpit mcp approve".
+
+The MCP servers give the tool names, the tool descriptions and the error
+texts. These texts are untrusted, so the commands show them as escaped
+text.
+
+"sandpit mcp serve" is different: it runs the MCP server of Sandpit. An
+MCP client on the host, for example an orchestrator agent, uses its tools
+to make sandboxes and to give work to the agents in them.
+
+### sandpit mcp add
+
+Add an MCP server definition.
 
 ```text
-sandpit mcp serve
+sandpit mcp add NAME URL [flags] | add NAME [flags] -- COMMAND [ARG...]
+```
+
+Add adds the definition of an MCP server. The definition is approved at
+once. NAME has 1 to 32 lower-case letters, digits and -.
+
+A remote server has a URL: https, or http to an IP address. The default
+transport is Streamable HTTP. Use --sse for a server with the old HTTP
+transport with server-sent events. The gateway connects to the server from
+the host, and the network policy of the sandbox applies.
+
+A local server is a command after --. The daemon runs the command in a
+helper sandbox, never on the host, and never with a shell. The helper
+sandbox has the image of --image, or the base image of the settings. The
+image must have the program of the command.
+
+The gateway adds the credentials on the host, so the sandbox never gets
+them:
+
+  - --auth-secret NAME: the value of the secret NAME (a service or a custom
+    secret) goes to the remote server. The default is the header
+    "Authorization: Bearer VALUE". --auth-kind header --auth-header H
+    sends the value in the header H. --auth-kind basic-password sends it as
+    the password of basic authentication.
+  - --oauth: the gateway uses an OAuth login on the host. Log in with
+    "sandpit mcp login NAME" after the add.
+  - --secret VAR=NAME: the local server gets the placeholder of the secret
+    NAME in the variable VAR. The gateway of the helper sandbox puts the
+    value into the requests to the hosts of the secret.
+
+--header and --env take values that are not secret. The daemon refuses
+names that look like credentials. Put a credential into a secret, and use
+--auth-secret or --secret.
+
+--allow-tool and --deny-tool take glob patterns of tool names. A deny wins
+over an allow. --forward lets the server send requests to the agent:
+sampling (the server uses the model of the agent) or elicitation (the
+server asks the user a question).
+
+The scope is global, or one sandbox with --sandbox. When the definition
+exists, add stops. Give --replace to replace it.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | An agent that gets the server (repeatable; default: all agents). |
+| `--allow-host STRING` | A host that the helper sandbox of a local server can connect to (repeatable). |
+| `--allow-tool STRING` | A glob pattern of the tools that agents can use (repeatable; default: all tools). |
+| `--auth-header STRING` | The header of --auth-kind header, for example X-Api-Key. |
+| `--auth-kind STRING` | How the gateway sends the secret: bearer, header or basic-password (default: bearer). |
+| `--auth-secret STRING` | The secret (a service or a custom secret) whose value the gateway sends to the remote server. |
+| `--cpus N` | The number of CPUs of the helper sandbox (default: the setting mcp.helper.resources). |
+| `--deny-tool STRING` | A glob pattern of the tools that agents cannot use (repeatable). |
+| `--disabled` | Add the definition turned off (see: sandpit mcp enable). |
+| `--disk STRING` | The disk limit of the helper sandbox, for example 16GiB (default: the setting mcp.helper.resources). |
+| `--env STRING` | An environment variable NAME=VALUE of a local server that is not secret (repeatable). |
+| `--forward STRING` | Server requests that the gateway passes to the agent: sampling, elicitation (a list with commas). |
+| `--header STRING` | A header NAME=VALUE that is not secret (repeatable). |
+| `--image STRING` | The template of the helper sandbox of a local server (default: the setting templates.base_image). |
+| `--memory STRING` | The memory limit of the helper sandbox, for example 1GiB (default: the setting mcp.helper.resources). |
+| `--oauth` | Use an OAuth login on the host (see: sandpit mcp login). |
+| `--oauth-client-id STRING` | The OAuth client ID, when the server does not register clients. |
+| `--oauth-scope STRING` | An OAuth scope to ask for (repeatable). |
+| `--prefix STRING` | A prefix that the gateway adds to each tool name. |
+| `--replace` | Replace the definition when it exists. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--secret STRING` | An environment variable VAR=SECRET of a local server that gets the placeholder of the secret (repeatable). |
+| `--sse` | A remote server with the old HTTP transport with server-sent events. |
+| `--stdio` | A local server: the command after -- runs in a helper sandbox (the default when a command follows --). |
+| `--timeout DURATION` | The time limit of a tool call, at most 1h (default: the setting mcp.call_timeout). |
+
+Examples:
+
+```console
+$ sandpit mcp add linear https://mcp.linear.app/mcp --oauth
+$ sandpit mcp add github https://api.githubcopilot.com/mcp/ --auth-secret github --deny-tool 'delete_*'
+$ sandpit mcp add search https://mcp.example.com/mcp --auth-secret search-key --auth-kind header --auth-header X-Api-Key --sandbox claude-my-app
+$ sandpit mcp add fetch --image ghcr.io/example/mcp-fetch:1 -- mcp-server-fetch
+$ sandpit mcp add gh --secret GITHUB_PERSONAL_ACCESS_TOKEN=github --allow-host api.github.com -- github-mcp-server stdio
+```
+
+### sandpit mcp approve
+
+Approve an MCP server definition.
+
+```text
+sandpit mcp approve NAME [--sandbox NAME] [--yes] [flags]
+```
+
+Approve approves an MCP server definition, so that the gateway can use it.
+A definition from an environment file (sandpit env up) waits for an
+approval. A definition that you add is approved at once. A change of
+--forward needs a new approval.
+
+Approve shows the definition and asks first. The definition can come from
+a file of a project that you do not control: check the URL, the command
+and the secrets before you approve. With --yes, approve does not ask. With
+--no-input, or when stdin is not a terminal, approve needs --yes.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `-y, --yes` | Approve and do not ask. |
+
+Examples:
+
+```console
+$ sandpit mcp approve linear --sandbox claude-my-app
+$ sandpit mcp approve linear --sandbox claude-my-app --yes
+```
+
+### sandpit mcp disable
+
+Turn an MCP server definition off.
+
+```text
+sandpit mcp disable NAME [--sandbox NAME] [flags]
+```
+
+Disable turns an MCP server definition off. The gateway does not use a
+definition that is off, and stops the helper sandbox of a local server.
+
+With --sandbox, disable turns the server off for one sandbox. When the
+sandbox has no definition with the name NAME, disable adds a copy of the
+global definition to the scope of the sandbox, turned off. This copy hides
+the global definition in that sandbox only. "sandpit mcp enable NAME
+--sandbox" removes the copy again.
+
+Disable does not change a definition from an environment file that waits
+for an approval. The gateway does not use such a definition. Approve it
+first with "sandpit mcp approve", or remove it with "sandpit mcp rm".
+
+The gateway applies the change at the next request of a sandbox. An agent
+can keep its old list of tools until it asks for the list again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit mcp disable github
+$ sandpit mcp disable github --sandbox claude-my-app
+```
+
+### sandpit mcp enable
+
+Turn an MCP server definition on.
+
+```text
+sandpit mcp enable NAME [--sandbox NAME] [flags]
+```
+
+Enable turns an MCP server definition on. The gateway uses only the
+definitions that are on.
+
+With --sandbox, enable turns the server on for one sandbox. When the
+sandbox has a definition that "sandpit mcp disable --sandbox" made from the
+global definition, enable removes it, so that the sandbox uses the global
+definition again.
+
+Enable does not change a definition from an environment file that waits
+for an approval. Approve it first with "sandpit mcp approve".
+
+The gateway applies the change at the next request of a sandbox. An agent
+can keep its old list of tools until it asks for the list again.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit mcp enable github
+$ sandpit mcp enable github --sandbox claude-my-app
+```
+
+### sandpit mcp inspect
+
+Show an MCP server definition.
+
+```text
+sandpit mcp inspect NAME [--sandbox NAME] [flags]
+```
+
+Inspect shows an MCP server definition. The table shows the names of the
+headers and of the environment variables, but not their values. Use
+--format json to see all the fields.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+### sandpit mcp login
+
+Log in to a remote MCP server with OAuth on the host.
+
+```text
+sandpit mcp login NAME [--sandbox NAME] [--method browser|manual] [--no-browser] [--timeout 10m] [flags]
+```
+
+Login runs the OAuth login of a remote MCP server on the host. The server
+needs a definition with --oauth. The daemon keeps the tokens on the host,
+and refreshes them there. A sandbox never gets the tokens: the gateway
+adds them to the requests to the server.
+
+The methods are:
+
+  - browser: login opens the sign-in page in a browser on this computer.
+    After the sign-in, the page sends the browser to a loopback address of
+    the daemon.
+  - manual: you open the sign-in page, and after the sign-in you copy the
+    full address from the address bar of the browser. Login asks for the
+    address with no echo, and never shows it. When stdin is not a
+    terminal, login reads the address from the first line of stdin.
+
+The default method is browser. In an SSH session, on Linux with no DISPLAY
+and no WAYLAND_DISPLAY, and on a remote host (--host), the default is
+manual. The browser method does not work on a remote host. With
+--no-browser, login shows the URL and does not open it.
+
+Login waits until the login is complete, at most for the time of
+--timeout. With --timeout 0, only the time limit of the daemon applies.
+Ctrl-C cancels the login. With --format json, login writes the operation
+of the login as one JSON line when the login starts, and again when the
+login is complete.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--method STRING` | The method: browser or manual (default: browser, or manual when this computer has no browser). |
+| `--no-browser` | Show the URL, and do not open a browser. |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+| `--timeout DURATION` | The longest time to wait for the login; 0 means the time limit of the daemon. The default is `10m0s`. |
+
+Examples:
+
+```console
+$ sandpit mcp login linear
+$ sandpit mcp login linear --method manual
+$ sandpit mcp login linear --sandbox claude-my-app
+```
+
+### sandpit mcp logout
+
+Remove the OAuth tokens of a remote MCP server.
+
+```text
+sandpit mcp logout NAME [--sandbox NAME] [flags]
+```
+
+Logout removes the OAuth tokens of a remote MCP server from the host. The
+definition stays. The gateway cannot use the server until you log in again
+with "sandpit mcp login".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+### sandpit mcp ls
+
+List the MCP server definitions.
+
+```text
+sandpit mcp ls [--sandbox NAME] [flags]
+```
+
+Aliases: `list`.
+
+Ls lists the MCP server definitions of all scopes. With --sandbox, ls lists
+the definitions that the sandbox can use: the global definitions, and the
+definitions of the sandbox in their place.
+
+TARGET is the URL of a remote server, or the command of a local server.
+AUTH tells how the gateway authenticates to the server: none, a secret, or
+an OAuth login on the host. "(missing)" tells that the secret does not
+exist. "(login needed)" tells that you must log in with "sandpit mcp
+login".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | List the definitions that this sandbox can use. |
+
+Examples:
+
+```console
+$ sandpit mcp ls
+$ sandpit mcp ls --sandbox claude-my-app
+```
+
+### sandpit mcp rm
+
+Remove MCP server definitions.
+
+```text
+sandpit mcp rm NAME... [--sandbox NAME] [flags]
+```
+
+Aliases: `remove`.
+
+Rm removes MCP server definitions. The daemon also removes the helper
+sandboxes of a local server, and the OAuth tokens of a remote server. The
+sandboxes that run lose the server at their next request to the gateway.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--sandbox STRING` | Scope: one sandbox (default: global). |
+
+Examples:
+
+```console
+$ sandpit mcp rm github
+$ sandpit mcp rm fetch --sandbox claude-my-app
+```
+
+### sandpit mcp serve
+
+Serve sandbox tools to an MCP client.
+
+```text
+sandpit mcp serve [--http ADDR] [--read-only] [--root PATH]... [--tools LIST] [--token-file FILE] [flags]
+```
+
+Serve runs an MCP server. Its tools list, make, start, stop and remove
+sandboxes. They also run commands and agents in sandboxes, read and write
+files, review changes and check the network policy. An MCP client, for
+example an orchestrator agent, uses the tools to give work to agents in
+sandboxes.
+
+By default, the server uses stdin and stdout. The MCP client starts
+"sandpit mcp serve" as a local (stdio) server. The server stops when the
+client closes stdin, or at SIGINT or SIGTERM.
+
+With --http ADDR, the server listens for Streamable HTTP at
+http://ADDR/mcp until you stop it. ADDR must be a loopback address, for
+example 127.0.0.1:8765. Each request needs the header
+"Authorization: Bearer TOKEN". With --token-file, TOKEN is the token in the
+file. Without --token-file, the server makes a random token and writes it
+to stderr one time. The server refuses requests from a web page of another
+origin and requests with a Host header that is not a loopback address.
+
+When you give no API token, the server makes a temporary token with the
+run scope, or with the read scope for --read-only. The daemon keeps this
+token in memory only. The token expires after 24 hours, and the server
+makes a new token before then. When the daemon refuses the token, for
+example after the daemon restarts, the server makes a new token at once.
+The server revokes its tokens when it stops. The server uses a token from --token-file, SANDPIT_TOKEN or a saved
+host as it is, and makes no token with it.
+
+The scope of the token selects the tools. A read token gives only the
+tools that read. --read-only gives only these tools with all tokens. --tools
+limits the tools more. The daemon checks the scope again for each request.
+No tool can change the policy or the secrets.
+
+The tools with the read scope: exec_output, policy_check, policy_log,
+review_diff, sandbox_get, sandbox_list.
+
+The tools that need the run scope: agent_run, exec_kill, file_read,
+file_write, review_apply, sandbox_create, sandbox_exec, sandbox_remove,
+sandbox_start, sandbox_stop.
+
+A sandbox that the server makes can use a host folder as its workspace
+only when the folder is in a --root folder. With no --root, the server
+makes only sandboxes with no workspace. A temporary token gets the same
+roots, so the daemon also checks them. With a remote daemon, each root is
+an absolute folder on the server.
+
+Command output, file content and other data from a sandbox are untrusted.
+An agent in a sandbox can write text that tries to give instructions to
+the MCP client.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--http STRING` | Serve Streamable HTTP on this loopback address (HOST:PORT), not on stdin and stdout. |
+| `--read-only` | Give only the tools that read. |
+| `--root STRING` | A host folder that sandboxes can use as a workspace (repeat for more). |
+| `--token-file STRING` | Read the API token from this file, and use it as the bearer token of --http. |
+| `--tools STRING` | Give only these tools (a list with commas). |
+
+Examples:
+
+```console
+$ claude mcp add sandpit -- sandpit mcp serve --root ~/src/my-app
+$ sandpit mcp serve --read-only
+$ sandpit mcp serve --http 127.0.0.1:8765 --tools sandbox_list,sandbox_exec,exec_output
+```
+
+### sandpit mcp status
+
+Show the MCP servers of a sandbox and their state.
+
+```text
+sandpit mcp status SANDBOX
+```
+
+Status shows the MCP gateway of a sandbox, and the MCP servers that the
+sandbox can use, with their state:
+
+  - ready: the gateway is connected to the server.
+  - starting: the gateway connects to the server, or starts its helper
+    sandbox.
+  - stopped: the gateway has no connection yet. It connects at the first
+    request of the agent.
+  - failed: the server stopped with an error. ERROR tells why.
+  - needs_approval: the definition waits for "sandpit mcp approve".
+  - needs_login: the server needs "sandpit mcp login".
+  - denied: the network policy denies the server.
+  - disabled: the definition is off.
+
+TOOLS is the number of tools that agents can use. HELPER is the helper
+sandbox of a local server. The error texts come from the servers, so
+status shows them as escaped text.
+
+Examples:
+
+```console
+$ sandpit mcp status claude-my-app
+```
+
+### sandpit mcp tools
+
+List the MCP tools of a sandbox.
+
+```text
+sandpit mcp tools SANDBOX [--server NAME] [flags]
+```
+
+Tools lists the tools of the MCP servers of a sandbox that runs. The
+gateway connects to each server to list its tools, which can take up to
+30 seconds. TOOL is the name that the agent sees, with the prefix of the
+server. ALLOWED is no for a tool that --allow-tool or --deny-tool of the
+definition blocks.
+
+The tool names and descriptions come from the MCP servers, so they are
+untrusted. Tools shows them as escaped text, and cuts long descriptions.
+Use --format json to see the full descriptions.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--server STRING` | List only the tools of this MCP server. |
+
+Examples:
+
+```console
+$ sandpit mcp tools claude-my-app
+$ sandpit mcp tools claude-my-app --server github
 ```
 
 ### sandpit move
 
-Move a sandbox to another host (phase 4).
+Move a sandbox to another host.
 
 ```text
-sandpit move NAME HOST
+sandpit move NAME HOST [--name NEW] [--workspace PATH] [--drop-mounts] [--backend B] [--keep] [--start|--no-start] [--force] [flags]
+```
+
+Move copies the sandbox NAME from the daemon of the CLI to the daemon of
+HOST. Then it removes the sandbox on the source. The source is the daemon
+of --host, SANDPIT_HOST or sandpit host use. HOST is the name of a saved
+host (see sandpit host ls), the URL of a saved host, or local for the
+daemon on this computer. Move needs the admin scope on both daemons.
+
+Move first asks the target if it can take the sandbox. When the target
+finds a problem, move stops and changes nothing. Then move stops the
+sandbox, copies it to the target and removes it on the source. When the
+copy fails, move starts the sandbox on the source again. The sandbox on
+the target starts when it ran on the source. --start and --no-start
+change this. With --keep, the sandbox stays on the source, stopped.
+
+These parts move: the disk of the sandbox, the template when the target
+does not have it, the labels, the network rules of the sandbox and the
+published ports. The sandbox gets a new ID. A sandbox in clone mode
+becomes mountless, and keeps the history of the clone.
+
+The folders of the host do not move. A sandbox in direct or review mode
+uses the same workspace path on the target, or --workspace PATH. The folder
+must exist on the target. Copy it first, for example with git push or
+rsync. The extra mounts must also exist on the target. --drop-mounts
+leaves them out.
+
+Secret values and OAuth logins never move. The target uses its own
+secrets for the services and the custom secrets of the sandbox. Set them
+on the target host. A sandbox can have secrets in its own scope. Move
+removes these secrets with the sandbox on the source, so move shows their
+names and asks first. --force does not ask. With --no-input, move stops
+and shows the command with --force.
+
+The CLI connects to HOST with the saved credentials of the host.
+SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--backend STRING` | Backend of the sandbox on the target (default: the backend of the sandbox). |
+| `--drop-mounts` | Leave out the extra mounts of the sandbox. |
+| `--force` | Do not ask before move removes the secrets of the sandbox on the source. |
+| `--keep` | Keep the sandbox on the source, stopped. |
+| `--name STRING` | Name of the sandbox on the target (default: the same name). |
+| `--no-start` | Do not start the sandbox on the target. |
+| `--start` | Start the sandbox on the target (default: when it ran on the source). |
+| `--workspace STRING` | Workspace on the target host for direct and review mode: an absolute path of a folder that exists there (default: the same path). |
+
+Examples:
+
+```console
+$ sandpit move claude-my-app build
+$ sandpit --host build move claude-my-app local
+$ sandpit move claude-my-app build --workspace /home/me/src/my-app
+$ sandpit move claude-my-app build --keep --no-start
 ```
 
 ### sandpit tui
 
-Open the terminal dashboard (phase 4).
+Open the terminal dashboard.
 
 ```text
-sandpit tui
+sandpit tui [flags]
 ```
+
+Tui opens a dashboard in the terminal. The dashboard has these tabs:
+  1. Sandboxes: the sandboxes with their state and their use of CPU and
+     memory. The CPU use is a percentage of the CPUs of the sandbox.
+  2. Approvals: the requests that wait for an answer.
+  3. Network: the network log of all the sandboxes.
+  4. Secrets: the names, the scopes and the kinds of the secrets. The
+     dashboard never shows a value.
+  5. Templates: the templates on the host.
+  6. System: the information, the health, the disk use and the settings of
+     the daemon.
+The events of the daemon update the dashboard live. Each list keeps at most
+1000 rows.
+
+Keys in the Sandboxes tab:
+  - Up and Down, or k and j: select a sandbox.
+  - Enter: show the details of the selected sandbox.
+  - a: attach to the agent session of the selected sandbox.
+  - t: open a shell in the selected sandbox.
+  - e: open the selected sandbox in VS Code or Cursor, as sandpit editor
+    open does.
+  - s: start the selected sandbox.
+  - S: stop the selected sandbox.
+  - x: remove the selected sandbox. The dashboard asks first.
+
+The details of a sandbox have three parts: Info, Network and Ports. Left
+and Right, or h and l, go to the previous or the next part. In the Info
+part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
+shows the network log of the sandbox, and has the keys of the Network tab.
+Esc closes the details. With --sandbox, the dashboard shows the details of
+that sandbox first.
+
+Keys in the Approvals tab:
+  - Enter or o: allow the selected request once.
+  - s: allow the request for its sandbox. A request for kits cannot be
+    allowed for its sandbox.
+  - A: allow the request always. The dashboard shows the warning and asks
+    first. An SSH signature or a browser request cannot be allowed always.
+  - d: deny the request.
+
+Keys in the Network tab:
+  - a: allow the host and port of the selected record for its sandbox.
+  - A: allow the host and port for all the sandboxes.
+  - d: deny the host and port for its sandbox.
+  - D: deny the host and port for all the sandboxes.
+  - f: stop or start the follow of new records.
+  - b: show only the blocked records, or all the records.
+Before it adds a rule, the dashboard shows the exact rule and asks. The
+rule has no wildcard. A DNS query, a connection to a host port of a kit,
+an MCP call or a blocked secret does not give a rule.
+
+Keys in the Secrets tab:
+  - n: set a new secret. A form asks for the name, the scope and the value.
+  - Enter or s: set the value of the selected secret.
+  - x: remove the selected secret. The dashboard asks first.
+The form does not show the value: it shows one mask character for each
+character. Type the value or paste it. The dashboard overwrites the value
+after it sends it. Esc closes the form and sends nothing. While a form is
+open, all keys go to the form, and only Ctrl-C quits. A secret from a
+credential helper takes no value.
+
+Keys in the Templates tab:
+  - p: pull a template. A form asks for the image reference. The tab shows
+    the progress of the pull, and of the template operations of other
+    clients.
+  - x: remove the selected template. The dashboard asks first. A template
+    that a sandbox uses cannot be removed.
+
+The System tab reads the daemon when the dashboard starts and when you
+press r. Up and Down, or k and j, scroll the text.
+
+An attach or a shell gives the terminal to the session. Press Ctrl-P Ctrl-Q
+to go back to the dashboard. The session keeps running. A stopped sandbox
+starts first.
+
+The key e gives the terminal to sandpit editor open for a short time. It
+can ask to add the Include line to ~/.ssh/config. It waits for Enter after
+a warning, after an error, and when ~/.ssh/config does not have the
+Include line. Press Enter to go back to the dashboard. With no --editor,
+the dashboard uses VS Code if it is on this computer, else Cursor.
+
+Keys in all tabs:
+  - Tab and Shift-Tab, or 1 to 9: go to a tab.
+  - /: filter the rows. Enter keeps the filter, and Esc clears it.
+  - r: read the data again.
+  - ?: show all the keys.
+  - q or Ctrl-C: quit.
+
+The dashboard needs a terminal. It does not start with --no-input. Set
+NO_COLOR to a value that is not empty, or set TERM=dumb, to show the
+dashboard with no colours.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--editor STRING` | The editor of the key e: code (VS Code) or cursor (Cursor); the default is the first of these on this computer. |
+| `--refresh DURATION` | Time between two reads of the CPU and memory use (at least 500ms). The default is `2s`. |
+| `--sandbox STRING` | Show this sandbox first. |
 
 ## System
 
@@ -1678,6 +3414,126 @@ fingerprint or a comment of a key to run or create with --ssh-key. The
 daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
 the hint tells you to set ssh_agent.socket in settings.yaml.
 
+On a remote host (--host), the host checks are for the server, so doctor
+runs only the checks of the connection: the daemon, the versions of the
+CLI and the daemon, the transport, the scope of the credentials and, for a
+tcp:// host, the end dates of the client certificate and of the server
+certificate. A certificate that ends in less than 14 days gives a warning.
+Run sandpit doctor on the server for the host checks.
+
+### sandpit host
+
+Save remote daemons and select the current daemon.
+
+```text
+sandpit host
+```
+
+Host saves remote daemons with a name, so that --host NAME selects them.
+The CLI keeps the name and the URL of each host in the file hosts.yaml in
+the configuration folder. It keeps the token and the client bundle of each
+host in the keychain, never in the file.
+
+The CLI selects the daemon in this order: --host, then SANDPIT_HOST, then
+the current host of "sandpit host use". With none of them, it uses the
+local daemon. The name "local" always selects the local daemon.
+
+SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE replace the saved credentials of a
+host.
+
+### sandpit host add
+
+Save a remote daemon with its credentials.
+
+```text
+sandpit host add NAME [URL] [--scope SCOPE | --token-stdin | --bundle FILE] [flags]
+```
+
+Add saves a remote daemon with the name NAME. Then --host NAME selects it.
+Add checks the connection to the daemon.
+
+For an ssh:// URL, add makes a token on the server. It runs this command
+on the server through ssh, with your SSH key:
+
+  sandpit --host local token create TOKEN-NAME --scope SCOPE --format json
+
+The token name is the name of this computer, "-" and NAME. Add keeps the
+token in the keychain. It never shows the token. The default scope is run.
+A run token with no roots makes only sandboxes with no workspace. To give
+a token with roots, make it on the server with "sandpit token create NAME
+--scope run --root PATH", and give it to add with --token-stdin.
+--token-stdin reads the token from stdin. In a terminal, add asks for the
+token with no echo.
+
+For a tcp:// daemon, give the client bundle file of
+"sandpit system tls client create" with --bundle FILE ("-" reads stdin).
+The URL is optional: the bundle has it. On Unix, only you can have access
+to the file (mode 0600). After add, delete the file.
+
+The name has 1 to 64 characters: a to z, 0 to 9, ".", "_" and "-". It
+starts with a letter or a digit, and it is not "local".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--bundle STRING` | The client bundle file of a tcp:// daemon ("-" reads stdin). |
+| `--scope STRING` | The scope of the token that add makes over ssh: read, run or admin (default run). |
+| `--token-stdin` | Read the token of an ssh:// daemon from stdin; do not make a token on the server. |
+
+Examples:
+
+```console
+$ sandpit host add build ssh://me@build.example.com
+$ sandpit host add build ssh://me@build.example.com --scope admin
+$ ssh me@build.example.com sandpit token create laptop --scope run --root /srv/work -q | sandpit host add build ssh://me@build.example.com --token-stdin
+$ sandpit host add lab --bundle sandpit-tls-laptop.json
+```
+
+### sandpit host ls
+
+List the saved hosts.
+
+```text
+sandpit host ls
+```
+
+Aliases: `list`.
+
+Ls lists the saved hosts. The column CURRENT marks the current host of
+"sandpit host use". AUTH tells how the CLI logs in: with a token (ssh://),
+or with a client certificate and a token (tls). TOKEN is the name of the
+token on the server. Ls never shows a credential.
+
+### sandpit host rm
+
+Remove saved hosts and their credentials.
+
+```text
+sandpit host rm NAME...
+```
+
+Aliases: `remove`.
+
+Rm removes saved hosts, and their credentials from the keychain. When the
+current host goes, the local daemon becomes the current host.
+
+Rm does not revoke the token on the server. To revoke it, run this command
+on the server: sandpit token rm TOKEN (see the column TOKEN of
+"sandpit host ls").
+
+### sandpit host use
+
+Select the daemon of commands with no --host.
+
+```text
+sandpit host use NAME|local
+```
+
+Use makes a saved host the current host. Commands with no --host and no
+SANDPIT_HOST then use it. "sandpit host use local" selects the local daemon
+again.
+
 ### sandpit reset
 
 Remove all sandboxes, reset the policy and empty the registry mirror.
@@ -1706,10 +3562,77 @@ sandpit system
 
 ### sandpit system dial-stdio
 
-Connect stdin and stdout to the daemon, for remote hosts (phase 4).
+Connect stdin and stdout to the daemon, for a client over SSH.
 
 ```text
-sandpit system dial-stdio
+sandpit system dial-stdio [--socket PATH] [flags]
+```
+
+Dial-stdio connects its stdin and its stdout to the socket of the daemon
+on this computer. A client with --host ssh://USER@SERVER runs
+"sandpit system dial-stdio" on the server through ssh, for each connection.
+You do not run this command yourself.
+
+The default socket is the remote socket of the daemon (sandpitd-remote.sock
+in the runtime folder). The daemon makes it when the setting remote.ssh is
+on, which is the default. Each request on the remote socket needs a token.
+When remote.ssh is off, dial-stdio uses the local socket of the daemon,
+which needs no token. --socket selects another socket.
+
+Dial-stdio ignores --host and SANDPIT_HOST, so a remote host cannot chain
+to another host. It connects only to a daemon of the same user, or of root.
+It refuses to run in a terminal.
+
+To let an SSH key run only this command, put this text before the key in
+~/.ssh/authorized_keys on the server:
+
+  command="sandpit system dial-stdio",restrict
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--socket STRING` | The socket of the daemon (the default is the remote socket, or the local socket when remote.ssh is off). |
+
+### sandpit system events
+
+Show the events of the daemon as they occur.
+
+```text
+sandpit system events [flags]
+```
+
+Events shows the events of the daemon as they occur, one JSON object on
+each line. It waits for new events until you stop it with Ctrl+C. When the
+connection breaks, it connects again and continues after the last event.
+
+With --format sandpit (the default), each line is one event of the events
+API (GET /v1/events). With --format ocsf, each line is one OCSF 1.10.0
+record, for a SIEM (GET /v1/events?format=ocsf). See docs/network-policy.md
+for the OCSF mapping.
+
+Use --type to show only some event types. You can give --type more than one
+time, or give a list with commas. The event types are:
+
+  sandbox.state, network.decision, approval.requested, approval.resolved,
+  alert, operation, port.state, ssh.signature, review, oauth.browser,
+  oauth.login, oauth.refresh, token, kit.phase, ssh.session, mcp.server,
+  org.policy, display.connected, display.disconnected.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--format STRING` | Output format: sandpit or ocsf. The default is `sandpit`. |
+| `--sandbox STRING` | Show only the events of this sandbox. |
+| `--type STRING` | Show only events of this type (more than one time, or a list with commas). |
+
+Examples:
+
+```console
+$ sandpit system events
+$ sandpit system events --type network.decision --type alert --sandbox claude-my-app
+$ sandpit system events --format ocsf >> sandpit.ocsf.jsonl
 ```
 
 ### sandpit system info
@@ -1719,6 +3642,198 @@ Show daemon and host information.
 ```text
 sandpit system info
 ```
+
+### sandpit system plugins
+
+List the backend driver plug-ins and their state.
+
+```text
+sandpit system plugins
+```
+
+Plugins lists the driver plug-ins of the setting drivers.plugins, with
+their state. Each plug-in adds a backend with its name. Use that name with
+--backend, or as the setting backend.
+
+The state is running, failed or disabled. The ERROR column tells why a
+plug-in does not run. The daemon writes the output of each plug-in to
+plugins/NAME.log in its data folder. The daemon reads drivers.plugins only
+when it starts: restart the daemon after you change it.
+
+-q writes only the names. --format json writes the full list, with the
+full SHA-256 digests.
+
+Examples:
+
+```console
+$ sandpit system plugins
+$ sandpit --format json system plugins
+```
+
+### sandpit system sinks
+
+List the event sinks and set their credentials.
+
+```text
+sandpit system sinks
+```
+
+Sinks shows the event sinks: the places outside the daemon that get a copy
+of the daemon events. The setting event_sinks gives your sinks. The
+organisation policy can add sinks. You cannot change or remove a sink of
+the organisation policy.
+
+An otlp or http sink can send credential headers, for example an
+Authorization header. Set them with "sandpit system sinks credential".
+
+### sandpit system sinks credential
+
+Set the credential headers of an event sink.
+
+```text
+sandpit system sinks credential NAME [--header HEADER]... [--value-stdin | --remove] [flags]
+```
+
+Credential sets the credential headers that the event sink NAME sends with
+each request, for example an Authorization header or the API key of a
+collector. Only sinks of type otlp and http send headers. The daemon keeps
+the values in its secret store. No command shows a value.
+
+Give the name of each header with --header. With no --header, the command
+sets the header Authorization. In a terminal, the command asks for the
+value of each header with no echo. Else, or with --value-stdin, it reads
+one line for each header from stdin, in the order of the --header flags.
+The command line never holds a value, so the value is not in the shell
+history or the process list.
+
+A new credential replaces all headers of the old credential. The sink uses
+it at its next send. --remove removes the credential.
+
+The credential belongs to the sink that "sandpit system sinks ls" shows
+with the name. A sink of the organisation policy can also get a
+credential: the organisation policy holds no secrets. An organisation sink
+and a sink of the settings with the same name have separate credentials,
+so a credential never goes to the endpoint of the other sink.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--header STRING` | The name of a credential header, for example Authorization (repeat it for more headers). |
+| `--remove` | Remove the credential of the sink. |
+| `--value-stdin` | Read the values from stdin, one line for each header. |
+
+Examples:
+
+```console
+$ sandpit system sinks credential siem
+$ sandpit system sinks credential siem --header Authorization --header X-Scope-OrgID
+$ printf 'Bearer %s\n' "$TOKEN" | sandpit system sinks credential siem --value-stdin
+$ sandpit system sinks credential siem --remove
+```
+
+### sandpit system sinks ls
+
+List the event sinks and their state.
+
+```text
+sandpit system sinks ls
+```
+
+Aliases: `list`.
+
+Ls lists the event sinks with their state. The sinks of the organisation
+policy come first. SOURCE is org for a sink of the organisation policy, and
+settings for a sink of the setting event_sinks.
+
+The state is ok, failing or disabled. ERROR tells why the last send failed,
+or why the sink is disabled. DELIVERED counts the records that the sink
+sent. DROPPED counts the events that the sink lost because its queue was
+full. FAILED counts the sends that failed. QUEUED is the number of events
+that wait.
+
+-q writes only the names. --format json writes the full list. No output
+holds a credential value.
+
+Examples:
+
+```console
+$ sandpit system sinks ls
+$ sandpit --format json system sinks ls
+```
+
+### sandpit system tls
+
+Show the TLS listener and make client bundles.
+
+```text
+sandpit system tls
+```
+
+TLS shows the TLS listener of the daemon, and makes client bundles for it.
+A client on another computer connects to the listener with
+--host tcp://HOST:PORT, a client certificate and a token. The settings
+remote.tls.listen and remote.tls.names turn the listener on.
+
+### sandpit system tls client
+
+Make client bundles for the TLS listener.
+
+```text
+sandpit system tls client
+```
+
+### sandpit system tls client create
+
+Make a client certificate and a token in a bundle file.
+
+```text
+sandpit system tls client create NAME --scope SCOPE [--expires TIME] [--root PATH]... [-o FILE] [flags]
+```
+
+Create makes a token and a client certificate for the TLS listener of the
+daemon. It writes them, with the private key and the CA certificate of the
+daemon, to a bundle file with the mode 0600. The daemon does not keep the
+key or the token value.
+
+The default file is sandpit-tls-NAME.json in the current folder. Create
+never writes over a file. "-o -" writes the bundle to stdout.
+
+Copy the file to the client computer over a safe channel. On the client,
+run "sandpit host add HOST --bundle FILE", then delete the file on both
+computers. When the settings give your own client CA, the daemon cannot
+sign a certificate.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--expires STRING` | The time until the token stops, for example 12h, 30d or never (default 90d). |
+| `-o, --output STRING` | The bundle file (default sandpit-tls-NAME.json; "-" writes to stdout). |
+| `--root STRING` | A host folder that a run token can use as a workspace or a mount (repeat for more). |
+| `--scope STRING` | The scope of the token: read, run or admin (required). |
+
+Examples:
+
+```console
+$ sandpit system tls client create laptop --scope run --root /srv/work
+$ sandpit system tls client create ci --scope read -o ci.json
+```
+
+### sandpit system tls info
+
+Show the remote access of the daemon: the remote socket and the TLS listener.
+
+```text
+sandpit system tls info
+```
+
+Info shows the remote access of the daemon: the remote socket for clients
+over SSH, the TLS listener, its names, the SHA-256 fingerprint of the CA
+certificate, the SHA-256 fingerprint of the server certificate and the
+expiry of the server certificate. Compare the CA fingerprint with the one
+in the client bundle. Compare the server fingerprint with the certificate
+that the listener shows to a client.
 
 ### sandpit version
 

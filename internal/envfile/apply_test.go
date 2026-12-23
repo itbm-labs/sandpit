@@ -607,3 +607,220 @@ func TestDownByName(t *testing.T) {
 		t.Fatalf("Down = %+v, %v", res, err)
 	}
 }
+
+// mcpDef returns the definition scope/name of the fake daemon, or nil.
+func (e *testEnv) mcpDef(t *testing.T, scope, name string) *api.McpServer {
+	t.Helper()
+	srv, err := e.c.MCPServer(context.Background(), scope, name)
+	if client.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv
+}
+
+func approved(srv *api.McpServer) bool { return srv != nil && srv.Approved != nil && *srv.Approved }
+
+func TestApplyMCP(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	ctx := context.Background()
+	f := e.load(t, mcpPlanFile)
+	out := &fakeOutput{}
+	res, err := Apply(ctx, e.c, e.plan(t, f), ApplyOptions{Output: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"linear,fetch", "fetch", ""} {
+		ri := res.Items[i]
+		if ri.Action != ResultCreated || strings.Join(ri.MCPApproval, ",") != want {
+			t.Fatalf("result %+v: want MCPApproval %s", ri, want)
+		}
+	}
+	// Each definition has the scope of its sandbox, the source env, and
+	// waits for an approval.
+	for _, key := range []string{"web-dev/linear", "web-dev/fetch", "api-dev/fetch"} {
+		scope, name, _ := strings.Cut(key, "/")
+		srv := e.mcpDef(t, scope, name)
+		if srv == nil || srv.Source == nil || *srv.Source != api.McpServerSourceEnv || approved(srv) {
+			t.Fatalf("%s: %+v", key, srv)
+		}
+	}
+	if e.mcpDef(t, "db-dev", "fetch") != nil || e.mcpDef(t, "global", "fetch") != nil {
+		t.Fatal("a definition that the file does not give")
+	}
+	if !strings.Contains(out.text(), "web: warning: the MCP server linear waits for an approval. Check it and approve it with: sandpit mcp approve linear --sandbox web-dev") {
+		t.Fatalf("output %q", out.text())
+	}
+	puts := len(e.srv.RequestsTo("PUT", "/v1/mcp/servers/web-dev/linear"))
+	if puts != 1 {
+		t.Fatalf("%d puts", puts)
+	}
+
+	// An approval stays: the second Apply changes nothing.
+	if _, err := e.c.ApproveMCPServer(ctx, "web-dev", "linear"); err != nil {
+		t.Fatal(err)
+	}
+	res, err = Apply(ctx, e.c, e.plan(t, f), ApplyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultUnchanged || strings.Join(ri.MCPApproval, ",") != "fetch" || hasText(ri.Warnings, "server linear") {
+		t.Fatalf("second result %+v", ri)
+	}
+	if n := len(e.srv.RequestsTo("PUT", "/v1/mcp/servers/web-dev/linear")); n != puts || !approved(e.mcpDef(t, "web-dev", "linear")) {
+		t.Fatalf("%d puts; the approval did not stay", n)
+	}
+
+	// A change of the file puts the definition again, and it waits for
+	// an approval again. A server that the entry does not select any
+	// more goes.
+	f = e.load(t, strings.NewReplacer("team=web", "team=api", "api: {agent: codex, name: api-dev, mcp: [fetch]}", "api: {agent: codex, name: api-dev, mcp: []}").Replace(mcpPlanFile))
+	p := e.plan(t, f)
+	if it := p.Item("web"); len(it.AddMCP) != 1 || it.AddMCP[0].Reason != MCPChanged {
+		t.Fatalf("plan %+v", it.AddMCP)
+	}
+	res, err = Apply(ctx, e.c, p, ApplyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultUpdated || strings.Join(ri.MCPApproval, ",") != "linear,fetch" {
+		t.Fatalf("result %+v", ri)
+	}
+	if srv := e.mcpDef(t, "web-dev", "linear"); approved(srv) || str(srv.Url) != "https://mcp.linear.app/u/abc123secret/mcp?team=api" {
+		t.Fatalf("linear %+v", srv)
+	}
+	if ri := res.Items[1]; ri.Action != ResultUpdated || e.mcpDef(t, "api-dev", "fetch") != nil {
+		t.Fatalf("api: result %+v", ri)
+	}
+
+	// A definition with the source user stays, with a warning.
+	user := api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://mine.example/mcp")}
+	if err := e.c.DeleteMCPServer(ctx, "web-dev", "fetch"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.c.PutMCPServer(ctx, "web-dev", "fetch", user); err != nil {
+		t.Fatal(err)
+	}
+	out = &fakeOutput{}
+	res, err = Apply(ctx, e.c, e.plan(t, f), ApplyOptions{Output: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := e.mcpDef(t, "web-dev", "fetch")
+	if str(srv.Url) != "https://mine.example/mcp" || *srv.Source != api.McpServerSourceUser || !approved(srv) {
+		t.Fatalf("user definition %+v", srv)
+	}
+	if ri := res.Items[0]; strings.Join(ri.MCPApproval, ",") != "linear" ||
+		strings.Count(strings.Join(ri.Warnings, "\n"), "already has the MCP server fetch") != 1 {
+		t.Fatalf("result %+v", ri)
+	}
+}
+
+// A new sandbox gets the definitions also when the scope already has
+// some: a definition with the source env that the file does not have goes,
+// and a definition with the source user stays.
+func TestApplyMCPNewScope(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	ctx := context.Background()
+	f := e.load(t, mcpPlanFile)
+	env := api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://old.example/mcp"), Source: ptr(api.McpServerSourceEnv)}
+	for _, name := range []string{"old", "linear"} {
+		if _, err := e.c.PutMCPServer(ctx, "web-dev", name, env); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res, err := Apply(ctx, e.c, e.plan(t, f, "web"), ApplyOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultCreated || strings.Join(ri.MCPApproval, ",") != "linear,fetch" {
+		t.Fatalf("result %+v", ri)
+	}
+	if e.mcpDef(t, "web-dev", "old") != nil || !strings.Contains(str(e.mcpDef(t, "web-dev", "linear").Url), "mcp.linear.app") {
+		t.Fatal("the scope is not as the file tells")
+	}
+}
+
+func TestApplyMCPRecreate(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	ctx := context.Background()
+	text := "version: 1\nmcp: {servers: [{name: docs, url: \"https://docs.example.com/mcp\"}]}\nsandboxes:\n  web: {agent: claude, name: web-dev, template: \"t:2\"}\n"
+	f := e.load(t, text)
+	e.srv.AddSandbox(api.Sandbox{Name: "web-dev", Agent: "claude", Workspace: ptr(e.dir), Labels: labels(f, "web"), Template: api.TemplateRef{Ref: "t:1"}})
+	if _, err := Apply(ctx, e.c, e.plan(t, f), ApplyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.c.ApproveMCPServer(ctx, "web-dev", "docs"); err != nil {
+		t.Fatal(err)
+	}
+	// The recreate removes the definitions with the sandbox, so the new
+	// sandbox gets a new definition that waits for an approval.
+	out := &fakeOutput{}
+	res, err := Apply(ctx, e.c, e.plan(t, f), ApplyOptions{Recreate: true, Yes: true, Output: out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ri := res.Items[0]; ri.Action != ResultRecreated || strings.Join(ri.MCPApproval, ",") != "docs" {
+		t.Fatalf("result %+v", ri)
+	}
+	if srv := e.mcpDef(t, "web-dev", "docs"); srv == nil || approved(srv) {
+		t.Fatalf("docs %+v", srv)
+	}
+	if n := len(e.srv.RequestsTo("DELETE", "/v1/mcp/servers/web-dev/docs")); n != 1 {
+		t.Fatalf("%d removals of the definition; output %q", n, out.text())
+	}
+}
+
+func TestDownMCP(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	ctx := context.Background()
+	f := e.load(t, mcpPlanFile)
+	if _, err := Apply(ctx, e.c, e.plan(t, f), ApplyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.c.ApproveMCPServer(ctx, "web-dev", "linear"); err != nil {
+		t.Fatal(err)
+	}
+	user := api.McpServerSpec{Transport: api.McpTransportHTTP, Url: ptr("https://mine.example/mcp")}
+	if _, err := e.c.PutMCPServer(ctx, "web-dev", "mine", user); err != nil {
+		t.Fatal(err)
+	}
+
+	// A stop keeps the definitions and their approval.
+	if _, err := Down(ctx, e.c, f, nil, DownOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if !approved(e.mcpDef(t, "web-dev", "linear")) || e.mcpDef(t, "api-dev", "fetch") == nil {
+		t.Fatal("a stop changed the definitions")
+	}
+
+	// A removal removes the definitions with the source env of each
+	// removed sandbox.
+	out := &fakeOutput{}
+	res, err := Down(ctx, e.c, f, []string{"web"}, DownOptions{Remove: true, Yes: true, Output: out})
+	if err != nil || res.Items[0].Action != ResultRemoved {
+		t.Fatalf("Down = %+v, %v", res, err)
+	}
+	if e.mcpDef(t, "web-dev", "linear") != nil || e.mcpDef(t, "web-dev", "fetch") != nil {
+		t.Fatal("the definitions of the removed sandbox stay")
+	}
+	if e.mcpDef(t, "web-dev", "mine") == nil || e.mcpDef(t, "api-dev", "fetch") == nil {
+		t.Fatal("Down removed a definition of the user, or of another sandbox")
+	}
+	if !strings.Contains(out.text(), "web: Removing the MCP server linear") {
+		t.Fatalf("output %q", out.text())
+	}
+
+	// A daemon with no MCP gateway is not an error.
+	c := e.noMCPClient(t)
+	res, err = Down(ctx, c, f, []string{"api"}, DownOptions{Remove: true, Yes: true})
+	if err != nil || res.Items[0].Action != ResultRemoved || len(res.Items[0].Warnings) != 0 {
+		t.Fatalf("Down = %+v, %v", res, err)
+	}
+}

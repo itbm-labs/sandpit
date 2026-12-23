@@ -1,0 +1,18 @@
+[
+  {
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/myvault",
+    "location": "westeurope",
+    "name": "myvault",
+    "resourceGroup": "rg",
+    "tags": {},
+    "type": "Microsoft.KeyVault/vaults"
+  },
+  {
+    "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/other-vault",
+    "location": "westeurope",
+    "name": "other-vault",
+    "resourceGroup": "rg",
+    "tags": {},
+    "type": "Microsoft.KeyVault/vaults"
+  }
+]

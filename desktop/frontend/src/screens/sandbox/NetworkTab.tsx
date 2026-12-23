@@ -3,8 +3,14 @@
 // the exact host and port of the row, or for its address and port when the
 // row has no host name. A row button never makes a wildcard rule.
 //
-// The hosts, paths and reasons come from the guest and the daemon, so they
-// show only through <Untrusted>.
+// A row of an MCP call shows the server and the tool. A network rule does
+// not change an MCP call, so the row has no rule buttons. A connection of
+// the MCP gateway to a remote server shows its host with an MCP badge, and
+// it has the rule buttons: a rule for its host changes the connections of
+// the gateway.
+//
+// The hosts, paths, servers, tools and reasons come from the guest and the
+// daemon, so they show only through <Untrusted>.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
@@ -15,16 +21,31 @@ import { EventTypes, useEvents } from "../../lib/events.ts";
 import { href } from "../../lib/router.ts";
 import { type api, NetworkService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import { isOfSandbox, LogLimit, MaxRows, newestFirst, prependRecord, recordFromEvent, recordRule, type RuleScope, ruleTarget } from "./model.ts";
+import {
+  isMcpCall,
+  isMcpRecord,
+  isOfSandbox,
+  LogLimit,
+  MaxRows,
+  mcpCallText,
+  newestFirst,
+  prependRecord,
+  recordFromEvent,
+  recordRule,
+  type RuleScope,
+  ruleTarget,
+} from "./model.ts";
 
 export interface NetworkTabProps {
   sandbox: api.Sandbox;
 }
 
-type Filter = "all" | "allow" | "deny";
+type Filter = "all" | "allow" | "deny" | "mcp";
 
 function recordKey(r: api.NetworkRecord): string {
-  return [r.time, r.host, r.ip ?? "", r.port, r.decision, r.rule_id, r.method ?? "", r.path ?? ""].join("\u0000");
+  return [r.time, r.host, r.ip ?? "", r.port, r.decision, r.rule_id, r.method ?? "", r.path ?? "", r.mcp_server ?? "", r.mcp_tool ?? "", r.mcp_method ?? ""].join(
+    "\u0000",
+  );
 }
 
 function timeText(iso: string): string {
@@ -37,7 +58,10 @@ function timeText(iso: string): string {
 
 function details(r: api.NetworkRecord): string {
   const parts: string[] = [];
-  if (r.method || r.path) {
+  const call = isMcpRecord(r) ? mcpCallText(r) : "";
+  if (call) {
+    parts.push(call);
+  } else if (r.method || r.path) {
     parts.push([r.method ?? "", r.path ?? ""].filter(Boolean).join(" "));
   }
   if (r.status) {
@@ -101,7 +125,10 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
     () => void load(),
   );
 
-  const shown = useMemo(() => (rows ?? []).filter((r) => filter === "all" || r.decision === filter), [rows, filter]);
+  const shown = useMemo(
+    () => (rows ?? []).filter((r) => filter === "all" || (filter === "mcp" ? isMcpRecord(r) : r.decision === filter)),
+    [rows, filter],
+  );
 
   const makeRule = async (r: api.NetworkRecord, decision: "allow" | "deny", key: string) => {
     setBusy(key);
@@ -125,6 +152,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
             <option value="all">All decisions</option>
             <option value="allow">Allowed</option>
             <option value="deny">Denied</option>
+            <option value="mcp">MCP gateway</option>
           </select>
         </label>
         <label className="row">
@@ -174,17 +202,42 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
           <tbody>
             {shown.map((r, i) => {
               const key = `${recordKey(r)}\u0000${i}`;
-              const target = ruleTarget(r);
+              const mcp = isMcpRecord(r);
+              const call = isMcpCall(r);
+              const target = call ? "" : ruleTarget(r);
               const label = cleanText(target, 120);
               const canRule = target !== "" && busy === "";
+              const noRule = call
+                ? "A network rule does not change an MCP call. Manage the server on the MCP servers tab of the Secrets screen."
+                : "The row has no host and no address";
               return (
-                <tr key={key} data-testid="network-row" data-decision={r.decision}>
+                <tr key={key} data-testid="network-row" data-decision={r.decision} data-kind={mcp ? "mcp" : undefined}>
                   <td className="nowrap">{timeText(r.time)}</td>
                   <td>
-                    <span className="cell-clip mono">
-                      <Untrusted value={r.host || r.ip || ""} max={Limits.short} />
-                      {r.port ? `:${r.port}` : ""}
-                    </span>
+                    {call ? (
+                      <span className="cell-clip" data-testid="network-mcp">
+                        <span className="badge info">MCP</span>{" "}
+                        <Untrusted value={r.mcp_server || r.host || ""} max={Limits.short} className="mono" />
+                        {r.mcp_tool ? (
+                          <>
+                            {" "}
+                            <span className="muted">tool</span> <Untrusted value={r.mcp_tool} max={Limits.short} className="mono" />
+                          </>
+                        ) : null}
+                      </span>
+                    ) : (
+                      <span className="cell-clip mono">
+                        {mcp ? (
+                          <>
+                            <span className="badge info" title="A connection of the MCP gateway to a remote server">
+                              MCP
+                            </span>{" "}
+                          </>
+                        ) : null}
+                        <Untrusted value={r.host || r.ip || ""} max={Limits.short} />
+                        {r.port ? `:${r.port}` : ""}
+                      </span>
+                    )}
                   </td>
                   <td className="nowrap">
                     <span className={`badge ${r.decision === "allow" ? "ok" : "bad"}`}>{r.decision === "allow" ? "Allowed" : "Denied"}</span>
@@ -212,7 +265,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                         disabled={!canRule}
                         onClick={() => void makeRule(r, "allow", key)}
                         aria-label={`Allow ${label}`}
-                        title={target ? `Add a rule that allows ${label}` : "The row has no host and no address"}
+                        title={target ? `Add a rule that allows ${label}` : noRule}
                       >
                         Allow
                       </button>
@@ -222,7 +275,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                         disabled={!canRule}
                         onClick={() => void makeRule(r, "deny", key)}
                         aria-label={`Deny ${label}`}
-                        title={target ? `Add a rule that denies ${label}` : "The row has no host and no address"}
+                        title={target ? `Add a rule that denies ${label}` : noRule}
                       >
                         Deny
                       </button>

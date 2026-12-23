@@ -1,0 +1,66 @@
+/* Styles of the kit approval (KitApproval). */
+
+.kit-approval {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kit-approval h3 {
+  font-size: 13.5px;
+  margin: 0 0 4px;
+}
+
+.kit-approval p {
+  margin: 0;
+}
+
+.kit-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 16em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.kit-warning {
+  display: block;
+  margin-top: 2px;
+}
+
+.kit-optional {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin: 0;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 16em;
+  overflow-y: auto;
+}
+
+.kit-optional legend {
+  font-weight: 600;
+  padding: 0 4px;
+}
+
+.kit-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+.kit-toggle input {
+  margin-top: 3px;
+}
+
+.kit-description {
+  display: block;
+  font-size: 12.5px;
+}

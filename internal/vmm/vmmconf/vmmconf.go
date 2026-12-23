@@ -175,6 +175,12 @@ type Config struct {
 	// mode. Only a gVisor helper can have it. Mounts does not hold the
 	// workspace of a sandbox in review mode.
 	Review *Review `json:"review,omitempty"`
+	// Backend is the backend name that a gVisor helper sends in its hello
+	// (helperproto.Hello.Backend). Empty means no backend name, as for
+	// the built-in gVisor driver. A driver plug-in that runs the gVisor
+	// helper sets its plug-in name: 1 to 32 lower-case letters, digits
+	// and "-", and the first character is a letter.
+	Backend string `json:"backend,omitempty"`
 }
 
 // Review is the review overlay of a gVisor sandbox. The helper mounts an
@@ -300,7 +306,26 @@ func (c *Config) validateGVisor() error {
 	if c.AgentUID < 0 || c.AgentGID < 0 {
 		return errors.New("negative agent ID")
 	}
+	if c.Backend != "" && !validBackend(c.Backend) {
+		return errors.New("bad backend name; use 1 to 32 lower-case letters, digits and \"-\", with a letter first")
+	}
 	return c.validateReview()
+}
+
+// validBackend accepts a backend name of a driver plug-in: 1 to 32
+// lower-case letters, digits and "-", and the first character is a
+// letter.
+func validBackend(s string) bool {
+	if s == "" || len(s) > 32 || s[0] < 'a' || s[0] > 'z' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // validateReview checks the review section of a gVisor helper.

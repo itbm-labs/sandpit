@@ -1,0 +1,258 @@
+== sandpit kit ==
+Use: kit
+Aliases: kits
+Short: Manage kits, kit grants and kit storage
+
+A kit is an OCI image with a kit descriptor. A workload kit gives the image
+of a sandbox. A mixin kit adds to the workload kit. Make a sandbox from kits
+with sandpit run AGENT --kit REF or sandpit create AGENT --kit REF.
+
+A kit asks for capabilities, for example network access, credentials or
+host folders. These give the permissions of the sandbox. A grant records
+the permissions that you accept for a set of kits. Without a grant, a
+create asks for a kit approval.
+
+A kit folder on this computer (a reference that starts with ".", "/" or
+"~/") builds first: see sandpit kit build.
+
+The display names, the descriptions and the permissions come from the
+kits. The commands show them as escaped text.
+
+== sandpit kit build ==
+Use: build [-t NAME:TAG] [--arg NAME=VALUE...] [--layout OUT] DIR
+Short: Build a kit from a kit folder
+
+Build builds a kit image from the kit folder DIR, so that the host needs no
+Docker. DIR is a folder with a kit descriptor, or the descriptor file. In a
+folder, build uses NAME.yaml, where NAME is the name of the folder. If that
+file does not exist, build uses the only descriptor in the folder.
+
+Build makes a builder sandbox from the base template, copies DIR into it
+and runs docker buildx build with the kit frontend of the Kit
+Specification. The frontend builds the content recipe, checks the kit and
+adds the descriptor to the image. A set (kind: set) gets the kits that it
+names and becomes one workload or mixin kit. Then build copies the kit out
+to this computer and sends it to the kit store of the daemon. At the end it
+removes the builder sandbox. The builder sandbox uses the network policy of
+the host, so the policy must allow Docker Hub (for the frontend) and the
+registries of the images that the kit uses.
+
+Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH
+comes from the content of DIR, the descriptor file, the build arguments
+and the frontend. The CLI records each build in kit-builds.json in its data
+folder. When the kit store still has the kit of an earlier build with the
+same content, arguments and reference, build uses that kit and does not
+build again. Use --no-cache to build again. A build with --layout, and a
+set that names a kit without a digest, always build again.
+
+--arg gives a build argument of the kit (an argument with buildArg). Give
+the create arguments of the kit at create, with --kit DIR,NAME=VALUE.
+
+--layout OUT also writes the kit as an OCI layout to the folder OUT on this
+computer. OUT must be empty or not exist. In the layout, the annotation
+org.opencontainers.image.ref.name names the kit with the reference of -t, or
+with the default reference. Tools that read the layout find the kit by this
+name, for example kit-tck validate --layout OUT NAME.
+
+You can also give a kit folder to --kit of run, create and recreate, and
+to kit inspect and kit grant. The command then builds the folder first.
+
+Examples:
+  sandpit kit build ./hello
+  sandpit kit build -t my-kit:1 --arg greeting=there ./hello
+  sandpit kit build --layout ./out ./team
+  sandpit run shell --kit ./hello,greeting=there
+
+Flags:
+      --arg stringArray   build argument of the kit NAME=VALUE (repeatable)
+      --base string       template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default (default "ghcr.io/sandpit/base:1")
+      --keep              keep the builder sandbox after the build, to look for errors
+      --layout string     also write the kit as an OCI layout to the folder OUT on this computer
+      --no-cache          build again, also when the kit store has the kit of an earlier build
+  -t, --tag string        reference of the kit, for example my-kit:1 (default sandpit.invalid/kit/NAME:HASH)
+
+== sandpit kit grant ==
+Use: grant REF[,NAME=VALUE...]... [--reject-capability TYPE]... [--yes]
+Short: Store a grant for the permissions of kits
+
+Grant composes kits as a create does, shows their permissions, and asks
+before it stores a grant for them. Then a create with these kits needs no
+kit approval. Give the workload kit first, then the mixin kits, as at the
+create. A grant replaces the grant of the same kits.
+
+With --yes, grant does not ask. With --no-input, or when stdin is not a
+terminal, grant needs --yes when the kits have new permissions. A grant
+needs the admin scope.
+
+Examples:
+  sandpit kit grant ghcr.io/acme/agent-kit:1
+  sandpit kit grant ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2 --reject-capability clipboard@1
+
+Flags:
+      --reject-capability stringArray   optional capability type of the kits to turn off, for example volume@1 (repeatable)
+  -y, --yes                             store the grant and do not ask
+
+== sandpit kit grants ==
+Use: grants
+Short: List the kit grants
+
+Grants lists the stored kit grants. A grant records the permissions that you
+accepted for a set of kits. Its identity names the repository and the
+digest of each kit. Remove a grant with sandpit kit revoke ID.
+
+== sandpit kit host-mounts ==
+Use: host-mounts
+Aliases: host-mount
+Short: Manage the host folders of kits
+
+A kit can ask for a host folder (host-mount@1). The daemon makes the folder
+on the host and keeps it for the kit identity. A kit never names a host
+path.
+
+== sandpit kit host-mounts ls ==
+Use: ls [--ref REF]
+Aliases: list
+Short: List the host folders of kits
+
+Flags:
+      --ref string   show only the folders of this kit reference
+
+== sandpit kit host-mounts rm ==
+Use: rm ID...
+Aliases: remove
+Short: Remove host folders of kits and their data
+
+Rm removes host folders of kits and their data. A running sandbox cannot lose a folder.
+
+== sandpit kit inspect ==
+Use: inspect REF[,NAME=VALUE...]... [--reject-capability TYPE]...
+Short: Show the capabilities and the permissions of kits
+
+Inspect composes kits as a create does, and shows the result. It makes
+no sandbox and no grant. Give the workload kit first, then the mixin kits.
+Give the arguments of a kit after its reference, for example
+ghcr.io/acme/kit:1,region=eu. The kits must be in the kit store, or be OCI
+layouts on the daemon host. A kit folder on this computer (./DIR) builds
+first and goes into the kit store, as with sandpit kit build.
+
+The summary shows each capability and the decision of the daemon, the
+permissions of the kits, and the new permissions: the permissions that no
+grant covers. A create with new permissions asks for a kit approval.
+
+Examples:
+  sandpit kit inspect ghcr.io/acme/agent-kit:1 ghcr.io/acme/tools-kit:2
+  sandpit kit inspect ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
+
+Flags:
+      --reject-capability stringArray   optional capability type of the kits to turn off, for example volume@1 (repeatable)
+
+== sandpit kit ls ==
+Use: ls
+Aliases: list
+Short: List the kits on the host
+
+== sandpit kit pull ==
+Use: pull REF
+Short: Pull a kit image
+
+Pull pulls a kit image into the kit store of the host. REF is a registry
+reference, or oci-layout:PATH[:TAG] for an OCI layout on the daemon host. A
+relative PATH starts at the current folder.
+
+Examples:
+  sandpit kit pull ghcr.io/acme/agent-kit:1
+  sandpit kit pull oci-layout:./build/kit:1
+
+== sandpit kit revoke ==
+Use: revoke ID...
+Short: Remove kit grants
+
+Revoke removes kit grants. The next create with these kits asks for a kit
+approval again. The sandboxes that exist keep their permissions. List the
+grants with sandpit kit grants. A revoke needs the admin scope.
+
+== sandpit kit rm ==
+Use: rm REF|ID...
+Aliases: remove
+Short: Remove kits that no sandbox uses
+
+== sandpit kit selection ==
+Use: selection NAME
+Short: Show the kits, the capabilities and the permissions of a sandbox
+
+Selection shows the kit state of a sandbox: its kits with the names of
+their arguments, the kit phase, the capability requests that the daemon
+selected and skipped, and the permissions of the sandbox. A skipped request
+shows the reason. The argument values never show.
+
+Flags:
+      --json   print the kit state as JSON (the same as --format json)
+
+== sandpit kit volumes ==
+Use: volumes
+Aliases: volume
+Short: Manage the volumes of kits
+
+A kit can ask for a volume (volume@1): a folder in the sandbox with data
+that stays. A block volume keeps its data on the host disk, also after the
+sandbox is removed. A tmpfs volume keeps its data in memory, and is empty
+after each stop.
+
+== sandpit kit volumes ls ==
+Use: ls [--sandbox NAME] [--name VOLUME]
+Aliases: list
+Short: List the volumes of kits
+
+Flags:
+      --name string      show only the volumes with this name
+      --sandbox string   show only the volumes of this sandbox
+
+== sandpit kit volumes rm ==
+Use: rm VOLUME... [--sandbox NAME]
+Aliases: remove
+Short: Remove volumes of kits and their data
+
+Rm removes volumes of kits and their data. A running sandbox cannot lose a
+volume. Give --sandbox when more than one sandbox has a volume with the
+same name.
+
+Flags:
+      --sandbox string   the sandbox of the volumes
+
+== sandpit recreate ==
+Use: recreate NAME [--kit REF[,NAME=VALUE...]]... [--reject-capability TYPE]...
+Short: Make a kit sandbox again from its kits
+
+Recreate makes the root disk of a kit sandbox again from its kits. It pulls
+the kits again, so that a tag that moved gives the new kit. Then it stops
+the sandbox if it runs, removes the changes to its root file system, and
+starts it again if it ran before. The install phase of the kits runs again.
+
+The sandbox keeps its ID, its name, its workspace and its kit volumes. Give
+--kit to change the kits or their arguments. Give --reject-capability to
+change the optional types that are turned off. A kit option flag replaces
+all the kit options of the sandbox.
+
+When the new kits ask for more permissions than the sandbox had, the
+recreate needs a grant or a kit approval, as at the create. In a terminal,
+recreate shows the new permissions and asks.
+
+Examples:
+  sandpit recreate my-kit-box
+  sandpit recreate my-kit-box --kit ghcr.io/acme/agent-kit:2
+  sandpit recreate my-kit-box --reject-capability clipboard@1
+  sandpit recreate my-kit-box --reject-capability ''
+
+Flags:
+      --kit stringArray                  new kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable; the default keeps the kits of the sandbox). A kit folder ./DIR builds first
+      --kit-clipboard-isolated           give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard (default true)
+      --kit-docker-auth-config string    host Docker configuration file with registry credentials for docker-auth@1
+      --kit-git-identity-config string   host Git configuration file for git-identity@1, or off
+      --kit-open-url-budget int          largest number of URLs that open-url@1 can open on the host (0: the default)
+      --kit-open-url-isolated            keep the URLs of open-url@1 in the sandbox, and do not open them on the host
+      --kit-skills-host-mode string      how agent-skills@1 sees the host skill store: readonly or off
+      --kit-skills-host-store string     host folder of the skill store for agent-skills@1
+      --kit-ssh-agent-socket string      host SSH agent socket for ssh-agent@1 (default from the settings)
+      --kit-ssh-known-hosts string       host known_hosts file for ssh-agent@1
+      --reject-capability stringArray    optional capability type of the kits to turn off, for example volume@1 (repeatable; the default keeps the types that the sandbox turned off; --reject-capability '' turns them all on again)
+

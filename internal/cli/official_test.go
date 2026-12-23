@@ -129,7 +129,8 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 		"Building the claude-code template. This happens once for each Sandpit version and can take some minutes.\n",
 		"Copying the base image ghcr.io/sandpit/base:1 from the template store into the builder...\n",
 		"Building " + ref + "...\n",
-		"Built " + ref + " (template 000000000002, 1.0 MiB).\n",
+		"Importing " + ref + " (2.0 KiB)...\n",
+		"Built " + ref + " (template 000000000002, 2.0 KiB).\n",
 	} {
 		if !strings.Contains(h.errs(), want) {
 			t.Errorf("stderr has no %q:\n%s", want, h.errs())
@@ -188,8 +189,8 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 	if !slices.Equal(layout, wantLayout) {
 		t.Errorf("layout = %q\nwant %q", layout, wantLayout)
 	}
-	if len(pulls) != 1 || !strings.HasPrefix(pulls[0], "docker-archive:") {
-		t.Errorf("pulls = %q", pulls)
+	if imports := h.srv.Imports(); len(pulls) != 0 || len(imports) != 1 || imports[0].Tag != ref || imports[0].Format != api.ImportTemplateParamsFormatDockerArchive {
+		t.Errorf("pulls = %q, imports = %+v", pulls, imports)
 	}
 	wantChecks := append(officialtemplates.FrontendHosts(), "registry.npmjs.org:443")
 	if !slices.Equal(checks, wantChecks) {
@@ -217,8 +218,8 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 	if n := len(b.commands()); n != 2 {
 		t.Errorf("%d builder commands", n)
 	}
-	if _, pulls, _ := record(t, h); len(pulls) != 1 {
-		t.Errorf("pulls = %q", pulls)
+	if n := len(h.srv.Imports()); n != 1 {
+		t.Errorf("%d imports", n)
 	}
 	if n := len(builderCreates(t, h)); n != 1 {
 		t.Errorf("%d builder sandboxes", n)
@@ -382,16 +383,16 @@ func TestFirstUseSkips(t *testing.T) {
 	base := officialtemplates.DefaultBaseImage()
 	stale := officialtemplates.Registry + "/claude-code:000000000000"
 	for name, tc := range map[string]struct {
-		args     []string
-		settings string
-		setup    func(h *harness)
+		args   []string
+		agents map[string]string
+		setup  func(h *harness)
 		// noInfo: the CLI needs no system information of the daemon.
 		noInfo bool
 	}{
 		"template":     {args: []string{"--template", "registry.example.com/team/claude:1"}, noInfo: true},
 		"stale name":   {args: []string{"--template", stale}},
-		"agents":       {settings: "agents:\n  claude: registry.example.com/team/claude:1\n"},
-		"stale agents": {settings: "agents:\n  claude: " + stale + "\n"},
+		"agents":       {agents: map[string]string{"claude": "registry.example.com/team/claude:1"}},
+		"stale agents": {agents: map[string]string{"claude": stale}},
 		"exists": {setup: func(h *harness) {
 			h.srv.AddSandbox(api.Sandbox{Name: "c1", Agent: "claude", Mode: api.Mountless})
 		}, noInfo: true},
@@ -404,13 +405,11 @@ func TestFirstUseSkips(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			b, _ := firstUse(t, h, base, mustOfficialRef(t, "claude-code", base))
-			if tc.settings != "" {
-				p := filepath.Join(t.TempDir(), "settings.yaml")
-				if err := os.WriteFile(p, []byte(tc.settings), 0o600); err != nil {
-					t.Fatal(err)
-				}
+			if tc.agents != nil {
+				// The CLI reads the agents setting from the API, not from
+				// the settings file of the daemon.
 				h.srv.Lock()
-				h.srv.Info.Paths["settings"] = p
+				h.srv.Settings.Agents = &tc.agents
 				h.srv.Unlock()
 			}
 			if tc.setup != nil {
@@ -445,12 +444,8 @@ func TestFirstUseBaseSetting(t *testing.T) {
 		t.Fatal("the base image does not change the name")
 	}
 	b, st := firstUse(t, h, base, ref)
-	p := filepath.Join(t.TempDir(), "settings.yaml")
-	if err := os.WriteFile(p, []byte("templates:\n  base_image: "+base+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	h.srv.Lock()
-	h.srv.Info.Paths["settings"] = p
+	h.srv.Settings.TemplatesBaseImage = &base
 	h.srv.Unlock()
 	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "c1", "--no-start")
 	bc := builderCreates(t, h)
@@ -472,12 +467,12 @@ func TestFirstUseBaseSetting(t *testing.T) {
 		t.Fatalf("builder creates = %+v", bc)
 	}
 
-	// A bad setting gives a warning and the defaults.
-	if err := os.WriteFile(p, []byte("templates:\n  base_image: oci-layout:/x\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// A bad value gives a warning and the defaults.
+	h.srv.Lock()
+	h.srv.Settings.TemplatesBaseImage = ptr("oci-layout:/x")
+	h.srv.Unlock()
 	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
-	if !strings.Contains(h.errs(), "Warning: cannot read the settings "+p) {
+	if !strings.Contains(h.errs(), "Warning: the daemon gives a base image that is not valid: ") {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	if bc := builderCreates(t, h); len(bc) != 3 || *bc[2].Template != officialtemplates.DefaultBaseImage() {
@@ -536,7 +531,7 @@ func TestTemplateBuildOfficial(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--official", "nope"}, `unknown official template "nope": use claude-code, codex, copilot, gemini, kiro, opencode`},
+		{[]string{"--official", "nope"}, `unknown official template "nope": use claude-code, codex, copilot, docker-agent, gemini, kiro, opencode`},
 		{[]string{"--official", "kiro", "-f", "Dockerfile"}, "--file does not work with --official"},
 		{[]string{"--official", "kiro", "app"}, "sandpit template build takes no arguments"},
 		{[]string{"--official", "kiro", "--build-arg", "X=1"}, "give it a name with -t"},

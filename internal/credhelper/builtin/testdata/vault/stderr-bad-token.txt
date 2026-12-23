@@ -1,0 +1,10 @@
+Error making API request.
+
+URL: GET http://127.0.0.1:18200/v1/sys/internal/ui/mounts/secret/app/db
+Code: 403. Errors:
+
+* 2 errors occurred:
+	* permission denied
+	* invalid token
+
+
