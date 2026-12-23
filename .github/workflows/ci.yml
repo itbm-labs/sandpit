@@ -21,9 +21,8 @@
 # sdk job runs make sdk-check, and then the end-to-end tests of the SDKs
 # against a gVisor daemon, over the local socket and over SSH. The
 # sdk-macos and sdk-windows jobs run the SDK checks and unit tests on
-# macOS and Windows. These jobs run only when the repository variable
-# SANDPIT_CI_SDK is true. The e2e and e2e-libkrun jobs leave the
-# end-to-end tests of the SDKs out.
+# macOS and Windows. The e2e and e2e-libkrun jobs leave the end-to-end
+# tests of the SDKs out.
 #
 # The libkrun end-to-end tests need the guest artefacts. The guest job
 # calls guest.yml, which builds them or takes them from its cache, and
@@ -657,8 +656,7 @@ jobs:
           SANDPIT_E2E_SSHD: /usr/sbin/sshd
         run: make e2e E2E_FLAGS="-v -count=1 -timeout 45m -run '$REMOTE_E2E_TESTS'"
 
-  # The SDK jobs run only when the repository variable SANDPIT_CI_SDK is
-  # true. The sdk job runs make sdk-check: the generated code, the
+  # The sdk job runs make sdk-check: the generated code, the
   # versions, the linters, the type checks and the unit tests of both
   # SDKs against the fake daemon (test/sdkfake). It then runs the
   # end-to-end tests of the SDKs (test/e2e/sdk_test.go) as the runner
@@ -669,10 +667,9 @@ jobs:
   sdk:
     name: SDKs (TypeScript and Python)
     if: >-
-      ${{ vars.SANDPIT_CI_SDK == 'true' && (
-      github.event_name != 'workflow_dispatch' ||
+      ${{ github.event_name != 'workflow_dispatch' ||
       contains(format(' {0} ', inputs.jobs), ' all ') ||
-      contains(format(' {0} ', inputs.jobs), ' sdk ')) }}
+      contains(format(' {0} ', inputs.jobs), ' sdk ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -728,10 +725,9 @@ jobs:
   sdk-macos:
     name: SDKs on macOS
     if: >-
-      ${{ vars.SANDPIT_CI_SDK == 'true' && (
-      github.event_name != 'workflow_dispatch' ||
+      ${{ github.event_name != 'workflow_dispatch' ||
       contains(format(' {0} ', inputs.jobs), ' all ') ||
-      contains(format(' {0} ', inputs.jobs), ' sdk-macos ')) }}
+      contains(format(' {0} ', inputs.jobs), ' sdk-macos ') }}
     # macos-15 is an Apple-silicon (arm64) runner.
     runs-on: macos-15
     timeout-minutes: 30
@@ -765,10 +761,9 @@ jobs:
   sdk-windows:
     name: SDKs on Windows
     if: >-
-      ${{ vars.SANDPIT_CI_SDK == 'true' && (
-      github.event_name != 'workflow_dispatch' ||
+      ${{ github.event_name != 'workflow_dispatch' ||
       contains(format(' {0} ', inputs.jobs), ' all ') ||
-      contains(format(' {0} ', inputs.jobs), ' sdk-windows ')) }}
+      contains(format(' {0} ', inputs.jobs), ' sdk-windows ') }}
     runs-on: windows-latest
     timeout-minutes: 30
     defaults:

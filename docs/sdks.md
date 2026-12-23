@@ -304,9 +304,8 @@ The CI workflow (`.github/workflows/ci.yml`) has three SDK jobs:
 | `sdk-macos` | Runs `make sdk-check` on macOS. |
 | `sdk-windows` | Runs the type check and the linter of the TypeScript SDK, and ruff and mypy for the Python SDK. It shows the result of the unit tests, but they do not fail the job. |
 
-These jobs are off. To turn them on, set the repository variable
-`SANDPIT_CI_SDK` to `true`. The other end-to-end jobs do not run the SDK
-tests.
+These jobs run for each push to `main` and each pull request. The other
+end-to-end jobs do not run the SDK tests.
 
 ## Publish the packages
 
