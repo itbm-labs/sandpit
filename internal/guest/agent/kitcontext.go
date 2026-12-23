@@ -66,7 +66,10 @@ const maxStoreEntries = 1024
 // Errors of a skill.
 var (
 	// errSkillTaken tells that something other than the link of the skill
-	// is at its target.
+	// is at its target. The daemon compares the end of the kit.start error
+	// with this text, to tell the user about the conflict (kitSkillTaken
+	// in internal/sandbox/kit_context.go). Do not change it on one side
+	// only.
 	errSkillTaken = errors.New("something else has the name of the skill in its skills folder")
 	// errSkillNoSource tells that the image has no folder at the source
 	// of the skill.

@@ -755,6 +755,47 @@ func TestKitContextStoreConflict(t *testing.T) {
 	}
 }
 
+// TestKitContextGuestSkillTaken checks the error of a start when the guest
+// agent tells that the image has an entry with the name of a required
+// skill. In a microVM, only the guest agent can see such an entry. The
+// error is a kit_invalid conflict and never quotes the text of the guest.
+func TestKitContextGuestSkillTaken(t *testing.T) {
+	te := newTestEnv(t, withKitGrants)
+	ref := writeRuntimeKitLayout(t, nil, contextKitCaps(t, false)...)
+	grantKit(te, ref)
+	sb := te.create(CreateRequest{Agent: "shell", Name: "taken", Kits: []kits.RefArgs{{Ref: ref}}})
+	te.setContextGuest(sb.ID)
+	// The text of errSkillTaken in guest/agent/kitcontext.go, and not the
+	// constant kitSkillTaken: a change of only one side must fail a test.
+	const guestText = "guest-text-must-not-show: the kit step agent-skills failed: skill 0: " +
+		"something else has the name of the skill in its skills folder"
+	te.setKitGuest(sb.ID, func(op string) guestproto.Response {
+		if op == guestproto.OpKitStart {
+			return guestproto.Response{Error: guestText}
+		}
+		return guestproto.Response{OK: true}
+	})
+	e := te.wantOpFailed(opOf(te.m.Start(bg, "taken")).op, nil, CodeConflict, ReasonKitInvalid)
+	if !strings.Contains(e.Message, "agent-skill@1") || e.Hint == "" {
+		t.Errorf("error %q, hint %q", e.Message, e.Hint)
+	}
+	if strings.Contains(e.Message+e.Hint, "guest-text-must-not-show") {
+		t.Errorf("the error quotes the guest: %q, %q", e.Message, e.Hint)
+	}
+
+	// Another kit.start error, or the text for another operation, keeps
+	// the general error.
+	for _, tt := range []struct{ op, text string }{
+		{guestproto.OpKitStart, "the kit step agent-skills failed: skill 0: the image has no folder for the skill"},
+		{guestproto.OpKitStart, kitSkillTaken + ": more"},
+		{guestproto.OpKitInstall, kitSkillTaken},
+	} {
+		if xerr := kitSkillFailure(sb, tt.op, tt.text); xerr != nil {
+			t.Errorf("%s %q: %v", tt.op, tt.text, xerr)
+		}
+	}
+}
+
 // TestKitContextBothVersions checks that selected agent-context@1 and
 // agent-context@2 requests stop the create.
 func TestKitContextBothVersions(t *testing.T) {

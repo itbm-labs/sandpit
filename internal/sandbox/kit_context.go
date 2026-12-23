@@ -71,7 +71,9 @@ import (
 //     shows it in each skill folder under its name, before the workload
 //     starts, and never runs its files. A required skill with no skill
 //     folder, and a required skill whose name is also an entry of the
-//     mounted store, stop the create (and a start). An optional skill is
+//     mounted store or of the image, stop the create (and a start). The
+//     guest agent finds an entry of the image in a microVM, and the daemon
+//     then gives the same error (kitSkillFailure). An optional skill is
 //     skipped in these cases. Two skills with one name and different
 //     folders always stop the create.
 //
@@ -98,6 +100,31 @@ const kitContextGuidance = "## Sandpit\n\n" +
 // kitIndexIntro starts the index of the kits.
 const kitIndexIntro = "## Kits\n\n" +
 	"The kits of this sandbox give these instructions. Read the file of a kit before you use its tools.\n\n"
+
+// kitSkillTaken is the end of the error text of an OpKitStart answer when
+// something else has the name of a required skill in its skills folder.
+// It must be the text of errSkillTaken in guest/agent/kitcontext.go. A
+// guest agent with another text gives the general error of kit.start.
+const kitSkillTaken = "something else has the name of the skill in its skills folder"
+
+// kitSkillFailure returns the error of a guest answer to op whose error
+// text tells that the name of a required skill is in use (kitSkillTaken),
+// or nil. In a microVM, the daemon has no root file system of the template
+// on the host (readImageSkills), so only the guest agent finds an entry of
+// the image with the name of the skill. The error is the same conflict as
+// that of composeKitSkills. It compares the untrusted text of the guest
+// with a fixed text, and never shows it.
+func kitSkillFailure(sb *Sandbox, op, guestText string) *Error {
+	if op != guestproto.OpKitStart || !strings.HasSuffix(guestText, kitSkillTaken) {
+		return nil
+	}
+	return &Error{
+		Code:    CodeConflict,
+		Reason:  ReasonKitInvalid,
+		Message: "sandbox " + sb.Name + ": a required agent-skill@1 request of the kits cannot show its skill: its skills folder has an entry with the same name",
+		Hint:    "Use kits whose skills do not have the names of the entries in the skills folders of the image.",
+	}
+}
 
 // kitAgentHandler is the kit handler of the agent context and the skills.
 type kitAgentHandler struct{}
