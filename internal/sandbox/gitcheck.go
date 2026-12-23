@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/workspace"
 )
 
@@ -47,15 +48,15 @@ func trustedCommonDir(ws workspace.Info) (common string, ok bool) {
 	if ws.GitDir == "" || ws.WorkTree == "" {
 		return "", false
 	}
-	gitReal, err := filepath.EvalSymlinks(ws.GitDir)
+	gitReal, err := realpath.Eval(ws.GitDir)
 	if err != nil {
 		return "", false
 	}
-	commonReal, err := filepath.EvalSymlinks(ws.CommonDir)
+	commonReal, err := realpath.Eval(ws.CommonDir)
 	if err != nil {
 		return "", false
 	}
-	treeReal, err := filepath.EvalSymlinks(ws.WorkTree)
+	treeReal, err := realpath.Eval(ws.WorkTree)
 	if err != nil {
 		return "", false
 	}
@@ -76,11 +77,11 @@ func trustedCommonDir(ws workspace.Info) (common string, ok bool) {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(gitReal, p)
 	}
-	backReal, err := filepath.EvalSymlinks(filepath.Clean(p))
+	backReal, err := realpath.Eval(filepath.Clean(p))
 	if err != nil {
 		return "", false
 	}
-	wantReal, err := filepath.EvalSymlinks(filepath.Join(treeReal, ".git"))
+	wantReal, err := realpath.Eval(filepath.Join(treeReal, ".git"))
 	if err != nil || backReal != wantReal {
 		return "", false
 	}

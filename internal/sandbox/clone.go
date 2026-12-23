@@ -15,6 +15,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/workspace"
 )
@@ -165,7 +166,7 @@ func (m *manager) cloneMounts(ws workspace.Info, extra []backend.Mount) ([]backe
 	gws := guestPath(ws.Path)
 	mounts := []backend.Mount{{Source: ws.RealPath, Destination: cloneSourceDir, ReadOnly: true}}
 	if common != "" {
-		real, err := filepath.EvalSymlinks(common)
+		real, err := realpath.Eval(common)
 		if err != nil {
 			return nil, errInvalid("Examine the linked worktree.", "cannot read the main Git directory %s: %s", common, cleanText(err.Error(), maxErrText))
 		}
@@ -205,7 +206,7 @@ func mainGitDir(repo string) string {
 	if d == "" {
 		return ""
 	}
-	real, err := filepath.EvalSymlinks(d)
+	real, err := realpath.Eval(d)
 	if err != nil {
 		return ""
 	}

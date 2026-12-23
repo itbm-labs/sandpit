@@ -20,6 +20,7 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // CompareOptions are the options of Compare.
@@ -1022,8 +1023,12 @@ func (c *comparer) merged(q string) (kind, link string, raw bool) {
 	switch m := fi.Mode(); {
 	case m.IsDir():
 		return TypeDir, "", false
-	case m&fs.ModeSymlink != 0:
+	case realpath.MayLink(m):
 		link, err := c.h.readlink(q)
+		if err != nil && m&fs.ModeSymlink == 0 {
+			// An irregular entry of Windows that is not a junction.
+			break
+		}
 		if err != nil {
 			// The check cannot see the target, so it refuses the link.
 			return TypeSymlink, "/", false
@@ -1141,8 +1146,12 @@ func (h *hostFS) foldedEntry(p string) (kind, link string) {
 	switch m := fi.Mode(); {
 	case m.IsDir():
 		return TypeDir, ""
-	case m&fs.ModeSymlink != 0:
-		if link, err = h.readlink(p); err != nil {
+	case realpath.MayLink(m):
+		if link, err = h.readlink(p); err != nil && m&fs.ModeSymlink == 0 {
+			// An irregular entry of Windows that is not a junction.
+			break
+		}
+		if err != nil {
 			// The check cannot see the target, so it refuses the link.
 			link = "/"
 		}

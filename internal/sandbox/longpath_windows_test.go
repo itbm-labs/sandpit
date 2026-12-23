@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/itbm/sandpit/internal/backend"
 )
 
 // shortPath returns the path p with short names (8.3). It skips the test
@@ -63,5 +65,40 @@ func TestWindowsShortSkillStore(t *testing.T) {
 	missing := filepath.Join(base, "missing")
 	if got := longHostPath(missing); got != missing {
 		t.Errorf("longHostPath(%q) = %q", missing, got)
+	}
+}
+
+// TestWindowsProtectedMount checks that no form of a path to a Sandpit
+// folder passes as a mount source.
+func TestWindowsProtectedMount(t *testing.T) {
+	te := newTestEnv(t)
+	base := realTempDir(t)
+	secret := filepath.Join(base, "sandpit data")
+	if err := os.Mkdir(secret, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	te.mi.protected = append(te.mi.protected, secret)
+	link := filepath.Join(base, "innocent")
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, secret).CombinedOutput(); err != nil {
+		t.Fatalf("mklink: %v: %s", err, out)
+	}
+	unc := `\\localhost\` + strings.Replace(secret, ":", "$", 1)
+	for _, p := range []string{secret, link, `\\?\` + secret, `\\?\` + link, strings.ToUpper(secret), shortPath(t, secret), unc} {
+		if _, err := os.Stat(p); err != nil {
+			t.Logf("skip %s: %v", p, err)
+			continue
+		}
+		_, err := te.mi.checkMounts([]backend.Mount{{Source: p, Destination: "/data"}})
+		if err == nil || err.Code != CodeForbidden {
+			t.Errorf("%s: error %v, want %s", p, err, CodeForbidden)
+		}
+	}
+	ok := filepath.Join(base, "ok")
+	if err := os.Mkdir(ok, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	got, err := te.mi.checkMounts([]backend.Mount{{Source: `\\?\` + ok, Destination: "/data"}})
+	if err != nil || len(got) != 1 || got[0].Source != ok {
+		t.Errorf("a good folder: %+v, %v", got, err)
 	}
 }

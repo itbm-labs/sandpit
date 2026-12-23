@@ -15,6 +15,8 @@ import (
 	"unicode"
 	"unicode/utf16"
 	"unicode/utf8"
+
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Default limits of ExtractTar.
@@ -786,7 +788,7 @@ func WriteTar(w io.Writer, src string, opts TarOptions) error {
 	// Walk the real folder when src is a link that FollowLinks resolved.
 	walkRoot := src
 	if opts.FollowLinks {
-		if r, err := filepath.EvalSymlinks(src); err == nil {
+		if r, err := realpath.Eval(src); err == nil {
 			walkRoot = r
 		}
 	}

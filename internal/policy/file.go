@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // The policy file marks a rule that an approval added with the key
@@ -478,7 +480,7 @@ func readPolicyFile(path string) ([]byte, error) {
 func writeFileAtomic(path string, data []byte) (err error) {
 	target := path
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		if real, err := filepath.EvalSymlinks(path); err == nil {
+		if real, err := realpath.Eval(path); err == nil {
 			target = real
 		}
 	}

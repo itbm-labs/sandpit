@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Sources of an agent socket.
@@ -273,7 +275,7 @@ func dial(ctx context.Context, path string, uid int) (net.Conn, error) {
 // checkSocket resolves symbolic links in path and checks the socket and its
 // folder. It returns the resolved path, which dial connects to.
 func checkSocket(path string, uid int) (string, error) {
-	resolved, err := filepath.EvalSymlinks(path)
+	resolved, err := realpath.Eval(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return "", &SocketError{Path: path, Reason: "does not exist", Err: err}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Config is the configuration of a Runner. FromSettings makes it from the
@@ -70,7 +71,7 @@ var exeDir = sync.OnceValue(func() string {
 	if err != nil {
 		return ""
 	}
-	if real, err := filepath.EvalSymlinks(exe); err == nil {
+	if real, err := realpath.Eval(exe); err == nil {
 		exe = real
 	}
 	return filepath.Dir(exe)
@@ -188,7 +189,7 @@ func (r *Runner) checkProgram(dir, p string) (string, string) {
 	if problem := r.owner.check(dir, true); problem != "" {
 		return "", problem
 	}
-	real, err := filepath.EvalSymlinks(p)
+	real, err := realpath.Eval(p)
 	if err != nil {
 		return "", fmt.Sprintf("cannot follow the links of %s: %v", p, pathErr(err))
 	}

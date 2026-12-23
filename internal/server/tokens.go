@@ -16,6 +16,7 @@ import (
 	"github.com/itbm/sandpit/internal/approvals"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/portfwd"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/internal/templates"
 	"github.com/itbm/sandpit/internal/tokens"
@@ -184,7 +185,7 @@ func within(root, path string) bool {
 func realPath(path string) (string, error) {
 	cur, rest := path, ""
 	for range maxPathDepth {
-		real, err := filepath.EvalSymlinks(cur)
+		real, err := realpath.Eval(cur)
 		if err == nil {
 			if rest == "" {
 				return real, nil

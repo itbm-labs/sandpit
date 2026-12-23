@@ -464,7 +464,7 @@ jobs:
             ./internal/vmm/openvmm/... ./internal/vmm/diskusage/... `
             ./internal/workspace/... ./internal/sshagent/... ./internal/review/... `
             ./internal/orgpolicy/... ./internal/editor/... ./internal/tokens/... `
-            ./internal/fswatch/... ./internal/neterr/... ./internal/portfwd/... `
+            ./internal/fswatch/... ./internal/neterr/... ./internal/realpath/... ./internal/portfwd/... `
             ./internal/guestproto/... ./pkg/client/...
           go test -count=1 -timeout 5m -run '^TestRotationBlocked$' ./internal/audit/
 

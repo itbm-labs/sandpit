@@ -19,6 +19,7 @@ import (
 
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fswatch"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Guard timing. Tests change them.
@@ -201,7 +202,7 @@ func (g *guard) addDir(p string, flags int) *dirGuard {
 	}
 	// Guard the real folder, so that a link that the user made (for
 	// example ".git -> ../store/repo.git") does not look like a change.
-	real, err := filepath.EvalSymlinks(abs)
+	real, err := realpath.Eval(abs)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			g.openFailedAlert(abs, err)

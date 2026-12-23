@@ -16,6 +16,8 @@ import (
 	"runtime"
 	"slices"
 	"time"
+
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Limits of decision hooks.
@@ -283,7 +285,7 @@ func checkHookFile(o hookOwner, path string) (string, error) {
 	if problem := o.check(dir, true); problem != "" {
 		return "", unsafe(problem)
 	}
-	real, err := filepath.EvalSymlinks(path)
+	real, err := realpath.Eval(path)
 	if err != nil {
 		return "", unsafe(fmt.Sprintf("cannot follow the links of %s: %v", path, hookPathErr(err)))
 	}

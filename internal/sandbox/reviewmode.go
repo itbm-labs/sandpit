@@ -20,6 +20,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/guestproto"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/review"
 	"github.com/itbm/sandpit/internal/workspace"
 )
@@ -94,7 +95,7 @@ func (m *manager) reviewMounts(ws workspace.Info) ([]backend.Mount, []string, *E
 		warnings = append(warnings, forgedCommonDirWarning(ws))
 	}
 	if common != "" {
-		if real, err := filepath.EvalSymlinks(common); err == nil && !within(real, ws.RealPath) {
+		if real, err := realpath.Eval(common); err == nil && !within(real, ws.RealPath) {
 			if xerr := m.checkProtected(real); xerr != nil {
 				return nil, nil, xerr
 			}
@@ -807,7 +808,7 @@ func (m *manager) newReviewRun(e *entry, sb *Sandbox, mt backend.Mount, src revi
 // a Sandpit folder.
 func (m *manager) openWorkspace(sb *Sandbox, mt backend.Mount) (*os.Root, *Error) {
 	hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again."
-	real, err := filepath.EvalSymlinks(mt.Source)
+	real, err := realpath.Eval(mt.Source)
 	if err != nil {
 		return nil, newError(CodeConflict, hint, "the workspace %s of sandbox %s does not exist any more", mt.Source, sb.Name)
 	}

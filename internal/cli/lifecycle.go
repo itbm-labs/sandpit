@@ -18,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/hostcreds"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/workspace"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -137,7 +138,7 @@ func (a *app) hostPath(p string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
+	if r, err := realpath.Eval(p); err == nil {
 		p = r
 	}
 	return p, nil
@@ -153,8 +154,8 @@ func sameHostFolder(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ra, err1 := filepath.EvalSymlinks(a)
-	rb, err2 := filepath.EvalSymlinks(b)
+	ra, err1 := realpath.Eval(a)
+	rb, err2 := realpath.Eval(b)
 	return err1 == nil && err2 == nil && ra == rb
 }
 
@@ -166,7 +167,7 @@ func (a *app) hostPathKeepLink(p string) (string, error) {
 		return p, err
 	}
 	dir := filepath.Dir(p)
-	if r, err := filepath.EvalSymlinks(dir); err == nil {
+	if r, err := realpath.Eval(dir); err == nil {
 		dir = r
 	}
 	return filepath.Join(dir, filepath.Base(p)), nil

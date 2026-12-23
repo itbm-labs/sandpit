@@ -14,6 +14,7 @@ import (
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/helperproto"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // Replay of host file events.
@@ -246,7 +247,7 @@ func hostFolder(p string) bool {
 	if err != nil || !fi.IsDir() {
 		return false
 	}
-	real, err := filepath.EvalSymlinks(p)
+	real, err := realpath.Eval(p)
 	return err == nil && real == p
 }
 

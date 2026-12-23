@@ -19,6 +19,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm/sandpit/internal/paths"
+	"github.com/itbm/sandpit/internal/realpath"
 	"github.com/itbm/sandpit/internal/service"
 	"github.com/itbm/sandpit/internal/version"
 	"github.com/itbm/sandpit/pkg/api"
@@ -165,7 +166,7 @@ func daemonExe() string {
 // daemonBinary finds sandpitd: next to the CLI binary, then in PATH.
 func (a *app) daemonBinary() (string, error) {
 	if exe, err := a.probes.executable(); err == nil {
-		if r, err := filepath.EvalSymlinks(exe); err == nil {
+		if r, err := realpath.Eval(exe); err == nil {
 			exe = r
 		}
 		p := filepath.Join(filepath.Dir(exe), daemonExe())

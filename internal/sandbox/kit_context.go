@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -19,6 +18,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/guestproto"
 	"github.com/itbm/sandpit/internal/kits"
+	"github.com/itbm/sandpit/internal/realpath"
 )
 
 // The agent context and the skills of the kits: agent-context@1,
@@ -795,7 +795,7 @@ func validKitSkillName(s string) bool {
 // The log and the error never give the path.
 func (m *manager) readSkillStore(sandbox, dir string) (map[string]bool, error) {
 	const hint = "Give the real path of the host skill store, with no symbolic link in it and outside the Sandpit folders, or turn the host skill store off: --kit-skills-host-mode off"
-	real, err := filepath.EvalSymlinks(dir)
+	real, err := realpath.Eval(dir)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		m.log.Info("the host skill store does not exist; the kit skills folders get no host skills", "sandbox", sandbox)
