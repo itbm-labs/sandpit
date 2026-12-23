@@ -330,6 +330,7 @@ import (
 	"github.com/itbm/sandpit/internal/secrets"
 	"github.com/itbm/sandpit/internal/sshagent"
 	"github.com/itbm/sandpit/internal/templates"
+	"github.com/itbm/sandpit/internal/workspace"
 )
 
 // Error codes. The server maps them to HTTP status codes.
@@ -535,7 +536,12 @@ type CreateRequest struct {
 	Shadows   []string
 	// Worktree makes a Git worktree and branch of Workspace on the host and
 	// uses it as the workspace.
-	Worktree  string
+	Worktree string
+	// WorktreeAllowed tells if the request can use the folder that Git gave
+	// for Worktree. The create is refused when it returns false. Nil allows
+	// each folder.
+	WorktreeAllowed func(workspace.Info) bool
+
 	Env       map[string]string
 	AgentArgs []string
 	Start     bool

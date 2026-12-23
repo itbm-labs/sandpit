@@ -467,22 +467,61 @@ func gitCommonDirInRoots(r *http.Request, ws string) bool {
 		return true
 	}
 	p, _ := principalOf(r)
-	return insideRoots(p.roots, info.CommonDir)
+	return realInRoots(p.roots, info.CommonDir)
+}
+
+// realInRoots tells if the real path of path is in the real path of one of
+// roots. It is for a path that the daemon found and that the request does
+// not give: such a path can come from a real path, and a root can have a
+// symbolic link in its path.
+func realInRoots(roots []string, path string) bool {
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	real, err := realPath(filepath.Clean(path))
+	return err == nil && insideRoots(realRoots(roots), real)
+}
+
+// worktreeCheck returns the check of the worktree of a create request
+// (sandbox.CreateRequest.WorktreeAllowed), or nil for the admin scope. A
+// sandbox can write the Git files that worktreeInRoots reads, and Git can
+// read them in another way. So the manager also checks the folder that it
+// got from Git, before a sandbox uses it.
+func worktreeCheck(r *http.Request) func(workspace.Info) bool {
+	if isAdmin(r) {
+		return nil
+	}
+	p, _ := principalOf(r)
+	return func(ws workspace.Info) bool {
+		return realInRoots(p.roots, ws.RealPath) && (ws.CommonDir == "" || realInRoots(p.roots, ws.CommonDir))
+	}
 }
 
 // worktreeInRoots tells if a worktree of branch for the workspace ws stays
 // in roots. workspace.CreateWorktree uses a linked worktree that has the
 // branch, or makes "<work tree>.worktrees/<branch>". So the work tree, the
-// folder "<work tree>.worktrees" and each linked worktree of the branch
-// must be in roots. It reads the Git files of the repository with size
+// folder "<work tree>.worktrees", the new folder in it and each linked
+// worktree of the branch must be in roots. It reads the Git files of the repository with size
 // limits, and gives false when it cannot read them.
+//
+// The workspace must be in roots as the request gives it. The other
+// folders come from its real path, so they must be in the real path of a
+// root: a root can have a symbolic link in its path.
 func worktreeInRoots(roots []string, ws, branch string) bool {
+	if !insideRoots(roots, ws) {
+		return false
+	}
 	real, err := realPath(filepath.Clean(ws))
 	if err != nil {
 		return false
 	}
+	roots = realRoots(roots)
 	top, ok := findWorkTree(real)
 	if !ok || !insideRoots(roots, top) || !insideRoots(roots, top+".worktrees") {
+		return false
+	}
+	// A part of the branch name can be a symbolic link in the folder.
+	if !insideRoots(roots, filepath.Join(top+".worktrees", filepath.FromSlash(branch))) {
 		return false
 	}
 	common, ok := gitCommonDir(top)
@@ -518,11 +557,28 @@ func worktreeInRoots(roots []string, ws, branch string) bool {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(dir, n, p)
 		}
-		if !insideRoots(roots, filepath.Dir(filepath.Clean(p))) {
+		// Git can record a path with a symbolic link in it.
+		tree, err := realPath(filepath.Dir(filepath.Clean(p)))
+		if err != nil || !insideRoots(roots, tree) {
 			return false
 		}
 	}
 	return true
+}
+
+// realRoots returns the real path of each root. It leaves out a root that
+// is not absolute or that it cannot resolve, so that root allows nothing.
+func realRoots(roots []string) []string {
+	out := make([]string, 0, len(roots))
+	for _, root := range roots {
+		if !filepath.IsAbs(root) {
+			continue
+		}
+		if real, err := realPath(filepath.Clean(root)); err == nil {
+			out = append(out, real)
+		}
+	}
+	return out
 }
 
 // findWorkTree returns the top folder of the Git work tree that holds dir:

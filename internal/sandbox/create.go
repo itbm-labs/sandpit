@@ -1406,7 +1406,16 @@ func (m *manager) makeWorktree(ctx context.Context, req CreateRequest, agent str
 		return workspace.Info{}, errInvalid(hint, "cannot make the worktree %q: %s",
 			cleanText(branch, 128), cleanText(err.Error(), maxErrText))
 	}
-	return m.inspectWorkspace(p)
+	ws, xerr := m.inspectWorkspace(p)
+	if xerr != nil {
+		return workspace.Info{}, xerr
+	}
+	// The error does not give the folder: the caller must not see it.
+	if req.WorktreeAllowed != nil && !req.WorktreeAllowed(ws) {
+		return workspace.Info{}, newError(CodeForbidden, "Use another branch, or remove the worktree of the branch with git worktree remove.",
+			"the worktree of the branch %q is not in a folder that the request can use", cleanText(branch, 128))
+	}
+	return ws, nil
 }
 
 // plausibleBranch refuses branch names that Git never accepts, so that a
