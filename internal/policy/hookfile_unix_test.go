@@ -12,7 +12,12 @@ import (
 
 // TestCheckHookFile checks the owner and mode checks of a hook program.
 func TestCheckHookFile(t *testing.T) {
-	root := t.TempDir()
+	// checkHookFile gives the real path. On macOS, /tmp is a link to
+	// /private/tmp.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(root, 0o755); err != nil {
 		t.Fatal(err)
 	}

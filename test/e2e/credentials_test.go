@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,7 +22,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
 )
@@ -46,6 +50,49 @@ func (d *Daemon) setSecret(t testing.TB, service, value string, args ...string) 
 	}
 	if strings.Contains(r.Stdout+r.Stderr, value) {
 		t.Errorf("secret set shows the value")
+	}
+}
+
+// servePrivateAddresses returns the private addresses that the DNS of the
+// test host gives for the names hosts of fakeNames, and makes the FakeNet
+// serve them. Some networks give a private address for the name of a public
+// service. The gateway refuses such a name before it sends anything to the
+// FakeNet, unless an IP rule allows the address (see
+// policy.RulePrivateAddress and allowAddresses). With the rule, the gateway
+// sends CONNECT for the address on the transparent path, and the request
+// must not leave the test host. With public addresses, the result is empty.
+//
+// Call it before the first sandbox starts: the proxy of the FakeNet reads
+// its names with no lock.
+func (f *FakeNet) servePrivateAddresses(t testing.TB, hosts ...string) []netip.Addr {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var out []netip.Addr
+	for _, h := range hosts {
+		addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", h)
+		if err != nil {
+			t.Fatalf("the test host cannot resolve %s: %v. The gateway sends to the FakeNet only names that resolve on the host", h, err)
+		}
+		for _, a := range addrs {
+			a = a.WithZone("").Unmap()
+			if !policy.IsPrivate(a) || slices.Contains(out, a) {
+				continue
+			}
+			t.Logf("the DNS of the test host gives the private address %s for %s; the FakeNet serves it", a, h)
+			f.names[a.String()] = true
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// allowAddresses adds an IP rule for port 443 of each address, as a user
+// does for a service with a private address.
+func (d *Daemon) allowAddresses(t testing.TB, addrs []netip.Addr) {
+	t.Helper()
+	for _, a := range addrs {
+		d.addRule(t, "allow", "network", netip.AddrPortFrom(a, 443).String())
 	}
 }
 
@@ -252,6 +299,7 @@ func headerValues(h http.Header) string {
 // tokens, and that no log, record or event has a real value.
 func TestCredentials(t *testing.T) {
 	d, f := netDaemon(t, nil)
+	private := f.servePrivateAddresses(t, "api.github.com", "github.com")
 	events := collectEvents(t, d, "alert", "network.decision")
 
 	real1 := fakeSecret("sk-ant-api03-e2e-")
@@ -357,6 +405,7 @@ func TestCredentials(t *testing.T) {
 	})
 
 	t.Run("github", func(t *testing.T) {
+		d.allowAddresses(t, private)
 		gh := strings.TrimSpace(d.Sh(t, name, `printf '%s %s' "$GH_TOKEN" "$GITHUB_TOKEN"`))
 		phs := strings.Fields(gh)
 		if len(phs) != 2 || !strings.HasPrefix(phs[0], "ghp_sandpit") || phs[0] == realGH {

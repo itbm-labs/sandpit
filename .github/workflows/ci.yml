@@ -38,6 +38,15 @@
 # input and looks for " <job id> ", so that "sdk" does not also select
 # "sdk-macos". A name that is not a job ID selects no job.
 #
+# A manual run also has the input "e2e_run", a go test -run pattern, so that
+# a maintainer can repeat only some tests of the e2e and e2e-libkrun jobs.
+# It is also text that a person typed, so it goes only to the environment
+# variable E2E_RUN. The jobs give make the text "$$E2E_RUN" in double
+# quotes: the shell of the recipe reads the variable, and neither make nor
+# a shell reads the value as code. For a push and a pull request, E2E_RUN
+# is empty, and an empty pattern runs all tests. A job still leaves out the
+# tests of its -skip pattern, and a pattern that matches no test passes.
+#
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 
 name: CI
@@ -51,6 +60,10 @@ on:
       jobs:
         description: "The IDs of the jobs to run, with spaces between them, for example: windows macos. all runs every job."
         default: all
+        type: string
+      e2e_run:
+        description: "A go test -run pattern for the e2e and e2e-libkrun jobs, for example: ^TestKitContext$. Empty runs all their tests."
+        default: ""
         type: string
 
 permissions:
@@ -336,7 +349,8 @@ jobs:
             ./internal/helperproto/... ./internal/guestproto/... \
             ./internal/fswatch/... ./internal/service/... ./internal/sshagent/... \
             ./internal/review/... ./internal/workspace/... ./internal/orgpolicy/... \
-            ./internal/secrets/... ./pkg/client/...
+            ./internal/secrets/... ./internal/portfwd/... ./internal/credhelper/... \
+            ./internal/policy/... ./pkg/client/...
 
       # Each step runs also when an earlier step fails, so that one run
       # shows all the failures.
@@ -437,7 +451,9 @@ jobs:
             ./internal/vmm/openvmm/... ./internal/vmm/diskusage/... `
             ./internal/workspace/... ./internal/sshagent/... ./internal/review/... `
             ./internal/orgpolicy/... ./internal/editor/... ./internal/tokens/... `
-            ./internal/fswatch/... ./pkg/client/...
+            ./internal/fswatch/... ./internal/neterr/... ./internal/portfwd/... `
+            ./internal/guestproto/... ./pkg/client/...
+          go test -count=1 -timeout 5m -run '^TestRotationBlocked$' ./internal/audit/
 
       # Each step runs also when an earlier step fails, so that one run
       # shows all the failures.
@@ -557,13 +573,17 @@ jobs:
           SANDPIT_TEST_REQUIRE_IPV6: "1"
           SANDPIT_E2E_ORG: "1"
           SANDPIT_E2E_MOTO: "1"
+          # Only some tests, in a manual run (see the start of this file).
+          E2E_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e_run || '' }}
         # The remote job runs the tests of REMOTE_E2E_TESTS, and the sdk
         # job runs the tests of SDK_E2E_TESTS.
-        run: make e2e E2E_FLAGS="-v -count=1 -timeout 30m -skip '$REMOTE_E2E_TESTS|$SDK_E2E_TESTS'"
+        run: make e2e E2E_FLAGS="-v -count=1 -timeout 30m -skip '$REMOTE_E2E_TESTS|$SDK_E2E_TESTS' -run \"\$\$E2E_RUN\""
       # As root, the tests of the organisation policy write their own
       # bundles and change the folder of a running daemon. The
-      # organisation subtest of TestEventSinks also needs root.
+      # organisation subtest of TestEventSinks also needs root. A manual run
+      # of only some tests (e2e_run) leaves this step out.
       - name: Organisation policy tests as root
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.e2e_run == '' }}
         run: |
           sudo env SANDPIT_E2E_REQUIRE=1 SANDPIT_E2E_ORG=1 "SANDPIT_E2E_RUNSC=$SANDPIT_E2E_RUNSC" \
             "$RUNNER_TEMP/e2e.test" -test.v -test.count=1 -test.timeout 20m -test.run '^(TestOrg|TestEventSinks)'
@@ -891,6 +911,8 @@ jobs:
           # The runners and the guest kernel have IPv6. A test that needs
           # IPv6 fails here, and does not skip.
           SANDPIT_TEST_REQUIRE_IPV6: "1"
+          # Only some tests, in a manual run (see the start of this file).
+          E2E_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.e2e_run || '' }}
         # Each sandbox boots a VM, and each new daemon makes the base disks
         # of its templates in a builder VM, so the run takes longer than
         # the gVisor run. The run has all tests but the tests of
@@ -898,7 +920,7 @@ jobs:
         # the microVM code here: TestKit* (kits in a microVM), TestMove*
         # (the move of the disk image of a microVM) and
         # TestMCPGatewayStdio (an MCP server in a helper microVM).
-        run: make e2e E2E_FLAGS="-v -count=1 -timeout 100m -skip '$SDK_E2E_TESTS'"
+        run: make e2e E2E_FLAGS="-v -count=1 -timeout 100m -skip '$SDK_E2E_TESTS' -run \"\$\$E2E_RUN\""
 
       # The kernel log tells about KVM errors, and about the system calls
       # that the seccomp filter of a helper refused when it logs them.

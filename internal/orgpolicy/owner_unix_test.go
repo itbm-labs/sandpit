@@ -103,10 +103,15 @@ func TestOwnerRuleUnix(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			dir := bundleDir(t, k, minimalDoc)
+			// The errors have real paths. On macOS, /tmp is a link to
+			// /private/tmp.
+			dir, err := filepath.EvalSymlinks(bundleDir(t, k, minimalDoc))
+			if err != nil {
+				t.Fatal(err)
+			}
 			check := c.setup(t, dir)
 			want := strings.ReplaceAll(c.want, "PARENT", filepath.Dir(dir))
-			err := checkOwner(check, testRule())
+			err = checkOwner(check, testRule())
 			if want == "" {
 				if err != nil {
 					t.Fatalf("checkOwner: %v", err)
@@ -194,7 +199,11 @@ func TestOwnerOtherUserAsRoot(t *testing.T) {
 		base := filepath.Dir(dir)
 		sticky := filepath.Join(base, "sticky")
 		mkdir(t, sticky, 0o1777)
-		inner := filepath.Join(sticky, "inner")
+		realSticky, err := filepath.EvalSymlinks(sticky)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inner := filepath.Join(realSticky, "inner")
 		symlink(t, dir, inner)
 		if err := os.Lchown(inner, nobody, nobody); err != nil {
 			t.Fatal(err)

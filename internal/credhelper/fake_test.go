@@ -189,11 +189,22 @@ func copyExe(dst string) error {
 func helperDir(t *testing.T, names ...string) string {
 	t.Helper()
 	bin := fakeBinary(t)
-	dir := t.TempDir()
+	dir := realTempDir(t)
 	for _, n := range names {
 		if err := os.Link(bin, filepath.Join(dir, ProgramName(n))); err != nil {
 			t.Fatal(err)
 		}
+	}
+	return dir
+}
+
+// realTempDir returns a new folder with no symbolic link in its path. On
+// macOS, /tmp is a link to /private/tmp, and the runner gives real paths.
+func realTempDir(t *testing.T) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
 	return dir
 }

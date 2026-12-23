@@ -522,7 +522,7 @@ as a normal user, as for phase 2.
 | Daemon settings, CPU use and the stop of the daemon | `internal/config`, `internal/daemon`, `internal/vmm`, `internal/sandbox`, `internal/server`, `pkg/client` | `TestDaemonSettings`, `TestSandboxCPUUsage`, `TestDaemonShutdownAPI` |
 | Daemon user service | `internal/service`, `internal/cli` | `TestServiceE2E` in `internal/service` (see [Other tests on the host](#other-tests-on-the-host)) |
 | Desktop app | All packages of `desktop/`, and the front end in `desktop/frontend` (Vitest and Playwright) | `TestDesktopNoSockets`, `TestDesktopTray`, `TestDesktopApproval`, `TestDesktopTerminal`, `TestDesktopNoFrames`, `TestDesktopScreens`, `TestDesktopRealDaemon` (see [End-to-end tests of the desktop app](#end-to-end-tests-of-the-desktop-app)) |
-| openvmm backend (Windows) | `internal/vmm/openvmm`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/gateway/netstack`, `internal/winsec`, `internal/winjail`, `internal/fswatch`, `internal/peercred`, `internal/paths`, `internal/secrets`, `internal/fsevents`, `internal/workspace`, `internal/sshagent`, `internal/daemon`, `pkg/client`. Most of these tests run only on Windows. | The suite with `SANDPIT_E2E_BACKEND=openvmm` on a Windows host with the Windows Hypervisor Platform (`e2e-openvmm.yml`); `TestOpenVMMNeedsWindows` on Linux and macOS |
+| openvmm backend (Windows) | `internal/vmm/openvmm`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/gateway/netstack`, `internal/winsec`, `internal/neterr`, `internal/winjail`, `internal/fswatch`, `internal/peercred`, `internal/paths`, `internal/secrets`, `internal/fsevents`, `internal/workspace`, `internal/sshagent`, `internal/daemon`, `pkg/client`. Most of these tests run only on Windows. | The suite with `SANDPIT_E2E_BACKEND=openvmm` on a Windows host with the Windows Hypervisor Platform (`e2e-openvmm.yml`); `TestOpenVMMNeedsWindows` on Linux and macOS |
 
 Only CI boots the export VM and the review overlay of a microVM: the
 `kvm-smoke` job of `guest.yml` runs the `TestKVM` tests of
@@ -896,6 +896,14 @@ job IDs with spaces between them. Use it while you fix one platform:
 
 ```console
 $ gh workflow run ci.yml --ref my-branch -f jobs="windows macos"
+```
+
+The input `e2e_run` is a `go test -run` pattern for the jobs `e2e` and
+`e2e-libkrun`. Use it to repeat only some of the end-to-end tests:
+
+```console
+$ gh workflow run ci.yml --ref my-branch -f jobs="e2e-libkrun" \
+    -f e2e_run='^TestWorkspace'
 ```
 
 The job IDs are `lint`, `proto-check`, `test`, `fuzz`, `build`, `macos`,

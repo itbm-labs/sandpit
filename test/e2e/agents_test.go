@@ -260,6 +260,7 @@ func (n *valueNames) values() []string {
 // real value of the new services.
 func TestAgents(t *testing.T) {
 	d, f := netDaemon(t, nil)
+	private := f.servePrivateAddresses(t, "api.github.com", "github.com")
 	events := collectEvents(t, d, "alert", "network.decision")
 
 	realGH := fakeSecret("ghp_e2e")
@@ -445,6 +446,9 @@ func TestAgents(t *testing.T) {
 			return fmt.Errorf("no alert yet")
 		})
 	}
+
+	// After the policy subtest: its checks use only the template rules.
+	d.allowAddresses(t, private)
 
 	t.Run("copilot", func(t *testing.T) {
 		sb := sbs["copilot"].Name
