@@ -125,11 +125,20 @@ def test_stdin_and_recv(fake: Fake) -> None:
             assert frame is not None
             assert frame[0] == FRAME_STDOUT
             got += frame[1]
-        a.write(b"x" * 200_000)
-        a.close_stdin()
+        # Read during the write: cat stops reading when nobody reads its
+        # output, and the socket buffers on macOS hold only some KiB.
+        big = b"x" * 4_000_000
+
+        def write() -> None:
+            a.write(big)
+            a.close_stdin()
+
+        writer = threading.Thread(target=write)
+        writer.start()
         rest = io.BytesIO()
         assert a.run(stdout=rest) == 0
-        assert rest.getvalue() == b"x" * 200_000
+        writer.join()
+        assert rest.getvalue() == big
 
 
 def test_signal(fake: Fake) -> None:
