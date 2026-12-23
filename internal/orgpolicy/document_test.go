@@ -2,6 +2,7 @@ package orgpolicy
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -89,6 +90,11 @@ func TestParseDocumentDefaults(t *testing.T) {
 }
 
 func TestParseDocumentErrors(t *testing.T) {
+	// The path of a jsonl sink must be absolute on this system.
+	absA := "/a"
+	if runtime.GOOS == "windows" {
+		absA = "C:/a"
+	}
 	replace := func(old, new string) string {
 		if !strings.Contains(minimalDoc, old) {
 			panic(old)
@@ -172,8 +178,8 @@ func TestParseDocumentErrors(t *testing.T) {
 		{"kits allowed is a mapping", minimalDoc + "kits: {allowed: {a: b}}\n", "kits.allowed must be a list"},
 		{"kits allowed list of lists", minimalDoc + "kits: {allowed: [[a]]}\n", "not valid"},
 		{"bad sink", minimalDoc + "event_sinks: [{name: s, type: carrier}]\n", "type must be jsonl"},
-		{"same sink twice", minimalDoc + "event_sinks: [{name: s, type: jsonl, path: /a}, {name: s, type: jsonl, path: /b}]\n", "the name \"s\" is also"},
-		{"sink with an unknown key", minimalDoc + "event_sinks: [{name: s, type: jsonl, path: /a, colour: red}]\n", "unknown key colour"},
+		{"same sink twice", minimalDoc + "event_sinks: [{name: s, type: jsonl, path: " + absA + "}, {name: s, type: jsonl, path: " + absA + "b}]\n", "the name \"s\" is also"},
+		{"sink with an unknown key", minimalDoc + "event_sinks: [{name: s, type: jsonl, path: " + absA + ", colour: red}]\n", "unknown key colour"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

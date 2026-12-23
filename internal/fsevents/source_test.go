@@ -1,22 +1,33 @@
 package fsevents
 
 import (
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/itbm/sandpit/internal/guestproto"
 )
 
+// absPath makes the slash path p absolute on this OS: C:\w for /w on Windows.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + filepath.FromSlash(p)
+	}
+	return p
+}
+
 func TestCheckOptions(t *testing.T) {
+	w := absPath("/w")
 	bad := []Options{
 		{},
 		{Roots: []Root{{Path: "rel/path"}}},
-		{Roots: []Root{{Path: "/w", Exclude: []string{""}}}},
-		{Roots: []Root{{Path: "/w", Exclude: []string{"."}}}},
-		{Roots: []Root{{Path: "/w", Exclude: []string{"../x"}}}},
-		{Roots: []Root{{Path: "/w", Exclude: []string{"/abs"}}}},
-		{Roots: []Root{{Path: "/w", Exclude: []string{"a/../.."}}}},
-		{Roots: []Root{{Path: "/w"}}, MaxWatches: -1},
+		{Roots: []Root{{Path: w, Exclude: []string{""}}}},
+		{Roots: []Root{{Path: w, Exclude: []string{"."}}}},
+		{Roots: []Root{{Path: w, Exclude: []string{"../x"}}}},
+		{Roots: []Root{{Path: w, Exclude: []string{"/abs"}}}},
+		{Roots: []Root{{Path: w, Exclude: []string{"a/../.."}}}},
+		{Roots: []Root{{Path: w}}, MaxWatches: -1},
 		{Roots: make([]Root, MaxRoots+1)},
 	}
 	for i, o := range bad {
@@ -26,8 +37,8 @@ func TestCheckOptions(t *testing.T) {
 	}
 
 	roots, limit, err := checkOptions(Options{Roots: []Root{
-		{Path: "/w/", Exclude: []string{"node_modules", "a/./b/", `x\y`}},
-		{Path: "/src/app/.git"},
+		{Path: absPath("/w/"), Exclude: []string{"node_modules", "a/./b/", `x\y`}},
+		{Path: absPath("/src/app/.git")},
 	}}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +46,7 @@ func TestCheckOptions(t *testing.T) {
 	if limit != DefaultMaxWatches {
 		t.Errorf("limit %d, want %d", limit, DefaultMaxWatches)
 	}
-	if roots[0].path != "/w" || !roots[0].exclude["node_modules"] || !roots[0].exclude["a/b"] || roots[0].gitDir {
+	if roots[0].path != w || !roots[0].exclude["node_modules"] || !roots[0].exclude["a/b"] || roots[0].gitDir {
 		t.Errorf("root 0: %+v", roots[0])
 	}
 	if !roots[1].gitDir {
@@ -50,7 +61,7 @@ func TestCheckOptions(t *testing.T) {
 		{0, 128412, 32103},
 		{10, 3, 1},
 	} {
-		_, got, err := checkOptions(Options{Roots: []Root{{Path: "/w"}}, MaxWatches: c.max}, c.host)
+		_, got, err := checkOptions(Options{Roots: []Root{{Path: w}}, MaxWatches: c.max}, c.host)
 		if err != nil || got != c.want {
 			t.Errorf("max %d, host %d: limit %d (%v), want %d", c.max, c.host, got, err, c.want)
 		}

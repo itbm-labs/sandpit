@@ -193,7 +193,7 @@ func hardLinkWarning(ctx context.Context, abs, root string, shadows []string, li
 		linked++
 		if len(examples) < maxHardLinkExamples {
 			rel, _ := filepath.Rel(root, p)
-			examples = append(examples, strconv.Quote(rel))
+			examples = append(examples, strconv.Quote(filepath.ToSlash(rel)))
 		}
 		return nil
 	})
