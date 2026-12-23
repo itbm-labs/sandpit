@@ -707,3 +707,126 @@ func TestFSEventsBadRequest(t *testing.T) {
 		}
 	}
 }
+
+// TestReplayRefresh checks that refresh changes nothing: the hard link that
+// it tries never comes.
+func TestReplayRefresh(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "sub", "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "sub", "file"), []byte("data"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	before := replaySnapshot(t, nil, dir)
+	for _, p := range []string{".", "missing", "sub", "sub/file", "sub/folder", "sub/missing", "no/folder"} {
+		refresh(root, p)
+	}
+	checkReplaySame(t, before, replaySnapshot(t, nil, dir))
+	if _, err := os.Lstat(filepath.Join(dir, "sub", "missing")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("refresh made a file: %v", err)
+	}
+}
+
+// TestReplayReview checks the replay in the lower layer of a review
+// overlay. The overlay keeps the names of the lower layer, so it does not
+// show a file that a host program made, replaced or removed. After the
+// replay it shows the host version. The replay changes nothing in the lower
+// layer.
+func TestReplayReview(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("the test needs root, to mount an overlay")
+	}
+	top := t.TempDir()
+	if err := unix.Mount("tmpfs", top, "tmpfs", 0, ""); err != nil {
+		t.Skipf("cannot mount a tmpfs: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(top, unix.MNT_DETACH) })
+	sys := sysRoot(top)
+	lower, ws := sys.path(guestproto.ReviewLowerDir), sys.path("/ws")
+	for _, d := range []string{lower, ws, sys.path("/upper"), sys.path("/work")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write := func(name, text string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(lower, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replace := func(name, text string) {
+		t.Helper()
+		write(".tmp", text)
+		if err := os.Rename(filepath.Join(lower, ".tmp"), filepath.Join(lower, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, n := range []string{"replaced", "gone", "lost"} {
+		write(n, "old")
+	}
+	opts := "lowerdir=" + lower + ",upperdir=" + sys.path("/upper") + ",workdir=" + sys.path("/work")
+	if err := unix.Mount("overlay", ws, "overlay", unix.MS_NOSUID|unix.MS_NODEV, opts); err != nil {
+		t.Skipf("cannot mount an overlay: %v", err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(ws, unix.MNT_DETACH) })
+	want := func(when, name, text string) {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(ws, name))
+		switch {
+		case text == "" && !errors.Is(err, fs.ErrNotExist):
+			t.Errorf("%s: %s in the overlay: %q, %v; want no file", when, name, b, err)
+		case text != "" && (err != nil || string(b) != text):
+			t.Errorf("%s: %s in the overlay: %q, %v; want %q", when, name, b, err, text)
+		}
+	}
+	for n, text := range map[string]string{"replaced": "old", "gone": "old", "lost": "old", "new": ""} {
+		want("at the start", n, text)
+	}
+
+	var log bytes.Buffer
+	roots := []string{guestproto.ReviewLowerDir}
+	r, err := openFSReplay(sys, roots, newLogger(&log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.close()
+	r.setReview(sys, roots, "/ws")
+
+	replace("replaced", "host version")
+	if err := os.Remove(filepath.Join(lower, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	write("new", "new file")
+	before := replaySnapshot(t, nil, lower)
+	ack := r.replay([]guestproto.FSEvent{
+		fsEv(guestproto.FSRename, "replaced"), fsEv(guestproto.FSRemove, "gone"), fsEv(guestproto.FSCreate, "new"),
+	})
+	if ack.N != 3 || ack.Skipped != 0 {
+		t.Errorf("ack %+v", ack)
+	}
+	want("after the replay", "replaced", "host version")
+	want("after the replay", "gone", "")
+	want("after the replay", "new", "new file")
+	checkReplaySame(t, before, replaySnapshot(t, nil, lower))
+
+	// After an overflow, the replay does not know the names.
+	replace("lost", "host version")
+	if ack := r.replay([]guestproto.FSEvent{fsEv(guestproto.FSOverflow, "")}); ack.N != 1 || ack.Skipped != 0 {
+		t.Errorf("ack of the overflow %+v", ack)
+	}
+	want("after an overflow", "lost", "host version")
+	// The mount keeps its flags.
+	var st unix.Statfs_t
+	if err := unix.Statfs(ws, &st); err != nil || st.Flags&(unix.ST_NOSUID|unix.ST_NODEV) != unix.ST_NOSUID|unix.ST_NODEV {
+		t.Errorf("the flags of the overlay after the replay: %#x, %v", st.Flags, err)
+	}
+	if strings.Contains(log.String(), "failed") {
+		t.Errorf("the log: %s", log.String())
+	}
+}

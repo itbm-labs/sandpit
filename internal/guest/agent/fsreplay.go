@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/itbm/sandpit/internal/guestproto"
 )
 
@@ -51,6 +53,24 @@ import (
 // It also skips files on a read-only mount (EROFS) and programs that run
 // (ETXTBSY). The FSAck counts the skipped events.
 //
+// In a microVM, the shares are virtio-fs. The guest kernel keeps the inode
+// that a name leads to for the time that the host side gives with a lookup
+// (5 seconds for libkrun). A host program that replaces a file by a rename,
+// as most editors do, or that removes a file, thus leaves the old file in
+// the guest for this time. So before each event on a FUSE root, the replay
+// makes the kernel look up the name again (refresh). The guest then sees
+// the host change, and the inotify events come on the new file.
+//
+// In review mode, the root is the lower layer of the review overlay
+// (guestproto.ReviewLowerDir). The guest cannot write it, so the replay
+// makes no inotify events there. But the overlay keeps the inode of each
+// lower name with no time limit. When the lower name leads to another inode
+// later, each access in the overlay fails with ESTALE, and a new host file
+// does not show when the guest looked for its name before. So after a batch
+// with a create, a rename or a remove, the replay drops the names that the
+// overlay keeps (dropNames). A name that a program holds open, or that is
+// the working folder of a program, stays.
+//
 // Known limit: the replay undoes a host chmod that comes between its
 // fstat and its fchmod.
 
@@ -80,6 +100,9 @@ func (a *agent) fsEvents(req guestproto.Request, st net.Conn) {
 		return
 	}
 	defer r.close()
+	if rc := a.cfg.Review; rc != nil {
+		r.setReview(a.sys, req.Roots, rc.Path)
+	}
 	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
 		r.end(err)
 		return
@@ -103,8 +126,15 @@ type fsReplay struct {
 	// roots has one os.Root for each Request.Roots item. An item is nil
 	// when its root cannot be opened.
 	roots []*os.Root
-	log   *logger
-	now   func() time.Time
+	// fuse tells for each root if it is on a FUSE file system.
+	fuse []bool
+	// lower is the index of the root that is the lower layer of the review
+	// overlay, or -1. lowerPath and viewPath are the real paths of the
+	// lower layer and of the merged view.
+	lower               int
+	lowerPath, viewPath string
+	log                 *logger
+	now                 func() time.Time
 
 	// events and skipped count all the events and the skipped events.
 	events, skipped int64
@@ -132,7 +162,7 @@ func openFSReplay(sys sysRoot, roots []string, log *logger) (*fsReplay, error) {
 			return nil, fmt.Errorf("root %d of the file event request is not an absolute path", i)
 		}
 	}
-	r := &fsReplay{roots: make([]*os.Root, len(roots)), log: log, now: time.Now}
+	r := &fsReplay{roots: make([]*os.Root, len(roots)), fuse: make([]bool, len(roots)), lower: -1, log: log, now: time.Now}
 	for i, p := range roots {
 		root, err := os.OpenRoot(sys.path(filepath.Clean(p)))
 		if err != nil {
@@ -140,9 +170,33 @@ func openFSReplay(sys sysRoot, roots []string, log *logger) (*fsReplay, error) {
 			continue
 		}
 		r.roots[i] = root
+		r.fuse[i] = onFileSystem(root, unix.FUSE_SUPER_MAGIC)
 	}
 	log.printf("file event replay started for %d folders", len(roots))
 	return r, nil
+}
+
+// onFileSystem tells if the folder root is on a file system of the type
+// magic.
+func onFileSystem(root *os.Root, magic int64) bool {
+	f, err := root.Open(".")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var st unix.Statfs_t
+	return unix.Fstatfs(int(f.Fd()), &st) == nil && int64(st.Type) == magic
+}
+
+// setReview finds the root that is the lower layer of the review overlay.
+// view is the guest path of the merged view.
+func (r *fsReplay) setReview(sys sysRoot, roots []string, view string) {
+	for i, p := range roots {
+		if filepath.Clean(p) == guestproto.ReviewLowerDir {
+			r.lower, r.lowerPath, r.viewPath = i, sys.path(guestproto.ReviewLowerDir), sys.path(filepath.Clean(view))
+			return
+		}
+	}
 }
 
 // close closes the roots.
@@ -180,12 +234,26 @@ func (r *fsReplay) replay(events []guestproto.FSEvent) guestproto.FSAck {
 	// touched keeps the result for each folder. Thus the replay of a batch
 	// touches a folder only one time.
 	touched := make(map[replayDirKey]error)
+	names, all := false, false
 	for _, ev := range events {
+		if r.lower >= 0 {
+			switch ev.Kind {
+			case guestproto.FSOverflow:
+				names, all = true, true
+			case guestproto.FSCreate, guestproto.FSRename, guestproto.FSRemove:
+				names = names || int(ev.Root) == r.lower
+			}
+		}
 		if err := r.event(ev, touched); err != nil {
 			ack.Skipped++
 			if !expectedReplaySkip(err) {
 				r.fail(err)
 			}
+		}
+	}
+	if names {
+		if err := r.dropReviewNames(all); err != nil {
+			r.fail(err)
 		}
 	}
 	r.events += int64(ack.N)
@@ -242,6 +310,12 @@ func (r *fsReplay) event(ev guestproto.FSEvent, touched map[replayDirKey]error) 
 	}
 	p = path.Clean(p)
 	root := r.roots[ev.Root]
+	if r.fuse[ev.Root] {
+		refresh(root, p)
+	}
+	if int(ev.Root) == r.lower {
+		return nil // The guest cannot write the lower layer.
+	}
 	switch ev.Kind {
 	case guestproto.FSCreate, guestproto.FSWrite, guestproto.FSRename, guestproto.FSAttrib:
 		fi, err := root.Lstat(p)
@@ -288,6 +362,10 @@ func (r *fsReplay) overflow(touched map[replayDirKey]error) error {
 		if root == nil {
 			continue
 		}
+		if i == r.lower {
+			ok = true // replay drops the names of the review overlay.
+			continue
+		}
 		if err := r.touchDir(uint16(i), ".", touched); err == nil {
 			ok = true
 		} else if first == nil {
@@ -302,6 +380,61 @@ func (r *fsReplay) overflow(touched map[replayDirKey]error) error {
 	default:
 		return first
 	}
+}
+
+// refreshSource is the file that refresh tries to link. It is a regular
+// file on a file system that is never the file system of a root.
+const refreshSource = "/proc/version"
+
+// refresh makes the kernel ask the file server which inode the name p in
+// root has now, and get its attributes. The kernel does this for the name of
+// a new hard link, also when the time of the name that it keeps has not
+// ended (LOOKUP_EXCL). The link never comes: it fails with EEXIST when the
+// name exists, and else with EXDEV, because refreshSource is on another file
+// system. Thus the file server gets a lookup only, and refresh needs no
+// result.
+func refresh(root *os.Root, p string) {
+	if p == "." {
+		return
+	}
+	dir, err := root.OpenFile(path.Dir(p), os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return
+	}
+	defer dir.Close()
+	_ = unix.Linkat(unix.AT_FDCWD, refreshSource, int(dir.Fd()), path.Base(p), 0)
+}
+
+// dropReviewNames makes the kernel forget the names that the review overlay
+// keeps. With lower, it also forgets the names of the lower layer: after an
+// overflow, the replay does not know which names changed. The overlay goes
+// first, because its names hold the lower ones.
+func (r *fsReplay) dropReviewNames(lower bool) error {
+	err := dropNames(r.viewPath, unix.OVERLAYFS_SUPER_MAGIC, unix.MS_NOSUID|unix.MS_NODEV)
+	if err == nil && lower {
+		// The review share is read-only (mountData in vminit_linux.go).
+		err = dropNames(r.lowerPath, unix.FUSE_SUPER_MAGIC, unix.MS_RDONLY)
+	}
+	return err
+}
+
+// dropNames remounts the file system of the type magic at the mount point
+// p, with the flags that it has. A remount changes nothing else, but the
+// kernel then drops each name of the file system that nothing uses. When
+// another file system is at p, for example because root in the guest
+// unmounted it, dropNames does nothing.
+func dropNames(p string, magic int64, flags uintptr) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(p, &st); err != nil {
+		return &fs.PathError{Op: "statfs", Path: p, Err: err}
+	}
+	if int64(st.Type) != magic {
+		return nil
+	}
+	if err := unix.Mount("", p, "", unix.MS_REMOUNT|flags, ""); err != nil {
+		return &fs.PathError{Op: "remount", Path: p, Err: err}
+	}
+	return nil
 }
 
 // replayTouchFile replays an event on the regular file p. It opens the file

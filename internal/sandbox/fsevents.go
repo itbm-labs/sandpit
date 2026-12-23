@@ -33,8 +33,16 @@ import (
 // the other mounts under a root are not watched, because the guest does
 // not see the host files there.
 //
+// In review mode on a microVM backend, the only root is the workspace. Its
+// guest root is guestproto.ReviewLowerDir, the lower layer of the review
+// overlay. The guest agent makes no inotify events there. It makes the
+// guest kernel forget the old names, because the overlay else fails with
+// ESTALE for a file that a host program replaced (guest/agent/fsreplay.go).
+// On the gVisor backend, the host kernel has the overlay, and there is no
+// replay.
+//
 // The replay runs only when all of these are true:
-//   - the sandbox is in direct mode;
+//   - the sandbox is in direct mode, or in review mode on a microVM backend;
 //   - the daemon has a Source;
 //   - file_events.enabled was on at the start of the sandbox;
 //   - the guest agent lists guestproto.FeatureFSEvents.
@@ -124,12 +132,14 @@ type fsPlan struct {
 // and at most guestproto.MaxFSRoots. The host roots are for the Source, and
 // guest has the guest path of each root for guestproto.Request.Roots. Each
 // root excludes the shadow folders and the guest paths of the other mounts
-// under it, relative to the root.
+// under it, relative to the root. The review mount of a microVM is a root
+// too, with the lower layer as its guest path.
 func fileEventRoots(sb *Sandbox) ([]fsevents.Root, []string) {
 	var roots []fsevents.Root
 	var guest []string
 	for i, mt := range sb.Mounts {
-		if mt.ReadOnly || len(mt.Destination) > guestproto.MaxFSPath || !hostFolder(mt.Source) {
+		lower := mt.Review && reviewInGuest(sb)
+		if (mt.ReadOnly && !lower) || len(mt.Destination) > guestproto.MaxFSPath || !hostFolder(mt.Source) {
 			continue
 		}
 		if len(roots) == guestproto.MaxFSRoots {
@@ -157,9 +167,26 @@ func fileEventRoots(sb *Sandbox) ([]fsevents.Root, []string) {
 			}
 		}
 		roots = append(roots, r)
-		guest = append(guest, mt.Destination)
+		if lower {
+			guest = append(guest, guestproto.ReviewLowerDir)
+		} else {
+			guest = append(guest, mt.Destination)
+		}
 	}
 	return roots, guest
+}
+
+// reviewInGuest tells if sb is in review mode and the guest kernel has the
+// review overlay. This is so on the microVM backends.
+func reviewInGuest(sb *Sandbox) bool {
+	if sb.Mode != ModeReview {
+		return false
+	}
+	switch sb.Backend {
+	case backendLibkrun, backendVZ, backendOpenVMM:
+		return true
+	}
+	return false
 }
 
 // hostFolder tells if p is a folder on the host, and if no part of p is a
@@ -214,7 +241,7 @@ func (rt *runtime) fileEventsStart(sb *Sandbox) FileEventsStart {
 }
 
 // newFSPlan returns the file event replay of the runtime, or nil when the
-// sandbox has no replay. A sandbox in direct mode keeps the settings of
+// sandbox has no replay. A sandbox that can have a replay keeps the settings of
 // its start also when the daemon has no Source, so that a later daemon
 // with a Source uses the values of the start.
 func (rt *runtime) newFSPlan() *fsPlan {
@@ -223,7 +250,7 @@ func (rt *runtime) newFSPlan() *fsPlan {
 	current := rt.e.rt == rt && !rt.e.gone
 	sb := cloneSandbox(rt.e.sb)
 	m.mu.Unlock()
-	if !current || sb.Mode != ModeDirect {
+	if !current || (sb.Mode != ModeDirect && !reviewInGuest(sb)) {
 		return nil
 	}
 	fe := rt.fileEventsStart(sb)

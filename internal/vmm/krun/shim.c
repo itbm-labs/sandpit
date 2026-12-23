@@ -267,7 +267,18 @@ int32_t sk_add_disk(const sk_lib *k, uint32_t ctx, const char *id,
 int32_t sk_add_share(const sk_lib *k, uint32_t ctx, const char *tag,
 		     const char *path, bool read_only)
 {
-	return k->add_virtiofs4(ctx, tag, path, 0, read_only, KRUN_SEMANTICS_LINUX_COMPLETE);
+	/*
+	 * With LINUX_COMPLETE, libkrun tells the guest kernel to keep the
+	 * attributes of a file for 5 seconds. When a host program makes a file
+	 * longer in this time, the guest reads the new data only up to the old
+	 * size. No function of the API sets this time. With LINUX_SIMPLIFIED,
+	 * the time is 0. On Linux, libkrun 1.19 does nothing else with this
+	 * value, except that it does not offer ID-mapped mounts to the guest.
+	 * The header tells that the files then belong to the process that asks.
+	 * That is only so on macOS: src/devices/src/virtio/fs/linux does not
+	 * read the value. Check this again before an update of libkrun.
+	 */
+	return k->add_virtiofs4(ctx, tag, path, 0, read_only, KRUN_SEMANTICS_LINUX_SIMPLIFIED);
 }
 
 int32_t sk_add_net(const sk_lib *k, uint32_t ctx, const char *path, int fd,

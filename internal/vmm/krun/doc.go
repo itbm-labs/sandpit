@@ -53,7 +53,9 @@
 //  3. The boot folder: krun_disable_implicit_init, krun_add_virtiofs3 with
 //     the root tag (read-only), krun_fs_add_overlay_file for /init.krun.
 //  4. krun_add_disk3 for each disk.
-//  5. krun_add_virtiofs4 for each share.
+//  5. krun_add_virtiofs4 for each share, with the simplified Linux
+//     semantics: the guest keeps no attributes, so it sees the new size of
+//     a file at once after a host write.
 //  6. krun_add_net_unixgram, when the VM has a network card.
 //  7. krun_disable_implicit_console, then krun_add_serial_console_default
 //     and krun_set_kernel_console when the VM has a console. The kernel

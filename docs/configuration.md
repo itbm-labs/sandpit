@@ -158,7 +158,7 @@ drivers:
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
 | `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
 | `ssh_agent.socket` | empty | The socket of the SSH agent on the host that the daemon forwards to sandboxes. Empty means the first socket of a fixed list that passes the checks of the daemon. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. The daemon reads the value for each new guest connection, so a change has an effect at once, also for running sandboxes. See [The SSH agent socket of the host](credentials.md#the-ssh-agent-socket-of-the-host). |
-| `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. A change applies at the next start of a sandbox. A running sandbox keeps the value of its start, also when the daemon restarts. See [File watchers](workspaces.md#file-watchers). |
+| `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. In review mode on a microVM backend, the setting makes the guest look for changed files again (see [Host changes in a microVM](workspaces.md#host-changes-in-a-microvm)). A change applies at the next start of a sandbox. A running sandbox keeps the value of its start, also when the daemon restarts. See [File watchers](workspaces.md#file-watchers). |
 | `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. The daemon also watches at most a quarter of the host limit `fs.inotify.max_user_watches` for each sandbox. Above the lower number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. This key does not apply on macOS. See [Large workspaces](workspaces.md#large-workspaces). |
 | `templates.base_image` | `ghcr.io/sandpit/base:1` | The base image: the template of the `shell` agent and of the builder sandbox, and the base of the [official agent templates](templates.md#official-templates). Give a registry reference. The reference is part of the name of each official agent template, so a change gives new names, and the next use of each agent builds its template again. The daemon and the CLI read this key. A change has an effect at once for new sandboxes. |
 | `oauth.browser_shim` | `true` | Set `BROWSER` in each sandbox to the Sandpit browser shim, `/run/sandpit-browser/sandpit-browser`. The shim sends each URL that a program in the sandbox opens to the daemon. The daemon checks the URL and the network policy of the sandbox. Then it opens the URL in a browser on the host. A change applies at the next start of a sandbox. See [OAuth and the browser shim](#oauth-and-the-browser-shim). |
@@ -587,10 +587,15 @@ read the XDG variables there.
 | State | `%LOCALAPPDATA%\sandpit\state` |
 | Runtime | `%LOCALAPPDATA%\sandpit\run`, or `%LOCALAPPDATA%\sp` when the sockets of a sandbox in `sandpit\run` would be too long |
 
-- The daemon gives each new folder an access list for your user and
-  LocalSystem only.
+- Sandpit makes your user the owner of each new folder, and gives the
+  folder an access list for your user and LocalSystem only.
 - The daemon does not start when the runtime folder is a symbolic link or
   a junction, belongs to another user, or another account can write to it.
+- The owner of the runtime folder can also be the Administrators group.
+  Windows makes this group the owner of a new folder when you make it in an
+  elevated terminal ("Run as administrator"). Sandpit accepts such a folder
+  when only your user, LocalSystem and Administrators can write to it. The
+  daemon then makes your user the owner.
 - The API is a named pipe, not a socket file. See
   [Start the daemon on Windows](install.md#start-the-daemon-on-windows).
 - A socket path on Windows has at most 107 bytes. When the path of

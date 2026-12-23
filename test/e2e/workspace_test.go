@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/itbm/sandpit/pkg/api"
 )
@@ -20,6 +21,43 @@ func fileOwner(t testing.TB, path string) (int, int) {
 		t.Fatal(err)
 	}
 	return fileOwnerIDs(fi)
+}
+
+// nameDelay is the longest time that a microVM guest keeps a name of a
+// shared folder after a host change of that name: 5 seconds in the guest
+// kernel. docs/workspaces.md tells it.
+const nameDelay = 5 * time.Second
+
+// replaceFile writes data to a new file and renames it over p, as most
+// editors save a file.
+func replaceFile(t testing.TB, p, data string) {
+	t.Helper()
+	tmp := p + ".tmp"
+	writeFile(t, tmp, data)
+	if err := os.Rename(tmp, p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// waitGuest checks that script prints want in the sandbox name after a host
+// change of a name. With gVisor, the guest must see the change at once. A
+// microVM guest has nameDelay and some time for the command.
+func waitGuest(t testing.TB, d *Daemon, name, script, want string) {
+	t.Helper()
+	if Backend() == backendGVisor {
+		if out := d.Sh(t, name, script); out != want {
+			t.Errorf("%s: %q, want %q", script, out, want)
+		}
+		return
+	}
+	start := time.Now()
+	Poll(t, nameDelay+5*time.Second, fmt.Sprintf("the guest output %q", want), func() error {
+		if r := d.Exec(t, name, "sh", "-c", script); r.Stdout != want {
+			return fmt.Errorf("%s: %s", script, r)
+		}
+		return nil
+	})
+	t.Logf("the guest saw the host change after %v", time.Since(start).Round(time.Millisecond))
 }
 
 func TestWorkspaceDirect(t *testing.T) {
@@ -53,6 +91,18 @@ func TestWorkspaceDirect(t *testing.T) {
 	if out := d.Sh(t, sb.Name, "ls "+ws+"/from-host"); out != "moved.txt\n" {
 		t.Errorf("guest list after a host rename: %q", out)
 	}
+	// Most editors save a file with a rename of a new file over the old
+	// one. A microVM guest can keep the old name for up to nameDelay (see
+	// "Host changes in a microVM" in docs/workspaces.md). The replay of the file
+	// event usually ends that earlier.
+	moved := filepath.Join(ws, "from-host", "moved.txt")
+	d.Sh(t, sb.Name, "cat "+moved)
+	replaceFile(t, moved, "replaced by a rename\n")
+	waitGuest(t, d, sb.Name, "cat "+moved, "replaced by a rename\n")
+	if err := os.Remove(moved); err != nil {
+		t.Fatal(err)
+	}
+	waitGuest(t, d, sb.Name, "test -e "+moved+" || echo gone", "gone\n")
 	d.Sh(t, sb.Name, "rm -r "+ws+"/from-guest")
 	if err := mustNotExist(filepath.Join(ws, "from-guest")); err != nil {
 		t.Errorf("a guest removal does not show on the host: %v", err)

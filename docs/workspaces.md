@@ -10,7 +10,7 @@ and file watchers.
 
 | Mode | How it works | The agent writes to host files |
 | --- | --- | --- |
-| `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. | Yes, in the workspace only |
+| `direct` | The host folder is in the sandbox at the same absolute path. Changes show at once on both sides. For a microVM, see [Host changes in a microVM](#host-changes-in-a-microvm). | Yes, in the workspace only |
 | `mountless` | No host files. The agent works in the template working folder, `/home/agent/workspace`, on the sandbox disk. | No |
 | `clone` | The host repository is read-only at `/run/sandbox/source`. The agent works in a private clone. The host gets a `sandpit-<name>` Git remote. | No |
 | `review` | The host folder is the read-only lower layer of an overlay. `sandpit diff` shows the changes, and `sandpit apply` copies them to the host. See [Review mode](#review-mode). | Only after `apply` |
@@ -427,9 +427,16 @@ changes that the stopped sandboxes lose.
   cross-device link" (`EXDEV`). Most tools then copy the folder and remove
   the old folder, as `mv` does. The diff then shows the removal of the old
   folder and each entry of the new folder.
-- Sandpit does not replay host file events in review mode. Programs in the
-  sandbox see the host changes of the files that the sandbox did not
-  change. But they get no inotify events for these changes.
+- Programs in the sandbox see the host changes of the files that the
+  sandbox did not change. But they get no inotify events for these changes,
+  because Sandpit does not replay host file events in review mode. For a
+  microVM, see also [Host changes in a microVM](#host-changes-in-a-microvm).
+- On the `gvisor` backend, the overlay keeps the names that the sandbox
+  looked for. When a host program then replaces or removes such a file, the
+  sandbox can see the old file until its next start. Most editors replace a
+  file when they save it. A new host file can also stay hidden, when the
+  sandbox looked for its name before. To correct this, stop the sandbox and
+  start it again.
 - The sandbox can have only read-only extra folders.
 - Apply never writes a path in `.git`. Commits that the agent makes in the
   sandbox stay in the sandbox. To get the commits of the agent, use
@@ -492,6 +499,45 @@ machine with virtio-fs:
   folders. macOS can ask you for permission when a workspace is in
   Documents, Desktop, Downloads or iCloud Drive.
 
+### Host changes in a microVM
+
+The kernel of a microVM keeps some data about the files in a shared folder.
+On the `libkrun` backend:
+
+- When a host program writes to a file, the sandbox sees the new data and
+  the new size at once.
+- When a host program replaces a file, or removes or renames it, the kernel
+  can use the old file for up to 5 seconds. Most editors replace a file when
+  they save it. No setting of libkrun changes this time.
+- The [file watcher](#file-watchers) of Sandpit makes the kernel look for
+  the file again, usually in less than one second. It does this in the
+  folders that the sandbox can write.
+
+The full 5 seconds can thus apply in these conditions:
+
+- The file is in a read-only extra folder.
+- `file_events.enabled` is `false`.
+- The daemon does not watch the folder (see
+  [Large workspaces](#large-workspaces)).
+- Too many files change at the same time (more than 4096 paths).
+
+The `vz` and `openvmm` backends can also use old data for a short time.
+
+A program that has the old file open continues to use the old file, as on
+Linux without a sandbox.
+
+In review mode, the overlay in the sandbox keeps the files that it found
+before with no time limit. The daemon also watches the workspace of a
+sandbox in review mode on a microVM backend, and tells the sandbox to look
+for the changed files again. When the daemon does not watch the folder, or
+when a program in the sandbox has the old file open, two problems can occur:
+
+- A file that a host program replaced gives the error "Stale file handle".
+- A new host file does not show, when the sandbox looked for its name
+  before.
+
+To correct this, stop the sandbox and start it again.
+
 ## Workspaces on Windows
 
 On Windows, the openvmm backend shares each host folder with virtio-fs. A
@@ -505,6 +551,9 @@ guest path:
   refuses a network path (`\\server\share\...`), a device path
   (`\\?\...` or `\\.\...`) and a path with an alternate data stream (a
   colon after the drive).
+- `--mount C:\src\reference:/reference:ro` gives an extra folder another
+  path in the sandbox. The colon after the drive letter does not end the
+  source. The destination is always a Linux path.
 - Paths in error messages and logs of the sandbox are guest paths.
 
 A file with no Linux owner, for example a file that a Windows program
@@ -556,7 +605,9 @@ process of each sandbox has only your user ID on the host. Thus the files
 that root and `agent` make in the workspace belong to your user on the
 host. The helper cannot change to the ID of another guest user or group.
 Thus a write in the workspace by another guest user, or by a process with
-another group ID, gives the error "Operation not permitted".
+another group ID, gives the error "Operation not permitted". A change of
+the owner to root or to another guest user, for example
+`sudo chown root:root FILE`, gives the error "Invalid argument".
 
 A daemon that runs as root gives the sandbox no user namespace. Root in
 the sandbox then makes files that belong to root on the host, in the
@@ -762,9 +813,11 @@ watch mode. The sandbox does not get these events from the host itself.
 Thus the daemon watches the host folders, and the guest agent replays each
 host change in the sandbox.
 
-The replay works only for a sandbox in direct mode. A sandbox in review
-mode gets no replay (see [Limits of review mode](#limits-of-review-mode)).
-In direct mode:
+The replay gives events only to a sandbox in direct mode. A sandbox in
+review mode gets no events (see
+[Limits of review mode](#limits-of-review-mode)). But on a microVM backend,
+the daemon also watches the workspace of a sandbox in review mode (see
+[Host changes in a microVM](#host-changes-in-a-microvm)). In direct mode:
 
 - The daemon watches the workspace and the extra folders that the sandbox
   can write.

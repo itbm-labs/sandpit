@@ -984,8 +984,9 @@ failed stream opens again with a backoff of 0.2 s to 30 s. A confirmed
 batch and the end of the guest connection set the backoff back to 0.2 s.
 The watch and the batch that the guest did not confirm stay.
 
-The replay runs only in direct mode, when `file_events.enabled` was on at
-the start of the sandbox, and when the guest agent lists `fs-events`. The
+The replay runs in direct mode, and in review mode on a microVM backend
+(see below). `file_events.enabled` must be on at the start of the sandbox,
+and the guest agent must list `fs-events`. In direct mode, the
 roots are the folder mounts that the guest can write, in the order of
 `Sandbox.Mounts` (the workspace first), at most 256. Each root excludes the
 shadow folders and the guest paths of the other mounts under it. The
@@ -1006,6 +1007,25 @@ it changes the mode of the folder or of its parent. The replay does not use
 works in one `os.Root` for each root. It skips links, paths that are not
 `filepath.IsLocal`, missing paths, read-only mounts (`EROFS`) and running
 programs (`ETXTBSY`).
+
+In a microVM, the guest kernel keeps the inode of a name in a virtio-fs
+share for 5 s (the entry time of libkrun, which has no setting). After a
+rename over a file, the name leads to the old file for this time. So on a
+FUSE root, the replay first makes the kernel look up the name again. It
+calls `linkat` with `/proc/version` as the source and the name as the
+target. The kernel looks up the target of a link with no use of its cache,
+and then the call always fails, because the target exists or is on another
+file system. The host gets only the lookup. The attribute time is 0
+(`KRUN_SEMANTICS_LINUX_SIMPLIFIED`), so a host write needs no replay.
+
+In review mode on a microVM backend, the root is the lower layer of the
+overlay, `guestproto.ReviewLowerDir`. The guest gets no inotify event.
+overlayfs keeps the inode of each lower name, and also each name that it did
+not find, with no time limit. After a batch with a create, a rename, a
+remove or an overflow, the replay thus remounts the overlay with the same
+options. After an overflow, it also remounts the lower layer, because it
+does not know which names changed. A remount drops all names that no
+program uses.
 
 gVisor keeps its host file open and can close it much later. Thus the host
 watcher uses `IN_MODIFY`, not `IN_CLOSE_WRITE`, to find writes.

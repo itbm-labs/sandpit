@@ -658,6 +658,22 @@ func TestReviewDiscard(t *testing.T) {
 	if got := d.Sh(t, name, "cat "+ws+"/a.txt"); got != "host a2\n" {
 		t.Errorf("the guest does not see a host change of a discarded file: %q", got)
 	}
+	// A microVM guest also sees a file that the host replaces with a
+	// rename, and a new file with a name that the sandbox looked for before.
+	// On gVisor, the overlay of the host keeps the old names until the next
+	// start. This is a known limit (see "Limits of review mode" in
+	// docs/workspaces.md), so the test does these checks only for a microVM.
+	if Backend() != backendGVisor {
+		d.Sh(t, name, "cat "+ws+"/keep.txt && test ! -e "+ws+"/later.txt")
+		replaceFile(t, filepath.Join(ws, "keep.txt"), "replaced by a rename\n")
+		writeFile(t, filepath.Join(ws, "later.txt"), "later\n")
+		waitGuest(t, d, name, "cat "+ws+"/keep.txt "+ws+"/later.txt", "replaced by a rename\nlater\n")
+		if err := os.Remove(filepath.Join(ws, "later.txt")); err != nil {
+			t.Fatal(err)
+		}
+		waitGuest(t, d, name, "test -e "+ws+"/later.txt || echo gone", "gone\n")
+	}
+	samePaths(t, "the changes after the host changes", d.nameOnly(t, name), []string{"d", "d/x.txt"})
 
 	// A discard of the removal of a folder.
 	d.MustRun(t, "apply", name, "--discard", "d")
