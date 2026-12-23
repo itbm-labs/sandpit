@@ -10,6 +10,7 @@ from ..models.workspace_mode import WorkspaceMode
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.display_size import DisplaySize
     from ..models.kit_options import KitOptions
     from ..models.kit_ref_args import KitRefArgs
     from ..models.mount import Mount
@@ -65,6 +66,7 @@ class SandboxCreate:
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.
+        display (DisplaySize | Unset): The screen size of a virtual display, from 640x480 to 3840x2160.
         worktree (str | Unset): Make a Git worktree and a branch with this name on the host, and use it as the
             workspace.
         env (SandboxCreateEnv | Unset):
@@ -101,6 +103,7 @@ class SandboxCreate:
     mounts: list[Mount] | Unset = UNSET
     shadows: list[str] | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
+    display: DisplaySize | Unset = UNSET
     worktree: str | Unset = UNSET
     env: SandboxCreateEnv | Unset = UNSET
     agent_args: list[str] | Unset = UNSET
@@ -145,6 +148,10 @@ class SandboxCreate:
         ssh_agent: dict[str, Any] | Unset = UNSET
         if not isinstance(self.ssh_agent, Unset):
             ssh_agent = self.ssh_agent.to_dict()
+
+        display: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.display, Unset):
+            display = self.display.to_dict()
 
         worktree = self.worktree
 
@@ -204,6 +211,8 @@ class SandboxCreate:
             field_dict["shadows"] = shadows
         if ssh_agent is not UNSET:
             field_dict["ssh_agent"] = ssh_agent
+        if display is not UNSET:
+            field_dict["display"] = display
         if worktree is not UNSET:
             field_dict["worktree"] = worktree
         if env is not UNSET:
@@ -227,6 +236,7 @@ class SandboxCreate:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.kit_options import KitOptions  # noqa: PLC0415
         from ..models.kit_ref_args import KitRefArgs  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
@@ -277,6 +287,13 @@ class SandboxCreate:
             ssh_agent = UNSET
         else:
             ssh_agent = SSHAgentConfig.from_dict(_ssh_agent)
+
+        _display = d.pop("display", UNSET)
+        display: DisplaySize | Unset
+        if isinstance(_display, Unset):
+            display = UNSET
+        else:
+            display = DisplaySize.from_dict(_display)
 
         worktree = d.pop("worktree", UNSET)
 
@@ -329,6 +346,7 @@ class SandboxCreate:
             mounts=mounts,
             shadows=shadows,
             ssh_agent=ssh_agent,
+            display=display,
             worktree=worktree,
             env=env,
             agent_args=agent_args,

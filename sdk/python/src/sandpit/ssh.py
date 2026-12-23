@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import queue
 import threading
-from typing import Final, Self
+from typing import ClassVar, Final, Self
 
 import anyio
 import anyio.abc
@@ -48,6 +48,11 @@ class SSHConnection:
     at the end of the stream.
     """
 
+    # The text of the error of a send after close, and the name of the
+    # reader thread. DisplayConnection changes them.
+    _closed_text: ClassVar[str] = _CLOSED_TEXT
+    _thread_name: ClassVar[str] = "sandpit-ssh-read"
+
     def __init__(self, ws: SyncWebSocket) -> None:
         self._ws = ws
         self._queue: queue.Queue[bytes | SDKError | None] = queue.Queue(_QUEUE)
@@ -56,7 +61,7 @@ class SSHConnection:
         self._ended = False
         self._timeout: float | None = None
         self._lock = threading.Lock()
-        threading.Thread(target=self._read, name="sandpit-ssh-read", daemon=True).start()
+        threading.Thread(target=self._read, name=self._thread_name, daemon=True).start()
 
     def _read(self) -> None:
         item: bytes | SDKError | None
@@ -117,7 +122,7 @@ class SSHConnection:
     def sendall(self, data: bytes) -> None:
         """Send all the bytes of data."""
         if self._ws.closed:
-            raise RequestError(_CLOSED_TEXT)
+            raise RequestError(self._closed_text)
         view = memoryview(bytes(data))
         while view:
             self._ws.send(bytes(view[:_SEND_CHUNK]))

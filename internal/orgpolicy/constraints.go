@@ -37,6 +37,8 @@ type Constraints struct {
 	Plugins               Switch
 	ImportEnv             Switch
 	MirrorHostCredentials Switch
+	// Display is the sandboxes.display switch of the document.
+	Display Switch
 	// Helpers are the credential helpers that secrets can use. Empty
 	// means all.
 	Helpers []string
@@ -66,6 +68,7 @@ func (b *Bundle) Constraints() *Constraints {
 		BrowserShim:           d.Sandboxes.BrowserShim,
 		Docker:                d.Sandboxes.Docker,
 		Plugins:               d.Sandboxes.Plugins,
+		Display:               d.Sandboxes.Display,
 		ImportEnv:             d.Secrets.ImportEnv,
 		MirrorHostCredentials: d.Mirror.HostCredentials,
 		Helpers:               slices.Clone(d.Secrets.Helpers),
@@ -122,6 +125,9 @@ func (c *Constraints) BrowserShimAllowed() bool { return c.switchAllows(c.sw().B
 
 // DockerAllowed tells if a sandbox can get a Docker engine.
 func (c *Constraints) DockerAllowed() bool { return c.switchAllows(c.sw().Docker) }
+
+// DisplayAllowed tells if a sandbox can have a display.
+func (c *Constraints) DisplayAllowed() bool { return c.switchAllows(c.sw().Display) }
 
 // PluginsAllowed tells if the daemon can use driver plug-ins.
 func (c *Constraints) PluginsAllowed() bool { return c.switchAllows(c.sw().Plugins) }

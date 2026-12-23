@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/mcpdef"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -252,6 +253,11 @@ func (v *validator) spec(s *Spec, field string) {
 	v.secrets(s, field+".secrets")
 	v.sshAgent(s, field+".ssh_agent")
 	v.mcpSelect(s, field+".mcp")
+	if s.Display != "" {
+		if _, err := display.ParseSize(s.Display); err != nil {
+			v.add(field+".display", "%s", err.Error())
+		}
+	}
 	if len(s.Setup) > MaxSetupLines {
 		v.add(field+".setup", "the entry has %d setup lines; the limit is %d", len(s.Setup), MaxSetupLines)
 	}

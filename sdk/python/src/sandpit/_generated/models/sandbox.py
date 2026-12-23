@@ -14,6 +14,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
+    from ..models.display_size import DisplaySize
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -89,6 +90,7 @@ class Sandbox:
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.
+        display (DisplaySize | Unset): The screen size of a virtual display, from 640x480 to 3840x2160.
         labels (SandboxLabels | Unset): Labels of the sandbox, for tools such as `sandpit env up`. A
             sandbox has at most 32 labels. A key has 1 to 128 characters:
             lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -125,6 +127,7 @@ class Sandbox:
     ports: list[Port] | Unset = UNSET
     clone: CloneInfo | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
+    display: DisplaySize | Unset = UNSET
     labels: SandboxLabels | Unset = UNSET
     cpu_usage_ns: int | Unset = UNSET
     review: ReviewInfo | Unset = UNSET
@@ -209,6 +212,10 @@ class Sandbox:
         if not isinstance(self.ssh_agent, Unset):
             ssh_agent = self.ssh_agent.to_dict()
 
+        display: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.display, Unset):
+            display = self.display.to_dict()
+
         labels: dict[str, Any] | Unset = UNSET
         if not isinstance(self.labels, Unset):
             labels = self.labels.to_dict()
@@ -271,6 +278,8 @@ class Sandbox:
             field_dict["clone"] = clone
         if ssh_agent is not UNSET:
             field_dict["ssh_agent"] = ssh_agent
+        if display is not UNSET:
+            field_dict["display"] = display
         if labels is not UNSET:
             field_dict["labels"] = labels
         if cpu_usage_ns is not UNSET:
@@ -288,6 +297,7 @@ class Sandbox:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
+        from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -389,6 +399,13 @@ class Sandbox:
         else:
             ssh_agent = SSHAgentConfig.from_dict(_ssh_agent)
 
+        _display = d.pop("display", UNSET)
+        display: DisplaySize | Unset
+        if isinstance(_display, Unset):
+            display = UNSET
+        else:
+            display = DisplaySize.from_dict(_display)
+
         _labels = d.pop("labels", UNSET)
         labels: SandboxLabels | Unset
         if isinstance(_labels, Unset):
@@ -444,6 +461,7 @@ class Sandbox:
             ports=ports,
             clone=clone,
             ssh_agent=ssh_agent,
+            display=display,
             labels=labels,
             cpu_usage_ns=cpu_usage_ns,
             review=review,

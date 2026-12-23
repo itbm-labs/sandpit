@@ -220,6 +220,7 @@ func orgConstraintRows(t *table, c *api.OrgConstraints) {
 	t.row("SSH agent:", orgSwitchText(c.SshAgent))
 	t.row("Browser shim:", orgSwitchText(c.BrowserShim))
 	t.row("Docker:", orgSwitchText(c.Docker))
+	t.row("Display:", orgSwitchText(c.Display))
 	t.row("Driver plug-ins:", orgSwitchText(c.Plugins))
 	t.row("Mirror host credentials:", orgSwitchText(c.MirrorHostCredentials))
 	t.row("Credential helpers:", orgListText(c.Helpers))

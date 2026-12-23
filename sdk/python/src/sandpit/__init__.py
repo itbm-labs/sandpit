@@ -16,8 +16,9 @@ ssh:// host uses the system ssh program and "sandpit system dial-stdio" on
 the remote computer.
 
 The streams of the API have their own objects: events and ocsf_events
-(EventStream), attach (AttachSession), dial_ssh (SSHConnection), and
-copy_from, copy_to and stat for files. Write a tar stream from a sandbox
+(EventStream), attach (AttachSession), dial_ssh (SSHConnection),
+dial_display (DisplayConnection), and copy_from, copy_to and stat for
+files. Write a tar stream from a sandbox
 to the host only with extract_tar.
 """
 
@@ -25,6 +26,7 @@ from ._open_enums import is_known, open_enums
 from ._version import __version__
 from .attach import DEFAULT_DETACH_KEYS, MAX_FRAME, AsyncAttachSession, AttachSession, Detacher
 from .client import DEFAULT_MAX_PATCH_BYTES, AsyncByteStream, AsyncClient, ByteStream, Client, Env, RawClient
+from .display import MAX_DISPLAY_MESSAGE, MAX_DISPLAY_VIEWERS, AsyncDisplayConnection, DisplayConnection
 from .errors import (
     Code,
     DetachedError,
@@ -134,6 +136,8 @@ __all__ = [
     "IDLE_TIMEOUT",
     "LOCAL_BASE_URL",
     "LOCAL_DIAL_TIMEOUT",
+    "MAX_DISPLAY_MESSAGE",
+    "MAX_DISPLAY_VIEWERS",
     "MAX_ERROR_BODY",
     "MAX_FRAME",
     "MAX_OCSF_RECORD",
@@ -152,6 +156,7 @@ __all__ = [
     "AsyncByteStream",
     "AsyncClient",
     "AsyncDaemonTransport",
+    "AsyncDisplayConnection",
     "AsyncEventStream",
     "AsyncOCSFEventStream",
     "AsyncSSHConnection",
@@ -163,6 +168,7 @@ __all__ = [
     "DaemonTransport",
     "DetachedError",
     "Detacher",
+    "DisplayConnection",
     "Env",
     "EventStream",
     "ForeignDaemonError",

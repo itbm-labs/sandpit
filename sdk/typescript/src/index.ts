@@ -97,6 +97,7 @@ export {
   type ParseHostOptions,
 } from "./host.js";
 export { checkRuntimeDir, defaultSocket, pipeName, runtimeDir, windowsRuntimeDir, type PathEnv } from "./paths.js";
+export { DisplayStream, MAX_DISPLAY_MESSAGE, MAX_DISPLAY_VIEWERS } from "./display.js";
 export { MAX_SSH_MESSAGE, SSHStream } from "./ssh.js";
 export { cleanLines, cleanText } from "./text.js";
 export {

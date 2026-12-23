@@ -210,6 +210,7 @@ An error has a JSON body with a stable code:
 | `forbidden` | 403 | The request is not permitted. |
 | `not_found` | 404 | The object does not exist. |
 | `conflict` | 409 | The request conflicts with the current state. |
+| `too_many_requests` | 429 | A limit of open connections is reached, for example 4 viewers of a display. Try again when a connection closes. |
 | `internal` | 500 | An error in the daemon. |
 | `not_implemented` | 501 | This version of Sandpit does not have the feature. The message is "FEATURE is not available in this version of Sandpit." |
 | `unavailable` | 503 | A part of the daemon or of the host is not available. |
@@ -230,6 +231,7 @@ Some errors also have `reason`, a stable detail code. Use it together with
 | `kit_capability_unsupported` | A kit needs a capability type that this daemon does not support. The message names the type. |
 | `kit_approval_required` | The kits ask for more than their grant, and the daemon cannot ask for an approval. The hint gives the kits to approve. |
 | `kit_credential_missing` | A kit needs a credential that has no secret. |
+| `display_off` | The sandbox has no display. The code is `conflict`. |
 
 ### Idempotency
 
@@ -697,6 +699,41 @@ a client reaches it only through the API. See
   old guest agent, stop and start the sandbox.
 - The event stream gets an `ssh.session` event when a connection opens and
   when it closes.
+
+## Display
+
+A sandbox that you make with a display has a virtual X server with a VNC
+server. The VNC server has no network port: a viewer reaches it only
+through the API. See [Show the screen of a sandbox](display.md).
+
+| Task | Request |
+| --- | --- |
+| Make a sandbox with a display | `POST /v1/sandboxes` with `"display": {"width": 1280, "height": 800}` |
+| Get the state of the display | `GET /v1/sandboxes/{id}/display` |
+| Open a VNC viewer connection | `GET /v1/sandboxes/{id}/display/connect` (a WebSocket) |
+
+- `display` in a create request gives the screen size in pixels: the width
+  is from 640 to 3840, the height from 480 to 2160. Another size gives
+  `400 invalid_argument`. The size is fixed at create. The sandbox object
+  has the same `display` field.
+- `GET /v1/sandboxes/{id}/display` needs the `read` scope. It gives
+  `enabled`, `width`, `height`, `state` (`off`, `starting`, `ready` or
+  `failed`), `viewers` (the open viewer connections), `server` (the
+  programs, for example `Xvnc`), `restarts` and `error`. A sandbox with no
+  display gives `enabled` false and the state `off`.
+- `GET /v1/sandboxes/{id}/display/connect` needs the `run` scope. It
+  upgrades the connection to a WebSocket. Each binary message carries bytes
+  of one RFB connection (RFC 6143), in each direction. The VNC server
+  offers the security type None. A message is at most 1 MiB.
+- The daemon does not read the RFB data.
+- A sandbox with no display gives `409 conflict` with the reason
+  `display_off`. A sandbox that does not run gives `409 conflict`. A
+  sandbox with 4 open viewers gives `429 too_many_requests`. An
+  organisation policy that does not allow the display gives
+  `403 forbidden` with the reason `org_locked`. A VNC server that is not
+  ready, or an old guest agent, gives `503 unavailable`.
+- The event stream gets a `display.connected` event when a viewer connects,
+  and a `display.disconnected` event when it disconnects.
 
 ## Policy
 
@@ -1449,6 +1486,8 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `token` | The daemon made, revoked or refused an API token: `action` (`created`, `revoked` or `refused`), `id`, `name`, `scope` and `transport` (`local`, `ssh` or `tls`). It never has the value of a token. |
 | `kit.phase` | A step of the kits of a sandbox started or ended: `sandbox`, `phase` (`install` or `runtime`), `step`, `state` (`started`, `done` or `failed`) and `error`. |
 | `ssh.session` | An SSH connection to a sandbox opened or closed: `sandbox`, `session`, `state` (`opened` or `closed`), `bytes_in`, `bytes_out`, `duration_ms` and `error`. It never has the data of the session. |
+| `display.connected` | A VNC viewer connected to the display of a sandbox: `sandbox`, `viewer` (the ID of the connection), `client` (the token name, the certificate subject or the transport) and `viewers` (the open connections). |
+| `display.disconnected` | A VNC viewer connection closed: the fields of `display.connected`, and `bytes_in`, `bytes_out`, `duration_ms` and `error`. It never has the data of the connection. |
 | `mcp.server` | An MCP server of a sandbox changed its state: `sandbox`, `server`, `state` and `error`. |
 | `org.policy` | The daemon loaded the organisation policy, or its state changed: `state` (`none`, `active`, `invalid` or `expired`), `name`, `serial` and `error`. |
 
@@ -1634,6 +1673,7 @@ endpoints:
 | Start or remove the OAuth login of an MCP server | `StartMCPLogin(ctx, scope, name, api.McpLoginRequest{...})`, `DeleteMCPLogin(ctx, scope, name)` |
 | Get the MCP state of a sandbox | `SandboxMCP(ctx, id, tools)` |
 | Get the SSH state of a sandbox, or open an SSH connection | `SandboxSSH(ctx, id)`, `DialSSH(ctx, id)` |
+| Get the display state of a sandbox, or open a VNC viewer connection | `SandboxDisplay(ctx, id)`, `DialDisplay(ctx, id)` |
 | Manage API tokens | `ListTokens(ctx)`, `CreateToken(ctx, api.TokenCreate{...})`, `DeleteToken(ctx, id)` |
 | Get the remote access state, or make a TLS client bundle | `RemoteAccess(ctx)`, `CreateTLSClient(ctx, api.TLSClientCreate{...})` |
 | Export and import a sandbox | `ExportManifest(ctx, id)`, `ExportSandbox(ctx, id, client.ExportOptions{...})`, `CheckImport(ctx, api.SandboxImportCheck{...})`, `ImportSandbox(ctx, r, client.ImportOptions{...})` |
@@ -1652,6 +1692,11 @@ complete: do not use it.
 an SSH client, for example `golang.org/x/crypto/ssh.NewClientConn`. The
 context limits only the dial. When `DialSSH` has returned, the end of the
 context does not close the connection. Close the connection at the end.
+
+`DialDisplay` returns a `net.Conn` that carries one RFB connection, in the
+same way. The VNC server of the sandbox asks for no password. A program
+that gives the connection to a VNC viewer must keep its viewer port
+private, or ask for a password as `sandpit display` does.
 
 `client.Move` needs the scope `admin` on both daemons. It does the steps
 of [Move a sandbox](#move-a-sandbox) in order. A move to the same daemon

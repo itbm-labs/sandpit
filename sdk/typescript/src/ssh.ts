@@ -16,24 +16,26 @@ export const MAX_SSH_MESSAGE = 1 << 20;
 const maxSend = 64 * 1024;
 
 /**
- * SSHStream is a Duplex stream that carries the bytes of one SSH
- * connection to a sandbox. Give it to an SSH client, for example as the
- * sock option of the ssh2 package. A text message of the daemon closes the
- * stream with a RequestError. When the daemon closes the WebSocket with the
- * code 1000, the stream ends; another code gives a WebSocketCloseError.
+ * ByteStream is a Duplex stream that carries the bytes of one connection
+ * over a WebSocket, in binary messages. SSHStream and DisplayStream use
+ * it. A text message of the daemon closes the stream with a RequestError.
+ * When the daemon closes the WebSocket with the code 1000, the stream
+ * ends; another code gives a WebSocketCloseError.
  *
  * A WebSocket cannot close one direction only: end closes the WebSocket.
  * The stream then drops the bytes that come after its close frame, and it
  * ends when the daemon answers the close.
  */
-export class SSHStream extends Duplex {
+export class ByteStream extends Duplex {
   readonly #ws: WebSocketConnection;
+  readonly #name: string;
   #resume: (() => void) | undefined;
 
-  /** The constructor starts to read the WebSocket. Use Sandpit.dialSSH. */
-  constructor(ws: WebSocketConnection) {
+  /** The constructor starts to read the WebSocket. name is the name of the stream in the errors. */
+  constructor(ws: WebSocketConnection, name: string) {
     super({ allowHalfOpen: false });
     this.#ws = ws;
+    this.#name = name;
     ws.start({
       onMessage: (type, data) => this.#onMessage(type, data),
       onEnd: (err) => {
@@ -84,8 +86,8 @@ export class SSHStream extends Duplex {
   // message when the reader of the stream wants more bytes.
   async #onMessage(type: "text" | "binary", data: Buffer): Promise<void> {
     if (type !== "binary") {
-      void this.#ws.close(CloseCode.UnsupportedData, "the SSH stream takes only binary messages");
-      this.destroy(new RequestError("the daemon sent a text message on the SSH stream"));
+      void this.#ws.close(CloseCode.UnsupportedData, `the ${this.#name} stream takes only binary messages`);
+      this.destroy(new RequestError(`the daemon sent a text message on the ${this.#name} stream`));
       return;
     }
     if (this.destroyed) {
@@ -96,5 +98,17 @@ export class SSHStream extends Duplex {
         this.#resume = resolve;
       });
     }
+  }
+}
+
+/**
+ * SSHStream is a Duplex stream that carries the bytes of one SSH
+ * connection to a sandbox. Give it to an SSH client, for example as the
+ * sock option of the ssh2 package. The rules of ByteStream apply.
+ */
+export class SSHStream extends ByteStream {
+  /** The constructor starts to read the WebSocket. Use Sandpit.dialSSH. */
+  constructor(ws: WebSocketConnection) {
+    super(ws, "SSH");
   }
 }

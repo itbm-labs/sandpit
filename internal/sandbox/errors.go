@@ -40,6 +40,9 @@ const (
 	// ReasonOrgPolicyInvalid: the organisation policy is not valid or
 	// expired, so the daemon makes no new sandbox.
 	ReasonOrgPolicyInvalid = "org_policy_invalid"
+	// ReasonDisplayOff: the sandbox has no display. A display is set at
+	// create only.
+	ReasonDisplayOff = "display_off"
 )
 
 func newError(code, hint, format string, args ...any) *Error {

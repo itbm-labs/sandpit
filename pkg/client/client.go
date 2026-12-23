@@ -108,6 +108,10 @@ const (
 	// or a token that the daemon does not accept. The daemon asks for a
 	// token on a remote connection, and when a local request sends one.
 	CodeUnauthenticated = "unauthenticated"
+	// CodeTooManyRequests (HTTP 429) tells that a limit of the daemon
+	// refuses one more connection now, for example a fifth viewer of a
+	// sandbox display. Close a connection and try again.
+	CodeTooManyRequests = "too_many_requests"
 )
 
 // Reasons of the API errors (Error.Reason).
@@ -135,6 +139,9 @@ const (
 	// ReasonKitCredentialMissing tells that a kit needs a credential that
 	// has no secret.
 	ReasonKitCredentialMissing = "kit_credential_missing"
+	// ReasonDisplayOff comes with the code conflict: the sandbox has no
+	// display. The display is fixed at create.
+	ReasonDisplayOff = "display_off"
 )
 
 // ErrUnreachable is the error that an UnreachableError matches with

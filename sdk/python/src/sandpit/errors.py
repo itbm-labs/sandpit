@@ -63,6 +63,8 @@ class Code:
     """HTTP 409: the request conflicts with the state of the object."""
     NOT_IMPLEMENTED: Final = "not_implemented"
     """HTTP 501: this version of the daemon does not have the feature."""
+    TOO_MANY_REQUESTS: Final = "too_many_requests"
+    """HTTP 429: a limit of the daemon refuses one more connection now, for example a fifth display viewer."""
     UNAVAILABLE: Final = "unavailable"
     """HTTP 503: the daemon cannot do the request now."""
     INTERNAL: Final = "internal"
@@ -88,6 +90,8 @@ class Reason:
     """The kits ask for more than their grant, and the daemon cannot ask for an approval."""
     KIT_CREDENTIAL_MISSING: Final = "kit_credential_missing"
     """A kit needs a credential that has no secret."""
+    DISPLAY_OFF: Final = "display_off"
+    """With the code conflict: the sandbox has no display. The display is fixed at create."""
 
 
 # The limit of the message and the hint of an API error, in bytes.
@@ -408,6 +412,7 @@ def code_for_status(status: int) -> str:
         403: Code.FORBIDDEN,
         404: Code.NOT_FOUND,
         409: Code.CONFLICT,
+        429: Code.TOO_MANY_REQUESTS,
         501: Code.NOT_IMPLEMENTED,
         503: Code.UNAVAILABLE,
     }.get(status, Code.INTERNAL)
@@ -421,6 +426,7 @@ def status_for_code(code: str) -> int:
         Code.FORBIDDEN: 403,
         Code.NOT_FOUND: 404,
         Code.CONFLICT: 409,
+        Code.TOO_MANY_REQUESTS: 429,
         Code.NOT_IMPLEMENTED: 501,
         Code.UNAVAILABLE: 503,
     }.get(code, 500)

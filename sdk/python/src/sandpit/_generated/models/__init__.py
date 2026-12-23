@@ -27,6 +27,7 @@ from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
 from .daemon_settings_update import DaemonSettingsUpdate
 from .disk_usage import DiskUsage
+from .display_size import DisplaySize
 from .driver_plugin import DriverPlugin
 from .driver_plugin_list import DriverPluginList
 from .driver_plugin_state import DriverPluginState
@@ -151,6 +152,8 @@ from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
 from .sandbox_create import SandboxCreate
 from .sandbox_create_env import SandboxCreateEnv
 from .sandbox_create_labels import SandboxCreateLabels
+from .sandbox_display import SandboxDisplay
+from .sandbox_display_state import SandboxDisplayState
 from .sandbox_helper import SandboxHelper
 from .sandbox_helper_kind import SandboxHelperKind
 from .sandbox_import_check import SandboxImportCheck
@@ -234,6 +237,7 @@ __all__ = (
     "DaemonSettingsAgents",
     "DaemonSettingsUpdate",
     "DiskUsage",
+    "DisplaySize",
     "DriverPlugin",
     "DriverPluginList",
     "DriverPluginState",
@@ -358,6 +362,8 @@ __all__ = (
     "SandboxCreate",
     "SandboxCreateEnv",
     "SandboxCreateLabels",
+    "SandboxDisplay",
+    "SandboxDisplayState",
     "SandboxHelper",
     "SandboxHelperKind",
     "SandboxImportCheck",

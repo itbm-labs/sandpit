@@ -12,6 +12,9 @@
 #     The servers do not start with the sandbox. Start one with
 #     "sudo service <name> start".
 #   - Browser: Playwright with Chromium and its system libraries.
+#   - Display: TigerVNC Xvnc (a virtual X server with a VNC server), xauth,
+#     fonts, xdotool, xsetroot and xwd. The guest agent starts Xvnc only in
+#     a sandbox that has a display ("sandpit run --display").
 # The non-root user "agent" has password-less sudo. The agent templates and
 # custom templates start with "FROM ghcr.io/sandpit/base:1".
 #
@@ -269,6 +272,17 @@ RUN --mount=type=bind,source=playwright-browsers.sha256,target=/tmp/playwright-b
     chmod a+w "${PLAYWRIGHT_BROWSERS_PATH}" "${PLAYWRIGHT_BROWSERS_PATH}/.links"; \
     playwright --version; \
     rm -rf /root/.npm /root/.cache /tmp/node-compile-cache
+
+# The display packages: TigerVNC Xvnc, xauth, a basic font, and xdotool,
+# xsetroot and xwd for scripts and tests. Playwright already installed the
+# X libraries, so this layer adds only a few megabytes. The image has no
+# window manager: the apps show without window frames.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      tigervnc-standalone-server xauth x11-xserver-utils x11-apps xdotool \
+      fonts-dejavu-core \
+ && rm -rf /var/lib/apt/lists/* \
+ && test -x /usr/bin/Xtigervnc
 
 # The agent user: UID 1000, home /home/agent, password-less sudo, and the
 # docker group. npm installs global packages of the agent in its home.

@@ -70,6 +70,8 @@ var eventTypes = []string{
 	events.TypeSSHSession,
 	events.TypeMCPServer,
 	events.TypeOrgPolicy,
+	events.TypeDisplayConnected,
+	events.TypeDisplayDisconnected,
 }
 
 // EventTypes returns the event types that a sink can get, in a fixed
@@ -159,18 +161,23 @@ var shapes = map[string]shape{
 		with("error", field{kind: object, shape: fields("code", "message", "hint", "reason")}).
 		with("sandbox", field{kind: object, shape: fields("id", "name", "agent", "mode", "backend", "state", "error")}).
 		with("template", field{kind: object, shape: fields("id", "ref", "digest")}),
-	events.TypePortState:    fields("sandbox", "host_ip", "host_port", "guest_port", "protocol", "state", "error"),
-	events.TypeSSHSignature: fields("sandbox", "fingerprint", "comment", "purpose", "decision", "scope"),
-	events.TypeReview:       fields("sandbox", "action", "applied", "discarded", "refused", "conflicts"),
-	events.TypeOAuthBrowser: fields("sandbox", "decision", "reason", "host", "path", "login", "redirect_port"),
-	events.TypeOAuthLogin:   fields("id", "origin", "scope", "service", "state", "error", "account_email"),
-	events.TypeOAuthRefresh: fields("scope", "service", "ok", "error"),
-	events.TypeToken:        fields("action", "id", "name", "scope", "transport"),
-	events.TypeKitPhase:     fields("sandbox", "phase", "step", "state", "error"),
-	events.TypeSSHSession:   fields("sandbox", "session", "state", "bytes_in", "bytes_out", "duration_ms", "error"),
-	events.TypeMCPServer:    fields("sandbox", "server", "state", "error"),
-	events.TypeOrgPolicy:    fields("state", "name", "serial", "error"),
+	events.TypePortState:           fields("sandbox", "host_ip", "host_port", "guest_port", "protocol", "state", "error"),
+	events.TypeSSHSignature:        fields("sandbox", "fingerprint", "comment", "purpose", "decision", "scope"),
+	events.TypeReview:              fields("sandbox", "action", "applied", "discarded", "refused", "conflicts"),
+	events.TypeOAuthBrowser:        fields("sandbox", "decision", "reason", "host", "path", "login", "redirect_port"),
+	events.TypeOAuthLogin:          fields("id", "origin", "scope", "service", "state", "error", "account_email"),
+	events.TypeOAuthRefresh:        fields("scope", "service", "ok", "error"),
+	events.TypeToken:               fields("action", "id", "name", "scope", "transport"),
+	events.TypeKitPhase:            fields("sandbox", "phase", "step", "state", "error"),
+	events.TypeSSHSession:          fields("sandbox", "session", "state", "bytes_in", "bytes_out", "duration_ms", "error"),
+	events.TypeMCPServer:           fields("sandbox", "server", "state", "error"),
+	events.TypeOrgPolicy:           fields("state", "name", "serial", "error"),
+	events.TypeDisplayConnected:    displayShape,
+	events.TypeDisplayDisconnected: displayShape,
 }
+
+// displayShape is the shape of the display events.
+var displayShape = fields("sandbox", "viewer", "client", "viewers", "bytes_in", "bytes_out", "duration_ms", "error")
 
 // cleanData returns the JSON form of the data of an event of type typ,
 // with only the fields of the shape of typ. Data that is not a JSON

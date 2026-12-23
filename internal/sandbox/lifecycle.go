@@ -488,6 +488,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Browser:        browser,
 			Review:         reviewConfig(sb),
 			RegistryMirror: registryMirror,
+			Display:        displayConfig(sb),
 		},
 		ReviewPrune: m.reviewPrune(sb),
 		CACertPEM:   slices.Clone(m.caPEM),
@@ -544,7 +545,8 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
 // SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
-// the user environment cannot change it.
+// the user environment cannot change it. With a display, DISPLAY is
+// guestproto.DisplayName, and the user environment cannot change it.
 func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool, mcp map[string]string) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
@@ -566,6 +568,9 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	env["SANDPIT_SANDBOX"] = sb.Name
 	if sshForwarding(sb) {
 		env["SSH_AUTH_SOCK"] = guestproto.SSHAgentSocket
+	}
+	if !sb.Display.IsZero() {
+		env["DISPLAY"] = guestproto.DisplayName
 	}
 	return env
 }

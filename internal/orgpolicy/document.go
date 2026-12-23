@@ -213,6 +213,8 @@ type Sandboxes struct {
 	Docker Switch `json:"docker"`
 	// Plugins is SwitchOff when the daemon must not use driver plug-ins.
 	Plugins Switch `json:"plugins"`
+	// Display is SwitchOff when no sandbox can have a display.
+	Display Switch `json:"display"`
 }
 
 // Secrets holds the limits for secrets.
@@ -293,6 +295,7 @@ type rawSandboxes struct {
 	BrowserShim    string   `yaml:"browser_shim"`
 	Docker         string   `yaml:"docker"`
 	Plugins        string   `yaml:"plugins"`
+	Display        string   `yaml:"display"`
 }
 
 type rawSecrets struct {
@@ -433,6 +436,7 @@ func (r *rawDocument) document() (*Document, error) {
 		{"sandboxes.browser_shim", r.Sandboxes.BrowserShim, &d.Sandboxes.BrowserShim},
 		{"sandboxes.docker", r.Sandboxes.Docker, &d.Sandboxes.Docker},
 		{"sandboxes.plugins", r.Sandboxes.Plugins, &d.Sandboxes.Plugins},
+		{"sandboxes.display", r.Sandboxes.Display, &d.Sandboxes.Display},
 		{"secrets.import_env", r.Secrets.ImportEnv, &d.Secrets.ImportEnv},
 		{"mirror.host_credentials", r.Mirror.HostCredentials, &d.Mirror.HostCredentials},
 	} {
@@ -729,6 +733,7 @@ func (s Sandboxes) validate() error {
 		"sandboxes.browser_shim": s.BrowserShim,
 		"sandboxes.docker":       s.Docker,
 		"sandboxes.plugins":      s.Plugins,
+		"sandboxes.display":      s.Display,
 	})
 }
 

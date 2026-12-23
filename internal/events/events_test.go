@@ -137,6 +137,8 @@ func TestNewEventData(t *testing.T) {
 		{TypeSSHSession, "ssh.session"},
 		{TypeMCPServer, "mcp.server"},
 		{TypeOrgPolicy, "org.policy"},
+		{TypeDisplayConnected, "display.connected"},
+		{TypeDisplayDisconnected, "display.disconnected"},
 		{AlertOrgPolicy, "org-policy"},
 		{AlertEventSink, "event-sink"},
 		{AlertCredentialHelper, "credential-helper"},
@@ -191,6 +193,10 @@ func TestKitTokenSessionEventData(t *testing.T) {
 		`{"sandbox":"s1","session":"x1","state":"opened"}`)
 	eventJSON(t, SSHSessionEvent{Sandbox: "s1", Session: "x1", State: SSHSessionClosed, BytesIn: 10, BytesOut: 20, DurationMS: 30, Error: "reset"},
 		`{"sandbox":"s1","session":"x1","state":"closed","bytes_in":10,"bytes_out":20,"duration_ms":30,"error":"reset"}`)
+	eventJSON(t, DisplayEvent{Sandbox: "s1", Viewer: "v1", Client: "token ci", Viewers: 1},
+		`{"sandbox":"s1","viewer":"v1","client":"token ci","viewers":1}`)
+	eventJSON(t, DisplayEvent{Sandbox: "s1", Viewer: "v1", Viewers: 0, BytesIn: 10, BytesOut: 20, DurationMS: 30, Error: "reset"},
+		`{"sandbox":"s1","viewer":"v1","viewers":0,"bytes_in":10,"bytes_out":20,"duration_ms":30,"error":"reset"}`)
 	eventJSON(t, MCPServerEvent{Sandbox: "s1", Server: "github", State: "ready"},
 		`{"sandbox":"s1","server":"github","state":"ready"}`)
 	eventJSON(t, OrgPolicyEvent{State: OrgPolicyActive, Name: "acme-eng", Serial: 7},

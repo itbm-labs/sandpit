@@ -59,10 +59,16 @@
 //     bytes of one SSH connection, with the guest agent as the SSH server
 //     (see ssh.go). Request.SSH holds a private key: it never goes in a
 //     log.
+//   - OpDisplayStatus: the guest answers with one Response frame with
+//     Response.Display (see display.go).
+//   - OpDisplayConnect: after an OK Response frame, the stream carries the
+//     raw bytes of one RFB (VNC) connection to the VNC server of the
+//     display (see display.go).
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
 // OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse and OpSSHServe are optional.
+// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
+// and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest
@@ -274,6 +280,9 @@ type Config struct {
 	// Kit is the kit configuration of the sandbox (see kit.go). Nil means
 	// a sandbox with no kit.
 	Kit *KitConfig `json:"kit,omitempty"`
+	// Display turns on the virtual display of the sandbox (see
+	// display.go). Nil means no display.
+	Display *DisplayConfig `json:"display,omitempty"`
 }
 
 // Request is the first frame of a stream.
@@ -366,6 +375,10 @@ type Response struct {
 	// Kit holds the results of the hooks of an OpKitInstall or OpKitStart
 	// call. The data is untrusted (see CheckKitHookResults).
 	Kit []KitHookResult `json:"kit,omitempty"`
+
+	// Display is the state of the display of an OpDisplayStatus call.
+	// The data is untrusted.
+	Display *DisplayStatus `json:"display,omitempty"`
 }
 
 // Frame types of an attach stream. They are the same as the WebSocket

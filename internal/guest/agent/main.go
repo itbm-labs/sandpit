@@ -115,6 +115,10 @@ type agent struct {
 	kit kitRuntime
 	// limited holds the features that work only in part in this guest.
 	limited limitedSet
+	// display is the display supervisor (display.go), or nil. displayMu
+	// guards it.
+	displayMu sync.Mutex
+	display   *displaySup
 
 	ready    chan struct{}
 	quit     chan struct{}
@@ -319,6 +323,7 @@ func (a *agent) boot() {
 	a.step("make the clipboard helpers of clipboard", a.bootKitClipboard)
 	a.step("make the kit folder", a.bootKitDir)
 	a.step("write the agent files", a.writeAgentFiles)
+	a.step("start the display", a.bootDisplay)
 	close(a.ready)
 	if a.cfg.AgentAutostart {
 		a.step("start the agent session", func() {
@@ -556,6 +561,10 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.portReverse(req, st)
 	case guestproto.OpSSHServe:
 		a.serveSSH(req, st)
+	case guestproto.OpDisplayStatus:
+		a.opDisplayStatus(st)
+	case guestproto.OpDisplayConnect:
+		a.opDisplayConnect(st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}
@@ -612,6 +621,10 @@ func (a *agent) shutdown(timeout time.Duration) {
 				dockerExited = ch
 			}
 		}
+		disp := a.displaySupervisor()
+		if disp != nil {
+			waits = append(waits, disp.terminate())
+		}
 		var left int
 		if a.opts.pid1 {
 			left = a.terminateOthers(groups, dockerExited, deadline)
@@ -624,6 +637,9 @@ func (a *agent) shutdown(timeout time.Duration) {
 		a.execs.kill()
 		if a.docker != nil {
 			a.docker.kill()
+		}
+		if disp != nil {
+			disp.kill()
 		}
 		if a.opts.pid1 {
 			// As PID 1, a signal to -1 goes to all other processes.

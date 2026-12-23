@@ -232,6 +232,7 @@ A decision hook has the keys of the setting `decision_hooks`:
 | `ssh_agent` | SSH agent forwarding. |
 | `browser_shim` | The browser shim that sends URLs to the host. |
 | `docker` | The Docker Engine in a sandbox. |
+| `display` | The virtual screen of a sandbox (`--display`). See [The display of a sandbox](display.md). |
 | `plugins` | Driver plug-ins. |
 
 ### secrets
@@ -537,6 +538,7 @@ sandboxes get their network back at once.
 | `ssh_agent: off` | `--ssh-agent` fails with `org_locked`. A kit that needs `ssh-agent@1` fails with `kit_capability_unsupported`. |
 | `browser_shim: off` | The next start of a sandbox has no browser shim. |
 | `docker: off` | The next start of a sandbox has no Docker Engine. A kit with `dockerd@1` fails. |
+| `display: off` | `--display` fails with `org_locked`. The start of a sandbox with a display, a move of it to this host and each new viewer connection also fail with `org_locked`. |
 | `plugins: off` | The daemon does not start driver plug-ins. After you allow them again, restart the daemon. A sandbox on a plug-in backend fails with `org_locked`. |
 | `helpers` | `sandpit secret set --helper H` fails when H is not in the list. |
 | `import_env: off` | `sandpit secret import-env` fails. The CLI checks this, because the daemon cannot tell where a secret value comes from. |

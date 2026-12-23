@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.bundle_sandbox_env import BundleSandboxEnv
     from ..models.bundle_sandbox_labels import BundleSandboxLabels
+    from ..models.display_size import DisplaySize
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -66,6 +67,7 @@ class BundleSandbox:
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
             keys in `keys`. The private keys stay in the agent of the host.
         ports (list[Port] | Unset):
+        display (DisplaySize | Unset): The screen size of a virtual display, from 640x480 to 3840x2160.
     """
 
     name: str
@@ -83,6 +85,7 @@ class BundleSandbox:
     agent_args: list[str] | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
     ports: list[Port] | Unset = UNSET
+    display: DisplaySize | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -136,6 +139,10 @@ class BundleSandbox:
                 ports_item = ports_item_data.to_dict()
                 ports.append(ports_item)
 
+        display: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.display, Unset):
+            display = self.display.to_dict()
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -166,6 +173,8 @@ class BundleSandbox:
             field_dict["ssh_agent"] = ssh_agent
         if ports is not UNSET:
             field_dict["ports"] = ports
+        if display is not UNSET:
+            field_dict["display"] = display
 
         return field_dict
 
@@ -173,6 +182,7 @@ class BundleSandbox:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.bundle_sandbox_env import BundleSandboxEnv  # noqa: PLC0415
         from ..models.bundle_sandbox_labels import BundleSandboxLabels  # noqa: PLC0415
+        from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -239,6 +249,13 @@ class BundleSandbox:
 
                 ports.append(ports_item)
 
+        _display = d.pop("display", UNSET)
+        display: DisplaySize | Unset
+        if isinstance(_display, Unset):
+            display = UNSET
+        else:
+            display = DisplaySize.from_dict(_display)
+
         bundle_sandbox = cls(
             name=name,
             agent=agent,
@@ -255,6 +272,7 @@ class BundleSandbox:
             agent_args=agent_args,
             ssh_agent=ssh_agent,
             ports=ports,
+            display=display,
         )
 
         bundle_sandbox.additional_properties = d

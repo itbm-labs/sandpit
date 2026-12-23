@@ -234,6 +234,10 @@ type Spec struct {
 	// the sandbox gets. Nil means all servers of the file. An empty list
 	// means none.
 	MCP *[]string `json:"mcp,omitempty"`
+	// Display is the size of the virtual screen of the sandbox, as
+	// WIDTHxHEIGHT. Empty means no display. "display: true" in the file
+	// gives the default size.
+	Display string `json:"display,omitempty"`
 }
 
 // Resources are the resource limits of an entry. Zero values mean the

@@ -154,6 +154,7 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `network` | Network rules of the sandbox. See [Network rules](#network-rules). | None. |
 | `secrets` | Secrets of the sandbox. See [Secrets](#secrets). | None. |
 | `ssh_agent` | SSH agent forwarding: `{enabled, keys, confirm}`. | No forwarding. |
+| `display` | A virtual screen: `true` for 1280x800, or a size such as `1920x1080`. See [The display of a sandbox](display.md). | No display. |
 | `setup` | Shell lines that run one time in the guest, after the create. See [Setup lines](#setup-lines). | None. |
 | `mcp` | The names of the MCP servers of the file that the sandbox gets, for example `[github]`. `[]` gives none. See [MCP servers](#mcp-servers). | All MCP servers of the file. |
 
@@ -479,7 +480,7 @@ Warning: web: drift: shadows is none in the sandbox, and node_modules in the fil
 These fields can drift: `name` (for a sandbox found by its labels),
 `agent`, `mode`, `workspace`, `template`, `backend`, `resources.cpus`,
 `resources.memory`, `resources.disk`, `mounts`, `shadows`,
-`ssh_agent.enabled`, `ssh_agent.keys` and `ssh_agent.confirm`. The
+`ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm` and `display`. The
 backend `microvm` matches each microVM backend, and `auto` matches all
 backends. Extra mounts of the sandbox are not drift.
 

@@ -141,6 +141,9 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 	if c := sb.SSHAgent; c != nil && c.Enabled {
 		man.Sandbox.SSHAgent = &move.SSHAgent{Enabled: true, Keys: slices.Clone(c.Keys), Confirm: c.Confirm}
 	}
+	if !sb.Display.IsZero() {
+		man.Sandbox.Display = &move.Display{Width: sb.Display.Width, Height: sb.Display.Height}
+	}
 	for _, p := range sb.Ports {
 		mp := move.Port{HostPort: int(p.HostPort), GuestPort: int(p.GuestPort), Protocol: p.Protocol}
 		if p.HostIP.IsValid() {

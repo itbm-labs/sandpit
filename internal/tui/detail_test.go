@@ -224,3 +224,29 @@ func TestAttachDone(t *testing.T) {
 		t.Errorf("attachDone with an error = %#v", got)
 	}
 }
+
+// TestDetailDisplay checks the Display line of the detail view: the
+// screen size, the state of the VNC server and the command.
+func TestDetailDisplay(t *testing.T) {
+	h := newHarness(t)
+	run := sandbox("claude-app", "claude", api.SandboxStateRunning, "/home/me/src/app")
+	run.Display = &api.DisplaySize{Width: 1280, Height: 800}
+	h.srv.AddSandbox(run)
+	stopped := sandbox("codex-tools", "codex", api.SandboxStateStopped, "/home/me/src/tools")
+	stopped.Display = &api.DisplaySize{Width: 800, Height: 600}
+	h.srv.AddSandbox(stopped)
+	h.start()
+	h.waitReady()
+	h.press("enter")
+	h.waitText("> claude-app")
+	h.waitText("1280x800, ready: sandpit display claude-app")
+	if n := len(h.srv.RequestsTo("GET", "/v1/sandboxes/claude-app/display")); n == 0 {
+		t.Error("the detail view did not read the display")
+	}
+	h.press("esc", "down", "enter")
+	h.waitText("> codex-tools")
+	h.waitText("800x600, off until the sandbox starts")
+	if n := len(h.srv.RequestsTo("GET", "/v1/sandboxes/codex-tools/display")); n != 0 {
+		t.Errorf("the detail view read the display of a stopped sandbox %d times", n)
+	}
+}

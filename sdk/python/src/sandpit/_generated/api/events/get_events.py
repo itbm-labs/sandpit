@@ -79,8 +79,8 @@ def sync_detailed(
     `sandbox.state`, `network.decision`, `approval.requested`,
     `approval.resolved`, `alert`, `operation`, `port.state`,
     `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
-    `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`
-    and `org.policy`.
+    `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
+    `org.policy`, `display.connected` and `display.disconnected`.
 
     With `format=ocsf`, the answer is not SSE: it is
     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -134,6 +134,13 @@ def sync_detailed(
 
     `org.policy` tells that the organisation policy changed. Its data
     has `state`, `name`, `serial` and `error`.
+
+    `display.connected` and `display.disconnected` tell that a viewer
+    connected to the display of a sandbox, or that the connection
+    ended. Their data has `sandbox`, `viewer`, `client` (the token
+    name, the certificate subject or the transport of the API client),
+    `viewers` (the open viewers after the change), `bytes_in`,
+    `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
     A `kit` approval uses the events `approval.requested` and
     `approval.resolved` with the kind `kit`.
@@ -197,8 +204,8 @@ def sync(
     `sandbox.state`, `network.decision`, `approval.requested`,
     `approval.resolved`, `alert`, `operation`, `port.state`,
     `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
-    `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`
-    and `org.policy`.
+    `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
+    `org.policy`, `display.connected` and `display.disconnected`.
 
     With `format=ocsf`, the answer is not SSE: it is
     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -252,6 +259,13 @@ def sync(
 
     `org.policy` tells that the organisation policy changed. Its data
     has `state`, `name`, `serial` and `error`.
+
+    `display.connected` and `display.disconnected` tell that a viewer
+    connected to the display of a sandbox, or that the connection
+    ended. Their data has `sandbox`, `viewer`, `client` (the token
+    name, the certificate subject or the transport of the API client),
+    `viewers` (the open viewers after the change), `bytes_in`,
+    `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
     A `kit` approval uses the events `approval.requested` and
     `approval.resolved` with the kind `kit`.
@@ -310,8 +324,8 @@ async def asyncio_detailed(
     `sandbox.state`, `network.decision`, `approval.requested`,
     `approval.resolved`, `alert`, `operation`, `port.state`,
     `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
-    `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`
-    and `org.policy`.
+    `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
+    `org.policy`, `display.connected` and `display.disconnected`.
 
     With `format=ocsf`, the answer is not SSE: it is
     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -365,6 +379,13 @@ async def asyncio_detailed(
 
     `org.policy` tells that the organisation policy changed. Its data
     has `state`, `name`, `serial` and `error`.
+
+    `display.connected` and `display.disconnected` tell that a viewer
+    connected to the display of a sandbox, or that the connection
+    ended. Their data has `sandbox`, `viewer`, `client` (the token
+    name, the certificate subject or the transport of the API client),
+    `viewers` (the open viewers after the change), `bytes_in`,
+    `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
     A `kit` approval uses the events `approval.requested` and
     `approval.resolved` with the kind `kit`.
@@ -426,8 +447,8 @@ async def asyncio(
     `sandbox.state`, `network.decision`, `approval.requested`,
     `approval.resolved`, `alert`, `operation`, `port.state`,
     `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
-    `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`
-    and `org.policy`.
+    `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
+    `org.policy`, `display.connected` and `display.disconnected`.
 
     With `format=ocsf`, the answer is not SSE: it is
     `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -481,6 +502,13 @@ async def asyncio(
 
     `org.policy` tells that the organisation policy changed. Its data
     has `state`, `name`, `serial` and `error`.
+
+    `display.connected` and `display.disconnected` tell that a viewer
+    connected to the display of a sandbox, or that the connection
+    ended. Their data has `sandbox`, `viewer`, `client` (the token
+    name, the certificate subject or the transport of the API client),
+    `viewers` (the open viewers after the change), `bytes_in`,
+    `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
     A `kit` approval uses the events `approval.requested` and
     `approval.resolved` with the kind `kit`.

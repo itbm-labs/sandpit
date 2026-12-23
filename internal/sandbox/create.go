@@ -132,6 +132,13 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr := checkOrgSSH(oc, sshCfg != nil && sshCfg.Enabled); xerr != nil {
 		return nil, xerr
 	}
+	disp, xerr := checkDisplayRequest(req.Display)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkOrgDisplay(oc, !disp.IsZero()); xerr != nil {
+		return nil, xerr
+	}
 	labels, xerr := checkLabels(req.Labels)
 	if xerr != nil {
 		return nil, xerr
@@ -309,6 +316,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		// The display is also fixed at create.
+		if xerr := checkReuseDisplay(reuse.sb, disp); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		// The labels are also fixed at create.
 		if xerr := checkReuseLabels(reuse.sb, labels); xerr != nil {
 			m.mu.Unlock()
@@ -362,6 +374,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		GitDirs:   gitDirs,
 		Docker:    &docker,
 		SSHAgent:  sshCfg,
+		Display:   disp,
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
 	}
@@ -1944,7 +1957,7 @@ func checkOrgSSH(oc *orgpolicy.Constraints, ssh bool) *Error {
 
 // checkOrgStart checks a sandbox against the organisation policy before a
 // start: the policy must be valid, and it must allow the backend, the
-// workspace mode and the SSH agent forwarding of the sandbox.
+// workspace mode, the SSH agent forwarding and the display of the sandbox.
 func (m *manager) checkOrgStart(sb *Sandbox) *Error {
 	oc := m.orgConstraints()
 	if oc == nil {
@@ -1973,6 +1986,10 @@ func (m *manager) checkOrgStart(sb *Sandbox) *Error {
 	if xerr := checkOrgSSH(oc, sshForwarding(sb)); xerr != nil {
 		xerr.Hint = orgHint
 		return recreate(xerr, "without SSH agent forwarding")
+	}
+	if xerr := checkOrgDisplay(oc, !sb.Display.IsZero()); xerr != nil {
+		xerr.Hint = orgHint
+		return recreate(xerr, "without a display")
 	}
 	return nil
 }

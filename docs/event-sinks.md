@@ -222,6 +222,7 @@ The `types` key selects the event types that a sink gets. With no
 | `port.state` | A published port changed its state. |
 | `ssh.signature` | A sandbox asked the SSH agent for a signature. |
 | `ssh.session` | An SSH session to a sandbox opened or closed. |
+| `display.connected`, `display.disconnected` | A viewer connected to the display of a sandbox, or disconnected. |
 | `review` | You applied or discarded the changes of a sandbox in review mode. |
 | `oauth.browser` | The browser shim of a sandbox sent a URL to the daemon. |
 | `oauth.login`, `oauth.refresh` | An OAuth sign-in started or ended, or the host refreshed an OAuth token. |

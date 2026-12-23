@@ -26,7 +26,8 @@
 //     folder, write the Git identity, make the SSH agent socket
 //     (guestproto.SSHAgentSocket) when Config.SSHAgent is set, start the
 //     BROWSER shim (guestproto.BrowserShim) when Config.Browser is set,
-//     and write the agent files of Config.Files (agentfiles.go).
+//     write the agent files of Config.Files (agentfiles.go), and start
+//     the display supervisor when Config.Display is set (display.go).
 //  5. Start the agent in a PTY when Config.AgentAutostart is set.
 //
 // An error in a boot step goes to the log, and the other steps still run.
@@ -51,6 +52,8 @@
 //   - OpSSHServe (sshd.go) is the SSH server of the guest for one SSH
 //     connection of the daemon: sessions with a shell, a command or SFTP
 //     (sftp.go), and forwards to the loopback addresses of the guest.
+//   - OpDisplayStatus and OpDisplayConnect (display.go) give the state of
+//     the virtual display, and connect a stream to its VNC server.
 //   - OpDiskBuild (diskbuild.go) unpacks the image layers into the new
 //     base disk of a template. Only a builder VM serves it, and a builder
 //     VM serves no other call but hello, health and shutdown.

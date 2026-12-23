@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/mcpdef"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -240,6 +241,9 @@ func (it *Item) Changes() []Change {
 		}
 		if s.Mode != "" {
 			what += " (mode " + s.Mode + ")"
+		}
+		if d := it.Request.Display; d != nil {
+			what += ", with a display of " + display.Size{Width: d.Width, Height: d.Height}.String()
 		}
 		add(false, "%s", what)
 		for _, x := range it.Sensitive {
@@ -554,7 +558,20 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 			req.SshAgent = &api.SSHAgentConfig{Enabled: ptr(true), Keys: &keys, Confirm: ptr(a.Confirm == nil || *a.Confirm)}
 		}
 	}
+	if size, ok := s.displaySize(); ok {
+		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
+	}
 	return req, nil
+}
+
+// displaySize returns the display size of the entry. ok is false for an
+// entry with no display, or with a size that Validate refuses.
+func (s Spec) displaySize() (display.Size, bool) {
+	if s.Display == "" {
+		return display.Size{}, false
+	}
+	size, err := display.ParseSize(s.Display)
+	return size, err == nil
 }
 
 // sshKey returns the form of an SSH key selector for the daemon. A path
@@ -988,6 +1005,17 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 		if wantC, haveC := boolOr(req.SshAgent.Confirm), sb.SshAgent.Confirm == nil || *sb.SshAgent.Confirm; wantC != haveC {
 			add("ssh_agent.confirm", strconv.FormatBool(wantC), strconv.FormatBool(haveC))
 		}
+	}
+	// The display is fixed at create.
+	want, have := "none", "none"
+	if size, ok := s.displaySize(); ok {
+		want = size.String()
+	}
+	if d := sb.Display; d != nil {
+		have = display.Size{Width: d.Width, Height: d.Height}.String()
+	}
+	if want != have {
+		add("display", want, have)
 	}
 	return out
 }

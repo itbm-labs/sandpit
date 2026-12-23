@@ -64,6 +64,8 @@ port on a loopback address only.
 | `getSandboxDiff` | GET | `/v1/sandboxes/{id}/diff` | `read` |
 | `getSandboxPatch` | GET | `/v1/sandboxes/{id}/diff/patch` | `run` |
 | `postSandboxPatch` | POST | `/v1/sandboxes/{id}/diff/patch` | `run` |
+| `getSandboxDisplay` | GET | `/v1/sandboxes/{id}/display` | `read` |
+| `connectSandboxDisplay` | GET | `/v1/sandboxes/{id}/display/connect` | `run` |
 | `createExec` | POST | `/v1/sandboxes/{id}/exec` | `run` |
 | `exportSandbox` | GET | `/v1/sandboxes/{id}/export` | `admin` |
 | `getSandboxExportManifest` | GET | `/v1/sandboxes/{id}/export/manifest` | `admin` |

@@ -25,8 +25,9 @@ from sandpit import Client, RequestError, SandpitError, __version__
 from sandpit._generated import api
 
 # The stream operations with their own tests: events (test_events.py),
-# attach (test_attach.py) and SSH (test_ssh.py).
-STREAM_OPERATIONS = {"attach_exec", "connect_sandbox_ssh", "get_events"}
+# attach (test_attach.py), SSH (test_ssh.py) and the display
+# (test_display.py).
+STREAM_OPERATIONS = {"attach_exec", "connect_sandbox_display", "connect_sandbox_ssh", "get_events"}
 
 # The operations that accept an Idempotency-Key, but whose helper sends none,
 # as in the Go SDK: the answer has a secret value, or the body is a stream.
@@ -100,6 +101,7 @@ CASES = [
         "get_sandbox_mcp", 200, lambda s: s.sandbox_mcp("sb1", tools=True), "/v1/sandboxes/sb1/mcp", [("tools", "true")]
     ),
     Case("get_sandbox_ssh", 200, lambda s: s.sandbox_ssh("sb1"), "/v1/sandboxes/sb1/ssh"),
+    Case("get_sandbox_display", 200, lambda s: s.sandbox_display("sb1"), "/v1/sandboxes/sb1/display"),
     Case("get_sandbox_export_manifest", 200, lambda s: s.export_manifest("sb1"), "/v1/sandboxes/sb1/export/manifest"),
     Case(
         "export_sandbox",

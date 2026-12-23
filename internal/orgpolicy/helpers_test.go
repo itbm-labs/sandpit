@@ -65,6 +65,7 @@ sandboxes:
   browser_shim: allowed
   docker: on
   plugins: off
+  display: off
 secrets:
   helpers: [vault, 1password]
   import_env: off

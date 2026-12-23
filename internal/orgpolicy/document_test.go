@@ -39,7 +39,8 @@ func TestParseDocumentFull(t *testing.T) {
 	}
 	s := d.Sandboxes
 	if !slices.Equal(s.Backends, []string{"libkrun", "vz", "openvmm"}) || !slices.Equal(s.WorkspaceModes, []string{"direct", "review"}) ||
-		s.SSHAgent != SwitchOff || s.BrowserShim != SwitchAllowed || s.Docker != SwitchAllowed || s.Plugins != SwitchOff {
+		s.SSHAgent != SwitchOff || s.BrowserShim != SwitchAllowed || s.Docker != SwitchAllowed || s.Plugins != SwitchOff ||
+		s.Display != SwitchOff {
 		t.Errorf("sandboxes %+v", s)
 	}
 	if !slices.Equal(d.Secrets.Helpers, []string{"vault", "1password"}) || d.Secrets.ImportEnv != SwitchOff {
@@ -68,7 +69,7 @@ func TestParseDocumentDefaults(t *testing.T) {
 	}
 	for name, s := range map[string]Switch{
 		"ssh_agent": d.Sandboxes.SSHAgent, "browser_shim": d.Sandboxes.BrowserShim, "docker": d.Sandboxes.Docker,
-		"plugins": d.Sandboxes.Plugins, "import_env": d.Secrets.ImportEnv, "host_credentials": d.Mirror.HostCredentials,
+		"plugins": d.Sandboxes.Plugins, "display": d.Sandboxes.Display, "import_env": d.Secrets.ImportEnv, "host_credentials": d.Mirror.HostCredentials,
 	} {
 		if s != SwitchAllowed {
 			t.Errorf("%s = %q", name, s)

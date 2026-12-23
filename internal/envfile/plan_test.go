@@ -924,3 +924,40 @@ func (e *testEnv) noMCPClient(t *testing.T) *client.Client {
 	}
 	return c
 }
+
+func TestPlanDisplay(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    name: claude-web\n    display: 1024x768\n  plain:\n    agent: claude\n    name: plain\n")
+	it := e.plan(t, f).Item("web")
+	if d := it.Request.Display; d == nil || d.Width != 1024 || d.Height != 768 {
+		t.Fatalf("request display %+v", d)
+	}
+	var texts []string
+	for _, c := range it.Changes() {
+		texts = append(texts, c.Text)
+	}
+	if !hasText(texts, "with a display of 1024x768") {
+		t.Errorf("Changes %q has no display", texts)
+	}
+	if d := e.plan(t, f).Item("plain").Request.Display; d != nil {
+		t.Errorf("an entry with no display sent %+v", d)
+	}
+
+	// The display is fixed at create, so another size is drift.
+	e.srv.AddSandbox(api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		Labels: labels(f, "web"), Display: &api.DisplaySize{Width: 800, Height: 600}})
+	e.srv.AddSandbox(api.Sandbox{Name: "plain", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		Labels: labels(f, "plain"), Display: &api.DisplaySize{Width: 1280, Height: 800}})
+	p := e.plan(t, f)
+	for key, want := range map[string]string{"web": "1024x768 800x600", "plain": "none 1280x800"} {
+		var got []string
+		for _, d := range p.Item(key).Drift {
+			if d.Field == "display" {
+				got = append(got, d.File, d.Sandbox)
+			}
+		}
+		if strings.Join(got, " ") != want {
+			t.Errorf("%s: display drift %q, want %q (all: %+v)", key, got, want, p.Item(key).Drift)
+		}
+	}
+}

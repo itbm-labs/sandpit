@@ -68,6 +68,14 @@ const (
 	// TypeOrgPolicy is sent when the daemon loads the organisation policy,
 	// and when its state changes. Data: an OrgPolicyEvent as JSON.
 	TypeOrgPolicy = "org.policy"
+	// TypeDisplayConnected is sent when a viewer connects to the display
+	// of a sandbox. Data: a DisplayEvent as JSON. The data never contains
+	// the content of the connection.
+	TypeDisplayConnected = "display.connected"
+	// TypeDisplayDisconnected is sent when a viewer connection to the
+	// display of a sandbox ends. Data: a DisplayEvent as JSON, with the
+	// byte counts.
+	TypeDisplayDisconnected = "display.disconnected"
 )
 
 // Alert kinds.
@@ -285,6 +293,30 @@ type SSHSessionEvent struct {
 	// DurationMS is the length of a closed session in milliseconds.
 	DurationMS int64 `json:"duration_ms,omitempty"`
 	// Error tells why the session closed with an error.
+	Error string `json:"error,omitempty"`
+}
+
+// DisplayEvent is the data of a TypeDisplayConnected or a
+// TypeDisplayDisconnected event. It never contains the content of the
+// connection.
+type DisplayEvent struct {
+	// Sandbox is the ID of the sandbox.
+	Sandbox string `json:"sandbox"`
+	// Viewer is the ID of the viewer connection.
+	Viewer string `json:"viewer"`
+	// Client names the API client: "token NAME", "certificate SUBJECT"
+	// or the transport, for example "local".
+	Client string `json:"client,omitempty"`
+	// Viewers is the number of open viewer connections of the sandbox
+	// after the change.
+	Viewers int `json:"viewers"`
+	// BytesIn and BytesOut count the bytes to and from the sandbox. A
+	// disconnected event has them.
+	BytesIn  int64 `json:"bytes_in,omitempty"`
+	BytesOut int64 `json:"bytes_out,omitempty"`
+	// DurationMS is the length of the connection in milliseconds.
+	DurationMS int64 `json:"duration_ms,omitempty"`
+	// Error tells why the connection ended with an error.
 	Error string `json:"error,omitempty"`
 }
 

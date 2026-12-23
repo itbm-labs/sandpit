@@ -138,6 +138,10 @@ var goldenEvents = map[string]events.Event{
 		Sandbox: "claude-app", Session: "s-1", State: events.SSHSessionClosed, BytesIn: 100, BytesOut: 2000, DurationMS: 60000}},
 	"event_mcp_server": {Type: events.TypeMCPServer, Sandbox: "claude-app", Data: events.MCPServerEvent{
 		Sandbox: "claude-app", Server: "github", State: "ready"}},
+	"event_display_connected": {Type: events.TypeDisplayConnected, Sandbox: "claude-app", Data: events.DisplayEvent{
+		Sandbox: "claude-app", Viewer: "v-1", Client: "token ci", Viewers: 1}},
+	"event_display_disconnected": {Type: events.TypeDisplayDisconnected, Sandbox: "claude-app", Data: events.DisplayEvent{
+		Sandbox: "claude-app", Viewer: "v-1", Client: "local", BytesIn: 300, BytesOut: 90000, DurationMS: 120000}},
 }
 
 // goldenRecord returns the record of a golden case.

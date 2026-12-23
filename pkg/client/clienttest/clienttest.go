@@ -644,6 +644,10 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		return
 	}
 	s.createMCPOptions(&req, &sb)
+	if e := s.createDisplayOptions(&req, &sb); e != nil {
+		writeAPIError(w, e)
+		return
+	}
 	created := s.addSandbox(sb)
 	start := req.Start == nil || *req.Start
 	fail := s.FailCreate

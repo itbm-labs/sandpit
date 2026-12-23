@@ -16,9 +16,10 @@ interface Case {
   body?: unknown;
 }
 
-// The stream operations: events, attach, SSH and files. The cases below
-// leave them out. The stream tests (streams.test.ts and others) test them.
-const streamOperations: OperationId[] = ["attachExec", "connectSandboxSSH", "getEvents", "getFiles", "putFiles"];
+// The stream operations: events, attach, SSH, display and files. The cases
+// below leave them out. The stream tests (streams.test.ts and others) test
+// them.
+const streamOperations: OperationId[] = ["attachExec", "connectSandboxDisplay", "connectSandboxSSH", "getEvents", "getFiles", "putFiles"];
 
 // readAll reads a stream to the end.
 async function readAll(stream: ReadableStream<Uint8Array>): Promise<string> {
@@ -43,6 +44,7 @@ const cases: Case[] = [
   { op: "getSandboxKit", status: 200, call: (s) => s.sandboxKit("sb1"), path: "/v1/sandboxes/sb1/kit" },
   { op: "getSandboxMcp", status: 200, call: (s) => s.sandboxMCP("sb1", { tools: true }), path: "/v1/sandboxes/sb1/mcp", query: "tools=true" },
   { op: "getSandboxSSH", status: 200, call: (s) => s.sandboxSSH("sb1"), path: "/v1/sandboxes/sb1/ssh" },
+  { op: "getSandboxDisplay", status: 200, call: (s) => s.sandboxDisplay("sb1"), path: "/v1/sandboxes/sb1/display" },
   { op: "getSandboxExportManifest", status: 200, call: (s) => s.exportManifest("sb1"), path: "/v1/sandboxes/sb1/export/manifest" },
   { op: "exportSandbox", status: 200, call: (s) => s.exportSandbox("sb 1", { template: false, disk: "disk-image" }).then(readAll), path: "/v1/sandboxes/sb%201/export", query: "template=false&disk=disk-image" },
   { op: "importSandbox", status: 202, call: (s) => s.importSandbox(tar, { name: "n", workspace: "/w", backend: "gvisor", dropMounts: true, start: true }), path: "/v1/sandboxes/import", query: "name=n&workspace=%2Fw&backend=gvisor&drop_mounts=true&start=true" },

@@ -610,3 +610,49 @@ func TestCustomEnvRules(t *testing.T) {
 		}
 	}
 }
+
+func TestParseDisplay(t *testing.T) {
+	for _, tc := range []struct {
+		value, want string
+	}{
+		{"true", "1280x800"},
+		{"false", ""},
+		{"null", ""},
+		{"1024x768", "1024x768"},
+		{`"800X600"`, "800X600"},
+	} {
+		f, err := parseText(t, "version: 1\nsandboxes:\n  web:\n    display: "+tc.value+"\n")
+		if err != nil {
+			t.Fatalf("%s: %v", tc.value, err)
+		}
+		if got := f.Lookup("web").Display; got != tc.want {
+			t.Errorf("%s: display = %q, want %q", tc.value, got, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		value, want string
+	}{
+		{"[1280, 800]", "must be true, false or a size WIDTHxHEIGHT"},
+		{"{width: 1280}", "must be true, false or a size WIDTHxHEIGHT"},
+		{"big", "the display size must have the form WIDTHxHEIGHT"},
+		{"100x100", "the display width 100 is not from 640 to 3840"},
+		{"4000x3000", "the display width 4000 is not from 640 to 3840"},
+	} {
+		_, err := parseText(t, "version: 1\nsandboxes:\n  web:\n    display: "+tc.value+"\n")
+		if err == nil || !strings.Contains(err.Error(), "sandboxes.web.display") || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error %v, want %q", tc.value, err, tc.want)
+		}
+	}
+	// A file with no display key keeps its digest.
+	a, err := parseText(t, "version: 1\nsandboxes:\n  web: {}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := parseText(t, "version: 1\nsandboxes:\n  web:\n    display: false\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Digest() != b.Digest() {
+		t.Error("display: false changed the digest")
+	}
+}

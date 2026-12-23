@@ -75,6 +75,7 @@
 //	  browser_shim: allowed
 //	  docker: allowed
 //	  plugins: off
+//	  display: allowed
 //	secrets:
 //	  helpers: [vault, 1password]      # empty: all
 //	  import_env: allowed

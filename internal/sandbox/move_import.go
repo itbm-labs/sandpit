@@ -17,6 +17,7 @@ import (
 	"syscall"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/move"
 	"github.com/itbm/sandpit/internal/policy"
 	"github.com/itbm/sandpit/internal/portfwd"
@@ -387,6 +388,17 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	if xerr := checkOrgSSH(oc, sshCfg != nil && sshCfg.Enabled); xerr != nil {
 		return nil, nil, xerr
 	}
+	var disp display.Size
+	if d := man.Sandbox.Display; d != nil {
+		disp = display.Size{Width: d.Width, Height: d.Height}
+	}
+	if disp, xerr = checkDisplayRequest(disp); xerr != nil {
+		return nil, nil, xerr
+	}
+	if xerr := checkOrgDisplay(oc, !disp.IsZero()); xerr != nil {
+		xerr.Hint = "Ask your administrator to allow the display on this host. A display is fixed at create, so the sandbox cannot move without it. Run: sandpit policy org show"
+		return nil, nil, xerr
+	}
 
 	// The resources.
 	mr := man.Sandbox.Resources
@@ -510,6 +522,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			AgentArgs: args,
 			Start:     o.Start,
 			SSHAgent:  sshCfg,
+			Display:   disp,
 			Labels:    labels,
 		},
 		workdir:       workdir,

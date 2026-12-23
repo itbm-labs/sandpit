@@ -22,16 +22,21 @@ var baseFields = map[string][]string{
 		"error.code", "error.message", "error.hint", "error.reason",
 		"sandbox.id", "sandbox.name", "sandbox.agent", "sandbox.mode", "sandbox.backend", "sandbox.state",
 		"template.id", "template.ref", "template.digest"},
-	events.TypePortState:    {"sandbox", "host_ip", "host_port", "guest_port", "protocol", "state", "error"},
-	events.TypeSSHSignature: {"sandbox", "fingerprint", "comment", "purpose", "decision", "scope"},
-	events.TypeReview:       {"sandbox", "action", "applied", "discarded", "refused", "conflicts"},
-	events.TypeOAuthBrowser: {"sandbox", "decision", "reason", "host", "path", "login", "redirect_port"},
-	events.TypeOAuthLogin:   {"id", "origin", "scope", "service", "state", "error", "account_email"},
-	events.TypeOAuthRefresh: {"scope", "service", "ok", "error"},
-	events.TypeKitPhase:     {"sandbox", "phase", "step", "state", "error"},
-	events.TypeSSHSession:   {"sandbox", "session", "state", "bytes_in", "bytes_out", "duration_ms", "error"},
-	events.TypeMCPServer:    {"sandbox", "server", "state", "error"},
+	events.TypePortState:           {"sandbox", "host_ip", "host_port", "guest_port", "protocol", "state", "error"},
+	events.TypeSSHSignature:        {"sandbox", "fingerprint", "comment", "purpose", "decision", "scope"},
+	events.TypeReview:              {"sandbox", "action", "applied", "discarded", "refused", "conflicts"},
+	events.TypeOAuthBrowser:        {"sandbox", "decision", "reason", "host", "path", "login", "redirect_port"},
+	events.TypeOAuthLogin:          {"id", "origin", "scope", "service", "state", "error", "account_email"},
+	events.TypeOAuthRefresh:        {"scope", "service", "ok", "error"},
+	events.TypeKitPhase:            {"sandbox", "phase", "step", "state", "error"},
+	events.TypeSSHSession:          {"sandbox", "session", "state", "bytes_in", "bytes_out", "duration_ms", "error"},
+	events.TypeMCPServer:           {"sandbox", "server", "state", "error"},
+	events.TypeDisplayConnected:    displayFields,
+	events.TypeDisplayDisconnected: displayFields,
 }
+
+// displayFields are the data fields of the display events.
+var displayFields = []string{"sandbox", "viewer", "client", "viewers", "bytes_in", "bytes_out", "duration_ms", "error"}
 
 // baseData holds the data of a Base Event record.
 type baseData struct {

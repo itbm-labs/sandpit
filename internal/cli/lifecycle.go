@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/itbm/sandpit/internal/config"
+	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/hostcreds"
 	"github.com/itbm/sandpit/pkg/api"
 	"github.com/itbm/sandpit/pkg/client"
@@ -41,12 +42,15 @@ type createFlags struct {
 	sshConfirm bool
 	// noMCP turns the MCP gateway off for the sandbox (SandboxCreate.mcp).
 	noMCP bool
+	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
+	// display (SandboxCreate.display).
+	display string
 	// The kits of the sandbox (see kitFlags).
 	kit kitFlags
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp"}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display"}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -64,6 +68,9 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
 	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
 	fs.BoolVar(&f.noMCP, "no-mcp", false, "turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp)")
+	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
+		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
+	fs.Lookup("display").NoOptDefVal = display.Default().String()
 	f.kit.register(fs, false)
 }
 
@@ -418,6 +425,13 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	}
 	if f.noMCP {
 		req.Mcp = ptr(false)
+	}
+	if flagChanged(cmd.Flags(), "display") {
+		size, err := display.ParseSize(f.display)
+		if err != nil {
+			return req, usagef(cmd, "bad --display %q: %v", f.display, err)
+		}
+		req.Display = &api.DisplaySize{Width: size.Width, Height: size.Height}
 	}
 	if f.noStart {
 		req.Start = ptr(false)
@@ -1123,6 +1137,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	portRows(t, sb)
 	if sb.SshAgent != nil {
 		t.row("SSH agent:", sshAgentText(sb.SshAgent))
+	}
+	if d := sb.Display; d != nil {
+		t.row("Display:", displayRowText(sb.Name, d))
 	}
 	mcpRow(t, sb, m)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))

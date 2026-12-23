@@ -128,6 +128,7 @@ func apiOrgConstraints(c *orgpolicy.Constraints) *api.OrgConstraints {
 		BrowserShim:           apiOrgSwitch(c.BrowserShim),
 		Docker:                apiOrgSwitch(c.Docker),
 		Plugins:               apiOrgSwitch(c.Plugins),
+		Display:               apiOrgSwitch(c.Display),
 		MirrorHostCredentials: apiOrgSwitch(c.MirrorHostCredentials),
 		Helpers:               slicePtr(c.Helpers),
 		ImportEnv:             apiOrgSwitch(c.ImportEnv),

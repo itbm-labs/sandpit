@@ -55,6 +55,7 @@ import type {
   Sandbox,
   SandboxBundleManifest,
   SandboxCreate,
+  SandboxDisplay,
   SandboxImportCheck,
   SandboxImportPlan,
   SandboxKit,
@@ -99,6 +100,7 @@ import type { PathEnv } from "./paths.js";
 import { goQuote, trimSpace } from "./text.js";
 import { checkTLSOptions, checkToken, readTLSBundle, tlsOptionsFromBundle, type TLSOptions } from "./tls.js";
 import { baseURL, createDispatcher, resolveHost, withoutBrowserHeaders } from "./transport.js";
+import { DisplayStream, MAX_DISPLAY_MESSAGE } from "./display.js";
 import { MAX_SSH_MESSAGE, SSHStream } from "./ssh.js";
 import { VERSION } from "./version.js";
 import { WebSocketConnection, dialWebSocket } from "./websocket.js";
@@ -706,6 +708,15 @@ export class Sandpit {
   /** sandboxSSH gets the SSH endpoint of a sandbox: the user, the host key and the state. */
   async sandboxSSH(id: string, o: CallOptions = {}): Promise<SSHEndpoint> {
     return this.#json(200, this.api.GET("/v1/sandboxes/{id}/ssh", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * sandboxDisplay gets the display of a sandbox: the screen size, the
+   * state of the VNC server in the guest and the number of open viewers. A
+   * sandbox with no display gives enabled false and the state off.
+   */
+  async sandboxDisplay(id: string, o: CallOptions = {}): Promise<SandboxDisplay> {
+    return this.#json(200, this.api.GET("/v1/sandboxes/{id}/display", { params: { path: { id } }, signal: o.signal }));
   }
 
   /** exportManifest gets the manifest of the bundle that an export of the sandbox makes. */
@@ -1501,7 +1512,7 @@ export class Sandpit {
     );
   }
 
-  // Streams: the events, the attach and SSH WebSockets, and the files.
+  // Streams: the events, the attach, SSH and display WebSockets, and the files.
 
   /**
    * events opens the event stream of the daemon (server-sent events). It
@@ -1560,6 +1571,30 @@ export class Sandpit {
   async dialSSH(sandbox: string, o: CallOptions = {}): Promise<Duplex> {
     const ws = await this.#webSocket(`/v1/sandboxes/${encodeURIComponent(sandbox)}/ssh/connect`, MAX_SSH_MESSAGE, o.signal);
     return new SSHStream(ws);
+  }
+
+  /**
+   * dialDisplay opens a VNC viewer connection to the display of a sandbox.
+   * It returns a Duplex stream that carries the bytes of one RFB
+   * connection (RFC 6143), as WebSocket binary messages of at most 1 MiB.
+   * The guest VNC server offers the security type None.
+   *
+   * A sandbox with no display gives a SandpitError with the code conflict
+   * and the reason display_off. A sandbox that does not run gives the code
+   * conflict. A sandbox with 4 open viewers gives the code
+   * too_many_requests. An organisation policy that does not allow the
+   * display gives the code forbidden and the reason org_locked. A VNC
+   * server that is not ready, or an old guest agent, gives the code
+   * unavailable. The signal limits only the dial. Destroy or end the
+   * stream when you are done.
+   */
+  async dialDisplay(sandbox: string, o: CallOptions = {}): Promise<Duplex> {
+    const ws = await this.#webSocket(
+      `/v1/sandboxes/${encodeURIComponent(sandbox)}/display/connect`,
+      MAX_DISPLAY_MESSAGE,
+      o.signal,
+    );
+    return new DisplayStream(ws);
   }
 
   /**

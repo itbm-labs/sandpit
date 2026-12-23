@@ -17,8 +17,8 @@ class Error:
     Attributes:
         code (str): A stable code: `invalid_argument` (400), `unauthenticated`
             (401), `forbidden` (403), `not_found` (404), `conflict` (409),
-            `not_implemented` (501), `unavailable` (503) or `internal`
-            (500).
+            `too_many_requests` (429), `not_implemented` (501),
+            `unavailable` (503) or `internal` (500).
         message (str):
         hint (str | Unset): A command or action that can correct the error.
         reason (str | Unset): A stable detail code for some errors. A client can use it
@@ -39,6 +39,8 @@ class Error:
               has expired, so the daemon refuses the request.
             - `insufficient_scope`: the token does not have the scope that
               the operation needs.
+            - `display_off`: the sandbox has no display. The display is
+              fixed at create.
     """
 
     code: str

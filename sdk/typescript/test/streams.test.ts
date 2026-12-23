@@ -1,5 +1,5 @@
-// Tests of the event stream, attach, the SSH stream and the file streams
-// against the fake daemon, on the Unix socket and with mutual TLS.
+// Tests of the event stream, attach, the SSH and display streams and the
+// file streams against the fake daemon, on the Unix socket and with mutual TLS.
 
 import { PassThrough, Writable } from "node:stream";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -8,7 +8,9 @@ import {
   DetachedError,
   NoExitCodeError,
   RequestError,
+  Reason,
   Sandpit,
+  SandpitError,
   isConflict,
   isNotFound,
   type Event,
@@ -216,6 +218,44 @@ for (const transport of ["unix", "tls"] as const) {
     it("gives conflict for SSH to a stopped sandbox and not_found for an unknown one", async () => {
       expect(isConflict(await sp.dialSSH(stopped).catch((e: unknown) => e))).toBe(true);
       expect(isNotFound(await sp.dialSSH("nosuchsandbox").catch((e: unknown) => e))).toBe(true);
+    });
+
+    it("gets the display of a sandbox", async () => {
+      const d = await sp.sandboxDisplay(running);
+      expect(d.enabled).toBe(true);
+      expect(d.state).toBe("ready");
+      expect([d.width, d.height]).toEqual([1280, 800]);
+      const off = await sp.sandboxDisplay(stopped);
+      expect(off.enabled).toBe(false);
+      expect(off.state).toBe("off");
+    });
+
+    it("carries the bytes of a VNC viewer connection", async () => {
+      const conn = await sp.dialDisplay(running);
+      const got: Buffer[] = [];
+      conn.on("data", (b: Buffer) => got.push(b));
+      const ended = new Promise((resolve) => conn.once("close", resolve));
+      await new Promise<void>((resolve) => {
+        const check = (): void => {
+          if (Buffer.concat(got).length >= 12) {
+            resolve();
+          } else {
+            setTimeout(check, 10);
+          }
+        };
+        check();
+      });
+      // The fake VNC server sends its RFB version first.
+      expect(Buffer.concat(got).subarray(0, 12).toString()).toBe("RFB 003.008\n");
+      conn.end();
+      await ended;
+    });
+
+    it("gives display_off for a sandbox with no display and not_found for an unknown one", async () => {
+      const off = await sp.dialDisplay(stopped).catch((e: unknown) => e);
+      expect(isConflict(off)).toBe(true);
+      expect((off as SandpitError).reason).toBe(Reason.DisplayOff);
+      expect(isNotFound(await sp.dialDisplay("nosuchsandbox").catch((e: unknown) => e))).toBe(true);
     });
 
     it("copies files out of and into a sandbox", async () => {

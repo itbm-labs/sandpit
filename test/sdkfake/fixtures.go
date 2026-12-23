@@ -75,6 +75,7 @@ func loadFixtures(fake *clienttest.Server) {
 			GuestPort: 3000, HostPort: 3000, HostIp: ptr("127.0.0.1"),
 			Protocol: ptr(api.PortProtocolTcp), State: ptr(api.PortStateListening), Sandbox: ptr(nameClaude),
 		}},
+		Display: &api.DisplaySize{Width: 1280, Height: 800},
 	})
 	fake.AddSandbox(api.Sandbox{
 		Id: idCodex, Name: nameCodex, Agent: "codex", Backend: "gvisor",

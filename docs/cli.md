@@ -106,6 +106,7 @@ Options:
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
+| `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
@@ -139,6 +140,44 @@ $ sandpit create codex ~/src/api --mode clone
 $ sandpit create claude --mode review --shadow node_modules
 $ sandpit create shell --kit ghcr.io/acme/agent-kit:1,region=eu --kit ghcr.io/acme/tools-kit:2
 $ sandpit create shell --kit ghcr.io/acme/agent-kit:1 --reject-capability clipboard@1
+```
+
+### sandpit display
+
+Show the screen of a sandbox in a VNC viewer.
+
+```text
+sandpit display NAME [flags]
+```
+
+Display opens a VNC viewer port on this computer for the virtual screen of
+a sandbox. The sandbox must have a display: make it with sandpit run
+--display or sandpit create --display.
+
+The command prints a vnc:// address and a password. Open the address in a
+VNC viewer and give the password. The password is new each time and works
+only while the command runs. Other users of this computer can connect to a
+loopback port, so the viewer must give the password. Press Ctrl-C to stop.
+
+The command uses the API, so it also works with a remote host (--host). The
+viewer port is always on this computer.
+
+--open starts the VNC viewer of the system with the address. The viewer
+asks for the password.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--listen STRING` | The loopback address and port of the viewer port; port 0 picks a free port. The default is `127.0.0.1:0`. |
+| `--open` | Open the address in the VNC viewer of the system. |
+
+Examples:
+
+```console
+$ sandpit run --display claude
+$ sandpit display claude-myproject
+$ sandpit display claude-myproject --listen 127.0.0.1:5901 --open
 ```
 
 ### sandpit inspect
@@ -307,6 +346,7 @@ Options:
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
+| `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
 | `--kit STRING` | Kit REF[,NAME=VALUE...] with its arguments: the workload kit first, then the mixin kits (repeatable). A kit folder ./DIR builds first. |
 | `--kit-clipboard-isolated` | Give clipboard@1 a clipboard of the sandbox only; --kit-clipboard-isolated=false gives it the host clipboard. The default is `true`. |
@@ -3577,7 +3617,7 @@ time, or give a list with commas. The event types are:
   sandbox.state, network.decision, approval.requested, approval.resolved,
   alert, operation, port.state, ssh.signature, review, oauth.browser,
   oauth.login, oauth.refresh, token, kit.phase, ssh.session, mcp.server,
-  org.policy.
+  org.policy, display.connected, display.disconnected.
 
 Options:
 

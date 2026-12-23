@@ -127,7 +127,7 @@ def test_error_from_operation_with_no_error() -> None:
 
 def test_codes_and_statuses() -> None:
     codes = [v for k, v in vars(Code).items() if k.isupper()]
-    assert len(codes) == 8
+    assert len(codes) == 9
     for code in codes:
         assert code_for_status(status_for_code(code)) == code
     assert code_for_status(418) == Code.INTERNAL

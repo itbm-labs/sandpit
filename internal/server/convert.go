@@ -63,6 +63,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		out.Ports = &ports
 	}
 	out.SshAgent = apiSSHAgent(sb.SSHAgent)
+	if !sb.Display.IsZero() {
+		out.Display = &api.DisplaySize{Width: sb.Display.Width, Height: sb.Display.Height}
+	}
 	if c := sb.Clone; c != nil {
 		out.Clone = &api.CloneInfo{Source: c.Source, Remote: c.Remote, Path: c.Path, Ready: c.Ready}
 	}

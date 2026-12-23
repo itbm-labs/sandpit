@@ -517,6 +517,7 @@ func orgActive() api.OrgPolicy {
 		Constraints: &api.OrgConstraints{
 			Backends:    &[]string{"gvisor"},
 			SshAgent:    &off,
+			Display:     &off,
 			ImportEnv:   &off,
 			KitsAllowed: &[]string{},
 			Helpers:     &[]string{"vault"},
@@ -533,7 +534,7 @@ func TestPolicyOrgShow(t *testing.T) {
 	h.srv.SetOrgPolicy(orgActive())
 	h.mustRun(0, "policy", "org", "show")
 	out := h.out()
-	for _, want := range []string{"active", "Serial:", "7", "0123456789ABCDEF", "closed", "SSH agent:", "off", "Kits:", "none", "Credential helpers:", "vault", "Backends:", "gvisor", "Locked rules (2):", "api.anthropic.com", "org-deny-paste", "Decision hooks:"} {
+	for _, want := range []string{"active", "Serial:", "7", "0123456789ABCDEF", "closed", "SSH agent:", "off", "Display:", "Kits:", "none", "Credential helpers:", "vault", "Backends:", "gvisor", "Locked rules (2):", "api.anthropic.com", "org-deny-paste", "Decision hooks:"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("show has no %q: %q", want, out)
 		}

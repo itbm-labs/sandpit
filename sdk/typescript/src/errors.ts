@@ -21,6 +21,11 @@ export const Code = {
   Conflict: "conflict",
   /** HTTP 501: this version of the daemon does not have the feature. */
   NotImplemented: "not_implemented",
+  /**
+   * HTTP 429: a limit of the daemon refuses one more connection now, for
+   * example a fifth viewer of a sandbox display.
+   */
+  TooManyRequests: "too_many_requests",
   /** HTTP 503: the daemon cannot do the request now. */
   Unavailable: "unavailable",
   /** HTTP 500: an internal error of the daemon. */
@@ -45,6 +50,8 @@ export const Reason = {
   KitApprovalRequired: "kit_approval_required",
   /** A kit needs a credential that has no secret. */
   KitCredentialMissing: "kit_credential_missing",
+  /** With the code conflict: the sandbox has no display. The display is fixed at create. */
+  DisplayOff: "display_off",
 } as const;
 
 // maxMessage limits the message and the hint of an API error.
@@ -277,6 +284,8 @@ export function codeForStatus(status: number): string {
       return Code.NotFound;
     case 409:
       return Code.Conflict;
+    case 429:
+      return Code.TooManyRequests;
     case 501:
       return Code.NotImplemented;
     case 503:
@@ -298,6 +307,8 @@ export function statusForCode(code: string): number {
       return 404;
     case Code.Conflict:
       return 409;
+    case Code.TooManyRequests:
+      return 429;
     case Code.NotImplemented:
       return 501;
     case Code.Unavailable:

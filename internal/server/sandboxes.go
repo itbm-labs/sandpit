@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/itbm/sandpit/internal/backend"
+	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/portfwd"
 	"github.com/itbm/sandpit/internal/sandbox"
 	"github.com/itbm/sandpit/pkg/api"
@@ -217,6 +219,16 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 			return req, err
 		}
 		req.SSHAgent = &cfg
+	}
+	if d := b.Display; d != nil {
+		// The manager checks the size: the error has the code
+		// invalid_argument and a hint.
+		req.Display = display.Size{Width: d.Width, Height: d.Height}
+		if req.Display.IsZero() {
+			return req, invalid("display needs a width and a height").
+				withHint(fmt.Sprintf("Give a size from %dx%d to %dx%d, for example %s.",
+					display.MinWidth, display.MinHeight, display.MaxWidth, display.MaxHeight, display.Default()))
+		}
 	}
 	return req, nil
 }

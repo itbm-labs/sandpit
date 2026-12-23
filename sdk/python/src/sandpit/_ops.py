@@ -70,6 +70,7 @@ from ._generated.api.remote import list_tokens as _list_tokens
 from ._generated.api.sandboxes import create_sandbox as _create_sandbox
 from ._generated.api.sandboxes import delete_sandbox as _delete_sandbox
 from ._generated.api.sandboxes import get_sandbox as _get_sandbox
+from ._generated.api.sandboxes import get_sandbox_display as _get_sandbox_display
 from ._generated.api.sandboxes import get_sandbox_ssh as _get_sandbox_ssh
 from ._generated.api.sandboxes import list_sandboxes as _list_sandboxes
 from ._generated.api.sandboxes import start_sandbox as _start_sandbox
@@ -151,6 +152,7 @@ from ._generated.models import (
     Sandbox,
     SandboxBundleManifest,
     SandboxCreate,
+    SandboxDisplay,
     SandboxImportCheck,
     SandboxImportPlan,
     SandboxKit,
@@ -301,6 +303,10 @@ def sandbox_mcp(id: str, tools: bool | None) -> Call[SandboxMcp]:
 
 def sandbox_ssh(id: str) -> Call[SSHEndpoint]:
     return _json(_get_sandbox_ssh._get_kwargs(id), 200, SSHEndpoint.from_dict)
+
+
+def sandbox_display(id: str) -> Call[SandboxDisplay]:
+    return _json(_get_sandbox_display._get_kwargs(id), 200, SandboxDisplay.from_dict)
 
 
 def export_manifest(id: str) -> Call[SandboxBundleManifest]:

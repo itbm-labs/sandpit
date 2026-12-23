@@ -72,6 +72,22 @@
 // path of the host socket. The daemon uses the accept call only when the
 // guest agent lists guestproto.FeatureSSHAgent.
 //
+// # Display
+//
+// The virtual display is off by default. A sandbox turns it on at create
+// with CreateRequest.Display, and the screen size is fixed from then on.
+// The organisation policy can refuse it (sandboxes.display), at create, at
+// start and at the import of a move. A start with a display gives the guest
+// guestproto.Config.Display and DISPLAY=guestproto.DisplayName, and the
+// guest agent runs a VNC server on guestproto.DisplayAddr inside the guest.
+// DisplayStatus asks the guest agent for the state of the server.
+// DialDisplay opens a guestproto.OpDisplayConnect stream to the VNC server:
+// the daemon does not read the RFB data. A sandbox has at most
+// display.MaxViewers open viewer connections. Each connection sends an
+// events.TypeDisplayConnected event at the start and an
+// events.TypeDisplayDisconnected event at the end, with the byte counts. No
+// log line, event or error contains data of a connection.
+//
 // # File events
 //
 // For a sandbox in direct mode, the manager watches the host folders of
@@ -298,6 +314,7 @@ import (
 	"github.com/itbm/sandpit/internal/backend"
 	"github.com/itbm/sandpit/internal/config"
 	"github.com/itbm/sandpit/internal/credentials"
+	"github.com/itbm/sandpit/internal/display"
 	"github.com/itbm/sandpit/internal/events"
 	"github.com/itbm/sandpit/internal/fsevents"
 	"github.com/itbm/sandpit/internal/gateway"
@@ -324,6 +341,9 @@ const (
 	CodeNotImplemented = "not_implemented"  // 501
 	CodeUnavailable    = "unavailable"      // 503
 	CodeInternal       = "internal"         // 500
+	// CodeTooManyRequests: a limit of open connections is reached, for
+	// example display.MaxViewers.
+	CodeTooManyRequests = "too_many_requests" // 429
 )
 
 // Error is an error with a code and an optional hint.
@@ -415,6 +435,10 @@ type Sandbox struct {
 	// form of SSHAgentConfig.Check. It is fixed at create. Nil means that
 	// forwarding is off.
 	SSHAgent *SSHAgentConfig `json:"ssh_agent,omitempty"`
+	// Display is the screen size of the virtual display of the sandbox
+	// (display.go). It is fixed at create. The zero value means that the
+	// sandbox has no display.
+	Display display.Size `json:"display,omitzero"`
 	// FileEvents are the file_events settings of the current start
 	// (fsevents.go). The manager sets them when the sessions of a start
 	// in direct mode begin.
@@ -520,6 +544,12 @@ type CreateRequest struct {
 	// workspace and agent exists, an SSHAgent that is not nil must be the
 	// same as the settings of that sandbox.
 	SSHAgent *SSHAgentConfig
+	// Display turns on the virtual display with this screen size. The zero
+	// value means no display. The create checks it with display.Size.Validate
+	// and the organisation policy. When a sandbox for the same workspace and
+	// agent exists, a Display that is not zero must be the same as the
+	// display of that sandbox.
+	Display display.Size
 	// Labels are the labels of the new sandbox. The create checks them
 	// with CheckLabels. When the request finds a sandbox that exists, Labels
 	// that are not empty must be the same as the labels of that sandbox.

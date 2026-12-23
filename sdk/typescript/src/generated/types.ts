@@ -56,6 +56,9 @@ export type DaemonSettingsUpdate = components["schemas"]["DaemonSettingsUpdate"]
 /** The schema DiskUsage of the API. */
 export type DiskUsage = components["schemas"]["DiskUsage"];
 
+/** The schema DisplaySize of the API. */
+export type DisplaySize = components["schemas"]["DisplaySize"];
+
 /** The schema DriverPlugin of the API. */
 export type DriverPlugin = components["schemas"]["DriverPlugin"];
 
@@ -319,6 +322,9 @@ export type SandboxBundleManifest = components["schemas"]["SandboxBundleManifest
 
 /** The schema SandboxCreate of the API. */
 export type SandboxCreate = components["schemas"]["SandboxCreate"];
+
+/** The schema SandboxDisplay of the API. */
+export type SandboxDisplay = components["schemas"]["SandboxDisplay"];
 
 /** The schema SandboxHelper of the API. */
 export type SandboxHelper = components["schemas"]["SandboxHelper"];

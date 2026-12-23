@@ -141,6 +141,8 @@ func statusForCode(code string) (int, bool) {
 		return http.StatusNotImplemented, true
 	case sandbox.CodeUnavailable:
 		return http.StatusServiceUnavailable, true
+	case sandbox.CodeTooManyRequests:
+		return http.StatusTooManyRequests, true
 	case sandbox.CodeInternal:
 		return http.StatusInternalServerError, true
 	}

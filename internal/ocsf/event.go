@@ -37,6 +37,8 @@ var eventTypes = []string{
 	events.TypeSSHSession,
 	events.TypeMCPServer,
 	events.TypeOrgPolicy,
+	events.TypeDisplayConnected,
+	events.TypeDisplayDisconnected,
 }
 
 // EventTypes returns the event types that FromEvent maps, in a fixed

@@ -74,6 +74,15 @@ type Sandbox struct {
 	SSHAgent  *SSHAgent         `json:"ssh_agent,omitempty"`
 	Ports     []Port            `json:"ports,omitempty"`
 	CreatedAt time.Time         `json:"created_at"`
+	// Display is the screen size of the virtual display, or nil for a
+	// sandbox with no display. The manager checks the size.
+	Display *Display `json:"display,omitempty"`
+}
+
+// Display is the virtual display of the sandbox.
+type Display struct {
+	Width  int `json:"width"`
+	Height int `json:"height"`
 }
 
 // Mount is an extra mount of the sandbox.

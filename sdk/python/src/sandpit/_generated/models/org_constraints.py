@@ -27,6 +27,8 @@ class OrgConstraints:
             feature off.
         plugins (OrgSwitch | Unset): `allowed`: the user can use the feature. `off`: the organisation policy turns the
             feature off.
+        display (OrgSwitch | Unset): `allowed`: the user can use the feature. `off`: the organisation policy turns the
+            feature off.
         mirror_host_credentials (OrgSwitch | Unset): `allowed`: the user can use the feature. `off`: the organisation
             policy turns the feature off.
         helpers (list[str] | Unset): The credential helpers that secrets can use.
@@ -43,6 +45,7 @@ class OrgConstraints:
     browser_shim: OrgSwitch | Unset = UNSET
     docker: OrgSwitch | Unset = UNSET
     plugins: OrgSwitch | Unset = UNSET
+    display: OrgSwitch | Unset = UNSET
     mirror_host_credentials: OrgSwitch | Unset = UNSET
     helpers: list[str] | Unset = UNSET
     import_env: OrgSwitch | Unset = UNSET
@@ -75,6 +78,10 @@ class OrgConstraints:
         plugins: str | Unset = UNSET
         if not isinstance(self.plugins, Unset):
             plugins = self.plugins.value
+
+        display: str | Unset = UNSET
+        if not isinstance(self.display, Unset):
+            display = self.display.value
 
         mirror_host_credentials: str | Unset = UNSET
         if not isinstance(self.mirror_host_credentials, Unset):
@@ -115,6 +122,8 @@ class OrgConstraints:
             field_dict["docker"] = docker
         if plugins is not UNSET:
             field_dict["plugins"] = plugins
+        if display is not UNSET:
+            field_dict["display"] = display
         if mirror_host_credentials is not UNSET:
             field_dict["mirror_host_credentials"] = mirror_host_credentials
         if helpers is not UNSET:
@@ -165,6 +174,13 @@ class OrgConstraints:
         else:
             plugins = OrgSwitch(_plugins)
 
+        _display = d.pop("display", UNSET)
+        display: OrgSwitch | Unset
+        if isinstance(_display, Unset):
+            display = UNSET
+        else:
+            display = OrgSwitch(_display)
+
         _mirror_host_credentials = d.pop("mirror_host_credentials", UNSET)
         mirror_host_credentials: OrgSwitch | Unset
         if isinstance(_mirror_host_credentials, Unset):
@@ -194,6 +210,7 @@ class OrgConstraints:
             browser_shim=browser_shim,
             docker=docker,
             plugins=plugins,
+            display=display,
             mirror_host_credentials=mirror_host_credentials,
             helpers=helpers,
             import_env=import_env,

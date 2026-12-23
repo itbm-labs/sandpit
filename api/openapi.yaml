@@ -1109,8 +1109,8 @@ paths:
         `sandbox.state`, `network.decision`, `approval.requested`,
         `approval.resolved`, `alert`, `operation`, `port.state`,
         `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
-        `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`
-        and `org.policy`.
+        `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
+        `org.policy`, `display.connected` and `display.disconnected`.
 
         With `format=ocsf`, the answer is not SSE: it is
         `application/x-ndjson`, with one OCSF 1.10.0 record on each line.
@@ -1164,6 +1164,13 @@ paths:
 
         `org.policy` tells that the organisation policy changed. Its data
         has `state`, `name`, `serial` and `error`.
+
+        `display.connected` and `display.disconnected` tell that a viewer
+        connected to the display of a sandbox, or that the connection
+        ended. Their data has `sandbox`, `viewer`, `client` (the token
+        name, the certificate subject or the transport of the API client),
+        `viewers` (the open viewers after the change), `bytes_in`,
+        `bytes_out`, `duration_ms` and `error`. They never have RFB data.
 
         A `kit` approval uses the events `approval.requested` and
         `approval.resolved` with the kind `kit`.
@@ -1431,6 +1438,51 @@ paths:
         A sandbox that does not run gives `conflict`. An old guest agent,
         or a sandbox with 32 open SSH connections, gives `unavailable`. For
         an old guest agent, stop and start the sandbox to update it.
+      responses:
+        "101":
+          description: The connection is now a WebSocket.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/display:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: getSandboxDisplay
+      x-sandpit-scope: read
+      summary: Get the display of a sandbox.
+      description: |
+        Returns the screen size of the virtual display of a sandbox, the
+        state of its VNC server and the number of open viewers. A sandbox
+        that does not run, or that has no display, has the state `off`.
+        The guest agent gives the state, `server` and `error`.
+      responses:
+        "200":
+          description: The display.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/SandboxDisplay"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/display/connect:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+    get:
+      tags: [sandboxes]
+      operationId: connectSandboxDisplay
+      x-sandpit-scope: run
+      summary: Open a VNC connection to the display of a sandbox with a WebSocket.
+      description: |
+        Upgrades the connection to a WebSocket. Each binary message carries
+        bytes of one RFB (VNC) connection, in each direction. A text
+        message closes the WebSocket with the status 1003. The VNC server
+        in the guest uses the security type None: the API access check is
+        the authentication. The daemon does not read the RFB data.
+
+        A sandbox with no display gives `conflict` with the reason
+        `display_off`. A sandbox that does not run gives `conflict`. A
+        sandbox with 4 open viewers gives `too_many_requests`. An
+        organisation policy that does not allow the display gives
+        `forbidden` with the reason `org_locked`. A VNC server that is not
+        ready, or an old guest agent, gives `unavailable`.
       responses:
         "101":
           description: The connection is now a WebSocket.
@@ -2299,8 +2351,8 @@ components:
           description: |
             A stable code: `invalid_argument` (400), `unauthenticated`
             (401), `forbidden` (403), `not_found` (404), `conflict` (409),
-            `not_implemented` (501), `unavailable` (503) or `internal`
-            (500).
+            `too_many_requests` (429), `not_implemented` (501),
+            `unavailable` (503) or `internal` (500).
         message: {type: string}
         hint:
           type: string
@@ -2326,6 +2378,8 @@ components:
               has expired, so the daemon refuses the request.
             - `insufficient_scope`: the token does not have the scope that
               the operation needs.
+            - `display_off`: the sandbox has no display. The display is
+              fixed at create.
     SandboxState:
       type: string
       enum: [creating, stopped, starting, running, stopping, removing, error]
@@ -2406,6 +2460,9 @@ components:
           description: Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
           items: {type: string}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
+        display:
+          $ref: "#/components/schemas/DisplaySize"
+          description: Turns on the virtual display with this screen size. The display is fixed at create.
         worktree:
           type: string
           description: Make a Git worktree and a branch with this name on the host, and use it as the workspace.
@@ -2551,6 +2608,9 @@ components:
           items: {$ref: "#/components/schemas/Port"}
         clone: {$ref: "#/components/schemas/CloneInfo"}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
+        display:
+          $ref: "#/components/schemas/DisplaySize"
+          description: The screen size of the virtual display. Not set for a sandbox with no display.
         labels:
           type: object
           description: |
@@ -4066,6 +4126,9 @@ components:
           type: array
           items: {$ref: "#/components/schemas/Port"}
         created_at: {type: string, format: date-time}
+        display:
+          $ref: "#/components/schemas/DisplaySize"
+          description: The virtual display of the sandbox. The target daemon refuses the move when its organisation policy does not allow a display.
     BundleDisk:
       type: object
       required: [formats, layer_bytes]
@@ -4362,6 +4425,35 @@ components:
         host_key: {type: string, description: "The public host key, for example `ssh-ed25519 AAAA...`."}
         host_key_fingerprint: {type: string, description: "The fingerprint of the host key, as `SHA256:...`."}
         running: {type: boolean}
+    DisplaySize:
+      type: object
+      description: The screen size of a virtual display, from 640x480 to 3840x2160.
+      required: [width, height]
+      properties:
+        width: {type: integer, minimum: 640, maximum: 3840}
+        height: {type: integer, minimum: 480, maximum: 2160}
+    SandboxDisplay:
+      type: object
+      description: The virtual display of a sandbox.
+      required: [sandbox, enabled, state, viewers]
+      properties:
+        sandbox: {type: string, description: The sandbox name.}
+        enabled: {type: boolean, description: True when the sandbox has a display.}
+        width: {type: integer, description: The screen width. Not set when the sandbox has no display.}
+        height: {type: integer, description: The screen height. Not set when the sandbox has no display.}
+        state:
+          type: string
+          description: |
+            `off`: the sandbox does not run, or has no display. `starting`:
+            the VNC server starts. `ready`: the VNC server accepts viewers.
+            `failed`: the VNC server cannot start, for example because the
+            template has no X server with VNC. The guest agent tries again.
+          enum: ["off", starting, ready, failed]
+          x-enum-varnames: [SandboxDisplayStateOff, SandboxDisplayStateStarting, SandboxDisplayStateReady, SandboxDisplayStateFailed]
+        viewers: {type: integer, minimum: 0, maximum: 4, description: The number of open viewer connections.}
+        server: {type: string, description: "The programs of the display, for example `Xvnc`."}
+        restarts: {type: integer, minimum: 0, description: The restarts of the VNC server since the start of the sandbox.}
+        error: {type: string, description: Why the VNC server is not ready.}
     SystemMcpInfo:
       type: object
       required: [gateway, servers]
@@ -4404,6 +4496,7 @@ components:
         browser_shim: {$ref: "#/components/schemas/OrgSwitch"}
         docker: {$ref: "#/components/schemas/OrgSwitch"}
         plugins: {$ref: "#/components/schemas/OrgSwitch"}
+        display: {$ref: "#/components/schemas/OrgSwitch"}
         mirror_host_credentials: {$ref: "#/components/schemas/OrgSwitch"}
         helpers:
           type: array

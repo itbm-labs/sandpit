@@ -986,6 +986,34 @@ Risks that stay:
   connection. Keep Workspace Trust on, and set
   `"remote.autoForwardPorts": false` in VS Code.
 
+## The display of a sandbox
+
+A sandbox that you make with `--display` has a virtual X server with a
+VNC server. See [Security](display.md#security) in the page about the
+display.
+
+- The VNC server listens only on the loopback address of the guest, with
+  no password. A viewer reaches it only through the daemon API, with the
+  `run` scope. The `read` scope gives only the state of the display.
+- `sandpit display` listens only on a loopback address of this computer.
+  It asks each viewer for a random password of 8 characters, which it
+  prints once and never writes to a log. It opens the connection to the
+  sandbox only after the right password.
+- A sandbox has at most 4 viewer connections. The organisation policy
+  switch `sandboxes.display` can turn off the display.
+- The VNC server does not exchange clipboard text with a viewer, so the
+  clipboard of this computer does not go to the sandbox.
+- Events have the name of the API client and byte counts, never the data
+  of the screen, the keys or the clipboard.
+
+Risks that stay:
+
+- VNC authentication does not encrypt the screen data. The data stays on
+  this computer, or goes over the API connection of a remote host.
+- The screen comes from the sandbox. A program in the sandbox can replace
+  the VNC server with a server that shares the clipboard. Most VNC viewers
+  share the clipboard, so turn off clipboard sharing in the viewer.
+
 ## The terminal dashboard
 
 `sandpit tui` shows the data of the daemon in a terminal. See

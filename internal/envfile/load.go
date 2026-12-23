@@ -14,6 +14,8 @@ import (
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm/sandpit/internal/display"
 )
 
 // ErrNotFound is the error of Find when no folder has a file.
@@ -385,7 +387,7 @@ func (d *decoder) sandboxes(n *yaml.Node, field string, f *File) error {
 // specKeys are the keys of an entry.
 var specKeys = []string{
 	"agent", "name", "workspace", "mode", "template", "backend", "resources", "mounts", "shadows",
-	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup", "mcp",
+	"env", "agent_args", "ports", "network", "secrets", "ssh_agent", "setup", "mcp", "display",
 }
 
 func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
@@ -444,9 +446,27 @@ func (d *decoder) spec(n *yaml.Node, field string, s *Spec) error {
 				names = []string{}
 			}
 			s.MCP = &names
+		case "display":
+			s.Display, err = d.display(v, sub)
 		}
 		return err
 	})
+}
+
+// display decodes the display key: true (the default size), false or null
+// (no display), or a size WIDTHxHEIGHT. Validate checks the size.
+func (d *decoder) display(n *yaml.Node, field string) (string, error) {
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!bool" {
+		on, err := d.bool(n, field)
+		if err != nil || !on {
+			return "", err
+		}
+		return display.Default().String(), nil
+	}
+	if n.Kind != yaml.ScalarNode && !isNull(n) {
+		return "", d.errAt(n, field, "must be true, false or a size WIDTHxHEIGHT, for example 1280x800")
+	}
+	return d.str(n, field)
 }
 
 // mcpServerKeys are the keys of an MCP server of the file.

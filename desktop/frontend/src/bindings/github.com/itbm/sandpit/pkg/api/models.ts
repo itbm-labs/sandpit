@@ -335,6 +335,14 @@ export interface DiskUsage {
 }
 
 /**
+ * DisplaySize The screen size of a virtual display, from 640x480 to 3840x2160.
+ */
+export interface DisplaySize {
+    "height": number;
+    "width": number;
+}
+
+/**
  * DriverPlugin defines model for DriverPlugin.
  */
 export interface DriverPlugin {
@@ -383,8 +391,8 @@ export interface Error {
     /**
      * Code A stable code: `invalid_argument` (400), `unauthenticated`
      * (401), `forbidden` (403), `not_found` (404), `conflict` (409),
-     * `not_implemented` (501), `unavailable` (503) or `internal`
-     * (500).
+     * `too_many_requests` (429), `not_implemented` (501),
+     * `unavailable` (503) or `internal` (500).
      */
     "code": string;
 
@@ -413,6 +421,8 @@ export interface Error {
      *   has expired, so the daemon refuses the request.
      * - `insufficient_scope`: the token does not have the scope that
      *   the operation needs.
+     * - `display_off`: the sandbox has no display. The display is
+     *   fixed at create.
      */
     "reason"?: string | null;
 }
@@ -1127,6 +1137,11 @@ export interface OrgConstraints {
      * DeniedKitCapabilities Kit capability types that sandboxes cannot use.
      */
     "denied_kit_capabilities"?: string[] | null;
+
+    /**
+     * Display `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
+     */
+    "display"?: OrgSwitch | null;
 
     /**
      * Docker `allowed`: the user can use the feature. `off`: the organisation policy turns the feature off.
@@ -2158,6 +2173,11 @@ export interface Sandbox {
     "cpu_usage_ns"?: number | null;
     "created_at": string;
     "disk_usage_bytes"?: number | null;
+
+    /**
+     * Display The screen size of the virtual display. Not set for a sandbox with no display.
+     */
+    "display"?: DisplaySize | null;
     "error"?: string | null;
 
     /**
@@ -2287,6 +2307,11 @@ export interface SandboxCreate {
      * host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
      */
     "backend"?: string | null;
+
+    /**
+     * Display Turns on the virtual display with this screen size. The display is fixed at create.
+     */
+    "display"?: DisplaySize | null;
     "env"?: { [_ in string]?: string } | null;
 
     /**

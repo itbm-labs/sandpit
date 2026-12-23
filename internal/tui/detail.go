@@ -36,6 +36,13 @@ type portsMsg struct {
 	err  error
 }
 
+// displayMsg is the result of a read of the display of a sandbox.
+type displayMsg struct {
+	v   *detailView
+	d   *api.SandboxDisplay
+	err error
+}
+
 // detailKeys are the keys of the detail view.
 type detailKeys struct {
 	next, prev                 key.Binding
@@ -63,6 +70,10 @@ type detailView struct {
 	// ports.
 	stream *streamState
 	keyMap detailKeys
+
+	// disp is the last display state of a sandbox with a display, or nil.
+	disp        *api.SandboxDisplay
+	dispLoading bool
 }
 
 func newDetailView(e *env, name string) *detailView {
@@ -85,7 +96,9 @@ func newDetailView(e *env, name string) *detailView {
 // title is the name of the sandbox. The tab bar cleans it.
 func (v *detailView) title() string { return v.name }
 
-func (v *detailView) init() tea.Cmd { return tea.Batch(v.log.init(), v.loadPorts()) }
+func (v *detailView) init() tea.Cmd {
+	return tea.Batch(v.log.init(), v.loadPorts(), v.loadDisplay())
+}
 
 // keys returns the keys for the short help.
 func (v *detailView) keys() []key.Binding {
@@ -133,6 +146,24 @@ func (v *detailView) loadPorts() tea.Cmd {
 	}
 }
 
+// loadDisplay returns the command that reads the display of a running
+// sandbox with a display. It returns nil for another sandbox, and while a
+// read runs.
+func (v *detailView) loadDisplay() tea.Cmd {
+	r := v.row()
+	if v.dispLoading || r == nil || r.sb.Display == nil || r.sb.State != api.SandboxStateRunning {
+		return nil
+	}
+	v.dispLoading = true
+	c, ctx, name := v.e.c, v.e.ctx, v.name
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(ctx, callTimeout)
+		defer cancel()
+		d, err := c.SandboxDisplay(ctx, name)
+		return displayMsg{v: v, d: d, err: err}
+	}
+}
+
 func (v *detailView) update(msg tea.Msg) tea.Cmd {
 	var cmds []tea.Cmd
 	switch msg := msg.(type) {
@@ -142,15 +173,30 @@ func (v *detailView) update(msg tea.Msg) tea.Cmd {
 		if msg.v == v {
 			cmds = append(cmds, v.setPorts(msg))
 		}
+	case displayMsg:
+		if msg.v == v {
+			v.dispLoading = false
+			v.disp = msg.d
+			if msg.err != nil {
+				v.disp = nil
+			}
+		}
 	case eventsMsg:
 		if v.portEvent(msg.events) {
 			cmds = append(cmds, v.loadPorts())
 		}
+		if v.displayEvent(msg.events) {
+			cmds = append(cmds, v.loadDisplay())
+		}
 	case refreshMsg:
-		cmds = append(cmds, v.loadPorts())
+		cmds = append(cmds, v.loadPorts(), v.loadDisplay())
 	case sandboxesMsg:
 		if s := v.e.stream; s != nil && s.up && s != v.stream {
 			cmds = append(cmds, v.loadPorts())
+		}
+		// Read the display again until the VNC server is ready or failed.
+		if v.disp == nil || v.disp.State == api.SandboxDisplayStateStarting || v.disp.State == api.SandboxDisplayStateOff {
+			cmds = append(cmds, v.loadDisplay())
 		}
 	}
 	// The network log gets each message that is not a key.
@@ -162,6 +208,20 @@ func (v *detailView) update(msg tea.Msg) tea.Cmd {
 func (v *detailView) portEvent(evs []api.Event) bool {
 	for _, ev := range evs {
 		if ev.Type != events.TypePortState {
+			continue
+		}
+		name, _ := ev.Data["sandbox"].(string)
+		if name == v.name || ev.Sandbox != nil && *ev.Sandbox == v.name {
+			return true
+		}
+	}
+	return false
+}
+
+// displayEvent tells if a batch has a display event of the sandbox.
+func (v *detailView) displayEvent(evs []api.Event) bool {
+	for _, ev := range evs {
+		if ev.Type != events.TypeDisplayConnected && ev.Type != events.TypeDisplayDisconnected {
 			continue
 		}
 		name, _ := ev.Data["sandbox"].(string)
@@ -323,6 +383,9 @@ func (v *detailView) infoView(w, h int) string {
 	if sb.Ports != nil && len(*sb.Ports) > 0 {
 		add("Ports", count(len(*sb.Ports), "published port", "published ports"))
 	}
+	if sb.Display != nil {
+		add("Display", displayText(sb, v.disp))
+	}
 	if sb.Review != nil && sb.Review.Pending > 0 {
 		add("Review", count(sb.Review.Pending, "change waits", "changes wait"))
 	}
@@ -346,6 +409,30 @@ func (v *detailView) infoView(w, h int) string {
 		add("Error", termtext.OneLine(*sb.Error, maxErrorText))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// displayText tells the screen size and the state of the display of a
+// sandbox. For a running sandbox, it also gives the command that shows the
+// screen. d is the last display state, or nil.
+func displayText(sb api.Sandbox, d *api.SandboxDisplay) string {
+	s := fmt.Sprintf("%dx%d", sb.Display.Width, sb.Display.Height)
+	if sb.State != api.SandboxStateRunning {
+		return s + ", off until the sandbox starts"
+	}
+	if d != nil {
+		switch d.State {
+		case api.SandboxDisplayStateReady:
+			s += ", ready"
+		case api.SandboxDisplayStateStarting:
+			s += ", starting"
+		case api.SandboxDisplayStateFailed:
+			s += ", failed"
+		}
+		if d.Viewers > 0 {
+			s += ", " + count(d.Viewers, "viewer", "viewers")
+		}
+	}
+	return s + ": sandpit display " + termtext.OneLine(sb.Name, maxText)
 }
 
 // cpuText tells the use of CPU of a sandbox, in percent of its CPUs.

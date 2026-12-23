@@ -24,7 +24,9 @@ import (
 //   - The environment has only the baseline variables PATH, HOME and
 //     HOSTNAME, and the variables of KitHook.Env. PATH comes from the
 //     image (or a default), HOME from the user, and HOSTNAME from the
-//     sandbox. The shell of the hook adds PWD, OLDPWD, SHLVL and "_".
+//     sandbox. In a sandbox with a display, DISPLAY is
+//     guestproto.DisplayName. The shell of the hook adds PWD, OLDPWD,
+//     SHLVL and "_".
 //     Nothing comes from the environment of sandpit-init or of the host.
 //   - The working folder is KitHook.Cwd, else the home folder of the user,
 //     else "/".
@@ -239,6 +241,10 @@ func (a *agent) kitHookEnv(h guestproto.KitHook, u userInfo) []string {
 	}
 	kitOpenURLPath(a.cfg.Kit, m)
 	kitClipboardPath(a.cfg.Kit, m)
+	if a.cfg.Display != nil {
+		// A hook of a sandbox with a display can open windows on it.
+		m["DISPLAY"] = guestproto.DisplayName
+	}
 	out := make([]string, 0, len(m))
 	for k, v := range m {
 		out = append(out, k+"="+v)

@@ -24,6 +24,7 @@ import httpx2
 
 from . import _ops, _ws
 from ._generated.api.execs import attach_exec as _attach_exec
+from ._generated.api.sandboxes import connect_sandbox_display as _connect_display
 from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
@@ -66,6 +67,7 @@ from ._generated.models import (
     Sandbox,
     SandboxBundleManifest,
     SandboxCreate,
+    SandboxDisplay,
     SandboxImportCheck,
     SandboxImportPlan,
     SandboxKit,
@@ -92,6 +94,7 @@ from ._generated.types import Unset
 from ._ops import Call
 from ._version import __version__
 from .attach import MAX_FRAME, AsyncAttachSession, AttachSession
+from .display import MAX_DISPLAY_MESSAGE, AsyncDisplayConnection, DisplayConnection
 from .errors import Code, RequestError, SandpitError, error_from_body, error_from_operation
 from .events import AsyncEventStream, AsyncOCSFEventStream, EventStream, OCSFEventStream, events_request
 from .files import first_header, first_header_async, get_files_request, put_files_request
@@ -771,6 +774,13 @@ class Client(_Common):
         """Get the SSH endpoint of a sandbox."""
         return self._execute(_ops.sandbox_ssh(id))
 
+    def sandbox_display(self, id: str) -> SandboxDisplay:
+        """Get the display of a sandbox: the screen size, the state of the VNC server and the open viewers.
+
+        A sandbox with no display gives enabled False and the state off.
+        """
+        return self._execute(_ops.sandbox_display(id))
+
     def export_manifest(self, id: str) -> SandboxBundleManifest:
         """Get the manifest of the move bundle of a stopped sandbox."""
         return self._execute(_ops.export_manifest(id))
@@ -825,7 +835,7 @@ class Client(_Common):
         """Get a command session."""
         return self._execute(_ops.get_exec(id))
 
-    # Streams: the events of the daemon, attach, SSH and files.
+    # Streams: the events of the daemon, attach, SSH, the display and files.
 
     def events(
         self,
@@ -904,6 +914,22 @@ class Client(_Common):
         key, headers = _ws.handshake()
         req = self._build(self._http, {**_connect_ssh._get_kwargs(sandbox), "headers": headers}, None)
         return SSHConnection(_ws.connect(self._transport, req, key, MAX_SSH_MESSAGE, self.host))
+
+    def dial_display(self, sandbox: str) -> DisplayConnection:
+        """Open a VNC viewer connection to the display of a sandbox.
+
+        The stream carries the bytes of one RFB connection (RFC 6143). The
+        guest VNC server offers the security type None. A sandbox with no
+        display gives a SandpitError with the code conflict and the reason
+        display_off. A sandbox that does not run gives the code conflict. A
+        sandbox with 4 open viewers gives the code too_many_requests. An
+        organisation policy that does not allow the display gives the code
+        forbidden and the reason org_locked. A VNC server that is not
+        ready gives the code unavailable. Close the connection at the end.
+        """
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_connect_display._get_kwargs(sandbox), "headers": headers}, None)
+        return DisplayConnection(_ws.connect(self._transport, req, key, MAX_DISPLAY_MESSAGE, self.host))
 
     def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> ByteStream:
         """Return a tar stream of path in a sandbox. The top entry has the base name of path.
@@ -1556,6 +1582,10 @@ class AsyncClient(_Common):
         """Get the SSH endpoint of a sandbox."""
         return await self._execute(_ops.sandbox_ssh(id))
 
+    async def sandbox_display(self, id: str) -> SandboxDisplay:
+        """Get the display of a sandbox. See Client.sandbox_display."""
+        return await self._execute(_ops.sandbox_display(id))
+
     async def export_manifest(self, id: str) -> SandboxBundleManifest:
         """Get the manifest of the move bundle of a stopped sandbox."""
         return await self._execute(_ops.export_manifest(id))
@@ -1597,7 +1627,7 @@ class AsyncClient(_Common):
         """Get a command session."""
         return await self._execute(_ops.get_exec(id))
 
-    # Streams: the events of the daemon, attach, SSH and files.
+    # Streams: the events of the daemon, attach, SSH, the display and files.
 
     async def events(
         self,
@@ -1658,6 +1688,14 @@ class AsyncClient(_Common):
         key, headers = _ws.handshake()
         req = self._build(self._http, {**_connect_ssh._get_kwargs(sandbox), "headers": headers}, None)
         return AsyncSSHConnection(await _ws.connect_async(self._transport, req, key, MAX_SSH_MESSAGE, self.host))
+
+    async def dial_display(self, sandbox: str) -> AsyncDisplayConnection:
+        """Open a VNC viewer connection to the display of a sandbox. See Client.dial_display."""
+        key, headers = _ws.handshake()
+        req = self._build(self._http, {**_connect_display._get_kwargs(sandbox), "headers": headers}, None)
+        return AsyncDisplayConnection(
+            await _ws.connect_async(self._transport, req, key, MAX_DISPLAY_MESSAGE, self.host)
+        )
 
     async def copy_from(self, sandbox: str, path: str, *, follow_links: bool = False) -> AsyncByteStream:
         """Return a tar stream of path in a sandbox. See Client.copy_from.
