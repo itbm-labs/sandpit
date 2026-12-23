@@ -31,6 +31,7 @@ const (
 	fakeClaudeOrgName = "E2E Organisation"
 	fakeCodexEmail    = "e2e-codex@example.com"
 	fakeCodexAccount  = "e2e-chatgpt-account-id"
+	fakeCodexUser     = "e2e-chatgpt-user-id"
 	fakeCodexPlan     = "plus"
 	fakeGeminiEmail   = "e2e-gemini@example.com"
 )
@@ -705,6 +706,10 @@ func fakeJWT(p oauth.Provider, now time.Time, expiresIn int64) (token, sig strin
 		"https://api.openai.com/auth": map[string]any{
 			"chatgpt_account_id": fakeCodexAccount,
 			"chatgpt_plan_type":  fakeCodexPlan,
+			// Codex compares the user after a refresh. With no user, each
+			// refresh counts as a change of the account, and Codex then
+			// stops the requests that it makes while it starts.
+			"chatgpt_user_id": fakeCodexUser,
 		},
 	})
 }
