@@ -760,6 +760,10 @@ func TestRestartWindow(t *testing.T) {
 		t.Fatalf("alert after the window = %+v", a)
 	}
 	s = waitRunning(t, d, 2)
+	// A slow host can need more than the short window for the next stop.
+	d.mu.Lock()
+	d.t.restartWindow = time.Hour
+	d.mu.Unlock()
 	_ = syscall.Kill(s.PID, syscall.SIGKILL)
 	if a := e.alert(); a.Details["action"] != "none" {
 		t.Fatalf("alert in the window = %+v", a)

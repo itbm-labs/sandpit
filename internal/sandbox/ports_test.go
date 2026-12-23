@@ -585,7 +585,12 @@ func TestPortForbidden(t *testing.T) {
 	}
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "low"), Start: true})
 	_, err := te.m.PublishPort(context.Background(), sb.Name, portfwd.Mapping{HostPort: 80, GuestPort: 80})
-	if xerr := wantCode(t, err, CodeForbidden); !strings.Contains(xerr.Hint, "1024") {
+	// Windows has no privileged ports.
+	hint := "1024"
+	if hostOS == "windows" {
+		hint = "security policy of the host"
+	}
+	if xerr := wantCode(t, err, CodeForbidden); !strings.Contains(xerr.Hint, hint) {
 		t.Fatalf("hint: %+v", xerr)
 	}
 	if got := te.get(sb.Name); len(got.Ports) != 0 {
