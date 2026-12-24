@@ -416,7 +416,7 @@ test-short:
 fuzz:
 	FUZZTIME=$(FUZZTIME) GO=$(GO) sh scripts/fuzz.sh
 
-## e2e: run the end-to-end tests. They need runsc (SANDPIT_E2E_RUNSC or PATH); see CONTRIBUTING.md.
+## e2e: run the end-to-end tests. They need runsc (SANDPIT_E2E_RUNSC or PATH); see docs/dev/testing.md.
 e2e: build
 	$(GO) test -tags e2e $(E2E_FLAGS) ./test/e2e/...
 

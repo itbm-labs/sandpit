@@ -1313,5 +1313,7 @@ $ sandpit daemon logs --tail 200
 $ journalctl --user -u sandpitd --since "1 hour ago"
 ```
 
-Remove private data, such as host names and paths, before you share it.
-Report security problems privately. See [SECURITY.md](../SECURITY.md).
+Remove private data, such as host names, paths and the names of your SSH
+keys, before you share it. [Get help](../SUPPORT.md) tells where to send the
+report. Report security problems privately. See
+[SECURITY.md](../SECURITY.md).

@@ -141,7 +141,7 @@ guest keeps its page cache in its own memory. Thus
 ## Run the benchmarks
 
 The benchmarks need the same tools and variables as the end-to-end tests.
-See "Benchmarks" in [CONTRIBUTING.md](../../CONTRIBUTING.md).
+See [Benchmarks](../dev/testing.md#benchmarks).
 
 1. Set the variables of the end-to-end tests, for example
    `SANDPIT_E2E_RUNSC`.

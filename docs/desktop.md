@@ -17,8 +17,8 @@ The app needs the CLI and the daemon of the same version. The app is in the
 code, but the releases have no desktop files yet. The project publishes them
 when the app is ready. Until then, build the packages from the source with
 `make desktop-deb`, `make desktop-rpm` or `make desktop-tarball` (see
-[CONTRIBUTING.md](../CONTRIBUTING.md)). The steps below are for the release
-packages.
+[Build the desktop app](dev/building.md#build-the-desktop-app)). The steps
+below are for the release packages.
 
 ### Linux
 

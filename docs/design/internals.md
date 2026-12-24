@@ -65,7 +65,7 @@ Only CI can boot a microVM, because a boot needs a hypervisor:
   runners have no nested virtualisation, so only `e2e-vz.yml` on a
   self-hosted Mac with Apple silicon boots a vz VM.
 - The release publishes no macOS files until `e2e-vz.yml` has passed once
-  (see [Releases](../../CONTRIBUTING.md#releases)).
+  (see [Release Sandpit](../dev/releasing.md)).
 
 ## Scope of phase 3
 
@@ -112,7 +112,7 @@ These parts are not in phase 3:
 
 The release jobs of the Windows files and the desktop files are in
 `release.yml`, but they are off (see
-[Releases](../../CONTRIBUTING.md#releases)). These parts cannot run in
+[Release Sandpit](../dev/releasing.md)). These parts cannot run in
 the development container of the project, so only CI or a person on a
 real host tests them:
 
@@ -179,7 +179,7 @@ These parts are not in phase 4:
 - The apt and dnf repositories (see [Scope of phase 1](#scope-of-phase-1)).
 - Published npm and PyPI packages. The release jobs of the SDKs are in
   `release.yml`, but they are off (see
-  [Releases](../../CONTRIBUTING.md#releases)).
+  [Release Sandpit](../dev/releasing.md)).
 - The kit types `usb-device@1` and `kvm@1`. Sandpit does not claim them,
   so a required request of these types stops the create with the reason
   `kit_capability_unsupported`.
@@ -2105,7 +2105,7 @@ for a person. In the runtime phase, with approvals on, the user is asked.
 `test/kittck/adapter` runs each step of the runtime suite of the
 specification with the CLI and the Go SDK. `scripts/kit-tck.sh` runs both
 suites (see
-[The kit conformance suites](../../CONTRIBUTING.md#the-kit-conformance-suites)).
+[The kit conformance suites](../dev/testing.md#the-kit-conformance-suites)).
 
 ## API tokens and scopes
 
@@ -2807,14 +2807,16 @@ the same rule:
   kit states and grants, move bundles and OCI layouts, MCP files and
   messages, the organisation bundle, the SSH payloads, the output of the
   credential helpers, the plug-in messages, the sink frames, tokens and
-  client bundles. CONTRIBUTING.md lists all fuzz targets.
+  client bundles. [Fuzz targets](../dev/testing.md#fuzz-targets) lists all
+  fuzz targets.
 - `test/e2e` has end-to-end tests with build tag `e2e`. They need `runsc`
   (set `SANDPIT_E2E_RUNSC` or put it in `PATH`) and network access. Each
   test daemon has its own folders. `Shared` gives the daemon that most tests
   share, and `NewDaemon` gives a daemon for one test, for example a test
   that restarts the daemon. `SANDPIT_E2E_BACKEND` selects the backend, and
-  `requireBackend` marks a test for one backend only. CONTRIBUTING.md lists
-  the variables of the tests.
+  `requireBackend` marks a test for one backend only.
+  [Test Sandpit](../dev/testing.md#the-variables-of-the-end-to-end-tests)
+  lists the variables of the tests.
 - The unit tests of `internal/vmm` and `internal/vmm/krun` use a fake
   libkrun that they build with the C compiler. They check that TSI is off,
   the read-only disks and shares, and the order of the calls.
@@ -2853,7 +2855,8 @@ the same rule:
   registry for kits, a local `sshd`, two daemons for a move, a fake MCP
   server and authorisation server, fake collectors, fake command-line
   tools of the secret managers (or moto), and the test plug-in
-  `gvisorplug`. So they need no real account. CONTRIBUTING.md lists the
+  `gvisorplug`. So they need no real account.
+  [Test Sandpit](../dev/testing.md#the-tests-of-each-feature) lists the
   tests and their variables.
 - The SDKs have unit tests against `test/sdkfake` (`make sdk-test`) and
   end-to-end tests in `test/e2e` against a real daemon. The kit

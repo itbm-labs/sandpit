@@ -2,11 +2,11 @@
 
 package e2e
 
-// The benchmarks of phase 2 measure one backend: the start of a sandbox,
-// exec, file operations, the time until the guest sees a change of the
-// host, the replay of host file events, and memory. docs/design/benchmark.md
-// gives the method and the results. Run them with "make bench" (see
-// CONTRIBUTING.md), for example:
+// The benchmarks measure one backend: the start of a sandbox, exec, file
+// operations, the time until the guest sees a change of the host, the replay
+// of host file events, and memory. docs/design/benchmark.md gives the method
+// and the results. Run them with "make bench" (see docs/dev/testing.md), for
+// example:
 //
 //	make bench BENCH_BACKEND=gvisor BENCH_COUNT=10
 //

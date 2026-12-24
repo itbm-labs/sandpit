@@ -1,0 +1,98 @@
+# Sandpit documentation
+
+Sandpit runs coding agents, such as Claude Code, Codex and Gemini CLI, in
+isolated sandboxes on your own computer. This page lists all the pages of
+the documentation. When you are new to Sandpit, read the pages of the first
+part in their order.
+
+## Get started
+
+1. [Install Sandpit](install.md): the requirements, the packages, the build
+   from source and the daemon service.
+2. [Quickstart](quickstart.md): your first sandboxes, step by step.
+3. [Concepts](concepts.md): the parts of Sandpit, and how they work
+   together.
+
+When something does not work, read [Troubleshooting](troubleshooting.md).
+
+## Guides
+
+Work with sandboxes:
+
+- [Workspaces](workspaces.md): direct mode, clone mode, review mode, mounts
+  and Git protection.
+- [Environment files](environment-files.md): the sandboxes of a project in
+  `sandpit.yaml`.
+- [Published ports](ports.md): use a server in a sandbox from the host.
+- [Display](display.md): give a sandbox a virtual screen.
+- [Editors](editors.md): open a sandbox in VS Code or Cursor.
+- [Terminal dashboard](tui.md): use `sandpit tui`.
+- [Desktop app](desktop.md): install and use the app.
+
+Control the network and the credentials:
+
+- [Network policy](network-policy.md): presets, rules, approvals and the
+  policy log.
+- [Credentials](credentials.md): API keys, OAuth logins, custom secrets and
+  SSH keys.
+- [MCP servers](mcp.md): give an agent MCP servers, and keep their
+  credentials on the host.
+
+Change what is in a sandbox:
+
+- [Templates](templates.md): the images of the sandboxes, your own images
+  and the registry mirror.
+- [Kits](kits.md): add tools, rules and credentials to a sandbox.
+
+Run Sandpit for a team:
+
+- [Remote daemons](remote.md): use a daemon on another computer, and move a
+  sandbox.
+- [Organisation policy](org-policy.md): a signed policy for managed
+  computers.
+- [Event sinks](event-sinks.md): send the events to a file, syslog,
+  OpenTelemetry or HTTP.
+- [Driver plug-ins](plugins.md): add a backend.
+
+## Reference
+
+- [CLI reference](cli.md): all the commands and options.
+- [Configuration](configuration.md): `settings.yaml` and the file
+  locations.
+- [Local API](api.md): the REST API, the event stream and the Go SDK.
+- [API token scopes](api-scopes.md): the scope that each endpoint needs.
+- [SDKs for TypeScript and Python](sdks.md): install and use the SDKs.
+- [Changelog](../CHANGELOG.md) and [roadmap](../ROADMAP.md).
+
+## Security
+
+- [Security model](security.md): the threat model, the controls and the
+  limits.
+- [Report a vulnerability](../SECURITY.md).
+
+## Contribute
+
+- [Contributing to Sandpit](../CONTRIBUTING.md): the quick start, the
+  repository map and the rules.
+- [Build Sandpit](dev/building.md): the programs, the make targets and the
+  generated code.
+- [Test Sandpit](dev/testing.md): unit tests, end-to-end tests, fuzz
+  targets and benchmarks.
+- [Tools and dependencies](dev/dependencies.md): what each task needs, and
+  the rules for a new dependency.
+- [Develop on macOS](dev/macos.md) and
+  [Develop for Windows](dev/windows.md).
+- [Continuous integration](dev/ci.md): the workflows and their variables.
+- [Write documentation](dev/writing.md): the writing rules.
+- [Release Sandpit](dev/releasing.md): the steps and the files of a
+  release.
+
+Design documents:
+
+- [Sandpit internals](design/internals.md): the decisions that connect the
+  packages.
+- [Benchmarks](design/benchmark.md): the method and the results.
+- [Windows spike](design/windows-spike.md): the checks for the openvmm
+  backend.
+
+To get help, read [Get help](../SUPPORT.md).

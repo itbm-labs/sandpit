@@ -256,7 +256,7 @@ To run them:
 
 The tests over SSH need the OpenSSH server and client. Without
 `SANDPIT_E2E_SSHD`, they skip. See
-[End-to-end tests](../CONTRIBUTING.md#end-to-end-tests) for the other
+[End-to-end tests](dev/testing.md#end-to-end-tests) for the other
 variables of the suite.
 
 The SDK tests read these variables:
