@@ -36,8 +36,8 @@ func TestOptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := Options(set)
-	if len(o.Services) != 13 {
-		t.Errorf("the app binds %d services, want 13", len(o.Services))
+	if len(o.Services) != 14 {
+		t.Errorf("the app binds %d services, want 14", len(o.Services))
 	}
 	checkMarshalers(t, o.Services)
 	if o.MarshalError == nil || o.Assets.Handler == nil || !o.Assets.DisableLogging {

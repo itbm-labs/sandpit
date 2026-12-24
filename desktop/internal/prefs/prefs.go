@@ -9,6 +9,7 @@
 //	editor_remote: true      # open VS Code and Cursor in the sandbox over SSH
 //	notifications: true
 //	start_at_login: false
+//	start_daemon: true       # start the daemon when the app starts
 //	close_to_tray: true
 //
 // A key that is not in the file gets its default. Load refuses a file with
@@ -57,6 +58,9 @@ type Prefs struct {
 	Notifications bool `json:"notifications"`
 	// StartAtLogin starts the app when the user logs in.
 	StartAtLogin bool `json:"start_at_login"`
+	// StartDaemon starts the daemon of the user when the app starts and
+	// the daemon does not run.
+	StartDaemon bool `json:"start_daemon"`
 	// CloseToTray hides the main window when the user closes it, so that
 	// the app keeps running in the tray.
 	CloseToTray bool `json:"close_to_tray"`
@@ -64,7 +68,7 @@ type Prefs struct {
 
 // Default returns the default preferences.
 func Default() Prefs {
-	return Prefs{UpdateChannel: ChannelStable, EditorRemote: true, Notifications: true, CloseToTray: true}
+	return Prefs{UpdateChannel: ChannelStable, EditorRemote: true, Notifications: true, StartDaemon: true, CloseToTray: true}
 }
 
 // Validate checks the preferences.
@@ -87,6 +91,7 @@ type file struct {
 	EditorRemote  *bool   `yaml:"editor_remote,omitempty"`
 	Notifications *bool   `yaml:"notifications,omitempty"`
 	StartAtLogin  *bool   `yaml:"start_at_login,omitempty"`
+	StartDaemon   *bool   `yaml:"start_daemon,omitempty"`
 	CloseToTray   *bool   `yaml:"close_to_tray,omitempty"`
 }
 
@@ -156,6 +161,9 @@ func (s *Store) load() (Prefs, error) {
 	if v.StartAtLogin != nil {
 		p.StartAtLogin = *v.StartAtLogin
 	}
+	if v.StartDaemon != nil {
+		p.StartDaemon = *v.StartDaemon
+	}
 	if v.CloseToTray != nil {
 		p.CloseToTray = *v.CloseToTray
 	}
@@ -181,6 +189,7 @@ func (s *Store) Save(p Prefs) error {
 		EditorRemote:  &p.EditorRemote,
 		Notifications: &p.Notifications,
 		StartAtLogin:  &p.StartAtLogin,
+		StartDaemon:   &p.StartDaemon,
 		CloseToTray:   &p.CloseToTray,
 	})
 	if err != nil {

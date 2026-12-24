@@ -115,6 +115,8 @@ func init() {
 	application.RegisterEvent[services.BuildEvent](services.EventKitBuild)
 	application.RegisterEvent[bridge.EventBatch](bridge.EventEvents)
 	application.RegisterEvent[services.DaemonState](bridge.EventDaemon)
+	application.RegisterEvent[services.DaemonStart](services.EventDaemonStart)
+	application.RegisterEvent[services.Job](services.EventJob)
 	application.RegisterEvent[services.ApprovalQueue](services.EventApprovals)
 }
 
@@ -354,6 +356,11 @@ func Run(cfg Config) error {
 				fwd.Run(ctx)
 			}()
 			go queue.Run(ctx)
+			go func() {
+				if err := services.AutoStartDaemon(ctx, set.System); err != nil && ctx.Err() == nil {
+					logger.Warn("The app cannot start the daemon.", "error", security.CleanText(err.Error(), 300))
+				}
+			}()
 			if wn != nil {
 				go wn.start(logger)
 			}
@@ -572,6 +579,7 @@ func boundServices(set *services.Set) []application.Service {
 		application.NewServiceWithOptions(set.Kit, o),
 		application.NewServiceWithOptions(set.Mcp, o),
 		application.NewServiceWithOptions(set.Display, o),
+		application.NewServiceWithOptions(set.Job, o),
 	}
 }
 

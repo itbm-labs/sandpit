@@ -343,6 +343,17 @@ export interface DisplaySize {
 }
 
 /**
+ * Download The download of the layers of a template image. An operation has it
+ * only while it downloads layers. The layers that the host has already
+ * do not count. The `operation` events never have it: poll the
+ * operation.
+ */
+export interface Download {
+    "done_bytes": number;
+    "total_bytes": number;
+}
+
+/**
  * DriverPlugin defines model for DriverPlugin.
  */
 export interface DriverPlugin {
@@ -1053,6 +1064,14 @@ export enum NetworkRecordDecision {
  */
 export interface Operation {
     "created_at": string;
+
+    /**
+     * Download The download of the layers of a template image. An operation has it
+     * only while it downloads layers. The layers that the host has already
+     * do not count. The `operation` events never have it: poll the
+     * operation.
+     */
+    "download"?: Download | null;
     "error"?: Error | null;
     "finished_at": string | null;
     "id": string;

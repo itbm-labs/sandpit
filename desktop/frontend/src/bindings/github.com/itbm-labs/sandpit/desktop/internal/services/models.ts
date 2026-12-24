@@ -9,6 +9,54 @@ import * as prefs$0 from "../prefs/models.js";
 import * as api$0 from "../../../pkg/api/models.js";
 
 /**
+ * AgentTemplate is the template that a new sandbox of an agent uses.
+ */
+export interface AgentTemplate {
+    /**
+     * Agent is the name of the agent, for example claude.
+     */
+    "agent": string;
+
+    /**
+     * Ref is the template reference.
+     */
+    "ref": string;
+
+    /**
+     * Official is the name of the official agent template of Ref, for
+     * example claude-code. It is empty for another template.
+     */
+    "official"?: string;
+
+    /**
+     * State tells if the host has the template.
+     */
+    "state": TemplateState;
+}
+
+/**
+ * AgentTemplates is the result of TemplateService.Agents.
+ */
+export interface AgentTemplates {
+    /**
+     * BaseImage is the base image of the official agent templates. The
+     * shell uses it with no other template.
+     */
+    "base_image": string;
+
+    /**
+     * BaseReady tells that the host has the base image. Without it, the
+     * first build also downloads the base image.
+     */
+    "base_ready": boolean;
+
+    /**
+     * Agents has the agents with an official template, and the shell.
+     */
+    "agents": AgentTemplate[] | null;
+}
+
+/**
  * AppInfo is the version of the app.
  */
 export interface AppInfo {
@@ -218,6 +266,21 @@ export interface BuildRequest {
 }
 
 /**
+ * DaemonStart is the state of the start of the daemon by this app.
+ */
+export interface DaemonStart {
+    /**
+     * Running tells that a start has not ended.
+     */
+    "running": boolean;
+
+    /**
+     * Error is the error of the last start, or nil when it worked.
+     */
+    "error"?: Error | null;
+}
+
+/**
  * DaemonState tells if the app can reach the daemon.
  */
 export interface DaemonState {
@@ -245,6 +308,13 @@ export interface DaemonState {
      * Error tells why the app cannot reach the daemon.
      */
     "error"?: string;
+
+    /**
+     * Start tells about the last start of the daemon by this app. Only
+     * SystemService.State sets it: the event of the event stream does not
+     * (see EventDaemonStart).
+     */
+    "start": DaemonStart;
 }
 
 /**
@@ -319,6 +389,17 @@ export interface EditorResult {
 }
 
 /**
+ * Error is an error of a bound method. MarshalError sends it to the front
+ * end as {"code","message","hint"}. The message and the hint never contain
+ * a secret value.
+ */
+export interface Error {
+    "code": string;
+    "message": string;
+    "hint": string;
+}
+
+/**
  * HelperKeys is the list of keys that a credential helper can give.
  */
 export interface HelperKeys {
@@ -332,6 +413,182 @@ export interface HelperKeys {
      */
     "more": number;
 }
+
+/**
+ * Job is the state of a job of the app. The texts come from the daemon, a
+ * registry and a builder sandbox: show them only as text.
+ */
+export interface Job {
+    "id": string;
+    "kind": JobKind;
+
+    /**
+     * Rev grows with each change of any job. A reader that gets a job from
+     * JobService.List and from an event keeps the one with the larger Rev.
+     */
+    "rev": number;
+    "state": JobState;
+
+    /**
+     * Phases are the phases of the job in their order. Phase is the one
+     * that runs now, or the one in which the job ended.
+     */
+    "phases": JobPhase[] | null;
+    "phase": JobPhase;
+
+    /**
+     * Detail is the last progress text of the daemon or of the build.
+     */
+    "detail"?: string;
+
+    /**
+     * DoneBytes and TotalBytes tell how far a download is. TotalBytes is 0
+     * when the daemon does not tell it: at the start and the end of the
+     * phase, and always with a daemon of an old version.
+     */
+    "done_bytes": number;
+    "total_bytes": number;
+
+    /**
+     * Step and Steps are the step of the build that runs, and the number of
+     * the steps. They are 0 when the build did not tell them.
+     */
+    "step": number;
+    "steps": number;
+
+    /**
+     * Agent, Folder and Mode are values of the create request.
+     */
+    "agent"?: string;
+    "folder"?: string;
+    "mode"?: string;
+
+    /**
+     * Name is the name of the sandbox: the name of the request, or the name
+     * that the daemon gave. It is empty before the daemon knows it.
+     */
+    "name"?: string;
+
+    /**
+     * Template is the reference of the template that the job makes or uses.
+     * Official is the name of its official agent template, or empty.
+     */
+    "template"?: string;
+    "official"?: string;
+
+    /**
+     * Build is the ID of the build for TemplateService.BuildLog, or empty.
+     */
+    "build"?: string;
+
+    /**
+     * Sandbox is the ID of the sandbox when the daemon has it.
+     */
+    "sandbox"?: string;
+
+    /**
+     * Started tells that the sandbox of the request runs at the end.
+     */
+    "started": boolean;
+
+    /**
+     * Reused tells that the daemon had a sandbox for this agent and folder
+     * already, so the job made no new one.
+     */
+    "reused": boolean;
+
+    /**
+     * Cancelling tells that the user cancelled the job, and that the job
+     * removes what it made.
+     */
+    "cancelling": boolean;
+
+    /**
+     * Note is a text for the user about the end of the job, for example
+     * that the daemon continues a download.
+     */
+    "note"?: string;
+
+    /**
+     * Error tells why the job failed.
+     */
+    "error"?: Error | null;
+    "started_at": string;
+    "finished_at"?: string | null;
+}
+
+/**
+ * JobKind tells what a job makes.
+ */
+export enum JobKind {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The kinds of the jobs.
+     *
+     * JobSandbox makes a sandbox, and first the template that it needs.
+     */
+    JobSandbox = "sandbox",
+
+    /**
+     * JobBuild builds an official agent template, and first downloads the
+     * base image.
+     */
+    JobBuild = "build",
+
+    /**
+     * JobPull downloads a template.
+     */
+    JobPull = "pull",
+};
+
+/**
+ * JobPhase is a part of the work of a job.
+ */
+export enum JobPhase {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The phases of the jobs, in their order.
+     *
+     * PhaseDownload downloads the base image or the template.
+     */
+    PhaseDownload = "download",
+
+    /**
+     * PhaseBuild builds the official agent template.
+     */
+    PhaseBuild = "build",
+
+    /**
+     * PhaseCreate makes and starts the sandbox.
+     */
+    PhaseCreate = "create",
+};
+
+/**
+ * JobState is the state of a job.
+ */
+export enum JobState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The states of a job.
+     */
+    JobRunning = "running",
+    JobSucceeded = "succeeded",
+    JobFailed = "failed",
+    JobCancelled = "cancelled",
+};
 
 /**
  * KitBuildRequest asks for a kit build with the CLI ("sandpit kit
@@ -929,6 +1186,40 @@ export interface SinkHeader {
      */
     "value": string;
 }
+
+/**
+ * TemplateState tells if the host has a template, and how it gets it.
+ */
+export enum TemplateState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The states of a template.
+     *
+     * TemplateReady: the host has the template.
+     */
+    TemplateReady = "ready",
+
+    /**
+     * TemplateBuild: the template is an official agent template that the
+     * first sandbox builds.
+     */
+    TemplateBuild = "build",
+
+    /**
+     * TemplateDownload: the first sandbox downloads the template.
+     */
+    TemplateDownload = "download",
+
+    /**
+     * TemplateUnavailable: the template is an official agent template of
+     * another Sandpit version or base image, so nothing can make it.
+     */
+    TemplateUnavailable = "unavailable",
+};
 
 /**
  * TerminalInfo tells the front end how to attach to a terminal session.

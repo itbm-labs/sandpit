@@ -3,7 +3,7 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest. The scenario "org" adds an organisation policy that is in use.
 
-import type { api, ApprovalItem, doctor, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
+import type { api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
 import type { RFBInput } from "./rfb.ts";
 
@@ -108,9 +108,48 @@ export interface MockState {
    * no entry cannot list its keys, as 1password.
    */
   helperKeys: Record<string, api.SecretHelperKey[]>;
+  /** jobs are the jobs of the app (JobService.List). */
+  jobs: Job[];
+  /** jobRequests are the create requests of the jobs that make a sandbox, by job ID. */
+  jobRequests: Record<string, api.SandboxCreate>;
+  /**
+   * jobError makes the next job fail in a phase, or in its last phase when
+   * it does not have the phase. The job then removes jobError.
+   */
+  jobError: { phase: "download" | "build" | "create"; code: string; message: string; hint: string } | null;
+  /** jobHold keeps each job in the middle of this phase until it changes or the user cancels the job. */
+  jobHold: "" | "download" | "build" | "create";
+  /** daemonStart is the last start of the daemon by the app (SystemService.State). */
+  daemonStart: DaemonStart;
+  /** startError makes each start of the daemon fail. */
+  startError: { code: string; message: string; hint: string } | null;
   /** opDelay is the time in milliseconds until an operation ends. */
   opDelay: number;
   nextID: number;
+}
+
+/** baseImage is the base image of the official agent templates. The shell uses it. */
+export const baseImage = "ghcr.io/itbm-labs/sandpit/base:1";
+
+/** officialNames are the names of the official agent templates, by agent. */
+export const officialNames: Readonly<Record<string, string>> = {
+  claude: "claude-code",
+  codex: "codex",
+  gemini: "gemini",
+  copilot: "copilot",
+  opencode: "opencode",
+  kiro: "kiro",
+  "docker-agent": "docker-agent",
+};
+
+/** officialRef returns the reference of an official agent template, as this version of Sandpit builds it. */
+export function officialRef(name: string): string {
+  return `sandpit.invalid/${name}:3f1c9a7be204`;
+}
+
+/** agentRef returns the reference of the template that a new sandbox of an agent uses. */
+export function agentRef(agent: string): string {
+  return Object.hasOwn(officialNames, agent) ? officialRef(officialNames[agent]) : baseImage;
 }
 
 /** mcpServer returns an MCP server definition with the defaults of the daemon. */
@@ -308,7 +347,7 @@ function sandbox(now: number, s: Partial<api.Sandbox> & Pick<api.Sandbox, "id" |
     resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB },
     started_at: iso(now, 42),
     state: "running" as api.SandboxState,
-    template: { ref: `ghcr.io/itbm-labs/sandpit-templates/${s.agent}:latest` },
+    template: { ref: agentRef(s.agent) },
     ...s,
   };
 }
@@ -478,9 +517,9 @@ export function demoState(now: number): MockState {
       { name: "github", env: ["GH_TOKEN", "GITHUB_TOKEN"], hosts: ["api.github.com", "github.com"], phase: 1, available: true },
     ],
     templates: [
-      { id: "tpl-1", ref: "ghcr.io/itbm-labs/sandpit-templates/claude-code:latest", digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB) },
-      { id: "tpl-2", ref: "ghcr.io/itbm-labs/sandpit-templates/codex:latest", digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB) },
-      { id: "tpl-3", ref: "ghcr.io/itbm-labs/sandpit-templates/shell:latest", digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB },
+      { id: "tpl-1", ref: agentRef("claude"), digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB) },
+      { id: "tpl-2", ref: agentRef("codex"), digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB) },
+      { id: "tpl-3", ref: baseImage, digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB },
     ],
     info: {
       version: "0.3.0",
@@ -518,7 +557,7 @@ export function demoState(now: number): MockState {
       { name: "kvm", status: "warn", message: "/dev/kvm is not available.", hint: "Turn on virtualisation in the firmware settings." },
       { name: "ssh-agent", status: "info", message: "The SSH agent has 1 key.", keys: [{ fingerprint: "SHA256:q2b7Xh0dT1", type: "ssh-ed25519", comment: "dev@laptop" }] },
     ],
-    prefs: { update_channel: "stable", editor: "", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true },
+    prefs: { update_channel: "stable", editor: "", editor_remote: true, notifications: true, start_at_login: false, close_to_tray: true, start_daemon: true },
     prefsPath: "/home/dev/.config/sandpit/desktop.yaml",
     builds: [],
     diffs: {
@@ -703,6 +742,12 @@ export function demoState(now: number): MockState {
     sinkHeaders: { otel: ["Authorization"] },
     plugins: demoPlugins(),
     ...demoHelpers(),
+    jobs: [],
+    jobRequests: {},
+    jobError: null,
+    jobHold: "",
+    daemonStart: { running: false },
+    startError: null,
     opDelay: 400,
     nextID: 100,
   };
@@ -843,11 +888,12 @@ export function orgState(now: number): MockState {
   return s;
 }
 
-/** emptyState returns the scenario "empty": a daemon with no sandboxes. */
+/** emptyState returns the scenario "empty": a new daemon with no sandboxes and no templates. */
 export function emptyState(now: number): MockState {
   const s = demoState(now);
   s.scenario = "empty";
   s.sandboxes = [];
+  s.templates = [];
   s.cpu = {};
   s.approvals = [];
   s.queue.items = [];

@@ -148,6 +148,7 @@ type Set struct {
 	Kit      *KitService
 	Mcp      *McpService
 	Display  *DisplayService
+	Job      *JobService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
@@ -180,6 +181,7 @@ func New(d Deps) (*Set, error) {
 		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
 		Mcp:      &McpService{d: &d},
 		Display:  &DisplayService{d: &d},
+		Job:      &JobService{d: &d, jobs: newJobs(&d, builds)},
 		Execs:    d.Execs,
 		Displays: d.Displays,
 	}, nil

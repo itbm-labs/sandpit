@@ -35,6 +35,12 @@ export interface Prefs {
     "start_at_login": boolean;
 
     /**
+     * StartDaemon starts the daemon of the user when the app starts and
+     * the daemon does not run.
+     */
+    "start_daemon": boolean;
+
+    /**
      * CloseToTray hides the main window when the user closes it, so that
      * the app keeps running in the tray.
      */

@@ -9,7 +9,8 @@
 // URL: demo (the default), xss, empty, down or org.
 
 import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
-import { kitApproval, mcpServer, type MockState, type Scenario, scenarios, stateFor } from "./data.ts";
+import { agentRef, baseImage, kitApproval, mcpServer, type MockState, officialNames, type Scenario, scenarios, stateFor } from "./data.ts";
+import { hasTemplate, jobService } from "./jobs.ts";
 import { probeText } from "./probes.ts";
 import { FakeRFBServer } from "./rfb.ts";
 import { MockError, emit, registerMethod, registerStream, setLatency } from "./runtime.ts";
@@ -162,8 +163,59 @@ function serviceStatus() {
 
 function daemonState() {
   return state.daemonUp
-    ? { connected: true, version: state.info.version, pid: state.info.pid ?? 0, socket: state.socket }
-    : { connected: false, socket: state.socket, error: unavailable().message };
+    ? { connected: true, version: state.info.version, pid: state.info.pid ?? 0, socket: state.socket, start: state.daemonStart }
+    : { connected: false, socket: state.socket, error: unavailable().message, start: state.daemonStart };
+}
+
+function setDaemonStart(st: MockState["daemonStart"]): void {
+  state.daemonStart = st;
+  emit("sandpit:daemon-start", st);
+}
+
+/** newSandbox checks a create request and returns the new sandbox. */
+function newSandbox(req: api.SandboxCreate): api.Sandbox {
+  if (!req.agent) {
+    throw new MockError("invalid_argument", "the agent is not set");
+  }
+  const mode = (req.mode || "direct") as api.WorkspaceMode;
+  if (mode !== "mountless" && !req.workspace) {
+    throw new MockError("invalid_argument", "the workspace is not set", "Select a folder, or use the mode mountless.");
+  }
+  const base = req.workspace ? req.workspace.split(/[\\/]/).filter(Boolean).pop() : "scratch";
+  const name = req.name || `${req.agent}-${base}`;
+  if (state.sandboxes.some((s) => s.name === name)) {
+    throw new MockError("conflict", `a sandbox with the name "${name}" exists`);
+  }
+  const sb: api.Sandbox = {
+    id: nextID("sb"),
+    name,
+    agent: req.agent,
+    backend: req.backend && req.backend !== "auto" ? req.backend : state.info.default_backend,
+    created_at: now(),
+    mode,
+    mounts: [],
+    resources: req.resources ?? { cpus: 4, memory_bytes: 8 << 30 },
+    started_at: null,
+    state: "creating" as api.SandboxState,
+    template: { ref: req.template || agentRef(req.agent) },
+    workspace: req.workspace ?? "",
+  };
+  if (req.display) {
+    const { width, height } = req.display;
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 640 || height < 480 || width > 3840 || height > 2160) {
+      throw new MockError("invalid_argument", `the display size ${width}x${height} is not valid`, "Use a size from 640x480 to 3840x2160.");
+    }
+    sb.display = { width, height };
+  }
+  return sb;
+}
+
+/** startSandbox sets the values of a new sandbox that runs. */
+function startSandbox(sb: api.Sandbox): void {
+  sb.started_at = now();
+  state.cpu[sb.id] = 1.5;
+  sb.memory_usage_bytes = 300 << 20;
+  setSandboxState(sb, "running");
 }
 
 type Fn = (...args: never[]) => unknown;
@@ -196,48 +248,13 @@ service("SandboxService", {
   },
   Create: (req: api.SandboxCreate) => {
     needDaemon();
-    if (!req.agent) {
-      throw new MockError("invalid_argument", "the agent is not set");
-    }
-    const mode = (req.mode || "direct") as api.WorkspaceMode;
-    if (mode !== "mountless" && !req.workspace) {
-      throw new MockError("invalid_argument", "the workspace is not set", "Select a folder, or use the mode mountless.");
-    }
-    const base = req.workspace ? req.workspace.split(/[\\/]/).filter(Boolean).pop() : "scratch";
-    const name = req.name || `${req.agent}-${base}`;
-    if (state.sandboxes.some((s) => s.name === name)) {
-      throw new MockError("conflict", `a sandbox with the name "${name}" exists`);
-    }
-    const sb: api.Sandbox = {
-      id: nextID("sb"),
-      name,
-      agent: req.agent,
-      backend: req.backend && req.backend !== "auto" ? req.backend : state.info.default_backend,
-      created_at: now(),
-      mode,
-      mounts: [],
-      resources: req.resources ?? { cpus: 4, memory_bytes: 8 << 30 },
-      started_at: null,
-      state: "creating" as api.SandboxState,
-      template: { ref: req.template || `ghcr.io/itbm-labs/sandpit-templates/${req.agent}:latest` },
-      workspace: req.workspace ?? "",
-    };
-    if (req.display) {
-      const { width, height } = req.display;
-      if (!Number.isInteger(width) || !Number.isInteger(height) || width < 640 || height < 480 || width > 3840 || height > 2160) {
-        throw new MockError("invalid_argument", `the display size ${width}x${height} is not valid`, "Use a size from 640x480 to 3840x2160.");
-      }
-      sb.display = { width, height };
-    }
+    const sb = newSandbox(req);
     state.sandboxes.push(sb);
     return runOp("sandbox.create", sb.id, () => {
       if (req.start === false) {
         setSandboxState(sb, "stopped");
       } else {
-        sb.started_at = now();
-        state.cpu[sb.id] = 1.5;
-        sb.memory_usage_bytes = 300 << 20;
-        setSandboxState(sb, "running");
+        startSandbox(sb);
       }
     });
   },
@@ -1346,10 +1363,24 @@ service("McpService", {
   },
 });
 
+service("JobService", jobService({ state: mockState, later, nextID, now, needDaemon, newSandbox, setSandboxState, startSandbox }));
+
 service("TemplateService", {
   List: () => {
     needDaemon();
     return state.templates;
+  },
+  Agents: () => {
+    needDaemon();
+    return {
+      base_image: baseImage,
+      base_ready: hasTemplate(state, baseImage),
+      agents: [...Object.keys(officialNames), "shell"].map((agent) => {
+        const ref = agentRef(agent);
+        const official = officialNames[agent];
+        return { agent, ref, official, state: hasTemplate(state, ref) ? "ready" : official ? "build" : "download" };
+      }),
+    };
   },
   Pull: (ref: string) => {
     needDaemon();
@@ -1424,7 +1455,7 @@ service("TemplateService", {
     const id = nextID("build");
     const b = { info: { id, request: req, started_at: now(), done: false, exit_code: 0, cancelled: false }, lines: [] as string[] };
     state.builds.push(b);
-    const steps = ["Step 1/3: FROM ghcr.io/itbm-labs/sandpit-templates/base:latest", "Step 2/3: RUN apt-get install -y ripgrep", "Step 3/3: COPY . /opt/tools", `Built ${req.tag || req.official}`];
+    const steps = [`Step 1/3: FROM ${baseImage}`, "Step 2/3: RUN apt-get install -y ripgrep", "Step 3/3: COPY . /opt/tools", `Built ${req.tag || req.official}`];
     steps.forEach((line, i) => {
       later(200 * (i + 1), () => {
         if (b.info.done) {
@@ -1744,7 +1775,13 @@ service("SystemService", {
     return serviceStatus();
   },
   StartDaemon: () => {
+    setDaemonStart({ running: true });
+    if (state.startError) {
+      setDaemonStart({ running: false, error: { ...state.startError } });
+      throw new MockError(state.startError.code, state.startError.message, state.startError.hint);
+    }
     state.daemonUp = true;
+    setDaemonStart({ running: false });
     const st = daemonState();
     emit("sandpit:daemon", st);
     return st;

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/itbm-labs/sandpit/desktop/internal/doctor"
@@ -33,6 +34,22 @@ type DaemonState struct {
 	Socket string `json:"socket"`
 	// Error tells why the app cannot reach the daemon.
 	Error string `json:"error,omitempty"`
+	// Start tells about the last start of the daemon by this app. Only
+	// SystemService.State sets it: the event of the event stream does not
+	// (see EventDaemonStart).
+	Start DaemonStart `json:"start"`
+}
+
+// EventDaemonStart carries the state of a start of the daemon by the app
+// (DaemonStart) when it changes.
+const EventDaemonStart = "sandpit:daemon-start"
+
+// DaemonStart is the state of the start of the daemon by this app.
+type DaemonStart struct {
+	// Running tells that a start has not ended.
+	Running bool `json:"running"`
+	// Error is the error of the last start, or nil when it worked.
+	Error *Error `json:"error,omitempty"`
 }
 
 // ServiceStatus is the state of the per-user service of the daemon.
@@ -55,6 +72,11 @@ type ServiceStatus struct {
 // SystemService shows the state of the daemon and controls it.
 type SystemService struct {
 	d *Deps
+
+	// startMu makes the starts of the daemon one at a time.
+	startMu sync.Mutex
+	mu      sync.Mutex
+	start   DaemonStart
 }
 
 // Info returns the system information of the daemon.
@@ -121,7 +143,7 @@ func checkSettingsUpdate(u api.DaemonSettingsUpdate) error {
 
 // State tells if the daemon answers.
 func (s *SystemService) State(ctx context.Context) DaemonState {
-	st := DaemonState{Socket: s.d.Client.Socket()}
+	st := DaemonState{Socket: s.d.Client.Socket(), Start: s.startState()}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	info, err := s.d.Client.SystemInfo(ctx)
@@ -201,19 +223,60 @@ func (s *SystemService) UninstallService(ctx context.Context) (*ServiceStatus, e
 
 // StartDaemon starts the daemon with "sandpit daemon start", which uses the
 // per-user service when it is installed. It waits until the daemon
-// answers.
+// answers. A second call waits for the first one.
 func (s *SystemService) StartDaemon(ctx context.Context) (*DaemonState, error) {
+	s.startMu.Lock()
+	defer s.startMu.Unlock()
 	if healthy(ctx, s.d.Client) {
+		s.setStart(DaemonStart{})
 		st := s.State(ctx)
 		return &st, nil
 	}
+	s.setStart(DaemonStart{Running: true})
 	ctx, cancel := context.WithTimeout(ctx, daemonWait+10*time.Second)
 	defer cancel()
 	if err := s.runCLI(ctx, "--no-input", "daemon", "start", "--timeout", daemonWait.String()); err != nil {
+		s.setStart(DaemonStart{Error: AsError(err)})
 		return nil, err
 	}
+	s.setStart(DaemonStart{})
 	st := s.State(ctx)
 	return &st, nil
+}
+
+// AutoStartDaemon starts the daemon when the app starts: when the
+// preference StartDaemon is on, the app uses the local daemon of this user
+// and the daemon does not run. It is a function and not a method, so that
+// the front end cannot call it. The front end shows the result from
+// SystemService.State and from the event EventDaemonStart.
+func AutoStartDaemon(ctx context.Context, s *SystemService) error {
+	// The CLI starts only the daemon of the default socket.
+	if h := strings.TrimSpace(s.d.Host); h != "" && h != "local" {
+		return nil
+	}
+	// A bad preferences file gives the defaults.
+	if p, _ := s.d.Prefs.Load(); !p.StartDaemon {
+		return nil
+	}
+	_, err := s.StartDaemon(ctx)
+	return err
+}
+
+func (s *SystemService) startState() DaemonStart {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.start
+}
+
+// setStart changes the state of the start, and sends it when it changed.
+func (s *SystemService) setStart(st DaemonStart) {
+	s.mu.Lock()
+	changed := s.start.Running != st.Running || s.start.Error != nil || st.Error != nil
+	s.start = st
+	s.mu.Unlock()
+	if changed {
+		s.d.Emitter.Emit(EventDaemonStart, st)
+	}
 }
 
 // StopDaemon stops the daemon with "sandpit daemon stop". The sandboxes
@@ -265,6 +328,7 @@ func (s *SystemService) runCLI(ctx context.Context, args ...string) error {
 		if hint == "" {
 			hint = "Look at the daemon log in Settings."
 		}
+		return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
 	}
 	return nil
 }
@@ -328,7 +392,6 @@ func (s *SystemService) Doctor(ctx context.Context) ([]doctor.Check, error) {
 			return nil, e
 		}
 		return nil, errorf(CodeUnavailable, "%v", err)
-		return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
 	}
 	return checks, nil
 }

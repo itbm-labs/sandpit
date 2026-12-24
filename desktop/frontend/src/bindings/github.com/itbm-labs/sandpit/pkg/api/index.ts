@@ -59,6 +59,7 @@ export type {
     DaemonSettingsUpdate,
     DiskUsage,
     DisplaySize,
+    Download,
     DriverPlugin,
     Error,
     Event,
