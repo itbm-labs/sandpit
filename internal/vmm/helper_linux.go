@@ -113,6 +113,14 @@ func runGVisor(args []string) int {
 		return 1
 	}
 	log = log.With("sandbox", cfg.SandboxID)
+	// The lock stays until the process ends. With no lock, there is no
+	// cleanup: the files in the runtime folder are of the other helper.
+	lock, err := vmmconf.LockData(cfg.DataDir)
+	if err != nil {
+		log.Error("cannot start the helper", "err", err)
+		return 1
+	}
+	defer lock.Close()
 	h := &helper{cfg: cfg, log: log, out: out, runscDone: make(chan struct{}), runscFD: -1, sandboxFD: -1, goferFD: -1}
 	if err := h.run(); err != nil {
 		log.Error("helper stopped with an error", "err", err)

@@ -1337,22 +1337,24 @@ func (d *driver) Status(ctx context.Context, id string) (backend.Status, error) 
 	return d.status(id)
 }
 
-// status finds the helper of sandbox id from its PID file. The CPU and
+// status finds the helper of sandbox id from its PID files. The CPU and
 // memory limits are settings of the VM, so they always apply.
 func (d *driver) status(id string) (backend.Status, error) {
-	_, run, err := d.dirs(id)
+	data, run, err := d.dirs(id)
 	if err != nil {
 		return backend.Status{}, err
 	}
-	pid, mtime, err := helperproc.ReadPIDFile(filepath.Join(run, vmmconf.PIDFile))
-	if err != nil {
+	pid, mtime, err := helperproc.FindHelper(func(pid int) bool { return d.alive(id, pid) },
+		filepath.Join(run, vmmconf.PIDFile), filepath.Join(data, vmmconf.LockFile))
+	switch {
+	case err != nil:
 		return backend.Status{State: backend.StateStopped}, nil
-	}
-	if !d.alive(id, pid) {
+	case pid == 0:
 		return backend.Status{State: backend.StateStopped, Message: "the helper is not running"}, nil
 	}
 	applied := true
-	return backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime, LimitsApplied: &applied}, nil
+	return backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime, LimitsApplied: &applied,
+		Unreachable: helperproc.Lost(filepath.Join(run, vmmconf.PIDFile))}, nil
 }
 
 func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {

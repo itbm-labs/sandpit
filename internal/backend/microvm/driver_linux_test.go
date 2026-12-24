@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -758,6 +759,46 @@ func TestStopKills(t *testing.T) {
 	}
 	if st, _ := d.Status(ctx, testID); st.State != backend.StateStopped {
 		t.Errorf("Status after Stop = %+v", st)
+	}
+}
+
+// TestLostRuntimeFolder checks that the driver finds and stops a helper when
+// the system removed its runtime folder. The PID is then in the lock file.
+func TestLostRuntimeFolder(t *testing.T) {
+	shortTimeouts(t)
+	setMode(t, modeSandbox)
+	d := testDriver(t)
+	killLeftover(t, d)
+	spec := testSpec(t, d)
+	ctx := context.Background()
+	if err := d.Start(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := d.Status(ctx, testID)
+	if st.State != backend.StateRunning || st.Unreachable {
+		t.Fatalf("Status = %+v", st)
+	}
+	pid := []byte(strconv.Itoa(st.HelperPID) + "\n")
+	if err := os.WriteFile(filepath.Join(spec.DataDir, vmmconf.LockFile), pid, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(spec.RuntimeDir); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := d.Status(ctx, testID); got.State != backend.StateRunning || got.HelperPID != st.HelperPID || !got.Unreachable {
+		t.Errorf("Status with no runtime folder = %+v", got)
+	}
+	if err := d.Start(ctx, spec); err == nil {
+		t.Error("a second helper started for the same sandbox")
+	}
+	if err := d.Stop(ctx, testID, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(st.HelperPID, 0); err == nil {
+		t.Errorf("the helper %d still runs after Stop", st.HelperPID)
+	}
+	if got, _ := d.Status(ctx, testID); got.State != backend.StateStopped {
+		t.Errorf("Status after Stop = %+v", got)
 	}
 }
 

@@ -407,9 +407,13 @@ func (rt *runtime) helperLoop() {
 		if rt.ctx.Err() != nil {
 			return
 		}
-		if err == nil && st.State != backend.StateRunning {
+		if err == nil && (st.State != backend.StateRunning || st.Unreachable) {
 			msg := "the sandbox stopped"
-			if st.Message != "" {
+			switch {
+			case st.Unreachable:
+				// runtimeEnded stops the helper.
+				msg += ": another program removed its runtime files"
+			case st.Message != "":
 				msg += ": " + cleanText(st.Message, 256)
 			}
 			m.goBackground(func() { m.runtimeEnded(rt.e, rt, msg) })
@@ -528,7 +532,8 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 		return
 	}
 	m.mu.Unlock()
-	if st, err := rt.drv.Status(m.ctx, rt.id); err == nil && st.State == backend.StateRunning {
+	sb, _ := m.snapshot(e)
+	if st, err := rt.drv.Status(m.ctx, rt.id); err == nil && st.State == backend.StateRunning && !m.stopUnreachable(m.ctx, rt.drv, sb, st) {
 		// The helper runs again: restart the sessions.
 		rt.stop(0)
 		m.mu.Lock()

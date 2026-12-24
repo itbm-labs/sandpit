@@ -72,6 +72,7 @@ type fakeDriver struct {
 
 type fakeBox struct {
 	running   bool
+	lost      bool // the runtime files are gone
 	startedAt time.Time
 	guest     *fakeGuest
 	sessions  []*helperproto.Session
@@ -228,7 +229,7 @@ func (d *fakeDriver) Status(_ context.Context, id string) (backend.Status, error
 	if b == nil || !b.running {
 		return backend.Status{State: backend.StateStopped}, nil
 	}
-	return backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt}, nil
+	return backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt, Unreachable: b.lost}, nil
 }
 
 func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) {

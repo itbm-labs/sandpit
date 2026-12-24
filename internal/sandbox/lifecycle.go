@@ -77,7 +77,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// In clone mode, the first start has the state starting until the
 	// clone is made (finishClone).
 	clone := needsClone(sb)
-	if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning {
+	if st, err := drv.Status(ctx, sb.ID); err == nil && st.State == backend.StateRunning && !m.stopUnreachable(ctx, drv, sb, st) {
 		// The helper runs already: connect to it. The Git guard first
 		// restores the state of its baseline.
 		m.dropDeadRuntime(e)

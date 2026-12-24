@@ -175,7 +175,7 @@ func newHelper(cfg *vmmconf.Config, log *slog.Logger, out io.Writer, hv hypervis
 func (h *helper) run() int {
 	// The lock stays until the process ends. With no lock, there is no
 	// cleanup: the files in the runtime folder are of the other helper.
-	lock, err := vmmconf.LockDisks(h.cfg.DataDir)
+	lock, err := vmmconf.LockData(h.cfg.DataDir)
 	if err != nil {
 		h.log.Error("cannot start the helper", "err", err)
 		return 1

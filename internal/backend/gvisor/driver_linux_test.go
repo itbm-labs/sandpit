@@ -78,7 +78,7 @@ func TestNewNeedsPaths(t *testing.T) {
 
 func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	d := testDriver(t)
-	_, run, err := d.dirs(testID)
+	data, run, err := d.dirs(testID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +122,7 @@ func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	for {
 		st, _ := d.Status(context.Background(), testID)
 		if st.State == backend.StateRunning {
-			if st.HelperPID != pid || st.GuestPID != 77 || st.StartedAt.IsZero() {
+			if st.HelperPID != pid || st.GuestPID != 77 || st.StartedAt.IsZero() || st.Unreachable {
 				t.Fatalf("Status = %+v", st)
 			}
 			break
@@ -134,6 +134,20 @@ func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	}
 	if err := d.Remove(context.Background(), testID); err == nil {
 		t.Fatal("Remove of a running sandbox worked")
+	}
+	// The system can remove the runtime files of a running sandbox. The
+	// driver then finds the helper from its lock file.
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(pidFile, filepath.Join(data, vmmconf.LockFile)); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := d.Status(context.Background(), testID); st.State != backend.StateRunning || st.HelperPID != pid || !st.Unreachable {
+		t.Fatalf("Status with only the lock file = %+v", st)
+	}
+	if err := d.Remove(context.Background(), testID); err == nil {
+		t.Fatal("Remove of a running sandbox with only the lock file worked")
 	}
 	// The fake helper has no sockets, so Stop kills it.
 	old := helperStopExtra

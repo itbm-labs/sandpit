@@ -141,6 +141,10 @@ type Status struct {
 	// this run of a running sandbox. It is nil when the backend does not
 	// know, for example for a sandbox that an earlier daemon started.
 	LimitsApplied *bool `json:"limits_applied,omitempty"`
+	// Unreachable tells that the helper runs, but that its runtime files
+	// are gone (the system can remove a temporary folder). Nothing can
+	// connect to it again, so the sandbox needs a stop and a start.
+	Unreachable bool `json:"unreachable,omitempty"`
 }
 
 // Driver is an isolation backend.

@@ -288,6 +288,7 @@ their job object, and Windows ends the job when the daemon ends.
                         upper and work folders of the review overlay (gVisor)
   docker/               /var/lib/docker of the guest (Docker on)
   shadow/<n>/           shadow folders
+  helper.lock           lock and process ID of the running helper (not on Windows)
   guest-files/          config.json, ca.pem, resolv.conf, hosts and
                         review-prune.json (driver writes)
 <runtime>/sb/<id>/
@@ -351,6 +352,16 @@ daemon makes `vmm.log` again with `O_EXCL` at each start. It opens
 `helper.pid`, `guest.pid` and `vmm.log` with `O_NOFOLLOW|O_NONBLOCK`, and
 reads only a regular file (package `backend/helperproc`). The helper reads
 the runsc state in the same way.
+
+One helper owns the disk of a sandbox. At start, the helper takes a `flock`
+on `helper.lock` in the data folder and writes its process ID to it
+(`vmmconf.LockData`); a second helper waits for 3 seconds, and then it
+stops. The runtime folder can go away while a sandbox runs, for example when
+the system cleans `/tmp`. The driver then finds the process ID in
+`helper.lock` (`helperproc.FindHelper`) and sets `Status.Unreachable`. The
+sockets are gone too, so no new daemon can connect to that helper. The
+manager stops it, and the next start works
+(`stopUnreachable`).
 
 ## Names and scopes
 
@@ -755,6 +766,15 @@ still work.
 The source NAT makes the traffic of the containers leave the guest with the
 guest address. The gateway, the policy and the policy log treat it as
 traffic of the sandbox. The rules are only in the guest kernel.
+
+## Guest clock
+
+The clock of a microVM stops while the host sleeps. A guest agent with the
+feature `clock` takes the call `clock.set` with the time of the host. The
+manager sends it after the guest connects, once each minute, and in 5 seconds
+after a jump of the host clock (`internal/sandbox/clock.go`). The guest agent
+sets its clock only when the difference is more than one second. On gVisor
+the guest uses the clock of the host, so its agent does not have the feature.
 
 ## Published ports
 
@@ -1694,7 +1714,9 @@ folders. Stage 0:
    disk on the Docker folder, mounts the shares in path-depth order
    (`/run/sandbox/source`, then the workspace), and binds the shadow folders
    of the read-write disk. A mount point in a share must not be a link or
-   be under one.
+   be under one. A share with `agent_owner` (vz) gets the mount options
+   `uid` and `gid` of the agent user (see
+   [The vz helper](#the-vz-helper-and-its-seatbelt-profile)).
 6. Copies the boot files into a read-only tmpfs on `/.sandpit`.
 7. Configures `eth0` as `192.168.127.2/30` through rtnetlink, and listens on
    vsock port 1024. With OpenVMM, the network goes over vsock:
@@ -1799,8 +1821,11 @@ An ad hoc signature works.
 - The VM gets the disks, the boot share and the shares (virtio-fs), a
   file-handle network card on a `SOCK_DGRAM` socket pair for the
   user-space network stack (`netstack.LinkDgram`), the `hvc0` console,
-  vsock, entropy and a memory balloon. The guest kernel is the arm64
-  `Image`, and the helper copies `sandpit-init` into the boot share.
+  vsock, entropy and a memory balloon. The guest kernel is `Image` on
+  Apple silicon and `bzImage` on Intel, and the helper copies
+  `sandpit-init` into the boot share. The disks use the cache mode
+  `Cached`: with the automatic mode, a guest on Apple silicon can get a
+  damaged file system.
 - The helper listens on the agent socket itself, and sends each
   connection to the vsock port of the guest agent.
 - After the VM starts, the helper applies a Seatbelt profile
@@ -1810,6 +1835,14 @@ An ad hoc signature works.
   of the folders of the sandbox. Only then does it serve the daemon, the
   agent socket and the network stack. Before the profile, the helper has
   the network of the user, because macOS has no network namespaces.
+- The virtio-fs server of Virtualization.framework reports the calling user
+  as the owner of each file: root sees files of root, and the agent sees
+  files of the agent. The kernel keeps the first answer, so the owner of a
+  file was a matter of chance. The kernel patch
+  `packaging/guest/patches/0001-virtiofs-add-uid-and-gid-mount-options.patch`
+  adds the mount options `uid` and `gid`, and stage 0 gives them the IDs of
+  the agent user. With an older kernel, stage 0 mounts the share with no
+  options.
 - The process of Virtualization.framework serves the virtio-fs shares.
   macOS can ask for permission (TCC) for a workspace in Documents,
   Desktop, Downloads or iCloud Drive.

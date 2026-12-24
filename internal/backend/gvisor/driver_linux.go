@@ -841,19 +841,19 @@ func (d *driver) Status(ctx context.Context, id string) (backend.Status, error) 
 }
 
 func (d *driver) status(id string) (backend.Status, error) {
-	_, run, err := d.dirs(id)
+	data, run, err := d.dirs(id)
 	if err != nil {
 		return backend.Status{}, err
 	}
-	pidPath := filepath.Join(run, vmmconf.PIDFile)
-	pid, mtime, err := helperproc.ReadPIDFile(pidPath)
-	if err != nil {
+	pid, mtime, err := helperproc.FindHelper(func(pid int) bool { return d.alive(id, pid) },
+		filepath.Join(run, vmmconf.PIDFile), filepath.Join(data, vmmconf.LockFile))
+	switch {
+	case err != nil:
 		return backend.Status{State: backend.StateStopped}, nil
-	}
-	if !d.alive(id, pid) {
+	case pid == 0:
 		return backend.Status{State: backend.StateStopped, Message: "the helper is not running"}, nil
 	}
-	st := backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime}
+	st := backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime, Unreachable: helperproc.Lost(filepath.Join(run, vmmconf.PIDFile))}
 	if gpid, _, err := helperproc.ReadPIDFile(filepath.Join(run, vmmconf.GuestPIDs)); err == nil {
 		st.GuestPID = gpid
 	}

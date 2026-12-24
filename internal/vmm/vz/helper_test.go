@@ -640,10 +640,10 @@ func TestMainArgs(t *testing.T) {
 	}
 }
 
-// TestHelperLockedDisks checks that a second helper with the disks of a
+// TestHelperLocked checks that a second helper for the data folder of a
 // running helper does not start, and does not touch the files of the
 // first helper.
-func TestHelperLockedDisks(t *testing.T) {
+func TestHelperLocked(t *testing.T) {
 	te := newTestEnv(t)
 	te.start()
 	te.session()
@@ -654,7 +654,7 @@ func TestHelperLockedDisks(t *testing.T) {
 	}
 	out := &syncBuffer{}
 	h := newHelper(te.cfg, slog.New(slog.NewTextHandler(out, nil)), out, te.hv, func(string) error { return nil }, runOptions{})
-	if code := h.run(); code != 1 || !strings.Contains(out.String(), vmmconf.ErrDisksInUse.Error()) {
+	if code := h.run(); code != 1 || !strings.Contains(out.String(), vmmconf.ErrLocked.Error()) {
 		t.Errorf("a second helper: code %d, log:\n%s", code, out.String())
 	}
 	if after, err := os.ReadFile(pid); err != nil || string(after) != string(before) {

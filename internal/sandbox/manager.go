@@ -478,6 +478,9 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 		return
 	}
+	if m.stopUnreachable(ctx, drv, sb, st) {
+		st = backend.Status{State: backend.StateStopped}
+	}
 	state, msg, startedAt := sb.State, sb.Error, sb.StartedAt
 	reconnect, unguarded := false, false
 	switch {
@@ -549,6 +552,23 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// A clone that the last daemon did not finish.
 		m.resumeClone(e)
 	}
+}
+
+// stopUnreachable stops a helper that runs with no runtime files (see
+// backend.Status), and tells if it did so. No new daemon can connect to such
+// a helper, and a second helper cannot start while it has the disk.
+func (m *manager) stopUnreachable(ctx context.Context, drv backend.Driver, sb *Sandbox, st backend.Status) bool {
+	if drv == nil || st.State != backend.StateRunning || !st.Unreachable {
+		return false
+	}
+	m.log.Warn("the runtime files of a running sandbox are gone; the manager stops it", "sandbox", sb.Name)
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	if err := drv.Stop(cctx, sb.ID, 0); err != nil {
+		m.log.Warn("cannot stop a sandbox", "sandbox", sb.Name, "err", err)
+		return false
+	}
+	return true
 }
 
 // finishCreate finishes a create that a crash interrupted: when the
