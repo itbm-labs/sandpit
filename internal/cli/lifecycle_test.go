@@ -365,6 +365,35 @@ func TestExec(t *testing.T) {
 	h.mustRun(125, "exec", "box", "--")
 }
 
+// Exec starts a sandbox that does not run. The notice goes to stderr, so
+// that a script gets only the output of the command on stdout.
+func TestExecStartsSandbox(t *testing.T) {
+	for _, state := range []api.SandboxState{api.SandboxStateStopped, api.SandboxStateError} {
+		h := newHarness(t)
+		h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell", State: state})
+
+		h.mustRun(125, "exec", "--no-start", "box", "--", "echo", "a")
+		if !strings.Contains(h.errs(), "sandbox box is not running") || h.out() != "" {
+			t.Errorf("%s: exec --no-start: stdout %q, stderr %q", state, h.out(), h.errs())
+		}
+		if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")); n != 0 {
+			t.Fatalf("%s: exec --no-start sent %d start requests", state, n)
+		}
+
+		h.mustRun(0, "exec", "box", "--", "echo", "a")
+		if h.out() != "a\n" || !strings.Contains(h.errs(), "Starting sandbox box...") {
+			t.Errorf("%s: exec: stdout %q, stderr %q", state, h.out(), h.errs())
+		}
+		h.mustRun(3, "exec", "box", "--", "exit", "3")
+		if h.errs() != "" {
+			t.Errorf("%s: exec in a running sandbox: stderr %q", state, h.errs())
+		}
+		if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")); n != 1 {
+			t.Errorf("%s: %d start requests, want 1", state, n)
+		}
+	}
+}
+
 func TestExecSignal(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "shell"})

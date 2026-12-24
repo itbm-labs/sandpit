@@ -573,8 +573,12 @@ Run a command in a sandbox.
 sandpit exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...] [flags]
 ```
 
-Exec runs a command in a running sandbox and returns its exit code. Put the
-options before NAME.
+Exec runs a command in a sandbox and returns its exit code. Put the options
+before NAME.
+
+If the sandbox does not run, exec starts it first and tells you so on
+stderr. The sandbox then keeps running. With --no-start, exec fails for a
+sandbox that does not run.
 
 With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
 signal to the CLI, for example when the terminal closes, also detaches: the
@@ -588,6 +592,7 @@ Options:
 | `-d, --detach` | Start the command and do not attach; print the exec ID. |
 | `-e, --env STRING` | Environment variable K=V (repeatable). |
 | `-i, --interactive` | Send stdin to the command. |
+| `--no-start` | Fail when the sandbox is not running; do not start it. |
 | `-t, --tty` | Give the command a terminal. |
 | `-u, --user STRING` | User name or UID in the sandbox (default: the agent user). |
 | `-w, --workdir STRING` | Working folder in the sandbox. |
@@ -598,6 +603,7 @@ Examples:
 $ sandpit exec -it claude-my-app -- bash
 $ sandpit exec claude-my-app -- git status
 $ echo data | sandpit exec -i claude-my-app -- wc -c
+$ sandpit exec --no-start claude-my-app -- git status
 ```
 
 ## Network

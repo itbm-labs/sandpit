@@ -21,15 +21,19 @@ import (
 
 func (a *app) execCmd() *cobra.Command {
 	var (
-		interactive, tty, detachFlag bool
-		env                          []string
-		workdir, user                string
+		interactive, tty, detachFlag, noStart bool
+		env                                   []string
+		workdir, user                         string
 	)
 	cmd := &cobra.Command{
 		Use:   "exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] NAME [--] CMD [ARGS...]",
 		Short: "Run a command in a sandbox",
-		Long: `Exec runs a command in a running sandbox and returns its exit code. Put the
-options before NAME.
+		Long: `Exec runs a command in a sandbox and returns its exit code. Put the options
+before NAME.
+
+If the sandbox does not run, exec starts it first and tells you so on
+stderr. The sandbox then keeps running. With --no-start, exec fails for a
+sandbox that does not run.
 
 With -t, the command gets a terminal. Press Ctrl-P Ctrl-Q to detach. A
 signal to the CLI, for example when the terminal closes, also detaches: the
@@ -37,7 +41,8 @@ command keeps running. Without -t, the CLI sends signals (for example
 Ctrl-C) to the command.`,
 		Example: `  sandpit exec -it claude-my-app -- bash
   sandpit exec claude-my-app -- git status
-  echo data | sandpit exec -i claude-my-app -- wc -c`,
+  echo data | sandpit exec -i claude-my-app -- wc -c
+  sandpit exec --no-start claude-my-app -- git status`,
 		Args:              minArgs(2, "a sandbox NAME and a command"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -87,6 +92,9 @@ Ctrl-C) to the command.`,
 			}
 			ctx := cmd.Context()
 			x, err := c.CreateExec(ctx, name, req)
+			if !noStart && client.IsConflict(err) {
+				x, err = a.startAndExec(ctx, c, name, req, err)
+			}
 			if err != nil {
 				// With -d, the guest starts the command now.
 				return startErr(err)
@@ -111,7 +119,24 @@ Ctrl-C) to the command.`,
 	cmd.Flags().StringArrayVarP(&env, "env", "e", nil, "environment variable K=V (repeatable)")
 	cmd.Flags().StringVarP(&workdir, "workdir", "w", "", "working folder in the sandbox")
 	cmd.Flags().StringVarP(&user, "user", "u", "", "user name or UID in the sandbox (default: the agent user)")
+	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")
 	return cmd
+}
+
+// startAndExec starts a sandbox that does not run and creates the exec
+// again. execErr is the error of the first try.
+func (a *app) startAndExec(ctx context.Context, c *client.Client, name string, req api.ExecCreate, execErr error) (*api.Exec, error) {
+	sb, err := c.GetSandbox(ctx, name)
+	if err != nil {
+		return nil, execErr
+	}
+	// The sandbox can run now, for example after a start by another client.
+	if sb.State != api.SandboxStateRunning {
+		if _, err := a.ensureRunning(ctx, c, sb); err != nil {
+			return nil, err
+		}
+	}
+	return c.CreateExec(ctx, name, req)
 }
 
 // cpArg is one side of sandpit cp.

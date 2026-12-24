@@ -211,6 +211,9 @@ The shell runs as the `agent` user, in the same sandbox as the agent. The
 sandbox keeps its disk: the packages that you installed and the files
 outside the workspace stay.
 
+`sandpit attach` and `sandpit exec` also start a sandbox that does not
+run.
+
 ## Remove the sandbox
 
 ```console

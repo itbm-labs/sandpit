@@ -195,6 +195,8 @@ in the workspace folder.
   detach, press Ctrl-P, then Ctrl-Q.
 - `sandpit exec -it NAME -- bash` opens another session in the same
   sandbox.
+- `sandpit run`, `sandpit attach` and `sandpit exec` start a sandbox that
+  does not run. With `sandpit exec --no-start`, the command fails instead.
 
 ## Template
 
