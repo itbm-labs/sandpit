@@ -131,7 +131,8 @@ jobs:
           bin="$RUNNER_TEMP/sandpit"
           rm -rf "$bin" "$RUNNER_TEMP/guest"
           mkdir -p "$bin/lib/sandpit/guest/$ARCH" "$RUNNER_TEMP/guest"
-          CGO_ENABLED=0 go build -trimpath -o "$bin/" ./cmd/sandpit
+          # The credential helpers are programs of their own.
+          CGO_ENABLED=0 go build -trimpath -o "$bin/" ./cmd/sandpit ./cmd/sandpit-credential-*
           CGO_ENABLED=1 go build -trimpath -o "$bin/" ./cmd/sandpitd ./cmd/sandpit-vmm
           CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$bin/" ./cmd/sandpit-init
           ln -sf sandpit "$bin/git-remote-sandpit"

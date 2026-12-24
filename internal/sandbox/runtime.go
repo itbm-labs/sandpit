@@ -98,10 +98,12 @@ type runtime struct {
 	// hmu guards hsess, the current helper session, or nil. The helper
 	// keeps one session, and a new session replaces the old one, so the
 	// helper calls of the daemon go on this session. hmu also guards
-	// stats, the stats call that is in progress, or nil.
-	hmu   sync.Mutex
-	hsess *helperproto.Session
-	stats *statsCall
+	// stats and guestStats, the stats calls to the helper and to the guest
+	// that are in progress, or nil.
+	hmu        sync.Mutex
+	hsess      *helperproto.Session
+	stats      *statsCall
+	guestStats *guestStatsCall
 
 	sessOnce sync.Once
 	stopOnce sync.Once

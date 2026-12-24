@@ -444,8 +444,10 @@ A sandbox object has these fields, and others:
 The helper of the sandbox measures `memory_usage_bytes` and
 `cpu_usage_ns`. On libkrun, the memory is the resident memory (RSS) of the
 helper process, which holds the memory of the guest. The CPU time is the
-CPU time of the helper process. The vz and openvmm backends give no
-values. On vz, the guest runs in a process of Virtualization.framework. On
+CPU time of the helper process. On vz and openvmm, the helper cannot
+measure the guest, so the values come from the guest agent: the memory that
+programs in the sandbox use, with no page cache, and the time that its CPUs
+did work. The microVM can use more memory on the host than this value. On
 gVisor, the helper uses one of these sources for the memory:
 
 - The memory counter of the cgroup of the sandbox, when the sandbox has its

@@ -105,7 +105,6 @@ These parts are not in phase 3:
 - The copy of Git commits out of a review sandbox. Apply never writes
   `.git`. Use clone mode for commits.
 - The released GTK 3 (WebKit2GTK 4.1) build of the desktop app.
-- The CPU use on the vz and openvmm backends.
 - A Task Scheduler start-up task on Windows. The service of the daemon on
   Windows is a value in the Run key of the user.
 - The features of phase 4 (see [Scope of phase 4](#scope-of-phase-4)).
@@ -1516,7 +1515,8 @@ is [Templates](../templates.md).
   `cpu_usage_ns`. The source (`CPUSource`) is `cgroup` (`usage_usec` of
   `cpu.stat`, or `cpuacct.usage` of cgroup v1), `proc` (the sandbox
   processes in `/proc`) or `rusage` (the libkrun helper, which runs the
-  virtual CPUs). The vz and openvmm helpers report no CPU time.
+  virtual CPUs). The vz and openvmm helpers report no
+  CPU time and no memory, and the manager asks the guest agent.
 - Package `service` installs and controls the daemon as a service of the
   user: the systemd user unit `sandpitd.service` on Linux, the launchd
   agent `io.github.itbm-labs.sandpit.sandpitd` on macOS, and the value
@@ -1846,8 +1846,9 @@ An ad hoc signature works.
 - The process of Virtualization.framework serves the virtio-fs shares.
   macOS can ask for permission (TCC) for a workspace in Documents,
   Desktop, Downloads or iCloud Drive.
-- `OpStats` reports no memory: the memory of the guest is in the process
-  of Virtualization.framework. `OpShutdown` and `SIGTERM` stop the VM from
+- `OpStats` reports no memory and no CPU time: the guest is in the process
+  of Virtualization.framework. The manager then asks the guest agent
+  (`guestproto.OpStats`, `internal/sandbox/guest_stats.go`). `OpShutdown` and `SIGTERM` stop the VM from
   the host.
 - `helperproc` finds a helper with `kern.procargs2` (`IsHelper`), and
   dials its socket with a check of `LOCAL_PEERCRED`

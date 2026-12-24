@@ -922,7 +922,8 @@ func (m *manager) memoryUsage(ctx context.Context, e *entry) int64 {
 // (OpStats), and returns the bytes of memory that the sandbox uses on the
 // host and the CPU time in nanoseconds that it used. A value is 0 when the
 // helper cannot tell. The answer comes from the helper, so helperUsage
-// accepts only a known source and a value that can be real.
+// accepts only a known source and a value that can be real. When the helper
+// cannot measure a microVM, the values come from its guest (guestUsage).
 func (m *manager) helperUsage(ctx context.Context, e *entry) (mem, cpu int64) {
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
@@ -931,6 +932,9 @@ func (m *manager) helperUsage(ctx context.Context, e *entry) (mem, cpu int64) {
 	resp, ok := rt.helperStats(ctx)
 	if !ok {
 		return 0, 0
+	}
+	if resp.MemorySource == "" && resp.CPUSource == "" {
+		return rt.guestUsage(ctx)
 	}
 	switch resp.MemorySource {
 	case helperproto.MemorySourceCgroup, helperproto.MemorySourcePSS, helperproto.MemorySourceRSS:

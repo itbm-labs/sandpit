@@ -378,6 +378,8 @@ type fakeGuest struct {
 	features []string
 	// clockFail is the error of the clock calls (clock_test.go).
 	clockFail string
+	// stats is the answer of the statistics calls (guest_stats_test.go).
+	stats guestproto.Stats
 	// forward, when it is not nil, serves the forward stream of an
 	// OpPortForward call. Nil echoes the data (echoForward).
 	forward func(port uint16, fc *guestproto.ForwardConn)
@@ -542,6 +544,11 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		features := slices.Clone(g.features)
 		g.mu.Unlock()
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features})
+	case guestproto.OpStats:
+		g.mu.Lock()
+		stats := g.stats
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Stats: &stats})
 	case guestproto.OpClock:
 		g.mu.Lock()
 		supported, failText := slices.Contains(g.features, guestproto.FeatureClock), g.clockFail

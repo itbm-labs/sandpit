@@ -44,6 +44,8 @@
 //   - OpClock: the guest compares its clock with Request.Clock, and
 //     corrects a large difference (see clock.go). It answers with one
 //     Response frame.
+//   - OpStats: the guest answers with one Response frame with the CPU time
+//     and the memory that it uses (see stats.go).
 //   - OpAgentFiles: the guest writes the agent files of Request.Files and
 //     answers with one Response frame.
 //   - OpLayerExport: only an export VM serves it (see layer.go). After an
@@ -69,9 +71,9 @@
 //     display (see display.go).
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpClock,
-// OpReviewList, OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
-// and OpDisplayConnect are optional.
+// OpStats, OpReviewList, OpReviewGet, OpBrowserAccept, OpAgentFiles,
+// OpLayerExport, OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe,
+// OpDisplayStatus and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest
@@ -369,6 +371,9 @@ type Response struct {
 	// health before its boot steps end, and a boot step can add a name.
 	// Thus a later answer can have more names than the first hello.
 	Limited []string `json:"limited,omitempty"`
+
+	// Stats is the answer of OpStats.
+	Stats *Stats `json:"stats,omitempty"`
 
 	// Exec status.
 	Running  bool `json:"running,omitempty"`

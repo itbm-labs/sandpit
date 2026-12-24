@@ -458,13 +458,16 @@ type Sandbox struct {
 	// MemoryUsage is filled by Get, and by List with Usage, when the
 	// sandbox runs: the bytes of memory that the sandbox uses on the host,
 	// as the helper measures them (helperproto.ControlResponse.MemoryBytes).
-	// Zero means that the daemon cannot measure it.
+	// On the vz and openvmm backends, it is the memory that the guest uses,
+	// as the guest agent measures it (guestproto.Stats). Zero means that the
+	// daemon cannot measure it.
 	MemoryUsage int64 `json:"-"`
 	// CPUUsage is filled by Get, and by List with Usage, when the sandbox
 	// runs: the CPU time in nanoseconds that the sandbox used on the host
 	// since its start, as the helper measures it
-	// (helperproto.ControlResponse.CPUNanos). Zero means that the daemon
-	// cannot measure it, for example on the vz backend.
+	// (helperproto.ControlResponse.CPUNanos), or as the guest agent
+	// measures it on the vz and openvmm backends. Zero means that the
+	// daemon cannot measure it.
 	CPUUsage int64 `json:"-"`
 	// Services is filled by Get and List: the services with a secret.
 	Services []string `json:"-"`
