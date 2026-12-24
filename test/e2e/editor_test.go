@@ -48,9 +48,8 @@ import (
 const (
 	vscodeCommit = "b26542a094470aaf60ce086474e7ff20588b3d0f"
 	// defaultVSCodeTemplate is Debian 13 slim. The digest is the one of
-	// the linux/amd64 image manifest, as for defaultDockerTemplate. On
-	// another platform, set SANDPIT_E2E_VSCODE_TEMPLATE.
-	defaultVSCodeTemplate = "debian:trixie-20261123-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d"
+	// the index, as for defaultDockerTemplate.
+	defaultVSCodeTemplate = "debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 	// maxVSCodeDownload limits the size of the download.
 	maxVSCodeDownload = 512 << 20
 	// vscodeTimeout is the time for the download and for the start of the

@@ -174,11 +174,22 @@ func (src source) image(ctx context.Context) (v1.Image, error) {
 		}
 		return img, nil
 	default:
-		return remote.Image(src.ref,
+		desc, err := remote.Get(src.ref,
 			remote.WithContext(ctx),
 			remote.WithAuthFromKeychain(authn.DefaultKeychain),
 			remote.WithPlatform(platform()),
 			remote.WithUserAgent("sandpit"))
+		if err != nil {
+			return nil, err
+		}
+		// The digest of a reference names an image, or an index with an
+		// image for each platform, as "docker pull" shows it. The index
+		// names each image by its digest, so the check of the index is
+		// also a check of the image.
+		if src.digest != "" && src.digest != desc.Digest.String() {
+			return nil, fmt.Errorf("the manifest has digest %s", desc.Digest)
+		}
+		return desc.Image()
 	}
 }
 

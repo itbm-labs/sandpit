@@ -28,6 +28,10 @@ The daemon pulls a template the first time that a sandbox needs it. A
 sandbox keeps the template digest that it started with. To get a new
 version for an existing sandbox, remove the sandbox and make a new one.
 
+To use exactly one version of an image, add its digest to the reference, for
+example `debian:13-slim@sha256:...`. The digest can be the one of an image
+for one platform, or the one of an index with an image for each platform.
+
 ## Official templates
 
 The base template `ghcr.io/itbm-labs/sandpit/base:1` is on `ghcr.io/itbm-labs/sandpit`. The
