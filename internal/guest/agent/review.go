@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"path"
+	"syscall"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -28,7 +30,11 @@ import (
 //   - guestproto.OpReviewList writes the entries of the upper layer as
 //     guestproto.ReviewBatch frames (overlay.ReviewList). The list stops at
 //     guestproto.MaxReviewEntries entries, and the last batch then has
-//     Truncated set.
+//     Truncated set. With Request.NoHash, the agent does not read the
+//     files, and the entries have no SHA-256.
+//   - guestproto.OpReviewBoot writes the list that stage 0 made at the start
+//     of the sandbox (overlay.WriteBootList). Only a microVM has it: the
+//     daemon reads the list of a gVisor sandbox on the host.
 //   - guestproto.OpReviewGet writes a tar stream of the entries of
 //     Request.Paths, in the sequence of the request (overlay.ReviewTar). It
 //     takes at most guestproto.MaxReviewGetPaths paths, and each path must
@@ -52,10 +58,13 @@ var reviewMaxEntries = guestproto.MaxReviewEntries
 // after the request.
 const reviewDrainLimit = 1 << 20
 
-func init() { registerFeature(guestproto.FeatureReview) }
+func init() {
+	registerFeature(guestproto.FeatureReview)
+	registerFeature(guestproto.FeatureReviewScan)
+}
 
 // reviewList handles guestproto.OpReviewList.
-func (a *agent) reviewList(_ guestproto.Request, st net.Conn) {
+func (a *agent) reviewList(req guestproto.Request, st net.Conn) {
 	upper, userXattr, err := a.reviewUpper()
 	if err != nil {
 		_ = guestproto.WriteJSON(st, errResp("%v", err))
@@ -66,14 +75,11 @@ func (a *agent) reviewList(_ guestproto.Request, st net.Conn) {
 	}
 	ctx, cancel := a.reviewContext(st)
 	defer cancel()
-	b := &reviewBatcher{w: st}
-	truncated, err := overlay.ReviewList(ctx, upper, overlay.ReviewOptions{
-		UserXattr:  userXattr,
-		MaxEntries: reviewMaxEntries,
-	}, b.add)
-	if err == nil {
-		err = b.flush(true, truncated)
+	o := overlay.ReviewOptions{UserXattr: userXattr, MaxEntries: reviewMaxEntries}
+	if req.NoHash {
+		o.HashBudget = -1
 	}
+	truncated, err := overlay.WriteReviewList(ctx, upper, o, st)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		a.log.printf("review.list: the stream closed before the end of the list")
@@ -82,6 +88,41 @@ func (a *agent) reviewList(_ guestproto.Request, st net.Conn) {
 	case truncated:
 		a.log.printf("review.list: the upper layer has more than %d entries; the list stops there", reviewMaxEntries)
 	}
+}
+
+// reviewBoot handles guestproto.OpReviewBoot. It sends the file of stage 0
+// as it is: the file already has the frames of the stream.
+func (a *agent) reviewBoot(st net.Conn) {
+	f, err := a.openBootList()
+	if err != nil {
+		_ = guestproto.WriteJSON(st, errResp("%v", err))
+		return
+	}
+	defer f.Close()
+	if err := guestproto.WriteJSON(st, guestproto.Response{OK: true}); err != nil {
+		return
+	}
+	ctx, cancel := a.reviewContext(st)
+	defer cancel()
+	if _, err := io.Copy(st, f); err != nil && ctx.Err() == nil {
+		a.log.printf("review.boot: %v", err)
+	}
+}
+
+// openBootList opens the list of stage 0. Only root can write its folder
+// (guestproto.ReviewDir).
+func (a *agent) openBootList() (*os.File, error) {
+	if a.cfg.Review == nil {
+		return nil, errors.New("this sandbox is not in review mode")
+	}
+	f, err := os.OpenFile(a.sys.path(path.Join(guestproto.ReviewDir, guestproto.ReviewBootName)), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil, errors.New("this sandbox has no list of the upper layer of its start")
+	case err != nil:
+		return nil, fmt.Errorf("the list of the upper layer of the start: %w", err)
+	}
+	return f, nil
 }
 
 // reviewGet handles guestproto.OpReviewGet.
@@ -177,39 +218,4 @@ func (a *agent) reviewContext(st net.Conn) (context.Context, func()) {
 		// Stop the read of the first goroutine.
 		_ = st.SetReadDeadline(time.Now())
 	}
-}
-
-// reviewBatcher writes the entries of a list as guestproto.ReviewBatch
-// frames.
-type reviewBatcher struct {
-	w       io.Writer
-	pending []guestproto.ReviewEntry
-}
-
-// add adds one entry. It writes the pending entries when a batch is full.
-func (b *reviewBatcher) add(e guestproto.ReviewEntry) error {
-	b.pending = append(b.pending, e)
-	if len(b.pending) < guestproto.MaxReviewBatch {
-		return nil
-	}
-	return b.flush(false, false)
-}
-
-// flush writes the pending entries, in one or more frames. With done, the
-// last frame has Done set, and also Truncated when truncated is set. With
-// done and no pending entries, it writes an empty last batch.
-func (b *reviewBatcher) flush(done, truncated bool) error {
-	rest := b.pending
-	for len(rest) > 0 || done {
-		n, err := guestproto.WriteReviewBatch(b.w, rest, done, truncated)
-		if err != nil {
-			return err
-		}
-		rest = rest[n:]
-		if len(rest) == 0 {
-			break
-		}
-	}
-	b.pending = b.pending[:0]
-	return nil
 }

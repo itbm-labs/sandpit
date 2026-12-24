@@ -587,6 +587,28 @@ func runHere(t *testing.T, stdin string, args ...string) (int, []byte) {
 	return code, <-got
 }
 
+// readBatches reads the review batches in data up to the last one. Nothing
+// can come after the last batch.
+func readBatches(t *testing.T, data []byte) []guestproto.ReviewEntry {
+	t.Helper()
+	r := bytes.NewReader(data)
+	var list []guestproto.ReviewEntry
+	for {
+		b, err := guestproto.ReadReviewBatch(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		list = append(list, b.Entries...)
+		if b.Done {
+			break
+		}
+	}
+	if r.Len() != 0 {
+		t.Errorf("%d bytes after the last batch", r.Len())
+	}
+	return list
+}
+
 // TestReviewCommands runs "review-list" and "review-get" in this process.
 // With no sync variable, they do not wait for a user namespace.
 func TestReviewCommands(t *testing.T) {
@@ -611,21 +633,7 @@ func TestReviewCommands(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("review-list gave exit code %d", code)
 	}
-	r := bytes.NewReader(out)
-	var list []guestproto.ReviewEntry
-	for {
-		b, err := guestproto.ReadReviewBatch(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		list = append(list, b.Entries...)
-		if b.Done {
-			break
-		}
-	}
-	if r.Len() != 0 {
-		t.Errorf("%d bytes after the last batch", r.Len())
-	}
+	list := readBatches(t, out)
 	var paths []string
 	for _, e := range list {
 		paths = append(paths, e.Path)
@@ -635,6 +643,15 @@ func TestReviewCommands(t *testing.T) {
 	}
 	if list[0].Opaque != userXattr || list[1].Size != 4 || list[1].SHA256 == "" || list[2].Link != outside {
 		t.Errorf("the entries %+v", list)
+	}
+
+	// A scan has no SHA-256.
+	code, out = runHere(t, "", "review-list", "--src="+upper, "--plan="+plan, "--no-hash")
+	if code != 0 {
+		t.Fatalf("review-list --no-hash gave exit code %d", code)
+	}
+	if scan := readBatches(t, out); len(scan) != 3 || scan[1].Path != "d/f" || scan[1].Size != 4 || scan[1].SHA256 != "" {
+		t.Errorf("the scan %+v", scan)
 	}
 
 	code, out = runHere(t, `["d/f","out","d"]`, "review-get", "--src="+upper, "--plan="+plan)
@@ -961,6 +978,15 @@ func TestMountReview(t *testing.T) {
 	}
 	if fi, err := os.Lstat(filepath.Join(base, "run", vmmconf.ReviewDir)); err != nil || !fi.IsDir() {
 		t.Errorf("the mount point: %v", err)
+	}
+	// The list of the start has the entries after the prune and before the
+	// changes in the merged view.
+	boot, err := os.ReadFile(filepath.Join(base, "data", "review", guestproto.ReviewBootName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list := readBatches(t, boot); len(list) != 1 || list[0].Path != "stale.txt" {
+		t.Errorf("the list of the start: %+v", list)
 	}
 
 	// A new upper folder gets the mode of the workspace. With no prune

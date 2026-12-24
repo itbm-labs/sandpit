@@ -364,7 +364,10 @@ func (h *helper) mountRootfs() error {
 //     (guest-files/review-prune.json). A bad list or a failed prune does
 //     not stop the start: the helper logs it, and the guest then sees the
 //     old entries.
-//  4. Mount the overlay with overlay.MountOptions and nodev and nosuid.
+//  4. Write the list of the entries that the upper layer has now
+//     (guestproto.ReviewBootName in the review folder). The daemon reads it
+//     after the start (backend.LiveReviewReader).
+//  5. Mount the overlay with overlay.MountOptions and nodev and nosuid.
 //
 // The overlay always keeps its attributes in the "user.overlay." namespace
 // (userxattr), also with root: gVisor shows these attributes to the guest
@@ -395,7 +398,15 @@ func (h *helper) mountReview() error {
 	if err := ensureDir(work, 0o700); err != nil {
 		return fmt.Errorf("prepare %s: %w", work, err)
 	}
+	if err := overlay.RemoveBootList(dir, guestproto.ReviewBootName); err != nil {
+		return fmt.Errorf("remove the old list of the review overlay: %w", err)
+	}
 	h.pruneReview(upper, lower)
+	if err := overlay.WriteBootList(context.Background(), upper, dir, guestproto.ReviewBootName, true); err != nil {
+		// Without the list, the daemon keeps the records of the entries
+		// that the prune removed. This can only give a conflict too many.
+		h.log.Warn("cannot write the list of the review overlay", "err", err)
+	}
 	opts := overlay.MountOptions(lower, upper, work, true)
 	target := c.Path(vmmconf.ReviewDir)
 	if err := unix.Mount("overlay", target, "overlay", unix.MS_NODEV|unix.MS_NOSUID, opts); err != nil {

@@ -16,6 +16,8 @@
 //     to its root file system as one OCI layer.
 //   - ReviewReader: the driver reads the upper layer of the review
 //     overlay of a stopped sandbox.
+//   - LiveReviewReader: a ReviewReader that also reads the upper layer of
+//     a running sandbox on the host.
 //   - DiskMover: the driver keeps the read-write disk of a sandbox in
 //     one file, so that a move to another host can copy the disk image.
 //
@@ -23,7 +25,7 @@
 // and openvmm) implements DiskImager, DeviceDiskLimit and ChangeExporter
 // (with an export VM). It also implements templates.DiskBuilder: it makes
 // the base disks of the templates. The gVisor driver implements
-// ChangeExporter and ReviewReader.
+// ChangeExporter and LiveReviewReader.
 package backend
 
 import (
@@ -239,6 +241,24 @@ type ReviewReader interface {
 	// layer to w, as the guest agent does for guestproto.OpReviewGet. It
 	// refuses a running sandbox.
 	ReviewGet(ctx context.Context, id string, paths []string, w io.Writer) error
+}
+
+// LiveReviewReader is a ReviewReader that keeps the upper layer of the
+// review overlay in a host folder. Its ReviewList and ReviewGet also read
+// the upper layer of a running sandbox. A read on the host is much faster
+// than a read through the guest agent, and works also when the guest does
+// not answer. The sandbox can change the upper layer during the read, so
+// the caller checks the content against the SHA-256 of the list.
+type LiveReviewReader interface {
+	ReviewReader
+	// ReviewScan writes the entries of the upper layer to w as ReviewList
+	// does, but the files have no SHA-256.
+	ReviewScan(ctx context.Context, id string, w io.Writer) error
+	// ReviewBoot writes the entries that the upper layer had at the last
+	// start, after the prune and before the mount of the overlay, as the
+	// guest agent does for guestproto.OpReviewBoot. It gives an error
+	// that wraps fs.ErrNotExist when the last start made no list.
+	ReviewBoot(ctx context.Context, id string, w io.Writer) error
 }
 
 // DeviceDiskLimit is an optional interface of a Driver. A driver that

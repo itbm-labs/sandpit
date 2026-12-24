@@ -35,9 +35,10 @@
 //     disk. It does not wait for the end of the stream. After an error, the
 //     guest writes the second Response frame at once, and then reads and
 //     discards the rest of the stream.
-//   - OpReviewList and OpReviewGet: the upper layer of the review overlay
-//     (see review.go). OpReviewList writes ReviewBatch frames, and
-//     OpReviewGet writes a tar stream of the entries of Request.Paths.
+//   - OpReviewList, OpReviewBoot and OpReviewGet: the upper layer of the
+//     review overlay (see review.go). OpReviewList and OpReviewBoot write
+//     ReviewBatch frames, and OpReviewGet writes a tar stream of the
+//     entries of Request.Paths.
 //   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
 //     browser.go). The guest writes one BrowserOpen frame, and the daemon
 //     answers with one BrowserResult frame.
@@ -66,7 +67,7 @@
 //     display (see display.go).
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
-// OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
+// OpReviewBoot, OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
 // OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
 // and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
@@ -325,8 +326,10 @@ type Request struct {
 
 	// Review fields. Paths are the entries of an OpReviewGet request,
 	// relative to the workspace. They have at most MaxReviewGetPaths
-	// items.
-	Paths []string `json:"paths,omitempty"`
+	// items. NoHash makes an OpReviewList stream with no SHA-256
+	// (FeatureReviewScan).
+	Paths  []string `json:"paths,omitempty"`
+	NoHash bool     `json:"no_hash,omitempty"`
 
 	// Agent file fields. Files are the agent files of an OpAgentFiles
 	// request. They have at most MaxAgentFiles items.

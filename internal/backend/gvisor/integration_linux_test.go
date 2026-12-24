@@ -948,9 +948,16 @@ func TestIntegrationReview(t *testing.T) {
 	if b, err := os.ReadFile(filepath.Join(shadowHost, "x")); err != nil || string(b) != "s\n" {
 		t.Errorf("the shadow folder: %q, %v", b, err)
 	}
-	var sink bytes.Buffer
-	if err := d.ReviewList(ctx, id, &sink); err == nil || !strings.Contains(err.Error(), "running") {
-		t.Errorf("ReviewList of a running sandbox: %v", err)
+	// The driver reads the upper layer of the running sandbox on the host.
+	runList := mustReviewList(t, d, id)
+	if got := mustReviewGet(t, d, id, []string{"mod.txt"}); len(got) != 1 || got[0].data != "changed\n" {
+		t.Errorf("ReviewGet of a running sandbox: %+v", got)
+	}
+	var boot bytes.Buffer
+	if err := d.ReviewBoot(ctx, id, &boot); err != nil {
+		t.Errorf("the list of the start: %v", err)
+	} else if list, err := readReviewList(&boot); err != nil || len(list) != 0 {
+		t.Errorf("the list of the first start: %+v, %v", list, err)
 	}
 
 	if err := d.Stop(ctx, id, 10*time.Second); err != nil {
@@ -958,6 +965,7 @@ func TestIntegrationReview(t *testing.T) {
 	}
 	// The stopped reads see the upper layer that the guest wrote.
 	hostList := mustReviewList(t, d, id)
+	compareReviewLists(t, "the running and the stopped sandbox", runList, hostList)
 	byPath := map[string]guestproto.ReviewEntry{}
 	for _, en := range hostList {
 		byPath[en.Path] = en
@@ -1004,17 +1012,8 @@ func TestIntegrationReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	startGateway(t, d2, id)
-	guestList := guestReviewList(t, d2, id)
-	if len(guestList) != len(hostList) {
-		t.Errorf("the guest agent lists %d entries, the driver %d:\n%+v", len(guestList), len(hostList), guestList)
-	}
-	for i := range min(len(guestList), len(hostList)) {
-		gl, hl := guestList[i], hostList[i]
-		gl.Since, hl.Since = 0, 0
-		if gl != hl {
-			t.Errorf("entry %d: the guest agent gives %+v, the driver %+v", i, gl, hl)
-		}
-	}
+	compareReviewLists(t, "the stopped sandbox", guestReviewList(t, d2, id), hostList)
+	compareReviewLists(t, "the running sandbox", guestReviewList(t, d2, id), mustReviewList(t, d2, id))
 	if err := d2.Stop(ctx, id, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -1037,6 +1036,25 @@ func TestIntegrationReview(t *testing.T) {
 	if after := snapshotTree(t, ws); !reflect.DeepEqual(after, before) {
 		t.Errorf("the host workspace changed:\n got %v\nwant %v", after, before)
 	}
+	// The list of the start has the entries that the prune left (and the
+	// mount point of the shadow folder), and it
+	// does not change when the sandbox writes.
+	g.sh(agent, "echo later > "+ws+"/later.txt")
+	boot.Reset()
+	if err := d.ReviewBoot(ctx, id, &boot); err != nil {
+		t.Fatal(err)
+	}
+	list, err := readReviewList(&boot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, en := range list {
+		paths = append(paths, en.Path)
+	}
+	if want := []string{"dir", "dir/b.txt", "link", "new.txt", "node_modules"}; !slices.Equal(paths, want) {
+		t.Errorf("the list of the start after the prune: %q, want %q", paths, want)
+	}
 	if err := d.Stop(ctx, id, 10*time.Second); err != nil {
 		t.Fatal(err)
 	}
@@ -1051,6 +1069,22 @@ func TestIntegrationReview(t *testing.T) {
 	}
 	if _, ok := byPath["new.txt"]; !ok {
 		t.Error("the prune removed a file with another SHA-256")
+	}
+}
+
+// compareReviewLists compares two lists of one upper layer, without the
+// times: for example the list of the guest agent and the list of the driver.
+func compareReviewLists(t *testing.T, what string, got, want []guestproto.ReviewEntry) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("%s: one list has %d entries, the other %d:\n%+v\n%+v", what, len(got), len(want), got, want)
+	}
+	for i := range min(len(got), len(want)) {
+		g, w := got[i], want[i]
+		g.Since, w.Since = 0, 0
+		if g != w {
+			t.Errorf("%s, entry %d: one list has %+v, the other %+v", what, i, g, w)
+		}
 	}
 }
 

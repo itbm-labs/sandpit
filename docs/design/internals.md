@@ -229,7 +229,7 @@ only CI, a self-hosted runner or a person on a real host tests them:
 | MicroVM helper (Windows) | `sandpit-vmm openvmm` and its child `openvmm.exe` | the user, with a restricted token in a job object | one OpenVMM microVM on WHP, user-space network stack (see [Windows](#windows)) |
 | Builder VM | `sandpit-vmm krun`, `vz` or `openvmm` | the user (rootless) or root | one VM that makes the base disk of a template; it stops with the daemon |
 | Export VM | the same as a builder VM | the same as a builder VM | one VM that reads the upper layer of a stopped microVM sandbox for a template save (see [Template save](#template-save)) |
-| Review and export readers (gVisor, rootless) | `sandpit-vmm review-list`, `review-get` and `export` | root in the outer user namespace of the sandbox | read the upper layer of a stopped sandbox; one short process for each call |
+| Review and export readers (gVisor, rootless) | `sandpit-vmm review-list`, `review-get` and `export` | root in the outer user namespace of the sandbox | read the upper layer of a sandbox (for an export, only a stopped one); one short process for each call |
 | Review refresher (gVisor, review mode) | `sandpit-vmm review-refresh` | as the helper, with only `CAP_SYS_ADMIN` | a child of the helper that refreshes the review overlay (see [File event replay](#file-event-replay)) |
 | Desktop app | `sandpit-desktop` | the user | Wails app; an API client of the daemon, like the CLI (see [Desktop app](#desktop-app)) |
 | Driver plug-in | the program of `drivers.plugins` | the user of the daemon | a backend over gRPC; it starts a helper for each sandbox (see [Driver plug-ins](#driver-plug-ins)) |
@@ -636,11 +636,12 @@ The guest protocol version stays 1. Phase 2 adds four optional calls:
 | `fs.events` | `fs-events` | A stream of batches of host file events for the replay. |
 | `disk.build` | `disk-build` | Only a builder VM: the layers of a new base disk. |
 
-Review mode, OAuth logins and template save add five more optional calls:
+Review mode, OAuth logins and template save add six more optional calls:
 
 | Call | Feature | Use |
 | --- | --- | --- |
-| `review.list` | `review` | The entries of the upper layer of the review overlay, as `ReviewBatch` frames. |
+| `review.list` | `review` | The entries of the upper layer of the review overlay, as `ReviewBatch` frames. With `no_hash` (feature `review-scan`), the entries have no SHA-256. |
+| `review.boot` | `review-scan` | The entries that the upper layer had at the start of the sandbox, after the prune, in the same frames. |
 | `review.get` | `review` | A tar stream of the named entries of the upper layer. |
 | `browser.accept` | `browser` | One URL of the BROWSER shim (`BrowserOpen`), and the answer of the daemon. |
 | `agent.files` | `agent-files` | New agent files for a running sandbox, for example after a login. |
@@ -1252,19 +1253,37 @@ and package `review` compares it with the host workspace.
   these upper entries (`overlay.Prune`). So an applied change leaves the
   upper layer, and the guest then reads the host file.
 
-### Stopped sandboxes
+### Where the daemon reads the upper layer
 
-- gVisor: the upper layer is on the host. As root, the driver reads it in
+- gVisor: the upper layer is on the host, so the driver reads it there,
+  also while the sandbox runs (`backend.LiveReviewReader`). This is much
+  faster than a read through the guest. As root, the driver reads it in
   the daemon process. With no root, `sandpit-vmm review-list` and
   `sandpit-vmm review-get` read it in the outer user namespace of the
   sandbox. There they have the rights of root over the files of all the
-  IDs of the sandbox. The driver holds the lock of the sandbox while it
-  reads, and refuses a running sandbox. The review run holds the operation
-  lock of the sandbox, so no start changes the upper layer during the run.
+  IDs of the sandbox.
+- A read of a running gVisor sandbox is complete: a write that returned in
+  the guest is in the upper layer. `runsc` keeps no written data of the
+  merged view, and overlayfs writes to the inode of the upper file. The
+  sandbox can change the upper layer during the read. The driver never
+  follows a symbolic link, opens each name from the file descriptor of its
+  parent folder, and checks the inode after the open. Thus a name that the
+  sandbox swaps gives another entry of the upper layer or an error, and
+  never a file of the host. The daemon checks the content of a file
+  against the SHA-256 of the list.
+- For a stopped sandbox, the driver holds the lock of the sandbox while it
+  reads. The review run holds the operation lock of the sandbox, so no
+  start changes the upper layer during the run. A read of a running
+  sandbox holds no lock, so a stop does not wait for it.
 - MicroVM: the upper layer is in `disk.img`, so the host cannot read it.
-  The driver does not implement `backend.ReviewReader`. A diff of a
-  stopped microVM sandbox fails, and the error tells the user to start the
-  sandbox.
+  The guest agent of a running sandbox reads it. The driver does not
+  implement `backend.ReviewReader`. A diff of a stopped microVM sandbox
+  fails, and the error tells the user to start the sandbox.
+- At each start, after the prune and before the mount, the helper (gVisor)
+  or stage 0 (microVM) writes the list of the entries to `boot.list`, with
+  no SHA-256. The list has the format of `review.list`. The sandbox cannot
+  change it. The daemon reads it from the data folder, or with
+  `review.boot`.
 
 ### Limits of review mode
 

@@ -53,7 +53,9 @@ package agent
 //     review/upper and review/work on the read-write disk. A new upper
 //     folder gets the owner and the mode of the root of the lower layer.
 //  3. Remove the entries of the prune list (guestproto.ReviewPruneName in
-//     the boot share) from the upper layer with overlay.Prune.
+//     the boot share) from the upper layer with overlay.Prune. Then write
+//     the list of the entries that stay (guestproto.ReviewBootName in
+//     guestproto.ReviewDir) for the daemon.
 //  4. Mount the overlay at BootReview.Path with overlay.MountOptions and
 //     the "trusted.overlay." attributes.
 //  5. Bind review/upper read-only at guestproto.ReviewUpperDir for the
@@ -86,6 +88,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -986,6 +989,10 @@ func (s *vmBoot) mountReview(rw string) error {
 		} else {
 			s.log.printf("stage 0: pruned %d of %d entries of the review overlay", n, len(s.prune))
 		}
+	}
+	// ReviewDir is new at each boot, so there is no old list to remove.
+	if err := overlay.WriteBootList(context.Background(), upper, s.rootPath(guestproto.ReviewDir), guestproto.ReviewBootName, false); err != nil {
+		s.log.printf("stage 0: write the list of the review overlay: %v", err)
 	}
 	if err := s.mountPoint(rc.Path); err != nil {
 		return err

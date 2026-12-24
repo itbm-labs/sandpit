@@ -198,8 +198,10 @@ func makeUpperTree(t *testing.T, upper string) {
 func TestReviewFeature(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	resp := g.call(guestproto.Request{Op: guestproto.OpHello})
-	if !slices.Contains(resp.Features, guestproto.FeatureReview) {
-		t.Fatalf("features %q", resp.Features)
+	for _, f := range []string{guestproto.FeatureReview, guestproto.FeatureReviewScan} {
+		if !slices.Contains(resp.Features, f) {
+			t.Errorf("no feature %q in %q", f, resp.Features)
+		}
 	}
 }
 
@@ -209,6 +211,7 @@ func TestReviewNotReviewMode(t *testing.T) {
 	g := startGuest(t, guestproto.Config{}, nil)
 	for _, req := range []guestproto.Request{
 		{Op: guestproto.OpReviewList},
+		{Op: guestproto.OpReviewBoot},
 		{Op: guestproto.OpReviewGet, Paths: []string{"a.txt"}},
 	} {
 		_, _, err := g.client.Stream(req)
@@ -249,6 +252,45 @@ func TestReviewList(t *testing.T) {
 	}
 	if got := reviewItems(t, reviewEntries(batches)); !slices.Equal(got, want) {
 		t.Fatalf("entries:\n%+v\nwant:\n%+v", got, want)
+	}
+}
+
+// A list with no SHA-256 for the scans of the daemon, and the list of stage
+// 0.
+func TestReviewScanAndBoot(t *testing.T) {
+	g, upper := reviewGuest(t, false)
+	makeUpperTree(t, upper)
+	read := func(req guestproto.Request) ([]guestproto.ReviewEntry, error) {
+		st, _, err := g.client.Stream(req)
+		if err != nil {
+			return nil, err
+		}
+		defer st.Close()
+		b, err := guestproto.ReadReviewBatch(st)
+		if err != nil || !b.Done {
+			t.Fatalf("%s: done %v, %v", req.Op, b.Done, err)
+		}
+		return b.Entries, nil
+	}
+	list, err := read(guestproto.Request{Op: guestproto.OpReviewList, NoHash: true})
+	if err != nil || len(list) != 5 {
+		t.Fatalf("the scan: %d entries, %v", len(list), err)
+	}
+	for _, e := range list {
+		if e.SHA256 != "" || e.Since <= 0 {
+			t.Errorf("the scan has %+v", e)
+		}
+	}
+	if _, err := read(guestproto.Request{Op: guestproto.OpReviewBoot}); err == nil || !strings.Contains(err.Error(), "has no list") {
+		t.Errorf("no list of stage 0: %v", err)
+	}
+	if err := overlay.WriteBootList(t.Context(), upper, filepath.Join(g.root, guestproto.ReviewDir), guestproto.ReviewBootName, false); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(upper, "later"), "x", 0o644)
+	boot, err := read(guestproto.Request{Op: guestproto.OpReviewBoot})
+	if err != nil || !slices.Equal(boot, list) {
+		t.Errorf("the list of stage 0: %+v, %v; want %+v", boot, err, list)
 	}
 }
 

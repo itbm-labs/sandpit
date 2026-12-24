@@ -30,16 +30,15 @@ Commands:
                                       write the changes of a stopped gVisor
                                       sandbox as an image layer (tar) to
                                       standard output
-  review-list --src <dir> --plan <json>
+  review-list --src <dir> --plan <json> [--no-hash]
                                       write the entries of the review
-                                      overlay of a stopped gVisor sandbox
-                                      to standard output
+                                      overlay of a gVisor sandbox to
+                                      standard output
   review-get --src <dir> --plan <json>
                                       read a JSON path list on standard
                                       input and write these entries of the
-                                      review overlay of a stopped gVisor
-                                      sandbox as a tar stream to standard
-                                      output
+                                      review overlay of a gVisor sandbox as
+                                      a tar stream to standard output
   review-refresh                      refresh the review overlay of a running
                                       gVisor sandbox for its helper
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs

@@ -9,6 +9,10 @@
 //     symbolic link and never goes into another file system.
 //   - ReviewList gives the entries as guestproto.ReviewEntry values, with
 //     the SHA-256 of the files.
+//   - WriteReviewList writes these values as guestproto.ReviewBatch frames
+//     (the stream of guestproto.OpReviewList).
+//   - WriteBootList keeps the list of a start in a file, before the overlay
+//     is mounted (the stream of guestproto.OpReviewBoot).
 //   - ReviewTar writes the named entries as a tar stream (the stream of
 //     guestproto.OpReviewGet).
 //   - Prune removes the entries that apply copied to the host, or that the

@@ -545,6 +545,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.diskBuild(req, st)
 	case guestproto.OpReviewList:
 		a.reviewList(req, st)
+	case guestproto.OpReviewBoot:
+		a.reviewBoot(st)
 	case guestproto.OpReviewGet:
 		a.reviewGet(req, st)
 	case guestproto.OpBrowserAccept:
