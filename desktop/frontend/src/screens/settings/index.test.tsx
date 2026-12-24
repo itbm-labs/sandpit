@@ -287,6 +287,9 @@ describe("Daemon log part", () => {
   it("stops following", async () => {
     renderPart("log");
     await waitFor(() => expect(screen.getAllByTestId("log-line").length).toBe(4));
+    // The first follow read starts just after the lines show. Wait for it,
+    // so that it does not count as a read after the click.
+    await waitFor(() => expect(mockCalls("SystemService.LogsAfter").length).toBe(1));
     fireEvent.click(screen.getByTestId("log-follow"));
     const n = mockCalls("SystemService.LogsAfter").length;
     await new Promise((r) => setTimeout(r, 2500));
