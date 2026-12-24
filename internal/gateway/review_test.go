@@ -1111,6 +1111,56 @@ func TestRecordsComplete(t *testing.T) {
 	}
 }
 
+// TestDNSLoopbackRule checks a name that resolves to a loopback address of
+// the host. With no IP rule for the address, the guest gets no address. With
+// a rule, it gets a placeholder address, because the loopback address in the
+// guest is the guest itself, and a connection goes to the address of the
+// host.
+func TestDNSLoopbackRule(t *testing.T) {
+	const pol = `default: deny-all
+rules:
+  - allow: network
+    hosts: ["local.example", "closed.example", "mixed.example", "10.0.0.5", "127.0.0.2:80"]
+`
+	h := newHarness(t, pol)
+	h.upstreamHTTP("127.0.0.2", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "ok host="+r.Host) }), "local.example")
+	h.res.set("closed.example", "127.0.0.3")
+	h.res.set("mixed.example", "127.0.0.2", "10.0.0.5")
+
+	if ip, ok := h.guestLookup("closed.example"); ok {
+		t.Fatalf("closed.example: %q, want no address", ip)
+	}
+	if ip, _ := h.guestLookup("mixed.example"); ip != "10.0.0.5" {
+		t.Fatalf("mixed.example: %q, want the address that the guest can use", ip)
+	}
+	ip, ok := h.guestLookup("local.example")
+	if !ok || !placeholderPrefix.Contains(netip.MustParseAddr(ip)) {
+		t.Fatalf("local.example: %q %v, want a placeholder address", ip, ok)
+	}
+	r := h.waitRecord("the placeholder", func(r audit.Record) bool { return r.PathType == audit.PathDNS && r.Host == "local.example" })
+	if r.Decision != "allow" || r.IP != ip || !strings.Contains(r.Reason, "127.0.0.2") {
+		t.Fatalf("record %+v", r)
+	}
+	conn := h.open(ip + ":80")
+	resp, body := rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: local.example\r\n\r\n")
+	if resp.StatusCode != 200 || body != "ok host=local.example" || !h.dialed("127.0.0.2:80") {
+		t.Fatalf("%d %q, dials %v", resp.StatusCode, body, h.dials)
+	}
+	// The rule opens only port 80, and the gateway checks the address again
+	// when the name leads to another one.
+	conn = h.open(ip + ":8080")
+	resp, body = rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: local.example:8080\r\n\r\n")
+	if resp.StatusCode != 403 || !strings.Contains(body, policy.RulePrivateAddress) {
+		t.Fatalf("port 8080: %d %q", resp.StatusCode, body)
+	}
+	h.res.set("local.example", "127.0.0.3")
+	conn = h.open(ip + ":80")
+	resp, body = rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: local.example\r\n\r\n")
+	if resp.StatusCode != 403 || !strings.Contains(body, policy.RulePrivateAddress) {
+		t.Fatalf("another loopback address: %d %q", resp.StatusCode, body)
+	}
+}
+
 // TestDNSLocalhost checks the rule of a refused loopback name (review
 // finding: the record named the default-deny preset).
 func TestDNSLocalhost(t *testing.T) {

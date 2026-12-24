@@ -362,6 +362,10 @@ The gateway answers all DNS queries of the sandbox.
   carry data to other domains while approvals are on. The record of such an
   answer has the rule ID `builtin:dns-approvals`, and its `ip` is the
   placeholder.
+- If a name resolves only to a loopback address of the host, and an IP rule
+  allows that address, the sandbox also gets a placeholder address. A
+  loopback address in the sandbox is the sandbox itself. The gateway checks
+  the name and the address again for each connection.
 - With `allow-all`, the gateway resolves all names, except names of deny
   rules for all ports.
 - The gateway returns only IPv4 (A) records, because the sandbox has no IPv6

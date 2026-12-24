@@ -49,7 +49,9 @@
 // allow rule can match gets a placeholder address in 198.18.0.0/15, and the
 // gateway does not send the name to the DNS servers of the host. A
 // connection to a placeholder address uses the name, and the gateway
-// resolves the name only when the connection is allowed. localhost names get
+// resolves the name only when the connection is allowed. A name that
+// resolves to a loopback address of the host, which an IP rule opens, also
+// gets a placeholder address. localhost names get
 // NXDOMAIN with policy.RulePrivateAddress. The gateway returns only A
 // records, because the guest has no IPv6 route; an AAAA query for an allowed
 // name gets an empty answer. It records each answer in the DNS map of the
