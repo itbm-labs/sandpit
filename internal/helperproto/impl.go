@@ -186,12 +186,20 @@ func (s *session) control(req ControlRequest) (ControlResponse, error) {
 	defer st.Close()
 	timeout := 30*time.Second + time.Duration(req.TimeoutMS)*time.Millisecond
 	_ = st.SetDeadline(time.Now().Add(timeout))
-	if err := writeJSON(st, req); err != nil {
-		return ControlResponse{}, err
+	// The helper ends the session directly after its answer to OpShutdown.
+	// yamux can then report the end of the session as the result of the
+	// write, although the helper got the request. The answer is in the
+	// buffer of the stream, so read it before the error counts.
+	werr := writeJSON(st, req)
+	if werr != nil && !errors.Is(werr, yamux.ErrSessionShutdown) {
+		return ControlResponse{}, werr
 	}
 	var resp ControlResponse
 	if err := readJSON(st, &resp); err != nil {
-		return resp, err
+		if werr != nil {
+			err = werr
+		}
+		return ControlResponse{}, err
 	}
 	if !resp.OK && resp.Error != "" {
 		return resp, errors.New(resp.Error)
