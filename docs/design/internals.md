@@ -1522,7 +1522,9 @@ is [Templates](../templates.md).
   agent `io.github.itbm-labs.sandpit.sandpitd` on macOS, and the value
   `Sandpit Daemon` in the Run key of the user (HKCU) on Windows. The unit
   has `KillMode=process`, and the agent has `AbandonProcessGroup`, so a
-  stop of the service never stops the sandboxes. The kinds `startup`
+  stop of the service never stops the sandboxes. On a Mac where the user
+  has no graphical session, for example over SSH, the agent gets the
+  session type `Background` and the launchd domain `user/<uid>`. The kinds `startup`
   (Windows) and `process` (no service manager) cannot stop the daemon, so
   their stop uses the shutdown call. Package `service` never installs the
   service for root.

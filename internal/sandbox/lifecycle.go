@@ -426,6 +426,9 @@ func (m *manager) checkSources(sb *Sandbox) *Error {
 			xerr.Hint = hint
 			return xerr
 		}
+		if xerr := checkPrivacy(real); xerr != nil {
+			return xerr
+		}
 	}
 	return nil
 }

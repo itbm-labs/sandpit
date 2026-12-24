@@ -277,6 +277,24 @@ disk limit of its create.
 2. To get a larger disk, remove the sandbox with `sandpit rm NAME`, and
    make a new sandbox with a larger `--disk`.
 
+## macOS does not let Sandpit read a folder
+
+macOS protects the folders Documents, Desktop, Downloads, iCloud Drive and
+the external disks. The first time that a sandbox uses such a folder, macOS
+asks you for permission. When you refuse, or when nobody can see the
+question, the start of the sandbox stops with "macOS does not let Sandpit
+read".
+
+To give the permission:
+
+1. Open **System Settings > Privacy & Security > Files and Folders**.
+2. Find `sandpitd` or Sandpit in the list, and turn on the folder.
+3. If it is not in the list, open **Full Disk Access** and add `sandpitd`.
+4. Stop the daemon and start it again.
+
+You can also move the project to a folder that macOS does not protect, for
+example `~/Projects`.
+
 ## The openvmm backend does not work on Windows
 
 On Windows, the daemon has only the openvmm backend. When it does not
