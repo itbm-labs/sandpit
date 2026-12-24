@@ -105,3 +105,18 @@ func TestNamedMakeTargetsExist(t *testing.T) {
 		}
 	}
 }
+
+// TestNoPlanPhases checks that no page, API definition, preset or workflow
+// names a phase of the plan that the project once had. Such a number tells
+// a reader nothing. The phases of a kit have names (install and runtime),
+// so they pass.
+func TestNoPlanPhases(t *testing.T) {
+	re := regexp.MustCompile(`(?i)\bphases? [0-9]|\bphase of the sandpit plan\b`)
+	walk(t, func(p string) {
+		for i, line := range strings.Split(read(t, p), "\n") {
+			if re.MatchString(line) {
+				t.Errorf("%s:%d names a phase of the old plan: %s", p, i+1, strings.TrimSpace(line))
+			}
+		}
+	}, ".md", ".yaml", ".yml")
+}

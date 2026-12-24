@@ -42,7 +42,7 @@ func kitOAuthRecord(t *testing.T) []byte {
 		ExpiresAt: time.Now().Add(time.Hour).UTC(), Origin: oauth.OriginSandbox})
 }
 
-// kitOAuthSetup returns a sandbox with the phase 1 services and an
+// kitOAuthSetup returns a sandbox with oneKeyServices and an
 // active kit binding acme-oauth, its definition, the store and an
 // injector.
 func kitOAuthSetup(t *testing.T, apiKey *spec.APIKey) (*Sandbox, Service, secrets.Store, *Injector) {

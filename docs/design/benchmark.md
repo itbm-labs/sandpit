@@ -1,10 +1,10 @@
-# Sandpit benchmark (phase 2)
+# Sandpit benchmark
 
-This document is for contributors. It tells what the phase 2 benchmarks
-measure, how they measure it, how to run them and how to compare two
-results. It also records the results. The benchmarks give the numbers for
-the decisions of phase 2 that depend on speed and memory, for example the
-choice between libkrun and Virtualization.framework on macOS.
+This document is for contributors. It tells what the benchmarks measure,
+how they measure it, how to run them and how to compare two results. It
+also records the results. The benchmarks give the numbers for the
+decisions that depend on speed and memory, for example the choice between
+libkrun and Virtualization.framework on macOS.
 
 ## What the benchmarks measure
 
