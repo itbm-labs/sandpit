@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -68,8 +69,11 @@ import (
 // later, each access in the overlay fails with ESTALE, and a new host file
 // does not show when the guest looked for its name before. So after a batch
 // with a create, a rename or a remove, the replay drops the names that the
-// overlay keeps (dropNames). A name that a program holds open, or that is
-// the working folder of a program, stays.
+// overlay keeps (dropNames). A name that a program uses at that time stays,
+// for example because the sandbox reads the file. So the replay drops the
+// names one more time, fsDropAgain after the last such batch. A name that a
+// program holds open for longer, or that is the working folder of a program,
+// stays until the next such batch.
 //
 // Known limit: the replay undoes a host chmod that comes between its
 // fstat and its fchmod.
@@ -79,6 +83,11 @@ func init() { registerFeature(guestproto.FeatureFSEvents) }
 // fsReplayLogEvery is the shortest time between two log lines about
 // replays that failed.
 const fsReplayLogEvery = time.Minute
+
+// fsDropAgain is the time between the last batch that dropped the names of
+// the review overlay and the drop that repeats it. For gVisor, the daemon
+// does the same (fsRefreshAgain in internal/sandbox).
+const fsDropAgain = 2 * time.Second
 
 // Errors of the events that the replay skips.
 var (
@@ -121,7 +130,8 @@ func (a *agent) fsEvents(req guestproto.Request, st net.Conn) {
 }
 
 // fsReplay replays host file events in the roots of one OpFSEvents stream.
-// It is not safe for concurrent use.
+// It is not safe for concurrent use. Only the repeated drop of the names
+// runs on its own (dropLater).
 type fsReplay struct {
 	// roots has one os.Root for each Request.Roots item. An item is nil
 	// when its root cannot be opened.
@@ -135,6 +145,15 @@ type fsReplay struct {
 	lowerPath, viewPath string
 	log                 *logger
 	now                 func() time.Time
+
+	// dropAgain is the time until the repeated drop of the names. again is
+	// its timer, or nil. againLower tells that a batch since the last
+	// repeated drop also dropped the names of the lower layer. mu protects
+	// again and againLower.
+	dropAgain  time.Duration
+	mu         sync.Mutex
+	again      *time.Timer
+	againLower bool
 
 	// events and skipped count all the events and the skipped events.
 	events, skipped int64
@@ -162,7 +181,7 @@ func openFSReplay(sys sysRoot, roots []string, log *logger) (*fsReplay, error) {
 			return nil, fmt.Errorf("root %d of the file event request is not an absolute path", i)
 		}
 	}
-	r := &fsReplay{roots: make([]*os.Root, len(roots)), fuse: make([]bool, len(roots)), lower: -1, log: log, now: time.Now}
+	r := &fsReplay{roots: make([]*os.Root, len(roots)), fuse: make([]bool, len(roots)), lower: -1, log: log, now: time.Now, dropAgain: fsDropAgain}
 	for i, p := range roots {
 		root, err := os.OpenRoot(sys.path(filepath.Clean(p)))
 		if err != nil {
@@ -255,6 +274,7 @@ func (r *fsReplay) replay(events []guestproto.FSEvent) guestproto.FSAck {
 		if err := r.dropReviewNames(all); err != nil {
 			r.fail(err)
 		}
+		r.dropLater(all)
 	}
 	r.events += int64(ack.N)
 	r.skipped += int64(ack.Skipped)
@@ -416,6 +436,28 @@ func (r *fsReplay) dropReviewNames(lower bool) error {
 		err = dropNames(r.lowerPath, unix.FUSE_SUPER_MAGIC, unix.MS_RDONLY)
 	}
 	return err
+}
+
+// dropLater repeats dropReviewNames after r.dropAgain. A later call puts the
+// repeated drop off, so that a series of batches gives one repeated drop at
+// its end. The repeated drop also comes when the stream ends before it: the
+// next stream does not know of the batch. It needs no open root, and it has
+// no result, because the first drop reported each error.
+func (r *fsReplay) dropLater(lower bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.againLower = r.againLower || lower
+	if r.again != nil {
+		r.again.Reset(r.dropAgain)
+		return
+	}
+	r.again = time.AfterFunc(r.dropAgain, func() {
+		r.mu.Lock()
+		lower := r.againLower
+		r.againLower = false
+		r.mu.Unlock()
+		_ = r.dropReviewNames(lower)
+	})
 }
 
 // dropNames remounts the file system of the type magic at the mount point
