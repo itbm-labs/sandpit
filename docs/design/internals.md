@@ -2706,9 +2706,23 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
   buffer, and a new attach gets the buffer first.
 - An exec with `detach: false` starts at its first attach.
 - The attach bridge of the daemon writes to the WebSocket with no time
-  limit: a slow client slows the guest stream down (flow control), and the
-  guest agent drops a client after 2 minutes with no progress or 8 MiB of
-  queued output.
+  limit: a slow client slows the guest stream down (flow control). The
+  guest agent has three modes for a slow client:
+  - The first client of an exec with `foreground` (an exec with
+    `detach: false` and no TTY) holds the command. The guest agent reads no
+    more of the output pipe while 1 MiB waits for this client. Before this
+    client attaches, the output fills the ring buffer and then waits, for
+    at most 30 seconds. When the client goes away, the command does not
+    wait any more, and the next client gets its place.
+  - A client of a TTY session that is 8 MiB behind loses the queue and gets
+    the content of the ring buffer.
+  - The guest agent disconnects each other client after 2 minutes with no
+    progress or 8 MiB of queued output.
+- After the exit of a command, the guest agent waits up to 2 seconds for
+  the end of the output pipes, because a background process can keep them
+  open. It then waits until the client has the bytes that the pipes held at
+  the exit (`drainOutput`), also when the client is slow. The SSH server
+  does the same.
 
 ## Errors
 

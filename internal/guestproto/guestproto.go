@@ -301,6 +301,13 @@ type Request struct {
 	Rows   int    `json:"rows,omitempty"`
 	Cols   int    `json:"cols,omitempty"`
 	Signal string `json:"signal,omitempty"`
+	// Foreground tells an OpExecStart that the daemon attaches at once,
+	// and that this client must get all the output. The output of the
+	// command then waits for the client, as with a pipe: the command
+	// stops in its write while the client does not read. It has no effect
+	// for a TTY session and for the agent session. An older guest agent
+	// ignores it, and drops a client that is too slow.
+	Foreground bool `json:"foreground,omitempty"`
 
 	// File fields.
 	Path        string `json:"path,omitempty"`

@@ -179,6 +179,9 @@ func pruneExecsLocked(execs map[string]*execEntry) {
 	}
 }
 
+// startRequest is the guest request that starts x. The client of an exec
+// that is not detached attaches at once, so its output waits for the
+// client.
 func startRequest(x *execEntry) guestproto.Request {
 	return guestproto.Request{
 		Op:     guestproto.OpExecStart,
@@ -191,6 +194,8 @@ func startRequest(x *execEntry) guestproto.Request {
 		Stdin:  x.req.Stdin,
 		Rows:   x.req.Rows,
 		Cols:   x.req.Cols,
+
+		Foreground: !x.req.Detach && !x.req.TTY,
 	}
 }
 

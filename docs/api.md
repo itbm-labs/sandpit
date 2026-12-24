@@ -646,12 +646,20 @@ binary message is one frame. The first byte is the frame type:
 
 For a TTY session, all output is stdout.
 
-A client that reads slowly, for example a pager, slows the command output
-down: the daemon waits for the client, with no time limit. The guest drops
-a client that reads nothing for 2 minutes, or that is more than 8 MiB of
-output behind. Then the daemon closes the WebSocket with no exit frame.
-`GET /v1/execs/{id}` then gives the exit code, but the client did not get
-all the output.
+A client that reads slowly, for example a pager, never makes the daemon
+lose output: the daemon waits for the client, with no time limit. What the
+command does depends on the session:
+
+| Session | A client that reads slowly |
+| --- | --- |
+| `"detach": false` and no TTY | The command waits for the client, as with a pipe. The first client gets all the output. |
+| TTY, also the agent session | The command does not wait. A client that is more than 8 MiB behind misses old output, and goes on with the last 256 KiB. |
+| `"detach": true` and no TTY, and each extra client | The command does not wait. The guest disconnects a client that is more than 8 MiB behind, or that reads nothing for 2 minutes. |
+
+After such a disconnect, the daemon closes the WebSocket with no exit
+frame. `GET /v1/execs/{id}` then gives the exit code, but the client did
+not get all the output. A sandbox that an older version of Sandpit started
+disconnects a slow client of each session.
 
 ## Files
 

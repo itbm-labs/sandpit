@@ -715,7 +715,7 @@ func TestExecIDs(t *testing.T) {
 		t.Fatalf("exec %+v", dx)
 	}
 	st := g.ops(guestproto.OpExecStart)
-	if len(st) != 2 || st[1].ExecID != gid || !slices.Equal(st[1].Argv, []string{"make", "test"}) || st[1].Cwd != "/tmp" || st[1].User != "root" || st[1].Env["A"] != "b" {
+	if len(st) != 2 || st[1].ExecID != gid || !slices.Equal(st[1].Argv, []string{"make", "test"}) || st[1].Cwd != "/tmp" || st[1].User != "root" || st[1].Env["A"] != "b" || st[1].Foreground {
 		t.Fatalf("guest start %+v", st)
 	}
 	gx, err := te.m.GetExec(bg, dx.ID)
@@ -748,7 +748,7 @@ func TestExecIDs(t *testing.T) {
 		t.Fatalf("exit frame %d %q %v", typ, data, err)
 	}
 	conn.Close()
-	if st := g.ops(guestproto.OpExecStart); len(st) != 3 || st[2].ExecID != pgid || !st[2].TTY {
+	if st := g.ops(guestproto.OpExecStart); len(st) != 3 || st[2].ExecID != pgid || !st[2].TTY || st[2].Foreground {
 		t.Fatalf("starts %+v", st)
 	}
 	gx, err = te.m.GetExec(bg, px.ID)
@@ -763,6 +763,19 @@ func TestExecIDs(t *testing.T) {
 	}
 	if len(g.ops(guestproto.OpExecStart)) != 3 {
 		t.Fatal("the second attach started the exec again")
+	}
+	// The output of an exec with no terminal waits for its client.
+	fx, err := te.m.Exec(bg, sb.ID, ExecRequest{Cmd: []string{"cat", "big"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, err := te.m.Attach(bg, fx.ID); err != nil {
+		t.Fatal(err)
+	} else {
+		c.Close()
+	}
+	if st := g.ops(guestproto.OpExecStart); len(st) != 4 || !st[3].Foreground {
+		t.Fatalf("starts %+v", st)
 	}
 
 	// Bad IDs.
