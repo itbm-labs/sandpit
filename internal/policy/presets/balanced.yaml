@@ -20,7 +20,9 @@
 #   2  Adds the Amazon Bedrock runtime API (rule aws-bedrock).
 #   3  Adds cdn.alpinelinux.org, the package host of Alpine 3.23 and later
 #      (rule alpine).
-version: "3"
+#   4  Adds the S3 bucket of Docker Hub, for downloads only (rules
+#      docker-hub-s3 and docker-hub-s3-read).
+version: "4"
 rules:
   # ---------------------------------------------------------------------------
   # Model provider APIs.
@@ -204,6 +206,17 @@ rules:
       - "production.cloudflare.docker.com:443"
       - "production.cloudfront.docker.com:443"
       - "docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com:443"
+  # On AWS, Docker Hub can send a download to its own S3 bucket. S3 finds the
+  # bucket from the Host header, not from the TLS server name. The HTTP rule
+  # makes the gateway check the Host header of each request, so a connection
+  # cannot reach another bucket. It permits only downloads.
+  - id: docker-hub-s3
+    allow: network
+    hosts: ["docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443"]
+  - id: docker-hub-s3-read
+    allow: http
+    hosts: ["docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443"]
+    methods: [GET, HEAD]
   - id: ghcr
     allow: network
     hosts: ["ghcr.io:443", "pkg-containers.githubusercontent.com:443"]

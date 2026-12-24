@@ -221,10 +221,14 @@ allow:
 
 | Template | Hosts |
 | --- | --- |
-| All | Docker Hub, for the Dockerfile frontend `docker/dockerfile:1`: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com` |
+| All | Docker Hub, for the Dockerfile frontend `docker/dockerfile:1`: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`, `production.cloudfront.docker.com` |
 | `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
 | `kiro` | `prod.download.cli.kiro.dev` |
 | `docker-agent` | `github.com`, `release-assets.githubusercontent.com` |
+
+On an AWS computer, Docker Hub can also send downloads to
+`docker-images-prod.s3.dualstack.us-east-1.amazonaws.com`. The CLI does not
+check this host.
 
 The `balanced` preset allows all these hosts except
 `prod.download.cli.kiro.dev`. For the `kiro` template, add a rule:

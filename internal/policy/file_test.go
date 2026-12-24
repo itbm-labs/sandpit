@@ -305,7 +305,7 @@ func TestMarshalSkipsOtherSources(t *testing.T) {
 
 func TestBalancedPreset(t *testing.T) {
 	set := balancedPreset()
-	if set.version != "3" || presetVersion() != "3" {
+	if set.version != "4" || presetVersion() != "4" {
 		t.Errorf("version %q", set.version)
 	}
 	if len(set.rules) < 30 {
@@ -313,7 +313,8 @@ func TestBalancedPreset(t *testing.T) {
 	}
 	ids := map[string]bool{}
 	for _, r := range set.rules {
-		if !strings.HasPrefix(r.ID, "balanced:") || r.Source != SourcePreset || r.Action != Allow || r.Kind != KindNetwork || r.Sandbox != "" {
+		if !strings.HasPrefix(r.ID, "balanced:") || r.Source != SourcePreset || r.Action != Allow || r.Sandbox != "" ||
+			(r.Kind != KindNetwork) != (r.ID == "balanced:docker-hub-s3-read") {
 			t.Errorf("bad preset rule %+v", r.Rule)
 		}
 		if ids[r.ID] {
@@ -338,7 +339,8 @@ func TestBalancedPreset(t *testing.T) {
 		"index.crates.io", "rubygems.org", "repo.maven.apache.org", "repo1.maven.org", "plugins.gradle.org",
 		"api.nuget.org", "repo.packagist.org", "repo.hex.pm", "github.com", "api.github.com",
 		"codeload.github.com", "objects.githubusercontent.com", "raw.githubusercontent.com", "gitlab.com",
-		"bitbucket.org", "registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "ghcr.io",
+		"bitbucket.org", "registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com",
+		"production.cloudfront.docker.com", "docker-images-prod.s3.dualstack.us-east-1.amazonaws.com", "ghcr.io",
 		"pkg-containers.githubusercontent.com", "quay.io", "cdn01.quay.io", "gcr.io", "mcr.microsoft.com",
 		"eastus.data.mcr.microsoft.com", "public.ecr.aws", "deb.debian.org", "security.debian.org",
 		"archive.ubuntu.com", "us.archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com", "dl-cdn.alpinelinux.org", "cdn.alpinelinux.org",
@@ -361,7 +363,7 @@ func TestBalancedPreset(t *testing.T) {
 		{"github.com", 22}, {"github.com", 80}, {"registry.npmjs.org", 80}, {"gitlab.com", 22}, {"storage.googleapis.com", 443}, {"pastebin.com", 443},
 		// Only the Bedrock runtime API: not the control plane, and no
 		// other AWS service.
-		{"bedrock.us-east-1.amazonaws.com", 443}, {"s3.us-east-1.amazonaws.com", 443}, {"bedrock-runtime.us-east-1.amazonaws.com", 80},
+		{"bedrock.us-east-1.amazonaws.com", 443}, {"s3.us-east-1.amazonaws.com", 443}, {"other.s3.dualstack.us-east-1.amazonaws.com", 443}, {"bedrock-runtime.us-east-1.amazonaws.com", 80},
 	} {
 		if d := e.Decide(ctx, conn("s", hp.host, hp.port)); d.Action != Deny {
 			t.Errorf("balanced allows %s:%d", hp.host, hp.port)
@@ -373,7 +375,7 @@ func TestParsePresetFileErrors(t *testing.T) {
 	for _, in := range []string{
 		"rules: []\n",
 		"version: \"1\"\nrules:\n  - deny: network\n    hosts: [a.example]\n",
-		"version: \"1\"\nrules:\n  - allow: http\n    hosts: [a.example]\n",
+		"version: \"1\"\nrules:\n  - deny: http\n    hosts: [a.example]\n",
 		"version: \"1\"\nrules:\n  - allow: network\n    hosts: [a.example]\n    sandbox: box\n",
 		"version: \"1\"\nrules:\n  - allow: network\n    hosts: [a.example]\n    source: user\n",
 		"version: \"1\"\nrules:\n  - {id: x, allow: network, hosts: [a.example]}\n  - {id: x, allow: network, hosts: [b.example]}\n",

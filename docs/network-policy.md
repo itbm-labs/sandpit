@@ -105,7 +105,9 @@ mostly on port 443:
   RubyGems and Maven Central.
 - Code hosts: GitHub, GitLab, Bitbucket and Codeberg.
 - Container registries, for example Docker Hub, GitHub Container Registry
-  and Quay.
+  and Quay. On AWS, Docker Hub can send downloads to its own S3 bucket. The
+  gateway decrypts the connections to this bucket, and allows only `GET` and
+  `HEAD` requests to it.
 - OS package mirrors for Debian, Ubuntu and Alpine, on ports 80 and 443.
 
 The preset does not open SSH. For Git over SSH, add a rule for port 22,
