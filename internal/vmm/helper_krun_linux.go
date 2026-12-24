@@ -131,6 +131,14 @@ func runKrun(args []string) int {
 		return 1
 	}
 	log = log.With("sandbox", cfg.SandboxID)
+	// The lock stays until the process ends. With no lock, there is no
+	// cleanup: the files in the runtime folder are of the other helper.
+	lock, err := vmmconf.LockDisks(cfg.DataDir)
+	if err != nil {
+		log.Error("cannot start the helper", "err", err)
+		return 1
+	}
+	defer lock.Close()
 	h := &krunHelper{cfg: cfg, log: log, out: out}
 	err = h.run()
 	log.Error("helper stopped with an error", "err", err)

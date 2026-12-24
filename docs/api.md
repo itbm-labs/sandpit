@@ -9,7 +9,8 @@ agents can use this API to control sandboxes.
 
 - On Linux and macOS, the API is HTTP with JSON over a Unix socket. The
   default socket is `$XDG_RUNTIME_DIR/sandpit/sandpitd.sock`, for example
-  `/run/user/1000/sandpit/sandpitd.sock`.
+  `/run/user/1000/sandpit/sandpitd.sock`. On macOS, it is
+  `~/.sandpit/run/sandpitd.sock`.
 - The socket has mode 0600. The daemon also checks the peer credentials of
   each connection. It accepts only processes of the same user, and root.
 - The Go SDK and the CLI check the peer credentials of the socket too. They

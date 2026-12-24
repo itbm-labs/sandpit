@@ -11,6 +11,7 @@ import {
   goToLower,
   parseWhoami,
   pipeName,
+  macRuntimeDir,
   runtimeDir,
   windowsClean,
   windowsRuntimeDir,
@@ -143,6 +144,18 @@ describe("runtimeDir", () => {
     const uid = 4_000_000_001;
     expect(runtimeDir({ platform: "linux", env: { TMPDIR: "/var/tmp" }, uid })).toBe(`/var/tmp/sandpit-${uid}`);
     expect(runtimeDir({ platform: "darwin", env: {}, uid })).toBe(`/tmp/sandpit-${uid}`);
+  });
+
+  it("uses the home folder on macOS", () => {
+    const uid = 4_000_000_001;
+    const env = { HOME: "/Users/me", TMPDIR: "/var/tmp" };
+    expect(runtimeDir({ platform: "darwin", env, uid })).toBe("/Users/me/.sandpit/run");
+    expect(runtimeDir({ platform: "linux", env, uid })).toBe(`/var/tmp/sandpit-${uid}`);
+    // The longest home folder: the socket paths of a sandbox fit in 103 bytes.
+    const longest = `/Users/${"a".repeat(42)}`;
+    expect(macRuntimeDir(longest)).toBe(`${longest}/.sandpit/run`);
+    expect(macRuntimeDir(`${longest}a`)).toBe("");
+    expect(runtimeDir({ platform: "darwin", env: { ...env, HOME: `${longest}a` }, uid })).toBe(`/var/tmp/sandpit-${uid}`);
   });
 
   it("uses LOCALAPPDATA on Windows", () => {

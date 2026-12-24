@@ -557,7 +557,12 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 | Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
 | State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json` |
-| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
+| Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `~/.sandpit/run` on macOS, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
+
+macOS removes old files from the temporary folder. For this reason, the
+runtime folder is in your home folder on macOS. The path of a Unix socket
+has a limit of 103 bytes there. If the path of your home folder has more
+than 49 bytes, Sandpit uses `$TMPDIR/sandpit-<uid>`.
 
 The daemon makes the folders with mode 0700. It does not start if the
 runtime folder is a symbolic link, belongs to another user, or other users

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 )
 
@@ -30,6 +31,8 @@ func defaultPaths() (Paths, error) {
 			// folder that systemd-logind makes for the user is the one
 			// that the systemd user service of the daemon uses.
 			p.RuntimeDir = filepath.Join(d, "sandpit")
+		} else if d := macRuntimeDir(home); runtime.GOOS == "darwin" && d != "" {
+			p.RuntimeDir = d
 		} else {
 			p.RuntimeDir = filepath.Join(os.TempDir(), fmt.Sprintf("sandpit-%d", os.Getuid()))
 		}
@@ -51,6 +54,24 @@ func loginRuntimeDir() string {
 	}
 	return d
 }
+
+// macRuntimeDir returns the default runtime folder on macOS for the home
+// folder home: <home>/.sandpit/run. macOS has no folder as /run/user, and
+// it removes files from the temporary folder that no program opened for
+// three days. A sandbox can run longer than that. macRuntimeDir returns ""
+// when the sockets of a sandbox in the folder would be longer than a Unix
+// socket path can be on macOS.
+func macRuntimeDir(home string) string {
+	d := filepath.Join(home, ".sandpit", "run")
+	if len(d)+sandboxSocketRoom > maxMacSocketPath {
+		return ""
+	}
+	return d
+}
+
+// maxMacSocketPath is the largest length in bytes of a Unix socket path on
+// macOS: sun_path has 104 bytes with the closing zero byte.
+const maxMacSocketPath = 103
 
 // runtimeDirHint tells how to choose another runtime folder.
 func runtimeDirHint() string {

@@ -68,7 +68,8 @@ The logs never contain secret values, header values or request bodies.
    Some SSH and `su` sessions do not set it. The CLI and the daemon must use
    the same runtime folder. With no `XDG_RUNTIME_DIR`, Sandpit uses
    `/run/user/<uid>/sandpit` if that folder is yours, else
-   `/tmp/sandpit-<uid>`. Set it for your shell:
+   `/tmp/sandpit-<uid>`. (On macOS, Sandpit uses `~/.sandpit/run`, and you do
+   not have to set the variable.) Set it for your shell:
 
    ```console
    $ export XDG_RUNTIME_DIR=/run/user/$(id -u)

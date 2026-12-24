@@ -173,6 +173,14 @@ func newHelper(cfg *vmmconf.Config, log *slog.Logger, out io.Writer, hv hypervis
 // code of the helper: 0 when the guest powered off or the daemon stopped
 // the VM, 1 on an error.
 func (h *helper) run() int {
+	// The lock stays until the process ends. With no lock, there is no
+	// cleanup: the files in the runtime folder are of the other helper.
+	lock, err := vmmconf.LockDisks(h.cfg.DataDir)
+	if err != nil {
+		h.log.Error("cannot start the helper", "err", err)
+		return 1
+	}
+	defer lock.Close()
 	if err := h.start(); err != nil {
 		h.log.Error("helper stopped with an error", "err", err)
 		h.cleanup()

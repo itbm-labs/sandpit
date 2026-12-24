@@ -154,8 +154,24 @@ func TestEnsureRuntimeDir(t *testing.T) {
 	wantUnsafe(t, testPaths(t, open).Ensure(), "can be changed by other users")
 }
 
+func TestMacRuntimeDir(t *testing.T) {
+	// The longest home folder: the socket paths of a sandbox have 103
+	// bytes.
+	longest := "/Users/" + strings.Repeat("a", 42)
+	for home, want := range map[string]string{
+		"/Users/me":   "/Users/me/.sandpit/run",
+		longest:       longest + "/.sandpit/run",
+		longest + "a": "",
+	} {
+		if got := macRuntimeDir(home); got != want {
+			t.Errorf("macRuntimeDir(%q) = %q, want %q", home, got, want)
+		}
+	}
+}
+
 // With no XDG_RUNTIME_DIR, the runtime folder is in /run/user/<uid> when
-// that folder is safe, else in the temp folder.
+// that folder is safe, else in the home folder on macOS, else in the temp
+// folder.
 func TestDefaultRuntimeFallback(t *testing.T) {
 	t.Setenv("SANDPIT_RUNTIME_DIR", "")
 	t.Setenv("XDG_RUNTIME_DIR", "")
@@ -164,6 +180,9 @@ func TestDefaultRuntimeFallback(t *testing.T) {
 	userRuntimeBase = t.TempDir()
 	defer func() { userRuntimeBase = old }()
 	tmp := filepath.Join(os.TempDir(), "sandpit-"+strconv.Itoa(os.Getuid()))
+	if d := macRuntimeDir(os.Getenv("HOME")); runtime.GOOS == "darwin" && d != "" {
+		tmp = d
+	}
 
 	p, err := Default()
 	if err != nil || p.RuntimeDir != tmp {

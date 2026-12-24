@@ -17,7 +17,10 @@
 //     placeholders, the state of the organisation policy).
 //   - Runtime: $XDG_RUNTIME_DIR/sandpit (API socket, remote socket, helper and
 //     guest sockets). With no XDG_RUNTIME_DIR, /run/user/<uid>/sandpit when
-//     /run/user/<uid> is a folder of the user, else /tmp/sandpit-<uid>.
+//     /run/user/<uid> is a folder of the user, else on macOS
+//     ~/.sandpit/run, else /tmp/sandpit-<uid>. A long home folder on macOS
+//     also gives the temporary folder, because the path of a Unix socket
+//     has a limit.
 //
 // On Windows, the folders are config, data, state and run in
 // %LOCALAPPDATA%\sandpit. The XDG variables do not apply. When the

@@ -639,3 +639,25 @@ func TestMainArgs(t *testing.T) {
 		t.Errorf("a libkrun configuration: %d", code)
 	}
 }
+
+// TestHelperLockedDisks checks that a second helper with the disks of a
+// running helper does not start, and does not touch the files of the
+// first helper.
+func TestHelperLockedDisks(t *testing.T) {
+	te := newTestEnv(t)
+	te.start()
+	te.session()
+	pid := te.cfg.Path(vmmconf.PIDFile)
+	before, err := os.ReadFile(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &syncBuffer{}
+	h := newHelper(te.cfg, slog.New(slog.NewTextHandler(out, nil)), out, te.hv, func(string) error { return nil }, runOptions{})
+	if code := h.run(); code != 1 || !strings.Contains(out.String(), vmmconf.ErrDisksInUse.Error()) {
+		t.Errorf("a second helper: code %d, log:\n%s", code, out.String())
+	}
+	if after, err := os.ReadFile(pid); err != nil || string(after) != string(before) {
+		t.Errorf("helper.pid after the second helper: %q, %v; want %q", after, err, before)
+	}
+}
