@@ -33,6 +33,7 @@ const (
 	maxMethodsPerRule = 16
 	maxPathsPerRule   = 64
 	maxPathLen        = 1024
+	maxPathPattern    = 200
 	maxIDLen          = 64
 )
 
@@ -542,6 +543,31 @@ func requestPathForms(raw string) []string {
 		}
 	}
 	return forms
+}
+
+// plainPathChars are the characters of a path that PathPattern keeps.
+const plainPathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~:@+,=-"
+
+// pathPattern returns a pattern for the paths of an HTTP rule that matches
+// the request path raw (see PathPattern).
+func pathPattern(raw string) string {
+	forms := requestPathForms(raw)
+	if len(forms) == 0 {
+		return ""
+	}
+	segs := strings.Split(forms[0][1:], "/")
+	for i, s := range segs {
+		if strings.Trim(s, plainPathChars) != "" {
+			segs[i] = "*"
+		}
+	}
+	for _, p := range []string{"/" + strings.Join(segs, "/"), "/**"} {
+		g, err := compilePath(p)
+		if err == nil && len(p) <= maxPathPattern && !slices.ContainsFunc(forms, func(f string) bool { return !g.match(f, false) }) {
+			return p
+		}
+	}
+	return ""
 }
 
 // stripQuery removes the query string and the fragment of a path, because

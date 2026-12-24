@@ -69,6 +69,9 @@ var (
 	// spliceIdle closes a spliced connection with no data in either
 	// direction for this time.
 	spliceIdle = 30 * time.Minute
+	// refuseTimeout is the time that the guest gets to take the answer of
+	// a refused connection.
+	refuseTimeout = 10 * time.Second
 	// headTimeout is the time that the guest gets to send a request head.
 	headTimeout = 30 * time.Second
 	// keepAliveIdle closes a guest HTTP connection with no request for

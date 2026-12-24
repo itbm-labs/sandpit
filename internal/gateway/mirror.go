@@ -444,7 +444,7 @@ func (f *flow) serveMirrorForward(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusForbidden
 		rec.DurationMS = time.Since(start).Milliseconds()
 		f.audit(rec)
-		writeBlocked(w, netconf.MirrorName, d.RuleID, d.Reason, false)
+		writeBlocked(w, block{host: netconf.MirrorName, ruleID: d.RuleID, reason: d.Reason}, false)
 		return
 	}
 	mc := newMirrorConn(f)
@@ -459,7 +459,7 @@ func (f *flow) serveMirrorForward(w http.ResponseWriter, r *http.Request) {
 func (f *flow) connectMirror(w http.ResponseWriter, port uint16) {
 	if d, ok := f.mirrorOff(port, true); !ok {
 		f.denyConn(audit.PathForward, netconf.MirrorName, netip.Addr{}, port, d)
-		writeBlocked(w, netconf.MirrorName, d.RuleID, d.Reason, true)
+		refuseBlocked(w, block{host: netconf.MirrorName, ruleID: d.RuleID, reason: d.Reason})
 		return
 	}
 	conn, brw, err := http.NewResponseController(w).Hijack()

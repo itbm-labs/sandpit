@@ -1,37 +1,94 @@
 package gateway
 
 import (
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
-// blockedPage builds the plain text page for a blocked request. The values
-// can come from the guest, so control characters are removed and the
-// values are cut to a safe length. The page is plain text, so no other
-// escape is necessary.
-func blockedPage(host, ruleID, reason string) (int, http.Header, []byte) {
-	host = cleanText(host, 260)
-	ruleID = cleanText(ruleID, 100)
-	reason = cleanText(reason, 1000)
+// blockedHeader is the response header with the rule ID of a block. A
+// program can find a block of the policy with it, and need not read the
+// page.
+const blockedHeader = "X-Sandpit-Blocked"
+
+// block is a request or a connection that the policy blocks. The host, the
+// method and the path come from the guest.
+type block struct {
+	host string
+	// port is 0 when the gateway does not know it.
+	port uint16
+	// method and path are set for an HTTP request that the gateway reads.
+	method, path string
+	sandbox      string
+	// rule is the rule of the decision, if any.
+	rule           *policy.Rule
+	ruleID, reason string
+}
+
+// blocked returns the block of a decision for the upstream u.
+func (f *flow) blocked(u *upstream, d policy.Decision) block {
+	return block{host: u.label(), port: u.port, sandbox: f.sb.Name, rule: d.Rule, ruleID: d.RuleID, reason: d.Reason}
+}
+
+// blockedDial returns the block of a dial that the policy denies.
+func (f *flow) blockedDial(u *upstream, dd *dialDenied) block {
+	return block{host: u.label(), port: u.port, sandbox: f.sb.Name, ruleID: dd.ruleID, reason: dd.reason}
+}
+
+// request returns b for an HTTP request.
+func (b block) request(method, path string) block {
+	b.method, b.path = method, path
+	return b
+}
+
+// blockedPage builds the plain text page for a block. The values can come
+// from the guest, so control characters are removed and the values are cut
+// to a safe length. The page is plain text, so no other escape is
+// necessary.
+func blockedPage(b block) (int, http.Header, []byte) {
+	b.host = cleanText(b.host, 260)
+	b.ruleID = cleanText(b.ruleID, 100)
+	b.reason = cleanText(b.reason, 1000)
+	host := b.host
 	if host == "" {
 		host = "(unknown host)"
+	} else if b.port != 0 {
+		host = net.JoinHostPort(host, strconv.Itoa(int(b.port)))
 	}
-	var b strings.Builder
-	b.WriteString("Blocked by Sandpit policy\n\n")
-	b.WriteString("Host:   " + host + "\n")
-	b.WriteString("Rule:   " + ruleID + "\n")
-	if reason != "" {
-		b.WriteString("Reason: " + reason + "\n")
+	var t strings.Builder
+	t.WriteString(blockedTitle + "\n\n")
+	t.WriteString("Host:   " + host + "\n")
+	t.WriteString("Rule:   " + b.ruleID + "\n")
+	if b.reason != "" {
+		t.WriteString("Reason: " + b.reason + "\n")
 	}
-	b.WriteString("\n")
-	b.WriteString(allowHint(host, ruleID, reason))
+	t.WriteString("\n")
+	t.WriteString(b.hint())
 	h := http.Header{}
 	h.Set("Content-Type", "text/plain; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
-	return http.StatusForbidden, h, []byte(b.String())
+	h.Set(blockedHeader, asciiText(b.ruleID, 100))
+	return http.StatusForbidden, h, []byte(t.String())
+}
+
+// blockedTitle is the first line of the blocked page, and the start of the
+// status line of a blocked CONNECT.
+const blockedTitle = "Blocked by Sandpit policy"
+
+// asciiText returns s for a status line or a header: with printable ASCII
+// characters only, and with a safe length.
+func asciiText(s string, max int) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7e {
+			return '?'
+		}
+		return r
+	}, cleanText(s, max))
 }
 
 // customMisusePrefixes start the reason of a misuse block for a custom
@@ -53,9 +110,13 @@ func customMisuse(reason string) bool {
 	return false
 }
 
-// allowHint tells the user how to allow the request. reason is the cleaned
-// reason of the block.
-func allowHint(host, ruleID, reason string) string {
+// hint tells the user how to allow the request. Its commands are complete,
+// so that the user can paste them: they name the port, the method, the path
+// and the sandbox of the block, when these are known. The reason and the
+// rule ID must be clean.
+func (b block) hint() string {
+	ruleID, reason := b.ruleID, b.reason
+	const toAllow = "To allow it, run on the host:\n\n"
 	switch {
 	case ruleID == policy.RuleGateway:
 		return "No rule can allow an address of the sandbox network.\n"
@@ -65,6 +126,10 @@ func allowHint(host, ruleID, reason string) string {
 	case ruleID == policy.RulePublishedPort:
 		return "No rule can allow the host address of a published port. In the sandbox that\n" +
 			"publishes the port, connect to the guest port on 127.0.0.1.\n"
+	case b.rule != nil && b.rule.Source == policy.SourceOrg || strings.HasPrefix(ruleID, "org:"):
+		return "The organisation policy of this computer blocks this request. Your rules cannot\n" +
+			"change it. Ask your administrator. To see the policy, run on the host:\n\n" +
+			"  sandpit policy org show\n"
 	case ruleID == ruleCredentialMisuse && customMisuse(reason):
 		return "The request sent a custom secret to a host other than the host of the secret,\n" +
 			"or in a plain HTTP request. The gateway writes the value only into HTTPS requests\n" +
@@ -75,22 +140,19 @@ func allowHint(host, ruleID, reason string) string {
 			"Use the default API host of the service. See the credential-misuse records in\n" +
 			"\"sandpit policy log\".\n"
 	case ruleID == policy.RulePrivateAddress:
-		return "The address is in a blocked range. Only an IP or CIDR rule can allow it, for\n" +
-			"example, on the host:\n\n  sandpit policy allow network 10.1.2.3:22\n"
+		return b.privateHint()
 	case ruleID == policy.RuleHTTPNarrowed && strings.HasPrefix(reason, "The HTTP rules of the kits "):
 		return "The kits of the sandbox allow only some HTTP requests to this host. To allow all\n" +
-			"traffic to it, run on the host:\n\n  sandpit policy allow network " + host + "\n"
+			"traffic to it, run on the host:\n\n" + b.allowNetwork()
 	case ruleID == policy.RuleHTTPNarrowed:
-		return "The HTTP rules of the host do not allow this request. To allow it, run on the host:\n\n" +
-			"  sandpit policy allow http " + host + " --method METHOD --path PATH\n"
+		return "The HTTP rules of the host do not allow this request. " + toAllow + b.allowHTTP()
 	case ruleID == policy.RuleHostServices:
-		return "A host service needs a rule for its port. To allow it, run on the host:\n\n" +
-			"  sandpit policy allow network host.sandpit.internal:PORT\n"
+		return "A host service needs a rule for its port. " + toAllow + b.allowNetwork()
 	case ruleID == ruleStreamLimit || ruleID == ruleNoInterception || ruleID == policy.RuleInvalidRequest:
 		return "See \"sandpit policy log\" for the details.\n"
 	case ruleID == "" || ruleID == policy.RulePresetDefault || ruleID == policy.RuleApprovalDenied ||
 		ruleID == policy.RuleKitDefaultDeny || strings.HasPrefix(ruleID, policy.RuleHookPrefix):
-		return "To allow this host, run on the host:\n\n  sandpit policy allow network " + host + "\n"
+		return "To allow this host, run on the host:\n\n" + b.allowNetwork()
 	case ruleID == policy.RuleKitHTTPOnly:
 		return "The kits of the sandbox allow only some HTTP requests to this host. See \"sandpit\n" +
 			"policy log\" for the details.\n"
@@ -99,7 +161,82 @@ func allowHint(host, ruleID, reason string) string {
 			"always wins. The rule changes only when the kits of the sandbox change.\n"
 	}
 	return "A deny rule matches this request. A deny rule always wins. To change this,\n" +
-		"remove the rule on the host:\n\n  sandpit policy rm " + ruleID + "\n"
+		"remove the rule on the host:\n\n  sandpit policy rm " + shellArg(ruleID) + "\n"
+}
+
+// privateHint is the hint for an address in a blocked range.
+func (b block) privateHint() string {
+	ip := literal(b.host)
+	switch {
+	case b.host == "localhost" || strings.HasSuffix(b.host, ".localhost") || ip.IsLoopback():
+		// The guest means the sandbox itself or the host.
+		port := "PORT"
+		if b.port != 0 {
+			port = strconv.Itoa(int(b.port))
+		}
+		return "The proxy settings must not apply to an address of the sandbox itself. To reach a\n" +
+			"service on the host, use " + netconf.HostName + " and run on the host:\n\n" +
+			"  sandpit policy allow network " + netconf.HostName + ":" + port + b.scope() + "\n"
+	case ip.IsValid() && ip.IsPrivate():
+		return "The address is in a private range. To allow it, run on the host:\n\n" + b.allowNetwork()
+	}
+	return "The address is in a blocked range. Only an IP or CIDR rule can allow it, for\n" +
+		"example, on the host:\n\n  sandpit policy allow network 10.1.2.3:22" + b.scope() + "\n"
+}
+
+// allowNetwork is the command that allows the host and the port.
+func (b block) allowNetwork() string {
+	return "  sandpit policy allow network " + b.hostArg() + b.scope() + "\n"
+}
+
+// allowHTTP is the command that allows the method and the path.
+func (b block) allowHTTP() string {
+	method, path := "ANY", ""
+	switch b.method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE":
+		method = b.method
+	}
+	if p := policy.PathPattern(b.path); p != "" {
+		path = " --path " + shellArg(p)
+	}
+	return "  sandpit policy allow http " + b.hostArg() + " --method " + method + path + b.scope() + "\n"
+}
+
+// hostArg is the host and the port as an argument. The guest chooses the
+// host name, so a name with a character that has a meaning in a shell gives
+// HOST.
+func (b block) hostArg() string {
+	host := "HOST"
+	if ip := literal(b.host); ip.IsValid() {
+		if host = ip.String(); ip.Is6() && b.port != 0 {
+			host = "[" + host + "]"
+		}
+	} else if b.host != "" && strings.Trim(b.host, hostChars) == "" && b.host[0] != '-' {
+		host = b.host
+	}
+	if b.port != 0 {
+		host += ":" + strconv.Itoa(int(b.port))
+	}
+	return host
+}
+
+// hostChars are the characters of a host name in a rule.
+const hostChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_"
+
+// scope is the option for the sandbox, with a space before it.
+func (b block) scope() string {
+	if b.sandbox == "" {
+		return ""
+	}
+	return " --sandbox " + shellArg(b.sandbox)
+}
+
+// shellArg returns s as one argument for the shells of Linux and macOS.
+func shellArg(s string) string {
+	if s != "" && strings.Trim(s, hostChars+"/:@%+,=") == "" && s[0] != '-' {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 // cleanText removes control characters from untrusted text and limits its

@@ -484,6 +484,10 @@ The daemon does not build templates.
 
 ## A connection is blocked in the sandbox
 
+A program in the sandbox can show `403`, `Blocked by Sandpit policy`,
+`access denied` or `Could not resolve host`. See
+[A blocked connection in the sandbox](network-policy.md#a-blocked-connection-in-the-sandbox).
+
 1. Find the decision in the policy log:
 
    ```console

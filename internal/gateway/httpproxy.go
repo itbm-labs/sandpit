@@ -610,7 +610,7 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		if ri != nil {
 			ri.setMisuse(m)
 		}
-		writeBlocked(w, hostLabel(ri), ruleCredentialMisuse, m.Error(), true)
+		writeBlocked(w, p.blockOf(ri, ruleCredentialMisuse, m.Error()), true)
 		return
 	}
 	if dd := asDialDenied(err); dd != nil {
@@ -619,7 +619,7 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 			ri.denied = dd
 			ri.mu.Unlock()
 		}
-		writeBlocked(w, hostLabel(ri), dd.ruleID, dd.reason, false)
+		writeBlocked(w, p.blockOf(ri, dd.ruleID, dd.reason), false)
 		return
 	}
 	// The OAuth endpoints refuse a request that would give a real
@@ -723,6 +723,16 @@ func writeRateLimited(w http.ResponseWriter, host, reason string, retryAfter int
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusTooManyRequests)
 	_, _ = io.WriteString(w, body)
+}
+
+// blockOf returns the block of a request that the gateway did not send.
+func (p *httpProxy) blockOf(ri *reqInfo, ruleID, reason string) block {
+	b := block{sandbox: p.f.sb.Name, ruleID: ruleID, reason: reason}
+	if ri != nil && ri.u != nil {
+		b.host, b.port = ri.u.label(), ri.u.port
+		b.method, b.path = ri.method, ri.path
+	}
+	return b
 }
 
 func hostLabel(ri *reqInfo) string {
@@ -1001,7 +1011,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rec.Method = cleanText(r.Method, 32)
 	rec.Path = cleanText(path, 2048)
 	if d.Action != policy.Allow {
-		writeBlocked(w, u.label(), d.RuleID, d.Reason, false)
+		writeBlocked(w, f.blocked(u, d).request(r.Method, path), false)
 		rec.Status = http.StatusForbidden
 		rec.DurationMS = time.Since(start).Milliseconds()
 		f.audit(rec)
@@ -1173,12 +1183,12 @@ func (f *flow) noCA(u *upstream, why string) policy.Decision {
 // data that it did not check.
 func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 	if f.g.opts.CA == nil {
-		f.denyConn(outer, u.label(), u.ip, u.port, f.noCA(u, "The host needs TLS decryption, but the gateway has no CA."))
+		f.denyTLS(guest, outer, u.label(), u.ip, u.port, f.noCA(u, "The host needs TLS decryption, but the gateway has no CA."))
 		return
 	}
 	cfg, err := f.g.opts.CA.ServerConfig(u.label(), true)
 	if err != nil {
-		f.denyConn(outer, u.label(), u.ip, u.port, f.noCA(u, cleanText("The gateway cannot make a certificate for the host: "+err.Error(), 500)))
+		f.denyTLS(guest, outer, u.label(), u.ip, u.port, f.noCA(u, cleanText("The gateway cannot make a certificate for the host: "+err.Error(), 500)))
 		return
 	}
 	cc := &countConn{Conn: guest}

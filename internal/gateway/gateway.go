@@ -315,7 +315,9 @@ func (g *Gateway) HandleStream(ctx context.Context, sb *Sandbox, h helperproto.S
 func (g *Gateway) Forget(sandboxID string) { g.impl.forget(sandboxID) }
 
 // BlockedPage is the HTTP status and body for a blocked forward-proxy or
-// plain HTTP request. The body starts with "Blocked by Sandpit policy".
+// plain HTTP request. The body starts with "Blocked by Sandpit policy". The
+// gateway itself also gives the port, the method, the path and the sandbox of
+// the request, so its pages have a complete command.
 func BlockedPage(host, ruleID, reason string) (int, http.Header, []byte) {
-	return blockedPage(host, ruleID, reason)
+	return blockedPage(block{host: host, ruleID: ruleID, reason: reason})
 }

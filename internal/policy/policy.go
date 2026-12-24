@@ -439,6 +439,14 @@ func (e *Engine) Reload() error { return e.impl.reload() }
 // An invalid address counts as private, so that a check fails closed.
 func IsPrivate(ip netip.Addr) bool { return isPrivate(ip) }
 
+// PathPattern returns a path pattern for an HTTP rule that matches the
+// request path. It is the path itself, with "*" in the place of each segment
+// that has a percent escape or a special character. For a very long path, it
+// is "/**". It returns "" when no pattern can match the path. A guest
+// chooses the path: the pattern has no quote, no space and no other
+// character that ends a quoted argument in a shell.
+func PathPattern(path string) string { return pathPattern(path) }
+
 // HookOutput is the JSON that a decision hook returns. Decision is "allow",
 // "deny" or "" (abstain).
 type HookOutput struct {

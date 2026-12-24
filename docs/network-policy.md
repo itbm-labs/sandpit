@@ -806,6 +806,47 @@ connection gets `org:invalid` when the organisation policy is not valid
 or expired. It gets `kit:host-port-removed` when the organisation policy
 denies `host-port@1`.
 
+## A blocked connection in the sandbox
+
+The gateway tells a program in the sandbox that the policy blocked its
+connection:
+
+| Connection | Answer |
+| --- | --- |
+| HTTPS through the proxy settings (`CONNECT`) | The status line `403 Blocked by Sandpit policy (RULE-ID)`, and the page below. |
+| Plain HTTP, and HTTPS that the gateway decrypts | The status 403 and the page below. |
+| HTTPS with no proxy settings | The TLS alert `access_denied`. |
+| A name that no rule can allow | The DNS answer `NXDOMAIN`. |
+| Other TCP | The gateway closes the connection. |
+
+Each 403 has the header `X-Sandpit-Blocked` with the rule ID.
+
+Many programs show only the status line of a failed `CONNECT`:
+
+- Go: `Get "https://api.stripe.com/": Blocked by Sandpit policy (preset:default-deny)`
+- Python: `Tunnel connection failed: 403 Blocked by Sandpit policy (preset:default-deny)`
+- curl and Git: `CONNECT tunnel failed, response 403`. To see the status
+  line and the page, run `curl -v`.
+
+The page tells the host, the rule and the reason. If a rule can allow the
+request, the page has the complete command:
+
+```text
+Blocked by Sandpit policy
+
+Host:   api.stripe.com:443
+Rule:   preset:default-deny
+Reason: No rule allows api.stripe.com:443, and the balanced preset denies all other destinations.
+
+To allow this host, run on the host:
+
+  sandpit policy allow network api.stripe.com:443 --sandbox claude-my-app
+```
+
+Read a command from a sandbox before you run it. The agent chooses the
+host, the method and the path in it. To allow the host in all sandboxes,
+remove `--sandbox NAME` from the command.
+
 ## Policy log
 
 The daemon writes a record for each network decision.
