@@ -110,6 +110,13 @@ func TestManagerForwardWaitCancelled(t *testing.T) {
 	}
 }
 
+// waitLog waits for a log line that contains want. The manager writes the
+// line after it does the action, so the line can come a little later.
+func waitLog(t *testing.T, fx *managerFixture, want string) {
+	t.Helper()
+	waitFor(t, "the log line "+want, func() bool { return strings.Contains(fx.logs.String(), want) })
+}
+
 // A forward closes when its login does not come in time, and the next
 // login URL opens a new one.
 func TestManagerLoginTimeout(t *testing.T) {
@@ -122,9 +129,7 @@ func TestManagerLoginTimeout(t *testing.T) {
 		t.Errorf("forward count %d, want 0", n)
 	}
 	waitFor(t, "the login goes", func() bool { return len(fx.m.guestLoginPorts("box")) == 0 })
-	if !strings.Contains(fx.logs.String(), "did not end in time") {
-		t.Errorf("log %s", fx.logs.String())
-	}
+	waitLog(t, fx, "did not end in time")
 	if r := fx.m.HandleBrowser(context.Background(), anthropicLogin(t, "http://localhost:45678/callback")); !r.Opened {
 		t.Fatalf("result %+v", r)
 	}
@@ -157,9 +162,7 @@ func TestManagerLoginDone(t *testing.T) {
 	if fx.redir.count(45679) != 1 {
 		t.Error("the login of another port closed")
 	}
-	if !strings.Contains(fx.logs.String(), "after the login of the sandbox") {
-		t.Errorf("log %s", fx.logs.String())
-	}
+	waitLog(t, fx, "after the login of the sandbox")
 
 	// A login with no port of a forward (a manual redirect) closes the
 	// forwards of the same provider. A failed push gives a warning.
@@ -168,9 +171,7 @@ func TestManagerLoginDone(t *testing.T) {
 	fx.m.guestLoginDone(GuestLogin{Sandbox: "box", Service: "anthropic", Provider: ProviderAnthropic})
 	<-fx.pushes
 	waitFor(t, "the forward closes", func() bool { return fx.redir.count(45679) == 0 })
-	if !strings.Contains(fx.logs.String(), "cannot send the agent files") {
-		t.Errorf("log %s", fx.logs.String())
-	}
+	waitLog(t, fx, "cannot send the agent files")
 	fx.checkLog(t)
 
 	// A login of another provider closes nothing.
