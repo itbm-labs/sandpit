@@ -132,7 +132,7 @@ func TestForwarderSendsBatches(t *testing.T) {
 	startForwarder(t, f)
 	eventually(t, "connected", func() bool { return f.State().Connected })
 	st := f.State()
-	if st.Version != "0.1.0-fake" || st.Socket != fake.Socket || st.Error != "" {
+	if st.Version != "0.1.0-fake" || st.Socket != f.client.Socket() || st.Error != "" {
 		t.Errorf("state = %+v", st)
 	}
 	for i := range 3 {

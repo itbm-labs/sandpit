@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,12 @@ func startFake(t *testing.T, args ...string) *client.Client {
 	}
 	go func() { _, _ = io.Copy(io.Discard, r) }()
 	host, ok := strings.CutPrefix(strings.TrimSpace(line), "SANDPIT_HOST=")
-	if !ok || host != "unix://"+sock {
+	// On Windows, the fake has a named pipe, as the daemon does.
+	want := "unix://" + sock
+	if runtime.GOOS == "windows" {
+		want = "npipe:////./pipe/"
+	}
+	if !ok || !strings.HasPrefix(host, want) {
 		t.Fatalf("host line = %q", line)
 	}
 	t.Cleanup(func() {

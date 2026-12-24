@@ -8,7 +8,8 @@
 //
 //	sandpit-desktop-fake [--socket PATH] [--events DURATION] [--approval]
 //
-// The command writes one line SANDPIT_HOST=unix://PATH when it is ready.
+// The command writes one line SANDPIT_HOST=unix://PATH when it is ready. On
+// Windows, the host is a named pipe: npipe:////./pipe/NAME.
 // Give that value to the app with --host. The command stops on SIGINT or
 // SIGTERM, and then removes the socket.
 //
