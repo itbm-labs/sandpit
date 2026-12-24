@@ -1029,7 +1029,9 @@ not find, with no time limit. After a batch with a create, a rename, a
 remove or an overflow, the replay thus remounts the overlay with the same
 options. After an overflow, it also remounts the lower layer, because it
 does not know which names changed. A remount drops all names that no
-program uses.
+program uses. A program can use a name during the remount, for example to
+read the file. So the replay does the remount one more time, 2 s after the
+last such batch.
 
 In review mode on the gVisor backend, the host kernel has the overlay, with
 the same problem: the guest sees the old file. The guest agent gets no

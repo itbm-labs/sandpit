@@ -263,8 +263,8 @@ func TestFirstUsePolicyDenies(t *testing.T) {
 	h.srv.Unlock()
 	h.mustRun(1, "create", "codex", "--mode", "mountless", "--name", "c1")
 	for _, want := range []string{
-		"Error: the network policy does not allow production.cloudflare.docker.com:443, registry.npmjs.org:443, which the build of the codex template needs\n",
-		"Hint: Allow the hosts, then run the command again: sandpit policy allow network production.cloudflare.docker.com:443 registry.npmjs.org:443\n",
+		"Error: the network policy does not allow production.cloudflare.docker.com:443, production.cloudfront.docker.com:443, registry.npmjs.org:443, which the build of the codex template needs\n",
+		"Hint: Allow the hosts, then run the command again: sandpit policy allow network production.cloudflare.docker.com:443 production.cloudfront.docker.com:443 registry.npmjs.org:443\n",
 	} {
 		if !strings.Contains(h.errs(), want) {
 			t.Errorf("stderr has no %q:\n%s", want, h.errs())
@@ -301,7 +301,7 @@ func TestFirstUseBaseFallback(t *testing.T) {
 	h.srv.Lock()
 	h.srv.CheckResult = nil
 	h.srv.Rules = []api.PolicyRule{{Id: "r-0001", Decision: api.RuleDecisionAllow, Hosts: []string{
-		"registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "registry.npmjs.org"}}}
+		"registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "production.cloudfront.docker.com", "registry.npmjs.org"}}}
 	h.srv.Unlock()
 	h.mustRun(1, "create", "gemini", "--mode", "mountless", "--name", "g1")
 	for _, want := range []string{

@@ -105,7 +105,9 @@ mostly on port 443:
   RubyGems and Maven Central.
 - Code hosts: GitHub, GitLab, Bitbucket and Codeberg.
 - Container registries, for example Docker Hub, GitHub Container Registry
-  and Quay.
+  and Quay. On AWS, Docker Hub can send downloads to its own S3 bucket. The
+  gateway decrypts the connections to this bucket, and allows only `GET` and
+  `HEAD` requests to it.
 - OS package mirrors for Debian, Ubuntu and Alpine, on ports 80 and 443.
 
 The preset does not open SSH. For Git over SSH, add a rule for port 22,
@@ -362,6 +364,10 @@ The gateway answers all DNS queries of the sandbox.
   carry data to other domains while approvals are on. The record of such an
   answer has the rule ID `builtin:dns-approvals`, and its `ip` is the
   placeholder.
+- If a name resolves only to a loopback address of the host, and an IP rule
+  allows that address, the sandbox also gets a placeholder address. A
+  loopback address in the sandbox is the sandbox itself. The gateway checks
+  the name and the address again for each connection.
 - With `allow-all`, the gateway resolves all names, except names of deny
   rules for all ports.
 - The gateway returns only IPv4 (A) records, because the sandbox has no IPv6

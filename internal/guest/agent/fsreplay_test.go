@@ -821,6 +821,28 @@ func TestReplayReview(t *testing.T) {
 		t.Errorf("ack of the overflow %+v", ack)
 	}
 	want("after an overflow", "lost", "host version")
+	// A name that a program uses during the replay stays. The repeated drop
+	// removes it, with no other host change.
+	r.dropAgain = 200 * time.Millisecond
+	write("used", "old")
+	f, err := os.Open(filepath.Join(ws, "used"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	replace("used", "host version")
+	r.replay([]guestproto.FSEvent{fsEv(guestproto.FSRename, "used")})
+	if b, err := os.ReadFile(filepath.Join(ws, "used")); err == nil && string(b) == "host version" {
+		t.Error("the overlay dropped a name in use at once: this part of the test proves nothing")
+	}
+	f.Close()
+	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+		if b, err := os.ReadFile(filepath.Join(ws, "used")); err == nil && string(b) == "host version" {
+			break
+		}
+	}
+	want("after the repeated drop", "used", "host version")
+
 	// The mount keeps its flags.
 	var st unix.Statfs_t
 	if err := unix.Statfs(ws, &st); err != nil || st.Flags&(unix.ST_NOSUID|unix.ST_NODEV) != unix.ST_NOSUID|unix.ST_NODEV {

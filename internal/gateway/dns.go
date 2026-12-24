@@ -52,7 +52,9 @@ var placeholderPrefix = netip.MustParsePrefix("198.18.0.0/15")
 // host: a lookup sends the name to its DNS servers, so DNS would carry data
 // to any domain with no approval. A connection to a placeholder address
 // goes to the name, which the gateway resolves only for an allowed
-// connection.
+// connection. A name that resolves to a loopback address of the host, which
+// an IP rule opens, also gets a placeholder address, because the loopback
+// address in the guest is the guest itself.
 type dnsMap struct {
 	mu sync.Mutex
 	m  map[netip.Addr]dnsEntry
@@ -331,6 +333,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 	var blocked, denied netip.Addr
 	var deniedBy *policy.Rule
 	var rules []policy.Rule
+	var loopback netip.Addr
 	for _, a := range addrs {
 		if len(resp.Answer) >= dnsMaxAnswers {
 			break
@@ -355,6 +358,10 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 				blocked = a
 				continue
 			}
+			if a.IsLoopback() {
+				loopback = a
+				continue
+			}
 		}
 		resp.Answer = append(resp.Answer, aRecord(qq.Name, a))
 		st.dns.put(a, name, now)
@@ -362,7 +369,24 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 			rec.IP = a.String()
 		}
 	}
+	placeholder := false
+	if len(resp.Answer) == 0 && loopback.IsValid() {
+		// An IP rule opens a loopback address of the host. In the guest,
+		// that address is the guest itself, so the guest gets a placeholder
+		// address. The gateway then dials the name, with all the checks of
+		// the address.
+		if a := st.dns.placeholder(name, now); a.IsValid() {
+			resp.Answer = []dns.RR{aRecord(qq.Name, a)}
+			rec.IP = a.String()
+			placeholder = true
+		}
+	}
 	switch {
+	case placeholder:
+		rec.Reason = fmt.Sprintf("A query: the name resolves to %s, a loopback address of the host. The gateway gives a placeholder address, and connects to the name.", loopback)
+	case loopback.IsValid() && len(resp.Answer) == 0:
+		resp.Rcode = dns.RcodeServerFailure
+		rec.Reason = "A query: the gateway has no free placeholder address."
 	case len(resp.Answer) > 0:
 		rec.Reason = fmt.Sprintf("A query: %d addresses.", len(resp.Answer))
 	case deniedBy != nil:

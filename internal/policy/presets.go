@@ -58,7 +58,8 @@ var allowAllRule = Rule{
 //	    hosts: ["registry.npmjs.org:443"]
 //
 // Each rule gets the ID "<preset>:<id>", or "<preset>:<n>" when it has no
-// id. A preset rule can only allow network access.
+// id. A preset rule can only allow: it opens hosts with allow: network, or it
+// narrows an open host to some methods and paths with allow: http.
 func parsePresetFile(name string, data []byte) (*presetSet, error) {
 	root, err := decodeOneDocument(data)
 	if err != nil {
@@ -93,8 +94,8 @@ func parsePresetFile(name string, data []byte) (*presetSet, error) {
 	}
 	ids := map[string]bool{}
 	for i, r := range set.rules {
-		if r.Action != Allow || r.Kind != KindNetwork {
-			return nil, fmt.Errorf("rule %d: a preset rule can only allow network access", i+1)
+		if r.Action != Allow {
+			return nil, fmt.Errorf("rule %d: a preset rule can only allow", i+1)
 		}
 		local := strconv.Itoa(i + 1)
 		if r.explicitID {

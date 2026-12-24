@@ -180,9 +180,12 @@ func (t Template) clone() Template {
 // FrontendHosts returns the hosts, as host:port, that each build needs for
 // the Dockerfile frontend: each Dockerfile starts with
 // "# syntax=docker/dockerfile:1", and BuildKit gets that image from Docker
-// Hub.
+// Hub. Docker Hub selects one of the two CDN hosts for each download.
 func FrontendHosts() []string {
-	return []string{"registry-1.docker.io:443", "auth.docker.io:443", "production.cloudflare.docker.com:443"}
+	return []string{
+		"registry-1.docker.io:443", "auth.docker.io:443",
+		"production.cloudflare.docker.com:443", "production.cloudfront.docker.com:443",
+	}
 }
 
 // BaseHosts returns the hosts, as host:port, that a build needs to download
