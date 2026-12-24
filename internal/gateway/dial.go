@@ -265,9 +265,7 @@ func (u *upstream) target() (string, netip.Addr, error) {
 // CIDR deny rule matches, and each private address that no IP or CIDR rule
 // allows.
 func (g *gw) resolveChecked(ctx context.Context, sb *Sandbox, host string, port uint16) ([]netip.Addr, error) {
-	lctx, lcancel := context.WithTimeout(ctx, lookupTimeout)
-	addrs, err := g.res.LookupNetIP(lctx, "ip", host)
-	lcancel()
+	addrs, err := g.lookupHost(ctx, "ip", host)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", host, err)
 	}
@@ -363,9 +361,7 @@ func (g *gw) checkNameForProxy(ctx context.Context, sb *Sandbox, host string, po
 // proxyNameAddrs is checkNameForProxy, and returns all addresses of the
 // name: the upstream proxy can connect to any of them.
 func (g *gw) proxyNameAddrs(ctx context.Context, sb *Sandbox, host string, port uint16) ([]netip.Addr, error) {
-	lctx, cancel := context.WithTimeout(ctx, lookupTimeout)
-	defer cancel()
-	addrs, err := g.res.LookupNetIP(lctx, "ip", host)
+	addrs, err := g.lookupHost(ctx, "ip", host)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w. The gateway sends to the upstream proxy only names that it can check", host, err)
 	}

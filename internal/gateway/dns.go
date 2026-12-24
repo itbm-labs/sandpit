@@ -414,11 +414,27 @@ func isLocalhostName(name string) bool {
 	return name == "localhost" || strings.HasSuffix(name, ".localhost")
 }
 
-// lookup resolves name to IPv4 addresses on the host.
-func (g *gw) lookup(ctx context.Context, name string) ([]netip.Addr, error) {
+// lookupHost resolves name on the host, in lookupTimeout at most. When no
+// answer comes in lookupRetry, it asks a second time, because a DNS packet
+// can get lost. An answer, also "no such host", ends the lookup.
+func (g *gw) lookupHost(ctx context.Context, network, name string) ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
-	addrs, err := g.res.LookupNetIP(ctx, "ip4", name)
+	// The end of the first try must come before the second one starts: the
+	// Go resolver joins two lookups of a name that run at the same time.
+	first, cancelFirst := context.WithTimeout(ctx, lookupRetry)
+	addrs, err := g.res.LookupNetIP(first, network, name)
+	retry := err != nil && first.Err() != nil && ctx.Err() == nil
+	cancelFirst()
+	if !retry {
+		return addrs, err
+	}
+	return g.res.LookupNetIP(ctx, network, name)
+}
+
+// lookup resolves name to IPv4 addresses on the host.
+func (g *gw) lookup(ctx context.Context, name string) ([]netip.Addr, error) {
+	addrs, err := g.lookupHost(ctx, "ip4", name)
 	if err != nil {
 		return nil, err
 	}

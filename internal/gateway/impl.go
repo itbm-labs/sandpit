@@ -74,8 +74,15 @@ var (
 	handshakeTimeout = 15 * time.Second
 	// dnsTimeout is the time for one DNS query, with the lookup on the host.
 	dnsTimeout = 8 * time.Second
-	// lookupTimeout is the time of a host name lookup on the host.
-	lookupTimeout = 5 * time.Second
+	// lookupTimeout is the time of a host name lookup on the host, with
+	// the second try. It is shorter than dnsTimeout.
+	lookupTimeout = 7 * time.Second
+	// lookupRetry is the time after which a lookup with no answer starts
+	// again. The DNS client of Go asks again only after 5 seconds, so one
+	// lost packet would use most of lookupTimeout. The second try still
+	// has these 5 seconds, for a slow DNS server, and for the case that
+	// it joins a lookup of the same name of another connection.
+	lookupRetry = 2 * time.Second
 	// processLookupTimeout limits Sandbox.ProcessLookup.
 	processLookupTimeout = 2 * time.Second
 	// guestWriteStall ends an HTTP response, and a spliced connection that
