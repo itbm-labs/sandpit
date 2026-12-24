@@ -68,7 +68,8 @@ func (t *buildTarget) begin() bool {
 
 // featureList returns the features of this guest agent for the hello and
 // health answers: the registered features, and guestproto.FeatureDiskBuild
-// in a builder VM. The disk build is not a feature of a sandbox, so this
+// in a builder VM, or guestproto.FeatureClock in the microVM of a sandbox.
+// The disk build is not a feature of a sandbox, so this
 // file does not register it. An export VM serves only the layer export, so
 // it lists only guestproto.FeatureLayerExport.
 func (a *agent) featureList() []string {
@@ -78,8 +79,11 @@ func (a *agent) featureList() []string {
 	f := features()
 	if a.opts.build != nil && !slices.Contains(f, guestproto.FeatureDiskBuild) {
 		f = append(f, guestproto.FeatureDiskBuild)
-		slices.Sort(f)
 	}
+	if a.opts.vm && a.opts.build == nil && !slices.Contains(f, guestproto.FeatureClock) {
+		f = append(f, guestproto.FeatureClock)
+	}
+	slices.Sort(f)
 	return f
 }
 

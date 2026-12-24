@@ -375,6 +375,8 @@ type fakeGuest struct {
 	// OpPortForward call needs guestproto.FeaturePortForward, as in an old
 	// guest agent.
 	features []string
+	// clockFail is the error of the clock calls (clock_test.go).
+	clockFail string
 	// forward, when it is not nil, serves the forward stream of an
 	// OpPortForward call. Nil echoes the data (echoForward).
 	forward func(port uint16, fc *guestproto.ForwardConn)
@@ -539,6 +541,18 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		features := slices.Clone(g.features)
 		g.mu.Unlock()
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features})
+	case guestproto.OpClock:
+		g.mu.Lock()
+		supported, failText := slices.Contains(g.features, guestproto.FeatureClock), g.clockFail
+		g.mu.Unlock()
+		switch {
+		case !supported:
+			fail("unknown operation %q", req.Op)
+		case failText != "":
+			fail("%s", failText)
+		default:
+			_ = guestproto.WriteJSON(st, ok)
+		}
 	case guestproto.OpPortForward:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeaturePortForward)

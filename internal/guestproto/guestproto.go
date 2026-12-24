@@ -41,6 +41,9 @@
 //   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
 //     browser.go). The guest writes one BrowserOpen frame, and the daemon
 //     answers with one BrowserResult frame.
+//   - OpClock: the guest compares its clock with Request.Clock, and
+//     corrects a large difference (see clock.go). It answers with one
+//     Response frame.
 //   - OpAgentFiles: the guest writes the agent files of Request.Files and
 //     answers with one Response frame.
 //   - OpLayerExport: only an export VM serves it (see layer.go). After an
@@ -65,8 +68,8 @@
 //     raw bytes of one RFB (VNC) connection to the VNC server of the
 //     display (see display.go).
 //
-// OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
-// OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
+// OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpClock,
+// OpReviewList, OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
 // OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
 // and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
@@ -335,6 +338,10 @@ type Request struct {
 	// Layer export fields. Exclude are the guest paths that an
 	// OpLayerExport request leaves out of the layer.
 	Exclude []string `json:"exclude,omitempty"`
+
+	// Clock is the time of the host of an OpClock request, in nanoseconds
+	// since 1970.
+	Clock int64 `json:"clock,omitempty"`
 
 	// Reverse is the protocol and the guest port of an OpPortReverse
 	// request.

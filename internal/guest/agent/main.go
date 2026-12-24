@@ -539,6 +539,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.portForward(req, st)
 	case guestproto.OpSSHAgentAccept:
 		a.sshAgentAccept(req, st)
+	case guestproto.OpClock:
+		_ = guestproto.WriteJSON(st, a.opClock(req))
 	case guestproto.OpFSEvents:
 		a.fsEvents(req, st)
 	case guestproto.OpDiskBuild:

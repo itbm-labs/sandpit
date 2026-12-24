@@ -220,6 +220,7 @@ type manager struct {
 	startTimeout   time.Duration
 	pullTimeout    time.Duration
 	diskInterval   time.Duration
+	clockInterval  time.Duration
 	hookTimeout    time.Duration
 	backoffMin     time.Duration
 	backoffMax     time.Duration
@@ -280,6 +281,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		startTimeout:   defaultStartTimeout,
 		pullTimeout:    defaultPullTimeout,
 		diskInterval:   defaultDiskInterval,
+		clockInterval:  defaultClockInterval,
 		hookTimeout:    defaultHookTimeout,
 		backoffMin:     200 * time.Millisecond,
 		backoffMax:     5 * time.Second,

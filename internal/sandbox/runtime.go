@@ -214,7 +214,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb)}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
-	n := 4
+	n := 5
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -258,6 +258,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	rt.goRun(rt.clockLoop)
 	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)
