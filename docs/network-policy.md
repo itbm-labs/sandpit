@@ -18,7 +18,7 @@ For each connection, the gateway does these steps:
    (`HTTP_PROXY` and `HTTPS_PROXY`), the gateway reads the `CONNECT` line or
    the URL. On the transparent path, it reads the TLS SNI or the HTTP `Host`
    header. If it finds neither, it uses the DNS answers that it gave to the
-   sandbox.
+   sandbox. This is the case for protocols such as SSH, MySQL, SMTP and FTP.
 2. It asks the policy engine for a decision.
 3. For an allowed connection with a host name, it resolves the name on the
    host and connects to the result, not to the address that the guest
@@ -38,6 +38,15 @@ For each connection, the gateway does these steps:
 5. It writes a record to the [policy log](#policy-log).
 
 Containers that the agent starts in the sandbox use the same path.
+
+In some protocols, the server sends the first bytes, for example in MySQL,
+SMTP and FTP. When a program connects and sends nothing for 0.1 seconds, the
+gateway connects to the server if a rule or the preset allows the
+destination. It then sends the first bytes of the server to the program. If
+the program sends the first bytes, the gateway reads the host name from them
+and decides as usual. The gateway waits 3 seconds for the program when the
+decision needs an approval, when an HTTP rule or a credential applies, and
+when no rule allows the destination.
 
 The gateway blocks all UDP traffic except DNS, and all ICMP. QUIC clients
 then use TCP. `ping` does not work in a sandbox.

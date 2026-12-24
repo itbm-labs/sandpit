@@ -60,6 +60,10 @@ var (
 	// sniffTimeout is the time that the client gets to send its first
 	// bytes on the transparent path.
 	sniffTimeout = 3 * time.Second
+	// speakWait is the time that a transparent client gets to send its
+	// first byte before the gateway dials an allowed destination (see
+	// dialSilent). It is a part of sniffTimeout.
+	speakWait = 100 * time.Millisecond
 	// dialTimeout is the default timeout of an upstream dial.
 	dialTimeout = 15 * time.Second
 	// spliceIdle closes a spliced connection with no data in either

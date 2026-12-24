@@ -1,0 +1,191 @@
+package gateway
+
+import (
+	"bufio"
+	"crypto/tls"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/itbm-labs/sandpit/internal/approvals"
+	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/policy"
+)
+
+const (
+	ipDB    = "34.100.0.60"
+	ipOther = "34.100.0.61"
+)
+
+const serverFirstPolicy = `default: deny-all
+rules:
+  - allow: network
+    id: db
+    hosts: ["db.example:3306", "closed.example:25", "allowed.example", "plain.example", "rules.example"]
+  - allow: http
+    id: rules-get
+    hosts: ["rules.example"]
+    methods: [GET]
+`
+
+// longSniff makes the sniff time longer than each test, so that a
+// connection that waits for it fails the test.
+func longSniff(t *testing.T) {
+	old := sniffTimeout
+	sniffTimeout = time.Minute
+	t.Cleanup(func() { sniffTimeout = old })
+}
+
+// banner sends a line as soon as a client connects, then an echo.
+func banner(c *net.TCPConn) {
+	_, _ = io.WriteString(c, "5.7.44 ready\r\n")
+	_, _ = io.Copy(c, c)
+}
+
+// TestServerSpeaksFirst checks that a connection to a server that speaks
+// first does not wait for the sniff time (MySQL, SMTP, FTP).
+func TestServerSpeaksFirst(t *testing.T) {
+	longSniff(t)
+	h := newHarness(t, serverFirstPolicy)
+	rawServer(t, h, ipDB+":3306", banner)
+	h.res.set("db.example", ipDB)
+	if _, ok := h.guestLookup("db.example"); !ok {
+		t.Fatal("lookup")
+	}
+	check := func(t *testing.T, conn net.Conn, br *bufio.Reader) {
+		t.Helper()
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		if line, err := br.ReadString('\n'); err != nil || line != "5.7.44 ready\r\n" {
+			t.Fatalf("banner %q %v", line, err)
+		}
+		_, _ = io.WriteString(conn, "login\n")
+		if line, err := br.ReadString('\n'); err != nil || line != "login\n" {
+			t.Fatalf("echo %q %v", line, err)
+		}
+		_ = conn.Close()
+	}
+	t.Run("transparent", func(t *testing.T) {
+		conn := h.open(ipDB + ":3306")
+		check(t, conn, bufio.NewReader(conn))
+		h.waitRecord("db", func(r audit.Record) bool {
+			return r.PathType == audit.PathTCP && r.Host == "db.example" && r.Port == 3306 && r.Decision == "allow" &&
+				r.RuleID == "db" && r.BytesSent == 6 && r.BytesReceived == 20
+		})
+	})
+	t.Run("connect", func(t *testing.T) {
+		conn, br := connectTunnel(t, h, "db.example:3306")
+		check(t, conn, br)
+		h.waitRecord("db", func(r audit.Record) bool {
+			return r.PathType == audit.PathForward && r.Host == "db.example" && r.Decision == "allow" && r.BytesReceived == 20
+		})
+	})
+	t.Run("server closes", func(t *testing.T) {
+		rawServer(t, h, ipOther+":25", func(*net.TCPConn) {})
+		h.res.set("closed.example", ipOther)
+		if _, ok := h.guestLookup("closed.example"); !ok {
+			t.Fatal("lookup")
+		}
+		conn := h.open(ipOther + ":25")
+		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+		if b, err := io.ReadAll(conn); err != nil || len(b) > 0 {
+			t.Fatalf("%q %v", b, err)
+		}
+	})
+}
+
+// TestSilentGuestPolicy checks that the early dial for a silent guest does
+// not make the policy check weaker: the gateway dials only a destination
+// that the policy allows with no question, and the name that the guest
+// sends later still decides.
+func TestSilentGuestPolicy(t *testing.T) {
+	h := newHarness(t, serverFirstPolicy)
+	h.upstreamTLS(ipAllowed, http.HandlerFunc(echo), "allowed.example")
+	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
+	h.upstreamTLS(ipRules, http.HandlerFunc(echo), "rules.example")
+	h.upstreamHTTP(ipAsk, http.HandlerFunc(echo), "ask.example")
+	for _, name := range []string{"allowed.example", "plain.example", "rules.example"} {
+		if _, ok := h.guestLookup(name); !ok {
+			t.Fatalf("lookup %s", name)
+		}
+	}
+	// The guest is silent for longer than speakWait, but not for the sniff
+	// time.
+	const pause = 600 * time.Millisecond
+
+	t.Run("denied and rules", func(t *testing.T) {
+		h.open(ipDB + ":3306")
+		h.open(ipRules + ":443")
+		time.Sleep(pause)
+		if h.dialed(ipDB+":3306") || h.dialed(ipRules+":443") {
+			t.Fatal("the gateway dialled a destination before the check of the first bytes")
+		}
+	})
+	t.Run("ask", func(t *testing.T) {
+		h.approvalOn.Store(true)
+		defer h.approvalOn.Store(false)
+		prompts := answerer(t, h, func(approvals.Pending) approvals.Answer {
+			return approvals.Answer{Decision: policy.Deny, Scope: approvals.ScopeOnce}
+		})
+		h.open(ipAsk + ":80")
+		time.Sleep(pause)
+		if h.dialed(ipAsk+":80") || prompts.Load() != 0 {
+			t.Fatalf("dialled or asked for a silent guest: %d prompts", prompts.Load())
+		}
+	})
+	t.Run("late TLS", func(t *testing.T) {
+		conn := h.open(ipAllowed + ":443")
+		time.Sleep(pause)
+		if n := h.dialCount(ipAllowed + ":443"); n != 1 {
+			t.Fatalf("%d upstream connections before the ClientHello", n)
+		}
+		tc := tls.Client(conn, &tls.Config{ServerName: "allowed.example", RootCAs: h.upRoots})
+		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
+		if err := tc.Handshake(); err != nil {
+			t.Fatal(err)
+		}
+		_ = tc.Close()
+		if n := h.dialCount(ipAllowed + ":443"); n != 1 {
+			t.Errorf("the gateway dialled again: %d connections", n)
+		}
+		h.waitRecord("late TLS", func(r audit.Record) bool {
+			return r.PathType == audit.PathTransparent && r.Host == "allowed.example" && r.Decision == "allow" && r.BytesReceived > 0
+		})
+	})
+	t.Run("late TLS for a denied name", func(t *testing.T) {
+		conn := h.open(ipAllowed + ":443")
+		time.Sleep(pause)
+		tc := tls.Client(conn, &tls.Config{ServerName: "denied.example", RootCAs: h.upRoots})
+		_ = tc.SetDeadline(time.Now().Add(10 * time.Second))
+		if err := tc.Handshake(); err == nil {
+			t.Fatal("a late ClientHello for a denied name reached the server")
+		}
+		h.waitRecord("denied", func(r audit.Record) bool {
+			return r.PathType == audit.PathTransparent && r.Host == "denied.example" && r.Decision == "deny"
+		})
+		h.waitRecord("unused", func(r audit.Record) bool {
+			return r.Host == "allowed.example" && r.BytesSent == 0 && strings.Contains(r.Reason, "TLS server name of the guest is denied.example")
+		})
+	})
+	t.Run("late HTTP for a denied name", func(t *testing.T) {
+		conn := h.open(ipPlain + ":80")
+		time.Sleep(pause)
+		resp, _ := rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: denied.example\r\n\r\n")
+		if resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+		h.waitRecord("unused", func(r audit.Record) bool {
+			return r.Host == "plain.example" && r.BytesSent == 0 && strings.Contains(r.Reason, "HTTP host of the guest is denied.example")
+		})
+	})
+	t.Run("late HTTP", func(t *testing.T) {
+		conn := h.open(ipPlain + ":80")
+		time.Sleep(pause)
+		resp, _ := rawRequest(t, conn, bufio.NewReader(conn), "GET / HTTP/1.1\r\nHost: plain.example\r\n\r\n")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+	})
+}

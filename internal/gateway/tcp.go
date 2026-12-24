@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bufio"
+	"cmp"
 	"errors"
 	"fmt"
 	"net"
@@ -26,19 +27,38 @@ import (
 //
 // A placeholder address (see dnsMap.placeholder) is not a destination: the
 // gateway decides on the name and resolves the name for the dial.
+//
+// When the guest is silent, the gateway dials an allowed destination and
+// waits for the first side that speaks (see dialSilent).
 func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 	br := bufio.NewReaderSize(conn, sniff.MaxPeek)
-	res := sniff.Sniff(br, conn.SetReadDeadline, sniffTimeout)
-	guest := newPeekedConn(conn, br, conn)
+	end := time.Now().Add(sniffTimeout)
 	name, placeholder := f.st.dns.entry(ip, time.Now())
 	dst := ip
 	if placeholder {
 		dst = netip.Addr{}
 	}
+	guest := newPeekedConn(conn, br, conn)
+	var early *earlyDial
+	if !guestSpeaks(conn, br, min(speakWait, sniffTimeout)) {
+		var first speaker
+		early, first = f.dialSilent(conn, br, name, dst, port, end)
+		switch first {
+		case serverSpoke:
+			f.splice(guest, early.up, early.u, audit.PathTCP)
+			return
+		case serverEnded:
+			f.splice(guardSilent(guest, br), early.up, early.u, audit.PathTCP)
+			return
+		}
+	}
+	res := sniff.Sniff(br, conn.SetReadDeadline, untilEnd(end))
 	switch {
 	case res.Protocol == sniff.HTTP:
+		early.close(f, "HTTP host", cmp.Or(transparentHost(res.Host), name, addrString(dst)))
 		f.servePlain(guest, &plainTarget{pathType: audit.PathTransparent, ip: dst, mapIP: ip, port: port})
 	case res.Protocol == sniff.TLS && res.Partial:
+		early.close(f, "", cmp.Or(name, addrString(dst)))
 		f.denyConn(audit.PathTransparent, name, dst, port, incompleteHello())
 	case res.Protocol == sniff.TLS:
 		host := transparentHost(res.Host)
@@ -48,20 +68,32 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 		u := &upstream{host: host, ip: dst, port: port, tls: true}
 		u.dec = f.decide(policy.Request{Host: host, IP: dst, Port: port}, audit.PathTransparent)
 		if err := f.pinAddrs(u, true); err != nil {
+			early.close(f, sniName, u.label())
 			f.dialFailed(audit.PathTransparent, u, err)
 			return
 		}
+		intercept := u.dec.Action == policy.Allow && f.needsIntercept(host, port, u.dec)
+		up := early.take(f, u, intercept, sniName)
 		if u.dec.Action != policy.Allow {
 			// No page can be shown without decryption: close.
 			f.denyConn(audit.PathTransparent, host, dst, port, u.dec)
 			return
 		}
-		if f.needsIntercept(host, port, u.dec) {
+		if intercept {
 			f.intercept(guest, u, audit.PathTransparent)
+			return
+		}
+		if up != nil {
+			f.splice(guest, up, u, audit.PathTransparent)
 			return
 		}
 		f.spliceUpstream(guest, u, audit.PathTransparent)
 	default:
+		if early != nil {
+			// The early dial has the decision of this path.
+			f.splice(guardSilent(guest, br), early.up, early.u, audit.PathTCP)
+			return
+		}
 		u := &upstream{host: name, ip: dst, port: port, tls: true}
 		u.dec = f.decide(policy.Request{Host: name, IP: dst, Port: port}, audit.PathTCP)
 		if err := f.pinAddrs(u, false); err != nil {
@@ -78,6 +110,10 @@ func (f *flow) serveTransparent(conn net.Conn, ip netip.Addr, port uint16) {
 		f.spliceUpstream(guardSilent(guest, br), u, audit.PathTCP)
 	}
 }
+
+// sniName is the place of the host name in a TLS ClientHello, for the text
+// of a record.
+const sniName = "TLS server name"
 
 // errLateProtocol stops a raw stream whose guest sent TLS or HTTP after the
 // sniff time.
@@ -353,7 +389,21 @@ func (f *flow) connectFailed(w http.ResponseWriter, u *upstream, err error) {
 // tunnel handles the stream in a CONNECT tunnel. up is the dialled
 // upstream, or nil when the gateway intercepts the tunnel.
 func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn, intercept bool) {
-	res := sniff.Sniff(br, guest.SetReadDeadline, sniffTimeout)
+	end := time.Now().Add(sniffTimeout)
+	if up != nil {
+		// The server can speak first (see serverfirst.go).
+		var first speaker
+		up, first = firstSpeaker(guest, br, up, end)
+		switch first {
+		case serverSpoke:
+			f.splice(guest, up, u, audit.PathForward)
+			return
+		case serverEnded:
+			f.splice(guardSilent(guest, br), up, u, audit.PathForward)
+			return
+		}
+	}
+	res := sniff.Sniff(br, guest.SetReadDeadline, untilEnd(end))
 	closeUp := func() {
 		if up != nil {
 			up.Close()
@@ -374,13 +424,7 @@ func (f *flow) tunnel(guest net.Conn, br *bufio.Reader, u *upstream, up net.Conn
 				// The gateway dialled the CONNECT host before it saw
 				// the SNI. It closes that connection with no byte sent,
 				// and the record tells so.
-				r := f.record(audit.PathForward, u.label(), u.ip, u.port, u.dec)
-				if ip, ok := remoteIP(up); ok {
-					r.IP = addrString(ip)
-				}
-				r.Reason = fmt.Sprintf("The gateway connected to %s, but the TLS server name of the guest is %s, so it closed this connection with no data. The connection to %s has its own record.", cleanText(u.label(), 260), cleanText(sni, 260), cleanText(sni, 260))
-				r.DurationMS = time.Since(f.start).Milliseconds()
-				f.audit(r)
+				f.closedUnused(audit.PathForward, u, up, sniName, sni)
 			}
 			closeUp()
 			d := f.decide(policy.Request{Host: sni, Port: u.port}, audit.PathForward)

@@ -258,16 +258,7 @@ func (h *harness) hostDial(ctx context.Context, port uint16) (net.Conn, error) {
 	return d.DialContext(ctx, "tcp", addr)
 }
 
-func (h *harness) dialed(addr string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for _, d := range h.dials {
-		if d == addr {
-			return true
-		}
-	}
-	return false
-}
+func (h *harness) dialed(addr string) bool { return h.dialCount(addr) > 0 }
 
 // route sends dials to ip:port to a local address.
 func (h *harness) route(ipPort, local string) {
