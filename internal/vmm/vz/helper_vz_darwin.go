@@ -33,7 +33,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -69,14 +68,9 @@ func platformProbe(dir, kernel string) (vmmconf.VZProbeResult, error) {
 // macOSVersion returns the version of macOS, for example "15.1".
 func macOSVersion() (string, error) { return unix.Sysctl("kern.osproductversion") }
 
-// checkHost checks that this host and program can run a VM: a Mac with
-// Apple silicon, macOS 13 or later, and the entitlement of the program.
-// Virtualization.framework on Intel Macs needs another kernel format, so
-// the helper supports only Apple silicon.
+// checkHost checks that this host and program can run a VM: macOS 13 or
+// later, and the entitlement of the program.
 func checkHost() error {
-	if runtime.GOARCH != "arm64" {
-		return fmt.Errorf("the vz backend needs a Mac with Apple silicon (arm64); this sandpit-vmm is for %s", runtime.GOARCH)
-	}
 	v, err := macOSVersion()
 	if err != nil {
 		return fmt.Errorf("read the version of macOS: %w", err)

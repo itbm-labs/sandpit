@@ -20,6 +20,9 @@
 #   OUTDIR/Image             arm64 only: the uncompressed kernel for
 #                            Virtualization.framework on macOS.
 #   OUTDIR/vmlinux           amd64 only: the uncompressed kernel.
+#   OUTDIR/bzImage           amd64 only: the same kernel in the bzImage
+#                            format, for Virtualization.framework on Intel
+#                            Macs.
 #   OUTDIR/kernel.config     The final kernel configuration.
 #   OUTDIR/check-config.txt  The report of the Moby check-config.sh.
 #   OUTDIR/SHA256SUMS        The SHA-256 of each file in OUTDIR.
@@ -33,7 +36,8 @@
 #      before step 1.
 #   3. Run contrib/check-config.sh of the Moby project on the result. The
 #      script stops when an option that Docker Engine needs is missing.
-#   4. Build the kernel and libkrunfw with the libkrunfw Makefile.
+#   4. Build the kernel and libkrunfw with the libkrunfw Makefile. On
+#      amd64, also build the bzImage of the same kernel.
 #
 # Requirements: bash, curl, tar, gzip, make, gcc, flex, bison, bc,
 # libelf-dev, python3 with pyelftools, and binutils.
@@ -267,10 +271,28 @@ soname=$(readelf -d "$FW_LIB" | sed -n 's/.*(SONAME).*\[\(.*\)\]/\1/p')
 [ "$soname" = "libkrunfw.so.5" ] || die "libkrunfw has the soname '$soname', not libkrunfw.so.5"
 install -m 0644 "$FW_LIB" "$OUTDIR/libkrunfw.so.5"
 
-rm -f "$OUTDIR/Image" "$OUTDIR/vmlinux"
+# Virtualization.framework on an Intel Mac boots only a bzImage. The build
+# gives the kernel make the same KBUILD values as the libkrunfw Makefile, so
+# that make compresses the vmlinux of libkrunfw and does not link it again.
+if [ "$ARCH" = amd64 ]; then
+	log "build the bzImage"
+	timestamp=$(sed -n 's/^TIMESTAMP *= *"\(.*\)"$/\1/p' "$FW_SRC/Makefile")
+	[ -n "$timestamp" ] || die "the libkrunfw Makefile has no TIMESTAMP"
+	vmlinux_sum=$(sha256sum <"$KSRC/vmlinux")
+	kmake -C "$KSRC" -j"$JOBS" KBUILD_BUILD_TIMESTAMP="$timestamp" KBUILD_BUILD_USER=root \
+		KBUILD_BUILD_HOST=libkrunfw bzImage >>"$BUILD/build.log" 2>&1 ||
+		{ tail -n 40 "$BUILD/build.log" >&2; die "the build of the bzImage failed"; }
+	[ "$(sha256sum <"$KSRC/vmlinux")" = "$vmlinux_sum" ] ||
+		die "the build of the bzImage changed vmlinux; the bzImage and libkrunfw have different kernels"
+fi
+
+rm -f "$OUTDIR/Image" "$OUTDIR/vmlinux" "$OUTDIR/bzImage"
 case "$ARCH" in
 arm64) install -m 0644 "$KSRC/arch/arm64/boot/Image" "$OUTDIR/Image" ;;
-amd64) install -m 0644 "$KSRC/vmlinux" "$OUTDIR/vmlinux" ;;
+amd64)
+	install -m 0644 "$KSRC/vmlinux" "$OUTDIR/vmlinux"
+	install -m 0644 "$KSRC/arch/x86/boot/bzImage" "$OUTDIR/bzImage"
+	;;
 esac
 
 write_sums "$OUTDIR"

@@ -34,7 +34,8 @@ the same output folder:
 | `libkrun.so.1` | `build-libkrun.sh` | The virtual machine monitor library for `sandpit-vmm` on Linux. |
 | `libkrun.h` | `build-libkrun.sh` | The C header of the same libkrun version. |
 | `libkrunfw.so.5` | `build-kernel.sh` | The guest kernel for libkrun on Linux. |
-| `Image` | `build-kernel.sh` | arm64 only. The uncompressed kernel for Virtualization.framework on macOS and for OpenVMM on Windows. |
+| `Image` | `build-kernel.sh` | arm64 only. The uncompressed kernel for Virtualization.framework on Macs with Apple silicon and for OpenVMM on Windows. |
+| `bzImage` | `build-kernel.sh` | amd64 only. The same kernel as `vmlinux` in the bzImage format, for Virtualization.framework on Intel Macs. |
 | `vmlinux` | `build-kernel.sh` | amd64 only. The uncompressed kernel for OpenVMM on Windows. |
 | `kernel.config` | `build-kernel.sh` | The final kernel configuration. |
 | `check-config.txt` | `build-kernel.sh` | The report of the Moby `contrib/check-config.sh`. |

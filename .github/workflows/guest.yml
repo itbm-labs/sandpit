@@ -2,7 +2,8 @@
 # linux/arm64:
 #   - libkrun.so.1 and libkrun.h (the virtual machine monitor library),
 #   - libkrunfw.so.5 with the Sandpit guest kernel,
-#   - the uncompressed kernel for Virtualization.framework (Image, arm64),
+#   - the kernel for Virtualization.framework (Image on arm64, bzImage on
+#     amd64),
 #   - kernel.config and the report of the Moby check-config.sh,
 #   - a static mke2fs for the guest tools.
 #
@@ -155,7 +156,7 @@ jobs:
           done
           case "$GUEST_ARCH" in
             arm64) test -s Image ;;
-            amd64) test -s vmlinux ;;
+            amd64) test -s vmlinux && test -s bzImage ;;
           esac
           ls -l
 

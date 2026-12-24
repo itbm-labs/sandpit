@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -33,9 +34,8 @@ const backendName = NameVZ
 // one microVM.
 const helperCommand = "vz"
 
-// kernelName is the guest kernel in LibDir: the uncompressed arm64 Linux
-// kernel image.
-const kernelName = "Image"
+// kernelName is the guest kernel in LibDir (see VZKernelName).
+var kernelName = VZKernelName(runtime.GOARCH)
 
 // startProcess starts sandpit-vmm with args in a new session. The output
 // goes to logf. With dieWithDaemon, the helper stops when the daemon ends:
@@ -135,9 +135,9 @@ func (d *driver) setVMM(vm *vmmconf.VM) error {
 }
 
 // findKernel finds the guest kernel: the setting microvm.kernel_path, else
-// Image in LibDir. It returns the real path.
+// kernelName in LibDir. It returns the real path.
 func (d *driver) findKernel() (string, error) {
-	return findLib("the guest kernel (Image)", d.settings().MicroVM.KernelPath, filepath.Join(d.libDir(), kernelName), "microvm.kernel_path")
+	return findLib("the guest kernel ("+kernelName+")", d.settings().MicroVM.KernelPath, filepath.Join(d.libDir(), kernelName), "microvm.kernel_path")
 }
 
 // findLib returns the real path of the file of the setting, else of the

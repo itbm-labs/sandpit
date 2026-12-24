@@ -50,6 +50,23 @@ func kernelImage() []byte {
 	return b
 }
 
+// bzImage returns the start of an x86-64 kernel in the bzImage format.
+func bzImage() []byte {
+	b := make([]byte, 1024)
+	b[bootFlagOffset], b[bootFlagOffset+1] = 0x55, 0xaa
+	copy(b[bzHeaderMagicOffset:], bzHeaderMagic)
+	return b
+}
+
+// vzGuestFiles returns the start of a guest kernel and of a guest program
+// for the architecture arch.
+func vzGuestFiles(arch string) (kernel, program []byte) {
+	if arch == "amd64" {
+		return bzImage(), elfHeader(elfExec, machineX86_64)
+	}
+	return kernelImage(), elfHeader(elfExec, machineAArch64)
+}
+
 func writeFile(t *testing.T, p string, data []byte, mode os.FileMode) string {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
@@ -64,7 +81,7 @@ func writeFile(t *testing.T, p string, data []byte, mode os.FileMode) string {
 func TestCheckGuestBinary(t *testing.T) {
 	dir := t.TempDir()
 	good := writeFile(t, filepath.Join(dir, "good"), elfHeader(elfExec, machineAArch64), 0o755)
-	if err := checkGuestBinary(good); err != nil {
+	if err := checkGuestBinaryArch(good, "arm64"); err != nil {
 		t.Errorf("an arm64 program: %v", err)
 	}
 	for name, data := range map[string][]byte{
@@ -75,11 +92,11 @@ func TestCheckGuestBinary(t *testing.T) {
 		"empty":  nil,
 	} {
 		p := writeFile(t, filepath.Join(dir, name), data, 0o755)
-		if err := checkGuestBinary(p); err == nil {
+		if err := checkGuestBinaryArch(p, "arm64"); err == nil {
 			t.Errorf("%s: no error", name)
 		}
 	}
-	if err := checkGuestBinary(filepath.Join(dir, "none")); err == nil {
+	if err := checkGuestBinaryArch(filepath.Join(dir, "none"), "arm64"); err == nil {
 		t.Error("a missing file: no error")
 	}
 }
@@ -97,6 +114,38 @@ func TestCheckKernelImage(t *testing.T) {
 	}
 	if err := checkKernelImage(filepath.Join(dir, "none")); err == nil {
 		t.Error("a missing file: no error")
+	}
+}
+
+func TestCheckVZKernel(t *testing.T) {
+	dir := t.TempDir()
+	image := writeFile(t, filepath.Join(dir, "Image"), kernelImage(), 0o644)
+	bz := writeFile(t, filepath.Join(dir, "bzImage"), bzImage(), 0o644)
+	vmlinux := writeFile(t, filepath.Join(dir, "vmlinux"), append(elfHeader(elfExec, machineX86_64), make([]byte, 1024)...), 0o644)
+	noFlag := bzImage()
+	noFlag[bootFlagOffset] = 0
+	bad := writeFile(t, filepath.Join(dir, "noflag"), noFlag, 0o644)
+	short := writeFile(t, filepath.Join(dir, "short"), bzImage()[:bzHeaderMagicOffset], 0o644)
+	for _, c := range []struct {
+		path, arch string
+		ok         bool
+	}{
+		{image, "arm64", true},
+		{bz, "amd64", true},
+		{image, "amd64", false},
+		{bz, "arm64", false},
+		{vmlinux, "amd64", false},
+		{bad, "amd64", false},
+		{short, "amd64", false},
+		{filepath.Join(dir, "none"), "amd64", false},
+		{image, "riscv64", false},
+	} {
+		if err := checkVZKernel(c.path, c.arch); (err == nil) != c.ok {
+			t.Errorf("%s for %s: %v", filepath.Base(c.path), c.arch, err)
+		}
+	}
+	if VZKernelName("arm64") != "Image" || VZKernelName("amd64") != "bzImage" {
+		t.Errorf("kernel names %q and %q", VZKernelName("arm64"), VZKernelName("amd64"))
 	}
 }
 
