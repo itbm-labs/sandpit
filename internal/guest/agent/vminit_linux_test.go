@@ -3,6 +3,7 @@ package agent
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -135,12 +136,13 @@ func TestProbeDisk(t *testing.T) {
 // sysRecorder is a fake vmSys. It records each call, with the boot share
 // as "B" and the new root as "R".
 type sysRecorder struct {
-	mu       sync.Mutex
-	calls    []string
-	boot     string
-	root     string
-	mounted  map[string]bool
-	mkfsErr  error
+	mu      sync.Mutex
+	calls   []string
+	boot    string
+	root    string
+	mounted map[string]bool
+	mkfsErr error
+	// mountErr has the errors of mounts, by the target or by the options.
 	mountErr map[string]error
 }
 
@@ -166,7 +168,7 @@ func (r *sysRecorder) sys() vmSys {
 	return vmSys{
 		mount: func(source, target, fstype string, flags uintptr, data string) error {
 			r.add("mount %s %s %s %s %s", dash(fstype), dash(r.rel(source)), r.rel(target), dash(flagNames(flags)), dash(r.relList(data)))
-			return r.mountErr[r.rel(target)]
+			return cmp.Or(r.mountErr[r.rel(target)], r.mountErr[data])
 		},
 		unmount: func(target string, flags int) error {
 			r.add("unmount %s", r.rel(target))
@@ -588,6 +590,25 @@ func TestStage0SandboxErrors(t *testing.T) {
 		v.rec.mountErr = map[string]error{"R/home/me/src/app": unix.ENODEV}
 		if _, err := v.s.stage0(); err == nil || !strings.Contains(err.Error(), "mount virtiofs on "+v.root+"/home/me/src/app") {
 			t.Fatalf("got %v", err)
+		}
+	})
+	t.Run("old kernel", func(t *testing.T) {
+		bc := sandboxBootConfig()
+		for i := range bc.Shares {
+			bc.Shares[i].AgentOwner = true
+		}
+		v := newFakeVM(t, bc, guestproto.Config{AgentUID: 4321, AgentGID: 5432})
+		// A kernel without the patch refuses the options.
+		v.rec.mountErr = map[string]error{"uid=4321,gid=5432": unix.EINVAL}
+		if _, err := v.s.stage0(); err != nil {
+			t.Fatal(err)
+		}
+		first := slices.Index(v.rec.calls, "mount virtiofs m0 R/home/me/src/app - uid=4321,gid=5432")
+		if first < 0 || v.rec.calls[first+1] != "mount virtiofs m0 R/home/me/src/app - -" {
+			t.Errorf("calls:\n%s", strings.Join(v.rec.calls, "\n"))
+		}
+		if !strings.Contains(v.log.String(), "cannot set the owner of the share /home/me/src/app") {
+			t.Errorf("no log line:\n%s", v.log.String())
 		}
 	})
 	t.Run("optional mount", func(t *testing.T) {

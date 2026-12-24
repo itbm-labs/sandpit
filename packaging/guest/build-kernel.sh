@@ -33,13 +33,14 @@
 #   2. Merge packaging/guest/sandpit.config over the libkrunfw
 #      configuration, and check that each option has its value. The
 #      options in PINNED must be in sandpit.config. The script checks this
-#      before step 1.
+#      before step 1. Before the merge, apply the Sandpit patches in
+#      packaging/guest/patches to the kernel source.
 #   3. Run contrib/check-config.sh of the Moby project on the result. The
 #      script stops when an option that Docker Engine needs is missing.
 #   4. Build the kernel and libkrunfw with the libkrunfw Makefile. On
 #      amd64, also build the bzImage of the same kernel.
 #
-# Requirements: bash, curl, tar, gzip, make, gcc, flex, bison, bc,
+# Requirements: bash, curl, tar, gzip, make, gcc, flex, bison, bc, patch,
 # libelf-dev, python3 with pyelftools, and binutils.
 
 set -euo pipefail
@@ -102,7 +103,7 @@ for line in "${PINNED[@]}"; do
 		die "sandpit.config must have the line \"$line\" for all architectures"
 done
 
-need_tools curl tar gzip sha256sum awk sed make gcc flex bison bc python3 readelf
+need_tools curl tar gzip sha256sum awk sed make gcc flex bison bc patch python3 readelf
 # The libkrunfw Makefile runs bin2cbundle.py at the end of the long build.
 # Check its Python module now.
 if [ "$CONFIG_ONLY" = 0 ] && ! python3 -c 'import elftools' 2>/dev/null; then
@@ -166,6 +167,15 @@ KSRC="$FW_SRC/$KERNEL_TOP"
 # An old archive time stops make from extracting the source again over the
 # merged configuration.
 touch -d @0 "$FW_SRC/tarballs/$KERNEL_TAG.tar.gz"
+
+# The Sandpit patches of the kernel, in the sequence of their names. A patch
+# must apply with no fuzz: after a change of the kernel version, make the
+# patch again.
+for patch in "$GUEST_DIR"/patches/*.patch; do
+	log "apply $(basename "$patch")"
+	patch -d "$KSRC" -p1 -F0 --no-backup-if-mismatch <"$patch" >"$BUILD/patch.log" 2>&1 ||
+		{ cat "$BUILD/patch.log" >&2; die "cannot apply $patch"; }
+done
 
 # Step 2: the Sandpit configuration fragment. Keep the lines for this
 # architecture and remove their prefix. Drop the lines of the other

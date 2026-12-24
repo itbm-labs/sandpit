@@ -901,7 +901,7 @@ func (s *vmBoot) mountData(rwDisk string) error {
 		if sh.ReadOnly {
 			flags = unix.MS_RDONLY
 		}
-		if err := s.mnt(sh.Tag, dst, "virtiofs", flags, ""); err != nil {
+		if err := s.mountShare(sh, dst, flags); err != nil {
 			return err
 		}
 	}
@@ -932,6 +932,21 @@ func (s *vmBoot) mountData(rwDisk string) error {
 		}
 	}
 	return nil
+}
+
+// mountShare mounts the share sh on dst. With Share.AgentOwner, all files of
+// the share belong to the agent user. A guest kernel without the options
+// uid= and gid= (a kernel of the user, see microvm.kernel_path) refuses
+// them. Stage 0 then mounts the share without them.
+func (s *vmBoot) mountShare(sh guestproto.Share, dst string, flags uintptr) error {
+	if sh.AgentOwner {
+		err := s.mnt(sh.Tag, dst, "virtiofs", flags, fmt.Sprintf("uid=%d,gid=%d", s.uid, s.gid))
+		if !errors.Is(err, unix.EINVAL) {
+			return err
+		}
+		s.log.printf("stage 0: the guest kernel cannot set the owner of the share %s; files can show a wrong owner", sh.Path)
+	}
+	return s.mnt(sh.Tag, dst, "virtiofs", flags, "")
 }
 
 // dataMount is one mount of mountData: a share, or the review overlay.

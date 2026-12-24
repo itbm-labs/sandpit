@@ -166,6 +166,21 @@ func TestBootConfigForOpenVMM(t *testing.T) {
 	}
 }
 
+// TestBootConfigAgentOwner checks that only the shares of
+// Virtualization.framework get the owner from stage 0.
+func TestBootConfigAgentOwner(t *testing.T) {
+	spec := &backend.Spec{ID: "0123456789ab", Name: "box", Mounts: []backend.Mount{
+		{Source: "/src", Destination: "/src"}, {Source: "/data", Destination: "/data", ReadOnly: true},
+	}}
+	for _, kind := range []string{vmmconf.KindLibkrun, vmmconf.KindVZ, vmmconf.KindOpenVMM} {
+		for _, sh := range bootConfigFor(spec, kind).Shares {
+			if sh.AgentOwner != (kind == vmmconf.KindVZ) {
+				t.Errorf("%s: share %+v", kind, sh)
+			}
+		}
+	}
+}
+
 func TestGuestAbsClean(t *testing.T) {
 	for p, want := range map[string]bool{
 		"/c/Users/me": true, "/": true, "/a/b": true,

@@ -99,14 +99,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: guest-out/${{ matrix.arch }}
-          key: guest-${{ env.GUEST_CACHE_VERSION }}-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', '.github/workflows/guest.yml') }}
+          key: guest-${{ env.GUEST_CACHE_VERSION }}-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', 'packaging/guest/patches/*', '.github/workflows/guest.yml') }}
 
       - name: Install the build tools
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential clang curl flex libclang-dev libelf-dev \
+            bc bison build-essential clang curl flex libclang-dev libelf-dev patch \
             libssl-dev musl-tools python3 python3-pyelftools xz-utils
 
       - name: Install the pinned Rust toolchain
@@ -201,7 +201,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: guest-out/amd64
-          key: guest-${{ env.GUEST_CACHE_VERSION }}-ubuntu-26.04-amd64-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', '.github/workflows/guest.yml') }}
+          key: guest-${{ env.GUEST_CACHE_VERSION }}-ubuntu-26.04-amd64-${{ hashFiles('packaging/guest/VERSIONS', 'packaging/guest/sandpit.config', 'packaging/guest/*.sh', 'packaging/guest/patches/*', '.github/workflows/guest.yml') }}
           fail-on-cache-miss: true
 
       - name: Check the artefacts

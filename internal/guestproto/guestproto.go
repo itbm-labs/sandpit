@@ -506,6 +506,13 @@ type Share struct {
 	Path string `json:"path"`
 	// ReadOnly mounts the share read-only.
 	ReadOnly bool `json:"read_only"`
+	// AgentOwner makes all files of the share belong to the agent user.
+	// The virtio-fs server of Virtualization.framework gives no useful
+	// owner: it reports the user of the process that asks. Stage 0 then
+	// mounts the share with the options uid= and gid= of the Sandpit
+	// guest kernel (packaging/guest/patches), and a change of the owner
+	// in the share has no effect.
+	AgentOwner bool `json:"agent_owner,omitempty"`
 }
 
 // Shadow is one shadow folder of a microVM. Stage 0 makes folder

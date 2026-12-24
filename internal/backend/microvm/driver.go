@@ -510,7 +510,9 @@ func bootConfig(spec *backend.Spec) *guestproto.BootConfig { return bootConfigFo
 // and BootConfig.Review puts the overlay at the destination of the mount.
 // OpenVMM gives the guest no network card, so for vmmconf.KindOpenVMM the
 // network goes over vsock (guestproto.NetTransportVsock): sandpit-init
-// makes the network card as a TAP device.
+// makes the network card as a TAP device. The virtio-fs server of
+// Virtualization.framework reports no useful owner of a file, so for
+// vmmconf.KindVZ all files of the shares belong to the agent user.
 func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 	b := &guestproto.BootConfig{
 		Mode:       guestproto.BootModeSandbox,
@@ -533,7 +535,10 @@ func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 		b.DockerDir = dockerDir
 	}
 	for i, m := range spec.Mounts {
-		sh := guestproto.Share{Tag: shareTag(i), Path: m.Destination, ReadOnly: m.ReadOnly}
+		sh := guestproto.Share{
+			Tag: shareTag(i), Path: m.Destination, ReadOnly: m.ReadOnly,
+			AgentOwner: kind == vmmconf.KindVZ,
+		}
 		if m.Review {
 			sh.Path, sh.ReadOnly = guestproto.ReviewLowerDir, true
 			b.Review = &guestproto.BootReview{Share: sh.Tag, Path: m.Destination}
