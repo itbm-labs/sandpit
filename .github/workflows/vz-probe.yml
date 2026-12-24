@@ -1,0 +1,44 @@
+name: vz probe
+on:
+  push:
+    branches: [claude/vz-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: macos-15-intel, arch: x86_64}
+          - {runner: macos-26-intel, arch: x86_64}
+          - {runner: macos-15, arch: aarch64}
+          - {runner: macos-26, arch: aarch64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Host
+        run: |
+          sw_vers; uname -a; sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize || true
+          sysctl kern.hv_support kern.hv_vmm_present || true
+      - name: Boot
+        run: |
+          set -u
+          base=https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/${{ matrix.arch }}/netboot
+          curl -fsSL -o /tmp/vmlinuz "$base/vmlinuz-virt"; curl -fsSL -o /tmp/initrd "$base/initramfs-virt"
+          file /tmp/vmlinuz
+          if [ "${{ matrix.arch }}" = aarch64 ]; then
+            python3 - <<'PY'
+          import gzip,zlib
+          d=open('/tmp/vmlinuz','rb').read()
+          i=d.find(b'\x1f\x8b\x08')
+          if i>=0:
+              o=zlib.decompressobj(31); open('/tmp/vmlinuz','wb').write(o.decompress(d[i:]))
+          PY
+          fi
+          swiftc -O -o /tmp/vzprobe .github/vzprobe/main.swift
+          codesign --force --sign - --entitlements packaging/macos/vz.entitlements /tmp/vzprobe
+          /tmp/vzprobe /tmp/vmlinuz /tmp/initrd || echo "exit $?"
