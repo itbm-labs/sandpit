@@ -169,7 +169,9 @@ type Server struct {
 
 	srv *http.Server
 	ln  net.Listener
-	dir string
+	// host is the result of Host.
+	host string
+	dir  string
 }
 
 // New starts a fake daemon on a Unix socket in a new temporary folder. It
@@ -248,7 +250,12 @@ func StartAt(socket string) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.ln = ln
+	pipe, host, err := listenPipe(s.Socket)
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
+	s.ln, s.host = ln, "unix://"+s.Socket
 	h := api.HandlerWithOptions(s, api.StdHTTPServerOptions{
 		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")
@@ -258,11 +265,16 @@ func StartAt(socket string) (*Server, error) {
 	// authentication (tokens.go) refuses.
 	s.srv = &http.Server{Handler: s.record(s.authenticate(h)), ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = s.srv.Serve(ln) }()
+	if pipe != nil {
+		s.host = host
+		go func() { _ = s.srv.Serve(pipe) }()
+	}
 	return s, nil
 }
 
-// Host returns the host value for client.New: "unix://<socket>".
-func (s *Server) Host() string { return "unix://" + s.Socket }
+// Host returns the host value for client.New: "unix://<socket>". On Windows,
+// it is the named pipe of the fake, because the daemon has a named pipe there.
+func (s *Server) Host() string { return s.host }
 
 // Close stops the server and removes the socket folder.
 func (s *Server) Close() {

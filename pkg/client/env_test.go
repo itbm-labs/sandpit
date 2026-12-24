@@ -20,7 +20,11 @@ func TestNewFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Socket() != srv.Socket {
+	direct, err := New(srv.Host())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Socket() != direct.Socket() {
 		t.Errorf("socket %q", c.Socket())
 	}
 	checkTokenOnAllKinds(t, c, srv, testToken)
