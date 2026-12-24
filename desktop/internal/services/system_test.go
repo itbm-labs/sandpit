@@ -125,12 +125,12 @@ func TestStartStopDaemon(t *testing.T) {
 	ctx := context.Background()
 	e.cli.output = func(args []string) (CLIResult, error) {
 		if args[1] == "daemon" && args[2] == "start" {
-			return CLIResult{Stderr: "starting\nerror: cannot start the daemon: no runsc\n", Code: 1}, nil
+			return CLIResult{Stderr: "Starting sandpitd...\nError: cannot start the daemon: no runsc\nHint: Install runsc.\n", Code: 1}, nil
 		}
 		return CLIResult{}, nil
 	}
 	_, err := e.set.System.StartDaemon(ctx)
-	if errCode(err) != CodeUnavailable || AsError(err).Message != "cannot start the daemon: no runsc" {
+	if errCode(err) != CodeUnavailable || AsError(err).Message != "cannot start the daemon: no runsc" || AsError(err).Hint != "Install runsc." {
 		t.Fatalf("StartDaemon = %v", err)
 	}
 	st, err := e.set.System.StopDaemon(ctx)
@@ -263,19 +263,6 @@ func TestSystemInfo(t *testing.T) {
 	s, err := e.set.System.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{Backend: ptr("gvisor")})
 	if err != nil || s.Backend != "gvisor" {
 		t.Fatalf("UpdateDaemonSettings = %+v, %v", s, err)
-	}
-}
-
-func TestLastErrorLine(t *testing.T) {
-	for in, want := range map[string]string{
-		"":                             "",
-		"error: boom\n":                "boom",
-		"a\nerror: second\n\n":         "second",
-		"warning\nerror: x\x1b[31my\n": "x [31my",
-	} {
-		if got := lastErrorLine(in); got != want {
-			t.Errorf("lastErrorLine(%q) = %q, want %q", in, got, want)
-		}
 	}
 }
 

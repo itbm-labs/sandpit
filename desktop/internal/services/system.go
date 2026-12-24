@@ -243,8 +243,8 @@ func (s *SystemService) RestartDaemon(ctx context.Context) (*DaemonState, error)
 	return s.StartDaemon(ctx)
 }
 
-// runCLI runs the CLI and turns a failure into an *Error with the last
-// line of its error output.
+// runCLI runs the CLI and turns a failure into an *Error with the message
+// and the hint of its error output (cliError).
 func (s *SystemService) runCLI(ctx context.Context, args ...string) error {
 	res, err := s.d.CLI.Output(ctx, args...)
 	if err != nil {
@@ -258,25 +258,15 @@ func (s *SystemService) runCLI(ctx context.Context, args ...string) error {
 		return errorf(CodeInternal, "run sandpit %s: %v", strings.Join(args[1:3], " "), err)
 	}
 	if res.Code != 0 {
-		msg := lastErrorLine(res.Stderr)
+		msg, hint := cliError(strings.Split(res.Stderr, "\n"))
 		if msg == "" {
 			msg = "sandpit " + strings.Join(args[1:3], " ") + " failed"
 		}
-		return &Error{Code: CodeUnavailable, Message: msg, Hint: "Look at the daemon log in Settings."}
-	}
-	return nil
-}
-
-// lastErrorLine returns the last line of CLI error output that is not
-// empty, with no "error: " prefix.
-func lastErrorLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	for i := len(lines) - 1; i >= 0; i-- {
-		if l := strings.TrimSpace(lines[i]); l != "" {
-			return cleanText(strings.TrimPrefix(l, "error: "), 500)
+		if hint == "" {
+			hint = "Look at the daemon log in Settings."
 		}
 	}
-	return ""
+	return nil
 }
 
 // shutdown asks the daemon to stop over the API. A daemon with no shutdown
@@ -338,6 +328,7 @@ func (s *SystemService) Doctor(ctx context.Context) ([]doctor.Check, error) {
 			return nil, e
 		}
 		return nil, errorf(CodeUnavailable, "%v", err)
+		return &Error{Code: CodeUnavailable, Message: msg, Hint: hint}
 	}
 	return checks, nil
 }
