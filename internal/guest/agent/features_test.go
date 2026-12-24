@@ -27,6 +27,7 @@ var optionalOps = []optionalOp{
 	{guestproto.OpDiskBuild, guestproto.FeatureDiskBuild, guestproto.Request{Layers: []guestproto.Layer{{MediaType: "m", Size: 1}}}},
 	{guestproto.OpReviewList, guestproto.FeatureReview, guestproto.Request{}},
 	{guestproto.OpReviewGet, guestproto.FeatureReview, guestproto.Request{Paths: []string{"a"}}},
+	{guestproto.OpReviewBoot, guestproto.FeatureReviewScan, guestproto.Request{}},
 	{guestproto.OpBrowserAccept, guestproto.FeatureBrowser, guestproto.Request{}},
 	{guestproto.OpAgentFiles, guestproto.FeatureAgentFiles, guestproto.Request{Files: []guestproto.AgentFile{{Path: "f"}}}},
 	{guestproto.OpLayerExport, guestproto.FeatureLayerExport, guestproto.Request{Exclude: []string{"/w"}}},
