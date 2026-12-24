@@ -384,13 +384,13 @@ export interface paths {
         /**
          * Cancel a long operation.
          * @description Cancels an operation that has not ended. These kinds can be
-         *     cancelled: `secret.login`, `template.save`, `template.import`,
-         *     `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-         *     ends in the state `failed`, with the error code `conflict` and the
-         *     message "the operation was cancelled". An operation of another kind,
-         *     or an operation that has ended, gives `conflict`. To cancel a
-         *     `secret.login` or an `mcp.login` operation, a token needs the scope
-         *     `admin`.
+         *     cancelled: `secret.login`, `template.pull`, `template.save`,
+         *     `template.import`, `sandbox.import`, `kit.pull` and `mcp.login`. The
+         *     operation then ends in the state `failed`, with the error code
+         *     `conflict` and the message "the operation was cancelled". An
+         *     operation of another kind, or an operation that has ended, gives
+         *     `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
+         *     a token needs the scope `admin`.
          */
         delete: operations["cancelOperation"];
         options?: never;
@@ -2182,10 +2182,23 @@ export interface components {
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
             login?: components["schemas"]["SecretLogin"];
+            download?: components["schemas"]["Download"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             finished_at?: string | null;
+        };
+        /**
+         * @description The download of the layers of a template image. An operation has it
+         *     only while it downloads layers. The layers that the host has already
+         *     do not count. The `operation` events never have it: poll the
+         *     operation.
+         */
+        Download: {
+            /** Format: int64 */
+            done_bytes: number;
+            /** Format: int64 */
+            total_bytes: number;
         };
         ExecCreate: {
             /**

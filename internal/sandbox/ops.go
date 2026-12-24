@@ -50,12 +50,13 @@ func (m *manager) runOp(kind, target, sandbox string, fn opFunc) (*Operation, er
 			m.opHook(kind, target, op.ID)
 		}
 		m.setOp(op.ID, sandbox, func(o *Operation) { o.State = OpRunning })
-		sb, tpl, err := fn(ctx, op.ID)
+		sb, tpl, err := fn(withOpID(ctx, op.ID), op.ID)
 		m.setOp(op.ID, sandbox, func(o *Operation) {
 			// setOp holds opMu, and CancelOperation cancels under opMu.
 			// So a cancel either comes before this point and counts, or
 			// finds the operation ended.
 			delete(m.opCancels, o.ID)
+			o.Download = nil
 			o.FinishedAt = time.Now().UTC()
 			o.Sandbox = publicSandbox(sb)
 			o.Template = cloneTemplate(tpl)
@@ -95,6 +96,35 @@ func (m *manager) progress(opID, sandbox string) func(string) {
 	return func(s string) {
 		s = cleanText(s, 256)
 		m.setOp(opID, sandbox, func(o *Operation) { o.Progress = s })
+	}
+}
+
+// opIDKey is the key of the operation ID in the context of an operation.
+type opIDKey struct{}
+
+func withOpID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, opIDKey{}, id)
+}
+
+// downloadBytes returns the function that sets the download of the
+// operation that ctx belongs to (templates.PullOptions.Bytes), or nil when
+// ctx is not of an operation. It sends no operation event.
+func (m *manager) downloadBytes(ctx context.Context) func(done, total int64) {
+	id, _ := ctx.Value(opIDKey{}).(string)
+	if id == "" {
+		return nil
+	}
+	return func(done, total int64) {
+		m.opMu.Lock()
+		defer m.opMu.Unlock()
+		op := m.ops[id]
+		switch {
+		case op == nil || !op.FinishedAt.IsZero():
+		case total <= 0:
+			op.Download = nil
+		default:
+			op.Download = &Download{DoneBytes: done, TotalBytes: total}
+		}
 	}
 }
 
@@ -154,6 +184,10 @@ func copyOp(op *Operation) *Operation {
 	if op.Login != nil {
 		l := *op.Login
 		c.Login = &l
+	}
+	if op.Download != nil {
+		d := *op.Download
+		c.Download = &d
 	}
 	return &c
 }

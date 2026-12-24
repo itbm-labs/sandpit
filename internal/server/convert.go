@@ -323,6 +323,9 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 	if op.Login != nil {
 		out.Login = apiSecretLogin(op.Login)
 	}
+	if d := op.Download; d != nil {
+		out.Download = &api.Download{DoneBytes: d.DoneBytes, TotalBytes: d.TotalBytes}
+	}
 	if t := op.Template; t != nil {
 		info := sandbox.TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]}
 		if s.mgr != nil {

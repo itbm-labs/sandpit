@@ -28,6 +28,7 @@ from .daemon_settings_agents import DaemonSettingsAgents
 from .daemon_settings_update import DaemonSettingsUpdate
 from .disk_usage import DiskUsage
 from .display_size import DisplaySize
+from .download import Download
 from .driver_plugin import DriverPlugin
 from .driver_plugin_list import DriverPluginList
 from .driver_plugin_state import DriverPluginState
@@ -238,6 +239,7 @@ __all__ = (
     "DaemonSettingsUpdate",
     "DiskUsage",
     "DisplaySize",
+    "Download",
     "DriverPlugin",
     "DriverPluginList",
     "DriverPluginState",

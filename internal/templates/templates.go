@@ -161,6 +161,14 @@ type PullOptions struct {
 	// concurrent pulls of one reference share one pull, the builder of
 	// the first pull makes the disk.
 	Disk DiskBuilder
+	// Bytes gets the bytes of the download of the layers: how many the
+	// pull has, and how many it needs. The layers that the store has
+	// already do not count. PullWith calls it some times each second while
+	// it downloads, and with 0, 0 when the download ends. It can be nil. It
+	// does not select an artefact: concurrent pulls share one pull, and
+	// each caller gets the bytes. The other functions that take
+	// PullOptions ignore it.
+	Bytes func(done, total int64)
 }
 
 // Store keeps templates in a folder. It is safe for concurrent use.

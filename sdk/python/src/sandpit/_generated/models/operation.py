@@ -12,6 +12,7 @@ from ..models.operation_state import OperationState
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.download import Download
     from ..models.error import Error
     from ..models.sandbox import Sandbox
     from ..models.secret_login import SecretLogin
@@ -37,6 +38,10 @@ class Operation:
         sandbox (Sandbox | Unset):
         template (Template | Unset):
         login (SecretLogin | Unset): An OAuth login on the host. No field has a token.
+        download (Download | Unset): The download of the layers of a template image. An operation has it
+            only while it downloads layers. The layers that the host has already
+            do not count. The `operation` events never have it: poll the
+            operation.
         finished_at (datetime.datetime | None | Unset):
     """
 
@@ -50,6 +55,7 @@ class Operation:
     sandbox: Sandbox | Unset = UNSET
     template: Template | Unset = UNSET
     login: SecretLogin | Unset = UNSET
+    download: Download | Unset = UNSET
     finished_at: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -82,6 +88,10 @@ class Operation:
         if not isinstance(self.login, Unset):
             login = self.login.to_dict()
 
+        download: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.download, Unset):
+            download = self.download.to_dict()
+
         finished_at: None | str | Unset
         if isinstance(self.finished_at, Unset):
             finished_at = UNSET
@@ -112,6 +122,8 @@ class Operation:
             field_dict["template"] = template
         if login is not UNSET:
             field_dict["login"] = login
+        if download is not UNSET:
+            field_dict["download"] = download
         if finished_at is not UNSET:
             field_dict["finished_at"] = finished_at
 
@@ -119,6 +131,7 @@ class Operation:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.download import Download  # noqa: PLC0415
         from ..models.error import Error  # noqa: PLC0415
         from ..models.sandbox import Sandbox  # noqa: PLC0415
         from ..models.secret_login import SecretLogin  # noqa: PLC0415
@@ -165,6 +178,13 @@ class Operation:
         else:
             login = SecretLogin.from_dict(_login)
 
+        _download = d.pop("download", UNSET)
+        download: Download | Unset
+        if isinstance(_download, Unset):
+            download = UNSET
+        else:
+            download = Download.from_dict(_download)
+
         def _parse_finished_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -193,6 +213,7 @@ class Operation:
             sandbox=sandbox,
             template=template,
             login=login,
+            download=download,
             finished_at=finished_at,
         )
 

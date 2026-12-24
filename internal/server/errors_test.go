@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/sandbox"
@@ -122,5 +123,25 @@ func TestUnavailableFeature(t *testing.T) {
 	rec, out = writeErrorBody(t, &sandbox.Error{Code: sandbox.CodeNotImplemented, Message: "The future agent is not available in this version of Sandpit."})
 	if rec.Code != http.StatusNotImplemented || out.Code != "not_implemented" {
 		t.Errorf("status %d, body %s", rec.Code, rec.Body.Bytes())
+	}
+}
+
+func TestOperationDownload(t *testing.T) {
+	s := &server{log: slog.New(slog.DiscardHandler)}
+	op := sandbox.Operation{ID: "op1", Kind: sandbox.OpTemplatePull, State: sandbox.OpRunning}
+	if out := s.apiOperation(&op); out.Download != nil {
+		t.Errorf("download %+v of an operation with none", out.Download)
+	}
+	op.Download = &sandbox.Download{DoneBytes: 3, TotalBytes: 7}
+	b, err := json.Marshal(s.apiOperation(&op))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"download":{"done_bytes":3,"total_bytes":7}`) {
+		t.Errorf("operation %s", b)
+	}
+	// The event of the operation does not have it.
+	if b, err = json.Marshal(&op); err != nil || strings.Contains(string(b), "ownload") {
+		t.Errorf("event data %s, %v", b, err)
 	}
 }

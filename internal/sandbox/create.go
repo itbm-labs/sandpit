@@ -749,7 +749,9 @@ func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(
 	defer done()
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)
 	defer cancel()
-	t, err := m.tpl.PullWith(pctx, ref, m.pullOptions(ctx, e), progress)
+	opts := m.pullOptions(ctx, e)
+	opts.Bytes = m.downloadBytes(ctx)
+	t, err := m.tpl.PullWith(pctx, ref, opts, progress)
 	if err == nil {
 		return t, nil
 	}

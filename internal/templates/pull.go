@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,11 @@ type call struct {
 	next     int
 	canceled bool
 	last     string
+	// bytes are the functions of the waiters that get the bytes of the
+	// download, and doneBytes and totalBytes are the last bytes
+	// (download.go).
+	bytes                 map[int]func(done, total int64)
+	doneBytes, totalBytes int64
 	// emitMu makes the progress calls one at a time.
 	emitMu sync.Mutex
 }
@@ -49,6 +55,7 @@ func (c *call) join(progress func(string)) (int, bool) {
 func (c *call) leave(id int) {
 	c.mu.Lock()
 	delete(c.waiters, id)
+	delete(c.bytes, id)
 	if len(c.waiters) == 0 {
 		c.canceled = true
 		c.cancel()
@@ -98,6 +105,7 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 		go s.run(pctx, src, key, opts, c)
 	}
 	s.mu.Unlock()
+	c.onBytes(id, opts.Bytes)
 
 	if joined && progress != nil {
 		c.mu.Lock()
@@ -123,6 +131,8 @@ func (s *store) pull(ctx context.Context, ref string, opts PullOptions, progress
 }
 
 func (s *store) run(ctx context.Context, src source, key string, opts PullOptions, c *call) {
+	// All callers of the call get the bytes, not only the first one.
+	opts.Bytes = c.emitBytes
 	t, err := s.doPull(ctx, src, opts, c.emit)
 	s.mu.Lock()
 	if s.inflight[key] == c {
@@ -260,7 +270,7 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 	if src.kind != kindRegistry {
 		verb = "copying"
 	}
-	if err := s.writeLayers(ctx, img, mf.Layers, verb, emit); err != nil {
+	if err := s.writeLayers(ctx, img, mf.Layers, verb, emit, opts.Bytes); err != nil {
 		return nil, nil, err
 	}
 	if err := s.writeBlob(ctx, mf.Config.Digest, int64(len(rawCfg)), func() (io.ReadCloser, error) {
@@ -380,20 +390,40 @@ func imageConfig(cfg *v1.ConfigFile) ImageConfig {
 	}
 }
 
-// writeLayers downloads the layer blobs, a few at a time.
-func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, verb string, emit func(string)) error {
+// writeLayers downloads the layer blobs, a few at a time. bytes gets the
+// bytes of the download, and 0, 0 at its end.
+func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descriptor, verb string, emit func(string), bytes func(done, total int64)) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	sem := make(chan struct{}, downloadJobs)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var firstErr error
+	missing := make([]bool, len(layers))
+	dl := &download{report: bytes}
+	seen := map[v1.Hash]bool{}
 	for i, l := range layers {
 		p, err := s.blobPath(l.Digest)
 		if err != nil {
 			return err
 		}
 		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Size() == l.Size {
+			continue
+		}
+		missing[i] = true
+		// An image can have the same layer more than one time. The sizes
+		// come from the registry, so the sum must not overflow.
+		if !seen[l.Digest] && l.Size > 0 && l.Size <= math.MaxInt64-dl.total {
+			seen[l.Digest] = true
+			dl.total += l.Size
+		}
+	}
+	if dl.total > 0 {
+		bytes(0, dl.total)
+		defer bytes(0, 0)
+	}
+	sem := make(chan struct{}, downloadJobs)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for i, l := range layers {
+		if !missing[i] {
 			continue
 		}
 		select {
@@ -413,7 +443,11 @@ func (s *store) writeLayers(ctx context.Context, img v1.Image, layers []v1.Descr
 				if err != nil {
 					return nil, err
 				}
-				return layer.Compressed()
+				rc, err := layer.Compressed()
+				if err != nil {
+					return nil, err
+				}
+				return dl.reader(rc), nil
 			})
 			if err != nil {
 				mu.Lock()

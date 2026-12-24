@@ -649,13 +649,13 @@ paths:
       summary: Cancel a long operation.
       description: |
         Cancels an operation that has not ended. These kinds can be
-        cancelled: `secret.login`, `template.save`, `template.import`,
-        `sandbox.import`, `kit.pull` and `mcp.login`. The operation then
-        ends in the state `failed`, with the error code `conflict` and the
-        message "the operation was cancelled". An operation of another kind,
-        or an operation that has ended, gives `conflict`. To cancel a
-        `secret.login` or an `mcp.login` operation, a token needs the scope
-        `admin`.
+        cancelled: `secret.login`, `template.pull`, `template.save`,
+        `template.import`, `sandbox.import`, `kit.pull` and `mcp.login`. The
+        operation then ends in the state `failed`, with the error code
+        `conflict` and the message "the operation was cancelled". An
+        operation of another kind, or an operation that has ended, gives
+        `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
+        a token needs the scope `admin`.
       responses:
         "202":
           description: The operation. It ends soon after the answer.
@@ -2662,8 +2662,20 @@ components:
         sandbox: {$ref: "#/components/schemas/Sandbox"}
         template: {$ref: "#/components/schemas/Template"}
         login: {$ref: "#/components/schemas/SecretLogin"}
+        download: {$ref: "#/components/schemas/Download"}
         created_at: {type: string, format: date-time}
         finished_at: {type: [string, "null"], format: date-time}
+    Download:
+      type: object
+      description: |
+        The download of the layers of a template image. An operation has it
+        only while it downloads layers. The layers that the host has already
+        do not count. The `operation` events never have it: poll the
+        operation.
+      required: [done_bytes, total_bytes]
+      properties:
+        done_bytes: {type: integer, format: int64, minimum: 0}
+        total_bytes: {type: integer, format: int64, minimum: 1}
     ExecCreate:
       type: object
       properties:

@@ -31,8 +31,8 @@ import (
 //     as mcplogin.go says. Any other operation gives 409.
 //   - DELETE /v1/operations/{id} cancels a login that has not ended: the
 //     operation fails with the code conflict and the message "the
-//     operation was cancelled". It cancels a template save in the same
-//     way (templatesave.go). Any other operation gives 409.
+//     operation was cancelled". It cancels the other operations of
+//     cancelKinds in the same way. Any other operation gives 409.
 //
 // A login that completes sets the secret entry of the scope and the
 // service, with an oauth field of the origin host. With FailLogin, the
@@ -262,6 +262,7 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 // cancels, as in the daemon.
 var cancelKinds = map[api.OperationKind]bool{
 	api.OperationKindSecretLogin:    true,
+	api.OperationKindTemplatePull:   true,
 	api.OperationKindTemplateSave:   true,
 	api.OperationKindSandboxImport:  true,
 	api.OperationKindTemplateImport: true,
@@ -271,8 +272,8 @@ var cancelKinds = map[api.OperationKind]bool{
 
 // CancelOperation implements api.ServerInterface. As in the daemon, only
 // an operation of a kind of cancelKinds that has not ended can be
-// cancelled: an OAuth login, a template save (templatesave.go), an import
-// or a kit pull.
+// cancelled: an OAuth login, a template pull, a template save
+// (templatesave.go), an import or a kit pull.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -286,8 +287,8 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 		return
 	case !cancelKinds[op.Kind]:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
-			"Only an OAuth login (secret.login or mcp.login), a template save (template.save), "+
-				"an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")
+			"Only an OAuth login (secret.login or mcp.login), a template pull (template.pull), "+
+				"a template save (template.save), an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")
 		return
 	}
 	answer := *op
@@ -295,6 +296,7 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	op.State = api.OperationStateFailed
 	op.Error = &api.Error{Code: "conflict", Message: "the operation was cancelled"}
 	op.FinishedAt = &now
+	op.Download = nil
 	delete(s.logins.coded, id)
 	if op.Login != nil && op.Kind == api.OperationKindSecretLogin {
 		s.publishLogin(op, "cancelled", "the login was cancelled")

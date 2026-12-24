@@ -301,17 +301,24 @@ the event stream. The daemon keeps a finished operation for 1 hour.
 - When it ends, an operation has `sandbox` with the sandbox, and a
   `template.pull`, a `template.save` or a `template.import` has `template`
   with the template.
+- While an operation downloads the layers of a template, it has `download`
+  with `done_bytes` and `total_bytes`. The layers that the host has already
+  do not count. The `operation` events never have it, so poll
+  `GET /v1/operations/{id}` to show the progress of a download.
 - A `secret.login` or an `mcp.login` has `login`, which tells you what to
   do. Only the answers of the API have `login`, and only for a caller with
   the `admin` scope. The `operation` events never have it. See
   [OAuth logins](#oauth-logins).
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
-  has not ended: `secret.login`, `mcp.login`, `template.save`,
-  `template.import`, `kit.pull` and `sandbox.import`. A cancel of a login
-  needs the `admin` scope. The answer is `202` with the operation. The
-  operation then ends in the state `failed`, with the code `conflict` and
-  the message "the operation was cancelled". An operation of another kind,
-  or an operation that has ended, gives `409 conflict`.
+  has not ended: `secret.login`, `mcp.login`, `template.pull`,
+  `template.save`, `template.import`, `kit.pull` and `sandbox.import`. A
+  cancel of a login needs the `admin` scope. The answer is `202` with the
+  operation. The operation then ends in the state `failed`, with the code
+  `conflict` and the message "the operation was cancelled". An operation of
+  another kind, or an operation that has ended, gives `409 conflict`.
+- To stop a `sandbox.create`, remove its sandbox with
+  `DELETE /v1/sandboxes/{id}?force=true`. This also stops the pull of the
+  template.
 
 ## Sandboxes
 

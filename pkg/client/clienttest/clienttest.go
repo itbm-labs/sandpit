@@ -59,6 +59,9 @@ type PutFiles struct {
 	Tar     []byte
 }
 
+// pullBytes is the size of the download of each template pull of the fake.
+const pullBytes = 48 << 20
+
 // Server is a fake sandpitd. Change its fields only under Lock and Unlock,
 // or before the first request.
 type Server struct {
@@ -118,8 +121,12 @@ type Server struct {
 	Answers map[string]api.ApprovalAnswer
 	// Templates on the host.
 	Templates []api.Template
-	// Pulls records the references of template pulls.
+	// Pulls records the references of template pulls. A pull shows a
+	// download of pullBytes while it runs.
 	Pulls []string
+	// NoDownload makes the fake a daemon of an old version: a pull does not
+	// show its download.
+	NoDownload bool
 	// Saves records the template saves that the fake accepted (see
 	// templatesave.go).
 	Saves []api.TemplateSave
@@ -804,9 +811,14 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 			}
 			now := time.Now().UTC()
 			op.FinishedAt = &now
+			op.Download = nil
 		} else {
 			op.State = api.OperationStateRunning
 			op.Progress = ptr(fmt.Sprintf("step %d", s.opSeen[id]))
+			if op.Kind == api.OperationKindTemplatePull && !s.NoDownload {
+				// The last poll has the whole download.
+				op.Download = &api.Download{DoneBytes: pullBytes * int64(s.opSeen[id]) / int64(s.OpPolls), TotalBytes: pullBytes}
+			}
 		}
 	}
 	writeJSON(w, http.StatusOK, op)

@@ -666,6 +666,17 @@ type Operation struct {
 	// not in the JSON form of the operation, and an operation event never
 	// shows it. Only the API answers of the operation show it.
 	Login *oauth.HostLogin `json:"-"`
+	// Download is the download of the layers of a template while the
+	// operation pulls one, or nil. It changes some times each second, so no
+	// event tells about it, and it is not in the events. Only the API
+	// answers of the operation show it.
+	Download *Download `json:"-"`
+}
+
+// Download is the state of a download.
+type Download struct {
+	DoneBytes  int64
+	TotalBytes int64
 }
 
 // ExecRequest is the input of Exec.
