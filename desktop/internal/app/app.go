@@ -548,27 +548,40 @@ func logAction(logger *slog.Logger, err error) {
 	}
 }
 
+// boundServices returns the services that the app binds: every service of
+// the set, and nothing else. Wails v3.1 uses only the MarshalError function
+// of each service for the errors of its methods, not the one of the
+// application. A service with no such function sends its errors with the
+// field names of the Go type, and the front end then shows a generic text
+// in place of the message and the hint.
+func boundServices(set *services.Set) []application.Service {
+	o := application.ServiceOptions{MarshalError: services.MarshalError}
+	// The binding generator reads these calls, so each service has its own
+	// call.
+	return []application.Service{
+		application.NewServiceWithOptions(set.Sandbox, o),
+		application.NewServiceWithOptions(set.Terminal, o),
+		application.NewServiceWithOptions(set.Network, o),
+		application.NewServiceWithOptions(set.Approval, o),
+		application.NewServiceWithOptions(set.Secret, o),
+		application.NewServiceWithOptions(set.Template, o),
+		application.NewServiceWithOptions(set.System, o),
+		application.NewServiceWithOptions(set.Prefs, o),
+		application.NewServiceWithOptions(set.App, o),
+		application.NewServiceWithOptions(set.Update, o),
+		application.NewServiceWithOptions(set.Kit, o),
+		application.NewServiceWithOptions(set.Mcp, o),
+		application.NewServiceWithOptions(set.Display, o),
+	}
+}
+
 // Options returns the options of the Wails application for a set of
 // services. Every service of the set is bound, and nothing else.
 func Options(set *services.Set) application.Options {
 	return application.Options{
-		Name:        "Sandpit",
-		Description: "Run AI coding agents in sandboxes",
-		Services: []application.Service{
-			application.NewService(set.Sandbox),
-			application.NewService(set.Terminal),
-			application.NewService(set.Network),
-			application.NewService(set.Approval),
-			application.NewService(set.Secret),
-			application.NewService(set.Template),
-			application.NewService(set.System),
-			application.NewService(set.Prefs),
-			application.NewService(set.App),
-			application.NewService(set.Update),
-			application.NewService(set.Kit),
-			application.NewService(set.Mcp),
-			application.NewService(set.Display),
-		},
+		Name:         "Sandpit",
+		Description:  "Run AI coding agents in sandboxes",
+		Services:     boundServices(set),
 		MarshalError: services.MarshalError,
 		// Info and higher only: Wails logs the arguments of each call at
 		// the debug level, and an argument can be a secret value. The log

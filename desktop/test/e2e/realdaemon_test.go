@@ -129,7 +129,34 @@ func findRunsc(t testing.TB) string {
 // and the templates, and stops the daemon.
 func startRealDaemon(t testing.TB, template string) *realDaemon {
 	t.Helper()
-	runsc := findRunsc(t)
+	settings := map[string]any{
+		"backend": "gvisor",
+		"runsc":   map[string]any{"path": findRunsc(t)},
+		// The shell agent uses the template of the test.
+		"agents": map[string]any{"shell": template},
+	}
+	if ca := os.Getenv(upstreamCAEnv); ca != "" {
+		settings["network"] = map[string]any{"upstream_ca_file": ca}
+	}
+	d := startSandpitd(t, settings)
+	var last string
+	for attempt := 1; attempt <= 3; attempt++ {
+		out, err := d.cli(5*time.Minute, "template", "pull", template)
+		if err == nil {
+			return d
+		}
+		last = fmt.Sprintf("%v\n%s", err, out)
+		time.Sleep(time.Duration(attempt) * 3 * time.Second)
+	}
+	t.Fatalf("pull the template %s: %s", template, last)
+	return nil
+}
+
+// startSandpitd starts sandpitd with settings in new folders. At the end of
+// the test, it removes the sandboxes and the templates, and stops the
+// daemon.
+func startSandpitd(t testing.TB, settings map[string]any) *realDaemon {
+	t.Helper()
 	bin := daemonPrograms(t)
 	base, err := os.MkdirTemp("", "sandpit-desktop-e2e-d-")
 	if err != nil {
@@ -160,15 +187,6 @@ func startRealDaemon(t testing.TB, template string) *realDaemon {
 		if err := os.Chmod(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-	}
-	settings := map[string]any{
-		"backend": "gvisor",
-		"runsc":   map[string]any{"path": runsc},
-		// The shell agent uses the template of the test.
-		"agents": map[string]any{"shell": template},
-	}
-	if ca := os.Getenv(upstreamCAEnv); ca != "" {
-		settings["network"] = map[string]any{"upstream_ca_file": ca}
 	}
 	// JSON is also YAML.
 	b, err := json.MarshalIndent(settings, "", "  ")
@@ -224,18 +242,7 @@ func startRealDaemon(t testing.TB, template string) *realDaemon {
 		_, err := d.client.Health(ctx)
 		return err
 	})
-
-	var last string
-	for attempt := 1; attempt <= 3; attempt++ {
-		out, err := d.cli(5*time.Minute, "template", "pull", template)
-		if err == nil {
-			return d
-		}
-		last = fmt.Sprintf("%v\n%s", err, out)
-		time.Sleep(time.Duration(attempt) * 3 * time.Second)
-	}
-	t.Fatalf("pull the template %s: %s", template, last)
-	return nil
+	return d
 }
 
 // env returns the environment of sandpitd and sandpit: the folders of the

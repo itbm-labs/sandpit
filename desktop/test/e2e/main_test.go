@@ -3,7 +3,7 @@
 // Package e2e has the end-to-end tests of the desktop app. The tests run
 // the real app under Xvfb, on a private D-Bus session bus, against a fake
 // daemon (package clienttest and the command sandpit-desktop-fake), and
-// two tests against a real sandpitd with the gVisor backend.
+// some tests against a real sandpitd. Two of these use the gVisor backend.
 //
 // Run the tests on Linux with "make desktop-frontend desktop-e2e", or
 // with:
@@ -41,7 +41,8 @@
 // TestDesktopRealDaemon and TestDesktopRealDisplay also read the variables
 // of the end-to-end tests of the daemon (test/e2e): SANDPIT_E2E_RUNSC,
 // SANDPIT_E2E_UPSTREAM_CA, SANDPIT_E2E_TEMPLATE and SANDPIT_E2E_BIN (see
-// realdaemon_test.go). The app never runs as root, so these tests run only
+// realdaemon_test.go). TestDesktopDaemonError also runs a real sandpitd, but
+// it needs no gVisor. The app never runs as root, so these tests run only
 // as a user that is not root, with a rootless daemon.
 // SANDPIT_DESKTOP_E2E_ROOT=1 lets them run as root, with a daemon that
 // runs as root, for a host where only root can run gVisor.

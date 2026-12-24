@@ -1520,7 +1520,10 @@ a React front end in `desktop/frontend`. The user guide is
   (package `tray`), the approval window (package `approvalui`), the
   notifications, the start at login and the updater. With package `main`,
   it is the only package that imports Wails, so the tests of the other
-  packages need no GTK.
+  packages need no GTK. Each service has the function
+  `services.MarshalError` in its own Wails options. Wails does not use the
+  function of the application for the errors of a service, and a service
+  with no function shows generic error texts.
 - Package `services` has the bound services. A page of the app can call
   each exported method, so the front end is not a trust boundary. Each
   method checks its own input. `OpenURL` opens only `https` URLs, after a

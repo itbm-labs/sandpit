@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -38,6 +39,7 @@ func TestOptions(t *testing.T) {
 	if len(o.Services) != 13 {
 		t.Errorf("the app binds %d services, want 13", len(o.Services))
 	}
+	checkMarshalers(t, o.Services)
 	if o.MarshalError == nil || o.Assets.Handler == nil || !o.Assets.DisableLogging {
 		t.Errorf("options = %+v", o)
 	}
@@ -70,6 +72,28 @@ func TestOptions(t *testing.T) {
 	// none that starts with a digit.
 	if !regexp.MustCompile(`^[A-Za-z_-][A-Za-z0-9_-]*(\.[A-Za-z_-][A-Za-z0-9_-]*)+$`).MatchString(o.Linux.ApplicationID) {
 		t.Errorf("application ID %q is not valid", o.Linux.ApplicationID)
+	}
+}
+
+// checkMarshalers checks that each service sends its errors with
+// services.MarshalError. Wails does not use the MarshalError function of
+// the application for the methods of a service, and it has no way to read
+// the options of a service, so the test reads the private field.
+func checkMarshalers(t *testing.T, list []application.Service) {
+	t.Helper()
+	for _, s := range list {
+		name := reflect.TypeOf(s.Instance()).String()
+		f := reflect.ValueOf(s).FieldByName("options").FieldByName("MarshalError")
+		if !f.IsValid() {
+			t.Fatal("application.Service has no options.MarshalError: check how Wails marshals the errors of a service")
+		}
+		if f.IsNil() {
+			t.Errorf("the service %s has no MarshalError, so the page shows a generic text for its errors", name)
+			continue
+		}
+		if f.Pointer() != reflect.ValueOf(services.MarshalError).Pointer() {
+			t.Errorf("the service %s has another MarshalError", name)
+		}
 	}
 }
 
