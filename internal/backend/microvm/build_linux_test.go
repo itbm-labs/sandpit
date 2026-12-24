@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
@@ -317,6 +318,15 @@ func TestSweepBuildDirs(t *testing.T) {
 	})
 	if err := os.WriteFile(filepath.Join(live, vmmconf.PIDFile), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
+	}
+	// Directly after the start, the kernel can still show an empty command
+	// line. A real helper writes its own PID file, so it has its command
+	// line before the file exists.
+	liveCfg := filepath.Join(live, vmmconf.ConfigFile)
+	for deadline := time.Now().Add(10 * time.Second); !isHelper(cmd.Process.Pid, liveCfg); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("isHelper does not find the fake helper")
+		}
 	}
 	d.mu.Lock()
 	d.builds["cccccccccccc"] = true
