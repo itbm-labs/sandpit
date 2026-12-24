@@ -2,7 +2,7 @@
 
 The transports connect to a Unix socket, to a named pipe on Windows, to a
 tcp:// host with mutual TLS 1.3, or to an ssh:// host through the ssh
-program of the system (see sandpit.transport_ssh). They send each request
+program of the system (see sandpit_sdk.transport_ssh). They send each request
 to the daemon of the host, whatever the host in the URL of the request,
 and they refuse a request for another origin. They remove the Origin
 header and the Sec-Fetch-* headers, because the daemon refuses the
@@ -87,8 +87,8 @@ def resolve_host(host: str = "", paths: PathEnv | None = None) -> DaemonHost:
 
     An empty value selects the local daemon: the socket in the runtime
     folder, or the named pipe of the user on Windows (see
-    sandpit.paths.default_socket). Then resolve_host checks the runtime
-    folder (see sandpit.paths.check_runtime_dir). Another value must have
+    sandpit_sdk.paths.default_socket). Then resolve_host checks the runtime
+    folder (see sandpit_sdk.paths.check_runtime_dir). Another value must have
     one of the forms of parse_host: unix://, an absolute path, npipe://
     (Windows), ssh:// or tcp://.
 

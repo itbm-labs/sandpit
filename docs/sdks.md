@@ -19,7 +19,7 @@ For the Go SDK, see [Go SDK](api.md#go-sdk).
 | --- | --- | --- |
 | Source folder | `sdk/typescript` | `sdk/python` |
 | Package | `sandpit-sdk` on npm | `sandpit-sdk` on PyPI |
-| Import | `import { Sandpit } from "sandpit-sdk"` | `import sandpit` |
+| Import | `import { Sandpit } from "sandpit-sdk"` | `import sandpit_sdk` |
 | Runtime | Node.js 20.18.1 or later, as an ES module | Python 3.11 or later |
 | Clients | `Sandpit`, with promises | `Client` (sync) and `AsyncClient` (asyncio, or trio through AnyIO) |
 
@@ -42,11 +42,20 @@ installs a pre-release only with `--pre` or with the exact version.
 
 ## Install the SDKs
 
-The release jobs that publish the packages to npm and PyPI are off at
-this time. See [Publish the packages](#publish-the-packages). Until a
-release publishes the packages, install them from the repository.
+The packages are not on npm or PyPI yet. The jobs that publish them are
+off (see [Publish the packages](#publish-the-packages)). Do not install a
+package with the name `sandpit-sdk` from a registry before this page says
+that it is there. The packages with the name `sandpit` on npm and PyPI are
+other projects.
 
-To install the TypeScript package from the repository:
+Install the SDKs from the repository. First get the code:
+
+```console
+$ git clone https://github.com/itbm-labs/sandpit.git
+$ cd sandpit
+```
+
+To install the TypeScript package:
 
 1. Build the package in the repository:
 
@@ -64,20 +73,16 @@ To install the TypeScript package from the repository:
    $ npm install /path/to/sandpit-sdk-VERSION.tgz
    ```
 
-To install the Python package from the repository, run `pip` in the root
-folder of the repository:
+To install the Python package, run `pip` in the root folder of the
+repository:
 
 ```console
 $ pip install ./sdk/python
 ```
 
-After a release publishes the packages, install them from the
-registries:
-
-```console
-$ npm install sandpit-sdk
-$ pip install sandpit-sdk
-```
+The import name of the Python package is `sandpit_sdk`. The name `sandpit`
+belongs to another package on PyPI, so the two packages can be in one
+virtual environment.
 
 ## Connect to a daemon
 
@@ -170,9 +175,9 @@ Python:
 ```python
 import sys
 
-import sandpit
+import sandpit_sdk
 
-with sandpit.Client.from_env() as sp:
+with sandpit_sdk.Client.from_env() as sp:
     op = sp.create_sandbox({"agent": "shell", "name": "sdk-demo", "mode": "mountless", "start": True})
     sp.wait(op.id)
     ex = sp.create_exec("sdk-demo", {"cmd": ["echo", "hello"]})
@@ -182,7 +187,7 @@ with sandpit.Client.from_env() as sp:
 ```
 
 The async client of the Python SDK has the same helpers. Use it with
-`async with sandpit.AsyncClient.from_env() as sp:`.
+`async with sandpit_sdk.AsyncClient.from_env() as sp:`.
 
 ## Text and files from a sandbox
 
@@ -190,9 +195,9 @@ Some data comes from the guest, for example the output of a command, the
 events of a sandbox, a patch or a tar stream. Do not trust this data.
 
 - Remove the control characters from guest text before you show it on a
-  terminal. The Python SDK has `sandpit.clean_text` for this.
+  terminal. The Python SDK has `sandpit_sdk.clean_text` for this.
 - Write a tar stream of `copyFrom` or `copy_from` to the host only after
-  you check each entry. The Python SDK has `sandpit.extract_tar`, which
+  you check each entry. The Python SDK has `sandpit_sdk.extract_tar`, which
   refuses unsafe entries. The TypeScript SDK does not read tar entries:
   refuse entries with `..`, absolute paths and links that point out of
   the target folder.

@@ -190,7 +190,7 @@ result is not the same as the committed files.
 ### The SDKs
 
 The SDKs have generated code too: `sdk/typescript/src/generated` and
-`sdk/python/src/sandpit/_generated`. After a change of
+`sdk/python/src/sandpit_sdk/_generated`. After a change of
 `api/openapi.yaml`, run `make sdk-generate` and commit the result.
 `make sdk-check` fails when the generated code is not current.
 

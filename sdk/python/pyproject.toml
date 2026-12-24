@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "sandpit-sdk"
-# scripts/sdk-version.sh writes the version here and in src/sandpit/_version.py.
+# scripts/sdk-version.sh writes the version here and in src/sandpit_sdk/_version.py.
 version = "0.1.0.dev0"
 description = "The Python SDK of the Sandpit daemon API"
 readme = "README.md"
@@ -33,10 +33,10 @@ test = [
 Source = "https://github.com/itbm-labs/sandpit/tree/main/sdk/python"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/sandpit"]
+packages = ["src/sandpit_sdk"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/sandpit", "README.md", "pyproject.toml"]
+include = ["src/sandpit_sdk", "README.md", "pyproject.toml"]
 
 [tool.ruff]
 line-length = 120
@@ -50,12 +50,12 @@ select = ["E", "F", "W", "I", "UP", "B", "C4", "SIM", "RUF"]
 # openapi-python-client writes this code. The post hooks of
 # openapi-python-client.yaml fix and format it with ruff, but some rules do
 # not suit generated code.
-"src/sandpit/_generated/**" = ["E501", "B", "C4", "SIM", "RUF", "UP"]
+"src/sandpit_sdk/_generated/**" = ["E501", "B", "C4", "SIM", "RUF", "UP"]
 # The tests have text in other scripts on purpose.
 "tests/**" = ["RUF001", "RUF043"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["sandpit"]
+known-first-party = ["sandpit_sdk"]
 
 [tool.mypy]
 python_version = "3.11"
@@ -63,7 +63,7 @@ strict = true
 files = ["src"]
 
 [[tool.mypy.overrides]]
-module = ["sandpit._generated", "sandpit._generated.*"]
+module = ["sandpit_sdk._generated", "sandpit_sdk._generated.*"]
 # The generated code is not written for strict mode.
 disallow_any_generics = false
 warn_return_any = false
