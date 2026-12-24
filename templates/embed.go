@@ -347,6 +347,42 @@ func IsCurrent(ref, base string) bool {
 	return err == nil && n == want
 }
 
+// Choose returns the template reference of a new sandbox of agent, by the
+// rules of the daemon: the template of the request, then the template of
+// the agent in the settings, then the default template of the agent for the
+// base image of the settings (see BaseImage). request and setting can be
+// empty.
+//
+// build is the official agent template that makes ref on this computer, or
+// nil when no build can make ref: ref is another image, or the official
+// name of another Sandpit version or base image.
+func Choose(agent, request, setting, base string) (ref string, build *Template) {
+	ref = strings.TrimSpace(request)
+	if ref == "" {
+		ref = strings.TrimSpace(setting)
+	}
+	if ref == "" {
+		t, ok := ForAgent(agent)
+		if !ok {
+			return base, nil
+		}
+		r, err := t.Ref(base)
+		if err != nil {
+			return "", nil
+		}
+		return r, &t
+	}
+	name, _, ok := ParseRef(ref)
+	if !ok || !IsCurrent(ref, base) {
+		return ref, nil
+	}
+	t, ok := Lookup(name)
+	if !ok {
+		return ref, nil
+	}
+	return ref, &t
+}
+
 // WriteContext writes the build context of the template into the folder
 // dir, in the layout of the repository: dir/templates/docker-bake.hcl and
 // dir/templates/<name>/. Run the bake file from dir. dir must exist and

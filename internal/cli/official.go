@@ -143,28 +143,10 @@ func (a *app) ensureOfficial(ctx context.Context, c *client.Client, req api.Sand
 	}
 	v := a.daemonView(ctx, c)
 	base := v.settings.BaseImage()
-	ref := ""
-	switch {
-	case req.Template != nil && strings.TrimSpace(*req.Template) != "":
-		ref = *req.Template
-	case strings.TrimSpace(v.settings.Agents[req.Agent]) != "":
-		ref = v.settings.Agents[req.Agent]
-	default:
-		tp, ok := officialtemplates.ForAgent(req.Agent)
-		if !ok {
-			return nil
-		}
-		r, err := tp.Ref(base)
-		if err != nil {
-			return nil
-		}
-		ref = r
-	}
-	name, _, ok := officialtemplates.ParseRef(ref)
-	if !ok || !officialtemplates.IsCurrent(ref, base) {
+	ref, tp := officialtemplates.Choose(req.Agent, str(req.Template), v.settings.Agents[req.Agent], base)
+	if tp == nil {
 		return nil
 	}
-	tp, _ := officialtemplates.Lookup(name)
 	if have, err := a.hasTemplate(ctx, c, ref); err != nil || have {
 		return err
 	}
@@ -181,7 +163,7 @@ func (a *app) ensureOfficial(ctx context.Context, c *client.Client, req api.Sand
 		return err
 	}
 	a.infof("Building the %s template. This happens once for each Sandpit version and can take some minutes.", tp.Name)
-	op, err := a.buildOfficial(ctx, c, v, tp, base, ref, nil, false)
+	op, err := a.buildOfficial(ctx, c, v, *tp, base, ref, nil, false)
 	if err != nil {
 		return err
 	}

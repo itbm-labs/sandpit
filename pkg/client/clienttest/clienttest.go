@@ -78,8 +78,15 @@ type Server struct {
 	OpPolls int
 	opSeen  map[string]int
 	opDone  map[string]func(*api.Operation)
+	// opPulls holds the IDs of the operations that show a download.
+	opPulls map[string]bool
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// StrictCreate makes a create follow more rules of the daemon (see
+	// create.go): it refuses an official agent template that is not in
+	// Templates, it uses the sandbox that exists for the same agent, folder
+	// and mode, and it downloads another template that is not in Templates.
+	StrictCreate bool
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error
@@ -220,6 +227,7 @@ func StartAt(socket string) (*Server, error) {
 		OpPolls:      1,
 		opSeen:       map[string]int{},
 		opDone:       map[string]func(*api.Operation){},
+		opPulls:      map[string]bool{},
 		Execs:        map[string]*Exec{},
 		Files:        map[string][]byte{},
 		SecretValues: map[string]string{},
@@ -683,8 +691,20 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		writeAPIError(w, e)
 		return
 	}
-	created := s.addSandbox(sb)
 	start := req.Start == nil || *req.Start
+	var pull *api.Template
+	if s.StrictCreate {
+		if e := s.strictCreate(&sb, req.Name == nil); e != nil {
+			writeAPIError(w, e)
+			return
+		}
+		if old := s.sameSandbox(&sb, req.Name); old != nil {
+			writeJSON(w, http.StatusAccepted, s.reuseOp(old, start))
+			return
+		}
+		pull = s.missingTemplate(sb.Template.Ref)
+	}
+	created := s.addSandbox(sb)
 	fail := s.FailCreate
 	op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
 		if fail != nil {
@@ -692,6 +712,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 			op.Error = fail
 			created.State = api.SandboxStateError
 			return
+		}
+		if pull != nil {
+			s.Templates = append(s.Templates, *pull)
 		}
 		if start {
 			created.State = api.SandboxStateRunning
@@ -701,6 +724,9 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		c := *created
 		op.Sandbox = &c
 	})
+	if pull != nil {
+		s.opPulls[op.Id] = true
+	}
 	writeJSON(w, http.StatusAccepted, op)
 }
 
@@ -746,6 +772,9 @@ func (s *Server) DeleteSandbox(w http.ResponseWriter, _ *http.Request, id string
 		return
 	}
 	sid := sb.Id
+	if force {
+		s.stopCreate(sid)
+	}
 	op := s.newOp(api.OperationKindSandboxRemove, sid, func(*api.Operation) {
 		if gone := s.Sandboxes[sid]; gone != nil {
 			s.portEventsLocked(gone, portRemoved)
@@ -815,7 +844,7 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 		} else {
 			op.State = api.OperationStateRunning
 			op.Progress = ptr(fmt.Sprintf("step %d", s.opSeen[id]))
-			if op.Kind == api.OperationKindTemplatePull && !s.NoDownload {
+			if (op.Kind == api.OperationKindTemplatePull || s.opPulls[id]) && !s.NoDownload {
 				// The last poll has the whole download.
 				op.Download = &api.Download{DoneBytes: pullBytes * int64(s.opSeen[id]) / int64(s.OpPolls), TotalBytes: pullBytes}
 			}
