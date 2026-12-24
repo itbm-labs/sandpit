@@ -204,6 +204,43 @@ func TestSSHExec(t *testing.T) {
 	}
 }
 
+// The last output of a command waits in its pipe for a slow SSH client when
+// the command exits, and a background process keeps the pipe open. The
+// client gets the output before the end of the channel.
+func TestSSHExecSlowClientGetsAllOutput(t *testing.T) {
+	defer func(d time.Duration) { drainTimeout = d }(drainTimeout)
+	drainTimeout = 50 * time.Millisecond
+	g := startGuest(t, guestproto.Config{}, nil)
+	c := sshDial(t, g, "agent")
+	s, err := c.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var out countWriter
+	slow, fast := io.Pipe()
+	s.Stdout = fast
+	var errOut testWriter
+	s.Stderr = &errOut
+	if err := s.Start("sleep 60 & " + fillPipe); err != nil {
+		t.Fatal(err)
+	}
+	read := make(chan struct{})
+	go func() {
+		defer close(read)
+		time.Sleep(3 * time.Second) // the command exits, and nobody reads
+		_, _ = io.Copy(&out, slow)
+	}()
+	if err := s.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	_ = fast.Close()
+	<-read
+	if want := filledBytes(t, errOut.String()); out.n != want {
+		t.Fatalf("got %d bytes, want %d", out.n, want)
+	}
+}
+
 // The users of the request can log in. Another name gets a banner with
 // the valid names, and the server closes the connection.
 func TestSSHUsers(t *testing.T) {
