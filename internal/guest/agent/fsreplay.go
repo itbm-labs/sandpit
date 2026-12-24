@@ -11,6 +11,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -30,6 +31,7 @@ import (
 //
 //	Host event                     Guest operation                   Guest events
 //	create, write, rename (file)   open O_WRONLY, fchmod, close      OPEN, ATTRIB, CLOSE_WRITE
+//	the same (program)             open O_RDONLY, fchmod, close      OPEN, ACCESS, ATTRIB, CLOSE_NOWRITE
 //	attrib (file)                  open O_RDONLY, fchmod, close      OPEN, ATTRIB, CLOSE_NOWRITE
 //	create, rename (folder)        fchmod the folder and its parent  ATTRIB on both
 //	write, attrib (folder)         fchmod the folder                 ATTRIB
@@ -44,6 +46,14 @@ import (
 // cannot open a file of mode 0444 for writing. The guest then gets OPEN,
 // ATTRIB and CLOSE_NOWRITE.
 //
+// The replay never opens a program for writing. While a file is open for
+// writing, the kernel refuses to start it (ETXTBSY), so a script that the
+// sandbox writes and starts at once could fail. A program is a file with an
+// execute bit that starts with "#!" or with the ELF magic number
+// (openProgram). The mode alone does not tell: on a Windows host, each file
+// that the host makes can have all the execute bits. The replay must read
+// the start of the file, which gives the event ACCESS.
+//
 // The replay cannot make IN_MODIFY, IN_CREATE, IN_DELETE or IN_MOVED_*
 // without a change of the data or the names on the host. fallocate gives
 // IN_MODIFY, but it also changes the host file, and the host watcher then
@@ -51,8 +61,8 @@ import (
 //
 // The replay skips symbolic links, paths that are not local to the root,
 // files that are not regular files or folders, and paths that are gone.
-// It also skips files on a read-only mount (EROFS) and programs that run
-// (ETXTBSY). The FSAck counts the skipped events.
+// It also skips files on a read-only mount (EROFS) and running programs that
+// openProgram does not know (ETXTBSY). The FSAck counts the skipped events.
 //
 // In a microVM, the shares are virtio-fs. The guest kernel keeps the inode
 // that a name leads to for the time that the host side gives with a lookup
@@ -483,14 +493,21 @@ func dropNames(p string, magic int64, flags uintptr) error {
 // with flag, sets the mode that the file has, and closes the file. fi is
 // the Lstat result of p. The open does not truncate the file and the
 // replay writes no data, so the content and the modification time do not
-// change. When the open with O_WRONLY fails with EACCES, it opens the file
-// with O_RDONLY.
+// change. When the file is a program, or when the open with O_WRONLY fails
+// with EACCES, it opens the file with O_RDONLY.
 func replayTouchFile(root *os.Root, p string, fi fs.FileInfo, flag int) error {
 	// os.Root follows a symbolic link that stays in the root, also with
 	// O_NOFOLLOW. The Lstat before the open and the check after it find a
 	// link that comes between them.
 	const extra = syscall.O_NONBLOCK | syscall.O_NOCTTY | syscall.O_NOFOLLOW
-	f, err := root.OpenFile(p, flag|extra, 0)
+	var f *os.File
+	if flag == os.O_WRONLY && fi.Mode()&0o111 != 0 {
+		f = openProgram(root, p, extra)
+	}
+	var err error
+	if f == nil {
+		f, err = root.OpenFile(p, flag|extra, 0)
+	}
 	if err != nil && flag == os.O_WRONLY && errors.Is(err, syscall.EACCES) {
 		f, err = root.OpenFile(p, os.O_RDONLY|extra, 0)
 	}
@@ -506,6 +523,22 @@ func replayTouchFile(root *os.Root, p string, fi fs.FileInfo, flag int) error {
 		return errReplayMove
 	}
 	return f.Chmod(got.Mode())
+}
+
+// openProgram opens the file p with O_RDONLY when it starts as a program: a
+// script with "#!", or an ELF file. Else it returns nil.
+func openProgram(root *os.Root, p string, extra int) *os.File {
+	f, err := root.OpenFile(p, os.O_RDONLY|extra, 0)
+	if err != nil {
+		return nil
+	}
+	var b [4]byte
+	n, _ := io.ReadFull(f, b[:])
+	if start := string(b[:n]); strings.HasPrefix(start, "#!") || start == "\x7fELF" {
+		return f
+	}
+	f.Close()
+	return nil
 }
 
 // touchDir sets the mode that the folder p has. It touches each folder

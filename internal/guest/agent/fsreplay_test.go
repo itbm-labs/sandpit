@@ -60,6 +60,10 @@ var replayCases = []replayCase{
 		want: map[string][]string{"ws": replayFileEvents("f.txt")}},
 	{name: "attributes of a file", events: []guestproto.FSEvent{fsEv(guestproto.FSAttrib, "f.txt")},
 		want: map[string][]string{"ws": {"f.txt:OPEN", "f.txt:ATTRIB", "f.txt:CLOSE_NOWRITE"}}},
+	{name: "write a script", events: []guestproto.FSEvent{fsEv(guestproto.FSWrite, "run.sh")},
+		want: map[string][]string{"ws": {"run.sh:OPEN", "run.sh:ACCESS", "run.sh:ATTRIB", "run.sh:CLOSE_NOWRITE"}}},
+	{name: "write a text file with an execute bit", events: []guestproto.FSEvent{fsEv(guestproto.FSWrite, "x.txt")},
+		want: map[string][]string{"ws": append([]string{"x.txt:OPEN", "x.txt:ACCESS", "x.txt:CLOSE_NOWRITE"}, replayFileEvents("x.txt")...)}},
 	{name: "create a folder", events: []guestproto.FSEvent{{Path: "newdir", Kind: guestproto.FSCreate, Dir: true}},
 		want: map[string][]string{"ws": {"newdir:ATTRIB|ISDIR", ":ATTRIB|ISDIR"}}},
 	{name: "attributes of a folder", events: []guestproto.FSEvent{{Path: "sub", Kind: guestproto.FSAttrib, Dir: true}},
@@ -103,6 +107,8 @@ func makeReplayTree(t *testing.T, ws, ro string) {
 	t.Helper()
 	writeTestFile(t, filepath.Join(ws, "f.txt"), "hello", 0o644)
 	writeTestFile(t, filepath.Join(ws, "sub", "g.txt"), "nested", 0o600)
+	writeTestFile(t, filepath.Join(ws, "run.sh"), "#!/bin/sh\nexit 0\n", 0o755)
+	writeTestFile(t, filepath.Join(ws, "x.txt"), "text", 0o777)
 	if err := os.Mkdir(filepath.Join(ws, "newdir"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +121,7 @@ func makeReplayTree(t *testing.T, ws, ro string) {
 		t.Fatal(err)
 	}
 	// Set a mode that the umask does not change.
-	for name, mode := range map[string]os.FileMode{"f.txt": 0o644, "sub/g.txt": 0o600, "newdir": 0o750, "sub": 0o755, ".": 0o755} {
+	for name, mode := range map[string]os.FileMode{"f.txt": 0o644, "run.sh": 0o755, "x.txt": 0o777, "sub/g.txt": 0o600, "newdir": 0o750, "sub": 0o755, ".": 0o755} {
 		if err := os.Chmod(filepath.Join(ws, name), mode); err != nil {
 			t.Fatal(err)
 		}
@@ -407,8 +413,9 @@ func TestFSReplayEvents(t *testing.T) {
 	checkReplaySame(t, before, replaySnapshot(t, nil, ws))
 }
 
-// The replay skips a program that runs, because the kernel refuses to
-// open it for writing (ETXTBSY).
+// The replay opens a program that runs for reading, because the kernel
+// refuses to open it for writing (ETXTBSY). It skips a running program that
+// it does not know.
 func TestFSReplayRunningProgram(t *testing.T) {
 	src, err := exec.LookPath("sleep")
 	if err != nil {
@@ -440,11 +447,60 @@ func TestFSReplayRunningProgram(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.close()
-	if ack := r.replay([]guestproto.FSEvent{fsEv(guestproto.FSWrite, "prog")}); ack != (guestproto.FSAck{N: 1, Skipped: 1}) {
-		t.Fatalf("ack %+v, want one skipped event", ack)
+	if ack := r.replay([]guestproto.FSEvent{fsEv(guestproto.FSWrite, "prog")}); ack != (guestproto.FSAck{N: 1}) {
+		t.Fatalf("ack %+v, want no skipped event", ack)
+	}
+	fi, err := os.Stat(prog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The mode of the Lstat has no execute bit, so the replay does not look
+	// if the file is a program.
+	err = replayTouchFile(r.roots[0], "prog", noExecInfo{fi}, os.O_WRONLY)
+	if !errors.Is(err, syscall.ETXTBSY) || !expectedReplaySkip(err) {
+		t.Errorf("replay of a running program that it does not know: %v", err)
 	}
 	if strings.Contains(log.String(), "failed") {
 		t.Errorf("ETXTBSY made a log line:\n%s", log.String())
+	}
+}
+
+// noExecInfo is a file info with no execute bits.
+type noExecInfo struct{ fs.FileInfo }
+
+func (i noExecInfo) Mode() fs.FileMode { return i.FileInfo.Mode() &^ 0o111 }
+
+// Sys gives os.SameFile nothing, so the replay must fail before it.
+func (i noExecInfo) Sys() any { return nil }
+
+// A program starts while the replay works on it. The kernel refuses to
+// start a file that is open for writing (ETXTBSY).
+func TestFSReplayStartsProgram(t *testing.T) {
+	ws := t.TempDir()
+	prog := filepath.Join(ws, "run.sh")
+	writeTestFile(t, prog, "#!/bin/sh\nexit 0\n", 0o755)
+	r, err := openFSReplay("", []string{ws}, newLogger(new(bytes.Buffer)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.close()
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				r.replay([]guestproto.FSEvent{fsEv(guestproto.FSWrite, "run.sh")})
+			}
+		}
+	}()
+	defer func() { close(stop); <-done }()
+	for i := range 200 {
+		if err := exec.Command(prog).Run(); err != nil {
+			t.Fatalf("start %d of the script during the replay: %v", i, err)
+		}
 	}
 }
 

@@ -1005,12 +1005,15 @@ kernel watches the `/proc` link itself.
 The guest replay changes no content, mode or modification time. For a file
 it opens the file, changes the mode to the same mode with `fchmod`, and
 closes the file. The guest kernel then sends `IN_OPEN`, `IN_ATTRIB` and
-`IN_CLOSE_WRITE` (or `IN_CLOSE_NOWRITE`) to the guest program. For a folder
+`IN_CLOSE_WRITE` (or `IN_CLOSE_NOWRITE`) to the guest program. The replay
+opens a program (an execute bit, and `#!` or the ELF magic number at the
+start) only for reading, because the kernel cannot start a file that is open
+for writing (`ETXTBSY`). For a folder
 it changes the mode of the folder or of its parent. The replay does not use
 `fallocate`, because that changes the host file and makes an echo loop. It
 works in one `os.Root` for each root. It skips links, paths that are not
-`filepath.IsLocal`, missing paths, read-only mounts (`EROFS`) and running
-programs (`ETXTBSY`).
+`filepath.IsLocal`, missing paths, read-only mounts (`EROFS`) and
+running programs that have no such start (`ETXTBSY`).
 
 In a microVM, the guest kernel keeps the inode of a name in a virtio-fs
 share for 5 s (the entry time of libkrun, which has no setting). After a
