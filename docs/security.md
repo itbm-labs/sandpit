@@ -1093,7 +1093,9 @@ Risks that stay:
   as much as it wants. Set spending limits with your provider.
 - **A server that sends a secret back in another encoding.** The gateway
   removes the real values from responses, also with their JSON and form
-  escapes. It does not remove a value in another encoding. For example, if
+  escapes, and also from a compressed body of a host with a binding. See
+  [Response scrubbing](credentials.md#response-scrubbing). It does not
+  remove a value in another encoding. For example, if
   a host with a binding sends back the `Authorization: Basic` header that
   the gateway wrote, the guest can decode the value.
 - **Use of an allowed SSH signature.** A program in the sandbox can use a

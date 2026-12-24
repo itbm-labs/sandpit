@@ -32,7 +32,7 @@ const (
 
 var allPhase1 = []string{"anthropic", "github", "google", "groq", "mistral", "openai", "openrouter", "xai"}
 
-func newTestStore(t *testing.T, values map[string]string) secrets.Store {
+func newTestStore(t testing.TB, values map[string]string) secrets.Store {
 	t.Helper()
 	s := secrets.NewMemory()
 	for name, v := range values {

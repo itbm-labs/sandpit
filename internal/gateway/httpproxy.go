@@ -77,9 +77,12 @@ type reqInfo struct {
 	hostHdr  string
 	credHost string
 	tls      bool
-	strip    bool // remove Accept-Encoding, so that scrubbing sees plain bytes
-	method   string
-	path     string
+	// bound tells that the gateway writes credentials into the requests to
+	// the host. It then asks for a body with no content coding, so that the
+	// scrub of the response sees plain bytes.
+	bound  bool
+	method string
+	path   string
 	// h2c tells that the guest sent the request with HTTP/2 on a plain
 	// connection.
 	h2c bool
@@ -100,6 +103,7 @@ type reqInfo struct {
 	mu       sync.Mutex
 	misuseE  *credentials.Misuse
 	denied   *dialDenied
+	scrubE   *credentials.ScrubError
 	remote   netip.Addr
 	upSent   atomic.Int64
 	upRecv   atomic.Int64
@@ -114,6 +118,17 @@ func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
 		ri.misuseE = m
 	}
 	ri.mu.Unlock()
+}
+
+// setScrubError keeps err when it is the error of a response that the
+// gateway cannot check for secret values.
+func (ri *reqInfo) setScrubError(err error) {
+	var se *credentials.ScrubError
+	if errors.As(err, &se) {
+		ri.mu.Lock()
+		ri.scrubE = se
+		ri.mu.Unlock()
+	}
 }
 
 func (ri *reqInfo) getMisuse() *credentials.Misuse {
@@ -213,6 +228,11 @@ func (p *httpProxy) transport() *http.Transport {
 		IdleConnTimeout:       idleConnTimeout,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ExpectContinueTimeout: time.Second,
+		// The gateway sends the body of the server with no change. With
+		// compression on, the transport asks for gzip when the guest did
+		// not, and decodes the answer: a downloaded file then gets other
+		// bytes and no length.
+		DisableCompression: true,
 		// Responses of model APIs can take minutes, so there is no
 		// response header timeout.
 		MaxResponseHeaderBytes: 1 << 20,
@@ -298,8 +318,8 @@ func (p *httpProxy) rewrite(pr *httputil.ProxyRequest) {
 			pr.Out.Header[k] = v
 		}
 	}
-	if ri.strip {
-		pr.Out.Header.Del("Accept-Encoding")
+	if ri.bound {
+		pr.Out.Header.Set("Accept-Encoding", "identity")
 	}
 	// A protocol upgrade turns the connection into a stream with no
 	// checks of each request. The gateway allows only WebSocket when HTTP
@@ -377,14 +397,29 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	send := func(req *http.Request) (*http.Response, error) { return p.send(req, ri, vals) }
+	// read is send for an answer that the gateway itself reads. The OAuth
+	// endpoints and docker-auth@1 remove the Accept-Encoding of the guest.
+	read := func(req *http.Request) (*http.Response, error) {
+		if req.Header.Get("Accept-Encoding") != "" {
+			return send(req)
+		}
+		req.Header.Set("Accept-Encoding", "identity")
+		resp, err := send(req)
+		if err == nil {
+			credentials.DecodeResponse(resp)
+		}
+		return resp, err
+	}
 	var resp *http.Response
 	var err error
 	if kp := p.kitOAuthEndpoint(ri, req); kp != nil {
 		ri.oauth.Store(true)
-		resp, err = p.kitOAuthRoundTrip(req, ri, kp, send)
+		resp, err = p.kitOAuthRoundTrip(req, ri, kp, read)
 	} else if osb := p.oauthSandbox(ri); osb != nil && p.f.g.opts.OAuth.Match(osb, ri.credHost, req) {
 		ri.oauth.Store(true)
-		resp, err = p.f.g.opts.OAuth.RoundTrip(req, osb, ri.credHost, send)
+		resp, err = p.f.g.opts.OAuth.RoundTrip(req, osb, ri.credHost, read)
+	} else if dx.ReadsAnswer() {
+		resp, err = read(req)
 	} else {
 		resp, err = send(req)
 	}
@@ -395,7 +430,12 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	if vals != nil {
-		vals.ScrubResponse(resp)
+		if err := vals.ScrubHost(resp, ri.bound); err != nil {
+			return nil, err
+		}
+		if ri.bound && resp.Body != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			resp.Body = &scrubbedBody{ReadCloser: resp.Body, ri: ri}
+		}
 	}
 	if err := dx.Response(resp); err != nil {
 		_ = resp.Body.Close()
@@ -526,6 +566,21 @@ func (b *misuseBody) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// scrubbedBody keeps the error of a response body that the gateway cannot
+// check for secret values, for the record of the request.
+type scrubbedBody struct {
+	io.ReadCloser
+	ri *reqInfo
+}
+
+func (b *scrubbedBody) Read(p []byte) (int, error) {
+	n, err := b.ReadCloser.Read(p)
+	if err != nil && err != io.EOF {
+		b.ri.setScrubError(err)
+	}
+	return n, err
+}
+
 // countRWC counts the bytes of an upgraded connection (WebSocket).
 type countRWC struct {
 	io.ReadWriteCloser
@@ -614,6 +669,19 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
 		w.WriteHeader(re.StatusCode)
+		_, _ = io.WriteString(w, msg)
+		return
+	}
+	// The gateway did not send the answer, because it cannot check it.
+	var se *credentials.ScrubError
+	if errors.As(err, &se) {
+		if ri != nil {
+			ri.setScrubError(err)
+		}
+		msg := "Sandpit gateway: " + cleanText(se.Error(), 600) + "\n"
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
+		w.WriteHeader(http.StatusBadGateway)
 		_, _ = io.WriteString(w, msg)
 		return
 	}
@@ -960,7 +1028,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p.ic != nil || u.tls {
 		ri.scheme, ri.tls = "https", true
 		inj := f.g.opts.Injector
-		ri.strip = inj != nil && f.sb.Creds != nil && inj.Bound(f.sb.Creds, ri.credHost)
+		ri.bound = inj != nil && f.sb.Creds != nil && inj.Bound(f.sb.Creds, ri.credHost)
 	}
 	cw := &countWriter{ResponseWriter: w}
 	var body *countBody
@@ -985,6 +1053,9 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if ri.remote.IsValid() {
 			rec.IP = ri.remote.String()
+		}
+		if ri.scrubE != nil {
+			rec.Reason = cleanText(rec.Reason+" "+ri.scrubE.Error(), 1000)
 		}
 		ri.mu.Unlock()
 		rec.Status = cw.status

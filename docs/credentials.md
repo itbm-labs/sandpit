@@ -1244,6 +1244,26 @@ The gateway removes the real values of all secrets of the sandbox from the
 headers and the bodies of responses. It writes the placeholder in place of
 each value. It changes the body as a stream, so large responses work.
 
+What the gateway changes depends on the host:
+
+- **A host with no credential binding.** The sandbox gets the response that
+  the server sends. The body, `Content-Encoding`, `Content-Length` and
+  `ETag` stay the same, and `Range` requests work. The gateway still
+  replaces a secret value that is in the headers, or in a body with no
+  compression.
+- **A host with a credential binding.** The gateway sends
+  `Accept-Encoding: identity` in each request, so that the server sends a
+  body with no compression. If the server still sends a `gzip`, `deflate`
+  or `zstd` body, the gateway decodes the body and looks for the values. A
+  body with no value goes to the sandbox with no change. If the body has a
+  value, the gateway replaces the value and encodes the body again.
+
+The gateway refuses a response of a host with a binding when it cannot
+check the body. Examples are a `br` body, a part of a compressed body
+(status 206), and a small body that decodes to a very large one. The
+sandbox then gets the status 502 with a text that tells the cause, or the
+response ends. The audit log has the same text.
+
 The gateway reads the secrets once for each request, and removes the same
 values from the response. A secret that you change while a request runs
 cannot reach the sandbox in the response. If the secret store does not

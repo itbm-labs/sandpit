@@ -761,7 +761,7 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 	}
 	out := withBody(r, body)
 	// The proxy reads the answer. With no Accept-Encoding of the guest,
-	// the transport asks for gzip itself and decodes the answer.
+	// the gateway asks for a body with no content coding.
 	out.Header.Del("Accept-Encoding")
 	resp, err := next(out)
 	if err != nil {

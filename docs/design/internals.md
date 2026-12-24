@@ -2736,6 +2736,14 @@ the sandbox in them with `[redacted]` before it writes a record
 the secrets once (`Injector.Load`): the request, the scrub of its response
 and its record use the same values.
 
+The proxy sends a response with no change (`DisableCompression`). For a host
+with a binding, it asks for the identity coding, and
+`credentials.Values.ScrubHost` checks the body. A coded body goes through a
+decoder, the scrub and an encoder. The limits are 250 decoded bytes for each
+compressed byte plus 256 MiB, and a zstd window of 8 MiB. When the gateway
+cannot check a body, it gives a `credentials.ScrubError`: a 502 before the
+header, or the end of the response after it.
+
 The phase 2 features follow the same rule:
 
 - A published port gives one debug log line for each connection, with the

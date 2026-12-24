@@ -796,30 +796,9 @@ func (v *Values) scrubResponse(resp *http.Response) {
 		failResponse(resp)
 		return
 	}
-	pairs := make(map[string]string)
-	sameLen := true
-	for _, x := range v.vals {
-		for _, p := range x.parts {
-			if len(p.real) < minRealLen || p.placeholder == "" {
-				continue
-			}
-			pairs[p.real] = p.placeholder
-			if len(p.real) != len(p.placeholder) {
-				sameLen = false
-			}
-		}
-	}
-	if len(pairs) == 0 {
+	m, repl := v.scrubPairs()
+	if m == nil {
 		return
-	}
-	olds := make([]string, 0, len(pairs))
-	for o := range pairs {
-		olds = append(olds, o)
-	}
-	m := newMatcher(olds)
-	repl := make([][]byte, len(m.pats))
-	for i, p := range m.pats {
-		repl[i] = []byte(pairs[string(p)])
 	}
 	scrubHeader(resp.Header, m, repl)
 
@@ -835,22 +814,49 @@ func (v *Values) scrubResponse(resp *http.Response) {
 	}
 	if ce := strings.TrimSpace(resp.Header.Get("Content-Encoding")); ce != "" && !strings.EqualFold(ce, "identity") {
 		// A compressed body cannot be scrubbed as a stream with no
-		// decompression, and the proxy must give the guest the bytes that
-		// the server sent. The proxy asks the upstream for an identity
-		// body for bound hosts, so this case is rare. Only the headers
-		// are scrubbed.
+		// decompression, so only the headers are scrubbed. ScrubHost also
+		// scrubs the compressed body of a bound host.
 		scrubTrailerAtEOF(resp, m, repl, nil)
 		return
 	}
+	scrubStream(resp, m, repl)
+}
+
+// scrubPairs returns the matcher of the real values and the placeholder of
+// each of them, or nil when there is no value to find.
+func (v *Values) scrubPairs() (*matcher, [][]byte) {
+	pairs := make(map[string]string)
+	for _, x := range v.vals {
+		for _, p := range x.parts {
+			if len(p.real) < minRealLen || p.placeholder == "" {
+				continue
+			}
+			pairs[p.real] = p.placeholder
+		}
+	}
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	olds := make([]string, 0, len(pairs))
+	for o := range pairs {
+		olds = append(olds, o)
+	}
+	m := newMatcher(olds)
+	repl := make([][]byte, len(m.pats))
+	for i, p := range m.pats {
+		repl[i] = []byte(pairs[string(p)])
+	}
+	return m, repl
+}
+
+// scrubStream replaces the values in the body and the trailer of resp. The
+// body changes as a stream.
+func scrubStream(resp *http.Response, m *matcher, repl [][]byte) {
 	s := newStream(resp.Body, m, func(i int) ([]byte, error) { return repl[i], nil })
 	scrubTrailerAtEOF(resp, m, repl, s)
-	if !sameLen {
+	if !sameLength(m, repl) {
 		// The length can change, so the body has no known length.
-		resp.ContentLength = -1
-		resp.Header.Del("Content-Length")
-		if resp.ProtoMajor == 1 && resp.ProtoMinor >= 1 {
-			resp.TransferEncoding = []string{"chunked"}
-		}
+		unknownLength(resp)
 	}
 }
 
