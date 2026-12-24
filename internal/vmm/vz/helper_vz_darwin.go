@@ -157,9 +157,13 @@ func configure(c *vmConfig) (*vz.VirtualMachineConfiguration, error) {
 	var disks []vz.StorageDeviceConfiguration
 	for _, d := range v.Disks {
 		// The VMM writes the data of the guest with fsync, as libkrun
-		// does on Linux.
+		// does on Linux. The caching mode must be Cached: with
+		// Automatic, Virtualization.framework can give a Linux guest
+		// blocks with wrong data on Apple silicon. See
+		// https://github.com/utmapp/UTM/issues/4840. Lima, vfkit and
+		// Tart use the same mode.
 		att, err := vz.NewDiskImageStorageDeviceAttachmentWithCacheAndSync(d.Path, d.ReadOnly,
-			vz.DiskImageCachingModeAutomatic, vz.DiskImageSynchronizationModeFsync)
+			vz.DiskImageCachingModeCached, vz.DiskImageSynchronizationModeFsync)
 		if err != nil {
 			return nil, fmt.Errorf("the disk %s: %w", d.ID, err)
 		}

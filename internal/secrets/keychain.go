@@ -1,9 +1,11 @@
 package secrets
 
 import (
+	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -396,6 +398,36 @@ func withTimeout(d time.Duration, fn func() error) error {
 	case <-t.C:
 		return errTimeout
 	}
+}
+
+// probeWriteOS tells if probeKeychainWrite writes to the keychain on this
+// OS. macOS answers a read with "not found" also when it has no login
+// keychain or when the keychain is locked, for example in an SSH session.
+// The keychains of the other systems fail at the read. Tests change it.
+var probeWriteOS = runtime.GOOS == "darwin"
+
+// probeKeychainWrite writes a test item to the keychain, reads it and
+// deletes it. The item has a random name, so that two daemons that start
+// at the same time do not use the same item.
+func probeKeychainWrite() error {
+	if !probeWriteOS {
+		return nil
+	}
+	name := ScopeSystem + "/probe-" + rand.Text()
+	const value = "sandpit"
+	return withTimeout(keychainWriteTimeout, func() error {
+		if err := keyringSet(keychainService, name, value); err != nil {
+			return err
+		}
+		got, err := keyringGet(keychainService, name)
+		if derr := keyringDelete(keychainService, name); err == nil {
+			err = derr
+		}
+		if err == nil && got != value {
+			err = errors.New("the keychain gave back another value than the one that Sandpit wrote")
+		}
+		return err
+	})
 }
 
 // probeKeychainItem tells if the keychain answers a read in time. A

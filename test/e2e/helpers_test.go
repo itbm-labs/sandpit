@@ -943,6 +943,21 @@ func TestHarness(t *testing.T) {
 			t.Errorf("programFile(sandpitd) = %q, want %q", got, want)
 		}
 	})
+	t.Run("processes", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows has no sleep program")
+		}
+		cmd := exec.Command("sleep", "61.5")
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
+		if !slices.ContainsFunc(allProcesses(), func(p proc) bool {
+			return p.pid == cmd.Process.Pid && strings.HasSuffix(p.cmdline, "sleep 61.5")
+		}) {
+			t.Errorf("allProcesses does not have the process %d", cmd.Process.Pid)
+		}
+	})
 	t.Run("host URL", func(t *testing.T) {
 		for in, want := range map[string]string{
 			`\\.\pipe\sandpitd-S-1-5-21-1-2-3-1001-0123abcd`: "npipe:////./pipe/sandpitd-S-1-5-21-1-2-3-1001-0123abcd",
