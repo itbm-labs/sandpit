@@ -14,8 +14,9 @@ Follow [SECURITY.md](SECURITY.md).
 ## Requirements
 
 - Linux on x86-64 or Arm64. To build and test the macOS backend (vz), use
-  a Mac with Apple silicon, macOS 13 or later and the Xcode Command Line
-  Tools. See [Build on macOS](#build-on-macos).
+  a Mac with macOS 13 or later and the Xcode Command Line Tools. The Mac
+  can have Apple silicon or an Intel processor. See
+  [Build on macOS](#build-on-macos).
 - Go. The `go` and `toolchain` lines of `go.mod` give the version. With
   `GOTOOLCHAIN=auto` (the default), Go downloads the correct toolchain.
 - GNU make and Git.
@@ -106,17 +107,24 @@ host, but it builds `sandpitd` with `CGO_ENABLED=0`. On macOS, such a
 build the programs with `go build`, as in
 [Build the vz backend from source](docs/install.md#build-the-vz-backend-from-source):
 
-- `sandpit` with `CGO_ENABLED=0`.
+- `sandpit` and the credential helpers with `CGO_ENABLED=0`.
 - `sandpitd` and `sandpit-vmm` with `CGO_ENABLED=1`. `sandpit-vmm` needs
   cgo for Virtualization.framework, and `sandpitd` needs it for the
   FSEvents source of the file event replay.
-- `sandpit-init` with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64`, because it
-  runs in the Linux guest.
+- `sandpit-init` with `CGO_ENABLED=0 GOOS=linux`, because it runs in the
+  Linux guest. Its architecture is the architecture of the Mac.
 
 Then sign `sandpit-vmm` with the entitlement
 `com.apple.security.virtualization` in `packaging/macos/vz.entitlements`.
 An ad hoc signature is enough. Without the entitlement,
 Virtualization.framework refuses each VM.
+
+The release uses `packaging/macos/build-tarball.sh`. It builds the programs,
+adds the guest files, signs the programs and makes the tarball. The lists of
+the programs are in `packaging/macos/common.sh`. When you add a program, add
+it to the lists of `common.sh`, `.goreleaser.yaml` and
+`packaging/homebrew/sandpit.rb`. The tests in `packaging/macos` and
+`packaging/homebrew` compare these lists. They run on Linux with `make test`.
 
 `make e2e` and `make bench` also run `make build`. To run the end-to-end
 tests on a Mac, give the folder of the programs in `SANDPIT_E2E_BIN`, and
@@ -459,7 +467,7 @@ suite on gVisor and on libkrun.
 | File event replay | `internal/fsevents`, `internal/guestproto`, `internal/guest/agent`, `internal/sandbox` | `TestFileEvents`, `TestFileEventsSettings` |
 | Clone mode | `internal/workspace`, `internal/cli`, `internal/sandbox` | `TestClone` (needs Git on the host; template `SANDPIT_E2E_GIT_TEMPLATE`) |
 | libkrun backend | `internal/vmm`, `internal/vmm/krun`, `internal/vmm/vmspec`, `internal/vmm/vmmconf`, `internal/backend/microvm`, `internal/templates`, `internal/guest/agent`, `internal/gateway/netstack`, `internal/sandbox`, `internal/daemon`, `internal/server`, `internal/cli` | The whole suite with `SANDPIT_E2E_BACKEND=libkrun`, and `TestMicroVMOwnKernel`, `TestMicroVMDiskLimit`, `TestMicroVMBaseDiskShared`, `TestMicroVMNoTSI`, `TestMicroVMHelperJail`, `TestMicroVMDaemonRestart` and `TestMicroVMFreePageReporting`. They need `/dev/kvm`. See also [Unit tests with the real libkrun](#unit-tests-with-the-real-libkrun). |
-| vz backend (macOS) | `internal/vmm/vz`, `internal/backend/microvm`, `internal/backend/helperproc`, `internal/peercred`, `internal/fsevents`, `internal/daemon`. The tests of the portable code also run on Linux, with a fake VMM. | The whole suite with `SANDPIT_E2E_BACKEND=vz`, only on a Mac with Apple silicon (`e2e-vz.yml`). |
+| vz backend (macOS) | `internal/vmm/vz`, `internal/backend/microvm`, `internal/backend/helperproc`, `internal/peercred`, `internal/fsevents`, `internal/daemon`. The tests of the portable code also run on Linux, with a fake VMM. | The whole suite with `SANDPIT_E2E_BACKEND=vz`, only on a Mac that can boot a VM (`e2e-vz.yml`). |
 | Memory use | `internal/vmm`, `internal/sandbox`, `internal/server` | `TestStats` |
 
 Run each end-to-end test of a feature as root and as a normal user. A
@@ -500,10 +508,12 @@ Some tests need more than a gVisor host:
   fail with `SANDPIT_E2E_REQUIRE=1`. Only CI boots a libkrun VM: the jobs
   `kvm-smoke` and `e2e-libkrun`. Both run on x86-64 only, so no job boots
   a libkrun VM on Arm64.
-- The vz backend boots only on a Mac with Apple silicon. The macOS runners
-  of GitHub have no nested virtualisation, so the `macos` job only builds,
-  signs and probes the helper and runs the unit tests. `e2e-vz.yml` runs
-  the end-to-end tests on a self-hosted runner.
+- The vz backend boots only on a Mac. The Intel macOS runners of GitHub can
+  boot a VM, and `e2e-vz.yml` runs the end-to-end tests there. The Apple
+  silicon runners of GitHub have no nested virtualisation. The `macos` job
+  runs there, so it only builds, signs and probes the helper and runs the
+  unit tests. To run the end-to-end tests on Apple silicon, use your own
+  Mac, or start `e2e-vz.yml` with a self-hosted runner.
 
 ### Test the phase 3 features
 
@@ -854,7 +864,7 @@ commit SHAs.
 | `ci.yml` | End-to-end tests (libkrun) | The whole end-to-end suite with `SANDPIT_E2E_BACKEND=libkrun` on `ubuntu-26.04` with `/dev/kvm`, with the amd64 guest artefacts in `/usr/lib/sandpit`. It also installs `runsc`, `uidmap` and subordinate IDs, because `sandpit doctor` checks them. It leaves out the end-to-end tests of the SDKs. The test timeout is 100 minutes. |
 | `guest.yml` | Build | Builds the guest artefacts for amd64 and arm64 with the scripts in `packaging/guest`, or gets them from the cache. The cache key is a hash of the inputs. |
 | `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). Then it boots sandboxes in the microVM driver: the `TestKVM` tests of `internal/backend/microvm`, for example the review overlay (`TestKVMReviewOverlay`) and the export VM (`TestKVMExportVM`). It shows the seccomp and Landlock records of the jail. |
-| `e2e-vz.yml` | End-to-end tests (vz) | A maintainer starts it by hand (`workflow_dispatch`). It runs the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on a self-hosted runner with the labels `self-hosted`, `macOS` and `ARM64`. At the end, it stops each program of the run that still runs, because the helper of a sandbox keeps running when the daemon stops. It never runs for a pull request. |
+| `e2e-vz.yml` | End-to-end tests (vz, 1/4 to 4/4) | Pushes to `main` and pull requests that change the vz backend or its packaging: the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on an Intel macOS runner of GitHub (`macos-15-intel`), in four parts at the same time. It leaves out the end-to-end tests of the SDKs. On a manual run, the input `run` is a `-run` pattern, and the input `runner` selects the runner. For Apple silicon, select `self-hosted`: a Mac with the labels `self-hosted`, `macOS` and `ARM64`. At the end, the job stops each program of the run that still runs, because the helper of a sandbox keeps running when the daemon stops. A pull request never uses the self-hosted runner. |
 | `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](#benchmarks). |
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
 | `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in the table below), the job only builds the template and shows a warning. |
@@ -869,7 +879,7 @@ commit SHAs.
 | `desktop.yml` | Desktop front end | `npm ci --ignore-scripts`, `npm audit` (information only), ESLint, the TypeScript check, Vitest, the build, and the Playwright tests against the mock build of the front end. |
 | `desktop.yml` | Desktop bindings are up to date | `make desktop-bindings` must give no change in `desktop/frontend/src/bindings`. |
 | `desktop.yml` | Desktop app on Linux (GTK 4) | On Ubuntu 24.04: the tests of the Wails packages, a release build with a test release key (`make desktop-check-release`), the `.deb`, `.rpm` and tarballs with an update manifest, an install of the `.deb`, and `make desktop-e2e` against a rootless gVisor daemon. |
-| `desktop.yml` | Desktop app on macOS | The unit tests, a release build, and `Sandpit.app` and its disk image with an ad hoc signature and no guest files. |
+| `desktop.yml` | Desktop app on macOS (arm64 and amd64) | On an Apple silicon runner and on an Intel runner: the unit tests, a release build, the macOS tarball (`packaging/macos/build-tarball.sh`), and `Sandpit.app` and its disk image. The signatures are ad hoc, and the guest files are placeholders. |
 | `desktop.yml` | Desktop app on Windows | The unit tests, a release build, an MSI with placeholder files for `openvmm.exe` and the guest files, an install of the MSI, and `sandpit-desktop.exe --version` from the installed files. |
 | `desktop.yml` | Daemon user service on Linux (systemd) | `TestServiceE2E` with the systemd user manager of the runner user. |
 | `kits.yml` | Kit runtime suite (gVisor, `<part>`) | Each week and on a manual run: `make kit-tck` in four parts at the same time, then an upload of each report. Each part claims some of the capability types (`SANDPIT_KIT_TCK_CLAIM`), because a run of all types takes longer than a hosted runner permits. A failed check that `test/kittck/adapter/waivers.txt` does not name fails the job. See [The kit conformance suites](#the-kit-conformance-suites). |
@@ -879,7 +889,7 @@ commit SHAs.
 | `kits.yml` | Kit specification drift check | `scripts/kit-tck.sh drift`. It fails when a new version of the kit specification module is out. |
 | `helpers-latest.yml` | Helpers against the latest tools | Each week and on a manual run: installs the latest `op`, `vault`, `aws`, `gcloud` and `az`, and moto. Then it runs the `TestLatest` tests of `internal/credhelper/builtin`. The unit tests of each pull request use fixtures in `internal/credhelper/builtin/testdata`. |
 | `ocsf-drift.yml` | OCSF schema drift check | Each week and on a manual run: `TestOCSFSchemaDrift` in `internal/ocsf` compares the copy of the OCSF schema in `internal/ocsf/testdata` with schema.ocsf.io. |
-| `release.yml` | Guest artefacts, macOS tarball, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, update manifests, SDK packages | See [Releases](#releases). |
+| `release.yml` | Guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, update manifests, SDK packages, Homebrew formula | See [Releases](#releases). |
 
 `guest.yml` also runs when `internal/vmm`, `internal/backend/microvm`,
 `internal/guestproto` or `internal/guest/agent` changes, for the KVM smoke
@@ -923,7 +933,9 @@ These repository variables and secrets turn on jobs or give them keys:
 | `SANDPIT_OCSF_DRIFT` | Variable | `true` turns on `ocsf-drift.yml`. |
 | `DHI_USERNAME`, `DHI_TOKEN` | Secrets | The login of dhi.io for the example kits of the kit validator suite. Without them, the job validates the test kits only. |
 | `SANDPIT_E2E_WINDOWS` | Variable | `true` turns on the end-to-end job of `e2e-openvmm.yml`. Set it only when each self-hosted Windows x64 runner has the Windows Hypervisor Platform. |
-| `SANDPIT_RELEASE_DARWIN` | Variable | `true` turns on the macOS tarball of `release.yml`. The disk image of the desktop app also needs it. |
+| `SANDPIT_RELEASE_DARWIN` | Variable | `true` turns on the macOS tarballs and the Homebrew formula of `release.yml`. The disk images of the desktop app also need it. Set it only after `e2e-vz.yml` passes on the Intel runners of GitHub. |
+| `SANDPIT_HOMEBREW_TAP` | Variable | The GitHub repository of the Homebrew tap, in the form `OWNER/homebrew-NAME`. See [Turn on the Homebrew tap](#turn-on-the-homebrew-tap). |
+| `SANDPIT_HOMEBREW_TAP_TOKEN` | Secret | A token that can write to the repository of the tap. Without the variable and the token, `release.yml` pushes the formula to no tap. |
 | `SANDPIT_RELEASE_WINDOWS` | Variable | `true` turns on the jobs `openvmm` and `windows` of `release.yml`. |
 | `SANDPIT_RELEASE_DESKTOP` | Variable | `true` turns on the desktop jobs of `release.yml`. |
 | `SANDPIT_RELEASE_SDK` | Variable | `true` turns on the SDK jobs of `release.yml`. See [Releases](#releases). |
@@ -1134,16 +1146,19 @@ By making a contribution to this project, I certify that:
 ## Releases
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has eleven jobs:
+(`.github/workflows/release.yml`) has twelve jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
-2. macOS tarball: this job is off. The repository variable
+2. macOS tarballs: `packaging/macos/build-tarball.sh` makes a tarball for
+   arm64 on an Apple silicon runner, and a tarball for amd64 on an Intel
+   runner. This job is off. The repository variable
    `SANDPIT_RELEASE_DARWIN=true` turns it on. The project publishes no
-   macOS files until `e2e-vz.yml` has passed once on a Mac with Apple
-   silicon. Keep the job off until then. The job builds `sandpitd` and
-   `sandpit-vmm` with `CGO_ENABLED=1` (see
-   [Build on macOS](#build-on-macos)). `NOTICE` lists
+   macOS files until `e2e-vz.yml` passes on the Intel runners of GitHub.
+   Keep the job off until then. Apple silicon is a preview until
+   `e2e-vz.yml` also passes on a Mac with Apple silicon. Tell this in the
+   release notes. The programs run on macOS 13 and later, and the script
+   checks this. `NOTICE` lists
    `github.com/Code-Hex/vz/v3` and `github.com/Code-Hex/go-infinity-channel`
    (both MIT), because the darwin build of `sandpit-vmm` links them. When
    the macOS modules change, update this list. The job signs with a
@@ -1164,8 +1179,8 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 5. Desktop app packages: the `.deb` and `.rpm` packages and the tarballs
    of the desktop app for amd64 and arm64, built on Ubuntu 24.04. Ubuntu
    22.04 does not have GTK 4 and WebKitGTK 6.0.
-6. Desktop app disk image: `Sandpit.app` with the CLI, the daemon and
-   `sandpit-vmm`, its update archive and the disk image
+6. Desktop app disk images: for arm64 and amd64, `Sandpit.app` with all
+   programs of the macOS tarball, its update archive and the disk image
    (`packaging/macos/make-dmg.sh`). It signs and notarises as the macOS
    tarball job does. The jobs 5 and 6 are off. The repository variable
    `SANDPIT_RELEASE_DESKTOP=true` turns them on. Job 6 also needs
@@ -1191,6 +1206,12 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     `latest`.
 11. Python packages (`sdk-pypi`): after the GitHub release, the job
     publishes the wheel and the source archive of `sandpit-sdk` to PyPI.
+12. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
+    `scripts/homebrew-formula.sh` writes the formula `sandpit.rb` from the
+    template `packaging/homebrew/sandpit.rb` and from `checksums.txt`. The
+    job installs and tests the formula on an Apple silicon runner, and adds
+    it to the release. It pushes the formula to a Homebrew tap only when the
+    tap is on. See [Turn on the Homebrew tap](#turn-on-the-homebrew-tap).
 
 The jobs 9 to 11 are off. The repository variable
 `SANDPIT_RELEASE_SDK=true` turns them on. The jobs use trusted publishing,
@@ -1227,7 +1248,8 @@ an SDK changes.
 The builds are reproducible: the same commit gives the same static
 binaries. `sandpit-vmm` is a cgo build, so its result also depends on the
 versions of the C compiler and of glibc. The project publishes the packages
-only on the GitHub release. Sandpit has no apt or dnf repository yet.
+only on the GitHub release. Sandpit has no apt or dnf repository and no
+Homebrew tap yet.
 
 To test the release configuration on your computer, put the guest
 artefacts in a folder (see the top of `.goreleaser.yaml`), then run:
@@ -1243,3 +1265,39 @@ folders and `templates/docker-bake.hcl` (the Go package in `templates/`),
 and Sandpit builds each agent template on the computer of the user. A
 change to a file of an agent folder (but not its README) or to the bake
 file gives the template a new name, so that users build it again.
+
+### Turn on the Homebrew tap
+
+Each release with macOS files has the formula `sandpit.rb`. Homebrew installs
+a formula only from a tap, which is a Git repository. To give the formula to
+users with one command, the owner of the project turns on a tap:
+
+1. Make a public GitHub repository with the name `homebrew-NAME`, for example
+   `homebrew-tap`. Add a README file, so that the repository has a first
+   commit.
+2. Make a fine-grained personal access token. Give it access only to this
+   repository, with the permission **Contents: Read and write**.
+3. In the Sandpit repository, set the repository variable
+   `SANDPIT_HOMEBREW_TAP` to `OWNER/homebrew-NAME`.
+4. In the Sandpit repository, set the secret `SANDPIT_HOMEBREW_TAP_TOKEN` to
+   the token.
+5. Write a note of the date on which the token expires. Make a new token
+   before that date.
+6. After the first release that uses the tap, change
+   [Install with Homebrew](docs/install.md#install-with-homebrew). The command
+   for users is then `brew install OWNER/NAME/sandpit`.
+
+The next release writes `Formula/sandpit.rb` in the tap. The job does not
+write a pre-release to the tap. It also does not replace a newer version with
+an older version. Without the variable or the token, the job changes no tap,
+and the release still has the formula.
+
+When GitHub makes the releases of the repository immutable, a job cannot add
+a file after the release. The upload of `sandpit.rb` then fails. Do not turn
+on immutable releases while the job works in this way.
+
+To write the formula of a release by hand, use its `checksums.txt`:
+
+```console
+$ scripts/homebrew-formula.sh -v 1.2.3 -c checksums.txt sandpit.rb
+```

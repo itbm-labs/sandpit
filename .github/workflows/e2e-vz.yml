@@ -121,26 +121,20 @@ jobs:
           name: sandpit-guest-linux-${{ env.ARCH }}
           path: ${{ runner.temp }}/guest-download
 
-      # The layout is the layout of the macOS tarball of release.yml: the
-      # programs in one folder, the kernel in lib/sandpit, and mke2fs in
-      # lib/sandpit/guest/<arch>. sandpitd is a cgo build here, for the
-      # FSEvents source of the file event replay.
+      # The tests run the files of the macOS tarball: build-tarball.sh also
+      # makes the tarball of release.yml.
       - name: Build and install
         run: |
           set -euo pipefail
-          bin="$RUNNER_TEMP/sandpit"
-          rm -rf "$bin" "$RUNNER_TEMP/guest"
-          mkdir -p "$bin/lib/sandpit/guest/$ARCH" "$RUNNER_TEMP/guest"
-          # The credential helpers are programs of their own.
-          CGO_ENABLED=0 go build -trimpath -o "$bin/" ./cmd/sandpit ./cmd/sandpit-credential-*
-          CGO_ENABLED=1 go build -trimpath -o "$bin/" ./cmd/sandpitd ./cmd/sandpit-vmm
-          CGO_ENABLED=0 GOOS=linux go build -trimpath -o "$bin/" ./cmd/sandpit-init
-          ln -sf sandpit "$bin/git-remote-sandpit"
-          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-$ARCH.tar.gz" -C "$RUNNER_TEMP/guest"
-          (cd "$RUNNER_TEMP/guest" && shasum -a 256 -c SHA256SUMS)
-          install -m 0644 "$RUNNER_TEMP/guest/$KERNEL" "$bin/lib/sandpit/$KERNEL"
-          install -m 0755 "$RUNNER_TEMP/guest/mke2fs" "$bin/lib/sandpit/guest/$ARCH/mke2fs"
-          codesign --force --sign - --entitlements packaging/macos/vz.entitlements "$bin/sandpit-vmm"
+          work="$RUNNER_TEMP/sandpit"
+          rm -rf "$work"
+          mkdir -p "$work/guest"
+          tar -xzf "$RUNNER_TEMP/guest-download/sandpit-guest-linux-$ARCH.tar.gz" -C "$work/guest"
+          (cd "$work/guest" && shasum -a 256 -c SHA256SUMS)
+          sh packaging/macos/build-tarball.sh folder -v 0.0.0-e2e -c "$(git rev-parse HEAD)" -g "$work/guest" "$work"
+          bin="$work/sandpit_0.0.0-e2e_darwin_$ARCH"
+          sh packaging/macos/build-tarball.sh sign "$bin"
+          sh packaging/macos/build-tarball.sh pack "$bin"
           echo "SANDPIT_E2E_BIN=$bin" >> "$GITHUB_ENV"
           ls -lR "$bin"
 

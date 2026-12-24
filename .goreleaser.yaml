@@ -9,10 +9,12 @@
 #   - an SBOM (SPDX JSON, made with syft) for each archive and package.
 #
 # A release has no macOS files until the end-to-end tests of the vz
-# backend pass. release.yml has the macOS job, and a repository variable
-# turns it on. A macOS tarball from that job goes into the release and into
-# checksums.txt (see "extra_files"). The Windows installers of release.yml
-# go into the release in the same way.
+# backend (e2e-vz.yml) pass. release.yml has the macOS job, and a repository
+# variable turns it on. The macOS tarballs from that job (arm64 and amd64)
+# go into the release and into checksums.txt (see "extra_files"). They have
+# the same programs as the Linux tarballs: a test in packaging/macos compares
+# the lists. The Windows installers of release.yml go into the release in the
+# same way.
 #
 # The builds are reproducible: -trimpath, no build ID, and file times from
 # the commit time. sandpit, sandpitd, sandpit-init and the credential
@@ -33,11 +35,12 @@
 #     arm64: the files of the sandpit-guest-linux-<arch> artefact of
 #     .github/workflows/guest.yml,
 #   sandpit-guest-src.tar: from packaging/guest/build-source.sh,
-#   darwin/*.tar.gz: optional, the macOS tarball of release.yml,
+#   darwin/*.tar.gz: optional, the macOS tarballs of release.yml,
 #   windows/*.msi and windows/*_winget.zip: optional, the Windows
 #     installers and the winget manifests of release.yml,
 #   desktop/sandpit-desktop* and desktop/Sandpit_*: optional, the desktop
-#     app packages, tarballs, update archives and disk image of release.yml.
+#     app packages, tarballs, update archives and disk images of
+#     release.yml.
 #
 # Local test (no publish, no signature). Put the guest artefacts in a
 # folder, or files with any content in their place, and run:
@@ -441,7 +444,7 @@ checksum:
     # file exists.
     - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/sandpit-guest-src.tar"
       name_template: "sandpit-guest-src_{{ .Version }}.tar"
-    # The macOS tarball. It exists only when the macOS job of release.yml
+    # The macOS tarballs. They exist only when the macOS job of release.yml
     # ran. With no file, the glob adds nothing.
     - glob: "{{ .Env.SANDPIT_GUEST_DIR }}/darwin/sandpit_*_darwin_*.tar.gz"
     # The Windows installers and the winget manifests. They exist only

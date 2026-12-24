@@ -61,9 +61,9 @@ Only CI can boot a microVM, because a boot needs a hypervisor:
   The `e2e-libkrun` job of `ci.yml` runs the whole end-to-end suite on
   libkrun. The development container of the project has no `/dev/kvm`.
 - The `macos` job of `ci.yml` builds the vz backend, signs and probes the
-  helper, and runs the unit tests of the macOS code. The GitHub macOS
-  runners have no nested virtualisation, so only `e2e-vz.yml` on a
-  self-hosted Mac with Apple silicon boots a vz VM.
+  helper, and runs the unit tests of the macOS code. `e2e-vz.yml` boots vz
+  VMs on the Intel macOS runners of GitHub. The Apple silicon runners have
+  no nested virtualisation, so Apple silicon needs a self-hosted Mac.
 - The release publishes no macOS files until `e2e-vz.yml` has passed once
   (see [Releases](../../CONTRIBUTING.md#releases)).
 
@@ -1798,9 +1798,9 @@ on macOS and `openvmm` on Windows. It implements `backend.Driver`,
 - `Check` on Linux reports the kernel, KVM, the binaries, the libraries,
   the probe (`sandpit-vmm probe --krun`) and the Landlock ABI. Its limited
   features are `file-ownership` and `helper-jail`.
-- `Check` on macOS checks Apple silicon and macOS 13 or later, the
-  binaries, that `sandpit-init` and `mke2fs` are Linux arm64 programs, and
-  that the kernel is an uncompressed arm64 `Image`. Then it runs
+- `Check` on macOS checks macOS 13 or later, the binaries, that
+  `sandpit-init` and `mke2fs` are Linux programs for the architecture of
+  the Mac, and the format of the kernel (`Image` or `bzImage`). Then it runs
   `sandpit-vmm vz --probe --dir <dir> --kernel <file>`. The probe checks
   the entitlement, validates a test VM and applies the Seatbelt profile to
   itself. Each problem of the reason tells the user what to do.
@@ -1862,8 +1862,8 @@ An ad hoc signature works.
 The binding to Virtualization.framework has the build constraint
 `darwin && cgo`. The rest of the helper is portable Unix code, so its
 tests run on Linux with a fake VMM. `sandpit-init` and the guest agent
-build only for Linux (`GOOS=linux GOARCH=arm64` for macOS), so that
-`GOOS=darwin go vet ./...` passes.
+build only for Linux (`GOOS=linux` with the architecture of the Mac), so
+that `GOOS=darwin go vet ./...` passes.
 
 ### Guest artefacts
 
@@ -1889,13 +1889,15 @@ guest kernel in the libkrun helper with a test init
 `/usr/lib/sandpit`, with the GPL source archive of
 `packaging/guest/build-source.sh`.
 
-The macOS layout puts `sandpit`, `sandpitd`, `sandpit-vmm`, `sandpit-init`
-and `git-remote-sandpit` in one folder, the kernel in `lib/sandpit/Image`
-and `mke2fs` in `lib/sandpit/guest/arm64/mke2fs`. The `darwin` job of
-`release.yml` makes this tarball, but it is off (repository variable
-`SANDPIT_RELEASE_DARWIN`) until `e2e-vz.yml` passes. The job builds
-`sandpitd` and `sandpit-vmm` with cgo, so the release has the FSEvents
-source. `NOTICE` lists Code-Hex/vz and Code-Hex/go-infinity-channel (both
+The macOS layout puts `sandpit`, `sandpitd`, `sandpit-vmm`,
+`sandpit-init`, the credential helpers and `git-remote-sandpit` in one
+folder, the kernel in `lib/sandpit` (`Image` on Apple silicon, `bzImage` on
+Intel) and `mke2fs` in `lib/sandpit/guest/<arch>/mke2fs`.
+`packaging/macos/build-tarball.sh` makes this layout and the tarball.
+`e2e-vz.yml` tests the same files. The `darwin` job of `release.yml` is off
+(repository variable `SANDPIT_RELEASE_DARWIN`) until `e2e-vz.yml` passes.
+The script builds `sandpitd` and `sandpit-vmm` with cgo, so the release has
+the FSEvents source. `NOTICE` lists Code-Hex/vz and Code-Hex/go-infinity-channel (both
 MIT), which the darwin build of `sandpit-vmm` links.
 
 `packaging/windows/build-openvmm.ps1` builds `openvmm.exe` from the pinned
@@ -2863,7 +2865,8 @@ the same rule:
 - The tests of `internal/vmm/vz` use a fake VMM, so they also run on
   Linux. The `macos` job runs them on macOS, with the Seatbelt profile in
   a child process. `e2e-vz.yml` runs the end-to-end tests with
-  `SANDPIT_E2E_BACKEND=vz` on a self-hosted Mac.
+  `SANDPIT_E2E_BACKEND=vz` on four Intel macOS runners, or on a self-hosted
+  Mac.
 - `TestKVMReviewOverlay` and `TestKVMExportVM` (package
   `backend/microvm`) boot libkrun VMs for the review overlay and the
   export VM. They run only with `SANDPIT_TEST_KVM_SMOKE=1` and the real
