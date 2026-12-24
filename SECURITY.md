@@ -89,5 +89,6 @@ other people, and do not disturb services that you do not own.
 
 ## Check a release
 
-Each release has signed checksums. See
-[Verify a release](docs/install.md#verify-a-release).
+There is no release yet. Each release will have signed checksums and an
+attestation of its build. [Verify a release](docs/install.md#verify-a-release)
+tells how to check them.

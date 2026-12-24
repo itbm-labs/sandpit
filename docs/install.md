@@ -1,11 +1,17 @@
 # Install Sandpit
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
-and libkrun backends, and start the daemon. The releases are for Linux
-hosts. The code also has the vz backend for macOS and the openvmm backend
-for Windows. The releases have no macOS or Windows files yet (see
-[macOS](#macos) and [Windows](#windows)). The optional desktop app has its
-own packages (see [Install the desktop app](#install-the-desktop-app)).
+and libkrun backends, and start the daemon.
+
+> **There is no release yet.** The releases page has no files. Today,
+> build Sandpit from source on Linux: follow
+> [Install from source](#install-from-source). The other parts of this page
+> tell what a release contains and how you install it.
+
+The first release is for Linux hosts. The code also has the vz backend for
+macOS and the openvmm backend for Windows (see [macOS](#macos) and
+[Windows](#windows)). The optional desktop app has its own packages (see
+[Install the desktop app](#install-the-desktop-app)).
 
 ## Requirements
 
@@ -432,7 +438,10 @@ PowerShell as an administrator, then restart Windows.
 
 ## Install from a package
 
-Sandpit has no apt or dnf repository yet. The packages are files on the
+There is no release yet, so these steps work only after the first release.
+Until then, use [Install from source](#install-from-source).
+
+Sandpit has no apt or dnf repository. The packages are files on the
 GitHub releases page, and you install each new version yourself. The
 packages have no package signature: verify the signed `checksums.txt`
 before you install a package.
@@ -482,6 +491,9 @@ package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 `libgcc_s.so.1`.
 
 ## Install from the tarball
+
+There is no release yet. Until then, use
+[Install from source](#install-from-source).
 
 The tarball has the binaries in one folder: `sandpit`, `sandpitd`,
 `sandpit-vmm`, `sandpit-init` and the five built-in credential helpers
@@ -596,7 +608,14 @@ when `cp` changes them.
    [The files of the libkrun backend](#the-files-of-the-libkrun-backend).
 
 6. Install `runsc`. See [Install gVisor runsc](#install-gvisor-runsc).
-7. Start the daemon. See [Start the daemon](#start-the-daemon).
+7. Install `newuidmap` and `newgidmap`: the package `uidmap` on Debian and
+   Ubuntu, or `shadow-utils` on Fedora and RHEL. Then add subordinate IDs if
+   your user has none. See [Add subordinate IDs](#add-subordinate-ids).
+8. On Ubuntu 23.10 and later, install the AppArmor profile, and change its
+   path of `sandpitd` to `/usr/local/bin/sandpitd`. See
+   [AppArmor on Ubuntu](#apparmor-on-ubuntu).
+9. Start the daemon. See [Start the daemon](#start-the-daemon).
+10. Run `sandpit doctor`. See [Check the host](#check-the-host).
 
 `make install` replaces each file in `LIBDIR` by rename. A running sandbox
 keeps the old file.
@@ -618,7 +637,8 @@ Build and install them from the source folder. See
 SDK, see [Go SDK](api.md#go-sdk).
 
 - The TypeScript SDK needs Node.js 20.18.1 or later.
-- The Python SDK needs Python 3.11 or later. Its import name is `sandpit`.
+- The Python SDK needs Python 3.11 or later. Its import name is
+  `sandpit_sdk`.
 - The SDKs read `SANDPIT_HOST`, `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and
   `SANDPIT_SSH_COMMAND`, as the CLI does. They do not read the saved hosts
   of `sandpit host add`. See
