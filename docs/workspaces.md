@@ -849,7 +849,8 @@ The replay gives these inotify events in the sandbox:
 
 The sandbox gets `IN_CLOSE_NOWRITE` and not `IN_CLOSE_WRITE` for a file
 that the guest agent cannot open for writing, for example a file of mode
-`0444`.
+`0444`. It is the same for a script or a program that has an execute
+permission, because the sandbox cannot start a file that is open for writing.
 
 The replay cannot give `IN_MODIFY`, `IN_CREATE`, `IN_DELETE` or the
 `IN_MOVED_*` events. Many file watchers use `IN_ATTRIB` or

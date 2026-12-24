@@ -20,7 +20,7 @@
 //	                              (only with --require-token or --tls)
 //	SANDPIT_TLS_BUNDLE=PATH       the client bundle, format sandpit-tls-client/1
 //	                              (only with --tls)
-//	SANDPIT_HOST=HOST             unix://PATH, or tcp://HOST:PORT with --tls
+//	SANDPIT_HOST=HOST             unix://PATH (npipe:////./pipe/NAME on Windows), or tcp://HOST:PORT with --tls
 //
 // The files are in a new private temporary folder. The fake removes the
 // folder and the socket when it stops. It stops on SIGINT or SIGTERM. With
