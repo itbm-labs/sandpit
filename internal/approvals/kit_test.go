@@ -561,6 +561,8 @@ func TestCleanKitText(t *testing.T) {
 func FuzzKitText(f *testing.F) {
 	f.Add("example.com/kits/agent", "network.runtime.allow", "api.example.com", "port@1")
 	f.Add("‮\x1b[31m", "\n", "\xff", "com.docker.sandbox/port@1")
+	f.Add("kit", "kind", "detail", "0com.docker.sandbox/")
+	f.Add("kit", "kind", "detail", "com.docker.sandbox/com.docker.sandbox/port@1")
 	f.Fuzz(func(t *testing.T, identity, kind, detail, typ string) {
 		k := cleanKit(&KitRequest{
 			Identity:  identity,
@@ -585,10 +587,12 @@ func FuzzKitText(f *testing.F) {
 		if len(k.Identity) > maxKitIdentity+3 || len(k.Widenings[0].Detail) > maxKitDetail+3 {
 			t.Fatal("a text is too long")
 		}
-		// A reject list takes only an optional type of the approval.
+		// A reject list takes only an optional type of the approval, and
+		// gives it without the namespace in front. The same text at another
+		// place in the type stays.
 		types, err := kitRejectTypes(k, []string{typ})
-		if err == nil && (len(types) != 1 || strings.Contains(types[0], kitNamespace)) {
-			t.Fatalf("reject types %q", types)
+		if want := strings.TrimPrefix(k.Optional[0].Type, kitNamespace); err == nil && !slices.Equal(types, []string{want}) {
+			t.Fatalf("reject types %q, want %q", types, want)
 		}
 		if err != nil && !utf8.ValidString(err.Error()) {
 			t.Fatalf("error %q", err)
