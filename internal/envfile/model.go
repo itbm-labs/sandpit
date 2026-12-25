@@ -131,7 +131,13 @@ const (
 // model server and the permission prompts of the entry.
 func (s *Spec) modelSensitive() []string {
 	var out []string
-	if m := s.Model; m != nil && m.Provider != modelserver.None {
+	switch m := s.Model; {
+	case m == nil:
+	case m.Provider == modelserver.None:
+		// The user can have a local model so that the code stays on the
+		// computer.
+		out = append(out, sensitiveModel+" of the agent to the model service of the agent, also when your setting agent_models gives a model server")
+	default:
 		text := sensitiveModel + " of the agent to "
 		if m.Name != "" {
 			text += "the model " + quote(m.Name, 256) + " on "

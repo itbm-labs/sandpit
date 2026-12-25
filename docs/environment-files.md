@@ -441,6 +441,8 @@ These are the sensitive items:
 - `backend: gvisor`, which isolates the sandbox less strongly than a
   microVM;
 - a model server, because it gets the prompts and the code;
+- `provider: none` in `model`, because your setting `agent_models` can give
+  a local model;
 - `ask: false`, because your setting `agent_ask` can be `true`;
 - each MCP server of the entry: the host of a remote server, or the
   command and the template of a local server, with the secrets, the hosts

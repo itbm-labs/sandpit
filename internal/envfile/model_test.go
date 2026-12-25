@@ -98,7 +98,7 @@ sandboxes:
 	}{
 		"local":  {&api.ModelServer{Provider: ptr("ollama"), Name: ptr("coder")}, ptr(true), []string{`the code of the agent to the model "coder" on Ollama at "http://localhost:11434"`}},
 		"remote": {&api.ModelServer{Provider: ptr("openrouter"), Name: ptr("acme/coder"), ContextWindow: ptr(8192)}, ptr(false), []string{`to the model "acme/coder" on OpenRouter at "https://openrouter.ai`, "no permission prompts"}},
-		"own":    {&api.ModelServer{Provider: ptr("none")}, nil, nil},
+		"own":    {&api.ModelServer{Provider: ptr("none")}, nil, []string{"to the model service of the agent, also when your setting agent_models"}},
 		"plain":  {},
 	} {
 		it := p.Item(key)
