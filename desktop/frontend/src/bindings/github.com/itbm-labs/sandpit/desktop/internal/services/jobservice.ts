@@ -51,10 +51,16 @@ export function Cancel(id: string): $CancellablePromise<void> {
  * does not exist, is an error here, so that the user can correct the
  * request before a long download.
  * 
+ * A host path of the request can start with "~", for the home folder.
+ * 
+ * network is NetworkDefault, or gives the new sandbox a network rule of its
+ * own before its first start. A create of a sandbox that exists already does
+ * not change its rules.
+ * 
  * When a job with the same request runs, CreateSandbox returns that job.
  */
-export function CreateSandbox(req: api$0.SandboxCreate): $CancellablePromise<$models.Job | null> {
-    return $Call.ByID(2652802372, req);
+export function CreateSandbox(req: api$0.SandboxCreate, network: $models.NetworkAccess): $CancellablePromise<$models.Job | null> {
+    return $Call.ByID(2652802372, req, network);
 }
 
 /**

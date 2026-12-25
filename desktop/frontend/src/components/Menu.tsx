@@ -27,6 +27,8 @@ export interface MenuProps {
   ariaLabel?: string;
   items: readonly MenuItem[];
   disabled?: boolean;
+  /** large makes the button as large as the button beside a field. */
+  large?: boolean;
 }
 
 interface Position {
@@ -64,7 +66,7 @@ function wanted(key: string, at: number, labels: string[]): number {
   return -1;
 }
 
-export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
+export function Menu({ label, ariaLabel, items, disabled, large }: MenuProps) {
   // open is the end of the list that gets the focus when the menu opens.
   const [open, setOpen] = useState<"first" | "last" | null>(null);
   const [pos, setPos] = useState<Position | null>(null);
@@ -156,7 +158,7 @@ export function Menu({ label, ariaLabel, items, disabled }: MenuProps) {
       <button
         ref={button}
         type="button"
-        className="btn small"
+        className={large ? "btn" : "btn small"}
         aria-haspopup="menu"
         aria-expanded={open !== null}
         aria-controls={open ? id : undefined}

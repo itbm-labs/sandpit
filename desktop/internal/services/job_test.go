@@ -72,7 +72,7 @@ func (e *jobEnv) sandboxes() int {
 
 func (e *jobEnv) create(req api.SandboxCreate) *Job {
 	e.t.Helper()
-	j, err := e.set.Job.CreateSandbox(context.Background(), req)
+	j, err := e.set.Job.CreateSandbox(context.Background(), req, NetworkDefault)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestJobBadRequest(t *testing.T) {
 		{Agent: "claude", Name: ptr(strings.Repeat("x", 300))},
 		{Agent: "claude", Template: ptr("a\u202eb")},
 	} {
-		if j, err := e.set.Job.CreateSandbox(ctx, req); errCode(err) != CodeInvalid {
+		if j, err := e.set.Job.CreateSandbox(ctx, req, NetworkDefault); errCode(err) != CodeInvalid {
 			t.Errorf("CreateSandbox(%+v) = %+v, %v", req, j, err)
 		}
 	}
@@ -258,7 +258,7 @@ func TestJobBadRequest(t *testing.T) {
 	e.end(e.create(first).ID)
 	second := claudeRequest(t)
 	second.Name = ptr("box")
-	if _, err := e.set.Job.CreateSandbox(ctx, second); errCode(err) != CodeConflict || AsError(err).Hint == "" {
+	if _, err := e.set.Job.CreateSandbox(ctx, second, NetworkDefault); errCode(err) != CodeConflict || AsError(err).Hint == "" {
 		t.Errorf("a name that is taken = %v", err)
 	}
 	if n := len(e.set.Job.List(ctx)); n != 1 {
@@ -267,11 +267,98 @@ func TestJobBadRequest(t *testing.T) {
 	// The template name of another version: no build can make it.
 	third := claudeRequest(t)
 	third.Template = ptr("sandpit.invalid/claude-code:0123456789ab")
-	if _, err := e.set.Job.CreateSandbox(ctx, third); errCode(err) != CodeNotFound {
+	if _, err := e.set.Job.CreateSandbox(ctx, third, NetworkDefault); errCode(err) != CodeNotFound {
 		t.Errorf("an old official template = %v", err)
 	}
 	if n := len(e.builds); n != 0 {
 		t.Errorf("%d builds", n)
+	}
+}
+
+// A sandbox with a network choice gets its rule before its first start.
+func TestJobNetwork(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		network NetworkAccess
+		start   bool
+		want    api.RuleDecision
+	}{
+		{NetworkAllowAll, true, api.RuleDecisionAllow},
+		{NetworkDenyAll, false, api.RuleDecisionDeny},
+	} {
+		t.Run(string(tc.network), func(t *testing.T) {
+			e := newJobEnv(t)
+			e.addTemplate(officialRef(t, "claude-code"))
+			req := claudeRequest(t)
+			req.Start = &tc.start
+			j, err := e.set.Job.CreateSandbox(ctx, req, tc.network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end := e.end(j.ID)
+			if end.State != JobSucceeded || end.Name == "" || end.Note != "" || end.Started != tc.start {
+				t.Fatalf("the job %+v", end)
+			}
+			var sent api.SandboxCreate
+			lastBody(t, e.srv, "POST", "/v1/sandboxes", &sent)
+			if sent.Start == nil || *sent.Start {
+				t.Error("the sandbox started before its rule was there")
+			}
+			var rule api.PolicyRuleCreate
+			lastBody(t, e.srv, "POST", "/v1/policy/rules", &rule)
+			if rule.Decision != tc.want || rule.Kind != api.Network || !slices.Equal(rule.Hosts, []string{"**"}) || str(rule.Sandbox) != end.Name {
+				t.Errorf("the rule %+v", rule)
+			}
+			sb, err := e.set.Sandbox.Get(ctx, end.Sandbox)
+			if err != nil || (sb.State == api.SandboxStateRunning) != tc.start {
+				t.Errorf("the sandbox %+v, %v", sb, err)
+			}
+
+			// The same folder again: the sandbox and its rules stay.
+			again, err := e.set.Job.CreateSandbox(ctx, req, tc.network)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a := e.end(again.ID); a.State != JobSucceeded || !a.Reused || a.Note == "" {
+				t.Errorf("the second job %+v", a)
+			}
+			if n := len(e.srv.RequestsTo("POST", "/v1/policy/rules")); n != 1 {
+				t.Errorf("%d rules", n)
+			}
+		})
+	}
+	e := newJobEnv(t)
+	if _, err := e.set.Job.CreateSandbox(ctx, claudeRequest(t), "open"); errCode(err) != CodeInvalid {
+		t.Errorf("an unknown network choice = %v", err)
+	}
+}
+
+// A sandbox that cannot get its rule does not stay.
+func TestJobNetworkRefused(t *testing.T) {
+	e := newJobEnv(t)
+	e.addTemplate(officialRef(t, "claude-code"))
+	mode := api.OrgPolicyModeOpen
+	e.srv.SetOrgPolicy(api.OrgPolicy{State: api.OrgPolicyStateActive, Mode: &mode, Rules: &[]api.PolicyRule{
+		{Id: "org-1", Decision: api.RuleDecisionDeny, Kind: api.Network, Hosts: []string{"**"}, Source: api.PolicyRuleSourceOrg},
+	}})
+	j, err := e.set.Job.CreateSandbox(context.Background(), claudeRequest(t), NetworkAllowAll)
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := e.end(j.ID)
+	if end.State != JobFailed || end.Error == nil || end.Error.Code != CodeForbidden || !strings.Contains(end.Error.Message, "cannot add the network rule") || end.Error.Hint == "" {
+		t.Errorf("the job %+v, %+v", end, end.Error)
+	}
+	if n := e.sandboxes(); n != 0 {
+		t.Errorf("%d sandboxes stay", n)
+	}
+	// Retry uses the same choice.
+	next, err := e.set.Job.Retry(context.Background(), j.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if end := e.end(next.ID); end.State != JobFailed {
+		t.Errorf("the job after a retry %+v", end)
 	}
 }
 

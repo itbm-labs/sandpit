@@ -33,9 +33,11 @@ export {
 };
 
 export {
+    FolderState,
     JobKind,
     JobPhase,
     JobState,
+    NetworkAccess,
     TemplateState
 } from "./models.js";
 
@@ -50,12 +52,14 @@ export type {
     BuildInfo,
     BuildLog,
     BuildRequest,
+    Computer,
     DaemonStart,
     DaemonState,
     DisplayInfo,
     EditorInfo,
     EditorResult,
     Error,
+    Folder,
     HelperKeys,
     Job,
     KitBuildRequest,

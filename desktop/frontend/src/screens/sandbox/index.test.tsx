@@ -80,7 +80,7 @@ describe("Sandbox screen", () => {
     st.jobHold = "create";
     startEvents();
     startJobs();
-    const job = await JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: "direct" as api.WorkspaceMode });
+    const job = await JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: "direct" as api.WorkspaceMode }, "" as never);
     const id = job?.sandbox ?? "";
     renderScreen({ id });
     const panel = await screen.findByTestId("job-panel");

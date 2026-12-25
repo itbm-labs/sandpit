@@ -273,6 +273,28 @@ export interface BuildRequest {
 }
 
 /**
+ * Computer describes the computer of the daemon, for the New sandbox dialog.
+ */
+export interface Computer {
+    /**
+     * Remote tells that the daemon runs on another computer. The host paths
+     * are then paths of that computer.
+     */
+    "remote": boolean;
+
+    /**
+     * Host is the value of --host of the CLI for this daemon, or empty for
+     * the local daemon.
+     */
+    "host": string;
+
+    /**
+     * CPUs is the number of CPUs of the computer, or 0 for another computer.
+     */
+    "cpus": number;
+}
+
+/**
  * DaemonStart is the state of the start of the daemon by this app.
  */
 export interface DaemonStart {
@@ -405,6 +427,65 @@ export interface Error {
     "message": string;
     "hint": string;
 }
+
+/**
+ * Folder is what the app knows about a folder for a new sandbox.
+ */
+export interface Folder {
+    /**
+     * Path is the absolute path of the folder, with the home folder in
+     * place of "~".
+     */
+    "path": string;
+    "state": FolderState;
+
+    /**
+     * Repo is the top folder of the Git repository that has the folder. It
+     * is empty when the folder is in no repository.
+     */
+    "repo"?: string;
+
+    /**
+     * Home tells that the path is the home folder of the user.
+     */
+    "home": boolean;
+}
+
+/**
+ * FolderState tells if a new sandbox can use a folder.
+ */
+export enum FolderState {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The states of a folder.
+     */
+    FolderOK = "ok",
+
+    /**
+     * FolderMissing: the folder does not exist.
+     */
+    FolderMissing = "missing",
+
+    /**
+     * FolderFile: the path is not a folder.
+     */
+    FolderFile = "file",
+
+    /**
+     * FolderUnreadable: the app cannot read the folder.
+     */
+    FolderUnreadable = "unreadable",
+
+    /**
+     * FolderUnknown: the folder is on another computer, or did not answer
+     * in time.
+     */
+    FolderUnknown = "unknown",
+};
 
 /**
  * HelperKeys is the list of keys that a credential helper can give.
@@ -966,6 +1047,34 @@ export interface McpTool {
      */
     "allowed": boolean;
 }
+
+/**
+ * NetworkAccess tells which hosts a new sandbox can reach.
+ */
+export enum NetworkAccess {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * The network access of a new sandbox.
+     *
+     * NetworkDefault: the network policy decides, as for all sandboxes.
+     */
+    NetworkDefault = "",
+
+    /**
+     * NetworkAllowAll adds a rule that allows all public hosts for this
+     * sandbox.
+     */
+    NetworkAllowAll = "allow-all",
+
+    /**
+     * NetworkDenyAll adds a rule that denies all hosts for this sandbox.
+     */
+    NetworkDenyAll = "deny-all",
+};
 
 /**
  * PatchText is a unified diff of the changes of a review sandbox. The

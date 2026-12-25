@@ -334,6 +334,12 @@ main:focus {
   font-size: 12.5px;
 }
 
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -360,6 +366,80 @@ select.input {
   background: var(--panel);
   color: var(--text);
   min-width: 0;
+}
+
+.field-error,
+.field-warn {
+  margin: 0;
+  font-size: 13px;
+}
+
+.field-error {
+  color: var(--danger);
+}
+
+.field-warn {
+  color: var(--warn);
+}
+
+.input::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+textarea.input {
+  font: inherit;
+  resize: vertical;
+  min-height: 4em;
+}
+
+textarea.input.mono {
+  font-family: var(--mono);
+}
+
+/* A button that looks like a link, in a line of text. */
+.link-btn {
+  font: inherit;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--link);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+/* A part of a form that the user opens. */
+.fold {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.fold > summary {
+  padding: 8px 12px;
+  font-weight: 600;
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: var(--radius);
+}
+
+.fold > summary:hover {
+  background: var(--hover);
+}
+
+.fold > summary .muted {
+  font-weight: 400;
+}
+
+.fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 6px 12px 14px;
 }
 
 .row {
@@ -707,6 +787,7 @@ table.table {
   position: fixed;
   z-index: 55;
   min-width: 180px;
+  max-width: min(520px, calc(100vw - 16px));
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -719,6 +800,7 @@ table.table {
 .menu-item {
   font: inherit;
   text-align: left;
+  overflow-wrap: anywhere;
   padding: 6px 10px;
   border: 0;
   border-radius: 4px;

@@ -3,7 +3,7 @@
 // probes of probes.ts into every text field that comes from the daemon or
 // a guest. The scenario "org" adds an organisation policy that is in use.
 
-import type { api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
+import type { Computer, Folder, api, ApprovalItem, DaemonStart, doctor, Job, KitGrant, logs, McpServer, McpStatus, McpTool, prefs, SandboxKit, update } from "../lib/services.ts";
 import { probes, probeText } from "./probes.ts";
 import type { RFBInput } from "./rfb.ts";
 
@@ -35,6 +35,15 @@ export interface MockState {
   templates: api.Template[];
   info: api.SystemInfo;
   settings: api.DaemonSettings;
+  /** computer is what the app knows about the computer of the daemon (AppService.Computer). */
+  computer: Computer;
+  /** recentFolders are the folders of the last new sandboxes of the app. */
+  recentFolders: string[];
+  /**
+   * folders sets what AppService.CheckFolder tells about a folder. A folder
+   * with no entry is the top folder of a Git repository.
+   */
+  folders: Record<string, Partial<Folder>>;
   service: { kind: string; installed: boolean; enabled: boolean; running: boolean; path?: string; detail?: string };
   logLines: logs.Line[];
   doctor: doctor.Check[];
@@ -111,7 +120,7 @@ export interface MockState {
   /** jobs are the jobs of the app (JobService.List). */
   jobs: Job[];
   /** jobRequests are the create requests of the jobs that make a sandbox, by job ID. */
-  jobRequests: Record<string, api.SandboxCreate>;
+  jobRequests: Record<string, { req: api.SandboxCreate; network: string }>;
   /**
    * jobError makes the next job fail in a phase, or in its last phase when
    * it does not have the phase. The job then removes jobError.
@@ -542,7 +551,19 @@ export function demoState(now: number): MockState {
       sandboxes_running: 2,
       api_address: "unix:///run/user/1000/sandpit/sandpitd.sock",
       mcp: { gateway: true, servers: 5 },
+      ssh_agent: {
+        available: true,
+        socket: "/run/user/1000/ssh-agent.sock",
+        source: "SSH_AUTH_SOCK",
+        keys: [
+          { fingerprint: "SHA256:q2b7Xh0dT1", type: "ssh-ed25519", comment: "dev@laptop" },
+          { fingerprint: "SHA256:Zk81mNw4Rs", type: "ecdsa-sha2-nistp256", comment: "deploy" },
+        ],
+      },
     },
+    computer: { remote: false, host: "", cpus: 8 },
+    recentFolders: ["/home/dev/src/new-project"],
+    folders: { "/home/dev": { home: true, repo: "" }, "/home/dev/docs": { repo: "" }, "/home/dev/src/webapp/web": { repo: "/home/dev/src/webapp" } },
     settings: { backend: "auto", file: "/home/dev/.config/sandpit/settings.yaml", resources: { cpus: 4, memory_bytes: 8 * GiB, disk_bytes: 64 * GiB } },
     service: { kind: "systemd", installed: true, enabled: true, running: true, path: "/home/dev/.config/systemd/user/sandpitd.service" },
     logLines: [
@@ -1004,6 +1025,9 @@ export function xssState(now: number): MockState {
   ];
   s.patches[b.id] = `+++ b/x\n+${probes.iframe}\n+${probes.script}\n+${probes.bidi}\n`;
   s.info.version = probes.img;
+  s.info.ssh_agent = { available: true, keys: [{ fingerprint: probes.img, type: probes.svg, comment: probes.bidi }, { comment: probes.iframe }] };
+  s.recentFolders = ["/home/dev/" + probes.img, "/home/dev/" + probes.isolate];
+  s.folders["/home/dev/part"] = { repo: "/home/dev/" + probes.script };
   // The kits, grants and storage of kits, with the probes.
   for (const k of s.kits) {
     k.display_name = probes.img;

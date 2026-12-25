@@ -155,7 +155,7 @@ describe("the job store", () => {
     startJobs();
     const { result } = renderHook(() => useJobs());
     await act(async () => {
-      putJob(await JobService.CreateSandbox({ agent: "claude", workspace: "/src/x", mode: "direct" as never }));
+      putJob(await JobService.CreateSandbox({ agent: "claude", workspace: "/src/x", mode: "direct" as never }, "" as never));
     });
     await waitFor(() => expect(result.current[0]?.state).toBe("failed"));
     const old = result.current[0].id;

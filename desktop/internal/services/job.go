@@ -80,6 +80,32 @@ const (
 	JobCancelled JobState = "cancelled"
 )
 
+// NetworkAccess tells which hosts a new sandbox can reach.
+type NetworkAccess string
+
+// The network access of a new sandbox.
+const (
+	// NetworkDefault: the network policy decides, as for all sandboxes.
+	NetworkDefault NetworkAccess = ""
+	// NetworkAllowAll adds a rule that allows all public hosts for this
+	// sandbox.
+	NetworkAllowAll NetworkAccess = "allow-all"
+	// NetworkDenyAll adds a rule that denies all hosts for this sandbox.
+	NetworkDenyAll NetworkAccess = "deny-all"
+)
+
+// allHosts is the host pattern of the rules of NetworkAccess.
+const allHosts = "**"
+
+// rule returns the network rule for the sandbox name.
+func (n NetworkAccess) rule(name string) api.PolicyRuleCreate {
+	d := api.RuleDecisionAllow
+	if n == NetworkDenyAll {
+		d = api.RuleDecisionDeny
+	}
+	return api.PolicyRuleCreate{Decision: d, Kind: api.Network, Hosts: []string{allHosts}, Sandbox: &name}
+}
+
 // Job is the state of a job of the app. The texts come from the daemon, a
 // registry and a builder sandbox: show them only as text.
 type Job struct {
@@ -165,9 +191,15 @@ type JobService struct {
 // does not exist, is an error here, so that the user can correct the
 // request before a long download.
 //
+// A host path of the request can start with "~", for the home folder.
+//
+// network is NetworkDefault, or gives the new sandbox a network rule of its
+// own before its first start. A create of a sandbox that exists already does
+// not change its rules.
+//
 // When a job with the same request runs, CreateSandbox returns that job.
-func (s *JobService) CreateSandbox(ctx context.Context, req api.SandboxCreate) (*Job, error) {
-	return s.jobs.createSandbox(ctx, req)
+func (s *JobService) CreateSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (*Job, error) {
+	return s.jobs.createSandbox(ctx, req, network)
 }
 
 // BuildTemplate starts a job that builds the official agent template name,
@@ -227,8 +259,9 @@ type jobs struct {
 type job struct {
 	info Job
 	sent Job
-	// request is the create request of a JobSandbox.
+	// request and network are the values of a JobSandbox.
 	request api.SandboxCreate
+	network NetworkAccess
 	ctx     context.Context
 	stop    context.CancelCauseFunc
 }
@@ -238,7 +271,12 @@ func newJobs(d *Deps, b *builds) *jobs {
 }
 
 // start adds a job and runs fn for it.
-func (s *jobs) start(info Job, req api.SandboxCreate, fn func(j *job) error) (*Job, error) {
+func (s *jobs) start(info Job, fn func(j *job) error) (*Job, error) {
+	return s.startCreate(info, api.SandboxCreate{}, NetworkDefault, fn)
+}
+
+// startCreate is start for a JobSandbox.
+func (s *jobs) startCreate(info Job, req api.SandboxCreate, network NetworkAccess, fn func(j *job) error) (*Job, error) {
 	s.mu.Lock()
 	running := 0
 	for _, x := range s.m {
@@ -257,7 +295,7 @@ func (s *jobs) start(info Job, req api.SandboxCreate, fn func(j *job) error) (*J
 	if len(info.Phases) > 0 {
 		info.Phase = info.Phases[0]
 	}
-	j := &job{info: info, request: req}
+	j := &job{info: info, request: req, network: network}
 	j.ctx, j.stop = context.WithCancelCause(context.Background())
 	s.m[info.ID] = j
 	first := s.emitLocked(j)
@@ -416,7 +454,7 @@ func (s *jobs) retry(ctx context.Context, id string) (*Job, error) {
 		s.mu.Unlock()
 		return nil, err
 	}
-	info, req := j.info, j.request
+	info, req, network := j.info, j.request, j.network
 	s.mu.Unlock()
 	if info.State != JobFailed && info.State != JobCancelled {
 		return nil, errorf(CodeConflict, "the job did not fail")
@@ -424,7 +462,7 @@ func (s *jobs) retry(ctx context.Context, id string) (*Job, error) {
 	var next *Job
 	switch info.Kind {
 	case JobSandbox:
-		next, err = s.createSandbox(ctx, req)
+		next, err = s.createSandbox(ctx, req, network)
 	case JobBuild:
 		next, err = s.buildTemplate(ctx, info.Official)
 	default:
@@ -449,7 +487,7 @@ func (s *jobs) stopAll() {
 
 // checkCreate checks the values of a create request that go into a job. The
 // daemon checks the request again.
-func checkCreate(req api.SandboxCreate) error {
+func checkCreate(req api.SandboxCreate, network NetworkAccess) error {
 	if req.Agent == "" || len(req.Agent) > 128 || hasControl(req.Agent) {
 		return invalidf("select an agent")
 	}
@@ -462,17 +500,21 @@ func checkCreate(req api.SandboxCreate) error {
 	if r := str(req.Template); len(r) > 1024 || hasControl(r) {
 		return invalidf("the template reference is not valid")
 	}
-	return nil
+	switch network {
+	case NetworkDefault, NetworkAllowAll, NetworkDenyAll:
+		return nil
+	}
+	return invalidf("the network access must be allow-all, deny-all or empty")
 }
 
 // sameRequest returns the job that runs for the same create request, or
 // nil. A second click on Create, or the same form again, must not start a
 // second build.
-func (s *jobs) sameRequest(req api.SandboxCreate) *Job {
+func (s *jobs) sameRequest(req api.SandboxCreate, network NetworkAccess) *Job {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, x := range s.m {
-		if x.info.Kind == JobSandbox && !x.info.done() && !x.info.Cancelling && reflect.DeepEqual(x.request, req) {
+		if x.info.Kind == JobSandbox && !x.info.done() && !x.info.Cancelling && x.network == network && reflect.DeepEqual(x.request, req) {
 			c := cloneJob(x.info)
 			return &c
 		}
@@ -480,11 +522,15 @@ func (s *jobs) sameRequest(req api.SandboxCreate) *Job {
 	return nil
 }
 
-func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate) (*Job, error) {
-	if err := checkCreate(req); err != nil {
+func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (*Job, error) {
+	if err := checkCreate(req, network); err != nil {
 		return nil, err
 	}
-	if j := s.sameRequest(req); j != nil {
+	req, err := s.d.expandCreate(req)
+	if err != nil {
+		return nil, err
+	}
+	if j := s.sameRequest(req, network); j != nil {
 		return j, nil
 	}
 	// The image of a sandbox with kits comes from its workload kit.
@@ -519,7 +565,7 @@ func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate) (*Job, 
 	// The daemon checks the request before it looks for the official agent
 	// template. So a create that cannot work fails here, and not after the
 	// build.
-	op, err := s.d.Client.CreateSandbox(ctx, req)
+	op, err := s.d.Client.CreateSandbox(ctx, beforeRules(req, network))
 	switch {
 	case err == nil:
 		if need.state == TemplateDownload && !before[str(op.Target)] {
@@ -535,7 +581,20 @@ func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate) (*Job, 
 		return nil, err
 	}
 	info.Phases = append(info.Phases, PhaseCreate)
-	return s.start(info, req, func(j *job) error { return s.runCreate(j, host, need, op, before) })
+	if p := str(req.Workspace); p != "" && !s.d.Client.Remote() {
+		// The list is only a help for the next sandbox.
+		_ = s.d.Recent.Add(p)
+	}
+	return s.startCreate(info, req, network, func(j *job) error { return s.runCreate(j, host, need, op, before) })
+}
+
+// beforeRules returns the request that makes the sandbox. A sandbox that
+// gets a network rule starts only after the rule is there.
+func beforeRules(req api.SandboxCreate, network NetworkAccess) api.SandboxCreate {
+	if network != NetworkDefault {
+		req.Start = ptr(false)
+	}
+	return req
 }
 
 // runCreate runs a JobSandbox. op is the operation of the create, or nil
@@ -555,7 +614,7 @@ func (s *jobs) runCreate(j *job, host *hostTemplates, need templateNeed, op *api
 			return j.ctx.Err()
 		}
 		var err error
-		if op, err = s.d.Client.CreateSandbox(ctx, j.request); err != nil {
+		if op, err = s.d.Client.CreateSandbox(ctx, beforeRules(j.request, j.network)); err != nil {
 			return err
 		}
 	}
@@ -569,6 +628,15 @@ func (s *jobs) runCreate(j *job, host *hostTemplates, need templateNeed, op *api
 		s.update(j, func(i *Job) { i.Name = cleanText(sb.Name, 256) })
 	}
 	end, err := s.follow(j, op.Id)
+	if err == nil && j.network != NetworkDefault {
+		if end, err = s.finishNetwork(j, end, id, reused); err != nil && !reused && j.ctx.Err() == nil {
+			// The user asked for a sandbox with other network access, so
+			// this one must not stay.
+			if rerr := s.removeSandbox(id); rerr != nil {
+				s.update(j, func(i *Job) { i.Note = "Sandpit did not remove the new sandbox. Remove it in Sandboxes." })
+			}
+		}
+	}
 	if errors.Is(context.Cause(j.ctx), errJobCancelled) {
 		if reused {
 			s.update(j, func(i *Job) { i.Note = "Sandpit did not remove the sandbox, because it existed before." })
@@ -589,6 +657,38 @@ func (s *jobs) runCreate(j *job, host *hostTemplates, need templateNeed, op *api
 		})
 	}
 	return nil
+}
+
+// finishNetwork adds the network rule of the job to the new sandbox id, and
+// then starts the sandbox when the request asks for it. end is the ended
+// operation of the create. It does not change the rules of a reused sandbox.
+func (s *jobs) finishNetwork(j *job, end *api.Operation, id string, reused bool) (*api.Operation, error) {
+	if reused {
+		s.update(j, func(i *Job) { i.Note = "The sandbox existed before, so Sandpit did not change its network rules." })
+	} else {
+		name := id
+		if end.Sandbox != nil {
+			name = end.Sandbox.Name
+		} else if sb, err := s.d.Client.GetSandbox(j.ctx, id); err == nil {
+			name = sb.Name
+		}
+		if _, err := s.d.Client.CreatePolicyRule(j.ctx, j.network.rule(name)); err != nil {
+			e := AsError(err)
+			return nil, &Error{Code: e.Code, Message: "cannot add the network rule of the sandbox: " + e.Message, Hint: e.Hint}
+		}
+	}
+	if j.request.Start != nil && !*j.request.Start {
+		return end, nil
+	}
+	op, err := s.d.Client.StartSandbox(j.ctx, id)
+	if err != nil {
+		if reused && AsError(err).Code == CodeConflict {
+			// It runs already.
+			return end, nil
+		}
+		return nil, err
+	}
+	return s.follow(j, op.Id)
 }
 
 // removeSandbox removes the sandbox of a cancelled create, and waits until
@@ -634,7 +734,7 @@ func (s *jobs) buildTemplate(ctx context.Context, name string) (*Job, error) {
 	}
 	info.Phases = append(info.Phases, PhaseBuild)
 	need := templateNeed{ref: ref, state: TemplateBuild, build: &t}
-	return s.start(info, api.SandboxCreate{}, func(j *job) error { return s.makeTemplate(j, h.base, need, true) })
+	return s.start(info, func(j *job) error { return s.makeTemplate(j, h.base, need, true) })
 }
 
 func (s *jobs) pullTemplate(ctx context.Context, ref string) (*Job, error) {
@@ -647,7 +747,7 @@ func (s *jobs) pullTemplate(ctx context.Context, ref string) (*Job, error) {
 		return nil, err
 	}
 	info := Job{Kind: JobPull, Template: ref, Phases: []JobPhase{PhaseDownload}}
-	return s.start(info, api.SandboxCreate{}, func(j *job) error { return s.followPull(j, op) })
+	return s.start(info, func(j *job) error { return s.followPull(j, op) })
 }
 
 // makeTemplate makes the official agent template of need: it downloads the

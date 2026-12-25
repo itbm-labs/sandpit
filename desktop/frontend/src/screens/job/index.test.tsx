@@ -38,7 +38,7 @@ describe("Job page", () => {
     const st = mockState();
     st.templates = [];
     st.jobHold = "download";
-    await open(() => JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: direct }));
+    await open(() => JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: direct }, "" as never));
     await waitFor(() => expect(screen.getByTestId("job-progress").textContent).toBe("731 MiB of 1.43 GiB (50 %)"));
     expect(phases()).toEqual(["download running", "build waiting", "create waiting"]);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("New sandbox claude-api");
@@ -59,7 +59,7 @@ describe("Job page", () => {
 
   it("cancels the job and goes back to the list", async () => {
     mockState().jobHold = "create";
-    await open(() => JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: direct }));
+    await open(() => JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: direct }, "" as never));
     fireEvent.click(screen.getByTestId("job-cancel"));
     await waitFor(() => expect(window.location.hash).toBe("#/sandboxes"));
     const toast = await screen.findByTestId("toast");
@@ -69,7 +69,7 @@ describe("Job page", () => {
 
   it("does not take the user back when the job ends just after a change of the page", async () => {
     mockState().jobHold = "create";
-    const id = await open(() => JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: direct }));
+    const id = await open(() => JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: direct }, "" as never));
     const job = mockState().jobs.find((j) => j.id === id)!;
     act(() => {
       // The page still shows, because the browser sends the event of the
@@ -85,7 +85,7 @@ describe("Job page", () => {
   it("shows the error of the phase and tries again", async () => {
     const st = mockState();
     st.jobError = { phase: "build", code: "internal", message: "the build failed: no network", hint: "Check the network." };
-    await open(() => JobService.CreateSandbox({ agent: "gemini", workspace: "/home/dev/src/api", mode: direct }));
+    await open(() => JobService.CreateSandbox({ agent: "gemini", workspace: "/home/dev/src/api", mode: direct }, "" as never));
     const note = await screen.findByTestId("error-note");
     expect(note.textContent).toContain("Stopped at “Build the agent template”: the build failed: no network");
     expect(note.textContent).toContain("Check the network.");
@@ -98,7 +98,7 @@ describe("Job page", () => {
   it("shows the build output after a failed build, and only then", async () => {
     const st = mockState();
     st.jobError = { phase: "build", code: "internal", message: "the build failed", hint: "" };
-    await open(() => JobService.CreateSandbox({ agent: "gemini", workspace: "/home/dev/src/api", mode: direct }));
+    await open(() => JobService.CreateSandbox({ agent: "gemini", workspace: "/home/dev/src/api", mode: direct }, "" as never));
     await screen.findByTestId("error-note");
     expect(await screen.findByTestId("build-log-text")).toBeTruthy();
     const button = screen.getByTestId("job-output");
@@ -111,7 +111,7 @@ describe("Job page", () => {
   it("keeps the build output closed when the create fails", async () => {
     const st = mockState();
     st.jobError = { phase: "create", code: "internal", message: "no space", hint: "" };
-    await open(() => JobService.CreateSandbox({ agent: "gemini", workspace: "/home/dev/src/api", mode: direct }));
+    await open(() => JobService.CreateSandbox({ agent: "gemini", workspace: "/home/dev/src/api", mode: direct }, "" as never));
     await screen.findByTestId("error-note");
     expect(screen.getByTestId("job-output").getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByTestId("build-log")).toBeNull();
@@ -119,7 +119,7 @@ describe("Job page", () => {
 
   it("opens the sandbox that the daemon had already, and says so", async () => {
     const old = mockState().sandboxes[0];
-    await open(() => JobService.CreateSandbox({ agent: old.agent, workspace: old.workspace, mode: old.mode as api.WorkspaceMode }));
+    await open(() => JobService.CreateSandbox({ agent: old.agent, workspace: old.workspace, mode: old.mode as api.WorkspaceMode }, "" as never));
     await waitFor(() => expect(window.location.hash).toBe(`#/sandboxes/${old.id}/terminal`));
     expect((await screen.findByTestId("toast")).textContent).toContain("You had a sandbox for this agent and this folder already.");
     expect(mockState().sandboxes).toHaveLength(4);

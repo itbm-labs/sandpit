@@ -26,8 +26,12 @@ export interface JobHost {
   nextID: (prefix: string) => string;
   now: () => string;
   needDaemon: () => void;
+  /** expandHome returns the absolute path of a host path that can start with "~". */
+  expandHome: (path: string) => string;
   /** newSandbox checks a create request and returns the sandbox, which the list does not have yet. */
   newSandbox: (req: api.SandboxCreate) => api.Sandbox;
+  /** addNetworkRule adds the rule for the network access of a new sandbox. */
+  addNetworkRule: (sb: api.Sandbox, network: string) => void;
   setSandboxState: (sb: api.Sandbox, st: string) => void;
   /** startSandbox sets the values of a sandbox that runs. */
   startSandbox: (sb: api.Sandbox) => void;
@@ -181,10 +185,23 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
     }
   };
 
-  const createSandbox = (req: api.SandboxCreate): Job => {
+  const createSandbox = (raw: api.SandboxCreate, network: string): Job => {
     h.needDaemon();
     const st = h.state();
-    const same = st.jobs.find((x) => running(x) && !x.cancelling && JSON.stringify(st.jobRequests[x.id]) === JSON.stringify(req));
+    if (!["", "allow-all", "deny-all"].includes(network)) {
+      throw new MockError("invalid_argument", "the network access is not valid");
+    }
+    const req = { ...raw };
+    if (req.workspace) {
+      req.workspace = h.expandHome(req.workspace);
+    }
+    if (req.mounts) {
+      req.mounts = req.mounts.map((m) => {
+        const source = h.expandHome(m.source);
+        return { ...m, source, destination: m.destination || source };
+      });
+    }
+    const same = st.jobs.find((x) => running(x) && !x.cancelling && JSON.stringify(st.jobRequests[x.id]) === JSON.stringify({ req, network }));
     if (same) {
       return same;
     }
@@ -214,7 +231,10 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
       reused: !!old,
       sandbox: old?.id,
     });
-    st.jobRequests[job.id] = req;
+    st.jobRequests[job.id] = { req, network };
+    if (req.workspace && !st.recentFolders.includes(req.workspace)) {
+      st.recentFolders.unshift(req.workspace);
+    }
     const begin = () => {
       if (!old) {
         h.state().sandboxes.push(sb);
@@ -256,6 +276,9 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
     run(job, () => {
       if (!job.sandbox) {
         begin();
+      }
+      if (network && !old) {
+        h.addNetworkRule(sb, network);
       }
       if (req.start === false) {
         h.setSandboxState(sb, "stopped");
@@ -310,7 +333,7 @@ export function jobService(h: JobHost): Record<string, (...args: never[]) => unk
         throw new MockError("conflict", "the job did not fail");
       }
       const st = h.state();
-      const next = j.kind === "sandbox" ? createSandbox(st.jobRequests[id]) : j.kind === "build" ? buildTemplate(j.official ?? "") : pullTemplate(j.template ?? "");
+      const next = j.kind === "sandbox" ? createSandbox(st.jobRequests[id].req, st.jobRequests[id].network) : j.kind === "build" ? buildTemplate(j.official ?? "") : pullTemplate(j.template ?? "");
       st.jobs = st.jobs.filter((x) => x !== j);
       return next;
     },

@@ -198,7 +198,11 @@ test("New sandbox creates a sandbox", async ({ page }) => {
   await page.goto("/#/sandboxes");
   await page.getByRole("button", { name: "New sandbox" }).click();
   const dialog = page.getByTestId("new-sandbox");
-  await expect(dialog.getByRole("button", { name: "Create" })).toBeDisabled();
+  // With no folder, Create tells what to do and starts nothing.
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByLabel("Workspace folder")).toBeFocused();
+  await expect(dialog.getByText("Select the workspace folder.")).toBeVisible();
+  expect(await calls(page, "JobService.CreateSandbox")).toEqual([]);
   await dialog.getByRole("radio", { name: /Codex CLI/ }).check();
   await dialog.getByRole("button", { name: "Select…" }).click();
   await expect(dialog.getByLabel("Workspace folder")).toHaveValue("/home/dev/src/new-project");
@@ -213,7 +217,7 @@ test("New sandbox creates a sandbox", async ({ page }) => {
   await expect(created.locator("td").nth(4)).toHaveText("Running");
   await expect(created).toContainText("review");
   expect(await calls(page, "JobService.CreateSandbox")).toEqual([
-    [{ agent: "codex", mode: "review", start: true, workspace: "/home/dev/src/new-project", backend: "libkrun" }],
+    [{ agent: "codex", mode: "review", start: true, workspace: "/home/dev/src/new-project", backend: "libkrun" }, ""],
   ]);
 });
 

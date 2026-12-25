@@ -8,6 +8,7 @@
 // calls and change the state. Select a scenario with "?mock=<name>" in the
 // URL: demo (the default), xss, empty, down or org.
 
+import { defaultName } from "../lib/names.ts";
 import type { api, ApprovalItem, ApprovalQueue, KitBuildRequest, KitInspection, McpRemoteRequest, McpServer, McpStatus, SinkHeader } from "../lib/services.ts";
 import { agentRef, baseImage, kitApproval, mcpServer, type MockState, officialNames, type Scenario, scenarios, stateFor } from "./data.ts";
 import { hasTemplate, jobService } from "./jobs.ts";
@@ -172,6 +173,27 @@ function setDaemonStart(st: MockState["daemonStart"]): void {
   emit("sandpit:daemon-start", st);
 }
 
+/** expandHome returns the absolute path of a path that can start with "~". */
+function expandHome(path: string): string {
+  const p = path.replace(/^~(?=\/|$)/, "/home/dev");
+  if (!p.startsWith("/")) {
+    throw new MockError("invalid_argument", `the path "${path}" is not an absolute path`, "Start the path with / or ~/.");
+  }
+  return p.replace(/(.)\/+$/, "$1");
+}
+
+/** addNetworkRule adds the rule for the network access of a new sandbox, as JobService does. */
+function addNetworkRule(sb: api.Sandbox, network: string): void {
+  state.rules.push({
+    id: nextID("rule"),
+    kind: "network" as api.RuleKind,
+    decision: (network === "allow-all" ? "allow" : "deny") as api.RuleDecision,
+    hosts: ["**"],
+    sandbox: sb.name,
+    source: "user" as api.PolicyRuleSource,
+  });
+}
+
 /** newSandbox checks a create request and returns the new sandbox. */
 function newSandbox(req: api.SandboxCreate): api.Sandbox {
   if (!req.agent) {
@@ -181,8 +203,7 @@ function newSandbox(req: api.SandboxCreate): api.Sandbox {
   if (mode !== "mountless" && !req.workspace) {
     throw new MockError("invalid_argument", "the workspace is not set", "Select a folder, or use the mode mountless.");
   }
-  const base = req.workspace ? req.workspace.split(/[\\/]/).filter(Boolean).pop() : "scratch";
-  const name = req.name || `${req.agent}-${base}`;
+  const name = req.name || defaultName(req.agent, req.workspace ?? "");
   if (state.sandboxes.some((s) => s.name === name)) {
     throw new MockError("conflict", `a sandbox with the name "${name}" exists`);
   }
@@ -193,13 +214,17 @@ function newSandbox(req: api.SandboxCreate): api.Sandbox {
     backend: req.backend && req.backend !== "auto" ? req.backend : state.info.default_backend,
     created_at: now(),
     mode,
-    mounts: [],
-    resources: req.resources ?? { cpus: 4, memory_bytes: 8 << 30 },
+    mounts: req.mounts ?? [],
+    shadows: req.shadows ?? undefined,
+    resources: { ...state.settings.resources, ...req.resources },
     started_at: null,
     state: "creating" as api.SandboxState,
     template: { ref: req.template || agentRef(req.agent) },
     workspace: req.workspace ?? "",
   };
+  if (req.ssh_agent) {
+    sb.ssh_agent = req.ssh_agent;
+  }
   if (req.display) {
     const { width, height } = req.display;
     if (!Number.isInteger(width) || !Number.isInteger(height) || width < 640 || height < 480 || width > 3840 || height > 2160) {
@@ -1365,7 +1390,7 @@ service("McpService", {
   },
 });
 
-service("JobService", jobService({ state: mockState, later, nextID, now, needDaemon, newSandbox, setSandboxState, startSandbox }));
+service("JobService", jobService({ state: mockState, later, nextID, now, needDaemon, expandHome, newSandbox, addNetworkRule, setSandboxState, startSandbox }));
 
 service("TemplateService", {
   List: () => {
@@ -1913,6 +1938,12 @@ service("AppService", {
   },
   PickFolder: () => "/home/dev/src/new-project",
   PickFile: () => "/home/dev/src/new-project/Dockerfile",
+  Computer: () => state.computer,
+  CheckFolder: (path: string) => {
+    const p = expandHome(path);
+    return { path: p, state: state.computer.remote ? "unknown" : "ok", repo: p, home: false, ...state.folders[p] };
+  },
+  RecentFolders: () => [...new Set([...state.recentFolders, ...state.sandboxes.map((s) => s.workspace ?? "").filter((w) => w.startsWith("/"))])],
   OpenURL: (raw: string) => {
     let u: URL;
     try {

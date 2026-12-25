@@ -210,6 +210,122 @@ th[aria-sort="descending"] .th-sort::after {
   font-variant-numeric: tabular-nums;
 }
 
+/* The "New sandbox" dialog. */
+
+.dialog.new-sandbox {
+  width: min(700px, 100%);
+}
+
+.dialog .agent-cards {
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+}
+
+.dialog .agent-card {
+  padding: 6px 9px;
+  gap: 8px;
+}
+
+.form-cols {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.form-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.form-group + .form-group {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.form-group > legend {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.check,
+.field label.check {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.check input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 180px;
+  overflow: auto;
+  margin-left: 23px;
+}
+
+.ssh-print {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.mount-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 0 6px 10px;
+  border-left: 2px solid var(--border);
+}
+
+.signin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 8px 0 0;
+  font-size: 13px;
+}
+
+.signin p {
+  margin: 0;
+}
+
+.signin.ready p::before {
+  content: "\2713";
+  margin-right: 6px;
+  color: var(--ok);
+}
+
+.signin-service {
+  padding: 2px 6px;
+  font-size: 13px;
+}
+
+.cli-text {
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+
 /* The setup of the first sandbox. */
 
 .setup {

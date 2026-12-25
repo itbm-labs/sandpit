@@ -113,7 +113,7 @@ describe("<App>", () => {
     window.location.hash = "#/secrets";
     render(<App />);
     await screen.findByTestId("screen-secrets");
-    const job = await JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: "direct" as never });
+    const job = await JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: "direct" as never }, "" as never);
     const toast = await screen.findByTestId("toast");
     expect(toast.dataset.kind).toBe("ok");
     expect(toast.textContent).toContain("The sandbox claude-api is ready.");
@@ -131,7 +131,7 @@ describe("<App>", () => {
     window.location.hash = "#/templates";
     render(<App />);
     await screen.findByTestId("screen-templates");
-    await JobService.CreateSandbox({ agent: "codex", workspace: "/home/dev/src/api", mode: "direct" as never });
+    await JobService.CreateSandbox({ agent: "codex", workspace: "/home/dev/src/api", mode: "direct" as never }, "" as never);
     const toast = await screen.findByTestId("toast");
     expect(toast.closest("[aria-live=assertive]")).not.toBeNull();
     expect(toast.textContent).toContain("Cannot create the sandbox codex-api");
