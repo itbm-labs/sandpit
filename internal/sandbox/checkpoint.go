@@ -1292,7 +1292,31 @@ func readLimited(name string, limit int64) ([]byte, error) {
 // paths.CheckpointsDir: the parts of an operation that did not finish, and
 // the checkpoints of sandboxes that do not exist. The caller is load, before
 // an operation can make a new folder.
+//
+// A new operation can use the name of such a folder again, for example
+// restoreDir, before the background job removes the folder. So each folder
+// first gets a name that no operation uses. A folder that keeps its name
+// after an error waits for the next start of the daemon.
 func (m *manager) staleCheckpoints() []staleDir {
+	var out []staleDir
+	for _, s := range m.findStale() {
+		dir, name := filepath.Split(s.dir)
+		if !strings.HasPrefix(name, checkpointDelPref) {
+			trash := filepath.Join(dir, checkpointDelPref+strings.TrimPrefix(name, ".")+"-"+randHex(4))
+			if err := os.Rename(s.dir, trash); err != nil {
+				m.log.Warn("cannot rename a folder of a checkpoint operation that did not finish; the next start of the daemon tries again",
+					"dir", s.dir, "err", cleanText(err.Error(), maxErrText))
+				continue
+			}
+			s.dir = trash
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// findStale finds the folders of staleCheckpoints.
+func (m *manager) findStale() []staleDir {
 	root := m.paths.CheckpointsDir()
 	ents, err := os.ReadDir(root)
 	if err != nil {
@@ -1358,7 +1382,8 @@ func (m *manager) staleParts(e *entry, dir string) []staleDir {
 	return out
 }
 
-// cleanCheckpoints removes the folders of staleCheckpoints.
+// cleanCheckpoints removes the folders of staleCheckpoints. It takes no lock
+// for them, because no operation uses their names.
 func (m *manager) cleanCheckpoints(list []staleDir) {
 	seen := map[*entry]bool{nil: true}
 	for _, s := range list {

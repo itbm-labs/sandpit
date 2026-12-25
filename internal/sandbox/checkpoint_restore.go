@@ -357,6 +357,11 @@ func (r *restore) locked(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return asError(err, CodeUnavailable)
 	}
+	if r.disk {
+		if xerr := checkStaged(sb, dir); xerr != nil {
+			return xerr
+		}
+	}
 	j := &restoreJournal{
 		Version: journalVersion, Checkpoint: r.id, Stage: stageDisk, Workspace: r.ws, Safety: safety,
 		CloneReady: f.CloneReady, KitPhase: f.KitPhase,
@@ -441,6 +446,21 @@ func (r *restore) stage(ctx context.Context, sb *Sandbox, f *checkpointFile, dir
 		return newError(CodeInternal, "", "cannot write the review state of the checkpoint: %s", cleanText(err.Error(), maxErrText))
 	}
 	return nil
+}
+
+// checkStaged checks that the restore folder still has the copy of the disk.
+// PlaceSnapshot reads an empty folder as the work of an earlier call, so a
+// restore with no copy would change nothing and report no error.
+func checkStaged(sb *Sandbox, dir string) *Error {
+	ents, err := os.ReadDir(filepath.Join(dir, restoreDir, checkpointDiskDir))
+	if err == nil && len(ents) > 0 {
+		return nil
+	}
+	if err == nil {
+		err = errors.New("the folder is empty")
+	}
+	return newError(CodeInternal, "Try the restore again. The sandbox did not change.",
+		"the copy of the disk for the restore of sandbox %s went away: %s", sb.Name, cleanText(err.Error(), maxErrText))
 }
 
 // workspace restores the files of the workspace.

@@ -38,6 +38,8 @@ type snapDriver struct {
 	// placeErrs is the number of PlaceSnapshot calls that fail after half
 	// of the work.
 	placeErrs int
+	// removeHook, when it is not nil, runs before each remove of a folder.
+	removeHook func(dir string)
 	// noReview makes ExportSnapshot of the review layer fail, as on the
 	// microVM backends.
 	noReview bool
@@ -155,6 +157,12 @@ func (d *snapDriver) RemoveSnapshot(_ context.Context, dir string) error {
 	// The tests must never remove a folder outside the data folder.
 	if rel, err := filepath.Rel(d.paths.CheckpointsDir(), dir); err != nil || !filepath.IsLocal(rel) || rel == "." {
 		return fmt.Errorf("%s is not a checkpoint folder", dir)
+	}
+	d.smu.Lock()
+	hook := d.removeHook
+	d.smu.Unlock()
+	if hook != nil {
+		hook(dir)
 	}
 	return os.RemoveAll(dir)
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -322,6 +323,86 @@ func TestCheckpointRestoreCrash(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestCheckpointRestoreStale restores a checkpoint while the daemon still
+// removes the files of a restore that the last daemon did not finish.
+func TestCheckpointRestoreStale(t *testing.T) {
+	te := newSnapEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "proj")})
+	te.writeDisk(sb.ID, "notes", "old")
+	cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	te.writeDisk(sb.ID, "notes", "new")
+	dir := te.paths.SandboxCheckpointsDir(sb.ID)
+	for _, n := range []string{checkpointNewPref + "cp-00000000", restoreDir} {
+		writeText(t, filepath.Join(dir, n, checkpointDiskDir, fakeDisk, "notes"), "stale")
+	}
+	held, release := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	te.snap.set(func() {
+		te.snap.removeHook = func(string) {
+			first := false
+			once.Do(func() { first = true })
+			if first {
+				close(held)
+				<-release
+			}
+		}
+	})
+	te.reopen()
+	te.snapSpace()
+	<-held
+	// The disk of the restore is ready when the cleaner goes on.
+	te.mi.cpHook = func(s string) {
+		if s == "restore-staged" {
+			close(release)
+			stale := func(n string) bool { return strings.HasPrefix(n, checkpointDelPref) }
+			for i := 0; slices.ContainsFunc(te.checkpointDir(sb.ID), stale); i++ {
+				if i == 500 {
+					t.Error("the stale folders stay")
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}
+	te.restore(sb.Name, cp.ID, CheckpointDisk)
+	if got := te.readDisk(sb.ID, "notes"); got != "old" {
+		t.Errorf("the disk after the restore = %q", got)
+	}
+	te.noLeftovers(sb.ID)
+}
+
+// TestCheckpointRestoreNoCopy checks that a restore whose copy of the disk
+// goes away fails, and that the sandbox does not change.
+func TestCheckpointRestoreNoCopy(t *testing.T) {
+	for name, gone := range map[string]string{"folder": checkpointDiskDir, "parts": filepath.Join(checkpointDiskDir, fakeDisk)} {
+		t.Run(name, func(t *testing.T) {
+			te := newSnapEnv(t)
+			sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "proj")})
+			te.writeDisk(sb.ID, "notes", "old")
+			cp := te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+			te.writeDisk(sb.ID, "notes", "new")
+			te.mi.cpHook = func(s string) {
+				if s == "restore-staged" {
+					if err := os.RemoveAll(filepath.Join(te.paths.SandboxCheckpointsDir(sb.ID), restoreDir, gone)); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			op, err := te.m.RestoreCheckpoint(bg, RestoreRequest{Sandbox: sb.Name, Checkpoint: cp.ID})
+			te.failedOp(op, err, CodeInternal)
+			te.mi.cpHook = nil
+			if te.readDisk(sb.ID, "notes") != "new" || len(te.checkpoints(sb.Name)) != 1 || te.get(sb.Name).State != StateStopped {
+				t.Error("the restore changed the sandbox")
+			}
+			te.noLeftovers(sb.ID)
+			te.restore(sb.Name, cp.ID, CheckpointDisk)
+			if te.readDisk(sb.ID, "notes") != "old" {
+				t.Error("the next restore did not work")
+			}
+		})
 	}
 }
 
