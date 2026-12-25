@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // Live holds the current settings and reloads them from the file.
@@ -217,20 +220,84 @@ func (l *Live) write(edit func(root *yaml.Node) error) error {
 	return nil
 }
 
+// updateTries is the number of times that updateFile reads the file again
+// when another program changes it at the same time.
+const updateTries = 5
+
 // updateFile changes the YAML file at path with edit. The root that edit
 // gets is the top-level map of the file. updateFile keeps the comments and
 // the other keys of the file. It writes the new file only when Load
-// accepts its content: first to a temporary file in the same folder, and
-// then it renames that file. An error in the old file is a *FileError.
+// accepts its content. The daemon and the CLI can both change the file, so
+// updateFile calls edit again when the file changed since it read it. An
+// error in the old file is a *FileError.
 func updateFile(path string, edit func(root *yaml.Node) error) error {
-	var doc yaml.Node
-	data, err := os.ReadFile(path)
+	for try := 1; ; try++ {
+		data, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		out, err := editSettings(path, data, edit)
+		if err != nil {
+			return err
+		}
+		// Do not write a file that the daemon cannot read: the next start
+		// of the daemon would fail.
+		if _, err := CheckFile(out); err != nil {
+			return fmt.Errorf("the new settings file is not valid: %w", err)
+		}
+		if err := ReplaceFile(path, data, out); !errors.Is(err, ErrFileChanged) || try == updateTries {
+			return err
+		}
+	}
+}
+
+// ErrFileChanged is the error of ReplaceFile for a file that another
+// program changed.
+var ErrFileChanged = errors.New("another program changed the settings file at the same time")
+
+// ReplaceFile writes data to the settings file at path when its content is
+// still old. A missing file has no content. It writes a temporary file in
+// the same folder first, and then it renames that file. When path is a
+// symbolic link, for example to a folder of dotfiles, it replaces the
+// target and keeps the link. ReplaceFile does not check data: use CheckFile.
+func ReplaceFile(path string, old, data []byte) error {
+	if p, err := realpath.Eval(path); err == nil {
+		path = p
+	}
+	// The mode of the temporary file is 0600: the file can hold the
+	// password of a proxy.
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // After the rename, it is not there.
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	cur, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	if !bytes.Equal(cur, old) {
+		return ErrFileChanged
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// editSettings returns data, the content of the settings file at path,
+// with the changes of edit.
+func editSettings(path string, data []byte, edit func(root *yaml.Node) error) ([]byte, error) {
+	var doc yaml.Node
 	if len(data) > 0 {
 		if err := yaml.Unmarshal(data, &doc); err != nil {
-			return &FileError{Path: path, Err: err}
+			return nil, &FileError{Path: path, Err: err}
 		}
 	}
 	var out []byte
@@ -241,11 +308,11 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		// after it.
 		root := &yaml.Node{Kind: yaml.MappingNode}
 		if err := edit(root); err != nil {
-			return err
+			return nil, err
 		}
 		b, err := marshalYAML(root)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if strings.TrimSpace(string(data)) != "" {
 			out = append(out, data...)
@@ -256,7 +323,7 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		out = append(out, b...)
 	default:
 		if doc.Kind != yaml.DocumentNode {
-			return &FileError{Path: path, Err: errors.New("the top level is not a map")}
+			return nil, &FileError{Path: path, Err: errors.New("the top level is not a map")}
 		}
 		if len(doc.Content) == 0 || isNull(doc.Content[0]) {
 			// An empty document ("---" or "~") has no keys yet. Make the
@@ -278,29 +345,18 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		}
 		root := doc.Content[0]
 		if root.Kind != yaml.MappingNode {
-			return &FileError{Path: path, Err: errors.New("the top level is not a map")}
+			return nil, &FileError{Path: path, Err: errors.New("the top level is not a map")}
 		}
 		if err := edit(root); err != nil {
-			return err
+			return nil, err
 		}
-		if out, err = marshalYAML(&doc); err != nil {
-			return err
+		b, err := marshalYAML(&doc)
+		if err != nil {
+			return nil, err
 		}
+		out = b
 	}
-	// Do not write a file that the daemon cannot read: the next start of
-	// the daemon would fail.
-	s := Defaults()
-	if err := decodeSettings(out, &s); err != nil {
-		return fmt.Errorf("the new settings file is not valid: %w", err)
-	}
-	if err := s.Validate(); err != nil {
-		return fmt.Errorf("the new settings file is not valid: %w", err)
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return out, nil
 }
 
 // isNull tells if n is a null scalar: "", "~" or "null".

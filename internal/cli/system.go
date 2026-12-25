@@ -28,7 +28,7 @@ import (
 
 func (a *app) daemonCmd() *cobra.Command {
 	cmd := groupCmd("daemon", "Start, stop and check the daemon")
-	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonStatusCmd(), a.daemonLogsCmd())
+	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonReloadCmd(), a.daemonStatusCmd(), a.daemonLogsCmd())
 	return cmd
 }
 

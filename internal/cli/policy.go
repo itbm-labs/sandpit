@@ -29,7 +29,7 @@ host.sandpit.internal:8080.
 A group is a named list of the hosts of a common tool, for example
 playwright. "sandpit policy groups" lists the groups.`
 	cmd.AddCommand(a.policyInitCmd(), a.policyLsCmd(), a.policyRuleCmd(api.RuleDecisionAllow), a.policyRuleCmd(api.RuleDecisionDeny),
-		a.policyRmCmd(), a.policyGroupsCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyConnectionsCmd(), a.policyResetCmd(), a.policyOrgCmd())
+		a.policyRmCmd(), a.policyGroupsCmd(), a.policyCheckCmd(), a.policyLogCmd(), a.policyConnectionsCmd(), a.policyApprovalsCmd(), a.policyResetCmd(), a.policyOrgCmd())
 	return cmd
 }
 
