@@ -149,6 +149,10 @@ type Job struct {
 	// Reused tells that the daemon had a sandbox for this agent and folder
 	// already, so the job made no new one.
 	Reused bool `json:"reused"`
+	// Continue tells that the new sandbox has a conversation of the history,
+	// and that its agent does not run yet: open the agent session with
+	// TerminalService.Continue.
+	Continue bool `json:"continue"`
 	// Cancelling tells that the user cancelled the job, and that the job
 	// removes what it made.
 	Cancelling bool `json:"cancelling"`
@@ -199,7 +203,7 @@ type JobService struct {
 //
 // When a job with the same request runs, CreateSandbox returns that job.
 func (s *JobService) CreateSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (*Job, error) {
-	return s.jobs.createSandbox(ctx, req, network)
+	return s.jobs.createSandbox(ctx, req, network, "")
 }
 
 // BuildTemplate starts a job that builds the official agent template name,
@@ -282,6 +286,9 @@ type jobKey struct {
 	// request and network are the values of a JobSandbox.
 	request api.SandboxCreate
 	network NetworkAccess
+	// history is the ID of the conversation that the new sandbox gets, or
+	// empty (HistoryService.ContinueInNew).
+	history string
 }
 
 // same tells if two jobs do the same work. A second click on Create, or the
@@ -549,7 +556,7 @@ func (s *jobs) retry(ctx context.Context, id string) (*Job, error) {
 	var next *Job
 	switch info.Kind {
 	case JobSandbox:
-		next, err = s.createSandbox(ctx, key.request, key.network)
+		next, err = s.createSandbox(ctx, key.request, key.network, key.history)
 	case JobBuild:
 		next, err = s.buildTemplate(ctx, info.Official)
 	default:
@@ -613,7 +620,9 @@ func checkCreate(req api.SandboxCreate, network NetworkAccess) error {
 	return invalidf("the network access must be allow-all, deny-all or empty")
 }
 
-func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess) (*Job, error) {
+// createSandbox starts a JobSandbox. The new sandbox gets the conversation
+// history of the history, when it is not empty.
+func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network NetworkAccess, history string) (*Job, error) {
 	if err := checkCreate(req, network); err != nil {
 		return nil, err
 	}
@@ -623,7 +632,7 @@ func (s *jobs) createSandbox(ctx context.Context, req api.SandboxCreate, network
 	}
 	// Only the user can accept a folder with private data (Deps.createSandbox).
 	req.AllowSensitiveFolders = nil
-	key := jobKey{kind: JobSandbox, request: req, network: network}
+	key := jobKey{kind: JobSandbox, request: req, network: network, history: history}
 	return s.begin(ctx, key, func() (Job, func(*job) error, error) { return s.prepareCreate(ctx, req, network) })
 }
 
@@ -793,12 +802,36 @@ func (s *jobs) finishCreate(j *job, made *madeSandbox) error {
 			return err
 		}
 	}
+	if j.key.history != "" {
+		if err := s.addConversation(j, made); err != nil {
+			return err
+		}
+	}
 	if sb := end.Sandbox; sb != nil {
 		s.update(j, func(i *Job) {
 			i.Name = cleanText(sb.Name, 256)
 			i.Sandbox = cleanText(sb.Id, 256)
 		})
 	}
+	return nil
+}
+
+// addConversation copies the conversation of the job from the history to its
+// new sandbox. The user asked for a sandbox with this conversation, so the
+// sandbox does not stay when the copy fails.
+func (s *jobs) addConversation(j *job, made *madeSandbox) error {
+	if made.reused {
+		s.update(j, func(i *Job) { i.Note = "The sandbox existed before, so Sandpit did not copy the conversation." })
+		return nil
+	}
+	if err := s.d.Client.RestoreHistory(j.ctx, j.key.history, made.id); err != nil {
+		if j.ctx.Err() == nil && s.removeSandbox(made.id) != nil {
+			s.update(j, func(i *Job) { i.Note = "Sandpit did not remove the new sandbox. Remove it in Sandboxes." })
+		}
+		e := AsError(err)
+		return &Error{Code: e.Code, Message: "cannot copy the conversation to the new sandbox: " + e.Message, Hint: e.Hint}
+	}
+	s.update(j, func(i *Job) { i.Continue = true })
 	return nil
 }
 

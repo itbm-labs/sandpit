@@ -25,6 +25,15 @@ import * as api$0 from "../../../pkg/api/models.js";
 import * as $models from "./models.js";
 
 /**
+ * ChangeSettings changes settings of appSettings in settings.yaml, and
+ * returns all of them. A list with no items is the value "[]". The change
+ * applies at once.
+ */
+export function ChangeSettings($set: api$0.SettingValue[] | null): $CancellablePromise<api$0.Setting[] | null> {
+    return $Call.ByID(3219806280, $set);
+}
+
+/**
  * DaemonSettings returns the default backend and resources of the daemon.
  */
 export function DaemonSettings(): $CancellablePromise<api$0.DaemonSettings | null> {
@@ -139,6 +148,14 @@ export function ServiceStatus(): $CancellablePromise<$models.ServiceStatus | nul
  */
 export function SetSinkCredential(name: string, headers: $models.SinkHeader[] | null): $CancellablePromise<void> {
     return $Call.ByID(3009358053, name, headers);
+}
+
+/**
+ * Settings returns the settings of appSettings, in this order. An older
+ * daemon can have less of them.
+ */
+export function Settings(): $CancellablePromise<api$0.Setting[] | null> {
+    return $Call.ByID(1262480784);
 }
 
 /**

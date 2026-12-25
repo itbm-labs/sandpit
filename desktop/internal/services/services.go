@@ -12,9 +12,13 @@
 //     agrees in a native dialog.
 //   - SandboxService.OpenFolder, OpenInEditor and OpenEditor take a
 //     sandbox ID, not a path. They open only the host folder that the
-//     daemon reports for that sandbox, or, for VS Code and Cursor, a
+//     daemon reports for that sandbox, or, for the editors with SSH, a
 //     vscode-remote URI that the app makes from the sandbox. The app asks
 //     in a native dialog before it changes ~/.ssh/config.
+//   - HistoryService.Export and SandboxService.SaveLogs write only the file
+//     that the user selects in a native dialog.
+//   - SystemService.ChangeSettings changes only the keys of a fixed list. No
+//     key of the list names a program, a file or a host.
 //   - SandboxService.Create and JobService.CreateSandbox ask in a native
 //     dialog before a sandbox gets the home folder or a folder with keys.
 //   - SandboxService.OpenPort takes a sandbox ID and a host port, not a
@@ -81,6 +85,10 @@ type Dialogs interface {
 	PickFolder(ctx context.Context, title string) (string, error)
 	// PickFile asks for a file. It returns "" when the user cancels.
 	PickFile(ctx context.Context, title string) (string, error)
+	// SaveFile asks for the path of a new file. name is the first value of
+	// the name. The dialog asks before it gives the path of a file that
+	// exists. SaveFile returns "" when the user cancels.
+	SaveFile(ctx context.Context, title, name string) (string, error)
 }
 
 // Windows controls the windows of the app.
@@ -171,6 +179,7 @@ type Set struct {
 	Display  *DisplayService
 	Job      *JobService
 	Usage    *UsageService
+	History  *HistoryService
 
 	// Execs is the registry of terminal sessions. The attach stream uses
 	// it to accept only sessions of this app run.
@@ -189,6 +198,7 @@ func New(d Deps) (*Set, error) {
 		return nil, err
 	}
 	builds := newBuilds(d.CLI, d.Emitter, d.Host)
+	jobs := newJobs(&d)
 	return &Set{
 		Sandbox:  &SandboxService{d: &d, cpu: newCPUSamples(d.Now, d.NumCPU), usage: newUsageLog(d.Now, d.NumCPU)},
 		Terminal: &TerminalService{d: &d},
@@ -203,8 +213,9 @@ func New(d Deps) (*Set, error) {
 		Kit:      &KitService{d: &d, builds: newBuildsFor(d.CLI, d.Emitter, d.Host, EventKitBuild, "kit-build-")},
 		Mcp:      &McpService{d: &d},
 		Display:  &DisplayService{d: &d},
-		Job:      &JobService{d: &d, jobs: newJobs(&d)},
+		Job:      &JobService{d: &d, jobs: jobs},
 		Usage:    &UsageService{d: &d},
+		History:  &HistoryService{d: &d, jobs: jobs},
 		Execs:    d.Execs,
 		Displays: d.Displays,
 	}, nil
