@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -196,9 +197,14 @@ func TestLaunchdSlowStop(t *testing.T) {
 	asUser(t, 501)
 	m, fl, r := newFakeLaunchd(t)
 	ctx := t.Context()
+	// Install does not take the paths of Windows, so the test writes the
+	// property list. TestLaunchdLifecycle has Install.
 	start := func() {
 		t.Helper()
-		if err := m.Install(ctx); err != nil {
+		if err := os.MkdirAll(filepath.Dir(fl.plist), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(fl.plist, []byte("plist"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		if err := m.Start(ctx); err != nil {
