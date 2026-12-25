@@ -58,7 +58,7 @@ commit SHAs.
 | `security.yml` | Dependency review | Pull requests only: it fails when the pull request adds a dependency with a known vulnerability. |
 | `security.yml` | OpenSSF Scorecard | Weekly and manual runs on `main` only: the checks of [OpenSSF Scorecard](https://scorecard.dev/). The results are on the **Security** tab. The job does not publish them. |
 | `dco.yml` | Sign-off of the commits | Pull requests only: `scripts/dco-check.sh` looks for commits with no `Signed-off-by` line of their author or committer. It skips merge commits and the commits of Dependabot. See [Sign your commits](../../CONTRIBUTING.md#sign-your-commits). |
-| `release.yml` | Guest artefacts, macOS tarball, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, build provenance, update manifests, SDK packages | See [Releases](releasing.md). |
+| `release.yml` | Changelog and documentation, guest artefacts, macOS tarball, `openvmm.exe`, Windows installers, desktop packages, GoReleaser, build provenance, update manifests, SDK packages | See [Releases](releasing.md). |
 
 ### When the workflows run
 

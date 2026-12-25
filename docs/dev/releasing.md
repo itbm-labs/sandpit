@@ -8,17 +8,38 @@ release workflow does, and which files a release has.
 1. Make sure that CI passes on `main`.
 2. In [CHANGELOG.md](../../CHANGELOG.md), change the heading `Unreleased`
    to the version and the date, for example `## [0.1.0] - 2026-01-31`. Add
-   a new, empty `Unreleased` section above it.
-3. Merge this change into `main`.
-4. Make the tag `vX.Y.Z` on that commit, and push the tag. A tag with a
+   a new, empty `Unreleased` section above it, and add the link of the
+   version at the end of the file. The text of the section becomes the text
+   of the GitHub release. A pre-release needs no section: it gets the text
+   of `Unreleased`.
+3. Check the changelog and the documentation:
+
+   ```console
+   $ sh scripts/release-check.sh 0.1.0
+   ```
+
+   The packages contain `README.md` and the pages of `docs/`. Before the
+   first release, these pages say that there is no release, and the script
+   lists each such text. Change each text in the same pull request. Tell
+   the user how to install a package. Also remove the item for the first
+   release from [ROADMAP.md](../../ROADMAP.md).
+
+   When the SDK jobs are on, add the option `--sdk`. The script then also
+   lists the texts that say that the SDK packages are not published.
+4. Merge this change into `main`.
+5. Make the tag `vX.Y.Z` on that commit, and push the tag. A tag with a
    suffix, for example `v0.2.0-rc.1`, makes a pre-release.
-5. When the workflow is complete, install a package of the release on a
+6. When the workflow is complete, install a package of the release on a
    clean host, and run `sandpit doctor` and one sandbox.
+
+The first job of the workflow runs the same script. When it finds a
+problem, the workflow stops before it publishes a file. Delete the tag,
+correct the problem, and start again at step 3.
 
 ## The jobs of the release workflow
 
 A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has twelve jobs:
+(`.github/workflows/release.yml`) has thirteen jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
@@ -58,6 +79,8 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
    that `sandpit-vmm` needs only glibc 2.34. `make check-glibc` stops the
    release when `sandpit-vmm` or libkrun needs a newer glibc. The job
    also adds the files of the jobs 2 to 6 that ran to the release.
+   `scripts/release-notes.sh` gives the text of the release from
+   `CHANGELOG.md`.
 8. Desktop app update manifests: after the release, the job writes and
    signs the update manifests of the desktop app with
    `sandpit-update-manifest` and the secret `SANDPIT_UPDATE_KEY`. It
@@ -80,6 +103,9 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     The attestation names the commit and the workflow run that made each
     file. GitHub stores it in the repository. When the job fails, run it
     again: it does not change the release.
+13. Changelog and documentation (`check`): this job runs before all other
+    jobs. It runs `scripts/release-check.sh` for the tag, with `--sdk` when
+    the SDK jobs are on.
 
 The jobs 9 to 11 are off. The repository variable
 `SANDPIT_RELEASE_SDK=true` turns them on. The jobs use trusted publishing,

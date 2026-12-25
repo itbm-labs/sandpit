@@ -344,11 +344,22 @@ time:
 3. On PyPI, add a trusted publisher for the project `sandpit-sdk`. Give
    the repository, the workflow `release.yml` and the environment `pypi`.
    Before the first upload, use a pending publisher.
-4. Set the repository variable `SANDPIT_RELEASE_SDK` to `true`.
+4. Change the texts that say that the packages are not published. They
+   are in this page, in the README of each SDK and in some other pages.
+   npm and PyPI show the README of an SDK on the page of the package. This
+   command lists the texts. `X.Y.Z` is the version of the next tag:
+
+   ```console
+   $ sh scripts/release-check.sh --sdk X.Y.Z
+   ```
+
+5. Merge this change into `main`.
+6. Set the repository variable `SANDPIT_RELEASE_SDK` to `true`. The release
+   workflow then stops when one of these texts is still there.
 
 npmjs.com can add a trusted publisher only to a package that exists. If
-the package does not exist, publish the first version by hand with
-`npm publish`. Then add the trusted publisher.
+the package does not exist, do step 4 first. Then publish the first version
+by hand with `npm publish`, and add the trusted publisher.
 
 The next tag `vX.Y.Z` publishes the SDK packages with the version
 `X.Y.Z`.
