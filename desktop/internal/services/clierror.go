@@ -41,6 +41,26 @@ func cliError(lines []string) (msg, hint string) {
 	return cleanText(strings.Join(strings.Fields(strings.Join(parts, " ")), " "), maxCLIError), cleanText(hint, maxCLIError)
 }
 
+// hintBuildOutput is the hint of a failed build when the CLI has no hint for
+// the app.
+const hintBuildOutput = "Read the end of the build output, and then try again."
+
+// buildHint returns the hint of a failed template build for the app. The CLI
+// writes some hints for a terminal: they name the output above, the flag
+// --keep, or the builder sandbox, which the CLI has removed at that time. The
+// app shows its own hint in their place.
+func buildHint(hint string) string {
+	for _, s := range []string{"output above", "--keep", "sandpit-build-"} {
+		if strings.Contains(hint, s) {
+			return hintBuildOutput
+		}
+	}
+	if hint == "" {
+		return hintBuildOutput
+	}
+	return hint
+}
+
 // cutLabel returns the text after "<label>: " at the start of a line. The
 // case of the label does not matter.
 func cutLabel(line, label string) (string, bool) {

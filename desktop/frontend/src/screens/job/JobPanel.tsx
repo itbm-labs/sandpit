@@ -3,7 +3,7 @@
 // "Try again". The page of the job and the page of a sandbox that a job
 // makes use it.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { ProgressBar } from "../../components/ProgressBar.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
@@ -56,18 +56,44 @@ const templateBuilds: BuildSource = {
   cancel: (id) => TemplateService.CancelBuild(id),
 };
 
+interface JobOutputProps {
+  build: string;
+  title: string;
+  onClose: () => void;
+  /** asked is true when the user selected the output, and false when it opened after a failed build. */
+  asked: boolean;
+}
+
 /** JobOutput shows the output of the build of a job. */
-function JobOutput({ build, title, onClose }: { build: string; title: string; onClose: () => void }) {
+function JobOutput({ build, title, onClose, asked }: JobOutputProps) {
   const b = useBuilds(templateBuilds, () => undefined);
   const { showLog } = b;
   useEffect(() => {
     void showLog(build);
   }, [build, showLog]);
+  // The app does not keep the output of old builds. A user who did not ask
+  // for the output gets no second error message.
+  const drop = b.logError !== null && !asked;
+  const closeRef = useRef(onClose);
+  useEffect(() => {
+    closeRef.current = onClose;
+  });
+  useEffect(() => {
+    if (drop) {
+      closeRef.current();
+    }
+  }, [drop]);
+  if (drop) {
+    return null;
+  }
   return <BuildOutput title={title} info={b.builds.find((x) => x.id === build) ?? null} log={b.log} error={b.logError} onClose={onClose} heading="h2" />;
 }
 
 export function JobPanel({ job, onRetry }: JobPanelProps) {
-  const [output, setOutput] = useState(false);
+  // null: the user did not select a state yet. The output is then open after
+  // a failed build, because it has the reason.
+  const [shown, setShown] = useState<boolean | null>(null);
+  const output = shown ?? (job.state === "failed" && job.phase === "build");
   const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
   const [asked, setAsked] = useState(false);
   const running = !isDone(job);
@@ -91,7 +117,7 @@ export function JobPanel({ job, onRetry }: JobPanelProps) {
     if (r.error) {
       setFailure({ title: "Cannot start the job again", error: r.error });
     } else if (r.value) {
-      setOutput(false);
+      setShown(null);
       onRetry(r.value);
     }
   };
@@ -140,12 +166,12 @@ export function JobPanel({ job, onRetry }: JobPanelProps) {
           </button>
         ) : null}
         {job.build ? (
-          <button type="button" className="btn" onClick={() => setOutput((v) => !v)} aria-expanded={output} data-testid="job-output">
+          <button type="button" className="btn" onClick={() => setShown(!output)} aria-expanded={output} data-testid="job-output">
             {output ? "Hide the build output" : "Show the build output"}
           </button>
         ) : null}
       </div>
-      {job.build && output ? <JobOutput build={job.build} title={job.official || job.template.slice(0, Limits.short)} onClose={() => setOutput(false)} /> : null}
+      {job.build && output ? <JobOutput build={job.build} title={job.official || job.template.slice(0, Limits.short)} onClose={() => setShown(false)} asked={shown === true} /> : null}
     </section>
   );
 }

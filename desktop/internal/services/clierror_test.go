@@ -26,6 +26,21 @@ func TestCLIError(t *testing.T) {
 	}
 }
 
+func TestBuildHint(t *testing.T) {
+	const own = "Read the end of the build output, and then try again."
+	for _, c := range []struct{ name, in, want string }{
+		{"no hint", "", own},
+		{"the output of a terminal", "Look at the build output above. Use --keep to keep the builder sandbox.", own},
+		{"a builder that is gone", "Check the sandbox: sandpit inspect sandpit-build-9f99f7", own},
+		{"a flag of the command", "Run the command again. To keep the builder sandbox and look for the cause, run: sandpit template build --official codex --keep", own},
+		{"a hint that helps in the app too", "Check the network connection.", "Check the network connection."},
+	} {
+		if got := buildHint(c.in); got != c.want {
+			t.Errorf("%s: buildHint(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}
+
 func FuzzCLIError(f *testing.F) {
 	f.Add("Error: a\nHint: b\n")
 	f.Add("error:\nhint:\n\n\x00\u202e")

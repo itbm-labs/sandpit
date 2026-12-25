@@ -242,7 +242,8 @@ the output of the build.
   that it downloaded, so the next download is shorter.
 - When the work fails, a message shows the error on each screen, and stays
   until you close it. Select **Show the job** to see the step that failed.
-  Select **Try again** to start the work again.
+  When a build fails, the page also shows the output of the build. Select
+  **Try again** to start the work again.
 
 When you quit the app, the app stops the build. The daemon continues a
 download and a create.
@@ -1012,8 +1013,8 @@ The app shows "The daemon did not start".
     [troubleshooting.md](troubleshooting.md).
 
 A new sandbox stops at "Build the agent template".
-:   Select **Show the build output** on the page of the work, and read the
-    last lines. A common cause is a network connection that does not work.
+:   Read the last lines of the build output on the page of the work. A
+    common cause is a network connection that does not work.
     Correct the problem, then select **Try again**.
 
 The message "This version of the daemon cannot stop a download" shows after a cancel.

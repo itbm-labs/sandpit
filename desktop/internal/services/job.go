@@ -867,7 +867,7 @@ func (s *jobs) buildError(name string, st buildStatus) error {
 	if msg == "" {
 		msg = "the build ended with exit code " + strconv.Itoa(st.info.ExitCode)
 	}
-	return &Error{Code: CodeInternal, Message: "cannot build the " + name + " template: " + msg, Hint: hint}
+	return &Error{Code: CodeInternal, Message: "cannot build the " + name + " template: " + msg, Hint: buildHint(hint)}
 }
 
 func str(p *string) string {
