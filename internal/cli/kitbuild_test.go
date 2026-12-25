@@ -608,7 +608,7 @@ func TestGitKit(t *testing.T) {
 	key := strings.TrimPrefix(defaultKitRef(t, dir, "hello.yaml", "hello", map[string]string{"greeting": "there"}), "sandpit.invalid/kit/hello:")
 	ref := "sandpit.invalid/kit/hello:aaaaaaaaaaaa-" + key
 	h.srv.AddKit(api.Kit{Ref: ref})
-	h.mustRun(0, "create", "shell", "--name", "k1", "--no-start", "--kit", "https://git.example.com/acme/hello.git#v1,greeting=there")
+	h.mustRun(0, "create", "shell", "--name", "k1", "--no-start", "--kit", "https://git.example.com/acme/hello.git#ref=v1,greeting=there")
 	var req api.SandboxCreate
 	h.body("POST", "/v1/sandboxes", &req)
 	if req.Kits == nil || (*req.Kits)[0].Ref != ref {
