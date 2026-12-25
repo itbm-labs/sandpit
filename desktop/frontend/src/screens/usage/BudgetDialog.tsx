@@ -21,7 +21,7 @@ export interface BudgetDialogProps {
 
 /** parseCost reads an amount in US dollars. It returns null for another text. */
 export function parseCost(text: string): number | null {
-  const m = /^\$?\s*(\d+(?:\.\d{1,2})?)$/.exec(text.trim());
+  const m = /^\$?\s*(\d+(?:\.\d+)?)$/.exec(text.trim());
   const v = m ? Number(m[1]) : NaN;
   return v <= MaxCost ? v : null;
 }
