@@ -1763,7 +1763,14 @@ func (a *applier) dirMode(it *item, keep fs.FileMode) error {
 		}
 		return nil
 	}
-	if err := f.Chmod(it.c.New.Mode.Perm() | cur.Mode()&keep); err != nil {
+	perm, kept := it.c.New.Mode.Perm(), cur.Mode()&keep
+	err = f.Chmod(perm | kept)
+	if kept != 0 && errors.Is(err, fs.ErrPermission) {
+		// macOS refuses the setgid bit to a user who is not in the group of
+		// the folder. Linux removes the bit and gives no error.
+		err = f.Chmod(perm)
+	}
+	if err != nil {
 		return hostError("change the mode of", it.path, err)
 	}
 	if planned {
